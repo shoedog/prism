@@ -1,16 +1,29 @@
-# X-READ matrix (incomplete draft)
+# X-READ matrix
 
-Fixtures are grouped by language and topic; `t` IDs identify the Terra scenario. A fixture is copied alone to a temporary repository for its edge probe. The counterpart functions show declaration splitting on the same line where applicable. `span_rows.jsonl` is currently empty: span-only scenarios are not yet implemented or measured.
-
-Markers are end-of-line comments: `O` names the owner, `D` the real def, `X` a read with a fabricated def, `N` a non-use position, `R` a guarded read, `K` a kill line and `U` the expected edge, tag, kind and reason. `#k` selects the whole-token occurrence in source order; `tok=` specifies spelling when it differs from the path. Bytes are UTF-8 offsets from the start of the file. The generator scans all fixture prefixes in the three directories.
+The `c`, `cpp`, and `java` directories contain small topic fixtures. `t` marks Terra's rows. Each edge fixture is copied alone to a temporary repository. The `O`, `D`, `X`, `N`, `R`, `K`, and `U` markers mean owner, real def, defective read, defective non-use, required read, kill line, and expected use respectively. `tok=` names a source spelling; `#k` selects its whole-token occurrence. Bytes are UTF-8 offsets from the start of the source file. `guard=LABEL` on X/R states a non-default read-guard label. `main=LABEL` after the U reason states a reasoned base restoration exception; a killed exception uses the K line. The generator scans fixtures of every prefix.
 
 ```sh
 python3 tests/fixtures/dfg_xread/gen_rows.py
-python3 tests/fixtures/dfg_xread/verify_rows.py --prism /path/to/prism --rows tests/fixtures/dfg_xread/rows.jsonl --expect-main
+rustc --edition=2021 tests/fixtures/dfg_xread/span_probe.rs \
+  -L dependency=/Users/wesleyjinks/code/prism-632-survey/target/release/deps \
+  --extern prism=/Users/wesleyjinks/code/prism-632-survey/target/release/deps/libprism-14d86a2d1910ac93.rlib \
+  -o /tmp/xread_span_probe
+python3 tests/fixtures/dfg_xread/verify_rows.py --prism /Users/wesleyjinks/code/prism-632-survey/target/release/prism --rows tests/fixtures/dfg_xread/rows.jsonl --expect-main --span-probe /tmp/xread_span_probe
+python3 tests/fixtures/dfg_xread/verify_parity.py --prism /Users/wesleyjinks/code/prism-632-survey/target/release/prism
+python3 tests/fixtures/dfg_xread/verify_cache.py --prism /Users/wesleyjinks/code/prism-632-survey/target/release/prism
+python3 tests/fixtures/dfg_xread/verify_downstream.py --prism /Users/wesleyjinks/code/prism-632-survey/target/release/prism --expect-main
 ```
 
-Current generated counts: C 21, C++ 21, Java 14; x-read 37, missing-def 5, guard 5, control 6, pin 3; RED 42, GREEN 11, PIN 3. There are 56 rows covering 55 of 123 scenario IDs (T091 has two obligations). No scenarios have been dropped. Unimplemented: T010, T013, T014, T016, T023, T027–T031, T041, T044, T045, T047, T054, T058–T088, T093, T098, T101, T102, T104–T109, T111, T112, T114–T123. In particular, T115–T123 ask for other-language edge and call-stat parity, which the requested C/C++/Java row layout does not currently express.
+`rows.jsonl` has 113 edge obligations: C 40, C++ 45, Java 28; x-read 69, missing-def 5, guard 10, pin 17, control 12; RED 74, GREEN 22, PIN 17. `span_rows.jsonl` adds 10 RED span obligations (C 4, C++ 3, Java 3). `parity/parity_rows.jsonl` adds 9 PIN parity obligations, one per language. Together these represent 122 of the 123 assigned scenario IDs, with multiple obligations for some IDs.
 
-`T095` is GREEN: main does not fabricate a def from its character literal. `T098` is present as an unmarked example only: its read guard is `sameline` on main, and both its guard and the two distinct positions need a suitable representation. The draft verifier assumes exact read guards, does not support the `main=<label>` exception, and uses a simple brace-based owner check; it is not yet the complete contract verifier. It explicitly rejects span rows because they require the separate Rust test. The generated matrix is not ready as a complete gate.
+Dropped: **T076**, direct C++ parenthesized initialization. On the specified main binary the fabricated `o` def and killed restoration edge exist, but there is no `o` def-to-read edge at the initialization line. Thus a §3 X row with its mandatory Use guard cannot pass `--expect-main`. The fixture and same-line counterpart remain as unmarked examples; this is an admission limitation, not a claim that the behavior is correct.
 
-C and C++ syntax checks pass (clang reports expected comma-expression and address warnings when warnings are enabled). Java fixtures: **javac pending**; the controller will compile-check them.
+Span observation: `span_probe.rs` calls the public `ParsedFile::assignment_lvalue_spans_on_lines` query route, prints the actual `(line, start, end, path)` values, and the verifier requires each listed span present on main and absent after the fix. It was compiled against the release `libprism` alongside the specified release executable; the survey checkout's AST, language, access-path and query sources match `a0f2c427`. The library's exact build provenance has not been independently bound to the executable, so the span observations are provisional. The later independent Rust invariant test must establish the base and fixed observations, including the manual route. This is not evidence that every invisible span has been enumerated.
+
+For a same-line guard that is `sameline` on main and becomes `exact` after removing the fabricated def, propose separate explicit `guard_main` and `guard_fixed` labels, with the reason and a required guard in both states. That is a proposed contract extension, not currently supported. T098 instead splits the two read occurrences across lines and tests both separately, preserving their distinct byte positions.
+
+For other-language parity, `verify_parity.py` uses per-language source fixtures and raw frozen `dfg-stats --edges` and `call-stats` output, running one process at a time. Go and Rust include `*g(x) = 1`; all nine language receipts are compared byte for byte. The Terraform base edge stream is empty. A second base run matched all nine pairs. Capture mode refuses to overwrite existing receipts.
+
+T072 separately checks cold miss, full hit, and partial hit after editing an unrelated file; T073 inspects the taint witness graph for the fabricated read-origin edge. T030/T061 include U and D absence controls alongside the RED initializer row, but do not yet prove that the removed def was the killer of the specific pruned candidate required by §5 I1. The owner-span check is a conservative brace-based source scan, not an AST-backed ownership proof. Span assertions require an explicitly supplied compatible probe because the Prism CLI has no span channel; probe/binary identity is not automatically verified. These are outstanding verifier and coverage limitations.
+
+C and C++ fixtures passed clang syntax checking (expected warnings for comma expressions and unevaluated updates). The controller reported that the three Java fixtures in commit `8f1bd4b4` compiled cleanly with javac 21; `t03_declarations.java` was subsequently edited and `t04_forms.java` and `t05_scope.java` are new, so those current versions are **javac pending**.

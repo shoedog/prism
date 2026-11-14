@@ -1,0 +1,2 @@
+{"from":{"file":"t121.lua","line":1,"path":{"base":"x","fields":[]},"access":"def","start_byte":11,"end_byte":12},"to":{"file":"t121.lua","line":2,"path":{"base":"x","fields":[]},"access":"use","start_byte":14,"end_byte":14},"confidence":"exact","doubt":null}
+{"from":{"file":"t121.lua","line":1,"path":{"base":"x","fields":[]},"access":"def","start_byte":11,"end_byte":12},"to":{"file":"t121.lua","line":3,"path":{"base":"x","fields":[]},"access":"use","start_byte":34,"end_byte":35},"confidence":"exact","doubt":null}

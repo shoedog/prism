@@ -39,13 +39,16 @@ def generate():
                         parts = arg.lstrip(':').split(':')
                         if len(parts) != 3 or '/' not in parts[1]: raise ValueError(f'{fixture}:{line_no}: invalid U {rid}')
                         label, tagkind, why = parts
+                        why_parts = why.split()
+                        main_opts = [x[5:] for x in why_parts if x.startswith('main=')]
+                        if len(main_opts) > 1 or (main_opts and (len(why_parts) < 2 or main_opts[0] not in {'exact','sameline','killed','cfg_incomplete','alias_unstable','call_nameonly','absent'})): raise ValueError(f'{fixture}:{line_no}: invalid main exception {rid}')
                         tag, kind = tagkind.split('/', 1)
                         if label not in {'exact','sameline','killed','cfg_incomplete','alias_unstable','call_nameonly','absent'} or tag not in {'RED','GREEN','PIN'} or kind not in {'x-read','missing-def','guard','control','pin','span'}: raise ValueError(f'{fixture}:{line_no}: invalid U {rid}')
-                        rec['uses'].append((line_no, label, tag, kind, why))
+                        rec['uses'].append((line_no, label, tag, kind, why_parts[0], main_opts[0] if main_opts else None))
                     else:
-                        m = re.fullmatch(r'([^\s#]+)(?:\s+tok=(\S+?)(?:#(\d+))?|#(\d+))?', arg)
+                        m = re.fullmatch(r'([^\s#]+)(?:\s+tok=(\S+?)(?:#(\d+))?|#(\d+))?(?:\s+guard=(exact|sameline|cfg_incomplete|alias_unstable|call_nameonly))?', arg)
                         if not m: raise ValueError(f'{fixture}:{line_no}: invalid {typ} {rid}: {arg}')
-                        path, spell, n1, n2 = m.groups()
+                        path, spell, n1, n2, guard = m.groups()
                         if rec.get('path', path) != path: raise ValueError(f'{fixture}:{line_no}: inconsistent path {rid}')
                         rec['path'] = path
                         occurrence = n1 or n2
@@ -68,6 +71,7 @@ def generate():
                             rec['def'] = {'line': line_no, 'start_byte': start}
                         else:
                             item = {'line': line_no, 'start_byte': start, 'end_byte': end}
+                            if guard: item['guard'] = guard
                             if typ in ('X','N'):
                                 item['use'] = typ == 'X'
                                 rec['xread'].append(item)
@@ -75,10 +79,10 @@ def generate():
                 offset += len(line.encode())
             for rid, rec in records.items():
                 if not rec.get('uses') or 'def' not in rec or not rec.get('owner') or 'path' not in rec: raise ValueError(f'{fixture}: incomplete row {rid}')
-                for line_no, label, tag, kind, why in rec['uses']:
+                for line_no, label, tag, kind, why, main_label in rec['uses']:
                     if tag == 'RED' and kind not in ('missing-def', 'span') and not rec['xread']: raise ValueError(f'{fixture}: RED {rid} lacks X/N')
                     if label == 'killed' and 'kill_line' not in rec: raise ValueError(f'{fixture}: missing K for {rid}')
-                    rows.append({'lang': lang, 'case': fixture.stem, 'id': rid, 'tag': tag, 'kind': kind, 'path': rec['path'], 'def': rec['def'], 'use_line': line_no, 'expect': label, 'kill_line': rec.get('kill_line'), 'xread': rec['xread'], 'reads': rec['reads'], 'owner': rec['owner'], 'why': why})
+                    rows.append({'lang': lang, 'case': fixture.stem, 'id': rid, 'tag': tag, 'kind': kind, 'path': rec['path'], 'def': rec['def'], 'use_line': line_no, 'expect': label, 'kill_line': rec.get('kill_line'), 'xread': rec['xread'], 'reads': rec['reads'], 'owner': rec['owner'], 'why': why, **({'main': main_label} if main_label else {})})
     return rows
 
 if __name__ == '__main__':

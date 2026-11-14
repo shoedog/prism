@@ -1,0 +1,9 @@
+{"id": "T115", "tag": "PIN", "kind": "parity", "fixture": "t115.go", "edges": "baseline/t115.edges.jsonl", "calls": "baseline/t115.calls.json"}
+{"id": "T116", "tag": "PIN", "kind": "parity", "fixture": "t116.rs", "edges": "baseline/t116.edges.jsonl", "calls": "baseline/t116.calls.json"}
+{"id": "T117", "tag": "PIN", "kind": "parity", "fixture": "t117.py", "edges": "baseline/t117.edges.jsonl", "calls": "baseline/t117.calls.json"}
+{"id": "T118", "tag": "PIN", "kind": "parity", "fixture": "t118.js", "edges": "baseline/t118.edges.jsonl", "calls": "baseline/t118.calls.json"}
+{"id": "T119", "tag": "PIN", "kind": "parity", "fixture": "t119.ts", "edges": "baseline/t119.edges.jsonl", "calls": "baseline/t119.calls.json"}
+{"id": "T120", "tag": "PIN", "kind": "parity", "fixture": "t120.tsx", "edges": "baseline/t120.edges.jsonl", "calls": "baseline/t120.calls.json"}
+{"id": "T121", "tag": "PIN", "kind": "parity", "fixture": "t121.lua", "edges": "baseline/t121.edges.jsonl", "calls": "baseline/t121.calls.json"}
+{"id": "T122", "tag": "PIN", "kind": "parity", "fixture": "t122.sh", "edges": "baseline/t122.edges.jsonl", "calls": "baseline/t122.calls.json"}
+{"id": "T123", "tag": "PIN", "kind": "parity", "fixture": "t123.tf", "edges": "baseline/t123.edges.jsonl", "calls": "baseline/t123.calls.json"}

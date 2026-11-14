@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check edge obligations against a Prism binary, with one process per case."""
 import argparse
+import ast
 import json
 import os
 import re
@@ -49,7 +50,7 @@ def verify(row, edges, source, main):
         if e['from'].get('access') != 'def' or e['to'].get('access') != 'use': errors.append('invalid access kinds'); break
     for read in row['xread'] + row['reads']:
         if read in row['reads'] or read.get('use'):
-            if not check_set(matches(edges, row, read['line']), 'exact'): errors.append(f"read guard at line {read['line']}")
+            if not check_set(matches(edges, row, read['line']), read.get('guard', 'exact')): errors.append(f"read guard at line {read['line']}")
     target = matches(edges, row, row['use_line'])
     if main and row['tag'] == 'RED' and row['kind'] == 'missing-def':
         if target: errors.append('missing-def target present on main')
@@ -57,7 +58,9 @@ def verify(row, edges, source, main):
         for read in row['xread']:
             fabricated = [e for e in edges if path_name(e['from']['path']) == row['path'] and e['from']['line'] == read['line'] and e['from'].get('start_byte') == read['start_byte']]
             if not fabricated or (not read.get('use') and not any(e['to']['line'] > read['line'] and path_name(e['to']['path']) == row['path'] for e in fabricated)): errors.append(f"fabricated def absent at line {read['line']}")
-            if not check_set(target, 'killed', read['line']): errors.append(f"restoration not killed at line {read['line']}")
+            main_label = row.get('main', 'killed')
+            main_kill = row['kill_line'] if 'main' in row else read['line']
+            if not check_set(target, main_label, main_kill): errors.append(f"restoration does not match main={main_label} at line {read['line']}")
     elif row['kind'] == 'span':
         errors.append('span assertions require the Rust span invariant test')
     else:
@@ -71,6 +74,8 @@ def main():
     parser.add_argument('--prism', required=True)
     parser.add_argument('--rows', required=True)
     parser.add_argument('--expect-main', action='store_true')
+    parser.add_argument('--span-rows', default=str(HERE / 'span_rows.jsonl'))
+    parser.add_argument('--span-probe', help='compiled span_probe.rs linked to the tested Prism library')
     args = parser.parse_args()
     rows = [json.loads(line) for line in Path(args.rows).read_text().splitlines() if line.strip()]
     groups = defaultdict(list)
@@ -96,6 +101,31 @@ def main():
                 failed += 1; print(f"FAIL {row['id']}: {'; '.join(errors)}")
             else:
                 passed += 1; print(f"PASS {row['id']}")
+    span_rows = [json.loads(line) for line in Path(args.span_rows).read_text().splitlines() if line.strip()]
+    span_groups = defaultdict(list)
+    for row in span_rows: span_groups[row['case']].append(row)
+    for case, group in sorted(span_groups.items()):
+        if not args.span_probe:
+            for row in group: print(f"FAIL {row.get('id', case)}: span probe required")
+            failed += len(group)
+            continue
+        lang, stem = case.split('/', 1)
+        fixture = HERE / lang / (stem + '.' + EXT[lang])
+        proc = subprocess.run([args.span_probe, str(fixture)], text=True, capture_output=True)
+        if proc.returncode:
+            print(f'{case}: span probe failed: {proc.stderr}', file=sys.stderr)
+            failed += len(group)
+            continue
+        spans = set()
+        for line in proc.stdout.splitlines():
+            parts = line.split('\t', 4)
+            if len(parts) != 5: raise ValueError(f'invalid span output: {line}')
+            spans.add((int(parts[0]), int(parts[1]), int(parts[2]), ast.literal_eval(parts[3])))
+        for row in group:
+            key = (row['line'], row['start_byte'], row['end_byte'], row['path_text'])
+            ok = (key in spans) == args.expect_main
+            if ok: passed += 1; print(f"PASS {row.get('id', case)}")
+            else: failed += 1; print(f"FAIL {row.get('id', case)}: unexpected span presence")
     print(f'{passed} passed, {failed} failed')
     return 0 if rows and not failed else 1
 

@@ -1,0 +1,10 @@
+{"case": "c/t06_span", "line": 3, "start_byte": 65, "end_byte": 72, "path_text": "n = s.x", "id": "T013"}
+{"case": "c/t06_span", "line": 7, "start_byte": 132, "end_byte": 136, "path_text": "a[]", "id": "T014"}
+{"case": "c/t06_span", "line": 11, "start_byte": 195, "end_byte": 203, "path_text": "int[]", "id": "T065"}
+{"case": "c/t06_span", "line": 15, "start_byte": 265, "end_byte": 268, "path_text": "int", "id": "T066"}
+{"case": "cpp/t06_span", "line": 3, "start_byte": 58, "end_byte": 65, "path_text": "n = s.x", "id": "T044"}
+{"case": "cpp/t06_span", "line": 7, "start_byte": 125, "end_byte": 129, "path_text": "a[]", "id": "T045"}
+{"case": "cpp/t08_scope", "line": 4, "start_byte": 103, "end_byte": 104, "path_text": "o", "id": "T074"}
+{"case": "java/t05_scope", "line": 28, "start_byte": 919, "end_byte": 923, "path_text": "Math", "id": "T107A"}
+{"case": "java/t05_scope", "line": 28, "start_byte": 925, "end_byte": 928, "path_text": "abs", "id": "T107B"}
+{"case": "java/t05_scope", "line": 33, "start_byte": 1108, "end_byte": 1111, "path_text": "int", "id": "T108A"}

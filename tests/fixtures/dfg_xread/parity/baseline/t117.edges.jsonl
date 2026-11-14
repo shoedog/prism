@@ -1,0 +1,2 @@
+{"from":{"file":"t117.py","line":1,"path":{"base":"x","fields":[]},"access":"def","start_byte":6,"end_byte":7},"to":{"file":"t117.py","line":2,"path":{"base":"x","fields":[]},"access":"use","start_byte":10,"end_byte":10},"confidence":"exact","doubt":null}
+{"from":{"file":"t117.py","line":1,"path":{"base":"x","fields":[]},"access":"def","start_byte":6,"end_byte":7},"to":{"file":"t117.py","line":3,"path":{"base":"x","fields":[]},"access":"use","start_byte":34,"end_byte":35},"confidence":"exact","doubt":null}

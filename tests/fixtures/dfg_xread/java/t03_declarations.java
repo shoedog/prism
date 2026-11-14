@@ -40,10 +40,11 @@ class T03Declarations {
         int n; n = g(o);
         return n + o;
     }
-    static int t098() {
-        int o = 1;
-        int n = o > 0 ? o : 0;
-        return n + o;
+    static int t098() { // @T098:O t098 @T098B:O t098
+        int o = 1; // @T098:D o @T098B:D o
+        int n = o > 0 ? // @T098:X o#1 @T098B:K
+            o : 0; // @T098B:X o#1
+        return n + o; // @T098:U:exact:RED/x-read:ternary_condition @T098B:U:exact:RED/x-read:condition_kills_branch main=killed
     }
     static int t098_counterpart() {
         int o = 1;
