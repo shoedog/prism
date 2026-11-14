@@ -6,11 +6,12 @@ import verify_rows as v
 
 SOURCE = 'int f(int x) {\n  int n = x;\n  return x;\n}\n'
 
-def endpoint(line, access, start):
-    return {'line': line, 'path': {'base': 'x', 'fields': []}, 'access': access, 'start_byte': start}
+def endpoint(line, access, start, end=None):
+    return {'line': line, 'path': {'base': 'x', 'fields': []}, 'access': access, 'start_byte': start, 'end_byte': start + 1 if end is None else end}
 
 def edge(origin, use, doubt=None, kill=None):
-    result = {'from': endpoint(origin[0], 'def', origin[1]), 'to': endpoint(use, 'use', 0),
+    # origin is (line, start) or (line, start, end)
+    result = {'from': endpoint(origin[0], 'def', origin[1], origin[2] if len(origin) > 2 else None), 'to': endpoint(use, 'use', 0),
               'confidence': 'exact' if doubt is None else 'nameonly', 'doubt': doubt}
     if kill is not None: result['kill_line'] = kill
     return result
@@ -83,5 +84,50 @@ class VerificationTests(unittest.TestCase):
         self.row['xread'][0]['guard'] = 'sameline'
         self.assertEqual([], v.verify(self.row, [main_guard, self.killed, self.fabricated], SOURCE, True))
         self.assertEqual([], v.verify(self.row, [main_guard, self.restored], SOURCE, False))
+
+    def test_absence_is_span_overlap_not_start_equality(self):
+        # Contract section 11 (padded literal): the fabricated span [3, 9) starts before the token [5, 6) but covers it.
+        padded = edge((2, 3, 9), 3)
+        self.assertEqual([], v.verify(self.row, [self.guard, self.killed, padded], SOURCE, True))
+        self.assertTrue(v.verify(self.row, [self.guard, self.restored, padded], SOURCE, False))
+        # A span that only touches the token (half-open: ends at its start, or starts at its end) does not overlap.
+        before = edge((2, 3, 5), 3); after = edge((2, 6, 9), 3)
+        self.assertEqual([], v.verify(self.row, [self.guard, self.restored, before, after], SOURCE, False))
+        self.assertTrue(v.verify(self.row, [self.guard, self.killed, before], SOURCE, True))
+        self.assertTrue(v.verify(self.row, [self.guard, self.killed, after], SOURCE, True))
+        # A zero-width fabricated span inside the token overlaps; one outside does not.
+        self.assertTrue(v.verify(self.row, [self.guard, self.restored, edge((2, 5, 5), 3)], SOURCE, False))
+        self.assertEqual([], v.verify(self.row, [self.guard, self.restored, edge((2, 6, 6), 3)], SOURCE, False))
+        # Another line never overlaps, whatever its bytes.
+        self.assertEqual([], v.verify(self.row, [self.guard, self.restored, edge((1, 5), 3)], SOURCE, False))
+
+    def test_use_sourced_binding_edges_are_ignored(self):
+        # Contract section 11: o@4 (use) -> x@2 (def) starts at the X bytes. It is neither an invalid edge nor a fabricated def.
+        binding = {'from': endpoint(2, 'use', 5, 6), 'to': endpoint(1, 'def', 0), 'confidence': 'exact', 'doubt': None}
+        self.assertEqual([], v.verify(self.row, [self.guard, self.restored, binding], SOURCE, False))
+        # On main it does not stand in for the fabricated def (and its target cannot satisfy a restoration or guard either).
+        self.assertTrue(v.verify(self.row, [self.guard, self.killed, binding], SOURCE, True))
+        self.assertEqual([], v.verify(self.row, [self.guard, self.killed, self.fabricated, binding], SOURCE, True))
+        # A use-sourced edge to a use is just as invisible.
+        odd = {'from': endpoint(2, 'use', 5, 6), 'to': endpoint(3, 'use', 0), 'confidence': 'exact', 'doubt': None}
+        self.assertEqual([], v.verify(self.row, [self.guard, self.restored, odd], SOURCE, False))
+        # It cannot supply the restoration or the guard that a row requires.
+        shadow = {'from': endpoint(1, 'use', 1), 'to': endpoint(3, 'use', 0), 'confidence': 'exact', 'doubt': None}
+        self.assertTrue(v.verify(self.row, [self.guard, shadow], SOURCE, False))
+        # Def -> def and unknown access kinds stay errors.
+        bad = copy.deepcopy(self.restored); bad['to']['access'] = 'def'
+        self.assertTrue(v.verify(self.row, [self.guard, self.restored, bad], SOURCE, False))
+        bad = copy.deepcopy(self.restored); bad['from']['access'] = 'other'
+        self.assertTrue(v.verify(self.row, [self.guard, self.restored, bad], SOURCE, False))
+
+    def test_expect_main_requires_an_overlapping_fabricated_def_edge(self):
+        # A def edge of the right path and line that does not overlap the token is no fabricated def on main.
+        near = edge((2, 8, 9), 3)
+        self.assertTrue(v.verify(self.row, [self.guard, self.killed, near], SOURCE, True))
+        self.assertEqual([], v.verify(self.row, [self.guard, self.killed, edge((2, 4, 7), 3)], SOURCE, True))
+        # Non-use (N) rows: the overlapping edge must lead to a later use of the path.
+        self.row['xread'][0]['use'] = False
+        self.assertEqual([], v.verify(self.row, [self.killed, edge((2, 4, 7), 3)], SOURCE, True))
+        self.assertTrue(v.verify(self.row, [self.killed, near], SOURCE, True))
 
 if __name__ == '__main__': unittest.main()

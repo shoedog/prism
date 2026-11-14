@@ -41,9 +41,9 @@ int s042(unsigned *base, int off, int v) { // @S042:O s042 @S042:D off @S042B:O 
     use(off); // @S042:U:exact:RED/x-read:deref_target_cast_offset
     return v;
 }
-int s043(int x) { // @S043:O s043 @S043:D x
-    *g43(x) = 1; // @S043:X x#1
-    use(x); // @S043:U:exact:RED/x-read:deref_target_call_int_argument
+int s043(int x) { // @S043:O s043 @S043:D x @S043C:O s043
+    *g43(x) = 1; // @S043:K @S043C:D x tok=x#1
+    use(x); // @S043:U:killed:PIN/pin:deref_target_call_int_argument_s11 @S043C:U:exact:PIN/pin:deref_target_call_int_argument_def_stays_s11
     return x;
 }
 int s043b(int *y) { // @S043B:O s043b @S043B:D y

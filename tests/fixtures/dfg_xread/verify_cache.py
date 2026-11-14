@@ -32,3 +32,32 @@ with tempfile.TemporaryDirectory(prefix='xread-cache-') as tmp:
     assert 'cache miss' not in warm_err and 'partial CPG cache hit' not in warm_err, 'warm run rebuilt'
     assert 'partial CPG cache hit' in partial_err, 'partial hit not observed'
 print('PASS T072: cold, full hit, partial hit; fixture edge arrays identical')
+
+# W054 (sol-t2): a cached result must equal a fresh build of its own source version. The READ version of the owner (`int n = o;`)
+# is edited into the UPDATE version (`int n = o++;`) under the same cache directory; the partial-hit result must equal a fresh
+# `--no-cache` build of the edited source, and the two versions must differ so that the edit is observable.
+READ_LINE = 'int n = o; // @W054:X o tok=o#1'
+with tempfile.TemporaryDirectory(prefix='xread-cache-') as tmp:
+    repo = Path(tmp) / 'repo'; repo.mkdir()
+    cache = Path(tmp) / 'cache'
+    source = (here / 'java/w54_cache_version_pair.java').read_text()
+    assert READ_LINE in source, 'W054 fixture changed'
+    target = repo / 'W54.java'
+    def run_java(use_cache):
+        env = dict(os.environ, PRISM_EDGES_BYTES='1')
+        flags = ['--cache-dir', str(cache)] if use_cache else ['--no-cache']
+        proc = subprocess.run([args.prism, 'nav', *flags, 'dfg-stats', '--repo', str(repo), '--edges'], capture_output=True, text=True, env=env)
+        if proc.returncode: raise RuntimeError(proc.stderr)
+        return [json.loads(line) for line in proc.stdout.splitlines() if line.strip()], proc.stderr
+    target.write_text(source)
+    read_cold, read_err = run_java(True)
+    assert 'cache miss' in read_err, 'W054 cold miss not observed'
+    read_fresh, _ = run_java(False)
+    assert read_cold == read_fresh, 'W054 cold cache result differs from a fresh build of the READ version'
+    target.write_text(source.replace(READ_LINE, 'int n = o++; // W054 update version'))
+    update_cached, update_err = run_java(True)
+    update_fresh, _ = run_java(False)
+    assert update_cached == update_fresh, 'W054 cached result differs from a fresh build of the UPDATE version'
+    assert update_cached != read_cold, 'W054 edit invisible: READ and UPDATE versions gave identical edges'
+    assert 'cache hit' not in update_err.replace('partial CPG cache hit', ''), 'W054 edited file was served from a full hit'
+print('PASS W054: edited source version rebuilt, equal to a fresh build, and different from the old version')

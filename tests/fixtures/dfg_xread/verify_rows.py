@@ -28,6 +28,18 @@ def label_matches(edge, label, kill=None):
 def matches(edges, row, line):
     return [e for e in edges if path_name(e['from']['path']) == row['path'] and path_name(e['to']['path']) == row['path'] and e['from']['line'] == row['def']['line'] and (row['def']['start_byte'] is None or e['from'].get('start_byte') == row['def']['start_byte']) and e['to']['line'] == line]
 
+def overlaps(edge, read):
+    """Contract section 11: an edge's from-span overlaps the token's bytes. Zero-width spans count when they sit inside the token."""
+    a = edge['from'].get('start_byte'); b = edge['from'].get('end_byte')
+    c, d = read['start_byte'], read['end_byte']
+    if a is None: return False
+    if b is None or b < a: b = a
+    return (a < d and c < b) or (a == b and c <= a < d)
+
+def fabricated_at(edges, row, read):
+    """Def-originating edges of the row's path on the read's line whose from-span overlaps the read token (section 11)."""
+    return [e for e in edges if path_name(e['from']['path']) == row['path'] and e['from']['line'] == read['line'] and overlaps(e, read)]
+
 def check_set(edges, label, kill=None):
     return not edges if label == 'absent' else bool(edges) and all(label_matches(e, label, kill) for e in edges)
 
@@ -49,8 +61,12 @@ def owner_contains(source, owner, line):
 def verify(row, edges, source, main):
     errors = []
     if not owner_contains(source, row['owner'], row['def']['line']): errors.append('def outside owner or owner ambiguous')
+    # Section 11: a Use->Def argument-binding edge (`from.access == "use"`) is legitimate, belongs to the parity class and is invisible
+    # to every check below; any other edge must be def -> use.
     for e in edges:
+        if e['from'].get('access') == 'use': continue
         if e['from'].get('access') != 'def' or e['to'].get('access') != 'use': errors.append('invalid access kinds'); break
+    edges = [e for e in edges if e['from'].get('access') == 'def']
     for read in row['xread'] + row['reads']:
         if read in row['reads'] or read.get('use'):
             # Two-state guard (contract section 9): the edge must exist in both states, with the label of the state under test.
@@ -61,7 +77,7 @@ def verify(row, edges, source, main):
         if target: errors.append('missing-def target present on main')
     elif main and row['tag'] == 'RED' and row['kind'] == 'x-read':
         for read in row['xread']:
-            fabricated = [e for e in edges if path_name(e['from']['path']) == row['path'] and e['from']['line'] == read['line'] and e['from'].get('start_byte') == read['start_byte']]
+            fabricated = fabricated_at(edges, row, read)
             if not fabricated or (not read.get('use') and not any(e['to']['line'] > read['line'] and path_name(e['to']['path']) == row['path'] for e in fabricated)): errors.append(f"fabricated def absent at line {read['line']}")
             main_label = row.get('main', 'killed')
             main_kill = row['kill_line'] if 'main' in row else read['line']
@@ -70,7 +86,7 @@ def verify(row, edges, source, main):
         errors.append('span assertions require the Rust span invariant test')
     else:
         for read in row['xread']:
-            if any(path_name(e['from']['path']) == row['path'] and e['from']['line'] == read['line'] and e['from'].get('start_byte') == read['start_byte'] for e in edges): errors.append(f"fabricated def remains at line {read['line']}")
+            if fabricated_at(edges, row, read): errors.append(f"fabricated def remains at line {read['line']}")
         if not check_set(target, row['expect'], row['kill_line']): errors.append('target edge mismatch')
     return errors
 
