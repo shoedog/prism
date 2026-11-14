@@ -1,5 +1,5 @@
 int t016(int o) { // @T016:O t016 @T016:D o
-    int a = o, b = o + 1; // @T016:X o#1
+    int a = o, b = o + 1; // @T016:X o tok=o#1
     return a + b + o; // @T016:U:exact:RED/x-read:first_declarator
 }
 int t027(int o, int *p) { // @T027:O t027
@@ -11,7 +11,7 @@ int t028(int o, int *p) { // @T028:O t028
     return o + *p; // @T028:U:exact:PIN/pin:store_proxy
 }
 int t029(int o) { // @T029:O t029 @T029:D o
-    int n = o; // @T029:X o#1
+    int n = o; // @T029:X o tok=o#1
     if (n) o = 4; // @T029:K
     return o + n; // @T029:U:killed:RED/x-read:real_later_kill
 }

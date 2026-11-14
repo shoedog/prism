@@ -10,7 +10,7 @@ int t041_counterpart(int o) {
     return g(o) + n;
 }
 int t054(int o) { // @T054:O t054 @T054:D o
-    for (int i = o; i < 3; i++) { // @T054:X o#1
+    for (int i = o; i < 3; i++) { // @T054:X o tok=o#1
         o += i;
     }
     return o; // @T054:U:exact:RED/x-read:for_initializer
@@ -22,7 +22,7 @@ int t054_counterpart(int o) {
     return o;
 }
 int t062(int *p) { // @T062:O t062 @T062:D p
-    int *u = p; // @T062:X p#1
+    int *u = p; // @T062:X p tok=p#1
     int n = *u;
     return *p + n; // @T062:U:exact:RED/x-read:pointer_alias
 }

@@ -7,3 +7,8 @@
 {"id": "T121", "tag": "PIN", "kind": "parity", "fixture": "t121.lua", "edges": "baseline/t121.edges.jsonl", "calls": "baseline/t121.calls.json"}
 {"id": "T122", "tag": "PIN", "kind": "parity", "fixture": "t122.sh", "edges": "baseline/t122.edges.jsonl", "calls": "baseline/t122.calls.json"}
 {"id": "T123", "tag": "PIN", "kind": "parity", "fixture": "t123.tf", "edges": "baseline/t123.edges.jsonl", "calls": "baseline/t123.calls.json"}
+{"id": "S184", "tag": "PIN", "kind": "parity", "fixture": "s184.go", "edges": "baseline/s184.edges.jsonl", "calls": "baseline/s184.calls.json"}
+{"id": "S187", "tag": "PIN", "kind": "parity", "fixture": "s187.rs", "edges": "baseline/s187.edges.jsonl", "calls": "baseline/s187.calls.json"}
+{"id": "S190", "tag": "PIN", "kind": "parity", "fixture": "s190.py", "edges": "baseline/s190.edges.jsonl", "calls": "baseline/s190.calls.json"}
+{"id": "S192", "tag": "PIN", "kind": "parity", "fixture": "s192.js", "edges": "baseline/s192.edges.jsonl", "calls": "baseline/s192.calls.json"}
+{"id": "S197", "tag": "PIN", "kind": "parity", "fixture": "s197.lua", "edges": "baseline/s197.edges.jsonl", "calls": "baseline/s197.calls.json"}

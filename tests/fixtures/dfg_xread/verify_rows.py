@@ -32,15 +32,18 @@ def check_set(edges, label, kill=None):
     return not edges if label == 'absent' else bool(edges) and all(label_matches(e, label, kill) for e in edges)
 
 def owner_contains(source, owner, line):
-    # Fail closed if the owner's header or its closing brace cannot be located.
+    # Fail closed if the owner's header or its closing brace cannot be located. The header names the owner and holds `{`;
+    # a K&R definition keeps its `{` on a later line (within two), and then the header line holds no `;`.
     lines = source.splitlines()
-    hits = [i for i, text in enumerate(lines) if re.search(r'\b' + re.escape(owner) + r'\s*\(', text.partition('//')[0]) and '{' in text.partition('//')[0]]
+    code = [text.partition('//')[0] for text in lines]
+    named = [i for i, text in enumerate(code) if re.search(r'\b' + re.escape(owner) + r'\s*\(', text)]
+    hits = [i for i in named if '{' in code[i]] or [i for i in named if ';' not in code[i] and any('{' in c for c in code[i + 1:i + 3])]
     if len(hits) != 1: return False
-    start = hits[0]; depth = 0
+    start = hits[0]; depth = 0; opened = False
     for i in range(start, len(lines)):
-        code = lines[i].partition('//')[0]
-        depth += code.count('{') - code.count('}')
-        if depth <= 0: return start + 1 <= line <= i + 1
+        depth += code[i].count('{') - code[i].count('}')
+        opened = opened or '{' in code[i]
+        if opened and depth <= 0: return start + 1 <= line <= i + 1
     return False
 
 def verify(row, edges, source, main):
@@ -50,7 +53,9 @@ def verify(row, edges, source, main):
         if e['from'].get('access') != 'def' or e['to'].get('access') != 'use': errors.append('invalid access kinds'); break
     for read in row['xread'] + row['reads']:
         if read in row['reads'] or read.get('use'):
-            if not check_set(matches(edges, row, read['line']), read.get('guard', 'exact')): errors.append(f"read guard at line {read['line']}")
+            # Two-state guard (contract section 9): the edge must exist in both states, with the label of the state under test.
+            label = (read['guard_main'] if main else read['guard_fixed']) if 'guard_main' in read else read.get('guard', 'exact')
+            if not check_set(matches(edges, row, read['line']), label, row['kill_line']): errors.append(f"read guard at line {read['line']}")
     target = matches(edges, row, row['use_line'])
     if main and row['tag'] == 'RED' and row['kind'] == 'missing-def':
         if target: errors.append('missing-def target present on main')

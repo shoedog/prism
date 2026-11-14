@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Generate edge obligations from end-of-line fixture markers."""
+import argparse
 import json
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -9,11 +12,46 @@ HERE = Path(__file__).resolve().parent
 MARK = re.compile(r'@(\w+):(O|D|X|N|R|K|U)(?=\s|:|$)')
 TOKEN = re.compile(r'(?<![A-Za-z0-9_]){}(?![A-Za-z0-9_])')
 
-def generate():
+GUARD_LABELS = 'exact|sameline|killed|cfg_incomplete|alias_unstable|call_nameonly'
+OPTION = re.compile(r'\s+(guard|guard_main|guard_fixed)=(' + GUARD_LABELS + r')(?=\s|$)')
+
+def twin_shaped(code, spell):
+    """A bare `= SPELL` initialiser or right-hand side (G24): the declared or assigned name aliases the read, so its
+    alias twin can coalesce with, and hide, a byte-keyed absence at the read."""
+    return re.search(r'(?<![=!<>+\-*/%&|^])=\s*[(&*]*\s*' + TOKEN.pattern.format(re.escape(spell)) + r'\s*\)*\s*[;,)]', code) is not None
+
+def hygiene(probe, fixture):
+    """Run `span_probe --owners` (tree-sitter facts of the product's own parser) and return (owners, statements)."""
+    if not probe: raise ValueError('G27 needs the compiled span probe: pass --probe PATH or set XREAD_SPAN_PROBE (see README)')
+    out = subprocess.run([probe, '--owners', str(fixture)], text=True, capture_output=True)
+    if out.returncode: raise ValueError(f'{fixture}: span probe failed: {out.stderr.strip()}')
+    owners, stmts = [], []
+    for line in out.stdout.splitlines():
+        kind, *nums = line.split('\t')
+        (owners if kind == 'owner' else stmts).append(tuple(int(n) for n in nums))
+    return owners, stmts
+
+def check_hygiene(fixture, rid, rec, owners, stmts, lines):
+    """G27: the owner of a row holds at least two statements and no parse error, and every read marker sits on the
+    first line of its innermost statement."""
+    inside = [o for o in owners if o[0] <= rec['def']['line'] <= o[1]]
+    if not inside: raise ValueError(f'{fixture}: G27 {rid}: no function holds the def line {rec["def"]["line"]}')
+    start, end, errors, count = min(inside, key=lambda o: o[1] - o[0])
+    if errors: raise ValueError(f'{fixture}: G27 {rid}: owner at lines {start}-{end} has {errors} parse error node(s)')
+    if count < 2: raise ValueError(f'{fixture}: G27 {rid}: owner at lines {start}-{end} holds {count} statement(s), needs at least 2')
+    for item in rec['xread'] + rec['reads']:
+        if item['start_byte'] is None: continue
+        around = [s for s in stmts if s[1] <= item['start_byte'] and item['end_byte'] <= s[2]]
+        if not around: raise ValueError(f'{fixture}:{item["line"]}: G27 {rid}: marker is not inside any statement')
+        first = min(around, key=lambda s: s[2] - s[1])[0]
+        if first != item['line']: raise ValueError(f'{fixture}:{item["line"]}: G27 {rid}: marker is not on its statement\'s first line ({first})')
+
+def generate(probe=None):
     rows = []
     for lang, ext in [('c', 'c'), ('cpp', 'cpp'), ('java', 'java')]:
         for fixture in sorted((HERE / lang).glob('*.' + ext)):
             source = fixture.read_text()
+            owners, stmts = hygiene(probe, fixture)
             records = {}
             offset = 0
             owner = None
@@ -46,9 +84,20 @@ def generate():
                         if label not in {'exact','sameline','killed','cfg_incomplete','alias_unstable','call_nameonly','absent'} or tag not in {'RED','GREEN','PIN'} or kind not in {'x-read','missing-def','guard','control','pin','span'}: raise ValueError(f'{fixture}:{line_no}: invalid U {rid}')
                         rec['uses'].append((line_no, label, tag, kind, why_parts[0], main_opts[0] if main_opts else None))
                     else:
-                        m = re.fullmatch(r'([^\s#]+)(?:\s+tok=(\S+?)(?:#(\d+))?|#(\d+))?(?:\s+guard=(exact|sameline|cfg_incomplete|alias_unstable|call_nameonly))?', arg)
+                        m = re.fullmatch(r'([^\s#]+)(?:\s+tok=(\S+?)(?:#(\d+))?|#(\d+))?((?:\s+guard(?:_main|_fixed)?=\w+)*)', arg)
                         if not m: raise ValueError(f'{fixture}:{line_no}: invalid {typ} {rid}: {arg}')
-                        path, spell, n1, n2, guard = m.groups()
+                        path, spell, n1, n2, opts = m.groups()
+                        explicit_tok = spell is not None
+                        options = {}
+                        pos = 0
+                        while pos < len(opts):
+                            om = OPTION.match(opts, pos)
+                            if not om: raise ValueError(f'{fixture}:{line_no}: invalid guard option {rid}: {opts.strip()}')
+                            if om.group(1) in options: raise ValueError(f'{fixture}:{line_no}: duplicate {om.group(1)} {rid}')
+                            options[om.group(1)] = om.group(2); pos = om.end()
+                        if options and typ not in ('X', 'R'): raise ValueError(f'{fixture}:{line_no}: guard options only on X/R {rid}')
+                        if ('guard_main' in options) != ('guard_fixed' in options): raise ValueError(f'{fixture}:{line_no}: guard_main and guard_fixed come as a pair {rid}')
+                        if 'guard' in options and 'guard_main' in options: raise ValueError(f'{fixture}:{line_no}: guard excludes guard_main/guard_fixed {rid}')
                         if rec.get('path', path) != path: raise ValueError(f'{fixture}:{line_no}: inconsistent path {rid}')
                         rec['path'] = path
                         occurrence = n1 or n2
@@ -71,14 +120,21 @@ def generate():
                             rec['def'] = {'line': line_no, 'start_byte': start}
                         else:
                             item = {'line': line_no, 'start_byte': start, 'end_byte': end}
-                            if guard: item['guard'] = guard
+                            item.update(options)
                             if typ in ('X','N'):
                                 item['use'] = typ == 'X'
                                 rec['xread'].append(item)
+                                rec.setdefault('twins', []).append((line_no, spell, explicit_tok, code))
                             else: rec['reads'].append(item)
                 offset += len(line.encode())
             for rid, rec in records.items():
                 if not rec.get('uses') or 'def' not in rec or not rec.get('owner') or 'path' not in rec: raise ValueError(f'{fixture}: incomplete row {rid}')
+                check_hygiene(fixture, rid, rec, owners, stmts, source.splitlines())
+                if 'kill_line' not in rec and any(v in ('killed',) for item in rec['xread'] + rec['reads'] for v in item.values()):
+                    raise ValueError(f'{fixture}: guard label killed needs a K marker for {rid}')
+                if any(kind == 'x-read' and tag == 'RED' for _, _, tag, kind, _, _ in rec['uses']):
+                    for line_no, spell, explicit_tok, code in rec.get('twins', []):
+                        if not explicit_tok and twin_shaped(code, spell): raise ValueError(f'{fixture}:{line_no}: G24 {rid}: twin-shaped line, pin the read with tok={spell}#k')
                 for line_no, label, tag, kind, why, main_label in rec['uses']:
                     if tag == 'RED' and kind not in ('missing-def', 'span') and not rec['xread']: raise ValueError(f'{fixture}: RED {rid} lacks X/N')
                     if label == 'killed' and 'kill_line' not in rec: raise ValueError(f'{fixture}: missing K for {rid}')
@@ -86,8 +142,10 @@ def generate():
     return rows
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--probe', default=os.environ.get('XREAD_SPAN_PROBE'), help='compiled span_probe.rs (default: $XREAD_SPAN_PROBE)')
     try:
-        rows = generate()
+        rows = generate(parser.parse_args().probe)
         (HERE / 'rows.jsonl').write_text(''.join(json.dumps(row, separators=(',', ':')) + '\n' for row in rows))
         print(f'{len(rows)} rows')
     except ValueError as exc:

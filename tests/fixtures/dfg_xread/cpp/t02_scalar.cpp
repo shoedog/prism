@@ -1,6 +1,6 @@
 int g(int);
 int t033(int o) { // @T033:O t033 @T033:D o
-    int n = o; // @T033:X o#1
+    int n = o; // @T033:X o tok=o#1
     return o + n; // @T033:U:exact:RED/x-read:scalar_initializer
 }
 int t033_counterpart(int o) {
@@ -32,7 +32,7 @@ int t036_counterpart(int o) {
     return o + n;
 }
 int t037(int o) { // @T037:O t037 @T037:D o
-    int n = (o, 1); // @T037:X o#1
+    int n = (o, 1); // @T037:X o tok=o#1
     return o + n; // @T037:U:exact:RED/x-read:scalar_initializer
 }
 int t037_counterpart(int o) {

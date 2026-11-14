@@ -58,4 +58,30 @@ class VerificationTests(unittest.TestCase):
         self.assertEqual([], v.verify(self.row, [edge((1, 1), 2, 'cfg_incomplete'), self.restored], SOURCE, True))
         self.assertTrue(v.verify(self.row, [self.guard, self.restored], SOURCE, True))
 
+    def test_owner_header_forms(self):
+        knr = 'int f(x)\n    int x;\n{\n  int n = x;\n  return n;\n}\nint g(int);\n'
+        self.assertTrue(v.owner_contains(knr, 'f', 4))
+        self.assertFalse(v.owner_contains(knr, 'f', 7))
+        self.assertFalse(v.owner_contains(knr, 'g', 4))
+        self.assertTrue(v.owner_contains(SOURCE, 'f', 2))
+        self.assertFalse(v.owner_contains(SOURCE, 'missing', 2))
+
+    def test_two_state_guard(self):
+        # Contract section 9: the guard edge must exist in both states; --expect-main reads guard_main, a normal run guard_fixed.
+        self.row['xread'][0].update(guard_main='sameline', guard_fixed='exact')
+        main_guard = edge((1, 1), 2, 'sameline')
+        self.assertEqual([], v.verify(self.row, [main_guard, self.killed, self.fabricated], SOURCE, True))
+        self.assertEqual([], v.verify(self.row, [self.guard, self.restored], SOURCE, False))
+        # The main label does not satisfy the fixed run, and the fixed label does not satisfy the main run.
+        self.assertTrue(v.verify(self.row, [main_guard, self.restored], SOURCE, False))
+        self.assertTrue(v.verify(self.row, [self.guard, self.killed, self.fabricated], SOURCE, True))
+        # A missing guard edge fails in both states (the edge must exist, not merely carry no wrong label).
+        self.assertTrue(v.verify(self.row, [self.killed, self.fabricated], SOURCE, True))
+        self.assertTrue(v.verify(self.row, [self.restored], SOURCE, False))
+        # A single-label guard keeps its one label in both states.
+        del self.row['xread'][0]['guard_main'], self.row['xread'][0]['guard_fixed']
+        self.row['xread'][0]['guard'] = 'sameline'
+        self.assertEqual([], v.verify(self.row, [main_guard, self.killed, self.fabricated], SOURCE, True))
+        self.assertEqual([], v.verify(self.row, [main_guard, self.restored], SOURCE, False))
+
 if __name__ == '__main__': unittest.main()

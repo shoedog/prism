@@ -6,7 +6,7 @@ class T04Forms {
     }
     static int t101() { // @T101:O t101
         int o = 1; // @T101:D o
-        for (int i = o; i < 3; i++) { // @T101:X o#1
+        for (int i = o; i < 3; i++) { // @T101:X o tok=o#1
             o += i;
         }
         return o; // @T101:U:exact:RED/x-read:for_initializer
@@ -33,7 +33,7 @@ class T04Forms {
     }
     static int t109() { // @T109:O t109
         int o = 1; // @T109:D o
-        int n = o; // @T109:X o#1
+        int n = o; // @T109:X o tok=o#1
         o = 4; // @T109:K
         return n + o; // @T109:U:killed:RED/x-read:real_later_kill
     }

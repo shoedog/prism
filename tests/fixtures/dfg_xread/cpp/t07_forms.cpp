@@ -1,14 +1,14 @@
 int t075(int o) { // @T075:O t075 @T075:D o
-    auto n = o; // @T075:X o#1
+    auto n = o; // @T075:X o tok=o#1
     return n + o; // @T075:U:exact:RED/x-read:auto_initializer
 }
 int t075_counterpart(int o) {
     int n; n = o;
     return n + o;
 }
-int t076(int o) {
-    int n(o);
-    return n + o;
+int t076(int o) { // @T076:O t076 @T076:D o
+    int n(o); // @T076:N o#1
+    return n + o; // @T076:U:exact:RED/x-read:vexing_parse_direct_init
 }
 int t076_counterpart(int o) {
     int n; n = o;

@@ -1,7 +1,7 @@
 class T02Scalar {
     static int t092() { // @T092:O t092
         int o = 1; // @T092:D o
-        var n = o; // @T092:X o#1
+        var n = o; // @T092:X o tok=o#1
         return n + o; // @T092:U:exact:RED/x-read:scalar_initializer
     }
     static int t092_counterpart() {
@@ -21,7 +21,7 @@ class T02Scalar {
     }
     static int t103() { // @T103:O t103
         int o = 1; // @T103:D o
-        final int n = o; // @T103:X o#1
+        final int n = o; // @T103:X o tok=o#1
         return n + o; // @T103:U:exact:RED/x-read:scalar_initializer
     }
     static int t103_counterpart() {
@@ -31,7 +31,7 @@ class T02Scalar {
     }
     static int t113() { // @T113:O t113
         int o = 1; // @T113:D o
-        @Deprecated int n = o; // @T113:X o#1
+        @Deprecated int n = o; // @T113:X o tok=o#1
         return n + o; // @T113:U:exact:RED/x-read:scalar_initializer
     }
     static int t113_counterpart() {

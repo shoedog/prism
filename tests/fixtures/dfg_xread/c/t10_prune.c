@@ -1,5 +1,5 @@
 int t030(int o) { // @T030:O t030 @T030:D o
-    int n = o; // @T030:X o#1
+    int n = o; // @T030:X o tok=o#1
     return o + n; // @T030:U:exact:RED/x-read:prune_surviving_pair
 }
 int t030_counterpart(int o) {

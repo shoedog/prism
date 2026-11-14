@@ -8,3 +8,15 @@
 {"case": "java/t05_scope", "line": 28, "start_byte": 919, "end_byte": 923, "path_text": "Math", "id": "T107A"}
 {"case": "java/t05_scope", "line": 28, "start_byte": 925, "end_byte": 928, "path_text": "abs", "id": "T107B"}
 {"case": "java/t05_scope", "line": 33, "start_byte": 1108, "end_byte": 1111, "path_text": "int", "id": "T108A"}
+{"case": "c/s01_operands", "line": 5, "start_byte": 111, "end_byte": 114, "path_text": "use", "id": "S005span"}
+{"case": "c/s01_operands", "line": 23, "start_byte": 907, "end_byte": 910, "path_text": "g76", "id": "S076span"}
+{"case": "c/s04_forms", "line": 19, "start_byte": 589, "end_byte": 590, "path_text": "g", "id": "S064span_member"}
+{"case": "c/s04_forms", "line": 19, "start_byte": 584, "end_byte": 587, "path_text": "S64", "id": "S064span_type"}
+{"case": "c/s04_forms", "line": 25, "start_byte": 741, "end_byte": 743, "path_text": "EA", "id": "S065span_enum"}
+{"case": "c/s04_forms", "line": 25, "start_byte": 746, "end_byte": 750, "path_text": "MAXV", "id": "S065span_macro"}
+{"case": "c/s04_forms", "line": 37, "start_byte": 983, "end_byte": 984, "path_text": "o", "id": "S068span"}
+{"case": "c/s04_forms", "line": 64, "start_byte": 1850, "end_byte": 1856, "path_text": "malloc", "id": "S073span"}
+{"case": "cpp/s01_expressions", "line": 51, "start_byte": 2074, "end_byte": 2085, "path_text": "static_cast", "id": "S132span"}
+{"case": "cpp/s01_expressions", "line": 58, "start_byte": 2363, "end_byte": 2366, "path_text": "idt", "id": "S133span"}
+{"case": "cpp/s01_expressions", "line": 63, "start_byte": 2547, "end_byte": 2556, "path_text": "to_string", "id": "S134span"}
+{"case": "cpp/s01_expressions", "line": 69, "start_byte": 2747, "end_byte": 2748, "path_text": "k", "id": "S138span"}

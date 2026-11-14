@@ -39,7 +39,8 @@ class T05Scope {
         return o + n;
     }
     static int t111(int o) { // @T111:O t111 @T111:D o
-        return o; // @T111:U:absent:PIN/pin:java_parameter
+        int k = 2;
+        return o + k; // @T111:U:absent:PIN/pin:java_parameter
     }
     static int t112() { // @T112:O t112
         try { throw new RuntimeException(); } catch (RuntimeException e) { // @T112:D e

@@ -38,7 +38,9 @@ def main():
             if args.capture:
                 for key, data in zip(('edges','calls'), actual):
                     path = HERE / row[key]
-                    if path.exists(): raise RuntimeError(f'refusing to overwrite {path}')
+                    if path.exists():
+                        if path.read_bytes() != data: raise RuntimeError(f'refusing to overwrite {path}')
+                        continue
                     path.write_bytes(data)
             ok = all(data == (HERE / row[key]).read_bytes() for key, data in zip(('edges','calls'), actual))
             if not ok: raise RuntimeError('output differs from frozen receipt')
