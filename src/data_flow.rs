@@ -9,6 +9,10 @@ use crate::ast::ParsedFile;
 use crate::cpg::{FlowConfidence, RdFileStats};
 use std::collections::{BTreeMap, BTreeSet};
 mod build;
+/// Survey-only #818 arm: true when any PRISM_XREAD_SURVEY_* env is set (callers bypass caches).
+pub(crate) fn xread_survey_active() -> bool {
+    build::xread_survey_active()
+}
 mod compact;
 mod queries;
 mod storage;

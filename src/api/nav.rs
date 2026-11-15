@@ -24,7 +24,7 @@ pub fn nav_session(repo: &Path, opts: &NavOptions) -> Result<NavigationSession> 
     }
     crate::build_pool::install(|| {
         let repo = Arc::new(crate::repo_loader::load_repo(repo)?);
-        let index = if opts.no_cache {
+        let index = if opts.no_cache || crate::data_flow::xread_survey_active() {
             NavigationIndex::build(&repo)
         } else {
             match opts.cache_dir.as_deref() {

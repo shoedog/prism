@@ -124,6 +124,7 @@ impl Producer {
             // Also tracks destructuring: `const { name } = obj` → name resolves to obj.name.
             let mut lvalue_spans =
                 parsed.assignment_lvalue_spans_on_lines(&func_node, &all_lines);
+            super::xread_survey::apply(file_path, parsed.language, (func_node.start_byte(), func_node.end_byte()), (start, end), &mut lvalue_spans); // survey-only #818 arm
             let mut nested_write_spans = Vec::new();
             if synthetic {
                 lvalue_spans.retain(|span| {

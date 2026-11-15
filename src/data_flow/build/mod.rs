@@ -9,6 +9,8 @@ use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 mod alias_occurrence;
 mod aliases;
+mod xread_survey;
+pub(super) use xread_survey::active as xread_survey_active;
 #[cfg(test)]
 mod arrow_body_cap_tests;
 #[cfg(test)]

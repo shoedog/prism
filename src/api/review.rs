@@ -221,7 +221,7 @@ pub fn build_context<'a>(
         // With --cache-dir, attempt to load from cache first.
         // With --scoped-cpg, only process diff-changed files + direct callers/callees.
         let mut ctx = {
-            let use_cache = opts.cache_dir.is_some() && !opts.no_cache && !opts.scoped_cpg;
+            let use_cache = opts.cache_dir.is_some() && !opts.no_cache && !opts.scoped_cpg && !crate::data_flow::xread_survey_active();
             let file_hashes = if use_cache {
                 Some(cpg_cache::compute_file_hashes(&inputs.sources))
             } else {
