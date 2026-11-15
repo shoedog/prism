@@ -101,9 +101,16 @@ struct Emit {
 
 impl Emit {
     fn occ(&mut self, n: Node, src: &str, label: &str, role: &str, rule: &str, extra: &str) {
+        // Assertion condition and detail expressions run only with assertions enabled.
+        // Stop at callable/class boundaries: a lambda body inside an assertion has
+        // its own execution context, even though its creation is conditional.
+        let assertion = label == "WRITE" && ancestors(n).iter()
+            .take_while(|a| !matches!(a.kind(), "lambda_expression" | "method_declaration" | "constructor_declaration" | "class_body"))
+            .any(|a| a.kind() == "assert_statement");
+        let sub = if assertion { ",\"sub\":\"assert-conditional\"" } else { "" };
         self.lines.push(format!(
-            "{{\"start\":{},\"end\":{},\"text\":{},\"label\":\"{}\",\"role\":\"{}\",\"basis\":\"java-rule:{}\"{}}}",
-            n.start_byte(), n.end_byte(), esc(text(n, src)), label, role, rule, extra
+            "{{\"start\":{},\"end\":{},\"text\":{},\"label\":\"{}\",\"role\":\"{}\",\"basis\":\"java-rule:{}\"{}{}}}",
+            n.start_byte(), n.end_byte(), esc(text(n, src)), label, role, rule, extra, sub
         ));
     }
 }

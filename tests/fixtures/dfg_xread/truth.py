@@ -32,20 +32,26 @@ import sys
 from pathlib import Path
 
 from truth_clang import CClassifier, clang_ast
+from truth_hidden import merge_hidden, recover_hidden
 from truth_lex import KEYWORDS, lex_kind, lex_ranges, lexical_token, tokens
 
 def label_c(path):
     src = Path(path).read_bytes()
     cl = CClassifier(src, path)
-    cl.run(clang_ast(path))
+    chunks = clang_ast(path)
+    cl.run(chunks)
     ranges = lex_ranges(src)
     occs = dedupe(cl.occs, ranges)
+    occs = dedupe(merge_hidden(occs, recover_hidden(src, path, chunks, occs)), ranges)
     covered = {(o['start'], o['end']) for o in occs}
     # a second pass with every `#ifdef`/`#ifndef`/`#if defined` name defined labels the branches the first pass skipped
     names = sorted(set(re.findall(rb'#\s*(?:ifdef|ifndef|elif\s+defined\s*\(?|if\s+defined\s*\(?)\s*([A-Za-z_][A-Za-z0-9_]*)', src)))
     if names:
         cl2 = CClassifier(src, path)
-        cl2.run(clang_ast(path, [n.decode() for n in names]))
+        defines = [n.decode() for n in names]
+        chunks2 = clang_ast(path, defines)
+        cl2.run(chunks2, defines)
+        cl2.occs = merge_hidden(cl2.occs, recover_hidden(src, path, chunks2, cl2.occs, defines))
         for o in dedupe(cl2.occs, ranges):
             if (o['start'], o['end']) not in covered:
                 o['basis'] += '+D' + ','.join(n.decode() for n in names)

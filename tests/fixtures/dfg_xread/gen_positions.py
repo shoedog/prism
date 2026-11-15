@@ -153,6 +153,13 @@ def pick_truth(found):
     return first, len(labels) > 1
 
 
+def truth_subrole(occ):
+    """Preserve conditional/read-write subroles as well as UNEVAL's inner label."""
+    if occ.get('uneval'):
+        return f"{occ['uneval']}:{occ.get('inner')}"
+    return occ.get('sub')
+
+
 # ------------------------------------------------------------------ main
 
 MANUAL = defaultdict(list)
@@ -186,8 +193,8 @@ def build(bins):
                 if found:
                     t, conflict = pick_truth(found)
                     tr = dict(truth=t['label'], role=t['role'], basis=t['basis'])
-                    if t.get('uneval'):
-                        tr['sub'] = f"{t['uneval']}:{t.get('inner')}"
+                    if truth_subrole(t):
+                        tr['sub'] = truth_subrole(t)
                     if t.get('detail'):
                         tr['detail'] = t['detail']
                     if conflict:
@@ -250,8 +257,8 @@ def build(bins):
                 if o.get('range_only') or not (start <= o['start'] and o['end'] <= end):
                     continue
                 c = dict(text=o['text'], start=o['start'], end=o['end'], truth=o['label'], role=o['role'])
-                if o.get('uneval'):
-                    c['sub'] = f"{o['uneval']}:{o.get('inner')}"
+                if truth_subrole(o):
+                    c['sub'] = truth_subrole(o)
                 covered.append(c)
             present = any((s, e, pth) == (start, end, sr['path_text']) for s, e, pth in spans)
             positions[key] = dict(fixture=f, lang=lang, kind='span', line=sr['line'], start=start, end=end,

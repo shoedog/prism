@@ -4,14 +4,22 @@ import json
 import re
 import subprocess
 
-from truth_lex import lex_kind
+from truth_lex import lex_kind, lex_ranges
 
 ASSIGN_OPS = {'=', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<=', '>>='}
 
 # ---------------------------------------------------------------- clang JSON, filtered to the fixture's own top-level declarations
 
 def clang_ast(path, defines=()):
-    lang_args = ['-std=c++17'] if path.endswith('.cpp') else ['-x', 'c']
+    # Constraints and requires-expressions are C++20 syntax. In C++17 clang
+    # recovers by dropping entire constrained function bodies, including stores.
+    with open(path, 'rb') as source:
+        src = source.read()
+    masked = bytearray(src)
+    for s, e, _ in lex_ranges(src):
+        masked[s:e] = b' ' * (e-s)
+    modern = re.search(rb'\b(concept|requires)\b', masked)
+    lang_args = ['-std=c++20' if modern else '-std=c++17'] if path.endswith('.cpp') else ['-x', 'c']
     lang_args += [f'-D{d}=1' for d in defines]
     proc = subprocess.Popen(['clang', *lang_args, '-fsyntax-only', '-Wno-everything', '-Xclang', '-ast-dump=json', path],
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1 << 20)
@@ -133,9 +141,10 @@ def is_const_method(sig):
 
 
 class CClassifier:
-    def __init__(self, src, path):
+    def __init__(self, src, path, recovering=False):
         self.src = src
         self.path = path
+        self.recovering = recovering
         self.occs = []          # raw occurrences (before dedupe)
         self.var_names = set()
         self.lambda_modes = []  # stack of {decl id: 'copy'|'ref'}
@@ -171,7 +180,20 @@ class CClassifier:
         return b, b + len(name)
 
     # -- walk
-    def run(self, chunks):
+    def run(self, chunks, defines=()):
+        from truth_const import constant_conditions
+        self.constant_values = constant_conditions(self.src, self.path, chunks, defines)
+        self.polymorphic = set()
+        def records(n, scope=()):
+            if (n.get('definitionData') or {}).get('isPolymorphic'):
+                self.polymorphic.add(n.get('name'))
+                self.polymorphic.add('::'.join((*scope, n.get('name', ''))))
+            if n.get('kind') in ('NamespaceDecl', 'CXXRecordDecl') and n.get('name'):
+                scope = (*scope, n['name'])
+            for ch in n.get('inner', []):
+                records(ch, scope)
+        for ch in chunks:
+            records(ch)
         for ch in chunks:
             self.walk(ch, [])
 
@@ -187,7 +209,13 @@ class CClassifier:
         elif kind == 'MemberExpr':
             self.member(node, stack)
         elif kind in ('VarDecl', 'ParmVarDecl', 'BindingDecl'):
+            before = len(self.occs)
             self.declaration(node, stack)
+            uneval = self.unevaluated(stack)
+            if uneval and kind != 'ParmVarDecl':
+                for o in self.occs[before:]:
+                    o.update(inner=o['label'], label='UNEVAL', role='uneval-operand',
+                             uneval=uneval, basis=f'clang:{uneval}')
         for child in node.get('inner', []):
             if kind == 'LambdaExpr' and child.get('kind') == 'CXXRecordDecl':
                 continue  # the implicit closure class repeats the body
@@ -291,8 +319,10 @@ class CClassifier:
         if detail in ('method-object', 'const-method-object'):
             role = 'callee-object'
         scan = self.unevaluated(stack)
-        uneval = (scan or 'unevaluated') if node.get('nonOdrUseReason') == 'unevaluated' else (scan if scan == '_Generic-unselected' else None)
+        uneval = scan or ('unevaluated' if node.get('nonOdrUseReason') == 'unevaluated' else None)
         extra = {'detail': detail}
+        if detail == 'asm-read-write':
+            extra['sub'] = 'read-write'
         if uneval:
             extra['inner'] = label
             label = 'UNEVAL'
@@ -395,6 +425,13 @@ class CClassifier:
             if pk == 'UnaryOperator':
                 op = parent.get('opcode')
                 if op == '&':
+                    # *(&object) designates object, including through parentheses.
+                    j = i - 2
+                    while j >= 0 and stack[j].get('kind') == 'ParenExpr':
+                        j -= 1
+                    if self.recovering and j >= 0 and stack[j].get('kind') == 'UnaryOperator' and stack[j].get('opcode') == '*':
+                        i = j
+                        continue
                     return 'ESCAPE', 'address-of'
                 if op in ('++', '--'):
                     return 'WRITE', 'update'
@@ -408,6 +445,26 @@ class CClassifier:
                 return 'READ', f"binary:{parent.get('opcode')}"
             if pk == 'CXXOperatorCallExpr':
                 return self.operator_call(parent, idx, partial)
+            if pk == 'GCCAsmStmt':
+                b = loc_off(parent.get('range', {}).get('begin', {}))
+                e = loc_off(parent.get('range', {}).get('end', {}), True)
+                target = loc_off(node.get('range', {}).get('begin', {}))
+                if b is not None and e is not None and target is not None:
+                    for m in re.finditer(rb'"([^"\\]*(?:\\.[^"\\]*)*)"\s*\(', self.src[b:e]):
+                        # The last constraint preceding this operand is its own;
+                        # input constraints lack the output '=' / '+' modifier.
+                        start = b + m.end()
+                        depth, end = 1, start
+                        while end < e and depth:
+                            depth += (self.src[end:end+1] == b'(') - (self.src[end:end+1] == b')')
+                            end += 1
+                        if start <= target < end:
+                            constraint = m.group(1)
+                            if b'+' in constraint:
+                                return 'WRITE', 'asm-read-write'
+                            if b'=' in constraint:
+                                return 'WRITE', 'asm-output'
+                return 'READ', 'asm-input'
             if pk in CALLS:
                 return self.call_arg(parent, idx, stack, i)
             if pk == 'LambdaExpr':
@@ -488,11 +545,19 @@ class CClassifier:
             n = stack[i]
             k = n.get('kind')
             if k == 'UnaryExprOrTypeTraitExpr':
-                if n.get('argType'):
+                if n.get('argType') and n.get('name') == 'sizeof':
                     continue  # type operand: a VLA bound inside is evaluated
+                operand = (n.get('inner') or [{}])[0]
+                t = (operand.get('type') or {}).get('desugaredQualType', qt(operand))
+                if n.get('name') == 'sizeof' and '(*' not in t and re.search(r'\[(?!\d+\])[^\]]+\]', t):
+                    continue  # an expression of VLA type has a runtime size
                 return 'sizeof-or-alignof'
             if k == 'CXXTypeidExpr':
                 operand = (n.get('inner') or [{}])[0]
+                t = (operand.get('type') or {}).get('desugaredQualType', qt(operand))
+                t = re.sub(r'\b(const|volatile|struct|class)\b|[&]', '', t).strip()
+                if operand.get('valueCategory') != 'prvalue' and t in self.polymorphic:
+                    continue
                 return 'typeid-prvalue' if operand.get('valueCategory') == 'prvalue' else 'typeid-glvalue'
             if k == 'CXXNoexceptExpr':
                 return 'noexcept'
@@ -503,7 +568,20 @@ class CClassifier:
                     return '_Generic-controlling'
             if k is None and 'associationKind' in n and not n.get('selected'):
                 return '_Generic-unselected'
-            if k in ('LambdaExpr', 'FunctionDecl', 'CXXMethodDecl'):
+            if k == 'RequiresExpr':
+                return 'requires'
+            if k in ('ConditionalOperator', 'ChooseExpr'):
+                inner = n.get('inner', [])
+                value = self.constant_values.get(n.get('id')) if k == 'ConditionalOperator' else integer_constant(inner[0]) if inner else None
+                if value is not None and len(inner) == 3 and stack[i+1] is inner[2 if value else 1]:
+                    return 'constant-unselected' if k == 'ConditionalOperator' else 'choose-unselected'
+            if k == 'CallExpr':
+                callee = (n.get('inner') or [{}])[0]
+                while callee.get('inner'):
+                    callee = callee['inner'][0]
+                if (callee.get('referencedDecl') or {}).get('name') == '__builtin_constant_p' and stack[i+1] is not n['inner'][0]:
+                    return 'builtin-constant-p'
+            if k in ('FunctionDecl', 'CXXMethodDecl'):
                 return None
         return None
 
@@ -534,6 +612,8 @@ class CClassifier:
                 if (callee.get('referencedDecl') or {}).get('name') == 'operator=' and len(n['inner']) > 1 and n['inner'][1] is child:
                     in_lhs = (i, n)
         parent = stack[-2] if len(stack) > 1 else {}
+        if detail.startswith('asm-'):
+            return 'asm-output' if label == 'WRITE' else 'expr-operand'
         if label == 'WRITE':
             if detail.startswith('assign'):
                 if in_init:
@@ -612,3 +692,14 @@ class CClassifier:
             if p.get('kind') in ('CallExpr', 'CXXMemberCallExpr', 'CXXOperatorCallExpr'):
                 return 'call-arg'
         return 'expr-operand'
+
+
+def integer_constant(n):
+    """Read a constant already evaluated by clang; never emulate C arithmetic."""
+    k = n.get('kind')
+    if k in ('IntegerLiteral', 'CharacterLiteral', 'CXXBoolLiteralExpr', 'ConstantExpr') and 'value' in n:
+        try:
+            return int(n['value'])
+        except (TypeError, ValueError):
+            return None
+    return None
