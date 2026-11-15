@@ -87,7 +87,7 @@ def verify(row, edges, source, main):
     else:
         for read in row['xread']:
             if fabricated_at(edges, row, read): errors.append(f"fabricated def remains at line {read['line']}")
-        if not check_set(target, row['expect'], row['kill_line']): errors.append('target edge mismatch')
+        if not check_set(target, row.get('expect', row.get('expect_provisional')), row['kill_line']): errors.append('target edge mismatch')
     return errors
 
 def main():
@@ -96,12 +96,13 @@ def main():
     parser.add_argument('--rows', required=True)
     parser.add_argument('--expect-main', action='store_true')
     parser.add_argument('--span-rows', default=str(HERE / 'span_rows.jsonl'))
+    parser.add_argument('--strict-provisional', action='store_true', help='count a failing provisional row (a generated post-fix label) as a failure')
     parser.add_argument('--span-probe', help='compiled span_probe.rs linked to the tested Prism library')
     args = parser.parse_args()
     rows = [json.loads(line) for line in Path(args.rows).read_text().splitlines() if line.strip()]
     groups = defaultdict(list)
     for row in rows: groups[(row['lang'], row['case'])].append(row)
-    passed = failed = 0
+    passed = failed = prov_passed = prov_failed = 0
     for (lang, case), group in sorted(groups.items()):
         fixture = HERE / lang / (case + '.' + EXT[lang])
         source = fixture.read_text()
@@ -118,10 +119,15 @@ def main():
             failed += len(group); continue
         for row in group:
             errors = verify(row, edges, source, args.expect_main)
+            # layer 2: after a fix only the anchors are gating; a row with a generated `expect_provisional` is reported, not counted,
+            # unless --strict-provisional. On main every row is a measured fact and gates.
+            provisional = 'expect_provisional' in row and not args.expect_main and not args.strict_provisional
             if errors:
-                failed += 1; print(f"FAIL {row['id']}: {'; '.join(errors)}")
+                if provisional: prov_failed += 1; print(f"PROV-FAIL {row['id']}: {'; '.join(errors)}")
+                else: failed += 1; print(f"FAIL {row['id']}: {'; '.join(errors)}")
             else:
-                passed += 1; print(f"PASS {row['id']}")
+                if provisional: prov_passed += 1; print(f"PROV-PASS {row['id']}")
+                else: passed += 1; print(f"PASS {row['id']}")
     span_rows = [json.loads(line) for line in Path(args.span_rows).read_text().splitlines() if line.strip()]
     span_groups = defaultdict(list)
     for row in span_rows: span_groups[row['case']].append(row)
@@ -147,7 +153,7 @@ def main():
             ok = (key in spans) == args.expect_main
             if ok: passed += 1; print(f"PASS {row.get('id', case)}")
             else: failed += 1; print(f"FAIL {row.get('id', case)}: unexpected span presence")
-    print(f'{passed} passed, {failed} failed')
+    print(f'{passed} passed, {failed} failed' + (f'; provisional (not gating): {prov_passed} pass, {prov_failed} fail' if prov_passed or prov_failed else ''))
     return 0 if rows and not failed else 1
 
 if __name__ == '__main__': sys.exit(main())

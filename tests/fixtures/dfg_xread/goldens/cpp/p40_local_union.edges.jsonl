@@ -1,0 +1,2 @@
+{"from":{"file":"p40_local_union.cpp","line":2,"path":{"base":"c","fields":[]},"access":"def","start_byte":26,"end_byte":27},"to":{"file":"p40_local_union.cpp","line":4,"path":{"base":"c","fields":[]},"access":"use","start_byte":89,"end_byte":90},"confidence":"exact","doubt":null}
+{"from":{"file":"p40_local_union.cpp","line":4,"path":{"base":"c","fields":[]},"access":"def","start_byte":85,"end_byte":86},"to":{"file":"p40_local_union.cpp","line":2,"path":{"base":"c","fields":[]},"access":"use","start_byte":15,"end_byte":15},"confidence":"nameonly","doubt":"cfg_incomplete"}

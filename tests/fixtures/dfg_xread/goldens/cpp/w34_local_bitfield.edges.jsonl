@@ -1,0 +1,1 @@
+{"from":{"file":"w34_local_bitfield.cpp","line":1,"path":{"base":"o","fields":[]},"access":"def","start_byte":10,"end_byte":11},"to":{"file":"w34_local_bitfield.cpp","line":4,"path":{"base":"o","fields":[]},"access":"use","start_byte":94,"end_byte":95},"confidence":"exact","doubt":null}

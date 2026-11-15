@@ -46,6 +46,27 @@ def check_hygiene(fixture, rid, rec, owners, stmts, lines):
         first = min(around, key=lambda s: s[2] - s[1])[0]
         if first != item['line']: raise ValueError(f'{fixture}:{item["line"]}: G27 {rid}: marker is not on its statement\'s first line ({first})')
 
+def apply_anchors(rows):
+    """Layer 2: the anchors of anchors.json keep their hand-asserted `expect`; every other row's `expect` (a label predicted after the
+    fix) becomes the generated, provisional `expect_provisional`. An anchor whose regenerated expect, kill_line or main label differs
+    from the frozen decision is refused, so a marker edit can never re-bless it."""
+    frozen = HERE / 'anchors.json'
+    # a copy of this script alone (test_gen_rows.py) has no anchors.json; verify_anchors.py fails closed on the real directory
+    anchors = {a['id']: a for a in json.loads(frozen.read_text())['anchors']} if frozen.exists() else {}
+    ids = {r['id'] for r in rows}
+    missing = sorted(set(anchors) - ids)
+    if missing: raise ValueError(f'anchors without a row: {missing}')
+    for row in rows:
+        a = anchors.get(row['id'])
+        if a is None:
+            row['expect_provisional'] = row.pop('expect')
+            continue
+        for key in ('expect', 'kill_line', 'path', 'use_line'):
+            if row.get(key) != a[key]: raise ValueError(f"anchor {row['id']} drifted: {key} is {row.get(key)!r}, anchors.json freezes {a[key]!r}")
+        if row.get('main') != a.get('main'): raise ValueError(f"anchor {row['id']} drifted: main is {row.get('main')!r}, anchors.json freezes {a.get('main')!r}")
+        row['anchor'] = True
+    return rows
+
 def generate(probe=None):
     rows = []
     for lang, ext in [('c', 'c'), ('cpp', 'cpp'), ('java', 'java')]:
@@ -139,7 +160,7 @@ def generate(probe=None):
                     if tag == 'RED' and kind not in ('missing-def', 'span') and not rec['xread']: raise ValueError(f'{fixture}: RED {rid} lacks X/N')
                     if label == 'killed' and 'kill_line' not in rec: raise ValueError(f'{fixture}: missing K for {rid}')
                     rows.append({'lang': lang, 'case': fixture.stem, 'id': rid, 'tag': tag, 'kind': kind, 'path': rec['path'], 'def': rec['def'], 'use_line': line_no, 'expect': label, 'kill_line': rec.get('kill_line'), 'xread': rec['xread'], 'reads': rec['reads'], 'owner': rec['owner'], 'why': why, **({'main': main_label} if main_label else {})})
-    return rows
+    return apply_anchors(rows)
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()

@@ -1,82 +1,205 @@
-# X-READ matrix
+# X-READ matrix (#818)
 
-The `c`, `cpp`, and `java` directories contain small topic fixtures. `t` marks the first writer's (Terra's) rows, `s` the second writer's, `p` and `w` the third writer's rows for the tier-2 scenarios P01-P42 (Opus, probed on main) and W001-W054 (sol, each probed here before its row was written). Each edge fixture is copied alone to a temporary repository. The `O`, `D`, `X`, `N`, `R`, `K`, and `U` markers mean owner, real def, defective read, defective non-use, required read, kill line, and expected use respectively. `tok=` names a source spelling; `#k` selects its whole-token occurrence. Bytes are UTF-8 offsets from the start of the source file. `guard=LABEL` on X/R states a non-default read-guard label. `guard_main=LABEL guard_fixed=LABEL` (contract section 9, always as a pair, never with `guard=`) states a read guard whose label changes when the fabricated def goes, typically `sameline` on main and `exact` after the fix; the guard edge must exist in both states, `--expect-main` checks `guard_main` and a normal run `guard_fixed` (label `killed` needs the row's K marker). `main=LABEL` after the U reason states a reasoned base restoration exception; a killed exception uses the K line. The generator scans fixtures of every prefix and enforces the section 10 fixture rules, with the tree-sitter facts of the span probe (`span_probe --owners`): G27 (the owner of a row holds at least two statements and no parse error, and every X/N/R marker sits on the first line of its innermost statement) and G24 (an X/N marker of a RED x-read row on a twin-shaped line, one with a bare `= SPELL` right-hand side, must name its token with `tok=`). So build the probe first and pass it to the generator.
+Tests for the X-READ defect: a C, C++ or Java declaration's initialiser is walked as if it were an assignment target, so every
+plain-identifier read in it (operand, callee, argument, literal content, prototype parameter name) gets a fabricated def span. The
+fabricated def gives an `exact` read-to-read edge, kills the real def, and draws a backward `cfg_incomplete` edge (contract section 0).
+The tests judge a fix; they do not contain one. Nothing here changes `src/`.
+
+The form follows the owner-adopted layered design (`test-design/fable-consult.md` section 4, `DECISIONS.md` of the evidence repo).
+Layers 1 and 2 are here. Layers 0 (census, `inventory/cells/` of the evidence repo), 3 (corpus span diff, locality, causal attribution,
+corpus parity, consumers) and 4 (wrong-design sensitivity) are separate.
+
+| layer | what | where | gating |
+|---|---|---|---|
+| 1 position rows | one row per marked token: cell key, main's span state (MEASURED), truth label (clang or the Java rule), policy lookup key; RED/GREEN/PIN/QUARANTINED are DERIVED | `positions.jsonl`, `policy.json`, `positions_expected.json`, Rust test `tests/ast/xread_positions_test.rs` | main span state, derived counts, policy completeness; the post-fix mode is wired and OFF (`#[ignore]`) |
+| 2 edge goldens | the complete `dfg-stats --edges` output with bytes, per fixture, on main | `goldens/`, `goldens.py` | any edge that moves |
+| 2 anchors | 41 hand-asserted edge assertions that cannot be re-blessed | `anchors.json` (32 rows), `anchors_issue.jsonl` (the issue's three effects, per language) | `verify_anchors.py` |
+| 2 edge rows | 335 marker-derived edge rows; every `expect` outside the anchors is a generated `expect_provisional` | `rows.jsonl`, `gen_rows.py`, `verify_rows.py` | on main every row is a measured fact; after a fix only anchors gate (`--strict-provisional` counts the rest) |
+| smoke | cache, downstream, parity, span observation | `verify_cache.py`, `verify_downstream.py`, `verify_parity.py`, `span_rows.jsonl` | as before |
+
+## Position rows, truth and policy
+
+A **truth label** says what the language does at a token, independent of Prism and of the contract: WRITE, READ, ESCAPE (a later or
+indirect write becomes possible), UNEVAL (unevaluated operand), NONVAR (literal or comment content, function and member names, type
+tokens, prototype parameters, a declaration with no initialiser). `truth.py` (with `truth_clang.py`, `truth_lex.py`) takes C and C++
+from `clang -Xclang -ast-dump=json` (every occurrence with byte offsets; `nonOdrUseReason: unevaluated` decides UNEVAL; a second pass
+with every `#ifdef` name defined labels skipped branches), tokens the dump hides (VLA bounds, `typeof`/`decltype` operands, K&R
+parameter lists) lexically, and Java from `truth_java.rs`, a syntactic rule (javac's effectively-final rule makes every local write
+syntactic). Each label carries a role (its position class: `init-value`, `deref-store-operand-arith`, `lambda-write-copy`, ...) and a
+basis (`clang:<rule>`, `lexical:<rule>`, `java-rule:<rule>`, `literal`, `comment`). `test_truth.py` checks known cases:
+`int n = o + 0;` READ, `int k = o++;` WRITE, `sizeof(o++)` UNEVAL, `&o` and `int& r = o;` ESCAPE, `"o"` NONVAR, and more.
+
+A **policy** (`policy.json`) maps `truth|role[|sub]` to must-define, must-not-define, keep-as-today or undecided. It is PROVISIONAL: the
+entries seed from contract sections 1, 9, 10 and 11 and the owner has not ruled. Five decisions tier 3 found wrong are `undecided`
+(callee-is-N in call-shaped targets, the R6 "invisible" claim, the A4 operator whitelist, writes by copy capture in a lambda body, VLA
+bounds), plus one found here (a later declarator with no initialiser). A row under an undecided entry is QUARANTINED: reported, never
+gating. The verdict is derived by `verdict.py` (mirrored in the Rust test; `positions_expected.json` pins what both produce):
+
+- must-not-define: RED if a span originates at the token, else GREEN. A span originates at a token when it equals it, partly overlaps it,
+  or contains it and names the token's own variable. A wide span of the enclosing construct (`a[]` over `a[o]`, `n = s.f + o` over a
+  declarator) is judged by the span rows, not as a def at the token.
+- must-define: GREEN if a span names the token's variable there, else RED (a missing def). keep-as-today: PIN. undecided: QUARANTINED.
+- span rows: justified (GREEN or PIN) when a covered token that is must-define or keep-as-today is exactly the span's path; otherwise a
+  fabricated span, RED.
+
+A position row is `kind: token` or `kind: span`. Token rows come from the X/N/R/D markers of the fixtures, `positions_manual.jsonl`
+(scenarios the edge channel refused or only partly covers: M075, M077, M181, P24, W017, W027, W031, P22, W046, P13-P15, P39, W041,
+W049, with new fixtures `m075`, `m077` (C and C++) and `m181`) and the 52 span obligations of `span_rows.jsonl` (a span that is exactly one
+token merges into that token's row). The old authored RED/GREEN/PIN tag is kept as provenance only. Two D markers (P33C `get`, W035 `at`)
+name no token and are listed in `positions_unresolved.txt`.
 
 ```sh
-rustc --edition=2021 tests/fixtures/dfg_xread/span_probe.rs \
-  -L dependency=/Users/wesleyjinks/code/prism-632-survey/target/release/deps \
-  --extern prism=/Users/wesleyjinks/code/prism-632-survey/target/release/deps/libprism-14d86a2d1910ac93.rlib \
-  -o /tmp/xread_span_probe
-python3 tests/fixtures/dfg_xread/gen_rows.py --probe /tmp/xread_span_probe
-python3 tests/fixtures/dfg_xread/verify_rows.py --prism /Users/wesleyjinks/code/prism-632-survey/target/release/prism --rows tests/fixtures/dfg_xread/rows.jsonl --expect-main --span-probe /tmp/xread_span_probe
-python3 tests/fixtures/dfg_xread/verify_parity.py --prism /Users/wesleyjinks/code/prism-632-survey/target/release/prism
-python3 tests/fixtures/dfg_xread/verify_cache.py --prism /Users/wesleyjinks/code/prism-632-survey/target/release/prism
-python3 tests/fixtures/dfg_xread/verify_downstream.py --prism /Users/wesleyjinks/code/prism-632-survey/target/release/prism --expect-main
-python3 tests/fixtures/dfg_xread/test_verify_rows.py
-XREAD_SPAN_PROBE=/tmp/xread_span_probe python3 tests/fixtures/dfg_xread/test_gen_rows.py
+./build_tools.sh BINS                                   # span_probe, truth_java, cellprobe against target/debug/deps (cargo build first)
+python3 gen_positions.py --bins BINS                    # regenerate positions.jsonl (--check compares)
+python3 report_positions.py --disagreements             # counts, unmapped keys, disagreements with the authored tags
+python3 report_positions.py --write-summary             # after a DELIBERATE policy or fixture change: positions_expected.json
+cargo test --test ast xread_positions                   # the durable check (post-fix mode: add `xread_positions_after_fix -- --ignored`)
 ```
 
-`rows.jsonl` has 335 edge obligations: C 136, C++ 117, Java 82; x-read 176, missing-def 24, guard 53, pin 58, control 24; RED 200, GREEN 77, PIN 58 (the first writer's 113, the second writer's 87 and S043C, the third writer's 65 `p` and 69 `w` rows). `span_rows.jsonl` adds 52 RED span obligations (C 26, C++ 11, Java 15; the third writer added 30). `parity/parity_rows.jsonl` adds 14 PIN parity obligations (the first writer's nine, one per language, plus five `s` fixtures covering the other-language declaration forms). The first writer's rows represent all 123 scenario IDs it was assigned (T076 is now an N-style row, below); the second writer's rows represent 71 of the 75 claude-only canonical scenarios, with several obligations for some (list below); the third writer's rows represent 41 of the 42 P scenarios and 51 of the 54 W scenarios (drops listed in the third writer's section).
+## Edge goldens and anchors
 
-**Verifier semantics (contract section 11).** (1) Absence is span OVERLAP: an X/N absence holds when no def-originating edge of the row's path on that line has a from-span `[start_byte, end_byte)` overlapping the marked token (a zero-width span counts when it sits inside the token); `--expect-main` requires such an overlapping edge, which also covers padded literals (`" o "`, span wider than the token) and escapes (`"bad\no"`, tokenised as `no`). (2) Edges whose `from.access` is `use` (the Use-to-Def argument-binding edge `o@4[x] -> x@2` that a same-file callee produces) are legal, are ignored by every absence, guard and restoration check, and are never counted as a fabricated def; every other edge must still be def to use. Self-tests: `test_verify_rows.py` (`test_absence_is_span_overlap_not_start_equality`, `test_use_sourced_binding_edges_are_ignored`, `test_expect_main_requires_an_overlapping_fabricated_def_edge`; all three fail on the previous verifier). `verify_cache.py` gained W054 (an edited source version under one cache directory must equal a fresh `--no-cache` build of that version and differ from the old version).
+```sh
+python3 goldens.py check --prism target/debug/prism                 # every fixture against goldens/ (exit 1 on any difference)
+python3 goldens.py capture --prism target/debug/prism --out DIR     # into a NEW directory; refuses to overwrite
+python3 verify_anchors.py --prism target/debug/prism --expect-main  # main shows the issue's three effects, per language
+python3 verify_anchors.py --prism BIN                               # a fixed binary shows them gone (fails on main)
+```
 
-T076, direct C++ parenthesized initialization `int n(o);`: tree-sitter-cpp reads it as a function declaration (most vexing parse), so Prism records no Use of `o` there and no Use guard can exist (issue #833). It is an N-style row (def removal and restoration only, no guard), as contract section 9 decides, and becomes a full X row once #833 is fixed.
+A golden says what main does, in total, not what is right. After a fix the expected differences are the ones the rows predict;
+re-capture only into a new directory and attribute every difference. The anchors are the human-asserted truth: `gen_rows.py` refuses to
+regenerate an anchor whose expect, kill_line or main label differs from `anchors.json`.
 
-Changes to the first writer's `t` fixtures, forced by the new generator checks (no row meaning changed except T098): (a) G24, the marker gained an explicit token (`o tok=o#1`) on 20 X/N markers in `c/t02_scalar.c`, `t05_interactions.c`, `t09_calls.c`, `t10_cache.c`, `t10_prune.c`, `t11_downstream.c`, the `cpp` counterparts of the same (`t02`, `t05`, `t07`, `t09`, `t10_prune`) and `java/t02_scalar.java`, `java/t04_forms.java`: each sits on a line with a bare `= o` right-hand side. (b) G27, `java/t05_scope.java` T111 held a single statement (`return o;`), so a harmless `int k = 2;` was added and the row's use line is `return o + k;`. (c) G27, `java/t03_declarations.java` T098/T098B put the second read on a continuation line (`o : 0;`), which the marker-line rule forbids; they are now one row, T098, on one line `int n = o > 0 ? o : 0;` with `X o#1 guard_main=sameline guard_fixed=exact` (on one line the two fabricated defs coalesce into one def at the condition `o`, so the guard edge is the observable of the second read). T098B is gone, so the count of t edge rows stays 113 (T098B out, T076 in).
+## Verifiers and the rest of the matrix
 
-Span observation: `span_probe.rs` calls the public `ParsedFile::assignment_lvalue_spans_on_lines` query route, prints the actual `(line, start, end, path)` values, and the verifier requires each listed span present on main and absent after the fix. It was compiled against the release `libprism` alongside the specified release executable; the survey checkout's AST, language, access-path and query sources match `a0f2c427`. The library's exact build provenance has not been independently bound to the executable, so the span observations are provisional. The later independent Rust invariant test must establish the base and fixed observations, including the manual route. This is not evidence that every invisible span has been enumerated.
+```sh
+python3 gen_rows.py --probe BINS/span_probe
+python3 verify_rows.py --prism BIN --rows rows.jsonl --expect-main --span-probe BINS/span_probe
+python3 verify_parity.py --prism BIN
+python3 verify_cache.py --prism BIN
+python3 verify_downstream.py --prism BIN --expect-main
+python3 test_verify_rows.py; python3 test_verdict.py
+XREAD_SPAN_PROBE=BINS/span_probe python3 test_gen_rows.py
+XREAD_TRUTH_JAVA=BINS/truth_java python3 test_truth.py
+python3 gen_readme.py                                   # regenerate the inventory below
+```
 
-For a same-line guard that is `sameline` on main and becomes `exact` after removing the fabricated def, propose separate explicit `guard_main` and `guard_fixed` labels, with the reason and a required guard in both states. That is a proposed contract extension, not currently supported. T098 instead splits the two read occurrences across lines and tests both separately, preserving their distinct byte positions.
+Each edge fixture is copied alone to a temporary repository. The marker comments are `@ID:O` owner, `D` real def, `X` read with a
+fabricated def, `N` token with no variable use, `R` required read, `K` kill line, `U` the use and its label; `tok=` names a source
+spelling and `#k` selects its whole-token occurrence.
 
-For other-language parity, `verify_parity.py` uses per-language source fixtures and raw frozen `dfg-stats --edges` and `call-stats` output, running one process at a time. Go and Rust include `*g(x) = 1`; all nine language receipts are compared byte for byte. The Terraform base edge stream is empty. A second base run matched all nine pairs. Capture mode refuses to overwrite existing receipts.
+**Verifier semantics (contract section 11).** Absence is span OVERLAP: an X/N absence holds when no def-originating edge of the row's
+path on that line has a from-span `[start_byte, end_byte)` overlapping the marked token (a zero-width span counts when it sits inside
+it); `--expect-main` requires such an edge, which also covers padded literals and escapes. Edges whose `from.access` is `use` (the
+Use-to-Def argument binding a same-file callee produces) are legal, ignored by every absence, guard and restoration check, and never
+counted as a fabricated def. A two-state guard (`guard_main`/`guard_fixed`) must exist in both states. The `--expect-main` defect
+signature (the specific fabricated edge and the restoration label on main) stays in force.
 
-T072 separately checks cold miss, full hit, and partial hit after editing an unrelated file; T073 inspects the taint witness graph for the fabricated read-origin edge. T030/T061 include U and D absence controls alongside the RED initializer row, but do not yet prove that the removed def was the killer of the specific pruned candidate required by §5 I1. The owner-span check is a conservative brace-based source scan, not an AST-backed ownership proof. Span assertions require an explicitly supplied compatible probe because the Prism CLI has no span channel; probe/binary identity is not automatically verified. These are outstanding verifier and coverage limitations.
+**Hygiene.** G24: an X marker on a twin-shaped line (`= o`) must pin its token with `tok=`. G27: a row's owner holds at least two
+statements and no parse error, and a marker sits on the first line of its statement. C and C++ fixtures pass `clang -fsyntax-only`
+(`-std=c++17`); Java fixtures compile with javac 21 (`docker run --rm -v "$PWD":/w -w /w eclipse-temurin:21-jdk javac -d /tmp File.java`;
+the new `m181` fixture and the truth labeller's Java rule were not compiled with javac here, which is not installed).
 
-C and C++ fixtures pass clang syntax checking (`clang -fsyntax-only`, `-std=c++17` for C++; expected warnings for comma expressions, unevaluated updates and the K&R definition). Every Java fixture, the `t` ones and the `s` ones, compiles with javac 21 (`docker run --rm -v "$PWD":/w -w /w eclipse-temurin:21-jdk javac -d /tmp File.java`).
+**T076** (`int n(o);`, C++ direct initialisation) is read by tree-sitter-cpp as a function declaration, so Prism records no Use of `o`
+(issue #833); it is an N-style row (contract section 9). **Parity** (`verify_parity.py`): per-language fixtures (Go, Rust, Python, JS, TS,
+TSX, Lua, Bash, Terraform), raw `dfg-stats --edges` and `call-stats` compared byte for byte; Go and Rust include `*g(x) = 1`; capture
+mode refuses to overwrite receipts. **Cache** (`verify_cache.py`): T072 cold miss, full hit and partial hit after editing an unrelated
+file; W054 an edited source version equals a fresh build and differs from the old one. **Downstream** (`verify_downstream.py`): T073
+inspects the taint witness for the fabricated read-origin edge. **Span observation**: `span_probe.rs` calls the public
+`ParsedFile::assignment_lvalue_spans_on_lines` (`--root` asks the root node, file-scope initialisers included); the Rust position test
+calls the same function from the checkout under test, so probe and binary identity no longer rests on a separately built library.
 
-## Second writer's `s` rows
+Scenarios the edge channel cannot express (no owner, continuation lines, no Use, coalesced defs, absent in both states) are position
+rows: M075 (GNU attribute declarator), M077 (file-scope initialisers), M181 (static initialiser block), P24 (text block), W017
+(continuation line), W027 (fold expression), W031 (reference to an array), P22 and W046 (pattern variables), P13-P15 (self reference),
+P39, W041, W049. Not rows at all: M175 (duplicate of M174) and P42 (duplicate of P27); M066 stays the PIN S066.
 
-Ids are `S` plus the canonical scenario number (`S005` is M005); a `B`/`C` suffix is a further row of the same fixture function. Fixtures: `c/s01_operands.c`, `s02_declarators.c`, `s03_writes.c`, `s04_forms.c`; `cpp/s01_expressions.cpp`, `s02_scope.cpp`; `java/s01_dotted_initializers.java`, `s02_calls_loops.java`, `s03_nested.java`; `parity/s184.go`, `s187.rs`, `s190.py`, `s192.js`, `s197.lua`. Every row passes `--expect-main` on `a0f2c427`; the after-fix labels are predictions from the assignment counterpart on main or from the contract rules, and each row states which in its `why`. Where the guard edge itself moves, the row uses a two-state guard (T098, S047B `killed`, S072, S149).
+## Inventory (generated)
 
-RED x-read, C (24): S005 comma with call argument, S008 `&o` under a `const` pointer declarator, S009 unary minus, S012 function-pointer declarator with call, S021 prototype parameter name (N), S030 chained assignment value, S034 first declarator of a `for` init, S042 deref-target cast offset (A4, proven int), S043 `*g(x) = 1` with `int x` (G13), S047 and S047B two consecutive reads (the second restoration is `main=killed` k of the first read), S050 alias-chain twin at the read of `u` (N, `main=killed`), S059 struct brace element, S060 brace element beside a type body, S062 and S062B array-of-pointers brace (both operands), S064 `offsetof` operand, S067 K&R parameter, S069 deref read (`tok=*p`), S071B plain read inside `_Generic`, S072 statement expression, S073 `malloc` size operand, S074 and S074B preprocessor alternatives (`main=exact`: the restoration label is exact on main because the alternatives never kill each other; the guard is `cfg_incomplete` in both states).
-RED x-read, C++ (16): S114 `new int[o]`, S120 and S120B lambda body in a call argument (o and q), S121 and S121B lambda IIFE (body read and argument), S125 structured binding by reference, S130 `decltype(o) m = o` (X on the initialiser `o#2`), S131 template owner, S132 and S132B named cast operands, S133 template call argument, S134 qualified callee argument, S135 `(o ? x : y) = q` condition (G26), S136 `if` init-statement, S137 `switch` init-statement, S138 qualified variable operand.
-RED x-read, Java (5): S149 string literal content plus variable (N on the literal, two-state guard on the variable), S152 constructor argument, S166 array creation size, S180 constructor parameter (N, the fabricated def is the only def: `main=absent`, restoration absent), S182 reference alias initialiser.
-RED missing-def (6): C S025 later declarator `*p++`; Java S147 `int a[] = {..}` (`a`), S158 `k` in a `for` init, S174 `d`, S174B `s`, S174C `n` (the G01 dot-in-initialiser text route; M174 and M175 are one fixture).
-GREEN guard (17): C (10) S017 (a field read masks the bare operand), S019 (subscript), S027 (`p` stays a def), S030B (`x` stays a def), S034B (`q` already clean), S036 and S037 (index inside a field or subscript store), S050B (the storage twin of `*v = 3` stays, `alias_unstable`), S061 (array brace list), S076 (static local `cnt`); C++ (1) S139 (`this->v`); Java (6) S147B, S158B, S176, S177 (masked operands), S179B (`obj` stays a def), S182B (the `u.f = 3` storage twin of `o.f` stays).
-GREEN control (8): C S008B (`*const u` declarator def), S012B (function-pointer declarator def), S014 (multi-token string literal, N); C++ S126 and S126B (structured binding from `h.get()`), S130B (`decltype` operand, N), S140 and S140B (`this`).
-PIN (11): C (6) S042B (pointer base in a deref target stays a def), S043B (`*g(y) = 0` with pointer `y`, G13), S066 (function designator twins at the declarators, G24), S070 (shadow self-read: the outer `o` stays killed k4), S071 (`_Generic(o++, ..)` update, G25), S073B (`p` stays `sameline`: the assignment counterpart is `sameline` too, so the contract section 2.2 wording does not apply here); C++ (2) S135B and S135C (`x` and `y` branches of the conditional target, G26); Java (3) S171 (try-with-resources), S178 and S179 (anonymous-class field initialiser: the only def on that line sits at the field name `g`, an alias twin of `o` at the declarator bytes, so a byte-keyed absence at `o` is vacuous (G24); the rows pin today's kill and `sameline`, which stay while the twin stays).
-Span rows (12, `span_rows.jsonl`, presence on main, absence after the fix, bytes taken from `span_probe` output): callee `use` (S005), global read `g76` (S076), `offsetof` member `g` and type `S64` (S064), enumerator `EA` and macro `MAXV` in `int c = EA + MAXV;` (S065, N), read on a continuation line (S068, which G27 forbids as an edge row), callee `malloc` (S073), the keyword `static_cast` (S132), callee `idt` (S133), callee `to_string` (S134), qualified variable `k` (S138).
-Parity PIN (5 fixtures, 8 scenarios): `s184.go` (M184 `var` forms, M185 short declaration), `s187.rs` (M187 dotted deref chain, M188 `let` forms), `s190.py` (M190), `s192.js` (M192 declarator, M193 call-shaped store), `s197.lua` (M197). Base receipts are in `parity/baseline`.
-Unmarked code kept for the Rust span invariant test (it reads every fixture): `c/s04_forms.c` file-scope initialisers (M077) and `java/s03_nested.java` static initialiser block (M181).
+<!-- BEGIN GENERATED INVENTORY (gen_readme.py) -->
 
-Dropped scenarios (4 of 75), with reasons:
-- M075 `int n __attribute__((unused)) = o;`: tree-sitter-c yields a parse error and no function node, so no owner exists; G27 refuses it and no edge or span can be asserted.
-- M077 file-scope initialisers: no owner, so neither edge rows nor the function-based span probe can see them (G18). The code is kept unmarked in `c/s04_forms.c`.
-- M181 Java static initialiser block: no owner and no edges on main (MEASURED, J14); same disposition, code kept unmarked in `java/s03_nested.java`.
-- M175: identical snippet to M174 (J02), covered by S174, S174B and S174C.
+### Fixtures
 
-M066 (function designator `fn_t a = handler;`) is not an X/N row: the defs on main sit at the declarator bytes of `a` and `b` (alias twins of `handler`), not at a read position, so no byte-keyed absence exists (G24). It is recorded as the S066 PIN. M065 is likewise reduced to the span rows of its third form, whose reads have their own defs; its first two forms have the same twin shape.
+| language | fixtures | by family (t terra, s second writer, p Opus, w sol, m layer-1 additions) |
+|---|---|---|
+| c | 55 | m 2, p 20, s 4, t 11, w 18 |
+| cpp | 46 | m 1, p 13, s 2, t 10, w 20 |
+| java | 33 | m 1, p 8, s 3, t 5, w 16 |
 
-## Third writer's `p` and `w` rows (contract section 11)
+134 edge goldens (1808 edges in total), one per fixture; 14 parity rows (one fixture per language).
 
-Fixtures: `c/p*.c`, `cpp/p*.cpp`, `java/p*.java` (the P scenarios) and `c/w*.c`, `cpp/w*.cpp`, `java/w*.java` (the W scenarios), one scenario per file, named `p<NN>_<topic>` and `w<NN>_<topic>`. Every row passes `--expect-main` on `a0f2c427` (387 obligations in the verifier run: 335 edge rows and 52 span rows). Post-fix labels are predictions: from the assignment counterpart on main (for example W003, W015, W046, probed with a `T n; n = E;` variant), from the contract rules, or from the surviving real kill; each row's `why` names its source, and a label that rests on a write the model cannot see ends in `_out_of_model_s11` (P25, P26, W013, W014, W016, W019, W022, W037, `main=` rows). Unmarked code kept for the Rust span invariant test: `c/w17_initializer_on_continuation_line.c`, `cpp/w27_fold_expression.cpp`, `cpp/w31_reference_to_array.cpp`, `java/p24_text_block.java`, and the unmarked `h` and `g` counterparts in `java/p22_pattern_variable.java`.
+### Layer 1: position rows (`positions.jsonl`)
 
-Audit of the first and second writers' rows against section 11 (every `t` and `s` fixture with a deref store target, a call-shaped target, an address-of, a lambda body write, a pattern variable or a binding-edge argument was read): ONE row changed. `S043` (`*g43(x) = 1;` with `int x`, the G13 row of section 10) asserted removal of the def of the call argument `x`; section 11 makes it PIN (a call argument inside a deref store target). It is now `S043` PIN (K at the store line, `use(x)` stays `killed`, the real parameter def killed as today) plus the new `S043C` PIN (the def at the argument stays: `x@2 -> x@3 exact`). Unchanged, checked: T025, T026, T056, T057 and T069 (`*(p + o)`, `*(o + p)`, `*(p + e)`: reached through `+` only, still removed), S042 (cast and `+` only, still removed), T070, S042B, S043B (PIN already), S135/S135B/S135C (not call-shaped), T088 (`typeid` of a prvalue), S008, T008 and T039 (`&o` in an initialiser, not a store target), and the lambda rows T081 and T082 (body writes and init-capture operand, consistent with section 11's nested-callable bullet). No existing row needed an update for the binding edge or for overlap (all 222 prior obligations pass the new verifier unchanged).
+| language | token rows | span rows | total |
+|---|---|---|---|
+| c | 226 | 22 | 248 |
+| cpp | 195 | 11 | 206 |
+| java | 140 | 14 | 154 |
+| all | 561 | 47 | 608 |
 
-Rows by fixture (`R` RED, `G` GREEN, `P` PIN; kind after the slash; the row id is the scenario id plus a letter for a further obligation of the same fixture):
-- C P: p01 type-pun store P01 P01B (PIN, section 11 A4 correction), p02 `*&o = 5` P02 P02B (PIN), p03 `*id(&o) = 5` P03 P03B (PIN), p05 volatile-cast scalar store P05 (R x-read, the one deref removal that stays), p06 loop back edge P06 (R, `main=exact`), p07 `"bad\no"` P07 (R, N), p08 concatenated literal P08, p09 padded literal P09 (overlap), p11 struct tag P11 (N), p12 VLA pointer declarator P12 + P12B, p13 self-referential initialiser P13 (N on the twin of `c` at the value `x`), p14 sizeof operand P14 (N on the twin of `q`), p16 alias read twin P16, p19 attributed declarator P19 (R missing-def for `n`) + P19B (G), p26 macro `NEXT` P26, p27 call argument with binding edge P27, p31 statement expression P31 (G killed), p34 declarator span P34 P34B (G), p36 comment in initialiser P36 (G control), p41 else-if arm P41.
-- C++ P: p04 deref call with reference parameter P04 P04B, and `*std::addressof(w) = v` P04C P04D (PIN), p10 raw string P10, p15 P15 (as P13), p18 P18 P18B (as P19), p20 template argument P20 (N: no Use of `K` exists), p21 member initialiser list P21 (G control), p25 by-reference callee P25, p28 function try block P28 P28B, p29 direct initialisation P29 (`T t(o, 1)` full X), P29B (`T u(o, o)`, N, #833 class), P29C (`lock_guard`, N, #833 class), p30 lambdas P30 P30A (G control, masked `->` form) P30B (lambda parameter, N) P30C (body read), p32 lambda body update P32 (G killed), p33 call-shaped targets P33 P33B (PIN: `ref(o) = 5`, `std::get<0>(t) = v`) and P33C (callee name `get`, N, `main=absent`), p40 local union P40 (PIN; INV-4 fixture).
-- Java P: p17 alias read twin P17 P17B, p22 pattern variable P22 (one line) P22C (continuation), p23 switch expression arm P23 and P23B (R missing-def for `n`, G01), p35 block comment initialiser P35 (R missing-def, G01) P35B, p37 for-init later declarator P37, p38 P38 P38B, p39 later-declarator alias P39 P39B (G) P39C (R missing-def).
-- C W: w01 W001, w02 W002 W002B (two prototype names, N), w03 W003 (two-state guard), w04 W004 (PIN, `_Generic` update), w05 W005 (G), w06 W006 W006B, w07 W007 W007B W007C (PIN: `j` in `(i = j)` is not reached through `+`/`-`/casts only, so section 11 keeps it, unlike sol's expectation), w08 W008 W008B (PIN), w09 W009 W009B (PIN), w10 W010 W010C (PIN, later uninitialised declarator), w11 W011, w12 W012 (`main=absent`, D prunes the pair), w13 W013, w14 W014, w15 W015 W015B (PIN: the declared-name twin of `o` hides the X-READ def, G24, and keeps the kill), w16 W016, w18 W018.
-- C++ W: w19 W019, w20 W020 W020B (reference binding, `r` read), w21 W021, w22 W022, w23 W023, w24 W024, w25 W025 W025B (`o` and `mem`), w26 W026, w28 W028, w29 W029, w30 W030, w32 W032 (PIN), w33 W033, w34 W034 (PIN), w35 W035 W035B (callee `at` N, argument PIN), w36 W036, w37 W037 W037B, w38 W038 (R missing-def, D10 later declarator).
-- Java W: w39 W039, w40 W040 (later uninitialised Java declarator: in scope by A7, unlike C/C++), w41 W041 W041B, w42 W042, w43 W043 W043B, w44 W044, w45 W045, w46 W046 (two-state guard), w47 W047 W047B, w48 W048 W048B, w49 W049 W049B, w50 W050 (`main=killed`, kill line is the enclosing statement), w51 W051, w52 W052, w53 W053, w54 W054 W054B (plus the cache check in `verify_cache.py`).
-- Span rows added (30, `span_rows.jsonl`, ids end in S/T/U/V): P13S, P14S/T/U (operand, keyword `sizeof`, callee `malloc`), P16S, P22S/T/U/V (continuation `s`, `ok`, `instanceof`, `String`), P24S (text block), P27S, P35S, P36S, W003S/T/U/V (`_Generic` second `o`, keyword, `int`, `default`), W005S, W011S, W017S, W027S, W032S/T/U (`o++` and the two `noexcept` keywords), W044S/T, W050S/T/U, W051S.
+Token rows by language and truth label:
 
-Dropped or reduced scenarios (each listed with its reason):
-- P42: duplicate of P27 (the same `int n = g1(o)` fixture; the surviving binding edge is now ignored by the verifier, and stability of the binding edge is not observable by a single-binary row).
-- P24 edge row: G27 refuses it (the token `o` is on the line after the text block's statement start); only the span row P24S, the fixture and the P24 counterpart remain.
-- W017 edge row: G27 refuses it (continuation line); span row W017S. W027: no `o` edge exists (parameter pack), span row W027S only. W031: probing shows no edge and no span at line 3 on main (arrays have no edges), so there is nothing to observe; the fixture is kept unmarked for the invariant test.
-- P22's pattern variable GREEN row and P22/W046's "pattern def stays" check are not expressible: the single-line form records no edge for `s`, and the continuation form's edge label depends on the fake def (`s@13 -> s@14 sameline`). The fixtures remain and the fake continuation read is a span row.
-- P13/P14/P15 and W011/W003 second occurrences: the fake def coalesces with the real declarator or assignment def (one edge per path and line), so the pair label `x@3 -> x@5` is not asserted (left open by section 11); the twin of `c`/`q`/`o` at the read is the N row and the fake span is a span row.
-- W007 expected READ `j` (sol); under section 11 it is PIN and is written as PIN. W015 expected an X row; probing shows the declared-name twin coalesces with the fake def, so it is a PIN row (G24). W032 uses `noexcept(o = 2) && noexcept(o++)`: the comma form `noexcept((o = 2, o++))` makes tree-sitter-cpp produce an error node (G27 refuses).
-- Not expressible as a def-absence row (no verifier support for an absence kept in both states, so the guard is the real def's kill or exact label instead): P39 later-declarator alias read, W041 later initialiser read, W049 lambda parameter. They are GREEN rows on the real def's label.
+| language | WRITE | READ | ESCAPE | UNEVAL | NONVAR |
+|---|---|---|---|---|---|
+| c | 34 | 71 | 10 | 7 | 104 |
+| cpp | 29 | 59 | 11 | 6 | 90 |
+| java | 80 | 51 | 0 | 0 | 9 |
+| all | 143 | 181 | 21 | 13 | 203 |
+
+Derived verdicts (token and span rows together; never authored):
+
+| language | RED | GREEN | PIN | QUARANTINED |
+|---|---|---|---|---|
+| c | 92 | 42 | 99 | 15 |
+| cpp | 82 | 29 | 90 | 5 |
+| java | 69 | 77 | 5 | 3 |
+| all | 243 | 148 | 194 | 23 |
+
+Old marker letter against truth label (X read with a fabricated def, N non-use, R required read, D real def, M manual position):
+
+| marker | WRITE | READ | ESCAPE | UNEVAL | NONVAR |
+|---|---|---|---|---|---|
+| D | 130 | 11 | 5 | 1 | 176 |
+| M | 11 | 17 | 1 | 1 | 4 |
+| N | 0 | 15 | 1 | 2 | 23 |
+| R | 0 | 27 | 0 | 0 | 0 |
+| X | 2 | 116 | 14 | 9 | 0 |
+
+Main span state of the token rows: exact 311, wide 45, overlap 1, none 204.
+
+### Policy (`policy.json`): 94 entries, all provisional
+
+must-define 6, must-not-define 51, keep-as-today 26, undecided 11.
+
+Undecided entries (rows under them are quarantined) with the owner decision each waits for:
+
+| entry | rows | waits for |
+|---|---|---|
+| ESCAPE\|deref-store-operand-arith | 0 | A4 operator whitelist |
+| ESCAPE\|init-member-subscript | 0 | R6 |
+| ESCAPE\|target-callee | 0 | callee-is-N in call-shaped targets |
+| NONVAR\|decl-name-noinit-later | 2 | later declarators with no initialiser |
+| NONVAR\|member-name | 2 | R6 |
+| NONVAR\|target-callee | 2 | callee-is-N in call-shaped targets |
+| READ\|deref-store-operand-arith | 12 | A4 operator whitelist |
+| READ\|init-member-subscript | 8 | R6 |
+| READ\|target-callee | 0 | callee-is-N in call-shaped targets |
+| READ\|vla-bound | 3 | VLA bounds |
+| WRITE\|lambda-write-copy | 0 | lambda-body writes by copy capture |
+
+### Layer 2: edge rows
+
+`rows.jsonl`: 335 edge rows (C 136, C++ 117, Java 82); authored tags RED 200, GREEN 77, PIN 58; kinds control 24, guard 53, missing-def 24, pin 58, x-read 176.
+32 are hand-asserted anchors (`anchors.json`, frozen), plus 9 issue-effect edge assertions (`anchors_issue.jsonl`); the other 303 carry a generated `expect_provisional`. `span_rows.jsonl`: 52 span obligations (C 26, C++ 11, Java 15); 5 of them merged into token rows (the rest are span rows).
+
+| anchor group | rows |
+|---|---|
+| I1 prune U/D | 6 |
+| I2 alias twins | 7 |
+| I4 RD kills | 3 |
+| I5 cache | 3 |
+| I6 downstream consumers | 1 |
+| issue-example | 3 |
+| legitimate defs that must survive | 7 |
+| store proxies stay | 2 |
+
+<!-- END GENERATED INVENTORY -->

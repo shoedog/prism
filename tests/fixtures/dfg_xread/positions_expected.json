@@ -1,0 +1,30 @@
+{
+ "by_kind": {
+  "cpp|span": 11,
+  "cpp|token": 195,
+  "c|span": 22,
+  "c|token": 226,
+  "java|span": 14,
+  "java|token": 140
+ },
+ "rows": 608,
+ "verdicts": {
+  "cpp|span|QUARANTINED": 1,
+  "cpp|span|RED": 10,
+  "cpp|token|GREEN": 29,
+  "cpp|token|PIN": 90,
+  "cpp|token|QUARANTINED": 4,
+  "cpp|token|RED": 72,
+  "c|span|QUARANTINED": 1,
+  "c|span|RED": 21,
+  "c|token|GREEN": 42,
+  "c|token|PIN": 99,
+  "c|token|QUARANTINED": 14,
+  "c|token|RED": 71,
+  "java|span|RED": 14,
+  "java|token|GREEN": 77,
+  "java|token|PIN": 5,
+  "java|token|QUARANTINED": 3,
+  "java|token|RED": 55
+ }
+}
