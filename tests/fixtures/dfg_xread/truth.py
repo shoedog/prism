@@ -44,6 +44,9 @@ def label_c(path):
     ranges = lex_ranges(src)
     occs = dedupe(cl.occs, ranges)
     occs = dedupe(merge_hidden(occs, recover_hidden(src, path, chunks, occs)), ranges)
+    if getattr(chunks, 'reduced_requires', False):
+        from truth_requires import recover_requirements
+        occs = dedupe(merge_hidden(occs, recover_requirements(src, path, chunks)), ranges)
     covered = {(o['start'], o['end']) for o in occs}
     # a second pass with every `#ifdef`/`#ifndef`/`#if defined` name defined labels the branches the first pass skipped
     names = sorted(set(re.findall(rb'#\s*(?:ifdef|ifndef|elif\s+defined\s*\(?|if\s+defined\s*\(?)\s*([A-Za-z_][A-Za-z0-9_]*)', src)))
@@ -55,6 +58,9 @@ def label_c(path):
         nonbounds |= nonbounds2
         cl2.run(chunks2, defines)
         cl2.occs = merge_hidden(cl2.occs, recover_hidden(src, path, chunks2, cl2.occs, defines))
+        if getattr(chunks2, 'reduced_requires', False):
+            from truth_requires import recover_requirements
+            cl2.occs = merge_hidden(cl2.occs, recover_requirements(src, path, chunks2, defines))
         for o in dedupe(cl2.occs, ranges):
             if (o['start'], o['end']) not in covered:
                 o['basis'] += '+D' + ','.join(n.decode() for n in names)

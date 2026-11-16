@@ -64,7 +64,7 @@ fn declared_names(root: Node, src: &str) -> BTreeSet<String> {
                 out.insert(text(nm, src).to_string());
             }
         }
-        if k == "type_pattern" {
+        if matches!(k, "type_pattern" | "record_pattern_component") {
             let mut c = n.walk();
             for ch in n.children(&mut c) {
                 if ch.kind() == "identifier" {
@@ -132,6 +132,51 @@ fn in_subtree(anc: Node, n: Node, field: &str) -> bool {
 /// The token lies in the value of a variable declarator (a lambda or anonymous class inside an initialiser).
 fn in_initializer(n: Node) -> bool {
     ancestors(n).iter().any(|a| a.kind() == "variable_declarator" && in_subtree(*a, n, "value"))
+}
+
+/// Resolve the specific field-vs-captured-local ambiguity at an anonymous class.
+/// A nearer local/parameter wins; a field is visible throughout its class body.
+fn anonymous_field(n: Node, src: &str) -> bool {
+    let name = text(n, src);
+    for scope in ancestors(n) {
+        if matches!(scope.kind(), "block" | "constructor_body" | "for_statement") {
+            let mut c = scope.walk();
+            for stmt in scope.named_children(&mut c) {
+                if stmt.start_byte() > n.start_byte() { break; }
+                if stmt.kind() == "local_variable_declaration" {
+                    let mut dc = stmt.walk();
+                    if stmt.named_children(&mut dc).any(|d| d.kind() == "variable_declarator" &&
+                        d.child_by_field_name("name").map(|nm| nm.start_byte() <= n.start_byte() && text(nm, src) == name).unwrap_or(false)) { return false; }
+                }
+            }
+        }
+        if scope.kind() == "enhanced_for_statement" && in_subtree(scope, n, "body") &&
+            scope.child_by_field_name("name").map(|nm| text(nm, src) == name).unwrap_or(false) { return false; }
+        if scope.kind() == "catch_clause" {
+            let mut c = scope.walk();
+            if scope.named_children(&mut c).filter(|p| p.kind() == "catch_formal_parameter")
+                .any(|p| p.child_by_field_name("name").map(|nm| text(nm, src) == name).unwrap_or(false)) { return false; }
+        }
+        if matches!(scope.kind(), "method_declaration" | "constructor_declaration" | "lambda_expression") {
+            if let Some(params) = scope.child_by_field_name("parameters") {
+                if params.kind() == "identifier" && text(params, src) == name { return false; }
+                let mut c = params.walk();
+                if params.named_children(&mut c).any(|p| p.child_by_field_name("name")
+                    .map(|nm| text(nm, src) == name).unwrap_or(p.kind() == "identifier" && text(p, src) == name)) { return false; }
+            }
+        }
+        if scope.kind() == "class_body" {
+            let mut c = scope.walk();
+            for field in scope.named_children(&mut c).filter(|f| f.kind() == "field_declaration") {
+                let mut dc = field.walk();
+                if field.named_children(&mut dc).any(|d| d.kind() == "variable_declarator" &&
+                    d.child_by_field_name("name").map(|nm| text(nm, src) == name).unwrap_or(false)) {
+                    return scope.parent().map(|p| p.kind() == "object_creation_expression").unwrap_or(false);
+                }
+            }
+        }
+    }
+    false
 }
 
 fn classify_read(n: Node, src: &str, vars: &BTreeSet<String>, emit: &mut Emit) {
@@ -231,7 +276,7 @@ fn visit_identifier(n: Node, src: &str, vars: &BTreeSet<String>, emit: &mut Emit
         }
         ("catch_formal_parameter", "name") => return emit.occ(n, src, "NONVAR", "decl-name-catch", "catch-parameter", ""),
         ("instanceof_expression", "name") => return emit.occ(n, src, "WRITE", "decl-name-pattern", "pattern-variable", ""),
-        ("type_pattern", _) => return emit.occ(n, src, "WRITE", "decl-name-pattern", "pattern-variable", ""),
+        ("type_pattern", _) | ("record_pattern_component", _) => return emit.occ(n, src, "WRITE", "decl-name-pattern", "pattern-variable", ""),
         ("inferred_parameters", _) | ("lambda_expression", "parameters") => {
             let role = if in_initializer(n) { "nested-callable-param-name" } else { "param-name" };
             return emit.occ(n, src, "NONVAR", role, "lambda-parameter", "");
@@ -261,14 +306,23 @@ fn visit_identifier(n: Node, src: &str, vars: &BTreeSet<String>, emit: &mut Emit
     if !is_var {
         return emit.occ(n, src, "NONVAR", "other-name", "type-or-package-name", "");
     }
+    if anonymous_field(n, src) {
+        return emit.occ(n, src, "NONVAR", "member-name", "anonymous-class-field", "");
+    }
     // writes
-    if pk == "assignment_expression" && fld == "left" {
+    let mut target = n;
+    while let Some(p) = target.parent() {
+        if p.kind() != "parenthesized_expression" { break; }
+        target = p;
+    }
+    let target_parent = target.parent().unwrap();
+    if target_parent.kind() == "assignment_expression" && field_of(target) == "left" {
         let in_init = ancestors(n).iter().any(|a| a.kind() == "variable_declarator" && in_subtree(*a, n, "value"));
         let role = if in_init { "assign-nested-init" } else { "assign-target" };
         return emit.occ(n, src, "WRITE", role, "assignment-target", "");
     }
-    if pk == "update_expression" {
-        let anc = ancestors(n);
+    if target_parent.kind() == "update_expression" {
+        let anc = ancestors(target);
         let gp = anc.get(1).map(|g| g.kind()).unwrap_or("");
         let in_init = anc.iter().any(|a| a.kind() == "variable_declarator" && in_subtree(*a, n, "value"));
         let role = if matches!(gp, "expression_statement" | "for_statement") && !in_init { "update-standalone" } else if in_init { "update-nested-init" } else { "update-nested-expr" };
@@ -277,10 +331,43 @@ fn visit_identifier(n: Node, src: &str, vars: &BTreeSet<String>, emit: &mut Emit
     classify_read(n, src, vars, emit);
 }
 
+/// The installed Java grammar excludes parenthesized assignment LHSs and may
+/// recover `(o) = 3` as ERROR/inferred_parameters. Reparse a byte-preserving
+/// clone with only redundant target parentheses blanked. Actual lambda parameter
+/// lists (`->`) and parenthesized value expressions do not qualify.
+fn assignment_parse_source(src: &str, root: Node) -> String {
+    fn bare_identifier(n: Node) -> bool {
+        if n.kind() == "identifier" { return true; }
+        if !matches!(n.kind(), "parenthesized_expression" | "inferred_parameters") { return false; }
+        let mut c = n.walk();
+        let named: Vec<_> = n.named_children(&mut c).collect();
+        named.len() == 1 && bare_identifier(named[0])
+    }
+    let mut bytes = src.as_bytes().to_vec();
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        if matches!(n.kind(), "parenthesized_expression" | "inferred_parameters") && bare_identifier(n) {
+            let tail = src[n.end_byte()..].trim_start();
+            let assignment = (tail.starts_with('=') && !tail.starts_with("==") && !tail.starts_with("=>")) ||
+                ["+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", ">>>="].iter().any(|op| tail.starts_with(op));
+            if assignment {
+                for b in &mut bytes[n.start_byte()..n.end_byte()] {
+                    if matches!(*b, b'(' | b')') { *b = b' '; }
+                }
+            }
+        }
+        let mut c = n.walk();
+        stack.extend(n.named_children(&mut c));
+    }
+    String::from_utf8(bytes).unwrap()
+}
+
 fn main() {
     let path = env::args().nth(1).expect("usage: truth_java FILE");
     let src = fs::read_to_string(&path).unwrap();
     let parsed = ParsedFile::parse(&path, &src, Language::Java).unwrap();
+    let parse_src = assignment_parse_source(&src, parsed.tree.root_node());
+    let parsed = if parse_src != src { ParsedFile::parse(&path, &parse_src, Language::Java).unwrap() } else { parsed };
     let root = parsed.tree.root_node();
     let vars = declared_names(root, &src);
     let mut emit = Emit { lines: vec![] };

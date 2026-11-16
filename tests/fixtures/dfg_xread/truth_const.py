@@ -9,7 +9,7 @@ from pathlib import Path
 
 
 def constant_conditions(src, path, chunks, defines=()):
-    from truth_clang import clang_ast, loc_off
+    from truth_clang import clang_ast, loc_off, ast_children
 
     def span(n):
         r = n.get('range', {})
@@ -28,7 +28,7 @@ def constant_conditions(src, path, chunks, defines=()):
                 b, e = span(child)
                 if b is not None and e is not None:
                     statements.append((b, e))
-        for child in n.get('inner', []):
+        for child in ast_children(n):
             visit(child)
     for n in chunks:
         visit(n)
@@ -62,7 +62,7 @@ def constant_conditions(src, path, chunks, defines=()):
                     result[names[n['name']]] = int(raw == 'true') if raw in ('true', 'false') else int(raw)
                     break
                 pending.extend(value.get('inner', []))
-        for child in n.get('inner', []):
+        for child in ast_children(n):
             values(child)
     for n in ast:
         values(n)

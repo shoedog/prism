@@ -462,20 +462,155 @@ def test_lexical_bound_repair_leaves_typeof_fallback_unchanged():
 
 @pytest.mark.parametrize('ext', ['c', 'cpp'])
 @pytest.mark.parametrize('name', ['x', 'y'])
-def test_lexical_bound_omission_inside_typeof_preserves_nonvar(ext, name):
+def test_initializer_filler_inside_typeof_is_unevaluated(ext, name):
     from truth_clang import CClassifier, clang_ast
     expr = '(((struct Outer){.i={.a={x,y}}}).i.a[0])'
     expr = expr.replace('{x,y}', '{/*leaf*/x,y}' if name == 'x' else '{x,/*leaf*/y}')
     head = 'struct Inner { int a[3]; }; struct Outer { struct Inner i; int b; }; int f(int x,int y) {'
-    # The ordinary walker has no emitted leaf for these initializer elements.
-    # This test preserves that contract; repairing its array_filler traversal is
-    # separate work. Enclosing typeof must not promote NONVAR into UNEVAL.
+    # Round four repairs array_filler traversal. These are real initializer
+    # references, inheriting the enclosing typeof context in both routes.
     ordinary = head + f'__typeof__(({{int z=({expr});1;}})) sink; return x; }}'
     start = ordinary.index('/*leaf*/')+len('/*leaf*/')
     with tempfile.TemporaryDirectory() as d:
         p = Path(d)/('ordinary.'+ext);p.write_text(ordinary)
         cl = CClassifier(ordinary.encode(),str(p));cl.run(clang_ast(str(p)))
+    # typeof itself still elides the entire raw operand. Recovery must expose
+    # its initializer references and apply typeof unevaluation.
     assert not any(o['start']==start and o['end']==start+1 for o in cl.occs)
     src = head + f'__typeof__(({{int z=(((void)(int (*)[(({expr})&7)+1])0,1));1;}})) sink; return x; }}'
     got = marked_bound_leaf(src, ext)
-    assert (got['label'], got['role'], got['basis']) == ('NONVAR', 'decl-internal', 'lexical:unmatched-token'), got
+    assert (got['label'], got['role'], got['inner']) == ('UNEVAL', 'uneval-operand', 'READ'), got
+
+# Round four: closed enumeration. Marked spelling is the single source token
+# under test; byte offsets deliberately cover complete Unicode/UCN identifiers.
+R4 = []
+def r4(item, ext, src, expected, role=None):
+    R4.append(pytest.param(src, ext, expected, role, id=f'r4-item{item}-{ext}-{len(R4)}'))
+
+for ext in ('c', 'cpp'):
+    for op in ('= 7', '+= 7'):
+        r4(3,ext,f'int f(){{int x=1,y=2; __builtin_choose_expr(1,«x»,y) {op};return x;}}','WRITE','assign-target')
+    r4(3,ext,'int f(){int x=1,y=2; ++__builtin_choose_expr(1,«x»,y);return x;}','WRITE','update-standalone')
+    r4(3,ext,'int f(){int x=1,y=2; __builtin_choose_expr(1,x,«y»)=7;return x;}','UNEVAL')
+    for lane,op in (('x','= 7'),('xy','= (__typeof__(v.xy)){7,8}'),('y','+= 7')):
+        r4(4,ext,f'typedef int V __attribute__((ext_vector_type(4)));int f(){{V v={{1,2,3,4}};«v».{lane} {op};return v.x;}}','WRITE','assign-target-partial')
+    r4(4,ext,'struct S{int x;};int f(){struct S v={1};«v».x=7;return v.x;}','WRITE','assign-target-partial')
+    r4(4,ext,'typedef int V __attribute__((ext_vector_type(4)));int f(){V v={1,2,3,4};return «v».x;}','READ')
+    for spelling in ('café','α','á',r'caf\u00e9',r'\u03b1'):
+        r4(5,ext,f'int f(){{int «{spelling}»=1;return {spelling};}}','WRITE','decl-name')
+        r4(5,ext,f'int f(){{int {spelling}=1;return «{spelling}»;}}','READ')
+        r4(5,ext,f'int f(){{int {spelling}=1;«{spelling}»+=2;return 0;}}','WRITE','assign-target')
+    r4(5,ext,'int f(){int $d=1;return «$d»;}','READ')
+    r4(6,ext,'struct I{int a[4];};struct O{struct I i;};int f(int x,int y){struct O o=((struct O){.i={.a={«x»,y}}});return o.i.a[0];}','READ','init-list-element')
+    r4(6,ext,'struct I{int a[4];};struct O{struct I i;};int f(int x,int y){return sizeof((struct O){.i={.a={«x»,y}}});}','UNEVAL')
+    for builtin,expr in (('__builtin_object_size','(void*)({int n=++x; (void*)0;})'),('__builtin_classify_type','({int n=++x;n;})'),('__builtin_assume','({int n=++x;n;})'),('__builtin_constant_p','({int n=++x;n;})')):
+        for tok in ('x','n'):
+            marked=expr.replace('++x','++«x»') if tok=='x' else expr.replace('int n','int «n»')
+            arg=marked+(',0' if builtin=='__builtin_object_size' else '')
+            r4(9,ext,f'int f(){{int x=1;(void){builtin}({arg});return x;}}','UNEVAL')
+    r4(9,ext,'int f(){int x=1;(void)__builtin_constant_p(«x»++);return x;}','UNEVAL')
+    r4(9,ext,'int f(){int x=1;«x»++;return x;}','WRITE','update-standalone')
+    r4(10,ext,'int f(){int i=2;return sizeof(int(*)[«i»++]);}','UNEVAL')
+    r4(10,ext,'int f(){int i=2;return sizeof(int[«i»++]);}','WRITE')
+    r4(15,ext,'int f(int x){int (*p)(int a[«x»]);return 0;}','UNEVAL')
+    r4(15,ext,'int f(int x){int (*p)(int a[«x»++]);return 0;}','UNEVAL')
+
+for stmt in ('if (int *«n»=ip) return *n;', 'while (int *«n»=ip) return *n;'):
+    r4(7,'cpp','int f(int *ip){'+stmt+'return 0;}','WRITE','decl-name-cond')
+r4(7,'cpp','int f(int *ip){if(int *n=ip)return *«n»;return 0;}','READ')
+UP='struct X{X& operator++();X operator++(int);X&operator--();X operator--(int);};'
+for op in ('++','--'):
+    for operand in (f'{op}«x»',f'«x»{op}'):
+        for pre in ('',UP):
+            typ='X' if pre else 'int'
+            for body,role in ((operand+';','update-standalone'),('auto y='+operand+';','update-nested-init'),('if(('+operand+',1)){}','update-nested-expr')):
+                r4(8,'cpp',pre+f'int f(){{{typ} x{{}};{body}return 0;}}','WRITE',role)
+for builtin in ('__builtin_object_size','__builtin_classify_type','__builtin_assume','__builtin_constant_p'):
+    for tok in ('x','n'):
+        expr='[&]{int n=++x;return (int*)0;}()' if builtin=='__builtin_object_size' else '[&]{int n=++x;return n;}()'
+        expr=expr.replace('++x','++«x»') if tok=='x' else expr.replace('int n','int «n»')
+        r4(9,'cpp','int f(){int x=1;(void)'+builtin+'('+expr+(',0' if builtin=='__builtin_object_size' else '')+');return x;}','UNEVAL')
+r4(9,'cpp','int f(){int x=1;[[assume(++«x»>0)]];return x;}','UNEVAL')
+for expr in ('(«x»?:y)=7;', '(x?:«y»)=7;', '(c?«x»:y)=7;', '(c?x:«y»)=7;'):
+    r4(11,'cpp','int f(int c){int x=1,y=2;'+expr+'return x;}','WRITE','assign-target')
+r4(11,'cpp','int f(){int x=1,y=2;return «x»?:y;}','READ')
+for expr in ('«x»=3;', '«x»+=3;', '(void)«x».get();'):
+    r4(12,'cpp','struct X{void operator=(int)const;void operator+=(int)const;int get()const;};int f(){const X x{};'+expr+'return 0;}','READ','callee-object')
+r4(12,'cpp','struct X{void operator=(int);};int f(){X x;«x»=3;return 0;}','WRITE','assign-target')
+r4(14,'cpp','template<class...Ts> int f(Ts...args){auto l=[...v=«args»]()mutable{((++v),...);return 0;};return l();}int g(){return f(1,2);}','READ','init-capture-operand')
+r4(14,'cpp','int f(int x){auto l=[&v=«x»]{++v;};return 0;}','ESCAPE','init-capture-operand')
+r4(14,'cpp','int f(int x){auto l=[v=«x»]{return v;};return 0;}','READ','init-capture-operand')
+CORO='''#include <coroutine>
+struct T{struct promise_type{T get_return_object(){return{};}std::suspend_never initial_suspend()noexcept{return{};}std::suspend_never final_suspend()noexcept{return{};}void return_value(int){}std::suspend_never yield_value(int){return{};}void unhandled_exception(){}};};
+struct A{bool await_ready()const{return true;}void await_suspend(std::coroutine_handle<>)const{}int await_resume()const{return 2;}};
+'''
+for body,expected,role in (('int «k»=co_await aw;co_return k;','WRITE','decl-name'),('int k=co_await «aw»;co_return k;','READ',None),('co_yield «x»;co_return x;','READ',None),('co_return «x»;','READ',None)):
+    r4(1,'cpp',CORO+'T f(int x){A aw;'+body+'}',expected,role)
+r4(1,'cpp',CORO+'int f(int x){auto l=[](int «p»)->T{co_return p;};l(x);return x;}','NONVAR','param-name')
+r4(1,'cpp',CORO+'int f(int x){auto l=[](int p)->T{co_return «p»;};l(x);return x;}','READ')
+# Item 15 crash-shaped operands are admitted when clang supplies a route;
+# a retained lexical guess is checked separately in the population audit.
+r4(15,'cpp','int f(int x){int a[requires{[v=«x»]{return v;};}?1:2];return 0;}','UNEVAL')
+for src,tok,expected,role in (
+    ('class T{record Pt(int x,int y){}int f(Object o){if(o instanceof Pt(int «a»,int b)){return a;}return 0;}}','a','WRITE','decl-name-pattern'),
+    ('class T{record Pt(int x,int y){}int f(Object o){if(o instanceof Pt(int a,int b)){«a»=2;return a;}return 0;}}','a','WRITE','assign-target'),
+    ('class T{record Pt(int x,int y){}int f(Object o){if(o instanceof Pt(int a,int b)){«b»++;return a;}return 0;}}','b','WRITE','update-standalone'),
+    ('class T{record Pt(int x,int y){}int f(Object o){if(o instanceof Pt(int a,int b)){return «a»;}return 0;}}','a','READ',None),
+    ('class T{int f(Object o){if(o instanceof String «s»){return s.length();}return 0;}}','s','WRITE','decl-name-pattern'),
+): r4(2,'java',src,expected,role)
+r4(13,'java','class T{int f(int o){(«o»)=3;return o;}}','WRITE','assign-target')
+r4(13,'java','class T{int f(int o){int n=(«o»=3);return n;}}','WRITE','assign-nested-init')
+r4(13,'java','class T{int f(int o){Object a=new Object(){int o;void f(){«o»=3;}};return o;}}','NONVAR','member-name')
+r4(13,'java','class T{int f(int o){Object a=new Object(){void f(){int o=1;«o»=3;}};return o;}}','WRITE','assign-nested-init')
+r4(13,'java','class T{int f(int o){Object a=new Object(){int o;void f(){int n=«o»;}};return o;}}','NONVAR','member-name')
+
+@pytest.mark.parametrize('marked,ext,expected,role',R4)
+def test_round4_closed(marked,ext,expected,role,tmp_path):
+    before,tail=marked.split('«'); token,after=tail.split('»')
+    src=before+token+after
+    p=tmp_path/('round4.'+ext);p.write_text(src)
+    got=truth.lookup(truth.label_file(p,JAVA if ext=='java' else None),len(before.encode()),len((before+token).encode()))
+    assert len(got)==1,got
+    assert got[0]['label']==expected,got
+    if role is not None: assert got[0]['role']==role,got
+
+@pytest.mark.parametrize('body', ['co_await «aw»;', 'int n=co_await «aw»;'])
+def test_round4_coroutine_mixed_const_methods(body,tmp_path):
+    source=CORO.replace('int await_resume()const{return 2;}','int await_resume(){return 2;}')
+    test_round4_closed(source+'T f(int x){A aw;'+body+'co_return x;}','cpp','ESCAPE','callee-object',tmp_path)
+
+@pytest.mark.parametrize('body', ['((«o»))=3;', '(«o»)+=3;', '(«o»)++;'])
+def test_round4_java_parenthesized_targets(body,tmp_path):
+    role='update-standalone' if '++' in body else 'assign-target'
+    test_round4_closed('class T{int f(int o){'+body+'return o;}}','java','WRITE',role,tmp_path)
+
+@pytest.mark.parametrize('expr,expected', [('«x»++','UNEVAL'),('outer','WRITE')])
+def test_round4_sizeof_nested_pointer_boundary(expr,expected,tmp_path):
+    # The second source is constructed separately: evaluated outer array extent
+    # and unevaluated prototype extent must not share a context.
+    if expected=='WRITE':
+        src='int f(int x){return sizeof(int[({int (*p)(int a[x++])=0;(void)p;«x»++;1;})]);}'
+    else:
+        src='int f(int x){return sizeof(int(*)['+expr+']);}'
+    test_round4_closed(src,'c',expected,None,tmp_path)
+
+@pytest.mark.parametrize('ext',['c','cpp'])
+@pytest.mark.parametrize('token,expected',[('«x»,y','READ'),('x,«y»','UNEVAL')])
+def test_round4_filler_constant_selection(ext,token,expected,tmp_path):
+    pair=token.replace(',',':')
+    test_round4_closed('struct I{int a[4];};struct O{struct I i;};int f(int x,int y){struct O o={.i={.a={1?'+pair+'}}};return o.i.a[0];}',ext,expected,None,tmp_path)
+
+def test_round4_requires_generic_parameter(tmp_path):
+    test_round4_closed('int f(int x){int a[requires{([](auto «p»,auto...rest){return 1;})(x); }];return 0;}','cpp','NONVAR','param-name',tmp_path)
+
+def test_round4_identifier_geometry_preserves_destructor(tmp_path):
+    test_round4_closed('struct X{};void f(X*p){p->«~X»();}','cpp','NONVAR','member-name',tmp_path)
+
+@pytest.mark.parametrize('method', [
+    'void g(){for(int o=0;o<1;o++){«o»=3;}}',
+    'void g(){for(int o:new int[]{1}){«o»=3;}}',
+    'void g(){try{throw new Exception();}catch(Exception o){«o»=null;}}',
+    'void g(int o){«o»=3;}',
+])
+def test_round4_java_nearer_local_controls(method,tmp_path):
+    test_round4_closed('class T{void f(int o){Object a=new Object(){int o;'+method+'};}}','java','WRITE',None,tmp_path)

@@ -7,7 +7,7 @@ import re
 import tempfile
 from pathlib import Path
 
-from truth_clang import CClassifier, clang_ast, loc_off, qt
+from truth_clang import CClassifier, clang_ast, loc_off, qt, ast_children
 from truth_lex import lex_ranges, lexical_token, tokens, KEYWORDS
 
 
@@ -49,7 +49,7 @@ def ordinary_brackets(src, chunks):
             ordinary.add(by_end[e-1])
         if n.get('kind') == 'LambdaExpr' and b in pairs:
             ordinary.add(b)
-        for child in n.get('inner', []):
+        for child in ast_children(n):
             visit(child)
     for n in chunks:
         visit(n)
@@ -68,12 +68,12 @@ def complete_expression(chunks, src, b, e):
     end = b + len(masked.rstrip())
 
     def clean(n):
-        return not n.get('containsErrors') and n.get('kind') != 'RecoveryExpr' and all(clean(c) for c in n.get('inner', []))
+        return not n.get('containsErrors') and n.get('kind') != 'RecoveryExpr' and all(clean(c) for c in ast_children(n))
 
     def visit(n):
         if 'valueCategory' in n and geometry(n) == (start, end) and clean(n):
             return True
-        return any(visit(c) for c in n.get('inner', []))
+        return any(visit(c) for c in ast_children(n))
     return any(visit(n) for n in chunks)
 
 
@@ -101,7 +101,7 @@ def recover_hidden(src, path, chunks, occs, defines=(), window=None):
                 cb, ce = geometry(child)
                 if cb is not None and ce is not None:
                     insertions.append((cb, ce))
-        for child in n.get('inner', []):
+        for child in ast_children(n):
             visit(child, stack)
     for n in chunks:
         visit(n, [])
@@ -124,6 +124,12 @@ def recover_hidden(src, path, chunks, occs, defines=(), window=None):
             regions.append((b, e, None if vm and word != 'decltype' else
                             'decltype' if word == 'decltype' else 'typeof'))
 
+    def prototype_owner(n, opening):
+        if n.get('kind') != 'VarDecl' or not re.match(r'^[^()[\]]*\(\s*\*[^)]*\)\s*\(', qt(n)):
+            return False
+        initializers = [geometry(c)[0] for c in n.get('inner', []) if geometry(c)[0] is not None]
+        return not initializers or opening < min(initializers)
+
     for opening, closing in sorted(pairs.items()):
         if masked[opening:opening+1] != b'[' or opening in lambdas:
             continue
@@ -132,11 +138,15 @@ def recover_hidden(src, path, chunks, occs, defines=(), window=None):
         if any(closing == e-1 for _, e in subscripts):
             continue
         owners = [n for b, e, n in nodes if b <= opening and closing < e and
-                  (n.get('kind') == 'ParmVarDecl' or '[' in qt(n) or '[' in (n.get('argType') or {}).get('qualType', '')) and
+                  (n.get('kind') == 'ParmVarDecl' or '[' in qt(n) or '[' in (n.get('argType') or {}).get('qualType', '') or
+                   prototype_owner(n, opening)) and
                   n.get('kind') in ('VarDecl', 'ParmVarDecl', 'TypedefDecl', 'TypeAliasDecl',
                                     'CStyleCastExpr', 'CXXStaticCastExpr', 'UnaryExprOrTypeTraitExpr')]
         if owners and not any(b <= opening and closing < e for b, e, _ in regions):
-            regions.append((opening+1, closing, None))
+            prototype = any(prototype_owner(n, opening) for n in owners)
+            pointer_size = any(n.get('kind') == 'UnaryExprOrTypeTraitExpr' and n.get('name') == 'sizeof' and
+                               re.match(r'^[^()[\]]*\(\s*\*[^()]*\)\s*\[', (n.get('argType') or {}).get('qualType', '')) for n in owners)
+            regions.append((opening+1, closing, 'prototype-bound' if prototype else 'sizeof-pointer-bound' if pointer_size else None))
 
     covered = {(o['start'], o['end']) for o in occs}
     recovered = []
@@ -186,6 +196,9 @@ def recover_hidden(src, path, chunks, occs, defines=(), window=None):
             cl.run(clone_chunks, defines)
             cb = insertion+len(prefix)
             cl.occs = merge_hidden(cl.occs, recover_hidden(clone, str(p), clone_chunks, cl.occs, defines, (cb, cb+e-b)))
+            if getattr(clone_chunks, 'reduced_requires', False):
+                from truth_requires import recover_requirements
+                cl.occs = merge_hidden(cl.occs, recover_requirements(clone, str(p), clone_chunks, defines))
             # The ordinary classifier deliberately omits designators, function
             # declarations and closure-internal names. Do not turn these holes
             # back into variable occurrences merely because they were copied

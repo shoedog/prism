@@ -99,10 +99,18 @@ def lex_kind(ranges, start, end):
 def tokens(src: bytes, ranges):
     """Identifier tokens (start, end, text) outside comments, literals and directives."""
     out = []
-    for m in re.finditer(rb'[A-Za-z_][A-Za-z0-9_]*', src):
+    ucn = rb'(?:\\u[0-9a-fA-F]{4}|\\U[0-9a-fA-F]{8})'
+    pattern = rb'(?:' + ucn + rb'|[A-Za-z_$\x80-\xff])(?:' + ucn + rb'|[A-Za-z0-9_$\x80-\xff])*'
+    for m in re.finditer(pattern, src):
         if lex_kind(ranges, m.start(), m.end()) is None:
-            out.append((m.start(), m.end(), m.group().decode()))
+            out.append((m.start(), m.end(), identifier_name(m.group())))
     return out
+
+
+def identifier_name(spelling):
+    """Clang names decode UCNs; offsets and token lengths remain source bytes."""
+    return re.sub(r'\\u([0-9a-fA-F]{4})|\\U([0-9a-fA-F]{8})',
+                  lambda m: chr(int(m.group(1) or m.group(2), 16)), spelling.decode(errors='replace'))
 
 
 def lexical_token(src, s, e, text, var_names, array_bound=True):

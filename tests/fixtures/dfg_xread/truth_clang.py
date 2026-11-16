@@ -4,7 +4,7 @@ import json
 import re
 import subprocess
 
-from truth_lex import lex_kind, lex_ranges
+from truth_lex import lex_kind, lex_ranges, tokens
 
 ASSIGN_OPS = {'=', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<=', '>>='}
 
@@ -18,8 +18,9 @@ def clang_ast(path, defines=()):
     masked = bytearray(src)
     for s, e, _ in lex_ranges(src):
         masked[s:e] = b' ' * (e-s)
-    modern = re.search(rb'\b(concept|requires)\b', masked)
-    lang_args = ['-std=c++20' if modern else '-std=c++17'] if path.endswith('.cpp') else ['-x', 'c']
+    modern = re.search(rb'\b(concept|requires|co_await|co_yield|co_return)\b|\[\s*\.\.\.', masked)
+    assume = re.search(rb'\[\[\s*assume\s*\(', masked)
+    lang_args = ['-std=c++23' if assume else '-std=c++20' if modern else '-std=c++17'] if path.endswith('.cpp') else ['-x', 'c']
     lang_args += [f'-D{d}=1' for d in defines]
     proc = subprocess.Popen(['clang', *lang_args, '-fsyntax-only', '-Wno-everything', '-Xclang', '-ast-dump=json', path],
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1 << 20)
@@ -67,6 +68,13 @@ def clang_ast(path, defines=()):
             buf = None
     proc.stdout.close()
     proc.wait()
+    if proc.returncode < 0 or buf is not None:
+        from truth_requires import dump_without_requirements
+        reduced = dump_without_requirements(src, path, defines)
+        if reduced:
+            class ReducedChunks(list):
+                reduced_requires = True
+            return ReducedChunks(reduced)
     return chunks
 
 
@@ -91,6 +99,11 @@ CALLS = {'CallExpr', 'CXXMemberCallExpr', 'CXXOperatorCallExpr', 'CXXConstructEx
 
 def qt(node):
     return (node.get('type') or {}).get('qualType', '')
+
+
+def ast_children(node):
+    """Semantic initializer elements may live outside clang's inner array."""
+    return node.get('inner', []) + node.get('array_filler', [])
 
 
 def split_params(sig):
@@ -148,6 +161,8 @@ class CClassifier:
         self.occs = []          # raw occurrences (before dedupe)
         self.var_names = set()
         self.lambda_modes = []  # stack of {decl id: 'copy'|'ref'}
+        self.identifiers = tokens(src, lex_ranges(src))
+        self.identifier_ranges = {s: (e, name) for s, e, name in self.identifiers}
 
     # -- geometry
     def name_range(self, node, name):
@@ -156,20 +171,20 @@ class CClassifier:
         e = loc_off(rng.get('end', {}), end=True)
         if b is None or e is None:
             return None
-        i = self.src.rfind(name.encode(), b, e)
-        if i < 0 or not self.ident_at(i, name):
-            return None
-        return i, i + len(name)
+        token = next(((s, t) for s, t, text in reversed(self.identifiers)
+                      if b <= s and t <= e and text == name), None)
+        if token is not None:
+            return token
+        # Destructor and explicit operator names are not identifier tokens.
+        # Preserve their NONVAR ranges while variable names use full tokens.
+        if name.startswith(('~', 'operator')):
+            i = self.src.rfind(name.encode(), b, e)
+            if i >= 0:
+                return i, i+len(name.encode())
+        return None
 
     def ident_at(self, i, name):
-        j = i + len(name)
-        if self.src[i:j] != name.encode():
-            return False
-        if i > 0 and (self.src[i - 1:i].isalnum() or self.src[i - 1:i] == b'_'):
-            return False
-        if self.src[j:j + 1].isalnum() or self.src[j:j + 1] == b'_':
-            return False
-        return True
+        return self.identifier_ranges.get(i, (None, None))[1] == name
 
     def decl_range(self, node):
         name = node.get('name')
@@ -177,20 +192,26 @@ class CClassifier:
         b = loc_off(loc)
         if not name or b is None or not self.ident_at(b, name):
             return None
-        return b, b + len(name)
+        return b, self.identifier_ranges[b][0]
 
     # -- walk
     def run(self, chunks, defines=()):
         from truth_const import constant_conditions
         self.constant_values = constant_conditions(self.src, self.path, chunks, defines)
         self.polymorphic = set()
+        self.declaration_locations = {}
+        self.declaration_types = {}
         def records(n, scope=()):
+            if n.get('kind') == 'VarDecl' and not n.get('isImplicit'):
+                self.declaration_locations[n.get('id')] = loc_off(n.get('loc', {}))
+            if n.get('kind') == 'CXXMethodDecl':
+                self.declaration_types[n.get('id')] = qt(n)
             if (n.get('definitionData') or {}).get('isPolymorphic'):
                 self.polymorphic.add(n.get('name'))
                 self.polymorphic.add('::'.join((*scope, n.get('name', ''))))
             if n.get('kind') in ('NamespaceDecl', 'CXXRecordDecl') and n.get('name'):
                 scope = (*scope, n['name'])
-            for ch in n.get('inner', []):
+            for ch in ast_children(n):
                 records(ch, scope)
         for ch in chunks:
             records(ch)
@@ -202,6 +223,7 @@ class CClassifier:
             return
         stack.append(node)
         kind = node.get('kind')
+        before_node = len(self.occs)
         if kind == 'LambdaExpr':
             self.enter_lambda(node)
         if kind == 'DeclRefExpr':
@@ -216,10 +238,50 @@ class CClassifier:
                 for o in self.occs[before:]:
                     o.update(inner=o['label'], label='UNEVAL', role='uneval-operand',
                              uneval=uneval, basis=f'clang:{uneval}')
-        for child in node.get('inner', []):
+        children = ast_children(node)
+        if kind == 'CoroutineBodyStmt':
+            children = children[:1]  # source body, excluding implicit parameter copies/suspend machinery
+        elif kind in ('CoawaitExpr', 'CoyieldExpr'):
+            children = children[2:]  # lowered calls carry actual parameter/object semantics
+        elif kind == 'CoreturnStmt':
+            children = children[1:]  # promise.return_value carries the operand's parameter semantics
+        elif kind == 'BinaryConditionalOperator':
+            children = [children[0], children[-1]]  # common operand occurs once in the source
+        for child in children:
             if kind == 'LambdaExpr' and child.get('kind') == 'CXXRecordDecl':
+                # The closure repeats the body; coroutine parameters occur only
+                # in its call operator, not in the source-body sibling.
+                for method in child.get('inner', []):
+                    if method.get('kind') == 'CXXMethodDecl' and any(c.get('kind') == 'CoroutineBodyStmt' for c in method.get('inner', [])):
+                        for param in method.get('inner', []):
+                            if param.get('kind') == 'ParmVarDecl':
+                                self.walk(param, stack + [method])
                 continue  # the implicit closure class repeats the body
             self.walk(child, stack)
+        if kind == 'FunctionDecl' and len(stack) > 1 and stack[-2].get('kind') == 'FunctionTemplateDecl' and not any(c.get('kind') == 'TemplateArgument' for c in children):
+            for o in self.occs[before_node:]:
+                o['_template_pattern'] = loc_off(node.get('loc', {}))
+        if kind == 'FunctionTemplateDecl':
+            # JSON does not flag type-dependent DeclRefExprs. The declaration
+            # owning a TemplateArgument distinguishes instantiated bodies.
+            instantiated = set()
+            for child in children:
+                if child.get('kind') == 'FunctionDecl' and any(c.get('kind') == 'TemplateArgument' for c in child.get('inner', [])):
+                    instantiated.add(loc_off(child.get('loc', {})))
+            for o in self.occs[before_node:]:
+                if o.pop('_template_pattern', None) in instantiated:
+                    o['dependent'] = True
+        if kind in ('CoawaitExpr', 'CoyieldExpr'):
+            # ready/suspend/resume reuse the operand. Report its strongest
+            # effect once at the one source spelling.
+            strength = {'NONVAR': 0, 'READ': 1, 'ESCAPE': 2, 'WRITE': 3, 'UNEVAL': 4}
+            chosen = {}
+            for o in self.occs[before_node:]:
+                key = o['start'], o['end']
+                previous = chosen.get(key)
+                if previous is None or strength[o['label']] > strength[previous['label']]:
+                    chosen[key] = o
+            self.occs[before_node:] = chosen.values()
         if kind == 'LambdaExpr':
             self.lambda_modes.pop()
         stack.pop()
@@ -258,7 +320,7 @@ class CClassifier:
         if name:
             self.var_names.add(name)
         if kind == 'ParmVarDecl':
-            owner_has_body = any(ch.get('kind') in ('CompoundStmt', 'CXXTryStmt') for ch in parent.get('inner', []))
+            owner_has_body = any(ch.get('kind') in ('CompoundStmt', 'CXXTryStmt', 'CoroutineBodyStmt') for ch in parent.get('inner', []))
             role = 'param-name' if owner_has_body else 'prototype-param-name'
             self.add(rng, name, 'NONVAR', role, f'clang:ParmVarDecl({"definition" if owner_has_body else "prototype"})', node)
             return
@@ -307,6 +369,10 @@ class CClassifier:
         if rng is None:
             return
         rk = ref.get('kind')
+        # Clang's implicit condition test is spelled at the declaration token.
+        # It is not a second source occurrence of that identifier.
+        if rng[0] == self.declaration_locations.get(ref.get('id')) and any(n.get('kind') in ('IfStmt', 'WhileStmt', 'SwitchStmt', 'ForStmt') for n in stack):
+            return
         if rk not in ('VarDecl', 'ParmVarDecl', 'BindingDecl', 'DecompositionDecl'):
             role = 'callee' if rk in ('FunctionDecl', 'CXXMethodDecl') else 'enumerator-or-other'
             if role == 'callee' and self.in_assign_lhs(stack):
@@ -392,7 +458,7 @@ class CClassifier:
                     i -= 1
                     continue
                 return 'READ', f'cast:{ck}'
-            if pk in ('ParenExpr', 'ExprWithCleanups', 'CXXBindTemporaryExpr', 'MaterializeTemporaryExpr', 'ConstantExpr'):
+            if pk in ('ParenExpr', 'ExprWithCleanups', 'CXXBindTemporaryExpr', 'MaterializeTemporaryExpr', 'ConstantExpr', 'OpaqueValueExpr'):
                 i -= 1
                 continue
             if pk == 'MemberExpr':
@@ -403,9 +469,18 @@ class CClassifier:
                     pass
                 if parent.get('valueCategory') == 'prvalue' or qt(parent).startswith('<bound member'):
                     gp = stack[i - 2] if i >= 2 else {}
-                    sig = qt(parent)
+                    sig = self.declaration_types.get(md, qt(parent))
                     return ('READ', 'const-method-object') if is_const_method(sig) else ('ESCAPE', 'method-object')
                 partial = True
+                i -= 1
+                continue
+            if pk == 'ExtVectorElementExpr':
+                partial = True
+                i -= 1
+                continue
+            if pk == 'ChooseExpr':
+                if idx == 0:
+                    return 'READ', 'condition'
                 i -= 1
                 continue
             if pk == 'ArraySubscriptExpr':
@@ -415,7 +490,7 @@ class CClassifier:
                     continue
                 return 'READ', 'subscript-index'
             if pk == 'ConditionalOperator' or pk == 'BinaryConditionalOperator':
-                if idx == 0:
+                if idx == 0 and pk != 'BinaryConditionalOperator':
                     return 'READ', 'condition'
                 i -= 1
                 continue
@@ -503,6 +578,8 @@ class CClassifier:
         op = opname.replace('operator', '')
         if op in ASSIGN_OPS or op in ('++', '--'):
             if arg == 1:
+                if ref.get('kind') == 'CXXMethodDecl' and is_const_method(sig):
+                    return 'READ', 'const-method-object'
                 return 'WRITE', f'operator{op}'
         params = split_params(sig) or []
         member = ref.get('kind') == 'CXXMethodDecl'
@@ -570,6 +647,8 @@ class CClassifier:
                 return '_Generic-unselected'
             if k == 'RequiresExpr':
                 return 'requires'
+            if k == 'CXXAssumeAttr':
+                return 'builtin-assume'
             if k in ('ConditionalOperator', 'ChooseExpr'):
                 inner = n.get('inner', [])
                 value = self.constant_values.get(n.get('id')) if k == 'ConditionalOperator' else integer_constant(inner[0]) if inner else None
@@ -579,10 +658,9 @@ class CClassifier:
                 callee = (n.get('inner') or [{}])[0]
                 while callee.get('inner'):
                     callee = callee['inner'][0]
-                if (callee.get('referencedDecl') or {}).get('name') == '__builtin_constant_p' and stack[i+1] is not n['inner'][0]:
-                    return 'builtin-constant-p'
-            if k in ('FunctionDecl', 'CXXMethodDecl'):
-                return None
+                builtin = (callee.get('referencedDecl') or {}).get('name')
+                if builtin in ('__builtin_constant_p', '__builtin_object_size', '__builtin_classify_type', '__builtin_assume') and stack[i+1] is not n['inner'][0]:
+                    return 'builtin-' + builtin.removeprefix('__builtin_').replace('_', '-')
         return None
 
     # -- role: the position class
@@ -619,12 +697,13 @@ class CClassifier:
                 if in_init:
                     return 'assign-nested-init'
                 return 'assign-target-partial' if 'partial' in detail else 'assign-target'
-            if detail.startswith('operator'):
+            if detail.startswith('operator') and detail not in ('operator++', 'operator--'):
                 return 'assign-target'
             # update: statement level when the update (or cast of it) hangs directly off a statement list
             up = None
             for j in range(len(stack) - 2, -1, -1):
-                if stack[j].get('kind') == 'UnaryOperator' and stack[j].get('opcode') in ('++', '--'):
+                if (stack[j].get('kind') == 'UnaryOperator' and stack[j].get('opcode') in ('++', '--') or
+                    detail in ('operator++', 'operator--') and stack[j].get('kind') == 'CXXOperatorCallExpr'):
                     up = j
                     break
             if up is not None:
