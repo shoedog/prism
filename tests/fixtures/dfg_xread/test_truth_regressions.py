@@ -261,7 +261,7 @@ def test_item1_nonvariable_names_remain_nonvar(ext, body, tok, pre):
     assert occurrence(body, ext, tok, pre=pre)['label'] == 'NONVAR'
 
 
-def marked_bound_leaf(src, ext):
+def marked_bound_leaf(src, ext, condition_declaration=False):
     """One exact occurrence, including label/role rather than label alone."""
     start = src.index('/*leaf*/') + len('/*leaf*/')
     name = re.match(r'[A-Za-z_][A-Za-z0-9_]*', src[start:]).group()
@@ -269,6 +269,8 @@ def marked_bound_leaf(src, ext):
         p = Path(d) / ('case.' + ext)
         p.write_text(src)
         found = truth.lookup(truth.label_file(p), start, start + len(name))
+    if condition_declaration:
+        found = [o for o in found if o['role'] == 'decl-name-cond']
     assert len(found) == 1, found
     return found[0]
 
@@ -362,3 +364,118 @@ def test_bound_recovery_subscript_brackets_are_not_bounds(overloaded, nested_bou
     assert got['label'] == 'READ', got
     ordinary_role = 'init-list-element' if overloaded else 'init-member-subscript'
     assert got['role'] == ('vla-bound' if nested_bound else ordinary_role), got
+
+
+# Round 3: hidden leaves must agree with the ordinary classifier, including names
+# it deliberately leaves for NONVAR lexical handling. No policy/fixture changes.
+LEXICAL_BOUND_SHAPES = [
+    pytest.param('__alignof__(((S){./*leaf*/v=x}).v)', 'v', 'typedef struct S { int v; } S;', ['c', 'cpp'], id='field-designator'),
+    pytest.param('([/*leaf*/v=x]{return v;}())', 'v', '', ['cpp'], id='init-capture'),
+    pytest.param('([/*leaf*/z=(y=x),p=&y,x]{return z+*p+x;}())', 'z', '', ['cpp'], id='multiple-captures'),
+    pytest.param('([](int /*leaf*/k=1){return k;}())', 'k', '', ['cpp'], id='lambda-parameter'),
+    pytest.param('({ int /*leaf*/a(int fn()); 0; })', 'a', '', ['c', 'cpp'], id='function-declaration'),
+    pytest.param('({ if (int */*leaf*/n = ip) use(*n); 1; })', 'n', 'void use(int);', ['cpp'], id='condition-declaration'),
+    pytest.param('({ int /*leaf*/z[2][2]={{x,y},{y,x}}; 1; })', 'z', '', ['c', 'cpp'], id='initialized-array'),
+    pytest.param('([&]{ S /*leaf*/q{}; q={x}; return 1; }())', 'q', 'struct S { int v; };', ['cpp'], id='lambda-declaration'),
+    pytest.param('({ int n = (/*leaf*/arr[ns::g(1)] += 1); 1; })', 'arr', 'namespace ns { int g(int); }', ['cpp'], id='qualified-call-write'),
+    pytest.param('({ /*leaf*/arr[({ long double operator"" _x(unsigned long long); 0; })] = 1; 1; })', 'arr', '', ['cpp'], id='literal-declaration-write'),
+    pytest.param('({ asm volatile("" : "=r"(/*leaf*/x) : "r"(y)); 1; })', 'x', '', ['c', 'cpp'], id='asm-output'),
+    pytest.param('({ asm volatile("" : "+r"(/*leaf*/x) : "r"(y)); 1; })', 'x', '', ['c', 'cpp'], id='asm-readwrite'),
+    pytest.param('({ asm volatile("" : : "r"(/*leaf*/x)); 1; })', 'x', '', ['c', 'cpp'], id='asm-input'),
+    pytest.param('/*leaf*/x+1', 'x', '', ['c', 'cpp'], id='plain-read'),
+]
+
+
+@pytest.mark.parametrize('expr,token,pre,ext', [
+    pytest.param(*p.values[:3], ext, id=p.id+'-'+ext)
+    for p in LEXICAL_BOUND_SHAPES for ext in p.values[3]
+])
+@pytest.mark.parametrize('carrier', ['declaration', 'cast', 'subscript'])
+def test_lexical_bound_leaves_match_ordinary(expr, token, pre, ext, carrier):
+    head = pre + ' int f(int x,int y,int *ip) { int arr[16]={0}; int v=0,z=0,k=0,a=0,n=0; '
+    tail = ' return x; }'
+    ordinary_src = head + f'(void)({expr});' + tail
+    # Compare the AST classifier itself. The old lexical bracket heuristic can
+    # also corrupt the ordinary control (notably an init-capture).
+    from truth_clang import CClassifier, clang_ast
+    start = ordinary_src.index('/*leaf*/') + len('/*leaf*/')
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d)/('ordinary.'+ext); p.write_text(ordinary_src)
+        cl = CClassifier(ordinary_src.encode(), str(p), recovering=True)
+        cl.run(clang_ast(str(p)))
+    ordinary_hits = [o for o in cl.occs if o['start'] == start and o['end'] == start+len(token)]
+    # Clang also spells the condition's implicit pointer read at its declaration
+    # location. Preserve the ordinary declaration result; do not repair that
+    # separate duplicate-source-location issue in this lexical-fallback task.
+    ordinary = next((o for o in ordinary_hits if o['role'].startswith('decl-name')),
+                    ordinary_hits[0] if ordinary_hits else {'label':'NONVAR', 'role':'decl-internal'})
+    body = {'declaration': f'int lead, (*bound)[(({expr})&7)+1]=0;',
+            'cast': f'(void)(int (*)[(({expr})&7)+1])ip;',
+            'subscript': f'(void)arr[({expr})&7];'}[carrier]
+    got = marked_bound_leaf(head + body + tail, ext, condition_declaration=token == 'n')
+    role = 'vla-bound' if carrier != 'subscript' and ordinary['label'] == 'READ' else ordinary['role']
+    assert (got['label'], got['role']) == (ordinary['label'], role), (ordinary, got)
+    for key in ('inner', 'uneval', 'sub'):
+        assert got.get(key) == ordinary.get(key), (ordinary, got)
+
+
+@pytest.mark.parametrize('ext', ['c', 'cpp'])
+@pytest.mark.parametrize('expr,label', [('/*leaf*/x + missing', 'READ'),
+                                       ('(/*leaf*/x = missing)', 'WRITE')])
+def test_lexical_bound_unparsed_guess_is_explicit(ext, expr, label):
+    got = marked_bound_leaf(f'int f(int x) {{ int a[{expr}]; return x; }}', ext)
+    assert (got['label'], got['role'], got['basis']) == (label, 'vla-bound-lexical', 'lexical:array-bound'), got
+
+
+@pytest.mark.parametrize('expr', ['[/*leaf*/v=x]{return v;}()',
+                                  '[/*leaf*/z=(y=x),p=&y,x]{return z+*p+x;}()'])
+def test_lexical_bound_capture_without_any_bound(expr):
+    got = marked_bound_leaf('int f(int x,int y) { int v=0,z=0; (void)('+expr+'); return x; }', 'cpp')
+    assert (got['label'], got['role']) == ('NONVAR', 'decl-internal'), got
+
+
+@pytest.mark.parametrize('ext', ['c', 'cpp'])
+@pytest.mark.parametrize('name', ['v', 'S'])
+def test_lexical_bound_nested_omission_keeps_lexical_provenance(ext, name):
+    expr = '__alignof__(((S){.v=x}).v)'
+    expr = expr.replace('.v=', './*leaf*/v=') if name == 'v' else expr.replace('(S)', '(/*leaf*/S)')
+    src = 'typedef struct S { int v; } S; int f(int x,int v) {'
+    src += f'int (*outer)[({{int (*inner)[{expr}];1;}})]; return x; }}'
+    got = marked_bound_leaf(src, ext)
+    assert got['label'] == 'NONVAR' and got['basis'] == 'lexical:unmatched-token', got
+
+
+@pytest.mark.parametrize('ext', ['c', 'cpp'])
+def test_lexical_bound_omissions_do_not_split_ast_identifiers(ext):
+    src = 'int f(void) { int $d, o$d; int d0, (*dd)[sizeof(($d = 1))] = {0}; return 0; }'
+    start = src.index('$d =') + 1
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d)/('case.'+ext); p.write_text(src)
+        occs = truth.label_file(p)
+    assert not any(o['start'] == start and o['end'] == start+1 for o in occs), occs
+
+
+def test_lexical_bound_repair_leaves_typeof_fallback_unchanged():
+    got = marked_bound_leaf('int f(int x) { __typeof__([/*leaf*/q=x]{return q;}()) sink; return x; }', 'cpp')
+    assert (got['label'], got['role'], got['basis']) == ('NONVAR', 'other-name', 'lexical:unmatched-token'), got
+
+
+@pytest.mark.parametrize('ext', ['c', 'cpp'])
+@pytest.mark.parametrize('name', ['x', 'y'])
+def test_lexical_bound_omission_inside_typeof_preserves_nonvar(ext, name):
+    from truth_clang import CClassifier, clang_ast
+    expr = '(((struct Outer){.i={.a={x,y}}}).i.a[0])'
+    expr = expr.replace('{x,y}', '{/*leaf*/x,y}' if name == 'x' else '{x,/*leaf*/y}')
+    head = 'struct Inner { int a[3]; }; struct Outer { struct Inner i; int b; }; int f(int x,int y) {'
+    # The ordinary walker has no emitted leaf for these initializer elements.
+    # This test preserves that contract; repairing its array_filler traversal is
+    # separate work. Enclosing typeof must not promote NONVAR into UNEVAL.
+    ordinary = head + f'__typeof__(({{int z=({expr});1;}})) sink; return x; }}'
+    start = ordinary.index('/*leaf*/')+len('/*leaf*/')
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d)/('ordinary.'+ext);p.write_text(ordinary)
+        cl = CClassifier(ordinary.encode(),str(p));cl.run(clang_ast(str(p)))
+    assert not any(o['start']==start and o['end']==start+1 for o in cl.occs)
+    src = head + f'__typeof__(({{int z=(((void)(int (*)[(({expr})&7)+1])0,1));1;}})) sink; return x; }}'
+    got = marked_bound_leaf(src, ext)
+    assert (got['label'], got['role'], got['basis']) == ('NONVAR', 'decl-internal', 'lexical:unmatched-token'), got

@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 from truth_clang import CClassifier, clang_ast, loc_off, qt
-from truth_lex import lex_ranges, tokens, KEYWORDS
+from truth_lex import lex_ranges, lexical_token, tokens, KEYWORDS
 
 
 def geometry(n):
@@ -35,6 +35,46 @@ def merge_hidden(occs, recovered):
     """An explicit type-operand context replaces an exposed but contextless AST leaf."""
     replaced = {(o['start'], o['end']) for o in recovered}
     return [o for o in occs if (o['start'], o['end']) not in replaced] + recovered
+
+
+def ordinary_brackets(src, chunks):
+    """AST-proven subscript/capture brackets, including overloaded subscripts."""
+    masked, pairs = delimiters(src)
+    by_end = {e: b for b, e in pairs.items() if masked[b:b+1] == b'['}
+    ordinary = set()
+
+    def visit(n):
+        b, e = geometry(n)
+        if n.get('kind') in ('ArraySubscriptExpr', 'CXXOperatorCallExpr') and e is not None and e-1 in by_end:
+            ordinary.add(by_end[e-1])
+        if n.get('kind') == 'LambdaExpr' and b in pairs:
+            ordinary.add(b)
+        for child in n.get('inner', []):
+            visit(child)
+    for n in chunks:
+        visit(n)
+    brackets = [(b, e) for b, e in pairs.items() if masked[b:b+1] == b'[']
+    return brackets, ordinary
+
+
+def complete_expression(chunks, src, b, e):
+    """A complete copied expression permits ordinary unmatched-name handling.
+
+    An enclosing function range or a RecoveryExpr is not evidence that a hidden
+    leaf was parsed. Require the expression's own full range and no error node.
+    """
+    masked, _ = delimiters(src[b:e])
+    start = b + len(masked) - len(masked.lstrip())
+    end = b + len(masked.rstrip())
+
+    def clean(n):
+        return not n.get('containsErrors') and n.get('kind') != 'RecoveryExpr' and all(clean(c) for c in n.get('inner', []))
+
+    def visit(n):
+        if 'valueCategory' in n and geometry(n) == (start, end) and clean(n):
+            return True
+        return any(visit(c) for c in n.get('inner', []))
+    return any(visit(n) for n in chunks)
 
 
 def recover_hidden(src, path, chunks, occs, defines=(), window=None):
@@ -146,10 +186,26 @@ def recover_hidden(src, path, chunks, occs, defines=(), window=None):
             cl.run(clone_chunks, defines)
             cb = insertion+len(prefix)
             cl.occs = merge_hidden(cl.occs, recover_hidden(clone, str(p), clone_chunks, cl.occs, defines, (cb, cb+e-b)))
+            # The ordinary classifier deliberately omits designators, function
+            # declarations and closure-internal names. Do not turn these holes
+            # back into variable occurrences merely because they were copied
+            # from a bound. Incomplete parses retain the explicit lexical guess.
+            if complete_expression(clone_chunks, clone, cb, cb+e-b):
+                clone_covered = {(o['start'], o['end']) for o in cl.occs}
+                for s, t, name in leaves:
+                    if (cb+s, cb+t) not in clone_covered and (b+s, b+t) not in covered:
+                        candidate = lexical_token(src, b+s, b+t, name, context.var_names)
+                        if candidate['basis'] != 'lexical:array-bound':
+                            continue  # this repair only replaces array-bound guesses
+                        recovered.append(lexical_token(src, b+s, b+t, name,
+                                                       context.var_names, array_bound=False))
+                        covered.add((b+s, b+t))
         for o in cl.occs:
             if cb <= o['start'] and o['end'] <= cb+e-b:
                 o = dict(o, start=b+o['start']-cb, end=b+o['end']-cb)
-                if uneval and (o['label'] != 'NONVAR' or o['role'].startswith('decl-name')):
+                if o['basis'].startswith('lexical:'):
+                    pass  # recursive mapping must not attest a lexical omission as clang
+                elif uneval and (o['label'] != 'NONVAR' or o['role'].startswith('decl-name')):
                     o.update(inner=o.get('inner', o['label']), label='UNEVAL', role='uneval-operand',
                              uneval=uneval, basis=f'clang:recovered-{uneval}')
                 else:

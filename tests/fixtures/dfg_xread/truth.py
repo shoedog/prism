@@ -32,13 +32,14 @@ import sys
 from pathlib import Path
 
 from truth_clang import CClassifier, clang_ast
-from truth_hidden import merge_hidden, recover_hidden
+from truth_hidden import merge_hidden, ordinary_brackets, recover_hidden
 from truth_lex import KEYWORDS, lex_kind, lex_ranges, lexical_token, tokens
 
 def label_c(path):
     src = Path(path).read_bytes()
     cl = CClassifier(src, path)
     chunks = clang_ast(path)
+    brackets, nonbounds = ordinary_brackets(src, chunks)
     cl.run(chunks)
     ranges = lex_ranges(src)
     occs = dedupe(cl.occs, ranges)
@@ -50,6 +51,8 @@ def label_c(path):
         cl2 = CClassifier(src, path)
         defines = [n.decode() for n in names]
         chunks2 = clang_ast(path, defines)
+        _, nonbounds2 = ordinary_brackets(src, chunks2)
+        nonbounds |= nonbounds2
         cl2.run(chunks2, defines)
         cl2.occs = merge_hidden(cl2.occs, recover_hidden(src, path, chunks2, cl2.occs, defines))
         for o in dedupe(cl2.occs, ranges):
@@ -64,7 +67,9 @@ def label_c(path):
             continue
         if any(o['start'] <= s and e <= o['end'] and o['label'] != 'NONVAR' for o in occs):
             continue
-        occs.append(lexical_token(src, s, e, text, cl.var_names))
+        enclosing = [b for b, t in brackets if b < s and e <= t]
+        ordinary = enclosing and max(enclosing) in nonbounds
+        occs.append(lexical_token(src, s, e, text, cl.var_names, array_bound=not ordinary))
     for s, e, k in ranges:
         if k in ('literal', 'comment', 'directive'):
             occs.append({'start': s, 'end': e, 'text': src[s:e].decode(errors='replace')[:40], 'label': 'NONVAR', 'role': k, 'basis': k, 'range_only': True})

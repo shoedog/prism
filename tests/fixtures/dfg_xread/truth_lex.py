@@ -105,7 +105,7 @@ def tokens(src: bytes, ranges):
     return out
 
 
-def lexical_token(src, s, e, text, var_names):
+def lexical_token(src, s, e, text, var_names, array_bound=True):
     d = {'start': s, 'end': e, 'text': text, 'label': 'NONVAR', 'role': 'decl-internal', 'basis': 'lexical:unmatched-token'}
     if text not in var_names:
         d['role'] = 'other-name'
@@ -133,16 +133,18 @@ def lexical_token(src, s, e, text, var_names):
             write = re.match(rb'\s*(\+\+|--|=[^=]|[+\-*/%&|^]=)', after) or re.search(rb'(\+\+|--)\s*$', before[m.end():])
             d.update(label='UNEVAL', role='uneval-operand', basis=f'lexical:{word}', uneval=word, inner='WRITE' if write else 'READ')
             return d
-    # array bound of a declarator: `name[ ... TOKEN ... ]` on the same declaration line
+    if not array_bound:
+        return d
+    # An unclassified, lexically assumed bound is a guess, never an AST leaf.
     line = src[src.rfind(b'\n', 0, s) + 1:s]
     opens = line.count(b'[') - line.count(b']')
     if opens > 0 and re.search(rb'[A-Za-z_][A-Za-z0-9_]*\s*\[', line):
         write = re.match(rb'\s*(\+\+|--|=[^=]|[+\-*/%&|^]=)', after) or re.search(rb'(\+\+|--)\s*$', line)
-        d.update(label='WRITE' if write else 'READ', role='vla-bound', basis='lexical:array-bound')
+        d.update(label='WRITE' if write else 'READ', role='vla-bound-lexical', basis='lexical:array-bound')
         return d
     # `(*pa)[o]` style: bound after a closing paren
     if re.search(rb'\)\s*\[[^\]]*$', line):
         write = re.match(rb'\s*(\+\+|--)', after) or re.search(rb'(\+\+|--)\s*$', line)
-        d.update(label='WRITE' if write else 'READ', role='vla-bound', basis='lexical:array-bound')
+        d.update(label='WRITE' if write else 'READ', role='vla-bound-lexical', basis='lexical:array-bound')
         return d
     return d
