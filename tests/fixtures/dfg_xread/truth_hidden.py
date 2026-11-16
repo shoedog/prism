@@ -50,7 +50,9 @@ def recover_hidden(src, path, chunks, occs, defines=(), window=None):
         if b is not None and e is not None:
             nodes.append((b, e, n))
             stacks.append((b, e, stack))
-            if n.get('kind') == 'ArraySubscriptExpr':
+            # Overloaded operator[] is a CXXOperatorCallExpr; its closing
+            # bracket is still a subscript, including in array initialisers.
+            if n.get('kind') in ('ArraySubscriptExpr', 'CXXOperatorCallExpr') and masked[e-1:e] == b']':
                 subscripts.append((b, e))
             if n.get('kind') == 'LambdaExpr':
                 lambdas.append(b)
@@ -85,7 +87,9 @@ def recover_hidden(src, path, chunks, occs, defines=(), window=None):
     for opening, closing in sorted(pairs.items()):
         if masked[opening:opening+1] != b'[' or opening in lambdas:
             continue
-        if any(b <= opening and closing < e for b, e in subscripts):
+        # Exclude only the subscript's own brackets. Its index can contain a
+        # cast/sizeof/statement expression with genuine hidden type bounds.
+        if any(closing == e-1 for _, e in subscripts):
             continue
         owners = [n for b, e, n in nodes if b <= opening and closing < e and
                   (n.get('kind') == 'ParmVarDecl' or '[' in qt(n) or '[' in (n.get('argType') or {}).get('qualType', '')) and
@@ -102,6 +106,13 @@ def recover_hidden(src, path, chunks, occs, defines=(), window=None):
         enclosing = [st for s, t, st in stacks if s <= b and e <= t]
         if enclosing:
             uneval = context.unevaluated(max(enclosing, key=len) + [{}]) or uneval
+        if not uneval:
+            # Typedef and sizeof type nodes sometimes expose the bound AST.
+            # Give their reads the same role as reparsed bound reads without
+            # replacing ordinary WRITE/ESCAPE/declaration/UNEVAL classifications.
+            recovered.extend(dict(o, role='vla-bound') for o in occs
+                             if b <= o['start'] and o['end'] <= e and
+                             o['label'] == 'READ' and o['role'] != 'vla-bound')
         leaves = [(s, t, name) for s, t, name in tokens(src[b:e], lex_ranges(src[b:e])) if name not in KEYWORDS]
         if not leaves or (not uneval and all((b+s, b+t) in covered for s, t, _ in leaves)):
             continue
@@ -111,8 +122,21 @@ def recover_hidden(src, path, chunks, occs, defines=(), window=None):
         prefix = b'(void)('
         suffix = b'); '
         if not containers:
-            prefix = b'\nvoid __xread_truth_probe(void) { (void)('
-            suffix = b'); }\n'
+            # A definition's parameter bounds precede every statement; copying
+            # them into a separate function loses the parameter declarations.
+            functions = [n for s, t, n in nodes if s <= b and e <= t and
+                         n.get('kind') in ('FunctionDecl', 'CXXMethodDecl')]
+            function = min(functions, key=lambda n: geometry(n)[1]-geometry(n)[0]) if functions else None
+            body = next((n for n in (function or {}).get('inner', []) if n.get('kind') == 'CompoundStmt'), None)
+            if body:
+                insertion = geometry(body)[0]+1
+            elif function:
+                # A prototype has the same parameter scope in a synthetic body.
+                insertion = geometry(function)[1]
+                prefix, suffix = b' { (void)(', b'); }'
+            else:
+                prefix = b'\nvoid __xread_truth_probe(void) { (void)('
+                suffix = b'); }\n'
         clone = src[:insertion] + prefix + src[b:e] + suffix + src[insertion:]
         with tempfile.TemporaryDirectory(prefix='xread-hidden-') as temp:
             p = Path(temp)/Path(path).name

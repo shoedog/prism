@@ -259,3 +259,106 @@ def test_item1_typeof_inside_bound_keeps_own_context(tok):
 ])
 def test_item1_nonvariable_names_remain_nonvar(ext, body, tok, pre):
     assert occurrence(body, ext, tok, pre=pre)['label'] == 'NONVAR'
+
+
+def marked_bound_leaf(src, ext):
+    """One exact occurrence, including label/role rather than label alone."""
+    start = src.index('/*leaf*/') + len('/*leaf*/')
+    name = re.match(r'[A-Za-z_][A-Za-z0-9_]*', src[start:]).group()
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d) / ('case.' + ext)
+        p.write_text(src)
+        found = truth.lookup(truth.label_file(p), start, start + len(name))
+    assert len(found) == 1, found
+    return found[0]
+
+
+@pytest.mark.parametrize('pointer', [False, True], ids=['array-param', 'pointer-param'])
+@pytest.mark.parametrize('definition', [False, True], ids=['prototype', 'definition'])
+@pytest.mark.parametrize('expr,expected', [
+    ('/*leaf*/o = 2', ('WRITE', 'assign-target')),
+    ('/*leaf*/o += 2', ('WRITE', 'assign-target')),
+    ('/*leaf*/o++', ('WRITE', 'update-nested-expr')),
+    ('((void)&/*leaf*/o, 2)', ('ESCAPE', 'expr-operand')),
+    ('/*leaf*/o + 1', ('READ', 'vla-bound')),
+    ('sizeof(/*leaf*/o++)', ('UNEVAL', 'uneval-operand')),
+])
+def test_bound_recovery_parameter(pointer, definition, expr, expected):
+    decl = f'(*a)[{expr}]' if pointer else f'a[{expr}]'
+    tail = ' { return o; }' if definition else ';'
+    got = marked_bound_leaf(f'int f(int o, int {decl})' + tail, 'c')
+    assert (got['label'], got['role']) == expected, got
+    if got['label'] == 'UNEVAL':
+        assert got['inner'] == 'WRITE', got
+
+
+BOUND_LEAVES = [
+    pytest.param('/*leaf*/x = y', id='assignment'),
+    pytest.param('arr[(/*leaf*/x=y)]', id='nested-subscript-assignment'),
+    pytest.param('({int z=0;for(int n=x;n<y;++n){/*leaf*/z+=n;}z;})', id='loop-compound'),
+    pytest.param('({int /*leaf*/z[2][2]={{x,y},{y,x}};z[0][0];})', id='array-declaration'),
+    pytest.param('({int (*/*leaf*/proto)(int bound[x])=0;(void)proto;1;})', id='prototype-declaration'),
+    pytest.param('({int /*leaf*/empty;1;})', id='noinit-declaration'),
+    pytest.param('({int *p=&/*leaf*/x;1;})', id='escape'),
+    pytest.param('sizeof(/*leaf*/x++)', id='unevaluated-update'),
+    pytest.param('sizeof(({int /*leaf*/z=1;z;}))', id='unevaluated-declaration'),
+    pytest.param('/*leaf*/x + 1', id='plain-read'),
+]
+
+
+@pytest.mark.parametrize('ext', ['c', 'cpp'])
+@pytest.mark.parametrize('expr', BOUND_LEAVES)
+@pytest.mark.parametrize('carrier', ['array', 'pointer', 'typedef', 'cast', 'sizeof-type'])
+@pytest.mark.parametrize('nested', [False, True], ids=['direct', 'inside-subscript'])
+def test_bound_recovery_matches_ordinary_classifier(ext, expr, carrier, nested):
+    head = 'int f(int x,int y) { int arr[16]={0}; '
+    tail = ' return x; }'
+    ordinary_body = f'(void)({expr});'
+    if nested:
+        ordinary_body = f'arr[({{ {ordinary_body} 1; }})&7]=y;'
+    ordinary = marked_bound_leaf(head + ordinary_body + tail, ext)
+    bound = f'(({expr})&7)+1'
+    if carrier == 'cast':
+        body = f'(void)(int (*)[{bound}])0;'
+    elif carrier == 'sizeof-type':
+        body = f'(void)sizeof(int[{bound}]);'
+    else:
+        decl = '(*a)' if carrier == 'pointer' else 'a'
+        body = ('typedef ' if carrier == 'typedef' else '') + f'int {decl}[{bound}];'
+    if nested:
+        body = f'arr[({{ {body} 1; }})&7]=y;'
+    got = marked_bound_leaf(head + body + tail, ext)
+    expected_role = 'vla-bound' if ordinary['label'] == 'READ' else ordinary['role']
+    assert (got['label'], got['role']) == (ordinary['label'], expected_role), (ordinary, got)
+    if ordinary['label'] == 'UNEVAL':
+        assert got['inner'] == ordinary['inner'], (ordinary, got)
+
+
+@pytest.mark.parametrize('ext', ['c', 'cpp'])
+@pytest.mark.parametrize('expr', BOUND_LEAVES)
+def test_bound_recovery_nested_bound(ext, expr):
+    head = 'int f(int x,int y) { int arr[16]={0}; '
+    tail = ' return x; }'
+    ordinary = marked_bound_leaf(head + f'(void)({expr});' + tail, ext)
+    body = f'int a[({{ int (*b)[(({expr})&7)+1]; 1; }})];'
+    got = marked_bound_leaf(head + body + tail, ext)
+    expected_role = 'vla-bound' if ordinary['label'] == 'READ' else ordinary['role']
+    assert (got['label'], got['role']) == (ordinary['label'], expected_role), (ordinary, got)
+
+
+def test_bound_recovery_typedef_control():
+    got = marked_bound_leaf('int f(int x) { typedef int K1G[({ /*leaf*/x = 2; x; })]; return x; }', 'c')
+    assert (got['label'], got['role']) == ('WRITE', 'assign-target'), got
+
+
+@pytest.mark.parametrize('overloaded', [False, True], ids=['builtin', 'overloaded'])
+@pytest.mark.parametrize('nested_bound', [False, True], ids=['ordinary-index', 'bound-in-index'])
+def test_bound_recovery_subscript_brackets_are_not_bounds(overloaded, nested_bound):
+    pre = 'struct S { int operator[](int); }; ' if overloaded else ''
+    obj = 'S obj;' if overloaded else 'int obj[4]={0};'
+    expr = '(int)sizeof(int[/*leaf*/x+1])' if nested_bound else '/*leaf*/x'
+    src = pre + f'int f(int x) {{ {obj} int a[1] = {{ obj[{expr}] }}; return 0; }}'
+    got = marked_bound_leaf(src, 'cpp')
+    assert got['label'] == 'READ', got
+    ordinary_role = 'init-list-element' if overloaded else 'init-member-subscript'
+    assert got['role'] == ('vla-bound' if nested_bound else ordinary_role), got

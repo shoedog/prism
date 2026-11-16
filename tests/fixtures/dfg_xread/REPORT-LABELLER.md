@@ -1,5 +1,10 @@
 # #818 truth labeller repair
 
+Historical receipt for the first repair. Item 3's VLA role-contract claim is
+superseded by [REPORT-LABELLER-2.md](REPORT-LABELLER-2.md): parameter-scope and
+nested-subscript recovery gaps required a follow-up. The Java result below
+describes the binary available during that earlier run.
+
 The C/C++ oracle corrections pass the new regressions. Java source is updated, but the controller must rebuild its binary: the full directory run is **212 passed, 3 failed, 0 skipped (215 tests)**. The three failures are the assertion-sub-role checks against the old Java binary. This is not an all-green completion claim.
 
 Only this directory was edited. Prism `src/`, fixtures, policy decisions, committed rows and goldens were not changed. No commit, fetch, push, product build or product test was performed. Controller owns committing and Java rebuilding. Base HEAD: `6b3069493eb6f3171e770b88b07a83e8b3642cdd`.
