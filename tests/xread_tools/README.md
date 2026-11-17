@@ -132,7 +132,7 @@ Fold 1 preserves Python's ASCII-escaped manifest digest in Rust, locks the exact
 external GoogleTest commit/includes without corpus edits, and tries real Redis
 including TUs while retaining standalone failures if no context reaches the file.
 Use `freeze --leveldb-googletest /private/tmp/xread-s0c/ext/googletest` for this frame.
-The new host runbook is `sh tests/xread_tools/s0c_fold2_controller.sh`; it creates
+The new host runbook is `sh x-read-818/impl/s0c/frame-fold2/s0c_fold2_controller.sh (evidence repository)`; it creates
 `/private/tmp/xread-s0c/fold2-controller` exclusively. Coverage requires a clean
 TU and active own lines, splits suffix/parser/labeller strata, and records every
 attempt's include closure. `verify --coverage FRAME/coverage` rechecks closure

@@ -1,10 +1,13 @@
 # S0c — parser-bound corpus tooling
 
+> **Status (controller, 2026-11-17): S0c closed.** Reviews r1 (approve with changes, folded) and r2 (APPROVE). Final controller frame `fold2` (evidence repo `x-read-818/impl/s0c/frame-fold2/`): labellable with an active own line redis 199/216, cpython 115/130, leveldb 124/132 (.cc 73/76, C-parsed headers 51/56), leveldb_hpp_only 51/56, googletest 8/9; production census equals the selection census; 12 native lanes equal; 65 driver tests pass. S0c tooling size 1,399 weighted lines against a 450 budget (disclosed). Earlier PENDING/not-executed text and the 450-line figure below are history. The fold2 runbook moved to the evidence repo (frame-fold2/s0c_fold2_controller.sh).
+
+
 > Controller note (2026-11-17): S0C-HANDOFF.md and VERIFICATION.md referenced below, and all controller frames, live in the evidence repository under `x-read-818/impl/s0c/` (S0C-HANDOFF-fold2.md, VERIFICATION-fold2.md, frame-fold1/, frame-fold2/), not in this tree.
 
 
 **Current fold:** see **Fold r1 (review)** below and run only
-`sh tests/xread_tools/s0c_fold2_controller.sh` for the new frame.
+`sh the evidence repository x-read-818/impl/s0c/frame-fold2/s0c_fold2_controller.sh` for the new frame.
 Fold 1 controller results are supplied: all 13 observations and 12 selected
 native comparisons completed. Its clean counts are compile-entry upper bounds.
 Earlier sections and commands are retained as history and superseded by the
@@ -947,7 +950,7 @@ and per-file totals are in [VERIFICATION.md](VERIFICATION.md) and
 Run on the host, from this checkout:
 
 ```sh
-sh tests/xread_tools/s0c_fold2_controller.sh
+sh the evidence repository x-read-818/impl/s0c/frame-fold2/s0c_fold2_controller.sh
 ```
 
 The complete executable commands are in
