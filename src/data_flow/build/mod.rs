@@ -219,6 +219,7 @@ impl DataFlowGraph {
         c_census: &CMacroCensus,
     ) -> Self {
         let _profile = crate::profile::Phase::serial("dfg");
+        xread_survey::prepare(files, c_census); // survey-only: validate the complete selection before extraction
         let ordered_files: Vec<(&String, &ParsedFile)> =
             files.iter().map(|(path, parsed)| (path, *parsed)).collect();
         let per_file_refs: Vec<super::compact::CompactDfg> =
