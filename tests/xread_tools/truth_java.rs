@@ -369,17 +369,25 @@ fn main() {
     let parse_src = assignment_parse_source(&src, parsed.tree.root_node());
     let parsed = if parse_src != src { ParsedFile::parse(&path, &parse_src, Language::Java).unwrap() } else { parsed };
     let root = parsed.tree.root_node();
+    let mode = env::args().nth(2).unwrap_or_default();
+    if mode == "--strict" || mode == "--geometry" {
+        assert!(!root.has_error(), "partial Java syntax tree refused");
+        println!("{{\"oracle\":\"java-syntax-v1\",\"complete\":true}}");
+    }
     let vars = declared_names(root, &src);
     let mut emit = Emit { lines: vec![] };
     let mut stack = vec![root];
     while let Some(n) = stack.pop() {
         match n.kind() {
+            "identifier" if mode == "--geometry" => emit.lines.push(format!("{{\"start\":{},\"end\":{}}}", n.start_byte(), n.end_byte())),
             "identifier" => visit_identifier(n, &src, &vars, &mut emit),
             "string_literal" | "character_literal" | "text_block" => {
+                if mode == "--geometry" { continue; }
                 emit.lines.push(format!("{{\"start\":{},\"end\":{},\"text\":{},\"label\":\"NONVAR\",\"role\":\"literal\",\"basis\":\"literal\",\"range_only\":true}}", n.start_byte(), n.end_byte(), esc(&text(n, &src).chars().take(40).collect::<String>())));
                 continue;
             }
             "line_comment" | "block_comment" => {
+                if mode == "--geometry" { continue; }
                 emit.lines.push(format!("{{\"start\":{},\"end\":{},\"text\":{},\"label\":\"NONVAR\",\"role\":\"comment\",\"basis\":\"comment\",\"range_only\":true}}", n.start_byte(), n.end_byte(), esc(&text(n, &src).chars().take(40).collect::<String>())));
                 continue;
             }

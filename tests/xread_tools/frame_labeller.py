@@ -1,0 +1,88 @@
+"""Strict offline truth on S0c's locked TU; no guessed modes or activating defines."""
+import json
+import os
+from pathlib import Path
+import subprocess
+from corpus_manifest import digest, sha
+from truth import dedupe, add_lines
+from truth_clang import CClassifier
+from truth_lex import lex_ranges
+from policy_context import facts
+
+
+def inspect(lane, file, coverage, classify=False):
+    c = file.get('config')
+    if not c or any(k not in c for k in ('flags','includes','defines','language_mode','dialect')):
+        raise ValueError('missing frame configuration')
+    path = Path(lane['root']) / file['path']
+    src = path.read_bytes()
+    if sha(src) != file['sha256']: raise ValueError('source hash mismatch')
+    row = next(r for r in coverage['files'] if r['path']==file['path'])
+    receipt = dict(status='invalid-oracle', labels=[], mapped=[], source=src, configuration=digest(c))
+    if file['labeller_language']=='Java':
+        binary=os.environ.get('XREAD_TRUTH_JAVA')
+        if not binary or b'\\u' in src: return dict(receipt, reason='unsupported Java or missing syntactic oracle')
+        receipt['oracle_binary']=sha(Path(binary).read_bytes())
+        argv=[binary,str(path),'--strict' if classify else '--geometry']
+        p=subprocess.run(argv,capture_output=True,text=True)
+        lines=[json.loads(s) for s in p.stdout.splitlines()] if not p.returncode else []
+        if not lines or lines[0]!={'oracle':'java-syntax-v1','complete':True}: return dict(receipt,reason='invalid Java syntax/oracle',diagnostics=p.stderr)
+        mapped=[[o['start'],o['end']] for o in lines[1:]]; labels=lines[1:] if classify else []
+    else:
+        mode={'C':'c','Cpp':'c++'}[file['labeller_language']]
+        if c['language_mode']!=mode: raise ValueError('labeller mode mismatch')
+        if c.get('configuration_status')!='locked': return dict(receipt,reason='unconfigured')
+        if row['status']!='clean': return dict(receipt,reason=row['status'])
+        version=subprocess.run(['clang','--version'],capture_output=True,text=True)
+        if version.returncode or version.stdout!=coverage['compiler']: return dict(receipt,reason='compiler identity drift')
+        tu=Path(row['label_tu'])
+        for name,expected in {**c.get('artifacts',{}),**row['include_closure'],str(tu):row['context_sha256']}.items():
+            if sha(Path(name).read_bytes())!=expected: raise ValueError('context/configuration hash mismatch')
+        argv=['clang','-x',mode,'-std='+c['dialect'],*c['flags'],*['-I'+s for s in c['includes']],*['-D'+s for s in c['defines']]]
+        if c.get('prefix'): argv+=['-include',c['prefix']]
+        argv+=['-fsyntax-only','-Xclang','-ast-dump=json',str(tu)]
+        p=subprocess.run(argv,cwd=lane['root'],capture_output=True,text=True)
+        receipt.update(argv=argv,diagnostics=p.stderr,returncode=p.returncode)
+        if p.returncode: return dict(receipt,reason='compiler error; partial AST refused')
+        tree=json.loads(p.stdout)
+        if tree.get('kind')!='TranslationUnitDecl': return dict(receipt,reason='partial AST')
+        # Clang elides repeated file names across locations. Resolve them before
+        # stripping include-context markers; never let foreign offsets index src.
+        current=None; mapped=[]
+        def location(loc, emit=True):
+            nonlocal current
+            # Macro leaves participate in Clang's filename-elision stream even
+            # though their tokens must never earn original-byte truth credit.
+            if any(k in loc for k in ('spellingLoc','expansionLoc')):
+                for k in ('spellingLoc','expansionLoc'):
+                    if k in loc: location(loc[k],False)
+                return {}
+            current=loc.get('file',current)
+            if not emit or current!=str(path) or 'offset' not in loc: return {}
+            s=loc['offset']; e=s+loc.get('tokLen',0)
+            if 0<=s<e<=len(src): mapped.append([s,e])
+            return {k:v for k,v in loc.items() if k not in ('includedFrom','file')}
+        def visit(n):
+            if 'loc' in n: n['loc']=location(n['loc'])
+            if 'range' in n: n['range']={k:location(v) for k,v in n['range'].items()}
+            for ch in n.get('inner',[])+n.get('array_filler',[]): visit(ch)
+        visit(tree)
+        labels=[]
+        if classify:
+            cl=CClassifier(src,str(path)); cl.run(tree.get('inner',[]),constant_values={})
+            labels=dedupe(cl.occs,lex_ranges(src))
+            def contexts(n,stack):
+                stack=stack+[n]; kind=n.get('kind')
+                name=(n.get('referencedDecl') or {}).get('name') if kind=='DeclRefExpr' else n.get('name')
+                if name and kind in ('DeclRefExpr','MemberExpr','VarDecl','BindingDecl'):
+                    rng=cl.decl_range(n) if kind in ('VarDecl','BindingDecl') else cl.name_range(n,name)
+                    for o in labels:
+                        if rng==(o['start'],o['end']): o['context']=facts(src,stack)
+                for ch in n.get('inner',[]): contexts(ch,stack)
+            contexts(tree,[])
+        active=set(row['active_line_numbers'])
+        mapped=[r for r in mapped if src[:r[0]].count(b'\n')+1 in active]
+        if active and not mapped: return dict(receipt,status='refused',reason='no mapped tokens')
+    labels=[o for o in labels if [o['start'],o['end']] in mapped and src[o['start']:o['end']].decode()==o['text']]
+    add_lines(labels,src)
+    return dict(receipt,status='valid',argv=argv,labels=labels,mapped=sorted(set(map(tuple,mapped))))

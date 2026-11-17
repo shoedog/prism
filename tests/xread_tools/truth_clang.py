@@ -208,9 +208,9 @@ class CClassifier:
         return b, self.identifier_ranges[b][0]
 
     # -- walk
-    def run(self, chunks, defines=()):
+    def run(self, chunks, defines=(), constant_values=None):
         from truth_const import constant_conditions
-        self.constant_values = constant_conditions(self.src, self.path, chunks, defines)
+        self.constant_values = constant_conditions(self.src, self.path, chunks, defines) if constant_values is None else constant_values
         self.polymorphic = set()
         self.declaration_locations = {}
         self.declaration_types = {}
