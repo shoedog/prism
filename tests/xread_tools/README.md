@@ -115,3 +115,21 @@ the final fixed mode. Update affected IDs and completed slices together, preserv
 all frozen expectations. The row script executes 32 frozen anchors; the anchor
 script executes nine issue edges and checks the 32 rows' metadata. Provisional
 fixed-mode non-anchor failures remain diagnostic; untouched main rows still gate.
+
+S0c adds immutable original-byte corpus selections and compiler configuration
+recipes in `corpus_manifest.py`, plus the controller-built `corpus_driver.rs`.
+See [S0C-REPORT.md](S0C-REPORT.md) for selection hashes, exact library binding,
+serial guarded runs, compilation/census/nav receipts still owed by the controller,
+and the distinction between this baseline adapter and S1p's future public entry.
+`freeze` refuses overwrite; configure writes only under `/private/tmp/xread-s0c`.
+Lock generated configuration outputs with a new freeze before measuring coverage.
+The report's **Fold 1** supersedes earlier commands:
+build with `build_corpus_driver.py` (temporary source overlay, no product edits),
+reuse the successful configurations, and freeze a new frame for changed labeller
+languages/includes/including contexts. Native observations parse the manifest
+selection plus production census texts; `memory.json` records each lane's RSS.
+Fold 1 preserves Python's ASCII-escaped manifest digest in Rust, locks the exact
+external GoogleTest commit/includes without corpus edits, and tries real Redis
+including TUs while retaining standalone failures if no context reaches the file.
+Use `freeze --leveldb-googletest /private/tmp/xread-s0c/ext/googletest` for this frame.
+The full workspace suite remains pending before merge to main.
