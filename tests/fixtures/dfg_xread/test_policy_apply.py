@@ -36,8 +36,8 @@ def test_type_dependent_and_unsettled_controls():
     t = verdict.load_policy()
     for label in ('READ','ESCAPE','WRITE','NONVAR'):
         assert verdict.decision(t,'UNEVAL|uneval-operand|typeid-glvalue:'+label) == 'keep-as-today'
-    for key in ('WRITE|asm-output', 'WRITE|asm-output|read-write',
-                'UNEVAL|uneval-operand|sizeof-pointer-bound:WRITE'):
+    assert verdict.decision(t, 'UNEVAL|uneval-operand|sizeof-pointer-bound:WRITE') == 'must-not-define'
+    for key in ('WRITE|lambda-write-copy', 'WRITE|lambda-write-ref'):
         assert verdict.decision(t,key) == 'undecided'
 
 
@@ -94,7 +94,7 @@ def test_exit_property_compares_actions_and_preserves_unknown():
     absent_read = tok('READ|init-value', 'none', [])
     defined_read = tok('READ|init-value', 'exact', ['o'])
     defined_write = tok('WRITE|decl-name', 'exact', ['o'])
-    unknown = tok('WRITE|asm-output', 'none', [])
+    unknown = tok('WRITE|lambda-write-copy', 'none', [])
     assert verdict.cell_consistent(table, [pin, defined_write]) is True
     assert verdict.cell_consistent(table, [pin, absent_read]) is True
     assert verdict.cell_consistent(table, [pin, defined_read]) is False

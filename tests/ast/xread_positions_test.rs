@@ -3,8 +3,8 @@
 //! `tests/fixtures/dfg_xread/positions.jsonl` holds one row per marked source token (and per span obligation): the cell, main's span
 //! state (MEASURED), a truth label from clang or the Java rule, and a policy lookup key. RED, GREEN and PIN are not authored; they
 //! are derived from truth + `policy.json` + main's state, exactly as `verdict.py` derives them (this file is its mirror, and
-//! `positions_expected.json` pins the counts both produce). `policy.json` is PROVISIONAL: the owner has not ruled on its entries,
-//! and rows under an `undecided` entry are QUARANTINED (reported, never gating).
+//! `positions_expected.json` pins the counts both produce). `policy.json` combines provisional contract entries and owner decisions,
+//! and rows under an `undecided` entry are QUARANTINED (reported, never gating). `either` is GREEN and accepts both def states.
 //!
 //! Gating on main today: every row's span state is what the span channel (`assignment_lvalue_spans_on_lines`) gives now, the
 //! derived counts are the recorded ones, and every policy key has an entry. The post-fix assertion mode is wired but OFF
@@ -89,7 +89,8 @@ impl Policy {
                     "must-define",
                     "must-not-define",
                     "keep-as-today",
-                    "undecided"
+                    "undecided",
+                    "either"
                 ]
                 .contains(&decision.as_str()),
                 "{key}: {decision}"
@@ -154,12 +155,23 @@ fn token_defined(state: &str, paths: &[String], text: &str) -> bool {
     state == "exact" || (state == "wide" && paths.contains(&core(text)))
 }
 
+/// Required matching paths outrank optional ones, independent of covered-token order.
+fn span_justification(decs: &[(&Value, &str)], pos: &Value) -> Option<&'static str> {
+    ["must-define", "keep-as-today", "either"]
+        .into_iter()
+        .find(|want| {
+            decs.iter()
+                .any(|(c, d)| c["text"] == pos["path"] && d == want)
+        })
+}
+
 /// RED, GREEN, PIN or QUARANTINED, derived from truth, policy and main's state (the mirror of verdict.py `derive`).
 fn derive(policy: &Policy, pos: &Value) -> &'static str {
     if s(&pos["kind"]) == "token" {
         return match policy.decision(s(&pos["policy_key"])) {
             "undecided" => "QUARANTINED",
             "keep-as-today" => "PIN",
+            "either" => "GREEN",
             "must-not-define" => {
                 if at_token(s(&pos["main"]["state"]), &paths_of(pos), s(&pos["text"])) {
                     "RED"
@@ -181,36 +193,65 @@ fn derive(policy: &Policy, pos: &Value) -> &'static str {
         .iter()
         .map(|c| (c, policy.decision(s(&c["policy_key"]))))
         .collect();
-    if let Some((_, d)) = decs
-        .iter()
-        .find(|(c, d)| c["text"] == pos["path"] && (*d == "must-define" || *d == "keep-as-today"))
-    {
-        return if *d == "must-define" { "GREEN" } else { "PIN" };
+    if let Some(d) = span_justification(&decs, pos) {
+        return if d == "keep-as-today" { "PIN" } else { "GREEN" };
     }
     let has = |w: &str| decs.iter().any(|(_, d)| *d == w);
     if has("must-not-define") || has("must-define") || decs.is_empty() {
         "RED"
     } else if has("undecided") {
         "QUARANTINED"
+    } else if decs.iter().all(|(_, d)| *d == "either") {
+        "GREEN"
     } else {
         "PIN"
     }
 }
 
-/// What a fix must produce for this row (None: quarantined). Tokens: no-span | defined | unchanged. Spans: present | absent.
+/// What a fix must produce for this row (None: quarantined). Tokens: no-span | defined | unchanged | either. Spans: present | absent | either.
 fn expected_after(policy: &Policy, pos: &Value) -> Option<&'static str> {
     let v = derive(policy, pos);
     if v == "QUARANTINED" {
         return None;
     }
     if s(&pos["kind"]) == "span" {
+        let decs: Vec<_> = pos["covered"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| (c, policy.decision(s(&c["policy_key"]))))
+            .collect();
+        if span_justification(&decs, pos) == Some("either")
+            || (!decs.is_empty() && decs.iter().all(|(_, d)| *d == "either"))
+        {
+            return Some("either");
+        }
         return Some(if v == "RED" { "absent" } else { "present" });
     }
     Some(match policy.decision(s(&pos["policy_key"])) {
         "must-not-define" => "no-span",
         "must-define" => "defined",
+        "either" => "either",
         _ => "unchanged",
     })
+}
+
+/// Decisions 12.1/13: optional rows impose no cell action constraint.
+fn cell_consistent(policy: &Policy, rows: &[Value]) -> Option<bool> {
+    if rows.is_empty() {
+        return None;
+    }
+    let mut actions = BTreeSet::new();
+    for row in rows {
+        match expected_after(policy, row) {
+            Some("either") => continue,
+            None => return None,
+            _ => {
+                actions.insert(derive(policy, row) == "RED");
+            }
+        }
+    }
+    Some(actions.len() <= 1)
 }
 
 fn by_fixture(rows: &[Value]) -> BTreeMap<String, Vec<&Value>> {
@@ -343,6 +384,9 @@ fn xread_positions_quarantine_is_the_undecided_set() {
 
 /// Does main's span set satisfy the post-fix expectation `want` at this row?
 fn holds(spans: &Spans, r: &Value, want: &str) -> bool {
+    if want == "either" {
+        return true;
+    }
     let (start, end) = (
         r["start"].as_u64().unwrap() as usize,
         r["end"].as_u64().unwrap() as usize,
@@ -408,4 +452,80 @@ fn xread_positions_after_fix_mode_fails_only_on_red_rows_on_main() {
             );
         }
     }
+}
+
+/// Regression: on the pre-decision-13 mirror missing optional defs are RED;
+/// optional post-fix states were also incorrectly pinned to main.
+#[test]
+fn xread_positions_either_decision13() {
+    use serde_json::json;
+    let mut policy = Policy::load();
+    for key in ["WRITE|asm-output", "WRITE|asm-output|read-write"] {
+        assert_eq!(policy.decision(key), "either");
+        for (state, paths) in [
+            ("none", vec![]),
+            ("exact", vec!["o"]),
+            ("wide", vec!["o"]),
+            ("wide", vec!["other"]),
+            ("overlap", vec!["other"]),
+        ] {
+            let row = json!({"kind":"token", "policy_key":key, "text":"o",
+                "start":0, "end":1, "main":{"state":state, "paths":paths}});
+            assert_eq!(derive(&policy, &row), "GREEN");
+            assert_eq!(expected_after(&policy, &row), Some("either"));
+            for spans in [Spans::new(), Spans::from([(0, 1, "o".to_string())])] {
+                assert!(holds(&spans, &row, "either"));
+            }
+        }
+    }
+    policy.0.insert("read".into(), "must-not-define".into());
+    policy.0.insert("write".into(), "must-define".into());
+    policy.0.insert("pin".into(), "keep-as-today".into());
+    let optional = json!({"kind":"token", "policy_key":"WRITE|asm-output"});
+    let changed = json!({"kind":"token", "policy_key":"read", "text":"o",
+        "main":{"state":"exact", "paths":["o"]}});
+    let unchanged = json!({"kind":"token", "policy_key":"read", "text":"o",
+        "main":{"state":"none", "paths":[]}});
+    let unknown = json!({"kind":"token", "policy_key":"unknown"});
+    for row in [&changed, &unchanged, &optional] {
+        assert_eq!(
+            cell_consistent(&policy, &[optional.clone(), row.clone()]),
+            Some(true)
+        );
+    }
+    assert_eq!(
+        cell_consistent(&policy, &[optional.clone(), changed, unchanged]),
+        Some(false)
+    );
+    assert_eq!(cell_consistent(&policy, &[optional, unknown]), None);
+    assert_eq!(cell_consistent(&policy, &[]), None);
+    let mut span = json!({"kind":"span", "path":"o", "start":0, "end":1,
+        "covered":[{"text":"o", "policy_key":"WRITE|asm-output"}]});
+    assert_eq!(derive(&policy, &span), "GREEN");
+    assert_eq!(expected_after(&policy, &span), Some("either"));
+    assert!(holds(&Spans::new(), &span, "either"));
+    assert!(holds(&Spans::from([(0, 1, "o".into())]), &span, "either"));
+    span["path"] = json!("unmatched");
+    assert_eq!(derive(&policy, &span), "GREEN");
+    assert_eq!(expected_after(&policy, &span), Some("either"));
+    span["covered"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"text":"r", "policy_key":"read"}));
+    assert_eq!(derive(&policy, &span), "RED");
+    assert_eq!(expected_after(&policy, &span), Some("absent"));
+    span["path"] = json!("o");
+    assert_eq!(derive(&policy, &span), "GREEN");
+    assert_eq!(expected_after(&policy, &span), Some("either"));
+    for (key, verdict) in [("write", "GREEN"), ("pin", "PIN")] {
+        span["covered"] = json!([
+            {"text":"o", "policy_key":"WRITE|asm-output"}, {"text":"o", "policy_key":key}]);
+        for _ in 0..2 {
+            assert_eq!(derive(&policy, &span), verdict);
+            assert_eq!(expected_after(&policy, &span), Some("present"));
+            span["covered"].as_array_mut().unwrap().reverse();
+        }
+    }
+    span["covered"] = json!([]);
+    assert_eq!(derive(&policy, &span), "RED");
 }

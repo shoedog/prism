@@ -1,11 +1,12 @@
 {
- "version": 2,
- "status": "PROVISIONAL contract entries plus explicit owner decisions 11-12 (2026-11-16); undecided entries quarantine rows.",
+ "version": 3,
+ "status": "PROVISIONAL contract entries plus explicit owner decisions 11-13 (2026-11-16); undecided entries quarantine rows; either accepts both def states.",
  "decisions": [
   "must-define",
   "must-not-define",
   "keep-as-today",
-  "undecided"
+  "undecided",
+  "either"
  ],
  "lookup": "truth|role[|sub]; syntax qualifiers occupy sub; exact, truth|role, truth|*",
  "entries": [
@@ -184,9 +185,9 @@
   },
   {
    "key": "UNEVAL|uneval-operand|_Generic-unselected:WRITE",
-   "decision": "keep-as-today",
-   "source": "contract 10 G25 (an update inside _Generic is PIN)",
-   "status": "provisional"
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3 (mechanical)",
+   "status": "owner"
   },
   {
    "key": "UNEVAL|uneval-operand|_Generic-unselected:ESCAPE",
@@ -652,10 +653,9 @@
   },
   {
    "key": "UNEVAL|uneval-operand|choose-unselected:WRITE",
-   "decision": "undecided",
-   "source": "owner decisions 11.3 / contract 1c do not settle constant-selected WRITE",
-   "status": "provisional",
-   "note": "owner decision pending: constant-selected writes/declarations"
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3 (mechanical)",
+   "status": "owner"
   },
   {
    "key": "UNEVAL|uneval-operand|builtin-constant-p:WRITE",
@@ -689,10 +689,9 @@
   },
   {
    "key": "WRITE|asm-output",
-   "decision": "undecided",
-   "source": "contract D11 / 1c and owner decisions 11-12: no adopted gain or either decision",
-   "status": "provisional",
-   "note": "owner decision pending: asm output gain or unspecified sizeof-bound evaluation"
+   "decision": "either",
+   "source": "owner 2026-11-16 decision 13",
+   "status": "owner"
   },
   {
    "key": "UNEVAL|uneval-operand|requires:WRITE",
@@ -702,10 +701,9 @@
   },
   {
    "key": "UNEVAL|uneval-operand|read-write",
-   "decision": "undecided",
-   "source": "owner decision 11.3 needs unevaluated kind; legacy sub-key lost the kind",
-   "status": "provisional",
-   "note": "owner decision pending: recover operand kind; no blanket type-dependent removal"
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3 (mechanical)",
+   "status": "owner"
   },
   {
    "key": "UNEVAL|uneval-operand|choose-unselected:ESCAPE",
@@ -733,10 +731,9 @@
   },
   {
    "key": "WRITE|asm-output|read-write",
-   "decision": "undecided",
-   "source": "contract D11 / 1c and owner decisions 11-12: no adopted gain or either decision",
-   "status": "provisional",
-   "note": "owner decision pending: asm output gain or unspecified sizeof-bound evaluation"
+   "decision": "either",
+   "source": "owner 2026-11-16 decision 13",
+   "status": "owner"
   },
   {
    "key": "UNEVAL|uneval-operand|sizeof-or-alignof:NONVAR",
@@ -746,10 +743,9 @@
   },
   {
    "key": "UNEVAL|uneval-operand|choose-unselected:NONVAR",
-   "decision": "undecided",
-   "source": "owner decisions 11.3 / contract 1c do not settle constant-selected NONVAR",
-   "status": "provisional",
-   "note": "owner decision pending: constant-selected writes/declarations"
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3 (mechanical)",
+   "status": "owner"
   },
   {
    "key": "UNEVAL|uneval-operand|builtin-constant-p:NONVAR",
@@ -843,10 +839,9 @@
   },
   {
    "key": "UNEVAL|uneval-operand|sizeof-pointer-bound:WRITE",
-   "decision": "undecided",
-   "source": "contract D11 / 1c and owner decisions 11-12: no adopted gain or either decision",
-   "status": "provisional",
-   "note": "owner decision pending: asm output gain or unspecified sizeof-bound evaluation"
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3 (mechanical)",
+   "status": "owner"
   },
   {
    "key": "UNEVAL|uneval-operand|unevaluated:NONVAR",
@@ -886,17 +881,15 @@
   },
   {
    "key": "UNEVAL|uneval-operand|constant-unselected:WRITE",
-   "decision": "undecided",
-   "source": "owner decisions 11.3 / contract 1c do not settle constant-selected WRITE",
-   "status": "provisional",
-   "note": "owner decision pending: constant-selected writes/declarations"
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3 (mechanical)",
+   "status": "owner"
   },
   {
    "key": "UNEVAL|uneval-operand|constant-unselected:NONVAR",
-   "decision": "undecided",
-   "source": "owner decisions 11.3 / contract 1c do not settle constant-selected NONVAR",
-   "status": "provisional",
-   "note": "owner decision pending: constant-selected writes/declarations"
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3 (mechanical)",
+   "status": "owner"
   },
   {
    "key": "WRITE|lambda-write-copy|form=assignment",
@@ -1124,6 +1117,30 @@
    "key": "NONVAR|evaluation-context|type-dependent",
    "decision": "keep-as-today",
    "source": "owner 2026-11-16 decision 11.3 (evaluated typeid glvalue / sizeof VLA-typed expression)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|_Generic-unselected:NONVAR",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3 (mechanical)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|sizeof-pointer-bound:READ",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3 (mechanical)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|sizeof-pointer-bound:ESCAPE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3 (mechanical)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|sizeof-pointer-bound:NONVAR",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3 (mechanical)",
    "status": "owner"
   }
  ]

@@ -6,15 +6,19 @@ A position row carries a TRUTH label (truth.py), a ROLE and main's span state. p
     must-not-define  no def span may originate at this token
     keep-as-today    out of scope for #818: main's behaviour must not move
     undecided        the owner has not ruled (rows are QUARANTINED: reported, not gating)
+    either           a def or no def is acceptable (GREEN; no cell action constraint)
 The verdict is derived, never authored:
     token row:  must-not-define -> RED if main has any span at the token, else GREEN
                 must-define     -> GREEN if a span there names the token's own variable, else RED (a missing def)
                 keep-as-today   -> PIN
                 undecided       -> QUARANTINED
+                either          -> GREEN; the post-fix state may change freely
     span row:   a span is JUSTIFIED when a covered token whose decision is must-define or keep-as-today is exactly the span's path;
                 otherwise it is a fabricated def (a nonsense path or a def of a read): RED when it covers a must-not-define or a
                 must-define token or no token, QUARANTINED when it covers an undecided one, else PIN (keep-as-today tokens only).
-                A justified span is GREEN (must-define) or PIN (keep-as-today).
+                A matching either token also justifies a span (GREEN, presence optional).
+                Required matching tokens take precedence over optional ones. A span covering
+                only either tokens is GREEN with optional presence; other restrictions remain.
 Policy lookup order: `truth|role|sub`, `truth|role`, `truth|*`; no entry means undecided and is reported by the test.
 """
 import json
@@ -23,7 +27,7 @@ from collections import Counter
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-DECISIONS = ('must-define', 'must-not-define', 'keep-as-today', 'undecided')
+DECISIONS = ('must-define', 'must-not-define', 'keep-as-today', 'undecided', 'either')
 
 
 def policy_key(truth, role, sub=None, context=None):
@@ -105,6 +109,14 @@ def token_defined(pos):
     return state == 'exact' or (state == 'wide' and core(pos['text']) in pos['main']['paths'])
 
 
+def span_justification(decs, pos):
+    """Required matching paths outrank optional ones, regardless of token order."""
+    for want in ('must-define', 'keep-as-today', 'either'):
+        if any(c['text'] == pos['path'] and d == want for c, d in decs):
+            return want
+    return None
+
+
 def derive(table, pos):
     if pos['kind'] == 'token':
         d = decision(table, pos['policy_key'])
@@ -112,18 +124,22 @@ def derive(table, pos):
             return 'QUARANTINED'
         if d == 'keep-as-today':
             return 'PIN'
+        if d == 'either':
+            return 'GREEN'
         if d == 'must-not-define':
             return 'RED' if at_token(pos) else 'GREEN'
         return 'GREEN' if token_defined(pos) else 'RED'
     decs = [(c, decision(table, c['policy_key'])) for c in pos['covered']]
-    just = [d for c, d in decs if c['text'] == pos['path'] and d in ('must-define', 'keep-as-today')]
+    just = span_justification(decs, pos)
     if just:
-        return 'GREEN' if just[0] == 'must-define' else 'PIN'
+        return 'PIN' if just == 'keep-as-today' else 'GREEN'
     names = [d for _, d in decs]
     if 'must-not-define' in names or 'must-define' in names or not decs:
         return 'RED'
     if 'undecided' in names:
         return 'QUARANTINED'
+    if all(d == 'either' for d in names):
+        return 'GREEN'
     return 'PIN'
 
 
@@ -133,9 +149,12 @@ def expected_after(table, pos):
     if v == 'QUARANTINED':
         return None
     if pos['kind'] == 'span':
+        decs = [(c, decision(table, c['policy_key'])) for c in pos['covered']]
+        if span_justification(decs, pos) == 'either' or (decs and all(d == 'either' for _, d in decs)):
+            return 'either'
         return 'present' if v in ('GREEN', 'PIN') else 'absent'
     d = decision(table, pos['policy_key'])
-    return {'must-not-define': 'no-span', 'must-define': 'defined', 'keep-as-today': 'unchanged'}[d]
+    return {'must-not-define': 'no-span', 'must-define': 'defined', 'keep-as-today': 'unchanged', 'either': 'either'}[d]
 
 
 def summary(table, positions):
@@ -155,5 +174,9 @@ def needs_change(table, pos):
 
 
 def cell_consistent(table, positions):
-    actions = {needs_change(table, p) for p in positions}
-    return None if None in actions or not actions else len(actions) == 1
+    """Either rows impose no constraint; an all-either cell is consistent."""
+    positions = list(positions)
+    if not positions:
+        return None
+    actions = {needs_change(table, p) for p in positions if expected_after(table, p) != 'either'}
+    return None if None in actions else len(actions) <= 1

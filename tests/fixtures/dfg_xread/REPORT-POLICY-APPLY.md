@@ -1,5 +1,8 @@
 # #818 owner policy application — 2026-11-16
 
+The original application below is historical. The appended **Decision 13** section supersedes its policy counts, open questions,
+directory-test receipt and custody details for this follow-up; it also records the pending controller Rust patch.
+
 Applied inside `/Users/wesleyjinks/code/prism-818/tests/fixtures/dfg_xread` at HEAD
 `2fc5b42395596391e241e7ab406d61927def30f2`. No git writes, product-source changes or fixture-source edits.
 Directory suite: **807 passed in 37.31s**. Product executable verifiers remain **unverified**: the mandatory memory guard refuses in this sandbox.
@@ -175,3 +178,133 @@ Controller action is required to execute the Prism verifiers with working memory
 Custody: `policy-apply-evidence/baseline.tar.gz` retains the exact base and old labeller, input/tool hashes are recorded, the final local
 snapshot is `policy-apply-evidence/final-snapshot.tar.gz`, and `HANDOFF-POLICY-APPLY.md` uses the installed handoff template. Pre-existing
 `sol-policy-apply.log` and `sol-policy-apply-final.txt` were preserved. No commit or push was attempted.
+
+## Decision 13
+
+Follow-up at HEAD `74cfdd2ddb8b5f03375ebff77394feebe297d49a`, branch `fix/818-x-read`.
+Authority: `/Users/wesleyjinks/code/prism-evidence-repo/x-read-818/test-design/DECISIONS.md`, items 13 and 11.3.
+Only this directory was written; no git writes, src changes, fixture-source edits or golden recaptures.
+Cap declared before work: one fix round plus one repair. One implementation round passed; no repair round or extension was needed.
+
+`either` is the fifth policy decision (policy schema version 3). A token under it derives GREEN in all main states and has post-fix
+expectation `either`, which accepts either def state, rather than PINning the measured state. `needs_change` is False, but
+`cell_consistent` excludes optional rows from its action constraints: an optional row is compatible with both RED and unchanged
+rows. An all-either cell is consistent, an empty cell is unknown, and other unknown rows remain unknown. Existing conflicting
+required actions remain inconsistent.
+
+For spans, a matching optional token justifies GREEN with optional presence. Required matching must-define/keep-as-today paths
+take precedence over optional ones, independent of covered-token order. A span covering only either tokens is also optional GREEN;
+other paths over required READ/WRITE tokens still derive RED, unknowns still quarantine, and remaining PIN tokens retain PIN.
+README documents this within the existing four-status scheme; no fifth verdict status was introduced.
+
+The labeller's asm-output role has only two sub forms: no sub, or `read-write` (`truth_clang.py` ref/climb/role; the latter is
+`asm-read-write`). Both exact policy entries now have decision `either`, status `owner`, source
+`owner 2026-11-16 decision 13`. No other asm-output sub-key is emitted by the labeller.
+
+Complete mechanical UNEVAL inventory, constructed from the labeller's sub forms rather than re-labelling external K1 fixtures:
+
+```text
+UNEVAL|uneval-operand|<kind>:<inner>
+kind = sizeof-or-alignof, typeid-prvalue, noexcept, _Generic-controlling,
+       _Generic-unselected, requires, builtin-assume, constant-unselected,
+       choose-unselected, builtin-constant-p, builtin-object-size,
+       builtin-classify-type, unevaluated, decltype, typeof,
+       prototype-bound, sizeof-pointer-bound
+inner = READ, ESCAPE, WRITE, NONVAR
+UNEVAL|uneval-operand|read-write    (legacy form)
+```
+
+All **69** never-evaluated keys have explicit must-not-define entries. Sources inspected: `CClassifier.unevaluated` and ref fallback
+in `truth_clang.py`; type/bound recovery in `truth_hidden.py`; requires recovery in `truth_requires.py`; lexical typeof/decltype in
+`truth_lex.py`; and `gen_positions.truth_subrole` followed by `verdict.policy_key`. The separate four
+`UNEVAL|uneval-operand|typeid-glvalue:<inner>` keys retain PIN, as do the four evaluated `truth|evaluation-context|type-dependent`
+keys. Existing correct entries retain their sources. Every new or corrected mechanical entry uses status `owner` and source
+`owner 2026-11-16 decision 11.3 (mechanical)`.
+
+Every policy decision/status change is listed below (prefix `UNEVAL|uneval-operand|` is omitted for UNEVAL keys). Full entry
+before/after bytes, including sources and removed stale notes, are in `decision13-evidence/policy-changes.json`.
+
+| Decision item | Key | Before decision / status | After decision / status |
+|---|---|---|---|
+| 13 | WRITE\|asm-output | undecided / provisional | either / owner |
+| 13 | WRITE\|asm-output\|read-write | undecided / provisional | either / owner |
+| 11.3 mechanical | _Generic-unselected:WRITE | keep-as-today / provisional | must-not-define / owner |
+| 11.3 mechanical | _Generic-unselected:NONVAR | missing | must-not-define / owner |
+| 11.3 mechanical | constant-unselected:WRITE | undecided / provisional | must-not-define / owner |
+| 11.3 mechanical | constant-unselected:NONVAR | undecided / provisional | must-not-define / owner |
+| 11.3 mechanical | choose-unselected:WRITE | undecided / provisional | must-not-define / owner |
+| 11.3 mechanical | choose-unselected:NONVAR | undecided / provisional | must-not-define / owner |
+| 11.3 mechanical | sizeof-pointer-bound:READ | missing | must-not-define / owner |
+| 11.3 mechanical | sizeof-pointer-bound:ESCAPE | missing | must-not-define / owner |
+| 11.3 mechanical | sizeof-pointer-bound:WRITE | undecided / provisional | must-not-define / owner |
+| 11.3 mechanical | sizeof-pointer-bound:NONVAR | missing | must-not-define / owner |
+| 11.3 mechanical | read-write | undecided / provisional | must-not-define / owner |
+
+The inherited `_Generic-unselected:WRITE` PIN was included because it contradicted 11.3's never-evaluated rule; it was exposed by
+the complete sub-form test before implementation. Overall: 9 modified entries, 4 added, 0 removed. **188 entries: 103 owner,
+85 provisional; 17 must-define, 110 must-not-define, 53 keep-as-today, 6 undecided, 2 either.** Remaining undecided keys are only
+`WRITE|decl-name|decl=unknown-misparse`, `WRITE|lambda-write-copy`, `WRITE|lambda-write-ref`, and the three unqualified
+`WRITE|update-{nested-expr,nested-init,standalone}` keys. The historical asm/constant-selected/legacy-read-write owner questions
+above are settled for this policy; the independent external census/F1 work remains separate.
+
+Regeneration ran serially: `gen_positions.py --bins /private/tmp/xread-policy-apply/bins`,
+`report_positions.py --write-summary`, `gen_readme.py` (all with `python3`; regeneration used `TMPDIR=/tmp`).
+There are still **608 positions (561 token, 47 span), 5 merged span obligations and 2 unresolved D markers**.
+`positions.jsonl`, `positions_expected.json`, and measured main states are unchanged. Every row-status change by decision item:
+
+| Decision item | Changed position statuses |
+|---|---|
+| 13 | None: no current local position/covered token selects an asm-output entry. |
+| 11.3 mechanical | None: no current local position/covered token selects a changed mechanical entry. |
+
+Totals remain **RED 249, GREEN 150, PIN 209, QUARANTINED 0**. The exact status delta is the empty array in
+`decision13-evidence/position-status-changes.json`; it compares the saved old implementation/policy/rows with this implementation.
+All 134 goldens and all 311 fixture/parity/golden files are byte-identical to the pre-change hashes.
+
+Hypothesis / probe / result log:
+
+1. Expected the old verdict to reject a supplied either policy and derive RED for a missing optional def. Falsifier: accepted load
+   and GREEN for that state. `TMPDIR=/tmp python3 -m pytest -q test_policy_decision13.py` before implementation gave
+   **21 failed, 58 passed in 0.09s** (`decision13-evidence/red.txt`), including RED versus GREEN and unknown-decision failures.
+2. Alternative: only missing policy entries caused the failure. The injected `EITHER` table bypassed the loader and policy.json and
+   still derived RED for absent/overlapping optional defs; this independently established the verdict fallback defect. Separate
+   cell-action tests exposed optional rows incorrectly constraining cells. Direct-key tests exposed all missing/contradictory
+   UNEVAL entries, rather than stopping after the first lookup failure.
+3. Expected GREEN and optional post-fix expectations after implementation, with required READ/WRITE, PIN, unknown and empty-cell
+   controls preserved. Falsifier: any affected regression or negative control failed. The affected run gave
+   **159 passed in 1.34s** (`decision13-evidence/green.txt`). All 68 generated kind/inner combinations and the legacy key are tested.
+4. Expected the memory guard to refuse here, as in the original report; a functioning monitor would falsify that environment
+   hypothesis. `/Users/wesleyjinks/prism-evidence/tools/memguard.sh 8 true` returned **76**, reporting `ps denied` and refusal to run
+   unmonitored (`decision13-evidence/memory-guard.txt`). This is environment evidence, not Rust behavioral evidence.
+
+The required full-directory command ran after regeneration:
+
+```sh
+TMPDIR=/tmp XREAD_TRUTH_JAVA=$HOME/prism-evidence/x-read-818-tools/k1truth_java XREAD_SPAN_PROBE=/tmp/xread-labeller/span_probe python3 -m pytest -q
+```
+
+Result: **886 passed in 33.39s**, no exclusions within that directory run (`decision13-evidence/full-directory.txt`).
+`gen_positions.py --bins /private/tmp/xread-policy-apply/bins --check`, `gen_readme.py --check`, and `git diff --check` also pass.
+See `VERIFICATION.md` for exact commands and coverage.
+
+**Rust implementation delivery is pending controller application.** The sole Rust policy/positions consumer is
+`tests/ast/xread_positions_test.rs`, outside the user-authorized writable directory. Its original bytes are preserved in
+`decision13-evidence/rust-base.rs` (SHA256 `d8dead3ae009f35276545b5c714fc03151c7ef254d6c2df7b2fcb9f82dc8801c`).
+`decision13-evidence/rust-decision13.patch` implements the same loader, token/span verdict, post-fix expectation, `holds` and
+cell-action semantics, and adds `xread_positions_either_decision13` to the durable test filter. The external file was not modified.
+The patch dry-run applies to a copy of this exact source and its resulting file passes `rustfmt --edition 2021 --check`.
+Those are static checks, not Rust compilation or execution. The controller must apply it and run:
+
+```sh
+cd /Users/wesleyjinks/code/prism-818
+patch -p1 < tests/fixtures/dfg_xread/decision13-evidence/rust-decision13.patch
+cargo test --test ast xread_positions
+```
+
+Cargo, full Prism tests, product executable verifiers and Tier-A remain unrun; the guard was not bypassed. No src change triggers
+Tier-A here. Full Prism suite and fetch/integration of main remain pending before merge to main; no-git-write scope precludes that
+integration in this lane. No external census rebuild or full Rust/Python behavioral equivalence is claimed.
+
+Custody for this follow-up: `decision13-evidence/baseline.tar.gz`, protected-byte hashes, full RED/GREEN/directory receipts, the
+Rust base and patch, and `decision13-evidence/final-snapshot.tar.gz`; handoff is `HANDOFF-POLICY-APPLY.md`.
+Pre-existing `sol-policy-apply2.log` and `sol-policy-apply2-final.txt` were preserved. No commit or push was attempted.
