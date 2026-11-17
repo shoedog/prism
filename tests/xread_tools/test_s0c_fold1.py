@@ -105,7 +105,7 @@ def test_redis_hiredis_include_priority(tmp_path):
 def test_external_googletest_bound_and_checked(tmp_path, monkeypatch, bad):
     root, ext = tmp_path / 'leveldb', tmp_path / 'external'
     root.mkdir()
-    (root / 'test.cc').write_text('#include <gtest/gtest.h>\n#include <gmock/gmock.h>\n')
+    (root / 'test.cc').write_text('#include <gtest/gtest.h>\n#include <gmock/gmock.h>\nint own_active_line;\n')
     for lib, header in [('googletest', 'gtest/gtest.h'), ('googlemock', 'gmock/gmock.h')]:
         p = ext / lib / 'include' / header
         p.parent.mkdir(parents=True)

@@ -8,6 +8,8 @@ import os
 import re
 from pathlib import Path
 import subprocess
+from corpus_admission import production_skip, scope_paths, source_bytes
+from coverage_accounting import active_lines, include_closure, strata, verify_coverage
 try:
     import tomllib
 except ModuleNotFoundError:
@@ -148,49 +150,51 @@ def freeze_lane(spec, blobs, grammar):
     files, skips = [], []
     contexts = including_contexts(root, 'Objects' if spec['lane'] == 'cpython' else 'src') if spec['lane'] in ('cpython', 'redis') else {}
     external = [lock_external(spec['external_googletest'])] if spec.get('external_googletest') else []
-    for directory, dirs, names in os.walk(root / spec['scope'], followlinks=False):
-        dirs[:] = sorted(d for d in dirs if d != '.git')
-        for name in sorted(names):
-            path = Path(directory) / name
-            rel = path.relative_to(root).as_posix()
-            data = path.read_bytes()
-            h = sha(data)
-            reason = 'suffix outside selection' if path.suffix not in spec['extensions'] else None
-            if any(fnmatch.fnmatch(rel, pat) for pat in spec.get('excludes', [])):
-                reason = 'selection exclude'
-            if spec.get('reject_node_modules') and 'node_modules' in path.parts:
-                reason = 'node_modules excluded'
-            language = 'Cpp' if spec.get('forced') else LANG.get(path.suffix)
-            row = dict(path=rel, bytes=len(data), sha256=h, language=language)
-            blob = Path(blobs) / h
-            blob.parent.mkdir(parents=True, exist_ok=True)
-            if not blob.exists():
-                blob.write_bytes(data)
-            if reason:
-                skips.append(dict(row, reason=reason, blob=str(blob)))
-                continue
-            if source_manifest and source_hashes.get(rel) != h:
-                raise ValueError(f'source hash mismatch: {rel}')
-            labeller = 'Cpp' if spec['lane'].startswith('leveldb') else language
-            c = configuration(spec['lane'], root, labeller)
-            for ext in external:
-                c['includes'] += ext['includes']
-            if external:
-                c['external_inputs_sha256'] = digest(external)
-            candidates = contexts.get(rel, [])
-            if spec['lane'] in ('cpython', 'redis'):
-                c['contexts'] = ([rel] + [p for p in candidates if p != rel]) if spec['lane'] == 'redis' else candidates or [rel]
-                c['context'] = c['contexts'][0]
-                c['prefix'] = str(root / 'Include/Python.h') if spec['lane'] == 'cpython' and not candidates and path.suffix == '.h' else None
-                c['artifacts'].update({str(root / p): sha((root / p).read_bytes()) for p in c['contexts']})
-                if c['prefix'] and Path(c['prefix']).is_file():
-                    c['artifacts'][c['prefix']] = sha(Path(c['prefix']).read_bytes())
-            if spec['lane'] == 'redis' and name in ('cli_common.c', 'redis-cli.c', 'redis-benchmark.c'):
-                # These tools request Hiredis's <sds.h> after sdscompat.h.
-                c['includes'].insert(0, str(root / 'deps/hiredis'))
-                c['artifacts'].update({str(p): sha(p.read_bytes()) for p in (root / 'deps/hiredis').glob('*.h')})
-            row.update(blob=str(blob), labeller_language=labeller, config=c)
-            files.append(row)
+    inventory = scope_paths(root, spec['scope'])
+    for path in inventory:
+        name = path.name
+        rel = path.relative_to(root).as_posix()
+        data = source_bytes(path)
+        h = sha(data)
+        reason = 'suffix outside selection' if path.suffix not in spec['extensions'] else None
+        if any(fnmatch.fnmatch(rel, pat) for pat in spec.get('excludes', [])):
+            reason = 'selection exclude'
+        if spec.get('reject_node_modules') and 'node_modules' in path.parts:
+            reason = 'node_modules excluded'
+        language = 'Cpp' if spec.get('forced') else LANG.get(path.suffix)
+        row = dict(path=rel, bytes=len(data), sha256=h, language=language)
+        blob = Path(blobs) / h
+        blob.parent.mkdir(parents=True, exist_ok=True)
+        if not blob.exists():
+            blob.write_bytes(data)
+        if reason:
+            skips.append(dict(row, reason=reason, blob=str(blob)))
+            continue
+        refusal = production_skip(root, path, data)
+        if refusal:
+            raise ValueError(f'production skip: {rel}: {refusal}')
+        if source_manifest and source_hashes.get(rel) != h:
+            raise ValueError(f'source hash mismatch: {rel}')
+        labeller = 'Cpp' if spec['lane'].startswith('leveldb') else language
+        c = configuration(spec['lane'], root, labeller)
+        for ext in external:
+            c['includes'] += ext['includes']
+        if external:
+            c['external_inputs_sha256'] = digest(external)
+        candidates = contexts.get(rel, [])
+        if spec['lane'] in ('cpython', 'redis'):
+            c['contexts'] = ([rel] + [p for p in candidates if p != rel]) if spec['lane'] == 'redis' else candidates or [rel]
+            c['context'] = c['contexts'][0]
+            c['prefix'] = str(root / 'Include/Python.h') if spec['lane'] == 'cpython' and not candidates and path.suffix == '.h' else None
+            c['artifacts'].update({str(root / p): sha((root / p).read_bytes()) for p in c['contexts']})
+            if c['prefix'] and Path(c['prefix']).is_file():
+                c['artifacts'][c['prefix']] = sha(Path(c['prefix']).read_bytes())
+        if spec['lane'] == 'redis' and name in ('cli_common.c', 'redis-cli.c', 'redis-benchmark.c'):
+            # These tools request Hiredis's <sds.h> after sdscompat.h.
+            c['includes'].insert(0, str(root / 'deps/hiredis'))
+            c['artifacts'].update({str(p): sha(p.read_bytes()) for p in (root / 'deps/hiredis').glob('*.h')})
+        row.update(blob=str(blob), labeller_language=labeller, config=c)
+        files.append(row)
     if not files:
         raise ValueError(f'empty selection: {spec["lane"]}')
     body = dict(lane=spec['lane'], root=str(root), git_head=revision, pinned_sha=pin,
@@ -198,13 +202,26 @@ def freeze_lane(spec, blobs, grammar):
                 grammar=grammar, census_scope='forced-selection' if spec.get('forced') else 'native-selection+hybrid-texts',
                 census_rule='selected-only' if spec.get('forced') else 'production-hybrid: src/repo_loader/c_census.rs',
                 forced=spec.get('forced', False), external_inputs=external, files=sorted(files, key=lambda f: f['path']),
-                skips=sorted(skips, key=lambda f: f['path']), selection=spec)
+                skips=sorted(skips, key=lambda f: f['path']), selection=spec,
+                scope_inventory=sorted(p.relative_to(root).as_posix() for p in inventory))
     return dict(body, sha256=digest(body))
 
 
 def verify_lane(lane):
     if digest({k: v for k, v in lane.items() if k != 'sha256'}) != lane['sha256']:
         raise ValueError('manifest hash mismatch')
+    head = run(['git', '-C', lane['root'], 'rev-parse', 'HEAD'])
+    revision = head.stdout.strip() if head.returncode == 0 else None
+    if revision != lane['git_head']:
+        raise ValueError('native commit mismatch')
+    current = {p.relative_to(lane['root']).as_posix() for p in scope_paths(Path(lane['root']), lane['selection']['scope'])}
+    added = sorted(current - set(lane.get('scope_inventory', [r['path'] for r in lane['files'] + lane['skips']])))
+    if added:
+        raise ValueError(f'selection scope added files (selection immutable): {added}')
+    if revision:
+        state = run(['git', '--no-optional-locks', '-C', lane['root'], 'status', '--porcelain', '--untracked-files=all'])
+        if state.returncode or state.stdout.strip():
+            raise ValueError(f'native checkout is not clean: {state.stdout}')
     for ext in lane.get('external_inputs', []):
         head = run(['git', '-C', ext['root'], 'rev-parse', 'HEAD'])
         if head.returncode or head.stdout.strip() != ext['git_head']:
@@ -216,7 +233,7 @@ def verify_lane(lane):
             if sha(Path(path).read_bytes()) != expected:
                 raise ValueError(f'configuration hash mismatch: {path}')
     for row in lane['files'] + lane['skips']:
-        if sha((Path(lane['root']) / row['path']).read_bytes()) != row['sha256']:
+        if sha(source_bytes(Path(lane['root']) / row['path'])) != row['sha256']:
             raise ValueError(f'source hash mismatch: {row["path"]}')
         if 'blob' in row and sha(Path(row['blob']).read_bytes()) != row['sha256']:
             raise ValueError(f'snapshot hash mismatch: {row["path"]}')
@@ -275,20 +292,39 @@ def coverage(lane, dest):
             r = run(command, lane['root'])
             reached = target == source or any(line.lstrip('. ').strip() == str(source) for line in r.stderr.splitlines())
             status = 'missing header' if 'file not found' in r.stderr else 'compile error' if r.returncode else 'clean' if reached else 'context not reached'
+            closure = include_closure(r.stderr, target, lane['root'])
+            if c.get('prefix'):
+                closure[c['prefix']] = sha(Path(c['prefix']).read_bytes())
+            accounting = dict(active_lines=None, active_line_numbers=None, label_tu=str(target),
+                              total_lines=len(source.read_bytes().splitlines()), include_closure=closure,
+                              compile_clean=status == 'clean')
+            if status == 'clean':
+                pp_command = [*argv, '-E', str(target)]
+                pp = run(pp_command, lane['root'])
+                lines = active_lines(pp.stdout, source, lane['root']) if pp.returncode == 0 else None
+                accounting.update(active_lines=len(lines) if lines is not None else None, active_line_numbers=lines,
+                                  preprocess=dict(command=pp_command, returncode=pp.returncode, diagnostics=pp.stderr))
+                status = 'preprocess error' if pp.returncode else 'clean' if lines else 'clean-but-inactive'
             attempts.append(dict(command=command, status=status, returncode=r.returncode, diagnostics=r.stderr,
-                                 first_diagnostic=next((line for line in r.stderr.splitlines() if 'error:' in line), status)))
+                                 **accounting, first_diagnostic=next((line for line in r.stderr.splitlines() if 'error:' in line), status)))
             if status == 'clean':
                 break
-        chosen = next((a for a in attempts if a['status'] == 'clean'), attempts[0])
+        chosen = next((a for a in attempts if a['status'] == 'clean'),
+                      next((a for a in attempts if a['status'] == 'clean-but-inactive'), attempts[0]))
         target = Path(chosen['command'][-1])
         row = dict(path=f['path'], **chosen, attempts=attempts, cwd=lane['root'], context_sha256=sha(target.read_bytes()),
                    source_map=dict(context=str(target), original=str(source), original_sha256=f['sha256']))
         row['first_diagnostic'] = attempts[0]['first_diagnostic']
         rows.append(row)
-    for row in rows:
+    for f, row in zip(lane['files'], rows):
         row.setdefault('first_diagnostic', row['status'])
+        row.setdefault('active_lines', None)
+        row.setdefault('total_lines', len((Path(lane['root']) / f['path']).read_bytes().splitlines()))
+        row.setdefault('label_tu', None)
     return dict(lane=lane['lane'], manifest=lane['sha256'], compiler=run(['clang', '--version']).stdout,
                 clean=sum(r['status'] == 'clean' for r in rows), total=len(rows), files=rows,
+                compile_clean_upper_bound=sum(any(a['compile_clean'] for a in r.get('attempts', [])) for r in rows),
+                strata=strata(lane['files'], rows),
                 occurrence_mapping='UNVERIFIED: S0e active-region/original-byte labeller required; clean files alone give no truth credit')
 
 
@@ -300,6 +336,7 @@ def main():
     p.add_argument('--lane')
     p.add_argument('--out', type=Path, required=True)
     p.add_argument('--other', type=Path)
+    p.add_argument('--coverage', type=Path, help='verify saved per-TU include closures as well as the frozen selection')
     p.add_argument('--leveldb-googletest', type=Path, help='read-only external checkout at the locked LevelDB submodule commit')
     a = p.parse_args()
     if a.command == 'freeze':
@@ -328,6 +365,8 @@ def main():
             if a.lane and lane['lane'] != a.lane:
                 continue
             verify_lane(lane)
+            if a.coverage:
+                verify_coverage(lane, json.loads((a.coverage / (lane['lane'] + '.json')).read_text()))
             if a.command == 'configure':
                 configure(lane)
             if a.command == 'coverage':

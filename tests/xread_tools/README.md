@@ -123,7 +123,7 @@ serial guarded runs, compilation/census/nav receipts still owed by the controlle
 and the distinction between this baseline adapter and S1p's future public entry.
 `freeze` refuses overwrite; configure writes only under `/private/tmp/xread-s0c`.
 Lock generated configuration outputs with a new freeze before measuring coverage.
-The report's **Fold 1** supersedes earlier commands:
+The report's **Fold r1 (review)** supersedes earlier commands:
 build with `build_corpus_driver.py` (temporary source overlay, no product edits),
 reuse the successful configurations, and freeze a new frame for changed labeller
 languages/includes/including contexts. Native observations parse the manifest
@@ -132,4 +132,14 @@ Fold 1 preserves Python's ASCII-escaped manifest digest in Rust, locks the exact
 external GoogleTest commit/includes without corpus edits, and tries real Redis
 including TUs while retaining standalone failures if no context reaches the file.
 Use `freeze --leveldb-googletest /private/tmp/xread-s0c/ext/googletest` for this frame.
+The new host runbook is `sh tests/xread_tools/s0c_fold2_controller.sh`; it creates
+`/private/tmp/xread-s0c/fold2-controller` exclusively. Coverage requires a clean
+TU and active own lines, splits suffix/parser/labeller strata, and records every
+attempt's include closure. `verify --coverage FRAME/coverage` rechecks closure
+bytes plus native Git HEAD/clean state and scope additions without reselection.
+`production-census` uses full `load_repo` for the Redis/CPython S1a controls;
+`loader-parity` compares production and selected admission on synthetic trees.
+Worker receipts and the current handoff are under `fold2` and
+[S0C-HANDOFF.md](S0C-HANDOFF.md). Old clean fractions are compile-entry upper
+bounds; RSS is opt-level-0 only and the grammar field hashes Cargo.lock only.
 The full workspace suite remains pending before merge to main.

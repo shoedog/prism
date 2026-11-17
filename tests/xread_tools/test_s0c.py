@@ -148,7 +148,7 @@ def test_cpython_context_is_locked_and_really_included(tmp_path, monkeypatch):
     m = tools()
     root = tmp_path / 'source'
     (root / 'Objects').mkdir(parents=True)
-    (root / 'Objects/fragment.h').write_text('#ifndef READY\n#error must include prefix first\n#endif\n')
+    (root / 'Objects/fragment.h').write_text('#ifndef READY\n#error must include prefix first\n#endif\nint fragment;\n')
     (root / 'Objects/parent.c').write_text('#define READY 1\n#include "fragment.h"\n')
     lane = m.freeze_lane(dict(lane='cpython', root=str(root), scope='Objects', extensions=['.h']), tmp_path / 'blobs', 'g')
     f = lane['files'][0]
@@ -159,7 +159,9 @@ def test_cpython_context_is_locked_and_really_included(tmp_path, monkeypatch):
     result = m.coverage(lane, tmp_path / 'real-contexts')
     assert result['clean'] == 1 and result['files'][0]['attempts'][0]['status'] == 'clean'
     assert result['files'][0]['source_map']['context'] == str(root / 'Objects/parent.c')
-    monkeypatch.setattr(m, 'run', lambda *a, **k: subprocess.CompletedProcess(a, 0, '', ''))
+    original_run = m.run
+    monkeypatch.setattr(m, 'run', lambda argv, cwd=None: subprocess.CompletedProcess(argv, 0, '', '')
+                        if argv[0] == 'clang' else original_run(argv, cwd))
     result = m.coverage(lane, tmp_path / 'contexts')
     assert result['files'][0]['status'] == 'context not reached'  # compiler success alone is insufficient
     (root / 'Objects/parent.c').write_text('/* changed including context */')
@@ -195,7 +197,7 @@ def test_textual_c_fragment_and_python_prefix(tmp_path, inactive):
     (root / 'Include').mkdir()
     (root / 'Include/Python.h').write_text('typedef int PyObject;\n')
     (root / 'Objects/alone.h').write_text('PyObject obj;\n')
-    (root / 'Objects/fragment.c').write_text('#ifndef READY\n#error should be included from parent.c\n#endif\n')
+    (root / 'Objects/fragment.c').write_text('#ifndef READY\n#error should be included from parent.c\n#endif\nint fragment;\n')
     (root / 'Objects/parent.c').write_text('#define READY 1\n#if ' + str(int(not inactive)) + '\n#include "fragment.c"\n#endif\n')
     lane = m.freeze_lane(dict(lane='cpython', root=str(root), scope='Objects', extensions=['.c', '.h']), tmp_path / 'blobs', 'g')
     for f in lane['files']:
@@ -229,7 +231,6 @@ def test_build_overlay_custody(tmp_path, monkeypatch):
     assert json.loads((out / 'build-outputs.json').read_text())['xread_corpus_driver'] == tools().sha(b'test output')
 
 
-@pytest.mark.skipif(not os.getenv('XREAD_CORPUS_DRIVER'), reason='controller-bound driver required')
 @pytest.mark.parametrize('kind', ['size', 'symlink', 'go-testdata'])
 def test_selected_native_admission(tmp_path, kind):
     m = tools()
@@ -243,10 +244,5 @@ def test_selected_native_admission(tmp_path, kind):
         p.symlink_to(root / 'original')
     else:
         p.write_text(' ' * (3 * 1024**2) if kind == 'size' else 'package p\n')
-    lane = m.freeze_lane(dict(lane='test', root=str(root), scope='.', extensions=[p.suffix]), tmp_path / 'blobs', 'g')
-    manifest = tmp_path / 'manifest.json'
-    m.write_new(manifest, dict(schema=1, lanes=[lane]))
-    out = tmp_path / 'out'
-    subprocess.run([os.environ['XREAD_CORPUS_DRIVER'], 'observe', '--manifest', str(manifest), '--lane', 'test', '--out', str(out)], check=True)
-    row = json.loads((out / 'owners.jsonl').read_text())
-    assert row['owners'] is None and row['status'].startswith('unparsed:')
+    with pytest.raises(ValueError, match='production skip'):
+        m.freeze_lane(dict(lane='test', root=str(root), scope='.', extensions=[p.suffix]), tmp_path / 'blobs', 'g')

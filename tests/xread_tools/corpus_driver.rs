@@ -79,7 +79,8 @@ fn macro_population(p: &ParsedFile, c: &CMacroCensus) -> Vec<Value> {
 }
 fn observe() {
     let args: Vec<_> = std::env::args().collect();
-    assert!(["observe", "native-nav"].contains(&args[1].as_str()));
+    assert!(["observe", "native-nav", "production-census"].contains(&args[1].as_str()));
+    let production = args[1] == "production-census";
     let arg = |key| args[args.iter().position(|a| a==key).expect("missing argument")+1].clone();
     let manifest: Value = serde_json::from_slice(&fs::read(arg("--manifest")).unwrap()).unwrap();
     verify_manifest_hashes(&manifest);
@@ -101,9 +102,11 @@ fn observe() {
     let out = Path::new(&out_arg);
     fs::create_dir(out).expect("refusing existing output");
     let forced_mode = lane["forced"]==true;
+    assert!(!production || !forced_mode, "production census requires native parser mode");
     assert!(!forced_mode || args[1] != "native-nav", "forced lane has no native nav control");
     let selected: Vec<_> = lane["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap().to_owned()).collect();
-    let repo = if forced_mode { None } else { Some(repo_loader::xread_load_selection(root, &selected).unwrap()) };
+    let repo = if production { Some(repo_loader::load_repo(root).unwrap()) }
+        else if forced_mode { None } else { Some(repo_loader::xread_load_selection(root, &selected).unwrap()) };
     let forced_files = if forced_mode { forced(lane) } else { BTreeMap::new() };
     let files = repo.as_ref().map(|r| &r.files).unwrap_or(&forced_files);
     let census = CMacroCensus::from_files(files);
@@ -134,13 +137,14 @@ fn observe() {
     let reasons = census.incomplete_reasons();
     let recognized = population.iter().filter(|p| p["status"]=="recognized").count();
     let poisoned = population.iter().filter(|p| p["status"]=="poisoned").count();
-    write(out,"census.json",&json!({"scope":lane["census_scope"],"digest":census.digest(),"scope_digest":scope_digest,
+    write(out,"census.json",&json!({"scope":if production { json!("production-full-repository") } else { lane["census_scope"].clone() },"digest":census.digest(),"scope_digest":scope_digest,
         "files":files.len(),"inputs":inputs,"include_texts":text_inputs,"input_identity":census_identity,"incomplete":census.incomplete(),
         "reason_counts":reasons.counts,"first_reasons":reasons.first.iter().map(|r|
             json!({"kind":r.kind,"path":r.path,"line":r.line,"snippet":r.snippet})).collect::<Vec<_>>(),
         "prospective_first_initializer_calls":{"recognized":recognized,"poisoned":poisoned,"unknown":population.len()-recognized-poisoned},
         "loader_skips":repo.as_ref().map(|r| &r.skipped)}));
     write(out,"macro-population.json",&json!(population));
+    if production { return; } // Full-load census control never builds navigation.
     if let Some(repo) = repo {
         let index = NavigationIndex::build(&repo);
         let mut edges = fs::File::create(out.join("edges.jsonl")).unwrap();
@@ -152,6 +156,23 @@ fn observe() {
     }
     write(out,"memory.json",&json!({"lane":name,"peak_rss_bytes":prism::process_usage::ru_maxrss_bytes(),"scope":"process lifetime; includes navigation"}));
 }
+fn loader_parity() {
+    let args: Vec<_> = std::env::args().collect();
+    let arg = |key| &args[args.iter().position(|a| a == key).unwrap()+1];
+    let root = Path::new(arg("--root"));
+    let paths: Vec<String> = serde_json::from_slice(&fs::read(arg("--paths")).unwrap()).unwrap();
+    let snapshot = |repo: repo_loader::LoadedRepo| {
+        let skipped: BTreeMap<_, _> = repo.skipped.iter().map(|s| (s.path.clone(), format!("{:?}", s.reason))).collect();
+        let files: BTreeMap<_, _> = repo.files.iter().map(|(path, p)|
+            (path.clone(), json!({"language":p.language,"sha256":hash(p.source.as_bytes())}))).collect();
+        json!({"files":files, "file_hashes":repo.file_hashes,
+               "skipped":skipped, "manifest_hashes":repo.manifest_hashes})
+    };
+    let production = snapshot(repo_loader::load_repo(root).unwrap());
+    let selection = snapshot(repo_loader::xread_load_selection(root, &paths).unwrap());
+    let mut out = fs::OpenOptions::new().write(true).create_new(true).open(arg("--out")).unwrap();
+    writeln!(out, "{}", json!({"production":production,"selection":selection})).unwrap();
+}
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("verify-hashes") {
@@ -160,5 +181,7 @@ fn main() {
         verify_manifest_hashes(&manifest);
         let hashes: BTreeMap<_, _> = manifest["lanes"].as_array().unwrap().iter().map(|l| (l["lane"].as_str().unwrap(), &l["sha256"])).collect();
         println!("{}", json!(hashes));
+    } else if args.get(1).map(String::as_str) == Some("loader-parity") {
+        prism::build_pool::install(loader_parity);
     } else { prism::build_pool::install(observe); }
 }

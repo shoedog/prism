@@ -1,10 +1,14 @@
 # S0c — parser-bound corpus tooling
 
-**Current fold:** see **Fold 1** below; use only that fold's new-frame commands.
-Fold 0 controller receipts are now supplied, with Caddy hash failure and native
-comparison unexecuted. The initial report
-is retained as history; its 450-line size, whole-repository loader description,
-unexecuted configure status and controller commands are superseded by that fold.
+> Controller note (2026-11-17): S0C-HANDOFF.md and VERIFICATION.md referenced below, and all controller frames, live in the evidence repository under `x-read-818/impl/s0c/` (S0C-HANDOFF-fold2.md, VERIFICATION-fold2.md, frame-fold1/, frame-fold2/), not in this tree.
+
+
+**Current fold:** see **Fold r1 (review)** below and run only
+`sh tests/xread_tools/s0c_fold2_controller.sh` for the new frame.
+Fold 1 controller results are supplied: all 13 observations and 12 selected
+native comparisons completed. Its clean counts are compile-entry upper bounds.
+Earlier sections and commands are retained as history and superseded by the
+current fold; new active-line fractions and production census controls are pending.
 
 Implementation in `/Users/wesleyjinks/code/prism-818`, branch `fix/818-x-read`,
 HEAD `89cb95eb5200a3dea7bb5dfbd8b16b93428d6d00`. No product source, corpus,
@@ -819,3 +823,192 @@ external LevelDB dependency commit does not resolve that separate lane's HEAD.
 Controller owns durable Git custody, main fetch/integration and affected reruns
 at closeout, and the full workspace suite before merge. No new acceptance
 claim is inferred from the supplied Fold 0 results.
+
+## Fold r1 (review)
+
+Started at **4d1cb687972b89aa6a60725dd5cae3445c989019**, branch
+`fix/818-x-read`, in `/Users/wesleyjinks/code/prism-818`. Read the complete
+172-line `review-r1-sonnet.md`, including its F1 scratch-probe input/result,
+and the supplied `frame-fold1/summary.txt`; reread the live frame's JSON
+receipts without rerunning corpora. Review round **1 of 2** is folded into the
+existing artifact; no new review, restart, or cap extension was dispatched.
+Only `tests/` changed. Product/corpus/Git writes were not performed. The two
+pre-existing untracked `sol-s0c-review-fold1*` files were preserved.
+
+**Tooling fold implemented; S0c corpus acceptance remains OPEN.** Use only
+the Fold 2 controller command below. Worker receipts are in
+`/private/tmp/xread-s0c/fold2`; the new host frame is
+`/private/tmp/xread-s0c/fold2-controller` and has not been executed here.
+Current custody/resume instructions: [S0C-HANDOFF.md](S0C-HANDOFF.md).
+
+### Finding dispositions
+
+| Finding | Disposition and concrete coverage |
+|---|---|
+| **F1 WRONG / MATERIAL** | **Fixed, option a.** A candidate must compile, enter the exact file, and produce at least one nonblank preprocessed line mapped to that file by `clang -E` linemarkers. Coverage records `active_line_numbers`, `active_lines`, `total_lines`, `label_tu`, PP argv/status/diagnostics and the TU/source map. Zero own lines becomes `clean-but-inactive`; another actual context may still earn credit. A PP failure earns none and activity is `null` (unmeasured), never a successful zero. Both review fixtures (`#if 0`, `#ifdef __linux__` on Darwin) are inactive in the synthetic Clang regression; `-U__linux__` makes the Darwin branch deterministic on other hosts. Partial/repeated linemarkers, compile failure, absent context and PP failure have controls. |
+| **F2 SMELL / MATERIAL** | **Fixed.** Every coverage receipt and summary splits by suffix, parser language and labeller language. Native LevelDB `.cc` Cpp→Cpp and `.h` C→Cpp are separate, as are all other suffix/mode strata. A mixed-mode synthetic regression checks both groups. Native `.h` still parses with C and labels with C++; the split does not claim those readings agree. |
+| **F3 SMELL / MATERIAL** | **Fixed in tooling; new frame pending.** Every compile attempt records SHA-256 for its TU and the complete `-H` include closure, including transitive headers outside the selection and through `-I`; prefix inputs are explicit too. `verify --coverage DIR` rechecks those hashes and manifest/population identity. Native lanes recheck Git HEAD and a clean tracked/untracked state (`--no-optional-locks`); archives recheck continued absence of Git identity and remain revision-unknown. Scope inventory detects added files (including excluded suffixes), prints their paths and stops, without reselection. Tests change/delete an include-directory header outside the scope, change/lose Git HEAD, dirty a checkout, and add a scope member while asserting the manifest stays immutable. |
+| **F4 SMELL / MATERIAL** | **Production control implemented; execution OPEN.** `production-census` invokes production `load_repo(root)` once, followed by `CMacroCensus::from_files(&repo.files)`, writes `incomplete`, reason counts, first reasons and input identity, and skips navigation construction. Fold 2 runs it once each for Redis/CPython. The summary records selection and production values/reasons side by side and flags differences. **S1a must use the production-full-repository census for these lanes, including when it differs from the selected census.** The synthetic strict-lexer/permissive-text differential is a driver-dependent regression, not yet executed here. Equal/different census reporting is Python-tested. |
+| **F5 SMELL / MATERIAL** | **Fixed in tooling; Rust runtime parity OPEN.** Freeze refuses selected production-skipped paths with the production reason. The overlay reuses production directory/manifest predicates, checks ancestors and preserves production skip precedence; UTF-8 read failures become `NotUtf8` skips. A driver parity tree contains hidden dirs, nested/root vendor, target, node_modules, root build/dist, all three manifest names, NotUtf8, symlink, TooLarge and Go testdata; it compares parsed-file languages/hashes, `file_hashes`, skips and `manifest_hashes` with `load_repo`. Nested build and hidden-file controls remain admitted. Python freeze regressions cover all classes plus dangling/directory symlinks. A separate runtime regression uses the existing `observe` command to prove NotUtf8 skips rather than aborts. No production loader change was made. |
+| **F6 SMELL / IMMATERIAL** | **Recorded/disclosed only.** `grammar` is **Cargo.lock's hash only**; it does not cover vendored grammar bytes or measure the running library. `build-inputs.json` separately records build env including `GRAMMAR_FINGERPRINT`; observation identity does not include that fingerprint. |
+| **F7 SMELL / IMMATERIAL** | **Recorded/disclosed only.** The overlay's bare rustc invocation has **opt-level 0** with dev-style assertions/checks. Supplied peak RSS, including Redis's 1,168,490,496 bytes, is an opt-level-0 process-lifetime figure including navigation. It is not release-build memory-goal evidence. |
+| **Budget** | **Recorded/disclosed, not rebaselined.** Comparable Python/Rust code+tests: **1,399 weighted lines**, +506 from 893 and 949 over the original 450. The executable controller runbook adds 72, for **1,471 inclusive** (+578 from 893; 1,021 over 450). No file exceeds 600; largest is manifest 348. Long-line density still understates reading cost. The additions implement active-region accounting, closure/revision custody, admission parity, census control and their regressions; no move-only split or new product gate was introduced. |
+
+The coverage metric is still a **file-level proxy**, not occurrence-level truth.
+It counts distinct original line numbers with nonblank default `-E` output;
+directives/comments/blank padding earn no line credit, and macro expansion may
+collapse lines. Unconfigured, failed or non-C-family rows have unmeasured
+activity (`null`), with total source lines retained. Strata report measured-file
+counts and measured-line denominators separately. S0e must still join original
+bytes/active occurrences to the independent labeller; no truth credit or 15.1
+sampling certificate follows merely from a `clean` file.
+
+### Supplied frame versus new accounting
+
+These old results are **supplied controller execution**, not worker reruns.
+All 13 Fold 1 observations and 12 native edge/stat comparisons completed;
+the latter prove same-selected-population repeatability, not whole-repository
+CLI parity, span parity or independent consumer parity. The saved frame lock is
+`384f4030bbf1b8c9e752ad6800c93693544e7c5b7cc8878b37b2602f1321b651`.
+`fold2/inherited-frame.json` records the reread, including selection census
+values (Redis/CPython both false with zero reasons). Those values do not yet
+establish production census completeness.
+
+| Lane / parser → labeller | Fold 1 compile-entry upper bound | Fold 2 clean with active own lines |
+|---|---:|---|
+| redis C→C | 212/216 | PENDING controller |
+| cpython C→C | 124/130 | PENDING controller |
+| leveldb native `.cc` Cpp→Cpp | 73/76 | PENDING controller |
+| leveldb native `.h` C→Cpp | 54/56 | PENDING controller; different mode |
+| leveldb_hpp_only `.h` Cpp→Cpp | 54/56 | PENDING controller; overlaps native headers |
+| googletest Cpp→Cpp | 9/9 | PENDING controller |
+
+The prior blended native LevelDB 127/132 remains only a historical upper bound;
+use its two strata above. Other families have no Clang labellability fraction.
+The fold2 summary will append **actual new fractions alongside these old
+bounds**, split every suffix/mode combination, retain each residual row and
+per-file active/total lines/TU in coverage, and report the production census
+choice. A missing or refused run stays pending; no new number is invented.
+
+### Tests-first and diagnostic log
+
+1. **H1:** entry-only accounting gives the two review headers undeserved credit;
+   an absent include is an alternative mechanism. The exact synthetic included
+   headers distinguish them: pre-fold gets `clean`; post-fold compiles and
+   reaches them but maps zero own lines, hence `clean-but-inactive`. Active
+   declarations in the same TU remain clean. Initial pre-edit command:
+   `python3 -m pytest -q tests/xread_tools/test_s0c_review.py` — **25 failed,
+   1 passed, 2 skipped**, `fold2/red-python.txt`. Other RED assertions cover
+   missing mode strata, closure accounting, native revision checks, scope
+   additions and freeze admission. Pre-fold source is preserved in
+   `fold2/pre-fold-source.tar`.
+2. **H2:** an include-directory mutation can evade selected-byte checks; a
+   selected-byte mutation is the alternative. The regression keeps the selected
+   header unchanged and edits/deletes its transitive dependency outside scope.
+   Post-fold `verify_coverage` refuses the closure hash. Scope additions, Git
+   HEAD drift/loss and dirty state have separate negative cases.
+3. **H3:** older fixtures failing `clean` are directive/include-only inputs,
+   rather than broken include availability. The preserved-base focused command
+   `python3 -m pytest -q /private/tmp/xread-s0c/fold2/base-source/tests/xread_tools/test_s0c.py /private/tmp/xread-s0c/fold2/base-source/tests/xread_tools/test_s0c_fold1.py -k 'cpython_context_is_locked or textual_c_fragment or external_googletest'`
+   passed **8 / 23 deselected** in the same environment (`base-four-controls.txt`).
+   Added real own declarations to three synthetic fixture constructors;
+   dedicated zero-line fixtures retain the refusal check. The initial relocated
+   base-suite run's builder test lacked the repo source layout: that one failure
+   is **INADMISSIBLE**, not a product/base regression (`base-affected.txt`).
+4. Dangling/directory symlink freeze controls first raised filesystem errors
+   instead of the production refusal (`red-symlinks.txt`, **2 failed**); snapshot
+   reads now retain link spelling without following it. A PP failure first
+   recorded a false zero activity (`red-unmeasured.txt`, **1 failed**); it now
+   records `null`. Summary-helper availability RED (`red-summary.txt`) is setup
+   evidence only, not a behavioral finding. Its equal/different census and
+   mode-bound comparisons now pass.
+5. The first broad run had one mock failure: a compiler mock intercepted the
+   newly required Git probe (`python-all.txt`, **1 failed, 995 passed, 8 skipped**).
+   Restricting that mock to Clang restores the test's intended hypothesis;
+   the final broad run below passes. No product or corpus defect was attributed.
+
+Affected command:
+`python3 -m pytest -q tests/xread_tools/test_s0c.py tests/xread_tools/test_s0c_fold1.py tests/xread_tools/test_s0c_review.py`
+— **57 passed, 8 skipped** (`fold2/green-affected.txt`). The eight cases need a
+fresh controller-bound driver: two owner/forced controls, unselected-tree RSS,
+Unicode/all-lane hashing, changed external input, NotUtf8 runtime admission,
+all-class loader parity, and full-load census differential. All Python/Clang
+execution here used small synthetic inputs, never corpora.
+
+Largest runnable subset:
+`TMPDIR=/private/tmp XREAD_TRUTH_JAVA=$HOME/prism-evidence/x-read-818-tools/k1truth_java XREAD_SPAN_PROBE=/private/tmp/xread-s0b/ctl/cand-bins/span_probe python3 -m pytest -q tests/xread_tools tests/fixtures`
+— **999 passed, 8 skipped in 38.08s**, `fold2/python-all-closeout.txt`. Oracle helper
+binaries are inherited inputs, not rebuilt in this fold. Exact size command
+and per-file totals are in [VERIFICATION.md](VERIFICATION.md) and
+`fold2/weighted-lines.txt`.
+
+### Exact Fold 2 controller command
+
+Run on the host, from this checkout:
+
+```sh
+sh tests/xread_tools/s0c_fold2_controller.sh
+```
+
+The complete executable commands are in
+[s0c_fold2_controller.sh](s0c_fold2_controller.sh), with the summary implementation
+in [s0c_frame_summary.py](s0c_frame_summary.py). The runbook exclusively creates
+`/private/tmp/xread-s0c/fold2-controller`, preserves the previous driver, captures
+source/binary identity, runs three pre-fold runtime REDs, rebuilds, requires
+**65 passed / zero skips**, freezes a new lock with the existing configurations,
+verifies source/Git/inventory, checks old/new lock serialization, runs new
+`-E`/`-H` coverage, verifies closures, observes all **13** lanes, compares all
+**12** native selected-population edge/stat controls, runs **two production
+censuses**, verifies again and writes `summary.json`, `summary.txt` and
+`report-results.md`. Only after all gates pass does it append measured results
+here. It refuses existing frames/results and selected byte/mode/revision drift
+from the previous frame. Any guard/setup refusal is inadmissible; stop, do not
+rebaseline or omit members. The old driver's missing new commands prove feature
+absence only; the separate existing-command NotUtf8 RED isolates its abort.
+
+The shell and its three embedded Python blocks are syntax-checked. Rustfmt
+parsed both Rust files without compiling or type-checking them. A synthetic
+13-lane summary probe passes and refuses selected-byte drift
+(`fold2/summary-smoke.txt`); its custody validators were stubbed and separately
+unit-tested, so it is not corpus evidence. The runbook was not host-executed. Guarded
+driver build/runtime, corpus freeze/coverage, include-closure verification on
+corpora, all new observation/native controls and production census values are
+**UNVERIFIED** here. No memguard denial was retried, and no unguarded corpus
+substitute was used. No Tier-A-triggering product source changed.
+
+Controller owns Git custody, main fetch/integration and affected reruns at
+closeout; no Git/network write is authorized in this worker. **The full suite
+remains pending before merge to main.** S0e occurrence mapping, S0g independent
+consumer parity, whole-repository CLI population design, and the separate
+imported Googletest lane's unknown revision remain open. The external LevelDB
+dependency pin does not close that last gap.
+
+### Fold r1 controller results (fold2)
+
+| Lane / suffix / parser → labeller | Old compile-entry upper bound | New clean with active own lines | Active / total measured lines (files measured) |
+|---|---:|---:|---:|
+| redis .c C → C | 129/133 | 125/133 | 106933/183932 (129/133) |
+| redis .h C → C | 83/83 | 74/83 | 7646/16281 (83/83) |
+| cpython .c C → C | 72/77 | 69/77 | 90605/132240 (72/77) |
+| cpython .h C → C | 52/53 | 46/53 | 18345/25501 (52/53) |
+| leveldb .cc Cpp → Cpp | 73/76 | 73/76 | 16064/21381 (73/76) |
+| leveldb .h C → Cpp | 54/56 | 51/56 | 2235/5449 (54/56) |
+| leveldb_hpp_only .h Cpp → Cpp | 54/56 | 51/56 | 2235/5449 (54/56) |
+| googletest .cc Cpp → Cpp | 9/9 | 8/9 | 4059/9063 (9/9) |
+| guava .java Java → Java | N/A | N/A (non-C-family) | 0/0 (0/606) |
+| vitess_java .java Java → Java | N/A | N/A (non-C-family) | 0/0 (0/77) |
+| cockroach_java .java Java → Java | N/A | N/A (non-C-family) | 0/0 (0/4) |
+| excalidraw-ts .ts TypeScript → TypeScript | N/A | N/A (non-C-family) | 0/0 (0/300) |
+| excalidraw-ts .tsx Tsx → Tsx | N/A | N/A (non-C-family) | 0/0 (0/290) |
+| excalidraw-js .cjs JavaScript → JavaScript | N/A | N/A (non-C-family) | 0/0 (0/1) |
+| excalidraw-js .js JavaScript → JavaScript | N/A | N/A (non-C-family) | 0/0 (0/25) |
+| ripgrep .rs Rust → Rust | N/A | N/A (non-C-family) | 0/0 (0/100) |
+| caddy .go Go → Go | N/A | N/A (non-C-family) | 0/0 (0/312) |
+| black .py Python → Python | N/A | N/A (non-C-family) | 0/0 (0/50) |
+
+S1a census control (production load_repo + CMacroCensus::from_files):
+
+- redis: selection={"first_reasons": [], "incomplete": false, "reason_counts": {}}; production={"first_reasons": [], "incomplete": false, "reason_counts": {}}; different=False. S1a must use **production-full-repository**.
+- cpython: selection={"first_reasons": [], "incomplete": false, "reason_counts": {}}; production={"first_reasons": [], "incomplete": false, "reason_counts": {}}; different=False. S1a must use **production-full-repository**.
+
+Line activity is a file-level proxy; S0e occurrence mapping remains UNVERIFIED. RSS is opt-level-0 only. Native controls prove selected-population repeatability, not whole-repository or span parity.
