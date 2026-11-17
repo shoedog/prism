@@ -222,8 +222,8 @@ def test_macro_probe_failure_is_condition_local(tmp_path, suffix):
     refused={source.index('?o')+1,source.index('o++')}
     # Only the outer CHECK(c) conditional's original-byte arms lose credit.
     arms=[(source.index('?o')+1,source.index('?o')+2),(source.index('o++'),source.index('o++')+3)]
-    expected={r for r in geometry['mapped'] if any(b<=r[0] and r[1]<=e for b,e in arms)}
-    assert set(geometry['mapped'])-set(out['mapped'])==expected
+    assert geometry['mapped']==out['mapped']
+    assert not any(b<=s and e<=t for s,e in geometry['mapped'] for b,t in arms)
     assert all(o['start'] not in refused for o in out['labels'])
     assert any(o['start']==source.index('o=2') and o['label']=='UNEVAL' for o in out['labels'])
     assert any(o['start']==source.rindex('o++') and o['label']=='WRITE' for o in out['labels'])
@@ -266,8 +266,8 @@ def test_invalid_probe_scope_preserves_other_conditions(tmp_path, suffix):
     refused={source.index('?o')+1,source.index('o++')}
     assert out['status']=='valid'
     arms=[(s,s+(3 if s==source.index('o++') else 1)) for s in refused]
-    expected={r for r in geometry['mapped'] if any(b<=r[0] and r[1]<=e for b,e in arms)}
-    assert set(geometry['mapped'])-set(out['mapped'])==expected
+    assert geometry['mapped']==out['mapped']
+    assert not any(b<=s and e<=t for s,e in geometry['mapped'] for b,t in arms)
     assert any(o['start']==source.index('o=2') and o['label']=='UNEVAL' for o in out['labels'])
     assert any(o['start']==source.rindex('o++') and o['label']=='WRITE' for o in out['labels'])
     assert 'undeclared identifier' in out['constant_diagnostics']

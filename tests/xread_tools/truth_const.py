@@ -27,6 +27,10 @@ def constant_conditions(src, path, chunks, defines=(), *, argv=None, cwd=None, r
     conditions, statements, result = [], [], {}
 
     def visit(n):
+        if argv is not None and n.get('kind') == 'BinaryConditionalOperator':
+            # GNU omitted-middle selection is unsupported on the locked frame.
+            # Refuse its arms for geometry and labels, never credit a dead update.
+            result[n.get('id')] = None
         if n.get('kind') == 'ConditionalOperator':
             child = (n.get('inner') or [{}])[0]
             b, e = span(child)
@@ -137,7 +141,7 @@ def refused_arm_ranges(tree, constants):
             if b is not None and e is not None and b<e: ranges.append((b,e))
         for child in ast_children(n): arm(child)
     def visit(n):
-        if n.get('kind')=='ConditionalOperator' and n.get('id') in constants and constants[n['id']] is None:
+        if n.get('kind') in ('ConditionalOperator','BinaryConditionalOperator') and n.get('id') in constants and constants[n['id']] is None:
             for child in n.get('inner',[])[1:]: arm(child)
         for child in ast_children(n): visit(child)
     visit(tree)

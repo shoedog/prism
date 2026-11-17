@@ -509,3 +509,86 @@ report unavailable conditions but lose no mapped tokens; the sole legacy
 ESCAPE/READ difference remains inherited on the base control. No fixture was
 re-baselined. Exact commands, skips, sizes and custody are recorded in the
 current [VERIFICATION.md](VERIFICATION.md) repair receipt.
+
+## Fold r2 (review, disclosed extension)
+
+Folded the closed round-two review in the assigned checkout, branch
+`fix/818-x-read`, base `e5c446aa0d4f2fc560117daa5ddd4d4d27ab3d44`.
+This is the **disclosed extension for these closed fixes only** after the last
+review under the two-round cap. **No further review round** was dispatched or
+requested. Review source: evidence repository
+`x-read-818/impl/s0e/review-r2-sonnet.md`. Earlier receipts above are historical.
+
+- **F1 (WRONG), fixed:** `inspect` now runs the same configured, compile-only,
+  label-free constant probes and refused-arm filtering for both geometry and
+  classification. Only `classify=True` invokes `CClassifier`. Lock preparation
+  and its replay therefore exclude refused-arm tokens before sampling. Both
+  `sizeof(n)?o:q` in `n`'s declaration and the unbraced
+  `for(int i=0;i<n;i++) s+= i<3 ? o : q;` exclude the arm removal at lock time;
+  an independent `=o` removal passes the family with zero oracle refusals,
+  including full-family escalation. Refused removals remain in the denominator
+  as `rule-certified, unsampled` when the family has passing evidence.
+- **F2 (WRONG), fixed by conservative refusal:** the locked-frame route records
+  `BinaryConditionalOperator` selection as unsupported (`None`), and refuses
+  both arm subtrees in both modes, including the exception fallback. This
+  covers constant and unknown conditions, including runtime ones; it does not
+  attempt GNU conditional labelling. `int n=1?:o++;` cannot certify a
+  `plain-update` gain at `o++`. Zero/runtime/self-scope conditions, C/C++, failed
+  probes and unrelated retained truth have regression coverage. The legacy
+  standalone oracle route is unchanged.
+
+Tests-first: the corrected same-environment base control produced **16
+behavioral failures** against the saved pre-change modules, byte-matched to
+`git show e5c446aa`. The initial run also had two test-helper setup failures;
+those observations are **inadmissible** and superseded by the corrected control.
+Affected suites: **79 passed**, including the inherited strict Java helper.
+Complete S0e/S0c Python suites: **1,081 passed / 8 controller-driver skips**
+in 50.53 seconds; no failures. Receipts, source bindings and the hypothesis/probe/result log are under
+`/private/tmp/xread-s0e/fold-r2`; exact commands and complete Python totals are
+in the root `VERIFICATION.md` round-two entry.
+
+Additional limits from round two:
+
+- **S7 (SMELL), disclosed:** N=0 admission is family-wide across lanes. Passing
+  evidence in one stratum can admit excluded removals in another lane, including
+  a wholly unconfigured/uncompilable lane. L3 must read `unsampled` per
+  family/lane; `accepted` does not establish sampled coverage of those removals.
+- **S8 (SMELL), disclosed, not fixed:** probes are inserted before the innermost
+  enclosing statement. A name declared in that same declaration or `for` header
+  can shadow a global constant; the inserted probe can resolve the global and
+  compute the wrong constant. This scope/shadowing limitation remains inherited.
+
+Current inclusive size is **937 weighted lines**, **74** above the preceding
+repair and **487** above the original 450-line budget; largest S0e file remains
+258 weighted lines. New round-two tests are 70 weighted lines. No product
+source, frozen fixture, corpus, historical control or campaign lock changed.
+
+Controller dry runs (not executed by this worker): run sequentially from
+`/Users/wesleyjinks/code/prism-818`, inspect each JSON, and stop on guard/custody
+refusal. Outputs are exclusive-create; preserve earlier receipts.
+
+```sh
+MG="$HOME/prism-evidence/tools/memguard.sh"
+FRAME=/private/tmp/xread-s0c/fold2-controller
+mkdir -p /private/tmp/xread-s0e/fold-r2
+"$MG" 8 python3 tests/xread_tools/certify_families.py dry-run --frame "$FRAME/corpora.lock.json" --coverage "$FRAME/coverage" --lane redis --seed 818 --out /private/tmp/xread-s0e/fold-r2/redis-dry-ctl.json
+"$MG" 8 python3 tests/xread_tools/certify_families.py dry-run --frame "$FRAME/corpora.lock.json" --coverage "$FRAME/coverage" --lane cpython --seed 818 --out /private/tmp/xread-s0e/fold-r2/cpython-dry-ctl.json
+```
+
+Expected Redis: **216 total / 199 eligible**, selected **`src/geo.c`**,
+`status:valid`, **2,864 mapped / 1,326 labels**. Expected CPython: **130 total /
+115 eligible**, selected **`Objects/clinic/enumobject.c.h`**, `status:valid`,
+**298 mapped / 101 labels**. These counts are controller-supplied references,
+also reported by review r2; they are **not current worker measurements**.
+Expect unchanged counts unless refused-arm tokens occur in these files
+(including newly refused GNU arms), in which case subtract only affected
+original-byte arm tokens/labels. Inspect `constant_attempts`,
+`refused_conditions` and retained unrelated truth; unavailable condition IDs
+alone need not reduce token counts. Coverage-file eligibility totals are
+separate from occurrence-level lock eligibility.
+
+Corpus executions, fresh all-lane locks/certification, main fetch/integration,
+Git custody and full Rust workspace verification remain controller-owned. Old
+locks must not be reused across the changed truth authority. The **full suite
+remains pending before merge to main**. Current local handoff:
+`tests/xread_tools/S0E-HANDOFF-fold-r2.md`.
