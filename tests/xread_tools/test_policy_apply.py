@@ -43,7 +43,7 @@ def test_type_dependent_and_unsettled_controls():
 
 def test_inventory_has_explicit_entries():
     # Frozen inventory keys are vendored as data so this check needs no evidence repo.
-    keys = json.loads((Path(__file__).parent/'policy_inventory_keys.json').read_text())
+    keys = json.loads((verdict.HERE/'policy_inventory_keys.json').read_text())
     assert set(keys) <= verdict.load_policy().keys()
 
 

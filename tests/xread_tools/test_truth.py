@@ -2,7 +2,7 @@
 """Self-test of the truth labeller (truth.py): known cases with known labels. Needs clang; the Java cases need the compiled
 truth_java.rs (env XREAD_TRUTH_JAVA=PATH), and are skipped without it.
 
-    XREAD_TRUTH_JAVA=/tmp/truth_java python3 tests/fixtures/dfg_xread/test_truth.py
+    XREAD_TRUTH_JAVA=/tmp/truth_java python3 tests/xread_tools/test_truth.py
 """
 import os
 import re

@@ -8,7 +8,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
+from fixture_root import fixture_root
+
+HERE = fixture_root()
 MARK = re.compile(r'@(\w+):(O|D|X|N|R|K|U)(?=\s|:|$)')
 TOKEN = re.compile(r'(?<![A-Za-z0-9_]){}(?![A-Za-z0-9_])')
 

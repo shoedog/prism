@@ -6,7 +6,9 @@ from pathlib import Path
 
 import verdict
 
-HERE = Path(__file__).resolve().parent
+from fixture_root import fixture_root
+
+HERE = fixture_root()
 TABLE = {k: {'key': k, 'decision': d} for k, d in {
     'READ|init-value': 'must-not-define', 'WRITE|decl-name': 'must-define', 'NONVAR|param-name': 'keep-as-today',
     'READ|vla-bound': 'undecided', 'UNEVAL|uneval-operand|sizeof-or-alignof:READ': 'must-not-define', 'UNEVAL|*': 'keep-as-today'}.items()}

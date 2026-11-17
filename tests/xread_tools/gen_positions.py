@@ -28,8 +28,9 @@ import truth
 import verdict
 import policy_context
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+from fixture_root import fixture_root
+
+HERE = fixture_root()
 import gen_rows  # noqa: E402  (marker grammar shared with the edge generator)
 
 EXT = {'c': 'c', 'cpp': 'cpp', 'java': 'java'}

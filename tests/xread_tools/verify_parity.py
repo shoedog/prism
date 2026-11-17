@@ -8,7 +8,9 @@ import shutil
 import subprocess
 import tempfile
 
-HERE = Path(__file__).resolve().parent / 'parity'
+from fixture_root import fixture_root
+
+HERE = fixture_root() / 'parity'
 
 def collect(prism, fixture):
     with tempfile.TemporaryDirectory(prefix='xread-parity-') as temp:

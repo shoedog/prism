@@ -12,7 +12,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--prism', required=True)
 parser.add_argument('--expect-main', action='store_true')
 args = parser.parse_args()
-here = Path(__file__).resolve().parent
+from fixture_root import fixture_root
+
+here = fixture_root()
 row = next(json.loads(line) for line in (here/'rows.jsonl').read_text().splitlines() if json.loads(line)['id'] == 'T073')
 with tempfile.TemporaryDirectory(prefix='xread-taint-') as temp:
     fixture = 't11_downstream.c'

@@ -1,5 +1,7 @@
 # X-READ matrix (#818)
 
+Tooling moved to `tests/xread_tools` in S0a (2026-11-17). Commands below run from the repository root; fixture data stays here. Tools resolve this data root independently of cwd. Set `XREAD_FIXTURE_ROOT` to an absolute alternate data directory for isolated checks. `tests/xread_tools/build_tools.sh` builds against this checkout's library. Historical report paths describe their original executions.
+
 Tests for the X-READ defect: a C, C++ or Java declaration's initialiser is walked as if it were an assignment target, so every
 plain-identifier read in it (operand, callee, argument, literal content, prototype parameter name) gets a fabricated def span. The
 fabricated def gives an `exact` read-to-read edge, kills the real def, and draws a backward `cfg_incomplete` edge (contract section 0).
@@ -87,20 +89,20 @@ token merges into that token's row). The old authored RED/GREEN/PIN tag is kept 
 name no token and are listed in `positions_unresolved.txt`.
 
 ```sh
-./build_tools.sh BINS                                   # span_probe, truth_java, cellprobe against target/debug/deps (cargo build first)
-python3 gen_positions.py --bins BINS                    # regenerate positions.jsonl (--check compares)
-python3 report_positions.py --disagreements             # counts, unmapped keys, disagreements with the authored tags
-python3 report_positions.py --write-summary             # after a DELIBERATE policy or fixture change: positions_expected.json
+tests/xread_tools/build_tools.sh BINS                                   # span_probe, truth_java, cellprobe against target/debug/deps (cargo build first)
+python3 tests/xread_tools/gen_positions.py --bins BINS                    # regenerate positions.jsonl (--check compares)
+python3 tests/xread_tools/report_positions.py --disagreements             # counts, unmapped keys, disagreements with the authored tags
+python3 tests/xread_tools/report_positions.py --write-summary             # after a DELIBERATE policy or fixture change: positions_expected.json
 cargo test --test ast xread_positions                   # the durable check (post-fix mode: add `xread_positions_after_fix -- --ignored`)
 ```
 
 ## Edge goldens and anchors
 
 ```sh
-python3 goldens.py check --prism target/debug/prism                 # every fixture against goldens/ (exit 1 on any difference)
-python3 goldens.py capture --prism target/debug/prism --out DIR     # into a NEW directory; refuses to overwrite
-python3 verify_anchors.py --prism target/debug/prism --expect-main  # main shows the issue's three effects, per language
-python3 verify_anchors.py --prism BIN                               # a fixed binary shows them gone (fails on main)
+python3 tests/xread_tools/goldens.py check --prism target/debug/prism                 # every fixture against goldens/ (exit 1 on any difference)
+python3 tests/xread_tools/goldens.py capture --prism target/debug/prism --out DIR     # into a NEW directory; refuses to overwrite
+python3 tests/xread_tools/verify_anchors.py --prism target/debug/prism --expect-main  # main shows the issue's three effects, per language
+python3 tests/xread_tools/verify_anchors.py --prism BIN                               # a fixed binary shows them gone (fails on main)
 ```
 
 A golden says what main does, in total, not what is right. After a fix the expected differences are the ones the rows predict;
@@ -110,15 +112,15 @@ regenerate an anchor whose expect, kill_line or main label differs from `anchors
 ## Verifiers and the rest of the matrix
 
 ```sh
-python3 gen_rows.py --probe BINS/span_probe
-python3 verify_rows.py --prism BIN --rows rows.jsonl --expect-main --span-probe BINS/span_probe
-python3 verify_parity.py --prism BIN
-python3 verify_cache.py --prism BIN
-python3 verify_downstream.py --prism BIN --expect-main
-python3 test_verify_rows.py; python3 test_verdict.py
-XREAD_SPAN_PROBE=BINS/span_probe python3 test_gen_rows.py
-XREAD_TRUTH_JAVA=BINS/truth_java python3 test_truth.py
-python3 gen_readme.py                                   # regenerate the inventory below
+python3 tests/xread_tools/gen_rows.py --probe BINS/span_probe
+python3 tests/xread_tools/verify_rows.py --prism BIN --rows tests/fixtures/dfg_xread/rows.jsonl --expect-main --span-probe BINS/span_probe
+python3 tests/xread_tools/verify_parity.py --prism BIN
+python3 tests/xread_tools/verify_cache.py --prism BIN
+python3 tests/xread_tools/verify_downstream.py --prism BIN --expect-main
+python3 tests/xread_tools/test_verify_rows.py; python3 tests/xread_tools/test_verdict.py
+XREAD_SPAN_PROBE=BINS/span_probe python3 tests/xread_tools/test_gen_rows.py
+XREAD_TRUTH_JAVA=BINS/truth_java python3 tests/xread_tools/test_truth.py
+python3 tests/xread_tools/gen_readme.py                                   # regenerate the inventory below
 ```
 
 Each edge fixture is copied alone to a temporary repository. The marker comments are `@ID:O` owner, `D` real def, `X` read with a

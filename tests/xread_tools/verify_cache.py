@@ -11,7 +11,9 @@ import tempfile
 parser = argparse.ArgumentParser()
 parser.add_argument('--prism', required=True)
 args = parser.parse_args()
-here = Path(__file__).resolve().parent
+from fixture_root import fixture_root
+
+here = fixture_root()
 with tempfile.TemporaryDirectory(prefix='xread-cache-') as tmp:
     repo = Path(tmp) / 'repo'; repo.mkdir()
     cache = Path(tmp) / 'cache'

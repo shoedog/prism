@@ -10,7 +10,9 @@ from pathlib import Path
 
 import verdict
 
-HERE = Path(__file__).resolve().parent
+from fixture_root import fixture_root
+
+HERE = fixture_root()
 
 
 def load():

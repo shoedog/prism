@@ -26,7 +26,9 @@ import re
 from collections import Counter
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
+from fixture_root import fixture_root
+
+HERE = fixture_root()
 DECISIONS = ('must-define', 'must-not-define', 'keep-as-today', 'undecided', 'either')
 
 

@@ -14,7 +14,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
+from fixture_root import fixture_root
+
+HERE = fixture_root()
 EXT = {'c': 'c', 'cpp': 'cpp', 'java': 'java'}
 
 

@@ -15,10 +15,12 @@ PROBE = os.environ.get('XREAD_SPAN_PROBE')
 class GeneratorRefusals(unittest.TestCase):
     def run_gen(self, source):
         with tempfile.TemporaryDirectory(prefix='xread-gen-') as temp:
-            shutil.copyfile(HERE / 'gen_rows.py', Path(temp) / 'gen_rows.py')
+            for name in ('gen_rows.py', 'fixture_root.py'):
+                shutil.copyfile(HERE / name, Path(temp) / name)
             for lang in ('c', 'cpp', 'java'): (Path(temp) / lang).mkdir()
             (Path(temp) / 'c' / 'bad.c').write_text(source)
-            run = subprocess.run([sys.executable, 'gen_rows.py', '--probe', PROBE], cwd=temp, text=True, capture_output=True)
+            run = subprocess.run([sys.executable, 'gen_rows.py', '--probe', PROBE], cwd=temp, text=True, capture_output=True,
+                                 env=dict(os.environ, XREAD_FIXTURE_ROOT=temp))
             return run.returncode, run.stderr
 
     def fixture(self, read, extra=''):
