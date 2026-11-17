@@ -88,3 +88,30 @@ fixtures; that evidence note's Java wording is broader than the walker's languag
 filter. The overlay's softened assertions are not a passing receipt gate. Keep
 `PRISM_BLESS_ALIAS_TWIN_DIFF` unset; controller Cargo verification of the exclusion
 is still required.
+
+S0b's `positions_baseline.json` stores all 134 root observations and 408 owner
+observations (62 empty), preserving every duplicate as a separate array entry.
+Contribution arrays are `[start,end,path,line,original_text]`; owner IDs include
+node kind and original byte range. Every one of the 608 IDs has immutable indices
+for every observation, including empty selections. PIN selectors retain all spans
+containing the token, plus contributions originating in an expanded target region.
+The structured-binding rows retain the wide bundle explicitly. `bindings` records
+permitted baseline geometry for wide name paths; recovered names require exact bytes.
+`freeze_positions.py` is an observation-only capture tool with refusal to overwrite;
+it is never called by a gate to refresh expectations. Controller replay against a
+fresh exact-main library remains required; [S0B-REPORT.md](S0B-REPORT.md) distinguishes
+the existing-library capture and legacy-probe parity from that build provenance.
+
+`completed_slices.json` starts empty. Normal Rust mode checks completed RED policy,
+future RED baseline identity, GREEN policy and exact PIN identity. Historical main
+checks and the final all-fixed mode are explicit ignored controls. S1p supplies the
+planned query/manual observation entry and explicit census; S0b observes the current
+public span API. Separate additions will not rewrite the frozen 608-row denominator.
+
+`l2_routes.json` explicitly routes all 335 rows, 52 span obligations and 41 anchors.
+Run both scripts with `--routing tests/xread_tools/l2_routes.json` for intermediate
+slices; `--expect-main` is the historical whole-run control, and no routing flag is
+the final fixed mode. Update affected IDs and completed slices together, preserving
+all frozen expectations. The row script executes 32 frozen anchors; the anchor
+script executes nine issue edges and checks the 32 rows' metadata. Provisional
+fixed-mode non-anchor failures remain diagnostic; untouched main rows still gate.

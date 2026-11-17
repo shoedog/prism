@@ -308,3 +308,16 @@ integration in this lane. No external census rebuild or full Rust/Python behavio
 Custody for this follow-up: `decision13-evidence/baseline.tar.gz`, protected-byte hashes, full RED/GREEN/directory receipts, the
 Rust base and patch, and `decision13-evidence/final-snapshot.tar.gz`; handoff is `HANDOFF-POLICY-APPLY.md`.
 Pre-existing `sol-policy-apply2.log` and `sol-policy-apply2-final.txt` were preserved. No commit or push was attempted.
+
+## S0b amendment — 2026-11-17
+
+Decision 12.1 was clarified relative to the correct interpretation, independently of main:
+must-define -> def, must-not-define -> no def, either -> unconstrained. PIN and undecided
+rows use truth (WRITE -> def, otherwise no def); missing truth and empty cells stay unknown.
+This supersedes the action-relative consistency wording above, including Decision 13's
+reference to conflicting actions. Historical counts and execution receipts above are unchanged.
+The Rust decision-13 patch has been applied. Normal position mode now uses the committed
+completed-slice manifest; historical main controls are explicitly ignored. S0b adds exact
+root/owner contribution PIN identity and binding-path checks. Both L2 scripts are required
+to execute all 41 anchors. No new Rust or binary-backed L2 success is asserted here;
+see `tests/xread_tools/S0B-REPORT.md` for current receipts, provenance and controller commands.

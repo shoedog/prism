@@ -87,17 +87,17 @@ def test_bare_member_write_and_explicit_member_control(tmp_path):
     assert got==['must-define','must-not-define']
 
 
-def test_exit_property_compares_actions_and_preserves_unknown():
+def test_exit_property_compares_targets_and_preserves_unknown():
     from test_verdict import tok
     table = verdict.load_policy()
-    pin = tok('NONVAR|decl-name-noinit-later', 'exact', ['o'])
+    pin = dict(tok('NONVAR|decl-name-noinit-later', 'exact', ['o']), truth='NONVAR')
     absent_read = tok('READ|init-value', 'none', [])
     defined_read = tok('READ|init-value', 'exact', ['o'])
     defined_write = tok('WRITE|decl-name', 'exact', ['o'])
     unknown = tok('WRITE|lambda-write-copy', 'none', [])
-    assert verdict.cell_consistent(table, [pin, defined_write]) is True
+    assert verdict.cell_consistent(table, [pin, defined_write]) is False
     assert verdict.cell_consistent(table, [pin, absent_read]) is True
-    assert verdict.cell_consistent(table, [pin, defined_read]) is False
+    assert verdict.cell_consistent(table, [pin, defined_read]) is True
     assert verdict.cell_consistent(table, [pin, unknown]) is None
 
 

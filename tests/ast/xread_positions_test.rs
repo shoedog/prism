@@ -6,9 +6,14 @@
 //! `positions_expected.json` pins the counts both produce). `policy.json` combines provisional contract entries and owner decisions,
 //! and rows under an `undecided` entry are QUARANTINED (reported, never gating). `either` is GREEN and accepts both def states.
 //!
-//! Gating on main today: every row's span state is what the span channel (`assignment_lvalue_spans_on_lines`) gives now, the
-//! derived counts are the recorded ones, and every policy key has an entry. The post-fix assertion mode is wired but OFF
-//! (`xread_positions_after_fix`, ignored): there is no design yet.
+//! Normal mode gates the committed completed-slice manifest, GREEN policy and exact PIN identity.
+//! Historical controls are ignored explicitly; S1p adds query/manual routes and explicit censuses.
+#[path = "xread_observation.rs"]
+mod observation;
+#[path = "xread_s0b_regressions.rs"]
+mod s0b_regressions;
+#[path = "xread_staging.rs"]
+mod staging;
 use prism::ast::ParsedFile;
 use prism::languages::Language;
 use serde_json::Value;
@@ -152,7 +157,7 @@ fn at_token(state: &str, paths: &[String], text: &str) -> bool {
 }
 
 fn token_defined(state: &str, paths: &[String], text: &str) -> bool {
-    state == "exact" || (state == "wide" && paths.contains(&core(text)))
+    matches!(state, "exact" | "wide") && paths.contains(&core(text))
 }
 
 /// Required matching paths outrank optional ones, independent of covered-token order.
@@ -236,7 +241,7 @@ fn expected_after(policy: &Policy, pos: &Value) -> Option<&'static str> {
     })
 }
 
-/// Decisions 12.1/13: optional rows impose no cell action constraint.
+/// Decisions 12.1/13: correct target, independently of main; optional rows impose no constraint.
 fn cell_consistent(policy: &Policy, rows: &[Value]) -> Option<bool> {
     if rows.is_empty() {
         return None;
@@ -245,9 +250,14 @@ fn cell_consistent(policy: &Policy, rows: &[Value]) -> Option<bool> {
     for row in rows {
         match expected_after(policy, row) {
             Some("either") => continue,
-            None => return None,
+            Some("defined" | "present") => {
+                actions.insert(true);
+            }
+            Some("no-span" | "absent") => {
+                actions.insert(false);
+            }
             _ => {
-                actions.insert(derive(policy, row) == "RED");
+                actions.insert(row["truth"].as_str().map(|t| t == "WRITE")?);
             }
         }
     }
@@ -279,6 +289,7 @@ fn summary(policy: &Policy, rows: &[Value]) -> BTreeMap<String, u64> {
 
 /// Gating: main's span channel gives, at every position, the state the row records.
 #[test]
+#[ignore = "historical main control, not the staged candidate gate"]
 fn xread_positions_main_span_state() {
     let rows = positions();
     let mut failures = Vec::new();
@@ -382,7 +393,7 @@ fn xread_positions_quarantine_is_the_undecided_set() {
     }
 }
 
-/// Does main's span set satisfy the post-fix expectation `want` at this row?
+/// Non-PIN policy check. Wide bindings require a frozen, explicit permitted geometry.
 fn holds(spans: &Spans, r: &Value, want: &str) -> bool {
     if want == "either" {
         return true;
@@ -397,50 +408,43 @@ fn holds(spans: &Spans, r: &Value, want: &str) -> bool {
     let (state, paths) = main_state(spans, start, end);
     match want {
         "no-span" => !at_token(state, &paths, s(&r["text"])),
-        "defined" => token_defined(state, &paths, s(&r["text"])),
-        _ => state == s(&r["main"]["state"]),
+        "defined" => spans.iter().any(|(a, b, p)| {
+            p == &core(s(&r["text"]))
+                && ((*a, *b) == (start, end)
+                    || r["bindings"]
+                        .as_array()
+                        .is_some_and(|v| v.contains(&serde_json::json!([a, b, p]))))
+        }),
+        _ => panic!("PIN identity requires root/owner observations"),
     }
 }
 
-/// OFF: the post-fix assertion mode. Run with `cargo test --test ast xread_positions_after_fix -- --ignored` once a design exists:
-/// every non-quarantined row must then show the state its policy requires. On main it fails on exactly the RED rows (see the
-/// companion test below, which pins that).
+/// Final all-fixed control; use the exact filter with --ignored. Normal mode gates completed slices.
 #[test]
-#[ignore = "post-fix mode: there is no design yet; wired so a fix can be judged against the policy without rewriting rows"]
+#[ignore = "final closure control; normal mode uses completed_slices.json"]
 fn xread_positions_after_fix() {
-    let policy = Policy::load();
-    let rows = positions();
-    let mut failures = Vec::new();
-    for (fixture, group) in by_fixture(&rows) {
-        let spans = spans_of(&fixture);
-        for r in group {
-            if let Some(want) = expected_after(&policy, r) {
-                if !holds(&spans, r, want) {
-                    failures.push(format!("{} {:?}: {want}", r["id"], r["text"]));
-                }
-            }
-        }
-    }
-    assert!(
-        failures.is_empty(),
-        "{} rows miss their post-fix expectation:\n{}",
-        failures.len(),
-        failures.join("\n")
-    );
+    staging::run(true);
 }
 
 /// Gating: the post-fix mode is not vacuous. On main, the rows it would fail are exactly the derived RED rows.
 #[test]
+#[ignore = "historical main fail-on-RED control"]
 fn xread_positions_after_fix_mode_fails_only_on_red_rows_on_main() {
     let policy = Policy::load();
     let rows = positions();
+    let baseline = staging::lock("positions_baseline.json");
     for (fixture, group) in by_fixture(&rows) {
         let spans = spans_of(&fixture);
         for r in group {
             let Some(want) = expected_after(&policy, r) else {
                 continue;
             };
-            let ok = holds(&spans, r, want);
+            if want == "unchanged" {
+                continue;
+            } // PINs gate separately with full owner identity.
+            let mut row = r.clone();
+            row["bindings"] = baseline["rows"][s(&r["id"])]["bindings"].clone();
+            let ok = holds(&spans, &row, want);
             assert_eq!(
                 !ok,
                 derive(&policy, r) == "RED",
@@ -495,7 +499,7 @@ fn xread_positions_either_decision13() {
     }
     assert_eq!(
         cell_consistent(&policy, &[optional.clone(), changed, unchanged]),
-        Some(false)
+        Some(true)
     );
     assert_eq!(cell_consistent(&policy, &[optional, unknown]), None);
     assert_eq!(cell_consistent(&policy, &[]), None);

@@ -13,9 +13,9 @@ corpus parity, consumers) and 4 (wrong-design sensitivity) are separate.
 
 | layer | what | where | gating |
 |---|---|---|---|
-| 1 position rows | one row per marked token: cell key, main's span state (MEASURED), truth label (clang or the Java rule), policy lookup key; RED/GREEN/PIN/QUARANTINED are DERIVED | `positions.jsonl`, `policy.json`, `positions_expected.json`, Rust test `tests/ast/xread_positions_test.rs` | main span state, derived counts, policy completeness; the post-fix mode is wired and OFF (`#[ignore]`) |
+| 1 position rows | one row per marked token: cell key, main's span state (MEASURED), truth label (clang or the Java rule), policy lookup key; RED/GREEN/PIN/QUARANTINED are DERIVED | `positions.jsonl`, `policy.json`, `positions_expected.json`, Rust test `tests/ast/xread_positions_test.rs` | staged completed-slice obligations, future RED preservation, GREEN policy and exact root/owner PIN identity; historical modes are explicit ignored controls |
 | 2 edge goldens | the complete `dfg-stats --edges` output with bytes, per fixture, on main | `goldens/`, `tests/xread_tools/goldens.py` | any edge that moves |
-| 2 anchors | 41 hand-asserted edge assertions that cannot be re-blessed | `anchors.json` (32 rows), `anchors_issue.jsonl` (the issue's three effects, per language) | `tests/xread_tools/verify_anchors.py` |
+| 2 anchors | 41 hand-asserted edge assertions that cannot be re-blessed | `anchors.json` (32 rows), `anchors_issue.jsonl` (the issue's three effects, per language) | `verify_rows.py` executes the 32 row anchors; `verify_anchors.py` executes nine issue edges and checks row metadata; both live in `tests/xread_tools/` |
 | 2 edge rows | 335 marker-derived edge rows; every `expect` outside the anchors is a generated `expect_provisional` | `rows.jsonl`, `tests/xread_tools/gen_rows.py`, `tests/xread_tools/verify_rows.py` | on main every row is a measured fact; after a fix only anchors gate (`--strict-provisional` counts the rest) |
 | smoke | cache, downstream, parity, span observation | `tests/xread_tools/verify_cache.py`, `tests/xread_tools/verify_downstream.py`, `tests/xread_tools/verify_parity.py`, `span_rows.jsonl` | as before |
 
@@ -37,8 +37,8 @@ A row under an undecided entry is QUARANTINED: reported, never gating. `policy_i
 inventory so completeness tests run without the evidence repository. Advice alone does not authorize a policy decision.
 The verdict is derived by `verdict.py` (mirrored in the Rust test; `positions_expected.json` pins what both produce):
 
-Decision 13's Rust update is staged in `decision13-evidence/rust-decision13.patch` for controller application to
-`tests/ast/xread_positions_test.rs`, which is outside this directory's writable scope. Rust execution remains pending.
+Decision 13's Rust update is applied. S0b stages candidate obligations using `tests/xread_tools/completed_slices.json`;
+the historical 608 rows and counts remain unchanged. See `tests/xread_tools/S0B-REPORT.md` for execution status.
 
 - must-not-define: RED if a span originates at the token, else GREEN. A span originates at a token when it equals it, partly overlaps it,
   or contains it and names the token's own variable. A wide span of the enclosing construct (`a[]` over `a[o]`, `n = s.f + o` over a
@@ -70,9 +70,9 @@ This operand-category fact comes from the independent clang oracle, including so
 Decision 11.3 mechanically covers all never-evaluated sub-keys, including constant/choose-unselected, sizeof-pointer-bound and legacy
 read-write forms (see the complete list in REPORT-POLICY-APPLY.md, Decision 13). Missing write-form evidence is undecided. Java/hidden update operands use the
 existing syntactic role/detail only when no occurrence AST is available; no type resolution is inferred from a variable name.
-Decision 12.1 restates K1 consistency by **action relative to main**: compare whether each row needs a change, rather than comparing
-policy labels. Decision 13 excludes either rows from that comparison: they cannot introduce inconsistency, including next to RED rows;
-an all-either cell is consistent. Unknown constraints remain unknown; an empty cell remains unknown. This directory retains the
+Decision 12.1 compares **correct target states**, independently of main: must-define means def, must-not-define means no def;
+PIN and undecided use truth (WRITE means def, every other known truth means no def). Missing truth stays unknown.
+Decision 13 excludes either rows; an all-either cell is consistent and an empty cell is unknown. This is a diagnostic, not a zero-mixed-cell gate. This directory retains the
 historical K1 cell IDs; it does not rewrite the external census.
 
 Local-class method bodies reset inherited unevaluation in both ordinary AST classification and hidden-operand recovery.

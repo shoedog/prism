@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check edge obligations against a Prism binary, with one process per case."""
+"""Check all edge rows and spans; --routing selects main/fixed per ID for intermediate slices."""
 import argparse
 import ast
 import json
@@ -13,6 +13,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from fixture_root import fixture_root
+from l2_routing import load_routing
 
 HERE = fixture_root()
 EXT = {'c': 'c', 'cpp': 'cpp', 'java': 'java'}
@@ -97,10 +98,13 @@ def main():
     parser.add_argument('--prism', required=True)
     parser.add_argument('--rows', required=True)
     parser.add_argument('--expect-main', action='store_true')
+    parser.add_argument('--routing', help='complete mixed-state L2 manifest')
     parser.add_argument('--span-rows', default=str(HERE / 'span_rows.jsonl'))
     parser.add_argument('--strict-provisional', action='store_true', help='count a failing provisional row (a generated post-fix label) as a failure')
     parser.add_argument('--span-probe', help='compiled span_probe.rs linked to the tested Prism library')
     args = parser.parse_args()
+    if args.routing and args.expect_main: parser.error('choose --routing or --expect-main')
+    route = load_routing(args.routing) if args.routing else None
     rows = [json.loads(line) for line in Path(args.rows).read_text().splitlines() if line.strip()]
     groups = defaultdict(list)
     for row in rows: groups[(row['lang'], row['case'])].append(row)
@@ -120,10 +124,11 @@ def main():
             print(f'{lang}/{case}: invalid JSON: {exc}', file=sys.stderr)
             failed += len(group); continue
         for row in group:
-            errors = verify(row, edges, source, args.expect_main)
+            main_state = route['rows'][row['id']] == 'main' if route else args.expect_main
+            errors = verify(row, edges, source, main_state)
             # layer 2: after a fix only the anchors are gating; a row with a generated `expect_provisional` is reported, not counted,
             # unless --strict-provisional. On main every row is a measured fact and gates.
-            provisional = 'expect_provisional' in row and not args.expect_main and not args.strict_provisional
+            provisional = 'expect_provisional' in row and not main_state and not args.strict_provisional
             if errors:
                 if provisional: prov_failed += 1; print(f"PROV-FAIL {row['id']}: {'; '.join(errors)}")
                 else: failed += 1; print(f"FAIL {row['id']}: {'; '.join(errors)}")
@@ -152,7 +157,8 @@ def main():
             spans.add((int(parts[0]), int(parts[1]), int(parts[2]), ast.literal_eval(parts[3])))
         for row in group:
             key = (row['line'], row['start_byte'], row['end_byte'], row['path_text'])
-            ok = (key in spans) == args.expect_main
+            main_state = route['spans'][row['id']] == 'main' if route else args.expect_main
+            ok = (key in spans) == main_state
             if ok: passed += 1; print(f"PASS {row.get('id', case)}")
             else: failed += 1; print(f"FAIL {row.get('id', case)}: unexpected span presence")
     print(f'{passed} passed, {failed} failed' + (f'; provisional (not gating): {prov_passed} pass, {prov_failed} fail' if prov_passed or prov_failed else ''))

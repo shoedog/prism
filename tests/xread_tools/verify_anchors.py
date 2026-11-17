@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Layer 2 anchors: (1) the issue's three effects per language (anchors_issue.jsonl), asserted edge by edge with bytes; (2) the
 frozen decisions of anchors.json against rows.jsonl (an anchor row must be flagged and unchanged).
+Use verify_rows.py too: this script executes nine issue edges and checks 32 frozen row metadata records.
+--routing selects main/fixed expectations per issue ID for intermediate slices.
 
     verify_anchors.py --prism BIN --expect-main     main must show every effect (the defect signature)
     verify_anchors.py --prism BIN                    a fixed binary must show every `fixed` state (absent or the stated label)
@@ -15,6 +17,7 @@ import tempfile
 from pathlib import Path
 
 from fixture_root import fixture_root
+from l2_routing import load_routing
 
 HERE = fixture_root()
 EXT = {'c': 'c', 'cpp': 'cpp', 'java': 'java'}
@@ -50,7 +53,7 @@ def label_ok(edge, want):
     return want.get('kill_line') is None or edge.get('kill_line') == want['kill_line']
 
 
-def check_issue(prism, expect_main):
+def check_issue(prism, expect_main, route=None):
     anchors = [json.loads(l) for l in (HERE / 'anchors_issue.jsonl').read_text().splitlines() if l.strip()]
     by_fixture = {}
     for a in anchors:
@@ -61,7 +64,8 @@ def check_issue(prism, expect_main):
         edges = edges_of(prism, HERE / lang / f'{stem}.{EXT[lang]}')
         for a in group:
             found = matching(edges, a)
-            want = a['main'] if expect_main else a['fixed']
+            main_state = route['issues'][a['id']] == 'main' if route else expect_main
+            want = a['main'] if main_state else a['fixed']
             ok = (len(found) == 1 and label_ok(found[0], want)) if want else not found
             print(('PASS ' if ok else 'FAIL ') + f"{a['id']} effect {a['effect']}: {a['title']}")
             failed += not ok
@@ -94,8 +98,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--prism', required=True)
     ap.add_argument('--expect-main', action='store_true')
+    ap.add_argument('--routing', help='complete mixed-state L2 manifest')
     args = ap.parse_args()
-    f1, n1 = check_issue(args.prism, args.expect_main)
+    if args.routing and args.expect_main: ap.error('choose --routing or --expect-main')
+    route = load_routing(args.routing) if args.routing else None
+    f1, n1 = check_issue(args.prism, args.expect_main, route)
     f2, n2 = check_frozen_rows()
     print(f'{n1 + n2 - f1 - f2} anchor assertions passed ({n1} issue-effect edges, {n2} frozen rows), {f1 + f2} failed')
     return 1 if f1 + f2 else 0

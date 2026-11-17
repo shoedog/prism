@@ -76,7 +76,7 @@ def test_either_spans_and_restrictive_controls():
                                    [{'text': 'x', 'policy_key': 'unknown'}])) == 'QUARANTINED'
 
 
-def test_either_never_adds_a_cell_action_constraint():
+def test_either_never_adds_a_cell_target_constraint():
     table = dict(EITHER, read={'decision': 'must-not-define'})
     optional = tok('WRITE|asm-output', 'none', [])
     change = tok('read', 'exact', ['o'])
@@ -84,7 +84,7 @@ def test_either_never_adds_a_cell_action_constraint():
     unknown = tok('unknown', 'none', [])
     for p in (change, unchanged, optional, span()):
         assert verdict.cell_consistent(table, [optional, p]) is True
-    assert verdict.cell_consistent(table, [optional, change, unchanged]) is False
+    assert verdict.cell_consistent(table, [optional, change, unchanged]) is True
     assert verdict.cell_consistent(table, [optional, unknown]) is None
     assert verdict.cell_consistent(table, []) is None
 

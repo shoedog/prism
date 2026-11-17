@@ -1,0 +1,115 @@
+"""Independent verifier counterexamples; candidate tests also run on old helpers."""
+import json
+from collections import Counter
+from pathlib import Path
+
+import pytest
+import verdict
+from test_verdict import tok
+
+HERE = Path(__file__).parent
+CASES = json.loads((HERE/'s0b_counterexamples.json').read_text())
+
+
+@pytest.mark.parametrize('case', CASES['identity'], ids=lambda c:c['label'])
+def test_pin_identity(case):
+    assert verdict.pin_matches(case['actual'],case['baseline'],case['row'],case['selector']) == case['expect']
+
+
+def test_false_binding_path():
+    assert not verdict.token_defined(tok('write', 'exact', ['other'], 'x'))
+    assert verdict.token_defined(tok('write', 'wide', ['x'], '*x'))
+    assert not verdict.token_defined(tok('write', 'overlap', ['x'], 'x'))
+    row = dict(start=10, end=11, text='x', kind='token')
+    assert not verdict.holds([[10, 11, 'other'], [9, 12, 'x']], row, 'defined')
+    assert verdict.holds([[10, 11, 'x']], row, 'defined')
+    assert verdict.holds([[9, 12, 'x']], dict(row, bindings=[[9,12,'x']]), 'defined')
+    assert verdict.holds([], row, 'no-span')
+    assert not verdict.holds([[10,11,'other']], row, 'no-span')
+
+
+def test_target_consistency():
+    table = {k:{'decision':v} for k,v in CASES['policy'].items()}
+    for case in CASES['targets']:
+        assert verdict.cell_consistent(table,case['rows']) is case['expect']
+
+
+def test_locked_population_and_bindings():
+    import hashlib
+    base = json.loads((HERE / 'positions_baseline.json').read_text())
+    rows = [json.loads(l) for l in (verdict.HERE / 'positions.jsonl').read_text().splitlines()]
+    assert set(base['rows']) == {r['id'] for r in rows} and len(rows) == 608
+    assert Counter(verdict.derive(verdict.load_policy(),r) for r in rows) == {'RED':249,'GREEN':150,'PIN':209}
+    assert set(base['pins']) == {r['id'] for r in rows if base['rows'][r['id']]['verdict'] == 'PIN'} and len(base['pins']) == 209
+    assert set(json.loads((HERE/'slice_allocation.json').read_text())['allocations']) == {r['id'] for r in rows if base['rows'][r['id']]['verdict']=='RED'}
+    for fixture, f in base['files'].items():
+        lang, stem = fixture.split('/')
+        source = (verdict.HERE / lang / (stem+'.'+lang)).read_bytes()
+        assert hashlib.sha256(source).hexdigest() == f['sha256']
+        for obs in f['observations'].values():
+            for a,b,path,line,text in obs['spans']: assert source[a:b].decode() == text
+    for row in rows:
+        f, selector = base['files'][row['fixture']]['observations'],base['rows'][row['id']]
+        assert verdict.pin_matches(f,f,row,selector)
+        for owner, obs in f.items():
+            if obs['range'][0] <= row['start'] and row['end'] <= obs['range'][1] and selector['verdict']=='GREEN':
+                assert verdict.holds(obs['spans'], dict(row,bindings=selector['bindings']),verdict.expected_after(verdict.load_policy(),row)), (row['id'],owner)
+    for id in ['cpp/s01_expressions@1340','cpp/s01_expressions@1343']:
+        selected = [base['files']['cpp/s01_expressions']['observations']['root']['spans'][i] for i in base['rows'][id]['indices']['root']]
+        assert any(s[2]=='[a, b] = h.get()' for s in selected) and len(selected)==3 and base['rows'][id]['region']==selected[0][:2]
+
+
+def test_routing_population_and_rejections(tmp_path):
+    from l2_routing import load_routing
+    path = HERE/'l2_routes.json'
+    route = load_routing(path)
+    assert [len(route[k]) for k in ['rows','spans','issues','anchors']] == [335,52,9,41]
+    for key in ['rows','spans','issues','anchors','completed']:
+        bad = json.loads(json.dumps(route))
+        if key == 'completed': bad[key] = ['S1a']
+        else: bad[key].pop(next(iter(bad[key])))
+        p = tmp_path/'bad.json'; p.write_text(json.dumps(bad))
+        with pytest.raises(ValueError): load_routing(p)
+
+
+def test_two_script_mixed_routing(tmp_path, monkeypatch):
+    import sys
+    import verify_rows as rows
+    import verify_anchors as anchors
+    route = json.loads((HERE/'l2_routes.json').read_text())
+    rid, aid = next(iter(route['rows'])), next(iter(route['issues']))
+    route['rows'][rid] = route['issues'][aid] = 'fixed'
+    if rid in route['anchors']: route['anchors'][rid] = 'fixed'
+    route['anchors'][aid] = 'fixed'
+    p = tmp_path/'route.json'; p.write_text(json.dumps(route))
+    seen = {}
+    def record(row, edges, source, main):
+        seen[row['id']] = main
+        return []
+    monkeypatch.setattr(rows, 'verify', record)
+    spans = [json.loads(l) for l in (verdict.HERE/'span_rows.jsonl').read_text().splitlines()]
+    class Result:
+        returncode, stderr = 0, ''
+        def __init__(self, command):
+            self.stdout = '' if command[0]=='prism' else ''.join(f"{r['line']}\t{r['start_byte']}\t{r['end_byte']}\t{r['path_text']!r}\t''\n" for r in spans)
+    monkeypatch.setattr(rows.subprocess, 'run', lambda command, **kw: Result(command))
+    monkeypatch.setattr(sys, 'argv', ['verify_rows.py','--prism','prism','--rows',str(verdict.HERE/'rows.jsonl'),'--span-probe','span','--routing',str(p)])
+    assert rows.main() == 0 and len(seen)==335 and seen[rid] is False and sum(seen.values())==334
+    issues = [json.loads(l) for l in (verdict.HERE/'anchors_issue.jsonl').read_text().splitlines()]
+    def edges(prism, fixture):
+        result = []
+        for a in issues:
+            if fixture.stem != a['fixture'].split('/')[1] or fixture.parent.name != a['fixture'].split('/')[0]: continue
+            want = a['main'] if route['issues'][a['id']]=='main' else a['fixed']
+            if want: result.append(dict(want, **{k:dict(a[k],path={'base':a['path'],'fields':[]}) for k in ['from','to']}))
+        return result
+    monkeypatch.setattr(anchors, 'edges_of', edges)
+    assert anchors.check_issue('prism', False, route) == (0,9)
+    assert anchors.check_frozen_rows() == (0,32)
+
+
+def test_capture_refuses_overwrite(tmp_path):
+    import subprocess
+    p = tmp_path/'lock.json'; p.write_text('keep')
+    result = subprocess.run(['python3',str(HERE/'freeze_positions.py'),'--probe','missing','--source-revision','a0f2c427','--out',str(p)],capture_output=True)
+    assert result.returncode == 2 and b'refusing to overwrite baseline' in result.stderr and p.read_text() == 'keep'

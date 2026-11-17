@@ -108,7 +108,7 @@ def at_token(pos):
 
 def token_defined(pos):
     state = pos['main']['state']
-    return state == 'exact' or (state == 'wide' and core(pos['text']) in pos['main']['paths'])
+    return state in ('exact', 'wide') and core(pos['text']) in pos['main']['paths']
 
 
 def span_justification(decs, pos):
@@ -167,7 +167,7 @@ def summary(table, positions):
 
 
 def needs_change(table, pos):
-    """Decision 12.1: action relative to main, independent of policy label.
+    """Historical delta from main; not decision 12.1's cell target.
 
     None retains the unknown denominator for quarantined evidence.
     """
@@ -176,9 +176,39 @@ def needs_change(table, pos):
 
 
 def cell_consistent(table, positions):
-    """Either rows impose no constraint; an all-either cell is consistent."""
+    """Decision 12.1: compare correct targets, independently of main."""
     positions = list(positions)
     if not positions:
         return None
-    actions = {needs_change(table, p) for p in positions if expected_after(table, p) != 'either'}
+    def target(p):
+        d = decision(table, p['policy_key']) if p['kind'] == 'token' else expected_after(table, p)
+        if d in ('must-define', 'present'): return True
+        if d in ('must-not-define', 'absent'): return False
+        return p['truth'] == 'WRITE' if p.get('truth') else None
+    actions = {target(p) for p in positions if expected_after(table, p) != 'either'}
     return None if None in actions else len(actions) <= 1
+
+
+def pin_matches(actual, baseline, row, selector):
+    """Compare frozen identities, including empty owners and duplicate counts."""
+    from freeze_positions import selected
+    if actual.keys() != baseline.keys() or selector['indices'].keys() != baseline.keys(): return False
+    if any(actual[k]['range'] != baseline[k]['range'] for k in baseline): return False
+    for owner, indices in selector['indices'].items():
+        want = Counter(tuple(baseline[owner]['spans'][i]) for i in indices)
+        got = Counter(tuple(s) for s in actual[owner]['spans'] if selected(s, row, selector))
+        if want != got: return False
+    return True
+
+
+def holds(spans, row, want):
+    """Independent non-PIN policy check over original contribution tuples."""
+    from gen_positions import main_state
+    a, b = row['start'], row['end']
+    if want == 'either': return True
+    if row['kind'] == 'span':
+        return (want == 'present') == any(s[:3] == [a, b, row['path']] for s in spans)
+    if want == 'defined':
+        return any(s[2] == core(row['text']) and (s[:2] == [a, b] or s[:3] in row.get('bindings', [])) for s in spans)
+    if want != 'no-span': raise ValueError('PIN requires root/owner observations')
+    return not at_token(dict(row, main=main_state([s[:3] for s in spans], a, b, row['text'])))
