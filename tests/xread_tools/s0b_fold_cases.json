@@ -1,0 +1,449 @@
+[
+  {
+    "actual": {
+      "root": {
+        "range": [
+          0,
+          60
+        ],
+        "spans": [
+          [
+            10,
+            30,
+            "carrier",
+            1,
+            "wide carrier        "
+          ],
+          [
+            10,
+            11,
+            "legacy-name",
+            1,
+            "x"
+          ]
+        ]
+      }
+    },
+    "baseline": {
+      "root": {
+        "range": [
+          0,
+          60
+        ],
+        "spans": [
+          [
+            10,
+            30,
+            "carrier",
+            1,
+            "wide carrier        "
+          ],
+          [
+            10,
+            11,
+            "legacy-name",
+            1,
+            "x"
+          ]
+        ]
+      }
+    },
+    "expect": true,
+    "label": "unchanged",
+    "row": {
+      "end": 30,
+      "kind": "span",
+      "start": 10
+    },
+    "selector": {
+      "expanded": false,
+      "indices": {
+        "root": [
+          0,
+          1
+        ]
+      },
+      "overlap": true,
+      "region": [
+        10,
+        30
+      ]
+    }
+  },
+  {
+    "actual": {
+      "root": {
+        "range": [
+          0,
+          60
+        ],
+        "spans": [
+          [
+            10,
+            30,
+            "carrier",
+            1,
+            "wide carrier        "
+          ],
+          [
+            10,
+            11,
+            "legacy-name",
+            1,
+            "x"
+          ],
+          [
+            10,
+            11,
+            "n",
+            1,
+            "n"
+          ]
+        ]
+      }
+    },
+    "baseline": {
+      "root": {
+        "range": [
+          0,
+          60
+        ],
+        "spans": [
+          [
+            10,
+            30,
+            "carrier",
+            1,
+            "wide carrier        "
+          ],
+          [
+            10,
+            11,
+            "legacy-name",
+            1,
+            "x"
+          ]
+        ]
+      }
+    },
+    "expect": true,
+    "label": "new-name-inside",
+    "row": {
+      "end": 30,
+      "kind": "span",
+      "start": 10
+    },
+    "selector": {
+      "expanded": false,
+      "indices": {
+        "root": [
+          0,
+          1
+        ]
+      },
+      "overlap": true,
+      "region": [
+        10,
+        30
+      ]
+    }
+  },
+  {
+    "actual": {
+      "root": {
+        "range": [
+          0,
+          60
+        ],
+        "spans": [
+          [
+            10,
+            30,
+            "carrier",
+            1,
+            "wide carrier        "
+          ],
+          [
+            10,
+            11,
+            "legacy-name",
+            1,
+            "x"
+          ],
+          [
+            9,
+            12,
+            "n",
+            1,
+            "abc"
+          ]
+        ]
+      }
+    },
+    "baseline": {
+      "root": {
+        "range": [
+          0,
+          60
+        ],
+        "spans": [
+          [
+            10,
+            30,
+            "carrier",
+            1,
+            "wide carrier        "
+          ],
+          [
+            10,
+            11,
+            "legacy-name",
+            1,
+            "x"
+          ]
+        ]
+      }
+    },
+    "expect": true,
+    "label": "partial-overlap",
+    "row": {
+      "end": 30,
+      "kind": "span",
+      "start": 10
+    },
+    "selector": {
+      "expanded": false,
+      "indices": {
+        "root": [
+          0,
+          1
+        ]
+      },
+      "overlap": true,
+      "region": [
+        10,
+        30
+      ]
+    }
+  },
+  {
+    "actual": {
+      "root": {
+        "range": [
+          0,
+          60
+        ],
+        "spans": [
+          [
+            10,
+            30,
+            "carrier",
+            1,
+            "wide carrier        "
+          ],
+          [
+            10,
+            11,
+            "legacy-name",
+            1,
+            "x"
+          ],
+          [
+            9,
+            31,
+            "outer",
+            1,
+            "outer"
+          ]
+        ]
+      }
+    },
+    "baseline": {
+      "root": {
+        "range": [
+          0,
+          60
+        ],
+        "spans": [
+          [
+            10,
+            30,
+            "carrier",
+            1,
+            "wide carrier        "
+          ],
+          [
+            10,
+            11,
+            "legacy-name",
+            1,
+            "x"
+          ]
+        ]
+      }
+    },
+    "expect": false,
+    "label": "added-container",
+    "row": {
+      "end": 30,
+      "kind": "span",
+      "start": 10
+    },
+    "selector": {
+      "expanded": false,
+      "indices": {
+        "root": [
+          0,
+          1
+        ]
+      },
+      "overlap": true,
+      "region": [
+        10,
+        30
+      ]
+    }
+  },
+  {
+    "actual": {
+      "root": {
+        "range": [
+          0,
+          60
+        ],
+        "spans": [
+          [
+            10,
+            30,
+            "carrier",
+            1,
+            "wide carrier        "
+          ],
+          [
+            10,
+            11,
+            "legacy-name",
+            1,
+            "x"
+          ],
+          [
+            10,
+            30,
+            "carrier",
+            1,
+            "wide carrier        "
+          ]
+        ]
+      }
+    },
+    "baseline": {
+      "root": {
+        "range": [
+          0,
+          60
+        ],
+        "spans": [
+          [
+            10,
+            30,
+            "carrier",
+            1,
+            "wide carrier        "
+          ],
+          [
+            10,
+            11,
+            "legacy-name",
+            1,
+            "x"
+          ]
+        ]
+      }
+    },
+    "expect": false,
+    "label": "duplicate-carrier",
+    "row": {
+      "end": 30,
+      "kind": "span",
+      "start": 10
+    },
+    "selector": {
+      "expanded": false,
+      "indices": {
+        "root": [
+          0,
+          1
+        ]
+      },
+      "overlap": true,
+      "region": [
+        10,
+        30
+      ]
+    }
+  },
+  {
+    "actual": {
+      "root": {
+        "range": [
+          0,
+          60
+        ],
+        "spans": [
+          [
+            10,
+            11,
+            "legacy-name",
+            1,
+            "x"
+          ]
+        ]
+      }
+    },
+    "baseline": {
+      "root": {
+        "range": [
+          0,
+          60
+        ],
+        "spans": [
+          [
+            10,
+            30,
+            "carrier",
+            1,
+            "wide carrier        "
+          ],
+          [
+            10,
+            11,
+            "legacy-name",
+            1,
+            "x"
+          ]
+        ]
+      }
+    },
+    "expect": false,
+    "label": "missing-carrier",
+    "row": {
+      "end": 30,
+      "kind": "span",
+      "start": 10
+    },
+    "selector": {
+      "expanded": false,
+      "indices": {
+        "root": [
+          0,
+          1
+        ]
+      },
+      "overlap": true,
+      "region": [
+        10,
+        30
+      ]
+    }
+  }
+]

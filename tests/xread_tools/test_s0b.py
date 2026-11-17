@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 import verdict
+from s0b_locks import load_lock
 from test_verdict import tok
 
 HERE = Path(__file__).parent
@@ -36,12 +37,12 @@ def test_target_consistency():
 
 def test_locked_population_and_bindings():
     import hashlib
-    base = json.loads((HERE / 'positions_baseline.json').read_text())
+    base = load_lock('positions_baseline.json')
     rows = [json.loads(l) for l in (verdict.HERE / 'positions.jsonl').read_text().splitlines()]
     assert set(base['rows']) == {r['id'] for r in rows} and len(rows) == 608
     assert Counter(verdict.derive(verdict.load_policy(),r) for r in rows) == {'RED':249,'GREEN':150,'PIN':209}
     assert set(base['pins']) == {r['id'] for r in rows if base['rows'][r['id']]['verdict'] == 'PIN'} and len(base['pins']) == 209
-    assert set(json.loads((HERE/'slice_allocation.json').read_text())['allocations']) == {r['id'] for r in rows if base['rows'][r['id']]['verdict']=='RED'}
+    assert set(load_lock('slice_allocation.json')['allocations']) == {r['id'] for r in rows if base['rows'][r['id']]['verdict']=='RED'}
     for fixture, f in base['files'].items():
         lang, stem = fixture.split('/')
         source = (verdict.HERE / lang / (stem+'.'+lang)).read_bytes()
@@ -76,8 +77,12 @@ def test_two_script_mixed_routing(tmp_path, monkeypatch):
     import sys
     import verify_rows as rows
     import verify_anchors as anchors
+    import l2_routing
     route = json.loads((HERE/'l2_routes.json').read_text())
-    rid, aid = next(iter(route['rows'])), next(iter(route['issues']))
+    rid, aid = 'P06', 'I-C-1'
+    route['completed'] = ['S1a']
+    original_load = l2_routing.load_lock
+    monkeypatch.setattr(l2_routing, 'load_lock', lambda name: {'completed':['S1a']} if name=='completed_slices.json' else original_load(name))
     route['rows'][rid] = route['issues'][aid] = 'fixed'
     if rid in route['anchors']: route['anchors'][rid] = 'fixed'
     route['anchors'][aid] = 'fixed'

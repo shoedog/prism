@@ -243,3 +243,187 @@ suite remains pending before merge to main**; use
 No production AST/CPG change was made, so S0b does not trigger a new Tier-A run.
 Custody/resume and exact local commands are in scratch `HANDOFF.md` and
 `VERIFICATION.md`; the final snapshot and hashes cover all authorized edits.
+
+## Fold r1 — 2026-11-17
+
+Folded review **round 1 of 2** in the assigned checkout, branch
+`fix/818-x-read`, starting HEAD `a27195518225bb124e88a0f2379cc4e252879c92`.
+Read `impl/s0b/review-r1-sonnet.md` and `impl/s0b/CONTROLLER.md` in the evidence
+repository in full. No further review dispatched; the cap remains two rounds.
+Only `tests/` changed. No Git writes, Cargo, network, product, policy, fixture or
+golden edits. Pre-existing `sol-s0b-fold1.log` and `sol-s0b-fold1-final.txt` remain
+untouched. All fold receipts, RED overlays, snapshot, handoff and verification
+notes are under **`/private/tmp/xread-s0b-fold`**.
+
+Disposition per finding:
+
+1. **WRONG / MATERIAL — folded.** Span rows now select only contributions
+   containing or equalling their range. Apply this rule to both candidate spans
+   and the frozen index references; never recapture or rewrite the baseline
+   indices. Nine owner selections across four historical span rows contained
+   non-containing contributions, so filtering only the candidate would itself
+   falsely reject unchanged main. Token/PIN selection retains its existing rule.
+   Shared Rust/Python controls cover unchanged observations, an added inner exact
+   name and partial overlap (accepted), and an added container, duplicate carrier
+   and missing carrier (rejected). Both mirrors simulate all **24 must-define
+   gains** against the real baseline: S1a=1, S2=1, S3a=16, S5=5, S6=1. Each checks
+   every other-slice RED/PIN row in that fixture. Pre-fold rejects exactly
+   `java/p35_block_comment_initializer@170` against `@170-193`; folded checks
+   report **zero false rejects**.
+2. **WRONG / MATERIAL — folded.** Rust staging and Python lock readers assert
+   allocation bytes SHA-256
+   `04305bc9d0554c95846b87083511e8ed6982913a5671f6d01350135ef3c90231`,
+   confirmed equal to the hash recorded in the frozen inventory alongside PLAN
+   `25cf28b5bcee33e4a06a973d9be246ef7f4b9861bcd2c2f466a201d598f7e379`.
+   Both independently assert that PLAN hash and counts
+   **78/71/16/53/13/11/5/1/1** for S1a/S2/S3a/S3b/S4a/S4b/S5/S6/S7.
+   Regressions cover moving one ID, emptying S1a, swapping IDs while retaining
+   counts, and changing the PLAN hash. The swap's counts pass and its digest
+   fails, proving why both checks are needed. Allocation bytes are unchanged.
+3. **WRONG / MATERIAL — folded.** L2 loading keeps every GREEN/PIN edge row at
+   strict `main`. `fixed` requires a RED ownership mapping whose slice is in the
+   actual completed manifest. New `l2_allocation.json` maps 200 historical RED
+   edge IDs, 52 span obligations and nine issue effects to allocated position IDs;
+   anchors continue to require identical routing to their underlying row/issue.
+   This mapping is hash-bound in the Python loader, so changing ownership also
+   requires a visible lock update. Exact xread/definition start bytes bind edge
+   rows, exact ranges bind spans, and each issue fixture has one owning slice.
+   W038's absent authored start byte is explicitly mapped to
+   `cpp/w38_for_init_later_update@52` (S5).
+   Twelve historical RED edge labels have no allocated RED position:
+   P05/P26/S042/T025/T026/T069/W016/P33C/T056/T057/W035/W040. Their empty mappings
+   require `main`; completion alone cannot demote them. A later ownership addition
+   requires review, not a guessed language-wide slice. P35 is S3a, while P35S is
+   S3b. Regressions reject PIN/GREEN fixed routes, incomplete RED edge/span/issue
+   routes, and S3b routing with only S3a complete. The legal completed-S3a P35
+   route and the existing two-script mixed-route control pass. L2 has no Rust
+   loader/mirror; these routing regressions run in Python.
+4. **SMELL / MATERIAL — folded.** Baseline bytes are hash-bound in Rust staging
+   and Python to
+   **`10ff09968b1cbd1117214238a7414546837deea7d10d70114abbad584d07911f`**.
+   The only baseline change is formatting: stable sorted keys, one file record
+   per line and one selector record per line (752 lines total). **Content is
+   unchanged: the parsed value equals both the pre-fold baseline and the saved
+   controller-replayed exact-main capture** (`baseline-equality.txt`). This is
+   the recorded reason for updating the original `5eeb1091…` byte hash, not a
+   re-bless. The interim `9740abde…` formatting hash is superseded by this final
+   record-per-line layout. Whitespace-only drift and a valid-JSON re-bless both
+   fail until the embedded hashes are deliberately updated with a recorded reason.
+5. **SMELL / IMMATERIAL — not folded.** Partial non-containing overlap on the
+   nine multi-character PIN tokens remains accepted under DESIGN's existing
+   covering/expanded-region contract. No new PIN overlap rule was authorized by
+   this optional item; broadening selection could recreate the gain false reject.
+6. **SMELL / IMMATERIAL — final closure folded; dependency order not folded.**
+   The ignored explicit final control remains. A new non-ignored test invokes
+   `run(true)` when the completed set equals the full allocation slice set; the
+   normal staged test invokes `run(false)` in the same suite. With that complete
+   set, no RED is future, and both modes take the same policy path. Current
+   completion is empty, so final all-fixed execution remains deferred. This adds
+   coverage without claiming a new fail-on-base behavioral defect. Dependency
+   ordering remains outside this closed fold; existing membership checks remain.
+
+### Fold verification and hypothesis log
+
+| Executed check | Result | Fold receipt |
+|---|---|---|
+| Python new regressions on pre-fold overlay | **20 failed / 5 passed**, behavioral assertions only | `python-red-final.txt` |
+| Python new regressions, final | **25 passed**, 24 gains / zero false rejects | `python-fold-green-final.txt` |
+| Complete Python suites, final | **942 passed**, no failures/skips | `python-suites-final.txt` |
+| Direct Rust new regressions on pre-fold overlay | **4 failed / 0 passed**, intended assertions | `rust-red.txt` |
+| Direct Rust final position suite | **12 passed / 0 failed / 3 historical controls ignored** | `rust-xread-positions-final.txt` |
+| Final direct Rust compile / rustfmt / diff whitespace | pass | `rust-compile-final.txt`, `rustfmt-check.txt`, `diff-check.txt` |
+| Inventory `--check` | expected drift: 119 entries / seven files; existing one unowned `test_policy_apply.py` | `inventory-check.json` |
+| Baseline parsed equality / allocation frozen hash | pass | `baseline-equality.txt`, `allocation-equality.txt` |
+
+The same-environment RED uses `a2719551` helpers captured before any edits, plus
+the new candidate regressions. No old PIN compatibility adapter is needed this
+round: selection/routing are the real pre-fold implementations. The newly named
+lock APIs require small RED bridges: JSON deserialization and no count validation,
+matching the pre-fold readers' absence of those guards. The routing bridge only
+redirects completed-manifest reading through that same deserializer for test
+injection; it adds no authorization check. Bridges are scaffolding, not an
+independent historical validation API. The Rust allocation test enumerates all
+four mutations before asserting. Positive counts-preserving swap, unchanged
+baseline/observations and legal completed routing distinguish policy rejection
+from malformed JSON, missing data, or broken imports.
+
+Hypothesis/probe/result:
+
+- A correct new inner name was captured by overlap selection. Alternative: the
+  simulated gain was malformed. Exact-name `holds` positives in Python and the
+  identical real-baseline Rust/Python 24-gain simulations discriminate: pre-fold
+  rejects only the named Java pair; folded rejects none.
+- The planned selector could alter baseline membership. Probe expected unchanged
+  indices, but found nine owner selections across four rows. Filtering frozen
+  references with the same containing-range predicate preserves unchanged main;
+  the full staged Rust test and Python frozen-population control pass.
+- Mutable allocation/baseline could redefine acceptance. Alternative: mutations
+  merely break JSON/schema. Inputs retain valid parsed values/key sets, including
+  whitespace-only baseline drift and a count-preserving ID swap. Old readers
+  accept them; final readers reject their SHA-256s. Independent count/PLAN
+  negatives exercise the second allocation guard.
+- Fixed routing could demote a PIN/GREEN or future RED. Alternative: anchor
+  inconsistency causes refusal. Tests keep anchor routes synchronized, include
+  non-anchor PIN/RED rows, and assert the ownership-error message. Legal S3a P35
+  passes; S3b P35S with the same completed manifest fails.
+
+An initial formatting-only script failed before writing its output because a
+regex matched brackets inside string values. That probe is **inadmissible**;
+formatting was implemented structurally and parsed equality asserted afterward.
+No belief or behavior claim relies on the failed formatter.
+
+Exact final Python commands (repository root):
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 XREAD_FIXTURE_ROOT="$PWD/tests/fixtures/dfg_xread" python3 -m pytest -q -p no:cacheprovider /private/tmp/xread-s0b-fold/red-overlay/tests/xread_tools/test_s0b_fold.py
+PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q -s -p no:cacheprovider tests/xread_tools/test_s0b_fold.py
+PYTHONDONTWRITEBYTECODE=1 TMPDIR=/private/tmp XREAD_TRUTH_JAVA="$HOME/prism-evidence/x-read-818-tools/k1truth_java" XREAD_SPAN_PROBE=/tmp/xread-labeller/span_probe python3 -m pytest -q -p no:cacheprovider tests/xread_tools tests/fixtures
+PYTHONDONTWRITEBYTECODE=1 python3 tests/xread_tools/inventory_expectations.py --check
+```
+
+Direct Rust uses **rustc 1.94.0**, the existing controller-recorded integration
+rlib and explicit dependency paths (never newest-file guesses). Library and binary
+SHA-256s are in `rust-identities.json`. These are executable targeted receipts,
+not a fresh Cargo build or full `ast` receipt. Exact commands are in scratch
+`VERIFICATION.md`. The inventory was not regenerated. It predates and does not
+enumerate every new helper; `WORKTREE-MANIFEST.json` and `fold-snapshot.tar.gz`
+cover this fold's complete authorized file set.
+
+### Controller — fold RED and GREEN
+
+Use a fresh disposable worktree; preserve this dirty integration checkout and
+all historical controls. The RED overlay contains pre-fold implementations and
+unchanged new regressions. Copy only these test files onto exact `a2719551`:
+
+```sh
+cd /Users/wesleyjinks/code/prism-818
+git worktree add --detach /private/tmp/xread-s0b-fold/controller-red a27195518225bb124e88a0f2379cc4e252879c92
+cp /private/tmp/xread-s0b-fold/red-overlay/tests/ast/xread_observation.rs /private/tmp/xread-s0b-fold/controller-red/tests/ast/
+cp /private/tmp/xread-s0b-fold/red-overlay/tests/ast/xread_staging.rs /private/tmp/xread-s0b-fold/controller-red/tests/ast/
+cp /private/tmp/xread-s0b-fold/red-overlay/tests/ast/xread_s0b_regressions.rs /private/tmp/xread-s0b-fold/controller-red/tests/ast/
+cp /private/tmp/xread-s0b-fold/red-overlay/tests/ast/xread_s0b_fold.rs /private/tmp/xread-s0b-fold/controller-red/tests/ast/
+cp /private/tmp/xread-s0b-fold/red-overlay/tests/xread_tools/s0b_fold_cases.json /private/tmp/xread-s0b-fold/controller-red/tests/xread_tools/
+cd /private/tmp/xread-s0b-fold/controller-red
+memguard 8 cargo test --test ast xread_positions_s0b_fold -- --nocapture
+# Expected RED: four behavioral test failures; no build/import/selection failure.
+cd /Users/wesleyjinks/code/prism-818
+memguard 8 cargo test --test ast xread_positions_s0b -- --nocapture
+memguard 8 cargo test --test ast xread_positions -- --nocapture
+memguard 8 cargo test --test ast
+cargo fmt --all --check
+```
+
+The supplied controller already verified exact-main replay and actual L2 at
+pre-fold `a2719551`; those are **inherited receipts**, not reruns of this fold.
+Current parsed-baseline equality to its saved replay was measured above. Fresh
+binary L2 was not rerun here; use the earlier two-script commands with this
+folded loader and the controller's exact-library binding procedure. All tracked
+completion/routes remain unchanged (empty completion, main everywhere).
+
+Cargo execution, fetch/integration of main and Git custody are controller-owned
+under the explicit sandbox/no-Git boundary. Fetch/integrate main before slice
+closeout, preserve dirty/pinned controls, and rerun affected checks after any
+conflicts. **The full workspace suite remains pending before merge to main**:
+`memguard 8 cargo test --workspace --no-fail-fast`. The three ignored historical
+Rust controls and manifest-dependent final all-fixed execution were not executed
+in this fold. No production AST/CPG change means no new Tier-A trigger.

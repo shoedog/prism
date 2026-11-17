@@ -64,6 +64,10 @@ pub fn observe(path: &std::path::Path) -> Value {
 pub fn selected(span: &Value, row: &Value, selector: &Value) -> bool {
     let (a, b) = (row["start"].as_u64().unwrap(), row["end"].as_u64().unwrap());
     let (s, e) = (span[0].as_u64().unwrap(), span[1].as_u64().unwrap());
+    // Preserve a span's carriers without capturing legitimate new names inside it.
+    if row["kind"] == "span" {
+        return s <= a && b <= e;
+    }
     (s <= a && b <= e)
         || (selector["expanded"] == true
             && selector["region"][0].as_u64().unwrap() <= s
@@ -86,7 +90,9 @@ pub fn pin_matches(actual: &Value, baseline: &Value, row: &Value, selector: &Val
             .as_array()
             .unwrap()
             .iter()
-            .map(|i| b[owner]["spans"][i.as_u64().unwrap() as usize].to_string())
+            .map(|i| &b[owner]["spans"][i.as_u64().unwrap() as usize])
+            .filter(|span| row["kind"] != "span" || selected(span, row, selector))
+            .map(Value::to_string)
             .collect();
         let mut got: Vec<_> = a[owner]["spans"]
             .as_array()

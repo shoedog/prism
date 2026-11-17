@@ -1,0 +1,31 @@
+"""S0b immutable inputs. Updating a digest requires a recorded review reason."""
+import hashlib
+import json
+from collections import Counter
+from pathlib import Path
+
+PLAN_SHA256 = '25cf28b5bcee33e4a06a973d9be246ef7f4b9861bcd2c2f466a201d598f7e379'
+HASHES = {
+    'slice_allocation.json': '04305bc9d0554c95846b87083511e8ed6982913a5671f6d01350135ef3c90231',
+    # Fold r1: formatting only; parsed capture equals controller-replayed main.
+    'positions_baseline.json': '10ff09968b1cbd1117214238a7414546837deea7d10d70114abbad584d07911f',
+    'l2_allocation.json': 'f811943f7bd901b9eba5a5b9b4a9e04e4bb58cc35586ed67a6c8242325a8733b',
+}
+COUNTS = dict(S1a=78, S2=71, S3a=16, S3b=53, S4a=13, S4b=11, S5=5, S6=1, S7=1)
+
+
+def validate_allocation(doc):
+    if doc['plan_sha256'] != PLAN_SHA256 or Counter(doc['allocations'].values()) != COUNTS:
+        raise ValueError('allocation PLAN hash or slice counts changed')
+
+
+def validate_lock(name, raw):
+    if name in HASHES and hashlib.sha256(raw).hexdigest() != HASHES[name]:
+        raise ValueError(f'{name}: frozen SHA-256 changed; record reason before updating lock')
+    doc = json.loads(raw)
+    if name == 'slice_allocation.json': validate_allocation(doc)
+    return doc
+
+
+def load_lock(name):
+    return validate_lock(name, Path(__file__).with_name(name).read_bytes())

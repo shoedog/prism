@@ -2,12 +2,81 @@ use super::*;
 
 pub(super) fn lock(name: &str) -> Value {
     let text = std::fs::read_to_string(dir().join("../../xread_tools").join(name)).unwrap();
-    serde_json::from_str(&text).unwrap()
+    validate_lock(name, text.as_bytes()).unwrap()
+}
+
+pub(super) fn validate_allocation(doc: &Value) -> bool {
+    let mut counts = BTreeMap::new();
+    for slice in doc["allocations"].as_object().unwrap().values() {
+        *counts.entry(s(slice)).or_insert(0) += 1;
+    }
+    doc["plan_sha256"] == "25cf28b5bcee33e4a06a973d9be246ef7f4b9861bcd2c2f466a201d598f7e379"
+        && counts
+            == [
+                ("S1a", 78),
+                ("S2", 71),
+                ("S3a", 16),
+                ("S3b", 53),
+                ("S4a", 13),
+                ("S4b", 11),
+                ("S5", 5),
+                ("S6", 1),
+                ("S7", 1),
+            ]
+            .into_iter()
+            .collect()
+}
+
+pub(super) fn validate_lock(name: &str, raw: &[u8]) -> Result<Value, String> {
+    use sha2::{Digest, Sha256};
+    let digest = match name {
+        "slice_allocation.json" => {
+            Some("04305bc9d0554c95846b87083511e8ed6982913a5671f6d01350135ef3c90231")
+        }
+        // Fold r1: formatting only, same parsed controller-replayed main capture.
+        "positions_baseline.json" => {
+            Some("10ff09968b1cbd1117214238a7414546837deea7d10d70114abbad584d07911f")
+        }
+        _ => None,
+    };
+    if digest.is_some_and(|want| format!("{:x}", Sha256::digest(raw)) != want) {
+        return Err(format!(
+            "{name}: frozen SHA-256 changed; record update reason"
+        ));
+    }
+    let doc: Value = serde_json::from_slice(raw).map_err(|e| e.to_string())?;
+    if name == "slice_allocation.json" && !validate_allocation(&doc) {
+        return Err("allocation PLAN hash or slice counts changed".into());
+    }
+    Ok(doc)
 }
 
 #[test]
 fn xread_positions_staged() {
     run(false);
+}
+
+/// Final closure is also mandatory in normal test runs once every slice is delivered.
+#[test]
+fn xread_positions_s0b_final_closure_when_complete() {
+    let manifest = lock("completed_slices.json");
+    let completed: BTreeSet<_> = manifest["completed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(s)
+        .collect();
+    let allocation = lock("slice_allocation.json");
+    let all: BTreeSet<_> = allocation["allocations"]
+        .as_object()
+        .unwrap()
+        .values()
+        .map(s)
+        .collect();
+    if completed == all {
+        // In this state normal mode has no future REDs and uses the identical policy path.
+        run(true);
+    }
 }
 
 pub(super) fn run(final_mode: bool) {

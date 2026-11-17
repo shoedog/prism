@@ -1,6 +1,9 @@
 use super::*;
 use serde_json::json;
 
+#[path = "xread_s0b_fold.rs"]
+mod fold;
+
 fn cases() -> Value {
     serde_json::from_str(include_str!("../xread_tools/s0b_counterexamples.json")).unwrap()
 }

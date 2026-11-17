@@ -11,6 +11,9 @@ import verdict
 
 def selected(span, row, selector):
     s, e = span[:2]
+    # A future span obligation preserves its carriers, not new exact names inside it.
+    if row.get('kind') == 'span':
+        return s <= row['start'] and row['end'] <= e
     return (s <= row['start'] and row['end'] <= e or
             selector['expanded'] and selector['region'][0] <= s < selector['region'][1] or
             selector['overlap'] and s < row['end'] and row['start'] < e)

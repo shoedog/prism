@@ -195,7 +195,8 @@ def pin_matches(actual, baseline, row, selector):
     if actual.keys() != baseline.keys() or selector['indices'].keys() != baseline.keys(): return False
     if any(actual[k]['range'] != baseline[k]['range'] for k in baseline): return False
     for owner, indices in selector['indices'].items():
-        want = Counter(tuple(baseline[owner]['spans'][i]) for i in indices)
+        want = Counter(tuple(baseline[owner]['spans'][i]) for i in indices
+                       if row.get('kind') != 'span' or selected(baseline[owner]['spans'][i], row, selector))
         got = Counter(tuple(s) for s in actual[owner]['spans'] if selected(s, row, selector))
         if want != got: return False
     return True
