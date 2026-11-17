@@ -26,6 +26,7 @@ from pathlib import Path
 
 import truth
 import verdict
+import policy_context
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -182,6 +183,23 @@ def build(bins):
         spans = spans_of(bins, p)
         leaves = leaves_all.get(str(p), [])
         src = p.read_bytes()
+        syntax = policy_context.contexts(p) if lang != 'java' else {}
+
+        def context_for(o):
+            c = dict(syntax.get((o['start'], o['end']), {}))
+            recs = cells_at(leaves, o['start'], o['end'])
+            if lang == 'java':
+                c.update(policy_context.java_member_context(o, recs))
+            # Java and clang-hidden operands retain their unambiguous syntactic
+            # role/detail when no AST occurrence is exposed at the source bytes.
+            if not c and o['role'].startswith('update-'):
+                c = {'form': 'path-update' if 'partial' in o.get('detail', '') else 'plain-update',
+                     'declaration': o['role'] == 'update-nested-init'}
+            if lang != 'java' and o['role'] == 'decl-name':
+                if recs and (any(r['parent'] == 'function_declarator' for r in recs) or
+                             not any('declaration' in r['root'] or 'init_declarator' in r['root'] for r in recs)):
+                    c['misparsed'] = True
+            return c
 
         def add(item, how):
             start, end = item['start'], item['end']
@@ -193,6 +211,7 @@ def build(bins):
                 if found:
                     t, conflict = pick_truth(found)
                     tr = dict(truth=t['label'], role=t['role'], basis=t['basis'])
+                    tr['policy_context'] = context_for(t)
                     if truth_subrole(t):
                         tr['sub'] = truth_subrole(t)
                     if t.get('detail'):
@@ -257,6 +276,7 @@ def build(bins):
                 if o.get('range_only') or not (start <= o['start'] and o['end'] <= end):
                     continue
                 c = dict(text=o['text'], start=o['start'], end=o['end'], truth=o['label'], role=o['role'])
+                c['policy_context'] = context_for(o)
                 if truth_subrole(o):
                     c['sub'] = truth_subrole(o)
                 covered.append(c)
@@ -272,10 +292,10 @@ def finish(positions):
     for key in sorted(positions, key=lambda k: (k[0], k[1], k[2])):
         pos = positions[key]
         if pos['kind'] == 'token':
-            pos['policy_key'] = verdict.policy_key(pos['truth'], pos['role'], pos.get('sub'))
+            pos['policy_key'] = verdict.policy_key(pos['truth'], pos['role'], pos.get('sub'), pos.get('policy_context'))
         else:
             for c in pos['covered']:
-                c['policy_key'] = verdict.policy_key(c['truth'], c['role'], c.get('sub'))
+                c['policy_key'] = verdict.policy_key(c['truth'], c['role'], c.get('sub'), c.get('policy_context'))
         pos['id'] = f"{key[0]}@{key[1]}" + (f"-{key[2]}" if pos['kind'] == 'span' else '')
         out.append(pos)
     return out

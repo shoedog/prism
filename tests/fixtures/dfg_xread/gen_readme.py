@@ -61,7 +61,8 @@ def block():
     states = Counter((p['main']['state']) for p in P if p['kind'] == 'token')
     out.append('\nMain span state of the token rows: ' + ', '.join(f'{k} {states[k]}' for k in ('exact', 'wide', 'overlap', 'none')) + '.\n')
     dec = Counter(e['decision'] for e in table_p.values())
-    out.append(f'### Policy (`policy.json`): {len(pol)} entries, all provisional\n')
+    statuses = Counter(e['status'] for e in table_p.values())
+    out.append(f"### Policy (`policy.json`): {len(pol)} entries ({statuses['owner']} owner, {statuses['provisional']} provisional)\n")
     out.append(', '.join(f'{k} {dec[k]}' for k in verdict.DECISIONS) + '.\n')
     und = defaultdict(int)
     for p in P:

@@ -7,7 +7,7 @@ import re
 import tempfile
 from pathlib import Path
 
-from truth_clang import CClassifier, clang_ast, loc_off, qt, ast_children
+from truth_clang import CClassifier, clang_ast, loc_off, qt, ast_children, method_body_boundary
 from truth_lex import lex_ranges, lexical_token, tokens, KEYWORDS
 
 
@@ -195,6 +195,17 @@ def recover_hidden(src, path, chunks, occs, defines=(), window=None):
             clone_chunks = clang_ast(str(p), defines)
             cl.run(clone_chunks, defines)
             cb = insertion+len(prefix)
+            method_bodies = []
+            def bodies(n, stack):
+                stack = stack + [n]
+                if len(stack) > 1 and method_body_boundary(stack, len(stack)-2):
+                    s, t = geometry(n)
+                    if s is not None and t is not None and cb <= s and t <= cb+e-b:
+                        method_bodies.append((s, t))
+                for child in ast_children(n):
+                    bodies(child, stack)
+            for chunk in clone_chunks:
+                bodies(chunk, [])
             cl.occs = merge_hidden(cl.occs, recover_hidden(clone, str(p), clone_chunks, cl.occs, defines, (cb, cb+e-b)))
             if getattr(clone_chunks, 'reduced_requires', False):
                 from truth_requires import recover_requirements
@@ -215,15 +226,16 @@ def recover_hidden(src, path, chunks, occs, defines=(), window=None):
                         covered.add((b+s, b+t))
         for o in cl.occs:
             if cb <= o['start'] and o['end'] <= cb+e-b:
+                own_scope = any(s <= o['start'] and o['end'] <= t for s, t in method_bodies)
                 o = dict(o, start=b+o['start']-cb, end=b+o['end']-cb)
                 if o['basis'].startswith('lexical:'):
                     pass  # recursive mapping must not attest a lexical omission as clang
-                elif uneval and (o['label'] != 'NONVAR' or o['role'].startswith('decl-name')):
+                elif uneval and not own_scope and (o['label'] != 'NONVAR' or o['role'].startswith('decl-name')):
                     o.update(inner=o.get('inner', o['label']), label='UNEVAL', role='uneval-operand',
                              uneval=uneval, basis=f'clang:recovered-{uneval}')
                 else:
                     # Preserve the established policy role for an ordinary bound read.
-                    if not uneval and o['label'] == 'READ':
+                    if not uneval and not own_scope and o['label'] == 'READ':
                         o['role'] = 'vla-bound'
                     prefix = f'clang:recovered-{uneval}:' if uneval else 'clang:recovered-bound:'
                     o['basis'] = prefix + o['basis'].removeprefix('clang:')

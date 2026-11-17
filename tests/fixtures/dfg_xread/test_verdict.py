@@ -63,14 +63,18 @@ class Verdicts(unittest.TestCase):
 
 
 class CommittedData(unittest.TestCase):
-    def test_policy_loads_and_is_provisional(self):
+    def test_policy_sources_and_owner_decisions(self):
         doc = json.loads((HERE / 'policy.json').read_text())
         self.assertIn('PROVISIONAL', doc['status'])
         table = verdict.load_policy()
-        self.assertTrue(all(e['status'] == 'provisional' for e in table.values()))
-        # the five decisions tier 3 found wrong are undecided
-        for key in ('WRITE|lambda-write-copy', 'READ|init-member-subscript', 'READ|vla-bound', 'READ|deref-store-operand-arith', 'READ|target-callee', 'ESCAPE|target-callee', 'NONVAR|target-callee'):
-            self.assertEqual('undecided', table[key]['decision'], key)
+        self.assertTrue(all(e['status'] in ('provisional', 'owner') and e['source'] for e in table.values()))
+        for key in ('READ|target-callee', 'ESCAPE|target-callee', 'NONVAR|target-callee'):
+            self.assertEqual('keep-as-today', table[key]['decision'], key)
+            self.assertEqual('owner', table[key]['status'])
+        self.assertEqual('must-not-define', table['READ|vla-bound']['decision'])
+        self.assertEqual('must-not-define', table['READ|init-member-subscript']['decision'])
+        # Capture mode alone cannot settle a write form.
+        self.assertEqual('undecided', table['WRITE|lambda-write-copy']['decision'])
 
     def test_every_policy_key_of_the_rows_has_an_entry(self):
         table = verdict.load_policy()

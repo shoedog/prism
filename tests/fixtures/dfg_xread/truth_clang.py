@@ -106,6 +106,19 @@ def ast_children(node):
     return node.get('inner', []) + node.get('array_filler', [])
 
 
+def method_body_boundary(stack, i):
+    """An explicit class method body starts its own evaluation scope.
+
+    Lambda call operators keep the labeller's existing inherited context.
+    Parameters/default arguments are outside the body boundary.
+    """
+    return (stack[i].get('kind') in ('CXXMethodDecl', 'CXXConstructorDecl', 'CXXDestructorDecl')
+            and i + 1 < len(stack)
+            and stack[i+1].get('kind') in ('CompoundStmt', 'CXXTryStmt', 'CoroutineBodyStmt')
+            and not any((n.get('definitionData') or {}).get('isLambda')
+                        for n in stack[max(0, i-1):i]))
+
+
 def split_params(sig):
     """Parameter type strings of a function type string such as `int (*)(int &, const int &)` or `void (int &) const`."""
     depth = 0
@@ -385,7 +398,8 @@ class CClassifier:
         if detail in ('method-object', 'const-method-object'):
             role = 'callee-object'
         scan = self.unevaluated(stack)
-        uneval = scan or ('unevaluated' if node.get('nonOdrUseReason') == 'unevaluated' else None)
+        own_method = any(method_body_boundary(stack, i) for i in range(len(stack)-1))
+        uneval = scan or ('unevaluated' if not own_method and node.get('nonOdrUseReason') == 'unevaluated' else None)
         extra = {'detail': detail}
         if detail == 'asm-read-write':
             extra['sub'] = 'read-write'
@@ -621,6 +635,8 @@ class CClassifier:
         for i in range(len(stack) - 2, -1, -1):
             n = stack[i]
             k = n.get('kind')
+            if method_body_boundary(stack, i):
+                return None
             if k == 'UnaryExprOrTypeTraitExpr':
                 if n.get('argType') and n.get('name') == 'sizeof':
                     continue  # type operand: a VLA bound inside is evaluated

@@ -29,11 +29,11 @@ syntactic). Each label carries a role (its position class: `init-value`, `deref-
 basis (`clang:<rule>`, `lexical:<rule>`, `java-rule:<rule>`, `literal`, `comment`). `test_truth.py` checks known cases:
 `int n = o + 0;` READ, `int k = o++;` WRITE, `sizeof(o++)` UNEVAL, `&o` and `int& r = o;` ESCAPE, `"o"` NONVAR, and more.
 
-A **policy** (`policy.json`) maps `truth|role[|sub]` to must-define, must-not-define, keep-as-today or undecided. It is PROVISIONAL: the
-entries seed from contract sections 1, 9, 10 and 11 and the owner has not ruled. Five decisions tier 3 found wrong are `undecided`
-(callee-is-N in call-shaped targets, the R6 "invisible" claim, the A4 operator whitelist, writes by copy capture in a lambda body, VLA
-bounds), plus one found here (a later declarator with no initialiser). A row under an undecided entry is QUARANTINED: reported, never
-gating. The verdict is derived by `verdict.py` (mirrored in the Rust test; `positions_expected.json` pins what both produce):
+A **policy** (`policy.json`) maps `truth|role[|sub]` to must-define, must-not-define, keep-as-today or undecided. Version 2 applies owner
+2026-11-16 decisions 11.1–11.4 and 12.1–12.3; explicit decisions carry status `owner`, contract-derived entries stay `provisional`.
+A row under an undecided entry is QUARANTINED: reported, never gating. `policy_inventory_keys.json` freezes the consult3 role-key
+inventory so completeness tests run without the evidence repository. Advice alone does not authorize a policy decision.
+The verdict is derived by `verdict.py` (mirrored in the Rust test; `positions_expected.json` pins what both produce):
 
 - must-not-define: RED if a span originates at the token, else GREEN. A span originates at a token when it equals it, partly overlaps it,
   or contains it and names the token's own variable. A wide span of the enclosing construct (`a[]` over `a[o]`, `n = s.f + o` over a
@@ -41,6 +41,36 @@ gating. The verdict is derived by `verdict.py` (mirrored in the Rust test; `posi
 - must-define: GREEN if a span names the token's variable there, else RED (a missing def). keep-as-today: PIN. undecided: QUARANTINED.
 - span rows: justified (GREEN or PIN) when a covered token that is must-define or keep-as-today is exactly the span's path; otherwise a
   fabricated span, RED.
+
+Syntax qualification uses the existing third key component, with the same exact-key, `truth|role`, `truth|*` fallback. No new verdict
+value or Rust lookup algorithm is needed. `policy_context.py` obtains source-range facts from the clang AST; `gen_positions.py`
+stores those facts in `policy_context` and `verdict.policy_key` selects these qualifiers:
+
+- `syntax=assignment-target` versus `syntax=value` for callee objects (decision 11.2).
+- `form=assignment`, `form=partial-write`, `form=path-update`, or `form=plain-update:declaration` / `form=plain-update:other`
+  for updates and lambda writes. Capture mode does not choose the policy. An enclosing declaration at any depth, including its
+  initializer lambda, qualifies a plain update; an explicit local-class method body starts a new scope (11.1; contract §11).
+- `syntax=bare-assignment` for an implicit-this member write, with update qualifiers decided by 11.1 (12.3). An explicit member
+  name after `.` or `->` remains NONVAR and must-not-define.
+- `decl=builtin-misparse`, `decl=type-dependent-misparse`, or `decl=unknown-misparse` for declared names whose Prism cell lacks a
+  declaration slot. Builtin recovery follows 11.4; typedef-dependent recovery stays PIN for #833; unknown evidence is undecided.
+
+UNEVAL keys take precedence over syntax qualifiers. Never-evaluated operands define nothing (11.3), including declared names and
+assignment targets. Type-dependent `typeid-glvalue` cases retain their whole-operand PIN. Evaluated glvalue `typeid` and VLA-typed
+`sizeof` expression operands select `truth|evaluation-context|type-dependent`, also PIN (11.3); the truth role stays on the row.
+This operand-category fact comes from the independent clang oracle, including source-range recovery for hidden type bounds.
+Constant-selected writes and unspecified
+pointer-bound evaluation have no new owner ruling. Missing write-form evidence is undecided. Java/hidden update operands use the
+existing syntactic role/detail only when no occurrence AST is available; no type resolution is inferred from a variable name.
+Decision 12.1 restates K1 consistency by **action relative to main**: compare whether each row needs a change, rather than comparing
+policy labels. This directory retains the historical K1 cell IDs; it does not rewrite the external census.
+
+Local-class method bodies reset inherited unevaluation in both ordinary AST classification and hidden-operand recovery.
+The surrounding operand, capture initialization, and ordinary lambda bodies under `sizeof` retain their existing UNEVAL labels.
+`test_truth_regressions.py` includes an executable clang type-reification check. `truth_changes.json.gz` lists every changed local
+fixture occurrence as compact before/after JSON; no fixture source is rewritten. `consult_truth_changes.json.gz` records the read-only
+17-file named-family audit (see `policy-apply-evidence/consult-relabel.json`). The complete external census, including F1's inactive
+branches, still requires a separate rebuild and cannot gain semantic acceptance from an omitted clang node.
 
 A position row is `kind: token` or `kind: span`. Token rows come from the X/N/R/D markers of the fixtures, `positions_manual.jsonl`
 (scenarios the edge channel refused or only partly covers: M075, M077, M181, P24, W017, W027, W031, P22, W046, P13-P15, P39, W041,
@@ -149,10 +179,10 @@ Derived verdicts (token and span rows together; never authored):
 
 | language | RED | GREEN | PIN | QUARANTINED |
 |---|---|---|---|---|
-| c | 92 | 42 | 99 | 15 |
-| cpp | 82 | 29 | 90 | 5 |
-| java | 69 | 77 | 5 | 3 |
-| all | 243 | 148 | 194 | 23 |
+| c | 96 | 43 | 109 | 0 |
+| cpp | 83 | 29 | 94 | 0 |
+| java | 70 | 78 | 6 | 0 |
+| all | 249 | 150 | 209 | 0 |
 
 Old marker letter against truth label (X read with a fabricated def, N non-use, R required read, D real def, M manual position):
 
@@ -166,25 +196,28 @@ Old marker letter against truth label (X read with a fabricated def, N non-use, 
 
 Main span state of the token rows: exact 311, wide 45, overlap 1, none 204.
 
-### Policy (`policy.json`): 94 entries, all provisional
+### Policy (`policy.json`): 184 entries (90 owner, 94 provisional)
 
-must-define 6, must-not-define 51, keep-as-today 26, undecided 11.
+must-define 17, must-not-define 99, keep-as-today 54, undecided 14.
 
 Undecided entries (rows under them are quarantined) with the owner decision each waits for:
 
 | entry | rows | waits for |
 |---|---|---|
-| ESCAPE\|deref-store-operand-arith | 0 | A4 operator whitelist |
-| ESCAPE\|init-member-subscript | 0 | R6 |
-| ESCAPE\|target-callee | 0 | callee-is-N in call-shaped targets |
-| NONVAR\|decl-name-noinit-later | 2 | later declarators with no initialiser |
-| NONVAR\|member-name | 2 | R6 |
-| NONVAR\|target-callee | 2 | callee-is-N in call-shaped targets |
-| READ\|deref-store-operand-arith | 12 | A4 operator whitelist |
-| READ\|init-member-subscript | 8 | R6 |
-| READ\|target-callee | 0 | callee-is-N in call-shaped targets |
-| READ\|vla-bound | 3 | VLA bounds |
-| WRITE\|lambda-write-copy | 0 | lambda-body writes by copy capture |
+| UNEVAL\|uneval-operand\|choose-unselected:NONVAR | 0 | constant-selected writes/declarations |
+| UNEVAL\|uneval-operand\|choose-unselected:WRITE | 0 | constant-selected writes/declarations |
+| UNEVAL\|uneval-operand\|constant-unselected:NONVAR | 0 | constant-selected writes/declarations |
+| UNEVAL\|uneval-operand\|constant-unselected:WRITE | 0 | constant-selected writes/declarations |
+| UNEVAL\|uneval-operand\|read-write | 0 | recover operand kind; no blanket type-dependent removal |
+| UNEVAL\|uneval-operand\|sizeof-pointer-bound:WRITE | 0 | asm output gain or unspecified sizeof-bound evaluation |
+| WRITE\|asm-output | 0 | asm output gain or unspecified sizeof-bound evaluation |
+| WRITE\|asm-output\|read-write | 0 | asm output gain or unspecified sizeof-bound evaluation |
+| WRITE\|decl-name\|decl=unknown-misparse | 0 |  |
+| WRITE\|lambda-write-copy | 0 | missing write-form evidence, qualify before gating |
+| WRITE\|lambda-write-ref | 0 | missing write-form evidence, qualify before gating |
+| WRITE\|update-nested-expr | 0 | missing write-form evidence, qualify before gating |
+| WRITE\|update-nested-init | 0 | missing write-form evidence, qualify before gating |
+| WRITE\|update-standalone | 0 | missing write-form evidence, qualify before gating |
 
 ### Layer 2: edge rows
 

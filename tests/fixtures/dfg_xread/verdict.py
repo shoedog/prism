@@ -26,7 +26,33 @@ HERE = Path(__file__).resolve().parent
 DECISIONS = ('must-define', 'must-not-define', 'keep-as-today', 'undecided')
 
 
-def policy_key(truth, role, sub=None):
+def policy_key(truth, role, sub=None, context=None):
+    """Qualify only policy-relevant syntax; semantic UNEVAL takes precedence.
+
+    Unknown write form remains on an explicit undecided base entry. Qualifiers
+    are ordinary third components, so the Rust mirror's existing lookup works.
+    """
+    c = context or {}
+    if truth != 'UNEVAL':
+        if c.get('type_dependent_operand'):
+            return f'{truth}|evaluation-context|type-dependent'
+        form = c.get('form')
+        if role == 'callee-object':
+            sub = 'syntax=assignment-target' if c.get('target') else 'syntax=value'
+        elif role == 'member-name' and c.get('bare_member'):
+            if form == 'assignment':
+                sub = 'syntax=bare-assignment'
+            elif form == 'plain-update':
+                sub = 'form=plain-update:' + ('declaration' if c.get('declaration') else 'other')
+            elif c.get('target'):
+                sub = 'syntax=assignment-target'
+        elif role.startswith(('lambda-write-', 'update-')) or form == 'path-update':
+            if form == 'plain-update':
+                sub = 'form=plain-update:' + ('declaration' if c.get('declaration') else 'other')
+            elif form:
+                sub = 'form=' + form
+        elif role.startswith('decl-name') and c.get('misparsed'):
+            sub = 'decl=' + c.get('decl_type', 'unknown') + '-misparse'
     return f'{truth}|{role}' + (f'|{sub}' if sub else '')
 
 
@@ -117,3 +143,17 @@ def summary(table, positions):
     for p in positions:
         by[(p['lang'], p['kind'], derive(table, p))] += 1
     return {f'{l}|{k}|{v}': n for (l, k, v), n in sorted(by.items())}
+
+
+def needs_change(table, pos):
+    """Decision 12.1: action relative to main, independent of policy label.
+
+    None retains the unknown denominator for quarantined evidence.
+    """
+    v = derive(table, pos)
+    return None if v == 'QUARANTINED' else v == 'RED'
+
+
+def cell_consistent(table, positions):
+    actions = {needs_change(table, p) for p in positions}
+    return None if None in actions or not actions else len(actions) == 1

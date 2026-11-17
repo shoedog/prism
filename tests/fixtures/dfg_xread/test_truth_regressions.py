@@ -614,3 +614,48 @@ def test_round4_identifier_geometry_preserves_destructor(tmp_path):
 ])
 def test_round4_java_nearer_local_controls(method,tmp_path):
     test_round4_closed('class T{void f(int o){Object a=new Object(){int o;'+method+'};}}','java','WRITE',None,tmp_path)
+
+
+@pytest.mark.parametrize('wrapper', ['sizeof', 'typeid', 'decltype'])
+@pytest.mark.parametrize('holding_lambda', [False, True])
+@pytest.mark.parametrize('body,label', [('int «n»=++hits;', 'WRITE'),
+                                       ('int n=++«hits»;', 'WRITE'),
+                                       ('«hits»=3;', 'WRITE'),
+                                       ('int n=sizeof(++«hits»);', 'UNEVAL')])
+def test_local_method_evaluation_boundary(wrapper, holding_lambda, body, label, tmp_path):
+    pre = '#include <typeinfo>\nint hits; '
+    expr = '({ struct L { int m(){' + body + 'return hits;} }; L{}; })'
+    if holding_lambda:
+        expr = '[]{return ' + expr + ';}()'
+    stmt = ('using T=decltype('+expr+');' if wrapper == 'decltype' else
+            '(void)'+wrapper+'('+expr+');')
+    test_round4_closed(pre+'int f(){'+stmt+'return hits;}', 'cpp', label, None, tmp_path)
+
+
+@pytest.mark.parametrize('expr', [
+    '({ struct L{int m(){return 0;}}; ++«hits»; })',
+    '([]{int n=++«hits»; return n;}())',
+    '([n=++«hits»]{return n;}())',
+])
+def test_local_method_unevaluated_controls(expr, tmp_path):
+    test_round4_closed('int hits; int f(){return sizeof('+expr+');}',
+                      'cpp', 'UNEVAL', None, tmp_path)
+
+
+def test_local_method_type_reification_runs(tmp_path):
+    import subprocess
+    source = tmp_path/'owner.cpp'
+    source.write_text('''#include <cstdio>
+int hits=0;
+int main(){
+using T=decltype(({struct L{int m(){int n=++hits;return n;}};L{};}));
+T value; value.m(); std::printf("hits=%d\\n",hits);
+return hits!=1;
+}
+''')
+    binary = tmp_path/'owner'
+    built = subprocess.run(['clang++', '-std=gnu++17', str(source), '-o', str(binary)],
+                           text=True, capture_output=True)
+    assert built.returncode == 0, built.stderr
+    ran = subprocess.run([str(binary)], text=True, capture_output=True)
+    assert ran.returncode == 0 and ran.stdout == 'hits=1\n', (ran.stdout, ran.stderr)
