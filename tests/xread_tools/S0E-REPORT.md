@@ -96,13 +96,16 @@ From this checkout, with controller-produced real inputs:
 
 ```sh
 python3 tests/xread_tools/certify_families.py lock --frame FRAME/corpora.lock.json --coverage FRAME/coverage --base base-observations.jsonl --candidate candidate-occurrences.json --seed 818 --out samples.lock.json
-python3 tests/xread_tools/certify_families.py certify --frame FRAME/corpora.lock.json --coverage FRAME/coverage --base base-observations.jsonl --samples samples.lock.json --out certificates.json
+python3 tests/xread_tools/certify_families.py certify --frame FRAME/corpora.lock.json --coverage FRAME/coverage --base base-observations.jsonl --samples samples.lock.json --lock-sha256 CONTROLLER_RECORDED_CANONICAL_LOCK_SHA256 --out certificates.json
 python3 tests/xread_tools/certify_families.py refresh --frame FRAME/corpora.lock.json --coverage FRAME/coverage --base base-observations.jsonl --candidate candidate-occurrences.json --out changed-labellability.json
 ```
 
 Outputs are exclusive-create. Preserve a locked frame and failed selections;
-configuration repair requires a newly locked frame. A JSON `accepted:false` is
-an unmet gate regardless of process exit status. Inspect the artifact.
+configuration repair requires a newly locked frame. Record the lock's canonical
+`sha256` externally before reading labels. `certify` requires that explicit digest
+and replays geometry/selection; `accepted:false` writes its artifact and exits 1.
+Inspect the artifact as well as the status. All gate locks use every campaign lane;
+`--lane` is available only for diagnostic dry runs.
 
 **There is no product candidate before S1a.** Actual changed-occurrence coverage
 remains pending. `refresh` is implemented and command-tested on a synthetic
@@ -261,3 +264,248 @@ pre-fold receipts remain intact. Earlier synthetic locks are historical receipts
 the changed truth-authority digest invalidates them for a new certification.
 Corrected corpus counts, real candidate certification, controller custody/main
 integration and the full Rust suite remain pending before merge.
+
+## Fold r1 (review)
+
+Folded round **1 of 2**, against the exact assigned HEAD
+`32531290e553a59f875731cb28b5e7a50f716cb3` on `fix/818-x-read`.
+Read the complete Sonnet review and all five `test_probe*.py` scratchpad files.
+No review dispatched, product/corpus/frozen input edited, or Git write attempted.
+Existing `sol-s0e-review-fold1.log` and `sol-s0e-review-fold1-final.txt` remain intact.
+This section supersedes earlier interface and current-size claims; earlier
+receipts and locks remain historical, with their original custody preserved.
+
+| Finding | Disposition and concrete coverage |
+|---|---|
+| **W1 — WRONG** | **Fixed, option 1.** `constant_conditions` accepts the labelling argv and cwd. A Clang VFS overlay substitutes only the instrumented source at its original path; compiler, language/dialect, flags, includes, defines, prefix and original including TU remain identical. C++ uses a local constexpr probe before its enum value, so runtime conditions also compile. Macro expansion coordinates support the probe but remain excluded from token truth. `1?o:o++` is UNEVAL and cannot earn gain credit; `1?o:(o=2)` removal passes, including its UNEVAL policy subrole; `c?o:o++` remains WRITE. Compile failure/partial AST removes conditional-arm labels and geometry, retains diagnostics, and never earns arm truth credit. If an arm extent itself is unknown, mapping is conservatively refused. |
+| **W2 — WRONG** | **Fixed per 15.1.** N=0 has `no-labellable-evidence` and no bound/sample successes. If every nonempty stratum passes and at least one does pass in that family, N=0 removals are `rule-certified, unsampled`, counted per family/lane. All-N=0 families refuse. An error/refusal in any evidence stratum still fails the family across strata/lanes. The review's inactive-#if probe now accepts with one disclosed unsampled removal. |
+| **S1 — SMELL** | **Enforced.** `certify` requires explicit `--lock-sha256`, re-derives eligibility through the label-free geometry pass, reconstructs the entire lock/sample and refuses differences before reading correctness labels. Self-rehashed eligibility changes are rejected; a changed seed fails the original external digest. The controller must record the canonical digest externally before certification; an arbitrary newly supplied digest cannot establish historical custody. |
+| **S2 — SMELL** | **Implemented.** `lock --full FAMILY --escalation-of PRIOR_LOCK_SHA256` selects N of N labellable removals in every stratum of that family; repeat `--full` for multiple families. The escalation digest is required and stored; unknown, absent and gain families refuse. It is a full census, never another random sample. Preserve the original lock/certificate externally. Errors after full escalation yield `full-certification-failed`; other errors request `full-certification-required`. A written `accepted:false` certificate exits **1**; missing required CLI arguments exit **2**. |
+| **S3 — SMELL** | **Enforced and disclosed.** `--lane` is rejected for lock/certify/refresh, retained only for diagnostic dry-run. One frozen campaign frame and all its lanes enter one gate lock with one M. Bound and limitations are stated below. |
+| **S4 — SMELL** | **Recorded/disclosed; intended hybrid design.** Occurrence premise/version binding is string equality with the rule table. Static L1 witnesses do not prove that an individual occurrence meets the premise. `c-value` positive `c/m075_gnu_attribute_decl@56` has `lexical:unmatched-token` basis, not Clang basis. Positives need to exist; they are not required to derive RED. Negative controls remain GREEN/PIN. No per-occurrence L1 witness matching was added. |
+| **S5 — SMELL** | **Recorded/disclosed; S0f responsibility.** Baseline contributions reconcile, but candidate-reported unchanged/gain rows and product/PIN/Unresolved attribution are not yet reconciled against actual candidate output. A missing gain or removal reported unchanged can escape S0e. S0f must bind the full candidate trace and desired multiset, including these classifications, before downstream acceptance. |
+| **S6 — SMELL** | **Recorded/disclosed, deferred.** Label-time exceptions refuse selected evidence; mapping membership/line counting can be quadratic; duplicate contexts can retain multiple labels (removals require all to permit deletion, gains any matching WRITE); missing coverage rows still crash loudly. No performance or duplicate-label redesign was folded into this closed repair. |
+
+The simultaneous statement is: for each non-Java labellable stratum whose true
+classifier/policy disagreement rate exceeds 1%, a zero-error sample passes with
+probability at most `alpha=.05/M`; without-replacement sampling is conservative.
+Across the M strata in this **one** campaign lock, Bonferroni controls that error
+at 5%. Java and explicitly full families use a complete labellable census. This
+is conditional on the label-blind random-ranking sampling design and the pinned
+population/seed, not a claim that every removal is correct. N=0 adds no evidence.
+
+The bound does **not** guarantee:
+
+- Correctness or an error rate for unlabellable removals: wide spans, macro
+  tokens, inactive syntax and uncompilable files are admitted on a passing
+  family's premise and disclosed, with zero sample successes.
+- A small absolute error count: 1% of 100,000 removals is 1,000 removals.
+- Per-construct correctness within a coarse family/stratum. A systematic fault
+  affecting 0.5% has about a 22% chance of escaping n=299 draws; `c-value` pools
+  many constructs. No additional syntactic stratification was introduced.
+- Ground truth beyond agreement with the independent Clang classifier and
+  policy table; oracle/policy mistakes remain possible.
+- A simultaneous 95% statement across separately locked campaigns. Per-lane gate
+  CLI runs are now forbidden; controller must retain the complete frozen frame.
+
+### Tests, controls and size
+
+Before implementation, `fold-r1/red.txt`: **14 failed / 3 passed**. W1 truth and
+W2 acceptance failures were behavioral; missing full/pin APIs were feature
+absence, not behavioral proof. `red-certificates.txt` separately uses the exact
+old API: dead update gain **accepted**, dead assignment removal **rejected**, live
+update gain **accepted**, all with valid WRITE labels. This rules out missing
+compiler/mapping as the cause. A corrected frame/config test replaced an
+inadmissible manifest-hash failure, without attributing it to the implementation.
+The complete hypothesis/probe/result log is in
+`/private/tmp/xread-s0e/fold-r1/hypothesis-probe-result.md`.
+
+`green-affected-final.txt`: **53 passed**. Complete requested Python suites:
+**1,055 passed / 8 controller-driver skips**; exact commands, coverage and named
+exclusions are in [VERIFICATION.md](VERIFICATION.md). Native Clang runs only on
+small synthetic sources and the frozen fixture set. Existing Java/span helper
+binaries were exercised, not rebuilt. No corpus-scale command was executed.
+
+The review's **101-fixture comparison** was rerun with a same-environment exact
+pre-fold frame-labeller control: **0 invalid, 0 conditional-pass refusals,
+0 lost geometry, 0 label differences from the base frame labeller**. Against
+legacy `truth.label_file`, 100 match and the same pre-existing
+`cpp/t08_scope.cpp` byte 1430 differs (legacy ESCAPE vs frame READ,
+`callee-object`). It is present on both sides of this fold, not a new regression.
+Per-file observations are in `fold-r1/fixture-comparison.json`; comparator source
+and stdout are retained beside it. No frozen expectation was updated.
+
+Measured with `scripts/file_size.py`: frame wrapper **107**, certificates **176**,
+original tests **229**, new fold tests **186**, rules **11** = **709** weighted
+lines. Plus the existing eight Java/two Clang additions and this fold's
+**30-line net** addition to `truth_const.py` (92 current vs 62 pre-fold):
+**749 inclusive**, **+259** over Fold 0's 490, **299 over the original 450-line
+budget**. Documentation and receipts are separate. The largest S0e file is 229
+weighted lines; none approaches 600. The overage is disclosed without removing
+negative controls or restarting the reviewed artifact.
+
+### Controller commands and expected artifacts
+
+Run from this assigned checkout, **one command at a time**, inspecting the JSON
+before proceeding. Stop on memory-guard/custody refusal. Do not reuse an existing
+output path: files are exclusive-create. These commands were **not executed by
+this worker**.
+
+```sh
+MG="$HOME/prism-evidence/tools/memguard.sh"
+FRAME=/private/tmp/xread-s0c/fold2-controller
+"$MG" 8 python3 tests/xread_tools/certify_families.py dry-run --frame "$FRAME/corpora.lock.json" --coverage "$FRAME/coverage" --lane redis --seed 818 --out /private/tmp/xread-s0e/fold-r1/redis-dry-ctl.json
+```
+
+Expected `diagnostic_only:true`, Redis **216 total / 199 eligible**, selection
+`src/geo.c`, `-x c -std=gnu11` and the recorded TU/config. Inspect `status:valid`,
+positive mapped/label counts, and any `constant_returncode`,
+`constant_diagnostics`, `conditional_refusal`. Supplied post-Fold-0 counts were
+2,864 mapped / 1,326 labels; exact post-r1 counts are **UNVERIFIED**, since a
+failed constant pass can now exclude arms.
+
+```sh
+"$MG" 8 python3 tests/xread_tools/certify_families.py dry-run --frame "$FRAME/corpora.lock.json" --coverage "$FRAME/coverage" --lane cpython --seed 818 --out /private/tmp/xread-s0e/fold-r1/cpython-dry-ctl.json
+```
+
+Expected **130 total / 115 eligible**, selection `Objects/clinic/enumobject.c.h`,
+`-x c -std=gnu11`, `-DPy_BUILD_CORE`, recorded including TU
+`/Users/wesleyjinks/code/bench-repos/cpython/Objects/enumobject.c`.
+Require positive mapped/label counts for a valid preflight. Supplied post-Fold-0
+counts were 298 / 101; exact post-r1 counts are **UNVERIFIED**. A refused or
+empty oracle earns no truth credit. These dry runs neither sample a removal
+family nor certify the statistical gate.
+
+There is still no real candidate observation set at this slice. After the
+controller produces complete baseline/candidate inputs for **all 13 frozen
+lanes / 2,308 selected files**, set BASE and CANDIDATE to those actual paths:
+
+```sh
+"$MG" 8 env XREAD_TRUTH_JAVA=/private/tmp/xread-s0e/truth_java python3 tests/xread_tools/certify_families.py lock --frame "$FRAME/corpora.lock.json" --coverage "$FRAME/coverage" --base "$BASE" --candidate "$CANDIDATE" --seed 818 --out /private/tmp/xread-s0e/fold-r1/all-lanes.samples.lock.json
+```
+
+Expected schema **2**, full-frame/coverage/authority/rule/baseline digests,
+`baseline_binding.files:2308`, `full:[]`, `escalation_of:null`, one campaign M,
+`alpha=.05/max(1,M)`, and each stratum's total/N/n/excluded/sample IDs/bound.
+Non-Java n is `min(N,ceil(log(alpha)/log(.99)))`; Java n=N. Exact M and counts
+require the candidate and are **UNVERIFIED**. The lock reads geometry only and
+cannot itself assert `accepted:true`. Any refusal/exclusion must be inspected.
+Do not split this lock by lane.
+
+Before reading labels, the controller records this lock's **canonical `sha256`
+field** (not a hash of serialized file bytes) in external Git/evidence custody.
+Set LOCK_SHA256 from that retained record, not from a freshly edited lock:
+
+```sh
+"$MG" 8 env XREAD_TRUTH_JAVA=/private/tmp/xread-s0e/truth_java python3 tests/xread_tools/certify_families.py certify --frame "$FRAME/corpora.lock.json" --coverage "$FRAME/coverage" --base "$BASE" --samples /private/tmp/xread-s0e/fold-r1/all-lanes.samples.lock.json --lock-sha256 "$LOCK_SHA256" --out /private/tmp/xread-s0e/fold-r1/all-lanes.certificates.json
+```
+
+Expected geometry replay before labels, then accepted only if every family has
+passing evidence with no errors/refusals and all listed gains pass independent
+truth. No-evidence families or bad gains give `accepted:false` and exit 1;
+lock/geometry mismatch refuses before labels. Retain a failed certificate and
+lock. For an escalated c-value family on the retained population, for example:
+
+```sh
+"$MG" 8 env XREAD_TRUTH_JAVA=/private/tmp/xread-s0e/truth_java python3 tests/xread_tools/certify_families.py lock --frame "$FRAME/corpora.lock.json" --coverage "$FRAME/coverage" --base "$BASE" --candidate "$CANDIDATE" --seed 818 --full c-value --escalation-of "$LOCK_SHA256" --out /private/tmp/xread-s0e/fold-r1/all-lanes.full-c-value.lock.json
+```
+
+Expected `full:["c-value"]`, `escalation_of` equal to the retained first lock's
+sha256, and n=N for **every c-value stratum**, including every original sampled
+ID. Other families retain their original deterministic sample at the same seed.
+Record the new digest externally, then certify that lock with its own digest;
+full certification may still fail and must exit nonzero. This option does not
+prove retention of the prior artifacts; external custody remains the controller's.
+
+Current source snapshot, pre-change controls, receipts and hashes are under
+`/private/tmp/xread-s0e/fold-r1`; current local handoff is
+[S0E-HANDOFF.md](S0E-HANDOFF.md). The evidence repository's prior receipts and
+handoff remain historical until the controller copies these current files.
+Main fetch/integration and Git custody are routed to the controller because
+sandbox egress and `.git` writes are prohibited. No denial/retry was attempted.
+Actual corpus certification, S0f candidate reconciliation, controller review and
+the **full Rust workspace suite remain pending before merge to main**.
+
+### Controller dry-run regression repair (r1b)
+
+This addendum supersedes W1's earlier unknown-extent refusal and the dry-run
+output paths above. The rest of the r1 fold is retained, uncommitted, on the
+same assigned HEAD. The repair cap was **two implementation/verification rounds**;
+one implementation change and a second affected run adding failure-path coverage
+converged without extension or external review.
+
+| Defect | Disposition and evidence |
+|---|---|
+| **WRONG — file-wide refusal** | The supplied Redis/CPython controller receipts have valid initial ASTs but empty mapped/labels after constant compilation fails. The old arm filter treated *any* missing/foreign arm endpoint as a wildcard matching every token. Refusal now uses original-byte ranges and token locations within each affected arm subtree; missing enclosing ranges fall back to local descendants, never unrelated file tokens. Macro/foreign coordinates remain ineligible for original-byte truth. |
+| **WRONG — one invalid probe poisons other conditions** | A function-like macro expansion could yield the expression `serverAssert` or `assert` instead of its invocation, and legal `sizeof(n)` inside `n`'s initializer is out of scope before its declaration. These are probe failures, not invalid original code. A failed batch's AST supplies no truth; the helper retries each condition independently against pristine source with the same original TU, argv, cwd and VFS overlay. Only failed/unavailable conditions return explicit unknown (`None`) and lose their arm tokens. Successfully compiled runtime (`-1`) conditions retain arm geometry; independently resolved 0/1 conditions retain their constant truth. |
+
+The old helper evaluated only `ConditionalOperator`. That coverage is preserved.
+`ChooseExpr` and `_Generic` still use their original Clang AST values/selection,
+and sizeof/builtin unevaluated contexts retain their existing classifier paths;
+an unrelated failed probe does not disable them. An outer failed conditional
+also refuses tokens in nested arms inside it, because their evaluation depends
+on that outer condition. The exceptional whole-helper fallback likewise removes
+only conditional-arm subtrees. It never treats an unknown extent as file-wide.
+
+Receipts are in `/private/tmp/xread-s0e/fold-r1b`; original fold-r1 receipts,
+including both failed controller dry runs, remain intact. Six native/coordinate
+regressions were added first and failed on the current uncommitted r1 fold.
+After correcting the expected geometry to include the `++` token, the same six
+still failed against exact copied pre-repair modules in the same environment.
+Final pre-repair control: **10 failed / 22 deselected** (`red-final-control.txt`),
+including four additional partial/malformed/missing-result/OSError cases.
+Final affected suite: **63 passed** (`green-affected-final.txt`). Tests assert
+the exact lost geometry equals only failed arms, failed arms have no labels,
+independent dead arms are UNEVAL, runtime updates remain WRITE, and unrelated
+return tokens still map. C, C++ and forced C++ headers are covered.
+
+An intermediate misplaced test assertion was corrected without changing the
+implementation; its four failures are inadmissible test evidence, retained in
+`inadmissible-test-assertion.txt`. The short hypothesis/probe/result log and exact
+verification commands, totals and exclusions are in the current receipts and
+[VERIFICATION.md](VERIFICATION.md). Corpus reruns remain controller-owned.
+
+Current size: frame wrapper **109**, certificates **176**, original tests **229**,
+fold tests **258**, rules **11**, plus prior Java/Clang additions **10** and
+constant-helper net **70** (132 current minus 62 original): **863 inclusive**.
+This repair adds **114** over the earlier r1 size, **373** over Fold 0's 490,
+and **413** over the original 450-line budget. Largest S0e file: 258 weighted
+lines. No product source, frozen fixture, corpus or campaign lock was changed.
+
+Run these from `/Users/wesleyjinks/code/prism-818`, sequentially, inspecting each
+JSON and stopping on guard/custody refusal. Fresh output names preserve the
+failed receipts; output files are exclusive-create. The worker has **not** run
+these corpus commands:
+
+```sh
+MG="$HOME/prism-evidence/tools/memguard.sh"
+FRAME=/private/tmp/xread-s0c/fold2-controller
+mkdir -p /private/tmp/xread-s0e/fold-r1b
+"$MG" 8 python3 tests/xread_tools/certify_families.py dry-run --frame "$FRAME/corpora.lock.json" --coverage "$FRAME/coverage" --lane redis --seed 818 --out /private/tmp/xread-s0e/fold-r1b/redis-dry-ctl.json
+"$MG" 8 python3 tests/xread_tools/certify_families.py dry-run --frame "$FRAME/corpora.lock.json" --coverage "$FRAME/coverage" --lane cpython --seed 818 --out /private/tmp/xread-s0e/fold-r1b/cpython-dry-ctl.json
+```
+
+Expected Redis: **216 total / 199 eligible**, `src/geo.c`, `status:valid`, mapped
+near **2,864** and labels near **1,326**, minus only original-byte tokens/labels
+within arms of conditions whose truth remains unavailable. Expected CPython:
+**130 total / 115 eligible**, `Objects/clinic/enumobject.c.h`, `status:valid`,
+mapped near **298** and labels near **101**, with the same arm-only subtraction.
+These reference counts are controller-supplied pre-fold counts, **not measured
+post-repair totals**. Exact counts remain **UNVERIFIED** until these reruns.
+Both should retain unrelated mapped/labelled tokens. Inspect `constant_attempts`
+for each attempted condition set/argv/return code/diagnostics and
+`refused_conditions` for the remaining unknown IDs. A nonzero
+`constant_returncode` reports a failed attempt and can coexist with valid,
+partially retained file truth; it must not imply file-wide refusal.
+
+The all-lane lock/certify commands and other r1 dispositions above remain in
+force. Main fetch/integration and Git custody remain routed to the controller;
+the **full Rust workspace suite remains pending before merge to main**.
+
+Final repair verification: complete Python suites **1,065 passed / 8
+controller-driver skips**. The 101-fixture same-environment comparison has
+**0 invalid, 0 geometry losses, 0 base-frame label differences**. Eight fixtures
+report unavailable conditions but lose no mapped tokens; the sole legacy
+ESCAPE/READ difference remains inherited on the base control. No fixture was
+re-baselined. Exact commands, skips, sizes and custody are recorded in the
+current [VERIFICATION.md](VERIFICATION.md) repair receipt.

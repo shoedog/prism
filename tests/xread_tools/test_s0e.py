@@ -7,6 +7,10 @@ import pytest
 import corpus_manifest as m
 
 
+def certify(c,lock,lanes,coverage):
+    return c.certify(lock,lanes,coverage,lock_sha256=lock['sha256'])
+
+
 def fixture(tmp_path, suffix='.c', source='int f(int o) { int n=o; return n; }\n', parser=None):
     import frame_labeller as lab
     root=tmp_path/'source'; root.mkdir()
@@ -54,12 +58,12 @@ def test_lock_replay_certificates_gain_pin_unresolved_residual(tmp_path):
     assert lock == c.prepare(rows+[pin,unresolved],[lane],{'test':cov},19)
     assert lock['M']==1 and lock['algorithm']=='sha256-counter-rank-v1'
     lock=c.prepare(rows+[pin,unresolved,residual],[lane],{'test':cov},19)
-    out=c.certify(lock,[lane],{'test':cov})
+    out=certify(c,lock,[lane],{'test':cov})
     assert out['accepted'] and {r['disposition'] for r in out['ledger']} == {'certified','PIN','unresolved-frozen','rule-certified, unsampled'}
     assert out['groups'][0]['N']==1 and out['groups'][0]['excluded']==1
     assert out['ledger'][0]['baseline_contribution_ids']
     bad=copy.deepcopy(lock); bad['rows'][0]['premise']='made up'
-    with pytest.raises(ValueError): c.certify(bad,[lane],{'test':cov})
+    with pytest.raises(ValueError): certify(c,bad,[lane],{'test':cov})
     bad=copy.deepcopy(unresolved); bad['after']=None
     with pytest.raises(ValueError,match='frozen'): c.prepare([bad],[lane],{'test':cov},19)
 
@@ -73,9 +77,11 @@ def test_errors_escalate_without_replacement(tmp_path,failure):
     lock=c.prepare(rows[:1],[lane],{'test':cov},2)
     if failure=='invalid':
         (Path(lane['root'])/lane['files'][0]['path']).write_text('int broken( {')
-    out=c.certify(lock,[lane],{'test':cov})
+        with pytest.raises(ValueError,match='geometry'): certify(c,lock,[lane],{'test':cov})
+        return
+    out=certify(c,lock,[lane],{'test':cov})
     assert not out['accepted']
-    assert out['groups'][0]['gate'] == ('full-certification-required' if failure=='write' else 'unmet')
+    assert out['groups'][0]['gate'] == ('full-certification-required' if failure=='write' else 'no-labellable-evidence')
     assert out['groups'][0]['errors']==int(failure=='write')
     assert out['groups'][0]['successes']==0
 
@@ -117,7 +123,7 @@ def test_wrong_certificates_refuse(tmp_path,mutation):
     if mutation=='owner': r['key']['owner']=['function_definition',100,200,'wrong']
     if mutation=='replacement': r['after']=dict(r['before'],path='wrong')
     if mutation=='gain-path': r['after']['path']='wrong'
-    if mutation=='gain-path': assert not c.certify(c.prepare([r],[lane],{'test':cov},1),[lane],{'test':cov})['accepted']
+    if mutation=='gain-path': assert not certify(c,c.prepare([r],[lane],{'test':cov},1),[lane],{'test':cov})['accepted']
     else:
         with pytest.raises(ValueError): c.prepare([r],[lane],{'test':cov},1)
 
@@ -201,7 +207,7 @@ def test_sampled_pin_read_cannot_be_deleted(tmp_path):
     src='int f(int o,int *p) { int n=o; *p=o; return n; }\n'
     c,lane,cov,rows,item=inputs(tmp_path,src)
     row=item(src.index('*p=o')+1,'c-value')
-    out=c.certify(c.prepare([row],[lane],{'test':cov},3),[lane],{'test':cov})
+    out=certify(c,c.prepare([row],[lane],{'test':cov},3),[lane],{'test':cov})
     assert not out['accepted'] and out['groups'][0]['gate']=='full-certification-required'
 
 
@@ -212,7 +218,7 @@ def test_sampled_pin_read_cannot_be_deleted(tmp_path):
 def test_independent_update_builtin_gain(tmp_path,family,source,token,accepted):
     c,lane,cov,rows,item=inputs(tmp_path,source)
     gain=item(source.index(token),family,False)
-    out=c.certify(c.prepare([gain],[lane],{'test':cov},3),[lane],{'test':cov})
+    out=certify(c,c.prepare([gain],[lane],{'test':cov},3),[lane],{'test':cov})
     assert out['accepted']==accepted
 
 

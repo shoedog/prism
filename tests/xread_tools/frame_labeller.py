@@ -6,6 +6,7 @@ import subprocess
 from corpus_manifest import digest, sha
 from truth import dedupe, add_lines
 from truth_clang import CClassifier
+from truth_const import constant_conditions, refused_arm_ranges
 from truth_lex import lex_ranges
 from policy_context import facts
 
@@ -56,6 +57,9 @@ def inspect(lane, file, coverage, classify=False):
             if any(k in loc for k in ('spellingLoc','expansionLoc')):
                 for k in ('spellingLoc','expansionLoc'):
                     if k in loc: location(loc[k],False)
+                expansion=loc.get('expansionLoc',{})
+                if current==str(path) and 'offset' in expansion:
+                    return dict(constant_offset=expansion['offset'],constant_length=expansion.get('tokLen',0))
                 return {}
             current=loc.get('file',current)
             if not emit or current!=str(path) or 'offset' not in loc: return {}
@@ -69,7 +73,26 @@ def inspect(lane, file, coverage, classify=False):
         visit(tree)
         labels=[]
         if classify:
-            cl=CClassifier(src,str(path)); cl.run(tree.get('inner',[]),constant_values={})
+            try:
+                constants=constant_conditions(src,str(path),tree.get('inner',[]),argv=argv,cwd=lane['root'],receipt=receipt)
+            except (ValueError,OSError) as error:
+                # Keep unrelated truth, but no conditional-arm token may earn
+                # credit from an unsuccessful constant-evaluation compile.
+                conditional_ids=[]
+                def conditional_arms(n):
+                    if n.get('kind')=='ConditionalOperator':
+                        conditional_ids.append(n.get('id'))
+                    for ch in n.get('inner',[])+n.get('array_filler',[]): conditional_arms(ch)
+                conditional_arms(tree)
+                receipt['conditional_refusal']=str(error)
+                constants=dict.fromkeys(conditional_ids)
+            arms=refused_arm_ranges(tree,constants)
+            mapped=[r for r in mapped if not any(b<=r[0] and r[1]<=e for b,e in arms)]
+            failed=[ident for ident,value in constants.items() if value is None]
+            if failed:
+                receipt.setdefault('conditional_refusal','constant truth unavailable; only affected condition arms refused')
+                receipt['refused_conditions']=failed
+            cl=CClassifier(src,str(path)); cl.run(tree.get('inner',[]),constant_values=constants)
             labels=dedupe(cl.occs,lex_ranges(src))
             def contexts(n,stack):
                 stack=stack+[n]; kind=n.get('kind')
