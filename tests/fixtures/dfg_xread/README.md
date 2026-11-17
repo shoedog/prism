@@ -14,10 +14,10 @@ corpus parity, consumers) and 4 (wrong-design sensitivity) are separate.
 | layer | what | where | gating |
 |---|---|---|---|
 | 1 position rows | one row per marked token: cell key, main's span state (MEASURED), truth label (clang or the Java rule), policy lookup key; RED/GREEN/PIN/QUARANTINED are DERIVED | `positions.jsonl`, `policy.json`, `positions_expected.json`, Rust test `tests/ast/xread_positions_test.rs` | main span state, derived counts, policy completeness; the post-fix mode is wired and OFF (`#[ignore]`) |
-| 2 edge goldens | the complete `dfg-stats --edges` output with bytes, per fixture, on main | `goldens/`, `goldens.py` | any edge that moves |
-| 2 anchors | 41 hand-asserted edge assertions that cannot be re-blessed | `anchors.json` (32 rows), `anchors_issue.jsonl` (the issue's three effects, per language) | `verify_anchors.py` |
-| 2 edge rows | 335 marker-derived edge rows; every `expect` outside the anchors is a generated `expect_provisional` | `rows.jsonl`, `gen_rows.py`, `verify_rows.py` | on main every row is a measured fact; after a fix only anchors gate (`--strict-provisional` counts the rest) |
-| smoke | cache, downstream, parity, span observation | `verify_cache.py`, `verify_downstream.py`, `verify_parity.py`, `span_rows.jsonl` | as before |
+| 2 edge goldens | the complete `dfg-stats --edges` output with bytes, per fixture, on main | `goldens/`, `tests/xread_tools/goldens.py` | any edge that moves |
+| 2 anchors | 41 hand-asserted edge assertions that cannot be re-blessed | `anchors.json` (32 rows), `anchors_issue.jsonl` (the issue's three effects, per language) | `tests/xread_tools/verify_anchors.py` |
+| 2 edge rows | 335 marker-derived edge rows; every `expect` outside the anchors is a generated `expect_provisional` | `rows.jsonl`, `tests/xread_tools/gen_rows.py`, `tests/xread_tools/verify_rows.py` | on main every row is a measured fact; after a fix only anchors gate (`--strict-provisional` counts the rest) |
+| smoke | cache, downstream, parity, span observation | `tests/xread_tools/verify_cache.py`, `tests/xread_tools/verify_downstream.py`, `tests/xread_tools/verify_parity.py`, `span_rows.jsonl` | as before |
 
 ## Position rows, truth and policy
 

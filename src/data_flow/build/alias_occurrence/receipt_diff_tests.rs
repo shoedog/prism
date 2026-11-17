@@ -1,5 +1,7 @@
 //! Attributed receipt diff of the alias-twin policy over every Go, Rust, Python, C and C++ fixture of
-//! `tests/fixtures`: policy off (main's behaviour) against policy on, per file. Each changed
+//! `tests/fixtures` except the dedicated `dfg_xread` oracle subtree (covered by its edge goldens,
+//! rows, anchors and positions), alongside f-*, private-corpus and secbench exclusions. Compare
+//! policy off (main's behaviour) against policy on, per file. Each changed
 //! expectation is named by occurrence and attributed: a removed Def is an alias twin (another Def
 //! of a different path sits at the same bytes), a removed edge starts at a removed twin Def, and a
 //! changed label sits in an owner that lost a twin Def on or between its lines, or whose `Killed`
@@ -42,6 +44,7 @@ fn fixture_files(dir: &Path, out: &mut Vec<PathBuf>) {
             || name.starts_with("F-private")
             || name == "private-corpus"
             || name == "secbench"
+            || name == "dfg_xread"
         {
             continue;
         }
@@ -217,4 +220,17 @@ fn the_alias_twin_receipt_diff_over_the_fixture_tree_matches_the_golden() {
         let golden = std::fs::read_to_string(&golden_path).expect("golden diff is committed");
         assert_eq!(actual, golden, "attributed alias-twin diff changed");
     });
+}
+
+#[test]
+fn fixture_walk_excludes_xread_oracles_but_keeps_sibling_sources() {
+    let root = tempfile::tempdir().unwrap();
+    for dir in ["dfg_xread/nested", "secbench", "f-private", "ordinary"] {
+        std::fs::create_dir_all(root.path().join(dir)).unwrap();
+        std::fs::write(root.path().join(dir).join("control.c"), "int x;").unwrap();
+    }
+    std::fs::write(root.path().join("ordinary/ignored.java"), "class C {}").unwrap();
+    let mut files = Vec::new();
+    fixture_files(root.path(), &mut files);
+    assert_eq!(files, vec![root.path().join("ordinary/control.c")]);
 }

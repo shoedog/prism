@@ -14,26 +14,77 @@ tests/xread_tools/build_tools.sh "$PWD/target/debug/deps" /tmp/xread-s0a-tools
 python3 tests/xread_tools/gen_positions.py --bins /tmp/xread-s0a-tools --check
 python3 tests/xread_tools/gen_readme.py --check
 python3 tests/xread_tools/report_positions.py --disagreements
-TMPDIR=/tmp PYTHONDONTWRITEBYTECODE=1 XREAD_TRUTH_JAVA=/tmp/xread-s0a-tools/truth_java XREAD_SPAN_PROBE=/tmp/xread-s0a-tools/span_probe python3 -m pytest -q -p no:cacheprovider tests/fixtures tests/xread_tools
-python3 tests/xread_tools/inventory_expectations.py --plan /absolute/path/to/fix-design/PLAN.md --check
+TMPDIR=/tmp XREAD_TRUTH_JAVA=$HOME/prism-evidence/x-read-818-tools/k1truth_java XREAD_SPAN_PROBE=/tmp/xread-labeller/span_probe python3 -m pytest -q tests/xread_tools tests/fixtures
+python3 tests/xread_tools/inventory_expectations.py --check
+python3 tests/xread_tools/inventory_expectations.py --determinism
+python3 tests/xread_tools/inventory_expectations.py --emit /private/tmp/xread-full-inventory.json
 ```
 
-`report_positions.py` and `gen_rows.py` have no `--check` option. S0a compares report
-stdout, writes the summary only in a temporary data tree, and calls
+`report_positions.py` and `gen_rows.py` have no `--check` option. S0a compared report
+stdout, wrote the summary only in a temporary data tree, and called
 `gen_rows.generate()` without overwriting fixture data. See [S0A-REPORT.md](S0A-REPORT.md)
-and [VERIFICATION.md](VERIFICATION.md) for exact receipts and outstanding controller work.
+and fold verification (evidence repository `x-read-818/impl/s0a/fold1/VERIFICATION.md`) for receipts and
+outstanding controller checks. Original receipts live in the evidence repository
+at `x-read-818/impl/s0a/sol-evidence/`; new fold receipts live in `/private/tmp/xread-s0a-fold`.
 The data [README](../fixtures/dfg_xread/README.md) contains the other verifier commands.
 
-`expected_changes.json` is generated from source, with Appendix A used only for
-slice ownership. Each entry contains a source hash, selector, before/after assertion
-and certification requirement. `preserve` includes smoke and other-language controls;
-membership does not authorize a future expectation change. Runtime status is
-`UNVERIFIED` unless separately established by a named run. Generated inventory and
-evidence data are separate from the 250-line executable tooling budget.
+`expected_changes.json` is a frozen S0a lock: a source-hash table, non-`preserve`
+entries with bounded assertion excerpts, per-file preservation counts, selected
+explicit preservation controls and aggregate counts. All remaining assertions under
+the recorded selectors are implicitly `preserve`. The inventory is complete for
+PLAN's named selectors, direct collector callsites and the explicitly added deep
+initializer controls only. It is not a census of every C/C++/Java test. The known
+boundary is listed by path in [scope boundary](../../tests/xread_tools/SCOPE-BOUNDARY.md).
+Any failure outside the inventory requires same-environment base investigation;
+the full workspace failure set remains the net for those consumers.
 
-`receipt-population.patch` is an **unexecuted diagnostic-only source overlay** for a
-controller-owned disposable checkout. It records all internal attribution failures
-instead of stopping at the first, prints every nonempty receipt row, and retains the
-final golden assertion. It must never be merged or used to claim the original gate
-passes. Keep `PRISM_BLESS_ALIAS_TWIN_DIFF` unset. The patch has only been checked for
-applicability; controller compilation and full row attribution remain required.
+`slice_allocation.json` holds the 249 Appendix A allocations, generated once from
+PLAN with its SHA-256 recorded. Ordinary checks and emission need only repository
+inputs. CONTRACT entries were dropped; its reconciliation belongs to the evidence
+repository. `baseline_head` is the supplied pre-fold source anchor, not the identity
+of the subsequent amended commit; per-file hashes bind the actual folded bytes.
+Historical author paths inside assertion excerpts are normalized to `repo:`,
+`evidence:` or `host:` identifiers; original source bytes remain hash-bound and
+unchanged. Normalization is independent of this clone's absolute location.
+Creating the lock was an explicit S0a operation:
+
+```sh
+python3 tests/xread_tools/inventory_expectations.py --write-baseline --baseline-head "$(git rev-parse HEAD)"
+```
+
+`--check` reads the existing lock and compares its hashes with current files. It
+returns 1 on drift and prints JSON containing changed source paths/hashes, the
+recorded candidate assertion selectors in those files, and `unowned_changes` for
+files with no candidate owner. Missing files count as changes. Hashes are per file:
+a listed assertion is potentially affected, not proof its body changed or that an
+update is authorized. Preserve-only assertions stay covered by the default rule
+and per-file counts. The check never regenerates the lock or erases its baseline.
+Untracked scratch files are excluded from enumeration; explicit generator inputs
+are hash-bound even before the controller stages them.
+
+`--determinism` independently enumerates and compares the slim lock at S0a.
+`--emit` writes the full inventory, including preserved test bodies and row keys,
+only outside the checkout. Both require unchanged baseline sources. For full
+preservation selectors after a later slice edits sources, emit from the controller's
+saved S0a snapshot, not by regenerating the baseline on candidate sources.
+Membership never authorizes an expectation update. Runtime status stays
+`UNVERIFIED` unless a named run establishes that particular check.
+
+The alias-twin receipt walker excludes `dfg_xread` by name, alongside its existing
+private/benchmark exclusions. This permanently removes twin-policy receipt coverage
+for 107 source fixtures (55 C, 46 C++, two each Go/Rust/Python); Java was never selected
+by this walker. The oracle subtree retains its 134 edge goldens, 335 authored rows,
+anchors and 608 positions. Main's 112 receipt rows remain byte-identical, including
+the 60 C/C++ candidates for future per-row semantic attribution. No golden was blessed.
+W032's frozen edge/span/golden bytes remain historical controls; only its authored
+`:U:killed:PIN` assertion and new token `@60` belong to S4a's Killed-to-Exact candidate.
+
+`receipt-population.patch` is a diagnostic-only overlay, executed by the controller
+in a disposable checkout, never applied to this branch. The controller's evidence
+`x-read-818/impl/s0a/RECEIPT-POPULATION.md` records 161 original-layout versus 149
+relocated-layout rows, four identical internal attribution failures, and all 112 main
+rows byte-identical in both layouts. The remaining 37 extra rows are C/C++ oracle
+fixtures; that evidence note's Java wording is broader than the walker's language
+filter. The overlay's softened assertions are not a passing receipt gate. Keep
+`PRISM_BLESS_ALIAS_TWIN_DIFF` unset; controller Cargo verification of the exclusion
+is still required.
