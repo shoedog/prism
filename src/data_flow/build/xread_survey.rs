@@ -10,7 +10,7 @@ use crate::ast::PathSpan;
 use crate::languages::Language;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write;
+use std::io::{BufReader, BufWriter, Read, Write};
 use std::sync::{Mutex, OnceLock};
 
 struct Rec {
@@ -19,8 +19,12 @@ struct Rec {
     owner: Option<(usize, usize)>,
 }
 
+type OwnerSpans = BTreeMap<(usize, usize), Vec<PathSpan>>;
+type Replacements = BTreeMap<String, OwnerSpans>;
+
 struct Survey {
-    files: Option<Value>,
+    files: Option<String>,
+    prepared: Mutex<Replacements>,
     files_dump: Option<String>,
     replace: BTreeMap<String, Vec<Rec>>,
     drop: BTreeMap<String, BTreeSet<(usize, usize)>>,
@@ -45,7 +49,10 @@ fn parse_line(line: &str) -> Option<(String, Rec)> {
         v.get("file")?.as_str()?.to_string(),
         Rec {
             span: PathSpan {
-                path: AccessPath { base: path.get("base")?.as_str()?.to_string(), fields },
+                path: AccessPath {
+                    base: path.get("base")?.as_str()?.to_string(),
+                    fields,
+                },
                 line: num("line")?,
                 start_byte: num("start_byte")?,
                 end_byte: num("end_byte")?,
@@ -61,7 +68,7 @@ fn survey() -> Option<&'static Survey> {
         let spans = std::env::var("PRISM_XREAD_SURVEY_SPANS").ok();
         let dump = std::env::var("PRISM_XREAD_SURVEY_DUMP").ok();
         let env = |key| std::env::var_os(key).map(|s| s.into_string().expect("non-UTF8 survey variable"));
-        let files = env("PRISM_XREAD_SURVEY_FILES").map(|p| serde_json::from_slice(&std::fs::read(p).expect("survey file read")).expect("survey JSON/UTF8"));
+        let files = env("PRISM_XREAD_SURVEY_FILES");
         let files_dump = env("PRISM_XREAD_SURVEY_FILES_DUMP");
         if files.is_some() || files_dump.is_some() {
             assert!(spans.is_none() && dump.is_none() && std::env::var_os("PRISM_XREAD_SURVEY_MODE").is_none(), "v1 and legacy survey variables cannot mix");
@@ -74,7 +81,7 @@ fn survey() -> Option<&'static Survey> {
             Some("drop") => true,
             Some(other) => panic!("PRISM_XREAD_SURVEY_MODE must be replace or drop, got {other:?}"),
         };
-        let mut s = Survey { files, files_dump, replace: BTreeMap::new(), drop: BTreeMap::new(), dump: None };
+        let mut s = Survey { files, prepared: Mutex::new(BTreeMap::new()), files_dump, replace: BTreeMap::new(), drop: BTreeMap::new(), dump: None };
         if let Some(p) = spans {
             let text = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("PRISM_XREAD_SURVEY_SPANS {p}: {e}"));
             for (i, line) in text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty()) {
@@ -113,8 +120,13 @@ pub(super) fn apply(
     if !matches!(language, Language::C | Language::Cpp | Language::Java) {
         return;
     }
-    if let Some(doc) = &s.files {
-        replace(doc, file, owner_bytes, spans);
+    if s.files.is_some() {
+        replace(
+            &s.prepared.lock().expect("survey state lock"),
+            file,
+            owner_bytes,
+            spans,
+        );
         return;
     }
     if let Some(d) = &s.dump {
@@ -159,76 +171,340 @@ fn span_value(p: &crate::ast::ParsedFile, s: &PathSpan) -> Value {
     json!({"line":s.line,"start_byte":s.start_byte,"end_byte":s.end_byte,"path":s.path,
            "text":p.source.get(s.start_byte..s.end_byte).expect("invalid survey span bytes")})
 }
-fn inventory(files: &BTreeMap<String, &crate::ast::ParsedFile>, census: &crate::call_graph::c::macro_census::CMacroCensus) -> Value {
-    let mut shared = BTreeMap::new();
-    let inputs: Vec<_> = files.iter().map(|(f,p)| {
-        let key = (p.c_census_texts().map(|t| std::sync::Arc::as_ptr(t) as usize),
-                   p.c_census_lost().map(|t| std::sync::Arc::as_ptr(t) as usize));
-        let extra = shared.entry(key).or_insert_with(|| hash(&serde_json::to_vec(&json!([p.c_census_texts().map(|t| &**t),p.c_census_lost().map(|t| &**t)])).unwrap()));
-        json!([f,hash(p.source.as_bytes()),p.language,extra])
-    }).collect();
-    let census = hash(&serde_json::to_vec(&json!(["dfg-build-inputs-v1",inputs,census.digest()])).unwrap());
-    let records: Vec<_> = files.iter().filter(|(_,p)| matches!(p.language,Language::C|Language::Cpp|Language::Java)).map(|(f,p)| {
-        let mut nodes = vec![p.tree.root_node()];
-        let mut candidates = Vec::new();
-        while let Some(n) = nodes.pop() {
-            nodes.extend(n.named_children(&mut n.walk()));
-            if matches!(n.kind(),"identifier"|"field_identifier"|"field_expression"|"subscript_expression"|"field_access"|"array_access") {
-                for path in p.recorded_write_paths(n) { candidates.push(span_value(p,&PathSpan {
-                    path,line:n.start_position().row+1,start_byte:n.start_byte(),end_byte:n.end_byte()})); }
-            }
-        }
-        let owners: Vec<_> = p.all_functions().into_iter().filter_map(|n| {
-            let name = p.dfg_owner_name(&n)?;
-            let (a,b) = p.node_line_range(&n);
-            let spans: Vec<_> = p.assignment_lvalue_spans_on_lines(&n,&(a..=b).collect()).iter().map(|s| span_value(p,s)).collect();
-            let mut allowed: Vec<_> = candidates.iter().filter(|s| s["start_byte"].as_u64().unwrap() >= n.start_byte() as u64 && s["end_byte"].as_u64().unwrap() <= n.end_byte() as u64).cloned().chain(spans.iter().cloned()).collect();
-            allowed.sort_by_key(Value::to_string); allowed.dedup();
-            Some(json!({"owner":[n.start_byte(),n.end_byte(),name],"allowed":allowed,"spans":spans}))
-        }).collect();
-        json!({"file":f,"source_sha256":hash(p.source.as_bytes()),"language":p.language,
-            "grammar":env!("GRAMMAR_FINGERPRINT"),"census":census,"owners":owners})
-    }).collect();
-    json!({"schema":1,"mode":"replace-files","selected":records.iter().map(|r| &r["file"]).collect::<Vec<_>>(),"files":records})
-}
-fn validate(doc: &Value, base: &Value) {
-    let records = doc["files"].as_array().expect("files must be explicit");
-    let selected: Vec<_> = records.iter().map(|r| r["file"].as_str().expect("file path")).collect();
-    assert_eq!(selected.iter().collect::<BTreeSet<_>>().len(),selected.len(),"duplicate file");
-    assert_eq!(doc,&json!({"schema":1,"mode":"replace-files","selected":selected,"files":records}),"schema/mode/selection");
-    for r in records {
-        let mut expected = base["files"].as_array().unwrap().iter().find(|b| b["file"]==r["file"]).expect("unknown file").clone();
-        let owners = r["owners"].as_array().expect("complete owners required");
-        assert_eq!(owners.iter().map(|o| o["owner"].to_string()).collect::<BTreeSet<_>>().len(),owners.len(),"duplicate owner");
-        let canonical = expected["owners"].as_array_mut().unwrap();
-        assert_eq!(owners.len(),canonical.len(),"missing/extra owner");
-        for (owner,b) in owners.iter().zip(canonical) {
-            for span in owner["spans"].as_array().expect("explicit ordered spans") {
-                assert!(b["allowed"].as_array().unwrap().contains(span),"unknown owner/range/path/bytes");
-            }
-            b["spans"] = owner["spans"].clone();
-        }
-        assert_eq!(r,&expected,"stale identity or duplicate/conflicting/unknown owner");
+// Hash the identical v1 JSON bytes without copying census source texts or all input rows.
+struct HashWriter(sha2::Sha256);
+impl Write for HashWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        use sha2::Digest;
+        self.0.update(bytes);
+        Ok(bytes.len())
     }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+fn hash_json(value: &impl serde::Serialize) -> String {
+    use sha2::Digest;
+    let mut out = HashWriter(sha2::Sha256::new());
+    serde_json::to_writer(&mut out, value).unwrap();
+    format!("{:x}", out.0.finalize())
+}
+fn input_digest(
+    files: &BTreeMap<String, &crate::ast::ParsedFile>,
+    census: &crate::call_graph::c::macro_census::CMacroCensus,
+) -> String {
+    use sha2::Digest;
+    let mut shared = BTreeMap::new();
+    let mut out = HashWriter(sha2::Sha256::new());
+    out.write_all(b"[\"dfg-build-inputs-v1\",[").unwrap();
+    for (i, (f, p)) in files.iter().enumerate() {
+        if i > 0 {
+            out.write_all(b",").unwrap();
+        }
+        let key = (
+            p.c_census_texts()
+                .map(|t| std::sync::Arc::as_ptr(t) as usize),
+            p.c_census_lost()
+                .map(|t| std::sync::Arc::as_ptr(t) as usize),
+        );
+        let extra = shared.entry(key).or_insert_with(|| {
+            hash_json(&(
+                p.c_census_texts().map(|t| &**t),
+                p.c_census_lost().map(|t| &**t),
+            ))
+        });
+        serde_json::to_writer(
+            &mut out,
+            &json!([f, hash(p.source.as_bytes()), p.language, extra]),
+        )
+        .unwrap();
+    }
+    out.write_all(b"],").unwrap();
+    serde_json::to_writer(&mut out, &census.digest()).unwrap();
+    out.write_all(b"]").unwrap();
+    format!("{:x}", out.0.finalize())
+}
+fn file_inventory(f: &str, p: &crate::ast::ParsedFile, census: &str) -> Value {
+    let mut nodes = vec![p.tree.root_node()];
+    let mut candidates = Vec::new();
+    while let Some(n) = nodes.pop() {
+        nodes.extend(n.named_children(&mut n.walk()));
+        if matches!(
+            n.kind(),
+            "identifier"
+                | "field_identifier"
+                | "field_expression"
+                | "subscript_expression"
+                | "field_access"
+                | "array_access"
+        ) {
+            for path in p.recorded_write_paths(n) {
+                candidates.push(span_value(
+                    p,
+                    &PathSpan {
+                        path,
+                        line: n.start_position().row + 1,
+                        start_byte: n.start_byte(),
+                        end_byte: n.end_byte(),
+                    },
+                ));
+            }
+        }
+    }
+    candidates.sort_by_key(|s| s["start_byte"].as_u64().unwrap());
+    // Same producer pass set as file.rs: all_functions + dfg_owner_name, including
+    // both template passes, local/anonymous-class methods and empty-span owners.
+    // Never collapse by (name,line); the replacement seam addresses owner bytes.
+    let owners: Vec<_> = p
+        .all_functions()
+        .into_iter()
+        .filter_map(|n| {
+            let name = p.dfg_owner_name(&n)?;
+            let (a, b) = p.node_line_range(&n);
+            let spans: Vec<_> = p
+                .assignment_lvalue_spans_on_lines(&n, &(a..=b).collect())
+                .iter()
+                .map(|s| span_value(p, s))
+                .collect();
+            let lo = candidates
+                .partition_point(|s| s["start_byte"].as_u64().unwrap() < n.start_byte() as u64);
+            let hi = candidates
+                .partition_point(|s| s["start_byte"].as_u64().unwrap() <= n.end_byte() as u64);
+            let mut allowed: Vec<_> = candidates[lo..hi]
+                .iter()
+                .filter(|s| s["end_byte"].as_u64().unwrap() <= n.end_byte() as u64)
+                .cloned()
+                // The DFG seam's raw multiset is authoritative: retain keyword
+                // text and same-line ancestor spans even outside owner bytes.
+                // Only candidate gains above are kind/byte constrained.
+                .chain(spans.iter().cloned())
+                .collect();
+            allowed.sort_by_key(Value::to_string);
+            allowed.dedup();
+            Some(
+                json!({"owner":[n.start_byte(),n.end_byte(),name],"allowed":allowed,"spans":spans}),
+            )
+        })
+        .collect();
+    json!({"file":f,"source_sha256":hash(p.source.as_bytes()),"language":p.language,
+            "grammar":env!("GRAMMAR_FINGERPRINT"),"census":census,"owners":owners})
+}
+fn write_inventory(
+    out: &mut impl Write,
+    files: &BTreeMap<String, &crate::ast::ParsedFile>,
+    census: &str,
+) {
+    let selected: Vec<_> = files
+        .iter()
+        .filter(|(_, p)| matches!(p.language, Language::C | Language::Cpp | Language::Java))
+        .map(|(f, _)| f)
+        .collect();
+    out.write_all(b"{\"schema\":1,\"mode\":\"replace-files\",\"selected\":")
+        .unwrap();
+    serde_json::to_writer(&mut *out, &selected).unwrap();
+    out.write_all(b",\"files\":[").unwrap();
+    for (i, f) in selected.iter().enumerate() {
+        if i > 0 {
+            out.write_all(b",").unwrap();
+        }
+        serde_json::to_writer(&mut *out, &file_inventory(f, files[*f], census)).unwrap();
+    }
+    out.write_all(b"]}").unwrap();
+}
+fn validate_file(r: &Value, mut expected: Value) -> OwnerSpans {
+    let owners = r["owners"].as_array().expect("complete owners required");
+    assert_eq!(
+        owners
+            .iter()
+            .map(|o| o["owner"].to_string())
+            .collect::<BTreeSet<_>>()
+            .len(),
+        owners.len(),
+        "duplicate owner"
+    );
+    let canonical = expected["owners"].as_array_mut().unwrap();
+    assert_eq!(owners.len(), canonical.len(), "missing/extra owner");
+    let mut decoded = BTreeMap::new();
+    for (owner, b) in owners.iter().zip(canonical) {
+        let allowed: BTreeSet<_> = b["allowed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(Value::to_string)
+            .collect();
+        for span in owner["spans"].as_array().expect("explicit ordered spans") {
+            assert!(
+                allowed.contains(&span.to_string()),
+                "unknown owner/range/path/bytes"
+            );
+        }
+        b["spans"] = owner["spans"].clone();
+        let key = (
+            b["owner"][0].as_u64().unwrap() as usize,
+            b["owner"][1].as_u64().unwrap() as usize,
+        );
+        assert!(
+            decoded.insert(key, decode_spans(&owner["spans"])).is_none(),
+            "duplicate owner range"
+        );
+    }
+    assert_eq!(
+        r, &expected,
+        "stale identity or duplicate/conflicting/unknown owner"
+    );
+    decoded
 }
 fn decode_spans(spans: &Value) -> Vec<PathSpan> {
-    spans.as_array().unwrap().iter().map(|s| {
-        let mut rec = s.clone(); rec["file"] = json!("");
-        parse_line(&rec.to_string()).expect("validated span").1.span
-    }).collect()
+    spans
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| PathSpan {
+            path: serde_json::from_value(s["path"].clone()).expect("validated path"),
+            line: s["line"].as_u64().unwrap() as usize,
+            start_byte: s["start_byte"].as_u64().unwrap() as usize,
+            end_byte: s["end_byte"].as_u64().unwrap() as usize,
+        })
+        .collect()
 }
-fn replace(doc: &Value, file: &str, owner: (usize,usize), spans: &mut Vec<PathSpan>) {
-    if let Some(f) = doc["files"].as_array().unwrap().iter().find(|f| f["file"]==file) {
-        let o = f["owners"].as_array().unwrap().iter().find(|o| o["owner"][0]==owner.0 && o["owner"][1]==owner.1).expect("unknown owner");
-        *spans = decode_spans(&o["spans"]);
+fn replace(decoded: &Replacements, file: &str, owner: (usize, usize), spans: &mut Vec<PathSpan>) {
+    if let Some(owners) = decoded.get(file) {
+        *spans = owners.get(&owner).expect("unknown owner").clone();
     }
 }
-pub(super) fn prepare(files: &BTreeMap<String, &crate::ast::ParsedFile>, census: &crate::call_graph::c::macro_census::CMacroCensus) {
+
+// A serde seed consumes one array element before requesting the next. Only path strings and
+// decoded replacement spans survive a file; no whole intervention/catalogue Value is retained.
+struct FileRecords<'a, F> {
+    expected: &'a mut F,
+    decoded: &'a mut Replacements,
+    names: &'a mut Vec<String>,
+}
+impl<'de, F: FnMut(&str) -> Value> serde::de::DeserializeSeed<'de> for FileRecords<'_, F> {
+    type Value = ();
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+        d.deserialize_seq(self)
+    }
+}
+impl<'de, F: FnMut(&str) -> Value> serde::de::Visitor<'de> for FileRecords<'_, F> {
+    type Value = ();
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("file array")
+    }
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+        while let Some(record) = seq.next_element::<Value>()? {
+            let name = record["file"].as_str().expect("file path");
+            assert!(!self.decoded.contains_key(name), "duplicate file");
+            let spans = validate_file(&record, (self.expected)(name));
+            self.names.push(name.to_string());
+            self.decoded.insert(name.to_string(), spans);
+        }
+        Ok(())
+    }
+}
+struct Document<F>(F);
+impl<'de, F: FnMut(&str) -> Value> serde::de::Visitor<'de> for Document<F> {
+    type Value = Replacements;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("v1 intervention object")
+    }
+    fn visit_map<A: serde::de::MapAccess<'de>>(
+        mut self,
+        mut map: A,
+    ) -> Result<Replacements, A::Error> {
+        let mut seen = BTreeSet::new();
+        let mut decoded = BTreeMap::new();
+        let mut names = Vec::new();
+        let mut selected = None;
+        while let Some(key) = map.next_key::<String>()? {
+            assert!(seen.insert(key.clone()), "duplicate top-level field");
+            match key.as_str() {
+                "schema" => assert_eq!(map.next_value::<u64>()?, 1, "schema"),
+                "mode" => assert_eq!(map.next_value::<String>()?, "replace-files", "mode"),
+                "selected" => selected = Some(map.next_value::<Vec<String>>()?),
+                "files" => map.next_value_seed(FileRecords {
+                    expected: &mut self.0,
+                    decoded: &mut decoded,
+                    names: &mut names,
+                })?,
+                _ => panic!("unknown top-level field"),
+            }
+        }
+        assert_eq!(seen.len(), 4, "missing top-level field");
+        assert_eq!(
+            selected.expect("selected required"),
+            names,
+            "schema/mode/selection"
+        );
+        Ok(decoded)
+    }
+}
+fn read_intervention(input: impl Read, expected: impl FnMut(&str) -> Value) -> Replacements {
+    use serde::Deserializer;
+    let mut de = serde_json::Deserializer::from_reader(input);
+    let decoded = (&mut de)
+        .deserialize_map(Document(expected))
+        .expect("survey JSON/UTF8");
+    de.end().expect("trailing survey JSON");
+    decoded
+}
+
+struct Phase(&'static str, std::time::Instant);
+impl Phase {
+    fn new(name: &'static str) -> Self {
+        let phase = Self(name, std::time::Instant::now());
+        phase.log("begin");
+        phase
+    }
+    fn log(&self, event: &str) {
+        if std::env::var_os("XREAD_TIMING").is_some() {
+            eprintln!(
+                "xread-survey-phase {} {event} {:.3}s peak_rss_bytes={:?}",
+                self.0,
+                self.1.elapsed().as_secs_f64(),
+                crate::process_usage::ru_maxrss_bytes()
+            );
+        }
+    }
+}
+impl Drop for Phase {
+    fn drop(&mut self) {
+        self.log("end");
+    }
+}
+
+pub(super) fn prepare(
+    files: &BTreeMap<String, &crate::ast::ParsedFile>,
+    census: &crate::call_graph::c::macro_census::CMacroCensus,
+) {
     let Some(s) = survey() else { return };
-    if s.files.is_none() && s.files_dump.is_none() { return; }
-    let base = inventory(files,census);
-    if let Some(doc) = &s.files { validate(doc,&base); }
-    if let Some(path) = &s.files_dump { std::fs::write(path,serde_json::to_vec(&base).unwrap()).expect("survey dump write"); }
+    if s.files.is_none() && s.files_dump.is_none() {
+        return;
+    }
+    // Inventory is the outer workflow; dump/validate include their per-file construction.
+    let _inventory = Phase::new("inventory");
+    let digest = input_digest(files, census);
+    if let Some(path) = &s.files {
+        let _phase = Phase::new("validate");
+        let decoded = read_intervention(
+            BufReader::new(std::fs::File::open(path).expect("survey file read")),
+            |name| {
+                let p = files.get(name).expect("unknown file");
+                assert!(
+                    matches!(p.language, Language::C | Language::Cpp | Language::Java),
+                    "unknown file family"
+                );
+                file_inventory(name, p, &digest)
+            },
+        );
+        *s.prepared.lock().expect("survey state lock") = decoded;
+    }
+    if let Some(path) = &s.files_dump {
+        let _phase = Phase::new("dump");
+        let mut out = BufWriter::new(std::fs::File::create(path).expect("survey dump create"));
+        write_inventory(&mut out, files, &digest);
+        out.flush().expect("survey dump flush");
+    }
 }
 #[cfg(test)]
 #[path = "../../../tests/xread_tools/arm_tests.rs"]
