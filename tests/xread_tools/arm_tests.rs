@@ -506,3 +506,91 @@ fn xread_arm_streaming_population_and_io() {
     assert_eq!(serde_json::from_slice::<Value>(&dumped).unwrap(), empty);
     assert!(read_intervention(dumped.as_slice(), |_| unreachable!()).is_empty());
 }
+
+// Separate child processes keep OnceLock/env state out of the existing arm tests.
+#[test]
+fn xread_arm_global_fallback_child() {
+    let Some(root) = std::env::var_os("XREAD_FALLBACK_TEST_ROOT") else { return };
+    crate::build_pool::install(|| {
+        let repo = crate::repo_loader::load_repo(std::path::Path::new(&root)).unwrap();
+        let index = crate::navigation::NavigationIndex::build(&repo);
+        let result = json!({
+            "edges":crate::navigation::queries::dfg_edge_dump(index.cpg()),
+            "calls":crate::navigation::queries::call_stats(index.call_graph())
+        });
+        std::fs::write(std::env::var_os("XREAD_FALLBACK_TEST_OUT").unwrap(),
+            serde_json::to_vec(&result).unwrap()).unwrap();
+    });
+}
+
+#[test]
+fn xread_arm_global_fallback_identity_and_deletion() {
+    use std::path::PathBuf;
+    use std::process::Command;
+    let fixtures = PathBuf::from(std::env::var("XREAD_FIXTURE_ROOT").expect("XREAD_FIXTURE_ROOT"));
+    let temp = std::env::temp_dir().join(format!("xread-fallback-{}", std::process::id()));
+    std::fs::create_dir(&temp).unwrap();
+    for (language, file) in [("Go", "s184.go"), ("Rust", "s187.rs")] {
+        let dir = temp.join(language);
+        std::fs::create_dir(&dir).unwrap();
+        let root = dir.join("repo");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::copy(fixtures.join("parity").join(file), root.join(file)).unwrap();
+        for (name, text) in [
+            ("zlegacy.c", "int legacy_c(int x){int y=x;return y;}"),
+            ("zlegacy.cpp", "int legacy_cpp(int x){int y=x;return y;}"),
+            ("zlegacy.java", "class Legacy { int f(int x){int y=x;return y;} }"),
+        ] { std::fs::write(root.join(name), text).unwrap(); }
+        let run = |label: &str, extras: &[(&str, &std::path::Path)]| {
+            let output = dir.join(format!("{label}.json"));
+            let mut cmd = Command::new(std::env::current_exe().unwrap());
+            cmd.args(["--exact", "data_flow::build::xread_survey::tests::xread_arm_global_fallback_child",
+                "--nocapture", "--test-threads=1"]);
+            for (k, _) in std::env::vars_os() {
+                if k.to_string_lossy().starts_with("PRISM_XREAD_SURVEY_") { cmd.env_remove(k); }
+            }
+            cmd.env("XREAD_FALLBACK_TEST_ROOT", &root)
+                .env("XREAD_FALLBACK_TEST_OUT", &output).env("PRISM_EDGES_BYTES", "1");
+            for (k, v) in extras { cmd.env(k, v); }
+            let result = cmd.output().unwrap();
+            if label == "refused" {
+                assert!(!result.status.success());
+                assert!(String::from_utf8_lossy(&result.stderr).contains("unknown file family"));
+                return Vec::new();
+            }
+            assert!(result.status.success(), "{label}: {}", String::from_utf8_lossy(&result.stderr));
+            std::fs::read(output).unwrap()
+        };
+        let baseline = run("base", &[]);
+        let default_dump = dir.join("default-inventory.json");
+        assert_eq!(baseline, run("default", &[("PRISM_XREAD_SURVEY_FILES_DUMP", &default_dump)]));
+        let default: Value = serde_json::from_slice(&std::fs::read(default_dump).unwrap()).unwrap();
+        assert_eq!(default["selected"], json!(["zlegacy.c", "zlegacy.cpp", "zlegacy.java"]));
+        let dump = dir.join("inventory.json");
+        let on = std::path::Path::new("1");
+        assert_eq!(baseline, run("dump", &[("PRISM_XREAD_SURVEY_GLOBAL_FALLBACK", on),
+            ("PRISM_XREAD_SURVEY_FILES_DUMP", &dump)]));
+        let mut doc: Value = serde_json::from_slice(&std::fs::read(&dump).unwrap()).unwrap();
+        assert_eq!(doc["selected"], json!([file, "zlegacy.c", "zlegacy.cpp", "zlegacy.java"]));
+        for original in default["files"].as_array().unwrap() {
+            let opted = doc["files"].as_array().unwrap().iter().find(|f| f["file"] == original["file"]).unwrap();
+            assert_eq!(serde_json::to_vec(original).unwrap(), serde_json::to_vec(opted).unwrap());
+        }
+        assert_eq!(doc["files"][0]["language"], language);
+        assert!(doc["files"][0]["owners"].as_array().unwrap().iter()
+            .any(|o| !o["spans"].as_array().unwrap().is_empty()), "nonzero deletion premise");
+        assert_eq!(baseline, run("identity", &[("PRISM_XREAD_SURVEY_GLOBAL_FALLBACK", on),
+            ("PRISM_XREAD_SURVEY_FILES", &dump)]));
+        assert!(run("refused", &[("PRISM_XREAD_SURVEY_FILES", &dump)]).is_empty());
+        for owner in doc["files"][0]["owners"].as_array_mut().unwrap() { owner["spans"] = json!([]); }
+        let deletion = dir.join("deletion-spans.json");
+        std::fs::write(&deletion, serde_json::to_vec(&doc).unwrap()).unwrap();
+        let changed = run("deletion", &[("PRISM_XREAD_SURVEY_GLOBAL_FALLBACK", on),
+            ("PRISM_XREAD_SURVEY_FILES", &deletion)]);
+        let before: Value = serde_json::from_slice(&baseline).unwrap();
+        let after: Value = serde_json::from_slice(&changed).unwrap();
+        assert_ne!(before["edges"], after["edges"], "{language}: deletion must reach consumer");
+        assert_eq!(before["calls"], after["calls"], "span intervention cannot change call resolution");
+    }
+    std::fs::remove_dir_all(temp).unwrap();
+}

@@ -5,6 +5,7 @@
 //!   PRISM_XREAD_SURVEY_SPANS=<jsonl>  replace (default) or drop spans, see MODE
 //!   PRISM_XREAD_SURVEY_MODE=drop      the JSONL lists spans to REMOVE from main's set, by (file, start, end)
 //!   PRISM_XREAD_SURVEY_DUMP=<jsonl>   write main's set for every C/C++/Java owner (truncates the file)
+//!   PRISM_XREAD_SURVEY_GLOBAL_FALLBACK=1 opt Go/Rust into S0h intervention tooling
 use crate::access_path::AccessPath;
 use crate::ast::PathSpan;
 use crate::languages::Language;
@@ -107,8 +108,16 @@ pub(crate) fn active() -> bool {
     survey().is_some()
 }
 
+// S0h global-fallback is an explicit acceptance-tooling intervention. Default
+// inventories and all existing C/Cpp/Java records keep their original bytes.
+fn intervention_family(language: Language) -> bool {
+    matches!(language, Language::C | Language::Cpp | Language::Java)
+        || (matches!(language, Language::Go | Language::Rust)
+            && std::env::var("PRISM_XREAD_SURVEY_GLOBAL_FALLBACK").as_deref() == Ok("1"))
+}
+
 /// Called right after main's span set for one owner. `owner_bytes` is the owner node's byte range,
-/// `lines` its inclusive line range. Identity (and a no-op) when the survey is off or the file is not C/C++/Java.
+/// `lines` its inclusive line range. Go/Rust require the global-fallback opt-in.
 pub(super) fn apply(
     file: &str,
     language: Language,
@@ -117,7 +126,7 @@ pub(super) fn apply(
     spans: &mut Vec<PathSpan>,
 ) {
     let Some(s) = survey() else { return };
-    if !matches!(language, Language::C | Language::Cpp | Language::Java) {
+    if !intervention_family(language) {
         return;
     }
     if s.files.is_some() {
@@ -296,7 +305,7 @@ fn write_inventory(
 ) {
     let selected: Vec<_> = files
         .iter()
-        .filter(|(_, p)| matches!(p.language, Language::C | Language::Cpp | Language::Java))
+        .filter(|(_, p)| intervention_family(p.language))
         .map(|(f, _)| f)
         .collect();
     out.write_all(b"{\"schema\":1,\"mode\":\"replace-files\",\"selected\":")
@@ -491,7 +500,7 @@ pub(super) fn prepare(
             |name| {
                 let p = files.get(name).expect("unknown file");
                 assert!(
-                    matches!(p.language, Language::C | Language::Cpp | Language::Java),
+                    intervention_family(p.language),
                     "unknown file family"
                 );
                 file_inventory(name, p, &digest)
