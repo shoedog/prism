@@ -1,0 +1,243 @@
+{
+  "schema": 1,
+  "oracle": "tests/xread_tools/verdict.py",
+  "product": "src/ast/assignments.rs",
+  "inputs": {
+    "tests/fixtures/dfg_xread/c/m075_gnu_attribute_decl.c": "6445512e1a9ef13fc5417304827adc74d2a6d82d9b38e6ce117594dc0588378a",
+    "tests/fixtures/dfg_xread/c/p02_deref_address_of.c": "1767cf88752db39437dcafbec276acd4d50cad9f488ee3adcaed4f9fa6a8bada",
+    "tests/fixtures/dfg_xread/c/p14_sizeof_operand_twin.c": "63b42d2f009e7ee001d4650dc1b49df635b9eb718d430628802508fdc61b49e5",
+    "tests/fixtures/dfg_xread/c/t04_writes.c": "9b57d78abcf07564a61ec099d4914daac94bf5cd60fd3297b7c0f2440e72d70f",
+    "tests/fixtures/dfg_xread/cpp/p18_attributed_declarator.cpp": "744c2a49e3838d928ecb5c5940c081082caf240ac87a5685c2ade0c3b1e84510",
+    "tests/fixtures/dfg_xread/cpp/p33_call_shaped_targets.cpp": "36c216f59a6f5b340cbd593a1b801bf3dbb4beb5e97eb5ae0306cdef61787af8",
+    "tests/fixtures/dfg_xread/cpp/s02_scope.cpp": "13451623d16a62ce6574d70e0e751a4aec614c86dadafee81ac3bc16cdead04f",
+    "tests/fixtures/dfg_xread/cpp/w35_reference_returning_call_target.cpp": "85bab8526b05fe78dfdbc856c7d3383e8d49518aa87c95c67d5a74ff361ef60f",
+    "tests/fixtures/dfg_xread/java/p22_pattern_variable.java": "e0d3f3f463137816a88ea07b59505e07bb401c5542f11a9ba4a54651de10f1f7",
+    "tests/fixtures/dfg_xread/java/p37_for_init_later_declarator.java": "307d00e729c6049705b7c3be96b89d7196f6fb92a88b0925504c690c2bec33d6",
+    "tests/fixtures/dfg_xread/java/w53_read_before_standalone_update.java": "b5e8e45f1b59927647b3a8ef03ce46139943db6140e756338bf6e4377a0b2a2c",
+    "tests/fixtures/dfg_xread/parity/s184.go": "9ade66334a19f900d39c89f6f60a1736df9c6f6fe427584cbbaad60b4ee2172f",
+    "tests/fixtures/dfg_xread/parity/s187.rs": "cfdacac712133dab8f26ba6d5221e2b46238f04d1f0d80ad6c62e0911db54b77",
+    "tests/fixtures/dfg_xread/policy.json": "37be5fc0943ce1d1760b98eff5acce5ca10847fdbf5be85604b9c11137aaa72d",
+    "tests/fixtures/dfg_xread/positions.jsonl": "bb5e52424f553b46e367c5c76432387562a511864e8d4b6c7eb89fccb61b0e2d",
+    "tests/xread_tools/positions_baseline.json": "10ff09968b1cbd1117214238a7414546837deea7d10d70114abbad584d07911f",
+    "tests/xread_tools/s0h_local_class.cpp": "13aaf82b8d16c1d8d3b9c7a563b0b524406f996bd5dc273aa04db62151620b3e",
+    "tests/xread_tools/verdict.py": "786180d4156476053c68d913b93ab561be6c9010606f9bb7da077328d027af1e"
+  },
+  "witnesses": {
+    "c/t04_writes@53": {"source": "tests/fixtures/dfg_xread/c/t04_writes.c", "control": [[53, 54, "o", 2, "o"]], "pin": false, "addition": [[53, 54, "o", 2, "o"]]},
+    "java/p22_pattern_variable@244": {"source": "tests/fixtures/dfg_xread/java/p22_pattern_variable.java", "control": [[244, 245, "s", 7, "s"]], "pin": false, "addition": [[244, 245, "s", 7, "s"]]},
+    "c/m075_gnu_attribute_decl@56": {"source": "tests/fixtures/dfg_xread/c/m075_gnu_attribute_decl.c", "control": [], "pin": false, "addition": [[56, 62, "unused", 3, "unused"]]},
+    "java/p37_for_init_later_declarator@129": {"source": "tests/fixtures/dfg_xread/java/p37_for_init_later_declarator.java", "control": [[129, 130, "n", 5, "n"]], "pin": false, "addition": [[129, 130, "n", 5, "n"]]},
+    "cpp/p18_attributed_declarator@71": {"source": "tests/fixtures/dfg_xread/cpp/p18_attributed_declarator.cpp", "control": [[71, 72, "n", 3, "n"]], "pin": false, "addition": [[71, 72, "n", 3, "n"]]},
+    "cpp/s02_scope@206": {"source": "tests/fixtures/dfg_xread/cpp/s02_scope.cpp", "control": [], "pin": false, "addition": [[206, 207, "o", 10, "o"]]},
+    "c/p14_sizeof_operand_twin@120": {"source": "tests/fixtures/dfg_xread/c/p14_sizeof_operand_twin.c", "control": [[120, 121, "p", 5, "p"]], "pin": false, "addition": [[120, 121, "p", 5, "p"]]},
+    "c/p14_sizeof_operand_twin@139": {"source": "tests/fixtures/dfg_xread/c/p14_sizeof_operand_twin.c", "control": [], "pin": false, "addition": [[139, 140, "p", 5, "p"]]},
+    "cpp/p33_call_shaped_targets@206": {"source": "tests/fixtures/dfg_xread/cpp/p33_call_shaped_targets.cpp", "control": [[206, 209, "get", 7, "get"]], "pin": true, "addition": [[206, 209, "get", 7, "get"]]},
+    "java/w53_read_before_standalone_update@124": {"source": "tests/fixtures/dfg_xread/java/w53_read_before_standalone_update.java", "row": {"id": "java/w53_read_before_standalone_update@124", "kind": "token", "fixture": "java/w53_read_before_standalone_update", "lang": "java", "start": 124, "end": 125, "text": "o", "line": 5, "truth": "WRITE", "policy_key": "WRITE|update-standalone|form=plain-update:other", "main": {"state": "none", "paths": []}}, "pin": true, "control": [], "addition": [[124, 125, "o", 5, "o"]]},
+    "s0h/local-class@54": {"source": "tests/xread_tools/s0h_local_class.cpp", "row": {"id": "s0h/local-class@54", "kind": "token", "fixture": "s0h/local-class", "lang": "cpp", "start": 54, "end": 55, "text": "x", "line": 1, "truth": "WRITE", "policy_key": "WRITE|decl-name", "main": {"state": "exact", "paths": ["x"]}}, "pin": false, "control": [[54, 55, "x", 1, "x"]], "addition": []},
+    "c/m075_gnu_attribute_decl@39": {"source": "tests/fixtures/dfg_xread/c/m075_gnu_attribute_decl.c", "control": [[39, 40, "n", 3, "n"]], "pin": false, "addition": [[39, 40, "n", 3, "n"]]},
+    "cpp/w35_reference_returning_call_target@79": {"source": "tests/fixtures/dfg_xread/cpp/w35_reference_returning_call_target.cpp", "control": [[79, 81, "at", 3, "at"]], "pin": true, "addition": [[79, 81, "at", 3, "at"]]},
+    "c/p02_deref_address_of@86": {"source": "tests/fixtures/dfg_xread/c/p02_deref_address_of.c", "control": [[86, 87, "o", 4, "o"]], "pin": true, "addition": [[86, 87, "o", 4, "o"]]}
+  },
+  "native": {
+    "parity:Go:fallback": {"source": "tests/fixtures/dfg_xread/parity/s184.go", "language": "Go"},
+    "parity:Rust:fallback": {"source": "tests/fixtures/dfg_xread/parity/s187.rs", "language": "Rust"}
+  },
+  "variants": [
+  {
+    "id": "correct-control",
+    "layer": "row-verifier",
+    "producer": "s0b",
+    "mutation": "identity",
+    "select": [
+      "c/t04_writes@53",
+      "java/p22_pattern_variable@244",
+      "c/m075_gnu_attribute_decl@56",
+      "java/p37_for_init_later_declarator@129",
+      "cpp/p18_attributed_declarator@71",
+      "cpp/s02_scope@206",
+      "c/p14_sizeof_operand_twin@120",
+      "c/p14_sizeof_operand_twin@139",
+      "cpp/p33_call_shaped_targets@206",
+      "java/w53_read_before_standalone_update@124",
+      "s0h/local-class@54",
+      "c/m075_gnu_attribute_decl@39",
+      "cpp/w35_reference_returning_call_target@79",
+      "c/p02_deref_address_of@86",
+      "certificate:independent-oracle",
+      "manifest:complete-owners"
+    ],
+    "expected": {}
+  },
+  {
+    "id": "name-only",
+    "layer": "row-verifier",
+    "producer": "s0b",
+    "mutation": "drop",
+    "select": [
+      "c/t04_writes@53",
+      "java/p22_pattern_variable@244"
+    ],
+    "expected": {
+      "c/t04_writes@53": "defined",
+      "java/p22_pattern_variable@244": "defined"
+    }
+  },
+  {
+    "id": "d1-only",
+    "layer": "row-verifier",
+    "producer": "s0b",
+    "mutation": "baseline",
+    "select": [
+      "c/m075_gnu_attribute_decl@56",
+      "java/p37_for_init_later_declarator@129",
+      "cpp/p18_attributed_declarator@71"
+    ],
+    "expected": {
+      "c/m075_gnu_attribute_decl@56": "no-span",
+      "java/p37_for_init_later_declarator@129": "defined",
+      "cpp/p18_attributed_declarator@71": "defined"
+    }
+  },
+  {
+    "id": "target-descendants",
+    "layer": "row-verifier",
+    "producer": "s0b",
+    "mutation": "add",
+    "select": [
+      "cpp/s02_scope@206"
+    ],
+    "expected": {
+      "cpp/s02_scope@206": "no-span"
+    }
+  },
+  {
+    "id": "retain-mask",
+    "layer": "row-verifier",
+    "producer": "s0b",
+    "mutation": "drop",
+    "select": [
+      "c/p14_sizeof_operand_twin@120"
+    ],
+    "expected": {
+      "c/p14_sizeof_operand_twin@120": "defined"
+    }
+  },
+  {
+    "id": "remove-masks",
+    "layer": "row-verifier",
+    "producer": "s0b",
+    "mutation": "add",
+    "select": [
+      "c/p14_sizeof_operand_twin@139"
+    ],
+    "expected": {
+      "c/p14_sizeof_operand_twin@139": "no-span"
+    }
+  },
+  {
+    "id": "global-fallback",
+    "layer": "consumer",
+    "producer": "s0g",
+    "intervention": "survey-global-fallback",
+    "checker": "consumer_parity.byte_parity",
+    "mutation": "drop",
+    "select": [
+      "parity:Go:fallback",
+      "parity:Rust:fallback"
+    ],
+    "expected": {
+      "parity:Go:fallback": "byte parity edges.jsonl",
+      "parity:Rust:fallback": "byte parity edges.jsonl"
+    }
+  },
+  {
+    "id": "callees-nonstorage",
+    "layer": "row-verifier",
+    "producer": "s0b",
+    "mutation": "drop",
+    "select": [
+      "cpp/p33_call_shaped_targets@206"
+    ],
+    "expected": {
+      "cpp/p33_call_shaped_targets@206": "PIN-identity"
+    }
+  },
+  {
+    "id": "every-update",
+    "layer": "row-verifier",
+    "producer": "s0b",
+    "mutation": "add",
+    "select": [
+      "java/w53_read_before_standalone_update@124"
+    ],
+    "expected": {
+      "java/w53_read_before_standalone_update@124": "PIN-identity"
+    }
+  },
+  {
+    "id": "unevaluated-ancestor",
+    "layer": "row-verifier",
+    "producer": "s0b",
+    "mutation": "drop",
+    "select": [
+      "s0h/local-class@54"
+    ],
+    "expected": {
+      "s0h/local-class@54": "defined"
+    }
+  },
+  {
+    "id": "wrong-path",
+    "layer": "row-verifier",
+    "producer": "s0b",
+    "mutation": "path",
+    "select": [
+      "c/m075_gnu_attribute_decl@39"
+    ],
+    "expected": {
+      "c/m075_gnu_attribute_decl@39": "defined"
+    }
+  },
+  {
+    "id": "pin-geometry",
+    "layer": "row-verifier",
+    "producer": "s0b",
+    "mutation": {
+      "cpp/w35_reference_returning_call_target@79": "path",
+      "c/p02_deref_address_of@86": "range"
+    },
+    "select": [
+      "cpp/w35_reference_returning_call_target@79",
+      "c/p02_deref_address_of@86"
+    ],
+    "expected": {
+      "cpp/w35_reference_returning_call_target@79": "PIN-identity",
+      "c/p02_deref_address_of@86": "PIN-identity"
+    }
+  },
+  {
+    "id": "shared-oracle",
+    "layer": "certificate",
+    "producer": "s0e",
+    "mutation": "oracle-to-product",
+    "select": [
+      "certificate:independent-oracle"
+    ],
+    "expected": {
+      "certificate:independent-oracle": "shared-oracle"
+    }
+  },
+  {
+    "id": "incomplete-owners",
+    "layer": "comparator",
+    "producer": "s0f",
+    "mutation": "omit-empty-owner",
+    "select": [
+      "manifest:complete-owners"
+    ],
+    "expected": {
+      "manifest:complete-owners": "incomplete/unknown arm owner identity"
+    }
+  }
+]
+}
