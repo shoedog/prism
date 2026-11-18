@@ -123,3 +123,31 @@ def test_unrelated_ignored_with_reason_is_admissible():
     assert dict((t['name'],t['result']) for t in result['tests'])['external']=='ignored'
     controlled=text.replace('test negative ... ok','test negative ... ignored, reason').replace('2 passed; 0 failed; 1 ignored','1 passed; 0 failed; 2 ignored')
     assert assess(controlled,0,['witness','negative'])['status']=='INADMISSIBLE'
+
+
+@pytest.mark.parametrize('repeat',[False,True])
+def test_parity_refuses_identical_drivers_outside_repeatability_control(tmp_path,monkeypatch,repeat):
+    import consumer_parity as p
+    lanes=[dict(lane=n,files=[dict(language='Tsx')]) for n in sorted(p.LANES)]
+    monkeypatch.setattr(p,'read',lambda path:dict(lanes=lanes))
+    monkeypatch.setattr(p,'read_fixture_rows',lambda:(_ for _ in ()).throw(RuntimeError('reached fixtures')))
+    driver=tmp_path/'driver';driver.write_bytes(b'same');prism=tmp_path/'prism';prism.write_bytes(b'p')
+    frame=tmp_path/'frame';frame.write_text('{}')
+    argv=['parity','--manifest',str(frame),'--base-driver',str(driver),'--candidate-driver',str(driver),'--prism',str(prism),'--out',str(tmp_path/'out')]
+    monkeypatch.setattr(sys,'argv',argv+(['--repeatability-control'] if repeat else []))
+    if repeat:
+        with pytest.raises(RuntimeError,match='reached fixtures'):p.main()
+        assert json.loads((tmp_path/'out/inputs.json').read_text())['mode']=='repeatability-control'
+    else:
+        with pytest.raises(ValueError,match='identical base/candidate'):p.main()
+        assert not (tmp_path/'out/inputs.json').exists()
+
+
+@pytest.mark.parametrize('count',[1,2])
+def test_runner_enforces_expected_test_count(tmp_path,monkeypatch,count):
+    import run_consumers as r
+    names=('witness','negative','extra')[:count+1]
+    monkeypatch.setattr(r.subprocess,'run',lambda argv,**kw:SimpleNamespace(stdout=output(names),stderr='',returncode=0))
+    row=dict(id='one',commands=[dict(argv=['cargo','test','--test','ast','witness'],witnesses=['witness'],negative_controls=['negative'],expected_tests=2)])
+    result=r.run_row(row,tmp_path,{},tmp_path/'receipts')
+    assert result['status']==('PASS' if count==1 else 'INADMISSIBLE')

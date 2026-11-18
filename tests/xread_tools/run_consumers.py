@@ -8,6 +8,8 @@ import re
 import subprocess
 
 HERE=Path(__file__).resolve().parent
+# Row PASS covers only the cargo commands; these gates run separately and must be reported beside it.
+SUPPLEMENTAL=['verify_cache.py','consumer_parity.py','consumer_interventions.py','verify_downstream.py (T073)']
 
 
 def assess(output,code,required):
@@ -34,6 +36,7 @@ def run_row(row,checkout,binaries,out):
         proc=subprocess.run(actual,cwd=checkout,stdin=subprocess.DEVNULL,capture_output=True,text=True,env=dict(env,CARGO_TERM_COLOR='never'))
         (out/f'{i}.stdout').write_text(proc.stdout);(out/f'{i}.stderr').write_text(proc.stderr)
         result=assess(proc.stdout,proc.returncode,command['witnesses']+command['negative_controls'])
+        if 'expected_tests' in command and sum(result['totals'].values())!=command['expected_tests']:result.update(status='INADMISSIBLE',error=f"selected {sum(result['totals'].values())} tests, expected {command['expected_tests']}")
         result.update(argv=actual,requested_argv=argv,binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest() if binary else None)
         results.append(result)
     return dict(id=row['id'],status='PASS' if all(r['status']=='PASS' for r in results) and results else 'INADMISSIBLE' if any(r['status']=='INADMISSIBLE' for r in results) or not results else 'FAIL',commands=results)
@@ -48,7 +51,7 @@ def main():
     selected=[r for r in matrix if not a.row or r['id'] in a.row]
     if not selected or (a.row and set(a.row)!={r['id'] for r in selected}):p.error('empty/unknown row selection')
     a.out.mkdir(parents=True,exist_ok=False)
-    (a.out/'run.json').write_text(json.dumps(dict(checkout=str(a.checkout.resolve(strict=True)),matrix=str(a.matrix.resolve()),matrix_sha256=hashlib.sha256(a.matrix.read_bytes()).hexdigest()),indent=2)+'\n')
+    (a.out/'run.json').write_text(json.dumps(dict(checkout=str(a.checkout.resolve(strict=True)),matrix=str(a.matrix.resolve()),matrix_sha256=hashlib.sha256(a.matrix.read_bytes()).hexdigest(),row_pass_excludes=SUPPLEMENTAL),indent=2)+'\n')
     binaries=json.loads(a.binaries.read_text()) if a.binaries else {}
     results=[]
     for row in selected:

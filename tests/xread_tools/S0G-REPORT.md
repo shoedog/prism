@@ -1,4 +1,18 @@
-# S0g consumer matrix — controller fold 1, native recheck pending
+# S0g consumer matrix
+
+## Review round 1 fold (controller) — supersedes the header below
+
+Committed at 5a69c3ea after the controller recheck (release build, build-override opt-level=3; receipts /private/tmp/xread-s0g/fold1-ctrl): cargo fmt pass; witnesses dispatch 1, exact 1, cross-owner 1, reasoning 1, nav 2, MCP 1 pass; all 8 matrix rows PASS; parity 14 fixtures PASS and the five corpora 0 changes; verify_cache T072/W054 PASS; C/Cpp/Java interventions PASS. The controller fixed the runner's test-line regex, which rejected cargo's `ignored, <reason>` form and made rd_same_line_caps INADMISSIBLE.
+
+Sonnet round 1 (impl/s0g/review-r1-sonnet.md): APPROVE WITH CHANGES, no WRONG. Folded:
+- F1: `consumer_parity.py` refuses identical base/candidate driver hashes unless `--repeatability-control` (S0g's own run only); the mode is recorded in inputs.json and summary.json. Product slices must pass independently built drivers.
+- F2: the Java consumer_baseline intervention prerequisite is owned by `S3a/S3b` (S3a gains, S3b removes); counts updated.
+- F3: `expected_tests` is enforced: a command whose selected test count differs is INADMISSIBLE.
+- F4: run.json records `row_pass_excludes` (verify_cache, consumer_parity, consumer_interventions, verify_downstream T073): row PASS covers only the cargo commands, and those gates are reported beside it.
+- Java note added to the exact_call_cross_owner matrix row (zero argument edges pinned; no #818 slice owns Java formal parameters).
+Recorded, not folded (IMMATERIAL): default-client MCP shape for C/Cpp/Java is untested (only Python goldens); several witnesses assert edge presence, not exact counts; xread_dispatch_parity's frozen copy shares today's helpers (consumer_parity's frozen rows are the byte guard); test-binary hashes are not tied to HEAD.
+
+## Fold 1 record (worker; native recheck since done above)
 
 Checkout `/Users/wesleyjinks/code/prism-818`, branch `fix/818-x-read`, HEAD **`8bc76121d9401e5b1173384f9108fcb10f4e2940`** (S0f committed; S0g remains dirty). This fold changes only the two failing test witnesses, formatting in the eight controller-listed test files, and this report. No product behavior, S0f file, matrix admission rule, frozen baseline or expected-change allowance was changed. No Cargo/Prism execution, Git writes, fetch/integration, network or delegation here. Existing **two-round cap** retained: controller fold 1, no review dispatched.
 

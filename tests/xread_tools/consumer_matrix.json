@@ -157,7 +157,8 @@
           ],
           "expected_tests": 1
         }
-      ]
+      ],
+      "note": "Java pins zero f->g argument edges today (Java formal parameters unsupported: parameter_slots returns None, formal_parameter not extracted); no #818 slice owns adding them, so any gain fails this witness and must be attributed."
     },
     {
       "id": "taint_slicing",
