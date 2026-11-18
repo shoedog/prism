@@ -87,6 +87,27 @@ fn macro_population(p: &ParsedFile, c: &CMacroCensus) -> Vec<Value> {
     out.sort_by_cached_key(Value::to_string);
     out
 }
+fn family_manifest_hashes(hashes: &BTreeMap<String,String>, family: &[Language]) -> BTreeMap<String,String> {
+    // Manifest consumers are Rust/Go/JS and C census; Java has no manifest inputs.
+    hashes.iter().filter(|(k,_)| family.contains(&Language::C) && k.starts_with("c-census:"))
+        .map(|(k,v)|(k.clone(),v.clone())).collect()
+}
+fn scope_inputs(repo: &repo_loader::LoadedRepo, family: &[Language], lane: &Value, census: &CMacroCensus) -> Value {
+    let inputs: Vec<_>=repo.files.iter().filter(|(_,p)|family.contains(&p.language))
+        .map(|(path,p)|json!([path,hash(p.source.as_bytes()),p.language])).collect();
+    let c_family=family.contains(&Language::C);
+    let texts=if c_family {repo_loader::c_census_input_texts(&repo.files)} else {None};
+    let texts: Vec<_>=texts.iter().flat_map(|m|m.iter()).map(|(p,t)|json!([p,hash(t.as_bytes())])).collect();
+    let manifests=family_manifest_hashes(&repo.manifest_hashes,family);
+    let excluded: Vec<_>=repo.manifest_hashes.keys().filter(|k|!manifests.contains_key(*k)).collect();
+    let scope=hash(&serde_json::to_vec(&json!([inputs,texts,manifests,lane["census_rule"]])).unwrap());
+    let macros=if c_family {census.digest()} else {CMacroCensus::from_files(&BTreeMap::new()).digest()};
+    json!({"census_digest":[scope,macros],"include_texts":texts,
+        "manifest_hashes":repo.manifest_hashes,"excluded_manifest_entries":excluded})
+}
+fn driver_hash() -> String {
+    hash(concat!(include_str!("corpus_driver.rs"),include_str!("layer_observer.rs"),include_str!("selective_loader.rs")).as_bytes())
+}
 fn observe() {
     let probe=std::env::args().nth(1).as_deref()==Some("timing-probe");
     let mut phase=std::time::Instant::now();
@@ -95,9 +116,9 @@ fn observe() {
         phase=std::time::Instant::now();
     };
     let args: Vec<_> = std::env::args().collect();
-    assert!(["observe", "whole-observe", "family-observe", "fixture-observe", "timing-probe", "native-nav", "production-census"].contains(&args[1].as_str()));
+    assert!(["observe", "whole-observe", "mixed-observe", "family-census", "family-observe", "fixture-observe", "timing-probe", "native-nav", "production-census"].contains(&args[1].as_str()));
     let family_only = args[1] == "family-observe";
-    let whole = ["whole-observe", "family-observe", "fixture-observe", "timing-probe"].contains(&args[1].as_str());
+    let whole = ["whole-observe", "mixed-observe", "family-census", "family-observe", "fixture-observe", "timing-probe"].contains(&args[1].as_str());
     let production = args[1] == "production-census";
     let arg = |key| args[args.iter().position(|a| a==key).expect("missing argument")+1].clone();
     let manifest: Value = serde_json::from_slice(&fs::read(arg("--manifest")).unwrap()).unwrap();
@@ -129,8 +150,12 @@ fn observe() {
         else if languages.iter().all(|l| l=="Java") {vec![Language::Java]} else {vec![]};
     assert!(!family_only || !family.is_empty(), "unsupported/empty native family");
     let scoped = whole && !forced_mode && !family.is_empty();
+    assert!(!["family-census","mixed-observe"].contains(&args[1].as_str()) || scoped,"native family required");
     let (scope_repo, family_inventory) = if scoped {
-        let (r,i)=repo_loader::xread_load_family_scope(root,&family,family_only).unwrap();
+        let (r,i)=if args[1]=="mixed-observe" {
+            let foreign: Vec<String>=serde_json::from_slice(&fs::read(arg("--foreign-files")).unwrap()).unwrap();
+            repo_loader::xread_load_mixed_scope(root,&family,Some(&foreign)).unwrap()
+        } else {repo_loader::xread_load_family_scope(root,&family,family_only).unwrap()};
         (Some(r),i.into_iter().map(|(p,h,l)|json!({"path":p,"sha256":h,"language":l})).collect::<Vec<_>>())
     } else {(None,vec![])};
     let repo = if forced_mode && whole { Some(repo_loader::xread_forced_repo(root, forced(lane))) }
@@ -140,8 +165,27 @@ fn observe() {
     let forced_files = if forced_mode && repo.is_none() { forced(lane) } else { BTreeMap::new() };
     let files = repo.as_ref().map(|r| &r.files).unwrap_or(&forced_files);
     timing("load");
+    if args[1]=="family-census" {
+        let mut result=repo_loader::xread_name_collisions(files,&family);
+        result["parsed_files"]=json!(files.iter().map(|(path,p)|json!({"path":path,"language":p.language,"sha256":hash(p.source.as_bytes())})).collect::<Vec<_>>());
+        let loaded=repo.as_ref().unwrap();
+        let full_inputs=scope_inputs(loaded,&family,lane,&CMacroCensus::from_files(&loaded.files));
+        drop(repo); // Release all foreign ASTs before the second parse-only load.
+        let (family_repo,_)=repo_loader::xread_load_family_scope(root,&family,true).unwrap();
+        result["schema"]=json!(1);result["lane"]=json!(name);result["frame"]=lane["sha256"].clone();
+        result["driver"]=json!(driver_hash());result["family"]=json!(family);
+        result["family_inventory"]=json!(json_hash(&json!(family_inventory)));
+        result["full_inputs"]=full_inputs;result["family_inputs"]=scope_inputs(&family_repo,&family,lane,&CMacroCensus::from_files(&family_repo.files));
+        result["foreign_scope_inputs"]=json!("C/Cpp/Java: name pools; family-reachable manifest snapshot");
+        write(out,"scope-census.json",&result);
+        write(out,"memory.json",&json!({"peak_rss_bytes":prism::process_usage::ru_maxrss_bytes(),"scope":"parse-only; no navigation/CPG"}));
+        return;
+    }
     let census = CMacroCensus::from_files(files);
-    let census_digest = census.digest();
+    // Scoped owner keys and the parse-only census must use the same reachable
+    // projection; raw metadata remains in census.json for diagnostics.
+    let family_inputs=if scoped {Some(scope_inputs(repo.as_ref().unwrap(),&family,lane,&census))} else {None};
+    let census_digest = family_inputs.as_ref().map(|i|i["census_digest"][1].as_str().unwrap().to_owned()).unwrap_or_else(||census.digest());
     let inputs: Vec<_> = files.iter().map(|(path,p)| json!([path,hash(p.source.as_bytes()),p.language])).collect();
     let texts = repo_loader::c_census_input_texts(files);
     let text_inputs: Vec<_> = texts.iter().flat_map(|m| m.iter()).map(|(p,t)| json!([p,hash(t.as_bytes())])).collect();
@@ -149,7 +193,8 @@ fn observe() {
     // Exclude unrelated parsed-language metadata from target owner keys; census facts
     // still come from the production gather, not this observation identity inventory.
     let identity_inputs: Vec<_> = inputs.iter().filter(|i| !scoped || family.iter().any(|l| serde_json::to_value(l).unwrap()==i[2])).cloned().collect();
-    let scope_digest = hash(&serde_json::to_vec(&json!([identity_inputs,text_inputs,census_identity,lane["census_rule"]])).unwrap());
+    let scope_digest = family_inputs.as_ref().map(|i|i["census_digest"][0].as_str().unwrap().to_owned())
+        .unwrap_or_else(||hash(&serde_json::to_vec(&json!([identity_inputs,text_inputs,census_identity,lane["census_rule"]])).unwrap()));
     timing("census");
     let mut exact_time=std::time::Duration::ZERO;let mut inventory_time=std::time::Duration::ZERO;let mut macro_time=std::time::Duration::ZERO;
     let mut owners = fs::File::create(out.join("owners.jsonl")).unwrap();
@@ -167,6 +212,9 @@ fn observe() {
     }}}
     for f in selection.iter().filter(|_| args[1] == "observe" || whole) {
         let path = f["path"].as_str().unwrap();
+        // Foreign files remain graph inputs for the reduced identity control,
+        // but their unsupported owner inventories and calls are never exported.
+        if scoped && !family.iter().any(|l|serde_json::to_value(l).unwrap()==f["language"]) {continue;}
         let parsed = files.get(path);
         if let Some(p) = parsed {
             assert_eq!((serde_json::to_value(p.language).unwrap(), hash(p.source.as_bytes())), (f["language"].clone(), f["sha256"].as_str().unwrap().to_owned()), "source/parser mismatch");
@@ -192,9 +240,9 @@ fn observe() {
         let mut dest=fs::File::create(out.join("family-files.jsonl")).unwrap();
         for row in &family_inventory {writeln!(dest,"{row}").unwrap();}
     }
-    write(out,"run.json",&json!({"driver":hash(concat!(include_str!("corpus_driver.rs"),include_str!("layer_observer.rs"),include_str!("selective_loader.rs")).as_bytes()),
+    write(out,"run.json",&json!({"driver":driver_hash(),
         "family":family,"family_inventory":json_hash(&json!(family_inventory)),
-        "scope":if probe {"diagnostic-timing-probe"} else if args[1]=="fixture-observe" {"l2-fixture"} else if !whole {"per-file/selection"} else if forced_mode {"forced-selection"} else if family_only {"whole-family"} else {"whole-repository"},"lane":name,"forced":forced_mode,"frame":lane["sha256"]}));
+        "scope":if probe {"diagnostic-timing-probe"} else if args[1]=="fixture-observe" {"l2-fixture"} else if !whole {"per-file/selection"} else if forced_mode {"forced-selection"} else if family_only {"whole-family"} else if args[1]=="mixed-observe" {"reduced-mixed-repository"} else {"whole-repository"},"lane":name,"forced":forced_mode,"frame":lane["sha256"]}));
     let reasons = census.incomplete_reasons();
     let recognized = population.iter().filter(|p| p["status"]=="recognized").count();
     let poisoned = population.iter().filter(|p| p["status"]=="poisoned").count();
@@ -211,11 +259,16 @@ fn observe() {
     if let Some(repo) = repo {
         let index = NavigationIndex::build(&repo);
         timing("navigation");
-        if whole { layer_observer::flows(&index,&repo.files,&records,out,if probe {Some(10000)} else {None}); }
+        if whole { layer_observer::scoped_flows(&index,&repo.files,&records,out,if probe {Some(10000)} else {None},if scoped {&family} else {&[]}); }
         timing(if probe {"flows-first-10000"} else {"flows"});
         if probe { write(out,"memory.json",&json!({"peak_rss_bytes":prism::process_usage::ru_maxrss_bytes(),"scope":"diagnostic-timing-probe"}));return; }
         let mut edges = fs::File::create(out.join("edges.jsonl")).unwrap();
-        for e in queries::dfg_edge_dump(index.cpg()) { writeln!(edges,"{}",serde_json::to_string(&e).unwrap()).unwrap(); }
+        for e in queries::dfg_edge_dump(index.cpg()) {
+            // scoped_flows already recorded and refused cross-family edges.
+            if scoped && (!family.contains(&repo.files[&e.from.file].language) ||
+                !family.contains(&repo.files[&e.to.file].language)) {continue;}
+            writeln!(edges,"{}",serde_json::to_string(&e).unwrap()).unwrap();
+        }
         let mut stats = queries::call_stats(index.call_graph());
         stats["return_flow"] = serde_json::to_value(&index.cpg().return_flow_stats).unwrap();
         stats["dfg_labels"] = serde_json::to_value(&index.cpg().dfg_label_stats).unwrap();

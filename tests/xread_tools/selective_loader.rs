@@ -58,6 +58,12 @@ pub fn xread_load_selection(root: &Path, paths: &[String]) -> Result<LoadedRepo>
 // production census gather, including non-C include targets and skipped C-like inputs.
 pub fn xread_load_family_scope(root: &Path, family: &[Language], only_family: bool)
     -> Result<(LoadedRepo, Vec<(String, String, Language)>)> {
+    xread_load_mixed_scope(root,family,if only_family {Some(&[])} else {None})
+}
+
+// None = full; Some([]) = family; Some(paths) = family + exactly those foreign files.
+pub fn xread_load_mixed_scope(root: &Path, family: &[Language], foreign: Option<&[String]>)
+    -> Result<(LoadedRepo, Vec<(String, String, Language)>)> {
     let (mut items, mut candidates, snapshot) = collect_walk_items(root)?;
     let mut inventory = BTreeMap::new();
     for c in candidates.iter().filter(|c| family.contains(&c.language)) {
@@ -73,14 +79,44 @@ pub fn xread_load_family_scope(root: &Path, family: &[Language], only_family: bo
             }
         }
     }}
-    if only_family {
-        candidates.retain(|c| family.contains(&c.language));
+    if let Some(foreign)=foreign {
+        anyhow::ensure!(foreign.iter().collect::<BTreeSet<_>>().len()==foreign.len() && foreign.iter().all(|p|
+            candidates.iter().any(|c| &c.rel==p && !family.contains(&c.language))),"unknown/duplicate colliding foreign file");
+        candidates.retain(|c| family.contains(&c.language) || foreign.contains(&c.rel));
         let paths: BTreeSet<_> = candidates.iter().map(|c| c.rel.clone()).collect();
         items.retain(|i| match i { MergeItem::Candidate {rel} => paths.contains(rel), _ => true });
     }
     let repo = merge_walk_items(root, items, parse_candidates_parallel(candidates), snapshot,
         crate::resolution::js_ts::paths_snapshot::JsPathsSnapshot::capture(root));
     Ok((repo, inventory.into_iter().map(|(p,(h,l))| (p,h,l)).collect()))
+}
+
+// Exact production callable registration; includes methods, synthetic anonymous/module
+// owners and every target call spelling. This constructs no CallGraph/NavigationIndex/CPG.
+pub fn xread_name_collisions(files: &BTreeMap<String,ParsedFile>, family: &[Language]) -> serde_json::Value {
+    use serde_json::json;
+    let mut definitions: BTreeMap<String,Vec<serde_json::Value>>=BTreeMap::new();
+    let mut calls: BTreeMap<String,Vec<serde_json::Value>>=BTreeMap::new();
+    for (path,p) in files {
+        for n in crate::anon_owner::owner_nodes(p) {
+            let Some(id)=crate::anon_owner::emitted_identity(p,&n,path) else {continue;};
+            if !family.contains(&p.language) {
+                definitions.entry(id.name).or_default().push(json!({"path":path,"language":p.language,
+                    "range":[n.start_byte(),n.end_byte()],"method":p.language.method_owner(&n).is_some()}));
+            } else {
+                let lines=(id.start_line..=id.end_line).collect();
+                for call in p.function_calls_with_spans_on_lines(&n,&lines,&BTreeSet::new()) {
+                    calls.entry(call.callee_name).or_default().push(json!({"path":path,"range":[call.start_byte,call.end_byte],"line":call.line}));
+                }
+            }
+        }
+    }
+    let mut foreign=BTreeSet::new();let mut collisions=vec![];
+    for (name,defs) in definitions {if let Some(sites)=calls.get(&name) {
+        for d in &defs {foreign.insert(d["path"].as_str().unwrap().to_owned());}
+        collisions.push(json!({"name":name,"definitions":defs,"calls":sites}));
+    }}
+    json!({"collisions":collisions,"colliding_files":foreign})
 }
 
 // Forced-selection graph inputs: no native parsing or private census-text stamping.

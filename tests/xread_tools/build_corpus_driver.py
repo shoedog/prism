@@ -59,7 +59,7 @@ def build(cargo_json, out, repo=None):
                 [*args, str(HERE / 'corpus_driver.rs'), *externs, '--extern', 'prism=' + str(library), '-o', str(out / 'xread_corpus_driver')]]
     write_new(out / 'build-inputs.json', dict(profile=RELEASE_PROFILE, cargo_json_sha256=sha(cargo_json.read_bytes()), commands=commands,
         source_sha256={str(p.relative_to(repo)): sha(p.read_bytes()) for p in (repo / 'src').rglob('*') if p.is_file()},
-        tooling_sha256={p.name: sha(p.read_bytes()) for p in (HERE / 'corpus_driver.rs', HERE / 'layer_observer.rs', HERE / 'owner_binding_tests.rs', HERE / 'family_scope_tests.rs', HERE / 'selective_loader.rs', Path(__file__))},
+        tooling_sha256={p.name: sha(p.read_bytes()) for p in (HERE / 'corpus_driver.rs', HERE / 'layer_observer.rs', HERE / 'owner_binding_tests.rs', HERE / 'foreign_scope_tests.rs', HERE / 'family_scope_tests.rs', HERE / 'selective_loader.rs', Path(__file__))},
         libraries={n: dict(path=p, sha256=sha(Path(p).read_bytes())) for n, p in libs.items()},
         build_env={k: v for k, v in env.items() if k.startswith(('PRISM_', 'CARGO_')) or k in ('GIT_SHA', 'GRAMMAR_FINGERPRINT')}))
     for command in commands:

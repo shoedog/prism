@@ -37,23 +37,27 @@ def same_bytes(left,right):
             if not x:return True
 
 
-def compare_paths(base,candidate,arm,certificates,attributions,out,fixture=False):
+def compare_paths(base,candidate,arm,certificates,attributions,out,fixture=False,*,sensitivity_control=False):
+    require(sensitivity_control or not certificates.get('control_only'),'control-only evidence cannot authorize production acceptance')
     out=Path(out);out.parent.mkdir(parents=True,exist_ok=True)
     require(not out.exists() and not Path(str(out)+'.owners.jsonl').exists(),'refusing existing output')
     paths=list(map(Path,(base,candidate,arm)))
     ids=[read(p/'run.json') for p in paths]
     require(ids[0]==ids[1]==ids[2],'mode/frame/driver/scope mismatch')
     require(ids[0]['scope'] in (('l2-fixture',) if fixture else ('whole-repository','whole-family','forced-selection')),'per-file run is not whole-repo transport')
+    if ids[0]['scope']=='whole-family':
+        require(all((p/'family-scope.json').is_file() for p in paths),'missing family scope authority')
+        require(read(paths[0]/'family-scope.json')==read(paths[1]/'family-scope.json')==read(paths[2]/'family-scope.json'),'family scope authority mismatch')
     require(all(same_bytes(paths[0]/'exact-calls.json',p/'exact-calls.json') for p in paths[1:]),'exact-call LHS parity')
     require(certificates['accepted'],'unaccepted certificates')
     certs=unique(certificates['ledger'],lambda r:r['certificate_id'])
     with tempfile.TemporaryDirectory(prefix='compare-',dir=out.parent) as scratch:
         db=sqlite3.connect(str(Path(scratch)/'index.sqlite'))
-        try:return indexed(db,paths,ids[0],certificates,certs,attributions,out,fixture)
+        try:return indexed(db,paths,ids[0],certificates,certs,attributions,out,fixture,sensitivity_control)
         finally:db.close()
 
 
-def indexed(db,paths,identity,certificates,certs,attributions,out,fixture):
+def indexed(db,paths,identity,certificates,certs,attributions,out,fixture,sensitivity_control=False):
     db.executescript('''PRAGMA cache_size=-16384; PRAGMA temp_store=FILE; PRAGMA mmap_size=0;
         PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;
         CREATE TABLE files(side INTEGER,path TEXT,body TEXT,PRIMARY KEY(side,path));
@@ -87,7 +91,7 @@ def indexed(db,paths,identity,certificates,certs,attributions,out,fixture):
         # This call validates one file's semantic metadata, never observation admission.
         metadata_identity=dict(identity,scope='whole-repository') if identity['scope']=='whole-family' else identity
         docs=[dict(identity=metadata_identity,files=[f],edges=[],exact_calls='') for f in fs]
-        result=compare(*docs,dict(certificates,ledger=local),[],fixture=fixture)
+        result=compare(*docs,dict(certificates,ledger=local),[],fixture=fixture,sensitivity_control=sensitivity_control)
         bo,co=map(owners,docs[:2])
         for entry in result['owner_ledger']:
             k=encoded(entry['key']);oid=digest(entry['key'])

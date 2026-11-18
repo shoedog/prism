@@ -77,22 +77,25 @@ class Observation(dict):
 def load(folder):return Observation(folder)
 
 
-def compare_write(base,candidate,arm,certificates,attributions,out,fixture=False):
+def compare_write(base,candidate,arm,certificates,attributions,out,fixture=False,*,sensitivity_control=False):
     if all(isinstance(d,Observation) for d in (base,candidate,arm)):
         from stream_layers import compare_paths
-        return compare_paths(*(d.folder for d in (base,candidate,arm)),certificates,attributions,out,fixture)
-    result=compare(base,candidate,arm,certificates,attributions,fixture)
+        return compare_paths(*(d.folder for d in (base,candidate,arm)),certificates,attributions,out,fixture,sensitivity_control=sensitivity_control)
+    result=compare(base,candidate,arm,certificates,attributions,fixture,sensitivity_control=sensitivity_control)
     write_new(out,result);return result
 
 
-def compare(base,candidate,arm,certificates,attributions,fixture=False):
+def compare(base,candidate,arm,certificates,attributions,fixture=False,*,sensitivity_control=False):
+    require(sensitivity_control or not certificates.get('control_only'),'control-only evidence cannot authorize production acceptance')
     require(base['identity']==candidate['identity']==arm['identity'],'mode/frame/driver/scope mismatch')
     require(base['identity']['scope'] in (('l2-fixture',) if fixture else ('whole-repository','whole-family','forced-selection')),'per-file run is not whole-repo transport')
     if base['identity']['scope']=='whole-family':
-        from family_scope import validate_inventory
+        require(base.get('family_scope')==candidate.get('family_scope')==arm.get('family_scope'),'family scope authority mismatch')
+        from family_scope import validate_inventory, validate_authority
         for doc in (base,candidate,arm):
             files={f['path']:f for f in doc['files']}
             validate_inventory(doc['identity'],doc.get('family_files',[]),files.get,len(files))
+            for file in files.values():validate_authority(doc['identity'],doc.get('family_scope'),file['census_digest'])
     for doc in (base,candidate,arm):
         require(doc['exact_calls']==base['exact_calls'],'exact-call LHS parity')
     b,c,a=map(owners,(base,candidate,arm))

@@ -1,3 +1,131 @@
+# S0f — review-r1b: family-reachable census inputs
+
+Receipts and source snapshots: `/private/tmp/xread-s0f/fold-r1b`; exact commands,
+exclusions and custody are in its `VERIFICATION.md` and template-based `HANDOFF.md`.
+Only S0f tooling/tests and this report changed. No S0g file, Cargo/Prism execution,
+Git command, network operation or delegation. Two implementation passes within
+the declared cap. All earlier sections below describe historical source/receipts.
+
+**WRONG, fixed:** CPython's JS/TS occupancy changes the full manifest map and its
+derived scope hash while leaving C census facts identical. Whole-object equality
+therefore refused valid family inputs. C/C++ now compares only `CMacroCensus`
+digest, census include texts and every `c-census:*` manifest entry. Current manifest
+producers supply no Java-relevant entries; Java excludes C/Rust/Go/JS inputs.
+Both input snapshots retain raw manifest hashes and list the exact sorted
+`excluded_manifest_entries`; the validator refuses missing/inaccurate disclosure.
+Family-observed digest binding remains exact. Scoped owner keys use the same
+reachable projection, preventing a later false reduced-identity mismatch. Name
+collisions still require the existing reduced mixed identity; no gate is waived.
+
+Tests-first: initial **9 failed / 10 passed**; final regression suite against the
+saved pre-change modules **11 failed / 10 passed**. Final current regression:
+**21 passed**. Affected family suites: **93 passed**. Broader S0f suite:
+**206 passed / 16 skipped**, before two final Java edge cases were added.
+Complete runnable Python directory: **1,285 passed / 45 native exclusions**, plus
+**19 passing subtests**; the final 21-case regression adds two passing Java cases,
+for **1,287 unique passed / 45 excluded** across the final receipts. No failures.
+Rustfmt syntax parsing passes; native typing/linking/runtime is unverified.
+
+Python replay of seven saved controller censuses accepts the reachable sets and
+retains collision counts **374/11/0/0/4/102/13**; deliberate C manifest drift
+refuses in all four C/C++ lanes. Replay derives disclosure/policy metadata on
+copies; it is not newly generated native authority or a reduced-identity pass.
+Owner-supplied r1 results: observer **10 passed**, Redis reduced byte identity
+pass, **0 changes / parity pass / 11,994 owners**, `complete:false` and
+`candidate_reused:true`; these are inherited results for the earlier driver.
+
+Controller must rebuild **both** tooling overlays because driver bytes and owner
+identity hashing changed. Expected observer total is now **11**, not executed
+here. Regenerate censuses and rerun CPython's complete family/reduced-identity
+lane in a fresh output directory; rerun other lane controls as required. Never
+reuse old driver-bound authority with the new executable. Native checks,
+fetch/main integration and the full workspace suite remain pending before merge
+to main. Git custody remains controller-owned.
+
+# Historical S0f — review-r1 fold: family authority, sensitivity, completeness
+
+Main is pinned at `547819bc975f522b6ca5db6fb8972d4257cf3b97`; survey arm at `6ab882395b6aea19886bd4d03961476b1ecd406e`. Receipts, verification, template-based handoff and source snapshots: `/private/tmp/xread-s0f/fold-r1`. This fold edits only allowlisted S0f files in main; **no arm file changed**. Concurrent S0g work is preserved. No Cargo/Prism execution, Git write, network or delegation. One implementation pass and one bounded mock-frame correction, within the announced two-correction cap. Historical sections below retain their original provenance and are superseded by this section for current tooling behavior.
+
+## F1: parse-only name census and required identity authority
+
+`family-census` loads through the production admission/parser and inventories the **same registered callable identities as CallGraph**, including methods and synthetic owners. It intersects foreign-family callable/method names with target-family call-site callee names, retaining every colliding definition file and call-site range. It constructs no CallGraph, NavigationIndex or CPG. Full ASTs are released before the family-only parse. The output records the complete parsed-file source hashes, frame, driver, family inventory, production census digest, include-text hashes and manifest hashes. Full/family census inputs must match; sources are rehashed before subsequent native observations.
+
+| Review class member | Admission mechanism |
+|---|---|
+| Unfiltered-pool kind/confidence | Empty name intersection proves no foreign callable can alter the pool; otherwise reduced identity is mandatory |
+| Unknown-receiver drop versus demote | Method names share the same census, independent of receiver certainty; a collision cannot use the empty-intersection route |
+| Census input texts/digest | Full and family parse-only bindings must match; each observed file must carry that same census digest |
+| Foreign scope-graph/manifest inputs | Production manifest snapshots/hashes are retained and compared; supported targets are only C/Cpp or Java. The scope graph is populated by the Rust populator, whose file scopes are Rust files; C/Java sites have no authoritative scope there. No claim for other target families |
+| Call statistics/cap/prune counters | Remain outside S0f identity; S0g owns counter parity, as the review explicitly separates |
+
+For a nonempty intersection, `corpus` automatically compares **the entire target family plus exactly the colliding foreign files** against the family-only load, using the existing canonical owners/all-edge/cross-owner/exact-call byte identity checks. Its diagnostic scope is `reduced-mixed-repository`; ordinary comparison cannot accept that scope. A failed identity writes a refusal and produces no family authority. An empty intersection or a bound passing reduced control is recorded in `family-scope.json` at lane level and in every native family observation. Both comparators require matching authority across all three observations; inventory alone no longer authorizes family scope. Forced-selection and L2 retain their separate scopes and do not claim production family equivalence.
+
+New native negative control: `a.c` defines `helper`, `b.c` calls it, and `foreign.py` defines the same name. The test asserts the full target is NameOnly and the family target Exact, so their identity projections differ. A Python orchestration negative control injects that label difference and verifies the actual `identity_check` refuses. **The native collision test is authored, not executed.** The existing include-only-text census test now also exercises an empty name intersection.
+
+## F2 and F5
+
+`run_layers.py sensitivity` selects one unique admitted span that is an observed flow source, drops exactly that occurrence through the existing validated whole-file arm intervention, and runs the arm executable twice: once as a test candidate and once as its independent causal replay. It requires identical raw upstream inventories, exactly one removed span, a nonzero observed edge effect, refusal without evidence, and a pass with matching certificate/attribution evidence. The certificate corpus freezes all untouched contributions and attributes every signed edge delta to the changed owner. The evidence is **synthetic control evidence**, not S0e oracle certification; both ordinary comparators reject its `control_only` marker. Explicit sensitivity mode changes only that marker gate, preserving all normal scope, span, edge, multiplicity, locality and attribution constraints. A no-effect drop refuses; there is no hidden selection/retry loop.
+
+`corpus/summary.json` now has `frame_lanes`, `lanes_run`, `complete`, `executables` (base/candidate/arm paths and SHA256), and a `lanes` map containing each result plus `candidate_reused`. Subset runs explicitly report `complete: false`. Reuse remains restricted to identical executable hashes and invocation inputs. Executable hashes are rechecked before each ordinary native invocation.
+
+The controller's four missing base-vs-base lanes remain **controller-owned and unverified here**. This fold does not perform or claim those runs. The review's supplied CPython peak of about **5.85 GB** leaves about **2.1 GB** under the 8 GB guard; this is an inherited measurement, not a new headroom test.
+
+## Executed verification and limits
+
+Tests-first: `red-python.txt` has **22 failed** cases on missing APIs; `source-red.txt` has **4 failed** source-binding cases before the verifier; `control-red.txt` has **4 failed** cases before the synthetic-control gate. More decisively, `base-gate-red.txt` runs the new behavioral scope-gate tests against git-show copies of the exact pinned `547819bc` comparator modules in the same Python 3.9 environment: **4 failed (DID NOT RAISE)**, because inventory-only/unresolved-collision authority was accepted. Current `r1-final.txt`: **37 passed**, including those four negatives. The broader Python receipts and exact commands/exclusions are in receipt `VERIFICATION.md`; no native result is inferred from Python tests or rustfmt syntax parsing.
+
+Complete runnable Python directory: **1,266 unique passed / 45 native exclusions**, plus 19 passing subtests. The comprehensive Python 3.14 run initially recorded **1 failed / 1,265 passed / 45 skipped**: the old fold6 span-sweep receipt rejected the already-dirty concurrent S0g `src/ast/assignments.rs` hash. All six receipt source hashes match pinned base `547819bc`; the same test on pinned source bytes passes in the same Python 3.14 environment (`source-base-control.txt`: **1 passed**). A newly executed current-source parse-only sweep preserves **all 134 file/capture records and counts exactly** (`sweep-comparison.json`), and the same assertion with that fresh receipt passes (`source-current-check.txt`: **1 passed**). The original failure is retained in `python-complete.txt`; no product or expected fixture result was changed. Exact 45 excluded nodeids/reasons are in `excluded.json`.
+
+Historical-input Redis comparator checks passed with empty ledgers/parity and 12,451 owners / 57,902 cross-owner edges: legacy **22.77 s / 152,649,728 peak RSS bytes**, compact **19.10 s / 196,935,680 bytes**. These measure Python comparison of supplied historical observations, not a fresh driver or sensitivity run. All changed code/test files are below 600 weighted lines; the largest is `run_layers.py` at 300. Rustfmt syntax checks pass for all three changed Rust files; Rust typing/linking remain unexecuted.
+
+**Native compilation/tests, per-lane census and reduced identities, real Redis sensitivity, fetch/main integration, and the full workspace suite remain pending before merge to main.** S0f is not cleared for reliance until the controller records the required native outcomes. F3/F4/F6/F7/F8/F9 remain disclosed as in the review: projected arm spans, authored cause annotations, no membership/census-change admission, optional native/sweep coverage, fail-closed owner-binding ambiguity, and vestigial semantic metadata. No product behavior or golden baseline changed.
+
+## New controller commands (not executed here)
+
+Use a fresh receipt directory and **rebuild both tooling overlays**; old binaries lack the new modes. The release-profile recipe below still applies, including `profile.release.build-override.opt-level=3`. Start in `/Users/wesleyjinks/code/prism-818`:
+
+```sh
+MG="$HOME/prism-evidence/tools/memguard.sh"
+F=/private/tmp/xread-s0f/fold-r1/controller
+FRAME=/private/tmp/xread-s0c/fold2-controller/corpora.lock.json
+mkdir -p "$F"
+"$MG" 8 cargo build --release --lib --config 'profile.release.build-override.opt-level=3' --locked --offline --message-format=json > "$F/base-cargo.jsonl" 2> "$F/base-cargo.stderr"
+"$MG" 8 cargo build --release --lib --manifest-path /Users/wesleyjinks/code/prism-818-refarm/Cargo.toml --config 'profile.release.build-override.opt-level=3' --locked --offline --message-format=json > "$F/arm-cargo.jsonl" 2> "$F/arm-cargo.stderr"
+"$MG" 8 python3 tests/xread_tools/build_corpus_driver.py --repo "$PWD" --cargo-json "$F/base-cargo.jsonl" --out "$F/base" > "$F/base-build.stdout" 2> "$F/base-build.stderr"
+"$MG" 8 python3 tests/xread_tools/build_corpus_driver.py --repo /Users/wesleyjinks/code/prism-818-refarm --cargo-json "$F/arm-cargo.jsonl" --out "$F/arm" > "$F/arm-build.stdout" 2> "$F/arm-build.stderr"
+"$MG" 8 python3 tests/xread_tools/build_corpus_driver.py --test-binary "$F/base/build-inputs.json" --out "$F/observer-tests"
+"$MG" 8 "$F/observer-tests" --nocapture > "$F/observer-tests.stdout" 2> "$F/observer-tests.stderr"
+```
+
+Expected observer total: **10 tests** (including two family tests); this is a prediction, not a receipt. Arm product behavior/tests are unchanged by this fold.
+
+Collect each native lane's cheap census independently, so a refusal on one lane does not hide another lane's population. Forced `leveldb_hpp_only` is an explicit selected-parser experiment, not a native-family identity claim:
+
+```sh
+mkdir -p "$F/census"
+for lane in cpython redis leveldb googletest guava vitess_java cockroach_java; do
+  "$MG" 8 "$F/base/xread_corpus_driver" family-census --manifest "$FRAME" --lane "$lane" --out "$F/census/$lane" > "$F/census/$lane.stdout" 2> "$F/census/$lane.stderr"
+done
+```
+
+`scope-census.json` lists collisions/sites/files and both input bindings; `memory.json` is parse-only RSS. No lane is measured by this worker. Run the normal corpus command per native lane to obtain the mandatory empty-census/reduced-identity authority; for Redis:
+
+```sh
+"$MG" 8 env XREAD_TIMING=1 python3 tests/xread_tools/run_layers.py corpus --manifest "$FRAME" --lane redis --base "$F/base/xread_corpus_driver" --candidate "$F/base/xread_corpus_driver" --arm "$F/arm/xread_corpus_driver" --out "$F/redis" > "$F/redis.stdout" 2> "$F/redis.stderr"
+```
+
+For colliding lanes inspect `scope/parse/scope-census.json`, `scope/comparison/identity.json`, and `scope/reduced-identity.json` below the lane folder `$F/redis/redis`. A refusal is terminal for that lane's family authority; never weaken scope or call it a pass. The summary covers one of eight frame lanes and must show `complete: false` and `candidate_reused: true`. Equivalent per-lane commands for the four controller-owned missing corpora remain assigned separately; this worker has not run them.
+
+**One Redis sensitivity command**, after its newly admitted control above:
+
+```sh
+"$MG" 8 env XREAD_TIMING=1 python3 tests/xread_tools/run_layers.py sensitivity --manifest "$FRAME" --lane redis --observations "$F/redis/redis" --arm "$F/arm/xread_corpus_driver" --out "$F/redis-sensitivity" > "$F/redis-sensitivity.stdout" 2> "$F/redis-sensitivity.stderr"
+```
+
+Required artifacts: selected owner/span, one-drop intervention, two independently executed observations and `memory.json` receipts, `refusal.json` with the no-evidence reason, synthetic certificates/attributions, nonempty `with-evidence.json`, and summary `dropped_spans: 1`, `without_evidence: "refused"`, `with_evidence: "pass"`, `candidate_reused: false`, `control_only: true`. Any unrelated refusal or zero edge effect makes the command fail. Native duration/RSS and acceptance are **unknown until measured**. Before merge, the controller must fetch/integrate main while preserving dirty worktrees/pinned historical controls, rerun affected checks, then run/report the full workspace suite. Never merge the survey arm.
+
+## Historical fold 6 report
+
 # S0f — fold 6: DFG-aligned per-owner span inventories
 
 Receipts: `/private/tmp/xread-s0f/fold6`. Main remains `193deee29c356d2a15fb92b8417ad4280c702d71`; arm remains `e4bd702491e551dbaa370532458ee3c131420781`, with all inherited dirty work preserved. This fold changes only `tests/` in main; arm changes are confined to `src/data_flow/build/xread_survey.rs` and `tests/xread_tools/arm_tests.rs`. No Cargo/Prism execution, network, Git writes or delegation. One implementation correction pass within the announced three-pass cap; subsequent inspection refined static form classification and the keyword-negative test.
@@ -311,3 +439,114 @@ Before merge, the controller must fetch/integrate main into the integration bran
 ```
 
 Full-suite completion, main integration and native folded-driver acceptance remain **pending**.
+
+
+## S0f follow-up 2 / fold r1c — 2026-11-18
+
+S0f follow-up 2 / r1c (2026-11-18)
+
+Owner scope: no Cargo/Prism/native driver or Git commands; preserve S0g. No
+product Rust sources or S0g files were edited. Baseline snapshots bind the dirty
+r1b S0f artifact by file SHA256, without querying Git. Candidate source and patch
+are saved under /private/tmp/xread-s0f/fold-r1c.
+
+Changed behavior:
+- Scoped native observations export owner inventories, owner tables, exact calls,
+  raw DFG edges and complete DataFlow rows only for target-family files. Foreign
+  files remain unchanged inputs to production graph construction and census.
+- Before binding any owner, inspect every raw DataFlow edge, raw CPG Call edge
+  and every resolved call-site target in both directions. Complete audit precedes
+  even a bounded timing export. Foreign-only edges are excluded and counted.
+- observer-scope.json records parsed target/foreign file counts and independent
+  target/foreign_only/cross_family counts for dataflow, calls (resolved call-site
+  targets) and cpg_calls (raw graph calls). These last two are distinct populations,
+  not a disjoint count to sum. scope-edges.jsonl preserves every cross-family
+  event, raw endpoints/site/target and labels. The driver flushes both artifacts
+  before refusing identity; no foreign endpoint is sent to the owner binder.
+- The reduced identity gate requires both audits, zero cross-family events,
+  target-only observations and matching parsed-target/flow totals. Audit hashes
+  and exclusion counts are included in identity.json. Loader-skipped target
+  files remain in complete inventories and byte comparisons.
+- family_authority retains a completed audit's cross-family identity reason in
+  scope/refusal.json even when the driver refused before flow export. Other
+  command failures retain their inadmissible attribution. Existing target-owner
+  ambiguity refusal and legacy full-observation comparison remain intact.
+
+Executed Python verification (cwd=/Users/wesleyjinks/code/prism-818):
+1. Initial tests-first regression: python3 -m pytest -q
+   tests/xread_tools/test_s0f_r1c.py -> 10 failed as expected (python-red.txt).
+2. Initial focused run: python3 -m pytest -q tests/xread_tools/test_s0f_r1c.py
+   tests/xread_tools/test_s0f_r1.py tests/xread_tools/test_s0f_r1b.py
+   tests/xread_tools/test_s0f_fold3.py -> 105 passed in 7.03s (python-focused.txt).
+   Scope correction: these fixture-based initial runs invoked read-only Git
+   probes through corpus_manifest.freeze_lane; no explicit Git command, Git
+   writes, fetch, push or merge was run. Subsequent runs guard subprocess creation
+   and skip tests that would execute Git, Cargo, rustc, Prism or the native driver.
+3. Same-environment final-adversary RED against saved r1b Python:
+   PYTHONPATH=/private/tmp/xread-s0f/fold-r1c/before/tests/xread_tools:/private/tmp/xread-s0f/fold-r1c:/Users/wesleyjinks/code/prism-818/tests/xread_tools
+   python3 -m pytest -p no_native_commands --import-mode=importlib -q
+   tests/xread_tools/test_s0f_r1c.py
+   -> 17 failed in 0.18s (python-red-final.txt). Candidate counterpart with the
+   same guard -> 17 passed in 0.08s (python-r1c.txt). Tests are self-contained
+   synthetic wire artifacts; no native Rust behavior is inferred from them.
+4. Additional loader-skip edge: interim candidate reproduced one wrong refusal,
+   1 failed in 0.05s (python-skipped-input-red.txt); parsed-only accounting fixed.
+   Two-round cap was reached with finite, shrinking findings; one bounded extension
+   for this accounting edge was disclosed, without restart or review dispatch.
+5. Final affected suites:
+   PYTHONPATH=/private/tmp/xread-s0f/fold-r1c python3 -m pytest -p no_native_commands
+   -q -rs tests/xread_tools/test_s0f_r1c.py tests/xread_tools/test_s0f_r1.py
+   tests/xread_tools/test_s0f_r1b.py tests/xread_tools/test_s0f_fold3.py
+   tests/xread_tools/test_s0f_fold2.py tests/xread_tools/test_s0f_stream.py
+   -> 89 passed / 81 skipped in 0.25s (python-focused-final.txt); all 81 skips
+   were fixture attempts to execute Git. All 18 new r1c tests passed.
+6. Final largest runnable X-READ Python suite:
+   PYTHONPATH=/private/tmp/xread-s0f/fold-r1c python3 -m pytest -p no_native_commands
+   -q -rs --junitxml=/private/tmp/xread-s0f/fold-r1c/python-all-final.xml
+   tests/xread_tools
+   -> 1092 passed / 258 skipped / 0 failures / 0 errors in 31.87s.
+   Exact skipped nodeids and reasons: python-exclusions.json; raw JUnit and stdout:
+   python-all-final.xml and python-all-final.txt; totals: python-totals.json.
+   Exclusions: 221 no-Git boundary; 8 native-driver controls; 4 span-probe
+   controls; 14 grammar/sweep controls; 9 Java-helper controls; 2 immutable scale
+   receipts. Existing helper/compiler tests that were runnable used inherited
+   helpers, not rebuilt tools. This includes S0g Python tests, without S0g edits.
+
+Native regressions authored, NOT compiled or executed:
+foreign_scope_tests.rs adds three observer tests: C and Java family acceptance
+of a foreign JS file containing two valid same-name/same-line owners plus duplicate
+zero-width foreign-only DataFlows; bidirectional cross-family DataFlow refusal;
+bidirectional raw CPG Call refusal with no DataFlow (foreign-only calls counted);
+and bidirectional resolved C/Python call refusal. Existing target ambiguity tests
+remain unchanged. Native tests are added to build-input tooling hashes.
+Native behavioral RED/GREEN and whole driver exact-call export coverage remain
+controller obligations, not Python evidence. Expected observer test total is 14
+(original controller 11 + authored 3), unverified until the controller rebuilds.
+
+Java scope code-path check (no native run): C/Cpp and Java both enter the same
+scoped mixed loader, inventory/exact loop, NavigationIndex and scoped_flows binder.
+No Java-specific foreign observation gate existed in r1b. Therefore these reduced
+runs share the unsupported foreign-owner exposure; an actual panic is NOT proven.
+The supplied r1b census receipt inspection, preserved with SHA256s in
+java-scope-inspection.json, reports:
+- vitess_java: 102 colliding names, 310 foreign files (Go 295, Bash 4,
+  JavaScript 1, TSX 8, TypeScript 2).
+- cockroach_java: 13 colliding names, 96 foreign files (Go 92, Bash 1, TSX 3).
+- guava: 4 colliding names, 2 foreign files (JavaScript 2).
+This refines the dispatch's shorthand Go/Python/JS description. The r1c family
+gate is language-independent and covers all foreign parsed languages.
+
+Inherited controller evidence, not rerun: r1b observer 11 passed; Redis reduced
+identity/parity passes with zero changes; CPython reduced run panicked in the
+foreign owner binder and parse peaked at 2.63 GB; collision counts unchanged per
+owner. r1c makes no duration/RSS, corpus-identity or native acceptance claim.
+
+Custody/remaining checks: source snapshots + SHA256 manifest, before snapshot,
+patch and hypothesis/probe/result log are in this receipt directory. Handoff:
+tests/xread_tools/S0F-HANDOFF-fold-r1c.md. Changed source files have weighted sizes
+at most 309; new files 115 and 104 (file-sizes.txt).
+No Cargo, Prism/native-driver execution, build, corpus rerun, full Rust/workspace
+suite, main fetch/integration, commit or push was performed. Controller must
+rebuild both drivers and observer tests, run the CPython and Java reduced controls,
+then affected checks after integrating main while preserving dirty worktrees and
+historical controls. The full suite remains pending before merge to main.

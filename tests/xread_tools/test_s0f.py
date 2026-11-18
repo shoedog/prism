@@ -121,7 +121,8 @@ def test_independent_cross_owner_and_locality(tmp_path):
 
 
 @pytest.mark.parametrize('reuse',[True,False])
-def test_transport_whole_native_forced(tmp_path,monkeypatch,reuse):
+@pytest.mark.parametrize('subset',[True,False])
+def test_transport_whole_native_forced(tmp_path,monkeypatch,reuse,subset):
     import run_layers as r
     from types import SimpleNamespace
     from pathlib import Path
@@ -158,9 +159,12 @@ def test_transport_whole_native_forced(tmp_path,monkeypatch,reuse):
         lane=p.parent.name
         return dict(identity=dict(driver='same',scope='forced-selection' if lane=='forced' else 'whole-repository',lane=lane),files=[],edges=[],exact_calls='[]')
     monkeypatch.setattr(r,'load',load)
-    r.corpus(SimpleNamespace(manifest=frame,out=tmp_path/'out',base=binary,candidate=candidate_binary,arm=binary,lane=None,evidence=None))
-    assert len(calls)==(6 if reuse else 8) and all(cmd[1]=='whole-observe' for cmd,env in calls)
-    assert set(r.read(tmp_path/'out/summary.json'))=={'native','forced'}
+    r.corpus(SimpleNamespace(manifest=frame,out=tmp_path/'out',base=binary,candidate=candidate_binary,arm=binary,lane=['native'] if subset else None,evidence=None))
+    assert len(calls)==(3 if reuse else 4)*(1 if subset else 2) and all(cmd[1]=='whole-observe' for cmd,env in calls)
+    summary=r.read(tmp_path/'out/summary.json')
+    assert set(summary['lanes'])==({'native'} if subset else {'native','forced'})
+    assert summary['frame_lanes']==['native','forced'] and summary['complete'] is (not subset)
+    assert all(row['candidate_reused']==reuse for row in summary['lanes'].values())
 
 
 def test_mixed_l2_complete_binding(tmp_path,monkeypatch):
@@ -214,3 +218,24 @@ def test_cpp_extensions_map_to_cpp_like_prism():
     from corpus_manifest import LANG
     assert all(LANG[e] == 'Cpp' for e in ('.cpp', '.cc', '.cxx', '.hpp', '.hxx', '.hh'))
     assert LANG['.h'] == 'C' and LANG['.c'] == 'C'
+
+
+def test_full_scope_lane_uses_whole_observe(tmp_path, monkeypatch):
+    # Decision 17: a lane named by --full-scope runs whole-observe and skips family authority.
+    import run_layers
+    calls = []
+    monkeypatch.setattr(run_layers, 'family_authority', lambda *a, **k: calls.append('family') or None)
+    seen = []
+    def fake_execute(argv, out, env):
+        seen.append(argv[1]); raise SystemExit(0)
+    monkeypatch.setattr(run_layers, 'execute', fake_execute)
+    monkeypatch.setattr(run_layers, 'verify_lane', lambda lane: None)
+    monkeypatch.setattr(run_layers, 'read', lambda p: {'lanes': [{'lane': 'c1', 'root': str(tmp_path), 'files': [{'language': 'C'}]}]})
+    exe = tmp_path / 'exe'; exe.write_bytes(b'x')
+    from types import SimpleNamespace
+    args = SimpleNamespace(manifest=tmp_path / 'm.json', base=exe, candidate=exe, arm=exe, out=tmp_path / 'out',
+                           lane=None, evidence=None, full_scope=['c1'])
+    import pytest
+    with pytest.raises(SystemExit):
+        run_layers.corpus(args)
+    assert seen == ['whole-observe'] and calls == []

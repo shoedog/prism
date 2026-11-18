@@ -12,6 +12,9 @@ def family_doc(tmp_path):
     _,doc,_,_,_=chain(tmp_path)
     inventory=[{k:doc['files'][0][k] for k in ('path','sha256','language')}]
     doc['identity'].update(scope='whole-family',family=['C','Cpp'],family_inventory=digest(inventory))
+    from test_s0f_r1 import scope_proof
+    doc['family_scope']=scope_proof(doc['identity'])
+    for side in ('full_inputs','family_inputs'):doc['family_scope']['census'][side]['census_digest']=doc['files'][0]['census_digest']
     return doc,inventory
 
 
@@ -41,7 +44,9 @@ def test_family_scope(tmp_path,disk,fault):
         for d in docs:d['identity']['family_inventory']='wrong'
     if disk:
         paths=[observation(tmp_path/n,d) for n,d in zip(('b','c','a'),docs)]
-        for p,inv in zip(paths,inventories):(p/'family-files.jsonl').write_text(''.join(json.dumps(f)+'\n' for f in inv))
+        for p,inv in zip(paths,inventories):
+            (p/'family-files.jsonl').write_text(''.join(json.dumps(f)+'\n' for f in inv))
+            (p/'family-scope.json').write_text(json.dumps(doc['family_scope']))
         run=lambda:compare_paths(*paths,dict(accepted=True,ledger=[]),[],tmp_path/'ledger')
     else:
         for d,inv in zip(docs,inventories):d['family_files']=inv
@@ -96,12 +101,13 @@ def test_explicit_identity(tmp_path,fault):
 def test_runner_defaults_and_identity_command(tmp_path,monkeypatch):
     import run_layers as r
     calls=[]
-    frame=tmp_path/'frame';r.write_new(frame,dict(lanes=[dict(lane='redis',forced=False,files=[dict(language='C')]),dict(lane='forced',forced=True,files=[dict(language='Cpp')])]))
+    frame=tmp_path/'frame';r.write_new(frame,dict(lanes=[dict(lane='redis',root=str(tmp_path),forced=False,files=[dict(language='C')]),dict(lane='forced',forced=True,files=[dict(language='Cpp')])]))
     binary=tmp_path/'bin';binary.write_text('same')
     def execute(argv,out,env):
         calls.append(argv)
         if 'PRISM_XREAD_SURVEY_FILES_DUMP' in env:r.write_new(env['PRISM_XREAD_SURVEY_FILES_DUMP'],dict(files=[]))
     monkeypatch.setattr(r,'execute',execute);monkeypatch.setattr(r,'verify_lane',lambda l:None)
+    monkeypatch.setattr(r,'family_authority',lambda *a:None)
     monkeypatch.setattr(r,'load',lambda p:dict(files=[]))
     monkeypatch.setattr(r,'compare_write',lambda *a,**k:dict(ledger=[],owners=1,exact_call_parity='pass'))
     args=SimpleNamespace(manifest=frame,out=tmp_path/'out',base=binary,candidate=binary,arm=binary,lane=None,evidence=None)

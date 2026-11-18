@@ -5,6 +5,9 @@ use prism::cpg::{CpgEdge, CpgNode};
 #[cfg(test)]
 #[path = "owner_binding_tests.rs"]
 mod owner_binding_tests;
+#[cfg(test)]
+#[path = "foreign_scope_tests.rs"]
+mod foreign_scope_tests;
 
 // Exactly file.rs::file_refs_impl's pass enumeration and name-admission gate.
 // Keep BOTH template passes in inventories: the producer really iterates both.
@@ -32,12 +35,60 @@ pub fn exact(p: &ParsedFile) -> Vec<Value> {
     rows.sort_by_cached_key(Value::to_string);rows
 }
 pub fn flows(index: &NavigationIndex, files: &BTreeMap<String,ParsedFile>, records: &[Value], out: &Path, limit: Option<usize>) {
+    scoped_flows(index,files,records,out,limit,&[]);
+}
+
+// Empty family retains forced/fixture observation semantics. For native scoped
+// runs, classify raw endpoints BEFORE binding any owner, including zero-width ones.
+pub fn scoped_flows(index: &NavigationIndex, files: &BTreeMap<String,ParsedFile>, records: &[Value], out: &Path, limit: Option<usize>, family: &[Language]) {
+    let target=|file: &str| family.is_empty() || family.contains(&files[file].language);
+    let mut counts=BTreeMap::from([("dataflow",[0usize;3]),("calls",[0usize;3]),("cpg_calls",[0usize;3])]);
+    let mut refused=std::io::BufWriter::new(fs::File::create(out.join("scope-edges.jsonl")).unwrap());
+    let mut classify=|kind: &str, from: &str, to: &str| {
+        let (f,t)=(target(from),target(to));
+        let slot=if f && t {0} else if !f && !t {1} else {2};
+        counts.get_mut(kind).unwrap()[slot]+=1;
+        slot==2
+    };
+    // Audit both call directions, even when no DataFlow edge was constructed.
+    let cg=index.call_graph();
+    if !family.is_empty() { for site in cg.calls.values().flatten() {
+        for resolved in cg.resolve_call_site_full(site).resolved {
+            if classify("calls",&site.caller.file,&resolved.target.file) {
+                writeln!(refused,"{}",json!({"kind":"calls","from_file":site.caller.file,
+                    "to_file":resolved.target.file,"site":site,"target":resolved.target,
+                    "confidence":resolved.confidence,"resolution_kind":resolved.kind})).unwrap();
+            }
+        }
+    }}
+    let cpg=index.cpg();
+    // Complete audit even in a bounded timing export; no early break can hide a
+    // cross-family edge. No foreign endpoint is passed to endpoint_owner.
+    if !family.is_empty() { for e in cpg.graph.edge_references() {
+        let kind=match e.weight() {CpgEdge::DataFlow(_)=>"dataflow",CpgEdge::Call(_)=>"cpg_calls",_=>continue};
+        let f=&cpg.graph[e.source()];let t=&cpg.graph[e.target()];
+        if classify(kind,f.file(),t.file()) {
+            writeln!(refused,"{}",json!({"kind":kind,"from_file":f.file(),"to_file":t.file(),
+                "from_node":f,"to_node":t,"label":e.weight()})).unwrap();
+        }
+    }}
+    drop(classify);
+    refused.flush().unwrap();
+    if !family.is_empty() {
+        let count=|k| {let n=counts[k];json!({"target":n[0],"foreign_only":n[1],"cross_family":n[2]})};
+        write(out,"observer-scope.json",&json!({"schema":1,"family":family,
+            "target_files":files.keys().filter(|p|target(p)).count(),
+            "foreign_files":files.keys().filter(|p|!target(p)).count(),
+            "dataflow":count("dataflow"),"calls":count("calls"),"cpg_calls":count("cpg_calls")}));
+        assert!(counts.values().all(|n|n[2]==0),"identity failure: cross-family edge; see scope-edges.jsonl");
+    }
     // Bind producer passes once. Roots never alias callable geometry.
     let by_path: BTreeMap<_,_>=records.iter().map(|r|(r["path"].as_str().unwrap(),r)).collect();
     let mut bindings: BTreeMap<(String,String,usize),Vec<(usize,usize,usize)>>=BTreeMap::new();
     let mut table=std::io::BufWriter::new(fs::File::create(out.join("owner-table.jsonl")).unwrap());
     let mut next_id=0;
     for (file,p) in files {
+        if !target(file) {continue;}
         let record=by_path[file.as_str()];let mut geometry=BTreeMap::new();
         for o in record["owners"].as_array().unwrap() {
             let mut key=json!({});
@@ -71,11 +122,12 @@ pub fn flows(index: &NavigationIndex, files: &BTreeMap<String,ParsedFile>, recor
         let found=&bindings[&(file.clone(),name.clone(),line)];
         endpoint_owner(found,bytes)
     };
-    let cpg=index.cpg();let mut rows=vec![];
+    let mut rows=vec![];
     for e in cpg.graph.edge_references() {
         if let CpgEdge::DataFlow(label)=e.weight() {
             if limit.is_some_and(|n| rows.len()>=n) { break; }
             let f=&cpg.graph[e.source()];let t=&cpg.graph[e.target()];
+            if !target(f.file()) || !target(t.file()) {continue;}
             rows.push(json!({"owners":[owner(f),owner(t)],"from_node":f,"to_node":t,"label":label}).to_string());
         }
     }

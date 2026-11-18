@@ -1,5 +1,6 @@
 """Serial whole-repository/native and forced-selection orchestration; mixed L2 gate."""
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -41,24 +42,77 @@ def transport(catalogue,candidate):
     return build(catalogue,catalogue,changes)
 
 
+def family_authority(manifest,lane,binary,folder,env,root=None):
+    from family_scope import identity_check, validate_authority, validate_census
+    from corpus_manifest import digest
+    scope=folder/'scope';scope.mkdir()
+    dest=scope/'parse'
+    execute([binary,'family-census','--manifest',manifest,'--lane',lane,'--out',dest],dest,env)
+    census=read(dest/'scope-census.json')
+    proof=dict(census=census,method='empty-name-intersection',identity=None)
+    identity={k:census[k] for k in ('lane','frame','driver','family','family_inventory')}
+    validate_census(identity,census,census['family_inputs']['census_digest'])
+    if census['collisions']:
+        files=scope/'foreign-files.json';write_new(files,census['colliding_files'])
+        try:
+            for mode,label in (('mixed-observe','full'),('family-observe','family')):
+                dest=scope/label
+                if root is not None:
+                    from family_scope import verify_sources
+                    verify_sources(proof,root)
+                execute([binary,mode,'--manifest',manifest,'--lane',lane,'--out',dest,'--foreign-files',files],dest,env)
+            control=identity_check(scope/'full',scope/'family',scope/'comparison')
+        except ValueError as exc:
+            reason=str(exc)
+            # A completed edge audit is behavioral evidence even if the driver
+            # refused before exporting flows. Unrelated command failures stay inadmissible.
+            from family_scope import validate_observer_scope
+            for label in ('full','family'):
+                if (scope/label/'observer-scope.json').is_file():
+                    try:validate_observer_scope(scope/label,dict(identity,scope='whole-family' if label=='family' else 'reduced-mixed-repository'))
+                    except ValueError as audit_error:reason=str(audit_error);break
+            write_new(scope/'refusal.json',dict(accepted=False,reason=reason,census_sha256=digest(census)))
+            raise ValueError(reason) from exc
+        control.update(census_sha256=digest(census),colliding_files=census['colliding_files'])
+        write_new(scope/'reduced-identity.json',control)
+        proof.update(method='reduced-mixed-identity',identity=control)
+    validate_authority(identity,proof,census['family_inputs']['census_digest'])
+    write_new(folder/'family-scope.json',proof);return proof
+
+
+def frame_summary(frame,results,executables,reused):
+    names=[l['lane'] for l in frame['lanes']]
+    return dict(frame_lanes=names,lanes_run=list(results),complete=set(names)==set(results),executables=executables,
+        lanes={k:dict(changes=len(v['ledger']),owners=v['owners'],exact_call_parity=v['exact_call_parity'],
+            candidate_reused=reused[k]) for k,v in results.items()})
+
+
 def corpus(args):
     frame=read(args.manifest);out=args.out;out.mkdir(parents=True,exist_ok=False)
     env={k:v for k,v in os.environ.items() if not k.startswith('PRISM_XREAD_SURVEY_')};env['PRISM_EDGES_BYTES']='1'
-    results={};binaries={k:Path(getattr(args,k)).resolve() for k in ('base','candidate','arm')}
-    write_new(out/'executables.json',{k:dict(path=str(v),sha256=sha(v.read_bytes())) for k,v in binaries.items()})
+    results={};reused={};binaries={k:Path(getattr(args,k)).resolve() for k in ('base','candidate','arm')}
+    executables={k:dict(path=str(v),sha256=sha(v.read_bytes())) for k,v in binaries.items()}
+    write_new(out/'executables.json',executables)
     for lane in frame['lanes']:
         name=lane['lane']
         if args.lane and name not in args.lane:continue
         verify_lane(lane);folder=out/name;folder.mkdir(parents=True)
+        native=not lane.get('forced') and {f['language'] for f in lane.get('files',[])} in ({'C'},{'Cpp'},{'C','Cpp'},{'Java'}) and name not in (getattr(args,'full_scope',None) or [])
+        proof=family_authority(args.manifest,name,binaries['base'],folder,env,lane['root']) if native and not getattr(args,'fixture',False) else None
         def run(which,label,**extra):
             dest=folder/label
-            native=not lane.get('forced') and {f['language'] for f in lane.get('files',[])} in ({'C'},{'Cpp'},{'C','Cpp'},{'Java'})
             mode='fixture-observe' if getattr(args,'fixture',False) else 'family-observe' if native else 'whole-observe'
+            if proof:
+                from family_scope import verify_sources
+                verify_sources(proof,lane['root'])
+            require(sha(binaries[which].read_bytes())==executables[which]['sha256'],'executable changed during run')
             execute([binaries[which],mode,'--manifest',args.manifest,'--lane',name,'--out',dest],dest,dict(env,**extra))
+            if proof:write_new(dest/'family-scope.json',proof)
             return load(dest)
         base=run('base','base')
         # Equal executable bytes, manifest, lane, mode and environment share one run.
-        if sha(binaries['base'].read_bytes())==sha(binaries['candidate'].read_bytes()):
+        reused[name]=executables['base']['sha256']==executables['candidate']['sha256']
+        if reused[name]:
             (folder/'candidate').symlink_to('base',target_is_directory=True)
             write_new(folder/'candidate-reuse.json',dict(source='base',reason='identical executable sha256 and invocation inputs'))
             candidate=load(folder/'candidate')
@@ -75,7 +129,7 @@ def corpus(args):
         causes=read(args.evidence/name/'attributions.json') if args.evidence else []
         result=compare_write(base,candidate,arm,cert,causes,folder/'ledger.json',fixture=getattr(args,'fixture',False));results[name]=result
     require(results and (not args.lane or set(results)==set(args.lane)),'empty/unknown lanes')
-    write_new(out/'summary.json',{k:dict(changes=len(v['ledger']),owners=v['owners'],exact_call_parity=v['exact_call_parity']) for k,v in results.items()})
+    write_new(out/'summary.json',frame_summary(frame,results,executables,reused))
 
 
 def l2(args):
@@ -142,17 +196,140 @@ def family_identity(args):
     return identity_check(args.out/'full',args.out/'family',args.out/'comparison')
 
 
+def sensitivity_evidence(base,candidate):
+    """Authored CONTROL evidence, never S0e product certification or an S1 receipt."""
+    from collections import Counter
+    import sqlite3
+    import tempfile
+    from stream_layers import ingest
+    from compare_layers import owners
+    from certify_families import RULES, identity, authority, l1_evidence
+    with tempfile.TemporaryDirectory(prefix='sensitivity-') as scratch:
+        db=sqlite3.connect(str(Path(scratch)/'index.sqlite'))
+        try:
+            db.executescript('''CREATE TABLE files(side INTEGER,path TEXT,body TEXT,PRIMARY KEY(side,path));
+                CREATE TABLE owners(side INTEGER,id TEXT,key TEXT,PRIMARY KEY(side,id));
+                CREATE TABLE refs(side INTEGER,id INTEGER,key TEXT,PRIMARY KEY(side,id));
+                CREATE TABLE edges(side INTEGER,g TEXT,seq INTEGER,payload TEXT);
+                CREATE TABLE groups(side INTEGER,g TEXT,src TEXT,dst TEXT,PRIMARY KEY(side,g));''')
+            for side,path in enumerate((base,candidate)):ingest(db,Path(path),side)
+            before={};after={}
+            for side,target in ((0,before),(1,after)):
+                for (body,) in db.execute('SELECT body FROM files WHERE side=?',(side,)):
+                    target.update(owners(dict(files=[json.loads(body)])))
+            require(before.keys()==after.keys(),'sensitivity owner drift')
+            normalize=lambda s:{k:s[k] for k in ('start','end','line','path')}
+            removed=[]
+            for key,o in before.items():
+                b=multiset(map(normalize,o['spans']));c=multiset(map(normalize,after[key]['spans']))
+                require(not c-b,'sensitivity gained span')
+                removed.extend((key,s) for s,n in (b-c).items() for _ in range(n))
+            require(len(removed)==1,'sensitivity requires exactly one dropped span')
+            changed,drop=removed[0];certs=[];changed_id=None
+            policy=authority();l1=l1_evidence()
+            for key,o in before.items():
+                duplicates=Counter();family={'C':'c-value','Cpp':'cpp-value','Java':'java-value'}[o['key']['language']];rule=RULES[family]
+                for span in o['spans']:
+                    s=normalize(span);signature=encoded(s);s['duplicate']=duplicates[signature];duplicates[signature]+=1
+                    changed_row=changed_id is None and key==changed and signature==drop
+                    row=dict(key=o['key'],before=s,after=None if changed_row else s,family=family,
+                        version=rule['version'],premise=rule['premise'],l1=rule,policy_version=policy,l1_digest=l1,
+                        disposition='rule-certified, unsampled' if changed_row else 'PIN',control_only=True)
+                    row['certificate_id']=identity(row);certs.append(row)
+                    if changed_row:changed_id=row['certificate_id']
+            # Compare payload multisets on disk; expand only the nonzero deltas.
+            db.execute('CREATE INDEX edge_payload ON edges(g,payload,side)')
+            causes=[]
+            for g,payload,n in db.execute('''SELECT g,payload,sum(CASE side WHEN 0 THEN 1 ELSE -1 END)
+                FROM edges GROUP BY g,payload HAVING sum(CASE side WHEN 0 THEN 1 ELSE -1 END)!=0'''):
+                side=0 if n>0 else 1
+                src,dst=db.execute('SELECT src,dst FROM groups WHERE side=? AND g=?',(side,g)).fetchone()
+                keys=[json.loads(db.execute('SELECT key FROM owners WHERE side=? AND id=?',(side,k)).fetchone()[0]) for k in (src,dst)]
+                require(changed in map(encoded,keys),'sensitivity delta unrelated to dropped owner')
+                edge=dict(json.loads(payload),owners=keys)
+                causes.extend(dict(before=edge if n>0 else None,after=edge if n<0 else None,
+                    cause='definition',certificates=[changed_id]) for _ in range(abs(n)))
+            require(causes,'sensitivity drop has no observed edge effect')
+            return dict(accepted=True,control_only=True,ledger=certs),causes
+        finally:db.close()
+
+
+def one_drop_policy(base,catalogue):
+    """Pick one unique admitted definition span that is an actual flow source."""
+    import copy
+    from stream_layers import rows
+    from compare_layers import owners
+    files=list(rows(base/'owners.jsonl'));observed={}
+    for f in files:observed.update(owners(dict(files=[f])))
+    refs={r['id']:r['key'] for r in rows(base/'owner-table.jsonl')}
+    for edge in rows(base/'flow.jsonl'):
+        key=refs[edge['owners'][0]];owner=observed[encoded(key)]
+        node=edge['from_node'].get('Variable',{})
+        if owner['root'] or not node:continue
+        matches=[s for s in owner['spans'] if (s['start'],s['end'])==(node.get('start_byte'),node.get('end_byte'))]
+        if len(matches)!=1:continue
+        candidate=dict(files=copy.deepcopy(files))
+        f=next(f for f in candidate['files'] if f['path']==key['path'])
+        o=next(o for o in f['owners'] if o['owner']==key['owner']);o['spans'].remove(matches[0])
+        return transport(catalogue,candidate),dict(key=key,span=matches[0])
+    raise ValueError('no unique flow-source span; supply a discriminating native fixture')
+
+
+def sensitivity(args):
+    """One redis arm-derived candidate; reject bare, pass with synthetic control evidence."""
+    import shutil
+    require(args.lane=='redis','sensitivity control is bounded to redis')
+    args.out.mkdir(parents=True,exist_ok=False)
+    base=args.observations/'base';catalogue=read(args.observations/'catalogue.json')['files']
+    lane=next(l for l in read(args.manifest)['lanes'] if l['lane']==args.lane);verify_lane(lane)
+    require(read(base/'run.json')['frame']==lane['sha256'],'stale sensitivity frame')
+    policy,selection=one_drop_policy(base,catalogue)
+    write_new(args.out/'intervention.json',policy);write_new(args.out/'selection.json',selection)
+    binary=args.arm.resolve();executable=dict(path=str(binary),sha256=sha(binary.read_bytes()))
+    write_new(args.out/'executable.json',executable)
+    env={k:v for k,v in os.environ.items() if not k.startswith('PRISM_XREAD_SURVEY_')}
+    env.update(PRISM_EDGES_BYTES='1',PRISM_XREAD_SURVEY_FILES=str((args.out/'intervention.json').resolve()))
+    for label in ('candidate','arm'):
+        if read(base/'run.json')['scope']=='whole-family':
+            from family_scope import verify_sources
+            verify_sources(read(base/'family-scope.json'),lane['root'])
+        require(sha(binary.read_bytes())==executable['sha256'],'sensitivity executable changed')
+        dest=args.out/label
+        execute([binary,'family-observe','--manifest',args.manifest,'--lane',args.lane,'--out',dest],dest,env)
+        require(upstream_same(load(base),load(dest)),'sensitivity upstream inventory drift')
+        for name in ('family-scope.json',):shutil.copyfile(base/name,dest/name)
+        write_new(dest/'catalogue.json',dict(files=catalogue));write_new(dest/'intervention.json',policy)
+    cert,causes=sensitivity_evidence(base,args.out/'candidate')
+    write_new(args.out/'certificates.json',cert);write_new(args.out/'attributions.json',causes)
+    docs=[load(p) for p in (base,args.out/'candidate',args.out/'arm')]
+    try:compare_write(*docs,dict(accepted=True,ledger=[]),[],args.out/'without-evidence.json')
+    except ValueError as exc:
+        require(any(s in str(exc) for s in ('span/certificate','unaccounted','candidate/arm edge mismatch')),'unexpected sensitivity refusal: '+str(exc))
+        write_new(args.out/'refusal.json',dict(accepted=False,reason=str(exc)))
+    else:raise ValueError('sensitivity incorrectly accepted without evidence')
+    result=compare_write(*docs,cert,causes,args.out/'with-evidence.json',sensitivity_control=True)
+    require(result['ledger'],'sensitivity requires nonzero edge changes')
+    write_new(args.out/'summary.json',dict(control_only=True,dropped_spans=1,changes=len(result['ledger']),
+        without_evidence='refused',with_evidence='pass',candidate_reused=False,executable=executable,
+        evidence='synthetic comparator sensitivity control; not S0e certification or S1 acceptance'))
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__);sub=p.add_subparsers(dest='mode',required=True)
     c=sub.add_parser('corpus')
     for flag in ('manifest','base','candidate','arm','out'):c.add_argument('--'+flag,type=Path,required=True)
     c.add_argument('--lane',action='append');c.add_argument('--evidence',type=Path)
+    # Owner decision 17: named native lanes run on the whole repository (whole-observe) instead of family scope.
+    c.add_argument('--full-scope',action='append',default=[])
     i=sub.add_parser('family-identity')
     for flag in ('manifest','driver','out'):i.add_argument('--'+flag,type=Path,required=True)
     i.add_argument('--lane',required=True)
+    s=sub.add_parser('sensitivity')
+    for flag in ('manifest','arm','observations','out'):s.add_argument('--'+flag,type=Path,required=True)
+    s.add_argument('--lane',default='redis')
     l=sub.add_parser('l2')
     l.add_argument('--out',type=Path,required=True)
     for flag in ('observations','base-driver','candidate-driver','arm-driver','evidence'):l.add_argument('--'+flag,type=Path)
     l.add_argument('--routing',type=Path,default=HERE/'l2_routes.json')
-    a=p.parse_args();{'corpus':corpus,'family-identity':family_identity,'l2':l2}[a.mode](a)
+    a=p.parse_args();{'corpus':corpus,'family-identity':family_identity,'sensitivity':sensitivity,'l2':l2}[a.mode](a)
 if __name__=='__main__':main()
