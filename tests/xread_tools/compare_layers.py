@@ -1,0 +1,167 @@
+"""Fail-closed G3 multiset ledger. Consume directories from the same corpus_driver source."""
+import argparse
+from collections import Counter
+import json
+from pathlib import Path
+from corpus_manifest import KEY, digest, write_new
+from certify_families import identity, bind_base, RULES, authority, l1_evidence
+from arm_transport import unique, validate
+
+CAUSES={'definition','killer','same-line partner','alias/twin','prune','restored reachability','cap/admission change'}
+def encoded(value): return json.dumps(value,sort_keys=True,separators=(',',':'))
+def multiset(rows): return Counter(map(encoded,rows))
+def require(ok, message):
+    if not ok: raise ValueError(message)
+
+
+def catalogue_owners(file, catalogue):
+    """Bind the complete producer-pass inventory by bytes AND DFG name, never line."""
+    observed={}
+    for owner in file['owners']:
+        if owner['root']:continue
+        key=tuple(owner['owner'][1:])
+        require(key not in observed,'ambiguous arm owner identity')
+        observed[key]=owner
+    keys=[tuple(o['owner']) for o in catalogue['owners']]
+    require(len(keys)==len(set(keys)) and set(keys)==set(observed),'incomplete/unknown arm owner identity')
+    return [observed[k] for k in keys]
+
+def read(path): return json.loads(Path(path).read_text())
+def lines(path): return [json.loads(s) for s in Path(path).read_text().splitlines() if s.strip()]
+
+
+def owners(doc):
+    result={}
+    unique(doc['files'],lambda f:f['path'])
+    for f in doc['files']:
+        require((f['status']=='parsed' and isinstance(f['owners'],list)) or (f['status'].startswith('unparsed:') and f['owners'] is None),'invalid file status')
+        if 'owner' in f:require(f['owner']==([o['owner'] for o in f['owners']] if f['owners'] is not None else None),'incomplete owner inventory')
+        for o in f['owners'] or []:
+            key={k:o['owner'] if k=='owner' else f[k] for k in KEY}
+            result_key=encoded(key)
+            require(result_key not in result,'duplicate owner')
+            # Original bytes/config/census bind all non-span semantic inputs.
+            result[result_key]=dict(key=key,spans=o['spans'],root=o['root'],semantic=o.get('semantic',{}))
+    return result
+
+
+def observation_files(folder):
+    folder=Path(folder)
+    policy=None
+    if (folder/'intervention.json').exists():
+        policy=validate(read(folder/'intervention.json'),read(folder/'catalogue.json')['files'])
+    from verify_rows import path_name
+    with (folder/'owners.jsonl').open() as stream:
+        for line in stream:
+            file=json.loads(line)
+            for f in (policy['files'] if policy else []):
+                if file['path']!=f['file']:continue
+                require(file['sha256']==f['source_sha256'] and file['language']==f['language'],'arm projection source/mode mismatch')
+                for owner, found in zip(f['owners'],catalogue_owners(file,f)):
+                    found['spans']=[dict(start=s['start_byte'],end=s['end_byte'],line=s['line'],path=path_name(s['path']),text=s['text'],ordinal=i) for i,s in enumerate(owner['spans'])]
+            yield file
+
+
+class Observation(dict):
+    # Access to large payloads is explicit; production compares paths on disk.
+    def __init__(self,folder):
+        self.folder=Path(folder)
+        super().__init__(identity=read(self.folder/'run.json'))
+    def __getitem__(self,key):
+        if key=='files':return list(observation_files(self.folder))
+        if key=='edges':return lines(self.folder/'flow.jsonl')
+        if key=='exact_calls':return (self.folder/'exact-calls.json').read_bytes().decode()
+        return super().__getitem__(key)
+
+
+def load(folder):return Observation(folder)
+
+
+def compare_write(base,candidate,arm,certificates,attributions,out,fixture=False):
+    if all(isinstance(d,Observation) for d in (base,candidate,arm)):
+        from stream_layers import compare_paths
+        return compare_paths(*(d.folder for d in (base,candidate,arm)),certificates,attributions,out,fixture)
+    result=compare(base,candidate,arm,certificates,attributions,fixture)
+    write_new(out,result);return result
+
+
+def compare(base,candidate,arm,certificates,attributions,fixture=False):
+    require(base['identity']==candidate['identity']==arm['identity'],'mode/frame/driver/scope mismatch')
+    require(base['identity']['scope'] in (('l2-fixture',) if fixture else ('whole-repository','whole-family','forced-selection')),'per-file run is not whole-repo transport')
+    if base['identity']['scope']=='whole-family':
+        from family_scope import validate_inventory
+        for doc in (base,candidate,arm):
+            files={f['path']:f for f in doc['files']}
+            validate_inventory(doc['identity'],doc.get('family_files',[]),files.get,len(files))
+    for doc in (base,candidate,arm):
+        require(doc['exact_calls']==base['exact_calls'],'exact-call LHS parity')
+    b,c,a=map(owners,(base,candidate,arm))
+    # File/owner admission changes need an explicit certificate; current slices authorize none.
+    require(b.keys()==c.keys()==a.keys(),'omitted/changed owner or mode/census identity')
+    require(all(b[k]['semantic']==c[k]['semantic']==a[k]['semantic'] for k in b),'unaccounted semantic-input change')
+    require([{k:v for k,v in f.items() if k not in ('owners','owner')} for f in base['files']]==
+            [{k:v for k,v in f.items() if k not in ('owners','owner')} for f in candidate['files']],'file/census identity mismatch')
+    require(certificates['accepted'],'unaccepted certificates')
+    certs=unique(certificates['ledger'],lambda r:r['certificate_id'])
+    if certs:
+        bind_base(list(certs.values()),[f for f in base['files'] if f['owners'] is not None])
+        policy_version=authority();l1=l1_evidence()
+    # Normalize contribution metadata, retaining each duplicate via Counter.
+    def span(s): return {k:s[k] for k in ('start','end','line','path')}
+    expected={k:multiset(map(span,o['spans'])) for k,o in b.items()}
+    for r in certs.values():
+        require(r['certificate_id']==identity(r),'wrong certificate identity')
+        rule=RULES[r['family']]
+        require((r['version'],r['premise'],r['l1'],r['policy_version'],r['l1_digest'])==(rule['version'],rule['premise'],rule,policy_version,l1),'wrong/stale family certificate')
+        require(r['before']==r['after'] or rule['kind']==('removal' if r['before'] else 'gain'),'wrong certificate kind')
+        require(r['disposition'] in ('certified','rule-certified, unsampled','PIN','unresolved-frozen'),'unverified change')
+        k=encoded(r['key']);require(k in b,'unknown certificate owner')
+        if r['disposition'] in ('PIN','unresolved-frozen'):require(r['before']==r['after'],'frozen contribution changed')
+        for field,sign in (('before',-1),('after',1)):
+            if r[field]: expected[k][encoded(span(r[field]))]+=sign
+    for k in b:
+        require(all(n>=0 for n in expected[k].values()) and +expected[k]==multiset(map(span,c[k]['spans'])),'candidate span/certificate reconciliation')
+        if not c[k]['root']:require(multiset(map(span,c[k]['spans']))==multiset(map(span,a[k]['spans'])),'arm admitted spans mismatch')
+    def grouped(doc):
+        groups={}
+        for edge in doc['edges']:
+            keys=list(map(encoded,edge['owners']))
+            require(len(keys)==2 and all(k in b for k in keys),'unknown cross-owner endpoint')
+            group=('local',keys[0]) if keys[0]==keys[1] else ('cross',*keys)
+            groups.setdefault(group,[]).append(edge)
+        return groups
+    bg,cg,ag=map(grouped,(base,candidate,arm))
+    require(multiset(candidate['edges'])==multiset(arm['edges']),'candidate/arm edge mismatch')
+    for group in bg.keys()|cg.keys():
+        if group[0]=='local' and multiset(map(span,b[group[1]]['spans']))==multiset(map(span,c[group[1]]['spans'])) and b[group[1]]['semantic']==c[group[1]]['semantic']:
+            require(bg.get(group,[])==cg.get(group,[]),'unchanged-owner edge change')
+    removed=multiset(base['edges'])-multiset(candidate['edges']);added=multiset(candidate['edges'])-multiset(base['edges']);ledger=[]
+    for r in attributions:
+        before,after=r['before'],r['after']
+        require((before is not None or after is not None) and r['cause'] in CAUSES,'invalid attribution')
+        affected=set()
+        for edge,pool in ((before,removed),(after,added)):
+            if edge is None:continue
+            sig=encoded(edge); require(pool[sig]>0,'extra/duplicate attribution');pool[sig]-=1
+            affected.update(map(encoded,edge['owners']))
+        require(r['certificates'] and len(set(r['certificates']))==len(r['certificates']),'missing/duplicate cause certificate')
+        provenance=[]
+        for cid in r['certificates']:
+            require(cid in certs,'unknown cause certificate');e=certs[cid]
+            require(e['before']!=e['after'] and encoded(e['key']) in affected,'unrelated/frozen cause certificate')
+            provenance.append(e)
+        if before and after:
+            require(all(before[k]==after[k] for k in ('owners','from_node','to_node')),'relabel changed endpoints')
+        ledger.append(dict(r,change='relabelled' if before and after else 'removed' if before else 'added',
+            owner_keys=[json.loads(k) for k in sorted(affected)],provenance=provenance,duplicate_ordinal=len(ledger)))
+    require(not +removed and not +added,'unaccounted local/cross-owner edge or multiplicity loss')
+    owner_ledger=[dict(key=b[k]['key'],before=b[k]['spans'],after=c[k]['spans'],certificates=[r for r in certs.values() if encoded(r['key'])==k],edges_before=bg.get(('local',k),[]),edges_after=cg.get(('local',k),[])) for k in sorted(b)]
+    return dict(ledger=ledger,owner_ledger=owner_ledger,owners=len(b),cross_owner_edges=sum(len(v) for k,v in cg.items() if k[0]=='cross'),exact_call_parity='pass',unsampled=certificates.get('unsampled',{}))
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    for flag in ('base','candidate','arm','out'):p.add_argument('--'+flag,type=Path,required=True)
+    for flag in ('certificates','attributions'):p.add_argument('--'+flag,type=Path)
+    a=p.parse_args(); compare_write(load(a.base),load(a.candidate),load(a.arm),read(a.certificates) if a.certificates else dict(accepted=True,ledger=[]),read(a.attributions) if a.attributions else [],a.out)
+if __name__=='__main__':main()

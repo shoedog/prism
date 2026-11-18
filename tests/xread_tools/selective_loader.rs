@@ -52,3 +52,45 @@ pub fn xread_load_selection(root: &Path, paths: &[String]) -> Result<LoadedRepo>
     Ok(merge_walk_items(root, items, parse_candidates_parallel(candidates), collect_manifest_snapshot(root),
         crate::resolution::js_ts::paths_snapshot::JsPathsSnapshot::capture(root)))
 }
+
+// Whole production walk, with family filtering BEFORE parsing (not a selected-path load).
+// Keep every loader skip and the manifest snapshot: merge_walk_items invokes the unchanged
+// production census gather, including non-C include targets and skipped C-like inputs.
+pub fn xread_load_family_scope(root: &Path, family: &[Language], only_family: bool)
+    -> Result<(LoadedRepo, Vec<(String, String, Language)>)> {
+    let (mut items, mut candidates, snapshot) = collect_walk_items(root)?;
+    let mut inventory = BTreeMap::new();
+    for c in candidates.iter().filter(|c| family.contains(&c.language)) {
+        inventory.insert(c.rel.clone(), (format!("{:x}", Sha256::digest(c.source.as_bytes())), c.language));
+    }
+    // Hash regular family files rejected before parse too; refusals must not disappear.
+    for item in &items { if let MergeItem::Skip(s) = item {
+        if let Some(language) = Language::from_path(&s.path) {
+            if family.contains(&language) && std::fs::symlink_metadata(root.join(&s.path))
+                .is_ok_and(|m| m.is_file() && !m.file_type().is_symlink()) {
+                let bytes = std::fs::read(root.join(&s.path))?;
+                inventory.insert(s.path.clone(), (format!("{:x}", Sha256::digest(&bytes)), language));
+            }
+        }
+    }}
+    if only_family {
+        candidates.retain(|c| family.contains(&c.language));
+        let paths: BTreeSet<_> = candidates.iter().map(|c| c.rel.clone()).collect();
+        items.retain(|i| match i { MergeItem::Candidate {rel} => paths.contains(rel), _ => true });
+    }
+    let repo = merge_walk_items(root, items, parse_candidates_parallel(candidates), snapshot,
+        crate::resolution::js_ts::paths_snapshot::JsPathsSnapshot::capture(root));
+    Ok((repo, inventory.into_iter().map(|(p,(h,l))| (p,h,l)).collect()))
+}
+
+// Forced-selection graph inputs: no native parsing or private census-text stamping.
+pub fn xread_forced_repo(root: &Path, files: BTreeMap<String, ParsedFile>) -> LoadedRepo {
+    let manifest_snapshot = collect_manifest_snapshot(root);
+    let (inputs, _) = scope_graph_build_inputs_from_snapshot(root, &files, manifest_snapshot.clone(),
+        crate::resolution::js_ts::paths_snapshot::JsPathsSnapshot::capture(root));
+    let file_hashes = files.iter().map(|(p,f)| {
+        let mut h = Sha256::new(); h.update(f.source.as_bytes()); (p.clone(), format!("{:x}", h.finalize()))
+    }).collect();
+    LoadedRepo { root: root.to_path_buf(), files, file_hashes, manifest_hashes: inputs.manifest_hashes.clone(),
+        manifest_snapshot, scope_graph_inputs: Some(inputs), skipped: vec![], type_db: None }
+}

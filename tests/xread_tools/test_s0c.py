@@ -216,7 +216,9 @@ def test_build_overlay_custody(tmp_path, monkeypatch):
     wrong.write_bytes(b'wrong dependency version')
     cargo = tmp_path / 'cargo.jsonl'
     cargo.write_text(''.join(json.dumps(dict(reason='compiler-artifact', package_id=n,
-        target=dict(name='tree_sitter'), filenames=[str(p)])) + '\n' for n, p in [('wanted', lib), ('other-version', wrong)]))
+        target=dict(name='tree_sitter'), filenames=[str(p)],
+        profile=dict(opt_level='3', debug_assertions=False, overflow_checks=False, test=False))) + '\n'
+        for n, p in [('wanted', lib), ('other-version', wrong)]))
     metadata = dict(packages=[dict(id='root', manifest_path=str(b.REPO / 'Cargo.toml'))],
                     resolve=dict(nodes=[dict(id='root', deps=[dict(pkg='wanted', dep_kinds=[dict(kind=None)])])]))
     monkeypatch.setattr(b.subprocess, 'check_output', lambda *a, **k: json.dumps(metadata).encode())

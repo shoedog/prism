@@ -42,9 +42,10 @@ def inputs(tmp_path, source='int f(int o) { int n=o; return n; }\n#if 0\nint hid
     src = (Path(lane['root'])/f['path']).read_bytes()
     key = dict(lane='test',path=f['path'],sha256=f['sha256'],language=f['language'],grammar='g',config=m.digest(f['config']),census_scope='test',census_digest=['a','b'],owner=['translation_unit',0,len(src),None])
     def item(start, family, before=True, **extra):
-        span = dict(start=start,end=start+1,path=src[start:start+1].decode(),line=1,duplicate=0)
+        span = dict(start=start,end=start+1,path=src[start:start+1].decode(),line=src[:start].count(b'\n')+1,duplicate=0)
         return dict(key=key,before=span if before else None,after=None if before else span,family=family,version=1,premise=c.RULES[family]['premise'],product='Resolved',census_incomplete=False,census_reasons=[],affected_edges=[],**extra)
-    rows = [item(src.index(b'=o')+1,'c-value'),item(src.index(b'n='),'declaration',False)]
+    import re
+    rows = [item(re.search(rb'=\s*(o)',src).start(1),'c-value'),item(re.search(rb'(n)\s*=',src).start(1),'declaration',False)]
     return c,lane,cov,rows,item
 
 

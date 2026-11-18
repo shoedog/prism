@@ -20,7 +20,8 @@ REPO = HERE.parents[1]
 OUT = Path('/private/tmp/xread-s0c')
 CENSUS = Path.home() / 'code/prism-evidence-repo/x-read-818/inventory/k1/tools/run_corpus.sh'
 KEY = ('lane', 'path', 'sha256', 'language', 'grammar', 'config', 'census_scope', 'census_digest', 'owner')
-LANG = {'.c': 'C', '.h': 'C', '.cc': 'Cpp', '.java': 'Java', '.ts': 'TypeScript',
+LANG = {'.c': 'C', '.h': 'C', '.cc': 'Cpp', '.cpp': 'Cpp', '.cxx': 'Cpp', '.hpp': 'Cpp',
+        '.hxx': 'Cpp', '.hh': 'Cpp', '.java': 'Java', '.ts': 'TypeScript',
         '.tsx': 'Tsx', '.js': 'JavaScript', '.jsx': 'JavaScript', '.mjs': 'JavaScript',
         '.cjs': 'JavaScript', '.rs': 'Rust', '.go': 'Go', '.py': 'Python'}
 
