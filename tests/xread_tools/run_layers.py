@@ -80,17 +80,30 @@ def family_authority(manifest,lane,binary,folder,env,root=None):
     write_new(folder/'family-scope.json',proof);return proof
 
 
-def frame_summary(frame,results,executables,reused):
-    names=[l['lane'] for l in frame['lanes']]
+def frame_summary(frame,results,executables,reused,scopes=None):
+    names=[l['lane'] for l in frame['lanes']];scopes=scopes or {}
     return dict(frame_lanes=names,lanes_run=list(results),complete=set(names)==set(results),executables=executables,
         lanes={k:dict(changes=len(v['ledger']),owners=v['owners'],exact_call_parity=v['exact_call_parity'],
-            candidate_reused=reused[k]) for k,v in results.items()})
+            candidate_reused=reused[k],**scopes.get(k,{})) for k,v in results.items()})
+
+
+def lane_scope(folder,labels=('base','candidate','arm')):
+    """S0f review r2 N1: a whole-repository lane compares only target-family owners/edges; the foreign-only
+    population is counted by the observer. Require those counts equal across base, candidate and arm, and
+    report the scope. Counts only: foreign edge content is not compared here (other languages are S0g parity)."""
+    runs={l:read(folder/l/'run.json') if (folder/l/'run.json').exists() else {} for l in labels}
+    observed={l:read(folder/l/'observer-scope.json') if (folder/l/'observer-scope.json').exists() else None for l in labels}
+    require(len({json.dumps(v,sort_keys=True) for v in observed.values()})==1,'foreign-only population differs across base/candidate/arm')
+    require(len({r.get('scope') for r in runs.values()})==1,'scope differs across base/candidate/arm')
+    o=observed['base']
+    return dict(scope=runs['base'].get('scope'),foreign=None if o is None else dict(files=o.get('foreign_files'),
+        dataflow=o['dataflow']['foreign_only'],calls=o['cpg_calls']['foreign_only']))
 
 
 def corpus(args):
     frame=read(args.manifest);out=args.out;out.mkdir(parents=True,exist_ok=False)
     env={k:v for k,v in os.environ.items() if not k.startswith('PRISM_XREAD_SURVEY_')};env['PRISM_EDGES_BYTES']='1'
-    results={};reused={};binaries={k:Path(getattr(args,k)).resolve() for k in ('base','candidate','arm')}
+    results={};reused={};scopes={};binaries={k:Path(getattr(args,k)).resolve() for k in ('base','candidate','arm')}
     executables={k:dict(path=str(v),sha256=sha(v.read_bytes())) for k,v in binaries.items()}
     write_new(out/'executables.json',executables)
     for lane in frame['lanes']:
@@ -128,8 +141,9 @@ def corpus(args):
         cert=read(args.evidence/name/'certificates.json') if args.evidence else dict(accepted=True,ledger=[])
         causes=read(args.evidence/name/'attributions.json') if args.evidence else []
         result=compare_write(base,candidate,arm,cert,causes,folder/'ledger.json',fixture=getattr(args,'fixture',False));results[name]=result
+        if not getattr(args,'fixture',False):scopes[name]=lane_scope(folder)
     require(results and (not args.lane or set(results)==set(args.lane)),'empty/unknown lanes')
-    write_new(out/'summary.json',frame_summary(frame,results,executables,reused))
+    write_new(out/'summary.json',frame_summary(frame,results,executables,reused,scopes))
 
 
 def l2(args):

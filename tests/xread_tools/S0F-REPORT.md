@@ -1,3 +1,12 @@
+# S0f — close (controller, after review round 2)
+
+Review r2 (Sonnet): APPROVE. Folded by the controller:
+- **N1:** `run_layers.lane_scope` records each lane's observation scope and its foreign-only population (files, DataFlow edges, CPG calls) in `summary.json`, and refuses when that population differs across base, candidate and arm. Only counts are compared: a whole-repository lane (cpython) compares target-family (C/C++) owners and edges; foreign edge content is not compared here (other languages are covered by S0g's dispatch parity and the five parity corpora). Test: `test_lane_scope_requires_equal_foreign_population`.
+- **N2:** owner decisions 16 and 17 (x-read-818/test-design/DECISIONS.md): cpython's reduced mixed identity exceeded 8 GB; one 14 GB run showed identical edges and multiplicities but 408 cross-owner edges `Exact` in the C/C++-only load and `NameOnly(CallNameOnly)` in the full load (a same-named Python definition; family filtering never promotes, #569/#585). cpython therefore always runs whole-repository under a 14 GB guard: `run_layers.py corpus --lane cpython --full-scope cpython` with `memguard.sh 14`. Recovering the 408 labels is out of #818 scope: issue #840.
+- Recorded, not folded (IMMATERIAL): N3 Java lanes have no cross-owner DataFlow edges, so that identity leg is vacuous; N4 sensitivity refusal fires at span reconciliation (an "unaccounted attribution" variant is a possible extra control); N5 family authority uses the base binary only (a candidate changing call resolution is out of #818's scope); N6 the `c-census:` allow-list is fail-open for a future C-relevant manifest key under another name.
+
+Controller close runs: see x-read-818/impl/s0f/CONTROLLER.md.
+
 # S0f — review-r1b: family-reachable census inputs
 
 Receipts and source snapshots: `/private/tmp/xread-s0f/fold-r1b`; exact commands,

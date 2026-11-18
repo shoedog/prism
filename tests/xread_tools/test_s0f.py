@@ -239,3 +239,20 @@ def test_full_scope_lane_uses_whole_observe(tmp_path, monkeypatch):
     with pytest.raises(SystemExit):
         run_layers.corpus(args)
     assert seen == ['whole-observe'] and calls == []
+
+
+def test_lane_scope_requires_equal_foreign_population(tmp_path):
+    # S0f review r2 N1: whole-repository lanes compare target-family edges only; the counted
+    # foreign-only population must match across base, candidate and arm.
+    import json, pytest, run_layers
+    scope = {'calls': {'cross_family': 0, 'foreign_only': 5, 'target': 1}, 'cpg_calls': {'cross_family': 0, 'foreign_only': 5, 'target': 1},
+             'dataflow': {'cross_family': 0, 'foreign_only': 7, 'target': 2}, 'family': ['C'], 'foreign_files': 3, 'schema': 1, 'target_files': 1}
+    for label in ('base', 'candidate', 'arm'):
+        (tmp_path / label).mkdir()
+        (tmp_path / label / 'run.json').write_text(json.dumps({'scope': 'whole-repository'}))
+        (tmp_path / label / 'observer-scope.json').write_text(json.dumps(scope))
+    assert run_layers.lane_scope(tmp_path) == {'scope': 'whole-repository', 'foreign': {'files': 3, 'dataflow': 7, 'calls': 5}}
+    scope['dataflow']['foreign_only'] = 8
+    (tmp_path / 'arm' / 'observer-scope.json').write_text(json.dumps(scope))
+    with pytest.raises(ValueError, match='foreign-only population'):
+        run_layers.lane_scope(tmp_path)
