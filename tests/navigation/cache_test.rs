@@ -281,6 +281,52 @@ fn call_edge_sidecar_is_lazy_then_hits() {
 }
 
 #[test]
+fn xread_consumer_nav_call_edge_bytes() {
+    with_dirty_sidecar_load_override(|| {
+        for (file, prefix, suffix) in [
+            ("a.h", "", ""),
+            ("a.cpp", "", ""),
+            ("A.java", "class A {\n", "}\n"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let cache = tempfile::tempdir().unwrap();
+            write(dir.path(),file,&format!("{prefix}int g(int x) {{ return x; }}\nint f(int x) {{ int y=g(x); return y; }}\n{suffix}"));
+            let repo = load_repo(dir.path()).unwrap();
+            let cold = NavigationIndex::build_cached_under(&repo, cache.path());
+            let first = bincode::serialize(cold.resolved_call_edges()).unwrap();
+            assert_eq!(cold.call_edges_loaded_from_cache(), Some(false));
+            let sidecar =
+                nav_cache_subdir(cache.path(), &repo).join("resolved-call-edge-index.bin");
+            let bytes = std::fs::read(&sidecar).unwrap();
+            let warm = NavigationIndex::build_cached_under(&repo, cache.path());
+            assert_eq!(
+                bincode::serialize(warm.resolved_call_edges()).unwrap(),
+                first
+            );
+            assert_eq!(warm.call_edges_loaded_from_cache(), Some(true));
+            assert_eq!(std::fs::read(sidecar).unwrap(), bytes);
+            let fresh = NavigationIndex::build(&repo);
+            assert_eq!(
+                bincode::serialize(fresh.resolved_call_edges()).unwrap(),
+                first
+            );
+            let session = NavigationSession {
+                repo: Arc::new(repo),
+                index: Arc::new(fresh),
+            };
+            assert!(!queries::callees(&session, Some("f"), Some(file), None, 1)
+                .unwrap()
+                .items
+                .is_empty());
+            assert!(queries::callees(&session, Some("g"), Some(file), None, 1)
+                .unwrap()
+                .items
+                .is_empty());
+        }
+    });
+}
+
+#[test]
 fn cpg_hit_non_call_edge_query_does_not_touch_sidecar() {
     let repo_d = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();

@@ -16,3 +16,4 @@ mod shim_session_process_test;
 mod smoke_test;
 mod transcript;
 mod transcript_driver_test;
+mod xread_consumers_test;

@@ -1,0 +1,434 @@
+{
+  "schema": "xread-consumers/1",
+  "baseline_head": "547819bc975f522b6ca5db6fb8972d4257cf3b97",
+  "new_tests_policy": "Preserve current behavior; positive/negative cases share each bounded test. No new expected-change assertions.",
+  "sensitivity_command": "python3 -m pytest -q tests/xread_tools/test_s0g.py -k sensitivity",
+  "rows": [
+    {
+      "id": "alias",
+      "obligation": "Discovery, registration, fallback, refusal, storage twins, native .h and whole-target PIN",
+      "first_behavioural_red": "S1a (C), S2 (Cpp), S3a/S3b (Java)",
+      "commands": [
+        {
+          "argv": [
+            "cargo",
+            "test",
+            "--release",
+            "--lib",
+            "alias_occurrence"
+          ],
+          "witnesses": [
+            "data_flow::build::alias_occurrence::c_family_tests::x_read_forms_are_unsupported",
+            "data_flow::build::alias_occurrence::java_tests::read_positions_are_never_binding_writes"
+          ],
+          "negative_controls": [
+            "data_flow::build::alias_occurrence::java_tests::a_storage_write_through_the_alias_keeps_its_target_twin",
+            "data_flow::build::alias_occurrence::c_family_effect_tests::a_dot_h_header_takes_the_cpp_evidence_rules"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prune",
+      "obligation": "C/C++ U/D, initializer exception and counters",
+      "first_behavioural_red": "S1a / S2",
+      "commands": [
+        {
+          "argv": [
+            "cargo",
+            "test",
+            "--release",
+            "--lib",
+            "c_prune"
+          ],
+          "witnesses": [
+            "data_flow::build::c_prune_tests::c_prune_matrix"
+          ],
+          "negative_controls": [
+            "data_flow::build::c_prune_tests::c_prune_only_for_dot_c_files",
+            "data_flow::build::c_prune_tests::c_prune_reads_the_repo_wide_census"
+          ]
+        },
+        {
+          "argv": [
+            "cargo",
+            "test",
+            "--release",
+            "--lib",
+            "cpp_prune"
+          ],
+          "witnesses": [
+            "data_flow::build::cpp_prune_tests::cpp_prune_matrix"
+          ],
+          "negative_controls": [
+            "data_flow::build::cpp_prune_tests::cpp_prune_is_removal_only_over_fixture_tree"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rd_same_line_caps",
+      "obligation": "Reaching kills, same-line survival, multiplicity, cap transitions and counters",
+      "first_behavioural_red": "S1a, repeated S2/S3a/S3b/S4/S5/S6",
+      "commands": [
+        {
+          "argv": [
+            "cargo",
+            "test",
+            "--release",
+            "--lib",
+            "prune_cap"
+          ],
+          "witnesses": [
+            "data_flow::build::prune_cap_tests::prune_cap_frozen_and_current_same_cap_transition_matrix"
+          ],
+          "negative_controls": [
+            "data_flow::build::prune_cap_tests::prune_cap_available_owner_counts_once_and_ignores_zero_cap"
+          ]
+        },
+        {
+          "argv": [
+            "cargo",
+            "test",
+            "--release",
+            "--lib",
+            "same_line"
+          ],
+          "witnesses": [
+            "data_flow::build::same_line_fold2_tests::same_line_survivor_can_cross_the_fallback_cap_in_both_languages"
+          ],
+          "negative_controls": [
+            "data_flow::build::same_line_fold2_tests::go_same_line_redefinition_keeps_the_live_def_edge"
+          ]
+        },
+        {
+          "argv": [
+            "cargo",
+            "test",
+            "--release",
+            "--lib",
+            "reaching"
+          ],
+          "witnesses": [
+            "cpg::reaching::tests::limits::cap_poles_remain_runnable"
+          ],
+          "negative_controls": [
+            "cpg::reaching::tests::limits::endpoint_without_a_containing_statement_is_cfg_incomplete"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "exact_call_cross_owner",
+      "obligation": "Exact LHS bytes C/Cpp/Java including later Java None; argument/return edges, empty owner",
+      "first_behavioural_red": "preserve in every product slice; any delta is regression",
+      "commands": [
+        {
+          "argv": [
+            "cargo",
+            "test",
+            "--release",
+            "--test",
+            "ast",
+            "xread_exact_call_parity"
+          ],
+          "witnesses": [
+            "xread_consumers_test::xread_exact_call_parity"
+          ],
+          "negative_controls": [
+            "xread_consumers_test::xread_exact_call_parity"
+          ],
+          "expected_tests": 1
+        },
+        {
+          "argv": [
+            "cargo",
+            "test",
+            "--release",
+            "--test",
+            "integration",
+            "xread_cross_owner"
+          ],
+          "witnesses": [
+            "xread_consumers_test::xread_cross_owner"
+          ],
+          "negative_controls": [
+            "xread_consumers_test::xread_cross_owner"
+          ],
+          "expected_tests": 1
+        }
+      ]
+    },
+    {
+      "id": "taint_slicing",
+      "obligation": "Target-language source/sink graph reach and constant isolation; C CVE/alias controls",
+      "first_behavioural_red": "S1a / S2 / S3a; only enumerated D1 updates admitted",
+      "commands": [
+        {
+          "argv": [
+            "cargo",
+            "test",
+            "--release",
+            "--test",
+            "reasoning",
+            "xread_consumer_target_reach_and_isolation"
+          ],
+          "witnesses": [
+            "xread_consumers_test::xread_consumer_target_reach_and_isolation"
+          ],
+          "negative_controls": [
+            "xread_consumers_test::xread_consumer_target_reach_and_isolation"
+          ],
+          "expected_tests": 1
+        },
+        {
+          "argv": [
+            "cargo",
+            "test",
+            "--release",
+            "--test",
+            "algo_taxonomy",
+            "taint"
+          ],
+          "witnesses": [
+            "taint_sink_test::test_taint_c_strcpy_sink",
+            "taint_sink_test::test_taint_through_pointer"
+          ],
+          "negative_controls": [
+            "taint_sink_test::test_field_isolation_taint_does_not_cross_fields"
+          ]
+        },
+        {
+          "argv": [
+            "cargo",
+            "test",
+            "--release",
+            "--test",
+            "reasoning",
+            "scope_honesty"
+          ],
+          "witnesses": [
+            "scope_honesty_test::rust_try_and_closure_emit_scope_honesty_warnings"
+          ],
+          "negative_controls": [
+            "scope_honesty_test::duplicate_constructs_are_deduped_per_function"
+          ]
+        },
+        {
+          "argv": [
+            "cargo",
+            "test",
+            "--release",
+            "--test",
+            "lang_c",
+            "cve_test"
+          ],
+          "witnesses": [
+            "cve_test::test_backward_goto_not_analyzed"
+          ],
+          "negative_controls": [
+            "cve_test::test_variable_identity_different_resources"
+          ]
+        },
+        {
+          "argv": [
+            "cargo",
+            "test",
+            "--release",
+            "--test",
+            "lang_cpp",
+            "cpp_test"
+          ],
+          "witnesses": [
+            "cpp_test::test_cpp_update_expression_def"
+          ],
+          "negative_controls": [
+            "cpp_test::test_cpp_raii_lock_guard_no_false_positive"
+          ]
+        },
+        {
+          "argv": [
+            "cargo",
+            "test",
+            "--release",
+            "--test",
+            "lang_java",
+            "algo_test"
+          ],
+          "witnesses": [
+            "algo_test::test_provenance_slice_java_request_input"
+          ],
+          "negative_controls": [
+            "algo_test::test_horizontal_java_interface_peers"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "serialization_navigation_mcp",
+      "obligation": "Native .h/Cpp/Java graph query, serialization, Python golden preservation, owner admission refusal",
+      "first_behavioural_red": "S1a / S2 / S3a; Python transcripts preserve",
+      "commands": [
+        {
+          "argv": [
+            "cargo",
+            "test",
+            "--release",
+            "--test",
+            "navigation",
+            "xread_consumer_nav_call_edge_bytes"
+          ],
+          "witnesses": [
+            "cache_test::xread_consumer_nav_call_edge_bytes"
+          ],
+          "negative_controls": [
+            "cache_test::xread_consumer_nav_call_edge_bytes"
+          ],
+          "expected_tests": 1
+        },
+        {
+          "argv": [
+            "cargo",
+            "test",
+            "--release",
+            "-p",
+            "prism-mcp",
+            "--test",
+            "mcp",
+            "xread_consumer_target_graphs"
+          ],
+          "witnesses": [
+            "xread_consumers_test::xread_consumer_target_graphs"
+          ],
+          "negative_controls": [
+            "xread_consumers_test::xread_consumer_target_graphs"
+          ],
+          "expected_tests": 1
+        },
+        {
+          "argv": [
+            "cargo",
+            "test",
+            "--release",
+            "-p",
+            "prism-mcp",
+            "--test",
+            "mcp",
+            "golden_transcript"
+          ],
+          "witnesses": [
+            "golden_transcript_test::standalone_transcripts_match_the_goldens_recorded_before_the_transport_refactor"
+          ],
+          "negative_controls": []
+        },
+        {
+          "argv": [
+            "cargo",
+            "test",
+            "--release",
+            "-p",
+            "prism-mcp",
+            "--test",
+            "mcp",
+            "owner_admission_mcp_startup"
+          ],
+          "witnesses": [
+            "owner_activation_test::owner_admission_mcp_startup_preserves_refusal_report_without_initializing"
+          ],
+          "negative_controls": [
+            "owner_activation_test::owner_admission_mcp_startup_preserves_refusal_report_without_initializing"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "caches",
+      "obligation": "CPG cold/full/partial, edited source/header/census, scoped owner projection, stale CPG rejection; nav same bytes and stale sidecar refusal",
+      "first_behavioural_red": "S1p preservation; first semantic cache invalidation S1a",
+      "commands": [
+        {
+          "argv": [
+            "cargo",
+            "test",
+            "--release",
+            "--test",
+            "navigation",
+            "xread_consumer_cache_matrix"
+          ],
+          "witnesses": [
+            "xread_consumers_test::xread_consumer_cache_matrix"
+          ],
+          "negative_controls": [
+            "xread_consumers_test::xread_consumer_cache_matrix"
+          ],
+          "expected_tests": 1
+        },
+        {
+          "argv": [
+            "cargo",
+            "test",
+            "--release",
+            "--lib",
+            "cpg_cache"
+          ],
+          "witnesses": [
+            "cpg_cache::stream::activation_tests::incompatible_prefixes_never_enter_payload_decoder_on_either_path"
+          ],
+          "negative_controls": [
+            "cpg_cache::stream::activation_tests::corrupt_current_occurrence_id_is_a_miss_on_both_reader_paths"
+          ]
+        },
+        {
+          "argv": [
+            "cargo",
+            "test",
+            "--release",
+            "--lib",
+            "call_edge_cache"
+          ],
+          "witnesses": [
+            "navigation::call_edge_cache::tests::sidecar_version_is_pinned_for_receiver_authority"
+          ],
+          "negative_controls": [
+            "navigation::call_edge_cache::tests::sidecar_metadata_mismatches_miss"
+          ]
+        }
+      ],
+      "supplemental_commands": [
+        "python3 tests/xread_tools/verify_cache.py --prism \"$CANDIDATE_BIN\""
+      ]
+    },
+    {
+      "id": "other_languages",
+      "obligation": "Public/query/manual legacy collectors: Go Rust Python JS TS TSX Lua Bash Terraform, all 14 frozen fixtures and five pinned corpora",
+      "first_behavioural_red": "S1p adds restricted production dispatch proof, repeated every product slice; all parity preserve",
+      "commands": [
+        {
+          "argv": [
+            "cargo",
+            "test",
+            "--release",
+            "--lib",
+            "xread_dispatch_parity"
+          ],
+          "witnesses": [
+            "ast::assignments::xread_consumers_tests::xread_dispatch_parity"
+          ],
+          "negative_controls": [
+            "ast::assignments::xread_consumers_tests::xread_dispatch_parity"
+          ],
+          "expected_tests": 1
+        }
+      ],
+      "supplemental_commands": [
+        "python3 tests/xread_tools/consumer_parity.py --manifest /private/tmp/xread-s0c/fold2-controller/corpora.lock.json --base-driver \"$BASE_DRIVER\" --candidate-driver \"$CANDIDATE_DRIVER\" --prism \"$CANDIDATE_BIN\" --out /private/tmp/xread-s0g/parity"
+      ]
+    }
+  ],
+  "native_sensitivity_commands": [
+    "python3 tests/xread_tools/consumer_interventions.py --arm-driver \"$ARM_DRIVER\" --language C --out /private/tmp/xread-s0g/interventions-C",
+    "python3 tests/xread_tools/consumer_interventions.py --arm-driver \"$ARM_DRIVER\" --language Cpp --out /private/tmp/xread-s0g/interventions-Cpp",
+    "python3 tests/xread_tools/consumer_interventions.py --arm-driver \"$ARM_DRIVER\" --language Java --out /private/tmp/xread-s0g/interventions-Java"
+  ],
+  "scope": "Rows report cargo witness execution. Supplemental parity, native interventions and W054 commands are separate required gates; row PASS does not claim them."
+}

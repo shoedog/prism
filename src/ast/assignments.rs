@@ -3,6 +3,9 @@
 use crate::access_path::AccessPath;
 use crate::ast::lvalues::extract_lvalue_paths;
 use crate::ast::{is_plain_ident, AssignmentCallInfo, ParsedFile, PathSpan};
+
+#[cfg(test)]
+mod xread_consumers_tests;
 use crate::languages::Language;
 use std::collections::BTreeSet;
 use tree_sitter::Node;

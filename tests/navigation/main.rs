@@ -21,3 +21,4 @@ mod scoped_calls_test;
 mod seed_test;
 mod symbol_spans_test;
 mod types_test;
+mod xread_consumers_test;

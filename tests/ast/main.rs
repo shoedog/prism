@@ -33,4 +33,5 @@ mod recall_frozen;
 mod rust_type_provider_test;
 mod ts_type_provider_test;
 mod type_provider_test;
+mod xread_consumers_test;
 mod xread_positions_test;
