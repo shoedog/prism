@@ -123,7 +123,7 @@ impl Producer {
             // Tracks `ptr = dev` so that `ptr->field` resolves to `dev->field`.
             // Also tracks destructuring: `const { name } = obj` → name resolves to obj.name.
             let mut lvalue_spans =
-                parsed.assignment_lvalue_spans_on_lines(&func_node, &all_lines);
+                parsed.assignment_lvalue_spans_with_census(&func_node, &all_lines, c_census);
             let mut nested_write_spans = Vec::new();
             if synthetic {
                 lvalue_spans.retain(|span| {

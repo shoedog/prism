@@ -76,3 +76,74 @@ fn xread_dispatch_parity() {
     }
     assert_eq!(languages.len(), 9);
 }
+
+#[test]
+fn xread_s1p_all_parser_routes_preserve_legacy_multisets() {
+    use crate::ast::AssignmentSpanRoute;
+    use crate::call_graph::c::macro_census::CMacroCensus;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/dfg_xread");
+    let mut cases = Vec::new();
+    for (dir, language) in [
+        ("c", Language::C),
+        ("cpp", Language::Cpp),
+        ("java", Language::Java),
+        ("parity", Language::Python),
+    ] {
+        for entry in std::fs::read_dir(root.join(dir)).unwrap() {
+            let path = entry.unwrap().path();
+            let Some(actual) = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(Language::from_extension)
+            else {
+                continue;
+            };
+            cases.push((path, if dir == "parity" { actual } else { language }));
+        }
+    }
+    let mut languages = BTreeSet::new();
+    let mut duplicates = 0;
+    for (path, language) in cases {
+        languages.insert(language);
+        let source = std::fs::read_to_string(&path).unwrap();
+        let p = ParsedFile::parse(path.to_str().unwrap(), &source, language).unwrap();
+        let census = CMacroCensus::of_file(&p);
+        for owner in std::iter::once(p.tree.root_node()).chain(p.all_functions()) {
+            for lines in [
+                (1..=source.lines().count() + 1).collect(),
+                BTreeSet::new(),
+                BTreeSet::from([2]),
+            ] {
+                for route in [AssignmentSpanRoute::Query, AssignmentSpanRoute::Manual] {
+                    let got = p.observe_assignment_lvalue_spans(&owner, &lines, route, &census);
+                    let expected_dispatch = match language {
+                        Language::C => crate::ast::DefSiteDispatch::C,
+                        Language::Cpp => crate::ast::DefSiteDispatch::Cpp,
+                        Language::Java => crate::ast::DefSiteDispatch::Java,
+                        _ => crate::ast::DefSiteDispatch::Legacy,
+                    };
+                    assert!(got.iter().all(|c| c.dispatch == expected_dispatch));
+                    let spans: Vec<_> = got.iter().map(|c| c.span.clone()).collect();
+                    assert_eq!(
+                        spans,
+                        legacy(&p, owner, &lines, route == AssignmentSpanRoute::Query),
+                        "{path:?} {route:?}"
+                    );
+                    assert_eq!(
+                        got.iter()
+                            .map(|c| &c.baseline_id)
+                            .collect::<BTreeSet<_>>()
+                            .len(),
+                        got.len()
+                    );
+                    duplicates += spans.windows(2).filter(|w| w[0] == w[1]).count();
+                }
+            }
+        }
+    }
+    assert_eq!(languages.len(), 12, "complete parser enum coverage");
+    assert!(
+        duplicates > 0,
+        "the corpus must exercise duplicate contributions"
+    );
+}

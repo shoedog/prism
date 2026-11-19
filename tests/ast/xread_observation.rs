@@ -11,8 +11,8 @@ pub fn observe(path: &std::path::Path) -> Value {
         other => panic!("unsupported language {other}"),
     };
     let parsed = ParsedFile::parse(path.to_str().unwrap(), &source, language).unwrap();
+    let census = prism::call_graph::c::macro_census::CMacroCensus::of_file(&parsed);
     let root = parsed.tree.root_node();
-    let lines: std::collections::BTreeSet<_> = (1..=source.lines().count() + 1).collect();
     let mut observations = serde_json::Map::new();
     for (id, node) in std::iter::once(("root".to_string(), root)).chain(
         parsed.all_functions().into_iter().map(|n| {
@@ -22,9 +22,22 @@ pub fn observe(path: &std::path::Path) -> Value {
             )
         }),
     ) {
+        let (start, end) = parsed.node_line_range(&node);
+        let lines: std::collections::BTreeSet<_> = if id == "root" {
+            (1..=source.lines().count() + 1).collect()
+        } else {
+            // Same inclusive owner selection as the production DFG pass.
+            (start..=end).collect()
+        };
         let mut spans: Vec<_> = parsed
-            .assignment_lvalue_spans_on_lines(&node, &lines)
+            .observe_assignment_lvalue_spans(
+                &node,
+                &lines,
+                prism::ast::AssignmentSpanRoute::Query,
+                &census,
+            )
             .into_iter()
+            .map(|c| c.span)
             .map(|s| {
                 json!([
                     s.start_byte,

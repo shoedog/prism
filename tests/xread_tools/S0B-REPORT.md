@@ -298,8 +298,8 @@ Disposition per finding:
    routes, and S3b routing with only S3a complete. The legal completed-S3a P35
    route and the existing two-script mixed-route control pass. L2 has no Rust
    loader/mirror; these routing regressions run in Python.
-4. **SMELL / MATERIAL — folded.** Baseline bytes are hash-bound in Rust staging
-   and Python to
+4. **SMELL / MATERIAL — folded (historical S0b receipt).** Baseline bytes were hash-bound in Rust staging
+   and Python at this fold to
    **`10ff09968b1cbd1117214238a7414546837deea7d10d70114abbad584d07911f`**.
    The only baseline change is formatting: stable sorted keys, one file record
    per line and one selector record per line (752 lines total). **Content is
@@ -309,6 +309,15 @@ Disposition per finding:
    re-bless. The interim `9740abde…` formatting hash is superseded by this final
    record-per-line layout. Whitespace-only drift and a valid-JSON re-bless both
    fail until the embedded hashes are deliberately updated with a recorded reason.
+   **S1p fold 2 correction:** the current hash is
+   `f45b24427f04f87052cbc6c687360cb529839a199e7a9c883d119b8e2049c3c8`.
+   Controller authorization in `impl/s1p/FOLD1-BRIEF.md` and `FOLD2-BRIEF.md`
+   corrects S0b's owner-line observation defect: thirteen removed contributions
+   in one Java owner, four dependent selector arrays, zero additions, and explicit
+   provenance. All other owners/roots, 608 row IDs, bindings and verdicts are sealed.
+   The prior content-equality claim above describes the historical formatting fold;
+   the current exact-delta receipt is `/private/tmp/xread-s1p/fold2/baseline-delta.json`.
+   Fresh native recomputation remains controller work; see `S1P-REPORT.md`.
 5. **SMELL / IMMATERIAL — not folded.** Partial non-containing overlap on the
    nine multi-character PIN tokens remains accepted under DESIGN's existing
    covering/expanded-region contract. No new PIN overlap rule was authorized by

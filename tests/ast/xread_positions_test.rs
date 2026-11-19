@@ -7,11 +7,13 @@
 //! and rows under an `undecided` entry are QUARANTINED (reported, never gating). `either` is GREEN and accepts both def states.
 //!
 //! Normal mode gates the committed completed-slice manifest, GREEN policy and exact PIN identity.
-//! Historical controls are ignored explicitly; S1p adds query/manual routes and explicit censuses.
+//! Historical controls are ignored explicitly; S1p uses explicit-census observations.
 #[path = "xread_observation.rs"]
 mod observation;
 #[path = "xread_s0b_regressions.rs"]
 mod s0b_regressions;
+#[path = "xread_s1p_owner_test.rs"]
+mod s1p_owner;
 #[path = "xread_staging.rs"]
 mod staging;
 use prism::ast::ParsedFile;
@@ -55,8 +57,14 @@ fn spans_of(fixture: &str) -> Spans {
     let parsed = ParsedFile::parse(path.to_str().unwrap(), &source, language).unwrap();
     let lines: BTreeSet<usize> = (1..=source.lines().count() + 1).collect();
     parsed
-        .assignment_lvalue_spans_on_lines(&parsed.tree.root_node(), &lines)
+        .observe_assignment_lvalue_spans(
+            &parsed.tree.root_node(),
+            &lines,
+            prism::ast::AssignmentSpanRoute::Query,
+            &prism::call_graph::c::macro_census::CMacroCensus::of_file(&parsed),
+        )
         .into_iter()
+        .map(|c| c.span)
         .map(|s| (s.start_byte, s.end_byte, s.path.to_string()))
         .collect()
 }

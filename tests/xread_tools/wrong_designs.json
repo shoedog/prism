@@ -18,7 +18,7 @@
     "tests/fixtures/dfg_xread/parity/s187.rs": "cfdacac712133dab8f26ba6d5221e2b46238f04d1f0d80ad6c62e0911db54b77",
     "tests/fixtures/dfg_xread/policy.json": "37be5fc0943ce1d1760b98eff5acce5ca10847fdbf5be85604b9c11137aaa72d",
     "tests/fixtures/dfg_xread/positions.jsonl": "bb5e52424f553b46e367c5c76432387562a511864e8d4b6c7eb89fccb61b0e2d",
-    "tests/xread_tools/positions_baseline.json": "10ff09968b1cbd1117214238a7414546837deea7d10d70114abbad584d07911f",
+    "tests/xread_tools/positions_baseline.json": "f45b24427f04f87052cbc6c687360cb529839a199e7a9c883d119b8e2049c3c8",
     "tests/xread_tools/s0h_local_class.cpp": "13aaf82b8d16c1d8d3b9c7a563b0b524406f996bd5dc273aa04db62151620b3e",
     "tests/xread_tools/verdict.py": "786180d4156476053c68d913b93ab561be6c9010606f9bb7da077328d027af1e"
   },

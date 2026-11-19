@@ -1,0 +1,136 @@
+//! Def-site dispatch and contribution custody. S1p retains every legacy emission.
+mod context;
+mod legacy;
+#[cfg(test)]
+mod tests;
+
+use super::{ParsedFile, PathSpan};
+use crate::call_graph::c::macro_census::CMacroCensus;
+use crate::languages::Language;
+use std::collections::BTreeSet;
+use tree_sitter::Node;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AssignmentSpanRoute {
+    /// Use the assignment query when available, otherwise the legacy manual route.
+    Query,
+    Manual,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DefSiteDispatch {
+    C,
+    Cpp,
+    Java,
+    Legacy,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LegacyMacroStatus {
+    KnownOpaque,
+    PoisonedOpaque,
+    /// Includes absent callees in an incomplete census: not an Unresolved verdict.
+    UnknownFunctionModel,
+}
+
+/// Identity within the file/parser/census/route observation key. Never deduplicate spans.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LegacyContributionId {
+    pub owner: (usize, usize),
+    pub emitter: &'static str,
+    pub capture: (usize, usize),
+    pub discovery: usize,
+    pub emission: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AssignmentSpanContribution {
+    pub span: PathSpan,
+    pub baseline_id: LegacyContributionId,
+    pub dispatch: DefSiteDispatch,
+    pub rule_id: &'static str,
+    pub rule_version: u32,
+    pub disposition: &'static str,
+    /// Calls in the emitting construct, not binding/type evidence for an individual span.
+    pub macro_calls: Vec<(String, LegacyMacroStatus)>,
+}
+
+struct Request<'file, 'tree> {
+    file: &'file ParsedFile,
+    owner: Node<'tree>,
+    lines: &'file BTreeSet<usize>,
+    route: AssignmentSpanRoute,
+    census: &'file CMacroCensus,
+}
+
+fn collect(
+    request: Request<'_, '_>,
+    observe: bool,
+) -> (Vec<PathSpan>, Vec<AssignmentSpanContribution>) {
+    // Exhaustive parser-language dispatch. Later slices replace only their own arm.
+    let dispatch = match request.file.language {
+        Language::C => DefSiteDispatch::C,
+        Language::Cpp => DefSiteDispatch::Cpp,
+        Language::Java => DefSiteDispatch::Java,
+        Language::Python
+        | Language::JavaScript
+        | Language::TypeScript
+        | Language::Tsx
+        | Language::Go
+        | Language::Rust
+        | Language::Lua
+        | Language::Bash
+        | Language::Terraform => DefSiteDispatch::Legacy,
+    };
+    legacy::collect(&request, dispatch, observe)
+}
+
+impl ParsedFile {
+    pub(crate) fn assignment_lvalue_spans_with_census(
+        &self,
+        owner: &Node<'_>,
+        lines: &BTreeSet<usize>,
+        census: &CMacroCensus,
+    ) -> Vec<PathSpan> {
+        collect(
+            Request {
+                file: self,
+                owner: *owner,
+                lines,
+                route: AssignmentSpanRoute::Query,
+                census,
+            },
+            false,
+        )
+        .0
+    }
+
+    /// Observe the production collector with explicit parser, owner, route and census inputs.
+    /// Root is the file tree node; owner is the actual DFG pass node. Ordering and duplicates
+    /// are preserved. Query/manual are distinct legacy discovery contracts, not normalized.
+    #[doc(hidden)]
+    pub fn observe_assignment_lvalue_spans(
+        &self,
+        owner: &Node<'_>,
+        lines: &BTreeSet<usize>,
+        route: AssignmentSpanRoute,
+        census: &CMacroCensus,
+    ) -> Vec<AssignmentSpanContribution> {
+        collect(
+            Request {
+                file: self,
+                owner: *owner,
+                lines,
+                route,
+                census,
+            },
+            true,
+        )
+        .1
+    }
+
+    pub(crate) fn assignment_local_census(&self) -> &CMacroCensus {
+        self.assignment_census
+            .get_or_init(|| CMacroCensus::of_file(self))
+    }
+}

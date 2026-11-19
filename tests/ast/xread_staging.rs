@@ -33,9 +33,9 @@ pub(super) fn validate_lock(name: &str, raw: &[u8]) -> Result<Value, String> {
         "slice_allocation.json" => {
             Some("04305bc9d0554c95846b87083511e8ed6982913a5671f6d01350135ef3c90231")
         }
-        // Fold r1: formatting only, same parsed controller-replayed main capture.
+        // S1p fold 2: owner-line observation correction; see baseline provenance.
         "positions_baseline.json" => {
-            Some("10ff09968b1cbd1117214238a7414546837deea7d10d70114abbad584d07911f")
+            Some("f45b24427f04f87052cbc6c687360cb529839a199e7a9c883d119b8e2049c3c8")
         }
         _ => None,
     };

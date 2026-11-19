@@ -145,38 +145,7 @@ impl ParsedFile {
         func_node: &Node<'_>,
         lines: &BTreeSet<usize>,
     ) -> Vec<PathSpan> {
-        use crate::queries::{get_query, QueryKind};
-        use tree_sitter::StreamingIterator;
-
-        if let Some(query) = get_query(self.language, QueryKind::Assignments) {
-            let assign_idx = query
-                .capture_index_for_name("assign")
-                .expect("Assignments query must have @assign capture");
-            let mut cursor = tree_sitter::QueryCursor::new();
-            cursor.set_byte_range(func_node.byte_range());
-            let mut matches = cursor.matches(query, self.tree.root_node(), self.source.as_bytes());
-            let mut spans = Vec::new();
-            while let Some(m) = matches.next() {
-                for capture in m.captures {
-                    if capture.index == assign_idx {
-                        let line = capture.node.start_position().row + 1;
-                        if lines.contains(&line) {
-                            self.extract_assignment_lvalue_spans(&capture.node, &mut spans);
-                        }
-                    }
-                }
-            }
-            self.collect_assignment_span_gaps(*func_node, lines, &mut spans);
-            self.collect_go_header_def_spans(*func_node, lines, &mut spans);
-            self.js_ts_param_default_alias_spans(func_node, lines, &mut spans);
-            spans.sort_by_key(|span| (span.line, span.start_byte, span.end_byte));
-            return spans;
-        }
-
-        let mut spans = Vec::new();
-        self.collect_assignment_spans_manual(*func_node, lines, &mut spans);
-        spans.sort_by_key(|span| (span.line, span.start_byte, span.end_byte));
-        spans
+        self.assignment_lvalue_spans_with_census(func_node, lines, self.assignment_local_census())
     }
 
     /// Recover the exact AST parent for a call that is itself an assignment or
@@ -304,7 +273,7 @@ impl ParsedFile {
         }
     }
 
-    fn extract_assignment_lvalue_spans(&self, node: &Node<'_>, out: &mut Vec<PathSpan>) {
+    pub(super) fn extract_assignment_lvalue_spans(&self, node: &Node<'_>, out: &mut Vec<PathSpan>) {
         if self.language.is_assignment_node(node.kind()) {
             if let Some(lhs) = self.language.assignment_target(node) {
                 self.extract_lvalue_spans_from_node(lhs, out);
@@ -363,7 +332,7 @@ impl ParsedFile {
     }
 
     /// Byte-bearing gap patterns not covered by the Assignments query.
-    fn collect_assignment_span_gaps(
+    pub(super) fn collect_assignment_span_gaps(
         &self,
         node: Node<'_>,
         lines: &BTreeSet<usize>,
@@ -465,8 +434,23 @@ impl ParsedFile {
         }
     }
 
-    /// Manual recursive assignment span collection (pre-query fallback).
+    /// Manual recursive assignment span collection (pre-query fallback). Production now uses
+    /// `def_sites::legacy`; this copy is the tests' frozen reference.
+    #[cfg(test)]
     pub(super) fn collect_assignment_spans_manual(
+        &self,
+        node: Node<'_>,
+        lines: &BTreeSet<usize>,
+        out: &mut Vec<PathSpan>,
+    ) {
+        self.collect_assignment_spans_at_node(node, lines, out);
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            self.collect_assignment_spans_manual(child, lines, out);
+        }
+    }
+
+    pub(super) fn collect_assignment_spans_at_node(
         &self,
         node: Node<'_>,
         lines: &BTreeSet<usize>,
@@ -511,11 +495,6 @@ impl ParsedFile {
                     self.push_simple_lvalue_span(child, out);
                 }
             }
-        }
-
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            self.collect_assignment_spans_manual(child, lines, out);
         }
     }
 }

@@ -57,6 +57,11 @@ mod tree_access;
 pub mod tree_helpers;
 
 mod assignments;
+mod def_sites;
+pub use def_sites::{
+    AssignmentSpanContribution, AssignmentSpanRoute, DefSiteDispatch, LegacyContributionId,
+    LegacyMacroStatus,
+};
 mod call_args;
 mod calls;
 mod control_flow;
@@ -506,6 +511,8 @@ pub struct ParsedFile {
     /// Stamped with the texts: the census inputs the loader could not read (an unreadable
     /// file, a symlink out of the repository, an oversize non-C input with a directive leader), so a freshness probe can stamp them too.
     c_census_lost: Option<std::sync::Arc<std::collections::BTreeSet<String>>>,
+    /// File-local extraction census, invalidated with loader stamps; never persisted.
+    assignment_census: std::sync::OnceLock<crate::call_graph::c::macro_census::CMacroCensus>,
 }
 
 /// How a formal parameter is used in its callable body (PR-C).
@@ -537,6 +544,7 @@ impl ParsedFile {
     /// The file's Python hidden-reader hazard, built once by `build` (`python_prune`).
     pub(crate) fn mark_c_family_skipped_in_repo(&mut self) {
         self.c_family_skipped_in_repo = true;
+        self.assignment_census.take();
     }
 
     pub(crate) fn c_family_skipped_in_repo(&self) -> bool {
@@ -548,6 +556,7 @@ impl ParsedFile {
         texts: std::sync::Arc<std::collections::BTreeMap<String, String>>,
     ) {
         self.c_census_texts = Some(texts);
+        self.assignment_census.take();
     }
 
     pub(crate) fn set_c_census_lost(
@@ -555,6 +564,7 @@ impl ParsedFile {
         lost: std::sync::Arc<std::collections::BTreeSet<String>>,
     ) {
         self.c_census_lost = Some(lost);
+        self.assignment_census.take();
     }
 
     pub(crate) fn c_census_lost(
@@ -617,6 +627,7 @@ impl ParsedFile {
             c_family_skipped_in_repo: false,
             c_census_texts: None,
             c_census_lost: None,
+            assignment_census: std::sync::OnceLock::new(),
         };
         pf.functions = pf.build_function_table();
         Ok(pf)
