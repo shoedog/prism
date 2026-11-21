@@ -30,6 +30,24 @@ fn declares_module(main: &str, stem: &str) -> bool {
         .any(|line| line == needle)
 }
 
+/// A sibling compiled through `#[path = "<stem>.rs"] mod m;` in another sibling of the same
+/// directory counts as declared (#818 X-READ layers nest their submodules this way). The
+/// including sibling must itself be declared or included, or it is reported in turn.
+fn path_included(siblings: &[String], stem: &str) -> bool {
+    let needle = format!("#[path = \"{stem}.rs\"]");
+    siblings
+        .iter()
+        .any(|text| text.lines().map(str::trim).any(|line| line == needle))
+}
+
+#[test]
+fn path_included_needs_an_exact_path_attribute() {
+    let siblings = vec!["#[path = \"x_fold.rs\"]\nmod fold;".to_string()];
+    assert!(path_included(&siblings, "x_fold"));
+    assert!(!path_included(&siblings, "x"));
+    assert!(!path_included(&["// #[path = \"x.rs\"]".to_string()], "x"));
+}
+
 /// The root package's `tests/` plus every workspace member's `crates/<name>/tests`
 /// (each member declares its own umbrella targets in its Cargo.toml; #731).
 fn umbrella_roots(manifest_dir: &Path) -> Vec<PathBuf> {
@@ -61,6 +79,13 @@ fn umbrella_main_files_include_all_sibling_tests() {
     for dir in dirs {
         let main_rs = dir.join("main.rs");
         let main = fs::read_to_string(&main_rs).unwrap();
+        let siblings: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("rs"))
+            .filter_map(|path| fs::read_to_string(path).ok())
+            .collect();
         let missing: Vec<String> = fs::read_dir(&dir)
             .unwrap()
             .filter_map(Result::ok)
@@ -72,7 +97,7 @@ fn umbrella_main_files_include_all_sibling_tests() {
                     .and_then(|stem| stem.to_str())
                     .map(String::from)
             })
-            .filter(|stem| !declares_module(&main, stem))
+            .filter(|stem| !declares_module(&main, stem) && !path_included(&siblings, stem))
             .collect();
 
         assert!(
