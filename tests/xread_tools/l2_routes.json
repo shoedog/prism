@@ -43,7 +43,8 @@
     "W054B": "main"
   },
   "completed": [
-    "S1a"
+    "S1a",
+    "S1m"
   ],
   "issues": {
     "I-C-1": "fixed",
@@ -278,7 +279,7 @@
     "T068": "fixed",
     "T069": "main",
     "T070": "main",
-    "T071": "main",
+    "T071": "fixed",
     "T072": "fixed",
     "T073": "fixed",
     "T075": "main",
@@ -412,7 +413,7 @@
     "S064span_member": "fixed",
     "S064span_type": "fixed",
     "S065span_enum": "fixed",
-    "S065span_macro": "main",
+    "S065span_macro": "fixed",
     "S068span": "fixed",
     "S073span": "fixed",
     "S076span": "fixed",

@@ -2,7 +2,7 @@ use super::*;
 use std::{collections::BTreeMap, sync::Arc};
 
 #[test]
-fn xread_s1a_macro_facts_do_not_prove_purity() {
+fn xread_s1m_macro_facts_distinguish_purity() {
     let p = ParsedFile::parse(
         "a.c",
         "#define ID(x) (x)\n#define STEP(x) (x++)\n",
@@ -10,10 +10,10 @@ fn xread_s1a_macro_facts_do_not_prove_purity() {
     )
     .unwrap();
     let census = CMacroCensus::of_file(&p);
-    assert_eq!(
+    assert_ne!(
         census.get("ID"),
         census.get("STEP"),
-        "identifier-only census facts cannot certify a pure macro"
+        "the census must distinguish a parameter read from an update"
     );
 }
 

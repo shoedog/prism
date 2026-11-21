@@ -35,6 +35,10 @@ def verify_observers(binaries):
     bound = {name: bundle(binary) for name, binary in binaries.items()}
     if len({b['driver'] for b in bound.values()}) != 1:
         raise ValueError('observation code mismatch across drivers')
+    schemas = [{path: sha for path,sha in item['inputs'].get('effective_source_sha256', {}).items()
+                if path.startswith('src/call_graph/c/xread_keys')} for item in bound.values()]
+    if any(schema != schemas[0] for schema in schemas):
+        raise ValueError('comparison census schema mismatch across drivers')
     return {name: {k:v for k,v in b.items() if k != 'inputs'} for name,b in bound.items()}
 
 

@@ -14,7 +14,9 @@ RELEASE_PROFILE = dict(name='release', opt_level='3', debug_assertions=False, ov
 RELEASE_FLAGS = ['-C', 'opt-level=3', '-C', 'debug-assertions=off', '-C', 'overflow-checks=off']
 
 
-def build(cargo_json, out, repo=None, *, arm_bridge=False, legacy_observer=False):
+def build(cargo_json, out, repo=None, *, arm_bridge=False, legacy_observer=False, s1m=False, s1m_arm=False):
+    if sum(map(bool, (arm_bridge, legacy_observer, s1m, s1m_arm))) > 1:
+        raise ValueError('select one observer overlay')
     repo = Path(repo or REPO).resolve()
     out.mkdir(parents=True, exist_ok=False)
     overlay = out / 'source'
@@ -32,6 +34,12 @@ def build(cargo_json, out, repo=None, *, arm_bridge=False, legacy_observer=False
     if arm_bridge and legacy_observer:
         raise ValueError('legacy parity control cannot use an arm bridge')
     bridge = arm_foundation(repo, overlay) if arm_bridge else None
+    schema_paths = []
+    if s1m or s1m_arm:
+        import s1m_observer
+        schema_paths = s1m_observer.sources(repo, overlay, s1m_arm)
+        if s1m_arm:
+            bridge = dict(kind='S1m incremental arm', revision=s1m_observer.BASE, paths=schema_paths)
     # Snapshot the observation sources, rather than compiling mutable checkout paths.
     driver_source = out / 'driver-source'
     driver_source.mkdir()
@@ -42,6 +50,8 @@ def build(cargo_json, out, repo=None, *, arm_bridge=False, legacy_observer=False
         raw = (HERE / name).read_bytes()
         if legacy_observer and name in ('corpus_driver.rs', 'layer_observer.rs', 'selective_loader.rs'):
             raw = git_bytes(S1P, 'tests/xread_tools/' + name)
+        if schema_paths and name == 'corpus_driver.rs':
+            raw = s1m_observer.driver(raw)
         (driver_source / name).write_bytes(raw)
     metadata = json.loads(subprocess.check_output(['cargo', 'metadata', '--offline', '--locked', '--format-version=1'], cwd=repo))
     write_new(out / 'cargo-metadata.json', metadata)
@@ -76,12 +86,15 @@ def build(cargo_json, out, repo=None, *, arm_bridge=False, legacy_observer=False
                 for p in (repo / 'src').rglob('*') if p.is_file()}
     # rglob does not follow symlink directories. Enumerate the original paths plus
     # the finite overlay additions, then hash through the effective source tree.
-    effective_paths = set(original) | {'src/repo_loader.rs'} | set((bridge or {}).get('paths', []))
+    effective_paths = set(original) | set(schema_paths) | {'src/repo_loader.rs'} | set((bridge or {}).get('paths', []))
+    tools = [*driver_source.iterdir(), Path(__file__), HERE / 'observer_overlay.py']
+    if schema_paths:
+        tools.append(HERE / 's1m_observer.py')
     inputs = dict(profile=RELEASE_PROFILE, cargo_json_sha256=sha(cargo_json.read_bytes()), commands=commands,
         source_sha256=original,
         effective_source_sha256={p: sha((overlay / p).read_bytes()) for p in sorted(effective_paths)},
         bridge=bridge, legacy_observer=legacy_observer,
-        tooling_sha256={p.name: sha(p.read_bytes()) for p in (*driver_source.iterdir(), Path(__file__), HERE / 'observer_overlay.py')},
+        tooling_sha256={p.name: sha(p.read_bytes()) for p in tools},
         libraries={n: dict(path=p, sha256=sha(Path(p).read_bytes())) for n, p in libs.items()},
         build_env={k: v for k, v in env.items() if k.startswith(('PRISM_', 'CARGO_')) or k in ('GIT_SHA', 'GRAMMAR_FINGERPRINT')})
     env['XREAD_OBSERVER_BUILD_ID'] = sha(json.dumps(inputs, sort_keys=True).encode())
@@ -113,7 +126,9 @@ if __name__ == '__main__':
     parser.add_argument('--repo',type=Path,default=REPO)
     parser.add_argument('--arm-foundation',action='store_true',help='scratch S1p API bridge on the pinned survey descendant; never modify the arm checkout')
     parser.add_argument('--legacy-observer',action='store_true',help='immutable 878bda79 old observation code, only for old/new parity')
+    parser.add_argument('--s1m',action='store_true',help='common v4 observation keys, native product census')
+    parser.add_argument('--s1m-arm',action='store_true',help='S1a base plus pinned survey intervention and common v4 keys')
     parser.add_argument('--out', type=Path, required=True)
     args = parser.parse_args()
     if args.test_binary:test_binary(args.test_binary,args.out)
-    else:build(args.cargo_json,args.out,args.repo,arm_bridge=args.arm_foundation,legacy_observer=args.legacy_observer)
+    else:build(args.cargo_json,args.out,args.repo,arm_bridge=args.arm_foundation,legacy_observer=args.legacy_observer,s1m=args.s1m,s1m_arm=args.s1m_arm)

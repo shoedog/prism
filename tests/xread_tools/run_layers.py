@@ -246,6 +246,11 @@ def l2(args):
     effects = load_effects(fixture_root())
     edge_rows = lines(fixture_root() / 'rows.jsonl')
     check_rows(edge_rows, effects)
+    prior = getattr(args, 's1a_base_goldens', None)
+    if prior:
+        from corpus_manifest import digest
+        pins = {f.relative_to(prior).as_posix(): sha(f.read_bytes()) for f in prior.rglob('*.edges.jsonl')}
+        require(len(pins) == 134 and digest(pins) == '6efa2f76ebda037642a3c3f3bb4ee2ad95cda5445a5c7173fd606dd86fffaef4', 'S1a fold 6 fixture capture drift')
     historical = {}
     results={};captures={};spans={};errors=[];provisional=[]
     for golden in sorted((fixture_root()/'goldens').rglob('*.edges.jsonl')):
@@ -253,18 +258,18 @@ def l2(args):
         docs=[load(folder/k) for k in ('base','candidate','arm')]
         require(same(transport(read(folder/'catalogue.json')['files'],docs[1]),read(folder/'intervention.json')),'L2 arm policy binding')
         base_edges = lines(folder/'base'/'edges.jsonl')
-        require(multiset(lines(golden))==multiset(base_edges),'base golden binding: '+case)
+        require(multiset(lines(prior/rel if prior else golden))==multiset(base_edges),'base golden binding: '+case)
         captures[case]=lines(folder/'arm'/'edges.jsonl')
         require(multiset(captures[case])==multiset(lines(folder/'candidate'/'edges.jsonl')),'arm/candidate golden binding: '+case)
         case_effects = [e for e in effects.values()
                         if case == e['annotation']['lang'] + '/' + e['annotation']['case']]
         if case_effects:
-            historical[case] = base_edges
+            historical[case] = lines(golden) if prior else base_edges
             if 'S1a' in route['completed']:
                 for entry in case_effects:
-                    check_removals(entry, docs[0], docs[1])
+                    check_removals(entry, docs[0], docs[1], already_fixed=bool(prior))
                 fixed = fixture_root() / 'goldens-s1a' / rel
-                if multiset(lines(fixed)) != multiset(captures[case]):
+                if multiset(lines(fixed)) != multiset(base_edges if prior else captures[case]):
                     errors.append([case, 'decision 19 fixed golden mismatch'])
         dest=args.out/'goldens'/rel;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_text((folder/'arm'/'edges.jsonl').read_text())
         spans[case]={(s['line'],s['start'],s['end'],s['path']) for f in docs[1]['files'] for o in f['owners'] or [] if o['root'] for s in o['spans']}
@@ -437,6 +442,7 @@ def main():
     l=sub.add_parser('l2')
     l.add_argument('--out',type=Path,required=True)
     for flag in ('observations','base-driver','candidate-driver','arm-driver','evidence'):l.add_argument('--'+flag,type=Path)
+    l.add_argument('--s1a-base-goldens',type=Path,help='pinned 134-fixture fold 6 control for incremental S1m comparisons')
     l.add_argument('--routing',type=Path,default=HERE/'l2_routes.json')
     l.add_argument('--observe-only',action='store_true')
     a=p.parse_args();{'corpus':corpus,'family-identity':family_identity,'sensitivity':sensitivity,'l2':l2}[a.mode](a)

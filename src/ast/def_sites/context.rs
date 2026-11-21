@@ -1,7 +1,12 @@
-//! No evaluation/type/target classification yet: entire legacy bundles stay opaque.
+//! Trace macro call status for the emitting construct using its actual file census.
 use super::{LegacyMacroStatus, Request};
+use crate::call_graph::c::macro_census::MacroFacts;
 use crate::languages::Language;
 use tree_sitter::Node;
+
+pub(super) fn certified(request: &Request<'_, '_>, facts: &MacroFacts, clean: bool) -> bool {
+    clean && request.file.language == Language::C && !request.census.incomplete() && facts.pure
+}
 
 pub(super) fn macro_calls(
     request: &Request<'_, '_>,
@@ -24,6 +29,9 @@ pub(super) fn macro_calls(
             let name = request.file.node_text(&callee);
             let status = match request.census.get(name) {
                 Some(facts) if facts.poisoned => LegacyMacroStatus::PoisonedOpaque,
+                Some(facts) if certified(request, facts, !construct.has_error()) => {
+                    LegacyMacroStatus::CertifiedPure
+                }
                 Some(_) => LegacyMacroStatus::KnownOpaque,
                 None => LegacyMacroStatus::UnknownFunctionModel,
             };

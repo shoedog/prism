@@ -27,7 +27,7 @@ fn callee(mut node: Node<'_>) -> Option<Node<'_>> {
     (node.kind() == "identifier").then_some(node)
 }
 
-fn opaque(request: &Request<'_, '_>, node: Node<'_>) -> bool {
+fn opaque(request: &Request<'_, '_>, node: Node<'_>, clean: bool) -> Option<bool> {
     let name = if node.kind() == "call_expression" {
         node.child_by_field_name("function").and_then(callee)
     } else if node.kind() == "function_declarator" {
@@ -35,7 +35,12 @@ fn opaque(request: &Request<'_, '_>, node: Node<'_>) -> bool {
     } else {
         (node.kind() == "identifier").then_some(node)
     };
-    name.is_some_and(|n| request.census.get(request.file.node_text(&n)).is_some())
+    let facts = request.census.get(request.file.node_text(&name?))?;
+    Some(!context::certified(
+        request,
+        facts,
+        clean && !node.has_error(),
+    ))
 }
 
 fn evaluation(request: &Request<'_, '_>, node: Node<'_>) -> bool {
@@ -59,24 +64,38 @@ fn evaluation(request: &Request<'_, '_>, node: Node<'_>) -> bool {
             })
 }
 
-pub(super) fn protected(
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Value {
+    Protected,
+    Ordinary,
+    PureMacro,
+}
+
+pub(super) fn classify(
     request: &Request<'_, '_>,
     mut node: Option<Node<'_>>,
     span: &PathSpan,
-) -> bool {
+    clean: bool,
+) -> Value {
+    let mut value = Value::Ordinary;
     while let Some(n) = node {
-        if evaluation(request, n) || opaque(request, n) || n.kind() == "update_expression" {
-            return true;
+        if evaluation(request, n) || n.kind() == "update_expression" {
+            return Value::Protected;
+        }
+        match opaque(request, n, clean) {
+            Some(true) => return Value::Protected,
+            Some(false) => value = Value::PureMacro,
+            None => {}
         }
         if n.kind() == "assignment_expression"
             && n.child_by_field_name("left")
                 .is_some_and(|lhs| contains(lhs, span.start_byte, span.end_byte))
         {
-            return true;
+            return Value::Protected;
         }
         node = n.parent();
     }
-    false
+    value
 }
 
 pub(super) fn calls(

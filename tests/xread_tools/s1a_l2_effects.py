@@ -46,7 +46,7 @@ def check_rows(rows, entries, *, authored=False, complete=True):
         raise ValueError(f'missing decision 19 rows: {sorted(entries.keys() - seen)}')
 
 
-def check_removals(entry, base, candidate):
+def check_removals(entry, base, candidate, *, already_fixed=False):
     """Bind the observed multiset delta within the named function, excluding its file root."""
     row = entry['annotation']
 
@@ -64,5 +64,7 @@ def check_removals(entry, base, candidate):
     expected = Counter((b, b + len(name), name, name) for b in entry['rhs_removal_bytes'])
     actual = Counter(span[:4] for span in dropped.elements())
     surviving_rhs = any(span[0] in entry['rhs_removal_bytes'] for span in after)
+    if already_fixed:
+        expected.clear()  # The S1a base already removed these RHS definitions.
     if after - before or surviving_rhs or actual != expected:
         raise ValueError(f"{row['id']}: decision 19 owner RHS removal mismatch")

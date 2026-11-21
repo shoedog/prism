@@ -37,12 +37,12 @@ fn exact(spans: &[prism::ast::PathSpan], start: usize, text: &str) -> bool {
 }
 
 #[test]
-fn xread_s1a_all_assigned_rows_and_s1m_still_red() {
+fn xread_s1m_all_assigned_rows() {
     let allocation = staging::lock("slice_allocation.json");
     let baseline = staging::lock("positions_baseline.json");
     let policy = Policy::load();
     let mut checked = BTreeSet::new();
-    let mut deferred = BTreeSet::new();
+    let mut macro_rows = BTreeSet::new();
     let mut failures = Vec::new();
     for (fixture, group) in by_fixture(&positions()) {
         if !group.iter().any(|r| {
@@ -80,14 +80,12 @@ fn xread_s1a_all_assigned_rows_and_s1m_still_red() {
                     if slice == "S1a" {
                         checked.insert(s(&r["id"]).to_string());
                     } else {
-                        deferred.insert(s(&r["id"]).to_string());
+                        macro_rows.insert(s(&r["id"]).to_string());
                     }
                     let mut row = (*r).clone();
                     row["bindings"] = baseline["rows"][s(&r["id"])]["bindings"].clone();
                     let fixed = holds(&spans, &row, expected_after(&policy, r).unwrap());
-                    // Decision 18: both macro removals remain RED until S1m. This
-                    // assertion must fail if either is silently fixed or dropped.
-                    if fixed != (slice == "S1a") {
+                    if !fixed {
                         failures.push(format!(
                             "{} {route:?} {}..{}",
                             r["id"],
@@ -101,7 +99,7 @@ fn xread_s1a_all_assigned_rows_and_s1m_still_red() {
     }
     assert_eq!(checked.len(), 76);
     assert_eq!(
-        deferred,
+        macro_rows,
         BTreeSet::from([
             "c/s04_forms@746-750".to_string(),
             "c/t07_forms@1164".to_string(),
@@ -232,4 +230,141 @@ fn xread_s1a_padded_comment_and_string_values() {
         .iter()
         .any(|s| s.start_byte >= src.find("/* decoy").unwrap()
             && s.start_byte < src.find(";\n return").unwrap()));
+}
+
+#[test]
+fn xread_s1m_macro_value_boundaries() {
+    for (definition, expression, language, retained) in [
+        ("#define STEP(x) (x++)", "STEP(o)", Language::C, true),
+        ("#define SET(x) x = 1", "SET(o)", Language::C, true),
+        ("#define CALL(x) f(x)", "CALL(o)", Language::C, true),
+        ("#define FREE(x) (x + y)", "FREE(o)", Language::C, true),
+        ("#define ADDR(x) (&x)", "ADDR(o)", Language::C, true),
+        ("#define FIELD(x) x.f", "FIELD(o)", Language::C, true),
+        ("#define CAST(x) ((int)x)", "CAST(o)", Language::C, true),
+        ("#define V(...) (__VA_ARGS__)", "V(o)", Language::C, true),
+        ("#define ID(x) (x)", "ID(o++)", Language::C, true),
+        ("#define ID(x) (x)", "ID(o = 1)", Language::C, true),
+        ("#define ID(x) (x)", "sizeof(ID(o))", Language::C, true),
+        (
+            "#define ID(x) (x)\nextern __builtin_va_list ap;",
+            "__builtin_va_arg(ap, __typeof__(ID(o)))",
+            Language::C,
+            true,
+        ),
+        ("#define ID(x) (x)", "ID(o)", Language::Cpp, true),
+        ("#define ID(x) (x)\n#define", "ID(o)", Language::C, true),
+        ("#define ID(x) (((x)))", "ID(o)", Language::C, false),
+        ("#define T(x) ((x) ? 1 : 2)", "T(o)", Language::C, false),
+        ("#define EMPTY(x)", "EMPTY(o) + 1", Language::C, false),
+        ("#define OBJ 12", "OBJ", Language::C, false),
+    ] {
+        let src = format!("{definition}\nint f(int o) {{\n int n = {expression};\n return n;\n}}");
+        let p = ParsedFile::parse("fixture.h", &src, language).unwrap();
+        let census = CMacroCensus::of_file(&p);
+        let start = src.find("n = ").unwrap() + 4 + expression.rfind('o').unwrap_or(0);
+        for route in [Route::Manual, Route::Query] {
+            let observed = p.observe_assignment_lvalue_spans(
+                &p.tree.root_node(),
+                &(1..=src.lines().count()).collect(),
+                route,
+                &census,
+            );
+            assert_eq!(
+                observed.iter().any(|c| c.span.start_byte == start),
+                retained,
+                "{expression} {route:?}"
+            );
+            if !retained {
+                assert!(
+                    observed
+                        .removed
+                        .iter()
+                        .any(|c| c.span.start_byte == start && c.rule_id == "c-pure-macro"),
+                    "{expression} {route:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn xread_s1m_clean_sibling_and_repository_redefinition() {
+    let src = "#define ID(x) (x)\nint f(int o) {\n int broken = ID(o + );\n int clean = ID(o);\n return clean;\n}";
+    let parsed = ParsedFile::parse("native.h", src, Language::C).unwrap();
+    assert!(parsed.tree.root_node().has_error());
+    let local = CMacroCensus::of_file(&parsed);
+    let files = BTreeMap::from([
+        ("native.h".to_owned(), parsed),
+        (
+            "other.cpp".to_owned(),
+            ParsedFile::parse("other.cpp", "#define ID(x) (x++)\n", Language::Cpp).unwrap(),
+        ),
+    ]);
+    let p = &files["native.h"];
+    let mixed = CMacroCensus::from_files(&files);
+    for (census, keep_clean) in [(&local, false), (&mixed, true)] {
+        assert!(!census.incomplete());
+        for route in [Route::Query, Route::Manual] {
+            let obs = p.observe_assignment_lvalue_spans(
+                &p.tree.root_node(),
+                &(1..=6).collect(),
+                route,
+                census,
+            );
+            let has = |s: &str| {
+                obs.iter().any(|c| {
+                    c.span.start_byte == src.find(s).unwrap() + 3 && c.span.path.to_string() == "o"
+                })
+            };
+            assert!(has("ID(o +"), "{route:?} damaged");
+            assert_eq!(has("ID(o)"), keep_clean, "{route:?} clean");
+        }
+    }
+}
+
+#[test]
+fn xread_s1m_identity_argument_in_address_and_array_bound() {
+    let src = "#define ID(x) (x)\nvoid f(int o) {\n int *p = &ID(o);\n int a[ID(o)];\n}";
+    let p = ParsedFile::parse("a.c", src, Language::C).unwrap();
+    let owner = p.tree.root_node();
+    assert!(!owner.has_error());
+    let census = CMacroCensus::of_file(&p);
+    let address_arg = src.find("&ID(o)").unwrap() + "&ID(".len();
+    let array = src.find("a[ID(o)]").unwrap();
+    let bound_arg = array + "a[ID(".len();
+    let lines = (1..=src.lines().count()).collect();
+    for route in [Route::Query, Route::Manual] {
+        let obs = p.observe_assignment_lvalue_spans(&owner, &lines, route, &census);
+        // Without pure-call traversal the initializer retains o as a def under &.
+        assert!(
+            !obs.iter().any(|c| c.span.start_byte == address_arg),
+            "{route:?}"
+        );
+        assert!(
+            obs.removed.iter().any(|c| {
+                c.span.start_byte == address_arg
+                    && c.span.end_byte == address_arg + 1
+                    && c.span.path.to_string() == "o"
+                    && c.rule_id == "c-pure-macro"
+            }),
+            "{route:?}"
+        );
+
+        // Without the array binding check, descending into the bound would collect o separately.
+        assert!(
+            obs.iter().any(|c| {
+                c.span.start_byte == array
+                    && c.span.end_byte == array + "a[ID(o)]".len()
+                    && c.span.path.to_string() == "a[]"
+            }),
+            "{route:?}"
+        );
+        assert!(
+            !obs.iter()
+                .chain(&obs.removed)
+                .any(|c| c.span.start_byte == bound_arg),
+            "{route:?}"
+        );
+    }
 }

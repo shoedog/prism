@@ -140,9 +140,10 @@ pub(super) fn collect(
             let desc = descriptions
                 .entry(node.id())
                 .or_insert_with(|| describe(request, node));
-            let protected = values::protected(request, leaf, span);
+            let value = values::classify(request, leaf, span, !node.has_error());
+            let protected = value == values::Value::Protected;
             keep = desc.unresolved || protected || desc.allowed.contains(span);
-            if let Some(name) = desc.gain.filter(|_| !protected) {
+            if let Some(name) = desc.gain.filter(|_| value == values::Value::Ordinary) {
                 // A selected capture admits the binding even on continuation lines. Add once,
                 // not once per legacy emitter. No uninitialized or otherwise masked gains.
                 let mut spans = Vec::new();
@@ -158,7 +159,13 @@ pub(super) fn collect(
                     result.emitted.push(added);
                 }
             }
-            contribution.rule_id = if keep { "legacy" } else { "c-value" };
+            contribution.rule_id = if keep {
+                "legacy"
+            } else if value == values::Value::PureMacro {
+                "c-pure-macro"
+            } else {
+                "c-value"
+            };
             contribution.disposition = if desc.unresolved {
                 "unresolved-declaration"
             } else if keep {

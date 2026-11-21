@@ -15,7 +15,7 @@ def test_decision18_exact_partition_and_final_denominator():
     assert Counter(a.values()) == COUNTS and sum(COUNTS.values()) == 249
     assert {k for k,v in a.items() if v == 'S1m'} == {'c/s04_forms@746-750', 'c/t07_forms@1164'}
     assert COUNTS['S1a'] == 76 and COUNTS['S1m'] == 2
-    assert 'S1m' not in load_lock('completed_slices.json')['completed']
+    assert 'S1m' in load_lock('completed_slices.json')['completed']
     inventory = json.loads((HERE / 'expected_changes.json').read_text())
     assert {r['key'] for r in inventory['entries'] if r['owning_slice']=='S1m'} == {i for i,v in a.items() if v=='S1m'}
 

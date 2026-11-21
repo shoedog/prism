@@ -21,7 +21,7 @@ fn xread_s1p_repository_observation_and_header_edit() {
     for (header, status, incomplete) in [
         (
             "#define HEADER(x) ((x)+1)\n",
-            LegacyMacroStatus::KnownOpaque,
+            LegacyMacroStatus::CertifiedPure,
             false,
         ),
         (
@@ -71,11 +71,13 @@ fn xread_s1p_repository_observation_and_header_edit() {
                     );
                     let standalone =
                         p.observe_assignment_lvalue_spans(&owner, &lines, route, &local);
-                    // Repository-known macros retain arguments; unknown calls retain the
-                    // function model, even with an incomplete census. This is a real S1a delta.
+                    // Only the complete pure header releases its argument.
                     let header_x = source.find("HEADER(x)").unwrap() + 7;
                     if lines.contains(&2) {
-                        assert!(observed.iter().any(|c| c.span.start_byte == header_x));
+                        assert_eq!(
+                            observed.iter().any(|c| c.span.start_byte == header_x),
+                            status != LegacyMacroStatus::CertifiedPure
+                        );
                         assert!(!standalone.iter().any(|c| c.span.start_byte == header_x));
                     }
                     let unknown_x = source.find("unknown(x)").unwrap() + 8;

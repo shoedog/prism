@@ -94,7 +94,7 @@ pub(super) fn scan_body(
             t => t,
         };
         match t {
-            Tok::Ident(x) => {
+            Tok::Ident(x, _) => {
                 if x == "__VA_OPT__" && seq.get(i + 1) == Some(&Tok::Open) {
                     pending_vaopt = true;
                 } else if x == "__VA_ARGS__" && innermost(&stack) != Some(true) {
@@ -117,8 +117,8 @@ pub(super) fn scan_body(
                     pending_vaopt = false;
                     stack.push(Entry::VaOpt);
                 } else {
-                    let potential =
-                        i > 0 && (matches!(seq[i - 1], Tok::Ident(_)) || last_close == Some(i - 1));
+                    let potential = i > 0
+                        && (matches!(seq[i - 1], Tok::Ident(_, _)) || last_close == Some(i - 1));
                     if potential {
                         potential_open += 1;
                     }
@@ -165,7 +165,7 @@ pub(super) fn scan_body(
                 }
             }
             Tok::Digraph(_) => unreachable!("mapped to its bracket above"),
-            Tok::Other => {}
+            Tok::Value | Tok::Other => {}
         }
     }
     if !stack.is_empty() {
@@ -233,8 +233,8 @@ fn group_hazard_in(seq: &[Tok], macro_loose: &dyn Fn(&str) -> bool) -> Option<Gr
     for (i, t) in seq.iter().enumerate() {
         match t {
             Tok::Open => {
-                let potential =
-                    i > 0 && (matches!(seq[i - 1], Tok::Ident(_)) || closed_callee == Some(i - 1));
+                let potential = i > 0
+                    && (matches!(seq[i - 1], Tok::Ident(_, _)) || closed_callee == Some(i - 1));
                 if potential {
                     callee += 1;
                 }
@@ -278,12 +278,12 @@ fn group_hazard_in(seq: &[Tok], macro_loose: &dyn Fn(&str) -> bool) -> Option<Gr
                     return Some(GroupHazard::Split);
                 }
             }
-            Tok::Ident(x) => {
+            Tok::Ident(x, _) => {
                 if callee > 0 && macro_loose(x) {
                     return Some(GroupHazard::Loose);
                 }
             }
-            Tok::Other => {}
+            Tok::Value | Tok::Other => {}
         }
     }
     None

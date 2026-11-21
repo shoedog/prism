@@ -73,6 +73,16 @@ def arm_foundation(repo, overlay):
     if raw != git_bytes(ARM, relative):
         raise ValueError('arm catalogue input drift')
     # Keep the transport's census identity string and add the actual collection input.
+    raw = explicit_survey_census(raw)
+    replacements[relative] = raw
+    for relative, raw in replacements.items():
+        put(overlay, relative, raw)
+    return dict(kind='S1p foundation plus explicit-census arm seam/catalogue',
+                lineage=lineage, revision=head, foundation=S1P,
+                paths=sorted(replacements))
+
+
+def explicit_survey_census(raw):
     for old, new in (
         (b'fn file_inventory(f: &str, p: &crate::ast::ParsedFile, census: &str)',
          b'fn file_inventory(f: &str, p: &crate::ast::ParsedFile, census: &str, macros: &crate::call_graph::c::macro_census::CMacroCensus)'),
@@ -84,9 +94,4 @@ def arm_foundation(repo, overlay):
         (b'write_inventory(&mut out, files, &digest)', b'write_inventory(&mut out, files, &digest, census)'),
     ):
         raw = replace_once(raw, old, new)
-    replacements[relative] = raw
-    for relative, raw in replacements.items():
-        put(overlay, relative, raw)
-    return dict(kind='S1p foundation plus explicit-census arm seam/catalogue',
-                lineage=lineage, revision=head, foundation=S1P,
-                paths=sorted(replacements))
+    return raw

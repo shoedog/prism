@@ -33,6 +33,7 @@ pub enum LegacyMacroStatus {
     PoisonedOpaque,
     /// Includes absent callees in an incomplete census: not an Unresolved verdict.
     UnknownFunctionModel,
+    CertifiedPure,
 }
 
 /// Identity within the file/parser/census/route observation key. Never deduplicate spans.

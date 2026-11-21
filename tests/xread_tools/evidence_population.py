@@ -26,7 +26,7 @@ LANES={'redis','cpython','leveldb','leveldb_hpp_only','googletest','guava','vite
 def span(s):return {k:s[k] for k in ('start','end','line','path')}
 
 
-def occurrences(before,after,trace):
+def occurrences(before,after,trace,*,slice_name="S1a"):
     """Exact S1a rule vocabulary; preserve all unchanged/Unresolved occurrences."""
     b,c=owners(dict(files=[before])),owners(dict(files=[after]))
     require(b.keys()==c.keys(),'trace owner/census drift')
@@ -39,6 +39,16 @@ def occurrences(before,after,trace):
         t=indexed[encoded(o['key']['owner'])];emitted=t['emitted'];removed=t['removed']
         retained=[r for r in emitted if r['rule']=='legacy']
         gains=[r for r in emitted if r['rule']!='legacy']
+        removal_rule = 'c-value'
+        if slice_name == 'S1m':
+            # The trace starts at the legacy collector. S1a gains already exist on this base.
+            require(all(r['rule'] == 'declaration' and r['version'] == 1 and
+                        r['disposition'] == 'binding-write' for r in gains), 'unexpected prior gain')
+            retained, gains = emitted, []
+            removed = [r for r in removed if (r['rule'],r['version'],r['disposition']) !=
+                       ('c-value',1,'read-or-nonvariable')]
+            removal_rule = 'c-pure-macro'
+            require(not removed or t['census_incomplete'] is False, 'incomplete macro certificate')
         count=lambda rs:Counter(encoded(span(r['span'])) for r in rs)
         require(count(retained+removed)==Counter(encoded(span(s)) for s in o['spans']),'trace baseline reconciliation')
         require(count(emitted)==Counter(encoded(span(s)) for s in c[k]['spans']),'trace candidate reconciliation')
@@ -49,7 +59,7 @@ def occurrences(before,after,trace):
             for r in records:
                 if kind!='frozen':
                     require(o['key']['language']=='C','S1a changed a foreign parser')
-                    require((r['rule'],r['version'])==('c-value' if kind=='removal' else 'declaration',1),'unsupported S1a trace rule')
+                    require((r['rule'],r['version'])==(removal_rule if kind=='removal' else 'declaration',1),'unsupported S1a trace rule')
                     require(r['disposition']==('read-or-nonvariable' if kind=='removal' else 'binding-write'),'unresolved/PIN change')
                 family=r['rule'] if kind!='frozen' else {'Cpp':'cpp-value','Java':'java-value'}.get(o['key']['language'],'c-value')
                 s=span(r['span']);sig=encoded(s);counter=gain_duplicates if kind=='gain' else duplicates
@@ -86,7 +96,7 @@ def expanded_lane(lane,files,coverage,fixture=False):
     return result,coverage
 
 
-def prepare(manifest,coverage_root,captures,traces,fixtures,out):
+def prepare(manifest,coverage_root,captures,traces,fixtures,out,slice_name="S1a"):
     frame=read(manifest);require({l['lane'] for l in frame['lanes']}==LANES and len(frame['lanes'])==13,'campaign requires all 13 lanes')
     fixture_frame=read(fixtures/'fixtures.lock.json')
     require(len(fixture_frame['lanes'])==134,'campaign requires all 134 L2 fixtures')
@@ -116,8 +126,10 @@ def prepare(manifest,coverage_root,captures,traces,fixtures,out):
             for t in rows(traces/name/'contributions.jsonl'):by_file.setdefault(t['path'],[]).append(t)
             require(set(by_file)=={f['path'] for f in before if f['owners']},'extra/missing trace file')
             for b,c in zip(before,after):
+                if slice_name == "S1m" and b["language"] != "C":
+                    require(b == c, "foreign owner order or contribution changed")
                 require({k:v for k,v in b.items() if k not in ('owners','owner')}=={k:v for k,v in c.items() if k not in ('owners','owner')},'capture semantic input drift')
-                all_rows.extend(occurrences(b,c,by_file.get(b['path'],[])))
+                all_rows.extend(occurrences(b,c,by_file.get(b['path'],[]),slice_name=slice_name))
                 baseline.write(encoded(b)+'\n')
             expanded,cov=expanded_lane(lane,before,cov,fixture)
             lanes.append(expanded);write_new(out/'coverage'/(name+'.json'),cov)
@@ -173,10 +185,11 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);s=p.add_subparsers(dest='mode',required=True)
     a=s.add_parser('prepare')
     for flag in ('manifest','coverage','captures','traces','fixtures','out'):a.add_argument('--'+flag,type=Path,required=True)
+    a.add_argument('--slice', choices=['S1a','S1m'], default='S1a')
     b=s.add_parser('distribute')
     for flag in ('population','certificates','out'):b.add_argument('--'+flag,type=Path,required=True)
     a=p.parse_args()
-    if a.mode=='prepare':prepare(a.manifest,a.coverage,a.captures,a.traces,a.fixtures,a.out)
+    if a.mode=='prepare':prepare(a.manifest,a.coverage,a.captures,a.traces,a.fixtures,a.out,a.slice)
     else:distribute(a.population,a.certificates,a.out)
 
 

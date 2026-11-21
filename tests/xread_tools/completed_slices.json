@@ -17,8 +17,9 @@
     "snapshot": "ce61764940ed724544a6e7266f6e8c2ad252841c9bc6fa285af20c69d01388ac"
   },
   "completed": [
-    "S1a"
+    "S1a",
+    "S1m"
   ],
-  "description": "76 S1a L1 obligations admitted by native receipts; S1m and product closeout gates remain pending.",
+  "description": "Staged expectations require 76 S1a and two S1m rows. The recorded admission receipts cover S1a.",
   "schema": 1
 }

@@ -42,7 +42,7 @@ def test_generated_effects_match_authored_rows_and_published_population(monkeypa
 def test_routes_only_three_new_effects():
     route = l2_routing.load_routing(ROUTE)
     assert all(route['rows'][rid] == 'fixed' for rid in PAIRS)
-    assert [list(route[k].values()).count('fixed') for k in ('rows', 'spans', 'issues', 'anchors')] == [61, 17, 3, 11]
+    assert [list(route[k].values()).count('fixed') for k in ('rows', 'spans', 'issues', 'anchors')] == [62, 18, 3, 11]
     assert PAIRS.keys().isdisjoint(route['anchors'])
     assert len(l2_routing.load_lock('slice_allocation.json')['allocations']) == 249
 
@@ -126,7 +126,11 @@ def test_admission_and_routing_require_exact_decision(isolated_data, monkeypatch
         assert not (tmp_path / 'l2_routes.json').exists()
     else:
         admit_s1a.admit(tmp_path, {})
-        assert json.loads((tmp_path / 'l2_routes.json').read_text()) == l2_routing.load_routing(ROUTE)
+        historical = json.loads((tmp_path / 'l2_routes.json').read_text())
+        current = l2_routing.load_routing(ROUTE)
+        current['completed'].remove('S1m')
+        current['rows']['T071'] = current['spans']['S065span_macro'] = 'main'
+        assert historical == current
 
 
 @pytest.mark.parametrize('main', [True, False], ids=['historical', 'fixed'])
