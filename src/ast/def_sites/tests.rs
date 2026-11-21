@@ -129,3 +129,21 @@ fn xread_s1p_production_dfg_records_repository_census() {
     let graph = crate::cpg::CodePropertyGraph::build(&files);
     assert_eq!(graph.dfg.c_macro_census_digest(), repo.digest());
 }
+
+#[test]
+fn xread_s1a_non_plain_declared_name_gain_does_not_panic() {
+    // `$` is accepted in identifiers by tree-sitter-c but fails the plain-identifier check.
+    let source = "int f(void) {\n int x$ [[maybe_unused]] = 1;\n return 0;\n}";
+    let p = ParsedFile::parse("a.c", source, Language::C).unwrap();
+    let census = CMacroCensus::of_file(&p);
+    for route in [AssignmentSpanRoute::Query, AssignmentSpanRoute::Manual] {
+        let request = Request {
+            file: &p,
+            owner: p.tree.root_node(),
+            lines: &(1..=4).collect(),
+            route,
+            census: &census,
+        };
+        let (_spans, _ledger) = collect(request, true);
+    }
+}

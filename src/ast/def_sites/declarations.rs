@@ -145,11 +145,12 @@ pub(super) fn collect(
             if let Some(name) = desc.gain.filter(|_| !protected) {
                 // A selected capture admits the binding even on continuation lines. Add once,
                 // not once per legacy emitter. No uninitialized or otherwise masked gains.
-                if gains.insert(name.id()) {
+                let mut spans = Vec::new();
+                request.file.push_simple_lvalue_span(name, &mut spans);
+                // A name that fails the plain-identifier check (`x$`, a UCN) yields no span.
+                if let Some(span) = spans.pop().filter(|_| gains.insert(name.id())) {
                     let mut added = contribution.clone();
-                    let mut spans = Vec::new();
-                    request.file.push_simple_lvalue_span(name, &mut spans);
-                    added.span = spans.remove(0);
+                    added.span = span;
                     added.baseline_id.emitter = "c.declared-name";
                     added.baseline_id.capture = (node.start_byte(), node.end_byte());
                     added.rule_id = "declaration";
@@ -167,7 +168,10 @@ pub(super) fn collect(
             };
         }
         // Scope observations to the span's construct; never consult owner-wide call lists.
-        contribution.macro_calls = values::calls(request, leaf);
+        // Only observations read it; production discards the ledger.
+        if observe {
+            contribution.macro_calls = values::calls(request, leaf);
+        }
         if keep {
             result.emitted.push(contribution);
         } else {
