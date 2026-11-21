@@ -7,8 +7,12 @@ import subprocess
 from arm_transport import build, same
 from compare_layers import compare, compare_write, load, read, require, encoded, multiset, Observation, catalogue_owners
 from corpus_manifest import write_new, sha, verify_lane
+from comparison_reuse import reusable_comparison
+from ledger_reference import compare_reference, input_checks, preflight, publish_equality, record_input_refusal
+from stream_json import array_items
 from l2_routing import load_routing
 from fixture_root import fixture_root
+from observer_identity import verify_observers, validate_run
 
 HERE=Path(__file__).resolve().parent
 
@@ -83,7 +87,7 @@ def family_authority(manifest,lane,binary,folder,env,root=None):
 def frame_summary(frame,results,executables,reused,scopes=None):
     names=[l['lane'] for l in frame['lanes']];scopes=scopes or {}
     return dict(frame_lanes=names,lanes_run=list(results),complete=set(names)==set(results),executables=executables,
-        lanes={k:dict(changes=len(v['ledger']),owners=v['owners'],exact_call_parity=v['exact_call_parity'],
+        lanes={k:dict(changes=v['changes'],ledger_sha256=v['ledger_sha256'],owners=v['owners'],exact_call_parity=v['exact_call_parity'],
             candidate_reused=reused[k],**scopes.get(k,{})) for k,v in results.items()})
 
 
@@ -93,33 +97,55 @@ def lane_scope(folder,labels=('base','candidate','arm')):
     report the scope. Counts only: foreign edge content is not compared here (other languages are S0g parity)."""
     runs={l:read(folder/l/'run.json') if (folder/l/'run.json').exists() else {} for l in labels}
     observed={l:read(folder/l/'observer-scope.json') if (folder/l/'observer-scope.json').exists() else None for l in labels}
-    require(len({json.dumps(v,sort_keys=True) for v in observed.values()})==1,'foreign-only population differs across base/candidate/arm')
+    # Target DataFlow counts may change under the certified span intervention.
+    # Keep call counts, file admission and every foreign/cross-family count frozen.
+    def frozen(o):
+        return None if o is None else dict(o,dataflow={k:v for k,v in o['dataflow'].items() if k!='target'})
+    require(len({json.dumps(frozen(v),sort_keys=True) for v in observed.values()})==1,'foreign-only population differs across base/candidate/arm')
+    require(all(o is None or all(o[k]['cross_family']==0 for k in ('dataflow','calls','cpg_calls')) for o in observed.values()),'cross-family scope refusal')
     require(len({r.get('scope') for r in runs.values()})==1,'scope differs across base/candidate/arm')
     o=observed['base']
     return dict(scope=runs['base'].get('scope'),foreign=None if o is None else dict(files=o.get('foreign_files'),
         dataflow=o['dataflow']['foreign_only'],calls=o['cpg_calls']['foreign_only']))
 
 
+def observation_mode(lane,fixture=False,full_scope=()):
+    if fixture:return 'fixture-observe'
+    native=not lane.get('forced') and {f['language'] for f in lane.get('files',[])} in ({'C'},{'Cpp'},{'C','Cpp'},{'Java'})
+    return 'family-observe' if native and lane['lane'] not in full_scope else 'whole-observe'
+
+
 def corpus(args):
-    frame=read(args.manifest);out=args.out;out.mkdir(parents=True,exist_ok=False)
+    frame=read(args.manifest);out=args.out
+    selected = [lane for lane in frame['lanes'] if not args.lane or lane['lane'] in args.lane]
+    ref_root = getattr(args, 'reference_ledgers', None)
+    receipts = {}
+    if ref_root is not None:
+        names = [lane['lane'] for lane in selected]
+        require(names and (not args.lane or set(names) == set(args.lane)), 'empty/unknown lanes')
+        require(args.evidence and not getattr(args, 'observe_only', False),
+                'reference comparison requires --evidence and a full observation')
+        replays = preflight(ref_root, names, args.evidence)
+    out.mkdir(parents=True,exist_ok=False)
     env={k:v for k,v in os.environ.items() if not k.startswith('PRISM_XREAD_SURVEY_')};env['PRISM_EDGES_BYTES']='1'
     results={};reused={};scopes={};binaries={k:Path(getattr(args,k)).resolve() for k in ('base','candidate','arm')}
+    observers=verify_observers(binaries)
+    write_new(out/'observers.json',observers)
     executables={k:dict(path=str(v),sha256=sha(v.read_bytes())) for k,v in binaries.items()}
     write_new(out/'executables.json',executables)
-    for lane in frame['lanes']:
+    for lane in selected:
         name=lane['lane']
-        if args.lane and name not in args.lane:continue
         verify_lane(lane);folder=out/name;folder.mkdir(parents=True)
-        native=not lane.get('forced') and {f['language'] for f in lane.get('files',[])} in ({'C'},{'Cpp'},{'C','Cpp'},{'Java'}) and name not in (getattr(args,'full_scope',None) or [])
-        proof=family_authority(args.manifest,name,binaries['base'],folder,env,lane['root']) if native and not getattr(args,'fixture',False) else None
+        mode=observation_mode(lane,getattr(args,'fixture',False),getattr(args,'full_scope',None) or [])
+        proof=family_authority(args.manifest,name,binaries['base'],folder,env,lane['root']) if mode=='family-observe' else None
         def run(which,label,**extra):
             dest=folder/label
-            mode='fixture-observe' if getattr(args,'fixture',False) else 'family-observe' if native else 'whole-observe'
             if proof:
                 from family_scope import verify_sources
                 verify_sources(proof,lane['root'])
             require(sha(binaries[which].read_bytes())==executables[which]['sha256'],'executable changed during run')
             execute([binaries[which],mode,'--manifest',args.manifest,'--lane',name,'--out',dest],dest,dict(env,**extra))
+            validate_run(dest,observers.get(which))
             if proof:write_new(dest/'family-scope.json',proof)
             return load(dest)
         base=run('base','base')
@@ -130,20 +156,69 @@ def corpus(args):
             write_new(folder/'candidate-reuse.json',dict(source='base',reason='identical executable sha256 and invocation inputs'))
             candidate=load(folder/'candidate')
         else:candidate=run('candidate','candidate')
+        if getattr(args,'observe_only',False):
+            require(base['identity']==candidate['identity'],'capture identity mismatch')
+            write_new(folder/'capture.json',dict(acceptance=False,mode=mode,manifest=str(Path(args.manifest).resolve()),lane=name,observers=observers))
+            results[name]=dict(changes=0,ledger_sha256=None,owners=None,exact_call_parity='NOT CHECKED')
+            continue
+        fixture = getattr(args, 'fixture', False)
         disabled=run('arm','disabled',PRISM_XREAD_SURVEY_FILES_DUMP=str((folder/'catalogue.json').resolve()))
-        compare_write(base,disabled,disabled,dict(accepted=True,ledger=[]),[],folder/'disabled-ledger.json',fixture=getattr(args,'fixture',False))
-        catalogue=read(folder/'catalogue.json')['files']
-        policy=transport(catalogue,candidate);write_new(folder/'intervention.json',policy)
+        def compare_disabled():
+            return compare_write(base, disabled, disabled, dict(accepted=True, ledger=[]), [],
+                                 folder/'disabled-ledger.json', fixture=fixture)
+        if ref_root is None:
+            compare_disabled()
+        catalogue=read(folder/'catalogue.json')
+        policy=transport(catalogue['files'],candidate);write_new(folder/'intervention.json',policy)
         arm=run('arm','arm',PRISM_XREAD_SURVEY_FILES=str((folder/'intervention.json').resolve()))
-        require(upstream_same(base,arm),'arm upstream inventory drift')
-        write_new(folder/'arm'/'intervention.json',policy);write_new(folder/'arm'/'catalogue.json',dict(files=catalogue))
-        arm=load(folder/'arm')
-        cert=read(args.evidence/name/'certificates.json') if args.evidence else dict(accepted=True,ledger=[])
-        causes=read(args.evidence/name/'attributions.json') if args.evidence else []
-        result=compare_write(base,candidate,arm,cert,causes,folder/'ledger.json',fixture=getattr(args,'fixture',False));results[name]=result
-        if not getattr(args,'fixture',False):scopes[name]=lane_scope(folder)
+        checks = input_checks(folder, args.evidence/name, replays[name]) if ref_root is not None else {}
+        with record_input_refusal(folder, checks):
+            write_new(folder/'arm'/'intervention.json', policy)
+            write_new(folder/'arm'/'catalogue.json', catalogue)
+            reuse = None
+            if ref_root is not None:
+                try:
+                    scope = None if fixture else lane_scope(folder)
+                    reuse = reusable_comparison(folder, ref_root/name, replays[name], checks, args.manifest,
+                                                base['identity'], name, mode, scope)
+                except (KeyError, OSError, TypeError, ValueError):
+                    # An unreadable binding or scope refusal goes through ordinary G3 and its diagnostics.
+                    pass
+                if reuse is None:
+                    disabled_result = compare_disabled()
+            require(upstream_same(base,arm),'arm upstream inventory drift')
+            if reuse is not None:
+                results[name], receipt = reuse
+                if not fixture:
+                    scopes[name] = scope
+                write_new(folder/'comparison-skipped.json', receipt)
+                continue
+            arm=load(folder/'arm')
+            cert=read(args.evidence/name/'certificates.json') if args.evidence else dict(accepted=True,ledger=[])
+            causes=array_items(args.evidence/name/'attributions.json') if args.evidence else []
+            result=compare_write(base,candidate,arm,cert,causes,folder/'ledger.json',fixture=fixture)
+            if not fixture:scopes[name]=lane_scope(folder)
+        if ref_root is not None:
+            receipts.update(compare_reference(folder, ref_root/name, replays[name], checks,
+                            {'ledger.json': result, 'disabled-ledger.json': disabled_result}, name))
+        results[name]=result
     require(results and (not args.lane or set(results)==set(args.lane)),'empty/unknown lanes')
-    write_new(out/'summary.json',frame_summary(frame,results,executables,reused,scopes))
+    summary=frame_summary(frame,results,executables,reused,scopes)
+    summary['acceptance']=not getattr(args,'observe_only',False)
+    publish_equality(receipts)
+    write_new(out/'summary.json',summary)
+
+
+def check_l2_edge(row, base_edges, candidate_edges, source, main, errors, provisional):
+    import verify_rows as rows
+    if row['tag'] == 'EFFECT':
+        historical = rows.verify(row, base_edges, source, True)
+        if historical:
+            errors.append([row['id'], ['historical control', *historical]])
+    failure = rows.verify(row, candidate_edges, source, main)
+    if failure:
+        destination = provisional if rows.advisory(row, main) else errors
+        destination.append([row['id'], failure])
 
 
 def l2(args):
@@ -162,36 +237,52 @@ def l2(args):
             lanes.append(freeze_lane(dict(lane=lang+'/'+path.stem,root=str(source.resolve()),scope='.',extensions=[path.suffix]),args.out/'blobs',grammar))
         manifest=args.out/'fixtures.lock.json';write_new(manifest,dict(schema=1,lanes=lanes))
         args.observations=args.out/'observations'
-        corpus(SimpleNamespace(manifest=manifest,base=args.base_driver,candidate=args.candidate_driver,arm=args.arm_driver,out=args.observations,lane=None,evidence=args.evidence,fixture=True))
+        corpus(SimpleNamespace(manifest=manifest,base=args.base_driver,candidate=args.candidate_driver,arm=args.arm_driver,out=args.observations,lane=None,evidence=args.evidence,fixture=True,observe_only=getattr(args,'observe_only',False)))
+    if getattr(args,'observe_only',False):return
     import verify_rows as rows
     import verify_anchors as anchors
     from compare_layers import lines
+    from s1a_l2_effects import check_removals, check_rows, load_effects
+    effects = load_effects(fixture_root())
+    edge_rows = lines(fixture_root() / 'rows.jsonl')
+    check_rows(edge_rows, effects)
+    historical = {}
     results={};captures={};spans={};errors=[];provisional=[]
     for golden in sorted((fixture_root()/'goldens').rglob('*.edges.jsonl')):
         rel=golden.relative_to(fixture_root()/'goldens');case=str(rel).removesuffix('.edges.jsonl');folder=args.observations/case
         docs=[load(folder/k) for k in ('base','candidate','arm')]
         require(same(transport(read(folder/'catalogue.json')['files'],docs[1]),read(folder/'intervention.json')),'L2 arm policy binding')
-        require(multiset(lines(golden))==multiset(lines(folder/'base'/'edges.jsonl')),'base golden binding: '+case)
+        base_edges = lines(folder/'base'/'edges.jsonl')
+        require(multiset(lines(golden))==multiset(base_edges),'base golden binding: '+case)
         captures[case]=lines(folder/'arm'/'edges.jsonl')
         require(multiset(captures[case])==multiset(lines(folder/'candidate'/'edges.jsonl')),'arm/candidate golden binding: '+case)
+        case_effects = [e for e in effects.values()
+                        if case == e['annotation']['lang'] + '/' + e['annotation']['case']]
+        if case_effects:
+            historical[case] = base_edges
+            if 'S1a' in route['completed']:
+                for entry in case_effects:
+                    check_removals(entry, docs[0], docs[1])
+                fixed = fixture_root() / 'goldens-s1a' / rel
+                if multiset(lines(fixed)) != multiset(captures[case]):
+                    errors.append([case, 'decision 19 fixed golden mismatch'])
         dest=args.out/'goldens'/rel;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_text((folder/'arm'/'edges.jsonl').read_text())
         spans[case]={(s['line'],s['start'],s['end'],s['path']) for f in docs[1]['files'] for o in f['owners'] or [] if o['root'] for s in o['spans']}
         evidence=args.evidence/case if args.evidence else folder
-        result=compare_write(*docs,read(evidence/'certificates.json') if args.evidence else dict(accepted=True,ledger=[]),read(evidence/'attributions.json') if args.evidence else [],args.out/'fixture-ledgers'/case/'ledger.json',fixture=True)
+        result=compare_write(*docs,read(evidence/'certificates.json') if args.evidence else dict(accepted=True,ledger=[]),array_items(evidence/'attributions.json') if args.evidence else [],args.out/'fixture-ledgers'/case/'ledger.json',fixture=True)
         results[case]=result
     require(len(results)==134,'incomplete frozen L2 population')
-    for row in lines(fixture_root()/'rows.jsonl'):
+    for row in edge_rows:
         case=row['lang']+'/'+row['case'];main=route['rows'][row['id']]=='main'
         source=(fixture_root()/(case+'.'+rows.EXT[row['lang']])).read_text()
-        failure=rows.verify(row,captures[case],source,main)
-        if failure:(provisional if not main and 'expect_provisional' in row else errors).append([row['id'],failure])
+        check_l2_edge(row, historical.get(case), captures[case], source, main, errors, provisional)
     for row in lines(fixture_root()/'span_rows.jsonl'):
         if ((row['line'],row['start_byte'],row['end_byte'],row['path_text']) in spans[row['case']])!=(route['spans'][row['id']]=='main'):errors.append([row['id'],'span mismatch'])
     for row in lines(fixture_root()/'anchors_issue.jsonl'):
         found=anchors.matching(captures[row['fixture']],row);want=row[route['issues'][row['id']]]
         if not ((len(found)==1 and anchors.label_ok(found[0],want)) if want else not found):errors.append([row['id'],'issue mismatch'])
     metadata,count=anchors.check_frozen_rows();require(not metadata,'frozen anchor metadata')
-    write_new(args.out/'ledger.json',dict(scope='separate L2 fixtures; never whole-repository transport',fixtures=results,rows=len(route['rows']),span_rows=len(route['spans']),issues=len(route['issues']),frozen_rows=count,errors=errors,provisional=provisional))
+    write_new(args.out/'ledger.json',dict(scope='separate L2 fixtures; never whole-repository transport',fixtures=results,rows=len(route['rows']),fixed_edge_rows=list(route['rows'].values()).count('fixed'),span_rows=len(route['spans']),issues=len(route['issues']),frozen_rows=count,errors=errors,provisional=provisional))
     require(not errors,'L2 obligations failed; complete failures in ledger.json')
 
 
@@ -322,8 +413,8 @@ def sensitivity(args):
         write_new(args.out/'refusal.json',dict(accepted=False,reason=str(exc)))
     else:raise ValueError('sensitivity incorrectly accepted without evidence')
     result=compare_write(*docs,cert,causes,args.out/'with-evidence.json',sensitivity_control=True)
-    require(result['ledger'],'sensitivity requires nonzero edge changes')
-    write_new(args.out/'summary.json',dict(control_only=True,dropped_spans=1,changes=len(result['ledger']),
+    require(result['changes'],'sensitivity requires nonzero edge changes')
+    write_new(args.out/'summary.json',dict(control_only=True,dropped_spans=1,changes=result['changes'],ledger_sha256=result['ledger_sha256'],
         without_evidence='refused',with_evidence='pass',candidate_reused=False,executable=executable,
         evidence='synthetic comparator sensitivity control; not S0e certification or S1 acceptance'))
 
@@ -333,6 +424,8 @@ def main():
     c=sub.add_parser('corpus')
     for flag in ('manifest','base','candidate','arm','out'):c.add_argument('--'+flag,type=Path,required=True)
     c.add_argument('--lane',action='append');c.add_argument('--evidence',type=Path)
+    c.add_argument('--reference-ledgers',type=Path,help='compare L3 bytes against this replay output root')
+    c.add_argument('--observe-only',action='store_true',help='base/candidate capture only; grants no acceptance')
     # Owner decision 17: named native lanes run on the whole repository (whole-observe) instead of family scope.
     c.add_argument('--full-scope',action='append',default=[])
     i=sub.add_parser('family-identity')
@@ -345,5 +438,6 @@ def main():
     l.add_argument('--out',type=Path,required=True)
     for flag in ('observations','base-driver','candidate-driver','arm-driver','evidence'):l.add_argument('--'+flag,type=Path)
     l.add_argument('--routing',type=Path,default=HERE/'l2_routes.json')
+    l.add_argument('--observe-only',action='store_true')
     a=p.parse_args();{'corpus':corpus,'family-identity':family_identity,'sensitivity':sensitivity,'l2':l2}[a.mode](a)
 if __name__=='__main__':main()

@@ -1,0 +1,1263 @@
+{
+  "schema": 1,
+  "authority": "PLAN Appendix D1 receipt-diff row; owner fold1 instruction",
+  "base": "878bda793b8cf287af742674ea404e39f11733d9",
+  "baseline": "tests/fixtures/alias_twin_receipt_diff/pre-s1a.jsonl",
+  "candidate_receipt": "/private/tmp/xread-s1a/alias-candidate.jsonl",
+  "native_status": "INHERITED: base-alias.stdout reproduces 112 rows; candidate capture from controller; post-migration rerun pending",
+  "population": {
+    "before": 112,
+    "after": 112,
+    "changed": 7,
+    "unchanged": 105,
+    "added": 0,
+    "deleted": 0,
+    "cpp_go_rust_python": "all unchanged byte-for-byte"
+  },
+  "attribution_status": "Every changed field is enumerated. Rule/consumer mechanism and fixture-text move are source-attributed; no arm replay was executed by this worker.",
+  "rows": [
+    {
+      "file": "alias_twin_c/c.c",
+      "fields": {
+        "relabeled": {
+          "removed": [
+            {
+              "from": {
+                "bytes": [
+                  114,
+                  118
+                ],
+                "fn": "t_c",
+                "line": 3,
+                "path": "buf0"
+              },
+              "off": "NameOnly(SameLine)",
+              "on": "Exact",
+              "to": {
+                "bytes": [
+                  831,
+                  831
+                ],
+                "fn": "t_c",
+                "line": 15,
+                "path": "buf0"
+              }
+            },
+            {
+              "from": {
+                "bytes": [
+                  91,
+                  93
+                ],
+                "fn": "t_c",
+                "line": 3,
+                "path": "ip"
+              },
+              "off": "NameOnly(SameLine)",
+              "on": "Exact",
+              "to": {
+                "bytes": [
+                  447,
+                  447
+                ],
+                "fn": "t_c",
+                "line": 9,
+                "path": "ip"
+              }
+            },
+            {
+              "from": {
+                "bytes": [
+                  104,
+                  106
+                ],
+                "fn": "t_c",
+                "line": 3,
+                "path": "sv"
+              },
+              "off": "NameOnly(SameLine)",
+              "on": "Exact",
+              "to": {
+                "bytes": [
+                  575,
+                  575
+                ],
+                "fn": "t_c",
+                "line": 11,
+                "path": "sv"
+              }
+            }
+          ],
+          "added": []
+        },
+        "removed_edges": {
+          "removed": [
+            [
+              {
+                "bytes": [
+                  840,
+                  843
+                ],
+                "fn": "t_c",
+                "line": 15,
+                "path": "buf0"
+              },
+              {
+                "bytes": [
+                  51,
+                  51
+                ],
+                "fn": "t_c",
+                "line": 3,
+                "path": "buf0"
+              }
+            ],
+            [
+              {
+                "bytes": [
+                  840,
+                  843
+                ],
+                "fn": "t_c",
+                "line": 15,
+                "path": "buf0"
+              },
+              {
+                "bytes": [
+                  51,
+                  51
+                ],
+                "fn": "t_c",
+                "line": 3,
+                "path": "buf0"
+              }
+            ]
+          ],
+          "added": [
+            [
+              {
+                "bytes": [
+                  828,
+                  831
+                ],
+                "fn": "t_c",
+                "line": 15,
+                "path": "buf0"
+              },
+              {
+                "bytes": [
+                  51,
+                  51
+                ],
+                "fn": "t_c",
+                "line": 3,
+                "path": "buf0"
+              }
+            ],
+            [
+              {
+                "bytes": [
+                  828,
+                  831
+                ],
+                "fn": "t_c",
+                "line": 15,
+                "path": "buf0"
+              },
+              {
+                "bytes": [
+                  51,
+                  51
+                ],
+                "fn": "t_c",
+                "line": 3,
+                "path": "buf0"
+              }
+            ]
+          ]
+        },
+        "removed_minted_uses": {
+          "removed": [],
+          "added": [
+            {
+              "bytes": [
+                51,
+                51
+              ],
+              "fn": "t_c",
+              "line": 3,
+              "path": "ip"
+            },
+            {
+              "bytes": [
+                51,
+                51
+              ],
+              "fn": "t_c",
+              "line": 3,
+              "path": "sv"
+            }
+          ]
+        },
+        "removed_twin_defs": {
+          "removed": [
+            {
+              "bytes": [
+                840,
+                843
+              ],
+              "fn": "t_c",
+              "line": 15,
+              "path": "buf0"
+            }
+          ],
+          "added": [
+            {
+              "bytes": [
+                828,
+                831
+              ],
+              "fn": "t_c",
+              "line": 15,
+              "path": "buf0"
+            }
+          ]
+        }
+      },
+      "ids": [
+        "c/t01_baseline@56",
+        "c/p16_alias_read_twin@84"
+      ],
+      "source_lines": [
+        {
+          "line": 3,
+          "text": "void t_c(struct S *o, struct S *q, int *ip, struct S sv, char *buf0, int xx) {"
+        },
+        {
+          "line": 9,
+          "text": "    int *w = ip;                // EXPECT w:binding-write:C-04"
+        },
+        {
+          "line": 11,
+          "text": "    struct S v2 = sv;           // EXPECT v2:binding-write:C-03"
+        },
+        {
+          "line": 15,
+          "text": "    char *bp = buf0;            // EXPECT bp:binding-write:C-04"
+        }
+      ],
+      "consequences": [
+        "c-value removes the ordinary initializer read in both policy-off and policy-on extraction; the twin policy no longer changes its SameLine/kill label. All relabeled deletions are enumerated above.",
+        "Any added removed_minted_uses entries are zero-width owner-start fallback Uses, not lexical read loss: the policy-off fabricated RHS Def no longer retains that fallback pair. Genuine read Uses and writes remain covered by C-prune and adjacent alias tests.",
+        "The EXPECT_ABSENT marker on line 14 shortens this fixture by 12 bytes. Surviving line-15 buf0 twin/edge geometries move [840,843] -> [828,831]; parameter owner-start byte 51 is unchanged. No semantic change is attributed to this offset move."
+      ]
+    },
+    {
+      "file": "dfg_prune/c/00_basic.c",
+      "fields": {
+        "relabeled": {
+          "removed": [
+            {
+              "from": {
+                "bytes": [
+                  2515,
+                  2516
+                ],
+                "fn": "twin_never_candidate",
+                "line": 114,
+                "path": "x"
+              },
+              "off": "NameOnly(SameLine)",
+              "on": "Exact",
+              "to": {
+                "bytes": [
+                  2526,
+                  2526
+                ],
+                "fn": "twin_never_candidate",
+                "line": 115,
+                "path": "x"
+              }
+            },
+            {
+              "from": {
+                "bytes": [
+                  2534,
+                  2535
+                ],
+                "fn": "twin_never_candidate",
+                "line": 115,
+                "path": "x"
+              },
+              "off": "NameOnly(SameLine)",
+              "on": "NameOnly(Killed { kill_line: 117 })",
+              "to": {
+                "bytes": [
+                  2598,
+                  2599
+                ],
+                "fn": "twin_never_candidate",
+                "line": 118,
+                "path": "x"
+              }
+            }
+          ],
+          "added": []
+        }
+      },
+      "ids": [
+        "c/t01_baseline@56",
+        "c/p16_alias_read_twin@84"
+      ],
+      "source_lines": [
+        {
+          "line": 114,
+          "text": "    int x = src();"
+        },
+        {
+          "line": 115,
+          "text": "    int y = x;"
+        },
+        {
+          "line": 118,
+          "text": "    sink(x);              // @tw:U:keep:alias_twin_is_no_candidate"
+        }
+      ],
+      "consequences": [
+        "c-value removes the ordinary initializer read in both policy-off and policy-on extraction; the twin policy no longer changes its SameLine/kill label. All relabeled deletions are enumerated above.",
+        "Any added removed_minted_uses entries are zero-width owner-start fallback Uses, not lexical read loss: the policy-off fabricated RHS Def no longer retains that fallback pair. Genuine read Uses and writes remain covered by C-prune and adjacent alias tests."
+      ]
+    },
+    {
+      "file": "dfg_prune/c/01_traps.c",
+      "fields": {
+        "relabeled": {
+          "removed": [
+            {
+              "from": {
+                "bytes": [
+                  593,
+                  594
+                ],
+                "fn": "decl_init_not_dominating",
+                "line": 21,
+                "path": "x"
+              },
+              "off": "NameOnly(SameLine)",
+              "on": "Exact",
+              "to": {
+                "bytes": [
+                  624,
+                  624
+                ],
+                "fn": "decl_init_not_dominating",
+                "line": 22,
+                "path": "x"
+              }
+            },
+            {
+              "from": {
+                "bytes": [
+                  632,
+                  633
+                ],
+                "fn": "decl_init_not_dominating",
+                "line": 22,
+                "path": "x"
+              },
+              "off": "NameOnly(SameLine)",
+              "on": "NameOnly(Killed { kill_line: 23 })",
+              "to": {
+                "bytes": [
+                  659,
+                  660
+                ],
+                "fn": "decl_init_not_dominating",
+                "line": 24,
+                "path": "x"
+              }
+            },
+            {
+              "from": {
+                "bytes": [
+                  292,
+                  293
+                ],
+                "fn": "decl_init_read",
+                "line": 11,
+                "path": "x"
+              },
+              "off": "NameOnly(SameLine)",
+              "on": "Exact",
+              "to": {
+                "bytes": [
+                  323,
+                  323
+                ],
+                "fn": "decl_init_read",
+                "line": 12,
+                "path": "x"
+              }
+            },
+            {
+              "from": {
+                "bytes": [
+                  1001,
+                  1005
+                ],
+                "fn": "deref_cursor_reset_keep",
+                "line": 33,
+                "path": "buf2"
+              },
+              "off": "NameOnly(SameLine)",
+              "on": "Exact",
+              "to": {
+                "bytes": [
+                  1017,
+                  1017
+                ],
+                "fn": "deref_cursor_reset_keep",
+                "line": 34,
+                "path": "buf2"
+              }
+            },
+            {
+              "from": {
+                "bytes": [
+                  1026,
+                  1028
+                ],
+                "fn": "deref_cursor_reset_keep",
+                "line": 34,
+                "path": "buf2"
+              },
+              "off": "NameOnly(SameLine)",
+              "on": "Exact",
+              "to": {
+                "bytes": [
+                  1045,
+                  1049
+                ],
+                "fn": "deref_cursor_reset_keep",
+                "line": 35,
+                "path": "buf2"
+              }
+            },
+            {
+              "from": {
+                "bytes": [
+                  1026,
+                  1028
+                ],
+                "fn": "deref_cursor_reset_keep",
+                "line": 34,
+                "path": "buf2"
+              },
+              "off": "NameOnly(SameLine)",
+              "on": "Exact",
+              "to": {
+                "bytes": [
+                  1097,
+                  1101
+                ],
+                "fn": "deref_cursor_reset_keep",
+                "line": 37,
+                "path": "buf2"
+              }
+            }
+          ],
+          "added": []
+        },
+        "removed_minted_uses": {
+          "removed": [],
+          "added": [
+            {
+              "bytes": [
+                2681,
+                2681
+              ],
+              "fn": "struct_subpath_restore_keep",
+              "line": 93,
+              "path": "a"
+            },
+            {
+              "bytes": [
+                2681,
+                2681
+              ],
+              "fn": "struct_subpath_restore_keep",
+              "line": 93,
+              "path": "b"
+            },
+            {
+              "bytes": [
+                2897,
+                2897
+              ],
+              "fn": "struct_whole_assign_drop",
+              "line": 100,
+              "path": "a"
+            },
+            {
+              "bytes": [
+                2897,
+                2897
+              ],
+              "fn": "struct_whole_assign_drop",
+              "line": 100,
+              "path": "b"
+            }
+          ]
+        }
+      },
+      "ids": [
+        "c/t01_baseline@56",
+        "c/p16_alias_read_twin@84"
+      ],
+      "source_lines": [
+        {
+          "line": 11,
+          "text": "    int x = src();        // @t01a:D x"
+        },
+        {
+          "line": 12,
+          "text": "    int y = x;            // @t01a:U:keep:init_value_reads_x"
+        },
+        {
+          "line": 21,
+          "text": "    int x = src();        // @t01c:D x"
+        },
+        {
+          "line": 22,
+          "text": "    int y = x;"
+        },
+        {
+          "line": 24,
+          "text": "    sink(x);              // @t01c:U:drop:overwritten_by_assignment"
+        },
+        {
+          "line": 33,
+          "text": "void deref_cursor_reset_keep(char *buf2, char c) {"
+        },
+        {
+          "line": 34,
+          "text": "    char *p = buf2;"
+        },
+        {
+          "line": 35,
+          "text": "    p = buf2;"
+        },
+        {
+          "line": 37,
+          "text": "    p = buf2;"
+        }
+      ],
+      "consequences": [
+        "c-value removes the ordinary initializer read in both policy-off and policy-on extraction; the twin policy no longer changes its SameLine/kill label. All relabeled deletions are enumerated above.",
+        "Any added removed_minted_uses entries are zero-width owner-start fallback Uses, not lexical read loss: the policy-off fabricated RHS Def no longer retains that fallback pair. Genuine read Uses and writes remain covered by C-prune and adjacent alias tests."
+      ]
+    },
+    {
+      "file": "dfg_prune/c/06_fold1.c",
+      "fields": {
+        "added_edges": {
+          "removed": [
+            [
+              {
+                "bytes": [
+                  2346,
+                  2347
+                ],
+                "fn": "agg_bare_restore",
+                "line": 106,
+                "path": "a"
+              },
+              {
+                "bytes": [
+                  2236,
+                  2236
+                ],
+                "fn": "agg_bare_restore",
+                "line": 104,
+                "path": "a"
+              }
+            ],
+            [
+              {
+                "bytes": [
+                  2346,
+                  2347
+                ],
+                "fn": "agg_bare_restore",
+                "line": 106,
+                "path": "a"
+              },
+              {
+                "bytes": [
+                  2286,
+                  2286
+                ],
+                "fn": "agg_bare_restore",
+                "line": 105,
+                "path": "a"
+              }
+            ]
+          ],
+          "added": []
+        },
+        "relabeled": {
+          "removed": [
+            {
+              "from": {
+                "bytes": [
+                  2268,
+                  2269
+                ],
+                "fn": "agg_bare_restore",
+                "line": 104,
+                "path": "a"
+              },
+              "off": "NameOnly(SameLine)",
+              "on": "Exact",
+              "to": {
+                "bytes": [
+                  2286,
+                  2286
+                ],
+                "fn": "agg_bare_restore",
+                "line": 105,
+                "path": "a"
+              }
+            },
+            {
+              "from": {
+                "bytes": [
+                  2012,
+                  2014
+                ],
+                "fn": "cert_left_keep",
+                "line": 93,
+                "path": "p"
+              },
+              "off": "NameOnly(SameLine)",
+              "on": "Exact",
+              "to": {
+                "bytes": [
+                  2054,
+                  2055
+                ],
+                "fn": "cert_left_keep",
+                "line": 95,
+                "path": "p"
+              }
+            },
+            {
+              "from": {
+                "bytes": [
+                  2050,
+                  2051
+                ],
+                "fn": "cert_left_keep",
+                "line": 95,
+                "path": "p"
+              },
+              "off": "NameOnly(SameLine)",
+              "on": "NameOnly(Killed { kill_line: 96 })",
+              "to": {
+                "bytes": [
+                  2099,
+                  2100
+                ],
+                "fn": "cert_left_keep",
+                "line": 97,
+                "path": "p"
+              }
+            }
+          ],
+          "added": []
+        },
+        "removed_edges": {
+          "removed": [
+            [
+              {
+                "bytes": [
+                  2338,
+                  2343
+                ],
+                "fn": "agg_bare_restore",
+                "line": 106,
+                "path": "a"
+              },
+              {
+                "bytes": [
+                  2236,
+                  2236
+                ],
+                "fn": "agg_bare_restore",
+                "line": 104,
+                "path": "a"
+              }
+            ],
+            [
+              {
+                "bytes": [
+                  2338,
+                  2343
+                ],
+                "fn": "agg_bare_restore",
+                "line": 106,
+                "path": "a"
+              },
+              {
+                "bytes": [
+                  2286,
+                  2286
+                ],
+                "fn": "agg_bare_restore",
+                "line": 105,
+                "path": "a"
+              }
+            ]
+          ],
+          "added": []
+        },
+        "removed_minted_uses": {
+          "removed": [],
+          "added": [
+            {
+              "bytes": [
+                2236,
+                2236
+              ],
+              "fn": "agg_bare_restore",
+              "line": 104,
+              "path": "a"
+            }
+          ]
+        }
+      },
+      "ids": [
+        "c/t01_baseline@56",
+        "c/w11_nested_assignment_then_read@60-61"
+      ],
+      "source_lines": [
+        {
+          "line": 93,
+          "text": "    int *p = srcp();"
+        },
+        {
+          "line": 95,
+          "text": "    int y = (q = p);     // @c1:D p"
+        },
+        {
+          "line": 97,
+          "text": "    sinkp(p);             // @c1:U:keep:certificate_left_check"
+        },
+        {
+          "line": 104,
+          "text": "void agg_bare_restore(struct S2 a, struct S2 b) {"
+        },
+        {
+          "line": 105,
+          "text": "    struct S2 s = a;      // @t07:D s"
+        }
+      ],
+      "consequences": [
+        "c-value removes the ordinary initializer read in both policy-off and policy-on extraction; the twin policy no longer changes its SameLine/kill label. All relabeled deletions are enumerated above.",
+        "Any added removed_minted_uses entries are zero-width owner-start fallback Uses, not lexical read loss: the policy-off fabricated RHS Def no longer retains that fallback pair. Genuine read Uses and writes remain covered by C-prune and adjacent alias tests.",
+        "agg_bare_restore: removing the initializer read s on line 106 also removes its saved->s->a alias/twin consequences in both modes. The two former policy-added edges and two removed edges to owner-start/line-105 anchors disappear from the differential. The real saved binding and s assignments remain; c1 nested q assignment remains while read p inside (q = p) is removed."
+      ]
+    },
+    {
+      "file": "dfg_prune/c/08_fold6.c",
+      "fields": {
+        "relabeled": {
+          "removed": [
+            {
+              "from": {
+                "bytes": [
+                  1844,
+                  1845
+                ],
+                "fn": "builtin_drop_control",
+                "line": 75,
+                "path": "c"
+              },
+              "off": "NameOnly(SameLine)",
+              "on": "Exact",
+              "to": {
+                "bytes": [
+                  1849,
+                  1849
+                ],
+                "fn": "builtin_drop_control",
+                "line": 76,
+                "path": "c"
+              }
+            },
+            {
+              "from": {
+                "bytes": [
+                  1371,
+                  1372
+                ],
+                "fn": "plain_addr_control",
+                "line": 57,
+                "path": "c"
+              },
+              "off": "NameOnly(SameLine)",
+              "on": "Exact",
+              "to": {
+                "bytes": [
+                  1376,
+                  1376
+                ],
+                "fn": "plain_addr_control",
+                "line": 58,
+                "path": "c"
+              }
+            }
+          ],
+          "added": []
+        },
+        "removed_minted_uses": {
+          "removed": [],
+          "added": [
+            {
+              "bytes": [
+                1815,
+                1815
+              ],
+              "fn": "builtin_drop_control",
+              "line": 75,
+              "path": "c"
+            },
+            {
+              "bytes": [
+                1344,
+                1344
+              ],
+              "fn": "plain_addr_control",
+              "line": 57,
+              "path": "c"
+            }
+          ]
+        }
+      },
+      "ids": [
+        "c/t01_baseline@56",
+        "c/p16_alias_read_twin@84"
+      ],
+      "source_lines": [
+        {
+          "line": 57,
+          "text": "int plain_addr_control(int c) {"
+        },
+        {
+          "line": 58,
+          "text": "  int x = c;                       // @h6:D x"
+        },
+        {
+          "line": 75,
+          "text": "int builtin_drop_control(int c) {"
+        },
+        {
+          "line": 76,
+          "text": "  int x = c;                       // @h8:D x"
+        }
+      ],
+      "consequences": [
+        "c-value removes the ordinary initializer read in both policy-off and policy-on extraction; the twin policy no longer changes its SameLine/kill label. All relabeled deletions are enumerated above.",
+        "Any added removed_minted_uses entries are zero-width owner-start fallback Uses, not lexical read loss: the policy-off fabricated RHS Def no longer retains that fallback pair. Genuine read Uses and writes remain covered by C-prune and adjacent alias tests."
+      ]
+    },
+    {
+      "file": "dfg_prune/c/09_fold7.c",
+      "fields": {
+        "relabeled": {
+          "removed": [
+            {
+              "from": {
+                "bytes": [
+                  302,
+                  303
+                ],
+                "fn": "addressof_builtin",
+                "line": 8,
+                "path": "c"
+              },
+              "off": "NameOnly(SameLine)",
+              "on": "Exact",
+              "to": {
+                "bytes": [
+                  307,
+                  307
+                ],
+                "fn": "addressof_builtin",
+                "line": 9,
+                "path": "c"
+              }
+            },
+            {
+              "from": {
+                "bytes": [
+                  546,
+                  547
+                ],
+                "fn": "addressof_control",
+                "line": 17,
+                "path": "c"
+              },
+              "off": "NameOnly(SameLine)",
+              "on": "Exact",
+              "to": {
+                "bytes": [
+                  551,
+                  551
+                ],
+                "fn": "addressof_control",
+                "line": 18,
+                "path": "c"
+              }
+            },
+            {
+              "from": {
+                "bytes": [
+                  1877,
+                  1878
+                ],
+                "fn": "comment_declarator_init",
+                "line": 65,
+                "path": "c"
+              },
+              "off": "NameOnly(SameLine)",
+              "on": "Exact",
+              "to": {
+                "bytes": [
+                  1882,
+                  1882
+                ],
+                "fn": "comment_declarator_init",
+                "line": 66,
+                "path": "c"
+              }
+            },
+            {
+              "from": {
+                "bytes": [
+                  2239,
+                  2240
+                ],
+                "fn": "comment_declarator_region",
+                "line": 73,
+                "path": "c"
+              },
+              "off": "NameOnly(SameLine)",
+              "on": "Exact",
+              "to": {
+                "bytes": [
+                  2244,
+                  2244
+                ],
+                "fn": "comment_declarator_region",
+                "line": 74,
+                "path": "c"
+              }
+            },
+            {
+              "from": {
+                "bytes": [
+                  2257,
+                  2258
+                ],
+                "fn": "comment_declarator_region",
+                "line": 74,
+                "path": "c"
+              },
+              "off": "NameOnly(SameLine)",
+              "on": "Exact",
+              "to": {
+                "bytes": [
+                  2290,
+                  2290
+                ],
+                "fn": "comment_declarator_region",
+                "line": 75,
+                "path": "c"
+              }
+            },
+            {
+              "from": {
+                "bytes": [
+                  978,
+                  979
+                ],
+                "fn": "imag_call_addr",
+                "line": 35,
+                "path": "c"
+              },
+              "off": "NameOnly(SameLine)",
+              "on": "Exact",
+              "to": {
+                "bytes": [
+                  983,
+                  983
+                ],
+                "fn": "imag_call_addr",
+                "line": 36,
+                "path": "c"
+              }
+            },
+            {
+              "from": {
+                "bytes": [
+                  748,
+                  749
+                ],
+                "fn": "real_call_addr",
+                "line": 26,
+                "path": "c"
+              },
+              "off": "NameOnly(SameLine)",
+              "on": "Exact",
+              "to": {
+                "bytes": [
+                  753,
+                  753
+                ],
+                "fn": "real_call_addr",
+                "line": 27,
+                "path": "c"
+              }
+            }
+          ],
+          "added": []
+        },
+        "removed_minted_uses": {
+          "removed": [],
+          "added": [
+            {
+              "bytes": [
+                276,
+                276
+              ],
+              "fn": "addressof_builtin",
+              "line": 8,
+              "path": "c"
+            },
+            {
+              "bytes": [
+                520,
+                520
+              ],
+              "fn": "addressof_control",
+              "line": 17,
+              "path": "c"
+            },
+            {
+              "bytes": [
+                1845,
+                1845
+              ],
+              "fn": "comment_declarator_init",
+              "line": 65,
+              "path": "c"
+            },
+            {
+              "bytes": [
+                2205,
+                2205
+              ],
+              "fn": "comment_declarator_region",
+              "line": 73,
+              "path": "c"
+            },
+            {
+              "bytes": [
+                952,
+                952
+              ],
+              "fn": "imag_call_addr",
+              "line": 35,
+              "path": "c"
+            },
+            {
+              "bytes": [
+                722,
+                722
+              ],
+              "fn": "real_call_addr",
+              "line": 26,
+              "path": "c"
+            }
+          ]
+        }
+      },
+      "ids": [
+        "c/t01_baseline@56",
+        "c/p36_comment_in_initializer@60-80"
+      ],
+      "source_lines": [
+        {
+          "line": 8,
+          "text": "int addressof_builtin(int c) {"
+        },
+        {
+          "line": 9,
+          "text": "  int x = c;                       // @k1:D x"
+        },
+        {
+          "line": 17,
+          "text": "int addressof_control(int c) {"
+        },
+        {
+          "line": 18,
+          "text": "  int x = c;                       // @k2:D x"
+        },
+        {
+          "line": 26,
+          "text": "int real_call_addr(double c) {"
+        },
+        {
+          "line": 27,
+          "text": "  double x = c;                    // @k3:D x"
+        },
+        {
+          "line": 35,
+          "text": "int imag_call_addr(double c) {"
+        },
+        {
+          "line": 36,
+          "text": "  double x = c;                    // @k4:D x"
+        },
+        {
+          "line": 65,
+          "text": "int comment_declarator_init(int c) {"
+        },
+        {
+          "line": 66,
+          "text": "  int (/*c*/ x) = c;               // @k7:D x"
+        },
+        {
+          "line": 73,
+          "text": "int comment_declarator_region(int c) {"
+        },
+        {
+          "line": 74,
+          "text": "  int (/*c*/ x) = c;               // @k8:D x"
+        },
+        {
+          "line": 75,
+          "text": "  if (c) {"
+        }
+      ],
+      "consequences": [
+        "c-value removes the ordinary initializer read in both policy-off and policy-on extraction; the twin policy no longer changes its SameLine/kill label. All relabeled deletions are enumerated above.",
+        "Any added removed_minted_uses entries are zero-width owner-start fallback Uses, not lexical read loss: the policy-off fabricated RHS Def no longer retains that fallback pair. Genuine read Uses and writes remain covered by C-prune and adjacent alias tests."
+      ]
+    },
+    {
+      "file": "dfg_prune/c/10_fold7_grammar_pin.c",
+      "fields": {
+        "relabeled": {
+          "removed": [
+            {
+              "from": {
+                "bytes": [
+                  799,
+                  800
+                ],
+                "fn": "computed_goto",
+                "line": 23,
+                "path": "c"
+              },
+              "off": "NameOnly(SameLine)",
+              "on": "Exact",
+              "to": {
+                "bytes": [
+                  804,
+                  804
+                ],
+                "fn": "computed_goto",
+                "line": 24,
+                "path": "c"
+              }
+            },
+            {
+              "from": {
+                "bytes": [
+                  369,
+                  370
+                ],
+                "fn": "real_unparenthesized",
+                "line": 5,
+                "path": "c"
+              },
+              "off": "NameOnly(SameLine)",
+              "on": "Exact",
+              "to": {
+                "bytes": [
+                  374,
+                  374
+                ],
+                "fn": "real_unparenthesized",
+                "line": 6,
+                "path": "c"
+              }
+            }
+          ],
+          "added": []
+        },
+        "removed_minted_uses": {
+          "removed": [],
+          "added": [
+            {
+              "bytes": [
+                777,
+                777
+              ],
+              "fn": "computed_goto",
+              "line": 23,
+              "path": "c"
+            },
+            {
+              "bytes": [
+                337,
+                337
+              ],
+              "fn": "real_unparenthesized",
+              "line": 5,
+              "path": "c"
+            }
+          ]
+        }
+      },
+      "ids": [
+        "c/t01_baseline@56",
+        "c/p16_alias_read_twin@84"
+      ],
+      "source_lines": [
+        {
+          "line": 5,
+          "text": "int real_unparenthesized(double c) {"
+        },
+        {
+          "line": 6,
+          "text": "  double x = c;                    // @p1:D x"
+        },
+        {
+          "line": 23,
+          "text": "int computed_goto(int c) {"
+        },
+        {
+          "line": 24,
+          "text": "  int x = c;                       // @p3:D x"
+        }
+      ],
+      "consequences": [
+        "c-value removes the ordinary initializer read in both policy-off and policy-on extraction; the twin policy no longer changes its SameLine/kill label. All relabeled deletions are enumerated above.",
+        "Any added removed_minted_uses entries are zero-width owner-start fallback Uses, not lexical read loss: the policy-off fabricated RHS Def no longer retains that fallback pair. Genuine read Uses and writes remain covered by C-prune and adjacent alias tests."
+      ]
+    }
+  ]
+}

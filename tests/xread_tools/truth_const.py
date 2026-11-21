@@ -10,6 +10,10 @@ from collections import defaultdict
 from pathlib import Path
 
 
+class RecordedFailure(ValueError):
+    """A recorded compiler exit or a missing probe in a completed AST."""
+
+
 def condition_offset(loc, end=False):
     from truth_clang import loc_off
     if 'constant_offset' in loc:
@@ -17,7 +21,7 @@ def condition_offset(loc, end=False):
     return loc_off(loc,end)
 
 
-def constant_conditions(src, path, chunks, defines=(), *, argv=None, cwd=None, receipt=None):
+def constant_conditions(src, path, chunks, defines=(), *, argv=None, cwd=None, receipt=None, cache_audit=None):
     from truth_clang import clang_ast, ast_children
 
     def span(n):
@@ -90,7 +94,9 @@ def constant_conditions(src, path, chunks, defines=(), *, argv=None, cwd=None, r
                     attempts=receipt.setdefault('constant_attempts',[])
                     attempts.append(dict(conditions=[names[n] for n,_,_ in batch],argv=command,diagnostics=proc.stderr,returncode=proc.returncode))
                     receipt.update(constant_argv=attempts[0]['argv'],constant_diagnostics='\n'.join(a['diagnostics'] for a in attempts),constant_returncode=max(a['returncode'] for a in attempts))
-                if proc.returncode: raise ValueError('constant pass compiler error; partial AST refused')
+                    if hasattr(cache_audit, 'check_inputs') and (attempts[0]['returncode'] or cache_audit.req['classify']):
+                        cache_audit.check_inputs(argv, ('-ivfsoverlay', str(overlay)), attempts[-1])
+                if proc.returncode: raise RecordedFailure('constant pass compiler error; partial AST refused')
                 tree=json.loads(proc.stdout)
                 if tree.get('kind')!='TranslationUnitDecl': raise ValueError('constant pass partial AST')
                 ast=tree.get('inner',[])
@@ -108,12 +114,14 @@ def constant_conditions(src, path, chunks, defines=(), *, argv=None, cwd=None, r
             for child in ast_children(n): values(child)
         for n in ast: values(n)
         if argv is not None and any(names[n] not in found for n,_,_ in batch):
-            raise ValueError('constant pass missing probe result')
+            raise RecordedFailure('constant pass missing probe result')
         return found
 
     try:
         found = evaluate(probes)
-    except (ValueError, OSError):
+    except (ValueError, OSError) as error:
+        if cache_audit is not None and not isinstance(error, RecordedFailure):
+            cache_audit.append('constant pass ' + type(error).__name__)
         if argv is None: raise
         # A failed batch provides no constant truth. Retry from pristine source
         # per condition so malformed macro slices/scope cannot poison neighbours.
@@ -122,7 +130,9 @@ def constant_conditions(src, path, chunks, defines=(), *, argv=None, cwd=None, r
             ident = names[probe[0]]
             try:
                 found.update(evaluate([probe]))
-            except (ValueError, OSError):
+            except (ValueError, OSError) as error:
+                if cache_audit is not None and not isinstance(error, RecordedFailure):
+                    cache_audit.append('constant retry ' + type(error).__name__)
                 result[ident] = None
     result.update({ident:value for ident,value in found.items() if value in (0,1)})
     return result

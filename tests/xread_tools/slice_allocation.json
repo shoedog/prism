@@ -50,7 +50,7 @@
     "c/s04_forms@589-590": "S1a",
     "c/s04_forms@594": "S1a",
     "c/s04_forms@741-743": "S1a",
-    "c/s04_forms@746-750": "S1a",
+    "c/s04_forms@746-750": "S1m",
     "c/s04_forms@859": "S1a",
     "c/s04_forms@983-984": "S1a",
     "c/t01_baseline@56": "S1a",
@@ -73,7 +73,7 @@
     "c/t06_span@195-203": "S4b",
     "c/t06_span@265-268": "S4a",
     "c/t06_span@65-72": "S1a",
-    "c/t07_forms@1164": "S1a",
+    "c/t07_forms@1164": "S1m",
     "c/t07_forms@603": "S1a",
     "c/t09_calls@125": "S1a",
     "c/t09_calls@381": "S1a",
@@ -249,6 +249,12 @@
     "java/w52_array_alias_store@98": "S3b",
     "java/w53_read_before_standalone_update@92": "S3b",
     "java/w54_cache_version_pair@92": "S3b"
+  },
+  "amendment": {
+    "authority": "DECISIONS.md decision 18 (owner 2026-11-18)",
+    "prior_sha256": "04305bc9d0554c95846b87083511e8ed6982913a5671f6d01350135ef3c90231",
+    "S1m": {"after": "S1a", "rows": 2, "scope": "Bounded pure-macro certificate; complete census and every definition pure. Not implemented by S1a."},
+    "final_RED_total": 249
   },
   "plan_id": "evidence:x-read-818/test-design/fix-design/PLAN.md",
   "plan_sha256": "25cf28b5bcee33e4a06a973d9be246ef7f4b9861bcd2c2f466a201d598f7e379",

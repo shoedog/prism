@@ -22,7 +22,11 @@ impl Collector<'_, '_, '_> {
         let start = self.spans.len();
         emit(&mut self.spans);
         if self.observe && start < self.spans.len() {
-            let macro_calls = context::macro_calls(self.request, node);
+            let macro_calls = if self.dispatch == DefSiteDispatch::C {
+                Vec::new()
+            } else {
+                context::macro_calls(self.request, node)
+            };
             for (emission, span) in self.spans[start..].iter().enumerate() {
                 self.contributions.push(AssignmentSpanContribution {
                     span: span.clone(),

@@ -53,7 +53,7 @@ def test_family_scope(tmp_path,disk,fault):
         run=lambda:c.compare(*docs,dict(accepted=True,ledger=[]),[])
     if fault:
         with pytest.raises(ValueError):run()
-    else:assert run()['ledger']==[]
+    else:assert run()['changes']==0
 
 
 def test_java_inventory_and_negative_status(tmp_path):
@@ -100,6 +100,8 @@ def test_explicit_identity(tmp_path,fault):
 
 def test_runner_defaults_and_identity_command(tmp_path,monkeypatch):
     import run_layers as r
+    monkeypatch.setattr(r, 'verify_observers', lambda binaries: {})  # orchestration double
+    monkeypatch.setattr(r, 'validate_run', lambda *args: None)
     calls=[]
     frame=tmp_path/'frame';r.write_new(frame,dict(lanes=[dict(lane='redis',root=str(tmp_path),forced=False,files=[dict(language='C')]),dict(lane='forced',forced=True,files=[dict(language='Cpp')])]))
     binary=tmp_path/'bin';binary.write_text('same')
@@ -109,7 +111,7 @@ def test_runner_defaults_and_identity_command(tmp_path,monkeypatch):
     monkeypatch.setattr(r,'execute',execute);monkeypatch.setattr(r,'verify_lane',lambda l:None)
     monkeypatch.setattr(r,'family_authority',lambda *a:None)
     monkeypatch.setattr(r,'load',lambda p:dict(files=[]))
-    monkeypatch.setattr(r,'compare_write',lambda *a,**k:dict(ledger=[],owners=1,exact_call_parity='pass'))
+    monkeypatch.setattr(r,'compare_write',lambda *a,**k:dict(changes=0,ledger_sha256='0'*64,owners=1,exact_call_parity='pass'))
     args=SimpleNamespace(manifest=frame,out=tmp_path/'out',base=binary,candidate=binary,arm=binary,lane=None,evidence=None)
     r.corpus(args)
     assert [c[1] for c in calls]==['family-observe']*3+['whole-observe']*3

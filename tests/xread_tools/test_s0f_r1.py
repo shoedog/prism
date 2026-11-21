@@ -59,7 +59,7 @@ def test_frame_summary(subset,reuse):
     frame=dict(lanes=[dict(lane='redis'),dict(lane='guava')])
     names=['redis'] if subset else ['redis','guava']
     hashes={k:dict(sha256=k*64,path='/'+k) for k in ('base','candidate','arm')}
-    results={n:dict(ledger=[],owners=1,exact_call_parity='pass') for n in names}
+    results={n:dict(changes=0,ledger_sha256='0'*64,owners=1,exact_call_parity='pass') for n in names}
     out=frame_summary(frame,results,hashes,{n:reuse for n in names})
     assert out['frame_lanes']==['redis','guava'] and out['lanes_run']==names
     assert out['complete'] is (not subset) and out['executables']==hashes
@@ -86,7 +86,7 @@ def test_one_drop_sensitivity(tmp_path,fault):
         with pytest.raises(ValueError):compare_paths(*paths,cert,causes,tmp_path/'ledger',sensitivity_control=True)
     else:
         with pytest.raises(ValueError,match='control-only'):compare_paths(*paths,cert,causes,tmp_path/'production-ledger')
-        assert len(compare_paths(*paths,cert,causes,tmp_path/'ledger',sensitivity_control=True)['ledger'])==1
+        assert compare_paths(*paths,cert,causes,tmp_path/'ledger',sensitivity_control=True)['changes']==1
 
 
 def test_zero_drop_is_not_sensitivity(tmp_path):

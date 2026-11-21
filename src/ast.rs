@@ -59,8 +59,8 @@ pub mod tree_helpers;
 mod assignments;
 mod def_sites;
 pub use def_sites::{
-    AssignmentSpanContribution, AssignmentSpanRoute, DefSiteDispatch, LegacyContributionId,
-    LegacyMacroStatus,
+    AssignmentSpanContribution, AssignmentSpanObservation, AssignmentSpanRoute, DefSiteDispatch,
+    LegacyContributionId, LegacyMacroStatus,
 };
 mod call_args;
 mod calls;

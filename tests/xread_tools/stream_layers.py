@@ -3,6 +3,7 @@
 All graph rows remain on disk. Ordered local digests retain byte/order identity;
 multiset merge walks retain duplicates and compare cross-owner groups separately.
 """
+from collections import defaultdict
 import hashlib
 import itertools
 import json
@@ -10,8 +11,9 @@ from pathlib import Path
 import sqlite3
 import tempfile
 from functools import lru_cache
-from compare_layers import encoded, require, read, owners, compare, CAUSES, catalogue_owners
-from corpus_manifest import digest, write_new
+from compare_layers import encoded, require, read, owners, compare_records, CAUSES, catalogue_owners
+from corpus_manifest import digest
+from ledger_writer import staged_writer, sidecar, write_owner_row
 from certify_families import bind_base
 from arm_transport import unique
 
@@ -53,11 +55,13 @@ def compare_paths(base,candidate,arm,certificates,attributions,out,fixture=False
     certs=unique(certificates['ledger'],lambda r:r['certificate_id'])
     with tempfile.TemporaryDirectory(prefix='compare-',dir=out.parent) as scratch:
         db=sqlite3.connect(str(Path(scratch)/'index.sqlite'))
-        try:return indexed(db,paths,ids[0],certificates,certs,attributions,out,fixture,sensitivity_control)
+        try:
+            with staged_writer(out) as (writer, path):
+                return indexed(db,paths,ids[0],certificates,certs,attributions,path,fixture,writer,sensitivity_control)
         finally:db.close()
 
 
-def indexed(db,paths,identity,certificates,certs,attributions,out,fixture,sensitivity_control=False):
+def indexed(db,paths,identity,certificates,certs,attributions,out,fixture,writer,sensitivity_control=False):
     db.executescript('''PRAGMA cache_size=-16384; PRAGMA temp_store=FILE; PRAGMA mmap_size=0;
         PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;
         CREATE TABLE files(side INTEGER,path TEXT,body TEXT,PRIMARY KEY(side,path));
@@ -83,15 +87,18 @@ def indexed(db,paths,identity,certificates,certs,attributions,out,fixture,sensit
         row=db.execute('SELECT body FROM files WHERE side=? AND path=?',(side,path)).fetchone()
         require(row is not None,'omitted file/census identity');return json.loads(row[0])
     require(all(db.execute('SELECT count(*) FROM files WHERE side=?',(s,)).fetchone()[0]==db.execute('SELECT count(*) FROM files WHERE side=?',(b,)).fetchone()[0] for s in sides),'omitted file/census identity')
+    by_path = defaultdict(list)
+    for receipt in certs.values():
+        by_path[receipt['key']['path']].append(receipt)
     for (path,body) in db.execute('SELECT path,body FROM files WHERE side=? ORDER BY path',(b,)):
         fs=[json.loads(body),file(c,path),file(a,path)]
-        local=[r for r in certs.values() if r['key']['path']==path]
+        local = by_path.get(path, [])
         if certs and not local:bind_base([], [fs[0]] if fs[0]['owners'] is not None else [])
         # Scope/inventory authority was checked above on the complete disk population.
         # This call validates one file's semantic metadata, never observation admission.
         metadata_identity=dict(identity,scope='whole-repository') if identity['scope']=='whole-family' else identity
         docs=[dict(identity=metadata_identity,files=[f],edges=[],exact_calls='') for f in fs]
-        result=compare(*docs,dict(certificates,ledger=local),[],fixture=fixture,sensitivity_control=sensitivity_control)
+        result=compare_records(*docs,dict(certificates,ledger=local),[],fixture=fixture,sensitivity_control=sensitivity_control,emit=writer.append)
         bo,co=map(owners,docs[:2])
         for entry in result['owner_ledger']:
             k=encoded(entry['key']);oid=digest(entry['key'])
@@ -126,8 +133,7 @@ def indexed(db,paths,identity,certificates,certs,attributions,out,fixture,sensit
             elif x is None or y[0]<x[0]:payload,n=y;n=-n;y=next(right,None)
             else:payload=x[0];n=x[1]-y[1];x=next(left,None);y=next(right,None)
             if n:db.execute('INSERT INTO deltas VALUES(?,?,?)',(g,payload,n))
-    ledger=[]
-    for r in attributions:
+    for ordinal, r in enumerate(attributions):
         before,after=r['before'],r['after'];affected=set()
         require((before is not None or after is not None) and r['cause'] in CAUSES,'invalid attribution')
         for edge,sign in ((before,1),(after,-1)):
@@ -142,16 +148,18 @@ def indexed(db,paths,identity,certificates,certs,attributions,out,fixture,sensit
             require(cid in certs,'unknown cause certificate');e=certs[cid]
             require(e['before']!=e['after'] and encoded(e['key']) in affected,'unrelated/frozen cause certificate');provenance.append(e)
         if before and after:require(all(before[k]==after[k] for k in ('owners','from_node','to_node')),'relabel changed endpoints')
-        ledger.append(dict(r,change='relabelled' if before and after else 'removed' if before else 'added',owner_keys=[json.loads(k) for k in sorted(affected)],provenance=provenance,duplicate_ordinal=len(ledger)))
+        writer.append(dict(r,change='relabelled' if before and after else 'removed' if before else 'added',owner_keys=[json.loads(k) for k in sorted(affected)],provenance=provenance,duplicate_ordinal=ordinal))
     require(not db.execute('SELECT 1 FROM deltas WHERE n!=0 LIMIT 1').fetchone(),'unaccounted local/cross-owner edge or multiplicity loss')
-    owner_out=Path(str(out)+'.owners.jsonl');count=0
+    owner_out=sidecar(out);count=0
     empty=dict(sha256=hashlib.sha256().hexdigest(),count=0)
-    with owner_out.open('x') as stream:
+    owner_hash = hashlib.sha256()
+    with owner_out.open('xb') as stream:
         for body,before,after in db.execute('SELECT s.body,l.b,l.c FROM summaries s LEFT JOIN local l ON s.id=l.id ORDER BY s.id'):
             row=json.loads(body);row.update(edges_before_digest=json.loads(before) if before else empty,edges_after_digest=json.loads(after) if after else empty)
-            stream.write(encoded(row)+'\n');count+=1
-    result=dict(ledger=ledger,owner_ledger=str(owner_out),owners=count,cross_owner_edges=cross,exact_call_parity='pass',unsampled=certificates.get('unsampled',{}))
-    write_new(out,result);return result
+            write_owner_row(stream,owner_hash,row);count+=1
+    result=dict(owner_ledger=owner_out.name,owner_ledger_sha256=owner_hash.hexdigest(),
+                owners=count,cross_owner_edges=cross,exact_call_parity='pass',unsampled=certificates.get('unsampled',{}))
+    return writer.write(out,result)
 
 
 def ingest(db,path,side):

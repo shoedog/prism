@@ -49,7 +49,11 @@ def test_disk_matches_oracle(tmp_path,compact,fault):
         with pytest.raises(ValueError):compare_paths(*paths,e,causes,tmp_path/'ledger.json')
     else:
         result=compare_paths(*paths,e,causes,tmp_path/'ledger.json')
-        assert result['ledger']==c.compare(a,b,arm,e,causes)['ledger']
+        from ledger_view import expand
+        twin = tmp_path/'oracle/ledger.json'
+        c.compare_write(a,b,arm,e,causes,twin)
+        assert list(expand(tmp_path/'ledger.json')) == list(expand(twin))
+        assert result['ledger_sha256'] == c.compare(a,b,arm,e,causes)['ledger_sha256']
         assert result['owners']==2 and result['exact_call_parity']=='pass'
         assert len((tmp_path/'ledger.json.owners.jsonl').read_text().splitlines())==2
 
@@ -135,7 +139,7 @@ def test_disk_arm_projection(tmp_path,fault):
     (paths[2]/'catalogue.json').write_text(json.dumps(dict(files=[] if fault=='catalogue' else [f])))
     if fault:
         with pytest.raises(ValueError):compare_paths(*paths,dict(accepted=True,ledger=[]),[],tmp_path/'ledger')
-    else:assert compare_paths(*paths,dict(accepted=True,ledger=[]),[],tmp_path/'ledger')['ledger']==[]
+    else:assert compare_paths(*paths,dict(accepted=True,ledger=[]),[],tmp_path/'ledger')['changes']==0
 
 
 @pytest.mark.parametrize('bad',[False,True])

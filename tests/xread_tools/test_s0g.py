@@ -61,7 +61,10 @@ def test_raw_parity(tmp_path,fault):
 def test_sensitivity_deletion_gain_and_pin(tmp_path):
     from test_s0f import chain
     c,a,b,e,causes=chain(tmp_path)
-    assert {r['change'] for r in c.compare(a,b,b,e,causes)['ledger']}=={'removed','added'}
+    from ledger_view import expand
+    path = tmp_path/'sensitivity.json'
+    c.compare_write(a,b,b,e,causes,path)
+    assert {r['change'] for r in expand(path)}=={'removed','added'}
     for fault in ('deletion','gain','PIN'):
         bad=copy.deepcopy(b)
         spans=bad['files'][0]['owners'][0]['spans']
@@ -131,6 +134,8 @@ def test_parity_refuses_identical_drivers_outside_repeatability_control(tmp_path
     lanes=[dict(lane=n,files=[dict(language='Tsx')]) for n in sorted(p.LANES)]
     monkeypatch.setattr(p,'read',lambda path:dict(lanes=lanes))
     monkeypatch.setattr(p,'read_fixture_rows',lambda:(_ for _ in ()).throw(RuntimeError('reached fixtures')))
+    # S1a fold 1 added observer identity before this refusal; identity has its own tests (test_s1a_fold1).
+    monkeypatch.setattr(p,'verify_observers',lambda binaries:dict.fromkeys(binaries,{}))
     driver=tmp_path/'driver';driver.write_bytes(b'same');prism=tmp_path/'prism';prism.write_bytes(b'p')
     frame=tmp_path/'frame';frame.write_text('{}')
     argv=['parity','--manifest',str(frame),'--base-driver',str(driver),'--candidate-driver',str(driver),'--prism',str(prism),'--out',str(tmp_path/'out')]

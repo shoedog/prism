@@ -67,7 +67,7 @@ def test_routing_population_and_rejections(tmp_path):
     assert [len(route[k]) for k in ['rows','spans','issues','anchors']] == [335,52,9,41]
     for key in ['rows','spans','issues','anchors','completed']:
         bad = json.loads(json.dumps(route))
-        if key == 'completed': bad[key] = ['S1a']
+        if key == 'completed': bad[key] = ['S7']
         else: bad[key].pop(next(iter(bad[key])))
         p = tmp_path/'bad.json'; p.write_text(json.dumps(bad))
         with pytest.raises(ValueError): load_routing(p)
@@ -79,10 +79,16 @@ def test_two_script_mixed_routing(tmp_path, monkeypatch):
     import verify_anchors as anchors
     import l2_routing
     route = json.loads((HERE/'l2_routes.json').read_text())
+    # This mock supplies main spans and changes exactly one row/issue. Product
+    # manifests may have more completed rows; do not feed those main mock bytes fixed expectations.
+    for key in ('rows', 'spans', 'issues', 'anchors'):
+        route[key] = dict.fromkeys(route[key], 'main')
     rid, aid = 'P06', 'I-C-1'
     route['completed'] = ['S1a']
     original_load = l2_routing.load_lock
     monkeypatch.setattr(l2_routing, 'load_lock', lambda name: {'completed':['S1a']} if name=='completed_slices.json' else original_load(name))
+    for effect in ('S066', 'W015', 'W015B'):
+        route['rows'][effect] = 'fixed'
     route['rows'][rid] = route['issues'][aid] = 'fixed'
     if rid in route['anchors']: route['anchors'][rid] = 'fixed'
     route['anchors'][aid] = 'fixed'
@@ -99,7 +105,7 @@ def test_two_script_mixed_routing(tmp_path, monkeypatch):
             self.stdout = '' if command[0]=='prism' else ''.join(f"{r['line']}\t{r['start_byte']}\t{r['end_byte']}\t{r['path_text']!r}\t''\n" for r in spans)
     monkeypatch.setattr(rows.subprocess, 'run', lambda command, **kw: Result(command))
     monkeypatch.setattr(sys, 'argv', ['verify_rows.py','--prism','prism','--rows',str(verdict.HERE/'rows.jsonl'),'--span-probe','span','--routing',str(p)])
-    assert rows.main() == 0 and len(seen)==335 and seen[rid] is False and sum(seen.values())==334
+    assert rows.main() == 0 and len(seen)==335 and seen[rid] is False and sum(seen.values())==331
     issues = [json.loads(l) for l in (verdict.HERE/'anchors_issue.jsonl').read_text().splitlines()]
     def edges(prism, fixture):
         result = []

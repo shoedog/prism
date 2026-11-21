@@ -167,11 +167,20 @@ def truth_subrole(occ):
 MANUAL = defaultdict(list)
 
 
+def authored_rows(root):
+    from s1a_l2_effects import check_rows, load_effects
+    entries = load_effects(root)
+    rows = [json.loads(line) for line in (root / 'rows.jsonl').read_text().splitlines()]
+    check_rows(rows, entries)
+    # L1 provenance follows the original markers on the declaration positions.
+    return {r['id']: entries[r['id']]['annotation'] if r['id'] in entries else r for r in rows}
+
+
 def build(bins):
     for l in (HERE / 'positions_manual.jsonl').read_text().splitlines():
         m = json.loads(l)
         MANUAL[m['fixture']].append(m)
-    rows = {r['id']: r for r in map(json.loads, (HERE / 'rows.jsonl').read_text().splitlines())}
+    rows = authored_rows(HERE)
     span_rows = [json.loads(l) for l in (HERE / 'span_rows.jsonl').read_text().splitlines()]
     files = [p for _, p in fixtures()]
     leaves_all = run_cellprobe(bins, files)

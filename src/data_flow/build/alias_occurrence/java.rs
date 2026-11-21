@@ -39,8 +39,8 @@ fn is_plain_ident(s: &str) -> bool {
 }
 
 /// An occurrence in a position the grammar READS (call argument, operand, initialiser value,
-/// receiver): the span extraction records it as an lvalue, which is an extraction defect repaired
-/// in its own slice. Such an occurrence keeps today's behaviour (`X-READ`).
+/// receiver): Java extraction still records it as an lvalue until S3b (C is settled in S1a).
+/// Retained unsupported inputs continue to refuse defensively (`X-READ`).
 fn read_position(parent_kind: &str, field: &str) -> bool {
     matches!(
         parent_kind,

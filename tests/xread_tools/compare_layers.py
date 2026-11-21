@@ -1,14 +1,19 @@
 """Fail-closed G3 multiset ledger. Consume directories from the same corpus_driver source."""
 import argparse
 from collections import Counter
+from functools import lru_cache
 import json
 from pathlib import Path
-from corpus_manifest import KEY, digest, write_new
+import hashlib
+import tempfile
+from corpus_manifest import KEY, digest
+from stream_json import array_items
+from ledger_view import encoded
+from ledger_writer import sidecar, staged_writer, write_owner_row
 from certify_families import identity, bind_base, RULES, authority, l1_evidence
 from arm_transport import unique, validate
 
 CAUSES={'definition','killer','same-line partner','alias/twin','prune','restored reachability','cap/admission change'}
-def encoded(value): return json.dumps(value,sort_keys=True,separators=(',',':'))
 def multiset(rows): return Counter(map(encoded,rows))
 def require(ok, message):
     if not ok: raise ValueError(message)
@@ -81,11 +86,44 @@ def compare_write(base,candidate,arm,certificates,attributions,out,fixture=False
     if all(isinstance(d,Observation) for d in (base,candidate,arm)):
         from stream_layers import compare_paths
         return compare_paths(*(d.folder for d in (base,candidate,arm)),certificates,attributions,out,fixture,sensitivity_control=sensitivity_control)
-    result=compare(base,candidate,arm,certificates,attributions,fixture,sensitivity_control=sensitivity_control)
-    write_new(out,result);return result
+    with staged_writer(out) as (writer, path):
+        result = compare_records(base, candidate, arm, certificates, attributions, fixture,
+                                 sensitivity_control=sensitivity_control, emit=writer.append)
+        # Use the same owner order and local sequence digest as the SQLite comparator.
+        rows = sorted(result.pop('owner_ledger'), key=lambda row: digest(row['key']))
+        owner_hash = hashlib.sha256()
+        with sidecar(path).open('xb') as target:
+            for row in rows:
+                for label in ('edges_before', 'edges_after'):
+                    edges = row.pop(label)
+                    checksum = hashlib.sha256()
+                    for edge in edges:
+                        payload = {k:v for k,v in edge.items() if k != 'owners'}
+                        checksum.update((encoded(payload) + '\n').encode())
+                    row[label + '_digest'] = dict(count=len(edges), sha256=checksum.hexdigest())
+                write_owner_row(target, owner_hash, row)
+        return writer.write(path, dict(result, owner_ledger=sidecar(path).name,
+                                       owner_ledger_sha256=owner_hash.hexdigest()))
 
 
-def compare(base,candidate,arm,certificates,attributions,fixture=False,*,sensitivity_control=False):
+@lru_cache(maxsize=1)
+def comparison_authority():
+    return authority()
+
+
+def compare(base,candidate,arm,certificates,attributions,fixture=False,*,sensitivity_control=False,out=None):
+    """With no output directory, return only the summary of a canonical ledger.json."""
+    inputs = (base, candidate, arm, certificates, attributions)
+    if out is not None:
+        return compare_write(*inputs, out, fixture, sensitivity_control=sensitivity_control)
+    with tempfile.TemporaryDirectory(prefix='compare-') as folder:
+        summary = compare_write(*inputs, Path(folder)/'ledger.json', fixture,
+                                sensitivity_control=sensitivity_control)
+        summary.pop('owner_ledger')
+        return summary
+
+
+def compare_records(base,candidate,arm,certificates,attributions,fixture=False,*,sensitivity_control=False,emit):
     require(sensitivity_control or not certificates.get('control_only'),'control-only evidence cannot authorize production acceptance')
     require(base['identity']==candidate['identity']==arm['identity'],'mode/frame/driver/scope mismatch')
     require(base['identity']['scope'] in (('l2-fixture',) if fixture else ('whole-repository','whole-family','forced-selection')),'per-file run is not whole-repo transport')
@@ -108,7 +146,7 @@ def compare(base,candidate,arm,certificates,attributions,fixture=False,*,sensiti
     certs=unique(certificates['ledger'],lambda r:r['certificate_id'])
     if certs:
         bind_base(list(certs.values()),[f for f in base['files'] if f['owners'] is not None])
-        policy_version=authority();l1=l1_evidence()
+        policy_version=comparison_authority();l1=l1_evidence()
     # Normalize contribution metadata, retaining each duplicate via Counter.
     def span(s): return {k:s[k] for k in ('start','end','line','path')}
     expected={k:multiset(map(span,o['spans'])) for k,o in b.items()}
@@ -138,8 +176,8 @@ def compare(base,candidate,arm,certificates,attributions,fixture=False,*,sensiti
     for group in bg.keys()|cg.keys():
         if group[0]=='local' and multiset(map(span,b[group[1]]['spans']))==multiset(map(span,c[group[1]]['spans'])) and b[group[1]]['semantic']==c[group[1]]['semantic']:
             require(bg.get(group,[])==cg.get(group,[]),'unchanged-owner edge change')
-    removed=multiset(base['edges'])-multiset(candidate['edges']);added=multiset(candidate['edges'])-multiset(base['edges']);ledger=[]
-    for r in attributions:
+    removed=multiset(base['edges'])-multiset(candidate['edges']);added=multiset(candidate['edges'])-multiset(base['edges'])
+    for ordinal, r in enumerate(attributions):
         before,after=r['before'],r['after']
         require((before is not None or after is not None) and r['cause'] in CAUSES,'invalid attribution')
         affected=set()
@@ -155,16 +193,16 @@ def compare(base,candidate,arm,certificates,attributions,fixture=False,*,sensiti
             provenance.append(e)
         if before and after:
             require(all(before[k]==after[k] for k in ('owners','from_node','to_node')),'relabel changed endpoints')
-        ledger.append(dict(r,change='relabelled' if before and after else 'removed' if before else 'added',
-            owner_keys=[json.loads(k) for k in sorted(affected)],provenance=provenance,duplicate_ordinal=len(ledger)))
+        emit(dict(r,change='relabelled' if before and after else 'removed' if before else 'added',
+            owner_keys=[json.loads(k) for k in sorted(affected)],provenance=provenance,duplicate_ordinal=ordinal))
     require(not +removed and not +added,'unaccounted local/cross-owner edge or multiplicity loss')
     owner_ledger=[dict(key=b[k]['key'],before=b[k]['spans'],after=c[k]['spans'],certificates=[r for r in certs.values() if encoded(r['key'])==k],edges_before=bg.get(('local',k),[]),edges_after=cg.get(('local',k),[])) for k in sorted(b)]
-    return dict(ledger=ledger,owner_ledger=owner_ledger,owners=len(b),cross_owner_edges=sum(len(v) for k,v in cg.items() if k[0]=='cross'),exact_call_parity='pass',unsampled=certificates.get('unsampled',{}))
+    return dict(owner_ledger=owner_ledger,owners=len(b),cross_owner_edges=sum(len(v) for k,v in cg.items() if k[0]=='cross'),exact_call_parity='pass',unsampled=certificates.get('unsampled',{}))
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for flag in ('base','candidate','arm','out'):p.add_argument('--'+flag,type=Path,required=True)
     for flag in ('certificates','attributions'):p.add_argument('--'+flag,type=Path)
-    a=p.parse_args(); compare_write(load(a.base),load(a.candidate),load(a.arm),read(a.certificates) if a.certificates else dict(accepted=True,ledger=[]),read(a.attributions) if a.attributions else [],a.out)
+    a=p.parse_args(); compare_write(load(a.base),load(a.candidate),load(a.arm),read(a.certificates) if a.certificates else dict(accepted=True,ledger=[]),array_items(a.attributions) if a.attributions else [],a.out)
 if __name__=='__main__':main()

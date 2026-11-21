@@ -199,8 +199,10 @@ def test_refresh_cli_synthetic_candidate(tmp_path,monkeypatch):
     for name,data in [('frame',dict(lanes=[lane])),('test',cov),('candidate',rows)]: (tmp_path/(name+'.json')).write_text(json.dumps(data))
     (tmp_path/'base.jsonl').write_text(json.dumps(base)+'\n')
     import sys
-    command=['certify_families.py','refresh','--frame',str(tmp_path/'frame.json'),'--coverage',str(tmp_path),'--base',str(tmp_path/'base.jsonl'),'--candidate',str(tmp_path/'candidate.json'),'--out',str(tmp_path/'refresh.json')]
+    command=['certify_families.py','lock','--frame',str(tmp_path/'frame.json'),'--coverage',str(tmp_path),'--base',str(tmp_path/'base.jsonl'),'--candidate',str(tmp_path/'candidate.json'),'--out',str(tmp_path/'lock.json')]
     monkeypatch.setattr(sys,'argv',command);c.main()
+    custody=json.loads((tmp_path/'lock.json').read_text())['sha256']
+    monkeypatch.setattr(sys,'argv',['certify_families.py','refresh','--samples',str(tmp_path/'lock.json'),'--lock-sha256',custody,'--out',str(tmp_path/'refresh.json')]);c.main()
     assert json.loads((tmp_path/'refresh.json').read_text())=={'test':{'changed':2,'labellable':2,'excluded':{}}}
 
 
@@ -249,7 +251,8 @@ def test_included_header_inherits_locations(tmp_path, macro):
     expected={(s,e) for s,e,text in tokens(src,lex_ranges(src)) if text not in keywords and s>=len(src)-len(body.encode())}
     assert result['status']=='valid' and expected<=set(result['mapped'])
     variables={r for r in expected if src[r[0]:r[1]] not in (b'first',b'second')}
-    assert variables=={(o['start'],o['end']) for o in result['labels']}
+    assert variables=={(o['start'],o['end']) for o in result['labels'] if not o['label'].startswith('NONVAR_')}
+    assert {o['text'] for o in result['labels'] if o['label']=='NONVAR_FUNCTION'}=={'first','second'}
     assert {(o['text'],o['label']) for o in result['labels']} >= {('a','READ'),('b','WRITE'),('c','READ'),('d','WRITE')}
 
 

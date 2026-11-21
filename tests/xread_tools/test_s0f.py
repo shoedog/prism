@@ -34,7 +34,7 @@ def chain(tmp_path,source=None):
 def test_full_chain(tmp_path):
     c,a,b,e,causes=chain(tmp_path)
     out=c.compare(a,b,b,e,causes)
-    assert len(out['ledger'])==3 and out['exact_call_parity']=='pass'
+    assert out['changes']==3 and out['exact_call_parity']=='pass'
     assert {r['disposition'] for r in e['ledger']}=={'certified','PIN','unresolved-frozen'}
     from run_layers import transport
     for doc in (a,b):doc['files'][0]['owners'][0]['root']=False
@@ -48,7 +48,7 @@ def test_full_chain(tmp_path):
     transport_doc=copy.deepcopy(b)
     transport_doc['files'][0]['owners']=[dict(owner=['function_definition',*catalogue[0]['owners'][0]['owner']],root=False,spans=after)]
     assert transport(catalogue,transport_doc)['files'][0]['owners'][0]['spans']==list(map(raw,after))
-    assert c.compare(a,a,a,dict(accepted=True,ledger=[]),[])['ledger']==[]
+    assert c.compare(a,a,a,dict(accepted=True,ledger=[]),[])['changes']==0
 
 
 @pytest.mark.parametrize('fault', ['locality','cross','owner','multiplicity','lhs','mode','census','per-file','certificate','rule','arm','extra-cause','span'])
@@ -88,18 +88,21 @@ def test_all_causes_and_relabel(tmp_path):
     for cause in c.CAUSES:
         reasons=copy.deepcopy(causes)
         for r in reasons:r['cause']=cause
-        assert len(c.compare(a,b,b,e,reasons)['ledger'])==3
+        assert c.compare(a,b,b,e,reasons)['changes']==3
     b['edges']=[dict(edge,label='NameOnly') for edge in a['edges']]
     causes=causes[:2]
     for r,new in zip(causes,b['edges']):r['after']=new;r['cause']='killer'
-    assert all(r['change']=='relabelled' for r in c.compare(a,b,b,e,causes)['ledger'])
+    from ledger_view import expand
+    path = tmp_path/'relabelled.json'
+    c.compare_write(a,b,b,e,causes,path)
+    assert [r['change'] for r in expand(path)] == ['relabelled'] * 2
 
 
 def test_frozen_chain_and_legacy_blind_spots(tmp_path):
     from fixture_root import fixture_root
     from corpus_manifest import compare_identity
     c,a,b,e,causes=chain(tmp_path,(fixture_root()/'c/t01_baseline.c').read_text())
-    assert len(c.compare(a,b,b,e,causes)['ledger'])==3
+    assert c.compare(a,b,b,e,causes)['changes']==3
     # The prior identity-only helper accepts both faulty payloads on this exact input.
     for field,value in [('edges',[]),('exact_calls',['wrong'])]:
         bad=copy.deepcopy(a);bad[field]=value
@@ -124,6 +127,8 @@ def test_independent_cross_owner_and_locality(tmp_path):
 @pytest.mark.parametrize('subset',[True,False])
 def test_transport_whole_native_forced(tmp_path,monkeypatch,reuse,subset):
     import run_layers as r
+    monkeypatch.setattr(r, 'verify_observers', lambda binaries: {})  # orchestration double
+    monkeypatch.setattr(r, 'validate_run', lambda *args: None)
     from types import SimpleNamespace
     from pathlib import Path
     from test_arm_transport import fixture
@@ -187,7 +192,16 @@ def test_mixed_l2_complete_binding(tmp_path,monkeypatch):
         file.pop('owner')
         return dict(identity=dict(scope='l2-fixture'),files=[file],edges=[],exact_calls='[]')
     monkeypatch.setattr(r,'load',load)
-    args=SimpleNamespace(routing=r.HERE/'l2_routes.json',out=tmp_path/'out',prism='arm',span_probe='probe',observations=obs,evidence=None)
+    # Main golden repeatability is a control, independent of the live product-slice routing.
+    route=json.loads((r.HERE/'l2_routes.json').read_text())
+    for key in ('rows','spans','issues','anchors'):route[key]=dict.fromkeys(route[key],'main')
+    import l2_routing
+    route['completed'] = []
+    original = l2_routing.load_lock
+    monkeypatch.setattr(l2_routing, 'load_lock',
+                        lambda key: {'completed': []} if key == 'completed_slices.json' else original(key))
+    routing=tmp_path/'main-routing.json';routing.write_text(json.dumps(route))
+    args=SimpleNamespace(routing=routing,out=tmp_path/'out',prism='arm',span_probe='probe',observations=obs,evidence=None)
     r.l2(args)
     assert len(r.read(args.out/'ledger.json')['fixtures'])==134
     assert r.read(args.out/'ledger.json')['rows']==335
@@ -223,6 +237,7 @@ def test_cpp_extensions_map_to_cpp_like_prism():
 def test_full_scope_lane_uses_whole_observe(tmp_path, monkeypatch):
     # Decision 17: a lane named by --full-scope runs whole-observe and skips family authority.
     import run_layers
+    monkeypatch.setattr(run_layers, 'verify_observers', lambda binaries: {})  # scope double
     calls = []
     monkeypatch.setattr(run_layers, 'family_authority', lambda *a, **k: calls.append('family') or None)
     seen = []

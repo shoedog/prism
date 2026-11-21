@@ -44,6 +44,17 @@ fn check_fixture(fixture: &str, source: &str, language: Language) {
     let mut missing = Vec::new();
     let mut count = 0;
     for (i, line) in source.lines().enumerate() {
+        if let Some(pos) = line.find("EXPECT_ABSENT ") {
+            for token in line[pos + "EXPECT_ABSENT ".len()..].split_whitespace() {
+                count += 1;
+                assert!(
+                    !got.get(&(i + 1))
+                        .is_some_and(|s| s.iter().any(|v| v.starts_with(&format!("{token}:")))),
+                    "{fixture}:{} unexpected {token}",
+                    i + 1
+                );
+            }
+        }
         let Some(pos) = line.find("EXPECT ") else {
             continue;
         };
@@ -242,10 +253,26 @@ fn unit_cases_declarator_text_that_is_an_expression_is_not_a_declarator() {
 
 #[test]
 fn x_read_forms_are_unsupported() {
-    // A call argument, an initialiser value, a cast or binary operand and `sizeof` are reads that
-    // the extraction records as lvalue spans.
+    // Proven C value reads never reach this defensive classifier. The historical
+    // name also covers synthetic retained inputs, which must still refuse X-READ.
     let src = "void t(int *o, int n) {\n int *u = o;\n int r = bar(u);\n int s = n + 1;\n int c = (long)n;\n}\n";
     let got = at(src, Language::C, "bar(u)");
-    assert!(is(&got, "u", "unsupported"), "{got:?}");
+    assert!(!got.iter().any(|s| s.starts_with("u:")), "{got:?}");
     assert!(!is(&got, "u", "binding-write"));
+    let p = parse("a.c", src, Language::C);
+    let owner = p.all_functions()[0];
+    let start = src.find("bar(u)").unwrap() + 4;
+    let synthetic = PathSpan {
+        path: crate::access_path::AccessPath::simple("u"),
+        line: 3,
+        start_byte: start,
+        end_byte: start + 1,
+    };
+    assert_eq!(classify(&p, &owner, &synthetic).rule, "X-READ");
+    assert!(is(&at(src, Language::C, "*u ="), "u", "binding-write"));
+    let uses = p.rvalue_identifiers_on_lines(&owner, &(1..=6).collect());
+    assert!(
+        uses.iter().any(|(name, line)| name == "u" && *line == 3),
+        "read Use survives: {uses:?}"
+    );
 }

@@ -2,6 +2,87 @@ use super::*;
 use std::{collections::BTreeMap, sync::Arc};
 
 #[test]
+fn xread_s1a_macro_facts_do_not_prove_purity() {
+    let p = ParsedFile::parse(
+        "a.c",
+        "#define ID(x) (x)\n#define STEP(x) (x++)\n",
+        Language::C,
+    )
+    .unwrap();
+    let census = CMacroCensus::of_file(&p);
+    assert_eq!(
+        census.get("ID"),
+        census.get("STEP"),
+        "identifier-only census facts cannot certify a pure macro"
+    );
+}
+
+#[test]
+fn xread_s1a_evaluation_and_array_bundles_keep_exact_geometry() {
+    let source = "int f(int o) {\n int a[2];\n int n = sizeof(o = 1) + sizeof(int[o++]);\n int q = _Alignof(int[o]);\n return a[0]+n+q;\n}";
+    let p = ParsedFile::parse("a.c", source, Language::C).unwrap();
+    let census = CMacroCensus::of_file(&p);
+    for route in [AssignmentSpanRoute::Query, AssignmentSpanRoute::Manual] {
+        let request = Request {
+            file: &p,
+            owner: p.tree.root_node(),
+            lines: &(1..=7).collect(),
+            route,
+            census: &census,
+        };
+        let (old, _) = legacy::collect(&request, DefSiteDispatch::C, false);
+        let (new, ledger) = collect(request, true);
+        let mut nodes = vec![p.tree.root_node()];
+        while let Some(node) = nodes.pop() {
+            nodes.extend(node.named_children(&mut node.walk()));
+            if matches!(
+                node.kind(),
+                "sizeof_expression" | "alignof_expression" | "array_declarator"
+            ) {
+                let select = |s: &&PathSpan| {
+                    node.start_byte() <= s.start_byte && s.end_byte <= node.end_byte()
+                };
+                assert_eq!(
+                    old.iter().filter(select).collect::<Vec<_>>(),
+                    new.iter().filter(select).collect::<Vec<_>>(),
+                    "{}",
+                    p.node_text(&node)
+                );
+            }
+        }
+        assert!(!new.iter().any(|s| s.path.to_string() == "a"));
+        assert!(ledger.removed.iter().all(|c| c.rule_id == "c-value"));
+    }
+}
+
+#[test]
+fn xread_s1a_macro_capture_is_not_owner_wide() {
+    let source =
+        "#define SET(x) ((x)=3)\nint f(int o) {\n int n = o;\n int q = SET(o);\n return n+q;\n}";
+    let p = ParsedFile::parse("a.c", source, Language::C).unwrap();
+    let got = p.observe_assignment_lvalue_spans(
+        &p.tree.root_node(),
+        &(1..=7).collect(),
+        AssignmentSpanRoute::Query,
+        &CMacroCensus::of_file(&p),
+    );
+    let read = source.find("n = o").unwrap() + 4;
+    assert!(!got.iter().any(|c| c.span.start_byte == read));
+    let removed = got
+        .removed
+        .iter()
+        .find(|c| c.span.start_byte == read)
+        .unwrap();
+    assert!(
+        removed.macro_calls.is_empty(),
+        "an unrelated SET call cannot protect this span"
+    );
+    assert!(got
+        .iter()
+        .any(|c| c.span.start_byte == source.find("SET(o)").unwrap() + 4));
+}
+
+#[test]
 fn xread_s1p_local_census_cache_invalidation() {
     let mut p = ParsedFile::parse("a.c", "int f(){ return 0; }", Language::C).unwrap();
     assert!(std::ptr::eq(

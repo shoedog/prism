@@ -1,14 +1,23 @@
 """S0e locked occurrence certificates. Inputs are explicit before/after contribution observations."""
 import argparse
 from collections import Counter, defaultdict
-import copy
+from contextlib import contextmanager
+from functools import partial
+import hashlib
 import json
 import math
+import os
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from corpus_manifest import digest, sha, verify_lane, write_new, KEY
 from coverage_accounting import verify_coverage
 from fixture_root import fixture_root
 import frame_labeller
+import oracle_pool
+import oracle_cache
+from sample_lock_guard import check_digest, spooled_lock, streamed_digest
+from stream_json import array_items
+from occurrence_store import Occurrences, spool_rows, wire_lock
 
 RULES=json.loads(Path(__file__).with_name('rule_families.json').read_text())
 
@@ -18,15 +27,31 @@ def identity(row):
 
 
 def authority():
+    from truth_cindex import library_identity
     paths=[fixture_root()/n for n in ('positions.jsonl','span_rows.jsonl','policy.json')]
-    paths+=list(Path(__file__).parent.glob('truth*'))+[Path(__file__),Path(__file__).with_name('policy_context.py'),Path(frame_labeller.__file__)]
-    return digest({str(p):sha(p.read_bytes()) for p in paths if p.is_file()})
+    paths+=list(Path(__file__).parent.glob('truth*'))+[Path(__file__),Path(__file__).with_name('policy_context.py'),Path(frame_labeller.__file__),Path(__file__).with_name('fixture_oracle.py')]
+    paths += [Path(__file__).with_name(name) for name in ('sample_lock_guard.py', 'stream_json.py', 'oracle_pool.py',
+              'occurrence_store.py', 'oracle_cache.py')]
+    bindings={str(p):sha(p.read_bytes()) for p in paths if p.is_file()}
+    bindings['libclang-runtime']=library_identity()
+    bindings['oracle-identity']=oracle_cache.identity(bindings['libclang-runtime'])
+    return digest(bindings)
 
 
-def bind_base(rows,base):
-    expected=[]; owners=set()
+def bind_base(rows,base,expected_files=None):
+    expected=Counter(); owners=set(); seen=set()
+    body=hashlib.sha256(b'['); files=contributions=0
     for file in base:
-        for owner in file['owners']:
+        if expected_files is not None:
+            path = (file['lane'], file['path'])
+            if path in seen:
+                raise ValueError('incomplete selected file inventory')
+            seen.add(path)
+        if files:
+            body.update(b',')
+        body.update(json.dumps(file,sort_keys=True,separators=(',',':')).encode())
+        files+=1
+        for owner in file['owners'] or []:
             duplicates=Counter()
             key={k:(owner['owner'] if k=='owner' else file[k]) for k in KEY}
             if digest(key) in owners: raise ValueError('duplicate baseline owner')
@@ -34,11 +59,20 @@ def bind_base(rows,base):
             for span in owner['spans']:
                 s={k:span[k] for k in ('start','end','line','path')}; signature=digest(s)
                 s['duplicate']=duplicates[signature]; duplicates[signature]+=1
-                expected.append(digest([key,s]))
-    actual=[digest([r['key'],r['before']]) for r in rows if r['before']]
-    if any(digest(r['key']) not in owners for r in rows): raise ValueError('unknown baseline owner')
-    if Counter(expected)!=Counter(actual): raise ValueError('baseline contributions do not reconcile')
-    return dict(sha256=digest(base),files=len(base),owners=sum(len(f['owners']) for f in base),contributions=len(expected))
+                expected[digest([key,s])]+=1
+                contributions+=1
+    if expected_files is not None and seen!=expected_files:
+        raise ValueError('incomplete selected file inventory')
+    for r in rows:
+        if digest(r['key']) not in owners: raise ValueError('unknown baseline owner')
+        if r['before']:
+            ident=digest([r['key'],r['before']])
+            if not expected[ident]: raise ValueError('baseline contributions do not reconcile')
+            expected[ident]-=1
+            if not expected[ident]: del expected[ident]
+    if expected: raise ValueError('baseline contributions do not reconcile')
+    body.update(b']')
+    return dict(sha256=body.hexdigest(),files=files,owners=len(owners),contributions=contributions)
 
 
 def group(row):
@@ -57,79 +91,236 @@ def l1_evidence():
     return digest(rows)
 
 
-def oracle(rows,lanes,coverage,classify):
-    result={}
+def file_inspections(rows, lanes, coverage, classify, inspect_file, *, cached=False):
+    frozen = None
+    if isinstance(rows, Occurrences):
+        by_file = rows.by_file()
+    else:
+        by_file = defaultdict(list)
+        for row in rows:
+            by_file[row['key']['lane'], row['key']['path']].append(row)
     for lane in lanes:
+        name = lane['lane']
+        covered = {r['path']: r for r in coverage[name].get('files', [])}
         for file in lane['files']:
-            if any(r['key']['lane']==lane['lane'] and r['key']['path']==file['path'] for r in rows):
-                try: result[(lane['lane'],file['path'])]=frame_labeller.inspect(lane,file,coverage[lane['lane']],classify)
-                except (ValueError,OSError,KeyError,json.JSONDecodeError) as e: result[(lane['lane'],file['path'])]=dict(status='invalid-oracle',reason=str(e),labels=[],mapped=[])
-    return result
+            local = by_file.pop((name, file['path']), None)
+            if local is None:
+                continue
+            if cached:
+                receipt = inspect_file(lane, file, coverage[name], classify, covered.get(file['path']))
+            elif file.get('frozen_l1_fixture'):
+                try:
+                    from fixture_oracle import inspect, token_index
+                    if frozen is None: frozen = token_index()
+                    receipt = inspect(lane, file, classify, index=frozen)
+                except (ValueError, OSError, KeyError) as error:
+                    receipt = oracle_pool.invalid_receipt(error)
+            else:
+                try:
+                    coverage_row = covered[file['path']]
+                except KeyError as error:
+                    receipt = oracle_pool.invalid_receipt(error)
+                else:
+                    receipt = inspect_file(lane, file, coverage[name], classify, coverage_row)
+            yield local, receipt
+            del receipt
+    if by_file:
+        raise ValueError('unknown occurrence file')
 
 
-def prepare(rows,lanes,coverage,seed,full=(),escalation_of=None):
-    if len({identity(r) for r in rows})!=len(rows): raise ValueError('duplicate occurrence')
-    if full:
-        if not isinstance(escalation_of,str) or len(escalation_of)!=64 or any(c not in '0123456789abcdef' for c in escalation_of): raise ValueError('full certification requires prior lock sha256 as escalation_of')
-        if any(f not in RULES or RULES[f]['kind']!='removal' or not any(r['family']==f and r['before'] and not r['after'] for r in rows) for f in full): raise ValueError('full family must name a present removal family')
-    elif escalation_of is not None: raise ValueError('escalation_of requires full family')
-    evidence=oracle(rows,lanes,coverage,False); eligibility={}
+def oracle(rows, lanes, coverage, classify, *, jobs=1, cache=None):
+    inspections = partial(file_inspections, rows, lanes, coverage, classify, cached=cache is not None)
+    worker = cache.inspect if cache is not None else oracle_pool.inspect_file
+    results = inspections(worker) if jobs == 1 else oracle_pool.ordered_parallel(inspections, jobs, worker)
+    for local, receipt in results:
+        if cache is not None:
+            receipt, event = receipt
+            cache.count('labels' if classify else 'geometry', event)
+        yield local, receipt
+
+
+def oracle_for(jobs, cache=None):
+    # Keep the serial, four-argument oracle boundary for existing instrumentation.
+    if cache is not None:
+        return partial(oracle, jobs=jobs, cache=cache)
+    return oracle if jobs == 1 else partial(oracle, jobs=jobs)
+
+
+def eligibility(row, receipt, mapped):
+    span = row['before'] or row['after']
+    active = (span['start'], span['end']) in mapped
+    return dict(labellable=receipt['status']=='valid' and active,
+                oracle_binary=receipt.get('oracle_binary'),
+                reason=receipt.get('reason', 'active original-byte mapping' if active else 'inactive/unsupported mapping'))
+
+
+def validate_rows(rows, lanes, full, escalation_of, recorded=None):
+    files = {(l['lane'], f['path']): (l['grammar'], f['sha256'], f['language'], digest(f['config']))
+             for l in lanes for f in l['files']}
+    ids = set()
+    removals = set()
     for r in rows:
+        ident = identity(r)
+        if ident in ids: raise ValueError('duplicate occurrence')
+        ids.add(ident)
+        if recorded is not None:
+            entry = recorded.get(ident)
+            if (not isinstance(entry,dict) or entry.keys() != {'labellable','reason','oracle_binary'}
+                    or type(entry['labellable']) is not bool or not isinstance(entry['reason'],str)
+                    or entry['oracle_binary'] is not None and not isinstance(entry['oracle_binary'],str)):
+                raise ValueError('missing/invalid recorded eligibility')
         k=r['key']; rule=RULES[r['family']]
         if any(name not in k for name in KEY): raise ValueError('incomplete comparison key')
-        lane=next(l for l in lanes if l['lane']==k['lane'])
-        f=next(f for f in lane['files'] if f['path']==k['path'])
-        if k['grammar']!=lane['grammar']: raise ValueError('stale grammar')
-        if (k['sha256'],k['language'],k['config'])!=(f['sha256'],f['language'],digest(f['config'])): raise ValueError('frame identity mismatch')
+        file = files.get((k['lane'], k['path']))
+        if file is None: raise ValueError('unknown occurrence file')
+        if k['grammar']!=file[0]: raise ValueError('stale grammar')
+        if (k['sha256'],k['language'],k['config'])!=file[1:]: raise ValueError('frame identity mismatch')
         if r['premise']!=rule['premise'] or r['version']!=rule['version']: raise ValueError('wrong rule certificate')
         if r['product'] in ('Unresolved','PIN') and r['before']!=r['after']: raise ValueError('frozen contribution changed')
         if r['before'] and r['after'] and r['before']!=r['after']: raise ValueError('split replacement into removal and gain')
         if r['before']!=r['after'] and rule['kind']!=('removal' if r['before'] else 'gain'): raise ValueError('wrong family kind')
         span=r['before'] or r['after']; owner=k['owner']
-        if not owner[1]<=span['start']<span['end']<=owner[2] or span['duplicate']<0: raise ValueError('wrong owner geometry')
-        o=evidence[(k['lane'],k['path'])]
-        mapped=(span['start'],span['end']) in o['mapped']
-        eligibility[identity(r)]=dict(labellable=o['status']=='valid' and mapped,oracle_binary=o.get('oracle_binary'),reason=o.get('reason','active original-byte mapping' if mapped else 'inactive/unsupported mapping'))
-    return select(dict(schema=2,rows=rows,eligibility=eligibility,seed=seed,full=sorted(set(full)),escalation_of=escalation_of,algorithm='sha256-counter-rank-v1',authority=authority(),rules=digest(RULES),frame=digest(lanes),coverage=digest(coverage)))
+        # Unchanged JS/TS inferred-name bindings can precede their callable.
+        if r['before']!=r['after'] and (not owner[1]<=span['start']<span['end']<=owner[2] or span['duplicate']<0): raise ValueError('wrong owner geometry')
+        if r['before'] and not r['after']: removals.add(r['family'])
+    if recorded is not None and len(ids) != len(recorded): raise ValueError('extra recorded eligibility')
+    if full:
+        if not isinstance(escalation_of,str) or len(escalation_of)!=64 or any(c not in '0123456789abcdef' for c in escalation_of): raise ValueError('full certification requires prior lock sha256 as escalation_of')
+        if set(full) - removals: raise ValueError('full family must name a present removal family')
+    elif escalation_of is not None: raise ValueError('escalation_of requires full family')
+
+
+def prepare(rows, lanes, coverage, seed, full=(), escalation_of=None, *, baseline_binding=None, jobs=1,
+            cache=None, oracle_identity=None):
+    validate_rows(rows, lanes, full, escalation_of)
+    recorded = {}
+    inspect = oracle_for(jobs, cache)
+    for local, receipt in inspect(rows, lanes, coverage, False):
+        mapped = set(map(tuple, receipt['mapped']))
+        by_activity = {}
+        for r in local:
+            span = r['before'] or r['after']
+            active = (span['start'], span['end']) in mapped
+            if active not in by_activity:
+                by_activity[active] = eligibility(r, receipt, mapped)
+            # In-process callers own mutable eligibility dictionaries.
+            recorded[identity(r)] = by_activity[active] if isinstance(rows, Occurrences) else dict(by_activity[active])
+        del receipt, mapped
+    lock = dict(schema=2, rows=rows, eligibility=recorded, seed=seed, full=sorted(set(full)),
+                escalation_of=escalation_of, algorithm='sha256-counter-rank-v1', authority=authority(),
+                rules=digest(RULES), frame=digest(lanes), coverage=streamed_digest(coverage))
+    if baseline_binding is not None:
+        lock['baseline_binding'] = baseline_binding
+    if oracle_identity is not None or cache is not None:
+        lock['oracle_identity'] = oracle_identity or cache.identity
+    return select(lock)
+
+
+def sampling(lock):
+    totals = Counter()
+    eligible = defaultdict(list)
+    for r in lock['rows']:
+        if r['before'] and not r['after']:
+            g = json.dumps(group(r))
+            totals[g] += 1
+            i = identity(r)
+            if lock['eligibility'][i]['labellable']: eligible[g].append(i)
+    M = sum(bool(ids) and json.loads(g)[1] != 'Java' for g, ids in eligible.items())
+    alpha = .05 / max(1, M)
+    groups = []
+    for g, total in sorted(totals.items()):
+        stratum = json.loads(g)
+        ids = eligible[g]
+        N = len(ids)
+        n = N if stratum[1]=='Java' or stratum[0] in lock.get('full',[]) else min(N,math.ceil(math.log(alpha)/math.log(.99)))
+        ids.sort(key=lambda i: (digest([lock['seed'],g,i]), i))
+        groups.append(dict(stratum=stratum, total=total, N=N, n=n, excluded=total-N, sample=ids[:n],
+                           upper_bound=0 if n==N and N else 1-alpha**(1/n) if n else None))
+    return dict(M=M, alpha=alpha, max_error=.01, groups=groups)
 
 
 def select(lock):
-    lock=copy.deepcopy(lock); groups=defaultdict(list)
-    for r in lock['rows']:
-        if r['before'] and not r['after']: groups[json.dumps(group(r))].append(identity(r))
-    M=sum(any(lock['eligibility'][i]['labellable'] for i in ids) and json.loads(g)[1]!='Java' for g,ids in groups.items())
-    lock.update(M=M,alpha=.05/max(1,M),max_error=.01,groups=[])
-    for g,ids in sorted(groups.items()):
-        eligible=sorted(i for i in ids if lock['eligibility'][i]['labellable']); N=len(eligible)
-        n=N if json.loads(g)[1]=='Java' or json.loads(g)[0] in lock.get('full',[]) else min(N,math.ceil(math.log(lock['alpha'])/math.log(.99)))
-        # SHA256(seed, stratum, canonical ID) is a counter-based ranking PRNG.
-        sample=sorted(eligible,key=lambda i:(digest([lock['seed'],g,i]),i))[:n]
-        lock['groups'].append(dict(stratum=json.loads(g),total=len(ids),N=N,n=n,excluded=len(ids)-N,sample=sample,upper_bound=0 if n==N and N else 1-lock['alpha']**(1/n) if n else None))
-    lock.pop('sha256',None); lock['sha256']=digest(lock)
-    return lock
+    body = {k: v for k, v in lock.items() if k != 'sha256'}
+    body.update(sampling(lock))
+    body['sha256'] = streamed_digest(wire_lock(body))
+    return body
 
 
-def certify(lock,lanes,coverage,lock_sha256=None):
-    from verdict import decision, policy_key, load_policy
-    if not lock_sha256 or lock_sha256!=lock['sha256']: raise ValueError('explicit externally recorded lock sha256 required; mismatch or absent')
-    if select(lock)!=lock or lock['rules']!=digest(RULES) or lock['frame']!=digest(lanes) or lock['coverage']!=digest(coverage): raise ValueError('stale/altered sample lock')
+def observe(r, o, hits, recorded, policy):
+    from verdict import decision, policy_key
+    span = r['before'] or r['after']
+    valid = o['status']=='valid' and bool(hits) and o.get('oracle_binary')==recorded['oracle_binary']
+    roles = RULES[r['family']].get('roles', [])
+
+    def removal_ok(label):
+        sub = label.get('sub')
+        if label['label'] == 'UNEVAL':
+            sub = f"{label['uneval']}:{label.get('inner')}"
+        key = policy_key(label['label'], label['role'], sub, context=label.get('context'))
+        return decision(policy, key) == 'must-not-define'
+
+    def gain_ok(label):
+        return (label['label'] == 'WRITE' and label['role'] in roles
+                and label['text'] == span['path']
+                and (label['start'], label['end']) == (span['start'], span['end'])
+                and (r['family'] != 'builtin-recovery' or label.get('context', {}).get('decl_type') == 'builtin'))
+
+    ok = valid and (all(map(removal_ok, hits)) if r['before'] else any(map(gain_ok, hits)))
+    return dict(valid=valid,ok=ok,labels=hits,command=o.get('argv'),configuration=o.get('configuration'),diagnostics=o.get('diagnostics',''),reason=o.get('nonvariable_refusal',o.get('conditional_refusal',o.get('reason',''))),constant_command=o.get('constant_argv'),constant_diagnostics=o.get('constant_diagnostics',''),nonvariable_oracle=o.get('nonvariable_oracle'))
+
+
+def selected_observations(lock, lanes, coverage, jobs=1, cache=None, fresh_sample=oracle_cache.DEFAULT_FRESH_SAMPLE):
+    from bisect import bisect_left, bisect_right
+    from verdict import load_policy
+    sample = {i for g in lock['groups'] for i in g['sample']}
+    selected = [r for r in lock['rows'] if (not r['before'] and r['after']) or
+                (r['before'] and not r['after'] and identity(r) in sample)]
+    if cache is not None:
+        cache.verify_selected(selected, lanes, coverage, lock['sha256'], fresh_sample)
+    inspect = oracle_for(jobs, cache)
+    for local, receipt in inspect(selected, lanes, coverage, False):
+        mapped = set(map(tuple, receipt['mapped']))
+        for r in local:
+            i = identity(r)
+            if eligibility(r, receipt, mapped) != lock['eligibility'][i]:
+                raise ValueError(f'sampled eligibility drift (geometry): {i}')
+        del receipt, mapped
+    observations = {}
+    policy = load_policy()
+    for local, receipt in inspect(selected, lanes, coverage, True):
+        # Range query by start, then restore original label order for the ledger.
+        labels = receipt['labels']
+        order = sorted(range(len(labels)), key=lambda j: labels[j]['start'])
+        starts = [labels[j]['start'] for j in order]
+        for r in local:
+            i = identity(r)
+            span = r['before'] or r['after']
+            within = order[bisect_left(starts, span['start']):bisect_right(starts, span['end'])]
+            hits = [labels[j] for j in sorted(within) if labels[j]['end'] <= span['end']]
+            observations[i] = observe(r, receipt, hits, lock['eligibility'][i], policy)
+        del receipt, labels, order, starts
+    return observations
+
+
+def certify(lock, lanes, coverage, lock_sha256=None, *, stream=None, jobs=1, cache=None, fresh_sample=oracle_cache.DEFAULT_FRESH_SAMPLE):
+    check_digest(lock, lock_sha256)
+    fields = {'schema','rows','eligibility','seed','full','escalation_of','algorithm','authority',
+              'rules','frame','coverage','M','alpha','max_error','groups','sha256'}
+    if lock.keys() - {'baseline_binding','oracle_identity'} != fields:
+        raise ValueError('unexpected/missing sample lock fields')
+    if 'oracle_identity' in lock or cache is not None:
+        if lock.get('oracle_identity') != (cache.identity if cache else oracle_cache.identity()):
+            raise ValueError('changed oracle identity')
+    if lock['rules']!=digest(RULES) or lock['frame']!=digest(lanes) or lock['coverage']!=streamed_digest(coverage): raise ValueError('stale/altered sample lock')
     if lock['authority']!=authority(): raise ValueError('changed truth/policy authority')
-    replay=prepare(lock['rows'],lanes,coverage,lock['seed'],lock['full'],lock['escalation_of'])
-    if 'baseline_binding' in lock:
-        replay['baseline_binding']=lock['baseline_binding']; replay=select(replay)
-    if replay!=lock: raise ValueError('geometry eligibility/sample differs from lock')
-    l1=l1_evidence(); rows=lock['rows']; selected={i for g in lock['groups'] for i in g['sample']}
-    selected|={identity(r) for r in rows if not r['before'] and r['after']}
-    evidence=oracle([r for r in rows if identity(r) in selected],lanes,coverage,True); observations={}
-    for r in rows:
-        i=identity(r)
-        if i not in selected: continue
-        o=evidence[(r['key']['lane'],r['key']['path'])]; span=r['before'] or r['after']
-        hits=[x for x in o['labels'] if span['start']<=x['start'] and x['end']<=span['end']]
-        valid=o['status']=='valid' and bool(hits) and o.get('oracle_binary')==lock['eligibility'][i]['oracle_binary']
-        roles=RULES[r['family']].get('roles',[])
-        ok=valid and (all(decision(load_policy(),policy_key(x['label'],x['role'],f"{x['uneval']}:{x.get('inner')}" if x['label']=='UNEVAL' else x.get('sub'),context=x.get('context')))=='must-not-define' for x in hits) if r['before'] else any(x['label']=='WRITE' and x['role'] in roles and x['text']==span['path'] and (x['start'],x['end'])==(span['start'],span['end']) and (r['family']!='builtin-recovery' or x.get('context',{}).get('decl_type')=='builtin') for x in hits))
-        observations[i]=dict(valid=valid,ok=ok,labels=hits,command=o.get('argv'),configuration=o.get('configuration'),diagnostics=o.get('diagnostics',''),reason=o.get('conditional_refusal',o.get('reason','')),constant_command=o.get('constant_argv'),constant_diagnostics=o.get('constant_diagnostics',''))
+    if lock['schema']!=2 or lock['algorithm']!='sha256-counter-rank-v1' or lock['full']!=sorted(set(lock['full'])):
+        raise ValueError('invalid lock schema/algorithm/full family')
+    validate_rows(lock['rows'], lanes, lock['full'], lock['escalation_of'], lock['eligibility'])
+    expected = sampling(lock)
+    if digest(expected) != digest({k:lock[k] for k in expected}):
+        raise ValueError('stale/altered sample lock: recorded eligibility yields different sampling')
+    observations = selected_observations(lock, lanes, coverage, jobs, cache, fresh_sample)
+    l1 = l1_evidence()
     groups=[]
     for g in lock['groups']:
         errors=sum(observations[i]['valid'] and not observations[i]['ok'] for i in g['sample'])
@@ -137,8 +328,13 @@ def certify(lock,lanes,coverage,lock_sha256=None):
         gate=('full-certification-failed' if g['stratum'][0] in lock['full'] else 'full-certification-required') if errors else 'unmet' if refusals else 'pass' if g['N'] else 'no-labellable-evidence'
         groups.append(dict(g,errors=errors,successes=successes,refusals=refusals,gate=gate,upper_bound=None if errors or refusals else g['upper_bound']))
     passing={g['stratum'][0] for g in groups if g['gate']=='pass'}
-    failed={g['stratum'][0] for g in groups if g['gate'] not in ('pass','no-labellable-evidence') or g['stratum'][0] not in passing}; ledger=[]
-    for r in rows:
+    failed={g['stratum'][0] for g in groups if g['gate'] not in ('pass','no-labellable-evidence') or g['stratum'][0] not in passing}
+    return emit_certificate(groups, ledger_rows(lock, observations, failed, l1), stream,
+                            oracle_identity=lock.get('oracle_identity'))
+
+
+def ledger_rows(lock, observations, failed, l1):
+    for r in lock['rows']:
         i=identity(r); disposition='certified'
         if r['product'] in ('PIN','Unresolved'): disposition='PIN' if r['product']=='PIN' else 'unresolved-frozen'
         elif r['before'] and not r['after']:
@@ -146,38 +342,114 @@ def certify(lock,lanes,coverage,lock_sha256=None):
             elif not lock['eligibility'][i]['labellable']: disposition='rule-certified, unsampled'
             if i in observations and not observations[i]['valid']: disposition='invalid-oracle'
         elif not r['before'] and not observations[i]['ok']: disposition='invalid-oracle' if not observations[i]['valid'] else 'UNVERIFIED'
-        ledger.append(dict(r,certificate_id=i,sample_id=lock['sha256'],policy_version=lock['authority'],lexical_owner=r.get('lexical_owner',r['key']['owner']),current_owner=r['key']['owner'],emitter=r.get('emitter'),capture=r.get('capture'),multiplicity=1,reason=disposition,baseline_contribution_ids=[digest([r['key'],r['before']])] if r['before'] else [],l1=RULES[r['family']],l1_digest=l1,labellability=lock['eligibility'][i],oracle=observations.get(i),disposition=disposition))
-    return dict(accepted=all(r['disposition'] not in ('UNVERIFIED','invalid-oracle') for r in ledger),groups=groups,ledger=ledger,unsampled=dict(Counter(r['family']+'/'+r['key']['lane'] for r in ledger if r['disposition']=='rule-certified, unsampled')))
+        yield dict(r,certificate_id=i,sample_id=lock['sha256'],policy_version=lock['authority'],lexical_owner=r.get('lexical_owner',r['key']['owner']),current_owner=r['key']['owner'],emitter=r.get('emitter'),capture=r.get('capture'),multiplicity=1,reason=disposition,baseline_contribution_ids=[digest([r['key'],r['before']])] if r['before'] else [],l1=RULES[r['family']],l1_digest=l1,labellability=lock['eligibility'][i],oracle=observations.get(i),disposition=disposition)
+
+
+def emit_certificate(groups, rows, stream, *, oracle_identity=None):
+    accepted = True
+    unsampled = Counter()
+    if stream is None:
+        ledger = []  # In-process fixture callers use the original dictionary API.
+    else:
+        stream.write('{"ledger":[')
+    for index, row in enumerate(rows):
+        if row['disposition'] in ('UNVERIFIED', 'invalid-oracle'):
+            accepted = False
+        elif row['disposition'] == 'rule-certified, unsampled':
+            unsampled[row['family']+'/'+row['key']['lane']] += 1
+        if stream is None:
+            ledger.append(row)
+        else:
+            if index: stream.write(',\n')
+            stream.write(json.dumps(row, sort_keys=True, separators=(',', ':')))
+    result = dict(accepted=accepted, groups=groups, unsampled=dict(unsampled))
+    if oracle_identity is not None:
+        result['oracle_identity'] = oracle_identity
+    if stream is None:
+        result['ledger'] = ledger
+    else:
+        stream.write('],'+json.dumps(result, sort_keys=True, separators=(',', ':'))[1:]+'\n')
+    return result
+
+
+@contextmanager
+def new_certificate(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists(): raise FileExistsError(path)
+    with NamedTemporaryFile(mode='w', dir=path.parent) as scratch:
+        yield scratch
+        scratch.flush()
+        os.link(scratch.name, path)  # Atomic, exclusive publication of a complete receipt.
 
 
 def refresh(lock):
     result={}
-    for lane in {r['key']['lane'] for r in lock['rows']}:
-        ids=[identity(r) for r in lock['rows'] if r['key']['lane']==lane and r['before']!=r['after']]
-        result[lane]=dict(changed=len(ids),labellable=sum(lock['eligibility'][i]['labellable'] for i in ids),excluded=dict(Counter(lock['eligibility'][i]['reason'] for i in ids if not lock['eligibility'][i]['labellable'])))
+    for row in lock['rows']:
+        lane = row['key']['lane']
+        if lane not in result:
+            result[lane] = dict(changed=0, labellable=0, excluded=Counter())
+        if row['before'] == row['after']: continue
+        summary = result[lane]
+        entry = lock['eligibility'][identity(row)]
+        summary['changed'] += 1
+        if entry['labellable']: summary['labellable'] += 1
+        else: summary['excluded'][entry['reason']] += 1
     return result
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('command',choices=['lock','certify','refresh','dry-run'])
-    for name in ('frame','coverage','base','candidate','samples','out'): p.add_argument('--'+name,type=Path,required=name in ('frame','coverage','out'))
+    p.add_argument('command',choices=['lock','certify','refresh','dry-run','custody','check-samples','cache-verify'])
+    for name in ('frame','coverage','base','candidate','samples','out','reference-samples','oracle-cache'):
+        p.add_argument('--'+name,type=Path)
+    p.add_argument('--fresh-sample', type=int, help='key-completeness sample of selected files (default 16)')
+    p.add_argument('--sample', help='positive entry count or all for cache-verify')
+    p.add_argument('--reference-sha256')
     p.add_argument('--lane'); p.add_argument('--seed',type=int,default=818)
+    p.add_argument('--jobs', type=oracle_pool.positive_jobs, help='parallel file inspections for lock/certify (default: 1)')
     p.add_argument('--lock-sha256'); p.add_argument('--full',action='append',default=[]); p.add_argument('--escalation-of')
     a=p.parse_args()
+    if a.jobs is not None and a.command not in ('lock', 'certify'):
+        p.error('--jobs is a lock/certify option')
+    if a.oracle_cache and a.command not in ('lock', 'certify', 'cache-verify'):
+        p.error('--oracle-cache is a lock/certify/cache-verify option')
+    if a.fresh_sample is not None and (a.command != 'certify' or a.fresh_sample < 0):
+        p.error('--fresh-sample is a nonnegative certify option')
+    if a.sample is not None and a.command != 'cache-verify':
+        p.error('--sample is a cache-verify option')
+    if a.command == 'cache-verify':
+        if not a.oracle_cache or not a.sample:
+            p.error('cache-verify requires --oracle-cache and --sample K|all')
+        result = oracle_cache.OracleCache(a.oracle_cache).verify_directory(a.sample)
+        if a.out: write_new(a.out, result)
+        else: print(json.dumps(result, sort_keys=True))
+        return
+    if not a.out: p.error('--out is required')
+    jobs = a.jobs or 1
+    if a.command in ('custody','check-samples'):
+        if not a.samples: p.error('--samples is required')
+        from sample_lock_guard import custody, compare
+        if a.command=='custody': custody(a.samples,a.out)
+        else:
+            if not a.reference_samples or not a.reference_sha256: p.error('reference samples and custody sha256 required')
+            compare(a.reference_samples,a.samples,a.reference_sha256,a.out)
+        return
     if a.lane and a.command!='dry-run': p.error('--lane is only for diagnostic dry-run; gate locking requires all campaign lanes')
     if (a.full or a.escalation_of) and a.command!='lock': p.error('--full/--escalation-of are lock options')
-    if a.command=='certify' and (not a.samples or not a.lock_sha256): p.error('certify requires --samples and externally recorded --lock-sha256')
-    if a.command in ('lock','refresh') and not a.candidate: p.error('--candidate is required')
+    if a.command in ('certify','refresh') and (not a.samples or not a.lock_sha256): p.error('requires --samples and externally recorded --lock-sha256')
+    if a.command=='refresh':
+        from sample_lock_guard import read_bound
+        write_new(a.out, refresh(read_bound(a.samples, a.lock_sha256)))
+        return
+    if not a.frame or not a.coverage: p.error('--frame and --coverage are required')
+    if a.command=='lock' and not a.candidate: p.error('--candidate is required')
     lanes=json.loads(a.frame.read_text())['lanes']; lanes=[l for l in lanes if not a.lane or l['lane']==a.lane]
     if not lanes: raise ValueError('unknown lane')
     coverage={l['lane']:json.loads((a.coverage/(l['lane']+'.json')).read_text()) for l in lanes}
     for l in lanes: verify_lane(l); verify_coverage(l,coverage[l['lane']])
     if a.command!='dry-run':
         if not a.base: p.error('--base is required')
-        base=[json.loads(s) for s in a.base.read_text().splitlines()]
         expected={(l['lane'],f['path']) for l in lanes for f in l['files']}
-        if len(base)!=len(expected) or {(f['lane'],f['path']) for f in base}!=expected: raise ValueError('incomplete selected file inventory')
     if a.command=='dry-run':
         result=dict(diagnostic_only=True,seed=a.seed,lanes={l['lane']:dict(total=len(l['files']),eligible=[r['path'] for r in coverage[l['lane']]['files'] if r['status']=='clean']) for l in lanes})
         for l in lanes:
@@ -185,16 +457,35 @@ def main():
             f=next((f for f in l['files'] if f['path']==chosen),None)
             o=frame_labeller.inspect(l,f,coverage[l['lane']],True) if f else {}
             result['lanes'][l['lane']].update(selected=chosen,oracle={k:v for k,v in o.items() if k!='source'})
-    elif a.command=='certify':
-        result=json.loads(a.samples.read_text())
-        if result['baseline_binding']!=bind_base(result['rows'],base): raise ValueError('stale baseline binding')
-        result=certify(result,lanes,coverage,a.lock_sha256)
+        write_new(a.out,result)
+        return
+    oracle_identity = oracle_cache.identity()
+    cache = oracle_cache.OracleCache(a.oracle_cache, oracle_identity) if a.oracle_cache else None
+    if a.command=='lock':
+        with spool_rows(array_items(a.candidate)) as rows:
+            with a.base.open() as source:
+                binding=bind_base(rows, map(json.loads,source), expected)
+            result=prepare(rows,lanes,coverage,a.seed,a.full,a.escalation_of,baseline_binding=binding,
+                           jobs=jobs,cache=cache,oracle_identity=oracle_identity)
+            with new_certificate(a.out) as stream:
+                json.dump(wire_lock(result), stream, sort_keys=True, indent=2)
+                stream.write('\n')
+                run = oracle_cache.run_report(a.command, result['sha256'], oracle_identity, cache)
     else:
-        rows=json.loads(a.candidate.read_text())
-        binding=bind_base(rows,base); result=prepare(rows,lanes,coverage,a.seed,a.full,a.escalation_of)
-        result['baseline_binding']=binding; result=select(result)
-        if a.command=='refresh': result=refresh(result)
-    write_new(a.out,result)
+        with a.samples.open() as saved, spooled_lock(saved) as lock:
+            with a.base.open() as source:
+                binding=bind_base(lock['rows'], map(json.loads,source), expected)
+            if lock['baseline_binding']!=binding: raise ValueError('stale baseline binding')
+            with new_certificate(a.out) as stream:
+                try:
+                    result=certify(lock,lanes,coverage,a.lock_sha256,stream=stream,jobs=jobs,cache=cache,
+                                   fresh_sample=oracle_cache.DEFAULT_FRESH_SAMPLE if a.fresh_sample is None else a.fresh_sample)
+                except oracle_cache.CacheError:
+                    print(json.dumps(oracle_cache.run_report(a.command, a.lock_sha256, oracle_identity, cache),
+                                     sort_keys=True))
+                    raise
+                run = oracle_cache.run_report(a.command, a.lock_sha256, oracle_identity, cache)
+    print(json.dumps(run, sort_keys=True))
     if a.command=='certify' and not result['accepted']: raise SystemExit(1)
 
 

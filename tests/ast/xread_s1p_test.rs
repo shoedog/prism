@@ -71,10 +71,15 @@ fn xread_s1p_repository_observation_and_header_edit() {
                     );
                     let standalone =
                         p.observe_assignment_lvalue_spans(&owner, &lines, route, &local);
-                    assert_eq!(
-                        observed.iter().map(|c| &c.span).collect::<Vec<_>>(),
-                        standalone.iter().map(|c| &c.span).collect::<Vec<_>>()
-                    );
+                    // Repository-known macros retain arguments; unknown calls retain the
+                    // function model, even with an incomplete census. This is a real S1a delta.
+                    let header_x = source.find("HEADER(x)").unwrap() + 7;
+                    if lines.contains(&2) {
+                        assert!(observed.iter().any(|c| c.span.start_byte == header_x));
+                        assert!(!standalone.iter().any(|c| c.span.start_byte == header_x));
+                    }
+                    let unknown_x = source.find("unknown(x)").unwrap() + 8;
+                    assert!(!observed.iter().any(|c| c.span.start_byte == unknown_x));
                     assert!(observed.iter().all(|c| c.disposition == "legacy-retained"
                         && c.rule_id == "legacy"
                         && c.rule_version == 1));
@@ -124,7 +129,7 @@ fn xread_s1p_repository_observation_and_header_edit() {
                             );
                         }
                         assert_eq!(
-                            observed.into_iter().map(|c| c.span).collect::<Vec<_>>(),
+                            standalone.into_iter().map(|c| c.span).collect::<Vec<_>>(),
                             p.assignment_lvalue_spans_on_lines(&owner, &lines)
                         );
                     }

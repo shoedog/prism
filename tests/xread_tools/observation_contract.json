@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "entry": "ParsedFile::observe_assignment_lvalue_spans(owner, producer_lines, Query, CMacroCensus::from_files(loaded_files))",
+  "projection": "emitted PathSpan only, preserving order, geometry and multiplicity; removed metadata is not re-emitted",
+  "identity": "run.driver hashes corpus_driver.rs + layer_observer.rs + selective_loader.rs + this contract, in that order; equal across base/candidate/arm",
+  "libraries": "observer-build.json binds a separate build-inputs digest; build-inputs and build-outputs bind effective source overlays, dependencies and binary; libraries intentionally differ",
+  "base": "878bda793b8cf287af742674ea404e39f11733d9 (S1p); 09237a13 is an immutable historical control lacking the public entry",
+  "arm": "b9f5fbaf survey lineage with pinned S0d/S0f/S0h transport revision c6e99fde2430772def7d86bb871829fcf969f8b7; scratch-only S1p foundation overlay; never merged"
+}

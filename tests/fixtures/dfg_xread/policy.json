@@ -11,6 +11,36 @@
  "lookup": "truth|role[|sub]; syntax qualifiers occupy sub; exact, truth|role, truth|*",
  "entries": [
   {
+   "key": "NONVAR_KEYWORD|*",
+   "decision": "must-not-define",
+   "source": "owner S1a fold3: positive clang lexer keyword in the locked dialect",
+   "status": "owner"
+  },
+  {
+   "key": "NONVAR_TYPE|*",
+   "decision": "must-not-define",
+   "source": "owner S1a fold3: token-local clang type declaration/reference; variable labels win",
+   "status": "owner"
+  },
+  {
+   "key": "NONVAR_LITERAL|*",
+   "decision": "must-not-define",
+   "source": "owner S1a fold3: positive clang lexer literal; macro expansion excluded",
+   "status": "owner"
+  },
+  {
+   "key": "NONVAR_FUNCTION|*",
+   "decision": "must-not-define",
+   "source": "owner S1a fold3: token-local clang function declaration/reference",
+   "status": "owner"
+  },
+  {
+   "key": "NONVAR_CONTEXTUAL|*",
+   "decision": "must-not-define",
+   "source": "owner S1a fold3: exact clang OverrideAttr/FinalAttr; no spelling fallback",
+   "status": "owner"
+  },
+  {
    "key": "WRITE|decl-name",
    "decision": "must-define",
    "source": "contract 1a D1 D3 D5 D8 D15, A7 (a declared name with an initialiser is defined, every declarator)",

@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from fixture_root import fixture_root
+from s1a_l2_effects import check_rows, fixed_row, load_effects
 
 HERE = fixture_root()
 MARK = re.compile(r'@(\w+):(O|D|X|N|R|K|U)(?=\s|:|$)')
@@ -53,7 +54,7 @@ def apply_anchors(rows):
     fix) becomes the generated, provisional `expect_provisional`. An anchor whose regenerated expect, kill_line or main label differs
     from the frozen decision is refused, so a marker edit can never re-bless it."""
     frozen = HERE / 'anchors.json'
-    # a copy of this script alone (test_gen_rows.py) has no anchors.json; verify_anchors.py fails closed on the real directory
+    # An isolated generator fixture can omit the frozen anchor inventory.
     anchors = {a['id']: a for a in json.loads(frozen.read_text())['anchors']} if frozen.exists() else {}
     ids = {r['id'] for r in rows}
     missing = sorted(set(anchors) - ids)
@@ -162,7 +163,11 @@ def generate(probe=None):
                     if tag == 'RED' and kind not in ('missing-def', 'span') and not rec['xread']: raise ValueError(f'{fixture}: RED {rid} lacks X/N')
                     if label == 'killed' and 'kill_line' not in rec: raise ValueError(f'{fixture}: missing K for {rid}')
                     rows.append({'lang': lang, 'case': fixture.stem, 'id': rid, 'tag': tag, 'kind': kind, 'path': rec['path'], 'def': rec['def'], 'use_line': line_no, 'expect': label, 'kill_line': rec.get('kill_line'), 'xread': rec['xread'], 'reads': rec['reads'], 'owner': rec['owner'], 'why': why, **({'main': main_label} if main_label else {})})
-    return apply_anchors(rows)
+    rows = apply_anchors(rows)
+    complete = (HERE / 'anchors.json').exists()
+    entries = load_effects(HERE, subset_ids=None if complete else {r['id'] for r in rows})
+    check_rows(rows, entries, authored=True, complete=complete)
+    return [fixed_row(entries[r['id']]) if r['id'] in entries else r for r in rows]
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()

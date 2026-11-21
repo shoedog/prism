@@ -3,17 +3,30 @@ import json
 from pathlib import Path
 from fixture_root import fixture_root
 from s0b_locks import load_lock
+from s1a_l2_effects import check_rows, load_effects
 
 
 def load_routing(path):
-    data = fixture_root()
     route = json.loads(Path(path).read_text())
     completed = load_lock('completed_slices.json')['completed']
+    validate_routing(route, completed)
+    return route
+
+
+def validate_routing(route, completed):
+    data = fixture_root()
+    effects = load_effects(data)
     allocation = load_lock('slice_allocation.json')['allocations']
     owners = load_lock('l2_allocation.json')
     if route['completed'] != completed: raise ValueError('routing/completed-slice mismatch')
     for key, filename in [('rows', 'rows.jsonl'), ('spans', 'span_rows.jsonl'), ('issues', 'anchors_issue.jsonl')]:
         rows = list(map(json.loads, (data / filename).read_text().splitlines()))
+        if key == 'rows':
+            check_rows(rows, effects)
+            expected = 'fixed' if 'S1a' in completed else 'main'
+            for rid in effects:
+                if route[key].get(rid) != expected:
+                    raise ValueError(f'{rid}: decision 19 requires {expected} routing')
         ids = {r['id'] for r in rows}
         if set(route[key]) != ids or not set(route[key].values()) <= {'main', 'fixed'}:
             raise ValueError(f'incomplete or invalid {key} routing')
@@ -22,6 +35,7 @@ def load_routing(path):
             raise ValueError(f'incomplete {key} ownership')
         for row in rows:
             if route[key][row['id']] != 'fixed': continue
+            if key == 'rows' and row['id'] in effects: continue
             positions = owners[key].get(row['id'], [])
             # Empty mappings are historical RED labels outside the allocated L1 RED set.
             # They cannot gain fixed-mode leniency without a reviewed ownership addition.
@@ -30,4 +44,3 @@ def load_routing(path):
     anchors = {r['id'] for r in json.loads((data / 'anchors.json').read_text())['anchors']} | set(route['issues'])
     if set(route['anchors']) != anchors or any(route['anchors'][i] != (route['rows'] | route['issues'])[i] for i in anchors):
         raise ValueError('anchor routing mismatch')
-    return route

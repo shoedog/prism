@@ -16,7 +16,7 @@
     "tests/fixtures/dfg_xread/java/w53_read_before_standalone_update.java": "b5e8e45f1b59927647b3a8ef03ce46139943db6140e756338bf6e4377a0b2a2c",
     "tests/fixtures/dfg_xread/parity/s184.go": "9ade66334a19f900d39c89f6f60a1736df9c6f6fe427584cbbaad60b4ee2172f",
     "tests/fixtures/dfg_xread/parity/s187.rs": "cfdacac712133dab8f26ba6d5221e2b46238f04d1f0d80ad6c62e0911db54b77",
-    "tests/fixtures/dfg_xread/policy.json": "37be5fc0943ce1d1760b98eff5acce5ca10847fdbf5be85604b9c11137aaa72d",
+    "tests/fixtures/dfg_xread/policy.json": "66fc5e611883f2e950329c4c78b157ca8aa2f10164c34419f910664c63e656f6",
     "tests/fixtures/dfg_xread/positions.jsonl": "bb5e52424f553b46e367c5c76432387562a511864e8d4b6c7eb89fccb61b0e2d",
     "tests/xread_tools/positions_baseline.json": "f45b24427f04f87052cbc6c687360cb529839a199e7a9c883d119b8e2049c3c8",
     "tests/xread_tools/s0h_local_class.cpp": "13aaf82b8d16c1d8d3b9c7a563b0b524406f996bd5dc273aa04db62151620b3e",

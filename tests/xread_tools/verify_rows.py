@@ -14,6 +14,7 @@ from pathlib import Path
 
 from fixture_root import fixture_root
 from l2_routing import load_routing
+from s1a_l2_effects import check_rows, load_effects
 
 HERE = fixture_root()
 EXT = {'c': 'c', 'cpp': 'cpp', 'java': 'java'}
@@ -76,7 +77,15 @@ def verify(row, edges, source, main):
             label = (read['guard_main'] if main else read['guard_fixed']) if 'guard_main' in read else read.get('guard', 'exact')
             if not check_set(matches(edges, row, read['line']), label, row['kill_line']): errors.append(f"read guard at line {read['line']}")
     target = matches(edges, row, row['use_line'])
-    if main and row['tag'] == 'RED' and row['kind'] == 'missing-def':
+    if row['tag'] == 'EFFECT':
+        control = row['historical_control']
+        label = control['label'] if main else row['expect_provisional']
+        kill = control['kill_line'] if main else row['kill_line']
+        confidence = 'exact' if label == 'exact' else 'nameonly'
+        if not check_set(target, label, kill) or any(
+                e.get('confidence') != confidence or e.get('kill_line') != kill for e in target):
+            errors.append('decision 19 target edge mismatch')
+    elif main and row['tag'] == 'RED' and row['kind'] == 'missing-def':
         if target: errors.append('missing-def target present on main')
     elif main and row['tag'] == 'RED' and row['kind'] == 'x-read':
         for read in row['xread']:
@@ -93,6 +102,10 @@ def verify(row, edges, source, main):
         if not check_set(target, row.get('expect', row.get('expect_provisional')), row['kill_line']): errors.append('target edge mismatch')
     return errors
 
+def advisory(row, main):
+    return not main and 'expect_provisional' in row and row['tag'] != 'EFFECT'
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--prism', required=True)
@@ -106,6 +119,9 @@ def main():
     if args.routing and args.expect_main: parser.error('choose --routing or --expect-main')
     route = load_routing(args.routing) if args.routing else None
     rows = [json.loads(line) for line in Path(args.rows).read_text().splitlines() if line.strip()]
+    complete = Path(args.rows).resolve() == HERE / 'rows.jsonl' and (HERE / 'anchors.json').exists()
+    entries = load_effects(HERE, subset_ids=None if complete else {r['id'] for r in rows})
+    check_rows(rows, entries, complete=complete)
     groups = defaultdict(list)
     for row in rows: groups[(row['lang'], row['case'])].append(row)
     passed = failed = prov_passed = prov_failed = 0
@@ -126,9 +142,7 @@ def main():
         for row in group:
             main_state = route['rows'][row['id']] == 'main' if route else args.expect_main
             errors = verify(row, edges, source, main_state)
-            # layer 2: after a fix only the anchors are gating; a row with a generated `expect_provisional` is reported, not counted,
-            # unless --strict-provisional. On main every row is a measured fact and gates.
-            provisional = 'expect_provisional' in row and not main_state and not args.strict_provisional
+            provisional = advisory(row, main_state) and not args.strict_provisional
             if errors:
                 if provisional: prov_failed += 1; print(f"PROV-FAIL {row['id']}: {'; '.join(errors)}")
                 else: failed += 1; print(f"FAIL {row['id']}: {'; '.join(errors)}")

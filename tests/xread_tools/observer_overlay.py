@@ -1,0 +1,92 @@
+"""Scratch-only S1p bridge for the immutable survey lineage; no checkout writes.
+
+The bridge is the exact, zero-semantic-change S1p foundation, not S1a's classifier.
+Every transformed arm site is count-checked and recorded in build-inputs.json.
+"""
+from pathlib import Path
+import subprocess
+
+from corpus_manifest import REPO
+
+S1P = '878bda793b8cf287af742674ea404e39f11733d9'
+OLD = '09237a13'
+MAIN = 'a0f2c42747b08e4d23dc1c7886ff14a1d8fdd8dc'
+ARM = 'c6e99fde2430772def7d86bb871829fcf969f8b7'
+
+
+def git_bytes(revision, relative):
+    return subprocess.check_output(['git', 'show', revision + ':' + relative], cwd=REPO)
+
+
+def replace_once(raw, old, new):
+    if raw.count(old) != 1:
+        raise ValueError('overlay anchor not unique: ' + old.decode())
+    return raw.replace(old, new)
+
+
+def put(overlay, relative, raw):
+    """Materialize symlink parents before writing; never follow them for mutation."""
+    relative = Path(relative)
+    if relative.is_absolute() or '..' in relative.parts:
+        raise ValueError('overlay path escapes source')
+    current = overlay
+    for part in relative.parts[:-1]:
+        current /= part
+        if current.is_symlink():
+            target = current.resolve(strict=True)
+            current.unlink()
+            current.mkdir()
+            for child in target.iterdir():
+                (current / child.name).symlink_to(child, target_is_directory=child.is_dir())
+        else:
+            current.mkdir(exist_ok=True)
+    dest = overlay / relative
+    if dest.is_symlink():
+        dest.unlink()
+    dest.write_bytes(raw)
+
+
+def arm_foundation(repo, overlay):
+    head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip()
+    if head != ARM:
+        raise ValueError('arm requires pinned S0d/S0f/S0h descendant ' + ARM)
+    lineage = subprocess.check_output(['git', 'merge-base', 'b9f5fbaf', ARM], cwd=repo, text=True).strip()
+    if not lineage.startswith('b9f5fbaf'):
+        raise ValueError('arm lineage mismatch')
+    replacements = {}
+    for relative in ('src/ast.rs', 'src/ast/assignments.rs'):
+        # The arm descends from main a0f2c427; 09237a13 only adds a cfg(test) module line.
+        if (repo / relative).read_bytes() not in (git_bytes(OLD, relative), git_bytes(MAIN, relative)):
+            raise ValueError('arm foundation input drift: ' + relative)
+        replacements[relative] = git_bytes(S1P, relative)
+    for name in ('mod.rs', 'legacy.rs', 'context.rs', 'tests.rs'):
+        relative = 'src/ast/def_sites/' + name
+        replacements[relative] = git_bytes(S1P, relative)
+    relative = 'src/data_flow/build/file.rs'
+    if (repo / relative).read_bytes() != git_bytes(ARM, relative):
+        raise ValueError('arm producer input drift')
+    replacements[relative] = replace_once((repo / relative).read_bytes(),
+        b'parsed.assignment_lvalue_spans_on_lines(&func_node, &all_lines)',
+        b'parsed.assignment_lvalue_spans_with_census(&func_node, &all_lines, c_census)')
+    relative = 'src/data_flow/build/xread_survey.rs'
+    raw = (repo / relative).read_bytes()
+    if raw != git_bytes(ARM, relative):
+        raise ValueError('arm catalogue input drift')
+    # Keep the transport's census identity string and add the actual collection input.
+    for old, new in (
+        (b'fn file_inventory(f: &str, p: &crate::ast::ParsedFile, census: &str)',
+         b'fn file_inventory(f: &str, p: &crate::ast::ParsedFile, census: &str, macros: &crate::call_graph::c::macro_census::CMacroCensus)'),
+        (b'.assignment_lvalue_spans_on_lines(&n, &(a..=b).collect())',
+         b'.assignment_lvalue_spans_with_census(&n, &(a..=b).collect(), macros)'),
+        (b'    census: &str,\n) {', b'    census: &str,\n    macros: &crate::call_graph::c::macro_census::CMacroCensus,\n) {'),
+        (b'file_inventory(f, files[*f], census)', b'file_inventory(f, files[*f], census, macros)'),
+        (b'file_inventory(name, p, &digest)', b'file_inventory(name, p, &digest, census)'),
+        (b'write_inventory(&mut out, files, &digest)', b'write_inventory(&mut out, files, &digest, census)'),
+    ):
+        raw = replace_once(raw, old, new)
+    replacements[relative] = raw
+    for relative, raw in replacements.items():
+        put(overlay, relative, raw)
+    return dict(kind='S1p foundation plus explicit-census arm seam/catalogue',
+                lineage=lineage, revision=head, foundation=S1P,
+                paths=sorted(replacements))

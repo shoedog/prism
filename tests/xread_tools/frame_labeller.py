@@ -1,24 +1,29 @@
 """Strict offline truth on S0c's locked TU; no guessed modes or activating defines."""
 import json
+from bisect import bisect_left
+from collections import defaultdict
 import os
 from pathlib import Path
+import re
 import subprocess
 from corpus_manifest import digest, sha
 from truth import dedupe, add_lines
 from truth_clang import CClassifier
 from truth_const import constant_conditions, refused_arm_ranges
 from truth_lex import lex_ranges
+from truth_cache_provenance import BoundRefusal
 from policy_context import facts
 
 
-def inspect(lane, file, coverage, classify=False):
+def inspect(lane, file, coverage, classify=False, *, coverage_row=None, cache_audit=None):
     c = file.get('config')
     if not c or any(k not in c for k in ('flags','includes','defines','language_mode','dialect')):
         raise ValueError('missing frame configuration')
     path = Path(lane['root']) / file['path']
     src = path.read_bytes()
     if sha(src) != file['sha256']: raise ValueError('source hash mismatch')
-    row = next(r for r in coverage['files'] if r['path']==file['path'])
+    row = coverage_row if coverage_row is not None else next(r for r in coverage['files'] if r['path']==file['path'])
+    if row['path'] != file['path']: raise ValueError('coverage path mismatch')
     receipt = dict(status='invalid-oracle', labels=[], mapped=[], source=src, configuration=digest(c))
     if file['labeller_language']=='Java':
         binary=os.environ.get('XREAD_TRUTH_JAVA')
@@ -73,8 +78,11 @@ def inspect(lane, file, coverage, classify=False):
         visit(tree)
         labels=[]
         try:
-            constants=constant_conditions(src,str(path),tree.get('inner',[]),argv=argv,cwd=lane['root'],receipt=receipt)
+            audit = {} if cache_audit is None else {'cache_audit': cache_audit}
+            constants=constant_conditions(src,str(path),tree.get('inner',[]),argv=argv,cwd=lane['root'],receipt=receipt,**audit)
         except (ValueError,OSError) as error:
+            if cache_audit is not None:
+                cache_audit.append('constant evaluator exception')
             # Keep unrelated truth, but no conditional-arm token may earn
             # credit from an unsuccessful constant-evaluation compile.
             conditional_ids=[]
@@ -94,18 +102,40 @@ def inspect(lane, file, coverage, classify=False):
         if classify:
             cl=CClassifier(src,str(path)); cl.run(tree.get('inner',[]),constant_values=constants)
             labels=dedupe(cl.occs,lex_ranges(src))
+            labels_by_span = defaultdict(list)
+            for label in labels:
+                labels_by_span[label['start'], label['end']].append(label)
             def contexts(n,stack):
                 stack=stack+[n]; kind=n.get('kind')
                 name=(n.get('referencedDecl') or {}).get('name') if kind=='DeclRefExpr' else n.get('name')
                 if name and kind in ('DeclRefExpr','MemberExpr','VarDecl','BindingDecl'):
                     rng=cl.decl_range(n) if kind in ('VarDecl','BindingDecl') else cl.name_range(n,name)
-                    for o in labels:
-                        if rng==(o['start'],o['end']): o['context']=facts(src,stack)
+                    for o in labels_by_span.get(rng, ()):
+                        o['context']=facts(src,stack)
                 for ch in n.get('inner',[]): contexts(ch,stack)
             contexts(tree,[])
+            # Supplement correctness only. Never enlarge mapped/eligibility from
+            # lexer tokens or infer non-variable truth from an empty label list.
+            from truth_nonvariable import supplement
+            try:
+                nonvariables, proof = supplement(src,path,tu,argv,lane['root'],coverage['compiler'],tree,mapped,cl.occs)
+                labels += nonvariables
+                receipt['nonvariable_oracle'] = proof
+            except (ValueError,OSError,AttributeError) as error:
+                if cache_audit is not None:
+                    if isinstance(error, BoundRefusal) and hasattr(cache_audit, 'bound_nonvariable'):
+                        known = {*row['include_closure'], *c.get('artifacts', {}), str(tu)}
+                        cache_audit.bound_nonvariable = set(error.files) <= known
+                        if not cache_audit.bound_nonvariable:
+                            cache_audit.append('unbound libclang inclusion')
+                    else:
+                        cache_audit.append('nonvariable ' + type(error).__name__)
+                receipt['nonvariable_refusal'] = str(error)
         active=set(row['active_line_numbers'])
-        mapped=[r for r in mapped if src[:r[0]].count(b'\n')+1 in active]
+        newlines = [m.start() for m in re.finditer(b'\n', src)]
+        mapped=[r for r in mapped if bisect_left(newlines, r[0])+1 in active]
         if active and not mapped: return dict(receipt,status='refused',reason='no mapped tokens')
-    labels=[o for o in labels if [o['start'],o['end']] in mapped and src[o['start']:o['end']].decode()==o['text']]
+    mapped = set(map(tuple, mapped))
+    labels=[o for o in labels if (o['start'],o['end']) in mapped and src[o['start']:o['end']].decode()==o['text']]
     add_lines(labels,src)
-    return dict(receipt,status='valid',argv=argv,labels=labels,mapped=sorted(set(map(tuple,mapped))))
+    return dict(receipt,status='valid',argv=argv,labels=labels,mapped=sorted(mapped))

@@ -19,7 +19,7 @@ def test_controller_redis_streaming():
     peak=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*(1 if sys.platform=='darwin' else 1024)
     receipt=dict(elapsed_seconds=time.monotonic()-start,peak_rss_bytes=peak,scope='Python comparator only; controller-produced identical-input observations',**result)
     out.with_suffix('.measurement.json').write_text(json.dumps(receipt,indent=2)+'\n')
-    assert result['ledger']==[] and result['owners']>0 and result['exact_call_parity']=='pass'
+    assert result['changes']==0 and result['owners']>0 and result['exact_call_parity']=='pass'
     assert peak<1_500_000_000
 
 
@@ -51,5 +51,5 @@ def test_controller_redis_compact_projection():
     result=compare_paths(root/'base',dest,dest,dict(accepted=True,ledger=[]),[],out)
     peak=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*(1 if sys.platform=='darwin' else 1024)
     out.with_suffix('.measurement.json').write_text(json.dumps(dict(elapsed_seconds=time.monotonic()-start,peak_rss_bytes=peak,legacy_flow_bytes=old,compact_flow_bytes=(dest/'flow.jsonl').stat().st_size,owner_table_bytes=(dest/'owner-table.jsonl').stat().st_size,scope='Python format projection and comparison; not Rust emitter execution',**result),indent=2)+'\n')
-    assert result['ledger']==[] and result['owners']==12451 and result['cross_owner_edges']==57902
+    assert result['changes']==0 and result['owners']==12451 and result['cross_owner_edges']==57902
     assert peak<1_500_000_000

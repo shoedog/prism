@@ -7,13 +7,14 @@ from pathlib import Path
 import subprocess
 
 from corpus_manifest import REPO, HERE, sha, tomllib, write_new
+from observer_overlay import arm_foundation, git_bytes, S1P
 
 
 RELEASE_PROFILE = dict(name='release', opt_level='3', debug_assertions=False, overflow_checks=False, test=False)
 RELEASE_FLAGS = ['-C', 'opt-level=3', '-C', 'debug-assertions=off', '-C', 'overflow-checks=off']
 
 
-def build(cargo_json, out, repo=None):
+def build(cargo_json, out, repo=None, *, arm_bridge=False, legacy_observer=False):
     repo = Path(repo or REPO).resolve()
     out.mkdir(parents=True, exist_ok=False)
     overlay = out / 'source'
@@ -28,6 +29,20 @@ def build(cargo_json, out, repo=None):
             (source / p.name).symlink_to(p, target_is_directory=p.is_dir())
     loader = (repo / 'src/repo_loader.rs').read_bytes() + b'\n' + (HERE / 'selective_loader.rs').read_bytes()
     (source / 'repo_loader.rs').write_bytes(loader)
+    if arm_bridge and legacy_observer:
+        raise ValueError('legacy parity control cannot use an arm bridge')
+    bridge = arm_foundation(repo, overlay) if arm_bridge else None
+    # Snapshot the observation sources, rather than compiling mutable checkout paths.
+    driver_source = out / 'driver-source'
+    driver_source.mkdir()
+    names = ('corpus_driver.rs', 'layer_observer.rs', 'selective_loader.rs',
+             'observation_contract.json', 'owner_binding_tests.rs',
+             'foreign_scope_tests.rs', 'family_scope_tests.rs')
+    for name in names:
+        raw = (HERE / name).read_bytes()
+        if legacy_observer and name in ('corpus_driver.rs', 'layer_observer.rs', 'selective_loader.rs'):
+            raw = git_bytes(S1P, 'tests/xread_tools/' + name)
+        (driver_source / name).write_bytes(raw)
     metadata = json.loads(subprocess.check_output(['cargo', 'metadata', '--offline', '--locked', '--format-version=1'], cwd=repo))
     write_new(out / 'cargo-metadata.json', metadata)
     root_id = next(p['id'] for p in metadata['packages'] if Path(p['manifest_path']) == repo / 'Cargo.toml')
@@ -56,14 +71,28 @@ def build(cargo_json, out, repo=None):
     externs = [a for n, p in sorted(libs.items()) for a in ('--extern', n + '=' + p)]
     library = out / 'libprism_xread.rlib'
     commands = [[*args, '--crate-name', 'prism', '--crate-type', 'rlib', str(source / 'lib.rs'), *externs, '-o', str(library)],
-                [*args, str(HERE / 'corpus_driver.rs'), *externs, '--extern', 'prism=' + str(library), '-o', str(out / 'xread_corpus_driver')]]
-    write_new(out / 'build-inputs.json', dict(profile=RELEASE_PROFILE, cargo_json_sha256=sha(cargo_json.read_bytes()), commands=commands,
-        source_sha256={str(p.relative_to(repo)): sha(p.read_bytes()) for p in (repo / 'src').rglob('*') if p.is_file()},
-        tooling_sha256={p.name: sha(p.read_bytes()) for p in (HERE / 'corpus_driver.rs', HERE / 'layer_observer.rs', HERE / 'owner_binding_tests.rs', HERE / 'foreign_scope_tests.rs', HERE / 'family_scope_tests.rs', HERE / 'selective_loader.rs', Path(__file__))},
+                [*args, str(driver_source / 'corpus_driver.rs'), *externs, '--extern', 'prism=' + str(library), '-o', str(out / 'xread_corpus_driver')]]
+    original = {'src/' + str(p.relative_to(repo / 'src')): sha(p.read_bytes())
+                for p in (repo / 'src').rglob('*') if p.is_file()}
+    # rglob does not follow symlink directories. Enumerate the original paths plus
+    # the finite overlay additions, then hash through the effective source tree.
+    effective_paths = set(original) | {'src/repo_loader.rs'} | set((bridge or {}).get('paths', []))
+    inputs = dict(profile=RELEASE_PROFILE, cargo_json_sha256=sha(cargo_json.read_bytes()), commands=commands,
+        source_sha256=original,
+        effective_source_sha256={p: sha((overlay / p).read_bytes()) for p in sorted(effective_paths)},
+        bridge=bridge, legacy_observer=legacy_observer,
+        tooling_sha256={p.name: sha(p.read_bytes()) for p in (*driver_source.iterdir(), Path(__file__), HERE / 'observer_overlay.py')},
         libraries={n: dict(path=p, sha256=sha(Path(p).read_bytes())) for n, p in libs.items()},
-        build_env={k: v for k, v in env.items() if k.startswith(('PRISM_', 'CARGO_')) or k in ('GIT_SHA', 'GRAMMAR_FINGERPRINT')}))
+        build_env={k: v for k, v in env.items() if k.startswith(('PRISM_', 'CARGO_')) or k in ('GIT_SHA', 'GRAMMAR_FINGERPRINT')})
+    env['XREAD_OBSERVER_BUILD_ID'] = sha(json.dumps(inputs, sort_keys=True).encode())
+    inputs['build_env']['XREAD_OBSERVER_BUILD_ID'] = env['XREAD_OBSERVER_BUILD_ID']
+    write_new(out / 'build-inputs.json', inputs)
     for command in commands:
         subprocess.run(command, env=env, check=True)
+    if inputs['effective_source_sha256'] != {p: sha((overlay / p).read_bytes()) for p in sorted(effective_paths)}:
+        raise ValueError('effective source drift during observer compilation')
+    if any(sha(Path(v['path']).read_bytes()) != v['sha256'] for v in inputs['libraries'].values()):
+        raise ValueError('dependency drift during observer compilation')
     write_new(out / 'build-outputs.json', {p.name: sha(p.read_bytes()) for p in (library, out / 'xread_corpus_driver')})
 
 
@@ -82,7 +111,9 @@ if __name__ == '__main__':
     source.add_argument('--cargo-json',type=Path)
     source.add_argument('--test-binary',type=Path,help='build-inputs.json receipt to relink with --test')
     parser.add_argument('--repo',type=Path,default=REPO)
+    parser.add_argument('--arm-foundation',action='store_true',help='scratch S1p API bridge on the pinned survey descendant; never modify the arm checkout')
+    parser.add_argument('--legacy-observer',action='store_true',help='immutable 878bda79 old observation code, only for old/new parity')
     parser.add_argument('--out', type=Path, required=True)
     args = parser.parse_args()
     if args.test_binary:test_binary(args.test_binary,args.out)
-    else:build(args.cargo_json,args.out,args.repo)
+    else:build(args.cargo_json,args.out,args.repo,arm_bridge=args.arm_foundation,legacy_observer=args.legacy_observer)

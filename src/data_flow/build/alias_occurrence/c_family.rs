@@ -9,8 +9,8 @@
 //! declarator-shaped text. Storage writes keep the twin: `C-05` `*u = ..`, `C-06` `u->f`/`(*u).f`, `C-07`
 //! `u.f` through a C++ reference, `C-08` `u[i]` through a pointer or an array parameter, `C-10` a name inside
 //! a `++`/parenthesis/cast wrapper whose value is dereferenced as a target (`*p++ = v`). Everything else is
-//! `Unsupported` and keeps the twin. `X-READ` (the extraction records a read as an lvalue span, such as
-//! `int r = bar(u)`) stays `Unsupported`. A C++ declaration inside a `for` initialiser gives no builtin-keyword
+//! `Unsupported` and keeps the twin. S1a removes proved ordinary C initializer reads upstream;
+//! retained opaque/evaluation inputs and C++ reads still refuse as `X-READ`. A C++ declaration inside a `for` initialiser gives no builtin-keyword
 //! evidence (the oracle's prefix starts at the `for`, so a later assignment to a `for`-declared builtin keeps its
 //! twin; a pointer declarator in it still is evidence and the declaration itself is a binding write). A `.h` header
 //! (parsed as C) takes the C++ rules.

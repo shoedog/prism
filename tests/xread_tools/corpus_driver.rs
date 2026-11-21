@@ -1,4 +1,4 @@
-//! Baseline observation adapter. S1p replaces baseline_spans with its public explicit-census entry.
+//! Repository-census observation adapter, shared byte-for-byte by all three builds.
 use prism::{ast::ParsedFile, languages::Language, repo_loader, navigation::{NavigationIndex, queries}};
 use prism::call_graph::c::macro_census::CMacroCensus;
 use serde_json::{json, Value};
@@ -35,8 +35,9 @@ fn verify_manifest_hashes(manifest: &Value) {
 fn write(out: &Path, name: &str, value: &Value) {
     fs::write(out.join(name), format!("{}\n", serde_json::to_string_pretty(value).unwrap())).unwrap();
 }
-fn baseline_spans(p: &ParsedFile, n: Node, lines: &BTreeSet<usize>, _census: &CMacroCensus) -> Value {
-    json!(p.assignment_lvalue_spans_on_lines(&n, lines).into_iter().enumerate().map(|(i,s)|
+fn baseline_spans(p: &ParsedFile, n: Node, lines: &BTreeSet<usize>, census: &CMacroCensus) -> Value {
+    json!(p.observe_assignment_lvalue_spans(&n, lines, prism::ast::AssignmentSpanRoute::Query, census)
+        .into_iter().map(|c| c.span).enumerate().map(|(i,s)|
         json!({"ordinal":i,"start":s.start_byte,"end":s.end_byte,"line":s.line,
                "path":s.path.to_string(),"text":&p.source[s.start_byte..s.end_byte]})).collect::<Vec<_>>())
 }
@@ -44,7 +45,7 @@ fn inventory(p: &ParsedFile, census: &CMacroCensus) -> Value {
     let nodes = std::iter::once(p.tree.root_node()).chain(layer_observer::producer_owners(p));
     json!(nodes.enumerate().map(|(i,n)| {
         // Same source of truth as file.rs and the arm: the DFG pass's node lines
-        // and unfiltered assignment_lvalue_spans_on_lines ordered multiset.
+        // and unfiltered explicit-census Query contribution multiset.
         let (a,b) = if i==0 {(1,p.source.lines().count()+1)} else {p.node_line_range(&n)};
         let lines = (a..=b).collect();
         json!({"owner":[n.kind(),n.start_byte(),n.end_byte(),
@@ -106,7 +107,7 @@ fn scope_inputs(repo: &repo_loader::LoadedRepo, family: &[Language], lane: &Valu
         "manifest_hashes":repo.manifest_hashes,"excluded_manifest_entries":excluded})
 }
 fn driver_hash() -> String {
-    hash(concat!(include_str!("corpus_driver.rs"),include_str!("layer_observer.rs"),include_str!("selective_loader.rs")).as_bytes())
+    hash(concat!(include_str!("corpus_driver.rs"),include_str!("layer_observer.rs"),include_str!("selective_loader.rs"),include_str!("observation_contract.json")).as_bytes())
 }
 fn observe() {
     let probe=std::env::args().nth(1).as_deref()==Some("timing-probe");
@@ -140,6 +141,8 @@ fn observe() {
     let out_arg = arg("--out");
     let out = Path::new(&out_arg);
     fs::create_dir(out).expect("refusing existing output");
+    write(out,"observer-build.json",&json!({"schema":1,"build":env!("XREAD_OBSERVER_BUILD_ID"),
+        "driver":driver_hash(),"contract":hash(include_bytes!("observation_contract.json"))}));
     let forced_mode = lane["forced"]==true;
     assert!(!family_only || !forced_mode, "forced lane keeps forced-selection scope");
     assert!(!production || !forced_mode, "production census requires native parser mode");

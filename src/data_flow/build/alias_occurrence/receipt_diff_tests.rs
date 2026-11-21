@@ -212,6 +212,16 @@ fn the_alias_twin_receipt_diff_over_the_fixture_tree_matches_the_golden() {
         }
         let actual = rows.join("\n") + "\n";
         let golden_path = root.join("alias_twin_receipt_diff/diff.jsonl");
+        // Capture a new receipt without blessing or bypassing the historical comparison.
+        if let Some(path) = std::env::var_os("PRISM_ALIAS_TWIN_DIFF_CAPTURE") {
+            use std::io::Write;
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)
+                .unwrap();
+            file.write_all(actual.as_bytes()).unwrap();
+        }
         if std::env::var_os("PRISM_BLESS_ALIAS_TWIN_DIFF").is_some() {
             std::fs::create_dir_all(golden_path.parent().unwrap()).unwrap();
             std::fs::write(&golden_path, &actual).unwrap();

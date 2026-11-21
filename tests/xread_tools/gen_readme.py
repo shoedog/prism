@@ -79,8 +79,8 @@ def block():
     lt = Counter((r['lang']) for r in rows)
     tk = Counter((r['tag']) for r in rows)
     kd = Counter((r['kind']) for r in rows)
-    out.append(f"`rows.jsonl`: {len(rows)} edge rows (C {lt['c']}, C++ {lt['cpp']}, Java {lt['java']}); authored tags RED {tk['RED']}, GREEN {tk['GREEN']}, PIN {tk['PIN']}; kinds " + ', '.join(f'{k} {n}' for k, n in sorted(kd.items())) + '.')
-    out.append(f"{len(anchors)} are hand-asserted anchors (`anchors.json`, frozen), plus {len(issue)} issue-effect edge assertions (`anchors_issue.jsonl`); the other {len(rows) - len(anchors)} carry a generated `expect_provisional`. `span_rows.jsonl`: {len(spans)} span obligations (C {sum(1 for s in spans if s['case'].startswith('c/'))}, C++ {sum(1 for s in spans if s['case'].startswith('cpp/'))}, Java {sum(1 for s in spans if s['case'].startswith('java/'))}); {sum(1 for p in P if p['kind'] == 'token' and p['span_ids'])} of them merged into token rows (the rest are span rows).\n")
+    out.append(f"`rows.jsonl`: {len(rows)} edge rows (C {lt['c']}, C++ {lt['cpp']}, Java {lt['java']}); active tags RED {tk['RED']}, GREEN {tk['GREEN']}, PIN {tk['PIN']}, EFFECT {tk['EFFECT']}; kinds " + ', '.join(f'{k} {n}' for k, n in sorted(kd.items())) + '.')
+    out.append(f"{len(anchors)} are hand-asserted anchors (`anchors.json`, frozen), plus {len(issue)} issue-effect edge assertions (`anchors_issue.jsonl`); the other {len(rows) - len(anchors)} carry a generated `expect_provisional`. Decision 19 gates the {tk['EFFECT']} EFFECT rows in both states. `span_rows.jsonl`: {len(spans)} span obligations (C {sum(1 for s in spans if s['case'].startswith('c/'))}, C++ {sum(1 for s in spans if s['case'].startswith('cpp/'))}, Java {sum(1 for s in spans if s['case'].startswith('java/'))}); {sum(1 for p in P if p['kind'] == 'token' and p['span_ids'])} of them merged into token rows (the rest are span rows).\n")
     g = Counter(a['group'] for a in anchors)
     out.append(table(['anchor group', 'rows'], sorted(g.items())))
     return '\n'.join(out) + '\n'

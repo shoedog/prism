@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Refusal checks of gen_rows.py (guard pairs, G24, G27). Needs the compiled span probe in $XREAD_SPAN_PROBE."""
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,11 +14,9 @@ PROBE = os.environ.get('XREAD_SPAN_PROBE')
 class GeneratorRefusals(unittest.TestCase):
     def run_gen(self, source):
         with tempfile.TemporaryDirectory(prefix='xread-gen-') as temp:
-            for name in ('gen_rows.py', 'fixture_root.py'):
-                shutil.copyfile(HERE / name, Path(temp) / name)
             for lang in ('c', 'cpp', 'java'): (Path(temp) / lang).mkdir()
             (Path(temp) / 'c' / 'bad.c').write_text(source)
-            run = subprocess.run([sys.executable, 'gen_rows.py', '--probe', PROBE], cwd=temp, text=True, capture_output=True,
+            run = subprocess.run([sys.executable, str(HERE / 'gen_rows.py'), '--probe', PROBE], cwd=temp, text=True, capture_output=True,
                                  env=dict(os.environ, XREAD_FIXTURE_ROOT=temp))
             return run.returncode, run.stderr
 

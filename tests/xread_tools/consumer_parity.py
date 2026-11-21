@@ -7,6 +7,7 @@ from compare_layers import compare_write,load,read,require
 from corpus_manifest import sha,verify_lane,write_new
 from stream_layers import same_bytes,file_hash
 import verify_parity
+from observer_identity import verify_observers, validate_run
 
 LANES={'excalidraw-ts','excalidraw-js','ripgrep','caddy','black'}
 
@@ -30,6 +31,8 @@ def main():
     require(len(lanes)==5 and {l['lane'] for l in lanes}==LANES,'missing/duplicate parity selection')
     require(any(f['language']=='Tsx' for l in lanes if l['lane']=='excalidraw-ts' for f in l['files']),'missing TSX stratum')
     binaries={k:v.resolve(strict=True) for k,v in vars(a).items() if k in ('base_driver','candidate_driver','prism')}
+    observers=verify_observers({k:v for k,v in binaries.items() if k != 'prism'})
+    write_new(a.out/'observers.json',observers)
     hashes={k:sha(v.read_bytes()) for k,v in binaries.items()}
     mode='repeatability-control' if a.repeatability_control else 'product-slice'
     require(a.repeatability_control or hashes['base_driver']!=hashes['candidate_driver'],'INADMISSIBLE identical base/candidate drivers outside --repeatability-control')
@@ -48,10 +51,11 @@ def main():
             proc=subprocess.run([str(binary),'whole-observe','--manifest',str(a.manifest.resolve()),'--lane',lane['lane'],'--out',str(dest.resolve())],stdin=subprocess.DEVNULL,env=env,capture_output=True)
             (folder/(side+'.stdout')).write_bytes(proc.stdout);(folder/(side+'.stderr')).write_bytes(proc.stderr)
             require(proc.returncode==0,'INADMISSIBLE '+side+' observation')
+            validate_run(dest,observers[side+'_driver'])
         base=folder/'base';candidate=folder/'candidate'
         bytes_=byte_parity(base,candidate)
         result=compare_write(load(base),load(candidate),load(candidate),dict(accepted=True,ledger=[]),[],folder/'ledger.json')
-        summary['corpora'][lane['lane']]=dict(bytes=bytes_,owners=result['owners'],changes=len(result['ledger']))
+        summary['corpora'][lane['lane']]=dict(bytes=bytes_,owners=result['owners'],changes=result['changes'],ledger_sha256=result['ledger_sha256'])
         write_new(folder/'parity.json',summary['corpora'][lane['lane']])
     write_new(a.out/'summary.json',summary)
 

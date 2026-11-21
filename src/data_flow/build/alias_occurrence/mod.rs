@@ -72,9 +72,9 @@
 //! included), methods, hazards on a proven reference alias, `>>`, reference-bound initialisers and by-reference lambda
 //! captures). Residuals: a header macro that is not all-caps and is passed the target nested in an expression,
 //! array fields decaying inside a call argument, a callee mutating the target through a pointer or global (out of model,
-//! as for `Exact`; library `memcpy(o, ..)` writes the pointee), a typedef'd array target, GNU `asm` outputs, a copy constructor that writes its source, and the inherited X-READ extraction defect (a read
-//! recorded as a Def: an `Exact` edge from the read of `Py_None` at one initialiser to the next, present in main
-//! without any alias, now no longer doubted `sameline` where a twin collapsed the line). C and C++ produce no
+//! as for `Exact`; library `memcpy(o, ..)` writes the pointee), a typedef'd array target, GNU `asm` outputs, a copy constructor that writes its source, and retained X-READ inputs.
+//! S1a removes proved ordinary C initializer reads upstream; C++ and Java cleanup follows later,
+//! while opaque macros and deferred evaluation bundles retain their contributions. C and C++ produce no
 //! fallback anchors (alias discovery pairs plain identifiers).
 //!
 //! Slice 4c (JavaScript, TypeScript, TSX, `js.rs`): rows `S-01..S-05` and the fallback-anchor row `A-01`. A name written by `=`, a

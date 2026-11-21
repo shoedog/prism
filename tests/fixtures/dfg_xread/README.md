@@ -16,7 +16,7 @@ corpus parity, consumers) and 4 (wrong-design sensitivity) are separate.
 | 1 position rows | one row per marked token: cell key, main's span state (MEASURED), truth label (clang or the Java rule), policy lookup key; RED/GREEN/PIN/QUARANTINED are DERIVED | `positions.jsonl`, `policy.json`, `positions_expected.json`, Rust test `tests/ast/xread_positions_test.rs` | staged completed-slice obligations, future RED preservation, GREEN policy and exact root/owner PIN identity; historical modes are explicit ignored controls |
 | 2 edge goldens | the complete `dfg-stats --edges` output with bytes, per fixture, on main | `goldens/`, `tests/xread_tools/goldens.py` | any edge that moves |
 | 2 anchors | 41 hand-asserted edge assertions that cannot be re-blessed | `anchors.json` (32 rows), `anchors_issue.jsonl` (the issue's three effects, per language) | `verify_rows.py` executes the 32 row anchors; `verify_anchors.py` executes nine issue edges and checks row metadata; both live in `tests/xread_tools/` |
-| 2 edge rows | 335 marker-derived edge rows; every `expect` outside the anchors is a generated `expect_provisional` | `rows.jsonl`, `tests/xread_tools/gen_rows.py`, `tests/xread_tools/verify_rows.py` | on main every row is a measured fact; after a fix only anchors gate (`--strict-provisional` counts the rest) |
+| 2 edge rows | 335 marker-derived edge rows; every `expect` outside the anchors is a generated `expect_provisional` | `rows.jsonl`, `tests/xread_tools/gen_rows.py`, `tests/xread_tools/verify_rows.py` | all historical main rows gate. Fixed anchors and the three decision-19 EFFECT rows gate. `--strict-provisional` also gates the remaining fixed rows |
 | smoke | cache, downstream, parity, span observation | `tests/xread_tools/verify_cache.py`, `tests/xread_tools/verify_downstream.py`, `tests/xread_tools/verify_parity.py`, `span_rows.jsonl` | as before |
 
 ## Position rows, truth and policy
@@ -206,9 +206,9 @@ Old marker letter against truth label (X read with a fabricated def, N non-use, 
 
 Main span state of the token rows: exact 311, wide 45, overlap 1, none 204.
 
-### Policy (`policy.json`): 188 entries (103 owner, 85 provisional)
+### Policy (`policy.json`): 193 entries (108 owner, 85 provisional)
 
-must-define 17, must-not-define 110, keep-as-today 53, undecided 6, either 2.
+must-define 17, must-not-define 115, keep-as-today 53, undecided 6, either 2.
 
 Undecided entries (rows under them are quarantined) with the owner decision each waits for:
 
@@ -223,8 +223,8 @@ Undecided entries (rows under them are quarantined) with the owner decision each
 
 ### Layer 2: edge rows
 
-`rows.jsonl`: 335 edge rows (C 136, C++ 117, Java 82); authored tags RED 200, GREEN 77, PIN 58; kinds control 24, guard 53, missing-def 24, pin 58, x-read 176.
-32 are hand-asserted anchors (`anchors.json`, frozen), plus 9 issue-effect edge assertions (`anchors_issue.jsonl`); the other 303 carry a generated `expect_provisional`. `span_rows.jsonl`: 52 span obligations (C 26, C++ 11, Java 15); 5 of them merged into token rows (the rest are span rows).
+`rows.jsonl`: 335 edge rows (C 136, C++ 117, Java 82); active tags RED 200, GREEN 77, PIN 55, EFFECT 3; kinds control 27, guard 53, missing-def 24, pin 55, x-read 176.
+32 are hand-asserted anchors (`anchors.json`, frozen), plus 9 issue-effect edge assertions (`anchors_issue.jsonl`); the other 303 carry a generated `expect_provisional`. Decision 19 gates the 3 EFFECT rows in both states. `span_rows.jsonl`: 52 span obligations (C 26, C++ 11, Java 15); 5 of them merged into token rows (the rest are span rows).
 
 | anchor group | rows |
 |---|---|
