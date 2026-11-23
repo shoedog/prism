@@ -127,7 +127,7 @@ fn xread_s1p_all_parser_routes_preserve_legacy_multisets() {
                     let mut reconstructed = spans.clone();
                     let mut expected =
                         legacy(&p, owner, &lines, route == AssignmentSpanRoute::Query);
-                    if language == Language::C {
+                    if matches!(language, Language::C | Language::Cpp) {
                         reconstructed = got
                             .iter()
                             .filter(|c| c.disposition != "binding-write")

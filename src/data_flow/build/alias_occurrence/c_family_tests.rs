@@ -276,3 +276,19 @@ fn x_read_forms_are_unsupported() {
         "read Use survives: {uses:?}"
     );
 }
+
+#[test]
+fn cpp_xread_keeps_the_use_and_reference_store() {
+    let src = "int bar(int&);\nvoid f(int &o) {\n int &u = o;\n int n = bar(u);\n u = n;\n}";
+    let p = parse("w.cc", src, Language::Cpp);
+    let owner = p.all_functions()[0];
+    assert!(p
+        .rvalue_identifiers_on_lines(&owner, &std::collections::BTreeSet::from([4]))
+        .iter()
+        .any(|(name, line)| name == "u" && *line == 4));
+    assert!(!at(src, Language::Cpp, "bar(u)")
+        .iter()
+        .any(|s| s.starts_with("u:")));
+    assert!(is(&at(src, Language::Cpp, "&u = o"), "u", "binding-write"));
+    assert!(is(&at(src, Language::Cpp, "u = n"), "u", "storage-write"));
+}

@@ -157,6 +157,15 @@ fn rows() -> Vec<serde_json::Value> {
 #[test]
 fn cpp_prune_matrix() {
     let obligations = rows();
+    let mut receipt = std::env::var_os("PRISM_XREAD_PRUNE_ROWS").map(|path| {
+        std::io::BufWriter::new(
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)
+                .unwrap(),
+        )
+    });
     let mut failures = Vec::new();
     for (name, file, source) in matrix_inputs() {
         let language = language_of(&file);
@@ -196,6 +205,48 @@ fn cpp_prune_matrix() {
             };
             let (had, has) = (only(bo.get(&key)), only(ao.get(&key)));
             let (had, has) = (&had, &has);
+            if let Some(out) = &mut receipt {
+                use std::io::Write;
+                let select = |loc: &&crate::data_flow::VarLocation, line| {
+                    loc.line == line
+                        && loc.path.to_string() == key.0
+                        && row.get("owner").is_none_or(|o| o == loc.function.as_str())
+                };
+                let geometry = |refs: &super::FileRefs| {
+                    let location = |d: &crate::data_flow::VarLocation| {
+                        (
+                            d.function.clone(),
+                            d.function_start_line,
+                            d.start_byte,
+                            d.end_byte,
+                        )
+                    };
+                    let mut defs: Vec<_> = refs
+                        .defs
+                        .values()
+                        .flatten()
+                        .filter(|d| select(d, key.1))
+                        .map(location)
+                        .collect();
+                    let mut uses: Vec<_> = refs
+                        .uses
+                        .values()
+                        .flatten()
+                        .filter(|d| select(d, key.2))
+                        .map(location)
+                        .collect();
+                    defs.sort();
+                    uses.sort();
+                    serde_json::json!({"defs":defs,"uses":uses})
+                };
+                writeln!(
+                    out,
+                    "{}",
+                    serde_json::json!({"row":row,"before_prune":had,"after_prune":has,
+                    "frozen":geometry(&before),"active":geometry(&after)})
+                )
+                .unwrap();
+            }
             if let Some(failure) = super::c_prune_oracle_rows::judge_inline(row, had, has) {
                 failures.push(failure);
             }

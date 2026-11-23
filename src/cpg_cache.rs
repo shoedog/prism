@@ -340,7 +340,8 @@ mod stream;
 /// - v189: C/C++ rules U and D refuse an owner whose macros can change bracket structure (#829): `Off::MacroBrackets` (a spelled or reachable macro whose replacement list does not nest, a listed external block macro or its wrapper), `MacroBodySplit` (a body potential group holds a held comma or forwards a loose macro), `MacroArgSplit`/`MacroArgLoose` (the same hazards inside a potential group of the owner's own text) and `OwnerExposed` (an argument list that starts outside the owner can hold it, or a `paren_open` macro is spelled before it), so DataFlow edges of C/C++ owners that spell such macros are kept; the census digest tag is `c-macro-census-v3` with the closed facts `unbalanced`, `loose_comma`, `arg_split`, `paren_open`.
 /// - v190: C ordinary initializer reads are no longer recorded as assignment lvalue spans (#818 S1a, X-READ): a declarator's value reads leave the def-site set and the declared name gains its binding def, so C DataFlow defs, alias twins and edge labels change.
 /// - v191: #818 S1m certifies pure C macro value reads and includes purity in the census digest.
-const CACHE_VERSION: u32 = 191;
+/// - v192: C++ declaration value reads leave the def-site set and an initialized attributed name gains its binding (#818 S2). This changes cached C++ DataFlow edges and labels, including forced-C++ headers.
+const CACHE_VERSION: u32 = 192;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -873,7 +874,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 191);
+        assert_eq!(super::CACHE_VERSION, 192);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

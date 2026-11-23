@@ -73,8 +73,8 @@
 //! captures). Residuals: a header macro that is not all-caps and is passed the target nested in an expression,
 //! array fields decaying inside a call argument, a callee mutating the target through a pointer or global (out of model,
 //! as for `Exact`; library `memcpy(o, ..)` writes the pointee), a typedef'd array target, GNU `asm` outputs, a copy constructor that writes its source, and retained X-READ inputs.
-//! S1a removes proved ordinary C initializer reads upstream; C++ and Java cleanup follows later,
-//! while opaque macros and deferred evaluation bundles retain their contributions. C and C++ produce no
+//! S1a and S2 remove proved C and C++ initializer reads upstream. Java cleanup follows later.
+//! Opaque macros, deferred evaluation and C++ structured-binding carriers retain their contributions. C and C++ produce no
 //! fallback anchors (alias discovery pairs plain identifiers).
 //!
 //! Slice 4c (JavaScript, TypeScript, TSX, `js.rs`): rows `S-01..S-05` and the fallback-anchor row `A-01`. A name written by `=`, a

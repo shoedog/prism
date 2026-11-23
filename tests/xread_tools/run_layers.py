@@ -222,7 +222,13 @@ def check_l2_edge(row, base_edges, candidate_edges, source, main, errors, provis
 
 
 def l2(args):
-    route=load_routing(args.routing);args.out.mkdir(parents=True,exist_ok=False)
+    incremental = getattr(args, 'product_slice', None) == 'S2'
+    if incremental:
+        from s2_controls import staging
+        route = staging()
+    else:
+        route = load_routing(args.routing)
+    args.out.mkdir(parents=True,exist_ok=False)
     if not args.observations:
         require(all((args.base_driver,args.candidate_driver,args.arm_driver)),'three bound drivers required')
         import shutil
@@ -258,16 +264,26 @@ def l2(args):
         docs=[load(folder/k) for k in ('base','candidate','arm')]
         require(same(transport(read(folder/'catalogue.json')['files'],docs[1]),read(folder/'intervention.json')),'L2 arm policy binding')
         base_edges = lines(folder/'base'/'edges.jsonl')
-        require(multiset(lines(prior/rel if prior else golden))==multiset(base_edges),'base golden binding: '+case)
+        completed_c = incremental and rel.parts[0] == 'c'
+        if completed_c:
+            from stream_layers import same_bytes
+            from s2_controls import check_c_base
+            check_c_base(case, base_edges)
+            require(docs[0]['files'] == docs[1]['files'], 'completed C span/owner drift: '+case)
+            require(same_bytes(folder/'base'/'edges.jsonl', folder/'candidate'/'edges.jsonl'),
+                    'completed C edge bytes changed: '+case)
+        else:
+            require(multiset(lines(prior/rel if prior else golden))==multiset(base_edges),'base golden binding: '+case)
         captures[case]=lines(folder/'arm'/'edges.jsonl')
         require(multiset(captures[case])==multiset(lines(folder/'candidate'/'edges.jsonl')),'arm/candidate golden binding: '+case)
         case_effects = [e for e in effects.values()
                         if case == e['annotation']['lang'] + '/' + e['annotation']['case']]
         if case_effects:
-            historical[case] = lines(golden) if prior else base_edges
+            historical[case] = lines(golden) if (prior or completed_c) else base_edges
             if 'S1a' in route['completed']:
-                for entry in case_effects:
-                    check_removals(entry, docs[0], docs[1], already_fixed=bool(prior))
+                if not completed_c:
+                    for entry in case_effects:
+                        check_removals(entry, docs[0], docs[1], already_fixed=bool(prior))
                 fixed = fixture_root() / 'goldens-s1a' / rel
                 if multiset(lines(fixed)) != multiset(base_edges if prior else captures[case]):
                     errors.append([case, 'decision 19 fixed golden mismatch'])
@@ -445,5 +461,6 @@ def main():
     l.add_argument('--s1a-base-goldens',type=Path,help='pinned 134-fixture fold 6 control for incremental S1m comparisons')
     l.add_argument('--routing',type=Path,default=HERE/'l2_routes.json')
     l.add_argument('--observe-only',action='store_true')
+    l.add_argument('--product-slice',choices=['S2'],help='compare against the closed S1a base and require the S2 obligations')
     a=p.parse_args();{'corpus':corpus,'family-identity':family_identity,'sensitivity':sensitivity,'l2':l2}[a.mode](a)
 if __name__=='__main__':main()

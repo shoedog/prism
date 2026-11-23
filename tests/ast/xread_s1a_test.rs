@@ -194,7 +194,7 @@ fn xread_s1a_root_partial_lines_and_parser_lanes() {
         }
     }
     let cpp = ParsedFile::parse("a.h", src, Language::Cpp).unwrap();
-    assert!(cpp
+    assert!(!cpp
         .assignment_lvalue_spans_on_lines(&cpp.tree.root_node(), &(1..=9).collect())
         .iter()
         .any(|s| s.start_byte == src.find("\n o;").unwrap() + 2));

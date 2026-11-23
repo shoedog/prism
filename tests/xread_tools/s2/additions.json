@@ -1,0 +1,28 @@
+{
+  "slice": "S2",
+  "frozen_positions": 608,
+  "additional_pin": {
+    "id": "cpp/array-name-and-element-use",
+    "source": "int f(int x) { int a[] = {x}; return consume(a[0]); }",
+    "binding": {
+      "start": 19,
+      "end": 22,
+      "path": "a[]"
+    },
+    "use_start": 45,
+    "forbidden_binding": "a",
+    "routes": [
+      "Query",
+      "Manual"
+    ],
+    "test": "xread_s2_array_binding_and_element_read"
+  },
+  "f6": {
+    "conv_cast_target.cpp": "c7c6b58a96919bec9108be57a699f1a466be342282ab8fbd54268994fa35b3b4",
+    "fnptr_target.cpp": "fbbe6ddf32a912c48510b1f0952ecfba17b7a0a1866fb31ad412e45be844f31a",
+    "out_iter.cpp": "1c7e4ba2de2bfe2cf483aa752e6591518d7b8596d4fa6de833f852f1d42f01e1",
+    "ov_ctx_more.cpp": "4f1603e360339c366321eefee79fbd1e89b5c3cbd46dcee3189988c0385d6992",
+    "stored_functor.cpp": "070fa7b37caf29e99ec1e0e5112a51afc46ab51506b15248560288720103cbe3",
+    "subscript_proxy.cpp": "c00d6801931aec632b1ad4f45c83c32e6414a7c2e07b6fd851b1f1858268043a"
+  }
+}

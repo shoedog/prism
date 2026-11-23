@@ -7,6 +7,8 @@
 //! changed label sits in an owner that lost a twin Def on or between its lines, or whose `Killed`
 //! doubt names the line of a removed twin. The golden is `tests/fixtures/alias_twin_receipt_diff/
 //! diff.jsonl` (labels pinned, not only presence); `PRISM_BLESS_ALIAS_TWIN_DIFF=1` rewrites it.
+#[path = "xread_s2_receipt.rs"]
+mod xread_s2_receipt;
 use super::without_policy;
 use crate::ast::ParsedFile;
 use crate::data_flow::build::{FileRefs, Producer};
@@ -195,6 +197,15 @@ fn the_alias_twin_receipt_diff_over_the_fixture_tree_matches_the_golden() {
         files.sort();
         assert!(files.len() > 100, "fixture walk selected too little");
         let mut rows = Vec::new();
+        let mut trace = std::env::var_os("PRISM_XREAD_ALIAS_OWNERS").map(|path| {
+            std::io::BufWriter::new(
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(path)
+                    .unwrap(),
+            )
+        });
         for path in &files {
             let Ok(source) = std::fs::read_to_string(path) else {
                 continue;
@@ -206,6 +217,16 @@ fn the_alias_twin_receipt_diff_over_the_fixture_tree_matches_the_golden() {
                 .to_str()
                 .unwrap()
                 .to_owned();
+            if let Some(output) = trace.as_mut().filter(|_| language == Language::Cpp) {
+                use std::io::Write;
+                let p = ParsedFile::parse(&rel, &source, language).unwrap();
+                writeln!(
+                    output,
+                    "{}",
+                    json!({"file":rel,"owners":xread_s2_receipt::changed_owners(&p)})
+                )
+                .unwrap();
+            }
             if let Some(row) = diff_of(&rel, &source, language) {
                 rows.push(row.to_string());
             }

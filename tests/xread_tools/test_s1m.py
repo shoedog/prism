@@ -48,8 +48,12 @@ def test_common_keys_and_replay_overlay_preserve_product_sources(tmp_path, monke
         dest.write_bytes(git_bytes(o.BASE, path))
     check = o.subprocess.check_output
     def git(argv, **kw):
+        # The candidate is the live checkout, past the pinned pre-slice revision once S1m
+        # is committed; only the overlay construction is under test here.
+        if argv[1] == 'rev-parse':
+            return o.BASE
         if kw.get('cwd') == base:
-            return o.BASE if argv[1] == 'rev-parse' else b''
+            return b''
         return check(argv, **kw)
     monkeypatch.setattr(o.subprocess, 'check_output', git)
     generated = []

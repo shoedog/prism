@@ -3,7 +3,8 @@ use super::*;
 use crate::queries::{get_query, QueryKind};
 use tree_sitter::StreamingIterator;
 
-struct Collector<'request, 'file, 'tree> {
+struct Collector<'request, 'file, 'tree, F> {
+    inspect: F,
     request: &'request Request<'file, 'tree>,
     spans: Vec<PathSpan>,
     contributions: Vec<AssignmentSpanContribution>,
@@ -12,7 +13,7 @@ struct Collector<'request, 'file, 'tree> {
     discovery: usize,
 }
 
-impl Collector<'_, '_, '_> {
+impl<F: FnMut(Node<'_>, &[PathSpan])> Collector<'_, '_, '_, F> {
     fn emit(
         &mut self,
         emitter: &'static str,
@@ -21,8 +22,10 @@ impl Collector<'_, '_, '_> {
     ) {
         let start = self.spans.len();
         emit(&mut self.spans);
+        (self.inspect)(node, &self.spans[start..]);
         if self.observe && start < self.spans.len() {
-            let macro_calls = if self.dispatch == DefSiteDispatch::C {
+            let macro_calls = if matches!(self.dispatch, DefSiteDispatch::C | DefSiteDispatch::Cpp)
+            {
                 Vec::new()
             } else {
                 context::macro_calls(self.request, node)
@@ -68,10 +71,24 @@ pub(super) fn collect(
     dispatch: DefSiteDispatch,
     observe: bool,
 ) -> (Vec<PathSpan>, Vec<AssignmentSpanContribution>) {
+    let (mut spans, records) = discover(request, dispatch, observe, |_, _| {});
+    spans.sort_by_key(|s| (s.line, s.start_byte, s.end_byte));
+    (spans, records)
+}
+
+// Inspect the emitting capture before equal spans from independent walks are sorted.
+// Spans are in discovery order; observation records retain their public sorted order.
+pub(super) fn discover(
+    request: &Request<'_, '_>,
+    dispatch: DefSiteDispatch,
+    observe: bool,
+    inspect: impl FnMut(Node<'_>, &[PathSpan]),
+) -> (Vec<PathSpan>, Vec<AssignmentSpanContribution>) {
     let p = request.file;
     let owner = request.owner;
     let lines = request.lines;
     let mut c = Collector {
+        inspect,
         request,
         spans: Vec::new(),
         contributions: Vec::new(),
@@ -111,7 +128,6 @@ pub(super) fn collect(
     } else {
         c.manual(owner);
     }
-    c.spans.sort_by_key(|s| (s.line, s.start_byte, s.end_byte));
     c.contributions
         .sort_by_key(|c| (c.span.line, c.span.start_byte, c.span.end_byte));
     (c.spans, c.contributions)

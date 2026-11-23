@@ -23,7 +23,8 @@ pub(super) fn validate_allocation(doc: &Value) -> bool {
             == [
                 ("S1a", 76),
                 ("S1m", 2),
-                ("S2", 71),
+                ("S2", 67),
+                ("DEFERRED-818-REF", 4),
                 ("S3a", 16),
                 ("S3b", 53),
                 ("S4a", 13),
@@ -40,8 +41,8 @@ pub(super) fn validate_lock(name: &str, raw: &[u8]) -> Result<Value, String> {
     use sha2::{Digest, Sha256};
     let digest = match name {
         "slice_allocation.json" => {
-            // Decision 18: S1a 76 + S1m 2; original 249 IDs preserved.
-            Some("697b734094126bc7f0b3a03747a1dfe3bcf7f7172e5a46fd94a7e1ca5b783293")
+            // Decisions 18 and 20. The 249 IDs include four deferred reference operands.
+            Some("65915c0750c55fd7b9d650ad1b9c15d7c8f03e159b05180d41d3f7addff0affb")
         }
         // S1p fold 2: owner-line observation correction; see baseline provenance.
         "positions_baseline.json" => {
@@ -82,9 +83,10 @@ fn xread_positions_s0b_final_closure_when_complete() {
         .unwrap()
         .values()
         .map(s)
+        .filter(|slice| *slice != "DEFERRED-818-REF")
         .collect();
     if completed == all {
-        // In this state normal mode has no future REDs and uses the identical policy path.
+        // Test all 249 when the delivery slices finish. The four deferred REDs still gate closure.
         run(true);
     }
 }
@@ -93,7 +95,12 @@ pub(super) fn run(final_mode: bool) {
     let base = lock("positions_baseline.json");
     let manifest = lock("completed_slices.json");
     let allocation = lock("slice_allocation.json");
-    let completed = manifest["completed"].as_array().unwrap();
+    // Require the candidate rows while its native admission receipts are pending.
+    let mut completed = manifest["completed"].as_array().unwrap().clone();
+    if let Some(required) = manifest.get("required_before_admission") {
+        completed.extend(required.as_array().unwrap().iter().cloned());
+    }
+    assert!(!completed.iter().any(|s| s == "DEFERRED-818-REF"));
     let policy = Policy::load();
     let rows = positions();
     let ids: BTreeSet<_> = rows.iter().map(|r| s(&r["id"])).collect();

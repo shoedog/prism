@@ -19,6 +19,8 @@
           ],
           "witnesses": [
             "data_flow::build::alias_occurrence::c_family_tests::x_read_forms_are_unsupported",
+            "data_flow::build::alias_occurrence::c_family_tests::cpp_xread_keeps_the_use_and_reference_store",
+            "data_flow::build::alias_occurrence::survey_guard_tests::cpp_reference_binding_preserves_w020_kill",
             "data_flow::build::alias_occurrence::java_tests::read_positions_are_never_binding_writes"
           ],
           "negative_controls": [

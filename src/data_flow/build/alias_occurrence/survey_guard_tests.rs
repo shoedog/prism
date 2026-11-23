@@ -361,3 +361,14 @@ fn ts_twin_keeps_the_real_kill_of_a_write_through_the_alias_off_exact() {
         [EXACT]
     );
 }
+
+#[test]
+fn cpp_reference_binding_preserves_w020_kill() {
+    let file = "w20_reference_binding.cpp";
+    let src = include_str!("../../../../tests/fixtures/dfg_xread/cpp/w20_reference_binding.cpp");
+    assert_eq!(
+        label(file, Language::Cpp, src, "o@1->o@5"),
+        ["NameOnly(Killed { kill_line: 2 })"]
+    );
+    assert_eq!(label(file, Language::Cpp, src, "r@2->r@4"), [EXACT]);
+}

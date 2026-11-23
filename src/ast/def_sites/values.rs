@@ -27,15 +27,21 @@ fn callee(mut node: Node<'_>) -> Option<Node<'_>> {
     (node.kind() == "identifier").then_some(node)
 }
 
-fn opaque(request: &Request<'_, '_>, node: Node<'_>, clean: bool) -> Option<bool> {
-    let name = if node.kind() == "call_expression" {
+fn invoked_name(node: Node<'_>) -> Option<Node<'_>> {
+    if node.kind() == "call_expression" {
         node.child_by_field_name("function").and_then(callee)
     } else if node.kind() == "function_declarator" {
         node.child_by_field_name("declarator").and_then(callee)
     } else {
         (node.kind() == "identifier").then_some(node)
-    };
-    let facts = request.census.get(request.file.node_text(&name?))?;
+    }
+}
+
+/// C: `Some(true)` for an uncertified in-repo macro, `Some(false)` for a certified pure one (#818 S1m).
+fn opaque(request: &Request<'_, '_>, node: Node<'_>, clean: bool) -> Option<bool> {
+    let facts = request
+        .census
+        .get(request.file.node_text(&invoked_name(node)?))?;
     Some(!context::certified(
         request,
         facts,
@@ -43,7 +49,12 @@ fn opaque(request: &Request<'_, '_>, node: Node<'_>, clean: bool) -> Option<bool
     ))
 }
 
-fn evaluation(request: &Request<'_, '_>, node: Node<'_>) -> bool {
+/// C++: any in-repo macro invocation is an opaque boundary (#818 S2; no purity certification).
+pub(super) fn names_macro(request: &Request<'_, '_>, node: Node<'_>) -> bool {
+    invoked_name(node).is_some_and(|n| request.census.get(request.file.node_text(&n)).is_some())
+}
+
+pub(super) fn evaluation(request: &Request<'_, '_>, node: Node<'_>) -> bool {
     matches!(
         node.kind(),
         "sizeof_expression" | "alignof_expression" | "typeof_specifier" | "generic_expression"
@@ -100,16 +111,21 @@ pub(super) fn classify(
 
 pub(super) fn calls(
     request: &Request<'_, '_>,
-    mut node: Option<Node<'_>>,
+    node: Option<Node<'_>>,
 ) -> Vec<(String, LegacyMacroStatus)> {
-    while let Some(n) = node {
+    node.and_then(call_context)
+        .map(|n| context::macro_calls(request, n))
+        .unwrap_or_default()
+}
+
+pub(super) fn call_context(mut n: Node<'_>) -> Option<Node<'_>> {
+    loop {
         if matches!(
             n.kind(),
             "init_declarator" | "declaration" | "assignment_expression"
         ) {
-            return context::macro_calls(request, n);
+            return Some(n);
         }
-        node = n.parent();
+        n = n.parent()?;
     }
-    Vec::new()
 }
