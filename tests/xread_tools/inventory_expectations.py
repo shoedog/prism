@@ -121,7 +121,10 @@ def enumerate_inventory(baseline_head):
             if p.name == 'diff.jsonl' and Path(row['file']).suffix in ('.c','.cc','.cpp','.h'):
                 owner, after = 'S1a/S2', 'Candidate per-row semantic attribution; S0a retains original bytes and records population separately.'
             if p.name == 'positions.jsonl':
-                after = 'Retain historical row unchanged. Candidate: '+('assigned post-fix obligation' if key in allocations else 'GREEN/PIN preservation')
+                if owner == 'DEFERRED-818-REF':
+                    after = 'Retain historical row unchanged. Decision 20: preserve the reference initializer at main; deferred RED'
+                else:
+                    after = 'Retain historical row unchanged. Candidate: '+('assigned post-fix obligation' if key in allocations else 'GREEN/PIN preservation')
             if p.name == 'positions_manual.jsonl':
                 key = {k:row.get(k) for k in ('id','fixture','line','tok','nth','start','end')}
             if '/mcp/golden/' in str(p):

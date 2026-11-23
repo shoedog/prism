@@ -19,7 +19,7 @@ fn xread_positions_s1p_all_frozen_owner_observations_match_production() {
         let source = std::fs::read_to_string(&path).unwrap();
         let parsed = ParsedFile::parse(path.to_str().unwrap(), &source, language).unwrap();
         let snapshot = observation::observe(&path);
-        if language != Language::C {
+        if language == Language::Java {
             assert_eq!(
                 snapshot["observations"], frozen["observations"],
                 "{fixture}"

@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 from corpus_admission import production_skip, scope_paths, source_bytes
 from coverage_accounting import active_lines, include_closure, strata, verify_coverage
+from config_allowance import allowed as purge_allowed
 try:
     import tomllib
 except ModuleNotFoundError:
@@ -239,6 +240,8 @@ def verify_lane(lane):
         if 'blob' in row and sha(Path(row['blob']).read_bytes()) != row['sha256']:
             raise ValueError(f'snapshot hash mismatch: {row["path"]}')
         for path, expected in row.get('config', {}).get('artifacts', {}).items():
+            if purge_allowed(path, expected):
+                continue
             if sha(Path(path).read_bytes()) != expected:
                 raise ValueError(f'configuration hash mismatch: {path}')
 

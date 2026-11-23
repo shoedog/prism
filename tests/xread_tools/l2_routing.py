@@ -18,6 +18,7 @@ def validate_routing(route, completed):
     effects = load_effects(data)
     allocation = load_lock('slice_allocation.json')['allocations']
     owners = load_lock('l2_allocation.json')
+    if 'DEFERRED-818-REF' in completed: raise ValueError('decision 20 deferred positions cannot be admitted as a slice')
     if route['completed'] != completed: raise ValueError('routing/completed-slice mismatch')
     for key, filename in [('rows', 'rows.jsonl'), ('spans', 'span_rows.jsonl'), ('issues', 'anchors_issue.jsonl')]:
         rows = list(map(json.loads, (data / filename).read_text().splitlines()))

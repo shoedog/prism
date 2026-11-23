@@ -105,7 +105,7 @@ def test_old_new_parity_keeps_bytes_and_enumerates_files(tmp_path, fault):
 def test_alias_migration_is_complete_and_preserves_other_languages():
     root = HERE.parents[1] / 'tests/fixtures/alias_twin_receipt_diff'
     old_raw = (root / 'pre-s1a.jsonl').read_bytes()
-    new_raw = (root / 'diff.jsonl').read_bytes()
+    new_raw = (root / 'pre-s2.jsonl').read_bytes()
     assert sha(old_raw) == 'cd04452e74d23f7f53450ad3f29decfbc6cd04f7bd530f191596f5cb6ce4cfde'
     assert sha(new_raw) == '1cba8560c2391c635345c336e6c0c010eba7b20ef40285caec33400da421af47'
     old, new = ({r['file']:r for r in map(json.loads, raw.splitlines())} for raw in (old_raw,new_raw))

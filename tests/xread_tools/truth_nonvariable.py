@@ -32,6 +32,23 @@ def classify_token(token, text):
     return None
 
 
+def namespace_scope_operator(src, rows, index):
+    token = rows[index]
+    if (token['cursor_kind'] != 'NamespaceRef' or token['reference_kind'] != 'Namespace'
+            or token['token_kind'] != 2 or token['cursor_offset'] != token['start'] or token['macro']):
+        return None
+    # A using-directive or alias RHS can have exactly the same cursor pair.
+    # Require the next non-comment clang token to be an original scope operator.
+    index += 1
+    while index < len(rows) and rows[index]['token_kind'] == 4:  # CXToken_Comment
+        index += 1
+    if index < len(rows):
+        op = rows[index]
+        if op['token_kind'] == 0 and not op['macro'] and src[op['start']:op['end']] == b'::':
+            return [op['start'], op['end']]
+    return None
+
+
 def supplement(src, path, tu, argv, cwd, compiler, tree, mapped, existing):
     rows, receipt = annotated_tokens(path, tu, argv, cwd, compiler, len(src))
     # Existing variable truth (even NONVAR parameter/no-init roles) wins. Also
@@ -50,7 +67,8 @@ def supplement(src, path, tu, argv, cwd, compiler, tree, mapped, existing):
         for ch in n.get('inner', []) + n.get('array_filler', []): visit(ch)
     visit(tree)
     result = []
-    for token in rows:
+    cpp = argv[1:3] == ['-x', 'c++']
+    for index, token in enumerate(rows):
         a, b = token['start'], token['end']
         if (a, b) not in mapped: continue
         i = bisect_left(starts, b) - 1
@@ -64,4 +82,9 @@ def supplement(src, path, tu, argv, cwd, compiler, tree, mapped, existing):
         if label:
             result.append(dict(start=a, end=b, text=text, label='NONVAR_' + label,
                 role='positive-nonvariable', basis='clang:token+cursor', evidence=token))
+        elif cpp:
+            operator = namespace_scope_operator(src, rows, index)
+            if operator:
+                result.append(dict(start=a, end=b, text=text, label='NONVAR', role='other-name',
+                    basis='clang:namespace-qualifier', evidence=dict(token, scope_operator=operator)))
     return result, receipt

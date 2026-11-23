@@ -7,14 +7,14 @@ from pathlib import Path
 import subprocess
 
 from corpus_manifest import REPO, HERE, sha, tomllib, write_new
-from observer_overlay import arm_foundation, git_bytes, S1P
+from observer_overlay import arm_foundation, git_bytes, s2_arm, S1P
 
 
 RELEASE_PROFILE = dict(name='release', opt_level='3', debug_assertions=False, overflow_checks=False, test=False)
 RELEASE_FLAGS = ['-C', 'opt-level=3', '-C', 'debug-assertions=off', '-C', 'overflow-checks=off']
 
 
-def build(cargo_json, out, repo=None, *, arm_bridge=False, legacy_observer=False):
+def build(cargo_json, out, repo=None, *, arm_bridge=False, legacy_observer=False, s2_bridge=False):
     repo = Path(repo or REPO).resolve()
     out.mkdir(parents=True, exist_ok=False)
     overlay = out / 'source'
@@ -29,9 +29,11 @@ def build(cargo_json, out, repo=None, *, arm_bridge=False, legacy_observer=False
             (source / p.name).symlink_to(p, target_is_directory=p.is_dir())
     loader = (repo / 'src/repo_loader.rs').read_bytes() + b'\n' + (HERE / 'selective_loader.rs').read_bytes()
     (source / 'repo_loader.rs').write_bytes(loader)
-    if arm_bridge and legacy_observer:
+    if sum([arm_bridge, legacy_observer, s2_bridge]) > 1:
         raise ValueError('legacy parity control cannot use an arm bridge')
     bridge = arm_foundation(repo, overlay) if arm_bridge else None
+    if s2_bridge:
+        bridge = s2_arm(repo, overlay)
     # Snapshot the observation sources, rather than compiling mutable checkout paths.
     driver_source = out / 'driver-source'
     driver_source.mkdir()
@@ -111,9 +113,10 @@ if __name__ == '__main__':
     source.add_argument('--cargo-json',type=Path)
     source.add_argument('--test-binary',type=Path,help='build-inputs.json receipt to relink with --test')
     parser.add_argument('--repo',type=Path,default=REPO)
+    parser.add_argument('--s2-arm',action='store_true',help='install the pinned survey intervention in a scratch observer on 6cbea184')
     parser.add_argument('--arm-foundation',action='store_true',help='scratch S1p API bridge on the pinned survey descendant; never modify the arm checkout')
     parser.add_argument('--legacy-observer',action='store_true',help='immutable 878bda79 old observation code, only for old/new parity')
     parser.add_argument('--out', type=Path, required=True)
     args = parser.parse_args()
     if args.test_binary:test_binary(args.test_binary,args.out)
-    else:build(args.cargo_json,args.out,args.repo,arm_bridge=args.arm_foundation,legacy_observer=args.legacy_observer)
+    else:build(args.cargo_json,args.out,args.repo,arm_bridge=args.arm_foundation,legacy_observer=args.legacy_observer,s2_bridge=args.s2_arm)

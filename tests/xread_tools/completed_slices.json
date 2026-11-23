@@ -19,6 +19,12 @@
   "completed": [
     "S1a"
   ],
-  "description": "76 S1a L1 obligations admitted by native receipts; S1m and product closeout gates remain pending.",
+  "deferred": {
+    "DEFERRED-818-REF": 4
+  },
+  "description": "76 S1a REDs admitted; 67 S2 outcomes required before admission; 102 future slice REDs and 4 decision-20 deferrals. Final gate: 249 REDs.",
+  "required_before_admission": [
+    "S2"
+  ],
   "schema": 1
 }

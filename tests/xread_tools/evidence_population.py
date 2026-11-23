@@ -26,8 +26,10 @@ LANES={'redis','cpython','leveldb','leveldb_hpp_only','googletest','guava','vite
 def span(s):return {k:s[k] for k in ('start','end','line','path')}
 
 
-def occurrences(before,after,trace):
-    """Exact S1a rule vocabulary; preserve all unchanged/Unresolved occurrences."""
+def occurrences(before,after,trace,product_slice="S1a"):
+    """Reconcile trace output against the actual pre-slice producer."""
+    language = {"S1a": "C", "S2": "Cpp"}[product_slice]
+    removal_rule = {"C": "c-value", "Cpp": "cpp-value"}[language]
     b,c=owners(dict(files=[before])),owners(dict(files=[after]))
     require(b.keys()==c.keys(),'trace owner/census drift')
     indexed={}
@@ -39,6 +41,10 @@ def occurrences(before,after,trace):
         t=indexed[encoded(o['key']['owner'])];emitted=t['emitted'];removed=t['removed']
         retained=[r for r in emitted if r['rule']=='legacy']
         gains=[r for r in emitted if r['rule']!='legacy']
+        if product_slice == 'S2' and o['key']['language'] == 'C':
+            # The trace includes historical S1a deletions and gains. Incremental
+            # S2 begins at S1a's emitted multiset, independently checked below.
+            retained, removed, gains = emitted, [], []
         count=lambda rs:Counter(encoded(span(r['span'])) for r in rs)
         require(count(retained+removed)==Counter(encoded(span(s)) for s in o['spans']),'trace baseline reconciliation')
         require(count(emitted)==Counter(encoded(span(s)) for s in c[k]['spans']),'trace candidate reconciliation')
@@ -48,8 +54,8 @@ def occurrences(before,after,trace):
         for records,kind in ((retained,'frozen'),(removed,'removal'),(gains,'gain')):
             for r in records:
                 if kind!='frozen':
-                    require(o['key']['language']=='C','S1a changed a foreign parser')
-                    require((r['rule'],r['version'])==('c-value' if kind=='removal' else 'declaration',1),'unsupported S1a trace rule')
+                    require(o['key']['language']==language,product_slice+' changed a foreign parser')
+                    require((r['rule'],r['version'])==(removal_rule if kind=='removal' else 'declaration',1),'unsupported trace rule')
                     require(r['disposition']==('read-or-nonvariable' if kind=='removal' else 'binding-write'),'unresolved/PIN change')
                 family=r['rule'] if kind!='frozen' else {'Cpp':'cpp-value','Java':'java-value'}.get(o['key']['language'],'c-value')
                 s=span(r['span']);sig=encoded(s);counter=gain_duplicates if kind=='gain' else duplicates
@@ -86,7 +92,7 @@ def expanded_lane(lane,files,coverage,fixture=False):
     return result,coverage
 
 
-def prepare(manifest,coverage_root,captures,traces,fixtures,out):
+def prepare(manifest,coverage_root,captures,traces,fixtures,out,product_slice="S1a"):
     frame=read(manifest);require({l['lane'] for l in frame['lanes']}==LANES and len(frame['lanes'])==13,'campaign requires all 13 lanes')
     fixture_frame=read(fixtures/'fixtures.lock.json')
     require(len(fixture_frame['lanes'])==134,'campaign requires all 134 L2 fixtures')
@@ -117,7 +123,7 @@ def prepare(manifest,coverage_root,captures,traces,fixtures,out):
             require(set(by_file)=={f['path'] for f in before if f['owners']},'extra/missing trace file')
             for b,c in zip(before,after):
                 require({k:v for k,v in b.items() if k not in ('owners','owner')}=={k:v for k,v in c.items() if k not in ('owners','owner')},'capture semantic input drift')
-                all_rows.extend(occurrences(b,c,by_file.get(b['path'],[])))
+                all_rows.extend(occurrences(b,c,by_file.get(b['path'],[]),product_slice))
                 baseline.write(encoded(b)+'\n')
             expanded,cov=expanded_lane(lane,before,cov,fixture)
             lanes.append(expanded);write_new(out/'coverage'/(name+'.json'),cov)
@@ -126,7 +132,7 @@ def prepare(manifest,coverage_root,captures,traces,fixtures,out):
                 original_frame=lane['sha256'],certification_frame=expanded['sha256'],scope=invocation['mode'])
     write_new(out/'frame.json',dict(schema=1,lanes=lanes))
     write_new(out/'occurrences.json',all_rows)
-    write_new(out/'population.json',dict(acceptance=False,lanes=bindings,corpus_lanes=13,fixtures=134,
+    write_new(out/'population.json',dict(acceptance=False,product_slice=product_slice,lanes=bindings,corpus_lanes=13,fixtures=134,
         occurrences=len(all_rows),changed=sum(r['before']!=r['after'] for r in all_rows)))
 
 
@@ -173,10 +179,11 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);s=p.add_subparsers(dest='mode',required=True)
     a=s.add_parser('prepare')
     for flag in ('manifest','coverage','captures','traces','fixtures','out'):a.add_argument('--'+flag,type=Path,required=True)
+    a.add_argument('--product-slice',choices=('S1a','S2'),default='S1a')
     b=s.add_parser('distribute')
     for flag in ('population','certificates','out'):b.add_argument('--'+flag,type=Path,required=True)
     a=p.parse_args()
-    if a.mode=='prepare':prepare(a.manifest,a.coverage,a.captures,a.traces,a.fixtures,a.out)
+    if a.mode=='prepare':prepare(a.manifest,a.coverage,a.captures,a.traces,a.fixtures,a.out,a.product_slice)
     else:distribute(a.population,a.certificates,a.out)
 
 

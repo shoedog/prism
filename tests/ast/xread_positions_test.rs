@@ -16,6 +16,8 @@ mod s0b_regressions;
 mod s1a;
 #[path = "xread_s1p_owner_test.rs"]
 mod s1p_owner;
+#[path = "xread_s2_test.rs"]
+mod s2;
 #[path = "xread_staging.rs"]
 mod staging;
 use prism::ast::ParsedFile;

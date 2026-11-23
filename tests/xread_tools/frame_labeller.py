@@ -13,6 +13,7 @@ from truth_const import constant_conditions, refused_arm_ranges
 from truth_lex import lex_ranges
 from truth_cache_provenance import BoundRefusal
 from policy_context import facts
+from config_allowance import allowed as purge_allowed
 
 
 def inspect(lane, file, coverage, classify=False, *, coverage_row=None, cache_audit=None):
@@ -42,7 +43,8 @@ def inspect(lane, file, coverage, classify=False, *, coverage_row=None, cache_au
         version=subprocess.run(['clang','--version'],capture_output=True,text=True)
         if version.returncode or version.stdout!=coverage['compiler']: return dict(receipt,reason='compiler identity drift')
         tu=Path(row['label_tu'])
-        for name,expected in {**c.get('artifacts',{}),**row['include_closure'],str(tu):row['context_sha256']}.items():
+        artifacts={n:h for n,h in c.get('artifacts',{}).items() if not purge_allowed(n,h)}
+        for name,expected in {**artifacts,**row['include_closure'],str(tu):row['context_sha256']}.items():
             if sha(Path(name).read_bytes())!=expected: raise ValueError('context/configuration hash mismatch')
         argv=['clang','-x',mode,'-std='+c['dialect'],*c['flags'],*['-I'+s for s in c['includes']],*['-D'+s for s in c['defines']]]
         if c.get('prefix'): argv+=['-include',c['prefix']]

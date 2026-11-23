@@ -108,7 +108,7 @@
     "cpp/p29_direct_init@494": "S2",
     "cpp/p30_lambda_forms@351": "S2",
     "cpp/p30_lambda_forms@367": "S2",
-    "cpp/s01_expressions@1145": "S2",
+    "cpp/s01_expressions@1145": "DEFERRED-818-REF",
     "cpp/s01_expressions@1659": "S2",
     "cpp/s01_expressions@1888": "S2",
     "cpp/s01_expressions@2074-2085": "S2",
@@ -152,7 +152,7 @@
     "cpp/t07_forms@482": "S2",
     "cpp/t07_forms@57": "S2",
     "cpp/t07_forms@789": "S2",
-    "cpp/t08_scope@103-104": "S2",
+    "cpp/t08_scope@103-104": "DEFERRED-818-REF",
     "cpp/t08_scope@1389": "S4b",
     "cpp/t08_scope@184": "S2",
     "cpp/t08_scope@691": "S2",
@@ -162,8 +162,8 @@
     "cpp/t10_prune@56": "S2",
     "cpp/w19_move_construct@167": "S2",
     "cpp/w20_reference_binding@109": "S2",
-    "cpp/w20_reference_binding@62": "S2",
-    "cpp/w21_pointer_reference@61": "S2",
+    "cpp/w20_reference_binding@62": "DEFERRED-818-REF",
+    "cpp/w21_pointer_reference@61": "DEFERRED-818-REF",
     "cpp/w22_decltype_auto_reference@62": "S2",
     "cpp/w23_later_declarator_twin@72": "S2",
     "cpp/w24_for_init_twin@55": "S2",
@@ -256,7 +256,24 @@
     "S1m": {"after": "S1a", "rows": 2, "scope": "Bounded pure-macro certificate; complete census and every definition pure. Not implemented by S1a."},
     "final_RED_total": 249
   },
+  "amendment_v2": {
+    "version": 2,
+    "authority": "DECISIONS.md decision 20 (owner 2026-11-21)",
+    "prior_sha256": "697b734094126bc7f0b3a03747a1dfe3bcf7f7172e5a46fd94a7e1ca5b783293",
+    "from_slice": "S2",
+    "to_bucket": "DEFERRED-818-REF",
+    "positions": [
+      "cpp/s01_expressions@1145",
+      "cpp/t08_scope@103-104",
+      "cpp/w20_reference_binding@62",
+      "cpp/w21_pointer_reference@61"
+    ],
+    "reason": "Keep reference-binding initializer contributions until C++ reference twins kill in reaching definitions.",
+    "slice_RED_total": 245,
+    "deferred_RED_total": 4,
+    "final_RED_total": 249
+  },
   "plan_id": "evidence:x-read-818/test-design/fix-design/PLAN.md",
   "plan_sha256": "25cf28b5bcee33e4a06a973d9be246ef7f4b9861bcd2c2f466a201d598f7e379",
-  "schema_version": 1
+  "schema_version": 2
 }
