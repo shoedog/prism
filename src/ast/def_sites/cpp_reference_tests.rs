@@ -90,3 +90,65 @@ fn xread_s2_reference_init_capture_keeps_name_and_initializer() {
         probe(&src, "return g", &["return", "g"], &[]);
     }
 }
+
+#[test]
+fn xread_s2_decision21_macro_typed_declarations_keep_their_initializer() {
+    // An in-repo macro in the type position may expand to a reference type.
+    for src in [
+        "#define REF int&\nvoid f(int src) { REF r = src; r = 5; }",
+        "#define REF int&\nvoid f(int src) { const REF r = src; }",
+        "#define T1 int\nvoid f(int src) { std::vector<T1> v = src; }",
+    ] {
+        probe(src, "src;", &["src"], &["src"]);
+    }
+    probe(
+        "#define REF int&\nvoid f(int src) { REF r{src}; }",
+        "{src}",
+        &["src"],
+        &["src"],
+    );
+    probe(
+        "#define REF int&\nvoid f(int src, int bb) { REF r = src, q = bb; }",
+        "src, q = bb",
+        &["src", "q"],
+        &["src", "q"],
+    );
+    // Review r2 S1: a condition declaration and a field default member
+    // initializer. 6cbea184 records no def in either, so nothing is retained
+    // and S2 must not add one.
+    probe(
+        "#define REF int&\nvoid f(int src) { if (REF r = src) {} }",
+        "= src)",
+        &[],
+        &[],
+    );
+    probe(
+        "#define REF int&\nstruct S { int src; REF r = src; };",
+        "src; }",
+        &[],
+        &[],
+    );
+}
+
+#[test]
+fn xread_s2_decision21_deduced_and_aliased_types_stay_out_of_model() {
+    // Disclosed until #842: only a macro-named type is retained.
+    probe(
+        "using R = int&; void f(int src) { R r = src; }",
+        "src;",
+        &["src"],
+        &[],
+    );
+    probe(
+        "void f(int src) { decltype(auto) r = (src); }",
+        "(src)",
+        &["src"],
+        &[],
+    );
+    probe(
+        "#define K 3\nvoid f(int src) { int n = src + K; }",
+        "src +",
+        &["src"],
+        &[],
+    );
+}
