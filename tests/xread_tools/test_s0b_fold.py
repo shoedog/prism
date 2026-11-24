@@ -73,7 +73,7 @@ def test_fold_baseline_hash(mutation):
 
 
 @pytest.mark.parametrize('key,id', [('rows','P01'),('rows','P01B'),('rows','W054B'),
-                                  ('rows','P15'),('spans','P35S'),('issues','I-JAVA-1')])
+                                  ('rows','P17'),('spans','P35S'),('issues','I-JAVA-1')])
 def test_fold_routing_rejects_unauthorized_fixed(key,id,tmp_path):
     route = json.loads((HERE/'l2_routes.json').read_text())
     route[key][id]='fixed'

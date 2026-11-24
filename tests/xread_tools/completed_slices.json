@@ -16,16 +16,52 @@
     },
     "snapshot": "ce61764940ed724544a6e7266f6e8c2ad252841c9bc6fa285af20c69d01388ac"
   },
+  "admission_s2": {
+    "campaign": "attempt-f5",
+    "candidate": "85615dc98",
+    "receipts": {
+      "alias.out": "a31b415ec09d4b2c59bf2f75881984413658a253277b1797580138d884e24f99",
+      "ast.out": "c0446b8644572bb9b199445f50f6bb270483e97fb40d6885889d014d30ef215a",
+      "certify.out": "e2df0c3e6ec63b0dbe80db070189a0969961e47aa70131e0fb5523e0f89bd5c4",
+      "consumers.out": "f141765877f5c820d0b3362ceed85750122253defa156129b0986b8aabd890ad",
+      "integration.out": "39e18b3b798310d749a22e00beaf21fcc1dd3a85a84325525beccc1b2029aa30",
+      "l2.out": "7a1fdabb3f278b512b440e5ae3357500137783d66ff65c1f559191e0fa4ff51c",
+      "l3-black.out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "l3-caddy.out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "l3-cockroach_java.out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "l3-cpython.out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "l3-excalidraw-js.out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "l3-excalidraw-ts.out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "l3-googletest.out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "l3-guava.out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "l3-leveldb.out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "l3-leveldb_hpp_only.out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "l3-redis.out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "l3-ripgrep.out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "l3-vitess_java.out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "lang_cpp.out": "7930a5678cdc10fd637fd612aed20e614cc9a1c021dfd8a0be0169008ed32565",
+      "lib.out": "0bb418c1d2b8f09dc2877b9640897cbe2b52ad2af94e98ff75c3c2682e1a72b2",
+      "lock.out": "b3743e34d43f8d22267a0a24c6e2f63ef90975224fdb41e6fa62f21a0df84a62",
+      "parity.out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "positions.out": "36112d12d2ed107eff6161378e382a1c800b50d0eb4271e9997f7fbc873a9c9a",
+      "prune.out": "5f2bddfee44e7b70bfe268f3dddc92f4748ff4e1ce600d013b7860fd45c5f8ab",
+      "python.out": "1507476d36a6abced4f4c4bdc137cddb342df37769fa76a14e58315096b97fe6",
+      "red.out": "91bec2cd7186c38e417143a76758b5060bd8a3d5701566667ecfb514de4ad1ec",
+      "replay.out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "tier.out": "2131a77ede7512535b5e38363e2074fdbd2c0298970ec7760789156f45a286b2",
+      "wrong-designs.out": "2cf1eee7037e24639838f49fab976250819113f36e6754073756fdb14b1e09ae"
+    },
+    "stage_logs": "/private/tmp/xread-s2/attempt-f5-stages (mirrored to ~/prism-evidence/x-read-818/tmp-mirror)"
+  },
   "completed": [
     "S1a",
-    "S1m"
+    "S1m",
+    "S2"
   ],
   "deferred": {
     "DEFERRED-818-REF": 4
   },
-  "description": "76 S1a and 2 S1m REDs admitted; 67 S2 outcomes required before admission; 100 future slice REDs and 4 decision-20 deferrals. Final gate: 249 REDs. The recorded admission receipts cover S1a.",
-  "required_before_admission": [
-    "S2"
-  ],
+  "description": "76 S1a, 2 S1m and 67 S2 REDs admitted; 100 future slice REDs and 4 decision-20 deferrals. Final gate: 249 REDs. The recorded admission receipts cover S1a; admission_s2 records the S2 attempt-f5 stage logs.",
+  "required_before_admission": [],
   "schema": 1
 }
