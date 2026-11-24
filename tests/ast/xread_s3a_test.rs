@@ -1,4 +1,4 @@
-//! Same test overlay on 2fff9987 and the S3a candidate. Accumulate all failing IDs.
+//! Same test overlay on the S3a base (3539d59a) and the S3a candidate. Accumulate all failing IDs.
 use super::*;
 use prism::ast::AssignmentSpanRoute as Route;
 use prism::call_graph::c::macro_census::CMacroCensus;

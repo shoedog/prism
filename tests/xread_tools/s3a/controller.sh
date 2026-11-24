@@ -9,7 +9,7 @@ attempt=${S3A_ATTEMPT:?set a fresh S3A_ATTEMPT}
 [[ "$attempt" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ && "$attempt" != base ]]
 R="$scratch/$attempt"
 B="$scratch/base"
-revision=2fff998717a70fb9038236da03c52ee0c7fe8251
+revision=3539d59a0bf263a4f9716a363bcff6eb759e034e
 test "$(git rev-parse HEAD)" = "$revision"
 test "$(git branch --show-current)" = fix/818-x-read-s3a
 export TMPDIR="$R/tmp" PYTHONDONTWRITEBYTECODE=1 CARGO_NET_OFFLINE=true

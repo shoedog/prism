@@ -14,7 +14,7 @@ from sample_lock_guard import check_digest, spooled_lock
 from stream_json import events
 from stream_layers import file_hash
 
-S2 = 'a95262aa9f0ef9b0db577633d8cadff460c8ed6a0f048d51d0e28618464cfae3'
+S2 = 'edecc109d71081e3b3ce646d375ba08adb06061e06acd2bbecb2ebd314661fd5'
 S1M = 'ee27a4470e11d7fdd95e2ee90edc072ab164cc079bd8f564cd5fd4c2dbf03713'
 REFERENCE = Path(__file__).parent / 's3a' / 's2-transition.json'
 

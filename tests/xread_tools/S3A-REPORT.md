@@ -1,6 +1,6 @@
 # S3a · Java declared names · Prism #818
 
-**Implemented, pending native verification and admission.** The candidate is based on `2fff998717a70fb9038236da03c52ee0c7fe8251` on `fix/818-x-read-s3a`. The strict Java helper independently approves all 16 assigned names. Across the 33 frozen Java fixtures the grammar and historical owner observations predict 21 new names and 42 owner-specific gains. A corpus projection identifies 1,058 prospective root gains in files refused by the current S0e evidence path. G3 remains open. No production Rust binary, Cargo command, memguard campaign, runtime verdict, commit, merge or push was produced in this sandbox.
+**Implemented, pending native verification and admission.** The candidate is based on `3539d59a0bf263a4f9716a363bcff6eb759e034e` (S2 folds and admission merged; first drafted on 2fff9987) on `fix/818-x-read-s3a`. The strict Java helper independently approves all 16 assigned names. Across the 33 frozen Java fixtures the grammar and historical owner observations predict 21 new names and 42 owner-specific gains. A corpus projection identifies 1,058 prospective root gains in files refused by the current S0e evidence path. G3 remains open. No production Rust binary, Cargo command, memguard campaign, runtime verdict, commit, merge or push was produced in this sandbox.
 
 ## Product and tests
 
@@ -124,7 +124,7 @@ To audit the bundled historical projection when the two campaigns are available,
 ```bash
 TMPDIR="$R/tmp" PYTHONDONTWRITEBYTECODE=1 "$HOME/prism-evidence/tools/memguard.sh" 14 \
     python3 "$T/s3a_samples.py" reference "$R/s2-transition.audit.json" \
-    --campaign /private/tmp/xread-s2/attempt-f4c --s1m /private/tmp/xread-s1m
+    --campaign /private/tmp/xread-s2/attempt-f5 --s1m /private/tmp/xread-s1m
 cmp "$R/s2-transition.audit.json" "$T/s3a/s2-transition.json"
 ```
 
