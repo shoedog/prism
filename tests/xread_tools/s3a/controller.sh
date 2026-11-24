@@ -10,7 +10,7 @@ attempt=${S3A_ATTEMPT:?set a fresh S3A_ATTEMPT}
 R="$scratch/$attempt"
 B="$scratch/base"
 revision=3539d59a0bf263a4f9716a363bcff6eb759e034e
-test "$(git rev-parse HEAD)" = "$revision"
+git merge-base --is-ancestor "$revision" HEAD  # S3a is committed on top of the base
 test "$(git branch --show-current)" = fix/818-x-read-s3a
 export TMPDIR="$R/tmp" PYTHONDONTWRITEBYTECODE=1 CARGO_NET_OFFLINE=true
 export CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_OPT_LEVEL=3
@@ -43,8 +43,9 @@ case "${1:-}" in
 custody)
     test -z "$(git -C "$B" status --porcelain)"
     git status --short > "$R/worktree.txt"
-    git diff --binary HEAD > "$R/tracked.patch"
-    git ls-files -m -o --exclude-standard | LC_ALL=C sort | while IFS= read -r path; do shasum -a 256 "$path"; done > "$R/source.sha256"
+    git rev-parse HEAD > "$R/candidate-head.txt"
+    git diff --binary "$revision" > "$R/tracked.patch"
+    { git diff --name-only --diff-filter=d "$revision"; git ls-files -m -o --exclude-standard; } | LC_ALL=C sort -u | while IFS= read -r path; do shasum -a 256 "$path"; done > "$R/source.sha256"
     shasum -a 256 Cargo.lock "$frame" "$XREAD_TRUTH_JAVA" "$XREAD_SPAN_PROBE" > "$R/inputs.sha256"
     rustc -Vv > "$R/rustc.txt"
     ;;
