@@ -113,6 +113,21 @@ fn xread_s2_decision21_macro_typed_declarations_keep_their_initializer() {
         &["src", "q"],
         &["src", "q"],
     );
+    // Review r2 S1: a condition declaration and a field default member
+    // initializer. 6cbea184 records no def in either, so nothing is retained
+    // and S2 must not add one.
+    probe(
+        "#define REF int&\nvoid f(int src) { if (REF r = src) {} }",
+        "= src)",
+        &[],
+        &[],
+    );
+    probe(
+        "#define REF int&\nstruct S { int src; REF r = src; };",
+        "src; }",
+        &[],
+        &[],
+    );
 }
 
 #[test]
