@@ -141,6 +141,19 @@ fn xread_s1p_all_parser_routes_preserve_legacy_multisets() {
                             (s.line, s.start_byte, s.end_byte, s.path.to_string())
                         });
                     }
+                    if language == Language::Java {
+                        // #818 S3a is gains only: no removal, and the declared-name
+                        // gains are the only contributions outside the baseline.
+                        assert!(
+                            got.removed.is_empty(),
+                            "{path:?} {route:?}: S3a removes nothing"
+                        );
+                        reconstructed = got
+                            .iter()
+                            .filter(|c| c.baseline_id.emitter != "java.declared-name")
+                            .map(|c| c.span.clone())
+                            .collect();
+                    }
                     assert_eq!(
                         reconstructed, expected,
                         "{path:?} {route:?}: emitted + removed conserve baseline"
