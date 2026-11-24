@@ -1,7 +1,10 @@
-//! Def-site dispatch and contribution custody. C and C++ settle declarations in their parser-specific arms.
+//! Def-site dispatch and contribution custody. Parser-specific arms settle declaration contributions.
 mod context;
 mod cpp;
 mod declarations;
+mod java;
+#[cfg(test)]
+mod java_tests;
 mod legacy;
 #[cfg(test)]
 mod tests;
@@ -109,6 +112,8 @@ fn collect(request: Request<'_, '_>, observe: bool) -> (Vec<PathSpan>, Assignmen
         declarations::collect(&request, observe)
     } else if dispatch == DefSiteDispatch::Cpp {
         cpp::collect(&request, observe)
+    } else if dispatch == DefSiteDispatch::Java {
+        java::collect(&request, observe)
     } else {
         let (spans, emitted) = legacy::collect(&request, dispatch, observe);
         (

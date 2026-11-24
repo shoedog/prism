@@ -1,0 +1,72 @@
+{
+  "java/p23_switch_expression_arm": [
+    ["method_declaration:82:558", [177, 178, "n", 6, "n"]],
+    ["root", [177, 178, "n", 6, "n"]]
+  ],
+  "java/p35_block_comment_initializer": [
+    ["method_declaration:82:404", [170, 171, "n", 6, "n"]],
+    ["root", [170, 171, "n", 6, "n"]]
+  ],
+  "java/p37_for_init_later_declarator": [
+    ["method_declaration:47:322", [129, 130, "n", 5, "n"]],
+    ["root", [129, 130, "n", 5, "n"]]
+  ],
+  "java/p38_later_declarator_assignment": [
+    ["method_declaration:82:381", [176, 177, "b", 6, "b"]],
+    ["root", [176, 177, "b", 6, "b"]]
+  ],
+  "java/p39_alias_later_declarator": [
+    ["method_declaration:87:522", [222, 223, "v", 7, "v"]],
+    ["root", [222, 223, "v", 7, "v"]]
+  ],
+  "java/s01_dotted_initializers": [
+    ["method_declaration:134:439", [233, 234, "a", 7, "a"]],
+    ["method_declaration:1372:1611", [1480, 1481, "n", 35, "n"]],
+    ["method_declaration:925:1367", [1013, 1014, "d", 24, "d"]],
+    ["method_declaration:925:1367", [1058, 1059, "s", 25, "s"]],
+    ["method_declaration:925:1367", [1103, 1104, "n", 26, "n"]],
+    ["root", [233, 234, "a", 7, "a"]],
+    ["root", [1013, 1014, "d", 24, "d"]],
+    ["root", [1058, 1059, "s", 25, "s"]],
+    ["root", [1103, 1104, "n", 26, "n"]],
+    ["root", [1480, 1481, "n", 35, "n"]]
+  ],
+  "java/s02_calls_loops": [
+    ["method_declaration:470:808", [581, 582, "k", 15, "k"]],
+    ["root", [581, 582, "k", 15, "k"]]
+  ],
+  "java/t03_declarations": [
+    ["method_declaration:377:639", [465, 466, "b", 15, "b"]],
+    ["method_declaration:66:249", [140, 141, "b", 5, "b"]],
+    ["root", [140, 141, "b", 5, "b"]],
+    ["root", [465, 466, "b", 15, "b"]]
+  ],
+  "java/t04_forms": [
+    ["method_declaration:1537:1768", [1637, 1638, "n", 48, "n"]],
+    ["method_declaration:562:802", [642, 643, "n", 21, "n"]],
+    ["method_declaration:952:1201", [1059, 1060, "l", 31, "l"]],
+    ["root", [642, 643, "n", 21, "n"]],
+    ["root", [1059, 1060, "l", 31, "l"]],
+    ["root", [1637, 1638, "n", 48, "n"]]
+  ],
+  "java/t05_scope": [
+    ["method_declaration:223:549", [335, 336, "l", 11, "l"]],
+    ["root", [335, 336, "l", 11, "l"]]
+  ],
+  "java/w39_later_declarator_alias": [
+    ["method_declaration:58:284", [111, 112, "b", 5, "b"]],
+    ["root", [111, 112, "b", 5, "b"]]
+  ],
+  "java/w41_later_array_declarator": [
+    ["method_declaration:47:356", [140, 141, "b", 5, "b"]],
+    ["root", [140, 141, "b", 5, "b"]]
+  ],
+  "java/w47_switch_arrow_assignment": [
+    ["method_declaration:14:378", [99, 100, "n", 4, "n"]],
+    ["root", [99, 100, "n", 4, "n"]]
+  ],
+  "java/w49_var_lambda_parameter": [
+    ["method_declaration:58:361", [157, 158, "r", 5, "r"]],
+    ["root", [157, 158, "r", 5, "r"]]
+  ]
+}

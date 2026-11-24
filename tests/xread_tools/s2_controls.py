@@ -9,11 +9,13 @@ from s0b_locks import load_lock
 HERE = Path(__file__).parent
 
 
-def staging():
+def staging(product_slice="S2"):
     completed = load_lock('completed_slices.json')['completed']
     route = load_lock('l2_routes.json')
     validate_routing(route, completed)
-    completed = list(dict.fromkeys([*completed, 'S2']))
+    if product_slice not in ('S2', 'S3a'):
+        raise ValueError('unknown staged product slice')
+    completed = list(dict.fromkeys([*completed, 'S2', product_slice]))
     route['completed'] = completed
     owners = load_lock('l2_allocation.json')
     allocation = load_lock('slice_allocation.json')['allocations']

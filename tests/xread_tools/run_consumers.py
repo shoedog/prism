@@ -47,11 +47,13 @@ def main():
     p.add_argument('--checkout',type=Path,required=True);p.add_argument('--out',type=Path,required=True)
     p.add_argument('--matrix',type=Path,default=HERE/'consumer_matrix.json');p.add_argument('--row',action='append')
     p.add_argument('--binaries',type=Path,help='JSON map: lib/ast/integration/reasoning/navigation/mcp -> test executable')
+    p.add_argument('--product-slice','--slice',choices=('S2','S3a'))
     a=p.parse_args();matrix=json.loads(a.matrix.read_text())['rows']
     selected=[r for r in matrix if not a.row or r['id'] in a.row]
     if not selected or (a.row and set(a.row)!={r['id'] for r in selected}):p.error('empty/unknown row selection')
     a.out.mkdir(parents=True,exist_ok=False)
-    (a.out/'run.json').write_text(json.dumps(dict(checkout=str(a.checkout.resolve(strict=True)),matrix=str(a.matrix.resolve()),matrix_sha256=hashlib.sha256(a.matrix.read_bytes()).hexdigest(),row_pass_excludes=SUPPLEMENTAL),indent=2)+'\n')
+    (a.out/'run.json').write_text(json.dumps(dict(checkout=str(a.checkout.resolve(strict=True)),matrix=str(a.matrix.resolve()),matrix_sha256=hashlib.sha256(a.matrix.read_bytes()).hexdigest(),row_pass_excludes=SUPPLEMENTAL,
+        **({'product_slice':a.product_slice} if a.product_slice else {})),indent=2)+'\n')
     binaries=json.loads(a.binaries.read_text()) if a.binaries else {}
     results=[]
     for row in selected:

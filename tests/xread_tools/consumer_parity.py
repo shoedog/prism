@@ -25,7 +25,9 @@ def byte_parity(base,candidate):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for name in ('manifest','base-driver','candidate-driver','prism','out'):p.add_argument('--'+name,type=Path,required=True)
-    p.add_argument('--repeatability-control',action='store_true',help='S0g only: base and candidate may be the same driver')
+    mode=p.add_mutually_exclusive_group()
+    mode.add_argument('--repeatability-control',action='store_true',help='S0g only: base and candidate may be the same driver')
+    mode.add_argument('--product-slice','--slice',choices=('S2','S3a'))
     a=p.parse_args();a.out.mkdir(parents=True,exist_ok=False)
     frame=read(a.manifest);lanes=[l for l in frame['lanes'] if l['lane'] in LANES]
     require(len(lanes)==5 and {l['lane'] for l in lanes}==LANES,'missing/duplicate parity selection')
@@ -38,6 +40,7 @@ def main():
     require(a.repeatability_control or hashes['base_driver']!=hashes['candidate_driver'],'INADMISSIBLE identical base/candidate drivers outside --repeatability-control')
     write_new(a.out/'inputs.json',dict(executables={k:dict(path=str(v),sha256=hashes[k]) for k,v in binaries.items()},manifest_sha256=sha(a.manifest.read_bytes()),mode=mode))
     fixtures=read_fixture_rows();summary={'mode':mode,'fixtures':{},'corpora':{}}
+    if a.product_slice:summary['product_slice']=a.product_slice
     for row in fixtures:
         values=verify_parity.collect(str(binaries['prism']),row['fixture'])
         require(all(data==(verify_parity.HERE/row[key]).read_bytes() for key,data in zip(('edges','calls'),values)),'fixture parity '+row['id'])

@@ -261,6 +261,8 @@ def observe(r, o, hits, recorded, policy):
 
     def gain_ok(label):
         return (label['label'] == 'WRITE' and label['role'] in roles
+                and (r.get('emitter') != 'java.declared-name'
+                     or label.get('basis') == 'java-rule:declarator-with-value')
                 and label['text'] == span['path']
                 and (label['start'], label['end']) == (span['start'], span['end'])
                 and (r['family'] != 'builtin-recovery' or label.get('context', {}).get('decl_type') == 'builtin'))

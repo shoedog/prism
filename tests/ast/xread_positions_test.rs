@@ -18,6 +18,8 @@ mod s1a;
 mod s1p_owner;
 #[path = "xread_s2_test.rs"]
 mod s2;
+#[path = "xread_s3a_test.rs"]
+mod s3a;
 #[path = "xread_staging.rs"]
 mod staging;
 use prism::ast::ParsedFile;

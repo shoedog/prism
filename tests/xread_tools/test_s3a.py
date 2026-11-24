@@ -1,0 +1,212 @@
+import copy
+
+import pytest
+
+from evidence_population import occurrences
+from s2_controls import staging
+from test_s1a_fold2 import fixture_trace
+
+
+def test_staged_gains_and_issue_effects():
+    a, b = staging(), staging('S3a')
+    assert b['issues'] == a['issues']
+    assert list(b['issues'].values()).count('main') == 3
+    changed = {k for k in a['rows'] if a['rows'][k] != b['rows'][k]}
+    assert 'W049' in changed and 'W040' not in changed
+    assert all(b['rows'][k] == 'fixed' for k in changed)
+
+
+def test_population_requires_singular_java_gains():
+    before, after, trace = fixture_trace()
+    before['language'] = after['language'] = 'Java'
+    before['owners'][0]['spans'].clear()
+    t = trace[0]
+    t['removed'] = []
+    gain = t['emitted'][0]
+    gain.update(rule='declaration', disposition='binding-write')
+    with pytest.raises(ValueError, match='emitter'):
+        occurrences(before, after, trace, 'S3a')
+    gain['baseline_id']['emitter'] = 'java.declared-name'
+    rows = occurrences(before, after, trace, 'S3a')
+    assert len(rows) == 1 and rows[0]['before'] is None
+    extra = copy.deepcopy(gain)
+    extra['baseline_id']['emission'] += 1
+    t['emitted'].append(extra)
+    after['owners'][0]['spans'] *= 2
+    with pytest.raises(ValueError, match='duplicate'):
+        occurrences(before, after, trace, 'S3a')
+
+
+@pytest.mark.parametrize('lang', ['C', 'Cpp', 'Java'])
+def test_population_freezes_foreign_outputs_and_forbids_java_removals(lang):
+    before, after, trace = fixture_trace()
+    before['language'] = after['language'] = lang
+    if lang == 'Java':
+        with pytest.raises(ValueError, match='removal'):
+            occurrences(before, after, trace, 'S3a')
+    else:
+        rows = occurrences(after, after, trace, 'S3a')
+        assert all(r['before'] == r['after'] for r in rows)
+        with pytest.raises(ValueError):
+            occurrences(before, after, trace, 'S3a')
+
+
+def test_fixture_goldens_come_from_strict_variable_declarator_proof():
+    import os
+    from s3a.fixture_gains import inventory, TOOLS
+    import json
+    if not os.getenv('XREAD_TRUTH_JAVA'):
+        pytest.skip('requires pinned S0e strict Java helper')
+    from hashlib import sha256
+    from pathlib import Path
+    from oracle_cache import JAVA_HELPER
+    if sha256(Path(os.environ['XREAD_TRUTH_JAVA']).read_bytes()).hexdigest() != JAVA_HELPER:
+        pytest.skip('historical campaign uses a different Java helper')
+    expected = inventory()
+    assert expected == json.loads((TOOLS/'s3a/java-fixture-gains.json').read_bytes())
+    assert sum(map(len,expected.values())) == 42
+
+
+def test_s3a_java_oracle_reaches_outside_manifest_selection(tmp_path,monkeypatch):
+    import json
+    import frame_labeller
+    from corpus_manifest import sha
+    src = tmp_path/'T.java'
+    src.write_text('class T { int f = 1; }')
+    helper = tmp_path/'strict'
+    helper.write_text('')
+    monkeypatch.setenv('XREAD_TRUTH_JAVA',str(helper))
+    def run(argv, **kwargs):
+        from types import SimpleNamespace
+        header = dict(oracle='java-syntax-v1',complete=True)
+        token = dict(start=14,end=15)
+        return SimpleNamespace(returncode=0,stdout=json.dumps(header)+'\n'+json.dumps(token))
+    monkeypatch.setattr(frame_labeller.subprocess,'run',run)
+    file = dict(path=src.name, sha256=sha(src.read_bytes()),labeller_language='Java',
+                config=dict(scope='production-loaded outside frozen selection'))
+    result = frame_labeller.inspect(dict(root=str(tmp_path)),file,dict(files=[dict(path=src.name)]))
+    assert result['status']=='valid' and result['mapped']==[(14,15)]
+    file['labeller_language']='Cpp'
+    with pytest.raises(ValueError,match='configuration'):
+        frame_labeller.inspect(dict(root=str(tmp_path)),file,{})
+
+
+def test_s3a_reference_and_non_java_eligibility_are_occurrence_bound(tmp_path):
+    from s3a_samples import Inventory, REFERENCE, S2, carried_key
+    from compare_layers import read
+    reference = read(REFERENCE)
+    assert reference['s2']==S2 and len(reference['census'])==147
+    assert sum(sum(g['counts'].values()) for g in reference['groups'].values())==977386
+    key = dict(lane='redis',language='C',census_digest=['scope','old'])
+    census = {'redis':dict(s2=['scope','old'],merged=['scope','new'])}
+    make = lambda start: carried_key(key,dict(start=start,duplicate=0),tmp_path,census,'s2')
+    a,b=Inventory(),Inventory()
+    for inv,flags in ((a,(True,False)),(b,(False,True))):
+        for i,flag in enumerate(flags):
+            inv.add(key,make(i),dict(labellable=flag))
+    assert a.summary()['redis:C']['counts']==b.summary()['redis:C']['counts']
+    assert a.summary()['redis:C']['eligibility']!=b.summary()['redis:C']['eligibility']
+    with pytest.raises(ValueError,match='census'):
+        carried_key(key,{},tmp_path,census,'merged')
+
+
+@pytest.mark.parametrize('fault',[None,'unsupported','discovery','surviving'])
+def test_s3a_alias_decisions(fault):
+    from collections import Counter
+    from s3a_profile import alias_changes
+    old = [0,10,'f',dict(raw=[],resolved={'b':'o'},decisions=[])]
+    new = copy.deepcopy(old)
+    new[-1]['decisions'].append(dict(start=2,end=3,path='b',disposition='BindingWrite',suppressed=True))
+    if fault=='unsupported':new[-1]['decisions'][0]['disposition']='Unsupported'
+    if fault=='discovery':new[-1]['raw'].append(['b','o',1])
+    if fault=='surviving':old[-1]['decisions'].append(dict(start=0))
+    counts = Counter()
+    args = (old,new,{('T.java',(0,10,'f'),2,3,'b')},'T.java',counts)
+    if fault:
+        with pytest.raises(ValueError):alias_changes(*args)
+    else:
+        alias_changes(*args)
+        assert counts=={'alias_twin_suppressed':1}
+
+
+@pytest.mark.parametrize('language,changed,accepted', [
+    ('Java', 'edges.jsonl', True), ('Java', 'exact-calls.json', False),
+    ('Java', 'family-exact-calls.json', False), ('C', 'edges.jsonl', False),
+    ('Cpp', 'call-stats.json', False), ('Go', 'flow.jsonl', False),
+])
+def test_capture_parity_rejects_exact_calls_and_foreign_drift(tmp_path,language,changed,accepted):
+    from evidence_population import s3a_capture_parity
+    for side in ('base','candidate'):
+        folder = tmp_path/side
+        folder.mkdir()
+        for artifact in ('exact-calls.json','family-exact-calls.json','owners.jsonl',
+                         'owner-table.jsonl','flow.jsonl','edges.jsonl','scope-edges.jsonl','call-stats.json'):
+            (folder/artifact).write_bytes(b'baseline')
+    (tmp_path/'candidate'/changed).write_bytes(b'different')
+    if accepted:
+        s3a_capture_parity(tmp_path,[dict(language=language)])
+    else:
+        with pytest.raises(ValueError, match=changed):
+            s3a_capture_parity(tmp_path,[dict(language=language)])
+
+
+def test_all_projected_java_obligations_in_every_frozen_owner():
+    import json
+    from collections import Counter
+    from s3a.fixture_gains import TOOLS
+    from verdict import HERE, expected_after, holds, load_policy, pin_matches
+
+    allocation = json.loads((TOOLS/'slice_allocation.json').read_bytes())['allocations']
+    baseline = json.loads((TOOLS/'positions_baseline.json').read_bytes())
+    additions = json.loads((TOOLS/'s3a/java-fixture-gains.json').read_bytes())
+    predicted = copy.deepcopy(baseline['files'])
+    for case, gains in additions.items():
+        for owner, span in gains:
+            predicted[case]['observations'][owner]['spans'].append(span)
+    policy = load_policy()
+    dispositions = Counter()
+    for r in map(json.loads, (HERE/'positions.jsonl').read_text().splitlines()):
+        if r['lang'] != 'java':
+            continue
+        case, ident = r['fixture'], r['id']
+        sel = baseline['rows'][ident]
+        old, new = [files[case]['observations'] for files in (baseline['files'], predicted)]
+        status = allocation.get(ident, sel['verdict'])
+        dispositions[status] += 1
+        if status not in ('GREEN','S3a'):
+            assert pin_matches(new, old, r, sel), ident
+            continue
+        r['bindings'] = sel['bindings']
+        for owner, obs in old.items():
+            a, b = obs['range']
+            if a <= r['start'] < r['end'] <= b:
+                want = expected_after(policy, r)
+                if status == 'S3a':
+                    assert not holds(obs['spans'], r, want), (ident,owner)
+                assert holds(new[owner]['spans'], r, want), (ident,owner)
+    assert dispositions == dict(S3a=16, GREEN=78, PIN=6, S3b=53, S5=1)
+
+
+def test_profile_census_includes_each_owner_and_filters_unsupported_declarations():
+    from s3a_profile import missing_names
+    root = ['program', 0, 90, None]
+    method = ['method_declaration', 20, 60, 'f']
+    owners = [dict(owner=root,spans=[dict(start=12,end=13,path='a')]),
+              dict(owner=method,spans=[])]
+    def declaration(start, *, clean=True, initialized=True):
+        return dict(name=[start,start+1,'a'],clean=clean,initialized=initialized)
+    declarations = [declaration(12),declaration(23),declaration(35,clean=False),
+                    declaration(44,initialized=False),declaration(63)]
+    assert list(missing_names(owners,declarations)) == [
+        (tuple(root),(23,24,'a')), (tuple(root),(63,64,'a')), (tuple(method),(23,24,'a'))]
+
+
+@pytest.mark.parametrize('basis,passes', [
+    ('java-rule:declarator-with-value',True),('java-rule:resource',False)])
+def test_strict_gain_requires_an_initialized_declarator_label(basis,passes):
+    from certify_families import observe
+    span = dict(start=12,end=13,path='x')
+    row = dict(before=None,after=span,family='declaration',emitter='java.declared-name')
+    label = dict(start=12,end=13,text='x',label='WRITE',role='decl-name',basis=basis)
+    oracle = dict(status='valid',oracle_binary='strict')
+    assert observe(row,oracle,[label],oracle,{})['ok'] is passes

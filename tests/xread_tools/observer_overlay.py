@@ -103,24 +103,28 @@ def explicit_survey_census(raw):
 S2_BASE = '6cbea1844edd5e5e6e6203ed4186f66429d58988'
 
 
-def s2_arm(repo, overlay):
+S3A_BASE = '2fff998717a70fb9038236da03c52ee0c7fe8251'
+
+
+def s2_arm(repo, overlay, *, revision=S2_BASE):
     """Install only the pinned replacement seam in a scratch observer on the S2 base."""
     head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip()
-    if head != S2_BASE:
-        raise ValueError('S2 arm requires the exact pre-slice revision')
+    if revision not in (S2_BASE, S3A_BASE) or head != revision:
+        raise ValueError('incremental arm requires the exact pre-slice revision')
     dirty = subprocess.check_output(['git', 'status', '--porcelain', '--', 'src', 'crates',
                                     'build.rs', 'Cargo.toml', 'Cargo.lock'], cwd=repo)
     if dirty:
-        raise ValueError('S2 arm requires clean base production inputs')
+        raise ValueError('incremental arm requires clean base production inputs')
     module, file, survey = ('src/data_flow/build/'+f+'.rs' for f in ('mod', 'file', 'xread_survey'))
-    raw = git_bytes(S2_BASE, module)
+    raw = git_bytes(revision, module)
     raw = replace_once(raw, b'mod aliases;', b'mod aliases;\nmod xread_survey;')
     anchor = b'let _profile = crate::profile::Phase::serial("dfg");'
     raw = replace_once(raw, anchor, anchor+b'\n        xread_survey::prepare(files, c_census);')
     put(overlay, module, raw)
     anchor = b'parsed.assignment_lvalue_spans_with_census(&func_node, &all_lines, c_census);'
     apply = next(line.strip() for line in git_bytes(ARM, file).splitlines() if b'xread_survey::apply(' in line)
-    put(overlay, file, replace_once(git_bytes(S2_BASE, file), anchor, anchor+b'\n            '+apply))
+    put(overlay, file, replace_once(git_bytes(revision, file), anchor, anchor+b'\n            '+apply))
     put(overlay, survey, bind_census(git_bytes(ARM, survey)))
-    return dict(kind='S2 base with explicit-census survey intervention', revision=head,
+    label = 'S2' if revision == S2_BASE else 'S3a'
+    return dict(kind=f'{label} base with explicit-census survey intervention', revision=head,
                 survey=ARM, paths=sorted([module, file, survey]))
