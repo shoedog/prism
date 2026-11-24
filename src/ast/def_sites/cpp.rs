@@ -323,6 +323,45 @@ enum Action<'a> {
     Replace(Node<'a>),
 }
 
+/// Decision 21: a declared type that names an in-repo macro (`#define REF int&`) may bind a
+/// reference without a reference declarator, so the whole initializer is retained like decision 20.
+/// Deduced and aliased types (`decltype(auto)`, `using R = int&`) stay out of model (#842).
+fn type_names_macro(request: &Request<'_, '_>, ty: Node<'_>) -> bool {
+    if matches!(
+        ty.kind(),
+        "type_identifier" | "identifier" | "namespace_identifier" | "field_identifier"
+    ) && request.census.get(request.file.node_text(&ty)).is_some()
+    {
+        return true;
+    }
+    let mut cursor = ty.walk();
+    let found = ty
+        .named_children(&mut cursor)
+        .any(|child| type_names_macro(request, child));
+    found
+}
+
+fn in_macro_typed_initializer(request: &Request<'_, '_>, leaf: Node<'_>) -> bool {
+    let (start, end) = (leaf.start_byte(), leaf.end_byte());
+    std::iter::successors(leaf.parent(), |n| n.parent()).any(|n| {
+        let in_value = ["value", "default_value"].into_iter().any(|field| {
+            n.child_by_field_name(field)
+                .is_some_and(|part| contains(part, start, end))
+        });
+        if !in_value || n.child_by_field_name("declarator").is_none() {
+            return false;
+        }
+        let holder = if n.kind() == "init_declarator" {
+            n.parent()
+        } else {
+            Some(n)
+        };
+        holder
+            .and_then(|h| h.child_by_field_name("type"))
+            .is_some_and(|ty| type_names_macro(request, ty))
+    })
+}
+
 fn carrier(mut n: Node<'_>) -> Option<Node<'_>> {
     loop {
         match n.kind() {
@@ -342,7 +381,7 @@ fn classify<'a>(
     if !contains(request.owner, span.start_byte, span.end_byte) {
         return Action::Unresolved;
     }
-    if in_reference_initializer(leaf) {
+    if in_reference_initializer(leaf) || in_macro_typed_initializer(request, leaf) {
         return Action::Keep;
     }
     if inherited {
