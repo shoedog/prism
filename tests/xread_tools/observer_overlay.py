@@ -103,7 +103,7 @@ def explicit_survey_census(raw):
 S2_BASE = '6cbea1844edd5e5e6e6203ed4186f66429d58988'
 
 
-S3A_BASE = '2fff998717a70fb9038236da03c52ee0c7fe8251'
+S3A_BASE = '3539d59a0bf263a4f9716a363bcff6eb759e034e'
 
 
 def s2_arm(repo, overlay, *, revision=S2_BASE):

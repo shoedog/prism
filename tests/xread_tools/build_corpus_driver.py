@@ -137,7 +137,7 @@ if __name__ == '__main__':
     source.add_argument('--test-binary',type=Path,help='build-inputs.json receipt to relink with --test')
     parser.add_argument('--repo',type=Path,default=REPO)
     parser.add_argument('--java-profile',action='store_true',help='capture every Java declarator, alias decision and cap record in the Java corpus lanes')
-    parser.add_argument('--s3a-arm',action='store_true',help='install the survey intervention on 2fff9987')
+    parser.add_argument('--s3a-arm',action='store_true',help='install the survey intervention on the S3a base (3539d59a)')
     parser.add_argument('--s2-arm',action='store_true',help='install the pinned survey intervention in a scratch observer on 6cbea184')
     parser.add_argument('--arm-foundation',action='store_true',help='scratch S1p API bridge on the pinned survey descendant; never modify the arm checkout')
     parser.add_argument('--legacy-observer',action='store_true',help='immutable 878bda79 old observation code, only for old/new parity')
