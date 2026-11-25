@@ -162,5 +162,47 @@ fn xread_s3b_p10_same_line_carrier() {
         })
         .collect();
     eprintln!("Sonnet p10 w@6 -> w@7 labels {labels:?}");
-    assert_eq!(labels, [FlowConfidence::Exact], "Sonnet p10 w@6 -> w@7");
+    // The two labels are not a carrier: S3b removes the line-7 read-as-def
+    // (base 7 -> 3/6/10). They come from two owners. The anonymous method g
+    // records w@6 -> w@7 Exact, and the enclosing owner f also sees g's
+    // local (the enclosing-owner scope leak, Sonnet S3a residual 4; S3b adds
+    // no ownership model). The named-class control below gives one Exact.
+    assert_eq!(
+        labels,
+        [
+            FlowConfidence::NameOnly(prism::cpg::FlowDoubt::SameLine),
+            FlowConfidence::Exact
+        ],
+        "Sonnet p10 w@6 -> w@7"
+    );
+    let named = "class T {
+  void f() {
+    int w = 1;
+    use(w);
+  }
+}
+class G {
+  void g() {
+    int a = 0, w = 3;
+    use(w);
+  }
+}
+";
+    let file = ParsedFile::parse("T.java", named, Language::Java).unwrap();
+    let graph = DataFlowGraph::build(&BTreeMap::from([("T.java".into(), file)]));
+    let labels: Vec<_> = graph
+        .labels()
+        .filter_map(|(edge, label)| {
+            (edge.from.path.base == "w"
+                && edge.to.path.base == "w"
+                && edge.from.line == 9
+                && edge.to.line == 10)
+                .then_some(label)
+        })
+        .collect();
+    assert_eq!(
+        labels,
+        [FlowConfidence::Exact],
+        "named-class control w@9 -> w@10"
+    );
 }
