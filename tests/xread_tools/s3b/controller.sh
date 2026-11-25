@@ -104,15 +104,14 @@ for route in ('Manual','Query'):
     print(route, len(found), 'distinct base failures')
 assert '0 passed; 1 failed' in raw
 PY
-    if run cargo test "${baseargs[@]}" --test ast xread_s3b_p10_same_line_carrier -- --nocapture --test-threads=1 > "$R/base-p10.txt" 2>&1; then
-        echo 'S3a p10 did not reproduce both historical labels' >&2; exit 1
-    fi
+    # p10 is a preservation control (enclosing-owner double label, same on base): it must pass on base.
+    run cargo test "${baseargs[@]}" --test ast xread_s3b_p10_same_line_carrier -- --nocapture --test-threads=1 > "$R/base-p10.txt" 2>&1
     python3 - "$R/base-p10.txt" <<'PY'
 from pathlib import Path
 import re,sys
 raw=Path(sys.argv[1]).read_text()
 labels,=re.findall(r'Sonnet p10 w@6 -> w@7 labels \[(.*?)\]',raw)
-assert sorted(labels.split(', '))==['Exact','NameOnly(SameLine)'] and '0 passed; 1 failed' in raw,labels
+assert sorted(labels.split(', '))==['Exact','NameOnly(SameLine)'] and '1 passed; 0 failed' in raw,labels
 print('S3a p10',labels)
 PY
     ;;
