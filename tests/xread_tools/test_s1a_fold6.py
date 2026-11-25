@@ -42,8 +42,9 @@ def test_generated_effects_match_authored_rows_and_published_population(monkeypa
 def test_routes_only_three_new_effects():
     route = l2_routing.load_routing(ROUTE)
     assert all(route['rows'][rid] == 'fixed' for rid in PAIRS)
-    # S1a's 62/18/3/11, plus S2's admission (60 rows, 7 spans, 3 issues, 9 anchors).
-    assert [list(route[k].values()).count('fixed') for k in ('rows', 'spans', 'issues', 'anchors')] == [122, 25, 6, 20]
+    # S1a's 62/18/3/11, plus S2's admission (60 rows, 7 spans, 3 issues, 9 anchors)
+    # and S3a's (16 rows, 2 anchors).
+    assert [list(route[k].values()).count('fixed') for k in ('rows', 'spans', 'issues', 'anchors')] == [138, 25, 6, 22]
     assert PAIRS.keys().isdisjoint(route['anchors'])
     assert len(l2_routing.load_lock('slice_allocation.json')['allocations']) == 249
 
@@ -131,12 +132,13 @@ def test_admission_and_routing_require_exact_decision(isolated_data, monkeypatch
         current = l2_routing.load_routing(ROUTE)
         current['completed'].remove('S1m')
         current['completed'].remove('S2')
+        current['completed'].remove('S3a')
         current['rows']['T071'] = current['spans']['S065span_macro'] = 'main'
-        # Keys whose owners include S2 were routed by S2's later admission.
+        # Keys whose owners include S2 or S3a were routed by their later admissions.
         owners, allocation = load_lock('l2_allocation.json'), load_lock('slice_allocation.json')['allocations']
         for kind in ('rows', 'spans', 'issues'):
             for key, ids in owners[kind].items():
-                if any(allocation[i] == 'S2' for i in ids):
+                if any(allocation[i] in ('S2', 'S3a') for i in ids):
                     current[kind][key] = 'main'
         current['anchors'] = {k: (current['rows'] | current['issues'])[k] for k in current['anchors']}
         assert historical == current
