@@ -108,8 +108,13 @@ def reusable_comparison(folder, reference, replay, checks, manifest, identity, l
         if not prefix:
             if header.get('disclosed') != replay.get('disclosed'):
                 return None
-            if active_sample is not None and 'disclosed' not in header:
-                return None
+            if active_sample is not None or 'contract' in header:
+                from s3a.oracle_refused_gains import check_header
+                try:
+                    check_header(header,active_sample)
+                    check_header(replay,active_sample)
+                except ValueError:
+                    return None
             if 'disclosed' in header:
                 from s3a.oracle_refused_gains import check_sample
                 try:

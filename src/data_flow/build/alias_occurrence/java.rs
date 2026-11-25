@@ -1,5 +1,6 @@
 //! Java occurrence rows `J-01..J-06` (alias-twin lane, slice 1).
 //!
+//! Clean initializer reads no longer reach this classifier. X-READ still covers unsupported spans.
 //! The classifier never reads a type name: a Java local of any type is a reference or value
 //! slot, `u = x` rebinds the slot and never writes the object `x` names, and compound assignment
 //! exists only for numeric, boxed and `String` operands, all of which rebind. The only evidence

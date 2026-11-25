@@ -212,14 +212,17 @@ def test_profile_census_includes_each_owner_and_filters_unsupported_declarations
     ('java-rule:declarator-with-value',True),('java-rule:resource',False)])
 def test_strict_gain_requires_an_initialized_declarator_label(basis,passes):
     from certify_families import observe
-    span = dict(start=12,end=13,path='x')
-    row = dict(before=None,after=span,family='declaration',emitter='java.declared-name')
-    label = dict(start=12,end=13,text='x',label='WRITE',role='decl-name',basis=basis)
-    from oracle_cache import JAVA_HELPER
-    oracle = dict(status='valid',oracle_binary=JAVA_HELPER)
-    foreign = dict(oracle, oracle_binary='foreign')
-    assert not observe(row,foreign,[label],foreign,{})['ok']
-    assert observe(row,oracle,[label],oracle,{})['ok'] is passes
+    from test_s3a_disclosure import positive_fields
+    span = dict(start=12,end=13,path='x',line=1)
+    row = dict(before=None,after=span,family='declaration',emitter='java.declared-name',
+               key=dict(path='X.java',sha256='a'*64,config='config'))
+    positive_fields(row)
+    oracle, receipt = row['oracle'], row['labellability']
+    label, = oracle['labels']
+    label['basis'] = basis
+    observation = dict(oracle,argv=oracle['command'])
+    assert not observe(row,dict(observation,oracle_binary='foreign'),[label],receipt,{})['ok']
+    assert observe(row,observation,[label],receipt,{})['ok'] is passes
 
 
 def test_profile_owner_relative_eligibility():

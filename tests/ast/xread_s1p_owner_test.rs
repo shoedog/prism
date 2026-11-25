@@ -5,6 +5,7 @@ use super::*;
 fn xread_positions_s1p_all_frozen_owner_observations_match_production() {
     let baseline = staging::lock("positions_baseline.json");
     let java_gains = staging::lock("s3a/java-fixture-gains.json");
+    let java_removed = staging::lock("s3b/java-fixture-removals.json");
     let mut owners = 0;
     let mut roots = 0;
     let mut rejected_ancestor_control = false;
@@ -26,6 +27,11 @@ fn xread_positions_s1p_all_frozen_owner_observations_match_production() {
                 let spans = expected[s(&gain[0])]["spans"].as_array_mut().unwrap();
                 spans.push(gain[1].clone());
                 spans.sort_by_key(Value::to_string);
+            }
+            for removal in java_removed[fixture].as_array().into_iter().flatten() {
+                let spans = expected[s(&removal[0])]["spans"].as_array_mut().unwrap();
+                let index = spans.iter().position(|s| *s == removal[1]).unwrap();
+                spans.remove(index);
             }
             assert_eq!(snapshot["observations"], expected, "{fixture}");
         }
@@ -85,14 +91,12 @@ fn xread_positions_s1p_all_frozen_owner_observations_match_production() {
                 // including ten emissions whose own lines lie inside this owner.
                 let whole_file = (1..=source.lines().count() + 1).collect();
                 let wrong = serialize(parsed.assignment_lvalue_spans_on_lines(&node, &whole_file));
-                assert_eq!(wrong.len(), 16);
+                assert_eq!(wrong.len(), 14);
                 assert_eq!(
                     production,
-                    serde_json::from_value::<Vec<Value>>(serde_json::json!([
-                        [170, 171, "z", 6, "z"],
-                        [174, 175, "x", 6, "x"],
-                        [178, 179, "o", 6, "o"]
-                    ]))
+                    serde_json::from_value::<Vec<Value>>(serde_json::json!([[
+                        170, 171, "z", 6, "z"
+                    ]]))
                     .unwrap()
                 );
                 assert_eq!(
@@ -100,7 +104,7 @@ fn xread_positions_s1p_all_frozen_owner_observations_match_production() {
                         .iter()
                         .filter(|s| (5..=8).contains(&s[3].as_u64().unwrap()))
                         .count(),
-                    13
+                    11
                 );
                 assert!(parsed
                     .assignment_lvalue_spans_on_lines(&node, &BTreeSet::new())

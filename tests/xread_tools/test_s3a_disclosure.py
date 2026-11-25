@@ -13,6 +13,41 @@ import s3a_samples as samples
 from test_s1a_fold4f import campaign
 
 
+def binding(key, mode, helper):
+    return dict(path=key['path'],source_path='/fixture/'+key['path'],source_sha256=key['sha256'],
+                configuration=key['config'],mode=mode,helper=helper,binary='helper',binary_sha256=decision.JAVA_HELPER)
+
+
+def positive_fields(row):
+    span, key = row['after'],row['key']
+    strict = binding(key,'--strict',decision.JAVA_HELPER)
+    row['labellability'] = dict(labellable=True, reason='active original-byte mapping',oracle_binary=decision.JAVA_HELPER,
+                                inspection=binding(key,'--geometry',decision.JAVA_HELPER),
+                                token=[span['start'],span['end'],span['line']])
+    row['oracle'] = dict(valid=True,ok=True,status='valid',reason='',oracle_binary=decision.JAVA_HELPER,
+        inspection=strict,configuration=key['config'],command=['helper',strict['source_path'],'--strict'],
+        labels=[dict(start=span['start'],end=span['end'],line=span['line'],text=span['path'],
+                     label='WRITE',role='decl-name',basis='java-rule:declarator-with-value')])
+
+
+def pin_test_reader(rows,folder,monkeypatch):
+    # Independently freeze the fixture's original eligibility before any mutation.
+    from corpus_manifest import digest,sha
+    entries = {cert.identity(r):digest([r['labellability'],r['family'],r['product'],r['emitter']]) for r in rows}
+    raw=json.dumps(entries).encode()
+    (folder/sha(raw)).write_bytes(raw)
+    index=json.dumps(dict(lanes={'guava':sha(raw)},contract='decision-22',sample_id='a'*64)).encode()
+    path=folder/'index.json'
+    path.write_bytes(index)
+    monkeypatch.setenv('XREAD_READER_INDEX',str(path))
+    monkeypatch.setenv('XREAD_READER_SHA256',sha(index))
+    from reader_custody import publish_proofs, proof_digest
+    proofs=folder/'strict.json'
+    publish_proofs(proofs,'a'*64,'decision-22',{cert.identity(r):proof_digest(r) for r in rows})
+    monkeypatch.setenv('XREAD_STRICT_PROOFS',str(proofs))
+    monkeypatch.setenv('XREAD_STRICT_PROOFS_SHA256',sha(proofs.read_bytes()))
+
+
 @pytest.fixture
 def refused(tmp_path, monkeypatch):
     reason = 'invalid Java syntax/oracle'
@@ -31,6 +66,13 @@ def refused(tmp_path, monkeypatch):
     path = tmp_path/'allowance.json'
     path.write_text(json.dumps(dict(decision.header(decision.pinned_oracle()), entries=[item])))
     monkeypatch.setattr(decision, 'DEFAULT', path)
+    receipt.update(inspection=binding(key,'--geometry',decision.JAVA_HELPER),token=[4,5,1])
+    row['oracle'].update(inspection=binding(key,'--strict',decision.JAVA_HELPER),configuration=key['config'])
+    other = copy.deepcopy(row)
+    other['after']['path'] = 'y'
+    other.update(disposition='certified',certificate_id=cert.identity(other))
+    positive_fields(other)
+    pin_test_reader([row, other],tmp_path,monkeypatch)
     return row, path
 
 
@@ -143,7 +185,7 @@ def test_distribution_and_profile(refused, tmp_path, fault):
     from evidence_population import distribute
     import s3a_profile
     row, path = refused
-    doc = dict(accepted=True, groups=[], unsampled={}, oracle_identity=decision.pinned_oracle(), sample_id=row['sample_id'], ledger=[row],
+    doc = dict(contract='decision-22',accepted=True, groups=[], unsampled={}, oracle_identity=decision.pinned_oracle(), sample_id=row['sample_id'], ledger=[row],
                disclosed=dict(count=1, allowance_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
                               by_lane_reason={'guava':{row['labellability']['reason']:1}}))
     if fault == 'stale bytes': path.write_bytes(path.read_bytes() + b'\n')
@@ -270,7 +312,10 @@ def refused_inputs(refused, monkeypatch):
     reason = 'invalid Java syntax/oracle'
     observed = dict(geometry=reason, labels=reason)
     def inspections(rows, lanes, coverage, classify):
+        helper = observed.get('helper', decision.JAVA_HELPER) if classify else decision.JAVA_HELPER
         yield rows, dict(status='invalid-oracle', reason=observed['labels' if classify else 'geometry'],
+                         inspection=binding(key,'--strict' if classify else '--geometry',helper),
+                         configuration=key['config'],line_breaks=[],
                          labels=[], mapped=[], oracle_binary=observed.get('helper', decision.JAVA_HELPER) if classify else decision.JAVA_HELPER)
     monkeypatch.setattr(cert, 'oracle', inspections)
     doc = json.loads(path.read_bytes())
@@ -365,7 +410,7 @@ def test_reuse_rechecks_allowance_bytes(campaign, refused, tmp_path, monkeypatch
     monkeypatch.setattr(attribute_changes, 'execute', same_observation)
     cert_doc = dict(accepted=True, ledger=[], unsampled={})
     sample = 'a'*64
-    cert_doc.update(sample_id=sample, oracle_identity=decision.pinned_oracle(), disclosed=dict(
+    cert_doc.update(contract="decision-22",sample_id=sample, oracle_identity=decision.pinned_oracle(), disclosed=dict(
         count=0, by_lane_reason={}, allowance_sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
     (evidence/'certificates.json').write_text(json.dumps(cert_doc))
     folder = tmp_path/'disclosed-replay'
@@ -475,11 +520,8 @@ def test_gain_evidence_and_active_draw(refused, fault):
     gain['after']['path'] = 'y'
     gain['certificate_id'] = cert.identity(gain)
     gain['disposition'] = 'certified'
-    gain['labellability'].update(labellable=True, reason='active original-byte mapping')
-    label = dict(label='WRITE', role='decl-name', basis='java-rule:declarator-with-value',
-                 start=4, end=5, text='y')
-    gain['oracle'] = dict(valid=True, ok=True, labels=[label], status='valid',
-                          oracle_binary=decision.JAVA_HELPER, reason='')
+    positive_fields(gain)
+    label, = gain['oracle']['labels']
     if fault in ('invalid-oracle', 'certified', 'rule-certified, unsampled'):
         gain.update(disposition=fault, oracle=row['oracle'], labellability=row['labellability'])
     if fault == 'unchanged unsampled':

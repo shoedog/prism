@@ -31,7 +31,7 @@ def authority():
     paths=[fixture_root()/n for n in ('positions.jsonl','span_rows.jsonl','policy.json')]
     paths+=list(Path(__file__).parent.glob('truth*'))+[Path(__file__),Path(__file__).with_name('policy_context.py'),Path(frame_labeller.__file__),Path(__file__).with_name('fixture_oracle.py')]
     paths += [Path(__file__).with_name(name) for name in ('sample_lock_guard.py', 'stream_json.py', 'oracle_pool.py',
-              'occurrence_store.py', 'oracle_cache.py')]
+              'occurrence_store.py', 'oracle_cache.py', 'java_inspection.py', 'reader_custody.py')]
     bindings={str(p):sha(p.read_bytes()) for p in paths if p.is_file()}
     disclosure = Path(__file__).parent/'s3a/oracle_refused_gains.py'
     bindings[str(disclosure)] = sha(disclosure.read_bytes())
@@ -151,7 +151,12 @@ def oracle_for(jobs, cache=None):
 def eligibility(row, receipt, mapped):
     span = row['before'] or row['after']
     active = (span['start'], span['end']) in mapped
-    return dict(labellable=receipt['status']=='valid' and active,
+    binding = {}
+    if 'inspection' in receipt:
+        from bisect import bisect_left
+        line = 1 + bisect_left(receipt['line_breaks'], span['start'])
+        binding = dict(inspection=receipt['inspection'], token=[span['start'], span['end'], line])
+    return dict(**binding, labellable=receipt['status']=='valid' and active,
                 oracle_binary=receipt.get('oracle_binary'),
                 reason=receipt.get('reason', 'active original-byte mapping' if active else 'inactive/unsupported mapping'))
 
@@ -167,7 +172,7 @@ def validate_rows(rows, lanes, full, escalation_of, recorded=None):
         ids.add(ident)
         if recorded is not None:
             entry = recorded.get(ident)
-            if (not isinstance(entry,dict) or entry.keys() != {'labellable','reason','oracle_binary'}
+            if (not isinstance(entry,dict) or entry.keys() not in ({'labellable','reason','oracle_binary'}, {'labellable','reason','oracle_binary','inspection','token'})
                     or type(entry['labellable']) is not bool or not isinstance(entry['reason'],str)
                     or entry['oracle_binary'] is not None and not isinstance(entry['oracle_binary'],str)):
                 raise ValueError('missing/invalid recorded eligibility')
@@ -203,6 +208,9 @@ def prepare(rows, lanes, coverage, seed, full=(), escalation_of=None, *, baselin
         for r in local:
             span = r['before'] or r['after']
             active = (span['start'], span['end']) in mapped
+            if 'inspection' in receipt:
+                recorded[identity(r)] = eligibility(r,receipt,mapped)
+                continue
             if active not in by_activity:
                 by_activity[active] = eligibility(r, receipt, mapped)
             # In-process callers own mutable eligibility dictionaries.
@@ -252,7 +260,7 @@ def strict_java_write(span, label):
     return (label.get('label') == 'WRITE' and label.get('role') == 'decl-name'
             and label.get('basis') == 'java-rule:declarator-with-value'
             and label.get('text') == span['path'] and label.get('start') == span['start']
-            and label.get('end') == span['end'])
+            and label.get('end') == span['end'] and label.get('line') == span['line'])
 
 
 def observe(r, o, hits, recorded, policy):
@@ -277,8 +285,15 @@ def observe(r, o, hits, recorded, policy):
                 and (r['family'] != 'builtin-recovery' or label.get('context', {}).get('decl_type') == 'builtin'))
 
     ok = valid and (all(map(removal_ok, hits)) if r['before'] else any(map(gain_ok, hits)))
-    inspection = (dict(status=o['status'], oracle_binary=o.get('oracle_binary'))
-                  if not r['before'] and r.get('emitter') == 'java.declared-name' else {})
+    inspection = {}
+    if 'inspection' in o or r.get('emitter') == 'java.declared-name':
+        from java_inspection import consistent
+        inspection = dict(status=o['status'],oracle_binary=o.get('oracle_binary'),inspection=o.get('inspection'))
+        if valid:
+            bound = dict(inspection, command=o.get('argv'),configuration=o.get('configuration'),reason=o.get('reason',''))
+            ok = (ok and len(hits)==1 and consistent(r,recorded,bound,oracle_cache.JAVA_HELPER)
+                  and hits[0].get('line')==span['line'] and hits[0]['start']==span['start']
+                  and hits[0]['end']==span['end'])
     return dict(**inspection,valid=valid,ok=ok,labels=hits,command=o.get('argv'),configuration=o.get('configuration'),diagnostics=o.get('diagnostics',''),reason=o.get('nonvariable_refusal',o.get('conditional_refusal',o.get('reason',''))),constant_command=o.get('constant_argv'),constant_diagnostics=o.get('constant_diagnostics',''),nonvariable_oracle=o.get('nonvariable_oracle'))
 
 
@@ -315,7 +330,7 @@ def selected_observations(lock, lanes, coverage, jobs=1, cache=None, fresh_sampl
     return observations
 
 
-def certify(lock, lanes, coverage, lock_sha256=None, *, stream=None, jobs=1, cache=None, fresh_sample=oracle_cache.DEFAULT_FRESH_SAMPLE, disclosed_gains=None):
+def certify(lock, lanes, coverage, lock_sha256=None, *, stream=None, jobs=1, cache=None, fresh_sample=oracle_cache.DEFAULT_FRESH_SAMPLE, disclosed_gains=None, proof_index=None):
     check_digest(lock, lock_sha256)
     allowance = None
     if disclosed_gains is not None:
@@ -347,7 +362,7 @@ def certify(lock, lanes, coverage, lock_sha256=None, *, stream=None, jobs=1, cac
     passing={g['stratum'][0] for g in groups if g['gate']=='pass'}
     failed={g['stratum'][0] for g in groups if g['gate'] not in ('pass','no-labellable-evidence') or g['stratum'][0] not in passing}
     return emit_certificate(groups, ledger_rows(lock, observations, failed, l1), stream,
-                            oracle_identity=lock.get('oracle_identity'), allowance=allowance, active_sample=lock['sha256'])
+                            oracle_identity=lock.get('oracle_identity'), allowance=allowance, active_sample=lock['sha256'], proof_index=proof_index)
 
 
 def ledger_rows(lock, observations, failed, l1):
@@ -362,10 +377,13 @@ def ledger_rows(lock, observations, failed, l1):
         yield dict(r,certificate_id=i,sample_id=lock['sha256'],policy_version=lock['authority'],lexical_owner=r.get('lexical_owner',r['key']['owner']),current_owner=r['key']['owner'],emitter=r.get('emitter'),capture=r.get('capture'),multiplicity=1,reason=disposition,baseline_contribution_ids=[digest([r['key'],r['before']])] if r['before'] else [],l1=RULES[r['family']],l1_digest=l1,labellability=lock['eligibility'][i],oracle=observations.get(i),disposition=disposition)
 
 
-def emit_certificate(groups, rows, stream, *, oracle_identity=None, allowance=None, active_sample=None):
-    from s3a.oracle_refused_gains import admitted_row, certified_gain, validate_sample
+def emit_certificate(groups, rows, stream, *, oracle_identity=None, allowance=None, active_sample=None, proof_index=None):
+    from s3a.oracle_refused_gains import admitted_row, certified_gain, java_change, validate_sample
     if allowance is not None:
         validate_sample(active_sample)
+    contract = 'decision-22' if allowance is not None else (
+        'strict-only' if active_sample and os.environ.get('XREAD_READER_INDEX') else None)
+    proofs = {}
     accepted = True
     unsampled = Counter()
     if stream is None:
@@ -373,6 +391,12 @@ def emit_certificate(groups, rows, stream, *, oracle_identity=None, allowance=No
     else:
         stream.write('{"ledger":[')
     for index, row in enumerate(rows):
+        if java_change(row):
+            if allowance is None:
+                contract = 'strict-only'
+            if proof_index:
+                from reader_custody import proof_digest
+                proofs[row['certificate_id']] = proof_digest(row)
         if allowance is not None:
             if row['sample_id'] != active_sample or not admitted_row(allowance, row):
                 accepted = False
@@ -395,6 +419,12 @@ def emit_certificate(groups, rows, stream, *, oracle_identity=None, allowance=No
         result['accepted'] = accepted and allowance.seen == allowance.entries.keys()
         result['disclosed'] = allowance.summary()
         result['sample_id'] = active_sample
+    if proof_index and contract:
+        from reader_custody import publish_proofs
+        validate_sample(active_sample)
+        publish_proofs(proof_index,active_sample,contract,proofs)
+    if contract and active_sample:
+        result.update(contract=contract,sample_id=active_sample)
     if oracle_identity is not None:
         result['oracle_identity'] = oracle_identity
     if stream is None:
@@ -440,8 +470,11 @@ def main():
     p.add_argument('--lane'); p.add_argument('--seed',type=int,default=818)
     p.add_argument('--jobs', type=oracle_pool.positive_jobs, help='parallel file inspections for lock/certify (default: 1)')
     p.add_argument('--lock-sha256'); p.add_argument('--full',action='append',default=[]); p.add_argument('--escalation-of')
+    p.add_argument('--proof-index', type=Path, help='publish independently held Java proof digests at certification')
     p.add_argument('--disclosed-gains', type=Path, help='pinned S3a decision 22 allowance')
     a=p.parse_args()
+    if a.proof_index and a.command != 'certify':
+        p.error('--proof-index applies only to certify')
     if a.disclosed_gains and a.command != 'certify':
         p.error('--disclosed-gains is a certify option')
     if a.jobs is not None and a.command not in ('lock', 'certify'):
@@ -514,7 +547,7 @@ def main():
             with new_certificate(a.out) as stream:
                 try:
                     result=certify(lock,lanes,coverage,a.lock_sha256,stream=stream,jobs=jobs,cache=cache,
-                                   disclosed_gains=a.disclosed_gains,
+                                   disclosed_gains=a.disclosed_gains, proof_index=a.proof_index or a.out.with_suffix('.proofs.json'),
                                    fresh_sample=oracle_cache.DEFAULT_FRESH_SAMPLE if a.fresh_sample is None else a.fresh_sample)
                 except oracle_cache.CacheError:
                     print(json.dumps(oracle_cache.run_report(a.command, a.lock_sha256, oracle_identity, cache),

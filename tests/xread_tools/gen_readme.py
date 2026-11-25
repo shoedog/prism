@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Regenerate the inventory block of README.md (between the GENERATED markers) from the data files, so no count is hand-written.
 
+The historical main inventory is independent of the dated S3b staging amendment outside the markers.
+
 usage: gen_readme.py [--check]     --check exits 1 when the committed block is stale (no write)."""
 import json
 import re

@@ -207,7 +207,7 @@ def compare_records(base,candidate,arm,certificates,attributions,fixture=False,*
 
 
 def disclosure_metadata(result):
-    return {k: result[k] for k in ('disclosed', 'sample_id')} if 'disclosed' in result else {}
+    return {k: result[k] for k in ('contract','sample_id','disclosed') if k in result}
 
 
 def main():

@@ -10,7 +10,7 @@ class J {
         a2[0] = 1;              // EXPECT a2[]:storage-write:J-06
         int k = n;              // EXPECT k:binding-write:J-02
         k += 2;                 // EXPECT k:binding-write:J-01
-        int x = foo(k);         // EXPECT k:unsupported:X-READ
+        int x = foo(k);         // EXPECT_ABSENT k
     }
     // adversarial (sol r1 item 8): a same-named local in ANOTHER block must not make an outside assignment a local binding
     void t2(S o) {

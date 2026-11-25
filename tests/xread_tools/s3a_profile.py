@@ -20,7 +20,7 @@ def gains(certificates, lane, active_sample):
     allowance = decision.Allowance(decision.DEFAULT, decision.pinned_oracle())
     result, metadata = {}, {}
     for field,kind,r in events(certificates):
-        if field in ('disclosed', 'accepted', 'oracle_identity', 'sample_id'):
+        if field in ('disclosed', 'accepted', 'oracle_identity', 'sample_id', 'contract'):
             metadata[field] = r
         if field != 'ledger' or kind != 'item':
             continue
@@ -34,7 +34,7 @@ def gains(certificates, lane, active_sample):
         require(k not in result, 'duplicate gain')
         result[k] = r['certificate_id']
     require(metadata.get('accepted'), 'unaccepted profile certificate')
-    decision.check_sample(metadata.get('sample_id'), active_sample)
+    decision.check_header(metadata, active_sample)
     allowance.verify_summary(metadata, lane)
     return result, allowance.summary(files=True)
 
@@ -71,6 +71,25 @@ def missing_names(owners, declarations):
                 yield k,name
 
 
+def edge_counts(causes, counts):
+    killers = {'before':Counter(),'after':Counter()}
+    for change in array_items(causes):
+        for side in ('before','after'):
+            e=change[side]
+            if e is None: continue
+            suffix = '_removed' if side=='before' else '_added'
+            counts['edges'+suffix] += 1
+            if e['owners'][0]!=e['owners'][1]:
+                counts['cross_owner'+suffix] += 1
+            label=e['label']
+            if isinstance(label,dict) and isinstance(label.get('NameOnly'),dict) and 'Killed' in label['NameOnly']:
+                counts['killed_edges'+suffix] += 1
+                killer = label['NameOnly']['Killed']['kill_line']
+                owner = e['owners'][0]
+                killers[side][encoded([owner['path'],owner['owner'],killer])] += 1
+    return killers
+
+
 def profile(campaign, lane):
     folder = campaign/'replays'/lane
     evidence = campaign/'evidence'/lane
@@ -89,7 +108,6 @@ def profile(campaign, lane):
         'root_first_gains','root_later_gains','owner_first_gains','owner_later_gains',
         'alias_twin_suppressed','alias_twin_retained','edges_added','edges_removed',
         'cross_owner_added','cross_owner_removed','killed_edges_added','killed_edges_removed')})
-    killers = {'before':Counter(),'after':Counter()}
     cap_changes = []
     cap_totals = {'base':Counter(),'candidate':Counter()}
     by_path = defaultdict(list)
@@ -128,20 +146,7 @@ def profile(campaign, lane):
             label = 'first' if d['first'] else 'later'
             counts[('root_' if owner[0]=='program' else 'owner_')+label+'_gains'] += 1
     require(files == set(expected), "incomplete Java declaration population")
-    for change in array_items(causes):
-        for side in ('before','after'):
-            e=change[side]
-            if e is None: continue
-            suffix = '_removed' if side=='before' else '_added'
-            counts['edges'+suffix] += 1
-            if e['owners'][0]!=e['owners'][1]:
-                counts['cross_owner'+suffix] += 1
-            label=e['label']
-            if isinstance(label,dict) and isinstance(label.get('NameOnly'),dict) and 'Killed' in label['NameOnly']:
-                counts['killed_edges'+suffix] += 1
-                killer = label['NameOnly']['Killed']['kill_line']
-                owner = e['owners'][0]
-                killers[side][encoded([owner['path'],owner['owner'],killer])] += 1
+    killers = edge_counts(causes,counts)
     require(sum(counts[k] for k in counts if k.endswith('_gains'))==len(additions), 'incomplete gain census')
     return dict(files=len(files),certified_gains=len(additions)-disclosed['count'],disclosed=disclosed,counts=counts,cap_totals=cap_totals,
                 edge_transitions=edge_transitions(lambda: array_items(causes)), cap_changes=cap_changes,killer_lines={k:dict(v) for k,v in killers.items()},

@@ -55,6 +55,14 @@ fn expected_tokens(source: &str) -> Vec<(usize, String)> {
 
 fn check_fixture(name: &str, source: &str) {
     let got = classified(&parse(source));
+    for (i, line) in source.lines().enumerate() {
+        if let Some((_, path)) = line.split_once("EXPECT_ABSENT ") {
+            let prefix = format!("{}:", path.trim());
+            assert!(!got
+                .get(&(i + 1))
+                .is_some_and(|s| s.iter().any(|t| t.starts_with(&prefix))));
+        }
+    }
     let expected = expected_tokens(source);
     assert!(expected.len() >= 10, "{name}: fixture pins too little");
     let missing: Vec<_> = expected
@@ -179,14 +187,29 @@ fn read_positions_are_never_binding_writes() {
         "class A { void t(S o) {\n S k = o;\n int x = foo(k);\n int y = k + 1;\n S z = (k);\n} }\n";
     for line in [3, 4, 5] {
         assert!(
-            !dispositions(src, line)
-                .iter()
-                .any(|t| t.contains(":binding-write:") && t.starts_with("k:")),
+            !dispositions(src, line).iter().any(|t| t.starts_with("k:")),
             "line {line}: {:?}",
             dispositions(src, line)
         );
     }
-    assert!(dispositions(src, 3).contains("k:unsupported:X-READ"));
+    assert!(dispositions(src, 2).contains("k:binding-write:J-02"));
+    let graph = refs(src);
+    let byte = src.find("k = o").unwrap();
+    assert!(graph
+        .defs
+        .values()
+        .flatten()
+        .any(|d| d.path.base == "k" && d.start_byte == byte && d.end_byte == byte + 1));
+    for line in [3, 4, 5] {
+        assert!(
+            graph
+                .uses
+                .values()
+                .flatten()
+                .any(|u| u.path.base == "k" && u.line == line),
+            "missing read Use on line {line}"
+        );
+    }
 }
 
 // ---- the policy and the producer effect ----

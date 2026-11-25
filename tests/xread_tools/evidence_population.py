@@ -7,7 +7,7 @@ Original parser/config/census observation keys are never rewritten.
 import argparse
 from collections import Counter, defaultdict
 import copy
-from itertools import groupby
+from itertools import groupby, zip_longest
 import json
 import os
 from pathlib import Path
@@ -29,8 +29,8 @@ def span(s):return {k:s[k] for k in ('start','end','line','path')}
 def occurrences(before,after,trace,product_slice=None,*,slice_name=None):
     """Reconcile trace output against the actual pre-slice producer (S1a, S1m: C; S2: C++)."""
     slice_name = slice_name or product_slice or "S1a"
-    language = {"S1a": "C", "S1m": "C", "S2": "Cpp", "S3a": "Java"}[slice_name]
-    if slice_name == 'S3a' and before['language'] != 'Java':
+    language = {"S1a": "C", "S1m": "C", "S2": "Cpp", "S3a": "Java", "S3b": "Java"}[slice_name]
+    if slice_name in ('S3a','S3b') and before['language'] != 'Java':
         require(before == after, 'S3a foreign owner or contribution changed')
     b,c=owners(dict(files=[before])),owners(dict(files=[after]))
     require(b.keys()==c.keys(),'trace owner/census drift')
@@ -49,6 +49,15 @@ def occurrences(before,after,trace,product_slice=None,*,slice_name=None):
                 require(not removed, 'S3a forbids every Java removal')
             else:
                 retained, removed, gains = emitted, [], []
+        if slice_name == 'S3b':
+            # S3a's named gains are now members of the actual base inventory.
+            if o['key']['language'] == 'Java':
+                require(all(r['rule']=='declaration' and r['baseline_id']['emitter']=='java.declared-name'
+                            for r in gains), 'unexpected historical Java gain')
+                removal_rule = 'java-value'
+            else:
+                removed = []
+            retained, gains = emitted, []
         if slice_name == 'S1m':
             # The trace starts at the legacy collector. S1a gains already exist on this base.
             require(all(r['rule'] == 'declaration' and r['version'] == 1 and
@@ -112,7 +121,15 @@ def expanded_lane(lane,files,coverage,fixture=False):
     return result,coverage
 
 
-def s3a_capture_parity(capture, files):
+def mixed_foreign_edges(path, languages):
+    with path.open('rb') as stream:
+        for raw in stream:
+            edge = json.loads(raw)
+            if any(languages[edge[k]['file']] != 'Java' for k in ('from', 'to')):
+                yield raw
+
+
+def s3a_capture_parity(capture, files, slice_name='S3a'):
     base, candidate = capture/'base', capture/'candidate'
     names = ['exact-calls.json']
     if any((side/'family-exact-calls.json').exists() for side in (base, candidate)):
@@ -120,8 +137,12 @@ def s3a_capture_parity(capture, files):
     if all(f['language'] != 'Java' for f in files):
         names.extend(('owners.jsonl', 'owner-table.jsonl', 'flow.jsonl', 'edges.jsonl',
                       'scope-edges.jsonl', 'call-stats.json'))
+    elif slice_name=='S3b' and any(f['language']!='Java' for f in files):
+        languages = {f['path']: f['language'] for f in files}
+        sides = (mixed_foreign_edges(s/'edges.jsonl',languages) for s in (base,candidate))
+        require(all(a==b for a,b in zip_longest(*sides)), 'mixed capture foreign edge bytes changed')
     for name in names:
-        require(same_bytes(base/name, candidate/name), f'S3a byte parity failed: {capture} {name}')
+        require(same_bytes(base/name, candidate/name), f'{slice_name} byte parity failed: {capture} {name}')
 
 
 def prepare(manifest,coverage_root,captures,traces,fixtures,out,slice_name="S1a"):
@@ -148,8 +169,8 @@ def prepare(manifest,coverage_root,captures,traces,fixtures,out,slice_name="S1a"
             require(trace_bundle(binary)==inputs,'trace executable binding')
             require(read(traces/name/'parity.json')['equal'],'trace semantic parity required')
             before=list(rows(capture/'base'/'owners.jsonl'));after=list(rows(capture/'candidate'/'owners.jsonl'))
-            if slice_name == 'S3a':
-                s3a_capture_parity(capture, before)
+            if slice_name in ('S3a','S3b'):
+                s3a_capture_parity(capture, before, slice_name)
             require(len(before)==len(after) and [f['path'] for f in before]==[f['path'] for f in after],'capture file drift')
             require(read(capture/'base'/'run.json')==read(capture/'candidate'/'run.json'),'capture identity drift')
             by_file={}
@@ -162,7 +183,7 @@ def prepare(manifest,coverage_root,captures,traces,fixtures,out,slice_name="S1a"
                 all_rows.extend(occurrences(b,c,by_file.get(b['path'],[]),slice_name=slice_name))
                 baseline.write(encoded(b)+'\n')
             # Java certification needs all declared names, including unmarked fixture tokens.
-            frozen = fixture and not (slice_name == 'S3a' and name.startswith('java/'))
+            frozen = fixture and not (slice_name in ('S3a','S3b') and name.startswith('java/'))
             expanded,cov=expanded_lane(lane,before,cov,frozen)
             lanes.append(expanded);write_new(out/'coverage'/(name+'.json'),cov)
             bindings[name]=dict(capture=str(capture.resolve()),trace_sha256=file_hash(traces/name/'contributions.jsonl'),
@@ -178,6 +199,9 @@ def distribute(population,certificate,out,active_sample=None):
     import s3a.oracle_refused_gains as decision
     population_doc = read(population)
     names = population_doc['lanes']
+    bound = population_doc.get('product_slice') in ('S3a','S3b') or active_sample is not None
+    if bound:
+        decision.validate_sample(active_sample)
     allowance = (decision.Allowance(decision.DEFAULT, decision.pinned_oracle())
                  if population_doc.get('product_slice') == 'S3a' else None)
     out.mkdir(parents=True, exist_ok=True)
@@ -197,13 +221,15 @@ def distribute(population,certificate,out,active_sample=None):
             require(name in parts, 'unknown certified lane')
             with parts[name].open('a') as stream:
                 for row in local:
-                    if allowance:
+                    if bound or decision.java_change(row):
                         decision.check_certificate_row(allowance, row, active_sample)
                     if name in started: stream.write(',\n')
                     stream.write(encoded(row))
                     started.add(name)
         require(cert.pop('ledger') == [], 'expected campaign ledger array')
         require(cert['accepted'] and not cert.get('control_only'),'unaccepted/control certification')
+        if bound or 'contract' in cert:
+            decision.check_header(cert,active_sample)
         if allowance:
             decision.check_sample(cert.get('sample_id'), active_sample)
             allowance.verify_summary(cert)
@@ -231,7 +257,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);s=p.add_subparsers(dest='mode',required=True)
     a=s.add_parser('prepare')
     for flag in ('manifest','coverage','captures','traces','fixtures','out'):a.add_argument('--'+flag,type=Path,required=True)
-    a.add_argument('--slice','--product-slice',dest='slice',choices=['S1a','S1m','S2','S3a'],default='S1a')
+    a.add_argument('--slice','--product-slice',dest='slice',choices=['S1a','S1m','S2','S3a','S3b'],default='S1a')
     b=s.add_parser('distribute')
     for flag in ('population','certificates','out'):b.add_argument('--'+flag,type=Path,required=True)
     b.add_argument('--lock-sha256')

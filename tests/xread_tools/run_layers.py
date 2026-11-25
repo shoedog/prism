@@ -91,6 +91,8 @@ def check_slice_disclosure(results, slice_name):
             from s3a.oracle_refused_gains import DEFAULT
             allowance_sha256 = sha(DEFAULT.read_bytes())
         for lane, result in results.items():
+            if slice_name == 'S3b':
+                require(result.get('contract') == 'strict-only','missing strict-only S3b certificate')
             require(('disclosed' in result) == (slice_name == 'S3a'),
                     'disclosure does not match product slice ' + slice_name + ': ' + lane)
             if slice_name == 'S3a':
@@ -192,6 +194,9 @@ def corpus(args):
             reuse = None
             if ref_root is not None:
                 try:
+                    if getattr(args, 'lock_sha256', None):
+                        from s3a.oracle_refused_gains import verify_reuse
+                        verify_reuse(args.evidence/name/'certificates.json', name, args.lock_sha256)
                     scope = None if fixture else lane_scope(folder)
                     reuse = reusable_comparison(folder, ref_root/name, replays[name], checks, args.manifest,
                                                 base['identity'], name, mode, scope, getattr(args, 'lock_sha256', None))
@@ -240,7 +245,7 @@ def check_l2_edge(row, base_edges, candidate_edges, source, main, errors, provis
 
 def l2(args):
     product_slice = getattr(args, 'product_slice', None)
-    incremental = product_slice in ('S2', 'S3a')
+    incremental = product_slice in ('S2', 'S3a', 'S3b')
     if incremental:
         from s2_controls import staging
         route = staging(product_slice)
@@ -275,6 +280,7 @@ def l2(args):
         from corpus_manifest import digest
         pins = {f.relative_to(prior).as_posix(): sha(f.read_bytes()) for f in prior.rglob('*.edges.jsonl')}
         require(len(pins) == 134 and digest(pins) == '6efa2f76ebda037642a3c3f3bb4ee2ad95cda5445a5c7173fd606dd86fffaef4', 'S1a fold 6 fixture capture drift')
+    java_base = read(HERE/'s3b/s3a-transition.json')['fixture_edges'] if product_slice=='S3b' else {}
     historical = {}
     results={};captures={};spans={};errors=[];provisional=[]
     for golden in sorted((fixture_root()/'goldens').rglob('*.edges.jsonl')):
@@ -283,10 +289,10 @@ def l2(args):
         require(same(transport(read(folder/'catalogue.json')['files'],docs[1]),read(folder/'intervention.json')),'L2 arm policy binding')
         base_edges = lines(folder/'base'/'edges.jsonl')
         completed_c = incremental and rel.parts[0] == 'c'
-        if completed_c or product_slice == 'S3a' and rel.parts[0] == 'cpp':
+        if completed_c or product_slice in ('S3a','S3b') and rel.parts[0] == 'cpp':
             from stream_layers import same_bytes
             from s2_controls import check_c_base, edge_digest
-            pins = read(HERE/'s3a/merged-edges.json') if product_slice == 'S3a' else {}
+            pins = read(HERE/'s3a/merged-edges.json') if product_slice in ('S3a','S3b') else {}
             if case in pins:
                 require(edge_digest(base_edges) == pins[case], 'merged base golden mismatch: '+case)
             else:
@@ -294,6 +300,9 @@ def l2(args):
             require(docs[0]['files'] == docs[1]['files'], 'completed span/owner drift: '+case)
             require(same_bytes(folder/'base'/'edges.jsonl', folder/'candidate'/'edges.jsonl'),
                     'completed edge bytes changed: '+case)
+        elif product_slice == 'S3b' and rel.parts[0] == 'java':
+            from s2_controls import edge_digest
+            require(edge_digest(base_edges)==java_base[case], 'S3a Java base golden mismatch: '+case)
         else:
             require(multiset(lines(prior/rel if prior else golden))==multiset(base_edges),'base golden binding: '+case)
         captures[case]=lines(folder/'arm'/'edges.jsonl')
@@ -309,7 +318,7 @@ def l2(args):
                 fixed = fixture_root() / 'goldens-s1a' / rel
                 # S1m changed independent edges in s04_forms. The merged digest
                 # binds the whole fixture above; decision 19 still checks its row.
-                merged_pin = product_slice == 'S3a' and completed_c and case in pins
+                merged_pin = product_slice in ('S3a','S3b') and completed_c and case in pins
                 if not merged_pin and multiset(lines(fixed)) != multiset(base_edges if prior else captures[case]):
                     errors.append([case, 'decision 19 fixed golden mismatch'])
         dest=args.out/'goldens'/rel;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_text((folder/'arm'/'edges.jsonl').read_text())
@@ -472,7 +481,7 @@ def main():
     c=sub.add_parser('corpus')
     for flag in ('manifest','base','candidate','arm','out'):c.add_argument('--'+flag,type=Path,required=True)
     c.add_argument('--lane',action='append');c.add_argument('--evidence',type=Path)
-    c.add_argument('--product-slice',choices=['S2','S3a'],help='require matching disclosure in L3 evidence')
+    c.add_argument('--product-slice',choices=['S2','S3a','S3b'],help='require matching disclosure in L3 evidence')
     c.add_argument('--reference-ledgers',type=Path,help='compare L3 bytes against this replay output root')
     c.add_argument('--observe-only',action='store_true',help='base/candidate capture only; grants no acceptance')
     # Owner decision 17: named native lanes run on the whole repository (whole-observe) instead of family scope.
@@ -491,6 +500,6 @@ def main():
     l.add_argument('--s1a-base-goldens',type=Path,help='pinned 134-fixture fold 6 control for incremental S1m comparisons')
     l.add_argument('--routing',type=Path,default=HERE/'l2_routes.json')
     l.add_argument('--observe-only',action='store_true')
-    l.add_argument('--product-slice','--slice',choices=['S2','S3a'],help='compare against the closed S1a base and require the S2 obligations')
+    l.add_argument('--product-slice','--slice',choices=['S2','S3a','S3b'],help='compare against the closed S1a base and require the S2 obligations')
     a=p.parse_args();{'corpus':corpus,'family-identity':family_identity,'sensitivity':sensitivity,'l2':l2}[a.mode](a)
 if __name__=='__main__':main()
