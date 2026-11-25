@@ -174,6 +174,8 @@ fn xread_s3a_damaged_siblings_underscore_and_error_subtree() {
     for (raw, names) in [
         ("interface I { int broken=, damaged=2; int a=1, clean=2; }", vec![("damaged", false), ("clean", true)]),
         ("class T { void f(){ int a=1, bad=; int c=1, clean=2; } }", vec![("bad", false), ("clean", true)]),
+        // The LIFO walk visits the damage first here. Breaking there would lose clean.
+        ("class T { void f(){ int c=1, clean=2; int a=1, bad=; } }", vec![("clean", true), ("bad", false)]),
         ("class T { void f(){ int _=1, clean=2; } }", vec![("_", false), ("clean", true)]),
         ("class T { void f(){ int a=1, _=2, clean=3; } }", vec![("_", false), ("clean", true)]),
         ("class T { void f(){ new T(){void g(){int a=1, hidden=2;}} catch(Exception e){} int c=1,clean=2; }}",
@@ -193,8 +195,10 @@ fn xread_s3a_loop_carried_kill_witnesses() {
     use prism::cpg::{FlowConfidence, FlowDoubt};
     use prism::data_flow::DataFlowGraph;
 
-    // #875 / decision 23. The first two kills are false: the initializer
-    // runs once, and the outer declaration is bypassed by an inner iteration.
+    // #875 / decision 23. The for header replays its one-time initializer.
+    // In the nested loop the if header has the inner back edge (7 -> 5),
+    // but the then-arm write exits to b.add (9 -> 14). Its only CFG route
+    // to the next inner read crosses the outer declaration on line 4.
     // The final loop genuinely redeclares its local before the next read.
     let cases = [
         (

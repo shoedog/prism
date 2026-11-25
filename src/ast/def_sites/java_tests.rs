@@ -220,6 +220,9 @@ fn xread_s3a_inert_and_boundary_changing_comment_escapes() {
         (r"/* a \u002a b */", true),
         (r"/*\u002f */", true),
         (r"// \u000a", true),
+        // In these three cases translation only shortens the first block comment.
+        // A second balanced comment covers the rest, so the Java tokens are the
+        // same. These refusals cost recall and serve no safety role here.
         (r"/* a *\u002f /* b */", false),
         (r"/* a \u002a/ /* b */", false),
         (r"/* a \u002a\uu002F /* b */", false),
