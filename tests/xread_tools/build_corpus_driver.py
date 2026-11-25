@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Build an explicit tooling-only loader overlay; original product sources stay untouched."""
 import argparse
+from collections import defaultdict
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 
 from corpus_manifest import REPO, HERE, sha, tomllib, write_new
@@ -12,6 +14,74 @@ from observer_overlay import arm_foundation, git_bytes, s2_arm, S1P, S2_BASE, S3
 
 RELEASE_PROFILE = dict(name='release', opt_level='3', debug_assertions=False, overflow_checks=False, test=False)
 RELEASE_FLAGS = ['-C', 'opt-level=3', '-C', 'debug-assertions=off', '-C', 'overflow-checks=off']
+
+
+def cargo_unit(artifact, package_name):
+    """Locate this artifact's unit in Cargo's deps/ and .fingerprint/ directories."""
+    crate = artifact['target']['name']
+    stems = {p.with_suffix('') for p in map(Path, artifact['filenames'])
+             if p.parent.name == 'deps' and re.fullmatch(rf'lib{re.escape(crate)}-[0-9a-f]{{16}}', p.stem)}
+    if len(stems) != 1:
+        raise ValueError(f'expected one Cargo unit for {crate}, found {sorted(stems)}')
+    stem, = stems
+    unit = stem.name.rsplit('-', 1)[1]
+    return stem, stem.parent.parent / '.fingerprint' / f'{package_name}-{unit}' / f'lib-{crate}'
+
+
+def select_libraries(metadata, root_id, artifacts):
+    """Bind each normal extern to the fingerprint in the built root library's dependency edge."""
+    packages = {p['id']: p['name'] for p in metadata['packages']}
+    node = next(n for n in metadata['resolve']['nodes'] if n['id'] == root_id)
+    by_package = defaultdict(list)
+    for artifact in artifacts:
+        if {'lib', 'rlib', 'dylib', 'proc-macro'}.intersection(artifact['target']['kind']):
+            by_package[artifact['package_id']].append(artifact)
+
+    roots = {cargo_unit(r, packages[root_id])[1] for r in by_package[root_id]}
+    if len(roots) != 1:
+        raise ValueError(f'expected one Cargo root library for {root_id}, found {sorted(roots)}')
+    root_file = roots.pop().with_suffix('.json')
+    try:
+        root_bytes = root_file.read_bytes()
+        edges = defaultdict(list)
+        for _, name, _, fingerprint in json.loads(root_bytes)['deps']:
+            # Cargo stores the numeric dependency fingerprint as little-endian hex on disk.
+            if type(fingerprint) is not int or not 0 <= fingerprint < 2**64:
+                raise ValueError(f'invalid dependency fingerprint for {name}')
+            edges[name].append(fingerprint.to_bytes(8, 'little').hex())
+    except (OSError, KeyError, ValueError, TypeError) as exc:
+        raise ValueError(f'cannot read Cargo root library dependencies from {root_file}: {exc}') from exc
+
+    libs = {}
+    for dep in node['deps']:
+        if not any(k['kind'] is None for k in dep['dep_kinds']):
+            continue
+        pkg, name = dep['pkg'], dep['name']
+        if len(edges[name]) != 1 or name in libs:
+            raise ValueError(f'expected one Cargo root library edge for {name} ({pkg}) in {root_file}')
+        expected, = edges[name]
+        matches = set()
+        for artifact in by_package[pkg]:
+            stem, stamp = cargo_unit(artifact, packages[pkg])
+            try:
+                value = stamp.read_text(encoding='ascii')
+            except (OSError, UnicodeError) as exc:
+                raise ValueError(f'cannot read Cargo fingerprint for {name}: {stamp}') from exc
+            if not re.fullmatch('[0-9a-f]{16}', value):
+                raise ValueError(f'invalid Cargo fingerprint for {name}: {stamp}')
+            if value == expected:
+                # A workspace library can also be published as release/libNAME.rlib.
+                # Use its unit-specific output even when Cargo reports that public alias.
+                outputs = [stem.with_suffix(p.suffix) for p in map(Path, artifact['filenames'])
+                           if p.suffix in ('.rlib', '.dylib', '.so')]
+                if len(outputs) != 1 or not outputs[0].is_file():
+                    raise ValueError(f'expected one linkable library for {name} at {stem}, found {outputs}')
+                matches.add(str(outputs[0]))
+        if len(matches) != 1:
+            raise ValueError(f'expected one linked artifact for {name} ({pkg}) with Cargo fingerprint '
+                             f'{expected} from {root_file}, found {sorted(matches)}')
+        libs[name] = matches.pop()
+    return libs, dict(path=str(root_file), sha256=sha(root_bytes))
 
 
 def build(cargo_json, out, repo=None, *, arm_bridge=False, legacy_observer=False, s1m=False, s1m_arm=False,
@@ -72,26 +142,19 @@ def build(cargo_json, out, repo=None, *, arm_bridge=False, legacy_observer=False
     metadata = json.loads(subprocess.check_output(['cargo', 'metadata', '--offline', '--locked', '--format-version=1'], cwd=repo))
     write_new(out / 'cargo-metadata.json', metadata)
     root_id = next(p['id'] for p in metadata['packages'] if Path(p['manifest_path']) == repo / 'Cargo.toml')
-    node = next(n for n in metadata['resolve']['nodes'] if n['id'] == root_id)
-    required = {d['pkg'] for d in node['deps'] if any(k['kind'] is None for k in d['dep_kinds'])}
-    bound = set()
-    libs, env = {}, dict(os.environ)
-    for line in cargo_json.read_text().splitlines():
+    artifacts, env = [], dict(os.environ)
+    cargo_bytes = cargo_json.read_bytes()
+    for line in cargo_bytes.splitlines():
         r = json.loads(line)
         if r.get('reason') == 'compiler-artifact':
             profile = r.get('profile', {})
             if any(type(profile.get(k)) is not type(v) or profile[k] != v
                    for k, v in RELEASE_PROFILE.items() if k != 'name'):
                 raise ValueError('Cargo JSON requires release-profile artifacts: ' + r['package_id'] + ' ' + repr(profile))
+            artifacts.append(r)
         if r.get('reason') == 'build-script-executed' and r['package_id'] == root_id:
             env.update(r['env'])
-        if r.get('reason') == 'compiler-artifact' and r['package_id'] in required:
-            for p in r['filenames']:
-                if p.endswith(('.rlib', '.dylib', '.so')):
-                    libs[r['target']['name']] = p
-                    bound.add(r['package_id'])
-    if bound != required:
-        raise ValueError('Cargo JSON missing direct dependency artifacts: ' + repr(required - bound))
+    libs, root_fingerprint = select_libraries(metadata, root_id, artifacts)
     env.update(CARGO_MANIFEST_DIR=str(repo), CARGO_PKG_VERSION=tomllib.loads((repo / 'Cargo.toml').read_text())['workspace']['package']['version'])
     args = ['rustc', '--edition=2021', *RELEASE_FLAGS, '-L', 'dependency=' + str(Path(libs['tree_sitter']).parent)]
     externs = [a for n, p in sorted(libs.items()) for a in ('--extern', n + '=' + p)]
@@ -106,7 +169,8 @@ def build(cargo_json, out, repo=None, *, arm_bridge=False, legacy_observer=False
     tools = [*driver_source.iterdir(), Path(__file__), HERE / 'observer_overlay.py']
     if schema_paths:
         tools.append(HERE / 's1m_observer.py')
-    inputs = dict(profile=RELEASE_PROFILE, cargo_json_sha256=sha(cargo_json.read_bytes()), commands=commands,
+    inputs = dict(profile=RELEASE_PROFILE, cargo_json_sha256=sha(cargo_bytes),
+        cargo_root_fingerprint=root_fingerprint, commands=commands,
         source_sha256=original,
         effective_source_sha256={p: sha((overlay / p).read_bytes()) for p in sorted(effective_paths)},
         bridge=bridge, legacy_observer=legacy_observer,

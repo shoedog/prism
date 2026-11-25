@@ -210,17 +210,13 @@ def test_textual_c_fragment_and_python_prefix(tmp_path, inactive):
 
 def test_build_overlay_custody(tmp_path, monkeypatch):
     import build_corpus_driver as b
-    lib = tmp_path / 'libtree_sitter.rlib'
-    lib.write_bytes(b'test library')
+    from test_s0f_fold2 import cargo_fixture, write_artifacts
+    metadata, artifacts = cargo_fixture(tmp_path, b.REPO)
+    lib = artifacts[0]['filenames'][0]
     wrong = tmp_path / 'libtree_sitter_wrong.rlib'
     wrong.write_bytes(b'wrong dependency version')
-    cargo = tmp_path / 'cargo.jsonl'
-    cargo.write_text(''.join(json.dumps(dict(reason='compiler-artifact', package_id=n,
-        target=dict(name='tree_sitter'), filenames=[str(p)],
-        profile=dict(opt_level='3', debug_assertions=False, overflow_checks=False, test=False))) + '\n'
-        for n, p in [('wanted', lib), ('other-version', wrong)]))
-    metadata = dict(packages=[dict(id='root', manifest_path=str(b.REPO / 'Cargo.toml'))],
-                    resolve=dict(nodes=[dict(id='root', deps=[dict(pkg='wanted', dep_kinds=[dict(kind=None)])])]))
+    other = dict(artifacts[0], package_id='other-version', filenames=[str(wrong)])
+    cargo = write_artifacts(tmp_path / 'cargo.jsonl', [*artifacts, other])
     monkeypatch.setattr(b.subprocess, 'check_output', lambda *a, **k: json.dumps(metadata).encode())
     monkeypatch.setattr(b.subprocess, 'run', lambda argv, **kw: Path(argv[-1]).write_bytes(b'test output'))
     original = (b.REPO / 'src/repo_loader.rs').read_bytes()

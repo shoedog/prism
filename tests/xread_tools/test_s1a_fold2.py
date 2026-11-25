@@ -251,10 +251,10 @@ def test_frozen_l1_gain_passes_real_certifier_in_full(tmp_path):
 
 @pytest.mark.parametrize('drift',[None,'source','binary','candidate','dependency'])
 def test_trace_build_binds_candidate_sources_dependencies_and_distinct_build(tmp_path,monkeypatch,drift):
-    from test_s0f_fold2 import builder
+    from test_s0f_fold2 import builder, write_artifacts
     import build_trace_driver as t
-    b,repo,artifact,calls=builder(tmp_path,monkeypatch)
-    cargo=tmp_path/'cargo';cargo.write_text(json.dumps(artifact)+'\n')
+    b,repo,artifacts,calls=builder(tmp_path,monkeypatch)
+    cargo=write_artifacts(tmp_path/'cargo',artifacts)
     observer=tmp_path/'observer';b.build(cargo,observer,repo)
     out=tmp_path/'trace';t.build(observer/'xread_corpus_driver',out)
     inputs=t.trace_bundle(out/'xread_contribution_trace')
@@ -264,7 +264,7 @@ def test_trace_build_binds_candidate_sources_dependencies_and_distinct_build(tmp
     assert b'fn original_inventory' in (out/'driver-source/trace_main.rs').read_bytes()
     if drift:
         target={'source':out/'driver-source/trace_main.rs','binary':out/'xread_contribution_trace',
-                'candidate':observer/'libprism_xread.rlib','dependency':Path(artifact['filenames'][0])}[drift]
+                'candidate':observer/'libprism_xread.rlib','dependency':Path(artifacts[0]['filenames'][0])}[drift]
         target.write_bytes(b'changed')
         with pytest.raises(ValueError,match='drift'):t.trace_bundle(out/'xread_contribution_trace')
 
