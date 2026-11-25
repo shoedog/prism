@@ -341,7 +341,8 @@ mod stream;
 /// - v190: C ordinary initializer reads are no longer recorded as assignment lvalue spans (#818 S1a, X-READ): a declarator's value reads leave the def-site set and the declared name gains its binding def, so C DataFlow defs, alias twins and edge labels change.
 /// - v191: #818 S1m certifies pure C macro value reads and includes purity in the census digest.
 /// - v192: C++ declaration value reads leave the def-site set and an initialized attributed name gains its binding (#818 S2). This changes cached C++ DataFlow edges and labels, including forced-C++ headers.
-const CACHE_VERSION: u32 = 192;
+/// - v193: Java initialized declarators gain missing exact binding spans, changing DataFlow edges (#818 S3a).
+const CACHE_VERSION: u32 = 193;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -874,7 +875,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 192);
+        assert_eq!(super::CACHE_VERSION, 193);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

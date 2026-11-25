@@ -8,6 +8,7 @@ from arm_transport import build, same
 from compare_layers import compare, compare_write, load, read, require, encoded, multiset, Observation, catalogue_owners
 from corpus_manifest import write_new, sha, verify_lane
 from comparison_reuse import reusable_comparison
+from compare_layers import disclosure_metadata
 from ledger_reference import compare_reference, input_checks, preflight, publish_equality, record_input_refusal
 from stream_json import array_items
 from l2_routing import load_routing
@@ -84,11 +85,24 @@ def family_authority(manifest,lane,binary,folder,env,root=None):
     write_new(folder/'family-scope.json',proof);return proof
 
 
+def check_slice_disclosure(results, slice_name):
+    if slice_name:
+        if slice_name == 'S3a':
+            from s3a.oracle_refused_gains import DEFAULT
+            allowance_sha256 = sha(DEFAULT.read_bytes())
+        for lane, result in results.items():
+            require(('disclosed' in result) == (slice_name == 'S3a'),
+                    'disclosure does not match product slice ' + slice_name + ': ' + lane)
+            if slice_name == 'S3a':
+                require(result['disclosed'].get('allowance_sha256') == allowance_sha256,
+                        'stale decision 22 allowance: ' + lane)
+
+
 def frame_summary(frame,results,executables,reused,scopes=None):
     names=[l['lane'] for l in frame['lanes']];scopes=scopes or {}
     return dict(frame_lanes=names,lanes_run=list(results),complete=set(names)==set(results),executables=executables,
         lanes={k:dict(changes=v['changes'],ledger_sha256=v['ledger_sha256'],owners=v['owners'],exact_call_parity=v['exact_call_parity'],
-            candidate_reused=reused[k],**scopes.get(k,{})) for k,v in results.items()})
+            candidate_reused=reused[k],**scopes.get(k,{}),**disclosure_metadata(v)) for k,v in results.items()})
 
 
 def lane_scope(folder,labels=('base','candidate','arm')):
@@ -180,7 +194,7 @@ def corpus(args):
                 try:
                     scope = None if fixture else lane_scope(folder)
                     reuse = reusable_comparison(folder, ref_root/name, replays[name], checks, args.manifest,
-                                                base['identity'], name, mode, scope)
+                                                base['identity'], name, mode, scope, getattr(args, 'lock_sha256', None))
                 except (KeyError, OSError, TypeError, ValueError):
                     # An unreadable binding or scope refusal goes through ordinary G3 and its diagnostics.
                     pass
@@ -196,13 +210,16 @@ def corpus(args):
             arm=load(folder/'arm')
             cert=read(args.evidence/name/'certificates.json') if args.evidence else dict(accepted=True,ledger=[])
             causes=array_items(args.evidence/name/'attributions.json') if args.evidence else []
-            result=compare_write(base,candidate,arm,cert,causes,folder/'ledger.json',fixture=fixture)
+            result=compare_write(base,candidate,arm,cert,causes,folder/'ledger.json',fixture=fixture,
+                                 active_sample=getattr(args, 'lock_sha256', None))
             if not fixture:scopes[name]=lane_scope(folder)
         if ref_root is not None:
             receipts.update(compare_reference(folder, ref_root/name, replays[name], checks,
                             {'ledger.json': result, 'disabled-ledger.json': disabled_result}, name))
         results[name]=result
     require(results and (not args.lane or set(results)==set(args.lane)),'empty/unknown lanes')
+    if not getattr(args, 'observe_only', False):
+        check_slice_disclosure(results, getattr(args, 'product_slice', None))
     summary=frame_summary(frame,results,executables,reused,scopes)
     summary['acceptance']=not getattr(args,'observe_only',False)
     publish_equality(receipts)
@@ -222,10 +239,11 @@ def check_l2_edge(row, base_edges, candidate_edges, source, main, errors, provis
 
 
 def l2(args):
-    incremental = getattr(args, 'product_slice', None) == 'S2'
+    product_slice = getattr(args, 'product_slice', None)
+    incremental = product_slice in ('S2', 'S3a')
     if incremental:
         from s2_controls import staging
-        route = staging()
+        route = staging(product_slice)
     else:
         route = load_routing(args.routing)
     args.out.mkdir(parents=True,exist_ok=False)
@@ -265,13 +283,17 @@ def l2(args):
         require(same(transport(read(folder/'catalogue.json')['files'],docs[1]),read(folder/'intervention.json')),'L2 arm policy binding')
         base_edges = lines(folder/'base'/'edges.jsonl')
         completed_c = incremental and rel.parts[0] == 'c'
-        if completed_c:
+        if completed_c or product_slice == 'S3a' and rel.parts[0] == 'cpp':
             from stream_layers import same_bytes
-            from s2_controls import check_c_base
-            check_c_base(case, base_edges)
-            require(docs[0]['files'] == docs[1]['files'], 'completed C span/owner drift: '+case)
+            from s2_controls import check_c_base, edge_digest
+            pins = read(HERE/'s3a/merged-edges.json') if product_slice == 'S3a' else {}
+            if case in pins:
+                require(edge_digest(base_edges) == pins[case], 'merged base golden mismatch: '+case)
+            else:
+                check_c_base(case, base_edges)
+            require(docs[0]['files'] == docs[1]['files'], 'completed span/owner drift: '+case)
             require(same_bytes(folder/'base'/'edges.jsonl', folder/'candidate'/'edges.jsonl'),
-                    'completed C edge bytes changed: '+case)
+                    'completed edge bytes changed: '+case)
         else:
             require(multiset(lines(prior/rel if prior else golden))==multiset(base_edges),'base golden binding: '+case)
         captures[case]=lines(folder/'arm'/'edges.jsonl')
@@ -285,14 +307,19 @@ def l2(args):
                     for entry in case_effects:
                         check_removals(entry, docs[0], docs[1], already_fixed=bool(prior))
                 fixed = fixture_root() / 'goldens-s1a' / rel
-                if multiset(lines(fixed)) != multiset(base_edges if prior else captures[case]):
+                # S1m changed independent edges in s04_forms. The merged digest
+                # binds the whole fixture above; decision 19 still checks its row.
+                merged_pin = product_slice == 'S3a' and completed_c and case in pins
+                if not merged_pin and multiset(lines(fixed)) != multiset(base_edges if prior else captures[case]):
                     errors.append([case, 'decision 19 fixed golden mismatch'])
         dest=args.out/'goldens'/rel;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_text((folder/'arm'/'edges.jsonl').read_text())
         spans[case]={(s['line'],s['start'],s['end'],s['path']) for f in docs[1]['files'] for o in f['owners'] or [] if o['root'] for s in o['spans']}
         evidence=args.evidence/case if args.evidence else folder
-        result=compare_write(*docs,read(evidence/'certificates.json') if args.evidence else dict(accepted=True,ledger=[]),array_items(evidence/'attributions.json') if args.evidence else [],args.out/'fixture-ledgers'/case/'ledger.json',fixture=True)
+        result=compare_write(*docs,read(evidence/'certificates.json') if args.evidence else dict(accepted=True,ledger=[]),array_items(evidence/'attributions.json') if args.evidence else [],args.out/'fixture-ledgers'/case/'ledger.json',fixture=True,
+                             active_sample=getattr(args, 'lock_sha256', None))
         results[case]=result
     require(len(results)==134,'incomplete frozen L2 population')
+    check_slice_disclosure(results, product_slice)
     for row in edge_rows:
         case=row['lang']+'/'+row['case'];main=route['rows'][row['id']]=='main'
         source=(fixture_root()/(case+'.'+rows.EXT[row['lang']])).read_text()
@@ -445,6 +472,7 @@ def main():
     c=sub.add_parser('corpus')
     for flag in ('manifest','base','candidate','arm','out'):c.add_argument('--'+flag,type=Path,required=True)
     c.add_argument('--lane',action='append');c.add_argument('--evidence',type=Path)
+    c.add_argument('--product-slice',choices=['S2','S3a'],help='require matching disclosure in L3 evidence')
     c.add_argument('--reference-ledgers',type=Path,help='compare L3 bytes against this replay output root')
     c.add_argument('--observe-only',action='store_true',help='base/candidate capture only; grants no acceptance')
     # Owner decision 17: named native lanes run on the whole repository (whole-observe) instead of family scope.
@@ -456,11 +484,13 @@ def main():
     for flag in ('manifest','arm','observations','out'):s.add_argument('--'+flag,type=Path,required=True)
     s.add_argument('--lane',default='redis')
     l=sub.add_parser('l2')
+    c.add_argument('--lock-sha256')
+    l.add_argument('--lock-sha256')
     l.add_argument('--out',type=Path,required=True)
     for flag in ('observations','base-driver','candidate-driver','arm-driver','evidence'):l.add_argument('--'+flag,type=Path)
     l.add_argument('--s1a-base-goldens',type=Path,help='pinned 134-fixture fold 6 control for incremental S1m comparisons')
     l.add_argument('--routing',type=Path,default=HERE/'l2_routes.json')
     l.add_argument('--observe-only',action='store_true')
-    l.add_argument('--product-slice',choices=['S2'],help='compare against the closed S1a base and require the S2 obligations')
+    l.add_argument('--product-slice','--slice',choices=['S2','S3a'],help='compare against the closed S1a base and require the S2 obligations')
     a=p.parse_args();{'corpus':corpus,'family-identity':family_identity,'sensitivity':sensitivity,'l2':l2}[a.mode](a)
 if __name__=='__main__':main()

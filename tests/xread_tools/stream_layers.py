@@ -12,6 +12,8 @@ import sqlite3
 import tempfile
 from functools import lru_cache
 from compare_layers import encoded, require, read, owners, compare_records, CAUSES, catalogue_owners
+from compare_layers import disclosure_metadata
+from s3a.oracle_refused_gains import verified_lane
 from corpus_manifest import digest
 from ledger_writer import staged_writer, sidecar, write_owner_row
 from certify_families import bind_base
@@ -39,7 +41,7 @@ def same_bytes(left,right):
             if not x:return True
 
 
-def compare_paths(base,candidate,arm,certificates,attributions,out,fixture=False,*,sensitivity_control=False):
+def compare_paths(base,candidate,arm,certificates,attributions,out,fixture=False,*,active_sample=None,sensitivity_control=False):
     require(sensitivity_control or not certificates.get('control_only'),'control-only evidence cannot authorize production acceptance')
     out=Path(out);out.parent.mkdir(parents=True,exist_ok=True)
     require(not out.exists() and not Path(str(out)+'.owners.jsonl').exists(),'refusing existing output')
@@ -57,11 +59,11 @@ def compare_paths(base,candidate,arm,certificates,attributions,out,fixture=False
         db=sqlite3.connect(str(Path(scratch)/'index.sqlite'))
         try:
             with staged_writer(out) as (writer, path):
-                return indexed(db,paths,ids[0],certificates,certs,attributions,path,fixture,writer,sensitivity_control)
+                return indexed(db,paths,ids[0],certificates,certs,attributions,path,fixture,writer,sensitivity_control,active_sample)
         finally:db.close()
 
 
-def indexed(db,paths,identity,certificates,certs,attributions,out,fixture,writer,sensitivity_control=False):
+def indexed(db,paths,identity,certificates,certs,attributions,out,fixture,writer,sensitivity_control=False,active_sample=None):
     db.executescript('''PRAGMA cache_size=-16384; PRAGMA temp_store=FILE; PRAGMA mmap_size=0;
         PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;
         CREATE TABLE files(side INTEGER,path TEXT,body TEXT,PRIMARY KEY(side,path));
@@ -87,6 +89,7 @@ def indexed(db,paths,identity,certificates,certs,attributions,out,fixture,writer
         row=db.execute('SELECT body FROM files WHERE side=? AND path=?',(side,path)).fetchone()
         require(row is not None,'omitted file/census identity');return json.loads(row[0])
     require(all(db.execute('SELECT count(*) FROM files WHERE side=?',(s,)).fetchone()[0]==db.execute('SELECT count(*) FROM files WHERE side=?',(b,)).fetchone()[0] for s in sides),'omitted file/census identity')
+    disclosed_ids = verified_lane(certificates, identity.get('lane'), active_sample)
     by_path = defaultdict(list)
     for receipt in certs.values():
         by_path[receipt['key']['path']].append(receipt)
@@ -98,7 +101,7 @@ def indexed(db,paths,identity,certificates,certs,attributions,out,fixture,writer
         # This call validates one file's semantic metadata, never observation admission.
         metadata_identity=dict(identity,scope='whole-repository') if identity['scope']=='whole-family' else identity
         docs=[dict(identity=metadata_identity,files=[f],edges=[],exact_calls='') for f in fs]
-        result=compare_records(*docs,dict(certificates,ledger=local),[],fixture=fixture,sensitivity_control=sensitivity_control,emit=writer.append)
+        result=compare_records(*docs,dict(certificates,ledger=local),[],fixture=fixture,sensitivity_control=sensitivity_control,emit=writer.append,disclosed_ids=disclosed_ids)
         bo,co=map(owners,docs[:2])
         for entry in result['owner_ledger']:
             k=encoded(entry['key']);oid=digest(entry['key'])
@@ -158,7 +161,8 @@ def indexed(db,paths,identity,certificates,certs,attributions,out,fixture,writer
             row=json.loads(body);row.update(edges_before_digest=json.loads(before) if before else empty,edges_after_digest=json.loads(after) if after else empty)
             write_owner_row(stream,owner_hash,row);count+=1
     result=dict(owner_ledger=owner_out.name,owner_ledger_sha256=owner_hash.hexdigest(),
-                owners=count,cross_owner_edges=cross,exact_call_parity='pass',unsampled=certificates.get('unsampled',{}))
+                owners=count,cross_owner_edges=cross,exact_call_parity='pass',unsampled=certificates.get('unsampled',{}),
+                **disclosure_metadata(certificates))
     return writer.write(out,result)
 
 

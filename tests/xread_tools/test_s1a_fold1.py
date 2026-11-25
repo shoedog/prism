@@ -45,11 +45,11 @@ def test_overlay_refuses_missing_or_ambiguous_anchor(raw):
 
 
 def test_builder_binds_effective_source_and_common_driver(tmp_path, monkeypatch):
-    from test_s0f_fold2 import builder
+    from test_s0f_fold2 import builder, write_artifacts
     from observer_identity import bundle, verify_observers, validate_run
-    b, repo, artifact, calls = builder(tmp_path, monkeypatch)
+    b, repo, artifacts, calls = builder(tmp_path, monkeypatch)
     (repo / 'src/nested').mkdir(); (repo / 'src/nested/kept.rs').write_bytes(b'kept')
-    cargo = tmp_path / 'cargo'; cargo.write_text(json.dumps(artifact)+'\n')
+    cargo = write_artifacts(tmp_path / 'cargo', artifacts)
     out = tmp_path / 'build'; b.build(cargo, out, repo)
     binary = out / 'xread_corpus_driver'
     bound = bundle(binary)
@@ -68,15 +68,15 @@ def test_builder_binds_effective_source_and_common_driver(tmp_path, monkeypatch)
 
 @pytest.mark.parametrize('fault', ['source', 'dependency'])
 def test_builder_refuses_input_mutation_during_compile(tmp_path, monkeypatch, fault):
-    from test_s0f_fold2 import builder
-    b, repo, artifact, calls = builder(tmp_path, monkeypatch)
+    from test_s0f_fold2 import builder, write_artifacts
+    b, repo, artifacts, calls = builder(tmp_path, monkeypatch)
     compile = b.subprocess.run
     def mutate(argv, **kw):
         compile(argv, **kw)
-        target = repo / 'src/lib.rs' if fault == 'source' else Path(artifact['filenames'][0])
+        target = repo / 'src/lib.rs' if fault == 'source' else Path(artifacts[0]['filenames'][0])
         target.write_bytes(b'changed during compile')
     monkeypatch.setattr(b.subprocess, 'run', mutate)
-    cargo = tmp_path / 'cargo'; cargo.write_text(json.dumps(artifact)+'\n')
+    cargo = write_artifacts(tmp_path / 'cargo', artifacts)
     out = tmp_path / 'build'
     with pytest.raises(ValueError, match='drift'):
         b.build(cargo, out, repo)

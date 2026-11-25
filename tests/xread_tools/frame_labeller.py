@@ -18,7 +18,8 @@ from config_allowance import allowed as purge_allowed
 
 def inspect(lane, file, coverage, classify=False, *, coverage_row=None, cache_audit=None):
     c = file.get('config')
-    if not c or any(k not in c for k in ('flags','includes','defines','language_mode','dialect')):
+    if not c or (file['labeller_language'] != 'Java' and
+                 any(k not in c for k in ('flags','includes','defines','language_mode','dialect'))):
         raise ValueError('missing frame configuration')
     path = Path(lane['root']) / file['path']
     src = path.read_bytes()
