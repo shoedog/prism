@@ -174,11 +174,11 @@ def prepare(manifest,coverage_root,captures,traces,fixtures,out,slice_name="S1a"
         occurrences=len(all_rows),changed=sum(r['before']!=r['after'] for r in all_rows)))
 
 
-def distribute(population,certificate,out):
+def distribute(population,certificate,out,active_sample=None):
     import s3a.oracle_refused_gains as decision
     population_doc = read(population)
     names = population_doc['lanes']
-    allowance = (decision.Allowance(decision.DEFAULT, decision.ORACLE)
+    allowance = (decision.Allowance(decision.DEFAULT, decision.pinned_oracle())
                  if population_doc.get('product_slice') == 'S3a' else None)
     out.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=out) as tmp:
@@ -198,13 +198,14 @@ def distribute(population,certificate,out):
             with parts[name].open('a') as stream:
                 for row in local:
                     if allowance:
-                        decision.check_certificate_row(allowance, row)
+                        decision.check_certificate_row(allowance, row, active_sample)
                     if name in started: stream.write(',\n')
                     stream.write(encoded(row))
                     started.add(name)
         require(cert.pop('ledger') == [], 'expected campaign ledger array')
         require(cert['accepted'] and not cert.get('control_only'),'unaccepted/control certification')
         if allowance:
+            decision.check_sample(cert.get('sample_id'), active_sample)
             allowance.verify_summary(cert)
         else:
             require('disclosed' not in cert, 'decision 22 requires an S3a population')
@@ -233,9 +234,10 @@ def main():
     a.add_argument('--slice','--product-slice',dest='slice',choices=['S1a','S1m','S2','S3a'],default='S1a')
     b=s.add_parser('distribute')
     for flag in ('population','certificates','out'):b.add_argument('--'+flag,type=Path,required=True)
+    b.add_argument('--lock-sha256')
     a=p.parse_args()
     if a.mode=='prepare':prepare(a.manifest,a.coverage,a.captures,a.traces,a.fixtures,a.out,a.slice)
-    else:distribute(a.population,a.certificates,a.out)
+    else:distribute(a.population,a.certificates,a.out,a.lock_sha256)
 
 
 if __name__=='__main__':main()

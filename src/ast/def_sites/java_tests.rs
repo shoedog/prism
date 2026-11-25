@@ -65,13 +65,16 @@ fn xread_s3a_later_call_has_no_return_destination() {
 fn xread_s3a_all_legacy_records_survive_in_each_owner_and_route() {
     let fixtures =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/dfg_xread/java");
-    let mut files = 0;
+    let mut files = BTreeSet::new();
     for entry in fixtures.read_dir().unwrap() {
         let path = entry.unwrap().path();
         if path.extension().and_then(|x| x.to_str()) != Some("java") {
             continue;
         }
-        files += 1;
+        files.insert(format!(
+            "java/{}",
+            path.file_stem().unwrap().to_str().unwrap()
+        ));
         let source = std::fs::read_to_string(&path).unwrap();
         let p = ParsedFile::parse(path.to_str().unwrap(), &source, Language::Java).unwrap();
         let census = CMacroCensus::of_file(&p);
@@ -116,7 +119,18 @@ fn xread_s3a_all_legacy_records_survive_in_each_owner_and_route() {
             }
         }
     }
-    assert_eq!(files, 33);
+    let baseline: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../../tests/xread_tools/positions_baseline.json"
+    ))
+    .unwrap();
+    let locked_java = baseline["files"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .filter(|case| case.starts_with("java/"))
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    assert_eq!(files, locked_java);
 }
 
 #[test]
@@ -176,12 +190,49 @@ fn xread_s3a_ordinary_literal_and_comment_escapes_preserve_geometry() {
         assert_eq!(java::spelling_limit(&parsed), raw.find(escaped).unwrap());
     }
     for (raw, expected) in [
-        (r"class T { /* \u002f */ int a=1,b=2; }", true),
+        (r"class T { /* \u002f */ int a=1,b=2; }", false),
         (r"class T { /* \u00e9 */ int a=1,b=2; }", false),
         (r"class T { int \u0061=1,b=2; }", true),
         (r"class T { char c='\u0027'; int a=1,b=2; }", true),
     ] {
         let parsed = ParsedFile::parse("T.java", raw, Language::Java).unwrap();
         assert_eq!(java::spelling_limit(&parsed) < raw.len(), expected, "{raw}");
+    }
+}
+
+#[test]
+fn xread_s3a_line_comment_cr_preserves_legacy_and_stops_gains() {
+    // Each case checks the entire retained contribution multiset on both routes.
+    for (terminator, gains) in [
+        ("\r", vec!["early"]),
+        ("\n", vec!["early", "last"]),
+        ("\r\n", vec!["early", "last"]),
+    ] {
+        let raw = format!("class T {{ void f() {{\nint a=1, early=2;\n//{terminator} /*\nint b=1, phantom=2;\n// */\nint c=1, last=2;\n}} }}");
+        observations(&raw, &(1..=9).collect(), &gains);
+    }
+}
+
+#[test]
+fn xread_s3a_inert_and_boundary_changing_comment_escapes() {
+    for (comment, safe) in [
+        (r"/* a \u002f b */", true),
+        (r"/* a \u002a b */", true),
+        (r"/*\u002f */", true),
+        (r"// \u000a", true),
+        (r"/* a *\u002f /* b */", false),
+        (r"/* a \u002a/ /* b */", false),
+        (r"/* a \u002a\uu002F /* b */", false),
+        (r"// \uu000a /*", false),
+    ] {
+        let raw = format!(
+            "class T {{ void f() {{ int a=1, early=2;\n{comment}\nint b=1, later=2;\n// */\n}} }}"
+        );
+        let gains: &[&str] = if safe {
+            &["early", "later"]
+        } else {
+            &["early"]
+        };
+        observations(&raw, &(1..=5).collect(), gains);
     }
 }

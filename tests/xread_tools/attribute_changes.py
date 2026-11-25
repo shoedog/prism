@@ -72,7 +72,7 @@ def write_causes(path, causes):
         stream.write('\n]\n' if count else ']\n')
 
 
-def replay(capture,arm,evidence,out):
+def replay(capture,arm,evidence,out,active_sample=None):
     capture=capture.resolve();invocation=read(capture/'capture.json');name=invocation['lane']
     lane=next(l for l in read(invocation['manifest'])['lanes'] if l['lane']==name)
     verify_lane(lane);bound=bundle(arm)
@@ -109,7 +109,7 @@ def replay(capture,arm,evidence,out):
     with tempfile.TemporaryDirectory(dir=evidence, prefix='causes-') as scratch:
         path = Path(scratch)/'attributions.json'
         write_causes(path, attributions(out/'base', out/'candidate', cert, out))
-        result=compare_write(base,candidate,load(out/'arm'),cert,array_items(path),out/'ledger.json',fixture=fixture)
+        result=compare_write(base,candidate,load(out/'arm'),cert,array_items(path),out/'ledger.json',fixture=fixture,active_sample=active_sample)
         scope=None if fixture else lane_scope(out)
         require(bundle(arm)==bound,'arm changed during causal replay')
         os.link(path, evidence/path.name)
@@ -128,7 +128,8 @@ def replay(capture,arm,evidence,out):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for flag in ('capture','arm','evidence','out'):p.add_argument('--'+flag,type=Path,required=True)
-    a=p.parse_args();replay(a.capture,a.arm,a.evidence,a.out)
+    p.add_argument('--lock-sha256')
+    a=p.parse_args();replay(a.capture,a.arm,a.evidence,a.out,a.lock_sha256)
 
 
 if __name__=='__main__':main()

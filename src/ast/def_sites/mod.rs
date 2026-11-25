@@ -3,6 +3,7 @@ mod context;
 mod cpp;
 mod declarations;
 mod java;
+mod java_spelling;
 #[cfg(test)]
 mod java_tests;
 mod legacy;

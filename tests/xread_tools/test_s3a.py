@@ -194,7 +194,8 @@ def test_profile_census_includes_each_owner_and_filters_unsupported_declarations
     owners = [dict(owner=root,spans=[dict(start=12,end=13,path='a')]),
               dict(owner=method,spans=[])]
     def declaration(start, *, clean=True, initialized=True):
-        return dict(name=[start,start+1,'a'],clean=clean,initialized=initialized)
+        return dict(name=[start,start+1,'a'],initialized=initialized, name_kind='identifier',
+                    parent='field_declaration',spelling_eligible=True,damage=None if clean else [start,start+2])
     declarations = [declaration(12),declaration(23),declaration(35,clean=False),
                     declaration(44,initialized=False),declaration(63)]
     assert list(missing_names(owners,declarations)) == [
@@ -208,5 +209,80 @@ def test_strict_gain_requires_an_initialized_declarator_label(basis,passes):
     span = dict(start=12,end=13,path='x')
     row = dict(before=None,after=span,family='declaration',emitter='java.declared-name')
     label = dict(start=12,end=13,text='x',label='WRITE',role='decl-name',basis=basis)
-    oracle = dict(status='valid',oracle_binary='strict')
+    from oracle_cache import JAVA_HELPER
+    oracle = dict(status='valid',oracle_binary=JAVA_HELPER)
+    foreign = dict(oracle, oracle_binary='foreign')
+    assert not observe(row,foreign,[label],foreign,{})['ok']
     assert observe(row,oracle,[label],oracle,{})['ok'] is passes
+
+
+def test_profile_owner_relative_eligibility():
+    from s3a_profile import missing_names
+    root = ('program', 0, 150, None)
+    method = ('method_declaration', 22, 80, 'f')
+    owners = [dict(owner=k, spans=[]) for k in (root, method)]
+    def decl(pos, text, **facts):
+        return dict(dict(name=[pos, pos+len(text), text], initialized=True,
+                         clean=True, name_kind='identifier', parent='local_variable_declaration',
+                         spelling_eligible=True, damage=None), **facts)
+    declarations = [decl(30, '_', name_kind='underscore_pattern'),
+                    decl(40, 'inner', damage=[10, 100], clean=False),
+                    decl(50, 'xs', parent='spread_parameter'),
+                    decl(110, 'clean'), decl(130, 'phantom', spelling_eligible=False)]
+    assert list(missing_names(owners, declarations)) == [
+        (root,(110,115,'clean')), (method,(40,45,'inner'))]
+
+
+def test_transition_matrix_keeps_full_endpoint_and_label_identity():
+    from s3a_profile import edge_transitions
+    def edge(pos, label, *, use=10, owner='f'):
+        def var(start):
+            return dict(Variable=dict(line=1, start_byte=start, end_byte=start+1))
+        return dict(owners=[owner,owner], from_node=var(pos), to_node=var(use), label=label)
+    def kill(line):
+        return {'NameOnly': {'Killed': {'kill_line': line}}}
+    minus = [edge(8, 'Exact')]*2 + [edge(4, kill(6)), edge(7,'Exact',owner='g'), edge(7,'Exact',use=40)]
+    plus = [edge(2, {'NameOnly':'SameLine'})]*2 + [edge(4, kill(3)), edge(7,'Exact',owner='h'), edge(7,'Exact',use=41)]
+    changes = [dict(before=e, after=None) for e in minus] + [dict(before=None, after=e) for e in plus]
+    result = edge_transitions(lambda: iter(changes))
+    assert result['matrix'] == [
+        dict(before='Exact', after='SameLine', same_endpoints=0, replaced_def=2),
+        dict(before='Killed', after='Killed', same_endpoints=1, replaced_def=0)]
+    assert result['unpaired_removed'] == result['unpaired_added'] == 2
+    pairs = sorted(result['pairs'], key=lambda p: p['count'], reverse=True)
+    assert pairs == [dict(before=minus[0], after=plus[0], count=2),
+                     dict(before=minus[2], after=plus[2], count=1)]
+
+
+def test_profile_publishes_same_line_def_move(tmp_path, monkeypatch):
+    import json
+    import s3a_profile as profiler
+    lane = 'guava'
+    evidence = tmp_path/'evidence'/lane
+    evidence.mkdir(parents=True)
+    draw = 'a'*64
+    (tmp_path/'lock.sha256').write_text(draw)
+    for side in ('base', 'candidate', 'arm'):
+        folder = tmp_path/'replays'/lane/side
+        folder.mkdir(parents=True)
+        for name in ('exact-calls.json', 'family-exact-calls.json', 'owners.jsonl', 'java-profile.jsonl'):
+            (folder/name).write_text('')
+    # Isolate edge accounting from the independently tested certificate reader.
+    monkeypatch.setattr(profiler, 'gains', lambda *args: ({}, {'count': 0}))
+    node = dict(line=4, start_byte=20, end_byte=21)
+    before = dict(owners=['f','f'], from_node=dict(Variable=node),
+                  to_node=dict(Variable=dict(line=5,start_byte=36,end_byte=37)), label='Exact')
+    after = dict(before, from_node=dict(Variable=dict(node,start_byte=9,end_byte=10)),
+                 label={'NameOnly':'SameLine'})
+    causes, cert = evidence/'attributions.json', evidence/'certificates.json'
+    causes.write_text(json.dumps([dict(before=before,after=None),dict(before=None,after=after)]))
+    cert.write_text('{}')
+    (evidence/'replay.json').write_text(json.dumps(dict(
+        accepted=True, sample_id=draw, certificates_sha256=profiler.file_hash(cert),
+        attributions_sha256=profiler.file_hash(causes))))
+    result = profiler.profile(tmp_path, lane)
+    assert result['counts']['edges_removed'] == result['counts']['edges_added'] == 1
+    assert 'edge_transitions' in result
+    assert result['edge_transitions']['matrix'] == [
+        dict(before='Exact', after='SameLine', same_endpoints=0, replaced_def=1)]
+    assert result['edge_transitions']['pairs'] == [dict(before=before, after=after, count=1)]

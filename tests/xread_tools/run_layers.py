@@ -194,7 +194,7 @@ def corpus(args):
                 try:
                     scope = None if fixture else lane_scope(folder)
                     reuse = reusable_comparison(folder, ref_root/name, replays[name], checks, args.manifest,
-                                                base['identity'], name, mode, scope)
+                                                base['identity'], name, mode, scope, getattr(args, 'lock_sha256', None))
                 except (KeyError, OSError, TypeError, ValueError):
                     # An unreadable binding or scope refusal goes through ordinary G3 and its diagnostics.
                     pass
@@ -210,7 +210,8 @@ def corpus(args):
             arm=load(folder/'arm')
             cert=read(args.evidence/name/'certificates.json') if args.evidence else dict(accepted=True,ledger=[])
             causes=array_items(args.evidence/name/'attributions.json') if args.evidence else []
-            result=compare_write(base,candidate,arm,cert,causes,folder/'ledger.json',fixture=fixture)
+            result=compare_write(base,candidate,arm,cert,causes,folder/'ledger.json',fixture=fixture,
+                                 active_sample=getattr(args, 'lock_sha256', None))
             if not fixture:scopes[name]=lane_scope(folder)
         if ref_root is not None:
             receipts.update(compare_reference(folder, ref_root/name, replays[name], checks,
@@ -314,7 +315,8 @@ def l2(args):
         dest=args.out/'goldens'/rel;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_text((folder/'arm'/'edges.jsonl').read_text())
         spans[case]={(s['line'],s['start'],s['end'],s['path']) for f in docs[1]['files'] for o in f['owners'] or [] if o['root'] for s in o['spans']}
         evidence=args.evidence/case if args.evidence else folder
-        result=compare_write(*docs,read(evidence/'certificates.json') if args.evidence else dict(accepted=True,ledger=[]),array_items(evidence/'attributions.json') if args.evidence else [],args.out/'fixture-ledgers'/case/'ledger.json',fixture=True)
+        result=compare_write(*docs,read(evidence/'certificates.json') if args.evidence else dict(accepted=True,ledger=[]),array_items(evidence/'attributions.json') if args.evidence else [],args.out/'fixture-ledgers'/case/'ledger.json',fixture=True,
+                             active_sample=getattr(args, 'lock_sha256', None))
         results[case]=result
     require(len(results)==134,'incomplete frozen L2 population')
     check_slice_disclosure(results, product_slice)
@@ -482,6 +484,8 @@ def main():
     for flag in ('manifest','arm','observations','out'):s.add_argument('--'+flag,type=Path,required=True)
     s.add_argument('--lane',default='redis')
     l=sub.add_parser('l2')
+    c.add_argument('--lock-sha256')
+    l.add_argument('--lock-sha256')
     l.add_argument('--out',type=Path,required=True)
     for flag in ('observations','base-driver','candidate-driver','arm-driver','evidence'):l.add_argument('--'+flag,type=Path)
     l.add_argument('--s1a-base-goldens',type=Path,help='pinned 134-fixture fold 6 control for incremental S1m comparisons')

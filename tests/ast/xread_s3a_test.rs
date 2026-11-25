@@ -95,3 +95,183 @@ fn xread_s3a_negative_positions() {
         }
     }
 }
+
+// Inspect named gain bytes through the public observation API. Each case
+// uses unique declaration spellings and runs both producer routes.
+fn check_owner_names(p: &ParsedFile, owner: tree_sitter::Node<'_>, names: &[(&str, bool)]) {
+    let (lo, hi) = p.node_line_range(&owner);
+    let lines = (lo..=hi).collect();
+    for route in [Route::Manual, Route::Query] {
+        let result =
+            p.observe_assignment_lvalue_spans(&owner, &lines, route, &CMacroCensus::of_file(p));
+        assert!(result.removed.is_empty());
+        for &(name, expected) in names {
+            let start = p.source.find(name).unwrap();
+            let count = result
+                .iter()
+                .filter(|c| {
+                    c.baseline_id.emitter == "java.declared-name"
+                        && c.span.start_byte == start
+                        && c.span.end_byte == start + name.len()
+                        && c.span.path.to_string() == name
+                })
+                .count();
+            assert_eq!(
+                count,
+                usize::from(expected),
+                "{name} {route:?} {:?}",
+                owner.byte_range()
+            );
+        }
+    }
+}
+
+#[test]
+fn xread_s3a_anonymous_method_later_local_in_three_owners() {
+    let raw = "class T { void outer(){ new T(){ void inner(){ int a=1, later=2; } }; } }";
+    let p = ParsedFile::parse("T.java", raw, Language::Java).unwrap();
+    let owners = p.all_functions();
+    let names: BTreeSet<_> = owners
+        .iter()
+        .map(|n| p.node_text(&n.child_by_field_name("name").unwrap()))
+        .collect();
+    assert_eq!(names, ["inner", "outer"].into_iter().collect());
+    for owner in std::iter::once(p.tree.root_node()).chain(owners) {
+        check_owner_names(&p, owner, &[("later", true)]);
+    }
+}
+
+#[test]
+fn xread_s3a_varargs_and_declaration_parents() {
+    let raw = "class T { T(int... ctorArg=42){ int a=1, ctorLocal=2; }
+        void m(int... methodArg=42){ int a=1, methodLocal=2; }
+        void f(int... plainArg){ F x=(int... lambdaArg=42) -> { int a=1, nestedLocal=2; }; } }
+        interface I { int first=1, constantName=2; }";
+    let p = ParsedFile::parse("T.java", raw, Language::Java).unwrap();
+    assert!(!p.tree.root_node().has_error());
+    let names = [
+        ("ctorArg", false),
+        ("methodArg", false),
+        ("plainArg", false),
+        ("lambdaArg", false),
+        ("ctorLocal", true),
+        ("methodLocal", true),
+        ("nestedLocal", true),
+        ("constantName", true),
+    ];
+    for owner in std::iter::once(p.tree.root_node()).chain(p.all_functions()) {
+        let local: Vec<_> = names
+            .iter()
+            .copied()
+            .filter(|(name, _)| p.node_text(&owner).contains(*name))
+            .collect();
+        check_owner_names(&p, owner, &local);
+    }
+}
+
+#[test]
+fn xread_s3a_damaged_siblings_underscore_and_error_subtree() {
+    for (raw, names) in [
+        ("interface I { int broken=, damaged=2; int a=1, clean=2; }", vec![("damaged", false), ("clean", true)]),
+        ("class T { void f(){ int a=1, bad=; int c=1, clean=2; } }", vec![("bad", false), ("clean", true)]),
+        ("class T { void f(){ int _=1, clean=2; } }", vec![("_", false), ("clean", true)]),
+        ("class T { void f(){ int a=1, _=2, clean=3; } }", vec![("_", false), ("clean", true)]),
+        ("class T { void f(){ new T(){void g(){int a=1, hidden=2;}} catch(Exception e){} int c=1,clean=2; }}",
+         vec![("hidden", false), ("clean", true)]),
+    ] {
+        let p = ParsedFile::parse("T.java", raw, Language::Java).unwrap();
+        if let Some(i) = raw.find("hidden") {
+            let name = p.tree.root_node().descendant_for_byte_range(i, i+6).unwrap();
+            assert!(std::iter::successors(Some(name), |n| n.parent()).any(|n| n.is_error()));
+        }
+        check_owner_names(&p, p.tree.root_node(), &names);
+    }
+}
+
+#[test]
+fn xread_s3a_loop_carried_kill_witnesses() {
+    use prism::cpg::{FlowConfidence, FlowDoubt};
+    use prism::data_flow::DataFlowGraph;
+
+    // #875 / decision 23. The first two kills are false: the initializer
+    // runs once, and the outer declaration is bypassed by an inner iteration.
+    // The final loop genuinely redeclares its local before the next read.
+    let cases = [
+        (
+            "class T {
+          String f(BitSet bits) {
+            char[] result = new char[bits.cardinality()];
+            for (int j=0, c=bits.nextSetBit(0); j<result.length; ++j) {
+              result[j] = (char) c;
+              c = bits.nextSetBit(c + 1);
+            }
+            return new String(result);
+          }
+        }",
+            "c",
+            6,
+            5,
+            4,
+        ),
+        (
+            "class T {
+          void f(Iter it, Builder b) {
+            while (it.hasNext()) {
+              Range range = it.next();
+              while (it.hasNext()) {
+                Range nextRange = it.peek();
+                if (range.isConnected(nextRange)) {
+                  check(range.intersection(nextRange));
+                  range = range.span(it.next());
+                } else {
+                  break;
+                }
+              }
+              b.add(range);
+            }
+          }
+        }",
+            "range",
+            9,
+            7,
+            4,
+        ),
+        // The trailing call joins both arms before the loop back-edge to line 3.
+        (
+            "class T {
+          void f(Iter it) {
+            while (it.hasNext()) {
+              String line = it.next().trim();
+              if (matches(line)) {
+                line = line.substring(1);
+              }
+              consume(line);
+            }
+          }
+        }",
+            "line",
+            6,
+            5,
+            4,
+        ),
+    ];
+    for (raw, name, from, to, kill_line) in cases {
+        let file = ParsedFile::parse("T.java", raw, Language::Java).unwrap();
+        let graph = DataFlowGraph::build(&BTreeMap::from([("T.java".into(), file)]));
+        let labels: Vec<_> = graph
+            .labels()
+            .filter_map(|(edge, label)| {
+                (edge.from.path.base == name
+                    && edge.to.path.base == name
+                    && edge.from.line == from
+                    && edge.to.line == to)
+                    .then_some(label)
+            })
+            .collect();
+        assert_eq!(
+            labels,
+            [FlowConfidence::NameOnly(FlowDoubt::Killed { kill_line })],
+            "{name}"
+        );
+    }
+}

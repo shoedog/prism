@@ -83,13 +83,13 @@ class Observation(dict):
 def load(folder):return Observation(folder)
 
 
-def compare_write(base,candidate,arm,certificates,attributions,out,fixture=False,*,sensitivity_control=False):
+def compare_write(base,candidate,arm,certificates,attributions,out,fixture=False,*,active_sample=None,sensitivity_control=False):
     if all(isinstance(d,Observation) for d in (base,candidate,arm)):
         from stream_layers import compare_paths
-        return compare_paths(*(d.folder for d in (base,candidate,arm)),certificates,attributions,out,fixture,sensitivity_control=sensitivity_control)
+        return compare_paths(*(d.folder for d in (base,candidate,arm)),certificates,attributions,out,fixture,active_sample=active_sample, sensitivity_control=sensitivity_control)
     with staged_writer(out) as (writer, path):
         result = compare_records(base, candidate, arm, certificates, attributions, fixture,
-                                 sensitivity_control=sensitivity_control, emit=writer.append)
+                                 active_sample=active_sample, sensitivity_control=sensitivity_control, emit=writer.append)
         # Use the same owner order and local sequence digest as the SQLite comparator.
         rows = sorted(result.pop('owner_ledger'), key=lambda row: digest(row['key']))
         owner_hash = hashlib.sha256()
@@ -112,19 +112,19 @@ def comparison_authority():
     return authority()
 
 
-def compare(base,candidate,arm,certificates,attributions,fixture=False,*,sensitivity_control=False,out=None):
+def compare(base,candidate,arm,certificates,attributions,fixture=False,*,active_sample=None,sensitivity_control=False,out=None):
     """With no output directory, return only the summary of a canonical ledger.json."""
     inputs = (base, candidate, arm, certificates, attributions)
     if out is not None:
-        return compare_write(*inputs, out, fixture, sensitivity_control=sensitivity_control)
+        return compare_write(*inputs, out, fixture, active_sample=active_sample, sensitivity_control=sensitivity_control)
     with tempfile.TemporaryDirectory(prefix='compare-') as folder:
         summary = compare_write(*inputs, Path(folder)/'ledger.json', fixture,
-                                sensitivity_control=sensitivity_control)
+                                active_sample=active_sample, sensitivity_control=sensitivity_control)
         summary.pop('owner_ledger')
         return summary
 
 
-def compare_records(base,candidate,arm,certificates,attributions,fixture=False,*,sensitivity_control=False,emit,disclosed_ids=None):
+def compare_records(base,candidate,arm,certificates,attributions,fixture=False,*,active_sample=None,sensitivity_control=False,emit,disclosed_ids=None):
     require(sensitivity_control or not certificates.get('control_only'),'control-only evidence cannot authorize production acceptance')
     require(base['identity']==candidate['identity']==arm['identity'],'mode/frame/driver/scope mismatch')
     require(base['identity']['scope'] in (('l2-fixture',) if fixture else ('whole-repository','whole-family','forced-selection')),'per-file run is not whole-repo transport')
@@ -146,7 +146,7 @@ def compare_records(base,candidate,arm,certificates,attributions,fixture=False,*
     require(certificates['accepted'],'unaccepted certificates')
     certs=unique(certificates['ledger'],lambda r:r['certificate_id'])
     if disclosed_ids is None:
-        disclosed_ids = verified_lane(certificates, base['identity'].get('lane'))
+        disclosed_ids = verified_lane(certificates, base['identity'].get('lane'), active_sample)
     if certs:
         bind_base(list(certs.values()),[f for f in base['files'] if f['owners'] is not None])
         policy_version=comparison_authority();l1=l1_evidence()
@@ -159,6 +159,8 @@ def compare_records(base,candidate,arm,certificates,attributions,fixture=False,*
         require((r['version'],r['premise'],r['l1'],r['policy_version'],r['l1_digest'])==(rule['version'],rule['premise'],rule,policy_version,l1),'wrong/stale family certificate')
         require(r['before']==r['after'] or rule['kind']==('removal' if r['before'] else 'gain'),'wrong certificate kind')
         require(r['certificate_id'] in disclosed_ids or r['disposition'] in ('certified','rule-certified, unsampled','PIN','unresolved-frozen'),'unverified change')
+        if r['disposition'] == 'rule-certified, unsampled':
+            require(r['before'] and r['after'] is None, 'unsampled admission requires a removal')
         k=encoded(r['key']);require(k in b,'unknown certificate owner')
         if r['disposition'] in ('PIN','unresolved-frozen'):require(r['before']==r['after'],'frozen contribution changed')
         for field,sign in (('before',-1),('after',1)):
@@ -205,12 +207,13 @@ def compare_records(base,candidate,arm,certificates,attributions,fixture=False,*
 
 
 def disclosure_metadata(result):
-    return {'disclosed': result['disclosed']} if 'disclosed' in result else {}
+    return {k: result[k] for k in ('disclosed', 'sample_id')} if 'disclosed' in result else {}
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for flag in ('base','candidate','arm','out'):p.add_argument('--'+flag,type=Path,required=True)
     for flag in ('certificates','attributions'):p.add_argument('--'+flag,type=Path)
-    a=p.parse_args(); compare_write(load(a.base),load(a.candidate),load(a.arm),read(a.certificates) if a.certificates else dict(accepted=True,ledger=[]),array_items(a.attributions) if a.attributions else [],a.out)
+    p.add_argument('--lock-sha256')
+    a=p.parse_args(); compare_write(load(a.base),load(a.candidate),load(a.arm),read(a.certificates) if a.certificates else dict(accepted=True,ledger=[]),array_items(a.attributions) if a.attributions else [],a.out,active_sample=a.lock_sha256)
 if __name__=='__main__':main()

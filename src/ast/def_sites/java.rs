@@ -2,50 +2,7 @@
 use super::*;
 use crate::access_path::AccessPath;
 
-// Java translates eligible Unicode escapes before tokenization. A translated
-// delimiter can hide declarations even in a raw tree with zero parser errors.
-// Inspect original spelling only; never parse translated text or move offsets.
-pub(super) fn spelling_limit(file: &ParsedFile) -> usize {
-    let source = &file.source;
-    for (start, _) in source.match_indices(r"\u") {
-        let preceding = source.as_bytes()[..start]
-            .iter()
-            .rev()
-            .take_while(|&&b| b == b'\\')
-            .count();
-        if preceding % 2 == 1 {
-            continue;
-        }
-        let digits = source[start + 1..].trim_start_matches('u');
-        let Some(value) = digits
-            .get(..4)
-            .filter(|s| s.bytes().all(|b| b.is_ascii_hexdigit()))
-            .and_then(|s| u16::from_str_radix(s, 16).ok())
-        else {
-            return start;
-        };
-        let root = file.tree.root_node();
-        let mut token = root.descendant_for_byte_range(start, start + 2);
-        if token.is_some_and(|n| n.kind() == "escape_sequence") {
-            token = token.and_then(|n| n.parent());
-        }
-        // A translated backslash can change the eligibility of the next escape.
-        let safe = value != 0x5c
-            && match token.map(|n| n.kind()) {
-                Some("line_comment") => !matches!(value, 0x0a | 0x0d),
-                Some("block_comment") => !matches!(value, 0x2a | 0x2f),
-                Some("character_literal") => !matches!(value, 0x0a | 0x0d | 0x27),
-                Some("string_literal" | "multiline_string_literal") => {
-                    !matches!(value, 0x0a | 0x0d | 0x22)
-                }
-                _ => false,
-            };
-        if !safe {
-            return start;
-        }
-    }
-    source.len()
-}
+pub(super) use super::java_spelling::spelling_limit;
 
 pub(super) fn collect(
     request: &Request<'_, '_>,
@@ -75,6 +32,12 @@ pub(super) fn collect(
         }
         stack.extend(node.named_children(&mut node.walk()));
         if node.kind() != "variable_declarator"
+            || !node.parent().is_some_and(|p| {
+                matches!(
+                    p.kind(),
+                    "local_variable_declaration" | "field_declaration" | "constant_declaration"
+                )
+            })
             || node.end_byte() > spelling_end
             || node.child_by_field_name("value").is_none()
         {

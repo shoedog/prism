@@ -63,6 +63,10 @@ def build(cargo_json, out, repo=None, *, arm_bridge=False, legacy_observer=False
             from observer_overlay import replace_once
             anchor = b'        timing("navigation");'
             raw = replace_once(raw, anchor, anchor + b'\n        if matches!(name.as_str(), "guava" | "vitess_java" | "cockroach_java") { java_profile(&index,&repo.files,out,&census); }')
+            # Include the grammar/spelling policy in the driver digest shared
+            # by all three sides, including the pre-S3a base and survey arm.
+            for path in (HERE/'s3a/profile_declarations.rs', REPO/'src/ast/def_sites/java_spelling.rs'):
+                raw += b'\nmod ' + path.stem.encode() + b' {\n' + path.read_bytes() + b'\n}\n'
             raw += b'\n' + (HERE/'s3a/profile_driver.rs').read_bytes()
         (driver_source / name).write_bytes(raw)
     metadata = json.loads(subprocess.check_output(['cargo', 'metadata', '--offline', '--locked', '--format-version=1'], cwd=repo))

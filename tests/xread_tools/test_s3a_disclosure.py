@@ -24,11 +24,12 @@ def refused(tmp_path, monkeypatch):
     receipt = dict(labellable=False, reason=reason, oracle_binary=decision.JAVA_HELPER)
     ident = cert.identity(row)
     row.update(certificate_id=ident, sample_id='a'*64, disposition='invalid-oracle',
-               oracle=dict(valid=False, ok=False, labels=[], reason=reason), labellability=receipt)
+               oracle=dict(valid=False, ok=False, labels=[], reason=reason,
+                           status='invalid-oracle', oracle_binary=decision.JAVA_HELPER), labellability=receipt)
     item = dict(id=ident, lane='guava', path=key['path'], sha256=key['sha256'],
                 span={k:v for k,v in span.items() if k != 'duplicate'}, reason=reason)
     path = tmp_path/'allowance.json'
-    path.write_text(json.dumps(dict(decision.HEADER, entries=[item])))
+    path.write_text(json.dumps(dict(decision.header(decision.pinned_oracle()), entries=[item])))
     monkeypatch.setattr(decision, 'DEFAULT', path)
     return row, path
 
@@ -58,7 +59,7 @@ def test_authority_binds_real_policy_bytes(monkeypatch, source):
 def test_certification(refused, fault):
     row, path = refused
     rows = [copy.deepcopy(row)]
-    oracle = decision.ORACLE
+    oracle = decision.pinned_oracle()
     if fault == 'UNVERIFIED':
         rows[0]['disposition'] = fault
         rows[0]['oracle']['valid'] = True
@@ -84,12 +85,12 @@ def test_certification(refused, fault):
     if fault == 'duplicate': rows.append(row)
     def run():
         allowance = decision.Allowance(path, oracle)
-        return cert.emit_certificate([], rows, None, oracle_identity=oracle, allowance=allowance)
+        return cert.emit_certificate([], rows, None, oracle_identity=oracle, allowance=allowance, active_sample=row['sample_id'])
     if fault in ('header helper', 'foreign oracle', 'duplicate'):
         with pytest.raises(ValueError): run()
         return
     result = run()
-    assert result['accepted'] is (fault in (None, 'UNVERIFIED', 'edited allowance'))
+    assert result['accepted'] is (fault in (None, 'edited allowance'))
     if result['accepted']:
         assert result['ledger'] == rows
         assert result['disclosed'] == dict(count=1, allowance_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
@@ -99,8 +100,8 @@ def test_certification(refused, fault):
 def test_default_certificate_bytes(refused):
     row, _ = refused
     stream = io.StringIO()
-    result = cert.emit_certificate([], [row], stream, oracle_identity=decision.ORACLE)
-    expected = dict(accepted=False, groups=[], oracle_identity=decision.ORACLE, unsampled={})
+    result = cert.emit_certificate([], [row], stream, oracle_identity=decision.pinned_oracle())
+    expected = dict(accepted=False, groups=[], oracle_identity=decision.pinned_oracle(), unsampled={})
     assert result == expected
     assert stream.getvalue() == ('{"ledger":['+json.dumps(row,sort_keys=True,separators=(',',':'))+'],'
                                  +json.dumps(expected,sort_keys=True,separators=(',',':'))[1:]+'\n')
@@ -116,7 +117,7 @@ def test_transition(refused, fault, tmp_path):
     ck = samples.carried_key(carried['key'], carried['before'], tmp_path, census, 'merged')
     inv.add(carried['key'], ck, eligible)
     ref = dict(s2=samples.S2, s1m=samples.S1M, groups=inv.summary(), java_eligible=inv.java_eligible, census=census)
-    lock = dict(rows=[carried, row], sha256='b'*64, oracle_identity=decision.ORACLE,
+    lock = dict(rows=[carried, row], sha256='b'*64, oracle_identity=decision.pinned_oracle(),
                 seed=818, algorithm='sha256-counter-rank-v1',
                 eligibility={cert.identity(carried):eligible, cert.identity(row):row['labellability']})
     if fault == 'missing': lock['rows'].remove(row)
@@ -137,15 +138,17 @@ def test_transition(refused, fault, tmp_path):
         assert any('stale' in str(error) for error in result['errors'])
 
 
-@pytest.mark.parametrize('fault',[None, 'foreign slice', 'promoted', 'missing header', 'wrong total', 'stale bytes', 'mixed samples', 'extra'])
+@pytest.mark.parametrize('fault',[None, 'foreign slice', 'promoted', 'missing header', 'wrong total', 'stale bytes', 'mixed samples', 'uniformly stale', 'extra'])
 def test_distribution_and_profile(refused, tmp_path, fault):
     from evidence_population import distribute
     import s3a_profile
     row, path = refused
-    doc = dict(accepted=True, groups=[], unsampled={}, oracle_identity=decision.ORACLE, ledger=[row],
+    doc = dict(accepted=True, groups=[], unsampled={}, oracle_identity=decision.pinned_oracle(), sample_id=row['sample_id'], ledger=[row],
                disclosed=dict(count=1, allowance_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
                               by_lane_reason={'guava':{row['labellability']['reason']:1}}))
     if fault == 'stale bytes': path.write_bytes(path.read_bytes() + b'\n')
+    if fault == 'uniformly stale':
+        row['sample_id'] = doc['sample_id'] = 'b'*64
     if fault == 'mixed samples':
         other = dict(row, sample_id='b'*64, certificate_id='other', disposition='certified')
         doc['ledger'].append(other)
@@ -163,27 +166,27 @@ def test_distribution_and_profile(refused, tmp_path, fault):
     all_cert.write_text(json.dumps(doc))
     out = tmp_path/'out'
     if fault:
-        with pytest.raises(ValueError): distribute(pop, all_cert, out)
+        with pytest.raises(ValueError): distribute(pop, all_cert, out, 'a'*64)
         assert not list(out.rglob('certificates.json'))
         return
-    distribute(pop, all_cert, out)
+    distribute(pop, all_cert, out, 'a'*64)
     for lane, count in [('guava', 1), ('vitess_java', 0)]:
         dest = out/lane/'certificates.json'
         local = json.loads(dest.read_bytes())
         assert local['disclosed']['count'] == count
         assert local['ledger'] == ([row] if count else [])
-        additions, disclosed = s3a_profile.gains(dest,lane)
+        additions, disclosed = s3a_profile.gains(dest,lane,'a'*64)
         assert len(additions) == count == disclosed['count']
-        assert decision.verified_lane(local,lane) == ({row['certificate_id']} if count else set())
+        assert decision.verified_lane(local,lane,'a'*64) == ({row['certificate_id']} if count else set())
         if count:
             local['ledger'].clear()
             dest.write_text(json.dumps(local))
-            with pytest.raises(ValueError): s3a_profile.gains(dest,lane)
-            with pytest.raises(ValueError): decision.verified_lane(local,lane)
+            with pytest.raises(ValueError): s3a_profile.gains(dest,lane,'a'*64)
+            with pytest.raises(ValueError): decision.verified_lane(local,lane,'a'*64)
 
 
 @pytest.mark.parametrize('disk', [False, True])
-@pytest.mark.parametrize('fault', [None, 'stripped', 'promoted', 'stripped and promoted', 'bad count', 'stale bytes', 'lost span'])
+@pytest.mark.parametrize('fault', [None, 'stripped', 'promoted', 'stripped and promoted', 'bad count', 'stale bytes', 'uniformly stale', 'lost span'])
 def test_replay_keeps_refusal_in_owner_and_edge_ledgers(refused, tmp_path, disk, fault):
     from compare_layers import compare_write, load
     from attribute_changes import attributions
@@ -201,9 +204,10 @@ def test_replay_keeps_refusal_in_owner_and_edge_ledgers(refused, tmp_path, disk,
     if fault != 'lost span':
         candidate['files'][0]['owners'][0]['spans'] = [row['after']]
     candidate['edges'] = [dict(owners=[key,key],from_node=1,to_node=2,label='Exact')]
-    allowance = decision.Allowance(path,decision.ORACLE)
-    evidence = cert.emit_certificate([], [row], None, oracle_identity=decision.ORACLE, allowance=allowance)
+    allowance = decision.Allowance(path,decision.pinned_oracle())
+    evidence = cert.emit_certificate([], [row], None, oracle_identity=decision.pinned_oracle(), allowance=allowance, active_sample='a'*64)
     if fault == 'stale bytes': path.write_bytes(path.read_bytes() + b'\n')
+    if fault == 'uniformly stale': row['sample_id'] = evidence['sample_id'] = 'b'*64
     if fault in ('stripped', 'stripped and promoted'): del evidence['disclosed']
     if fault in ('promoted', 'stripped and promoted'): row['disposition'] = 'certified'
     if fault == 'bad count': evidence['disclosed']['count'] = 42
@@ -212,7 +216,7 @@ def test_replay_keeps_refusal_in_owner_and_edge_ledgers(refused, tmp_path, disk,
     if disk: base,candidate = load(a),load(b)
     out = tmp_path/'ledger.json'
     def run():
-        return compare_write(base,candidate,candidate,evidence,causes,out)
+        return compare_write(base,candidate,candidate,evidence,causes,out,active_sample='a'*64)
     if fault:
         with pytest.raises(ValueError): run()
         assert not out.exists()
@@ -225,7 +229,7 @@ def test_replay_keeps_refusal_in_owner_and_edge_ledgers(refused, tmp_path, disk,
 
 
 def test_committed_allowance_population():
-    allowance = decision.Allowance(decision.DEFAULT, decision.ORACLE)
+    allowance = decision.Allowance(decision.DEFAULT, decision.pinned_oracle())
     assert len(allowance.entries) == 1984
     from collections import Counter
     counts = Counter((e['lane'],e['reason']) for e in allowance.entries.values())
@@ -267,7 +271,7 @@ def refused_inputs(refused, monkeypatch):
     observed = dict(geometry=reason, labels=reason)
     def inspections(rows, lanes, coverage, classify):
         yield rows, dict(status='invalid-oracle', reason=observed['labels' if classify else 'geometry'],
-                         labels=[], mapped=[], oracle_binary=decision.JAVA_HELPER)
+                         labels=[], mapped=[], oracle_binary=observed.get('helper', decision.JAVA_HELPER) if classify else decision.JAVA_HELPER)
     monkeypatch.setattr(cert, 'oracle', inspections)
     doc = json.loads(path.read_bytes())
     doc['entries'][0]['id'] = cert.identity(row)
@@ -277,12 +281,15 @@ def refused_inputs(refused, monkeypatch):
 
 def test_certify_rechecks_geometry_and_labels_before_disclosing(refused_inputs):
     rows, lanes, path, observed = refused_inputs
-    lock = cert.prepare(rows,lanes,{},818,oracle_identity=decision.ORACLE)
+    lock = cert.prepare(rows,lanes,{},818,oracle_identity=decision.pinned_oracle())
     def run(**options):
         return cert.certify(lock,lanes,{},lock['sha256'],**options)
     strict, disclosed = run(), run(disclosed_gains=path)
     assert strict['accepted'] is False and disclosed['accepted'] is True
     assert disclosed['ledger'] == strict['ledger'] and disclosed['disclosed']['count'] == 1
+    observed['helper'] = 'foreign'
+    assert run(disclosed_gains=path)['accepted'] is False
+    del observed['helper']
     observed['labels'] = 'different failure'
     assert run(disclosed_gains=path)['accepted'] is False
     observed['geometry'] = 'different eligibility'
@@ -293,7 +300,7 @@ def test_certify_rechecks_geometry_and_labels_before_disclosing(refused_inputs):
 def test_relocked_same_rows_accept_unchanged_allowance(refused_inputs, monkeypatch):
     rows, lanes, path, _ = refused_inputs
     def prepare():
-        return cert.prepare(rows, lanes, {}, 818, oracle_identity=decision.ORACLE)
+        return cert.prepare(rows, lanes, {}, 818, oracle_identity=decision.pinned_oracle())
     def certify(lock, pin):
         return cert.certify(lock, lanes, {}, pin, disclosed_gains=path)
 
@@ -337,26 +344,40 @@ def test_l3_cli_checks_slice_on_reused_comparison(campaign):
     mismatched = campaign('s3a', extra=('--product-slice','S3a'))
     assert mismatched.returncode != 0 and 'disclosure does not match product slice' in mismatched.stderr
 
-def test_reuse_rechecks_allowance_bytes(campaign, refused, tmp_path):
+def test_reuse_rechecks_allowance_bytes(campaign, refused, tmp_path, monkeypatch):
     import attribute_changes
     from comparison_reuse import reusable_comparison
     from ledger_reference import input_checks
     _, path = refused
     evidence = tmp_path/'disclosed-evidence'
     evidence.mkdir()
-    cert_doc = json.loads((tmp_path/'evidence/test/certificates.json').read_bytes())
-    cert_doc.update(oracle_identity=decision.ORACLE, disclosed=dict(
+    # A foreign S3a lane has zero changes. The generic campaign fixture has a
+    # C gain, so use its base observation on every side of this replay.
+    import shutil
+    capture = tmp_path/'capture'
+    shutil.copytree(capture/'base', capture/'candidate', dirs_exist_ok=True)
+    execute = attribute_changes.execute
+    def same_observation(argv, out, env):
+        if out.name == 'arm':
+            shutil.copytree(capture/'base', out)
+        else:
+            execute(argv, out, env)
+    monkeypatch.setattr(attribute_changes, 'execute', same_observation)
+    cert_doc = dict(accepted=True, ledger=[], unsampled={})
+    sample = 'a'*64
+    cert_doc.update(sample_id=sample, oracle_identity=decision.pinned_oracle(), disclosed=dict(
         count=0, by_lane_reason={}, allowance_sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
     (evidence/'certificates.json').write_text(json.dumps(cert_doc))
     folder = tmp_path/'disclosed-replay'
-    attribute_changes.replay(tmp_path/'capture', tmp_path/'arm', evidence, folder)
+    attribute_changes.replay(tmp_path/'capture', tmp_path/'arm', evidence, folder, active_sample=sample)
     replay = json.loads((evidence/'replay.json').read_bytes())
     identity = json.loads((folder/'base/run.json').read_bytes())
     checks = input_checks(folder, evidence, replay)
-    def reuse():
+    def reuse(draw=sample):
         return reusable_comparison(folder, folder, replay, checks, tmp_path/'frame.json',
-                                   identity, 'test', replay['mode'], replay['scope'])
+                                   identity, 'test', replay['mode'], replay['scope'], draw)
 
+    assert reuse('0'*64) is None
     summary, _ = reuse()
     assert summary['disclosed'] == cert_doc['disclosed']
     path.write_bytes(path.read_bytes() + b'\n')
@@ -370,7 +391,7 @@ def test_check_relocked_population(refused, tmp_path, capsys, fault):
     rows = [row]
     receipt = row['labellability']
     eligibility = {ident: receipt}
-    oracle = decision.ORACLE
+    oracle = decision.pinned_oracle()
     if fault == 'extra':
         extra = dict(row, after=dict(row['after'], start=0))
         extra_id = cert.identity(extra)
@@ -404,3 +425,85 @@ def test_check_relocked_population(refused, tmp_path, capsys, fault):
         assert result['changed'][ident]['actual']['reason'] == receipt['reason']
     if fault in ('helper', 'oracle', 'digest', 'duplicate'):
         assert fault in result['error']
+
+
+def test_substitute_allowance_at_certify_entry(refused_inputs, tmp_path):
+    rows, lanes, pin, _ = refused_inputs
+    lock = cert.prepare(rows, lanes, {}, 818, oracle_identity=decision.pinned_oracle())
+    supplied = tmp_path/'supplied.json'
+    supplied.write_bytes(pin.read_bytes())
+    def certify():
+        return cert.certify(lock, lanes, {}, lock['sha256'], disclosed_gains=supplied)
+    assert certify()['accepted']
+    supplied.write_bytes(supplied.read_bytes() + b'\n')
+    with pytest.raises(ValueError, match='committed allowance'):
+        certify()
+
+    # Rebind the lock and alternate ledger to a genuinely unapproved file.
+    rows[0]['key']['path'] = lanes[0]['files'][0]['path'] = 'Unapproved.java'
+    lock = cert.prepare(rows, lanes, {}, 818, oracle_identity=decision.pinned_oracle())
+    doc = json.loads(pin.read_bytes())
+    doc['entries'][0].update(path='Unapproved.java', id=cert.identity(rows[0]))
+    supplied.write_text(json.dumps(doc))
+    assert not cert.certify(lock, lanes, {}, lock['sha256'], disclosed_gains=pin)['accepted']
+    with pytest.raises(ValueError, match='committed allowance'):
+        certify()
+
+
+def test_authority_requires_disclosure_policy(monkeypatch):
+    path = Path(decision.__file__)
+    exists, read = Path.is_file, Path.read_bytes
+    monkeypatch.setattr(Path, 'is_file', lambda p: p != path and exists(p))
+    def missing(p):
+        if p == path:
+            raise FileNotFoundError(path)
+        return read(p)
+    monkeypatch.setattr(Path, 'read_bytes', missing)
+    with pytest.raises(FileNotFoundError):
+        cert.authority()
+
+
+@pytest.mark.parametrize('fault', ['invalid-oracle', 'certified', 'rule-certified, unsampled',
+                                   'stale draw', 'foreign label helper', 'valid contrary',
+                                   'wrong span', 'wrong role', 'wrong text', 'wrong basis', 'ok but READ',
+                                   'foreign geometry helper', 'foreign positive helper', 'unchanged unsampled', None])
+def test_gain_evidence_and_active_draw(refused, fault):
+    row, pin = refused
+    sample = row['sample_id']
+    allowed = copy.deepcopy(row)
+    gain = copy.deepcopy(row)
+    gain['after']['path'] = 'y'
+    gain['certificate_id'] = cert.identity(gain)
+    gain['disposition'] = 'certified'
+    gain['labellability'].update(labellable=True, reason='active original-byte mapping')
+    label = dict(label='WRITE', role='decl-name', basis='java-rule:declarator-with-value',
+                 start=4, end=5, text='y')
+    gain['oracle'] = dict(valid=True, ok=True, labels=[label], status='valid',
+                          oracle_binary=decision.JAVA_HELPER, reason='')
+    if fault in ('invalid-oracle', 'certified', 'rule-certified, unsampled'):
+        gain.update(disposition=fault, oracle=row['oracle'], labellability=row['labellability'])
+    if fault == 'unchanged unsampled':
+        gain.update(before=gain['after'], disposition='rule-certified, unsampled')
+        gain['certificate_id'] = cert.identity(gain)
+    if fault == 'stale draw':
+        allowed['sample_id'] = gain['sample_id'] = 'b'*64
+    if fault == 'foreign label helper':
+        allowed['oracle']['oracle_binary'] = 'foreign'
+    if fault == 'valid contrary':
+        allowed['oracle'].update(valid=True, labels=[dict(label='READ')], status='valid')
+    if fault == 'wrong span': label['end'] += 1
+    if fault == 'wrong role': label['role'] = 'update'
+    if fault == 'wrong text': label['text'] = 'x'
+    if fault == 'wrong basis': label['basis'] = 'java-rule:resource'
+    if fault == 'ok but READ': label['label'] = 'READ'
+    if fault == 'foreign positive helper': gain['oracle']['oracle_binary'] = 'foreign'
+    if fault == 'foreign geometry helper': gain['labellability']['oracle_binary'] = 'foreign'
+    evidence = cert.emit_certificate([], [row], None, oracle_identity=decision.pinned_oracle(),
+                                     allowance=decision.Allowance(pin, decision.pinned_oracle()), active_sample=sample)
+    evidence['ledger'] = [allowed, gain]
+    def verify():
+        return decision.verified_lane(evidence, 'guava', sample)
+    if fault:
+        with pytest.raises(ValueError): verify()
+    else:
+        assert verify() == {row['certificate_id']}

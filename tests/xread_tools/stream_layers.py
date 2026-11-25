@@ -41,7 +41,7 @@ def same_bytes(left,right):
             if not x:return True
 
 
-def compare_paths(base,candidate,arm,certificates,attributions,out,fixture=False,*,sensitivity_control=False):
+def compare_paths(base,candidate,arm,certificates,attributions,out,fixture=False,*,active_sample=None,sensitivity_control=False):
     require(sensitivity_control or not certificates.get('control_only'),'control-only evidence cannot authorize production acceptance')
     out=Path(out);out.parent.mkdir(parents=True,exist_ok=True)
     require(not out.exists() and not Path(str(out)+'.owners.jsonl').exists(),'refusing existing output')
@@ -59,11 +59,11 @@ def compare_paths(base,candidate,arm,certificates,attributions,out,fixture=False
         db=sqlite3.connect(str(Path(scratch)/'index.sqlite'))
         try:
             with staged_writer(out) as (writer, path):
-                return indexed(db,paths,ids[0],certificates,certs,attributions,path,fixture,writer,sensitivity_control)
+                return indexed(db,paths,ids[0],certificates,certs,attributions,path,fixture,writer,sensitivity_control,active_sample)
         finally:db.close()
 
 
-def indexed(db,paths,identity,certificates,certs,attributions,out,fixture,writer,sensitivity_control=False):
+def indexed(db,paths,identity,certificates,certs,attributions,out,fixture,writer,sensitivity_control=False,active_sample=None):
     db.executescript('''PRAGMA cache_size=-16384; PRAGMA temp_store=FILE; PRAGMA mmap_size=0;
         PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;
         CREATE TABLE files(side INTEGER,path TEXT,body TEXT,PRIMARY KEY(side,path));
@@ -89,7 +89,7 @@ def indexed(db,paths,identity,certificates,certs,attributions,out,fixture,writer
         row=db.execute('SELECT body FROM files WHERE side=? AND path=?',(side,path)).fetchone()
         require(row is not None,'omitted file/census identity');return json.loads(row[0])
     require(all(db.execute('SELECT count(*) FROM files WHERE side=?',(s,)).fetchone()[0]==db.execute('SELECT count(*) FROM files WHERE side=?',(b,)).fetchone()[0] for s in sides),'omitted file/census identity')
-    disclosed_ids = verified_lane(certificates, identity.get('lane'))
+    disclosed_ids = verified_lane(certificates, identity.get('lane'), active_sample)
     by_path = defaultdict(list)
     for receipt in certs.values():
         by_path[receipt['key']['path']].append(receipt)

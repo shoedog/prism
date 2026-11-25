@@ -60,7 +60,7 @@ def ledger_header(path):
     return header
 
 
-def reusable_comparison(folder, reference, replay, checks, manifest, identity, lane, mode, scope):
+def reusable_comparison(folder, reference, replay, checks, manifest, identity, lane, mode, scope, active_sample=None):
     """Both compares must qualify. Return summary fields from the hash-verified ordinary ledger."""
     if (mismatches(checks) or replay.get('accepted') is not True
             or replay.get('written_ledgers') != list(LEDGERS) or type(replay.get('changes')) is not int
@@ -108,7 +108,15 @@ def reusable_comparison(folder, reference, replay, checks, manifest, identity, l
         if not prefix:
             if header.get('disclosed') != replay.get('disclosed'):
                 return None
+            if active_sample is not None and 'disclosed' not in header:
+                return None
             if 'disclosed' in header:
+                from s3a.oracle_refused_gains import check_sample
+                try:
+                    check_sample(header.get('sample_id'), active_sample)
+                    check_sample(replay.get('sample_id'), active_sample)
+                except ValueError:
+                    return None
                 from s3a.oracle_refused_gains import DEFAULT
                 if header['disclosed'].get('allowance_sha256') != file_hash(DEFAULT):
                     return None

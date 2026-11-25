@@ -113,7 +113,7 @@ capture|l3)
     lane=${2:?supply one manifest lane}
     mode=(--observe-only --out "$R/captures/$lane"); scope=(); size=8
     if [[ "$lane" == cpython ]]; then size=14; scope=(--full-scope cpython); export RAYON_NUM_THREADS=4; fi
-    if [[ "$1" == l3 ]]; then mode=(--product-slice S3a --reference-ledgers "$R/replays" --evidence "$R/evidence" --out "$R/l3-$lane"); fi
+    if [[ "$1" == l3 ]]; then mode=(--lock-sha256 "$(cat "$R/lock.sha256")" --product-slice S3a --reference-ledgers "$R/replays" --evidence "$R/evidence" --out "$R/l3-$lane"); fi
     "$G" "$size" python3 "$T/run_layers.py" corpus --manifest "$frame" --lane "$lane" --base "$BD" --candidate "$CD" --arm "$AD" ${scope[@]+"${scope[@]}"} "${mode[@]}"
     ;;
 trace|replay)
@@ -125,7 +125,7 @@ trace|replay)
             if [[ "$1" == trace ]]; then
                 "$G" "$size" python3 "$T/build_trace_driver.py" run --driver "$R/trace-driver/xread_contribution_trace" --capture "$cap" --out "$R/traces/$lane"
             else
-                RAYON_NUM_THREADS=4 "$G" "$size" python3 "$T/attribute_changes.py" --capture "$cap" --arm "$AD" --evidence "$R/evidence/$lane" --out "$R/replays/$lane"
+                RAYON_NUM_THREADS=4 "$G" "$size" python3 "$T/attribute_changes.py" --lock-sha256 "$(cat "$R/lock.sha256")" --capture "$cap" --arm "$AD" --evidence "$R/evidence/$lane" --out "$R/replays/$lane"
             fi
         done < "$R/logs/lanes.txt"
     done
@@ -145,9 +145,9 @@ certify)
     draw=(--samples "$R/sample-lock.json" --lock-sha256 "$(cat "$R/lock.sha256")")
     large python3 "$T/certify_families.py" refresh "${draw[@]}" --out "$R/labellability.json"
     large python3 "$T/certify_families.py" certify --disclosed-gains "$T/s3a/oracle_refused_gains.json" --frame "$P/frame.json" --coverage "$P/coverage" --base "$P/base.jsonl" "${draw[@]}" --jobs 5 --oracle-cache "$R/cache" --out "$R/certificates-all.json"
-    large python3 "$T/evidence_population.py" distribute --population "$P/population.json" --certificates "$R/certificates-all.json" --out "$R/evidence"
+    large python3 "$T/evidence_population.py" distribute --lock-sha256 "$(cat "$R/lock.sha256")" --population "$P/population.json" --certificates "$R/certificates-all.json" --out "$R/evidence"
     ;;
-l2) run python3 "$T/run_layers.py" l2 --product-slice S3a --observations "$R/replays" --evidence "$R/evidence" --out "$R/l2" ;;
+l2) run python3 "$T/run_layers.py" l2 --lock-sha256 "$(cat "$R/lock.sha256")" --product-slice S3a --observations "$R/replays" --evidence "$R/evidence" --out "$R/l2" ;;
 profile) run python3 "$T/s3a_profile.py" "$R" "${2:?Java lane}" ;;
 wrong-designs) run python3 "$T/wrong_designs.py" --matrix "$T/wrong_designs.json" --arm-driver "$AD" --out "$R/wrong-designs.json" ;;
 python) run env TMPDIR=/tmp PYTHONDONTWRITEBYTECODE=1 XREAD_TRUTH_JAVA="$XREAD_TRUTH_JAVA" XREAD_SPAN_PROBE="$XREAD_SPAN_PROBE" python3 -m pytest -q --tb=short tests/xread_tools tests/fixtures/dfg_xread --basetemp="$R/pytest" -o cache_dir="$R/pytest-cache" ;;
