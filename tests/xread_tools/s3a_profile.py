@@ -5,6 +5,7 @@ from itertools import zip_longest
 from bisect import bisect_left
 from pathlib import Path
 
+import s3a.oracle_refused_gains as decision
 from compare_layers import encoded, read, require
 from corpus_manifest import write_new
 from stream_json import events, array_items
@@ -14,21 +15,31 @@ LANES = ('guava','vitess_java','cockroach_java')
 CAPS = ('over_cap_function_keys','fallback_capped_function_counts')
 
 
-def gains(certificates):
-    result = {}
+def gains(certificates, lane):
+    allowance = decision.Allowance(decision.DEFAULT, decision.ORACLE)
+    result, metadata = {}, {}
     for field,kind,r in events(certificates):
-        if field != 'ledger' or kind != 'item' or r['before'] == r['after']:
+        if field in ('disclosed', 'accepted', 'oracle_identity'):
+            metadata[field] = r
+        if field != 'ledger' or kind != 'item':
+            continue
+        require(r['key']['lane'] == lane, 'foreign profile lane')
+        decision.check_certificate_row(allowance, r)
+        if r['before'] == r['after']:
             continue
         s = r['after']
-        require(r['before'] is None and r['family'] == 'declaration' and s['duplicate'] == 0
-                and r['disposition'] == 'certified' and r['oracle']['ok'], 'uncertified gain or removal')
-        require(any(l.get('basis') == 'java-rule:declarator-with-value' and l['text'] == s['path']
-                    and [l['start'],l['end']] == [s['start'],s['end']] for l in r['oracle']['labels']),
-                'missing independent variable-declarator name')
+        if r['certificate_id'] not in allowance.seen:
+            require(r['before'] is None and r['family'] == 'declaration' and s['duplicate'] == 0
+                    and r['disposition'] == 'certified' and r['oracle']['ok'], 'uncertified gain or removal')
+            require(any(l.get('basis') == 'java-rule:declarator-with-value' and l['text'] == s['path']
+                        and [l['start'],l['end']] == [s['start'],s['end']] for l in r['oracle']['labels']),
+                    'missing independent variable-declarator name')
         k = (r['key']['path'],tuple(r['key']['owner']),s['start'],s['end'],s['path'])
-        require(k not in result, 'duplicate certified name')
+        require(k not in result, 'duplicate gain')
         result[k] = r['certificate_id']
-    return result
+    require(metadata.get('accepted'), 'unaccepted profile certificate')
+    allowance.verify_summary(metadata, lane)
+    return result, allowance.summary(files=True)
 
 
 def alias_changes(old, new, added, file, counts):
@@ -69,7 +80,7 @@ def profile(campaign, lane):
             file_hash(causes)==replay['attributions_sha256'], 'unbound replay')
     for artifact in ('exact-calls.json','family-exact-calls.json'):
         require(same_bytes(folder/'base'/artifact, folder/'candidate'/artifact), 'exact-call drift')
-    additions = gains(cert)
+    additions, disclosed = gains(cert, lane)
     callable_gains = {(f,owner[1:],a,b,name) for f,owner,a,b,name in additions if owner[0]!='program'}
     counts = Counter({key:0 for key in (
         'root_first_gains','root_later_gains','owner_first_gains','owner_later_gains',
@@ -128,7 +139,7 @@ def profile(campaign, lane):
                 owner = e['owners'][0]
                 killers[side][encoded([owner['path'],owner['owner'],killer])] += 1
     require(sum(counts[k] for k in counts if k.endswith('_gains'))==len(additions), 'incomplete gain census')
-    return dict(files=len(files),certified_gains=len(additions),counts=counts,cap_totals=cap_totals,
+    return dict(files=len(files),certified_gains=len(additions)-disclosed['count'],disclosed=disclosed,counts=counts,cap_totals=cap_totals,
                 cap_changes=cap_changes,killer_lines={k:dict(v) for k,v in killers.items()},
                 attributions_sha256=replay['attributions_sha256'],
                 certificates_sha256=replay['certificates_sha256'])

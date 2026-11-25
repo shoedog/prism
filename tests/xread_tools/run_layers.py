@@ -8,6 +8,7 @@ from arm_transport import build, same
 from compare_layers import compare, compare_write, load, read, require, encoded, multiset, Observation, catalogue_owners
 from corpus_manifest import write_new, sha, verify_lane
 from comparison_reuse import reusable_comparison
+from compare_layers import disclosure_metadata
 from ledger_reference import compare_reference, input_checks, preflight, publish_equality, record_input_refusal
 from stream_json import array_items
 from l2_routing import load_routing
@@ -84,11 +85,24 @@ def family_authority(manifest,lane,binary,folder,env,root=None):
     write_new(folder/'family-scope.json',proof);return proof
 
 
+def check_slice_disclosure(results, slice_name):
+    if slice_name:
+        if slice_name == 'S3a':
+            from s3a.oracle_refused_gains import DEFAULT
+            allowance_sha256 = sha(DEFAULT.read_bytes())
+        for lane, result in results.items():
+            require(('disclosed' in result) == (slice_name == 'S3a'),
+                    'disclosure does not match product slice ' + slice_name + ': ' + lane)
+            if slice_name == 'S3a':
+                require(result['disclosed'].get('allowance_sha256') == allowance_sha256,
+                        'stale decision 22 allowance: ' + lane)
+
+
 def frame_summary(frame,results,executables,reused,scopes=None):
     names=[l['lane'] for l in frame['lanes']];scopes=scopes or {}
     return dict(frame_lanes=names,lanes_run=list(results),complete=set(names)==set(results),executables=executables,
         lanes={k:dict(changes=v['changes'],ledger_sha256=v['ledger_sha256'],owners=v['owners'],exact_call_parity=v['exact_call_parity'],
-            candidate_reused=reused[k],**scopes.get(k,{})) for k,v in results.items()})
+            candidate_reused=reused[k],**scopes.get(k,{}),**disclosure_metadata(v)) for k,v in results.items()})
 
 
 def lane_scope(folder,labels=('base','candidate','arm')):
@@ -203,6 +217,8 @@ def corpus(args):
                             {'ledger.json': result, 'disabled-ledger.json': disabled_result}, name))
         results[name]=result
     require(results and (not args.lane or set(results)==set(args.lane)),'empty/unknown lanes')
+    if not getattr(args, 'observe_only', False):
+        check_slice_disclosure(results, getattr(args, 'product_slice', None))
     summary=frame_summary(frame,results,executables,reused,scopes)
     summary['acceptance']=not getattr(args,'observe_only',False)
     publish_equality(receipts)
@@ -301,6 +317,7 @@ def l2(args):
         result=compare_write(*docs,read(evidence/'certificates.json') if args.evidence else dict(accepted=True,ledger=[]),array_items(evidence/'attributions.json') if args.evidence else [],args.out/'fixture-ledgers'/case/'ledger.json',fixture=True)
         results[case]=result
     require(len(results)==134,'incomplete frozen L2 population')
+    check_slice_disclosure(results, product_slice)
     for row in edge_rows:
         case=row['lang']+'/'+row['case'];main=route['rows'][row['id']]=='main'
         source=(fixture_root()/(case+'.'+rows.EXT[row['lang']])).read_text()
@@ -453,6 +470,7 @@ def main():
     c=sub.add_parser('corpus')
     for flag in ('manifest','base','candidate','arm','out'):c.add_argument('--'+flag,type=Path,required=True)
     c.add_argument('--lane',action='append');c.add_argument('--evidence',type=Path)
+    c.add_argument('--product-slice',choices=['S2','S3a'],help='require matching disclosure in L3 evidence')
     c.add_argument('--reference-ledgers',type=Path,help='compare L3 bytes against this replay output root')
     c.add_argument('--observe-only',action='store_true',help='base/candidate capture only; grants no acceptance')
     # Owner decision 17: named native lanes run on the whole repository (whole-observe) instead of family scope.

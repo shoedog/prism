@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 import sqlite3
 import tempfile
-from compare_layers import CAUSES, compare_write, encoded, load, read, require
+from compare_layers import disclosure_metadata, CAUSES, compare_write, encoded, load, read, require
 from corpus_manifest import digest, verify_lane, write_new
 from observer_identity import bundle, validate_run
 from run_layers import execute, lane_scope, transport, upstream_same
@@ -122,7 +122,7 @@ def replay(capture,arm,evidence,out):
         disabled_ledger_sha256=disabled_result['ledger_sha256'],owner_ledger_sha256=result['owner_ledger_sha256'],
         attributions_sha256=file_hash(evidence/'attributions.json'),certificates_sha256=file_hash(evidence/'certificates.json'),
         intervention_sha256=file_hash(out/'intervention.json'),arm=bound['sha256'],
-        observations=observation_hashes(out),unsampled=result['unsampled']))
+        observations=observation_hashes(out),unsampled=result['unsampled'],**disclosure_metadata(result)))
 
 
 def main():

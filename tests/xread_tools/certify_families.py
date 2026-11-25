@@ -32,6 +32,7 @@ def authority():
     paths+=list(Path(__file__).parent.glob('truth*'))+[Path(__file__),Path(__file__).with_name('policy_context.py'),Path(frame_labeller.__file__),Path(__file__).with_name('fixture_oracle.py')]
     paths += [Path(__file__).with_name(name) for name in ('sample_lock_guard.py', 'stream_json.py', 'oracle_pool.py',
               'occurrence_store.py', 'oracle_cache.py')]
+    paths.append(Path(__file__).parent/'s3a/oracle_refused_gains.py')
     bindings={str(p):sha(p.read_bytes()) for p in paths if p.is_file()}
     bindings['libclang-runtime']=library_identity()
     bindings['oracle-identity']=oracle_cache.identity(bindings['libclang-runtime'])
@@ -304,8 +305,12 @@ def selected_observations(lock, lanes, coverage, jobs=1, cache=None, fresh_sampl
     return observations
 
 
-def certify(lock, lanes, coverage, lock_sha256=None, *, stream=None, jobs=1, cache=None, fresh_sample=oracle_cache.DEFAULT_FRESH_SAMPLE):
+def certify(lock, lanes, coverage, lock_sha256=None, *, stream=None, jobs=1, cache=None, fresh_sample=oracle_cache.DEFAULT_FRESH_SAMPLE, disclosed_gains=None):
     check_digest(lock, lock_sha256)
+    allowance = None
+    if disclosed_gains is not None:
+        from s3a.oracle_refused_gains import Allowance
+        allowance = Allowance(disclosed_gains, lock.get('oracle_identity'))
     fields = {'schema','rows','eligibility','seed','full','escalation_of','algorithm','authority',
               'rules','frame','coverage','M','alpha','max_error','groups','sha256'}
     if lock.keys() - {'baseline_binding','oracle_identity'} != fields:
@@ -332,7 +337,7 @@ def certify(lock, lanes, coverage, lock_sha256=None, *, stream=None, jobs=1, cac
     passing={g['stratum'][0] for g in groups if g['gate']=='pass'}
     failed={g['stratum'][0] for g in groups if g['gate'] not in ('pass','no-labellable-evidence') or g['stratum'][0] not in passing}
     return emit_certificate(groups, ledger_rows(lock, observations, failed, l1), stream,
-                            oracle_identity=lock.get('oracle_identity'))
+                            oracle_identity=lock.get('oracle_identity'), allowance=allowance)
 
 
 def ledger_rows(lock, observations, failed, l1):
@@ -347,7 +352,7 @@ def ledger_rows(lock, observations, failed, l1):
         yield dict(r,certificate_id=i,sample_id=lock['sha256'],policy_version=lock['authority'],lexical_owner=r.get('lexical_owner',r['key']['owner']),current_owner=r['key']['owner'],emitter=r.get('emitter'),capture=r.get('capture'),multiplicity=1,reason=disposition,baseline_contribution_ids=[digest([r['key'],r['before']])] if r['before'] else [],l1=RULES[r['family']],l1_digest=l1,labellability=lock['eligibility'][i],oracle=observations.get(i),disposition=disposition)
 
 
-def emit_certificate(groups, rows, stream, *, oracle_identity=None):
+def emit_certificate(groups, rows, stream, *, oracle_identity=None, allowance=None):
     accepted = True
     unsampled = Counter()
     if stream is None:
@@ -356,7 +361,8 @@ def emit_certificate(groups, rows, stream, *, oracle_identity=None):
         stream.write('{"ledger":[')
     for index, row in enumerate(rows):
         if row['disposition'] in ('UNVERIFIED', 'invalid-oracle'):
-            accepted = False
+            if allowance is None or not allowance.certificate(row):
+                accepted = False
         elif row['disposition'] == 'rule-certified, unsampled':
             unsampled[row['family']+'/'+row['key']['lane']] += 1
         if stream is None:
@@ -365,6 +371,9 @@ def emit_certificate(groups, rows, stream, *, oracle_identity=None):
             if index: stream.write(',\n')
             stream.write(json.dumps(row, sort_keys=True, separators=(',', ':')))
     result = dict(accepted=accepted, groups=groups, unsampled=dict(unsampled))
+    if allowance is not None:
+        result['accepted'] = accepted and allowance.seen == allowance.entries.keys()
+        result['disclosed'] = allowance.summary()
     if oracle_identity is not None:
         result['oracle_identity'] = oracle_identity
     if stream is None:
@@ -410,7 +419,10 @@ def main():
     p.add_argument('--lane'); p.add_argument('--seed',type=int,default=818)
     p.add_argument('--jobs', type=oracle_pool.positive_jobs, help='parallel file inspections for lock/certify (default: 1)')
     p.add_argument('--lock-sha256'); p.add_argument('--full',action='append',default=[]); p.add_argument('--escalation-of')
+    p.add_argument('--disclosed-gains', type=Path, help='pinned S3a decision 22 allowance')
     a=p.parse_args()
+    if a.disclosed_gains and a.command != 'certify':
+        p.error('--disclosed-gains is a certify option')
     if a.jobs is not None and a.command not in ('lock', 'certify'):
         p.error('--jobs is a lock/certify option')
     if a.oracle_cache and a.command not in ('lock', 'certify', 'cache-verify'):
@@ -481,6 +493,7 @@ def main():
             with new_certificate(a.out) as stream:
                 try:
                     result=certify(lock,lanes,coverage,a.lock_sha256,stream=stream,jobs=jobs,cache=cache,
+                                   disclosed_gains=a.disclosed_gains,
                                    fresh_sample=oracle_cache.DEFAULT_FRESH_SAMPLE if a.fresh_sample is None else a.fresh_sample)
                 except oracle_cache.CacheError:
                     print(json.dumps(oracle_cache.run_report(a.command, a.lock_sha256, oracle_identity, cache),

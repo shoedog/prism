@@ -22,11 +22,12 @@ def comparator_hashes(directory=HERE):
     pending = ['compare_layers', 'stream_layers']
     hashes = {}
     while pending:
-        path = directory/(pending.pop() + '.py')
-        if path.name in hashes:
+        name = pending.pop().replace('.', '/') + '.py'
+        path = directory/name
+        if name in hashes:
             continue
         source = path.read_bytes()
-        hashes[path.name] = sha(source)
+        hashes[name] = sha(source)
         for node in ast.walk(ast.parse(source, filename=str(path))):
             if isinstance(node, ast.ImportFrom):
                 names = [node.module] if node.module else []
@@ -34,7 +35,7 @@ def comparator_hashes(directory=HERE):
                 names = [alias.name for alias in node.names]
             else:
                 continue
-            pending.extend(name for name in names if (directory/(name + '.py')).is_file())
+            pending.extend(name for name in names if (directory/(name.replace('.', '/') + '.py')).is_file())
     return hashes
 
 
@@ -105,6 +106,12 @@ def reusable_comparison(folder, reference, replay, checks, manifest, identity, l
             return None
         ledgers[name] = dict(path=str(path.resolve()), ledger_sha256=ledger_hash, owner_ledger_sha256=owner_hash)
         if not prefix:
+            if header.get('disclosed') != replay.get('disclosed'):
+                return None
+            if 'disclosed' in header:
+                from s3a.oracle_refused_gains import DEFAULT
+                if header['disclosed'].get('allowance_sha256') != file_hash(DEFAULT):
+                    return None
             summary = dict(header, ledger_sha256=ledger_hash)
     receipt = dict(reason='Fresh observations, evidence, comparator and replay artifacts match',
                    identity=binding, checks=checks, ledgers=ledgers)

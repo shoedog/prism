@@ -113,7 +113,7 @@ capture|l3)
     lane=${2:?supply one manifest lane}
     mode=(--observe-only --out "$R/captures/$lane"); scope=(); size=8
     if [[ "$lane" == cpython ]]; then size=14; scope=(--full-scope cpython); export RAYON_NUM_THREADS=4; fi
-    if [[ "$1" == l3 ]]; then mode=(--reference-ledgers "$R/replays" --evidence "$R/evidence" --out "$R/l3-$lane"); fi
+    if [[ "$1" == l3 ]]; then mode=(--product-slice S3a --reference-ledgers "$R/replays" --evidence "$R/evidence" --out "$R/l3-$lane"); fi
     "$G" "$size" python3 "$T/run_layers.py" corpus --manifest "$frame" --lane "$lane" --base "$BD" --candidate "$CD" --arm "$AD" ${scope[@]+"${scope[@]}"} "${mode[@]}"
     ;;
 trace|replay)
@@ -144,7 +144,7 @@ transition)
 certify)
     draw=(--samples "$R/sample-lock.json" --lock-sha256 "$(cat "$R/lock.sha256")")
     large python3 "$T/certify_families.py" refresh "${draw[@]}" --out "$R/labellability.json"
-    large python3 "$T/certify_families.py" certify --frame "$P/frame.json" --coverage "$P/coverage" --base "$P/base.jsonl" "${draw[@]}" --jobs 5 --oracle-cache "$R/cache" --out "$R/certificates-all.json"
+    large python3 "$T/certify_families.py" certify --disclosed-gains "$T/s3a/oracle_refused_gains.json" --frame "$P/frame.json" --coverage "$P/coverage" --base "$P/base.jsonl" "${draw[@]}" --jobs 5 --oracle-cache "$R/cache" --out "$R/certificates-all.json"
     large python3 "$T/evidence_population.py" distribute --population "$P/population.json" --certificates "$R/certificates-all.json" --out "$R/evidence"
     ;;
 l2) run python3 "$T/run_layers.py" l2 --product-slice S3a --observations "$R/replays" --evidence "$R/evidence" --out "$R/l2" ;;

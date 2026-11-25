@@ -11,6 +11,7 @@ from compare_layers import read, require
 from corpus_manifest import configuration, digest, write_new
 from oracle_cache import JAVA_HELPER
 from sample_lock_guard import check_digest, spooled_lock
+import s3a.oracle_refused_gains as decision
 from stream_json import events
 from stream_layers import file_hash
 
@@ -121,6 +122,7 @@ def transition(lock, campaign, reference):
     inv = Inventory()
     gains = Counter()
     errors = []
+    allowance = decision.Allowance(decision.DEFAULT, lock.get('oracle_identity'))
     gain_eligibility = defaultdict(Counter)
     for r in lock['rows']:
         key = r['key']
@@ -132,6 +134,8 @@ def transition(lock, campaign, reference):
             status = 'eligible' if receipt['labellable'] else receipt['reason']
             gain_eligibility[key['lane']][status] += 1
             if not receipt['labellable'] or receipt['oracle_binary'] != JAVA_HELPER:
+                if allowance.match(r, receipt, identity(r)):
+                    continue
                 errors.append(dict(family=r['family'], reason='uncertifiable gain', key=key,
                                    span=r['after'], eligibility=receipt, id=identity(r)))
         else:
@@ -139,6 +143,9 @@ def transition(lock, campaign, reference):
             inv.add(key, ident, receipt)
             if key['language']=='Java' and receipt['labellable'] and receipt['oracle_binary'] != JAVA_HELPER:
                 errors.append('foreign Java oracle: '+identity(r))
+    stale = allowance.entries.keys() - allowance.seen
+    if stale:
+        errors.append(dict(reason='stale disclosure allowance', ids=sorted(stale)))
     current = inv.summary()
     old = reference['groups']
     groups = {}
@@ -156,7 +163,7 @@ def transition(lock, campaign, reference):
     if not gains or not current.get('guava:Java',{}).get('counts',{}).get('eligible'):
         errors.append('empty Java evidence')
     return dict(previous=S2, current=lock['sha256'], accepted=not errors, groups=groups,
-                gains=dict(declaration=gains), gain_eligibility=dict(declaration=gain_eligibility), errors=errors)
+                disclosed=allowance.summary(files=True), gains=dict(declaration=gains), gain_eligibility=dict(declaration=gain_eligibility), errors=errors)
 
 
 if __name__ == '__main__':

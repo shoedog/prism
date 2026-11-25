@@ -175,7 +175,11 @@ def prepare(manifest,coverage_root,captures,traces,fixtures,out,slice_name="S1a"
 
 
 def distribute(population,certificate,out):
-    names = read(population)['lanes']
+    import s3a.oracle_refused_gains as decision
+    population_doc = read(population)
+    names = population_doc['lanes']
+    allowance = (decision.Allowance(decision.DEFAULT, decision.ORACLE)
+                 if population_doc.get('product_slice') == 'S3a' else None)
     out.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=out) as tmp:
         parts = {name: Path(tmp)/str(i) for i, name in enumerate(names)}
@@ -193,18 +197,27 @@ def distribute(population,certificate,out):
             require(name in parts, 'unknown certified lane')
             with parts[name].open('a') as stream:
                 for row in local:
+                    if allowance:
+                        decision.check_certificate_row(allowance, row)
                     if name in started: stream.write(',\n')
                     stream.write(encoded(row))
                     started.add(name)
         require(cert.pop('ledger') == [], 'expected campaign ledger array')
         require(cert['accepted'] and not cert.get('control_only'),'unaccepted/control certification')
+        if allowance:
+            allowance.verify_summary(cert)
+        else:
+            require('disclosed' not in cert, 'decision 22 requires an S3a population')
         cert.update(campaign_certificate_sha256=file_hash(certificate), population_sha256=file_hash(population))
         groups, unsampled = defaultdict(list), defaultdict(dict)
         for g in cert['groups']: groups[g['stratum'][2]].append(g)
         for k,v in cert['unsampled'].items(): unsampled[k.split('/',1)[1]][k] = v
         for name, path in parts.items():
             with path.open('a') as stream:
-                stream.write('],'+encoded(dict(cert,groups=groups[name],unsampled=unsampled[name]))[1:]+'\n')
+                local = dict(cert, groups=groups[name], unsampled=unsampled[name])
+                if allowance:
+                    local['disclosed'] = allowance.summary(name)
+                stream.write('],'+encoded(local)[1:]+'\n')
             dest = out/name/'certificates.json'
             if dest.exists(): raise FileExistsError(dest)
         for name, path in parts.items():

@@ -7,6 +7,7 @@ from pathlib import Path
 import hashlib
 import tempfile
 from corpus_manifest import KEY, digest
+from s3a.oracle_refused_gains import verified_lane
 from stream_json import array_items
 from ledger_view import encoded
 from ledger_writer import sidecar, staged_writer, write_owner_row
@@ -123,7 +124,7 @@ def compare(base,candidate,arm,certificates,attributions,fixture=False,*,sensiti
         return summary
 
 
-def compare_records(base,candidate,arm,certificates,attributions,fixture=False,*,sensitivity_control=False,emit):
+def compare_records(base,candidate,arm,certificates,attributions,fixture=False,*,sensitivity_control=False,emit,disclosed_ids=None):
     require(sensitivity_control or not certificates.get('control_only'),'control-only evidence cannot authorize production acceptance')
     require(base['identity']==candidate['identity']==arm['identity'],'mode/frame/driver/scope mismatch')
     require(base['identity']['scope'] in (('l2-fixture',) if fixture else ('whole-repository','whole-family','forced-selection')),'per-file run is not whole-repo transport')
@@ -144,6 +145,8 @@ def compare_records(base,candidate,arm,certificates,attributions,fixture=False,*
             [{k:v for k,v in f.items() if k not in ('owners','owner')} for f in candidate['files']],'file/census identity mismatch')
     require(certificates['accepted'],'unaccepted certificates')
     certs=unique(certificates['ledger'],lambda r:r['certificate_id'])
+    if disclosed_ids is None:
+        disclosed_ids = verified_lane(certificates, base['identity'].get('lane'))
     if certs:
         bind_base(list(certs.values()),[f for f in base['files'] if f['owners'] is not None])
         policy_version=comparison_authority();l1=l1_evidence()
@@ -155,7 +158,7 @@ def compare_records(base,candidate,arm,certificates,attributions,fixture=False,*
         rule=RULES[r['family']]
         require((r['version'],r['premise'],r['l1'],r['policy_version'],r['l1_digest'])==(rule['version'],rule['premise'],rule,policy_version,l1),'wrong/stale family certificate')
         require(r['before']==r['after'] or rule['kind']==('removal' if r['before'] else 'gain'),'wrong certificate kind')
-        require(r['disposition'] in ('certified','rule-certified, unsampled','PIN','unresolved-frozen'),'unverified change')
+        require(r['certificate_id'] in disclosed_ids or r['disposition'] in ('certified','rule-certified, unsampled','PIN','unresolved-frozen'),'unverified change')
         k=encoded(r['key']);require(k in b,'unknown certificate owner')
         if r['disposition'] in ('PIN','unresolved-frozen'):require(r['before']==r['after'],'frozen contribution changed')
         for field,sign in (('before',-1),('after',1)):
@@ -197,7 +200,12 @@ def compare_records(base,candidate,arm,certificates,attributions,fixture=False,*
             owner_keys=[json.loads(k) for k in sorted(affected)],provenance=provenance,duplicate_ordinal=ordinal))
     require(not +removed and not +added,'unaccounted local/cross-owner edge or multiplicity loss')
     owner_ledger=[dict(key=b[k]['key'],before=b[k]['spans'],after=c[k]['spans'],certificates=[r for r in certs.values() if encoded(r['key'])==k],edges_before=bg.get(('local',k),[]),edges_after=cg.get(('local',k),[])) for k in sorted(b)]
-    return dict(owner_ledger=owner_ledger,owners=len(b),cross_owner_edges=sum(len(v) for k,v in cg.items() if k[0]=='cross'),exact_call_parity='pass',unsampled=certificates.get('unsampled',{}))
+    return dict(owner_ledger=owner_ledger,owners=len(b),cross_owner_edges=sum(len(v) for k,v in cg.items() if k[0]=='cross'),exact_call_parity='pass',unsampled=certificates.get('unsampled',{}),
+                **disclosure_metadata(certificates))
+
+
+def disclosure_metadata(result):
+    return {'disclosed': result['disclosed']} if 'disclosed' in result else {}
 
 
 def main():
