@@ -210,7 +210,73 @@ fn obsolete(file: &ParsedFile, decl: Node<'_>, span: &PathSpan) -> bool {
             break;
         }
     }
-    true
+    !encloses_write(file, leaf, span)
+}
+
+fn encloses_write(file: &ParsedFile, root: Node<'_>, span: &PathSpan) -> bool {
+    if root.named_child_count() == 0 {
+        return false;
+    }
+    // Legacy flattening can stop at a whole statement or a value expression.
+    // Check the actual write targets within that span, including writes in an
+    // index, whose path can differ from the array path carried by the span.
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        let target = match node.kind() {
+            "assignment_expression" => node.child_by_field_name("left"),
+            "update_expression" => first_syntax_child(node),
+            _ => None,
+        };
+        if target.is_some_and(|target| {
+            span.start_byte <= target.start_byte()
+                && target.end_byte() <= span.end_byte
+                && write_path(file, target).as_ref() == Some(&span.path)
+        }) {
+            return true;
+        }
+        pending.extend(node.named_children(&mut node.walk()).filter(|child| {
+            child.start_byte() < span.end_byte && span.start_byte < child.end_byte()
+        }));
+    }
+    false
+}
+
+fn first_syntax_child(node: Node<'_>) -> Option<Node<'_>> {
+    node.named_children(&mut node.walk())
+        .find(|n| !n.is_extra())
+}
+
+// Resolve storage through grammar fields. Preserve the legacy path convention
+// that drops the index and everything after the first array subscript.
+fn write_path(file: &ParsedFile, mut target: Node<'_>) -> Option<AccessPath> {
+    let mut fields = Vec::new();
+    loop {
+        match target.kind() {
+            "identifier" | "this" | "super" => {
+                fields.reverse();
+                return Some(AccessPath::with_fields(file.node_text(&target), fields));
+            }
+            "parenthesized_expression" => target = first_syntax_child(target)?,
+            "array_access" => {
+                fields.clear();
+                fields.push(crate::access_path::ARRAY_FIELD.to_owned());
+                target = target.child_by_field_name("array")?;
+            }
+            "field_access" => {
+                let field = target.child_by_field_name("field")?;
+                let object = target.child_by_field_name("object")?;
+                fields.push(file.node_text(&field).to_owned());
+                if target
+                    .named_children(&mut target.walk())
+                    .any(|child| child.kind() == "super" && child != object)
+                {
+                    fields.push("super".to_owned());
+                }
+                target = object;
+            }
+            _ => return None,
+        }
+    }
 }
 
 #[cfg(test)]

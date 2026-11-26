@@ -3,6 +3,165 @@ use super::*;
 use prism::ast::AssignmentSpanRoute as Route;
 use prism::call_graph::c::macro_census::CMacroCensus;
 
+fn assert_array_owner_multisets(raw: &str, expected: &[(&str, &[&str])]) {
+    let p = ParsedFile::parse("T.java", raw, Language::Java).unwrap();
+    assert!(!p.tree.root_node().has_error());
+    let census = CMacroCensus::of_file(&p);
+    let want: BTreeMap<_, _> = expected
+        .iter()
+        .map(|&(owner, fragments)| {
+            let mut spans: Vec<_> = fragments
+                .iter()
+                .map(|&fragment| {
+                    let start = raw.find(fragment).unwrap();
+                    (start, start + fragment.len())
+                })
+                .collect();
+            spans.sort_unstable();
+            (owner, spans)
+        })
+        .collect();
+    let mut failures = Vec::new();
+    for route in [Route::Manual, Route::Query] {
+        let mut got = BTreeMap::new();
+        for owner in std::iter::once(p.tree.root_node()).chain(p.all_functions()) {
+            let name = owner
+                .child_by_field_name("name")
+                .map_or("<root>", |n| p.node_text(&n));
+            let (lo, hi) = p.node_line_range(&owner);
+            let obs =
+                p.observe_assignment_lvalue_spans(&owner, &(lo..=hi).collect(), route, &census);
+            let mut spans: Vec<_> = obs
+                .iter()
+                .filter(|c| c.span.path.to_string() == "a[]")
+                .map(|c| (c.span.start_byte, c.span.end_byte))
+                .collect();
+            spans.sort_unstable();
+            assert!(got.insert(name, spans).is_none(), "{name}");
+        }
+        if got != want {
+            failures.push(format!("{route:?}: got {got:?}; expected {want:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn xread_s3b_w1_preserves_write_owner_multisets() {
+    let raw = "class T {
+        void outer(int[] a, int i) {
+            Object callback = new Object() {
+                void run() {
+                    a[0]++;
+                    a[2] += 1;
+                    a[3] = i;
+                }
+            };
+            int binary = a[5]++ + 1;
+            int colon = switch (i) { default: a[6]++; yield 0; };
+            int masked = a[(a[7] = 1)];
+            int trivia = a[(a /*receiver*/ [8] = 1)];
+            int ternary = a[9] > 0 ? a[10]++ : 0;
+            int prefix = a[(++ /*operator*/ (a[12]))];
+        }
+    }";
+    let wide_and_narrow = &[
+        "a[0]++;",
+        "a[2] += 1;",
+        "a[2]",
+        "a[3] = i;",
+        "a[3]",
+        "a[5]++ + 1",
+        "a[6]++;",
+        "a[(a[7] = 1)]",
+        "a[7]",
+        "a[(a /*receiver*/ [8] = 1)]",
+        "a[9] > 0 ? a[10]++ : 0",
+        "a[(++ /*operator*/ (a[12]))]",
+    ];
+    assert_array_owner_multisets(
+        raw,
+        &[
+            ("<root>", wide_and_narrow),
+            ("outer", wide_and_narrow),
+            ("run", &["a[2]", "a[3]"]),
+        ],
+    );
+}
+
+#[test]
+fn xread_s3b_w1_preserves_prefix_header_and_opaque_initializer_controls() {
+    let raw = "class T {
+        void outer(int[] a, int i) {
+            Object callback = new Object() {
+                void run() {
+                    -- /*operator*/ a[1];
+                    for (; i < 2; a[4]++) {}
+                }
+            };
+            Object opaque = new Object() {
+                void call() {
+                    a[13] = box.value;
+                }
+            };
+        }
+    }";
+    let expected = &["a[1]", "a[4]++", "a[13]"];
+    assert_array_owner_multisets(
+        raw,
+        &[
+            ("<root>", expected),
+            ("outer", expected),
+            ("run", &[]),
+            ("call", &["a[13]"]),
+        ],
+    );
+}
+
+#[test]
+fn xread_s3b_w1_removes_reads_of_other_storage_paths() {
+    let raw = "class T {
+        void f(int[] a, int[] b, int i) {
+            int updatedIndex = a[i++] + 1;
+            int pure = a[0];
+            int differentArray = a[(b[0] = 1)];
+        }
+    }";
+    let p = ParsedFile::parse("T.java", raw, Language::Java).unwrap();
+    assert!(!p.tree.root_node().has_error());
+    let census = CMacroCensus::of_file(&p);
+    for owner in std::iter::once(p.tree.root_node()).chain(p.all_functions()) {
+        let (lo, hi) = p.node_line_range(&owner);
+        for route in [Route::Manual, Route::Query] {
+            let obs =
+                p.observe_assignment_lvalue_spans(&owner, &(lo..=hi).collect(), route, &census);
+            assert!(!obs.iter().any(|c| c.span.path.to_string() == "a[]"));
+            for fragment in ["a[i++] + 1", "a[0]", "a[(b[0] = 1)]"] {
+                let start = raw.find(fragment).unwrap();
+                assert_eq!(
+                    obs.removed
+                        .iter()
+                        .filter(|c| c.span.start_byte == start
+                            && c.span.end_byte == start + fragment.len()
+                            && c.span.path.to_string() == "a[]")
+                        .count(),
+                    1,
+                    "{route:?} {fragment}"
+                );
+            }
+            let store = raw.find("b[0]").unwrap();
+            assert_eq!(
+                obs.iter()
+                    .filter(|c| c.span.start_byte == store
+                        && c.span.end_byte == store + "b[0]".len()
+                        && c.span.path.to_string() == "b[]")
+                    .count(),
+                1
+            );
+        }
+    }
+}
+
 #[test]
 fn xread_s3b_all_assigned_rows() {
     let allocation = staging::lock("slice_allocation.json");

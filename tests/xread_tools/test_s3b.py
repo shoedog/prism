@@ -165,6 +165,74 @@ def test_s3b_alias_removals_bind_multiplicity_and_discovery():
     with pytest.raises(ValueError,match='discovery'): alias_removals('T.java',a,b,removed,counts)
 
 
+@pytest.mark.parametrize('value,carrier,target,write_path,error', [
+    pytest.param('new Object() { void run() { a[0]++; } }',
+                 'a[0]++;', 'a[0]', 'a[]', 'encloses a write', id='postfix-write'),
+    pytest.param('a[i++] + 1', 'a[i++] + 1', 'i', 'i', None, id='index-updates-other-path'),
+    pytest.param('a[0]', 'a[0]', None, None, None, id='indexed-read'),
+    pytest.param('a[(a[0] = 1)]', 'a[(a[0] = 1)]', 'a[0]', 'a[]',
+                 'encloses a write', id='masked-assignment'),
+    pytest.param('a[(b[0] = 1)]', 'a[(b[0] = 1)]', 'b[0]', 'b[]', None, id='different-array'),
+    pytest.param('new Object() { void run() { int read = a[0]; a[1]++; } }',
+                 'a[0]', 'a[1]', 'a[]', None, id='write-outside-removal'),
+    pytest.param('a[0]', 'a[0]', None, None, 'inventory missing', id='missing-inventory'),
+])
+def test_s3b_profile_rejects_enclosed_write(tmp_path, monkeypatch, value, carrier, target,
+                                            write_path, error):
+    from collections import Counter
+    import s3b_profile as profiler
+
+    lane, path = 'guava', 'T.java'
+    declarator = f'v = {value}'
+    source = f'class T {{ void f() {{ Object {declarator}; }} }}'
+    owner = ['program', 0, len(source), None]
+    start = source.index(carrier)
+    evidence = tmp_path/'evidence'/lane
+    evidence.mkdir(parents=True)
+    (tmp_path/'lock.sha256').write_text('a'*64)
+    cert, causes = evidence/'certificates.json', evidence/'attributions.json'
+    cert.write_text('{}')
+    causes.write_text('[]')
+    (evidence/'replay.json').write_text(json.dumps(dict(
+        accepted=True, certificates_sha256=profiler.file_hash(cert),
+        attributions_sha256=profiler.file_hash(causes))))
+    reference = tmp_path/'reference.json'
+    reference.write_text(json.dumps(dict(profiles={lane: dict(files=1, declared=1, initialized=1)})))
+    monkeypatch.setattr(profiler, 'REFERENCE', reference)
+    # Supply a certified removal to exercise the independent profile check.
+    monkeypatch.setattr(profiler, 'check_header', lambda *_: None)
+    removal = (path, tuple(owner), start, start + len(carrier), 'a[]')
+    monkeypatch.setattr(profiler, 'removed_rows', lambda *_: Counter({removal: 1}))
+
+    name = source.index(declarator)
+    declaration = dict(parent='local_variable_declaration', name_kind='identifier',
+                       name=[name, name+1, 'v'], first=True, initialized=True, spelling_eligible=True,
+                       range=dict(start=name, end=name+len(declarator)), damage=None)
+    targets = []
+    if target is not None:
+        byte = source.index(target, start)
+        targets.append((byte, byte+len(target), write_path))
+    file = dict(path=path, sha256=sha(source.encode()))
+    inventory = dict(file, declarations=[declaration], write_targets=targets, aliases=[], rd=None)
+    for side in ('base', 'candidate', 'arm'):
+        folder = tmp_path/'replays'/lane/side
+        folder.mkdir(parents=True)
+        for name in ('exact-calls.json', 'family-exact-calls.json'):
+            (folder/name).write_text('[]')
+        recorded = dict(inventory)
+        if error == 'inventory missing' and side == 'arm':
+            recorded.pop('write_targets')
+        (folder/'java-profile.jsonl').write_text(json.dumps(recorded)+'\n')
+        (folder/'owners.jsonl').write_text(json.dumps(dict(
+            file, language='Java', owners=[dict(owner=owner, spans=[])]))+'\n')
+
+    if error:
+        with pytest.raises(ValueError, match=error):
+            profiler.profile(tmp_path, lane)
+    else:
+        assert profiler.profile(tmp_path, lane)['removals'] == 1
+
+
 def test_mixed_foreign_edge_bytes_and_order(tmp_path):
     from evidence_population import s3a_capture_parity
     files=[dict(path='T.java',language='Java'),dict(path='f.h',language='C')]

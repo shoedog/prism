@@ -53,6 +53,18 @@ def alias_removals(path,before,after,removed,counts):
             counts['suppressed_decisions_removed' if decision['suppressed'] else 'twins_removed']+=1
 
 
+def check_write_geometry(path, removed, targets):
+    by_path = defaultdict(list)
+    for start, end, name in sorted(targets):
+        by_path[name].append((start, end))
+    for start, end, owner, name in removed:
+        writes = by_path.get(name, ())
+        first = bisect_left(writes, (start, start))
+        last = bisect_left(writes, (end, end))
+        require(not any(b <= end for _, b in writes[first:last]),
+                'removal encloses a write: '+repr((path, owner, start, end, name)))
+
+
 def profile(campaign,lane):
     folder=campaign/'replays'/lane
     evidence=campaign/'evidence'/lane
@@ -78,11 +90,15 @@ def profile(campaign,lane):
     for old,new,arm in zip_longest(*(rows(folder/side/'java-profile.jsonl') for side in ('base','candidate','arm'))):
         require(all((old,new,arm)) and all(old[k]==new[k]==arm[k] for k in ('path','sha256','declarations')),
                 'declarator inventory changed')
+        require(isinstance(new.get('write_targets'), list)
+                and old.get('write_targets') == new['write_targets'] == arm.get('write_targets'),
+                'write target inventory missing or changed')
         f=new['path']
         file=candidate.pop(f)
         require(file['sha256']==new['sha256'],'profile source mismatch')
         counts['files']+=1
         pending=set(by_file.pop(f,[]))
+        check_write_geometry(f, pending, new['write_targets'])
         spans=sorted(pending)
         starts=[r[0] for r in spans]
         for decl in new['declarations']:

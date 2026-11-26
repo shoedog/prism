@@ -14,7 +14,7 @@ fn xread_s3a_profile_emits_owner_relative_grammar_facts() {
         // */
         } }";
     let p = ParsedFile::parse("T.java", src, Language::Java).unwrap();
-    let facts = profile_declarations::declarations(&p, java_spelling::spelling_limit(&p));
+    let (facts, _) = profile_declarations::inventory(&p, java_spelling::spelling_limit(&p));
     let named = |name: &str| facts.iter().find(|d| d["name"][2] == name).unwrap();
     assert_eq!(named("_")["name_kind"], "underscore_pattern");
     assert_eq!(named("clean")["name_kind"], "identifier");

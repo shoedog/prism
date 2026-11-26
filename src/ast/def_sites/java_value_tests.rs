@@ -1,6 +1,73 @@
 use super::*;
 
 #[test]
+fn xread_s3b_w1_value_walk_checks_enclosed_write_paths() {
+    let raw = "class T { void f() {
+        Object carrier = new Object() {
+            void run() {
+                a[0]++;
+                --a[1];
+                a[2] += 1;
+                a[3] = i;
+                box.items[0][1]++;
+                owner.super.items[0]++;
+                int value = switch (i) { default: a[4]++; yield 0; };
+                int binary = a[5]++ + 1;
+                int masked = a[(a /*receiver*/ [6] = 1)];
+                int same = a[7] > 0 ? a[8]++ : 0;
+                int prefix = a[(++ /*operator*/ (a[9]))];
+                int index = a[i++] + 1;
+                int read = a[10];
+                int differentArray = a[(b[0] = 1)];
+            }
+        };
+    } }";
+    let p = ParsedFile::parse("T.java", raw, Language::Java).unwrap();
+    assert!(!p.tree.root_node().has_error());
+    let outer = raw.find("carrier").unwrap();
+    let decl = p
+        .tree
+        .root_node()
+        .descendant_for_byte_range(outer, outer + "carrier".len())
+        .unwrap()
+        .parent()
+        .unwrap();
+    assert_eq!(decl.kind(), "variable_declarator");
+    let mut failures = Vec::new();
+    for (fragment, path, remove) in [
+        ("a[0]++;", "a[]", false),
+        ("--a[1];", "a[]", false),
+        ("a[1]", "a[]", false),
+        ("a[2] += 1;", "a[]", false),
+        ("a[3] = i;", "a[]", false),
+        ("a[3]", "a[]", false),
+        ("box.items[0][1]++;", "box.items[]", false),
+        ("box.items[0][1]++;", "box.other[]", true),
+        ("owner.super.items[0]++;", "owner.super.items[]", false),
+        ("a[4]++;", "a[]", false),
+        ("a[5]++ + 1", "a[]", false),
+        ("a[(a /*receiver*/ [6] = 1)]", "a[]", false),
+        ("a[7] > 0 ? a[8]++ : 0", "a[]", false),
+        ("a[(++ /*operator*/ (a[9]))]", "a[]", false),
+        ("a[i++] + 1", "a[]", true),
+        ("a[10]", "a[]", true),
+        ("a[(b[0] = 1)]", "a[]", true),
+    ] {
+        let start = raw.find(fragment).unwrap();
+        let span = PathSpan {
+            path: AccessPath::from_expr(path),
+            line: raw[..start].lines().count(),
+            start_byte: start,
+            end_byte: start + fragment.len(),
+        };
+        if obsolete(&p, decl, &span) != remove {
+            failures.push(format!("{fragment} {path} expected remove={remove}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
 fn xread_s3b_value_walk_preserves_independent_writes_only() {
     let raw = "class T { void f(Object src) {
         F task = () -> {
