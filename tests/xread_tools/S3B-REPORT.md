@@ -1,24 +1,26 @@
 # S3b — Java declaration values and carriers
 
-**Attempt-04 is pending.** Attempt-03 compared base `96e33778` with product `03408d6a`, captured on `4a4bb33d`. The controller reran L2 on `d8c96c72` after decision 25. The W1/W4 repair at `d46c1db5` and the remaining round-1 evidence fixes require a fresh campaign. Review cap is two rounds. [Attempt-03 results](</private/tmp/xread-s3b/attempt-03/CAMPAIGN-RESULTS.md>) · [Rerun custody](</private/tmp/xread-s3b/attempt-03/custody-addendum.txt>)
+**Attempt-04 completed on `1b5ffb1f` against `96e33778`.** All 13 L3 lanes accepted, with exact-call parity and the same edge-change counts as attempt-03. The three Java captures, L3 comparisons and profiles still need a fresh run on the decision-27 fold. [Attempt-04 results](</private/tmp/xread-s3b/attempt-04/CAMPAIGN-RESULTS.md>)
 
 ## Product and native controls
 
-S3b removes initializer reads and fabricated carriers from the first initialized Java declarator. It retains represented writes, declared names, pattern and other bindings under the existing owner, damage and spelling checks. CPG v194 records the graph change. Across 33 frozen Java fixtures and 150 root/owner observations, 30 fixtures lost 267 records. The 53 assigned positions in 23 fixtures failed on both base producer routes and passed on both candidate routes. All 42 fixture observations of the 16 S3a gains survived. [Fixture removal inventory](s3b/java-fixture-removals.json)
+S3b removes initializer reads and fabricated carriers from the first initialized Java declarator. It retains represented writes, declared names, pattern and other bindings under the existing owner, damage and spelling checks. CPG v194 records the graph change. Across 33 frozen Java fixtures and 150 root/owner observations, 30 fixtures lost 267 records. The 53 assigned positions in 23 fixtures failed on both base producer routes and passed on both candidate routes. All 16 assigned S3a gain positions survived in both owners (32 records). Five additional unassigned fixture gains bring the full inventory to 21 names and 42 records. [Fixture removal inventory](s3b/java-fixture-removals.json)
 
-**W1/W4.** Sixteen removed owner records in the two Guava copies of `FutureCallbackTest` represented eight real array increments. Four more wide statement records in the two `ExecutionSequencerTest` copies enclosed plain stores with surviving narrow targets. The fold retains an existing wide carrier when it encloses a write to its represented path. The profile independently checks grammar-derived write targets. Prefix updates, grouped operands, a different-path update inside an index, and a narrower surviving store have controls. The saved-capture projection found 20 such records in Guava and zero in Vitess, Cockroach or the fixtures. The controller's targeted W1 build passed 38 position tests (3 ignored), 631 AST tests (6 ignored) and 23 Java tests. Post-fold corpus totals await attempt-04. [W1 fold](</private/tmp/xread-s3b/fold-r1-sol/report.md>) · [Native controls](</private/tmp/xread-s3b/fold-r1-native/positions.out>)
+**W1/W4.** Sixteen removed owner records in the two Guava copies of `FutureCallbackTest` represented eight real array increments. Four more wide statement records in the two `ExecutionSequencerTest` copies enclosed plain stores with surviving narrow targets. Attempt-04 restored these 20 records with their original owner and byte range. The narrow `ExecutionSequencerTest` stores also survived. Across base and both candidates, no flow edge starts at any restored array path on its source line. Restoring the definitions therefore changed the owner inventory while the captured flow and edge files stayed byte-identical between attempts. [W1 record and edge joins](</private/tmp/xread-s3b/review-r2-astra/captures.txt>)
+
+**Decision 27, unresolved writes.** A wide carrier keeps its original contribution whenever an enclosed assignment or update resolves to its path or has unresolved storage. The independent profile inventory records the target bytes and a null path for unresolved storage. Such a target blocks an enclosing removal. The attempt-04 review scan found zero unresolved targets enclosed by removals across all three Java lanes. [Scan results](</private/tmp/xread-s3b/review-r2-astra/wide_inventory.txt>)
 
 **p10 and restarts.** Attempt-01 stopped at positions because p10 expected only `Exact`. Base and candidate both emit `SameLine` for `f@2 → f@2` and `Exact` for `g@5 → g@5` at `w@6 → w@7`. Both pairs span bytes 104–105 to 123–124. Attempt-02 stopped at the RED-stage wrapper when the corrected preservation test passed on base. Attempt-03 corrected the wrapper. The named-class control has one `Exact` in `g`. The S3a decision-23 loop-header false kills remain under #875. [Attempt-01](</private/tmp/xread-s3b/attempt-01-positionsfail-stages/positions.out>) · [Attempt-02](</private/tmp/xread-s3b/attempt-02-redfail-stages/red.out>)
 
 **Decision 25.** The first attempt-03 L2 run failed S178 and S179 in `java/s03_nested`. Removing the anonymous field-initializer read at byte 265 makes S178's line 8 → 10 edge correctly `Exact` (base `Killed(9)`). Removing both copies at byte 481 leaves the alias twin at byte 477 with `AliasUnstable` (base `SameLine`). The versioned decision preserves both historical labels and selects the fixed labels from S3b onward. The rerun passed 134 fixtures, 335 edge rows, 52 span rows, 32 frozen anchors and nine issue anchors, with W023/W024 provisional. [Decision file](../fixtures/dfg_xread/s3b_l2_decision25.v1.json) · [L2 rerun](</private/tmp/xread-s3b/attempt-03/l2-decision25/ledger.json>)
 
-## Attempt-03 corpus results
+## Attempt-04 corpus results
 
-All 13 L3 lanes accepted and passed exact-call parity. Ten lanes recorded zero changes. The alias inventory was byte-identical across all 112 rows, and the three Java profiles recorded zero cap changes. Signed edge counts include relabels on both sides. All three lanes had zero unpaired additions. [Campaign results](</private/tmp/xread-s3b/attempt-03/CAMPAIGN-RESULTS.md>)
+All 13 L3 lanes accepted and passed exact-call parity. Ten lanes recorded zero changes. The alias inventory was byte-identical across all 112 rows, and the three Java profiles recorded zero cap changes. Signed edge counts include relabels on both sides. All three lanes had zero unpaired additions. Guava removals fell from 125,475 in attempt-03 to 125,455 in attempt-04. Edge transitions, unpaired counts, twins and caps were unchanged. [Campaign results](</private/tmp/xread-s3b/attempt-04/CAMPAIGN-RESULTS.md>)
 
 | Lane | L3 changes | Def removals | Rule-certified, unsampled | Edges removed / added | Unpaired removed | Twins removed | Uses losing all incoming edges (formerly had Exact) |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Guava | 37,177 | 125,475 | 91,714 (73.1%) | 32,789 / 4,388 | 28,401 | 341 | 14,718 (5,067) |
+| Guava | 37,177 | 125,455 | 91,694 (73.1%) | 32,789 / 4,388 | 28,401 | 341 | 14,718 (5,067) |
 | Vitess Java | 1,238 | 6,100 | 5,232 (85.8%) | 1,026 / 212 | 814 | 5 | 360 (43) |
 | Cockroach Java | 4 | 151 | 149 (98.7%) | 4 / 0 | 4 | 0 | 4 (3) |
 
@@ -45,7 +47,10 @@ The remaining 33,761 / 868 / 2 removals received strict certification. Wide carr
 | Nested formal declaration | 10 | 0 | 10 |
 | Variable declaration name | 2 | 2 | 4 |
 | Compulsory standalone update | 4 | 3 | 7 |
-| **Total** | **245** | **12** | **257** |
+| Mutually exclusive if/else arms (decision 27) | 2 | 0 | 2 |
+| **Total** | **247** | **12** | **259** |
+
+**Decision 27, exclusive arms.** Guava pairs 2577 and 3232 (one-based) are the ordinary and Android copies of `StatsAccumulator.add`. The write to `mean` on line 56 and the compound-assignment read on line 67 occur in opposite arms of `if (count == 0)`. Removing the fabricated def in `double delta = value - mean;` on line 66 changes `NameOnly(Killed, 66)` to `Exact`. Neither edge is feasible in one invocation. The screen of all 4,119 promotions for opposite arms outside loops found these two. The owner accepted both and deferred Java CFG repair to #965. [Endpoint screen](</private/tmp/xread-s3b/review-r2-astra/promotion_check.txt>) · [Owner decision 27](</Users/wesleyjinks/code/prism-evidence-repo/x-read-818/test-design/DECISIONS.md>)
 
 ## Evidence and gates
 
@@ -54,6 +59,10 @@ Attempt-03 locked 1,024,740 occurrences (`041f4d04…`). Check-samples, transiti
 This fold consumes the independently pinned occurrence IDs exactly once for each bound lane, including unchanged rows. Empty lanes require a locked frame entry. The strict and geometry helpers receive the verified Java source bytes through stdin. Receipts retain the original logical path and the actual command. An explicit active sample selects its contract even on a frozen-only draw. W41/T03 swap, P38 refusal, stripped header, M181 omission and a same-path read/update swap exercise the boundaries.
 
 The attempt-03 controller recorded positions 35 passed / 3 ignored, AST 628 / 6 ignored, library 3,977 / 17 ignored, integration 1,617 passed and navigation 283 passed. Language, prism-review, consumer, parity, supplemental, capture and trace stages passed. The wrong-design battery passed 14/14, Python passed 2,023 with 29 skipped, and Tier-A matrix passed 178/178. Prism-mcp recorded 799 passes and two failures in the stale-socket arbitration and close/silence tests. Each passed 3/3 in isolation on both candidate and base. [Campaign results](</private/tmp/xread-s3b/attempt-03/CAMPAIGN-RESULTS.md>) · [MCP controls](</private/tmp/xread-s3b/attempt-03-prism-mcp-flake-control.txt>)
+
+Attempt-04 used lock `483ba5c8…` and oracle `259c54dd…`. Check-samples, transition, certification (16 fresh files), replay and L2 passed. Positions passed 44 with 3 ignored, AST passed 637 with 6 ignored, library passed 3,978 with 17 ignored, integration passed 1,617 and navigation passed 283. The wrong-design battery passed 14/14, Python passed 2,062 with 29 skipped, and Tier-A matrix passed 178/178. The prism-mcp target reported 94 passes and one shim orphan-daemon failure. That test passed three isolated runs each on base and candidate. [Controller results](</private/tmp/xread-s3b/attempt-04/CAMPAIGN-RESULTS.md>)
+
+The decision-27 reader verifies the canonical baseline bytes against the lock and pins every lane's files and owners, including empty owners. Bound comparison and reuse check all three observations against that inventory. Certificate, profile and reuse readers enforce typed authority headers and refuse control-only production evidence.
 
 ## Position ledger
 
@@ -120,8 +129,8 @@ Main is the preserved historical receipt at `a0f2c427`. The S3a column reconstru
 Run from the assigned worktree with the historical base at `/private/tmp/xread-s3b/base`. The controller rebuilds the product and profile drivers and publishes a fresh lock, certificates, replays and profiles. The pinned `truth_java_strict` executable accepts the stdin snapshot directly.
 
 ```bash
-S3B_ATTEMPT=attempt-04 bash tests/xread_tools/s3b/controller.sh campaign
-S3B_ATTEMPT=attempt-04 bash tests/xread_tools/s3b/controller.sh tier-quick
+S3B_ATTEMPT=attempt-05 bash tests/xread_tools/s3b/controller.sh campaign
+S3B_ATTEMPT=attempt-05 bash tests/xread_tools/s3b/controller.sh tier-quick
 ```
 
-Attempt-04, round-2 disposition, current-main integration and the full workspace suite before merge remain pending.
+The post-fold Java captures, L3 comparisons and profiles, current-main integration and the full workspace suite before merge remain pending.

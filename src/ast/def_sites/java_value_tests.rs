@@ -11,6 +11,8 @@ fn xread_s3b_w1_value_walk_checks_enclosed_write_paths() {
                 a[3] = i;
                 box.items[0][1]++;
                 owner.super.items[0]++;
+                this.a[0]++;
+                (/* target */ a)[11] = 1;
                 int value = switch (i) { default: a[4]++; yield 0; };
                 int binary = a[5]++ + 1;
                 int masked = a[(a /*receiver*/ [6] = 1)];
@@ -44,6 +46,10 @@ fn xread_s3b_w1_value_walk_checks_enclosed_write_paths() {
         ("box.items[0][1]++;", "box.items[]", false),
         ("box.items[0][1]++;", "box.other[]", true),
         ("owner.super.items[0]++;", "owner.super.items[]", false),
+        ("this.a[0]++;", "this.a[]", false),
+        ("this.a[0]++;", "this.b[]", true),
+        ("(/* target */ a)[11] = 1;", "a[]", false),
+        ("(/* target */ a)[11] = 1;", "b[]", true),
         ("a[4]++;", "a[]", false),
         ("a[5]++ + 1", "a[]", false),
         ("a[(a /*receiver*/ [6] = 1)]", "a[]", false),
@@ -143,6 +149,60 @@ fn xread_s3b_damaged_or_uncertain_spelling_keeps_carrier() {
             let (old, _) = legacy::collect(&request, DefSiteDispatch::Java, false);
             assert!(old.iter().any(|s| s.path.base == "read"));
             assert_eq!(collect(&request, true).0, old);
+        }
+    }
+}
+
+#[test]
+fn xread_s3b_unresolved_enclosed_write_is_kept() {
+    let raw = "class T { int f(int[] a, int[] b) {
+        int v = a[((int[])b)[0]++] + a[b[0]++]; return v;
+    } }";
+    let file = ParsedFile::parse("T.java", raw, Language::Java).unwrap();
+    assert!(!file.tree.root_node().has_error());
+    let decl = file
+        .tree
+        .root_node()
+        .descendant_for_byte_range(raw.find("v =").unwrap(), raw.find(';').unwrap())
+        .unwrap();
+    assert_eq!(decl.kind(), "variable_declarator");
+    for (fragment, remove) in [("a[((int[])b)[0]++]", false), ("a[b[0]++]", true)] {
+        let start = raw.find(fragment).unwrap();
+        let span = PathSpan {
+            path: AccessPath::from_expr("a[]"),
+            line: 2,
+            start_byte: start,
+            end_byte: start + fragment.len(),
+        };
+        assert_eq!(obsolete(&file, decl, &span), remove, "{fragment}");
+    }
+}
+
+#[test]
+fn xread_s3b_grouped_plain_assignment_target_keeps_damaged_carrier() {
+    // tree-sitter-java excludes an entire parenthesized expression from the
+    // assignment left field. Its valid grouped-receiver arm is exercised above.
+    let raw = "class T { void f(int[] a) { Object v = a[((a[0]) = 1)]; } }";
+    let p = ParsedFile::parse("T.java", raw, Language::Java).unwrap();
+    assert!(p.tree.root_node().has_error());
+    let carrier = "a[((a[0]) = 1)]";
+    let start = raw.find(carrier).unwrap();
+    let lines = [1].into_iter().collect();
+    let census = CMacroCensus::of_file(&p);
+    for owner in std::iter::once(p.tree.root_node()).chain(p.all_functions()) {
+        for route in [AssignmentSpanRoute::Manual, AssignmentSpanRoute::Query] {
+            let spans = p.observe_assignment_lvalue_spans(&owner, &lines, route, &census);
+            assert_eq!(
+                spans
+                    .iter()
+                    .filter(|c| {
+                        c.span.path.to_string() == "a[]"
+                            && (c.span.start_byte, c.span.end_byte)
+                                == (start, start + carrier.len())
+                    })
+                    .count(),
+                1
+            );
         }
     }
 }

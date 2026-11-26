@@ -35,14 +35,18 @@ def draw(case, tmp_path, *, refuse=False):
     row = dict(key=key, before=None, after=dict(start=start,end=start+1,path='b',duplicate=0,
                line=src[:start].count(b'\n')+1), product='Resolved', family='declaration', emitter='java.declared-name',
                version=rule['version'], premise=rule['premise'], census_incomplete=False)
-    lock = cert.prepare([row],[lane],coverage,818)
+    baseline = [dict({k:v for k,v in key.items() if k!='owner'}, status='parsed',
+                     owners=[dict(owner=key['owner'], root=True, spans=[])])]
+    lock = cert.prepare([row],[lane],coverage,818,baseline_binding=cert.bind_base([row],baseline))
+    (tmp_path/(lock['sha256']+'-baseline.json')).write_text(json.dumps(baseline))
     return lock, cert.certify(lock,[lane],coverage,lock['sha256'],proof_index=tmp_path/(lock['sha256']+'.json'))
 
 
 def trust(lock, tmp_path, monkeypatch):
     from reader_custody import publish
     folder = tmp_path/lock['sha256']
-    pin = publish(lock, folder)
+    baseline = json.loads((tmp_path/(lock['sha256']+'-baseline.json')).read_bytes())
+    pin = publish(lock, folder, baseline=baseline)
     monkeypatch.setenv('XREAD_READER_INDEX', str(folder/'index.json'))
     monkeypatch.setenv('XREAD_READER_SHA256', pin)
     proofs=tmp_path/(lock['sha256']+'.json')
@@ -168,6 +172,10 @@ def test_s3b_alias_removals_bind_multiplicity_and_discovery():
 @pytest.mark.parametrize('value,carrier,target,write_path,error', [
     pytest.param('new Object() { void run() { a[0]++; } }',
                  'a[0]++;', 'a[0]', 'a[]', 'encloses a write', id='postfix-write'),
+    pytest.param('a[((int[])a)[0]++]', 'a[((int[])a)[0]++]', '((int[])a)[0]', None,
+                 'encloses a write', id='unresolved-enclosed'),
+    pytest.param('a[0] + ((int[])a)[1]++', 'a[0]', '((int[])a)[1]', None, None,
+                 id='unresolved-outside'),
     pytest.param('a[i++] + 1', 'a[i++] + 1', 'i', 'i', None, id='index-updates-other-path'),
     pytest.param('a[0]', 'a[0]', None, None, None, id='indexed-read'),
     pytest.param('a[(a[0] = 1)]', 'a[(a[0] = 1)]', 'a[0]', 'a[]',
@@ -266,20 +274,27 @@ def test_frozen_only_writer_round_trip(tmp_path,monkeypatch):
     lane = 'java/w40_later_uninitialised_declarator'
     src = (T.parent/'fixtures/dfg_xread'/lane).with_suffix('.java').read_bytes()
     rows = []
+    file = dict(lane=lane, path=lane.split('/')[1]+'.java', language='Java', sha256=sha(src),
+                grammar='java', config=digest({}), census_scope='file', census_digest=['scope','file'])
+    baseline = [dict(file, status='parsed', owners=[])]
     for owner in (['program',0,len(src),None], ['method_declaration',14,209,'f']):
+        spans = []
+        baseline[0]['owners'].append(dict(owner=owner, root=owner[0]=='program', spans=spans))
         for start, name in [(56,'a'), (95,'b')]:
             assert src[start:start+1].decode()==name
             span = dict(start=start,end=start+1,path=name,line=1+src[:start].count(b'\n'),duplicate=0)
-            row = dict(key=dict(lane=lane,language='Java',owner=owner,sha256=sha(src)),
+            spans.append(span)
+            row = dict(key=dict(file,owner=owner),
                        family='java-value',product='PIN',before=span,after=span,disposition='PIN',
                        labellability={},emitter='query.assign')
             rows.append(dict(row,certificate_id=cert.identity(row)))
     lock = dict(rows=rows,eligibility={r['certificate_id']:r['labellability'] for r in rows})
+    lock['baseline_binding'] = cert.bind_base(rows,baseline)
     lock['sha256'] = digest(lock)
     ledger = [dict(r,sample_id=lock['sha256']) for r in rows]
     doc = cert.emit_certificate([], ledger, None, active_sample=lock['sha256'])
     folder = tmp_path/'reader'
-    pin = reader_custody.publish(lock,folder)
+    pin = reader_custody.publish(lock,folder,baseline=baseline)
     monkeypatch.setenv('XREAD_READER_INDEX',str(folder/'index.json'))
     monkeypatch.setenv('XREAD_READER_SHA256',pin)
     assert doc['accepted'] and decision.verified_lane(doc,lane,lock['sha256'])==set()

@@ -230,7 +230,8 @@ fn encloses_write(file: &ParsedFile, root: Node<'_>, span: &PathSpan) -> bool {
         if target.is_some_and(|target| {
             span.start_byte <= target.start_byte()
                 && target.end_byte() <= span.end_byte
-                && write_path(file, target).as_ref() == Some(&span.path)
+                // An unresolved receiver may designate the storage carried by this span.
+                && write_path(file, target).is_none_or(|path| path == span.path)
         }) {
             return true;
         }

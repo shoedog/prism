@@ -52,3 +52,29 @@ fn xread_s3a_profile_emits_owner_relative_grammar_facts() {
         }
     }
 }
+
+#[test]
+fn xread_s3b_profile_records_every_write_target() {
+    let raw = "class T { void f(int[] a, int[] b) {
+        int u = a[((int[])a)[0]++];
+        int v = a[(((int[])b)[1] = 0)];
+        int w = a[(a[2] += 1)];
+        int x = a[b[3]++];
+    } }";
+    let file = ParsedFile::parse("T.java", raw, Language::Java).unwrap();
+    assert!(!file.tree.root_node().has_error());
+    let (_, mut writes) =
+        profile_declarations::inventory(&file, java_spelling::spelling_limit(&file));
+    writes.sort_by_key(|w| w[0].as_u64().unwrap());
+    let expected = [
+        ("((int[])a)[0]", None),
+        ("((int[])b)[1]", None),
+        ("a[2]", Some("a[]")),
+        ("b[3]", Some("b[]")),
+    ]
+    .map(|(target, path)| {
+        let start = raw.find(target).unwrap();
+        serde_json::json!([start, start + target.len(), path])
+    });
+    assert_eq!(writes.as_slice(), expected.as_slice());
+}

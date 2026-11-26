@@ -16,6 +16,7 @@ from java_inspection import consistent, matches
 import reader_custody
 from reader_custody import LaneProjection
 from sample_lock_guard import check_digest, spooled_lock
+from stream_json import events
 
 DEFAULT = Path(__file__).with_suffix('.json')
 REASONS = {'unsupported Java or missing syntactic oracle': None, 'invalid Java syntax/oracle': JAVA_HELPER}
@@ -177,8 +178,24 @@ def check_certificate_row(allowance, row, projection):
         raise ValueError('unverified change outside decision 22: ' + row['certificate_id'])
 
 
+HEADER_TYPES = dict(sample_id=str, contract=str, oracle_identity=str, accepted=bool,
+                    disclosed=dict, control_only=bool)
+
+
+def decode_field(key, value, kind='value'):
+    if kind != 'value' or type(value) is not HEADER_TYPES[key]:
+        raise ValueError('invalid certificate header field: '+key)
+    if key == 'accepted' and value is not True:
+        raise ValueError('unaccepted certificate')
+    return value
+
+
 def check_header(cert, active_sample):
+    for key in HEADER_TYPES.keys() & cert.keys():
+        decode_field(key, cert[key])
     check_sample(cert.get('sample_id'),active_sample)
+    if cert.get('accepted') is not True or 'oracle_identity' not in cert or cert.get('control_only'):
+        raise ValueError('invalid or control-only production certificate header')
     contract = cert.get('contract')
     if (contract not in ('strict-only','decision-22') or reader_custody.index(active_sample)[1]['contract'] != contract
             or ('disclosed' in cert) != (contract == 'decision-22')):
@@ -193,12 +210,16 @@ def has_reader_header(doc):
     return any(field in doc for field in ('contract', 'sample_id', 'disclosed'))
 
 
-def verified_lane(cert, lane, active_sample=None):
+def verified_lane(cert, lane, active_sample=None, *, sensitivity_control=False):
     contract = cert.get('contract')
     if contract is None:
         if active_sample is not None or has_reader_header(cert) or any(
                 row['disposition'] in REFUSED or java_change(row) for row in cert['ledger']):
             raise ValueError('missing certificate reader contract')
+        for key in HEADER_TYPES.keys() & cert.keys():
+            decode_field(key, cert[key])
+        if cert.get('accepted') is not True or (cert.get('control_only') and not sensitivity_control):
+            raise ValueError('unaccepted or control-only certificate')
         return set()
     check_header(cert, active_sample)
     projection = LaneProjection(lane, active_sample)
@@ -214,8 +235,26 @@ def verified_lane(cert, lane, active_sample=None):
     return set()
 
 
-def certificate_rows(path, header):
-    from stream_json import events
+def record_metadata(header, key, kind, value):
+    if key in HEADER_TYPES:
+        header[key] = decode_field(key, value, kind)
+    elif kind == 'array':
+        header[key] = []
+    elif kind == 'item':
+        header[key].append(value)
+    else:
+        header[key] = value
+
+
+def read_metadata(path, *, skip=()):
+    header = {}
+    for key, kind, value in events(path):
+        if key not in skip:
+            record_metadata(header, key, kind, value)
+    return header
+
+
+def certificate_rows(path, header, *, keep_metadata=False):
     found = False
     for key, kind, value in events(path):
         if key == 'ledger':
@@ -223,22 +262,32 @@ def certificate_rows(path, header):
                 found = True
             elif kind == 'item':
                 yield value
-        elif key in ('sample_id','contract','disclosed','accepted','oracle_identity'):
-            header[key] = value
+        elif keep_metadata or key in HEADER_TYPES:
+            record_metadata(header, key, kind, value)
     if not found:
         raise ValueError('missing certificate ledger array')
 
 
+def read_certificate(path):
+    doc = {}
+    doc['ledger'] = list(certificate_rows(path, doc, keep_metadata=True))
+    return doc
+
+
 def verify_reuse(path, lane, active_sample):
+    header = {}
+    if active_sample is None:
+        for row in certificate_rows(path, header):
+            if row['disposition'] in REFUSED or java_change(row):
+                raise ValueError('missing certificate reader contract')
+        verified_lane(dict(header, ledger=[]), lane)
+        return
     projection = LaneProjection(lane, active_sample)
     allowance = Allowance(DEFAULT,pinned_oracle()) if projection.contract=='decision-22' else None
-    header = {}
     for row in certificate_rows(path, header):
         check_certificate_row(allowance,row,projection)
     projection.finish()
     check_header(header,active_sample)
-    if header.get('accepted') is not True:
-        raise ValueError('unaccepted reuse certificate')
     if allowance:
         allowance.verify_summary(header,lane)
 

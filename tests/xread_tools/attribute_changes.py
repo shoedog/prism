@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import sqlite3
 import tempfile
+from s3a.oracle_refused_gains import read_certificate
 from compare_layers import disclosure_metadata, CAUSES, compare_write, encoded, load, read, require
 from corpus_manifest import digest, verify_lane, write_new
 from observer_identity import bundle, validate_run
@@ -82,7 +83,7 @@ def replay(capture,arm,evidence,out,active_sample=None):
         expected=invocation['observers'][side];actual=bundle(expected['binary'])
         require({k:v for k,v in actual.items() if k!='inputs'}==expected,'capture observer build drift')
         validate_run(out/side,expected)
-    cert=read(evidence/'certificates.json')
+    cert=read_certificate(evidence/'certificates.json')
     require(cert['accepted'] and not cert.get('control_only'),'unaccepted/control certificates')
     require(all(r['key']['lane']==name for r in cert['ledger']),'foreign lane certificate')
     base = load(out/'base')
@@ -116,7 +117,7 @@ def replay(capture,arm,evidence,out,active_sample=None):
         scope=None if fixture else lane_scope(out)
         require(bundle(arm)==bound,'arm changed during causal replay')
         os.link(path, evidence/path.name)
-    write_new(evidence/'replay.json',dict(accepted=True,lane=name,scope=scope,mode=invocation['mode'],
+    write_new(evidence/'replay.json',dict(disclosure_metadata(result),accepted=True,lane=name,scope=scope,mode=invocation['mode'],
         comparator_sha256=comparator_hashes(), comparison_inputs=comparison_inputs(out, invocation['manifest']),
         written_ledgers=list(LEDGERS), frame=base['identity'].get('frame'),
         disabled_owner_ledger_sha256=disabled_result['owner_ledger_sha256'],
@@ -125,7 +126,7 @@ def replay(capture,arm,evidence,out,active_sample=None):
         disabled_ledger_sha256=disabled_result['ledger_sha256'],owner_ledger_sha256=result['owner_ledger_sha256'],
         attributions_sha256=file_hash(evidence/'attributions.json'),certificates_sha256=file_hash(evidence/'certificates.json'),
         intervention_sha256=file_hash(out/'intervention.json'),arm=bound['sha256'],
-        observations=observation_hashes(out),unsampled=result['unsampled'],**disclosure_metadata(result)))
+        observations=observation_hashes(out),unsampled=result['unsampled']))
 
 
 def main():

@@ -8,6 +8,7 @@ from arm_transport import build, same
 from compare_layers import compare, compare_write, load, read, require, encoded, multiset, Observation, catalogue_owners
 from corpus_manifest import write_new, sha, verify_lane
 from comparison_reuse import reusable_comparison
+from s3a.oracle_refused_gains import read_certificate
 from compare_layers import disclosure_metadata
 from ledger_reference import compare_reference, input_checks, preflight, publish_equality, record_input_refusal
 from stream_json import array_items
@@ -213,7 +214,7 @@ def corpus(args):
                 write_new(folder/'comparison-skipped.json', receipt)
                 continue
             arm=load(folder/'arm')
-            cert=read(args.evidence/name/'certificates.json') if args.evidence else dict(accepted=True,ledger=[])
+            cert=read_certificate(args.evidence/name/'certificates.json') if args.evidence else dict(accepted=True,ledger=[])
             causes=array_items(args.evidence/name/'attributions.json') if args.evidence else []
             result=compare_write(base,candidate,arm,cert,causes,folder/'ledger.json',fixture=fixture,
                                  active_sample=getattr(args, 'lock_sha256', None))
@@ -331,7 +332,7 @@ def l2(args):
         dest=args.out/'goldens'/rel;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_text((folder/'arm'/'edges.jsonl').read_text())
         spans[case]={(s['line'],s['start'],s['end'],s['path']) for f in docs[1]['files'] for o in f['owners'] or [] if o['root'] for s in o['spans']}
         evidence=args.evidence/case if args.evidence else folder
-        result=compare_write(*docs,read(evidence/'certificates.json') if args.evidence else dict(accepted=True,ledger=[]),array_items(evidence/'attributions.json') if args.evidence else [],args.out/'fixture-ledgers'/case/'ledger.json',fixture=True,
+        result=compare_write(*docs,read_certificate(evidence/'certificates.json') if args.evidence else dict(accepted=True,ledger=[]),array_items(evidence/'attributions.json') if args.evidence else [],args.out/'fixture-ledgers'/case/'ledger.json',fixture=True,
                              active_sample=getattr(args, 'lock_sha256', None))
         results[case]=result
     require(len(results)==134,'incomplete frozen L2 population')

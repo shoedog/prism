@@ -30,7 +30,7 @@ def positive_fields(row):
                      label='WRITE',role='decl-name',basis='java-rule:declarator-with-value')])
 
 
-def pin_test_reader(rows,folder,monkeypatch,empty_lanes=()):
+def pin_test_reader(rows,folder,monkeypatch,empty_lanes=(), *, baseline=None):
     # Independently freeze the fixture's original eligibility before any mutation.
     from corpus_manifest import digest,sha
     entries = {cert.identity(r):digest([r['labellability'],r['family'],r['product'],r['emitter']]) for r in rows}
@@ -39,7 +39,14 @@ def pin_test_reader(rows,folder,monkeypatch,empty_lanes=()):
     empty = b'{}'
     (folder/sha(empty)).write_bytes(empty)
     lanes = {lane:sha(empty) for lane in empty_lanes}
-    index=json.dumps(dict(lanes={**lanes,rows[0]['key']['lane']:sha(raw)},contract='decision-22',sample_id='a'*64)).encode()
+    key = rows[0]['key']
+    if baseline is None:
+        baseline = [dict({k:v for k,v in key.items() if k!='owner'}, status='parsed',
+                         owners=[dict(owner=key['owner'], root=True, spans=[])])]
+    from reader_custody import baseline_inventories
+    lanes[key['lane']] = sha(raw)
+    inventories = baseline_inventories(dict(baseline_binding=dict(sha256=digest(baseline))),baseline,lanes)
+    index=json.dumps(dict(lanes=lanes,inventories=inventories,contract='decision-22',sample_id='a'*64)).encode()
     path=folder/'index.json'
     path.write_bytes(index)
     monkeypatch.setenv('XREAD_READER_INDEX',str(path))
@@ -416,7 +423,9 @@ def test_reuse_rechecks_allowance_bytes(campaign, refused, tmp_path, monkeypatch
             frozen.append(r)
     reader = tmp_path/'frozen-reader'
     reader.mkdir()
-    pin_test_reader(frozen,reader,monkeypatch)
+    from stream_layers import rows
+    baseline = list(rows(capture/'base/owners.jsonl'))
+    pin_test_reader(frozen,reader,monkeypatch,baseline=baseline)
     cert_doc = dict(accepted=True, ledger=frozen, unsampled={})
     sample = 'a'*64
     cert_doc.update(contract="decision-22",sample_id=sample, oracle_identity=decision.pinned_oracle(), disclosed=dict(
@@ -435,6 +444,22 @@ def test_reuse_rechecks_allowance_bytes(campaign, refused, tmp_path, monkeypatch
     assert reuse('0'*64) is None
     summary, _ = reuse()
     assert summary['disclosed'] == cert_doc['disclosed']
+    for side in ('base','candidate','arm'):
+        observed = folder/side/'owners.jsonl'
+        raw = observed.read_bytes()
+        files = list(rows(observed))
+        empty = next(o for o in files[0]['owners'] if not o['spans'] and o['owner'][-1]=='other')
+        files[0]['owners'].remove(empty)
+        if 'owner' in files[0]:
+            files[0]['owner'].remove(empty['owner'])
+        observed.write_text(''.join(json.dumps(f)+'\n' for f in files))
+        replay['observations'][side]['owners.jsonl'] = hashlib.sha256(observed.read_bytes()).hexdigest()
+        checks = input_checks(folder,evidence,replay)
+        assert reuse() is None, side
+        observed.write_bytes(raw)
+        replay['observations'][side]['owners.jsonl'] = hashlib.sha256(raw).hexdigest()
+    checks = input_checks(folder,evidence,replay)
+    assert reuse() is not None
     path.write_bytes(path.read_bytes() + b'\n')
     assert reuse() is None
     path.write_bytes(path.read_bytes()[:-1])

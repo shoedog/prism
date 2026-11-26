@@ -429,6 +429,8 @@ def emit_certificate(groups, rows, stream, *, oracle_identity=None, allowance=No
         publish_proofs(proof_index,active_sample,contract,proofs)
     if contract:
         result.update(contract=contract,sample_id=active_sample)
+        if oracle_identity is None:
+            oracle_identity = oracle_cache.identity()
     if oracle_identity is not None:
         result['oracle_identity'] = oracle_identity
     if stream is None:

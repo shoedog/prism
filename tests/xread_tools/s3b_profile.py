@@ -7,7 +7,7 @@ from pathlib import Path
 
 from compare_layers import encoded, read, require
 from corpus_manifest import write_new
-from s3a.oracle_refused_gains import LaneProjection, certificate_rows, check_certificate_row, check_header
+from s3a.oracle_refused_gains import LaneProjection, certificate_rows, check_certificate_row, check_header, read_metadata
 from s3a_profile import CAPS, LANES, edge_counts, edge_transitions
 from s3b_samples import REFERENCE
 from stream_json import array_items
@@ -53,20 +53,23 @@ def alias_removals(path,before,after,removed,counts):
 
 def check_write_geometry(path, removed, targets):
     by_path = defaultdict(list)
-    for start, end, name in sorted(targets):
+    for start, end, name in targets:
         by_path[name].append((start, end))
+    for writes in by_path.values():
+        writes.sort()
     for start, end, owner, name in removed:
-        writes = by_path.get(name, ())
-        first = bisect_left(writes, (start, start))
-        last = bisect_left(writes, (end, end))
-        require(not any(b <= end for _, b in writes[first:last]),
-                'removal encloses a write: '+repr((path, owner, start, end, name)))
+        for target_path in (name, None):
+            writes = by_path.get(target_path, ())
+            first = bisect_left(writes, (start,))
+            last = bisect_left(writes, (end,))
+            require(not any(b <= end for _, b in writes[first:last]),
+                    'removal encloses a write: '+repr((path, owner, start, end, name)))
 
 
 def profile(campaign,lane):
     folder=campaign/'replays'/lane
     evidence=campaign/'evidence'/lane
-    replay=read(evidence/'replay.json')
+    replay=read_metadata(evidence/'replay.json')
     cert=evidence/'certificates.json'
     causes=evidence/'attributions.json'
     sample=(campaign/'lock.sha256').read_text().strip()

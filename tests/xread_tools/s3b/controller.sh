@@ -182,7 +182,7 @@ population) large python3 "$T/evidence_population.py" prepare --product-slice S3
 lock)
     large python3 "$T/certify_families.py" lock --frame "$P/frame.json" --coverage "$P/coverage" --base "$P/base.jsonl" --candidate "$P/occurrences.json" --seed 818 --jobs 5 --oracle-cache "$R/cache" --out "$R/sample-lock.json"
     large python3 "$T/certify_families.py" custody --samples "$R/sample-lock.json" --out "$R/lock.sha256"
-    large python3 "$T/reader_custody.py" "$R/sample-lock.json" "$(cat "$R/lock.sha256")" "$R/reader-custody" strict-only --frame "$P/frame.json" > "$R/reader-index.sha256"
+    large python3 "$T/reader_custody.py" "$R/sample-lock.json" "$(cat "$R/lock.sha256")" "$R/reader-custody" strict-only --frame "$P/frame.json" --base "$P/base.jsonl" > "$R/reader-index.sha256"
     ;;
 check-samples) large python3 "$T/s3b_samples.py" check "$R" "$R/sample-equality.json" ;;
 transition)
@@ -200,7 +200,7 @@ certify)
 l2) run python3 "$T/run_layers.py" l2 --lock-sha256 "$(cat "$R/lock.sha256")" --product-slice S3b --observations "$R/replays" --evidence "$R/evidence" --out "${2:-$R/l2}" ;;
 profile) run python3 "$T/s3b_profile.py" "$R" "${2:?Java lane}" ;;
 wrong-designs) run python3 "$T/wrong_designs.py" --matrix "$T/wrong_designs.json" --arm-driver "$AD" --out "$R/wrong-designs.json" ;;
-python) run env TMPDIR=/tmp PYTHONDONTWRITEBYTECODE=1 XREAD_TRUTH_JAVA="$XREAD_TRUTH_JAVA" XREAD_SPAN_PROBE="$XREAD_SPAN_PROBE" python3 -m pytest -q --tb=short tests/xread_tools tests/fixtures/dfg_xread --basetemp="$R/pytest" -o cache_dir="$R/pytest-cache" ;;
+python) run env XREAD_S3B_PROFILE_DRIVER="$CD" TMPDIR=/tmp PYTHONDONTWRITEBYTECODE=1 XREAD_TRUTH_JAVA="$XREAD_TRUTH_JAVA" XREAD_SPAN_PROBE="$XREAD_SPAN_PROBE" python3 -m pytest -q --tb=short tests/xread_tools tests/fixtures/dfg_xread --basetemp="$R/pytest" -o cache_dir="$R/pytest-cache" ;;
 tier|tier-quick)
     run cargo build "${release[@]}"
     mode=--matrix-only; if [[ "$1" == tier-quick ]]; then mode=--quick; fi

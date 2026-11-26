@@ -34,7 +34,10 @@ fn assert_array_owner_multisets(raw: &str, expected: &[(&str, &[&str])]) {
             let mut spans: Vec<_> = obs
                 .iter()
                 .filter(|c| c.span.path.to_string() == "a[]")
-                .map(|c| (c.span.start_byte, c.span.end_byte))
+                .map(|c| {
+                    assert_eq!(c.baseline_id.owner, (owner.start_byte(), owner.end_byte()));
+                    (c.span.start_byte, c.span.end_byte)
+                })
                 .collect();
             spans.sort_unstable();
             assert!(got.insert(name, spans).is_none(), "{name}");
@@ -125,6 +128,7 @@ fn xread_s3b_w1_removes_reads_of_other_storage_paths() {
             int updatedIndex = a[i++] + 1;
             int pure = a[0];
             int differentArray = a[(b[0] = 1)];
+            int differentUpdate = a[b[0]++];
         }
     }";
     let p = ParsedFile::parse("T.java", raw, Language::Java).unwrap();
@@ -136,7 +140,7 @@ fn xread_s3b_w1_removes_reads_of_other_storage_paths() {
             let obs =
                 p.observe_assignment_lvalue_spans(&owner, &(lo..=hi).collect(), route, &census);
             assert!(!obs.iter().any(|c| c.span.path.to_string() == "a[]"));
-            for fragment in ["a[i++] + 1", "a[0]", "a[(b[0] = 1)]"] {
+            for fragment in ["a[i++] + 1", "a[0]", "a[(b[0] = 1)]", "a[b[0]++]"] {
                 let start = raw.find(fragment).unwrap();
                 assert_eq!(
                     obs.removed
@@ -394,9 +398,10 @@ class G {
 
 /// The inherited Use can be a zero-width line anchor. Every target line below
 /// contains exactly one occurrence of the tested name, including in that case.
-fn assert_decision26_exact(
+fn assert_pinned_exact(
     raw: &str,
     name: &str,
+    owner: &str,
     owner_line: usize,
     def_line: usize,
     use_line: usize,
@@ -422,8 +427,8 @@ fn assert_decision26_exact(
         .labels()
         .filter_map(|(edge, label)| {
             let (from, to) = (edge.from, edge.to);
-            (from.function == "f"
-                && to.function == "f"
+            (from.function == owner
+                && to.function == owner
                 && from.function_start_line == owner_line
                 && to.function_start_line == owner_line
                 && from.kind == VarAccessKind::Def
@@ -460,7 +465,7 @@ fn xread_s3b_decision26_array_member() {
   }
 }
 ";
-    assert_decision26_exact(raw, "length", 2, 3, 5, true);
+    assert_pinned_exact(raw, "length", "f", 2, 3, 5, true);
 }
 
 #[test]
@@ -475,7 +480,7 @@ fn xread_s3b_decision26_callee() {
   }
 }
 ";
-    assert_decision26_exact(raw, "min", 3, 4, 6, false);
+    assert_pinned_exact(raw, "min", "f", 3, 4, 6, false);
 }
 
 #[test]
@@ -489,7 +494,7 @@ fn xread_s3b_decision26_plain_store() {
   }
 }
 ";
-    assert_decision26_exact(raw, "x", 2, 3, 5, true);
+    assert_pinned_exact(raw, "x", "f", 2, 3, 5, true);
 }
 
 #[test]
@@ -507,7 +512,7 @@ fn xread_s3b_decision26_nested_formal() {
   }
 }
 ";
-    assert_decision26_exact(raw, "key", 2, 3, 6, true);
+    assert_pinned_exact(raw, "key", "f", 2, 3, 6, true);
 }
 
 #[test]
@@ -523,7 +528,7 @@ fn xread_s3b_decision26_declaration_name() {
   }
 }
 ";
-    assert_decision26_exact(raw, "port", 2, 5, 4, true);
+    assert_pinned_exact(raw, "port", "f", 2, 5, 4, true);
 }
 
 #[test]
@@ -538,5 +543,69 @@ fn xread_s3b_decision26_compulsory_update() {
   }
 }
 ";
-    assert_decision26_exact(raw, "i", 2, 3, 6, false);
+    assert_pinned_exact(raw, "i", "f", 2, 3, 6, false);
+}
+
+#[test]
+fn xread_s3b_decision27_unresolved_writes_keep_carrier_multisets() {
+    let raw = "class T {
+        int f(int[] a, boolean flag) {
+            int cast = a[((int[])a)[0]++];
+            int conditional = a[(flag ? a : a)[0]++];
+            int assigned = a[(a = a)[0]++];
+            int switched = a[(switch (0) { default: yield a; })[0]++];
+            int compound = a[(((int[])a)[0] += 1)];
+            int plain = a[(((int[])a)[0] = 1)];
+            return cast;
+        }
+    }";
+    let carriers = &[
+        "a[((int[])a)[0]++]",
+        "a[(flag ? a : a)[0]++]",
+        "a[(a = a)[0]++]",
+        "a[(switch (0) { default: yield a; })[0]++]",
+        "a[(((int[])a)[0] += 1)]",
+        "a[(((int[])a)[0] = 1)]",
+    ];
+    assert_array_owner_multisets(raw, &[("<root>", carriers), ("f", carriers)]);
+}
+
+#[test]
+fn xread_s3b_decision27_exclusive_arms_after_initializer_removal() {
+    // Decisions 26/27, #965. Removing the initializer read exposes a wrong
+    // Exact between opposite arms of one invocation of StatsAccumulator.add.
+    let raw = "class T {
+  int count;
+  double mean;
+  void add(double value) {
+    if (count == 0) {
+      mean = value;
+      if (value < 0) {
+        count = 1;
+      }
+    } else {
+      double delta = value - mean;
+      mean += delta / count;
+    }
+  }
+}
+";
+    assert_pinned_exact(raw, "mean", "add", 4, 6, 12, false);
+}
+
+#[test]
+fn xread_s3b_decision27_exclusive_arms_inherited_control() {
+    // #965. The base already gives Exact when no fabricated def intervenes.
+    let raw = "class T {
+  int count;
+  double mean;
+  void add(double value) {
+    if (count == 0)
+      mean = value;
+    else
+      mean += value / count;
+  }
+}
+";
+    assert_pinned_exact(raw, "mean", "add", 4, 6, 8, false);
 }

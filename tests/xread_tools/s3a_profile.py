@@ -7,7 +7,7 @@ from pathlib import Path
 
 import s3a.oracle_refused_gains as decision
 from s3a.edge_transitions import edge_transitions
-from compare_layers import encoded, read, require
+from compare_layers import encoded, require
 from corpus_manifest import write_new
 from stream_json import array_items
 from stream_layers import file_hash, rows, same_bytes
@@ -90,7 +90,7 @@ def edge_counts(causes, counts):
 def profile(campaign, lane):
     folder = campaign/'replays'/lane
     evidence = campaign/'evidence'/lane
-    replay = read(evidence/'replay.json')
+    replay = decision.read_metadata(evidence/'replay.json')
     cert = evidence/'certificates.json'
     causes = evidence/'attributions.json'
     require(replay['accepted'] and file_hash(cert)==replay['certificates_sha256'] and
@@ -98,7 +98,7 @@ def profile(campaign, lane):
     for artifact in ('exact-calls.json','family-exact-calls.json'):
         require(same_bytes(folder/'base'/artifact, folder/'candidate'/artifact), 'exact-call drift')
     active_sample = (campaign/'lock.sha256').read_text().strip()
-    decision.check_sample(replay.get('sample_id'), active_sample)
+    decision.check_header(replay, active_sample)
     additions, disclosed = gains(cert, lane, active_sample)
     callable_gains = {(f,owner[1:],a,b,name) for f,owner,a,b,name in additions if owner[0]!='program'}
     counts = Counter({key:0 for key in (

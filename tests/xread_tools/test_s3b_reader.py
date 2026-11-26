@@ -45,19 +45,19 @@ def m181(helper, tmp_path, monkeypatch):
         rows.append(dict(key=key, before=span, after=span if retained else None, product='PIN' if retained else 'Resolved',
                          family='java-value', version=rule['version'], premise=rule['premise'],
                          emitter='query.assign', census_incomplete=False))
-    lock = cert.prepare(rows,[lane],coverage,818)
+    owner = dict(owner=key['owner'],root=True,spans=[row['before'] for row in rows])
+    base = dict(identity=dict(lane=M181,scope='whole-repository'),exact_calls=[],edges=[],
+                files=[dict({k:v for k,v in key.items() if k!='owner'}, status='parsed', owners=[owner])])
+    lock = cert.prepare(rows,[lane],coverage,818,baseline_binding=cert.bind_base(rows,base['files']))
     proofs = tmp_path/'proofs.json'
     certificate = cert.certify(lock,[lane],coverage,lock['sha256'],proof_index=proofs)
     assert certificate['accepted']
     folder = tmp_path/'projection'
-    pin = reader_custody.publish(lock,folder)
+    pin = reader_custody.publish(lock,folder,baseline=base['files'])
     monkeypatch.setenv('XREAD_READER_INDEX',str(folder/'index.json'))
     monkeypatch.setenv('XREAD_READER_SHA256',pin)
     monkeypatch.setenv('XREAD_STRICT_PROOFS',str(proofs))
     monkeypatch.setenv('XREAD_STRICT_PROOFS_SHA256',sha(proofs.read_bytes()))
-    owner = dict(owner=key['owner'],root=True,spans=[row['before'] for row in rows])
-    base = dict(identity=dict(lane=M181,scope='whole-repository'),exact_calls=[],edges=[],
-                files=[dict({k:v for k,v in key.items() if k!='owner'}, status='parsed', owners=[owner])])
     return lock, certificate, base
 
 
@@ -141,7 +141,7 @@ def test_empty_locked_lane(tmp_path,monkeypatch):
     lock = dict(rows=[],eligibility={},frame=digest(frame))
     sample = lock['sha256'] = digest(lock)
     with pytest.raises(ValueError,match='frame'):
-        reader_custody.publish(lock,tmp_path/'wrong',frame=[dict(lane='foreign',files=[])])
+        reader_custody.publish(lock,tmp_path/'wrong',frame=[dict(lane='foreign',files=[])],baseline=[])
     folder = tmp_path/'reader'
     pin = reader_custody.publish(lock,folder,frame=frame)
     monkeypatch.setenv('XREAD_READER_INDEX',str(folder/'index.json'))
@@ -169,10 +169,13 @@ def test_empty_locked_lane(tmp_path,monkeypatch):
 def test_empty_locked_lane_reconciles_base(m181,tmp_path,monkeypatch,disk):
     _,_,base = m181
     frame = [dict(lane=M181)]
-    lock = dict(rows=[],eligibility={},frame=digest(frame))
+    lock = dict(rows=[],eligibility={},frame=digest(frame),baseline_binding=cert.bind_base([],[]))
+    frozen_files = copy.deepcopy(base['files'])
+    frozen_files[0]['owners'][0]['spans'].clear()
+    lock['baseline_binding'] = cert.bind_base([],frozen_files)
     sample = lock['sha256'] = digest(lock)
     folder = tmp_path/'empty-projection'
-    pin = reader_custody.publish(lock,folder,frame=frame)
+    pin = reader_custody.publish(lock,folder,frame=frame,baseline=frozen_files)
     monkeypatch.setenv('XREAD_READER_INDEX',str(folder/'index.json'))
     monkeypatch.setenv('XREAD_READER_SHA256',pin)
     doc = cert.emit_certificate([],[],None,active_sample=sample)

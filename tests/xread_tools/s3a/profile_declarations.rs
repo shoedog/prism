@@ -18,13 +18,9 @@ pub(super) fn inventory(p: &ParsedFile, spelling_end: usize) -> (Vec<Value>, Vec
             _ => None,
         };
         if let Some(target) = target {
-            if let Some(spelling) = storage_spelling(p, target) {
-                writes.push(json!([
-                    target.start_byte(),
-                    target.end_byte(),
-                    AccessPath::from_expr(&spelling).to_string()
-                ]));
-            }
+            // JSON null records a target whose storage cannot be resolved.
+            let path = storage_spelling(p, target).map(|s| AccessPath::from_expr(&s).to_string());
+            writes.push(json!([target.start_byte(), target.end_byte(), path]));
         }
         if node.kind() != "variable_declarator" {
             continue;

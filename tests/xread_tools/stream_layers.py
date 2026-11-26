@@ -13,6 +13,7 @@ import tempfile
 from functools import lru_cache
 from compare_layers import encoded, require, read, owners, compare_verified_records, CAUSES, catalogue_owners
 from compare_layers import disclosure_metadata
+from reader_custody import check_inventory
 from s3a.oracle_refused_gains import verified_lane
 from corpus_manifest import digest
 from ledger_writer import staged_writer, sidecar, write_owner_row
@@ -52,7 +53,7 @@ def compare_paths(base,candidate,arm,certificates,attributions,out,fixture=False
         require(all((p/'family-scope.json').is_file() for p in paths),'missing family scope authority')
         require(read(paths[0]/'family-scope.json')==read(paths[1]/'family-scope.json')==read(paths[2]/'family-scope.json'),'family scope authority mismatch')
     require(all(same_bytes(paths[0]/'exact-calls.json',p/'exact-calls.json') for p in paths[1:]),'exact-call LHS parity')
-    require(certificates['accepted'],'unaccepted certificates')
+    require(certificates['accepted'] is True,'unaccepted certificates')
     certs=unique(certificates['ledger'],lambda r:r['certificate_id'])
     with tempfile.TemporaryDirectory(prefix='compare-',dir=out.parent) as scratch:
         db=sqlite3.connect(str(Path(scratch)/'index.sqlite'))
@@ -79,6 +80,9 @@ def indexed(db,paths,identity,certificates,certs,attributions,out,fixture,writer
         if resolved not in seen:
             side=len(seen);seen[resolved]=side
             ingest(db,path,side)
+            if active_sample is not None:
+                records = db.execute('SELECT body FROM files WHERE side=?', (side,))
+                check_inventory((json.loads(body) for body, in records), identity['lane'], active_sample)
             if identity['scope']=='whole-family':
                 from family_scope import validate_disk
                 validate_disk(db,path,side,identity)
@@ -88,7 +92,8 @@ def indexed(db,paths,identity,certificates,certs,attributions,out,fixture,writer
         row=db.execute('SELECT body FROM files WHERE side=? AND path=?',(side,path)).fetchone()
         require(row is not None,'omitted file/census identity');return json.loads(row[0])
     require(all(db.execute('SELECT count(*) FROM files WHERE side=?',(s,)).fetchone()[0]==db.execute('SELECT count(*) FROM files WHERE side=?',(b,)).fetchone()[0] for s in sides),'omitted file/census identity')
-    disclosed_ids = verified_lane(certificates, identity.get('lane'), active_sample)
+    disclosed_ids = verified_lane(certificates, identity.get('lane'), active_sample,
+                                  sensitivity_control=sensitivity_control)
     by_path = defaultdict(list)
     for receipt in certs.values():
         by_path[receipt['key']['path']].append(receipt)

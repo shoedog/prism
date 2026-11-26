@@ -17,7 +17,6 @@ from compare_layers import encoded, owners, read, require
 from corpus_manifest import digest, write_new, verify_lane
 from coverage_accounting import verify_coverage
 from stream_layers import rows, file_hash, same_bytes
-from stream_json import events
 
 LANES={'redis','cpython','leveldb','leveldb_hpp_only','googletest','guava','vitess_java',
        'cockroach_java','excalidraw-ts','excalidraw-js','ripgrep','caddy','black'}
@@ -213,14 +212,9 @@ def distribute(population,certificate,out,active_sample=None):
         for path in parts.values():
             path.write_text('{"ledger":[')
         cert = {}
-        def ledger():
-            for key, kind, value in events(certificate):
-                if kind == 'array': cert[key] = []
-                elif kind == 'item' and key == 'ledger': yield value
-                elif kind == 'item': cert[key].append(value)
-                else: cert[key] = value
         started = set()
-        for name, local in groupby(ledger(), key=lambda r: r['key']['lane']):
+        ledger = decision.certificate_rows(certificate, cert, keep_metadata=True)
+        for name, local in groupby(ledger, key=lambda r: r['key']['lane']):
             require(name in parts, 'unknown certified lane')
             if bound and name not in projections:
                 projections[name] = decision.LaneProjection(name, active_sample)
@@ -233,7 +227,6 @@ def distribute(population,certificate,out,active_sample=None):
                     if name in started: stream.write(',\n')
                     stream.write(encoded(row))
                     started.add(name)
-        require(cert.pop('ledger') == [], 'expected campaign ledger array')
         require(cert['accepted'] and not cert.get('control_only'),'unaccepted/control certification')
         if bound or decision.has_reader_header(cert):
             decision.check_header(cert,active_sample)

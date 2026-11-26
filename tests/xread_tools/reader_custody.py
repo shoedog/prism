@@ -2,11 +2,12 @@
 import argparse
 from functools import lru_cache
 from itertools import groupby
+import hashlib
 import json
 import os
 from pathlib import Path
 
-from corpus_manifest import digest, sha
+from corpus_manifest import KEY, digest, sha
 from sample_lock_guard import check_digest, spooled_lock
 
 
@@ -18,7 +19,41 @@ def membership(row, eligibility):
     return digest([eligibility, row['family'], row['product'], row.get('emitter')])
 
 
-def publish(lock, folder, contract='strict-only', *, frame=None):
+def file_inventory(file):
+    """Identity of one selected file, even when unparsed or its owner list is empty."""
+    owners = file['owners']
+    identities = None if owners is None else [o['owner'] for o in owners]
+    if 'owner' in file and file['owner'] != identities:
+        raise ValueError('incomplete owner inventory')
+    members = None if owners is None else sorted(digest([o['owner'], o['root']]) for o in owners)
+    return digest([[file[k] for k in KEY if k != 'owner'], file['status'], members])
+
+
+def baseline_inventories(lock, files, lanes):
+    # Reproduce bind_base's canonical baseline SHA while projecting the same stream.
+    # Keep one hash per file, including files that contributed no occurrence IDs.
+    per_lane = {lane: [] for lane in lanes}
+    body = hashlib.sha256(b'[')
+    for i, file in enumerate(files):
+        if file['lane'] not in per_lane:
+            raise ValueError('baseline file outside locked lanes')
+        per_lane[file['lane']].append(file_inventory(file))
+        if i:
+            body.update(b',')
+        body.update(json.dumps(file, sort_keys=True, separators=(',', ':')).encode())
+    body.update(b']')
+    if body.hexdigest() != lock.get('baseline_binding', {}).get('sha256'):
+        raise ValueError('baseline does not match locked inventory')
+    return {lane: digest(sorted(members)) for lane, members in per_lane.items()}
+
+
+def check_inventory(files, lane, sample):
+    expected = index(sample)[1].get('inventories', {}).get(lane)
+    if digest(sorted(file_inventory(file) for file in files)) != expected:
+        raise ValueError(f'file/owner inventory differs from locked baseline: {lane}')
+
+
+def publish(lock, folder, contract='strict-only', *, baseline=None, frame=None):
     # Read the sample, never the certificate. The controller carries this digest
     # separately into every reader, just as it carries the active sample digest.
     check_digest(lock, lock['sha256'])
@@ -48,7 +83,18 @@ def publish(lock, folder, contract='strict-only', *, frame=None):
     for lane in (names or set()) - lanes.keys():
         lanes[lane] = sha(b'{}')
         (folder/lanes[lane]).write_bytes(b'{}')
-    raw = json.dumps(dict(sample_id=lock['sha256'], contract=contract, lanes=lanes),sort_keys=True).encode()
+    if baseline is None:
+        # A verified frame with no files in any lane already proves an empty
+        # inventory. A frozen-only draw with files still needs its baseline.
+        empty = digest([])
+        if (frame is None or any(lane.get('files') != [] for lane in frame) or len(lock['rows'])
+                or lock.get('baseline_binding', {'sha256': empty}).get('sha256') != empty):
+            raise ValueError('missing verified baseline inventory')
+        inventories = dict.fromkeys(lanes, empty)
+    else:
+        inventories = baseline_inventories(lock, baseline, lanes)
+    raw = json.dumps(dict(sample_id=lock['sha256'], contract=contract, lanes=lanes,
+                          inventories=inventories), sort_keys=True).encode()
     (folder/'index.json').write_bytes(raw)
     return sha(raw)
 
@@ -128,9 +174,11 @@ if __name__ == '__main__':
     parser.add_argument('folder', type=Path)
     parser.add_argument('contract', choices=['strict-only','decision-22'])
     parser.add_argument('--frame', type=Path, help='locked frame, required to project lanes with zero rows')
+    parser.add_argument('--base', required=True, type=Path, help='baseline JSONL verified against the sample lock')
     args = parser.parse_args()
     with args.lock.open() as stream, spooled_lock(stream) as lock:
         if lock['sha256'] != args.sample:
             raise ValueError('wrong active lock')
         frame = json.loads(args.frame.read_bytes())['lanes'] if args.frame else None
-        print(publish(lock, args.folder, args.contract, frame=frame))
+        with args.base.open() as base:
+            print(publish(lock, args.folder, args.contract, baseline=map(json.loads, base), frame=frame))

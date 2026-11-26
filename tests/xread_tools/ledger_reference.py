@@ -6,6 +6,7 @@ from contextlib import contextmanager, closing
 from corpus_manifest import write_new
 from ledger_view import encoded, expand
 from ledger_writer import sidecar
+from s3a.oracle_refused_gains import read_metadata
 from stream_json import events
 from stream_layers import file_hash
 
@@ -79,7 +80,7 @@ def preflight(root, lanes, evidence):
         # A missing or unusable receipt cannot authorize reuse. Run G3 and
         # retain its outputs and the round-1 diagnostics in that case.
         try:
-            receipt = json.loads(path.read_bytes())
+            receipt = read_metadata(path)
         except (FileNotFoundError, ValueError):
             receipt = {}
         receipts[lane] = receipt if isinstance(receipt, dict) else {}

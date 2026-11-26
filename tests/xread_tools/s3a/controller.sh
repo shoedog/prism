@@ -147,7 +147,7 @@ population) large python3 "$T/evidence_population.py" prepare --product-slice S3
 lock)
     large python3 "$T/certify_families.py" lock --frame "$P/frame.json" --coverage "$P/coverage" --base "$P/base.jsonl" --candidate "$P/occurrences.json" --seed 818 --jobs 5 --oracle-cache "$R/cache" --out "$R/sample-lock.json"
     large python3 "$T/certify_families.py" custody --samples "$R/sample-lock.json" --out "$R/lock.sha256"
-    large python3 "$T/reader_custody.py" "$R/sample-lock.json" "$(cat "$R/lock.sha256")" "$R/reader-custody" decision-22 --frame "$P/frame.json" > "$R/reader-index.sha256"
+    large python3 "$T/reader_custody.py" "$R/sample-lock.json" "$(cat "$R/lock.sha256")" "$R/reader-custody" decision-22 --frame "$P/frame.json" --base "$P/base.jsonl" > "$R/reader-index.sha256"
     ;;
 check-samples) large python3 "$T/s3a_samples.py" check "$R/sample-equality.json" --campaign "$R" ;;
 transition)

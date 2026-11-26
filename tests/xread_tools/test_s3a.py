@@ -277,6 +277,7 @@ def test_profile_publishes_same_line_def_move(tmp_path, monkeypatch):
         for name in ('exact-calls.json', 'family-exact-calls.json', 'owners.jsonl', 'java-profile.jsonl'):
             (folder/name).write_text('')
     # Isolate edge accounting from the independently tested certificate reader.
+    monkeypatch.setattr(profiler.decision, 'check_header', lambda *_: None)
     monkeypatch.setattr(profiler, 'gains', lambda *args: ({}, {'count': 0}))
     node = dict(line=4, start_byte=20, end_byte=21)
     before = dict(owners=['f','f'], from_node=dict(Variable=node),
