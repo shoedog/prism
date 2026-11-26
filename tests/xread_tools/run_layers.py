@@ -165,6 +165,8 @@ def corpus(args):
             if proof:write_new(dest/'family-scope.json',proof)
             return load(dest)
         base=run('base','base')
+        if getattr(args,'lock_sha256',None) is not None:
+            require(base['identity'].get('lane')==name,'requested lane differs from bound observation')
         # Equal executable bytes, manifest, lane, mode and environment share one run.
         reused[name]=executables['base']['sha256']==executables['candidate']['sha256']
         if reused[name]:
@@ -181,7 +183,7 @@ def corpus(args):
         disabled=run('arm','disabled',PRISM_XREAD_SURVEY_FILES_DUMP=str((folder/'catalogue.json').resolve()))
         def compare_disabled():
             return compare_write(base, disabled, disabled, dict(accepted=True, ledger=[]), [],
-                                 folder/'disabled-ledger.json', fixture=fixture)
+                                 folder/'disabled-ledger.json', fixture=fixture, active_sample=None)
         if ref_root is None:
             compare_disabled()
         catalogue=read(folder/'catalogue.json')
@@ -194,12 +196,10 @@ def corpus(args):
             reuse = None
             if ref_root is not None:
                 try:
-                    if getattr(args, 'lock_sha256', None):
-                        from s3a.oracle_refused_gains import verify_reuse
-                        verify_reuse(args.evidence/name/'certificates.json', name, args.lock_sha256)
                     scope = None if fixture else lane_scope(folder)
                     reuse = reusable_comparison(folder, ref_root/name, replays[name], checks, args.manifest,
-                                                base['identity'], name, mode, scope, getattr(args, 'lock_sha256', None))
+                                                base['identity'], name, mode, scope, getattr(args, 'lock_sha256', None),
+                                                certificates=args.evidence/name/'certificates.json')
                 except (KeyError, OSError, TypeError, ValueError):
                     # An unreadable binding or scope refusal goes through ordinary G3 and its diagnostics.
                     pass
@@ -266,7 +266,7 @@ def l2(args):
             lanes.append(freeze_lane(dict(lane=lang+'/'+path.stem,root=str(source.resolve()),scope='.',extensions=[path.suffix]),args.out/'blobs',grammar))
         manifest=args.out/'fixtures.lock.json';write_new(manifest,dict(schema=1,lanes=lanes))
         args.observations=args.out/'observations'
-        corpus(SimpleNamespace(manifest=manifest,base=args.base_driver,candidate=args.candidate_driver,arm=args.arm_driver,out=args.observations,lane=None,evidence=args.evidence,fixture=True,observe_only=getattr(args,'observe_only',False)))
+        corpus(SimpleNamespace(manifest=manifest,base=args.base_driver,candidate=args.candidate_driver,arm=args.arm_driver,out=args.observations,lane=None,evidence=args.evidence,fixture=True,lock_sha256=getattr(args,'lock_sha256',None),observe_only=getattr(args,'observe_only',False)))
     if getattr(args,'observe_only',False):return
     import verify_rows as rows
     import verify_anchors as anchors
@@ -285,6 +285,8 @@ def l2(args):
     for golden in sorted((fixture_root()/'goldens').rglob('*.edges.jsonl')):
         rel=golden.relative_to(fixture_root()/'goldens');case=str(rel).removesuffix('.edges.jsonl');folder=args.observations/case
         docs=[load(folder/k) for k in ('base','candidate','arm')]
+        if getattr(args,'lock_sha256',None) is not None:
+            require(docs[0]['identity'].get('lane')==case,'fixture lane differs from bound observation')
         require(same(transport(read(folder/'catalogue.json')['files'],docs[1]),read(folder/'intervention.json')),'L2 arm policy binding')
         base_edges = lines(folder/'base'/'edges.jsonl')
         completed_c = incremental and rel.parts[0] == 'c'

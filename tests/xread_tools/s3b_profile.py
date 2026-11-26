@@ -7,29 +7,27 @@ from pathlib import Path
 
 from compare_layers import encoded, read, require
 from corpus_manifest import write_new
-from s3a.oracle_refused_gains import check_certificate_row, check_header
+from s3a.oracle_refused_gains import LaneProjection, certificate_rows, check_certificate_row, check_header
 from s3a_profile import CAPS, LANES, edge_counts, edge_transitions
 from s3b_samples import REFERENCE
-from stream_json import array_items, events
+from stream_json import array_items
 from stream_layers import file_hash, rows, same_bytes
 
 
 def removed_rows(path,lane,sample):
     removed = Counter()
     metadata = {}
-    for key,kind,row in events(path):
-        if key in ('contract','accepted','sample_id','disclosed'):
-            metadata[key] = row
-        if key != 'ledger' or kind != 'item':
-            continue
-        check_certificate_row(None,row,sample)
-        require(row['key']['lane']==lane and row['before'] is not None,'foreign row or new gain')
+    projection = LaneProjection(lane, sample)
+    for row in certificate_rows(path, metadata):
+        check_certificate_row(None,row,projection)
+        require(row['before'] is not None,'unexpected new gain')
         if row['after']==row['before']:
             continue
         span = row['before']
         require(row['after'] is None and row['key']['language']=='Java' and row['family']=='java-value',
                 'unexpected Java change')
         removed[row['key']['path'],tuple(row['key']['owner']),span['start'],span['end'],span['path']] += 1
+    projection.finish()
     require(metadata.get('accepted') and metadata.get('contract')=='strict-only','unaccepted profile evidence')
     check_header(metadata,sample)
     return removed

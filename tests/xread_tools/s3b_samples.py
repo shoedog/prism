@@ -13,6 +13,10 @@ from s3a_samples import Inventory, REFERENCE as S2_REFERENCE, carried_key
 from s3a.oracle_refused_gains import Allowance, DEFAULT, pinned_oracle
 
 PIN = 'ea7a3ae60a7309bed7ae0bb08de43c107cfe58ba101453220619ebb508ef559f'
+# Same controller runtime and pinned Java binary as decision 22. This identity
+# includes frame_labeller's immutable stdin transport; the historical allowance
+# remains bound to its original oracle and exact 1,984 IDs.
+SNAPSHOT_ORACLE = '259c54dde641b6a682404ce4334497df7788bf92dbeb0f5a5620f3cfa659c57c'
 REFERENCE = Path(__file__).parent/'s3b/s3a-transition.json'
 
 
@@ -46,7 +50,7 @@ def transition(lock, campaign, ref):
     gains = defaultdict(Counter)
     removals = defaultdict(Counter)
     allowance = Allowance(DEFAULT,pinned_oracle())
-    require(lock.get('oracle_identity')==allowance.oracle,'foreign lock oracle')
+    require(lock.get('oracle_identity')==SNAPSHOT_ORACLE,'foreign lock oracle')
     for r in lock['rows']:
         key, before = r['key'],r['before']
         require(before is not None, 'S3b invented a gain')

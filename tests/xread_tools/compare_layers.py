@@ -124,7 +124,14 @@ def compare(base,candidate,arm,certificates,attributions,fixture=False,*,active_
         return summary
 
 
-def compare_records(base,candidate,arm,certificates,attributions,fixture=False,*,active_sample=None,sensitivity_control=False,emit,disclosed_ids=None):
+def compare_records(base,candidate,arm,certificates,attributions,fixture=False,*,active_sample=None,sensitivity_control=False,emit):
+    disclosed_ids = verified_lane(certificates, base['identity'].get('lane'), active_sample)
+    return compare_verified_records(base, candidate, arm, certificates, attributions, fixture,
+                                    disclosed_ids=disclosed_ids, bind_inventory=bool(certificates['ledger']) or active_sample is not None,
+                                    sensitivity_control=sensitivity_control, emit=emit)
+
+
+def compare_verified_records(base,candidate,arm,certificates,attributions,fixture,*,disclosed_ids,bind_inventory,sensitivity_control,emit):
     require(sensitivity_control or not certificates.get('control_only'),'control-only evidence cannot authorize production acceptance')
     require(base['identity']==candidate['identity']==arm['identity'],'mode/frame/driver/scope mismatch')
     require(base['identity']['scope'] in (('l2-fixture',) if fixture else ('whole-repository','whole-family','forced-selection')),'per-file run is not whole-repo transport')
@@ -145,10 +152,9 @@ def compare_records(base,candidate,arm,certificates,attributions,fixture=False,*
             [{k:v for k,v in f.items() if k not in ('owners','owner')} for f in candidate['files']],'file/census identity mismatch')
     require(certificates['accepted'],'unaccepted certificates')
     certs=unique(certificates['ledger'],lambda r:r['certificate_id'])
-    if disclosed_ids is None:
-        disclosed_ids = verified_lane(certificates, base['identity'].get('lane'), active_sample)
-    if certs:
+    if bind_inventory:
         bind_base(list(certs.values()),[f for f in base['files'] if f['owners'] is not None])
+    if certs:
         policy_version=comparison_authority();l1=l1_evidence()
     # Normalize contribution metadata, retaining each duplicate via Counter.
     def span(s): return {k:s[k] for k in ('start','end','line','path')}

@@ -256,3 +256,35 @@ def test_stripped_removal_header_without_sample():
     changed=dict(key=dict(language='Java'),before={'start':1},after=None,disposition='certified')
     with pytest.raises(ValueError,match='contract'):
         decision.verified_lane(dict(ledger=[changed]),'java')
+
+
+def test_frozen_only_writer_round_trip(tmp_path,monkeypatch):
+    # A PIN-only draw needs the same reader contract as changed W41, including
+    # when the writer runs before the separate custody index is installed.
+    import reader_custody
+    monkeypatch.delenv('XREAD_READER_INDEX',raising=False)
+    lane = 'java/w40_later_uninitialised_declarator'
+    src = (T.parent/'fixtures/dfg_xread'/lane).with_suffix('.java').read_bytes()
+    rows = []
+    for owner in (['program',0,len(src),None], ['method_declaration',14,209,'f']):
+        for start, name in [(56,'a'), (95,'b')]:
+            assert src[start:start+1].decode()==name
+            span = dict(start=start,end=start+1,path=name,line=1+src[:start].count(b'\n'),duplicate=0)
+            row = dict(key=dict(lane=lane,language='Java',owner=owner,sha256=sha(src)),
+                       family='java-value',product='PIN',before=span,after=span,disposition='PIN',
+                       labellability={},emitter='query.assign')
+            rows.append(dict(row,certificate_id=cert.identity(row)))
+    lock = dict(rows=rows,eligibility={r['certificate_id']:r['labellability'] for r in rows})
+    lock['sha256'] = digest(lock)
+    ledger = [dict(r,sample_id=lock['sha256']) for r in rows]
+    doc = cert.emit_certificate([], ledger, None, active_sample=lock['sha256'])
+    folder = tmp_path/'reader'
+    pin = reader_custody.publish(lock,folder)
+    monkeypatch.setenv('XREAD_READER_INDEX',str(folder/'index.json'))
+    monkeypatch.setenv('XREAD_READER_SHA256',pin)
+    assert doc['accepted'] and decision.verified_lane(doc,lane,lock['sha256'])==set()
+    legacy = cert.emit_certificate([], ledger, None)
+    assert 'contract' not in legacy and 'sample_id' not in legacy
+    del doc['contract']
+    with pytest.raises(ValueError,match='contract'):
+        decision.verified_lane(doc,lane,lock['sha256'])

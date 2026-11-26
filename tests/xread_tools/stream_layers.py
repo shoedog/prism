@@ -11,12 +11,11 @@ from pathlib import Path
 import sqlite3
 import tempfile
 from functools import lru_cache
-from compare_layers import encoded, require, read, owners, compare_records, CAUSES, catalogue_owners
+from compare_layers import encoded, require, read, owners, compare_verified_records, CAUSES, catalogue_owners
 from compare_layers import disclosure_metadata
 from s3a.oracle_refused_gains import verified_lane
 from corpus_manifest import digest
 from ledger_writer import staged_writer, sidecar, write_owner_row
-from certify_families import bind_base
 from arm_transport import unique
 
 
@@ -96,12 +95,12 @@ def indexed(db,paths,identity,certificates,certs,attributions,out,fixture,writer
     for (path,body) in db.execute('SELECT path,body FROM files WHERE side=? ORDER BY path',(b,)):
         fs=[json.loads(body),file(c,path),file(a,path)]
         local = by_path.get(path, [])
-        if certs and not local:bind_base([], [fs[0]] if fs[0]['owners'] is not None else [])
         # Scope/inventory authority was checked above on the complete disk population.
         # This call validates one file's semantic metadata, never observation admission.
         metadata_identity=dict(identity,scope='whole-repository') if identity['scope']=='whole-family' else identity
         docs=[dict(identity=metadata_identity,files=[f],edges=[],exact_calls='') for f in fs]
-        result=compare_records(*docs,dict(certificates,ledger=local),[],fixture=fixture,sensitivity_control=sensitivity_control,emit=writer.append,disclosed_ids=disclosed_ids)
+        result=compare_verified_records(*docs,dict(certificates,ledger=local),[],fixture=fixture,sensitivity_control=sensitivity_control,emit=writer.append,disclosed_ids=disclosed_ids,
+                                        bind_inventory=bool(certs) or active_sample is not None)
         bo,co=map(owners,docs[:2])
         for entry in result['owner_ledger']:
             k=encoded(entry['key']);oid=digest(entry['key'])

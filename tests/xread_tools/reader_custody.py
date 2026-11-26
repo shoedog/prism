@@ -18,13 +18,22 @@ def membership(row, eligibility):
     return digest([eligibility, row['family'], row['product'], row.get('emitter')])
 
 
-def publish(lock, folder, contract='strict-only'):
+def publish(lock, folder, contract='strict-only', *, frame=None):
     # Read the sample, never the certificate. The controller carries this digest
     # separately into every reader, just as it carries the active sample digest.
     check_digest(lock, lock['sha256'])
+    # An empty lane has no occurrence from which to infer its name. Only a
+    # frame bound by the lock can authorize additional empty projections.
+    names = None
+    if frame is not None:
+        names = {lane['lane'] for lane in frame}
+        if digest(frame) != lock['frame'] or len(names) != len(frame):
+            raise ValueError('wrong or duplicate lane in locked frame')
     folder.mkdir()
     lanes = {}
     for lane, rows in groupby(lock['rows'], key=lambda r: r['key']['lane']):
+        if names is not None and lane not in names:
+            raise ValueError('unknown locked lane')
         if lane in lanes:
             raise ValueError('split lock lane')
         members = {}
@@ -36,6 +45,9 @@ def publish(lock, folder, contract='strict-only'):
         raw = json.dumps(members, separators=(',', ':')).encode()
         lanes[lane] = sha(raw)
         (folder/lanes[lane]).write_bytes(raw)
+    for lane in (names or set()) - lanes.keys():
+        lanes[lane] = sha(b'{}')
+        (folder/lanes[lane]).write_bytes(b'{}')
     raw = json.dumps(dict(sample_id=lock['sha256'], contract=contract, lanes=lanes),sort_keys=True).encode()
     (folder/'index.json').write_bytes(raw)
     return sha(raw)
@@ -84,15 +96,29 @@ def index(sample):
     return path.parent, doc
 
 
-def check_member(row, sample):
-    folder, doc = index(sample)
-    pin = doc['lanes'].get(row['key']['lane'])
-    ident = row['certificate_id']
-    if (not pin or ident != occurrence(row) or
-            checked(folder/pin, pin).get(ident) != membership(row, row['labellability'])):
-        raise ValueError('occurrence or eligibility differs from active lock: '+ident)
-    if row['key']['language']=='Java' and row['before']!=row['after']:
-        check_proof(row,sample,doc['contract'])
+class LaneProjection:
+    """One reader's consumable copy of the independently pinned occurrence map."""
+    def __init__(self, lane, sample):
+        folder, doc = index(sample)
+        if lane not in doc['lanes']:
+            raise ValueError(f'unknown active lock lane: {lane}')
+        pin = doc['lanes'][lane]
+        self.lane = lane
+        self.sample = sample
+        self.contract = doc['contract']
+        self.remaining = checked(folder/pin, pin).copy()
+
+    def consume(self, row):
+        ident = row['certificate_id']
+        if (row['key']['lane'] != self.lane or ident != occurrence(row) or
+                self.remaining.pop(ident, None) != membership(row, row['labellability'])):
+            raise ValueError('duplicate or mismatched occurrence in active lock: '+ident)
+        if row['key']['language']=='Java' and row['before']!=row['after']:
+            check_proof(row,self.sample,self.contract)
+
+    def finish(self):
+        if self.remaining:
+            raise ValueError(f'missing {len(self.remaining)} locked occurrences in {self.lane}')
 
 
 if __name__ == '__main__':
@@ -101,8 +127,10 @@ if __name__ == '__main__':
     parser.add_argument('sample')
     parser.add_argument('folder', type=Path)
     parser.add_argument('contract', choices=['strict-only','decision-22'])
+    parser.add_argument('--frame', type=Path, help='locked frame, required to project lanes with zero rows')
     args = parser.parse_args()
     with args.lock.open() as stream, spooled_lock(stream) as lock:
         if lock['sha256'] != args.sample:
             raise ValueError('wrong active lock')
-        print(publish(lock, args.folder, args.contract))
+        frame = json.loads(args.frame.read_bytes())['lanes'] if args.frame else None
+        print(publish(lock, args.folder, args.contract, frame=frame))

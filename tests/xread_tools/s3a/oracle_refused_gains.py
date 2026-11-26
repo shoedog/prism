@@ -14,6 +14,7 @@ from certify_families import identity, strict_java_write
 from oracle_cache import JAVA_HELPER
 from java_inspection import consistent, matches
 import reader_custody
+from reader_custody import LaneProjection
 from sample_lock_guard import check_digest, spooled_lock
 
 DEFAULT = Path(__file__).with_suffix('.json')
@@ -148,9 +149,9 @@ def admitted_row(allowance, row):
     return row['disposition'] != 'rule-certified, unsampled' or row['after'] is None
 
 
-def check_certificate_row(allowance, row, active_sample):
-    check_sample(row.get('sample_id'), active_sample)
-    reader_custody.check_member(row, active_sample)
+def check_certificate_row(allowance, row, projection):
+    check_sample(row.get('sample_id'), projection.sample)
+    projection.consume(row)
     if allowance is None:
         admitted = (row['disposition'] not in REFUSED and
                     (row['before'] is not None or row['key']['language'] != 'Java' or certified_gain(row)))
@@ -188,46 +189,53 @@ def java_change(row):
     return row['key']['language'] == 'Java' and row['before'] != row['after']
 
 
+def has_reader_header(doc):
+    return any(field in doc for field in ('contract', 'sample_id', 'disclosed'))
+
+
 def verified_lane(cert, lane, active_sample=None):
     contract = cert.get('contract')
     if contract is None:
-        if active_sample is not None or 'disclosed' in cert or any(
+        if active_sample is not None or has_reader_header(cert) or any(
                 row['disposition'] in REFUSED or java_change(row) for row in cert['ledger']):
             raise ValueError('missing certificate reader contract')
         return set()
     check_header(cert, active_sample)
-    if contract == 'strict-only':
-        for row in cert['ledger']:
-            if row['key']['lane'] != lane:
-                raise ValueError('foreign certificate lane')
-            check_certificate_row(None,row,active_sample)
-        return set()
-    if not lane:
-        raise ValueError('missing disclosed lane')
-    check_sample(cert.get('sample_id'), active_sample)
-    allowance = Allowance(DEFAULT, cert['oracle_identity'])
+    projection = LaneProjection(lane, active_sample)
+    allowance = Allowance(DEFAULT, cert['oracle_identity']) if contract=='decision-22' else None
+    if not isinstance(cert.get('ledger'), list):
+        raise ValueError('missing certificate ledger array')
     for row in cert['ledger']:
-        if row['key']['lane'] != lane:
-            raise ValueError('foreign certificate lane')
-        check_certificate_row(allowance, row, active_sample)
-    allowance.verify_summary(cert, lane)
-    return allowance.seen
+        check_certificate_row(allowance, row, projection)
+    projection.finish()
+    if allowance:
+        allowance.verify_summary(cert, lane)
+        return allowance.seen
+    return set()
+
+
+def certificate_rows(path, header):
+    from stream_json import events
+    found = False
+    for key, kind, value in events(path):
+        if key == 'ledger':
+            if kind == 'array':
+                found = True
+            elif kind == 'item':
+                yield value
+        elif key in ('sample_id','contract','disclosed','accepted','oracle_identity'):
+            header[key] = value
+    if not found:
+        raise ValueError('missing certificate ledger array')
 
 
 def verify_reuse(path, lane, active_sample):
-    # Reuse rechecks the fresh certificate against the externally pinned lock.
-    # Replayed ledger hashes on their own only bind the bytes of the prior run.
-    from stream_json import events
-    mode = reader_custody.index(active_sample)[1]['contract']
-    allowance = Allowance(DEFAULT,pinned_oracle()) if mode=='decision-22' else None
+    projection = LaneProjection(lane, active_sample)
+    allowance = Allowance(DEFAULT,pinned_oracle()) if projection.contract=='decision-22' else None
     header = {}
-    for key,kind,row in events(path):
-        if key in ('sample_id','contract','disclosed','accepted','oracle_identity'):
-            header[key] = row
-        if key=='ledger' and kind=='item':
-            if row['key']['lane']!=lane:
-                raise ValueError('foreign reuse row')
-            check_certificate_row(allowance,row,active_sample)
+    for row in certificate_rows(path, header):
+        check_certificate_row(allowance,row,projection)
+    projection.finish()
     check_header(header,active_sample)
     if header.get('accepted') is not True:
         raise ValueError('unaccepted reuse certificate')

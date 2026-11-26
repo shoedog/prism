@@ -310,27 +310,47 @@ fn xread_s3b_p10_same_line_carrier() {
 ";
     let file = ParsedFile::parse("T.java", raw, Language::Java).unwrap();
     let graph = DataFlowGraph::build(&BTreeMap::from([("T.java".into(), file)]));
-    let labels: Vec<_> = graph
+    let observations: Vec<_> = graph
         .labels()
-        .filter_map(|(edge, label)| {
-            (edge.from.path.base == "w"
-                && edge.to.path.base == "w"
+        .filter(|(edge, _)| {
+            edge.from.path.to_string() == "w"
+                && edge.to.path.to_string() == "w"
                 && edge.from.line == 6
-                && edge.to.line == 7)
-                .then_some(label)
+                && edge.to.line == 7
+        })
+        .map(|(edge, label)| {
+            (
+                (
+                    edge.from.function.as_str(),
+                    edge.from.function_start_line,
+                    edge.from.start_byte,
+                    edge.from.end_byte,
+                ),
+                (
+                    edge.to.function.as_str(),
+                    edge.to.function_start_line,
+                    edge.to.start_byte,
+                    edge.to.end_byte,
+                ),
+                label,
+            )
         })
         .collect();
-    eprintln!("Sonnet p10 w@6 -> w@7 labels {labels:?}");
-    // The two labels are not a carrier: S3b removes the line-7 read-as-def
-    // (base 7 -> 3/6/10). They come from two owners. The anonymous method g
-    // records w@6 -> w@7 Exact, and the enclosing owner f also sees g's
-    // local (the enclosing-owner scope leak, Sonnet S3a residual 4; S3b adds
-    // no ownership model). The named-class control below gives one Exact.
+    eprintln!("Sonnet p10 w@6 -> w@7 owners, bytes and labels {observations:?}");
+    // The enclosing method also sees g's local. The named-class control has one owner.
     assert_eq!(
-        labels,
+        observations,
         [
-            FlowConfidence::NameOnly(prism::cpg::FlowDoubt::SameLine),
-            FlowConfidence::Exact
+            (
+                ("f", 2, 104, 105),
+                ("f", 2, 123, 124),
+                FlowConfidence::NameOnly(prism::cpg::FlowDoubt::SameLine)
+            ),
+            (
+                ("g", 5, 104, 105),
+                ("g", 5, 123, 124),
+                FlowConfidence::Exact
+            ),
         ],
         "Sonnet p10 w@6 -> w@7"
     );
@@ -356,12 +376,167 @@ class G {
                 && edge.to.path.base == "w"
                 && edge.from.line == 9
                 && edge.to.line == 10)
-                .then_some(label)
+                .then_some((
+                    edge.from.function.as_str(),
+                    edge.from.function_start_line,
+                    edge.to.function.as_str(),
+                    edge.to.function_start_line,
+                    label,
+                ))
         })
         .collect();
     assert_eq!(
         labels,
-        [FlowConfidence::Exact],
+        [("g", 8, "g", 8, FlowConfidence::Exact)],
         "named-class control w@9 -> w@10"
     );
+}
+
+/// The inherited Use can be a zero-width line anchor. Every target line below
+/// contains exactly one occurrence of the tested name, including in that case.
+fn assert_decision26_exact(
+    raw: &str,
+    name: &str,
+    owner_line: usize,
+    def_line: usize,
+    use_line: usize,
+    line_anchor: bool,
+) {
+    use prism::cpg::FlowConfidence;
+    use prism::data_flow::{DataFlowGraph, VarAccessKind};
+
+    let file = ParsedFile::parse("T.java", raw, Language::Java).unwrap();
+    assert!(!file.tree.root_node().has_error());
+    let graph = DataFlowGraph::build(&BTreeMap::from([("T.java".into(), file)]));
+    let bytes = |line: usize, anchor: bool| {
+        let offset: usize = raw.split_inclusive('\n').take(line - 1).map(str::len).sum();
+        let text = raw.lines().nth(line - 1).unwrap();
+        let token = offset + text.find(name).unwrap();
+        if anchor {
+            (offset, offset)
+        } else {
+            (token, token + name.len())
+        }
+    };
+    let observed: Vec<_> = graph
+        .labels()
+        .filter_map(|(edge, label)| {
+            let (from, to) = (edge.from, edge.to);
+            (from.function == "f"
+                && to.function == "f"
+                && from.function_start_line == owner_line
+                && to.function_start_line == owner_line
+                && from.kind == VarAccessKind::Def
+                && to.kind == VarAccessKind::Use
+                && from.path.to_string() == name
+                && to.path.to_string() == name
+                && from.line == def_line
+                && to.line == use_line)
+                .then_some((
+                    (from.start_byte, from.end_byte),
+                    (to.start_byte, to.end_byte),
+                    label,
+                ))
+        })
+        .collect();
+    assert_eq!(
+        observed,
+        [(
+            bytes(def_line, false),
+            bytes(use_line, line_anchor),
+            FlowConfidence::Exact
+        )]
+    );
+}
+
+#[test]
+fn xread_s3b_decision26_array_member() {
+    // Decision 26. The member of array cannot read the local accumulator.
+    let raw = "class T {
+  int f(int[] array) {
+    int length = 3;
+    int copy = length + 1;
+    return array.length;
+  }
+}
+";
+    assert_decision26_exact(raw, "length", 2, 3, 5, true);
+}
+
+#[test]
+fn xread_s3b_decision26_callee() {
+    // Decision 26. The invocation reads no value from the local named min.
+    let raw = "class T {
+  int min() { return 0; }
+  int f() {
+    int min = 3;
+    int copy = min + 1;
+    return min();
+  }
+}
+";
+    assert_decision26_exact(raw, "min", 3, 4, 6, false);
+}
+
+#[test]
+fn xread_s3b_decision26_plain_store() {
+    // Decision 26. A plain store overwrites the old value without reading it.
+    let raw = "class T {
+  void f() {
+    int x = 1;
+    int copy = x + 1;
+    x = 0;
+  }
+}
+";
+    assert_decision26_exact(raw, "x", 2, 3, 5, true);
+}
+
+#[test]
+fn xread_s3b_decision26_nested_formal() {
+    // Decision 26. The loader declares its own formal inside the enclosing owner.
+    let raw = "class T {
+  void f() {
+    int key = 1;
+    int copy = key + 1;
+    Object loader = new Object() {
+      int load(int key) {
+        return key;
+      }
+    };
+  }
+}
+";
+    assert_decision26_exact(raw, "key", 2, 3, 6, true);
+}
+
+#[test]
+fn xread_s3b_decision26_declaration_name() {
+    // Decision 26. The uninitialized declaration on the next iteration reads no port.
+    let raw = "class T {
+  void f(boolean more) {
+    while (more) {
+      int port;
+      port = 3;
+      int copy = port + 1;
+    }
+  }
+}
+";
+    assert_decision26_exact(raw, "port", 2, 5, 4, true);
+}
+
+#[test]
+fn xread_s3b_decision26_compulsory_update() {
+    // Decision 26. The standalone increment always overwrites the compound assignment (#839).
+    let raw = "class T {
+  int f(int i) {
+    i += 2;
+    int copy = i + 1;
+    i++;
+    return i;
+  }
+}
+";
+    assert_decision26_exact(raw, "i", 2, 3, 6, false);
 }

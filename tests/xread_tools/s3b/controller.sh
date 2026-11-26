@@ -108,11 +108,10 @@ PY
     run cargo test "${baseargs[@]}" --test ast xread_s3b_p10_same_line_carrier -- --nocapture --test-threads=1 > "$R/base-p10.txt" 2>&1
     python3 - "$R/base-p10.txt" <<'PY'
 from pathlib import Path
-import re,sys
+import sys
 raw=Path(sys.argv[1]).read_text()
-labels,=re.findall(r'Sonnet p10 w@6 -> w@7 labels \[(.*?)\]',raw)
-assert sorted(labels.split(', '))==['Exact','NameOnly(SameLine)'] and '1 passed; 0 failed' in raw,labels
-print('S3a p10',labels)
+assert 'owners, bytes and labels' in raw and '1 passed; 0 failed' in raw
+print('S3a p10 owner and label assertions passed')
 PY
     ;;
 build-base) run cargo build --manifest-path "$B/Cargo.toml" --target-dir "$R/base-target" "${release[@]}" --message-format=json > "$R/base-cargo.jsonl" ;;
@@ -183,7 +182,7 @@ population) large python3 "$T/evidence_population.py" prepare --product-slice S3
 lock)
     large python3 "$T/certify_families.py" lock --frame "$P/frame.json" --coverage "$P/coverage" --base "$P/base.jsonl" --candidate "$P/occurrences.json" --seed 818 --jobs 5 --oracle-cache "$R/cache" --out "$R/sample-lock.json"
     large python3 "$T/certify_families.py" custody --samples "$R/sample-lock.json" --out "$R/lock.sha256"
-    large python3 "$T/reader_custody.py" "$R/sample-lock.json" "$(cat "$R/lock.sha256")" "$R/reader-custody" strict-only > "$R/reader-index.sha256"
+    large python3 "$T/reader_custody.py" "$R/sample-lock.json" "$(cat "$R/lock.sha256")" "$R/reader-custody" strict-only --frame "$P/frame.json" > "$R/reader-index.sha256"
     ;;
 check-samples) large python3 "$T/s3b_samples.py" check "$R" "$R/sample-equality.json" ;;
 transition)

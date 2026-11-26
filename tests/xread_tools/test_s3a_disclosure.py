@@ -25,18 +25,21 @@ def positive_fields(row):
                                 inspection=binding(key,'--geometry',decision.JAVA_HELPER),
                                 token=[span['start'],span['end'],span['line']])
     row['oracle'] = dict(valid=True,ok=True,status='valid',reason='',oracle_binary=decision.JAVA_HELPER,
-        inspection=strict,configuration=key['config'],command=['helper',strict['source_path'],'--strict'],
+        inspection=strict,configuration=key['config'],command=['helper','/dev/stdin','--strict'],
         labels=[dict(start=span['start'],end=span['end'],line=span['line'],text=span['path'],
                      label='WRITE',role='decl-name',basis='java-rule:declarator-with-value')])
 
 
-def pin_test_reader(rows,folder,monkeypatch):
+def pin_test_reader(rows,folder,monkeypatch,empty_lanes=()):
     # Independently freeze the fixture's original eligibility before any mutation.
     from corpus_manifest import digest,sha
     entries = {cert.identity(r):digest([r['labellability'],r['family'],r['product'],r['emitter']]) for r in rows}
     raw=json.dumps(entries).encode()
     (folder/sha(raw)).write_bytes(raw)
-    index=json.dumps(dict(lanes={'guava':sha(raw)},contract='decision-22',sample_id='a'*64)).encode()
+    empty = b'{}'
+    (folder/sha(empty)).write_bytes(empty)
+    lanes = {lane:sha(empty) for lane in empty_lanes}
+    index=json.dumps(dict(lanes={**lanes,rows[0]['key']['lane']:sha(raw)},contract='decision-22',sample_id='a'*64)).encode()
     path=folder/'index.json'
     path.write_bytes(index)
     monkeypatch.setenv('XREAD_READER_INDEX',str(path))
@@ -64,15 +67,11 @@ def refused(tmp_path, monkeypatch):
     item = dict(id=ident, lane='guava', path=key['path'], sha256=key['sha256'],
                 span={k:v for k,v in span.items() if k != 'duplicate'}, reason=reason)
     path = tmp_path/'allowance.json'
-    path.write_text(json.dumps(dict(decision.header(decision.pinned_oracle()), entries=[item])))
+    path.write_text(json.dumps(dict(decision.header(cert.oracle_cache.identity()), entries=[item])))
     monkeypatch.setattr(decision, 'DEFAULT', path)
     receipt.update(inspection=binding(key,'--geometry',decision.JAVA_HELPER),token=[4,5,1])
     row['oracle'].update(inspection=binding(key,'--strict',decision.JAVA_HELPER),configuration=key['config'])
-    other = copy.deepcopy(row)
-    other['after']['path'] = 'y'
-    other.update(disposition='certified',certificate_id=cert.identity(other))
-    positive_fields(other)
-    pin_test_reader([row, other],tmp_path,monkeypatch)
+    pin_test_reader([row],tmp_path,monkeypatch,empty_lanes=['vitess_java'])
     return row, path
 
 
@@ -408,7 +407,17 @@ def test_reuse_rechecks_allowance_bytes(campaign, refused, tmp_path, monkeypatch
         else:
             execute(argv, out, env)
     monkeypatch.setattr(attribute_changes, 'execute', same_observation)
-    cert_doc = dict(accepted=True, ledger=[], unsampled={})
+    old = json.loads((tmp_path/'evidence/test/certificates.json').read_bytes())
+    frozen = []
+    for r in old['ledger']:
+        if r['before']:
+            r.update(after=r['before'], product='PIN', disposition='PIN', sample_id='a'*64)
+            r['certificate_id'] = cert.identity(r)
+            frozen.append(r)
+    reader = tmp_path/'frozen-reader'
+    reader.mkdir()
+    pin_test_reader(frozen,reader,monkeypatch)
+    cert_doc = dict(accepted=True, ledger=frozen, unsampled={})
     sample = 'a'*64
     cert_doc.update(contract="decision-22",sample_id=sample, oracle_identity=decision.pinned_oracle(), disclosed=dict(
         count=0, by_lane_reason={}, allowance_sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
@@ -420,13 +429,30 @@ def test_reuse_rechecks_allowance_bytes(campaign, refused, tmp_path, monkeypatch
     checks = input_checks(folder, evidence, replay)
     def reuse(draw=sample):
         return reusable_comparison(folder, folder, replay, checks, tmp_path/'frame.json',
-                                   identity, 'test', replay['mode'], replay['scope'], draw)
+                                   identity, 'test', replay['mode'], replay['scope'], draw,
+                                   certificates=evidence/'certificates.json')
 
     assert reuse('0'*64) is None
     summary, _ = reuse()
     assert summary['disclosed'] == cert_doc['disclosed']
     path.write_bytes(path.read_bytes() + b'\n')
     assert reuse() is None
+    path.write_bytes(path.read_bytes()[:-1])
+
+    # Even a matching certificate hash in the reuse receipt cannot substitute
+    # for the externally pinned lane. The false no-change replay also refuses.
+    cert_doc['ledger'].pop()
+    forged = tmp_path/'incomplete'
+    forged.mkdir()
+    (forged/'certificates.json').write_text(json.dumps(cert_doc))
+    with pytest.raises(ValueError,match='missing.*occurrence'):
+        attribute_changes.replay(capture,tmp_path/'arm',forged,tmp_path/'bad-replay',active_sample=sample)
+    assert not (forged/'replay.json').exists()
+    (evidence/'certificates.json').write_bytes((forged/'certificates.json').read_bytes())
+    replay['certificates_sha256'] = hashlib.sha256((evidence/'certificates.json').read_bytes()).hexdigest()
+    checks = input_checks(folder,evidence,replay)
+    assert reuse() is None
+
 
 
 @pytest.mark.parametrize('fault', [None, 'extra', 'missing', 'changed', 'helper', 'oracle', 'digest', 'duplicate'])
@@ -512,7 +538,7 @@ def test_authority_requires_disclosure_policy(monkeypatch):
                                    'stale draw', 'foreign label helper', 'valid contrary',
                                    'wrong span', 'wrong role', 'wrong text', 'wrong basis', 'ok but READ',
                                    'foreign geometry helper', 'foreign positive helper', 'unchanged unsampled', None])
-def test_gain_evidence_and_active_draw(refused, fault):
+def test_gain_evidence_and_active_draw(refused, fault, tmp_path, monkeypatch):
     row, pin = refused
     sample = row['sample_id']
     allowed = copy.deepcopy(row)
@@ -521,6 +547,9 @@ def test_gain_evidence_and_active_draw(refused, fault):
     gain['certificate_id'] = cert.identity(gain)
     gain['disposition'] = 'certified'
     positive_fields(gain)
+    reader = tmp_path/'with-positive'
+    reader.mkdir()
+    pin_test_reader([allowed,gain],reader,monkeypatch)
     label, = gain['oracle']['labels']
     if fault in ('invalid-oracle', 'certified', 'rule-certified, unsampled'):
         gain.update(disposition=fault, oracle=row['oracle'], labellability=row['labellability'])
@@ -549,3 +578,32 @@ def test_gain_evidence_and_active_draw(refused, fault):
         with pytest.raises(ValueError): verify()
     else:
         assert verify() == {row['certificate_id']}
+
+
+@pytest.mark.parametrize('mutation',['missing','duplicate','unknown-empty','locked-empty'])
+def test_decision22_profile_population(refused,tmp_path,monkeypatch,mutation):
+    from s3a_profile import gains
+    row,path = refused
+    # Leave the complete exception summary intact while changing ordinary PINs.
+    frozen = dict(row,before=row['after'],product='PIN',disposition='PIN',oracle=None)
+    frozen['certificate_id'] = cert.identity(frozen)
+    folder = tmp_path/'mixed'
+    folder.mkdir()
+    pin_test_reader([row,frozen],folder,monkeypatch,['empty'])
+    sample = row['sample_id']
+    allowance = decision.Allowance(path,decision.pinned_oracle())
+    assert allowance.certificate(row)
+    lane = 'guava'
+    ledger = [row] if mutation=='missing' else [row,frozen,frozen]
+    if mutation.endswith('empty'):
+        lane = 'empty' if mutation=='locked-empty' else 'unknown'
+        ledger = []
+    doc = dict(accepted=True,contract='decision-22',sample_id=sample,oracle_identity=allowance.oracle,
+               disclosed=allowance.summary(lane),ledger=ledger)
+    path = tmp_path/'certificate.json'
+    path.write_text(json.dumps(doc))
+    if mutation=='locked-empty':
+        assert gains(path,lane,sample)[0]=={}
+    else:
+        with pytest.raises(ValueError,match='occurrence|lane'):
+            gains(path,lane,sample)

@@ -330,8 +330,10 @@ def selected_observations(lock, lanes, coverage, jobs=1, cache=None, fresh_sampl
     return observations
 
 
-def certify(lock, lanes, coverage, lock_sha256=None, *, stream=None, jobs=1, cache=None, fresh_sample=oracle_cache.DEFAULT_FRESH_SAMPLE, disclosed_gains=None, proof_index=None):
+def certify(lock, lanes, coverage, lock_sha256=None, *, stream=None, jobs=1, cache=None, fresh_sample=oracle_cache.DEFAULT_FRESH_SAMPLE, disclosed_gains=None, proof_index=None, active_sample=None):
     check_digest(lock, lock_sha256)
+    if active_sample is not None and active_sample != lock_sha256:
+        raise ValueError('active sample differs from certification lock')
     allowance = None
     if disclosed_gains is not None:
         from s3a.oracle_refused_gains import Allowance
@@ -361,8 +363,14 @@ def certify(lock, lanes, coverage, lock_sha256=None, *, stream=None, jobs=1, cac
         groups.append(dict(g,errors=errors,successes=successes,refusals=refusals,gate=gate,upper_bound=None if errors or refusals else g['upper_bound']))
     passing={g['stratum'][0] for g in groups if g['gate']=='pass'}
     failed={g['stratum'][0] for g in groups if g['gate'] not in ('pass','no-labellable-evidence') or g['stratum'][0] not in passing}
+    # Legacy non-Java campaigns requested no active reader contract. Keep their
+    # wire format; proof-index campaigns bind even wholly frozen or empty draws.
+    from s3a.oracle_refused_gains import java_change
+    if active_sample is None and (proof_index is not None or allowance is not None or any(java_change(r) for r in lock['rows'])):
+        active_sample = lock['sha256']
     return emit_certificate(groups, ledger_rows(lock, observations, failed, l1), stream,
-                            oracle_identity=lock.get('oracle_identity'), allowance=allowance, active_sample=lock['sha256'], proof_index=proof_index)
+                            oracle_identity=lock.get('oracle_identity'), allowance=allowance,
+                            active_sample=active_sample, proof_index=proof_index)
 
 
 def ledger_rows(lock, observations, failed, l1):
@@ -379,10 +387,10 @@ def ledger_rows(lock, observations, failed, l1):
 
 def emit_certificate(groups, rows, stream, *, oracle_identity=None, allowance=None, active_sample=None, proof_index=None):
     from s3a.oracle_refused_gains import admitted_row, certified_gain, java_change, validate_sample
-    if allowance is not None:
+    if allowance is not None or active_sample is not None or proof_index is not None:
         validate_sample(active_sample)
     contract = 'decision-22' if allowance is not None else (
-        'strict-only' if active_sample and os.environ.get('XREAD_READER_INDEX') else None)
+        'strict-only' if active_sample is not None else None)
     proofs = {}
     accepted = True
     unsampled = Counter()
@@ -391,12 +399,9 @@ def emit_certificate(groups, rows, stream, *, oracle_identity=None, allowance=No
     else:
         stream.write('{"ledger":[')
     for index, row in enumerate(rows):
-        if java_change(row):
-            if allowance is None:
-                contract = 'strict-only'
-            if proof_index:
-                from reader_custody import proof_digest
-                proofs[row['certificate_id']] = proof_digest(row)
+        if proof_index is not None and java_change(row):
+            from reader_custody import proof_digest
+            proofs[row['certificate_id']] = proof_digest(row)
         if allowance is not None:
             if row['sample_id'] != active_sample or not admitted_row(allowance, row):
                 accepted = False
@@ -419,11 +424,10 @@ def emit_certificate(groups, rows, stream, *, oracle_identity=None, allowance=No
         result['accepted'] = accepted and allowance.seen == allowance.entries.keys()
         result['disclosed'] = allowance.summary()
         result['sample_id'] = active_sample
-    if proof_index and contract:
+    if proof_index is not None:
         from reader_custody import publish_proofs
-        validate_sample(active_sample)
         publish_proofs(proof_index,active_sample,contract,proofs)
-    if contract and active_sample:
+    if contract:
         result.update(contract=contract,sample_id=active_sample)
     if oracle_identity is not None:
         result['oracle_identity'] = oracle_identity

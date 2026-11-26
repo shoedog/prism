@@ -17,13 +17,18 @@ def bind(receipt, lane, file, classify):
     if file.get('labeller_language') != 'Java':
         return receipt
     src = receipt['source']
+    source_digest = sha(src)
+    if (source_digest != file['sha256'] or
+            (receipt.get('oracle_binary') is not None or receipt['status']=='valid')
+            and receipt.get('helper_input_sha256') != source_digest):
+        raise ValueError('Java helper snapshot differs from locked source')
     argument = os.environ.get('XREAD_TRUTH_JAVA')
     path = shutil.which(argument) if argument else None
     binary = None
     if path:
         stat = os.stat(path)
         binary = binary_hash(path,(stat.st_dev,stat.st_ino,stat.st_size,stat.st_mtime_ns,stat.st_ctime_ns))
-    receipt['inspection'] = dict(binary=argument, binary_sha256=binary,path=file['path'], source_sha256=sha(src),
+    receipt['inspection'] = dict(binary=argument, binary_sha256=binary,path=file['path'], source_sha256=source_digest,
         configuration=receipt['configuration'], helper=receipt.get('oracle_binary'),
         mode='--strict' if classify else '--geometry', source_path=str(Path(lane['root'])/file['path']))
     receipt['line_breaks'] = [m.start() for m in re.finditer(b'\n',src)]
@@ -49,4 +54,4 @@ def consistent(row, receipt, proof, helper):
             and strict['source_path'] == geometry['source_path']
             and strict.get('binary_sha256') == geometry.get('binary_sha256') == helper
             and strict.get('binary') == geometry.get('binary')
-            and isinstance(command,list) and len(command)==3 and command == [strict['binary'],strict['source_path'],'--strict'])
+            and isinstance(command,list) and len(command)==3 and command == [strict['binary'],'/dev/stdin','--strict'])

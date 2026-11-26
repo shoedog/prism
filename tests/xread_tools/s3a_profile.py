@@ -9,7 +9,7 @@ import s3a.oracle_refused_gains as decision
 from s3a.edge_transitions import edge_transitions
 from compare_layers import encoded, read, require
 from corpus_manifest import write_new
-from stream_json import events, array_items
+from stream_json import array_items
 from stream_layers import file_hash, rows, same_bytes
 
 LANES = ('guava','vitess_java','cockroach_java')
@@ -19,13 +19,9 @@ CAPS = ('over_cap_function_keys','fallback_capped_function_counts')
 def gains(certificates, lane, active_sample):
     allowance = decision.Allowance(decision.DEFAULT, decision.pinned_oracle())
     result, metadata = {}, {}
-    for field,kind,r in events(certificates):
-        if field in ('disclosed', 'accepted', 'oracle_identity', 'sample_id', 'contract'):
-            metadata[field] = r
-        if field != 'ledger' or kind != 'item':
-            continue
-        require(r['key']['lane'] == lane, 'foreign profile lane')
-        decision.check_certificate_row(allowance, r, active_sample)
+    projection = decision.LaneProjection(lane, active_sample)
+    for r in decision.certificate_rows(certificates, metadata):
+        decision.check_certificate_row(allowance, r, projection)
         if r['before'] == r['after']:
             continue
         s = r['after']
@@ -33,6 +29,7 @@ def gains(certificates, lane, active_sample):
         k = (r['key']['path'],tuple(r['key']['owner']),s['start'],s['end'],s['path'])
         require(k not in result, 'duplicate gain')
         result[k] = r['certificate_id']
+    projection.finish()
     require(metadata.get('accepted'), 'unaccepted profile certificate')
     decision.check_header(metadata, active_sample)
     allowance.verify_summary(metadata, lane)

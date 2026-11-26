@@ -200,8 +200,11 @@ def distribute(population,certificate,out,active_sample=None):
     population_doc = read(population)
     names = population_doc['lanes']
     bound = population_doc.get('product_slice') in ('S3a','S3b') or active_sample is not None
+    projections = {}
     if bound:
         decision.validate_sample(active_sample)
+        locked = decision.reader_custody.index(active_sample)[1]['lanes']
+        require(set(names) == locked.keys() and len(names) == len(locked), 'population differs from locked lanes')
     allowance = (decision.Allowance(decision.DEFAULT, decision.pinned_oracle())
                  if population_doc.get('product_slice') == 'S3a' else None)
     out.mkdir(parents=True, exist_ok=True)
@@ -219,17 +222,25 @@ def distribute(population,certificate,out,active_sample=None):
         started = set()
         for name, local in groupby(ledger(), key=lambda r: r['key']['lane']):
             require(name in parts, 'unknown certified lane')
+            if bound and name not in projections:
+                projections[name] = decision.LaneProjection(name, active_sample)
             with parts[name].open('a') as stream:
                 for row in local:
-                    if bound or decision.java_change(row):
-                        decision.check_certificate_row(allowance, row, active_sample)
+                    if bound:
+                        decision.check_certificate_row(allowance, row, projections[name])
+                    elif decision.java_change(row):
+                        raise ValueError('Java change requires an active sample')
                     if name in started: stream.write(',\n')
                     stream.write(encoded(row))
                     started.add(name)
         require(cert.pop('ledger') == [], 'expected campaign ledger array')
         require(cert['accepted'] and not cert.get('control_only'),'unaccepted/control certification')
-        if bound or 'contract' in cert:
+        if bound or decision.has_reader_header(cert):
             decision.check_header(cert,active_sample)
+        if bound:
+            for name in names:
+                projection = projections.pop(name, None) or decision.LaneProjection(name, active_sample)
+                projection.finish()
         if allowance:
             decision.check_sample(cert.get('sample_id'), active_sample)
             allowance.verify_summary(cert)

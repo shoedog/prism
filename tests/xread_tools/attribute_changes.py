@@ -85,7 +85,10 @@ def replay(capture,arm,evidence,out,active_sample=None):
     cert=read(evidence/'certificates.json')
     require(cert['accepted'] and not cert.get('control_only'),'unaccepted/control certificates')
     require(all(r['key']['lane']==name for r in cert['ledger']),'foreign lane certificate')
-    require(read(out/'base'/'run.json')['driver']==bound['driver'],'arm/capture observation code mismatch')
+    base = load(out/'base')
+    if active_sample is not None or 'contract' in cert:
+        require(base['identity'].get('lane')==name, 'capture lane differs from bound observation')
+    require(base['identity']['driver']==bound['driver'],'arm/capture observation code mismatch')
     env={k:v for k,v in os.environ.items() if not k.startswith('PRISM_XREAD_SURVEY_')};env['PRISM_EDGES_BYTES']='1'
     proof=read(capture/'family-scope.json') if (capture/'family-scope.json').exists() else None
     def run(label,**extra):
@@ -98,9 +101,9 @@ def replay(capture,arm,evidence,out,active_sample=None):
         validate_run(dest,bound)
         if proof:write_new(dest/'family-scope.json',proof)
         return load(dest)
-    fixture=invocation['mode']=='fixture-observe';base=load(out/'base');candidate=load(out/'candidate')
+    fixture=invocation['mode']=='fixture-observe';candidate=load(out/'candidate')
     disabled=run('disabled',PRISM_XREAD_SURVEY_FILES_DUMP=str((out/'catalogue.json').resolve()))
-    disabled_result=compare_write(base,disabled,disabled,dict(accepted=True,ledger=[]),[],out/'disabled-ledger.json',fixture=fixture)
+    disabled_result=compare_write(base,disabled,disabled,dict(accepted=True,ledger=[]),[],out/'disabled-ledger.json',fixture=fixture,active_sample=None)
     catalogue=read(out/'catalogue.json');policy=transport(catalogue['files'],candidate)
     write_new(out/'intervention.json',policy)
     arm_observation=run('arm',PRISM_XREAD_SURVEY_FILES=str((out/'intervention.json').resolve()))
