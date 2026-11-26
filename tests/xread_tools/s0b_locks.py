@@ -8,6 +8,8 @@ PLAN_SHA256 = '25cf28b5bcee33e4a06a973d9be246ef7f4b9861bcd2c2f466a201d598f7e379'
 HASHES = {
     # Decision 19: the exact three authored PINs, owner-local removals and state pairs.
     's1a_l2_decision19.v1.json': '1b90c9c196fa3ebc573bf22c69ce81958ab681b24dde320de44a145dee1ee81e',
+    # Decision 25 binds the anonymous-field reads and their two Java PIN transitions.
+    's3b_l2_decision25.v1.json': '44bc9fbc9841340b2a8e3978e05da8b027488ee6c8f7c40c00a17ef5ad9d20b6',
     # Decisions 18 and 20 preserve all 249 historical RED IDs, including the four deferrals.
     'slice_allocation.json': '65915c0750c55fd7b9d650ad1b9c15d7c8f03e159b05180d41d3f7addff0affb',
     # S1p fold 2: authorized owner-line observation correction; see baseline provenance.

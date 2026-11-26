@@ -131,7 +131,8 @@ def test_s3b_removal_routing_and_foreign_parity():
     from test_s1a_fold2 import fixture_trace
     route = staging('S3b')
     assert list(route['issues'].values()) == ['fixed']*9
-    assert sum(x=='fixed' for x in route['rows'].values()) == 171
+    assert route['rows']['S178'] == route['rows']['S179'] == 'fixed'
+    assert sum(x=='fixed' for x in route['rows'].values()) == 173
     before,after,trace = fixture_trace()
     for o in (before,after): o['language']='Java'
     deleted = trace[0]['removed'][0]

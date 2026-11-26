@@ -1,6 +1,6 @@
 # S3b — Java declaration values and carriers
 
-Candidate on `fix/818-x-read-s3b`, based on `96e33778719551c732ba1c48f3f17b3516e06c7e`. S3b is **required before admission**. The independent fixture projection satisfies all 53 assigned rows. Native fail-on-base, candidate observations, controller G0–G4 and review remain pending. The cap is two review rounds. No external review was dispatched.
+Candidate on `fix/818-x-read-s3b`, based on `96e33778719551c732ba1c48f3f17b3516e06c7e`. S3b is **required before admission**. Attempt-03 passed the 53-row base RED, candidate positions and replay, then stopped at the two decision-25 L2 rows. The guarded L2 rerun, remaining campaign gates and review are pending. The cap is two review rounds. No external review was dispatched.
 
 ## Product change and controls
 
@@ -17,6 +17,8 @@ The 53 selected positions occur in 23 Java fixtures. Across the full inventory o
 A separate scratch draw over all 267 projected fixture records used the actual helper and writer/reader. It certified 149 exact mapped records. Decision 15 accounted for the other 118 as rule-certified, unsampled. This was a fixture projection with scratch owners and configuration. The controller must certify the real capture's occurrence IDs and report its own eligibility totals.
 
 The W1 test `xread_s3a_loop_carried_kill_witnesses` still requires exactly the prior single label for each of its three cases. The Sonnet p10 control pins both labels on `w@6 → w@7` (`NameOnly(SameLine)` and `Exact`), as on base. They are not a carrier: S3b removes the line-7 read-as-def edges (base `7 → 3/6/10`). They come from two owners, the anonymous method `g` and the enclosing owner `f`, which also sees `g`'s local (the enclosing-owner scope leak, Sonnet S3a residual 4; S3b adds no ownership model). A named-class control in the same test gives a single `Exact`. Controller probe, attempt-01: the anonymous fixture gives identical `6 → 7` labels on base and candidate, and the named form gives one `Exact` on both. Decision 23 and #875 remain open.
+
+**Decision 25.** Attempt-03 recorded two L2 PIN mismatches in `java/s03_nested`. S3b removes one `o` span at byte 265 in `s178` and both copies at byte 481 in `s179`. The generator keeps S178's historical `killed` at line 9 and requires `exact` on the fixed edge from line 8 to 10. It keeps S179's historical `sameline` and requires `alias_unstable` on the twin from byte 477 to line 15. The decision locks the fixture hash and removal bytes. Both rows first route fixed in S3b.
 
 ## Evidence reader and transition
 
@@ -126,7 +128,7 @@ for s in wrong-designs python tier; do s3b "$s"; done
 | G1 positions and adapter | 608 frozen positions, 214 required historical RED transitions, 31 future positions and four decision-20 deferrals. Expect 35 positions tests passed / three ignored, eight S3a and three S3b adapter lib tests, four S3b AST tests, and one separate W1 pin. |
 | G2 affected native suites | Expected library 3,977 passed / 17 ignored, AST 628 / six ignored, alias 166, C++ prune seven, hybrid base and candidate one each. Prior controls had Java 23, C++ 38, C 100, navigation 283 / two ignored and integration 1,617 / one ignored. Record actual totals for every target, including prism-review and prism-mcp. Compare failures on the exact base before attribution. |
 | G2 graph and cache | Eight consumer rows, three interventions in each of C, C++ and Java, 14 foreign parity fixtures, five pinned parity corpora, W054 two source versions and fresh/cached graph equality. Both alias-diff captures match the historical golden. |
-| G2 staged L2 | 134 fixtures, 335 edge rows (171 fixed / 164 main), 52 span rows (40 fixed / 12 main), 32 frozen row anchors and nine fixed issue anchors. Across the 41 anchors, 30 fixed / 11 main. Record provisional differences separately. |
+| G2 staged L2 | 134 fixtures, 335 edge rows (173 fixed / 162 main), 52 span rows (40 fixed / 12 main), 32 frozen row anchors and nine fixed issue anchors. Across the 41 anchors, 30 fixed / 11 main. Record provisional differences separately. |
 | G3 population and lock | 134 fixture lanes plus 13 corpus lanes, seed 818, 1,024,740 inputs, no gains, 1,984 carried disclosures. Two independent regeneration stages must produce identical transition bytes. Every eligible Java removal receives a strict classification. Publish excluded counts and reasons. |
 | G3 replay, scope and profiles | Replay 147 lanes. Require 13 accepted L3 lane summaries, exact-call equality, ten foreign corpus lanes unchanged and alias discovery unchanged. Java files/declarators/initialized are guava 3,227/53,399/46,879, vitess_java 77/2,138/1,862 and cockroach_java 4/82/80. Include all label-pair and one-sided edge transitions. |
 | G4 wrong designs, Python, Tier-A | 14/14 sensitivity entries including correct control, full Python selection, Tier-A matrix-only (178/178 on the admitted base). Record actual Python pass/skip counts and reasons. |

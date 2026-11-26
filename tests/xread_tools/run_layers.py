@@ -271,10 +271,9 @@ def l2(args):
     import verify_rows as rows
     import verify_anchors as anchors
     from compare_layers import lines
-    from s1a_l2_effects import check_removals, check_rows, load_effects
-    effects = load_effects(fixture_root())
-    edge_rows = lines(fixture_root() / 'rows.jsonl')
-    check_rows(edge_rows, effects)
+    from s1a_l2_effects import check_rows, check_removals, load_effects
+    effects = load_effects(fixture_root(), completed=route['completed'])
+    edge_rows = check_rows(lines(fixture_root() / 'rows.jsonl'), effects, published=True)
     prior = getattr(args, 's1a_base_goldens', None)
     if prior:
         from corpus_manifest import digest
@@ -309,7 +308,13 @@ def l2(args):
         require(multiset(captures[case])==multiset(lines(folder/'candidate'/'edges.jsonl')),'arm/candidate golden binding: '+case)
         case_effects = [e for e in effects.values()
                         if case == e['annotation']['lang'] + '/' + e['annotation']['case']]
-        if case_effects:
+        if case_effects and rel.parts[0] == 'java':
+            # An unqualified full comparison uses historical main as its base.
+            already_fixed = incremental and product_slice != 'S3b'
+            historical[case] = lines(golden) if already_fixed else base_edges
+            for entry in case_effects:
+                check_removals(entry, docs[0], docs[1], already_fixed=already_fixed)
+        elif case_effects:
             historical[case] = lines(golden) if (prior or completed_c) else base_edges
             if 'S1a' in route['completed']:
                 if not completed_c:
