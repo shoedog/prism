@@ -1,6 +1,6 @@
 # S3b — Java declaration values and carriers
 
-**Attempt-04 completed on `1b5ffb1f` against `96e33778`.** All 13 L3 lanes accepted, with exact-call parity and the same edge-change counts as attempt-03. The three Java captures, L3 comparisons and profiles still need a fresh run on the decision-27 fold. [Attempt-04 results](</private/tmp/xread-s3b/attempt-04/CAMPAIGN-RESULTS.md>)
+**Attempt-05 completed on `2abc9837` (the decision-27 fold) against `96e33778`; S3b is admitted.** All 13 L3 lanes accepted with exact-call parity, and the change and owner counts, Java replay ledgers (modulo lock and policy ids), alias inventories and profiles equal attempt-04's: the fold changes no corpus output. [Attempt-05 results](</private/tmp/xread-s3b/attempt-05/CAMPAIGN-RESULTS.md>)
 
 ## Product and native controls
 
@@ -14,7 +14,7 @@ S3b removes initializer reads and fabricated carriers from the first initialized
 
 **Decision 25.** The first attempt-03 L2 run failed S178 and S179 in `java/s03_nested`. Removing the anonymous field-initializer read at byte 265 makes S178's line 8 → 10 edge correctly `Exact` (base `Killed(9)`). Removing both copies at byte 481 leaves the alias twin at byte 477 with `AliasUnstable` (base `SameLine`). The versioned decision preserves both historical labels and selects the fixed labels from S3b onward. The rerun passed 134 fixtures, 335 edge rows, 52 span rows, 32 frozen anchors and nine issue anchors, with W023/W024 provisional. [Decision file](../fixtures/dfg_xread/s3b_l2_decision25.v1.json) · [L2 rerun](</private/tmp/xread-s3b/attempt-03/l2-decision25/ledger.json>)
 
-## Attempt-04 corpus results
+## Corpus results (attempt-04; attempt-05 identical)
 
 All 13 L3 lanes accepted and passed exact-call parity. Ten lanes recorded zero changes. The alias inventory was byte-identical across all 112 rows, and the three Java profiles recorded zero cap changes. Signed edge counts include relabels on both sides. All three lanes had zero unpaired additions. Guava removals fell from 125,475 in attempt-03 to 125,455 in attempt-04. Edge transitions, unpaired counts, twins and caps were unchanged. [Campaign results](</private/tmp/xread-s3b/attempt-04/CAMPAIGN-RESULTS.md>)
 
@@ -60,7 +60,7 @@ This fold consumes the independently pinned occurrence IDs exactly once for each
 
 The attempt-03 controller recorded positions 35 passed / 3 ignored, AST 628 / 6 ignored, library 3,977 / 17 ignored, integration 1,617 passed and navigation 283 passed. Language, prism-review, consumer, parity, supplemental, capture and trace stages passed. The wrong-design battery passed 14/14, Python passed 2,023 with 29 skipped, and Tier-A matrix passed 178/178. Prism-mcp recorded 799 passes and two failures in the stale-socket arbitration and close/silence tests. Each passed 3/3 in isolation on both candidate and base. [Campaign results](</private/tmp/xread-s3b/attempt-03/CAMPAIGN-RESULTS.md>) · [MCP controls](</private/tmp/xread-s3b/attempt-03-prism-mcp-flake-control.txt>)
 
-Attempt-04 used lock `483ba5c8…` and oracle `259c54dd…`. Check-samples, transition, certification (16 fresh files), replay and L2 passed. Positions passed 44 with 3 ignored, AST passed 637 with 6 ignored, library passed 3,978 with 17 ignored, integration passed 1,617 and navigation passed 283. The wrong-design battery passed 14/14, Python passed 2,062 with 29 skipped, and Tier-A matrix passed 178/178. The prism-mcp target reported 94 passes and one shim orphan-daemon failure. That test passed three isolated runs each on base and candidate. [Controller results](</private/tmp/xread-s3b/attempt-04/CAMPAIGN-RESULTS.md>)
+Attempt-05 (lock `9a998f1f…`, oracle `259c54dd…`, certification policy changed by the fold) reproduced every count below except: AST 641, library 3,980, positions 47 with 3 ignored, Python 2,086 with 29 skipped, prism-mcp 18 + 95 with no failure; the guava replay ran under a 14 GB guard (peak 9.4 GB). Attempt-04 used lock `483ba5c8…` and oracle `259c54dd…`. Check-samples, transition, certification (16 fresh files), replay and L2 passed. Positions passed 44 with 3 ignored, AST passed 637 with 6 ignored, library passed 3,978 with 17 ignored, integration passed 1,617 and navigation passed 283. The wrong-design battery passed 14/14, Python passed 2,062 with 29 skipped, and Tier-A matrix passed 178/178. The prism-mcp target reported 94 passes and one shim orphan-daemon failure. That test passed three isolated runs each on base and candidate. [Controller results](</private/tmp/xread-s3b/attempt-04/CAMPAIGN-RESULTS.md>)
 
 The decision-27 reader verifies the canonical baseline bytes against the lock and pins every lane's files and owners, including empty owners. Bound comparison and reuse check all three observations against that inventory. Certificate, profile and reuse readers enforce typed authority headers and refuse control-only production evidence.
 

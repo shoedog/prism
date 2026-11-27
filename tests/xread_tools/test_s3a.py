@@ -8,18 +8,18 @@ from test_s1a_fold2 import fixture_trace
 
 
 def test_staged_gains_and_issue_effects():
-    # S3a is admitted: the committed routes are its staging, and exactly the
-    # rows whose owners are all S3a moved to fixed (W049 yes, W040 no owner).
+    # S3a is admitted (and S3b after it): S3a's historical staging keeps the three
+    # Java issues on main, and exactly the rows whose owners are all S3a moved to
+    # fixed (W049 yes, W040 no owner); they stay fixed in the committed routes.
     from s0b_locks import load_lock
     committed, b = load_lock('l2_routes.json'), staging('S3a')
-    assert 'S3a' in load_lock('completed_slices.json')['completed']
-    assert {k: committed[k] for k in ('rows', 'spans', 'issues', 'anchors')} == \
-        {k: b[k] for k in ('rows', 'spans', 'issues', 'anchors')}
+    assert {'S3a', 'S3b'} <= set(load_lock('completed_slices.json')['completed'])
     assert list(b['issues'].values()).count('main') == 3
     owners, allocation = load_lock('l2_allocation.json')['rows'], load_lock('slice_allocation.json')['allocations']
     s3a = {k for k, ids in owners.items() if ids and all(allocation[i] == 'S3a' for i in ids)}
     assert 'W049' in s3a and 'W040' not in s3a and len(s3a) == 16
     assert all(b['rows'][k] == 'fixed' for k in s3a) and b['rows']['W040'] == 'main'
+    assert all(committed['rows'][k] == 'fixed' for k in s3a)
 
 
 def test_population_requires_singular_java_gains():

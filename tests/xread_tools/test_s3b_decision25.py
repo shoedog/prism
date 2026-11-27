@@ -79,7 +79,18 @@ def isolated(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize('fault', ['missing', 'hash', 'bytes', 'third', 'fixed-label', 'fixture', 'published-pin'])
-def test_decision_binding_only_at_s3b(isolated, fault):
+def test_decision_binding_only_at_s3b(isolated, fault, monkeypatch):
+    import s2_controls
+    # Before admission (S3a's committed routes) only the S3b staging binds decision 25;
+    # after admission every staging validates it.
+    historical = staging('S3a')
+
+    def pre_admission(name):
+        if name == 'completed_slices.json':
+            return dict(completed=list(STAGED[:4]))
+        if name == 'l2_routes.json':
+            return copy.deepcopy(historical)
+        return load_lock(name)
     path = isolated / DECISION
     doc = json.loads(path.read_bytes())
     entry = doc['rows']['S178']
@@ -98,16 +109,25 @@ def test_decision_binding_only_at_s3b(isolated, fault):
         if fault == 'third': doc['rows']['S179B'] = entry
         if fault == 'fixed-label': entry['fixed']['expect_provisional'] = 'sameline'
         path.write_text(json.dumps(doc, indent=2) + '\n')
-    for stage in ('S2', 'S3a'):
-        route = staging(stage)
-        assert all(route['rows'][rid] == 'main' for rid in PAIRS)
-    with pytest.raises(ValueError, match='decision 25|SHA-256'):
-        staging('S3b')
+    with monkeypatch.context() as m:
+        m.setattr(s2_controls, 'load_lock', pre_admission)
+        for stage in ('S2', 'S3a'):
+            route = staging(stage)
+            assert all(route['rows'][rid] == 'main' for rid in PAIRS)
+        with pytest.raises(ValueError, match='decision 25|SHA-256'):
+            staging('S3b')
+    for stage in ('S2', 'S3a', 'S3b'):
+        with pytest.raises(ValueError, match='decision 25|SHA-256'):
+            staging(stage)
 
 
 def test_staged_and_admitted_routing_is_limited_to_two_pin_exceptions():
-    prior = load_lock('l2_routes.json')
+    # S3b is admitted: the committed routes are its staging; the prior state is
+    # S3a's historical staging.
+    prior = staging('S3a')
     route = staging('S3b')
+    assert {k: load_lock('l2_routes.json')[k] for k in ('rows', 'spans', 'issues', 'anchors')} == \
+        {k: route[k] for k in ('rows', 'spans', 'issues', 'anchors')}
     pins = {r['id'] for r in records(ROOT / 'rows.jsonl') if r['tag'] == 'PIN'}
     assert {rid for rid in pins if prior['rows'][rid] != route['rows'][rid]} == PAIRS.keys()
     assert all(prior['rows'][rid] == 'main' and route['rows'][rid] == 'fixed' for rid in PAIRS)

@@ -27,7 +27,9 @@ def test_s2_compares_c_against_emitted_s1a_state():
 def test_s2_routes_only_allocated_rows_and_preserves_closed_c():
     from s2_controls import staging
     from s0b_locks import load_lock
-    before = load_lock('l2_routes.json')
+    # S2's admission followed S1a/S1m; S3a changed no issue and S3b closed the Java
+    # issues, so the pre-S2 issue routes are S3a's historical staging outside C++.
+    before = staging('S3a')
     after = staging()
     assert all(after['issues'][i] == 'fixed' for i in after['issues'] if 'CPP' in i)
     assert [after['issues'][i] for i in after['issues'] if 'CPP' in i] == ['fixed']*3
