@@ -168,7 +168,7 @@ trace|replay)
     for manifest in "$R/captures/l2/fixtures.lock.json" "$frame"; do
         python3 -c 'import json,sys;print(*(l["lane"] for l in json.load(open(sys.argv[1]))["lanes"]),sep="\n")' "$manifest" > "$R/logs/lanes.txt"
         while IFS= read -r lane; do
-            size=8; if [[ "$lane" == cpython ]]; then size=14; fi
+            size=8; if [[ "$lane" == cpython || "$lane" == guava ]]; then size=14; fi  # guava replay peaks at 9.4 GB (attempt-05)
             if [[ "$manifest" == "$frame" ]]; then cap="$R/captures/$lane/$lane"; else cap="$R/captures/l2/observations/$lane"; fi
             if [[ "$1" == trace ]]; then
                 "$G" "$size" python3 "$T/build_trace_driver.py" run --driver "$R/trace-driver/xread_contribution_trace" --capture "$cap" --out "$R/traces/$lane"
