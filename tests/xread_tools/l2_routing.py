@@ -25,7 +25,7 @@ def validate_routing(route, completed):
         if key == 'rows':
             rows = check_rows(rows, effects, published=True)
             for rid in effects:
-                slice_name = 'S3b' if rid in S3B_IDS else 'S1a'
+                slice_name = 'S4a' if rid == 'W032' else 'S3b' if rid in S3B_IDS else 'S1a'
                 expected = 'fixed' if slice_name in completed else 'main'
                 if route[key].get(rid) != expected:
                     raise ValueError(f'{rid}: decision {decision_number(rid)} requires {expected} routing')

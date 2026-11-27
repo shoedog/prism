@@ -422,3 +422,5 @@ fn cpp_capped_owner_stays_capped_when_nothing_prunes() {
     let (b, a) = edge_count("cap.h", &src, Language::C);
     assert_eq!(a, b, "`.h`: x escapes, the cap stands");
 }
+
+include!("../../../tests/xread_tools/s4a/prune_inventory.rs");

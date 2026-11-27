@@ -10,6 +10,8 @@ S3B_IDS = frozenset({'S178', 'S179'})
 
 
 def decision_number(rid):
+    if rid == 'W032':
+        return '11.3'
     return 25 if rid in S3B_IDS else 19
 
 
@@ -35,6 +37,8 @@ def load_effects(root, *, completed=(), subset_ids=None):
     entries = load_decision(root, 19, DECISION, {'S066', 'W015', 'W015B'}, subset_ids)
     if 'S3b' in completed:
         entries.update(load_decision(root, 25, 's3b_l2_decision25.v1.json', S3B_IDS, subset_ids))
+    if 'S4a' in completed:
+        entries.update(load_decision(root, '11.3', 's4a_l2_w032.v1.json', {'W032'}, subset_ids))
     return entries
 
 
@@ -58,8 +62,10 @@ def check_rows(rows, entries, *, authored=False, published=False, complete=True)
         fixed = fixed_row(entries[rid])
         number = decision_number(rid)
         # Decision 19 is already published; decision 25 is staged over two published PINs.
-        staged_pin = published and rid in S3B_IDS and row['tag'] == 'PIN'
+        staged_pin = published and (rid in S3B_IDS or rid == 'W032') and row['tag'] == 'PIN'
         expected = entries[rid]['annotation'] if authored or staged_pin else fixed
+        if authored:
+            expected = entries[rid].get('authored', expected)
         if row != expected or rid in seen:
             raise ValueError(f'{rid}: decision {number} row mismatch')
         seen.add(rid)
@@ -97,6 +103,11 @@ def check_removals(entry, base, candidate, *, already_fixed=False):
         if dropped != approved:
             raise ValueError(f"{row['id']}: decision 25 owner removal inventory mismatch")
         dropped = Counter({span: n for span, n in dropped.items() if span[2] == name})
+    if row['id'] == 'W032':
+        if owner != after_owner or after - before:
+            raise ValueError('W032 owner or gain drift')
+        # Both independent contributions at byte 60 and the update at 79.
+        dropped = Counter({s:n for s,n in dropped.items() if s[2] == name})
     expected = Counter((b, b + len(name), name, name) for b in entry['rhs_removal_bytes'])
     actual = Counter((s, e, path, text) for s, e, path, line, text in dropped.elements())
     surviving_rhs = any(span[0] in entry['rhs_removal_bytes'] for span in after)

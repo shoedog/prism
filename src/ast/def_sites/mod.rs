@@ -2,6 +2,7 @@
 mod context;
 mod cpp;
 mod declarations;
+mod evaluation;
 mod java;
 mod java_spelling;
 #[cfg(test)]
@@ -110,9 +111,9 @@ fn collect(request: Request<'_, '_>, observe: bool) -> (Vec<PathSpan>, Assignmen
         | Language::Terraform => DefSiteDispatch::Legacy,
     };
     if dispatch == DefSiteDispatch::C {
-        declarations::collect(&request, observe)
+        evaluation::finish(&request, declarations::collect(&request, observe), observe)
     } else if dispatch == DefSiteDispatch::Cpp {
-        cpp::collect(&request, observe)
+        evaluation::finish(&request, cpp::collect(&request, observe), observe)
     } else if dispatch == DefSiteDispatch::Java {
         java::collect(&request, observe)
     } else {

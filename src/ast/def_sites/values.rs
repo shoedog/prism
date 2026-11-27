@@ -54,6 +54,20 @@ pub(super) fn names_macro(request: &Request<'_, '_>, node: Node<'_>) -> bool {
     invoked_name(node).is_some_and(|n| request.census.get(request.file.node_text(&n)).is_some())
 }
 
+pub(super) fn opaque_invocation(request: &Request<'_, '_>, node: Node<'_>) -> bool {
+    if node.kind() != "call_expression" {
+        return false;
+    }
+    names_macro(request, node)
+        || node
+            .child_by_field_name("function")
+            .and_then(|n| {
+                n.child_by_field_name("name")
+                    .or_else(|| n.child_by_field_name("field"))
+            })
+            .is_some_and(|name| request.census.get(request.file.node_text(&name)).is_some())
+}
+
 pub(super) fn evaluation(request: &Request<'_, '_>, node: Node<'_>) -> bool {
     matches!(
         node.kind(),
@@ -87,10 +101,13 @@ pub(super) fn classify(
     mut node: Option<Node<'_>>,
     span: &PathSpan,
     clean: bool,
+    ordinary_regions: &[usize],
 ) -> Value {
     let mut value = Value::Ordinary;
     while let Some(n) = node {
-        if evaluation(request, n) || n.kind() == "update_expression" {
+        if evaluation(request, n) && !ordinary_regions.contains(&n.id())
+            || n.kind() == "update_expression"
+        {
             return Value::Protected;
         }
         match opaque(request, n, clean) {

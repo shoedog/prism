@@ -85,12 +85,30 @@ fn xread_s2_cpp_controls_on_both_routes() {
                     .emitted
                     .iter()
                     .filter(|c| c.rule_id == "legacy")
-                    .chain(got.removed.iter())
+                    .chain(
+                        got.removed
+                            .iter()
+                            .filter(|c| c.baseline_id.emitter != "cpp.declared-name"),
+                    )
                     .map(|c| &c.span)
                     .collect();
-                let now: Vec<_> = got.emitted.iter().map(|c| &c.span).collect();
+                // Reconstruct the S2 output only for rows reassigned to S4a.
+                let historical: Vec<_> =
+                    got.emitted
+                        .iter()
+                        .chain(got.removed.iter().filter(|c| {
+                            matches!(c.rule_id, "never-evaluated" | "evaluation-value")
+                        }))
+                        .map(|c| &c.span)
+                        .collect();
+                let live: Vec<_> = got.emitted.iter().map(|c| &c.span).collect();
                 for &r in &group {
                     let id = s(&r["id"]);
+                    let now = if allocation["allocations"][id] == "S4a" {
+                        &historical
+                    } else {
+                        &live
+                    };
                     if allocation["allocations"][id] == "S2"
                         || owner.start_byte() > r["start"].as_u64().unwrap() as usize
                         || owner.end_byte() < r["end"].as_u64().unwrap() as usize
@@ -114,7 +132,7 @@ fn xread_s2_cpp_controls_on_both_routes() {
                                 .collect();
                             holds(&spans, &row, want)
                         };
-                        assert_eq!(outcome(&raw), outcome(&now), "{id} {route:?}");
+                        assert_eq!(outcome(&raw), outcome(now), "{id} {route:?}");
                     } else {
                         let selected = |spans: &[&prism::ast::PathSpan]| {
                             let mut values: Vec<_> = spans
@@ -132,7 +150,7 @@ fn xread_s2_cpp_controls_on_both_routes() {
                             values.sort();
                             values
                         };
-                        assert_eq!(selected(&raw), selected(&now), "{id} {route:?}");
+                        assert_eq!(selected(&raw), selected(now), "{id} {route:?}");
                     }
                 }
             }

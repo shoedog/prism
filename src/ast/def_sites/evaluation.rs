@@ -1,0 +1,356 @@
+//! The final C-family filter. Input is the completed language adapter's multiset,
+//! including captures discovered independently of an enclosing declaration.
+use super::*;
+
+#[cfg(test)]
+#[path = "evaluation_tests.rs"]
+mod tests;
+
+fn operands(node: Node<'_>) -> Vec<Node<'_>> {
+    node.named_children(&mut node.walk())
+        .filter(|n| n.kind() != "comment")
+        .collect()
+}
+
+// Only portable, unsuffixed decimal int literals. In particular an octal,
+// unsigned or overflowing operand cannot be misinterpreted as signed decimal.
+fn small_int(file: &ParsedFile, node: Node<'_>) -> Option<i32> {
+    if node.kind() != "number_literal" {
+        return None;
+    }
+    let text = file.node_text(&node);
+    if text != "0" && text.starts_with('0') || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok().filter(|&v| v <= 32767)
+}
+
+fn constant(file: &ParsedFile, mut node: Node<'_>) -> Option<bool> {
+    while node.kind() == "parenthesized_expression" {
+        let children = operands(node);
+        let [inner] = children.as_slice() else {
+            return None;
+        };
+        node = *inner;
+    }
+    if let Some(value) = small_int(file, node) {
+        return Some(value != 0);
+    }
+    if node.kind() != "binary_expression" {
+        return None;
+    }
+    let a = small_int(file, node.child_by_field_name("left")?)?;
+    let b = small_int(file, node.child_by_field_name("right")?)?;
+    Some(match node.child_by_field_name("operator")?.kind() {
+        "==" => a == b,
+        "!=" => a != b,
+        "<" => a < b,
+        "<=" => a <= b,
+        ">" => a > b,
+        ">=" => a >= b,
+        _ => return None,
+    })
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Region {
+    Never,
+    Value,
+}
+
+// Prove the controlling type only for a small decimal int literal and a
+// closed set of primitive associations. No lookup, promotions or alias guesses.
+fn generic(request: &Request<'_, '_>, node: Node<'_>, child: Node<'_>) -> Option<Region> {
+    let file = request.file;
+    let args = operands(node);
+    let (control, arms) = args.split_first()?;
+    if *control == child || child.kind() == "_Generic" {
+        return Some(Region::Never);
+    }
+    let mut selected = None;
+    let mut fallback = None;
+    let mut proved = small_int(file, *control).is_some();
+    for pair in arms.chunks_exact(2) {
+        let (label, arm) = (pair[0], pair[1]);
+        if label == child && label.kind() == "type_descriptor" {
+            return Some(Region::Value);
+        }
+        if request.census.get(file.node_text(&label)).is_some() {
+            proved = false;
+        }
+        match file.node_text(&label) {
+            "int" if selected.is_none() => selected = Some(arm),
+            "default" if fallback.is_none() => fallback = Some(arm),
+            "char" | "float" | "double" | "long" | "short" | "unsigned" => (),
+            _ => proved = false,
+        }
+    }
+    if arms.chunks_exact(2).any(|pair| pair[1] == child) {
+        if proved && selected.or(fallback).is_some_and(|n| n != child) {
+            Some(Region::Never)
+        } else {
+            // The expression may be selected. Only independently proved value
+            // contributions can disappear here, regardless of the control type.
+            Some(Region::Value)
+        }
+    } else {
+        None
+    }
+}
+
+fn call(
+    request: &Request<'_, '_>,
+    node: Node<'_>,
+    child: Node<'_>,
+    leaf: Node<'_>,
+) -> Option<Region> {
+    let fun = node.child_by_field_name("function")?;
+    if fun.kind() != "identifier" {
+        return None;
+    }
+    match request.file.node_text(&fun) {
+        "noexcept" if request.file.language == Language::Cpp => Some(Region::Never),
+        "__alignof__" | "__alignof" | "_Alignof"
+            if operands(node.child_by_field_name("arguments")?).len() == 1 =>
+        {
+            Some(Region::Never)
+        }
+        "__builtin_constant_p"
+        | "__builtin_object_size"
+        | "__builtin_classify_type"
+        | "__builtin_types_compatible_p"
+        | "__builtin_assume" => Some(Region::Never),
+        "__builtin_choose_expr" => {
+            let args = operands(node.child_by_field_name("arguments")?);
+            let [condition, yes, no] = args.as_slice() else {
+                return None;
+            };
+            let selected = constant(request.file, *condition)?;
+            let inside =
+                |n: Node<'_>| declarations::contains(n, leaf.start_byte(), leaf.end_byte());
+            if child == fun || inside(*condition) || inside(if selected { *no } else { *yes }) {
+                Some(Region::Never)
+            } else if inside(if selected { *yes } else { *no }) {
+                Some(Region::Value)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+// The grammar accepts only type-descriptors here. GNU expression alignof of
+// a plain assignment has a complete type_identifier followed by ERROR(= integer).
+// Bound the entire recovery, including the real closing delimiter.
+fn alignof(request: &Request<'_, '_>, node: Node<'_>) -> bool {
+    let Some(keyword) = node.child(0) else {
+        return false;
+    };
+    if !matches!(keyword.kind(), "_Alignof" | "__alignof" | "__alignof__")
+        && !(keyword.kind() == "alignof" && request.file.language == Language::Cpp)
+    {
+        return false;
+    }
+    if request.census.get(keyword.kind()).is_some() {
+        return false;
+    }
+    if !node.has_error() {
+        return true;
+    }
+    let children: Vec<_> = node
+        .children(&mut node.walk())
+        .filter(|n| n.kind() != "comment")
+        .collect();
+    let [_, open, name, error, close] = children.as_slice() else {
+        return false;
+    };
+    let tokens: Vec<_> = error
+        .children(&mut error.walk())
+        .filter(|n| n.kind() != "comment")
+        .collect();
+    open.kind() == "("
+        && close.kind() == ")"
+        && !close.is_missing()
+        && name.kind() == "type_descriptor"
+        && !name.has_error()
+        && name.child_by_field_name("type").is_some_and(|ty| {
+            ty.kind() == "type_identifier" && ty.byte_range() == name.byte_range()
+        })
+        && error.is_error()
+        && matches!(tokens.as_slice(), [eq, value] if eq.kind()=="=" && value.kind()=="number_literal" && !value.has_error())
+}
+
+// S4b owns the whole operand. An enclosing independently proved S4a
+// region can still suppress its contents. Complex written operands retain
+// the full target bundle pinned by decisions 11.2 and 12.2.
+fn pinned_operand(request: &Request<'_, '_>, node: Node<'_>, child: Node<'_>) -> bool {
+    match node.kind() {
+        "sizeof_expression" => node.child_by_field_name("value") == Some(child),
+        "typeof_specifier" | "typeid_expression" => true,
+        "call_expression" => node.child_by_field_name("function").is_some_and(|name| {
+            matches!(
+                request.file.node_text(&name),
+                "typeof" | "__typeof" | "__typeof__" | "typeof_unqual" | "typeid"
+            )
+        }),
+        "assignment_expression" => {
+            node.child_by_field_name("left") == Some(child) && child.kind() != "identifier"
+        }
+        _ => false,
+    }
+}
+
+fn class_method(node: Node<'_>) -> bool {
+    if node.kind() != "function_definition" {
+        return false;
+    }
+    let mut parent = node.parent();
+    while let Some(n) = parent {
+        match n.kind() {
+            "field_declaration_list" => return true,
+            "template_declaration" => parent = n.parent(),
+            _ => return false,
+        }
+    }
+    false
+}
+
+fn rule(request: &Request<'_, '_>, span: &PathSpan) -> Option<&'static str> {
+    if !declarations::contains(request.owner, span.start_byte, span.end_byte) {
+        return None;
+    }
+    let leaf = request
+        .file
+        .tree
+        .root_node()
+        .descendant_for_byte_range(span.start_byte, span.end_byte)?;
+    let mut child = leaf;
+    let mut never = false;
+    let mut ordinary_regions = Vec::new();
+    for n in std::iter::successors(Some(leaf), |n| n.parent()) {
+        if request.file.language == Language::Cpp
+            && class_method(n)
+            && n.child_by_field_name("body") == Some(child)
+        {
+            break;
+        }
+        let syntax = match n.kind() {
+            "alignof_expression" if alignof(request, n) => Some(Region::Never),
+            _ if n.has_error() => None,
+            "noexcept" | "decltype" | "requires_expression" | "requires_clause"
+                if request.file.language == Language::Cpp =>
+            {
+                Some(Region::Never)
+            }
+            "attribute"
+                if request.file.language == Language::Cpp
+                    && n.child_by_field_name("prefix").is_none()
+                    && n.child_by_field_name("name").is_some_and(|name| {
+                        request.file.node_text(&name) == "assume"
+                            && request.census.get("assume").is_none()
+                    }) =>
+            {
+                Some(Region::Never)
+            }
+            "call_expression" => call(request, n, child, leaf),
+            "generic_expression" if request.census.get("_Generic").is_none() => {
+                generic(request, n, child)
+            }
+            "conditional_expression" => n
+                .child_by_field_name("condition")
+                .and_then(|c| constant(request.file, c))
+                .and_then(|truth| {
+                    n.child_by_field_name(if truth { "alternative" } else { "consequence" })
+                })
+                .filter(|arm| *arm == child)
+                .map(|_| Region::Never),
+            _ => None,
+        };
+        match syntax {
+            Some(Region::Never) => never = true,
+            Some(Region::Value) => ordinary_regions.push(n.id()),
+            None => (),
+        }
+        // A known invocation can substitute tokens into a different context.
+        // A proved outer never-evaluated operand still dominates its argument.
+        if pinned_operand(request, n, child)
+            || values::opaque_invocation(request, n)
+            || matches!(
+                n.kind(),
+                "decltype"
+                    | "noexcept"
+                    | "requires_expression"
+                    | "requires_clause"
+                    | "alignof_expression"
+                    | "generic_expression"
+            ) && n
+                .child(0)
+                .is_some_and(|token| request.census.get(request.file.node_text(&token)).is_some())
+        {
+            never = false;
+            ordinary_regions.clear();
+        }
+        child = n;
+    }
+    if never {
+        // A wide text fallback can straddle a separately evaluated method.
+        // Its geometry cannot authorize removal of the enclosed method body.
+        if request.file.language == Language::Cpp && crosses_body(leaf, span) {
+            return None;
+        }
+        return Some("never-evaluated");
+    }
+    if ordinary_regions.is_empty() {
+        return None;
+    }
+    let ordinary = if request.file.language == Language::C {
+        declarations::ordinary_value(request, leaf, span, &ordinary_regions)
+    } else {
+        cpp::ordinary_value(request, leaf, span, &ordinary_regions)
+    };
+    ordinary.then_some("evaluation-value")
+}
+
+fn crosses_body(node: Node<'_>, span: &PathSpan) -> bool {
+    if node.end_byte() <= span.start_byte || span.end_byte <= node.start_byte {
+        return false;
+    }
+    if class_method(node)
+        && node
+            .child_by_field_name("body")
+            .is_some_and(|b| b.start_byte() < span.end_byte && span.start_byte < b.end_byte())
+    {
+        return true;
+    }
+    let mut cursor = node.walk();
+    let found = node
+        .named_children(&mut cursor)
+        .any(|child| crosses_body(child, span));
+    found
+}
+
+pub(super) fn finish(
+    request: &Request<'_, '_>,
+    (mut spans, mut observation): (Vec<PathSpan>, AssignmentSpanObservation),
+    observe: bool,
+) -> (Vec<PathSpan>, AssignmentSpanObservation) {
+    let mut records = std::mem::take(&mut observation.emitted).into_iter();
+    spans.retain(|s| {
+        let suppression = rule(request, s);
+        if observe {
+            let mut record = records.next().expect("one observation per emitted span");
+            debug_assert_eq!(record.span, *s);
+            if let Some(rule) = suppression {
+                record.rule_id = rule;
+                record.disposition = "read-or-nonvariable";
+                observation.removed.push(record);
+            } else {
+                observation.emitted.push(record);
+            }
+        }
+        suppression.is_none()
+    });
+    debug_assert_eq!(records.len(), 0);
+    (spans, observation)
+}

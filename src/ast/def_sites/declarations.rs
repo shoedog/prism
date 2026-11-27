@@ -118,6 +118,23 @@ fn describe<'tree>(request: &Request<'_, '_>, node: Node<'tree>) -> Declaration<
     }
 }
 
+/// Apply the existing C declaration policy inside an evaluated association.
+pub(super) fn ordinary_value(
+    request: &Request<'_, '_>,
+    leaf: Node<'_>,
+    span: &PathSpan,
+    regions: &[usize],
+) -> bool {
+    let Some(node) = values::declaration(Some(leaf)) else {
+        return false;
+    };
+    let desc = describe(request, node);
+    !desc.unresolved
+        && !desc.allowed.contains(span)
+        && values::classify(request, Some(leaf), span, !node.has_error(), regions)
+            != values::Value::Protected
+}
+
 pub(super) fn collect(
     request: &Request<'_, '_>,
     observe: bool,
@@ -140,7 +157,7 @@ pub(super) fn collect(
             let desc = descriptions
                 .entry(node.id())
                 .or_insert_with(|| describe(request, node));
-            let value = values::classify(request, leaf, span, !node.has_error());
+            let value = values::classify(request, leaf, span, !node.has_error(), &[]);
             let protected = value == values::Value::Protected;
             keep = desc.unresolved || protected || desc.allowed.contains(span);
             if let Some(name) = desc.gain.filter(|_| value == values::Value::Ordinary) {

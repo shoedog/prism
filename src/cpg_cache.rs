@@ -343,7 +343,8 @@ mod stream;
 /// - v192: C++ declaration value reads leave the def-site set and an initialized attributed name gains its binding (#818 S2). This changes cached C++ DataFlow edges and labels, including forced-C++ headers.
 /// - v193: Java initialized declarators gain missing exact binding spans, changing DataFlow edges (#818 S3a).
 /// - v194: Java initializer values lose fabricated lvalue spans and their DataFlow edges (#818 S3b).
-const CACHE_VERSION: u32 = 194;
+/// - v195: suppress C/C++ definition origins in syntactically unevaluated contexts (#818 S4a).
+const CACHE_VERSION: u32 = 195;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -876,7 +877,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 194);
+        assert_eq!(super::CACHE_VERSION, 195);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

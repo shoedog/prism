@@ -1,0 +1,155 @@
+//! Span-local probes for conservative decisions. These use the production tree and census.
+use super::*;
+use crate::access_path::AccessPath;
+
+fn at(language: Language, source: &str, marker: &str) -> Option<&'static str> {
+    let file = ParsedFile::parse("probe", source, language).unwrap();
+    let census = CMacroCensus::of_file(&file);
+    let start_byte = source.find(marker).unwrap();
+    let target = PathSpan {
+        path: AccessPath::simple("o"),
+        line: source[..start_byte].lines().count().max(1),
+        start_byte,
+        end_byte: start_byte + 1,
+    };
+    rule(
+        &Request {
+            file: &file,
+            owner: file.tree.root_node(),
+            lines: &BTreeSet::from([target.line]),
+            route: AssignmentSpanRoute::Query,
+            census: &census,
+        },
+        &target,
+    )
+}
+
+#[test]
+fn xread_s4a_context_unproved_choose_and_ordinary_calls_keep_writes() {
+    for condition in ["0U", "01", "32768", "(1 + 1)", "a", "(2 < a)"] {
+        let source =
+            format!("int f(int o,int a){{return __builtin_choose_expr({condition},o=1,o=2);}}");
+        for marker in ["o=1", "o=2"] {
+            assert_eq!(
+                at(Language::C, &source, marker),
+                None,
+                "{condition} {marker}"
+            );
+        }
+    }
+    for (language, source) in [
+        (Language::C, "int f(int o){return noexcept(o=1);}"),
+        (
+            Language::Cpp,
+            "int f(int o){return ns::__builtin_constant_p(o=1);}",
+        ),
+        (
+            Language::Cpp,
+            "int f(int o){[[vendor::assume(o=1)]];return o;}",
+        ),
+        (
+            Language::C,
+            "#define __builtin_constant_p(x) (x)\nint f(int o){return __builtin_constant_p(o=1);}",
+        ),
+        (
+            Language::C,
+            "#define PICK(x) (x)\nint f(int o){return PICK(__builtin_constant_p(o=1));}",
+        ),
+        (
+            Language::C,
+            "typedef int T; int f(int o){return _Generic(0,T:0,default:(o=1));}",
+        ),
+        (Language::C, "int f(int o){return _Alignof(o=1 + );}"),
+    ] {
+        assert_eq!(at(language, source, "o=1"), None, "{source}");
+    }
+}
+
+#[test]
+fn xread_s4a_context_comments_selection_and_nested_method() {
+    for (comparison, truth) in [
+        ("2==2", true),
+        ("2!=2", false),
+        ("2<3", true),
+        ("2<=1", false),
+        ("3>2", true),
+        ("2>=3", false),
+        ("/*leading*/ (/*inside*/ 0)", false),
+    ] {
+        let source = format!("int f(int o){{return __builtin_choose_expr({comparison},o=1,o=2);}}");
+        assert_eq!(
+            at(Language::C, &source, if truth { "o=2" } else { "o=1" }),
+            Some("never-evaluated")
+        );
+        assert_eq!(
+            at(Language::C, &source, if truth { "o=1" } else { "o=2" }),
+            None
+        );
+    }
+    let generic = "int f(int o){return _Generic(/*lead*/ 0, /*label*/ int:(o=1), default:(o=2));}";
+    assert_eq!(at(Language::C, generic, "o=1"), None);
+    assert_eq!(at(Language::C, generic, "o=2"), Some("never-evaluated"));
+    let source = include_str!("../../../tests/xread_tools/s4a/contexts.cpp");
+    for (marker, expected) in [
+        ("k = 48", true),
+        ("v = 49", false),
+        ("v = 50", true),
+        ("k = 52", false),
+    ] {
+        assert_eq!(
+            at(Language::Cpp, source, marker),
+            expected.then_some("never-evaluated")
+        );
+    }
+}
+
+#[test]
+fn xread_s4a_context_whole_operand_boundaries() {
+    let typed = "int f(int o){return sizeof(decltype(o++));}";
+    assert_eq!(at(Language::Cpp, typed, "o++"), Some("never-evaluated"));
+    // A nested condition alone has no authority to split a retained operand.
+    let source =
+        "int f(int o,int *p){p[0 ? (o=1) : 0]=2; return __builtin_constant_p(p[0 ? (o=3) : 0]=2);}";
+    assert_eq!(at(Language::C, source, "o=1"), None);
+    assert_eq!(at(Language::C, source, "o=3"), Some("never-evaluated"));
+}
+
+#[test]
+fn xread_s4a_context_every_w032_emitter_reaches_the_final_filter() {
+    let source = include_str!("../../../tests/fixtures/dfg_xread/cpp/w32_noexcept_update.cpp");
+    let file = ParsedFile::parse("witness.cpp", source, Language::Cpp).unwrap();
+    let census = CMacroCensus::of_file(&file);
+    let lines = (1..=source.lines().count()).collect();
+    for owner in std::iter::once(file.tree.root_node()).chain(file.all_functions()) {
+        for route in [AssignmentSpanRoute::Query, AssignmentSpanRoute::Manual] {
+            let request = Request {
+                file: &file,
+                owner,
+                lines: &lines,
+                route,
+                census: &census,
+            };
+            let input = cpp::collect(&request, true);
+            let ids = |records: &[AssignmentSpanContribution]| {
+                records
+                    .iter()
+                    .filter(|c| c.span.start_byte == 60 && c.span.end_byte == 61)
+                    .map(|c| c.baseline_id.clone())
+                    .collect::<Vec<_>>()
+            };
+            let before = ids(&input.1.emitted);
+            assert!(!before.is_empty());
+            if route == AssignmentSpanRoute::Query {
+                assert_eq!(before.len(), 2);
+            }
+            let (_, observation) = finish(&request, input, true);
+            assert!(ids(&observation.emitted).is_empty());
+            let removed: Vec<_> = observation
+                .removed
+                .into_iter()
+                .filter(|r| r.rule_id == "never-evaluated")
+                .collect();
+            assert_eq!(ids(&removed), before);
+        }
+    }
+}

@@ -14,9 +14,9 @@ def staging(product_slice="S2"):
     completed = load_lock('completed_slices.json')['completed']
     route = load_lock('l2_routes.json')
     validate_routing(route, completed)
-    if product_slice not in ('S2', 'S3a', 'S3b'):
+    if product_slice not in ('S2', 'S3a', 'S3b', 'S4a'):
         raise ValueError('unknown staged product slice')
-    if 'S3b' in completed and product_slice in ('S2', 'S3a'):
+    if product_slice in completed:
         # Reconstruct the historical admission when replaying it after S3b.
         completed = completed[:completed.index(product_slice) + 1]
     completed = list(dict.fromkeys([*completed, 'S2', product_slice]))
@@ -28,6 +28,7 @@ def staging(product_slice="S2"):
             if positions:
                 route[kind][ident] = 'fixed' if all(allocation[i] in completed for i in positions) else 'main'
     route['rows'].update(dict.fromkeys(S3B_IDS, 'fixed' if 'S3b' in completed else 'main'))
+    route['rows']['W032'] = 'fixed' if 'S4a' in completed else 'main'
     route['anchors'] = {i: (route['rows'] | route['issues'])[i] for i in route['anchors']}
     validate_routing(route, completed)
     return route

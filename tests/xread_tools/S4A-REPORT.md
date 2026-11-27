@@ -1,0 +1,143 @@
+# S4a — C and C++ evaluation contexts
+
+**Candidate prepared, native acceptance pending.** The worktree is `fix/818-x-read-s4a` at `b6ff9c2173334dd718f861d541c06826d510d50e`. S4a is required before admission. The completed manifest ends at S3b. The review cap is two rounds. No review round was dispatched.
+
+**S071 needs an owner decision before L2 can close.** The S4a L1 row `c/s04_forms@1238` requires removal of the controlling `o++` definition. The frozen S071 L2 PIN requires an exact edge from that same definition on line 49 to the use on line 51. The S3b archive passes the current verifier. Removing only the two def-originating edges at 1238 gives `target edge mismatch`. The S4a route is `main`, so that failure is mandatory. This is an offline verifier control. Actual candidate edge bytes are pending. S071's route and historical assertion are intact. An owner-authorized migration would need to preserve the historical edge, prohibit the fabricated origin and verify the surviving parameter-to-use relationship on native output. [Control transcript](/private/tmp/xread-s4a/s071-control.txt)
+
+## Product
+
+`src/ast/def_sites/mod.rs` dispatches only C and C++ to `evaluation::finish` after the existing adapters finish discovery and replacement. One pass filters the final ordered multiset. On the observation path a removal carries the original owner, emitter, capture and ordinal. This covers independent query and manual captures, declaration and fallback emissions and represented binding-name gains. No later emitter runs on that collector path. C++ and C continue to use their own value and target policies through `cpp.rs`, `declarations.rs` and `values.rs`. Java and every legacy-language arm keep their existing dispatch.
+
+`evaluation.rs` distinguishes a never-evaluated operand from an evaluated association eligible for ordinary value classification. It checks census names, comments, parse errors, real closing delimiters and bounded GNU expression-alignof recovery. Its selected-arm proof accepts an unsuffixed small decimal int with unambiguous builtin labels. Choose conditions support portable small decimal literals and comparisons of two such literals. Unknown selectors retain possible writes in either arm. The nearest inline class-method body resets inherited state, including within a lambda. Inner suppression still applies. Decision 13 applies inside a proved region, including to asm outputs. The S4b whole-operand boundaries remain in force. The admitted `sizeof(decltype(o++))` spelling contains a type argument with its own unconditional `decltype` region.
+
+Cache v195 includes the version-history entry and all four numeric assertions. CLAUDE.md describes the C-family behavior. The only fixture-source amendment is W032's equal-width authored comment. The versioned W032 record binds both source hashes, historical tag/kill and candidate exact label, and the two byte-60 contributions plus the byte-79 removal. Original-main positions, `rows.jsonl`, span rows and golden edge bytes remain available.
+
+## Evidence and custody
+
+The frozen assignment list was checked against all 13 historical RED verdicts. W032 has two exact `o` definitions at 60 and one at 79 in both original-main root and function snapshots. The controller measures query/manual root and owner counts independently on the exact S3b base and the candidate. Extra positive controls require byte-identical multiplicities. A standalone update without a base def is a negative control only.
+
+The archive-derived S3b reference binds lock `9a998f1f229dfde6a9ac64c3e39afc4c22b8477cd207ba77365a9b1e72601f89`. It includes the two transition receipts, the Vitess/Cockroach Java profile summaries and 134 fixture edge digests. Its SHA-256 is `f304773082ddb1ed291cf22fe40b741b11b6017b96647601bc1db292974aa549`. Reproduce with `python3 tests/xread_tools/s4a_samples.py reference "$HOME/prism-evidence/x-read-818/tmp-mirror/closed-slices/xread-s3b/attempt-05" /private/tmp/xread-s4a/s3b-rebuilt.json` and byte-compare. The historical summary has pre-removal member digests for the S3b-changed Java groups. S4a checks surviving counts and the decision-22 gain inventory there, and measures exact base/candidate Java bytes in the fresh campaign. The C/C++ and other unchanged groups also check membership and eligibility fingerprints. The W032 rekey verifies both full sources and reconstructs the two census scopes. No new Java or C/C++ profile is needed for these checks.
+
+The prune observer visits the existing matrix inputs and records frozen and active Def/Use byte ranges, owner/pair membership and multiplicity for every key. The controller compares complete 204-key C and 376-key C++ inventories before applying any expectation change. It writes all changed and missing-pair rows to `prune-attribution.json`. No migration has been inferred from fixture spelling. If an actual origin disappears, retain that keyed base control and bind candidate no-origin and valid-use assertions to the observed geometry before proceeding. Other differences require attribution. Known/uncertain macros, including `c/p26...@102` and `c/w16...@79`, and whole-target controls remain in the 608-position gate.
+
+## Row ledger
+
+Each row below has a pending native base and candidate result. “RED” in the historical column is from the immutable original-main observation. For additional removal rows the controller must observe a real exact def on the base and zero covering defs on the candidate. An unexecuted addition earns no RED credit.
+
+| Frozen exact ID | Original main | Candidate obligation | Native pair |
+|---|---|---|---|
+| `c/s04_forms@1238` | RED | remove | pending |
+| `c/s04_forms@1434` | RED | remove | pending |
+| `c/t06_span@265-268` | RED | remove | pending |
+| `c/w03_generic_controlling_read@50-58` | RED | remove | pending |
+| `c/w03_generic_controlling_read@59` | RED | remove | pending |
+| `c/w03_generic_controlling_read@62-65` | RED | remove | pending |
+| `c/w03_generic_controlling_read@67-68` | RED | remove | pending |
+| `c/w03_generic_controlling_read@70-77` | RED | remove | pending |
+| `cpp/t07_forms@1056` | RED | remove | pending |
+| `cpp/t07_forms@1293` | RED | remove | pending |
+| `cpp/w32_noexcept_update@51-59` | RED | remove | pending |
+| `cpp/w32_noexcept_update@70-78` | RED | remove | pending |
+| `cpp/w32_noexcept_update@79-80` | RED | remove | pending |
+
+### Additional removals (33)
+
+| Exact ID | Witness | Expected | Native pair |
+|---|---|---|---|
+| `c/contexts@108` | `o = 11` | absent | pending |
+| `c/contexts@157` | `o = 12` | absent | pending |
+| `c/contexts@220` | `o = 14` | absent | pending |
+| `c/contexts@257` | `o = 15` | absent | pending |
+| `c/contexts@292` | `o = 16` | absent | pending |
+| `c/contexts@341` | `dead = 17` | absent | pending |
+| `c/contexts@352` | `o = 18` | absent | pending |
+| `c/contexts@401` | `o = 19` | absent | pending |
+| `c/contexts@458` | `o = 20` | absent | pending |
+| `c/contexts@535` | `tmp = 23` | absent | pending |
+| `c/contexts@545` | `o = 24` | absent | pending |
+| `c/contexts@681` | `name = 28` | absent | pending |
+| `c/contexts@692` | `o = 29` | absent | pending |
+| `c/contexts@734` | `gone = 30` | absent | pending |
+| `c/contexts@745` | `o = 31` | absent | pending |
+| `c/contexts@920` | `o = 35` | absent | pending |
+| `c/contexts@964` | `o = 36` | absent | pending |
+| `c/contexts@1003` | `o = 37` | absent | pending |
+| `cpp/contexts@38` | `o = 41` | absent | pending |
+| `cpp/contexts@80` | `o = 42` | absent | pending |
+| `cpp/contexts@127` | `o = 43` | absent | pending |
+| `cpp/contexts@153` | `o = 44` | absent | pending |
+| `cpp/contexts@186` | `o = 45` | absent | pending |
+| `cpp/contexts@211` | `o = 46` | absent | pending |
+| `cpp/contexts@252` | `o = 47` | absent | pending |
+| `cpp/contexts@282` | `k = 48` | absent | pending |
+| `cpp/contexts@348` | `v = 50` | absent | pending |
+| `cpp/contexts@488` | `o = 53` | absent | pending |
+| `c/contexts@1095` | `asm =r"(o)` | absent | pending |
+| `c/contexts@1104` | `asm +r"(u)` | absent | pending |
+| `cpp/w32_noexcept_update@60` | `noexcept(o = 2)` | absent | pending |
+| `c/contexts@1203` | `standalone o = 1` | absent | pending |
+| `cpp/contexts@615` | `standalone o = 1` | absent | pending |
+
+### Preservation and negative controls (15)
+
+| Exact ID | Witness | Expected | Native pair |
+|---|---|---|---|
+| `c/contexts@172` | `u = 13` | present | pending |
+| `c/contexts@468` | `u = 21` | present | pending |
+| `c/contexts@519` | `u = 22` | present | pending |
+| `c/contexts@606` | `u = 25` | present | pending |
+| `c/contexts@616` | `o = 26` | present | pending |
+| `c/contexts@656` | `u = 27` | present | pending |
+| `c/contexts@765` | `u = 32` | present | pending |
+| `c/contexts@804` | `u = 33` | present | pending |
+| `c/contexts@823` | `o = 34` | present | pending |
+| `cpp/contexts@324` | `v = 49` | present | pending |
+| `cpp/contexts@412` | `o = 51` | present | pending |
+| `cpp/contexts@434` | `k = 52` | present | pending |
+| `c/contexts@1031` | `asm =r"(o)` | either | pending |
+| `c/contexts@1040` | `asm +r"(u)` | either | pending |
+| `cpp/contexts@512` | `standalone noexcept(o++)` | control-absent | pending |
+
+## Controller execution
+
+Run from the assigned worktree with the supplied clean base at `/private/tmp/xread-s4a/base`. Each attempt creates a fresh directory. The checked-in script contains the exact guarded commands, Cargo flags, executable identities and stage inputs. The campaign stops on the first failing stage and keeps its evidence.
+
+```bash
+cd ~/code/prism-818-s4a
+export S4A_ATTEMPT=attempt-01
+bash tests/xread_tools/s4a/controller.sh campaign
+# After a passing campaign, refresh the release binary immediately before the pre-review quick gate.
+bash tests/xread_tools/s4a/controller.sh tier-quick
+```
+
+| Stage(s), in execution order | Expected evidence |
+|---|---|
+| custody, fmt, red | Clean base at the full SHA above, test-overlay SHA inventory, guarded `cargo fmt --all --check`. Two base AST tests fail behaviorally. Each discovery route reports exactly 13 frozen + 33 additional failing IDs and the 15 controls. Two ignored prune-inventory probes run explicitly. |
+| build-base, build, drivers | Separate locked/offline release builds, base and candidate observers, base intervention arm and candidate trace driver. |
+| positions, adapter | 608 positions (249 historical RED, 150 GREEN, 209 PIN). All 13 assigned rows and every addition pass both routes. Four focused lib tests and two integration tests pass. Remaining future REDs retain the staged obligations, including four decision-20 deferrals. |
+| alias-base, alias-candidate, alias, prune-inventory, prune | Both alias receipts equal the 112-row golden. Account for all 580 prune keys before inspecting any migration. Both native matrices and alias occurrence tests pass. |
+| hybrid-base, hybrid-candidate, lib, ast, lang_java, lang_cpp, lang_c, navigation, integration, prism-review, prism-mcp | All selected suites pass. Merged S3b reference totals include lib 3,980, AST 641, Java 23, C++ 38, C 100, navigation 283 and integration 1,617. Expect AST 643 and lib 3,984 on the Prism targets with these additions, plus two new ignored prune probes. Record actual passes, failures and skips for every target. |
+| consumers, parity, supplemental | Native consumer matrix, 14 fixture and five foreign-corpus parity controls, cache/downstream checks and deletion/gain/PIN interventions for C/C++/Java. |
+| capture-fixtures, capture, trace, population | 134 L2 fixtures and 13 corpus lanes. Complete owner and emitter reconciliation, exact-call parity, and zero Java/other-language deltas. |
+| lock, check-samples, transition, certify, replay | Seed 818, expected 892,767 pre-suppression occurrences across 147 lanes as derived from the archived S3b groups, gains and removals. Record actual changed counts, seed, family sample sizes, refusals and confidence bounds. Both transition receipts agree. Strict-only certificates, full arm replay and zero unexplained changes. |
+| l2 | Recheck all 134 S3b control edge multisets. Check 32 frozen anchors and nine issue effects. Keep original-main 134/335 historical goldens/rows. Check the W032 historical Killed → candidate Exact pair, the exact W032 removal multiplicities and every other staged anchor, including S071. |
+| l3 | redis, leveldb, leveldb_hpp_only, googletest, guava, vitess_java, cockroach_java, excalidraw-ts, excalidraw-js, ripgrep, caddy, black, cpython. Zero Java and foreign-lane changes, complete replay and exact-call parity. Disclose every changed C/C++ occurrence by mechanism and owner. |
+| wrong-designs, python, tier | 14/14 wrong designs rejected as specified. Full Python selection with both Java helper variables and the span probe. The merged S3b reference had 2,085 passes and 30 skips without a profile driver. S4a adds eight Python cases. Tier-A matrix-only target 178/178 after its immediate rebuild. |
+
+The wrapper uses `~/prism-evidence/tools/memguard.sh 8` for ordinary native work and `14` for population, lock/custody, sample checks, certification, cpython and guava trace/replay. Guava replay peaked at 9.4 GB in S3b. The individual stage entry points use the same guards as the campaign. Example full Python command, with the controller's two scratch-directory options:
+
+```bash
+R=/private/tmp/xread-s4a/$S4A_ATTEMPT
+~/prism-evidence/tools/memguard.sh 8 env TMPDIR=/tmp PYTHONDONTWRITEBYTECODE=1 \
+  XREAD_S0E_JAVA="$HOME/prism-evidence/x-read-818-tools/truth_java_strict" \
+  XREAD_TRUTH_JAVA="$HOME/prism-evidence/x-read-818-tools/truth_java_strict" \
+  XREAD_SPAN_PROBE=/tmp/xread-labeller/span_probe \
+  python3 -m pytest -q --tb=short tests/xread_tools tests/fixtures/dfg_xread \
+  --basetemp="$R/pytest" -o cache_dir="$R/pytest-cache"
+```
+
+## Size and open gates
+
+Production growth is **386 weighted lines** against the 450-line budget. `evaluation.rs` accounts for 334, `cpp.rs` +19, `declarations.rs` +15.5, `values.rs` +16, dispatch +1 and cache history +0.5. The existing cache module is 1,547 weighted lines and received its required version increment and history entry. Test/data sizes and the local verification record are in [VERIFICATION.md](s4a/VERIFICATION.md).
+
+Open issues carried from S3b include #842 (C++ reference twins), #828 and #840. S3b also records #945, #965, #875, #922, the S7 Java oracle recheck and 1,984 decision-22 gains. Source inspection and Clang syntax checks do not certify native position, consumer, corpus or cache behavior. Full workspace tests, current-main integration, admission and pre-merge verification remain pending. This worktree has no new commit.
