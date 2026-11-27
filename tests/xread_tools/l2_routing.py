@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from fixture_root import fixture_root
 from s0b_locks import load_lock
-from s1a_l2_effects import check_rows, load_effects
+from s1a_l2_effects import S3B_IDS, check_rows, decision_number, load_effects
 
 
 def load_routing(path):
@@ -15,7 +15,7 @@ def load_routing(path):
 
 def validate_routing(route, completed):
     data = fixture_root()
-    effects = load_effects(data)
+    effects = load_effects(data, completed=completed)
     allocation = load_lock('slice_allocation.json')['allocations']
     owners = load_lock('l2_allocation.json')
     if 'DEFERRED-818-REF' in completed: raise ValueError('decision 20 deferred positions cannot be admitted as a slice')
@@ -23,11 +23,12 @@ def validate_routing(route, completed):
     for key, filename in [('rows', 'rows.jsonl'), ('spans', 'span_rows.jsonl'), ('issues', 'anchors_issue.jsonl')]:
         rows = list(map(json.loads, (data / filename).read_text().splitlines()))
         if key == 'rows':
-            check_rows(rows, effects)
-            expected = 'fixed' if 'S1a' in completed else 'main'
+            rows = check_rows(rows, effects, published=True)
             for rid in effects:
+                slice_name = 'S3b' if rid in S3B_IDS else 'S1a'
+                expected = 'fixed' if slice_name in completed else 'main'
                 if route[key].get(rid) != expected:
-                    raise ValueError(f'{rid}: decision 19 requires {expected} routing')
+                    raise ValueError(f'{rid}: decision {decision_number(rid)} requires {expected} routing')
         ids = {r['id'] for r in rows}
         if set(route[key]) != ids or not set(route[key].values()) <= {'main', 'fixed'}:
             raise ValueError(f'incomplete or invalid {key} routing')

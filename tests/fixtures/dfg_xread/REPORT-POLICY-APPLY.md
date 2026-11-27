@@ -321,3 +321,7 @@ completed-slice manifest; historical main controls are explicitly ignored. S0b a
 root/owner contribution PIN identity and binding-path checks. Both L2 scripts are required
 to execute all 41 anchors. No new Rust or binary-backed L2 success is asserted here;
 see `tests/xread_tools/S0B-REPORT.md` for current receipts, provenance and controller commands.
+
+## 2026-11-25 S3b staging amendment
+
+The S3b candidate applies the existing policy to 53 Java removals. The positions verifier retains historical main evidence, the 16 S3a gains and all Java PIN and GREEN obligations. All nine issue-effect anchors now require their fixed state in the S3b campaign. Native acceptance remains pending in `tests/xread_tools/S3B-REPORT.md`.

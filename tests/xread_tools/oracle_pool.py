@@ -19,7 +19,8 @@ def invalid_receipt(error):
 def inspect_file(lane, file, coverage, classify, coverage_row):
     import frame_labeller
     try:
-        return frame_labeller.inspect(lane, file, coverage, classify, coverage_row=coverage_row)
+        from java_inspection import bind
+        return bind(frame_labeller.inspect(lane, file, coverage, classify, coverage_row=coverage_row), lane, file, classify)
     except (ValueError, OSError, KeyError) as error:
         return invalid_receipt(error)
 

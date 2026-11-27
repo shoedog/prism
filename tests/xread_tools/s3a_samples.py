@@ -12,7 +12,6 @@ from corpus_manifest import configuration, digest, write_new
 from oracle_cache import JAVA_HELPER
 from sample_lock_guard import check_digest, spooled_lock
 import s3a.oracle_refused_gains as decision
-from stream_json import events
 from stream_layers import file_hash
 
 S2 = 'edecc109d71081e3b3ce646d375ba08adb06061e06acd2bbecb2ebd314661fd5'
@@ -62,16 +61,14 @@ class Inventory:
 def certified(campaign, lane, pin):
     folder = campaign/'evidence'/lane
     path = folder/'certificates.json'
-    replay = read(folder/'replay.json')
-    require(replay['accepted'] and replay['certificates_sha256'] == file_hash(path), 'invalid historical replay')
-    accepted = False
-    for field, kind, value in events(path):
-        if field == 'ledger' and kind == 'item':
-            require(value['sample_id'] == pin and value['key']['lane'] == lane, 'wrong historical draw')
-            yield value
-        if field == 'accepted':
-            accepted = value
-    require(accepted, 'unaccepted historical certificate')
+    replay = decision.read_metadata(folder/'replay.json')
+    require(replay.get('accepted') is True and not replay.get('control_only')
+            and replay['certificates_sha256'] == file_hash(path), 'invalid historical replay')
+    header = {}
+    for row in decision.certificate_rows(path, header):
+        require(row['sample_id'] == pin and row['key']['lane'] == lane, 'wrong historical draw')
+        yield row
+    require(header.get('accepted') is True and not header.get('control_only'), 'unaccepted historical certificate')
 
 
 def census_key(campaign, lane):

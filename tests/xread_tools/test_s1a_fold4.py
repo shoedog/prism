@@ -204,17 +204,25 @@ def test_historical_refresh_and_ledger(campaign, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize('fault',[None,'unknown','rejected','control'])
-def test_distribution_stream_round_trip(campaign,tmp_path,fault):
+def test_distribution_stream_round_trip(tmp_path,fault):
     from evidence_population import distribute
     from stream_layers import file_hash
-    doc=certify(campaign)
+    from test_s0e import inputs
+    # This streaming control deliberately rekeys rows after certification.
+    # Use the historical C contract. Java now requires independently locked keys.
+    _,lane,coverage,rows,_=inputs(tmp_path)
+    frozen=copy.deepcopy(rows[0])
+    frozen['after']=frozen['before']=dict(frozen['before'],duplicate=1)
+    frozen['product']='PIN'
+    lock=c.prepare(rows+[frozen],[lane],{'test':coverage},818)
+    doc=c.certify(lock,[lane],{'test':coverage},lock['sha256'])
     # Interleaved lane rows and an empty lane exercise append order and empty arrays.
     doc['ledger'][1]['key']=dict(doc['ledger'][1]['key'],lane='another')
     if fault=='unknown': doc['ledger'][-1]['key']=dict(doc['ledger'][-1]['key'],lane='missing')
     if fault=='rejected': doc['accepted']=False
     if fault=='control': doc['control_only']=True
     cert,pop,out=tmp_path/'cert',tmp_path/'pop',tmp_path/'out'
-    names=['java','another','empty']
+    names=['test','another','empty']
     write_new(cert,doc)
     write_new(pop,dict(lanes=names))
     if fault:

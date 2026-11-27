@@ -7,7 +7,8 @@ from pathlib import Path
 import hashlib
 import tempfile
 from corpus_manifest import KEY, digest
-from s3a.oracle_refused_gains import verified_lane
+from reader_custody import check_inventory
+from s3a.oracle_refused_gains import read_certificate, verified_lane
 from stream_json import array_items
 from ledger_view import encoded
 from ledger_writer import sidecar, staged_writer, write_owner_row
@@ -124,7 +125,18 @@ def compare(base,candidate,arm,certificates,attributions,fixture=False,*,active_
         return summary
 
 
-def compare_records(base,candidate,arm,certificates,attributions,fixture=False,*,active_sample=None,sensitivity_control=False,emit,disclosed_ids=None):
+def compare_records(base,candidate,arm,certificates,attributions,fixture=False,*,active_sample=None,sensitivity_control=False,emit):
+    disclosed_ids = verified_lane(certificates, base['identity'].get('lane'), active_sample,
+                                  sensitivity_control=sensitivity_control)
+    if active_sample is not None:
+        for observation in (base, candidate, arm):
+            check_inventory(observation['files'], base['identity']['lane'], active_sample)
+    return compare_verified_records(base, candidate, arm, certificates, attributions, fixture,
+                                    disclosed_ids=disclosed_ids, bind_inventory=bool(certificates['ledger']) or active_sample is not None,
+                                    sensitivity_control=sensitivity_control, emit=emit)
+
+
+def compare_verified_records(base,candidate,arm,certificates,attributions,fixture,*,disclosed_ids,bind_inventory,sensitivity_control,emit):
     require(sensitivity_control or not certificates.get('control_only'),'control-only evidence cannot authorize production acceptance')
     require(base['identity']==candidate['identity']==arm['identity'],'mode/frame/driver/scope mismatch')
     require(base['identity']['scope'] in (('l2-fixture',) if fixture else ('whole-repository','whole-family','forced-selection')),'per-file run is not whole-repo transport')
@@ -143,12 +155,11 @@ def compare_records(base,candidate,arm,certificates,attributions,fixture=False,*
     require(all(b[k]['semantic']==c[k]['semantic']==a[k]['semantic'] for k in b),'unaccounted semantic-input change')
     require([{k:v for k,v in f.items() if k not in ('owners','owner')} for f in base['files']]==
             [{k:v for k,v in f.items() if k not in ('owners','owner')} for f in candidate['files']],'file/census identity mismatch')
-    require(certificates['accepted'],'unaccepted certificates')
+    require(certificates['accepted'] is True,'unaccepted certificates')
     certs=unique(certificates['ledger'],lambda r:r['certificate_id'])
-    if disclosed_ids is None:
-        disclosed_ids = verified_lane(certificates, base['identity'].get('lane'), active_sample)
-    if certs:
+    if bind_inventory:
         bind_base(list(certs.values()),[f for f in base['files'] if f['owners'] is not None])
+    if certs:
         policy_version=comparison_authority();l1=l1_evidence()
     # Normalize contribution metadata, retaining each duplicate via Counter.
     def span(s): return {k:s[k] for k in ('start','end','line','path')}
@@ -207,7 +218,9 @@ def compare_records(base,candidate,arm,certificates,attributions,fixture=False,*
 
 
 def disclosure_metadata(result):
-    return {k: result[k] for k in ('disclosed', 'sample_id')} if 'disclosed' in result else {}
+    if 'contract' in result:
+        return {k: result[k] for k in ('contract','sample_id','oracle_identity','accepted','disclosed','control_only') if k in result}
+    return {'control_only': True} if result.get('control_only') else {}
 
 
 def main():
@@ -215,5 +228,5 @@ def main():
     for flag in ('base','candidate','arm','out'):p.add_argument('--'+flag,type=Path,required=True)
     for flag in ('certificates','attributions'):p.add_argument('--'+flag,type=Path)
     p.add_argument('--lock-sha256')
-    a=p.parse_args(); compare_write(load(a.base),load(a.candidate),load(a.arm),read(a.certificates) if a.certificates else dict(accepted=True,ledger=[]),array_items(a.attributions) if a.attributions else [],a.out,active_sample=a.lock_sha256)
+    a=p.parse_args(); compare_write(load(a.base),load(a.candidate),load(a.arm),read_certificate(a.certificates) if a.certificates else dict(accepted=True,ledger=[]),array_items(a.attributions) if a.attributions else [],a.out,active_sample=a.lock_sha256)
 if __name__=='__main__':main()

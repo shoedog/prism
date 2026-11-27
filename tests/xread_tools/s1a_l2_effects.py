@@ -1,26 +1,40 @@
-"""Decision 19 releases three L2 PINs for the specified S1a RHS removals."""
+"""Generate and verify the L2 effects authorized by decisions 19 and 25."""
 import hashlib
+import json
 from collections import Counter
+from pathlib import Path
 from s0b_locks import validate_lock
 
 DECISION = 's1a_l2_decision19.v1.json'
+S3B_IDS = frozenset({'S178', 'S179'})
 
 
-def load_effects(root, *, subset_ids=None):
-    path = root / DECISION
+def decision_number(rid):
+    return 25 if rid in S3B_IDS else 19
+
+
+def load_decision(root, number, filename, ids, subset_ids):
+    path = root / filename
     if not path.is_file():
         # Isolated synthetic inventories can exercise unrelated rows without the decision.
-        if subset_ids is not None and subset_ids.isdisjoint({'S066', 'W015', 'W015B'}):
+        if subset_ids is not None and subset_ids.isdisjoint(ids):
             return {}
-        raise ValueError(f'missing decision 19: {path}')
-    entries = validate_lock(DECISION, path.read_bytes())['rows']
+        raise ValueError(f'missing decision {number}: {path}')
+    entries = validate_lock(filename, path.read_bytes())['rows']
     for rid, entry in entries.items():
         if subset_ids is not None and rid not in subset_ids:
             continue
         row = entry['annotation']
-        source = (root / row['lang'] / (row['case'] + '.c')).read_bytes()
+        source = (root / row['lang'] / f"{row['case']}.{row['lang']}").read_bytes()
         if hashlib.sha256(source).hexdigest() != entry['source_sha256']:
-            raise ValueError(f'{rid}: decision 19 fixture bytes changed')
+            raise ValueError(f'{rid}: decision {number} fixture bytes changed')
+    return entries
+
+
+def load_effects(root, *, completed=(), subset_ids=None):
+    entries = load_decision(root, 19, DECISION, {'S066', 'W015', 'W015B'}, subset_ids)
+    if 'S3b' in completed:
+        entries.update(load_decision(root, 25, 's3b_l2_decision25.v1.json', S3B_IDS, subset_ids))
     return entries
 
 
@@ -30,41 +44,63 @@ def fixed_row(entry):
     return dict(row, tag='EFFECT', kind='control', historical_control=historical, **entry['fixed'])
 
 
-def check_rows(rows, entries, *, authored=False, complete=True):
+def check_rows(rows, entries, *, authored=False, published=False, complete=True):
+    """Validate generated rows, or check and project original PINs into the requested slice."""
+    result = []
     seen = set()
     for row in rows:
         rid = row['id']
         if rid not in entries:
             if row['tag'] == 'EFFECT' or 'historical_control' in row:
-                raise ValueError(f'{rid}: unapproved decision 19 effect')
+                raise ValueError(f'{rid}: unapproved decision {decision_number(rid)} effect')
+            result.append(row)
             continue
-        expected = entries[rid]['annotation'] if authored else fixed_row(entries[rid])
+        fixed = fixed_row(entries[rid])
+        number = decision_number(rid)
+        # Decision 19 is already published; decision 25 is staged over two published PINs.
+        staged_pin = published and rid in S3B_IDS and row['tag'] == 'PIN'
+        expected = entries[rid]['annotation'] if authored or staged_pin else fixed
         if row != expected or rid in seen:
-            raise ValueError(f'{rid}: decision 19 row mismatch')
+            raise ValueError(f'{rid}: decision {number} row mismatch')
         seen.add(rid)
+        result.append(fixed)
     if complete and seen != entries.keys():
-        raise ValueError(f'missing decision 19 rows: {sorted(entries.keys() - seen)}')
+        missing = sorted(entries.keys() - seen)
+        raise ValueError(f'missing decision {decision_number(missing[0])} rows: {missing}')
+    return result
 
 
 def check_removals(entry, base, candidate, *, already_fixed=False):
     """Bind the observed multiset delta within the named function, excluding its file root."""
     row = entry['annotation']
+    number = decision_number(row['id'])
+    filename = f"{row['case']}.{row.get('lang', 'c')}"
 
     def spans(doc):
-        owners = [o for f in doc['files'] if f['path'] == row['case'] + '.c'
+        owners = [o for f in doc['files'] if f['path'] == filename
                   and f['sha256'] == entry['source_sha256'] for o in f['owners']
                   if not o['root'] and o['owner'][-1] == row['owner']]
         if len(owners) != 1:
-            raise ValueError(f"{row['id']}: decision 19 owner mismatch")
-        return Counter((s['start'], s['end'], s['path'], s['text'], s['line']) for s in owners[0]['spans'])
+            raise ValueError(f"{row['id']}: decision {number} owner mismatch")
+        return owners[0]['owner'], Counter((s['start'], s['end'], s['path'], s['line'], s['text']) for s in owners[0]['spans'])
 
-    before, after = spans(base), spans(candidate)
+    owner, before = spans(base)
+    after_owner, after = spans(candidate)
     dropped = before - after
     name = row['path']
+    if number == 25 and not already_fixed:
+        # These methods also lose unrelated S3b spans (e.g. src on line 8).
+        # Check the full owner delta before checking the decision's RHS multiplicity.
+        inventory = json.loads((Path(__file__).parent / 's3b/java-fixture-removals.json').read_text())
+        key = ':'.join(map(str, owner[:3]))
+        approved = Counter(tuple(span) for k, span in inventory['java/' + row['case']] if k == key)
+        if dropped != approved:
+            raise ValueError(f"{row['id']}: decision 25 owner removal inventory mismatch")
+        dropped = Counter({span: n for span, n in dropped.items() if span[2] == name})
     expected = Counter((b, b + len(name), name, name) for b in entry['rhs_removal_bytes'])
-    actual = Counter(span[:4] for span in dropped.elements())
+    actual = Counter((s, e, path, text) for s, e, path, line, text in dropped.elements())
     surviving_rhs = any(span[0] in entry['rhs_removal_bytes'] for span in after)
     if already_fixed:
-        expected.clear()  # The S1a base already removed these RHS definitions.
-    if after - before or surviving_rhs or actual != expected:
-        raise ValueError(f"{row['id']}: decision 19 owner RHS removal mismatch")
+        expected.clear()  # An admitted base has already removed these RHS definitions.
+    if (number == 25 and owner != after_owner) or after - before or surviving_rhs or actual != expected:
+        raise ValueError(f"{row['id']}: decision {number} owner RHS removal mismatch")

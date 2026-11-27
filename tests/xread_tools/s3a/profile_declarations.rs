@@ -1,12 +1,27 @@
-//! Grammar facts for each declarator, independent of the observed gains.
+//! Grammar facts for Java declarations and writes, independent of observed spans.
+use prism::access_path::AccessPath;
 use prism::ast::ParsedFile;
 use serde_json::{json, Value};
+use tree_sitter::Node;
 
-pub(super) fn declarations(p: &ParsedFile, spelling_end: usize) -> Vec<Value> {
+pub(super) fn inventory(p: &ParsedFile, spelling_end: usize) -> (Vec<Value>, Vec<Value>) {
     let mut declarations = Vec::new();
+    let mut writes = Vec::new();
     let mut stack = vec![p.tree.root_node()];
     while let Some(node) = stack.pop() {
         stack.extend(node.named_children(&mut node.walk()));
+        let target = match node.kind() {
+            "assignment_expression" => node.child_by_field_name("left"),
+            "update_expression" => node
+                .named_children(&mut node.walk())
+                .find(|n| !n.is_extra()),
+            _ => None,
+        };
+        if let Some(target) = target {
+            // JSON null records a target whose storage cannot be resolved.
+            let path = storage_spelling(p, target).map(|s| AccessPath::from_expr(&s).to_string());
+            writes.push(json!([target.start_byte(), target.end_byte(), path]));
+        }
         if node.kind() != "variable_declarator" {
             continue;
         }
@@ -35,5 +50,37 @@ pub(super) fn declarations(p: &ParsedFile, spelling_end: usize) -> Vec<Value> {
             "name":name.map(|n| json!([n.start_byte(),n.end_byte(),p.node_text(&n)]))
         }));
     }
-    declarations
+    (declarations, writes)
+}
+
+// Reconstruct the target spelling from syntax, omitting trivia and all index
+// expressions before applying the public access-path normalization.
+fn storage_spelling(p: &ParsedFile, node: Node<'_>) -> Option<String> {
+    match node.kind() {
+        "identifier" | "this" | "super" => Some(p.node_text(&node).to_owned()),
+        "parenthesized_expression" => storage_spelling(
+            p,
+            node.named_children(&mut node.walk())
+                .find(|n| !n.is_extra())?,
+        ),
+        "array_access" => Some(format!(
+            "{}[]",
+            storage_spelling(p, node.child_by_field_name("array")?)?
+        )),
+        "field_access" => {
+            let field = node.child_by_field_name("field")?;
+            let object = node.child_by_field_name("object")?;
+            let mut spelling = storage_spelling(p, object)?;
+            if node
+                .named_children(&mut node.walk())
+                .any(|n| n.kind() == "super" && n != object)
+            {
+                spelling.push_str(".super");
+            }
+            spelling.push('.');
+            spelling.push_str(p.node_text(&field));
+            Some(spelling)
+        }
+        _ => None,
+    }
 }

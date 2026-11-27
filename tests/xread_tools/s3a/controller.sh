@@ -39,6 +39,19 @@ fi
 test -d "$TMPDIR"
 test "$(git -C "$B" rev-parse --show-toplevel)" = "$B"
 test "$(git -C "$B" rev-parse HEAD)" = "$revision"
+unset XREAD_READER_INDEX XREAD_READER_SHA256 XREAD_STRICT_PROOFS XREAD_STRICT_PROOFS_SHA256
+proofs() {
+    export XREAD_STRICT_PROOFS="$R/strict-proofs.json"
+    XREAD_STRICT_PROOFS_SHA256=$(cat "$R/strict-proofs.sha256")
+    export XREAD_STRICT_PROOFS_SHA256
+}
+case "${1:-}" in
+    certify|replay|l2|l3|profile)
+        export XREAD_READER_INDEX="$R/reader-custody/index.json"
+        XREAD_READER_SHA256=$(cat "$R/reader-index.sha256")
+        export XREAD_READER_SHA256
+        if [[ "$1" != certify ]]; then proofs; fi ;;
+esac
 case "${1:-}" in
 custody)
     test -z "$(git -C "$B" status --porcelain)"
@@ -134,6 +147,7 @@ population) large python3 "$T/evidence_population.py" prepare --product-slice S3
 lock)
     large python3 "$T/certify_families.py" lock --frame "$P/frame.json" --coverage "$P/coverage" --base "$P/base.jsonl" --candidate "$P/occurrences.json" --seed 818 --jobs 5 --oracle-cache "$R/cache" --out "$R/sample-lock.json"
     large python3 "$T/certify_families.py" custody --samples "$R/sample-lock.json" --out "$R/lock.sha256"
+    large python3 "$T/reader_custody.py" "$R/sample-lock.json" "$(cat "$R/lock.sha256")" "$R/reader-custody" decision-22 --frame "$P/frame.json" --base "$P/base.jsonl" > "$R/reader-index.sha256"
     ;;
 check-samples) large python3 "$T/s3a_samples.py" check "$R/sample-equality.json" --campaign "$R" ;;
 transition)
@@ -144,7 +158,8 @@ transition)
 certify)
     draw=(--samples "$R/sample-lock.json" --lock-sha256 "$(cat "$R/lock.sha256")")
     large python3 "$T/certify_families.py" refresh "${draw[@]}" --out "$R/labellability.json"
-    large python3 "$T/certify_families.py" certify --disclosed-gains "$T/s3a/oracle_refused_gains.json" --frame "$P/frame.json" --coverage "$P/coverage" --base "$P/base.jsonl" "${draw[@]}" --jobs 5 --oracle-cache "$R/cache" --out "$R/certificates-all.json"
+    large python3 "$T/certify_families.py" certify --proof-index "$R/strict-proofs.json" --disclosed-gains "$T/s3a/oracle_refused_gains.json" --frame "$P/frame.json" --coverage "$P/coverage" --base "$P/base.jsonl" "${draw[@]}" --jobs 5 --oracle-cache "$R/cache" --out "$R/certificates-all.json"
+    proofs
     large python3 "$T/evidence_population.py" distribute --lock-sha256 "$(cat "$R/lock.sha256")" --population "$P/population.json" --certificates "$R/certificates-all.json" --out "$R/evidence"
     ;;
 l2) run python3 "$T/run_layers.py" l2 --lock-sha256 "$(cat "$R/lock.sha256")" --product-slice S3a --observations "$R/replays" --evidence "$R/evidence" --out "$R/l2" ;;

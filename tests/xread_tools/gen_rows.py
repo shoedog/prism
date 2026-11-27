@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from fixture_root import fixture_root
-from s1a_l2_effects import check_rows, fixed_row, load_effects
+from s1a_l2_effects import check_rows, load_effects
 
 HERE = fixture_root()
 MARK = re.compile(r'@(\w+):(O|D|X|N|R|K|U)(?=\s|:|$)')
@@ -70,7 +70,7 @@ def apply_anchors(rows):
         row['anchor'] = True
     return rows
 
-def generate(probe=None):
+def generate(probe=None, *, completed=()):
     rows = []
     for lang, ext in [('c', 'c'), ('cpp', 'cpp'), ('java', 'java')]:
         for fixture in sorted((HERE / lang).glob('*.' + ext)):
@@ -165,16 +165,21 @@ def generate(probe=None):
                     rows.append({'lang': lang, 'case': fixture.stem, 'id': rid, 'tag': tag, 'kind': kind, 'path': rec['path'], 'def': rec['def'], 'use_line': line_no, 'expect': label, 'kill_line': rec.get('kill_line'), 'xread': rec['xread'], 'reads': rec['reads'], 'owner': rec['owner'], 'why': why, **({'main': main_label} if main_label else {})})
     rows = apply_anchors(rows)
     complete = (HERE / 'anchors.json').exists()
-    entries = load_effects(HERE, subset_ids=None if complete else {r['id'] for r in rows})
-    check_rows(rows, entries, authored=True, complete=complete)
-    return [fixed_row(entries[r['id']]) if r['id'] in entries else r for r in rows]
+    entries = load_effects(HERE, completed=completed, subset_ids=None if complete else {r['id'] for r in rows})
+    return check_rows(rows, entries, authored=True, complete=complete)
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--probe', default=os.environ.get('XREAD_SPAN_PROBE'), help='compiled span_probe.rs (default: $XREAD_SPAN_PROBE)')
+    parser.add_argument('--stage-s3b', action='store_true', help='emit S3b rows on stdout, preserving the published inventory')
     try:
-        rows = generate(parser.parse_args().probe)
-        (HERE / 'rows.jsonl').write_text(''.join(json.dumps(row, separators=(',', ':')) + '\n' for row in rows))
-        print(f'{len(rows)} rows')
+        args = parser.parse_args()
+        rows = generate(args.probe, completed=('S3b',) if args.stage_s3b else ())
+        encoded = ''.join(json.dumps(row, separators=(',', ':')) + '\n' for row in rows)
+        if args.stage_s3b:
+            sys.stdout.write(encoded)
+        else:
+            (HERE / 'rows.jsonl').write_text(encoded)
+            print(f'{len(rows)} rows')
     except ValueError as exc:
         sys.exit(str(exc))

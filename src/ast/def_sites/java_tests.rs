@@ -1,5 +1,27 @@
 use super::*;
 
+fn assert_conservation(result: &AssignmentSpanObservation, legacy: &[AssignmentSpanContribution]) {
+    let mut original = result
+        .iter()
+        .filter(|c| c.rule_id == "legacy")
+        .cloned()
+        .collect::<Vec<_>>();
+    for removed in &result.removed {
+        assert_eq!(
+            (removed.rule_id, removed.disposition),
+            ("java-value", "read-or-nonvariable")
+        );
+        let mut c = removed.clone();
+        c.rule_id = "legacy";
+        c.disposition = "legacy-retained";
+        original.push(c);
+    }
+    let mut expected = legacy.to_vec();
+    original.sort_by_key(|c| c.baseline_id.clone());
+    expected.sort_by_key(|c| c.baseline_id.clone());
+    assert_eq!(original, expected);
+}
+
 fn observations(source: &str, lines: &BTreeSet<usize>, expected: &[&str]) {
     let p = ParsedFile::parse("T.java", source, Language::Java).unwrap();
     let census = CMacroCensus::of_file(&p);
@@ -13,9 +35,8 @@ fn observations(source: &str, lines: &BTreeSet<usize>, expected: &[&str]) {
         };
         let (_, legacy) = legacy::collect(&request, DefSiteDispatch::Java, true);
         let (spans, result) = collect(request, true);
-        assert!(result.removed.is_empty());
-        let retained: Vec<_> = result.iter().filter(|c| c.rule_id == "legacy").collect();
-        assert_eq!(retained, legacy.iter().collect::<Vec<_>>());
+
+        assert_conservation(&result, &legacy);
         let gains: Vec<_> = result
             .iter()
             .filter(|c| c.rule_id == "declaration")
@@ -32,7 +53,10 @@ fn observations(source: &str, lines: &BTreeSet<usize>, expected: &[&str]) {
                 .collect::<Vec<_>>(),
             expected
         );
-        assert_eq!(spans.len(), legacy.len() + gains.len());
+        assert_eq!(
+            spans.len(),
+            legacy.len() + gains.len() - result.removed.len()
+        );
     }
 }
 
@@ -62,7 +86,7 @@ fn xread_s3a_later_call_has_no_return_destination() {
 }
 
 #[test]
-fn xread_s3a_all_legacy_records_survive_in_each_owner_and_route() {
+fn xread_s3b_reconciles_all_legacy_records_in_each_owner_and_route() {
     let fixtures =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/dfg_xread/java");
     let mut files = BTreeSet::new();
@@ -91,19 +115,7 @@ fn xread_s3a_all_legacy_records_survive_in_each_owner_and_route() {
                 };
                 let (_, old) = legacy::collect(&request, DefSiteDispatch::Java, true);
                 let (spans, new) = collect(request, true);
-                assert!(new.removed.is_empty());
-                let retained: Vec<_> = new
-                    .iter()
-                    .filter(|c| c.rule_id == "legacy")
-                    .cloned()
-                    .collect();
-                assert_eq!(
-                    retained,
-                    old,
-                    "{} {route:?} {:?}",
-                    path.display(),
-                    owner.byte_range()
-                );
+                assert_conservation(&new, &old);
                 for gain in new.iter().filter(|c| c.rule_id != "legacy") {
                     let s = &gain.span;
                     assert_eq!(spans.iter().filter(|other| *other == s).count(), 1);

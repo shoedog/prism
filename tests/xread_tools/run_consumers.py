@@ -47,7 +47,7 @@ def main():
     p.add_argument('--checkout',type=Path,required=True);p.add_argument('--out',type=Path,required=True)
     p.add_argument('--matrix',type=Path,default=HERE/'consumer_matrix.json');p.add_argument('--row',action='append')
     p.add_argument('--binaries',type=Path,help='JSON map: lib/ast/integration/reasoning/navigation/mcp -> test executable')
-    p.add_argument('--product-slice','--slice',choices=('S2','S3a'))
+    p.add_argument('--product-slice','--slice',choices=('S2','S3a','S3b'))
     a=p.parse_args();matrix=json.loads(a.matrix.read_text())['rows']
     selected=[r for r in matrix if not a.row or r['id'] in a.row]
     if not selected or (a.row and set(a.row)!={r['id'] for r in selected}):p.error('empty/unknown row selection')

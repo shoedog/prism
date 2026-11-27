@@ -23,7 +23,8 @@ def inspect(lane, file, coverage, classify=False, *, coverage_row=None, cache_au
         raise ValueError('missing frame configuration')
     path = Path(lane['root']) / file['path']
     src = path.read_bytes()
-    if sha(src) != file['sha256']: raise ValueError('source hash mismatch')
+    source_digest = sha(src)
+    if source_digest != file['sha256']: raise ValueError('source hash mismatch')
     row = coverage_row if coverage_row is not None else next(r for r in coverage['files'] if r['path']==file['path'])
     if row['path'] != file['path']: raise ValueError('coverage path mismatch')
     receipt = dict(status='invalid-oracle', labels=[], mapped=[], source=src, configuration=digest(c))
@@ -31,10 +32,13 @@ def inspect(lane, file, coverage, classify=False, *, coverage_row=None, cache_au
         binary=os.environ.get('XREAD_TRUTH_JAVA')
         if not binary or b'\\u' in src: return dict(receipt, reason='unsupported Java or missing syntactic oracle')
         receipt['oracle_binary']=sha(Path(binary).read_bytes())
-        argv=[binary,str(path),'--strict' if classify else '--geometry']
-        p=subprocess.run(argv,capture_output=True,text=True)
+        # The pinned path-based helper opens its own stdin. The pipe carries
+        # exactly the immutable bytes checked above, even if the path changes.
+        argv=[binary,'/dev/stdin','--strict' if classify else '--geometry']
+        receipt['helper_input_sha256'] = source_digest
+        p=subprocess.run(argv,input=src,capture_output=True)
         lines=[json.loads(s) for s in p.stdout.splitlines()] if not p.returncode else []
-        if not lines or lines[0]!={'oracle':'java-syntax-v1','complete':True}: return dict(receipt,reason='invalid Java syntax/oracle',diagnostics=p.stderr)
+        if not lines or lines[0]!={'oracle':'java-syntax-v1','complete':True}: return dict(receipt,reason='invalid Java syntax/oracle',diagnostics=p.stderr.decode(errors='replace'))
         mapped=[[o['start'],o['end']] for o in lines[1:]]; labels=lines[1:] if classify else []
     else:
         mode={'C':'c','Cpp':'c++'}[file['labeller_language']]

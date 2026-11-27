@@ -18,7 +18,7 @@ import truth_cindex
 from truth_cache_provenance import CacheAudit, bound_failures
 
 HERE = Path(__file__).resolve().parent
-FIELDS = ('status', 'mapped', 'labels', 'reason', 'oracle_binary', 'argv', 'configuration',
+FIELDS = ('inspection', 'line_breaks', 'status', 'mapped', 'labels', 'reason', 'oracle_binary', 'argv', 'configuration',
           'diagnostics', 'returncode', 'constant_argv', 'constant_diagnostics', 'constant_returncode',
           'conditional_refusal', 'nonvariable_refusal', 'nonvariable_oracle', 'constant_attempts')
 
@@ -140,6 +140,8 @@ def projected(req):
         else:
             result = frame_labeller.inspect(lane, file, req['coverage'], req['classify'],
                                             coverage_row=req['coverage_row'], cache_audit=audit)
+            from java_inspection import bind
+            result = bind(result,lane,file,req['classify'])
     except OSError as error:
         return invalid_receipt(error), False
     except (KeyError, ValueError) as error:
@@ -180,7 +182,7 @@ class OracleCache:
         self.identity = oracle_identity or identity()
         self.counts = {}
         self.fresh = dict(files=[], verdict='not-run')
-        self.implementation = file_hash(__file__)
+        self.implementation = digest([file_hash(__file__),file_hash(HERE/"java_inspection.py")])
         self.java = None
         binary = os.environ.get('XREAD_TRUTH_JAVA')
         if binary:

@@ -8,6 +8,7 @@ from arm_transport import build, same
 from compare_layers import compare, compare_write, load, read, require, encoded, multiset, Observation, catalogue_owners
 from corpus_manifest import write_new, sha, verify_lane
 from comparison_reuse import reusable_comparison
+from s3a.oracle_refused_gains import read_certificate
 from compare_layers import disclosure_metadata
 from ledger_reference import compare_reference, input_checks, preflight, publish_equality, record_input_refusal
 from stream_json import array_items
@@ -91,6 +92,8 @@ def check_slice_disclosure(results, slice_name):
             from s3a.oracle_refused_gains import DEFAULT
             allowance_sha256 = sha(DEFAULT.read_bytes())
         for lane, result in results.items():
+            if slice_name == 'S3b':
+                require(result.get('contract') == 'strict-only','missing strict-only S3b certificate')
             require(('disclosed' in result) == (slice_name == 'S3a'),
                     'disclosure does not match product slice ' + slice_name + ': ' + lane)
             if slice_name == 'S3a':
@@ -163,6 +166,8 @@ def corpus(args):
             if proof:write_new(dest/'family-scope.json',proof)
             return load(dest)
         base=run('base','base')
+        if getattr(args,'lock_sha256',None) is not None:
+            require(base['identity'].get('lane')==name,'requested lane differs from bound observation')
         # Equal executable bytes, manifest, lane, mode and environment share one run.
         reused[name]=executables['base']['sha256']==executables['candidate']['sha256']
         if reused[name]:
@@ -179,7 +184,7 @@ def corpus(args):
         disabled=run('arm','disabled',PRISM_XREAD_SURVEY_FILES_DUMP=str((folder/'catalogue.json').resolve()))
         def compare_disabled():
             return compare_write(base, disabled, disabled, dict(accepted=True, ledger=[]), [],
-                                 folder/'disabled-ledger.json', fixture=fixture)
+                                 folder/'disabled-ledger.json', fixture=fixture, active_sample=None)
         if ref_root is None:
             compare_disabled()
         catalogue=read(folder/'catalogue.json')
@@ -194,7 +199,8 @@ def corpus(args):
                 try:
                     scope = None if fixture else lane_scope(folder)
                     reuse = reusable_comparison(folder, ref_root/name, replays[name], checks, args.manifest,
-                                                base['identity'], name, mode, scope, getattr(args, 'lock_sha256', None))
+                                                base['identity'], name, mode, scope, getattr(args, 'lock_sha256', None),
+                                                certificates=args.evidence/name/'certificates.json')
                 except (KeyError, OSError, TypeError, ValueError):
                     # An unreadable binding or scope refusal goes through ordinary G3 and its diagnostics.
                     pass
@@ -208,7 +214,7 @@ def corpus(args):
                 write_new(folder/'comparison-skipped.json', receipt)
                 continue
             arm=load(folder/'arm')
-            cert=read(args.evidence/name/'certificates.json') if args.evidence else dict(accepted=True,ledger=[])
+            cert=read_certificate(args.evidence/name/'certificates.json') if args.evidence else dict(accepted=True,ledger=[])
             causes=array_items(args.evidence/name/'attributions.json') if args.evidence else []
             result=compare_write(base,candidate,arm,cert,causes,folder/'ledger.json',fixture=fixture,
                                  active_sample=getattr(args, 'lock_sha256', None))
@@ -240,7 +246,7 @@ def check_l2_edge(row, base_edges, candidate_edges, source, main, errors, provis
 
 def l2(args):
     product_slice = getattr(args, 'product_slice', None)
-    incremental = product_slice in ('S2', 'S3a')
+    incremental = product_slice in ('S2', 'S3a', 'S3b')
     if incremental:
         from s2_controls import staging
         route = staging(product_slice)
@@ -261,32 +267,34 @@ def l2(args):
             lanes.append(freeze_lane(dict(lane=lang+'/'+path.stem,root=str(source.resolve()),scope='.',extensions=[path.suffix]),args.out/'blobs',grammar))
         manifest=args.out/'fixtures.lock.json';write_new(manifest,dict(schema=1,lanes=lanes))
         args.observations=args.out/'observations'
-        corpus(SimpleNamespace(manifest=manifest,base=args.base_driver,candidate=args.candidate_driver,arm=args.arm_driver,out=args.observations,lane=None,evidence=args.evidence,fixture=True,observe_only=getattr(args,'observe_only',False)))
+        corpus(SimpleNamespace(manifest=manifest,base=args.base_driver,candidate=args.candidate_driver,arm=args.arm_driver,out=args.observations,lane=None,evidence=args.evidence,fixture=True,lock_sha256=getattr(args,'lock_sha256',None),observe_only=getattr(args,'observe_only',False)))
     if getattr(args,'observe_only',False):return
     import verify_rows as rows
     import verify_anchors as anchors
     from compare_layers import lines
-    from s1a_l2_effects import check_removals, check_rows, load_effects
-    effects = load_effects(fixture_root())
-    edge_rows = lines(fixture_root() / 'rows.jsonl')
-    check_rows(edge_rows, effects)
+    from s1a_l2_effects import check_rows, check_removals, load_effects
+    effects = load_effects(fixture_root(), completed=route['completed'])
+    edge_rows = check_rows(lines(fixture_root() / 'rows.jsonl'), effects, published=True)
     prior = getattr(args, 's1a_base_goldens', None)
     if prior:
         from corpus_manifest import digest
         pins = {f.relative_to(prior).as_posix(): sha(f.read_bytes()) for f in prior.rglob('*.edges.jsonl')}
         require(len(pins) == 134 and digest(pins) == '6efa2f76ebda037642a3c3f3bb4ee2ad95cda5445a5c7173fd606dd86fffaef4', 'S1a fold 6 fixture capture drift')
+    java_base = read(HERE/'s3b/s3a-transition.json')['fixture_edges'] if product_slice=='S3b' else {}
     historical = {}
     results={};captures={};spans={};errors=[];provisional=[]
     for golden in sorted((fixture_root()/'goldens').rglob('*.edges.jsonl')):
         rel=golden.relative_to(fixture_root()/'goldens');case=str(rel).removesuffix('.edges.jsonl');folder=args.observations/case
         docs=[load(folder/k) for k in ('base','candidate','arm')]
+        if getattr(args,'lock_sha256',None) is not None:
+            require(docs[0]['identity'].get('lane')==case,'fixture lane differs from bound observation')
         require(same(transport(read(folder/'catalogue.json')['files'],docs[1]),read(folder/'intervention.json')),'L2 arm policy binding')
         base_edges = lines(folder/'base'/'edges.jsonl')
         completed_c = incremental and rel.parts[0] == 'c'
-        if completed_c or product_slice == 'S3a' and rel.parts[0] == 'cpp':
+        if completed_c or product_slice in ('S3a','S3b') and rel.parts[0] == 'cpp':
             from stream_layers import same_bytes
             from s2_controls import check_c_base, edge_digest
-            pins = read(HERE/'s3a/merged-edges.json') if product_slice == 'S3a' else {}
+            pins = read(HERE/'s3a/merged-edges.json') if product_slice in ('S3a','S3b') else {}
             if case in pins:
                 require(edge_digest(base_edges) == pins[case], 'merged base golden mismatch: '+case)
             else:
@@ -294,13 +302,22 @@ def l2(args):
             require(docs[0]['files'] == docs[1]['files'], 'completed span/owner drift: '+case)
             require(same_bytes(folder/'base'/'edges.jsonl', folder/'candidate'/'edges.jsonl'),
                     'completed edge bytes changed: '+case)
+        elif product_slice == 'S3b' and rel.parts[0] == 'java':
+            from s2_controls import edge_digest
+            require(edge_digest(base_edges)==java_base[case], 'S3a Java base golden mismatch: '+case)
         else:
             require(multiset(lines(prior/rel if prior else golden))==multiset(base_edges),'base golden binding: '+case)
         captures[case]=lines(folder/'arm'/'edges.jsonl')
         require(multiset(captures[case])==multiset(lines(folder/'candidate'/'edges.jsonl')),'arm/candidate golden binding: '+case)
         case_effects = [e for e in effects.values()
                         if case == e['annotation']['lang'] + '/' + e['annotation']['case']]
-        if case_effects:
+        if case_effects and rel.parts[0] == 'java':
+            # An unqualified full comparison uses historical main as its base.
+            already_fixed = incremental and product_slice != 'S3b'
+            historical[case] = lines(golden) if already_fixed else base_edges
+            for entry in case_effects:
+                check_removals(entry, docs[0], docs[1], already_fixed=already_fixed)
+        elif case_effects:
             historical[case] = lines(golden) if (prior or completed_c) else base_edges
             if 'S1a' in route['completed']:
                 if not completed_c:
@@ -309,13 +326,13 @@ def l2(args):
                 fixed = fixture_root() / 'goldens-s1a' / rel
                 # S1m changed independent edges in s04_forms. The merged digest
                 # binds the whole fixture above; decision 19 still checks its row.
-                merged_pin = product_slice == 'S3a' and completed_c and case in pins
+                merged_pin = product_slice in ('S3a','S3b') and completed_c and case in pins
                 if not merged_pin and multiset(lines(fixed)) != multiset(base_edges if prior else captures[case]):
                     errors.append([case, 'decision 19 fixed golden mismatch'])
         dest=args.out/'goldens'/rel;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_text((folder/'arm'/'edges.jsonl').read_text())
         spans[case]={(s['line'],s['start'],s['end'],s['path']) for f in docs[1]['files'] for o in f['owners'] or [] if o['root'] for s in o['spans']}
         evidence=args.evidence/case if args.evidence else folder
-        result=compare_write(*docs,read(evidence/'certificates.json') if args.evidence else dict(accepted=True,ledger=[]),array_items(evidence/'attributions.json') if args.evidence else [],args.out/'fixture-ledgers'/case/'ledger.json',fixture=True,
+        result=compare_write(*docs,read_certificate(evidence/'certificates.json') if args.evidence else dict(accepted=True,ledger=[]),array_items(evidence/'attributions.json') if args.evidence else [],args.out/'fixture-ledgers'/case/'ledger.json',fixture=True,
                              active_sample=getattr(args, 'lock_sha256', None))
         results[case]=result
     require(len(results)==134,'incomplete frozen L2 population')
@@ -472,7 +489,7 @@ def main():
     c=sub.add_parser('corpus')
     for flag in ('manifest','base','candidate','arm','out'):c.add_argument('--'+flag,type=Path,required=True)
     c.add_argument('--lane',action='append');c.add_argument('--evidence',type=Path)
-    c.add_argument('--product-slice',choices=['S2','S3a'],help='require matching disclosure in L3 evidence')
+    c.add_argument('--product-slice',choices=['S2','S3a','S3b'],help='require matching disclosure in L3 evidence')
     c.add_argument('--reference-ledgers',type=Path,help='compare L3 bytes against this replay output root')
     c.add_argument('--observe-only',action='store_true',help='base/candidate capture only; grants no acceptance')
     # Owner decision 17: named native lanes run on the whole repository (whole-observe) instead of family scope.
@@ -491,6 +508,6 @@ def main():
     l.add_argument('--s1a-base-goldens',type=Path,help='pinned 134-fixture fold 6 control for incremental S1m comparisons')
     l.add_argument('--routing',type=Path,default=HERE/'l2_routes.json')
     l.add_argument('--observe-only',action='store_true')
-    l.add_argument('--product-slice','--slice',choices=['S2','S3a'],help='compare against the closed S1a base and require the S2 obligations')
+    l.add_argument('--product-slice','--slice',choices=['S2','S3a','S3b'],help='compare against the closed S1a base and require the S2 obligations')
     a=p.parse_args();{'corpus':corpus,'family-identity':family_identity,'sensitivity':sensitivity,'l2':l2}[a.mode](a)
 if __name__=='__main__':main()

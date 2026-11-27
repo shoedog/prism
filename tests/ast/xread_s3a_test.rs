@@ -86,7 +86,6 @@ fn xread_s3a_negative_positions() {
                 let (lo, hi) = p.node_line_range(&owner);
                 let observed =
                     p.observe_assignment_lvalue_spans(&owner, &(lo..=hi).collect(), route, &census);
-                assert!(observed.removed.is_empty());
                 assert!(observed
                     .iter()
                     .filter(|c| bytes.contains(&c.span.start_byte))
@@ -104,7 +103,6 @@ fn check_owner_names(p: &ParsedFile, owner: tree_sitter::Node<'_>, names: &[(&st
     for route in [Route::Manual, Route::Query] {
         let result =
             p.observe_assignment_lvalue_spans(&owner, &lines, route, &CMacroCensus::of_file(p));
-        assert!(result.removed.is_empty());
         for &(name, expected) in names {
             let start = p.source.find(name).unwrap();
             let count = result

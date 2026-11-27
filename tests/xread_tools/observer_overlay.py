@@ -106,10 +106,13 @@ S2_BASE = '6cbea1844edd5e5e6e6203ed4186f66429d58988'
 S3A_BASE = '3539d59a0bf263a4f9716a363bcff6eb759e034e'
 
 
+S3B_BASE = '96e33778719551c732ba1c48f3f17b3516e06c7e'
+
+
 def s2_arm(repo, overlay, *, revision=S2_BASE):
     """Install only the pinned replacement seam in a scratch observer on the S2 base."""
     head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip()
-    if revision not in (S2_BASE, S3A_BASE) or head != revision:
+    if revision not in (S2_BASE, S3A_BASE, S3B_BASE) or head != revision:
         raise ValueError('incremental arm requires the exact pre-slice revision')
     dirty = subprocess.check_output(['git', 'status', '--porcelain', '--', 'src', 'crates',
                                     'build.rs', 'Cargo.toml', 'Cargo.lock'], cwd=repo)
@@ -125,6 +128,6 @@ def s2_arm(repo, overlay, *, revision=S2_BASE):
     apply = next(line.strip() for line in git_bytes(ARM, file).splitlines() if b'xread_survey::apply(' in line)
     put(overlay, file, replace_once(git_bytes(revision, file), anchor, anchor+b'\n            '+apply))
     put(overlay, survey, bind_census(git_bytes(ARM, survey)))
-    label = 'S2' if revision == S2_BASE else 'S3a'
+    label = {S2_BASE:'S2',S3A_BASE:'S3a',S3B_BASE:'S3b'}[revision]
     return dict(kind=f'{label} base with explicit-census survey intervention', revision=head,
                 survey=ARM, paths=sorted([module, file, survey]))

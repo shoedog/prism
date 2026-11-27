@@ -1,14 +1,14 @@
 """Inputs and published outputs bound by a replay comparison."""
 import ast
-from contextlib import closing
 from pathlib import Path
 
 from compare_layers import comparison_authority
 from corpus_manifest import sha
 from ledger_reference import LEDGERS, OBSERVATION_FILES, SIDES, hash_pair, mismatches
 from ledger_writer import sidecar
-from stream_json import events
-from stream_layers import file_hash
+from reader_custody import check_inventory
+from s3a.oracle_refused_gains import check_header, has_reader_header, read_metadata, verify_reuse
+from stream_layers import file_hash, rows
 
 
 HERE = Path(__file__).resolve().parent
@@ -50,17 +50,7 @@ def comparison_inputs(folder, manifest):
     return inputs
 
 
-def ledger_header(path):
-    header = {}
-    with closing(events(path)) as fields:
-        for key, kind, value in fields:
-            if kind == 'array':
-                break
-            header[key] = value
-    return header
-
-
-def reusable_comparison(folder, reference, replay, checks, manifest, identity, lane, mode, scope, active_sample=None):
+def reusable_comparison(folder, reference, replay, checks, manifest, identity, lane, mode, scope, active_sample=None, *, certificates=None):
     """Both compares must qualify. Return summary fields from the hash-verified ordinary ledger."""
     if (mismatches(checks) or replay.get('accepted') is not True
             or replay.get('written_ledgers') != list(LEDGERS) or type(replay.get('changes')) is not int
@@ -98,25 +88,31 @@ def reusable_comparison(folder, reference, replay, checks, manifest, identity, l
         checks[sidecar(path).name] = hash_pair(owner_hash, replay.get(prefix+'owner_ledger_sha256'))
         if mismatches(checks):
             return None
-        header = ledger_header(path)
-        if (header.get('ledger_format') != 3 or header.get('owner_ledger') != sidecar(path).name
+        try:
+            header = read_metadata(path, skip=('edge_owner_table','certificate_table','ledger'))
+        except ValueError:
+            return None
+        if (header.get('control_only') or header.get('ledger_format') != 3 or header.get('owner_ledger') != sidecar(path).name
                 or header.get('owner_ledger_sha256') != owner_hash or header.get('exact_call_parity') != 'pass'
                 or type(header.get('owners')) is not int or type(header.get('changes')) is not int
                 or header['changes'] != (0 if prefix else replay.get('changes'))):
             return None
         ledgers[name] = dict(path=str(path.resolve()), ledger_sha256=ledger_hash, owner_ledger_sha256=owner_hash)
         if not prefix:
-            if header.get('disclosed') != replay.get('disclosed'):
+            if replay.get('control_only') or header.get('disclosed') != replay.get('disclosed'):
                 return None
-            if active_sample is not None and 'disclosed' not in header:
+            try:
+                if active_sample is not None or has_reader_header(header) or has_reader_header(replay):
+                    check_header(header,active_sample)
+                    check_header(replay,active_sample)
+                    for side in SIDES:
+                        check_inventory(rows(folder/side/'owners.jsonl'), lane, active_sample)
+                if certificates is None or file_hash(certificates) != replay.get('certificates_sha256'):
+                    return None
+                verify_reuse(certificates, lane, active_sample)
+            except ValueError:
                 return None
             if 'disclosed' in header:
-                from s3a.oracle_refused_gains import check_sample
-                try:
-                    check_sample(header.get('sample_id'), active_sample)
-                    check_sample(replay.get('sample_id'), active_sample)
-                except ValueError:
-                    return None
                 from s3a.oracle_refused_gains import DEFAULT
                 if header['disclosed'].get('allowance_sha256') != file_hash(DEFAULT):
                     return None

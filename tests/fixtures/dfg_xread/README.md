@@ -19,6 +19,8 @@ corpus parity, consumers) and 4 (wrong-design sensitivity) are separate.
 | 2 edge rows | 335 marker-derived edge rows; every `expect` outside the anchors is a generated `expect_provisional` | `rows.jsonl`, `tests/xread_tools/gen_rows.py`, `tests/xread_tools/verify_rows.py` | all historical main rows gate. Fixed anchors and the three decision-19 EFFECT rows gate. `--strict-provisional` also gates the remaining fixed rows |
 | smoke | cache, downstream, parity, span observation | `tests/xread_tools/verify_cache.py`, `tests/xread_tools/verify_downstream.py`, `tests/xread_tools/verify_parity.py`, `span_rows.jsonl` | as before |
 
+On 2026-11-25 the S3b candidate stages 53 Java position removals and checks all nine issue-effect anchors against their fixed expectations. S3a’s 16 declared-name gains and the frozen main observations remain required controls. See `tests/xread_tools/S3B-REPORT.md` for the per-row evidence and controller gates.
+
 ## Position rows, truth and policy
 
 A **truth label** says what the language does at a token, independent of Prism and of the contract: WRITE, READ, ESCAPE (a later or

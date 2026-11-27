@@ -7,9 +7,9 @@ from pathlib import Path
 
 import s3a.oracle_refused_gains as decision
 from s3a.edge_transitions import edge_transitions
-from compare_layers import encoded, read, require
+from compare_layers import encoded, require
 from corpus_manifest import write_new
-from stream_json import events, array_items
+from stream_json import array_items
 from stream_layers import file_hash, rows, same_bytes
 
 LANES = ('guava','vitess_java','cockroach_java')
@@ -19,13 +19,9 @@ CAPS = ('over_cap_function_keys','fallback_capped_function_counts')
 def gains(certificates, lane, active_sample):
     allowance = decision.Allowance(decision.DEFAULT, decision.pinned_oracle())
     result, metadata = {}, {}
-    for field,kind,r in events(certificates):
-        if field in ('disclosed', 'accepted', 'oracle_identity', 'sample_id'):
-            metadata[field] = r
-        if field != 'ledger' or kind != 'item':
-            continue
-        require(r['key']['lane'] == lane, 'foreign profile lane')
-        decision.check_certificate_row(allowance, r, active_sample)
+    projection = decision.LaneProjection(lane, active_sample)
+    for r in decision.certificate_rows(certificates, metadata):
+        decision.check_certificate_row(allowance, r, projection)
         if r['before'] == r['after']:
             continue
         s = r['after']
@@ -33,8 +29,9 @@ def gains(certificates, lane, active_sample):
         k = (r['key']['path'],tuple(r['key']['owner']),s['start'],s['end'],s['path'])
         require(k not in result, 'duplicate gain')
         result[k] = r['certificate_id']
+    projection.finish()
     require(metadata.get('accepted'), 'unaccepted profile certificate')
-    decision.check_sample(metadata.get('sample_id'), active_sample)
+    decision.check_header(metadata, active_sample)
     allowance.verify_summary(metadata, lane)
     return result, allowance.summary(files=True)
 
@@ -71,10 +68,29 @@ def missing_names(owners, declarations):
                 yield k,name
 
 
+def edge_counts(causes, counts):
+    killers = {'before':Counter(),'after':Counter()}
+    for change in array_items(causes):
+        for side in ('before','after'):
+            e=change[side]
+            if e is None: continue
+            suffix = '_removed' if side=='before' else '_added'
+            counts['edges'+suffix] += 1
+            if e['owners'][0]!=e['owners'][1]:
+                counts['cross_owner'+suffix] += 1
+            label=e['label']
+            if isinstance(label,dict) and isinstance(label.get('NameOnly'),dict) and 'Killed' in label['NameOnly']:
+                counts['killed_edges'+suffix] += 1
+                killer = label['NameOnly']['Killed']['kill_line']
+                owner = e['owners'][0]
+                killers[side][encoded([owner['path'],owner['owner'],killer])] += 1
+    return killers
+
+
 def profile(campaign, lane):
     folder = campaign/'replays'/lane
     evidence = campaign/'evidence'/lane
-    replay = read(evidence/'replay.json')
+    replay = decision.read_metadata(evidence/'replay.json')
     cert = evidence/'certificates.json'
     causes = evidence/'attributions.json'
     require(replay['accepted'] and file_hash(cert)==replay['certificates_sha256'] and
@@ -82,14 +98,13 @@ def profile(campaign, lane):
     for artifact in ('exact-calls.json','family-exact-calls.json'):
         require(same_bytes(folder/'base'/artifact, folder/'candidate'/artifact), 'exact-call drift')
     active_sample = (campaign/'lock.sha256').read_text().strip()
-    decision.check_sample(replay.get('sample_id'), active_sample)
+    decision.check_header(replay, active_sample)
     additions, disclosed = gains(cert, lane, active_sample)
     callable_gains = {(f,owner[1:],a,b,name) for f,owner,a,b,name in additions if owner[0]!='program'}
     counts = Counter({key:0 for key in (
         'root_first_gains','root_later_gains','owner_first_gains','owner_later_gains',
         'alias_twin_suppressed','alias_twin_retained','edges_added','edges_removed',
         'cross_owner_added','cross_owner_removed','killed_edges_added','killed_edges_removed')})
-    killers = {'before':Counter(),'after':Counter()}
     cap_changes = []
     cap_totals = {'base':Counter(),'candidate':Counter()}
     by_path = defaultdict(list)
@@ -128,20 +143,7 @@ def profile(campaign, lane):
             label = 'first' if d['first'] else 'later'
             counts[('root_' if owner[0]=='program' else 'owner_')+label+'_gains'] += 1
     require(files == set(expected), "incomplete Java declaration population")
-    for change in array_items(causes):
-        for side in ('before','after'):
-            e=change[side]
-            if e is None: continue
-            suffix = '_removed' if side=='before' else '_added'
-            counts['edges'+suffix] += 1
-            if e['owners'][0]!=e['owners'][1]:
-                counts['cross_owner'+suffix] += 1
-            label=e['label']
-            if isinstance(label,dict) and isinstance(label.get('NameOnly'),dict) and 'Killed' in label['NameOnly']:
-                counts['killed_edges'+suffix] += 1
-                killer = label['NameOnly']['Killed']['kill_line']
-                owner = e['owners'][0]
-                killers[side][encoded([owner['path'],owner['owner'],killer])] += 1
+    killers = edge_counts(causes,counts)
     require(sum(counts[k] for k in counts if k.endswith('_gains'))==len(additions), 'incomplete gain census')
     return dict(files=len(files),certified_gains=len(additions)-disclosed['count'],disclosed=disclosed,counts=counts,cap_totals=cap_totals,
                 edge_transitions=edge_transitions(lambda: array_items(causes)), cap_changes=cap_changes,killer_lines={k:dict(v) for k,v in killers.items()},

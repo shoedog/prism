@@ -14,7 +14,8 @@ from pathlib import Path
 
 from fixture_root import fixture_root
 from l2_routing import load_routing
-from s1a_l2_effects import check_rows, load_effects
+from s0b_locks import load_lock
+from s1a_l2_effects import check_rows, decision_number, load_effects
 
 HERE = fixture_root()
 EXT = {'c': 'c', 'cpp': 'cpp', 'java': 'java'}
@@ -84,7 +85,7 @@ def verify(row, edges, source, main):
         confidence = 'exact' if label == 'exact' else 'nameonly'
         if not check_set(target, label, kill) or any(
                 e.get('confidence') != confidence or e.get('kill_line') != kill for e in target):
-            errors.append('decision 19 target edge mismatch')
+            errors.append(f"decision {decision_number(row['id'])} target edge mismatch")
     elif main and row['tag'] == 'RED' and row['kind'] == 'missing-def':
         if target: errors.append('missing-def target present on main')
     elif main and row['tag'] == 'RED' and row['kind'] == 'x-read':
@@ -120,8 +121,9 @@ def main():
     route = load_routing(args.routing) if args.routing else None
     rows = [json.loads(line) for line in Path(args.rows).read_text().splitlines() if line.strip()]
     complete = Path(args.rows).resolve() == HERE / 'rows.jsonl' and (HERE / 'anchors.json').exists()
-    entries = load_effects(HERE, subset_ids=None if complete else {r['id'] for r in rows})
-    check_rows(rows, entries, complete=complete)
+    completed = route['completed'] if route else load_lock('completed_slices.json')['completed']
+    entries = load_effects(HERE, completed=completed, subset_ids=None if complete else {r['id'] for r in rows})
+    rows = check_rows(rows, entries, published=True, complete=complete)
     groups = defaultdict(list)
     for row in rows: groups[(row['lang'], row['case'])].append(row)
     passed = failed = prov_passed = prov_failed = 0
