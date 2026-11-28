@@ -587,6 +587,7 @@ mod census_round3;
 mod census_support;
 mod certificate_rows;
 mod fixtures;
+mod js_census;
 mod js_proof_lists;
 mod js_proof_refusals;
 mod js_proof_round1;
