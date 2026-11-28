@@ -9,6 +9,8 @@ import re
 import shutil
 from unittest.mock import patch
 
+from measure import gate_review_args
+
 from .gate_fixtures import GateFixture, GateWorkbench, QUIET, read_json, require_gate, section
 from .helpers import DEFAULT_VERSION, sha256_of
 from .test_population import METRICS, ReviewFixture, spec_for
@@ -226,6 +228,22 @@ class GateReviewTests(GateFixture, ReviewFixture):
              "--algorithm taint"),
             ("taint-source-line-spelling", ["--taint-source", "a.ts:1"], ["--taint-source", "a.ts:01"],
              "--algorithm taint"),
+            # S5 fold 3 F1: resolution and the confidence floor never reach the forced JSON findings.
+            ("scoped-vs-nominal", ["--resolution", "scoped"], ["--resolution", "nominal"], "--algorithm taint"),
+            ("scoped-vs-nominal-equals", ["--resolution=scoped"], ["--resolution=nominal"],
+             "--algorithm taint"),
+            ("default-spelling", [], ["--resolution", "nominal"], "--algorithm taint"),
+            ("min-confidence", [], ["--min-confidence", "exact"], "--algorithm taint"),
+            ("min-confidence-values", ["--min-confidence", "nameonly"], ["--min-confidence", "exact"],
+             "--algorithm taint"),
+            # Fold 3 F4 (Opus r3 item 1): lists are sets, and traversal-only members emit no findings.
+            ("list-order", ["--algorithm", "taint,absence"], ["--algorithm", "absence,taint"], ""),
+            ("list-order-case", ["--algorithm", "taint,absence"], ["--algorithm=ABSENCE,Taint"], ""),
+            ("traversal-added", ["--algorithm", "taint"], ["--algorithm", "taint,originaldiff"], ""),
+            ("traversal-only-lists", ["--algorithm", "originaldiff,leftflow"],
+             ["--algorithm", "thin,originaldiff"], ""),
+            ("preset-vs-list", ["--algorithm", "review"], ["--algorithm", ",".join(sorted(
+                gate_review_args.REVIEW_SUITE))], ""),
         )
         for label, left, right, shared in same:
             with self.subTest(label=label):
@@ -238,19 +256,18 @@ class GateReviewTests(GateFixture, ReviewFixture):
                 plan["steps"][0]["identity_control"] = True
                 self.assertEqual(self.gate_review(plan)["claim_scope"], "control")
         earned = (
-            ("scoped-vs-nominal", ["--resolution", "scoped"], ["--resolution", "nominal"]),
-            ("scoped-vs-nominal-equals", ["--resolution=scoped"], ["--resolution=nominal"]),
-            ("min-confidence", [], ["--min-confidence", "exact"]),
             ("taint-sources", ["--taint-source", "a.ts:1"], ["--taint-source", "b.ts:1"]),
             ("taint-source-line", ["--taint-source", "a.ts:1"], ["--taint-source", "a.ts:2"]),
             ("taint-source-added", ["--taint-source", "a.ts:1"],
              ["--taint-source", "a.ts:1", "--taint-source", "b.ts:1"]),
-            # Known limit (known-s5-3): a spelling of the default value differs from the absent option.
-            ("default-spelling", [], ["--resolution", "nominal"]),
+            # The closed positive list: a difference in the finding-producing algorithm set.
+            ("algorithm-added", ["--algorithm", "taint"], ["--algorithm", "taint,absence"], ""),
+            ("algorithm-swapped", ["--algorithm", "taint"], ["--algorithm", "absence"], ""),
+            ("preset-vs-subset", ["--algorithm", "review"], ["--algorithm", "taint,absence"], ""),
         )
-        for label, left, right in earned:
+        for label, left, right, *shared in earned:
             with self.subTest(label=label):
-                plan = self.same_binary(left, right)
+                plan = self.same_binary(left, right, **({"review_args": shared[0]} if shared else {}))
                 self.next_output(f"earned-{label}")
                 self.assertEqual(self.gate_review(plan)["claim_scope"], "product")
         # A shared algorithm and an arm algorithm are one option: the product rejects the repeat.
@@ -275,6 +292,79 @@ class GateReviewTests(GateFixture, ReviewFixture):
         self.gate_review(plan, 2)
         self.assertIn("review option outside the gate grammar: --caller-depth", self.diagnostic)
 
+    def test_review_preflight_refuses_unrunnable_ineffective_and_unrepresentable_arguments(self):
+        """S5 fold 3 F2/F4: one reason per class, before any launch; each class has a passing control."""
+        require_gate("gate_credit")
+        self.make_population()
+        operand = "review algorithm needs operands the grammar cannot supply: "
+        cases = (
+            ("chop", ["--algorithm", "chop"], operand + "chop"),
+            ("conditioned", ["--algorithm=conditioned"], operand + "conditioned"),
+            ("delta", ["--algorithm", "DELTA"], operand + "delta"),
+            ("all-preset", ["--algorithm", "all"], operand + "all"),
+            ("list-with-chop", ["--algorithm", "taint,chop"], operand + "chop"),
+            ("list-with-delta", ["--algorithm", "delta,absence"], operand + "delta"),
+            ("source-overflow", ["--algorithm", "taint", "--taint-source", "src.ts:18446744073709551616"],
+             "taint source line outside the representable range"),
+            ("source-overflow-shared-valid", ["--algorithm", "taint", "--taint-source", "a.ts:1",
+                                              "--taint-source", "b.ts:99999999999999999999"],
+             "taint source line outside the representable range"),
+            ("floor-on-traversal", ["--algorithm", "originaldiff", "--min-confidence", "exact"],
+             "confidence floor has no effect on traversal-only algorithms"),
+            ("floor-on-traversal-list", ["--min-confidence=nameonly", "--algorithm", "leftflow,thin"],
+             "confidence floor has no effect on traversal-only algorithms"),
+            ("floor-without-algorithm", ["--min-confidence", "exact"],
+             "confidence floor has no effect on traversal-only algorithms"),
+            ("repeat", ["--algorithm", "taint,taint"], "repeated algorithm in a list"),
+            ("repeat-traversal", ["--algorithm", "originaldiff,originaldiff"],
+             "repeated algorithm in a list"),
+            ("repeat-case", ["--algorithm", "taint,absence,TAINT"], "repeated algorithm in a list"),
+        )
+        for label, args, reason in cases:
+            for where in ("arm", "shared"):
+                with self.subTest(label=label, where=where):
+                    plan = self.review_plan(review_args="")
+                    if where == "arm":
+                        plan["steps"][0]["arms"][1]["args"] = args
+                    else:
+                        plan["steps"][0]["review_args"] = " ".join(args)
+                    for declared in (False, True):
+                        self.next_output(f"{label}-{where}-{declared}")
+                        plan["steps"][0]["identity_control"] = declared
+                        self.gate_review(plan, 2)
+                        self.assert_no_launch()
+                        self.assertIn(reason, self.diagnostic)
+        controls = (
+            ("plain-taint", ["--algorithm", "taint"]),
+            ("taint-absence", ["--algorithm", "taint,absence"]),
+            ("floor-with-taint", ["--algorithm", "taint", "--min-confidence", "exact"]),
+            ("floor-with-mixed-list", ["--algorithm", "originaldiff,taint", "--min-confidence", "exact"]),
+            ("boundary-source", ["--algorithm", "taint", "--taint-source", "src.ts:18446744073709551615"]),
+        )
+        for label, args in controls:
+            with self.subTest(control=label):
+                self.next_output(f"control-{label}")
+                plan = self.review_plan(review_args=" ".join(args))
+                self.assertEqual(self.gate_review(plan)["status"], "pass")
+
+    def test_every_algorithm_class_matches_the_grammar_tables(self):
+        """S5 fold 3 F2/F4: operand, finding and traversal-only names partition the algorithm list."""
+        names = gate_review_args.ALGORITHMS
+        groups = (gate_review_args.FINDING, frozenset(gate_review_args.OPERANDS), gate_review_args.TRAVERSAL)
+        self.assertEqual(frozenset().union(*groups), names)
+        self.assertEqual(sum(len(group) for group in groups), len(names))
+        self.assertEqual(sorted(gate_review_args.TRAVERSAL), sorted((
+            "originaldiff", "parentfunction", "leftflow", "fullflow", "thin", "relevant", "barrier",
+            "spiral", "circular", "quantum", "horizontal", "vertical", "angle", "3d", "gradient", "phantom")))
+        for name in gate_review_args.TRAVERSAL:
+            with self.assertRaisesRegex(ValueError, "confidence floor has no effect"):
+                gate_review_args.effective(["--algorithm", name, "--min-confidence", "exact"])
+        for name in gate_review_args.FINDING:
+            gate_review_args.effective(["--algorithm", name, "--min-confidence", "exact"])
+        for name in gate_review_args.OPERANDS:
+            with self.assertRaisesRegex(ValueError, "needs operands the grammar cannot supply: " + name):
+                gate_review_args.effective(["--algorithm", name])
+
     def test_bounds_that_cannot_fail_are_not_claims(self):
         """F2 (S5 fold 2): input-determined fields and zero lower bounds earn execution at most."""
         require_gate("gate_credit")
@@ -286,6 +376,7 @@ class GateReviewTests(GateFixture, ReviewFixture):
             ("selected", {"ok": {"min": 1}, "selected": {"min": 1}}, "execution"),
             ("sample-size", {"ok": {"min": 1}, "sample_size": 1}, "execution"),
             ("seed", {"ok": {"min": 1}, "seed": {"min": 1}}, "execution"),
+            ("distinct-diffs", {"ok": {"min": 1}, "distinct_diffs": {"min": 1}}, "execution"),
             ("max-zero", {"ok": {"min": 1}, "ambiguous_bags": {"max": 0}}, "product"),
             ("min-and-max", {"ok": {"min": 1}, "presence_changes": {"min": 0, "max": 0}}, "product"),
             ("exact-zero", {"ok": {"min": 1}, "presence_changes": 0}, "product"),

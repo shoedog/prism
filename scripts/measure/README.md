@@ -870,10 +870,16 @@ The gate file and an explicit `--manifest` must be named by a canonical path: a
 path required`. A review step's arguments (the arms' and the shared `review_args`) may use only
 `--algorithm`, `--resolution`, `--min-confidence` and `--taint-source FILE:LINE`;
 any other option refuses at preflight with `review option outside the gate
-grammar: NAME`. A pair of review arms that use the same executable earns a
-differential only when their normalised grammar differs; equal grammar needs
-`identity_control:true`. The grammar, the default-spelling limit and the
-unsupported algorithm-specific options are in FORMATS section 6. Host
+grammar: NAME`. Preflight also refuses, with one reason each, the operand-requiring
+algorithms (`chop`, `conditioned`, `delta`, `all`), a taint-source line above
+18446744073709551615, `--min-confidence` with only traversal-only algorithms
+and a repeated name in an algorithm list. A pair of review arms that use the
+same executable earns a differential only when the sorted set of
+finding-producing algorithms differs or, with taint running, the taint-source
+set differs; `--resolution`, `--min-confidence`, list order and every spelling
+are identity configurations that need `identity_control:true`. The grammar,
+the closed positive list and the unsupported algorithm-specific options are in
+FORMATS section 6. Host
 configuration and ambient libraries of every arm, reused or fresh, are
 controller-trusted (IC-8). Exit 0 indicates a prospective pass, including controls.
 Exit 1 indicates a measurement or threshold failure or a retrospective

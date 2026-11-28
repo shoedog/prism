@@ -3,19 +3,46 @@
 from __future__ import annotations
 
 from . import gate_review_args
-from .gate_expect import expectation_scopes, matching, metric_path, scope_counts
+from .gate_expect import matching, metric_path, scope_counts
+from .oracle_inputs import RESULTS
 
 # Metrics a step's coverage minimum already requires, per kind. Expecting only these is not a claim.
 COVERAGE_FIELDS = {
     "diff-edges": {("base_edges",), ("head_edges",)},
     "diff-stats": {("base_leaves",), ("head_leaves",), *(("tables", table, f"{arm}_leaves")
                                                           for table in ("dfg", "call") for arm in ("base", "head"))},
-    "review-diff": {("ok",)},
+    "review-diff": {("ok",), ("distinct_diffs",)},
 }
 # Metrics fixed by the registered input (the population, the selection, the draw) rather than measured.
 INPUT_DETERMINED = {
     "review-diff": {("population",), ("selected",), ("sample_size",), ("seed",)},
 }
+
+
+# The oracle expectation paths whose bound is a quality claim (the ONE place oracle credit reads
+# an expectation). A placeholder names the scope member a component selects. `decided` is the
+# coverage minimum itself and is not a claim.
+RELATION, PROPERTY, CONFIDENCE, KIND = "<relation>", "<property>", "<confidence>", "<kind>"
+ORACLE_CREDIT_PATHS = (
+    *(("tuples", RELATION, PROPERTY, verdict) for verdict in RESULTS),
+    *(("denominators", "populations", CONFIDENCE, "kinds", KIND, field) for field in (*RESULTS, "graded")),
+    *(("denominators", "populations", CONFIDENCE, "missing_kind", field) for field in (*RESULTS, "graded")),
+    ("denominators", "correct"),
+    ("denominators", "wrong"),
+)
+SCOPE_MEMBERS = {RELATION: "relation", PROPERTY: "property", CONFIDENCE: "confidence", KIND: "kind"}
+
+
+def credit_scope(path):
+    """The scope an expectation path claims: a dict, {} for a global count, None for no claim."""
+    for template in ORACLE_CREDIT_PATHS:
+        if len(template) == len(path) and all(
+                part in SCOPE_MEMBERS or part == actual for part, actual in zip(template, path)):
+            scope = {SCOPE_MEMBERS[part]: actual for part, actual in zip(template, path) if part in SCOPE_MEMBERS}
+            if "missing_kind" in template:
+                scope["kind"] = None
+            return scope
+    return None
 
 
 def paired_runs(step):
@@ -32,8 +59,8 @@ def require_difference(step, configurations):
 def check_identities(decision):
     for step in decision.steps:
         if step["do"] == "review-diff":
-            configs = [(decision.binaries[arm["binary"]]["sha256"], effective)
-                       for arm, effective in zip(step["arms"], gate_review_args.configurations(step))]
+            configs = [(decision.binaries[arm["binary"]]["sha256"], key)
+                       for arm, key in zip(step["arms"], gate_review_args.credit_keys(step))]
         else:
             refs = paired_runs(step)
             if step["do"] == "oracle ts-edges" and "changes" in step:
@@ -57,6 +84,19 @@ def positive_wrong_expect(step, metrics):
     return bound is not None and metrics["denominators"]["wrong"] > 0
 
 
+def credit_claims(step):
+    """(scopes, global) claimed by the expectations that can fail; a bound no observation can
+    violate (a sole lower bound at or below zero) claims nothing on any path."""
+    scopes, found_global = [], False
+    for text, bound in step.get("expect", {}).items():
+        scope = None if cannot_fail(bound) else credit_scope(metric_path(text))
+        if scope == {}:
+            found_global = True
+        elif scope is not None and scope not in scopes:
+            scopes.append(scope)
+    return scopes, found_global
+
+
 def oracle_credit(step, metrics):
     if positive_wrong_expect(step, metrics):
         return "control"
@@ -67,13 +107,10 @@ def oracle_credit(step, metrics):
     # shelters WRONG verdicts from the credit rule.
     unsheltered = sum(row["WRONG"] for row in rows if not any(matching(row, scope) for scope in bounded))
     if unsheltered == 0:
-        if any(scope_counts(rows, scope)["CORRECT"] > 0 for scope in bounded):
+        scopes, global_claim = credit_claims(step)
+        if any(scope_counts(rows, scope)["CORRECT"] > 0 for scope in [*bounded, *scopes]):
             return "product"
-        if any(scope_counts(rows, scope)["CORRECT"] > 0 for scope in expectation_scopes(step)):
-            return "product"
-        # `graded` and `decided` are the coverage minimum itself, so they are not claims.
-        global_claims = {"denominators." + field for field in ("correct", "wrong")}
-        if global_claims.intersection(step.get("expect", {})) and metrics["denominators"]["correct"] > 0:
+        if global_claim and metrics["denominators"]["correct"] > 0:
             return "product"
     return "control" if step.get("absence") or quality else "execution"
 

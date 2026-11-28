@@ -20,9 +20,28 @@ ALGORITHMS = frozenset({
     "membrane", "echo", "contract", "peer", "callback", "primitive",
 })
 PRESETS = frozenset({"review", "all"})
+# The algorithms that push `SliceFinding`s (crates/prism-review/src/algorithms: taint/, absence_slice,
+# symmetry_slice, contract_slice, provenance_slice, primitive_slice, peer_consistency_slice,
+# callback_dispatcher_slice, membrane_slice, echo_slice, resonance_slice). Only a difference in
+# this set changes the measured finding bags.
+FINDING = frozenset({"taint", "absence", "symmetry", "contract", "provenance", "primitive", "peer",
+                     "callback", "membrane", "echo", "resonance"})
+# `run_algorithm` (api/run.rs) needs --chop-source/--chop-sink, --condition and --old-repo for these,
+# and the grammar cannot supply them.
+OPERANDS = ("chop", "conditioned", "delta")
+# `SlicingAlgorithm::review_suite()` (src/slice.rs), the algorithms the `review` preset runs.
+REVIEW_SUITE = frozenset({
+    "leftflow", "fullflow", "thin", "relevant", "barrier", "taint", "absence", "symmetry", "membrane",
+    "echo", "gradient", "provenance", "horizontal", "vertical", "angle", "circular", "spiral",
+    "contract", "peer", "callback", "primitive",
+})
+TRAVERSAL = ALGORITHMS - FINDING - frozenset(OPERANDS)
 VALUES = {"--resolution": ("scoped", "nominal"), "--min-confidence": ("exact", "nameonly")}
 OPTIONS = frozenset({"--algorithm", "--taint-source", *VALUES})
 SOURCE = re.compile(r"([^:]+):([0-9]+)")
+# The product parses a taint-source line as usize (parse_file_line in api/run.rs) and silently drops
+# a source it cannot parse, so a line above the unsigned 64-bit range is no configuration.
+MAX_LINE = 2 ** 64 - 1
 
 
 def outside(name):
@@ -49,19 +68,26 @@ def tokens(args):
 
 
 def algorithm(value):
+    """The sorted tuple of algorithm names a value runs (the `review` preset is expanded)."""
     value = value.lower()
     parts = value.split(",")
     if not all(part in ALGORITHMS or part in PRESETS and len(parts) == 1 for part in parts):
         raise ValueError(f"review option value outside the gate grammar: --algorithm {value!r}")
-    return value
+    if len(set(parts)) != len(parts):
+        raise ValueError("repeated algorithm in a list")
+    for part in parts:
+        if part == "all" or part in OPERANDS:
+            raise ValueError(f"review algorithm needs operands the grammar cannot supply: {part}")
+    return tuple(sorted(REVIEW_SUITE if parts == ["review"] else parts))
 
 
 def effective(args):
     """Validate one review argv and return its normalised effective configuration.
 
-    The result is (algorithm, resolution, min_confidence, taint_sources) with the sources a
-    sorted tuple of (file, line). An option the product rejects when repeated refuses here.
-    A taint source is part of the configuration only when the algorithm list can run taint.
+    The result is (algorithms, resolution, min_confidence, taint_sources): the algorithms a sorted
+    tuple (order and the `review` preset normalised), the sources a sorted tuple of (file, line).
+    An option the product rejects when repeated refuses here. A taint source is part of the
+    configuration only when the algorithm list can run taint.
     """
     single, sources = {}, set()
     for name, value in tokens(args):
@@ -69,6 +95,8 @@ def effective(args):
             match = SOURCE.fullmatch(value)
             if match is None:
                 raise ValueError(f"review option value outside the gate grammar: {name} {value!r}")
+            if int(match[2]) > MAX_LINE:
+                raise ValueError("taint source line outside the representable range")
             sources.add((match[1], int(match[2])))
             continue
         if name in single:
@@ -79,11 +107,19 @@ def effective(args):
             single[name] = value
         else:
             raise ValueError(f"review option value outside the gate grammar: {name} {value!r}")
-    chosen = single.get("--algorithm")
-    parts = chosen.split(",") if chosen else []
-    taint = any(part in ("taint", "review", "all") for part in parts)
+    chosen = single.get("--algorithm", ())
+    if "--min-confidence" in single and not FINDING.intersection(chosen):
+        raise ValueError("confidence floor has no effect on traversal-only algorithms")
     return (chosen, single.get("--resolution"), single.get("--min-confidence"),
-            tuple(sorted(sources)) if taint else ())
+            tuple(sorted(sources)) if "taint" in chosen else ())
+
+
+def credit_key(configuration):
+    """What can change the measured findings: the finding-producing algorithms and, when taint
+    runs, its sources. Resolution and the confidence floor never reach the forced JSON findings, and
+    traversal-only algorithms emit none, so none of them distinguishes arms for credit."""
+    chosen, _resolution, _floor, sources = configuration
+    return tuple(name for name in chosen if name in FINDING), sources
 
 
 def split(step):
@@ -95,3 +131,7 @@ def split(step):
 def configurations(step):
     shared, arms = split(step)
     return [effective([*shared, *args]) for args in arms]
+
+
+def credit_keys(step):
+    return [credit_key(configuration) for configuration in configurations(step)]

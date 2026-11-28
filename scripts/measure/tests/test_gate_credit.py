@@ -302,3 +302,46 @@ class GateCreditTests(GateWorkbench):
             plan = oracle.edges(grades, quality=bounded, expect={"tuples.binding.other.CORRECT": 1})
             self.gate(plan, pin=self.pin(plan))
             self.assertEqual(self.result()["product_steps"], ["grade"])
+
+    def test_vacuous_bound_earns_no_product_on_every_oracle_credit_path(self):
+        """S5 fold 3 F3: a sole `{"min": 0}` is no claim on any path; a real bound on each path is one."""
+        require_gate("gate_credit")
+        from measure import gate_credit
+
+        paths = gate_credit.ORACLE_CREDIT_PATHS
+        # Pinned so that adding a path to the table is a reviewed change to this test.
+        self.assertEqual(len(paths), 16)
+        names = {gate_credit.RELATION: "binding", gate_credit.PROPERTY: "other",
+                 gate_credit.CONFIDENCE: "exact", gate_credit.KIND: "call"}
+        for template in paths:
+            path = tuple(names.get(part, part) for part in template)
+            kind = None if "missing_kind" in path else path[path.index("kinds") + 1] if "kinds" in path else None
+            row = dict(relation="binding", property="other", confidence="exact", kind=kind, graded=1,
+                       CORRECT=1, WRONG=0, UNDECIDED=0, INADMISSIBLE=0)
+            metrics = {"denominators": {"correct": 1, "wrong": 0, "scopes": [row]}}
+            with self.subTest(path=".".join(path)):
+                text = ".".join(path)
+                for bound, earns in (({"min": 0}, False), ({"min": -2}, False), ({"min": 1}, True),
+                                     ({"min": 0, "max": 5}, True), ({"max": 0}, True)):
+                    step = {"do": "oracle ts-edges", "expect": {text: bound}}
+                    credit = gate_credit.oracle_credit(step, metrics)
+                    self.assertEqual(credit == "product", earns, (bound, credit))
+                    if not earns:
+                        self.assertEqual(credit, "execution")
+
+    def test_oracle_vacuous_bound_through_the_gate_earns_no_product(self):
+        """S5 fold 3 F3: the same rule holds end to end, for a scoped path and a global path."""
+        require_gate("gate_credit")
+        from .gate_oracle_fixtures import oracle_fixture
+
+        with oracle_fixture(self) as oracle:
+            for label, path, bound, earns in (
+                    ("tuple-vacuous", "tuples.binding.other.WRONG", {"min": 0}, False),
+                    ("tuple-real", "tuples.binding.other.CORRECT", {"min": 1}, True),
+                    ("global-vacuous", "denominators.wrong", {"min": 0}, False),
+                    ("global-real", "denominators.correct", {"min": 1}, True)):
+                with self.subTest(label=label):
+                    self.next_output(label)
+                    plan = oracle.edges([("binding", "other", "CORRECT")], expect={path: bound})
+                    self.gate(plan, pin=self.pin(plan))
+                    self.assertEqual(self.result()["product_steps"], ["grade"] if earns else [])
