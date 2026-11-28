@@ -1849,6 +1849,53 @@ where the pins have no witness. At S4 count specific-mode empty fallbacks by alg
 the pins and check their indexed descriptors for tags. Use the mixed synthetic pair to exercise
 the external-input collision. Stage M has no external-input population.
 
+**S2-WC input contract (observer and joined census).** The old-site observer is `cfg(test)` code
+(`sink_rules/old_visits.rs`) with hook calls at the sites where the old admission code actually selects a
+detector; no non-test build contains it, no output, id, registry entry or cache changes, and it
+grants no proof route. Its input contract is "valid source, default build, files the admission loop
+visits": it records what that loop did on parses it was given, never what a program would do. The census
+tool is defined by its code (`sink_rules/old_visits.rs`, `sink_rules/census.rs`, `sink_rules/census_pins.rs`) and
+pinned by its regression tests (`sink_rules/tests/census_controls.rs`, `census_review.rs`, `census_gaps.rs`
+and `census_branches.rs`); this text states no selection rule of it except the limits listed below. Adapter decisions that do not exist yet (S2-JS/PY/GO-proof) are
+reported as pending, never as refusals. Counts and their artifacts are recorded in the lane
+LEDGER, not here.
+
+**S2-WC known limits.** Constructed shapes with zero incidence on the 35 pins; each is pinned by a test
+that asserts the current outcome beside a control, and none is fixed:
+
+- Two qualifying YAML loads on one physical line give one `js_yaml` visit:
+  `limit_a_line_with_two_qualifying_yaml_loads_yields_one_visit_at_the_first`.
+- The imports-mode census joins the visits of the baseline and the expansion rounds by file and line.
+  The pin census keys by variant; binding to the selected round and the overlap/expanded-only counts
+  belong to the activation census (#841): `limit_imports_mode_rounds_join_by_file_and_line_not_by_round`.
+- A flat hit on a name the legacy shell-only gate filters (`xargs_syslog(x)`) is tagged `legacy:xargs`,
+  and the callee span of a parenthesized JS callee `(f)(x)` is the whole parenthesized expression:
+  `limit_flat_tag_of_a_gated_legacy_name_and_the_callee_span_of_a_parenthesized_callee`.
+- A conditional definition on the same physical line as another definition counts as one definition:
+  `limit_two_definitions_on_one_physical_line_are_one_definition`.
+- The operand kinds the census reads are DEFINED by the constant `READ_KINDS` in
+  `sink_rules/census_pins.rs` and pinned by the test that asserts its exact contents
+  (`the_accepted_read_kinds_are_exactly_this_list` in `tests/census_round3.rs`; the Go rune negative is
+  `a_go_rune_literal_is_not_a_read_but_an_identifier_is`). A destination whose node kind is not on that list is not a read and gives
+  no child; a call or assignment whose node kinds and fields `operand_candidates` does not locate gives
+  no candidate, so an edge-driven visit there gives no child and its parent is `unreached`; a spanless
+  visit still yields a pending parent-only child. Pinned beside controls by
+  `java_bash_and_lua_calls_give_no_operand_candidate_and_js_does`,
+  `uncovered_call_shapes_give_no_candidate_but_a_spanless_visit_still_gets_a_parent_child` and
+  `limit_these_node_kinds_are_not_read_kinds` (`tests/census_limits.rs`). Kinds absent from the list
+  today include Java `field_access`, Rust `self` and `scoped_identifier`, and C++ `qualified_identifier`:
+  zero admitted pin incidence; they close in S2-L (S2-L-proof), which owns the operands of the remaining
+  grammars.
+- The cause label of the multiple-definition bucket depends on receipt order when one key has two
+  reaching definitions whose edges carry different decisions. `multi_rd.children` and `multi_rd.keys`
+  are order-independent; only `multi_rd.cause.*` differs:
+  `limit_cause_label_depends_on_receipt_order_for_two_definitions`. Zero incidence today because every
+  decision on the pins is Pending (no adapter exists yet). It MUST be fixed in S2-JS, the first adapter
+  slice, before any non-Pending receipt can occur: it is a checked item of S2-JS's entry gate in PLAN.md.
+
+**Census input contract (condition (a) of notice 33.1).** Receipts the census can receive today: none
+from an adapter, every decision is Pending. Operand kinds are those of `READ_KINDS`.
+
 **Change log, 2026-11-24.** Stage D fixed the publication tables, both open-grid rules, all 540 TSV
 decisions and the 300 source-only candidate dispositions at design HEAD `457ea9ffa6de`. The matrix
 checkout advanced from `a3986ce333f1` to `5e9e4d864cbb` during D. Stage M used a separate binary.

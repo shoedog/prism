@@ -85,6 +85,12 @@ fn collect_rules<'a, 'p>(
 mod tests;
 
 #[cfg(test)]
+mod census;
+
+#[cfg(test)]
+mod census_pins;
+
+#[cfg(test)]
 mod price;
 
 #[cfg(test)]

@@ -14,6 +14,8 @@ use crate::algorithms::taint::python::clients::{
     python_is_urllib3_pool_manager_request_call,
 };
 use crate::algorithms::taint::python::sinks::python_sink_outcome;
+#[cfg(test)]
+use crate::algorithms::taint::sink_rules::old_visits;
 use prism::ast::tree_helpers::{
     call_arg_node, call_path_matches, collect_calls, is_js_ts_language,
 };
@@ -356,6 +358,8 @@ pub(crate) fn line_matches_structured_sink(
             }
         }
 
+        #[cfg(test)]
+        old_visits::selected_call(parsed, call, sink_pat);
         return SinkMatchOutcome::Match(sink_pat);
     }
     if had_call_path_match {

@@ -9,6 +9,8 @@ use crate::algorithms::taint::sink_match::{
     arg_is_tainted_in_path, arg_node_taints_match, call_literal_arg, call_passes_sink_semantics,
     line_matches_structured_sink, sink_call_path_matches, SinkMatchOutcome,
 };
+#[cfg(test)]
+use crate::algorithms::taint::sink_rules::old_visits;
 use prism::ast::tree_helpers::{call_arg_node, call_path_matches, call_path_text, collect_calls};
 use prism::ast::ParsedFile;
 use prism::data_flow::FlowPath;
@@ -68,6 +70,8 @@ fn python_render_template_string_outcome(
         had_call = true;
         if let Some(p) = path {
             if arg_is_tainted_in_path(parsed, call, 0, p) {
+                #[cfg(test)]
+                old_visits::selected_render(parsed, call, pat);
                 return Some(SinkMatchOutcome::Match(pat));
             }
         }
@@ -77,6 +81,8 @@ fn python_render_template_string_outcome(
             continue;
         }
         if path.is_none() {
+            #[cfg(test)]
+            old_visits::selected_render(parsed, call, pat);
             return Some(SinkMatchOutcome::Match(pat));
         }
         if python_render_tainted_context_matches(
@@ -86,6 +92,8 @@ fn python_render_template_string_outcome(
             &unsafe_vars,
             autoescape_disabled,
         ) {
+            #[cfg(test)]
+            old_visits::selected_render(parsed, call, pat);
             return Some(SinkMatchOutcome::Match(pat));
         }
     }
@@ -197,6 +205,8 @@ pub(in crate::algorithms::taint) fn python_sink_with_inline_flask_source(
         if call_path_matches(parsed, &actual, "render_template_string") {
             if let Some(pat) = render_pat {
                 if python_render_inline_flask_source_matches(parsed, call) {
+                    #[cfg(test)]
+                    old_visits::selected_call(parsed, call, pat);
                     return Some(pat);
                 }
             }
@@ -229,6 +239,8 @@ pub(in crate::algorithms::taint) fn python_sink_with_inline_flask_source(
                 call_arg_node(call, idx)
                     .is_some_and(|arg| node_contains_flask_request_data_access(parsed, arg))
             }) {
+                #[cfg(test)]
+                old_visits::selected_call(parsed, call, pat);
                 return Some(pat);
             }
         }

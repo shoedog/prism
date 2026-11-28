@@ -3,6 +3,8 @@
 use crate::algorithms::taint::sink_match::{
     call_passes_sink_semantics, line_matches_structured_sink, SinkMatchOutcome,
 };
+#[cfg(test)]
+use crate::algorithms::taint::sink_rules::old_visits;
 use crate::algorithms::taint::TaintSeed;
 use prism::ast::tree_helpers::call_path_text;
 use prism::ast::ParsedFile;
@@ -450,6 +452,8 @@ pub(in crate::algorithms::taint) fn find_sink_with_inline_framework_source(
                 if pat.tainted_arg_indices.contains(&idx)
                     && subtree_has_call_in(parsed, &arg, &source_paths)
                 {
+                    #[cfg(test)]
+                    old_visits::selected_call(parsed, call, pat);
                     return Some(pat);
                 }
                 idx += 1;
