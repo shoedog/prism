@@ -12,7 +12,7 @@ import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from certify_families import RULES, bind_base
+from certify_families import RULES, bind_base, FIXTURE_DISPOSITION, check_fixture_certificate, fixture_proof_ids
 from compare_layers import encoded, owners, read, require
 from corpus_manifest import digest, write_new, verify_lane
 from coverage_accounting import verify_coverage
@@ -250,6 +250,7 @@ def distribute(population,certificate,out,active_sample=None):
             path.write_text('{"ledger":[')
         cert = {}
         started = set()
+        fixture_ids = set()
         ledger = decision.certificate_rows(certificate, cert, keep_metadata=True)
         for name, local in groupby(ledger, key=lambda r: r['key']['lane']):
             require(name in parts, 'unknown certified lane')
@@ -257,6 +258,10 @@ def distribute(population,certificate,out,active_sample=None):
                 projections[name] = decision.LaneProjection(name, active_sample)
             with parts[name].open('a') as stream:
                 for row in local:
+                    if row['disposition'] == FIXTURE_DISPOSITION:
+                        fixture = population_doc.get('product_slice') == 'S4a' and names[name].get('scope') == 'fixture-observe'
+                        check_fixture_certificate(row, fixture, active_sample)
+                        fixture_ids.add(row['certificate_id'])
                     if bound:
                         decision.check_certificate_row(allowance, row, projections[name])
                     elif decision.java_change(row):
@@ -265,6 +270,8 @@ def distribute(population,certificate,out,active_sample=None):
                     stream.write(encoded(row))
                     started.add(name)
         require(cert['accepted'] and not cert.get('control_only'),'unaccepted/control certification')
+        if population_doc.get('product_slice') == 'S4a':
+            require(fixture_ids == fixture_proof_ids(active_sample), 'fixture proof inventory differs from certificate')
         if bound or decision.has_reader_header(cert):
             decision.check_header(cert,active_sample)
         if bound:

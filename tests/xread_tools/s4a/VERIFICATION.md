@@ -2,6 +2,23 @@
 
 The draft is `aea9e848383d39b7d21ddd238488f24ef5685ed0` over the admitted S3b base `b6ff9c2173334dd718f861d541c06826d510d50e`. The original-main datum is `a0f2c427`. Controller attempt-01 exercised the draft with its compile fix. Both folds are in the working tree.
 
+## Fold 03
+
+Fold 03 starts from `ac197c9e1a0ffa4b74d11ce34c260318f3376d39`. The old certify CLI rejected the 18-row shape, and the old L2 stage accepted a fixture-certified removal without an obligation. All 24 new tests pass on the fold. A fresh 78-row projection of attempt-02 kept every sampled and unsampled disposition and matched exactly 18 decision-29 certificates to owner-specific candidate span checks. Six use published W003 span rows. Twelve use explicitly supplemental label spans paired with S071, S071B and W004. [Certify RED](/private/tmp/xread-s4a/fold-03/red.txt) · [L2 RED](/private/tmp/xread-s4a/fold-03/red-stage2.txt) · [Focused result](/private/tmp/xread-s4a/fold-03/focused.txt) · [Changed-row projection](/private/tmp/xread-s4a/fold-03/projection-final.txt)
+
+```bash
+cd ~/code/prism-818-s4a
+F=/private/tmp/xread-s4a/fold-03
+unset XREAD_S3B_PROFILE_DRIVER
+export TMPDIR="$F" PYTHONDONTWRITEBYTECODE=1 XREAD_SPAN_PROBE=/tmp/xread-labeller/span_probe
+export XREAD_S0E_JAVA="$HOME/prism-evidence/x-read-818-tools/truth_java_strict" XREAD_TRUTH_JAVA="$HOME/prism-evidence/x-read-818-tools/truth_java_strict"
+python3 -m pytest -q --tb=short -p no:cacheprovider --basetemp="$F/pytest-focused" tests/xread_tools/test_s4a_decision29.py
+python3 -m pytest -q --tb=short -p no:cacheprovider --basetemp="$F/final-full" tests/xread_tools tests/fixtures/dfg_xread
+PYTHONPATH=tests/xread_tools python3 "$F/check_projection.py"
+```
+
+The final sandbox run finished with **2,143 passed, 30 skipped and five failed**. All five failed on `ac197c9e1` in the same sandbox before implementation. Four exercise process profiling with `ps` and one needs a multiprocessing-manager socket. The controller target is 2,148 passed and 30 skipped. The original-lock guarded diagnostic, native fixture replay, L2/L3 campaign gates and the full pre-merge workspace suite remain pending. [Final Python result](/private/tmp/xread-s4a/fold-03/full-final.txt) · [Exact-base control](/private/tmp/xread-s4a/fold-03/base-control.txt) · [Fold report and controller commands](/private/tmp/xread-s4a/fold-03/report.md)
+
 ## Fold 02
 
 The controller reported clean fmt, 3,985 lib passes on a clean rerun after a step5c flake (3/3 isolated), 643 AST passes and Python 2,121 passed / 30 skipped / one W032 failure on fold 01. Locally, reversing just the W032 comment reproduced the S3b blob and made the original failing test pass. All 134 fixture digests and all 2,848 historical span texts verified after the fold. One extra byte in each of the other 133 files and a second edit to W032 were rejected. A synthetic span inside the edited marker accepted the historical text and rejected the candidate text. [Source comparison](/private/tmp/xread-s4a/fold-02/source-audit.txt) · [Binding controls](/private/tmp/xread-s4a/fold-02/reader-checks.txt)

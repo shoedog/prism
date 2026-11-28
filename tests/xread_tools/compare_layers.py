@@ -12,7 +12,7 @@ from s3a.oracle_refused_gains import read_certificate, verified_lane
 from stream_json import array_items
 from ledger_view import encoded
 from ledger_writer import sidecar, staged_writer, write_owner_row
-from certify_families import identity, bind_base, RULES, authority, l1_evidence
+from certify_families import identity, bind_base, RULES, authority, l1_evidence, FIXTURE_DISPOSITION, check_fixture_certificate
 from arm_transport import unique, validate
 
 CAUSES={'definition','killer','same-line partner','alias/twin','prune','restored reachability','cap/admission change'}
@@ -169,7 +169,9 @@ def compare_verified_records(base,candidate,arm,certificates,attributions,fixtur
         rule=RULES[r['family']]
         require((r['version'],r['premise'],r['l1'],r['policy_version'],r['l1_digest'])==(rule['version'],rule['premise'],rule,policy_version,l1),'wrong/stale family certificate')
         require(r['before']==r['after'] or rule['kind']==('removal' if r['before'] else 'gain'),'wrong certificate kind')
-        require(r['certificate_id'] in disclosed_ids or r['disposition'] in ('certified','rule-certified, unsampled','PIN','unresolved-frozen'),'unverified change')
+        require(r['certificate_id'] in disclosed_ids or r['disposition'] in ('certified','rule-certified, unsampled',FIXTURE_DISPOSITION,'PIN','unresolved-frozen'),'unverified change')
+        if r['disposition'] == FIXTURE_DISPOSITION:
+            check_fixture_certificate(r, fixture, certificates.get('sample_id'))
         if r['disposition'] == 'rule-certified, unsampled':
             require(r['before'] and r['after'] is None, 'unsampled admission requires a removal')
         k=encoded(r['key']);require(k in b,'unknown certificate owner')

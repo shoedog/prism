@@ -15,6 +15,8 @@ from stream_json import array_items
 from l2_routing import load_routing
 from fixture_root import fixture_root
 from observer_identity import verify_observers, validate_run
+from certify_families import FIXTURE_DISPOSITION, fixture_proof_ids
+from s4a.fixture_removals import check_fixture_removals
 
 HERE=Path(__file__).resolve().parent
 
@@ -288,6 +290,8 @@ def l2(args):
         from s4a_samples import REFERENCE
         s3b_edges = read(REFERENCE)['fixture_edges']
     historical = {}
+    fixture_removals = {}
+    span_rows = lines(fixture_root()/'span_rows.jsonl')
     results={};captures={};spans={};errors=[];provisional=[]
     for golden in sorted((fixture_root()/'goldens').rglob('*.edges.jsonl')):
         rel=golden.relative_to(fixture_root()/'goldens');case=str(rel).removesuffix('.edges.jsonl');folder=args.observations/case
@@ -350,9 +354,15 @@ def l2(args):
                 if product_slice != 'S4a' and not merged_pin and multiset(lines(fixed)) != multiset(base_edges if prior else captures[case]):
                     errors.append([case, 'decision 19 fixed golden mismatch'])
         dest=args.out/'goldens'/rel;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_text((folder/'arm'/'edges.jsonl').read_text())
-        spans[case]={(s['line'],s['start'],s['end'],s['path']) for f in docs[1]['files'] for o in f['owners'] or [] if o['root'] for s in o['spans']}
+        candidate_files = docs[1]['files']
+        spans[case]={(s['line'],s['start'],s['end'],s['path']) for f in candidate_files for o in f['owners'] or [] if o['root'] for s in o['spans']}
         evidence=args.evidence/case if args.evidence else folder
-        result=compare_write(*docs,read_certificate(evidence/'certificates.json') if args.evidence else dict(accepted=True,ledger=[]),array_items(evidence/'attributions.json') if args.evidence else [],args.out/'fixture-ledgers'/case/'ledger.json',fixture=True,
+        cert = read_certificate(evidence/'certificates.json') if args.evidence else dict(accepted=True,ledger=[])
+        local = [r for r in cert['ledger'] if r['disposition'] == FIXTURE_DISPOSITION]
+        if local:
+            require(product_slice == 'S4a', 'fixture-certified removal requires S4a')
+            fixture_removals[case] = (local, candidate_files)
+        result=compare_write(*docs,cert,array_items(evidence/'attributions.json') if args.evidence else [],args.out/'fixture-ledgers'/case/'ledger.json',fixture=True,
                              active_sample=getattr(args, 'lock_sha256', None))
         results[case]=result
     require(len(results)==134,'incomplete frozen L2 population')
@@ -361,13 +371,22 @@ def l2(args):
         case=row['lang']+'/'+row['case'];main=route['rows'][row['id']]=='main'
         source=(fixture_root()/(case+'.'+rows.EXT[row['lang']])).read_text()
         check_l2_edge(row, historical.get(case), captures[case], source, main, errors, provisional)
-    for row in lines(fixture_root()/'span_rows.jsonl'):
+    for row in span_rows:
         if ((row['line'],row['start_byte'],row['end_byte'],row['path_text']) in spans[row['case']])!=(route['spans'][row['id']]=='main'):errors.append([row['id'],'span mismatch'])
     for row in lines(fixture_root()/'anchors_issue.jsonl'):
         found=anchors.matching(captures[row['fixture']],row);want=row[route['issues'][row['id']]]
         if not ((len(found)==1 and anchors.label_ok(found[0],want)) if want else not found):errors.append([row['id'],'issue mismatch'])
     metadata,count=anchors.check_frozen_rows();require(not metadata,'frozen anchor metadata')
-    write_new(args.out/'ledger.json',dict(scope='separate L2 fixtures; never whole-repository transport',fixtures=results,rows=len(route['rows']),fixed_edge_rows=list(route['rows'].values()).count('fixed'),span_rows=len(route['spans']),issues=len(route['issues']),frozen_rows=count,errors=errors,provisional=provisional))
+    coverage = []
+    failed_obligations = {ident for ident, _ in errors + provisional}
+    for case, (local, files) in fixture_removals.items():
+        check_fixture_removals(case, local, files, edge_rows, span_rows, route, failed_obligations, coverage, errors)
+    if product_slice == 'S4a' and getattr(args, 'lock_sha256', None):
+        covered = {r['certificate_id'] for r in coverage}
+        for ident in sorted(fixture_proof_ids(args.lock_sha256) - covered):
+            errors.append([ident, 'missing fixture proof coverage'])
+    write_new(args.out/'ledger.json',dict(scope='separate L2 fixtures; never whole-repository transport',fixtures=results,rows=len(route['rows']),fixed_edge_rows=list(route['rows'].values()).count('fixed'),span_rows=len(route['spans']),issues=len(route['issues']),frozen_rows=count,errors=errors,provisional=provisional,
+              **({'fixture_removals': coverage} if fixture_removals else {})))
     require(not errors,'L2 obligations failed; complete failures in ledger.json')
 
 
