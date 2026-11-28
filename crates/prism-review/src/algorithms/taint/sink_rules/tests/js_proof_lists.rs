@@ -656,3 +656,67 @@ fn known_limits_constructed_shapes_beside_controls() {
     let cx = identifiers(&plain, "x");
     assert_proved(&plain, cx[0], cx[1]);
 }
+
+#[test]
+fn the_census_gate_refuses_an_owner_the_adapter_inventory_ignores() {
+    // The census refuses an owner holding an assignment-form `using` declaration (walk.rs
+    // `precondition`), and `r` shares nothing with `x`'s inventory: only the census call in
+    // `prove` (`agree_with_census`) refuses this proof. The same owner with `const` is accepted.
+    let using = parse(
+        "function f(x: string) { using r = resource(); audit(x); }",
+        TS,
+    );
+    let xs = identifiers(&using, "x");
+    assert_eq!(
+        refusal_from(&using, xs[0], xs[1]),
+        Some(R::AmbiguousDeclaration)
+    );
+    let plain = parse(
+        "function f(x: string) { const r = resource(); audit(x); }",
+        TS,
+    );
+    let xs = identifiers(&plain, "x");
+    assert_proved(&plain, xs[0], xs[1]);
+}
+
+#[test]
+fn mint_time_key_line_has_its_own_refusal() {
+    // The key line is not the read's line: KeyLine, not an edge or binding refusal.
+    let parsed = parse("function f(x){\n g(x);\n audit(x);\n}", JS);
+    let xs = identifiers(&parsed, "x");
+    let path = path_to(&parsed, xs[0], xs[2]);
+    assert!(prove_read(&parsed, line_of(xs[2]), xs[2], &path).is_ok());
+    assert_eq!(
+        prove_read(&parsed, line_of(xs[1]), xs[2], &path).err(),
+        Some(R::KeyLine)
+    );
+}
+
+#[test]
+fn mint_time_destination_spelling_has_its_own_refusal() {
+    // The edge paths name `x`, the destination bytes sit on `y` (same line, a listed anchor).
+    let parsed = parse("function f(x) { g(y); audit(x); }", JS);
+    let (xs, ys) = (identifiers(&parsed, "x"), identifiers(&parsed, "y"));
+    let honest = path_to(&parsed, xs[0], xs[1]);
+    assert!(prove_read(&parsed, 1, xs[1], &honest).is_ok());
+    let mut path = path_to(&parsed, xs[0], ys[0]);
+    path.edges[0].to.path = prism::access_path::AccessPath::simple("x");
+    assert_eq!(
+        prove_read(&parsed, 1, xs[1], &path).err(),
+        Some(R::EdgeMismatch)
+    );
+}
+
+#[test]
+fn a_property_spelled_like_the_name_does_not_move_the_census() {
+    // The census scans NAME tokens for escapes only: a property spelled `x`, or any property, is
+    // no census refusal, so this pair does not discriminate `agree_with_census` (probe result).
+    for source in [
+        "function f(x){ o.x; audit(x); }",
+        "function f(x){ o.a; audit(x); }",
+    ] {
+        let parsed = parse(source, JS);
+        let xs = identifiers(&parsed, "x");
+        assert_proved(&parsed, xs[0], *xs.last().unwrap());
+    }
+}
