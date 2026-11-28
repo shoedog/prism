@@ -581,6 +581,7 @@ mod census_branches;
 mod census_controls;
 mod census_gaps;
 mod census_review;
+mod census_round2;
 mod census_support;
 mod certificate_rows;
 mod fixtures;

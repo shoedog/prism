@@ -156,11 +156,47 @@ fn operand_candidates(parsed: &ParsedFile, detector: (usize, usize)) -> Vec<(usi
     Vec::new()
 }
 
+/// Where an old edge destination lies relative to the operand candidates of its site.
+enum Destination {
+    /// Inside a candidate, at a read position.
+    Operand((usize, usize)),
+    /// Inside a candidate but in literal text (string, character, comment): not a read.
+    Literal,
+    /// Inside no candidate (an assignment target, a callee).
+    Outside,
+}
+
+fn is_literal_text(kind: &str) -> bool {
+    ["string", "char", "comment", "fragment", "content", "escape"]
+        .iter()
+        .any(|k| kind.contains(k))
+}
+
+fn classify(parsed: &ParsedFile, detector: (usize, usize), at: (usize, usize)) -> Destination {
+    let candidate = operand_candidates(parsed, detector)
+        .into_iter()
+        .filter(|c| c.0 <= at.0 && at.1 <= c.1)
+        .min_by_key(|c| c.1 - c.0);
+    let Some(operand) = candidate else {
+        return Destination::Outside;
+    };
+    let leaf = parsed
+        .tree
+        .root_node()
+        .descendant_for_byte_range(at.0, at.1);
+    if leaf.is_some_and(|n| is_literal_text(n.kind())) {
+        Destination::Literal
+    } else {
+        Destination::Operand(operand)
+    }
+}
+
 /// Prospective children, every adapter decision pending. An edge-driven visit whose destination
-/// lies inside an operand candidate of its selected site gives a child at that operand; one whose
-/// destination lies outside every candidate (an assignment target) gives none. A located visit
-/// with no destination (line hit, spanless edge, per-path) gives a child keyed by its parent
-/// alone, so its parent is pending rather than unreached.
+/// is a read inside an operand candidate of its selected site gives a child at that operand; one
+/// whose destination lies outside every candidate (an assignment target) or in literal text
+/// gives none. A located visit with no destination (line hit, spanless edge, per-path) gives a
+/// child keyed by its parent alone, only for a parent that has no operand child, so such a
+/// parent is pending rather than unreached.
 pub(super) fn pending_children(
     observation: &Observation,
     files: &BTreeMap<String, ParsedFile>,
@@ -172,23 +208,32 @@ pub(super) fn pending_children(
         decision: Decision::Pending,
         edge,
     };
-    observation
-        .visits
-        .iter()
-        .filter_map(|v| {
-            let span = v.detector?;
-            let Some(destination) = v.operand else {
-                return Some(child(v, span, None, None));
-            };
-            let candidates = operand_candidates(files.get(&v.file)?, span);
-            let operand = candidates
-                .into_iter()
-                .filter(|c| c.0 <= destination.0 && destination.1 <= c.1)
-                .min_by_key(|c| c.1 - c.0)?;
-            let (path, edge) = v.path?;
-            Some(child(v, span, Some(operand), Some((v.round, path, edge?))))
-        })
-        .collect()
+    let mut children = Vec::new();
+    let mut bare: Vec<Child> = Vec::new();
+    for v in &observation.visits {
+        let Some(span) = v.detector else { continue };
+        let Some(destination) = v.operand else {
+            bare.push(child(v, span, None, None));
+            continue;
+        };
+        let Some(parsed) = files.get(&v.file) else {
+            continue;
+        };
+        let Destination::Operand(operand) = classify(parsed, span, destination) else {
+            continue;
+        };
+        let Some((path, Some(edge))) = v.path else {
+            continue;
+        };
+        children.push(child(v, span, Some(operand), Some((v.round, path, edge))));
+    }
+    let covered: BTreeSet<Parent> = children.iter().map(|c| c.parent.clone()).collect();
+    let mut seen = BTreeSet::new();
+    children.extend(
+        bare.into_iter()
+            .filter(|c| !covered.contains(&c.parent) && seen.insert(c.parent.clone())),
+    );
+    children
 }
 
 fn span(span: Option<(usize, usize)>) -> String {
@@ -196,14 +241,28 @@ fn span(span: Option<(usize, usize)>) -> String {
 }
 
 /// The D-5 reference evidence of one visit on an admitted key.
-fn evidence_line(input: &str, variant: &str, v: &Visit) -> String {
+fn evidence_line(
+    input: &str,
+    variant: &str,
+    v: &Visit,
+    files: &BTreeMap<String, ParsedFile>,
+) -> String {
+    let dest = match (v.operand, v.detector, files.get(&v.file)) {
+        (None, _, _) => "none",
+        (Some(at), Some(span), Some(parsed)) => match classify(parsed, span, at) {
+            Destination::Operand(_) => "read",
+            Destination::Literal => "literal",
+            Destination::Outside => "outside",
+        },
+        _ => "unlocated",
+    };
     let channel = match v.path {
         Some((path, Some(edge))) => format!("path#{path}.{edge}"),
         Some((path, None)) => format!("path#{path}"),
         None => "inline".to_string(),
     };
     format!(
-        "evidence\t{input}\t{variant}\t{}:{}\t{}\t{:?}\tparent={}\toperand={}\t{channel}\tguard={}\n",
+        "evidence\t{input}\t{variant}\t{}:{}\t{}\t{:?}\tparent={}\toperand={}\tdest={dest}\t{channel}\tguard={}\n",
         v.file,
         v.line,
         v.family.name(),
@@ -257,7 +316,7 @@ fn census_input(pin: &Pin, report: &mut Report) -> Result<()> {
         {
             report
                 .evidence
-                .push_str(&evidence_line(&pin.name, variant, v));
+                .push_str(&evidence_line(&pin.name, variant, v, &inputs.files));
         }
         report
             .total
@@ -401,13 +460,14 @@ mod tests {
             guard: vec!["Sqli".into(), "Xss".into()],
         };
         let channel = |path| {
-            let line = evidence_line("in", "baseline", &visit(path));
-            line.split('\t').nth(8).unwrap().to_string()
+            let line = evidence_line("in", "baseline", &visit(path), &BTreeMap::new());
+            line.split('\t').nth(9).unwrap().to_string()
         };
         assert_eq!(channel(Some((3, Some(1)))), "path#3.1");
         assert_eq!(channel(Some((3, None))), "path#3");
         assert_eq!(channel(None), "inline");
-        let line = evidence_line("in", "baseline", &visit(None));
+        let line = evidence_line("in", "baseline", &visit(None), &BTreeMap::new());
+        assert!(line.contains("\tdest=none\t"), "{line}");
         assert!(line.ends_with("guard=Sqli+Xss\n"), "{line}");
     }
 

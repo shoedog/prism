@@ -274,7 +274,8 @@ impl Census {
 /// One merged child: the same parent, operand and prospective slot count once.
 struct Merged {
     decision: Decision,
-    edge: Option<(usize, usize, usize)>,
+    /// Every edge that contributed to the child, in supplied order.
+    edges: Vec<(usize, usize, usize)>,
 }
 
 fn merge_decisions(a: Decision, b: Decision) -> Decision {
@@ -393,12 +394,13 @@ pub(super) fn join(
         }
         let id = (child.parent.clone(), child.operand, child.slot);
         match merged.remove(&id) {
-            Some(prior) => {
+            Some(mut prior) => {
+                prior.edges.extend(child.edge);
                 merged.insert(
                     id,
                     Merged {
                         decision: merge_decisions(prior.decision, child.decision.clone()),
-                        edge: prior.edge.or(child.edge),
+                        edges: prior.edges,
                     },
                 );
             }
@@ -407,7 +409,7 @@ pub(super) fn join(
                     id,
                     Merged {
                         decision: child.decision.clone(),
-                        edge: child.edge,
+                        edges: child.edge.into_iter().collect(),
                     },
                 );
             }
@@ -530,8 +532,68 @@ fn publication(
     }
 }
 
-/// An unproved operand whose old edge locates the sole read of that binding on its line while
-/// more than one definition edge reaches the same use. Unknown reachability is its own count.
+/// What one edge says about the multi-definition bucket.
+enum Reach {
+    Bucket,
+    Unknown,
+    No,
+}
+
+/// Does `to` locate the sole read of its binding on its line while more than one definition
+/// edge of `paths` reaches that same use? Unknown when the read cannot be located.
+fn reach(
+    to: &prism::data_flow::VarLocation,
+    paths: &[prism::data_flow::FlowPath],
+    files: &BTreeMap<String, ParsedFile>,
+) -> Reach {
+    let Some(parsed) = files.get(&to.file) else {
+        return Reach::Unknown;
+    };
+    if to.start_byte >= to.end_byte {
+        return Reach::Unknown;
+    }
+    let name = to.var_name();
+    let reads: Vec<_> = parsed
+        .identifiers_on_line(to.line)
+        .into_iter()
+        .filter(|id| parsed.node_text(id) == name)
+        .collect();
+    let [read] = reads.as_slice() else {
+        return if reads.is_empty() {
+            Reach::Unknown
+        } else {
+            Reach::No
+        };
+    };
+    // A field path's destination spans the member expression; its base is the read.
+    if !(read.start_byte() < to.end_byte && to.start_byte < read.end_byte()) {
+        return Reach::Unknown;
+    }
+    let definitions: BTreeSet<_> = paths
+        .iter()
+        .flat_map(|p| &p.edges)
+        .filter(|e| {
+            e.to.file == to.file
+                && e.to.line == to.line
+                && (e.to.start_byte, e.to.end_byte) == (to.start_byte, to.end_byte)
+                && e.to.var_name() == name
+                // A definition of the same variable; other tokens of its line are sources.
+                && e.from.var_name() == name
+                && e.from.kind == VarAccessKind::Def
+        })
+        // One definition per line: a line's coalesced spans of the name are one definition.
+        .map(|e| (e.from.file.clone(), e.from.line))
+        .collect();
+    if definitions.len() < 2 {
+        Reach::No
+    } else {
+        Reach::Bucket
+    }
+}
+
+/// An unproved operand, over every edge that contributed to it: one whose old edge locates the
+/// sole read of that binding on its line while more than one definition edge reaches the same
+/// use is in the bucket (once per operand). Unknown reachability is its own count.
 fn multi_rd(
     census: &mut Census,
     merged: &BTreeMap<(Parent, Option<Span>, Option<usize>), Merged>,
@@ -544,68 +606,23 @@ fn multi_rd(
             Decision::Pending => "pending",
             _ => continue,
         };
-        let Some((round, path, edge)) = child.edge else {
-            continue;
-        };
-        let Some(paths) = observation.rounds.get(round) else {
-            continue;
-        };
-        let Some(to) = paths
-            .get(path)
-            .and_then(|p| p.edges.get(edge))
-            .map(|e| &e.to)
-        else {
-            continue;
-        };
-        let unknown = |census: &mut Census| {
-            census.bump_at("multi_rd.unknown", &parent.file, parent.line);
-        };
-        let Some(parsed) = files.get(&to.file) else {
-            unknown(census);
-            continue;
-        };
-        if to.start_byte >= to.end_byte {
-            unknown(census);
-            continue;
-        }
-        let name = to.var_name();
-        let reads: Vec<_> = parsed
-            .identifiers_on_line(to.line)
-            .into_iter()
-            .filter(|id| parsed.node_text(id) == name)
-            .collect();
-        if reads.is_empty() {
-            unknown(census);
-            continue;
-        }
-        let [read] = reads.as_slice() else { continue };
-        // A field path's destination spans the member expression; its base is the read.
-        if !(read.start_byte() < to.end_byte && to.start_byte < read.end_byte()) {
-            unknown(census);
-            continue;
-        }
-        let definitions: BTreeSet<_> = paths
+        let outcomes: Vec<Reach> = child
+            .edges
             .iter()
-            .flat_map(|p| &p.edges)
-            .filter(|e| {
-                e.to.file == to.file
-                    && e.to.line == to.line
-                    && (e.to.start_byte, e.to.end_byte) == (to.start_byte, to.end_byte)
-                    && e.to.var_name() == name
-                    // A definition of the same variable; other tokens of its line are sources.
-                    && e.from.var_name() == name
-                    && e.from.kind == VarAccessKind::Def
+            .filter_map(|&(round, path, edge)| {
+                let paths = observation.rounds.get(round)?;
+                let to = &paths.get(path)?.edges.get(edge)?.to;
+                Some(reach(to, paths, files))
             })
-            // One definition per line: a line's coalesced spans of the name are one definition.
-            .map(|e| (e.from.file.clone(), e.from.line))
             .collect();
-        if definitions.len() < 2 {
-            continue;
-        }
-        census.bump_at("multi_rd.children", &parent.file, parent.line);
-        census.bump(format!("multi_rd.cause.{cause}"), 1);
-        if census.multi_rd.insert((parent.file.clone(), parent.line)) {
-            census.bump("multi_rd.keys", 1);
+        if outcomes.iter().any(|o| matches!(o, Reach::Bucket)) {
+            census.bump_at("multi_rd.children", &parent.file, parent.line);
+            census.bump(format!("multi_rd.cause.{cause}"), 1);
+            if census.multi_rd.insert((parent.file.clone(), parent.line)) {
+                census.bump("multi_rd.keys", 1);
+            }
+        } else if outcomes.iter().any(|o| matches!(o, Reach::Unknown)) {
+            census.bump_at("multi_rd.unknown", &parent.file, parent.line);
         }
     }
 }
