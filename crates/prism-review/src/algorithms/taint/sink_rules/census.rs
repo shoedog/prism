@@ -611,7 +611,7 @@ fn multi_rd(
         if matches!(child.decision, Decision::Proved(_)) {
             continue;
         }
-        let mut bucket = None;
+        let mut bucket: Option<&'static str> = None;
         let mut unknown = false;
         for &((round, path, edge), ref decision) in &child.edges {
             let cause = match decision {
@@ -630,7 +630,7 @@ fn multi_rd(
                 continue;
             };
             match reach(to, paths, files) {
-                Reach::Bucket => bucket = bucket.or(Some(cause)),
+                Reach::Bucket => bucket = Some(stronger_cause(bucket, cause)),
                 Reach::Unknown => unknown = true,
                 Reach::No => {}
             }
@@ -644,5 +644,18 @@ fn multi_rd(
         } else if unknown {
             census.bump_at("multi_rd.unknown", &parent.file, parent.line);
         }
+    }
+}
+
+/// The causes a multiple-definition operand can carry, strongest first. An operand whose edges
+/// carry different causes is labelled by the strongest, so the label never depends on receipt
+/// order (S2-JS entry gate).
+const CAUSE_PRECEDENCE: [&str; 2] = ["unresolved_binding", "pending"];
+
+fn stronger_cause(held: Option<&'static str>, cause: &'static str) -> &'static str {
+    let rank = |c: &str| CAUSE_PRECEDENCE.iter().position(|p| *p == c);
+    match held {
+        Some(held) if rank(held) <= rank(cause) => held,
+        _ => cause,
     }
 }

@@ -656,7 +656,7 @@ Do not rewrite private classifier tags, tables, strengths or exclusions to satis
 
 **Entry gate (before any other S2-JS work).**
 
-- [ ] S2-WC known limit: the census's `multi_rd.cause.*` label depends on receipt order when one key has
+- [x] (done in S2-JS-proof) S2-WC known limit: the census's `multi_rd.cause.*` label depends on receipt order when one key has
       two reaching definitions with different decisions (S2-WC, PR #1010; DESIGN "S2-WC known limits").
       First RED test of S2-JS: both edge orders give the same cause counts; fix by reducing causes
       independently of receipt order (fixed precedence or bump every cause present). Required before any

@@ -62,17 +62,12 @@ fn two_definitions(branch_first: bool, formal: Decision, branch: Decision) -> Ce
     census_of(&run, &children)
 }
 
-/// The multi-definition cause label is the cause of the FIRST edge, in receipt order, that is
-/// pending or unresolved. Two definitions whose edges carry different causes therefore label
-/// the same operand differently depending on which edge arrives first. Counts of children and
-/// keys do not depend on the order; only the `cause` split does.
-///
-/// Zero incidence today: every decision the pins supply is `Pending` (no adapter exists), so no
-/// operand can hold two different causes. MUST be fixed (reduce the causes of an operand
-/// independently of edge order, e.g. by the `min` of a fixed rank) in S2-JS before any
-/// non-`Pending` decision can occur in a receipt.
+/// The multi-definition cause label of an operand whose edges carry different causes is chosen by
+/// a fixed precedence (`CAUSE_PRECEDENCE` in `census.rs`), never by the order the edges arrive in.
+/// Children and keys were always order-independent; the `cause` split now is too (S2-JS entry
+/// gate, flipped from the S2-WC known-limit row).
 #[test]
-fn limit_cause_label_depends_on_receipt_order_for_two_definitions() {
+fn cause_label_is_independent_of_receipt_order_for_two_definitions() {
     let pending = Decision::Pending;
     let unresolved = Decision::Refused(Refusal::UnresolvedBinding);
     let causes = |c: &Census| {
@@ -82,7 +77,7 @@ fn limit_cause_label_depends_on_receipt_order_for_two_definitions() {
         )
     };
 
-    // Different decisions: the first-received edge names the cause.
+    // Different decisions: both orders name the same cause, the higher-precedence one.
     let formal_first = two_definitions(false, pending.clone(), unresolved.clone());
     let branch_first = two_definitions(true, pending.clone(), unresolved.clone());
     for census in [&formal_first, &branch_first] {
@@ -90,19 +85,33 @@ fn limit_cause_label_depends_on_receipt_order_for_two_definitions() {
         assert_eq!(census.count("multi_rd.children"), 1);
         assert_eq!(census.count("multi_rd.keys"), 1);
     }
-    // Pinned: formal (pending) first => pending; branch (unresolved) first => unresolved.
-    assert_eq!(causes(&formal_first), (1, 0), "formal first");
-    assert_eq!(causes(&branch_first), (0, 1), "branch first");
+    assert_eq!(causes(&formal_first), causes(&branch_first));
+    assert_eq!(
+        causes(&formal_first),
+        (0, 1),
+        "unresolved_binding outranks pending"
+    );
+    // The same holds with the decisions swapped between the definitions.
+    let swapped_a = two_definitions(false, unresolved.clone(), pending.clone());
+    let swapped_b = two_definitions(true, unresolved.clone(), pending.clone());
+    assert_eq!(causes(&swapped_a), (0, 1));
+    assert_eq!(causes(&swapped_b), (0, 1));
 
-    // Control: the same decision on both edges gives the same label in both orders.
-    for same in [pending, unresolved] {
+    // Control: the same decision on both edges gives that decision's cause in both orders.
+    for (same, expected) in [(pending, (1, 0)), (unresolved, (0, 1))] {
         let a = two_definitions(false, same.clone(), same.clone());
         let b = two_definitions(true, same.clone(), same.clone());
         assert_eq!(a.count("multi_rd.children"), 1);
         assert_eq!(b.count("multi_rd.children"), 1);
-        assert_eq!(causes(&a), causes(&b), "{same:?}");
-        assert_eq!(causes(&a).0 + causes(&a).1, 1, "{same:?}");
+        assert_eq!(causes(&a), expected, "{same:?}");
+        assert_eq!(causes(&b), expected, "{same:?}");
     }
+
+    // Counts of children and keys do not change with the cause.
+    assert_eq!(
+        formal_first.count("multi_rd.children") + formal_first.count("multi_rd.unknown"),
+        1
+    );
 }
 
 /// A fixture whose assignment value is `rhs`, an edge-driven visit of the configured name on the

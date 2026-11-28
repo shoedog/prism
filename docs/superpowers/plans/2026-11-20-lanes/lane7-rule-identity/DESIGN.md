@@ -1886,12 +1886,11 @@ that asserts the current outcome beside a control, and none is fixed:
   today include Java `field_access`, Rust `self` and `scoped_identifier`, and C++ `qualified_identifier`:
   zero admitted pin incidence; they close in S2-L (S2-L-proof), which owns the operands of the remaining
   grammars.
-- The cause label of the multiple-definition bucket depends on receipt order when one key has two
-  reaching definitions whose edges carry different decisions. `multi_rd.children` and `multi_rd.keys`
-  are order-independent; only `multi_rd.cause.*` differs:
-  `limit_cause_label_depends_on_receipt_order_for_two_definitions`. Zero incidence today because every
-  decision on the pins is Pending (no adapter exists yet). It MUST be fixed in S2-JS, the first adapter
-  slice, before any non-Pending receipt can occur: it is a checked item of S2-JS's entry gate in PLAN.md.
+- The cause label of the multiple-definition bucket used to depend on receipt order when one key had
+  two reaching definitions whose edges carried different decisions. FIXED in S2-JS-proof (the entry gate
+  of S2-JS): an operand whose edges carry different causes is labelled by the strongest of
+  `CAUSE_PRECEDENCE` in `census.rs` (`unresolved_binding`, then `pending`), pinned by
+  `cause_label_is_independent_of_receipt_order_for_two_definitions` in `tests/census_limits.rs`.
 
 **Census input contract (condition (a) of notice 33.1).** Receipts the census can receive today: none
 from an adapter, every decision is Pending. Operand kinds are those of `READ_KINDS`.
