@@ -872,12 +872,15 @@ path required`. A review step's arguments (the arms' and the shared `review_args
 any other option refuses at preflight with `review option outside the gate
 grammar: NAME`. Preflight also refuses, with one reason each, the operand-requiring
 algorithms (`chop`, `conditioned`, `delta`, `all`), a taint-source line above
-18446744073709551615, `--min-confidence` with only traversal-only algorithms
-and a repeated name in an algorithm list. A pair of review arms that use the
-same executable earns a differential only when the sorted set of
-finding-producing algorithms differs or, with taint running, the taint-source
-set differs; `--resolution`, `--min-confidence`, list order and every spelling
-are identity configurations that need `identity_control:true`. The grammar,
+18446744073709551615, `--min-confidence` with only traversal-only algorithms,
+a repeated name in an algorithm list and an empty algorithm list. A pair of
+review arms that use the same executable earns a differential only when the
+sorted set of finding-producing algorithms differs, the normalised
+`--min-confidence` floor differs while one runs (an omitted floor is the
+product default `nameonly`) or, with taint running, the taint-source set
+differs; `--resolution`, list order and every spelling are identity
+configurations that need `identity_control:true`. A custom run guard with no
+quiet helper beside it is admitted with a null helper digest. The grammar,
 the closed positive list and the unsupported algorithm-specific options are in
 FORMATS section 6. Host
 configuration and ambient libraries of every arm, reused or fresh, are

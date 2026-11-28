@@ -213,3 +213,39 @@ class GateDecisionTests(GateWorkbench):
         self.gate(plan, expected=2, pin=pin)
         self.assert_no_launch()
         self.assertIn("regular file", self.diagnostic)
+
+    def test_custom_guard_with_no_quiet_helper_is_admitted_with_a_null_helper_digest(self):
+        """S5 fold 4 item 4: FORMATS section 2 records a null helper digest when the helper is absent."""
+        require_gate("gate_decision")
+        plan = self.pair()
+        bare = self.work / "lone" / "bin"
+        bare.mkdir(parents=True)
+        guard = bare / "guard"
+        shutil.copy2(self.guard, guard)
+        for step in plan["steps"][:2]:
+            step["memguard"] = str(guard)
+        pin = self.pin(plan)
+        self.gate(plan, pin=pin)
+        files = json.loads((self.out / "decision.json").read_text(encoding="utf-8"))["files"]
+        self.assertIsNone(files["base/quiet_helper"])
+        self.assertIsNone(files["head/quiet_helper"])
+        self.assertEqual(self.result()["decision_pin"], pin)
+
+    def test_quiet_helper_appearing_after_an_absent_binding_fails_the_recheck(self):
+        """S5 fold 4 item 4: absence is bound, so a helper created during the gate is a change."""
+        require_gate("gate_decision")
+        bare = self.work / "lone" / "bin"
+        bare.mkdir(parents=True)
+        guard = bare / "guard"
+        appear = (f"import pathlib\nhelper = pathlib.Path({str(bare.parent / 'hostquiet')!r})\n"
+                  "helper.mkdir(exist_ok=True)\n(helper / 'host_quiet.py').write_text('# appeared')\n")
+        shutil.copy2(self.guard, guard)
+        self.make_guard(hook=appear)
+        shutil.copy2(self.guard, guard)
+        plan = self.pair()
+        for step in plan["steps"][:2]:
+            step["memguard"] = str(guard)
+        # the projection is computed with the helper absent, as the gate binds it
+        pin = digest(canonical(self.projection(plan)))
+        self.gate(plan, pin=pin, expected=2)
+        self.assertIn("changed", self.report() + self.diagnostic)

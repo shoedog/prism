@@ -345,7 +345,7 @@ in `test_matrix.py`. Cover verdict rows with self-check cases and admission, sel
 
 ### S5: `gate` and the report skeleton (2 days; G-hermetic)
 
-The S5 implementation follows FORMATS §6 and the IC-1 through IC-7 input contract. The [S5 dispositions](FORMATS-OPEN-ROWS.md) record its evidence and stated limits.
+The S5 implementation follows FORMATS §6 and the IC-1 through IC-8 input contract. The [S5 dispositions](FORMATS-OPEN-ROWS.md) record its evidence and stated limits.
 
 **Files:** create `scripts/measure/{gate,report}.py`, `examples/gate_783_4b.json`,
 `tests/{test_gate,test_report}.py`; enable `gate` in `test_matrix.py`.

@@ -161,7 +161,7 @@ sys.exit(code)
                 guard = self.work / step.get("memguard", self.guard)
                 helper = guard.parent.parent / "hostquiet/host_quiet.py"
                 roles[f"{ident}/memguard"] = sha256_of(guard)
-                roles[f"{ident}/quiet_helper"] = sha256_of(helper)
+                roles[f"{ident}/quiet_helper"] = sha256_of(helper) if helper.exists() else None
             for field in ("classifier", "allow", "population"):
                 if field in step:
                     roles[f"{ident}/{field}"] = sha256_of(self.work / step[field])

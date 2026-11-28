@@ -20,12 +20,12 @@ ALGORITHMS = frozenset({
     "membrane", "echo", "contract", "peer", "callback", "primitive",
 })
 PRESETS = frozenset({"review", "all"})
-# The algorithms that push `SliceFinding`s (crates/prism-review/src/algorithms: taint/, absence_slice,
-# symmetry_slice, contract_slice, provenance_slice, primitive_slice, peer_consistency_slice,
-# callback_dispatcher_slice, membrane_slice, echo_slice, resonance_slice). Only a difference in
-# this set changes the measured finding bags.
+# The algorithms whose module builds `SliceFinding`s. Only a difference in this set changes the
+# measured finding bags. The membership is not authoritative here: tests/test_gate_review.py
+# `test_algorithm_classes_come_from_the_product_source` derives each algorithm's class from the product
+# source (crates/prism-review/src/algorithms) and fails on any disagreement with this table.
 FINDING = frozenset({"taint", "absence", "symmetry", "contract", "provenance", "primitive", "peer",
-                     "callback", "membrane", "echo", "resonance"})
+                     "callback", "membrane", "echo"})
 # `run_algorithm` (api/run.rs) needs --chop-source/--chop-sink, --condition and --old-repo for these,
 # and the grammar cannot supply them.
 OPERANDS = ("chop", "conditioned", "delta")
@@ -37,6 +37,9 @@ REVIEW_SUITE = frozenset({
 })
 TRAVERSAL = ALGORITHMS - FINDING - frozenset(OPERANDS)
 VALUES = {"--resolution": ("scoped", "nominal"), "--min-confidence": ("exact", "nameonly")}
+# The product's `--min-confidence` default (`DEFAULT_MIN_CONFIDENCE` in src/finding_confidence.rs, wired
+# through `default_value_t` in crates/prism-review/src/cli.rs), what an omitted option means.
+DEFAULT_FLOOR = "nameonly"
 OPTIONS = frozenset({"--algorithm", "--taint-source", *VALUES})
 SOURCE = re.compile(r"([^:]+):([0-9]+)")
 # The product parses a taint-source line as usize (parse_file_line in api/run.rs) and silently drops
@@ -108,6 +111,8 @@ def effective(args):
         else:
             raise ValueError(f"review option value outside the gate grammar: {name} {value!r}")
     chosen = single.get("--algorithm", ())
+    if not chosen:
+        raise ValueError("review step needs --algorithm (the product requires one)")
     if "--min-confidence" in single and not FINDING.intersection(chosen):
         raise ValueError("confidence floor has no effect on traversal-only algorithms")
     return (chosen, single.get("--resolution"), single.get("--min-confidence"),
@@ -115,11 +120,14 @@ def effective(args):
 
 
 def credit_key(configuration):
-    """What can change the measured findings: the finding-producing algorithms and, when taint
-    runs, its sources. Resolution and the confidence floor never reach the forced JSON findings, and
-    traversal-only algorithms emit none, so none of them distinguishes arms for credit."""
-    chosen, _resolution, _floor, sources = configuration
-    return tuple(name for name in chosen if name in FINDING), sources
+    """What can change the measured findings: the finding-producing algorithms and, when any runs, the
+    normalised confidence floor (an omitted floor is the product default), plus the taint sources when
+    taint runs. The floor filters findings before the forced JSON is serialised, so it is a real
+    same-binary differential. Resolution never reaches the forced JSON findings and traversal-only
+    algorithms emit none, so neither distinguishes arms for credit."""
+    chosen, _resolution, floor, sources = configuration
+    producing = tuple(name for name in chosen if name in FINDING)
+    return producing, (floor or DEFAULT_FLOOR) if producing else None, sources
 
 
 def split(step):

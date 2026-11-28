@@ -16,6 +16,49 @@ from .helpers import DEFAULT_VERSION, sha256_of
 from .test_population import METRICS, ReviewFixture, spec_for
 
 
+ALGORITHM_MODULES = {
+    "originaldiff": "original_diff", "parentfunction": "parent_function", "leftflow": "left_flow",
+    "fullflow": "full_flow", "thin": "thin_slice", "barrier": "barrier_slice", "chop": "chop",
+    "taint": "taint", "relevant": "relevant_slice", "conditioned": "conditioned_slice",
+    "delta": "delta_slice", "spiral": "spiral_slice", "circular": "circular_slice",
+    "quantum": "quantum_slice", "horizontal": "horizontal_slice", "vertical": "vertical_slice",
+    "angle": "angle_slice", "3d": "threed_slice", "absence": "absence_slice",
+    "resonance": "resonance_slice", "symmetry": "symmetry_slice", "gradient": "gradient_slice",
+    "provenance": "provenance_slice", "phantom": "phantom_slice", "membrane": "membrane_slice",
+    "echo": "echo_slice", "contract": "contract_slice", "peer": "peer_consistency_slice",
+    "callback": "callback_dispatcher_slice", "primitive": "primitive_slice",
+}
+ALGORITHMS_DIR = Path(__file__).resolve().parents[3] / "crates/prism-review/src/algorithms"
+
+
+def check_classes(finding):
+    """Disagreements between a finding-producing table and the product source (empty means agreement).
+
+    Reads every non-test `.rs` file under the algorithms directory (a test file is one whose name or
+    path has `test`) and records which module mentions `SliceFinding`; a `taint/` subdirectory file
+    belongs to module `taint`. Every algorithm must map to a module that exists.
+    """
+    producing = set()
+    for path in ALGORITHMS_DIR.rglob("*.rs"):
+        relative = path.relative_to(ALGORITHMS_DIR)
+        if "test" in str(relative) or relative.name == "mod.rs":
+            continue
+        if "SliceFinding" in path.read_text(encoding="utf-8"):
+            producing.add(relative.parts[0].removesuffix(".rs"))
+    problems = [f"no module for {name}" for name, module in ALGORITHM_MODULES.items()
+                if not ((ALGORITHMS_DIR / f"{module}.rs").exists() or (ALGORITHMS_DIR / module).is_dir())]
+    problems += [f"unmapped algorithms {sorted(set(gate_review_args.ALGORITHMS) - set(ALGORITHM_MODULES))}"
+                 ] * bool(set(gate_review_args.ALGORITHMS) - set(ALGORITHM_MODULES))
+    by_module = {module: name for name, module in ALGORITHM_MODULES.items()}
+    for module in sorted(producing - set(by_module)):
+        problems.append(f"module {module} builds SliceFinding but maps to no algorithm")
+    for name, module in ALGORITHM_MODULES.items():
+        if (name in finding) != (module in producing):
+            problems.append(f"{name}: table says {'finding' if name in finding else 'no finding'}, "
+                            f"source of {module} says {'finding' if module in producing else 'no finding'}")
+    return problems
+
+
 class GateReviewTests(GateFixture, ReviewFixture):
     def make_arm(self, role, *args, version=DEFAULT_VERSION, **options):
         binary = super().make_arm(role, *args, **options)
@@ -233,9 +276,11 @@ class GateReviewTests(GateFixture, ReviewFixture):
             ("scoped-vs-nominal-equals", ["--resolution=scoped"], ["--resolution=nominal"],
              "--algorithm taint"),
             ("default-spelling", [], ["--resolution", "nominal"], "--algorithm taint"),
-            ("min-confidence", [], ["--min-confidence", "exact"], "--algorithm taint"),
-            ("min-confidence-values", ["--min-confidence", "nameonly"], ["--min-confidence", "exact"],
-             "--algorithm taint"),
+            # S5 fold 4: the floor IS a same-binary differential (it filters before serialisation); only an
+            # omitted floor against the product default `nameonly`, or equal floors, are identity.
+            ("floor-omitted-vs-default", [], ["--min-confidence", "nameonly"], "--algorithm taint"),
+            ("floor-default-vs-omitted", ["--min-confidence=nameonly"], [], "--algorithm taint"),
+            ("floor-equal", ["--min-confidence", "exact"], ["--min-confidence=exact"], "--algorithm taint"),
             # Fold 3 F4 (Opus r3 item 1): lists are sets, and traversal-only members emit no findings.
             ("list-order", ["--algorithm", "taint,absence"], ["--algorithm", "absence,taint"], ""),
             ("list-order-case", ["--algorithm", "taint,absence"], ["--algorithm=ABSENCE,Taint"], ""),
@@ -256,6 +301,12 @@ class GateReviewTests(GateFixture, ReviewFixture):
                 plan["steps"][0]["identity_control"] = True
                 self.assertEqual(self.gate_review(plan)["claim_scope"], "control")
         earned = (
+            ("floor-omitted-vs-exact", [], ["--min-confidence", "exact"], "--algorithm taint"),
+            ("floor-exact-vs-omitted", ["--min-confidence", "exact"], [], "--algorithm taint"),
+            ("floor-default-vs-exact", ["--min-confidence", "nameonly"], ["--min-confidence", "exact"],
+             "--algorithm taint"),
+            ("floor-with-mixed-list", ["--algorithm", "taint,originaldiff"],
+             ["--algorithm=originaldiff,taint", "--min-confidence", "exact"], ""),
             ("taint-sources", ["--taint-source", "a.ts:1"], ["--taint-source", "b.ts:1"]),
             ("taint-source-line", ["--taint-source", "a.ts:1"], ["--taint-source", "a.ts:2"]),
             ("taint-source-added", ["--taint-source", "a.ts:1"],
@@ -313,8 +364,9 @@ class GateReviewTests(GateFixture, ReviewFixture):
              "confidence floor has no effect on traversal-only algorithms"),
             ("floor-on-traversal-list", ["--min-confidence=nameonly", "--algorithm", "leftflow,thin"],
              "confidence floor has no effect on traversal-only algorithms"),
-            ("floor-without-algorithm", ["--min-confidence", "exact"],
-             "confidence floor has no effect on traversal-only algorithms"),
+            ("floor-without-algorithm", ["--min-confidence", "exact"], "review step needs --algorithm"),
+            ("no-algorithm", [], "review step needs --algorithm"),
+            ("no-algorithm-resolution-only", ["--resolution", "scoped"], "review step needs --algorithm"),
             ("repeat", ["--algorithm", "taint,taint"], "repeated algorithm in a list"),
             ("repeat-traversal", ["--algorithm", "originaldiff,originaldiff"],
              "repeated algorithm in a list"),
@@ -325,6 +377,7 @@ class GateReviewTests(GateFixture, ReviewFixture):
                 with self.subTest(label=label, where=where):
                     plan = self.review_plan(review_args="")
                     if where == "arm":
+                        plan["steps"][0]["arms"][0]["args"] = ["--algorithm", "taint"]
                         plan["steps"][0]["arms"][1]["args"] = args
                     else:
                         plan["steps"][0]["review_args"] = " ".join(args)
@@ -347,15 +400,26 @@ class GateReviewTests(GateFixture, ReviewFixture):
                 plan = self.review_plan(review_args=" ".join(args))
                 self.assertEqual(self.gate_review(plan)["status"], "pass")
 
-    def test_every_algorithm_class_matches_the_grammar_tables(self):
-        """S5 fold 3 F2/F4: operand, finding and traversal-only names partition the algorithm list."""
+    def test_algorithm_classes_come_from_the_product_source(self):
+        """S5 fold 4 item 1: the finding-producing class is read from the product, not from a hand list.
+
+        An algorithm is finding-producing iff a non-test source file of its module under
+        crates/prism-review/src/algorithms mentions `SliceFinding` (the type the finding bags are built
+        from). `check_classes` reads exactly those files and reports every disagreement with the tables.
+        """
         names = gate_review_args.ALGORITHMS
         groups = (gate_review_args.FINDING, frozenset(gate_review_args.OPERANDS), gate_review_args.TRAVERSAL)
         self.assertEqual(frozenset().union(*groups), names)
         self.assertEqual(sum(len(group) for group in groups), len(names))
-        self.assertEqual(sorted(gate_review_args.TRAVERSAL), sorted((
-            "originaldiff", "parentfunction", "leftflow", "fullflow", "thin", "relevant", "barrier",
-            "spiral", "circular", "quantum", "horizontal", "vertical", "angle", "3d", "gradient", "phantom")))
+        self.assertEqual(sorted(check_classes(gate_review_args.FINDING)), [])
+        # Deliberately misplaced entries are caught: a traversal name moved in, a finding name moved out,
+        # and the real fold-3 mistake (`resonance` pushes only blocks).
+        misplaced = (gate_review_args.FINDING | {"phantom"}, gate_review_args.FINDING - {"taint"},
+                     gate_review_args.FINDING | {"resonance"})
+        for table, culprit in zip(misplaced, ("phantom", "taint", "resonance")):
+            with self.subTest(culprit=culprit):
+                problems = check_classes(table)
+                self.assertTrue(any(culprit in problem for problem in problems), problems)
         for name in gate_review_args.TRAVERSAL:
             with self.assertRaisesRegex(ValueError, "confidence floor has no effect"):
                 gate_review_args.effective(["--algorithm", name, "--min-confidence", "exact"])
@@ -364,6 +428,14 @@ class GateReviewTests(GateFixture, ReviewFixture):
         for name in gate_review_args.OPERANDS:
             with self.assertRaisesRegex(ValueError, "needs operands the grammar cannot supply: " + name):
                 gate_review_args.effective(["--algorithm", name])
+
+    def test_credit_key_carries_the_normalised_floor_when_findings_can_change(self):
+        """S5 fold 4 item 2: omitted floor is the product default; traversal-only keys carry none."""
+        key = lambda *args: gate_review_args.credit_key(gate_review_args.effective(list(args)))
+        taint = ("--algorithm", "taint")
+        self.assertEqual(key(*taint), key(*taint, "--min-confidence", "nameonly"))
+        self.assertNotEqual(key(*taint), key(*taint, "--min-confidence", "exact"))
+        self.assertEqual(key("--algorithm", "originaldiff"), key("--algorithm", "originaldiff,leftflow"))
 
     def test_bounds_that_cannot_fail_are_not_claims(self):
         """F2 (S5 fold 2): input-determined fields and zero lower bounds earn execution at most."""

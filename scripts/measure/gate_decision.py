@@ -129,7 +129,14 @@ def quiet_helper(guard):
 
 
 def helper_digest(guard):
-    return digest(gate_file.regular(quiet_helper(guard)))
+    """The helper's digest; None when it is absent (FORMATS section 2); an existing non-regular
+    helper refuses."""
+    helper = quiet_helper(guard)
+    try:
+        helper.lstat()
+    except FileNotFoundError:
+        return None
+    return digest(gate_file.regular(helper))
 
 
 def stdlib_module(name):
