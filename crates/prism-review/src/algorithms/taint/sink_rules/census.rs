@@ -8,6 +8,7 @@
 use super::old_visits::{Family, Observation, Tag};
 use super::Selection;
 use prism::ast::ParsedFile;
+use prism::data_flow::VarAccessKind;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) type Span = (usize, usize);
@@ -482,15 +483,12 @@ fn multi_rd(
                     && e.to.line == to.line
                     && (e.to.start_byte, e.to.end_byte) == (to.start_byte, to.end_byte)
                     && e.to.var_name() == name
+                    // A definition of the same variable; other tokens of its line are sources.
+                    && e.from.var_name() == name
+                    && e.from.kind == VarAccessKind::Def
             })
-            .map(|e| {
-                (
-                    e.from.file.clone(),
-                    e.from.line,
-                    e.from.start_byte,
-                    e.from.end_byte,
-                )
-            })
+            // One definition per line: a line's coalesced spans of the name are one definition.
+            .map(|e| (e.from.file.clone(), e.from.line))
             .collect();
         if definitions.len() < 2 {
             continue;

@@ -312,3 +312,44 @@ fn a_single_read_reached_by_two_definitions_is_its_own_bucket() {
     assert_eq!(census.count("multi_rd.children"), 0);
     assert!(census.count("multi_rd.unknown") >= 1);
 }
+
+#[test]
+fn another_token_of_the_definition_line_is_not_a_second_definition() {
+    // Pin shape: `name := c.Param(..)` then `use(name)`. Edges from the line's other
+    // tokens (a source, a different variable) end at the same use but define nothing of it.
+    let config = config("a.js", 1, &["=audit"]);
+    let run = observe(
+        &[("a.js", MULTI_RD, Language::JavaScript)],
+        &config,
+        |files| {
+            let parsed = &files["a.js"];
+            let use_at = ("audit(x)", 1);
+            let own = x_path(parsed, ("function f(x", 1), use_at, true);
+            let mut other = x_path(parsed, ("function f(x", 1), use_at, true);
+            other.edges[0].from = loc(
+                parsed,
+                "flag",
+                at(parsed, "function f(x, flag", "flag"),
+                VarAccessKind::Def,
+                1,
+                true,
+            );
+            vec![own, other]
+        },
+    );
+    let children: Vec<_> = run
+        .observation
+        .visits
+        .iter()
+        .filter(|v| v.operand.is_some() || v.path.is_some())
+        .map(|v| Child {
+            parent: parent_of(v),
+            operand: v.operand.unwrap_or((0, 0)),
+            slot: Some(0),
+            decision: Decision::Refused(Refusal::UnresolvedBinding),
+            edge: v.path.map(|(p, e)| (v.round, p, e.unwrap())),
+        })
+        .collect();
+    let census = census_of(&run, &children);
+    assert_eq!(census.count("multi_rd.children"), 0);
+}
