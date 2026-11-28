@@ -274,8 +274,8 @@ impl Census {
 /// One merged child: the same parent, operand and prospective slot count once.
 struct Merged {
     decision: Decision,
-    /// Every edge that contributed to the child, in supplied order.
-    edges: Vec<(usize, usize, usize)>,
+    /// Every edge that contributed to the child with that edge's own decision, in supplied order.
+    edges: Vec<((usize, usize, usize), Decision)>,
 }
 
 fn merge_decisions(a: Decision, b: Decision) -> Decision {
@@ -395,7 +395,9 @@ pub(super) fn join(
         let id = (child.parent.clone(), child.operand, child.slot);
         match merged.remove(&id) {
             Some(mut prior) => {
-                prior.edges.extend(child.edge);
+                prior
+                    .edges
+                    .extend(child.edge.map(|e| (e, child.decision.clone())));
                 merged.insert(
                     id,
                     Merged {
@@ -409,7 +411,11 @@ pub(super) fn join(
                     id,
                     Merged {
                         decision: child.decision.clone(),
-                        edges: child.edge.into_iter().collect(),
+                        edges: child
+                            .edge
+                            .map(|e| (e, child.decision.clone()))
+                            .into_iter()
+                            .collect(),
                     },
                 );
             }
@@ -591,9 +597,10 @@ fn reach(
     }
 }
 
-/// An unproved operand, over every edge that contributed to it: one whose old edge locates the
-/// sole read of that binding on its line while more than one definition edge reaches the same
-/// use is in the bucket (once per operand). Unknown reachability is its own count.
+/// An unproved operand, over every edge that contributed to it, by that edge's own decision:
+/// an edge whose decision is unresolved or pending, whose old destination locates the sole read
+/// of its binding on its line while more than one definition edge reaches the same use, puts
+/// the operand in the bucket (once). Unknown reachability is its own count.
 fn multi_rd(
     census: &mut Census,
     merged: &BTreeMap<(Parent, Option<Span>, Option<usize>), Merged>,
@@ -601,27 +608,40 @@ fn multi_rd(
     files: &BTreeMap<String, ParsedFile>,
 ) {
     for ((parent, _, _), child) in merged {
-        let cause = match &child.decision {
-            Decision::Refused(Refusal::UnresolvedBinding) => "unresolved_binding",
-            Decision::Pending => "pending",
-            _ => continue,
-        };
-        let outcomes: Vec<Reach> = child
-            .edges
-            .iter()
-            .filter_map(|&(round, path, edge)| {
-                let paths = observation.rounds.get(round)?;
-                let to = &paths.get(path)?.edges.get(edge)?.to;
-                Some(reach(to, paths, files))
-            })
-            .collect();
-        if outcomes.iter().any(|o| matches!(o, Reach::Bucket)) {
+        if matches!(child.decision, Decision::Proved(_)) {
+            continue;
+        }
+        let mut bucket = None;
+        let mut unknown = false;
+        for &((round, path, edge), ref decision) in &child.edges {
+            let cause = match decision {
+                Decision::Refused(Refusal::UnresolvedBinding) => "unresolved_binding",
+                Decision::Pending => "pending",
+                _ => continue,
+            };
+            let Some(paths) = observation.rounds.get(round) else {
+                continue;
+            };
+            let Some(to) = paths
+                .get(path)
+                .and_then(|p| p.edges.get(edge))
+                .map(|e| &e.to)
+            else {
+                continue;
+            };
+            match reach(to, paths, files) {
+                Reach::Bucket => bucket = bucket.or(Some(cause)),
+                Reach::Unknown => unknown = true,
+                Reach::No => {}
+            }
+        }
+        if let Some(cause) = bucket {
             census.bump_at("multi_rd.children", &parent.file, parent.line);
             census.bump(format!("multi_rd.cause.{cause}"), 1);
             if census.multi_rd.insert((parent.file.clone(), parent.line)) {
                 census.bump("multi_rd.keys", 1);
             }
-        } else if outcomes.iter().any(|o| matches!(o, Reach::Unknown)) {
+        } else if unknown {
             census.bump_at("multi_rd.unknown", &parent.file, parent.line);
         }
     }

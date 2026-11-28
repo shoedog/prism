@@ -1873,9 +1873,13 @@ that asserts the current outcome beside a control, and none is fixed:
   `limit_flat_tag_of_a_gated_legacy_name_and_the_callee_span_of_a_parenthesized_callee`.
 - A conditional definition on the same physical line as another definition counts as one definition:
   `limit_two_definitions_on_one_physical_line_are_one_definition`.
-- Java, Bash and Lua calls have no operand candidate, so their parents are `unreached`, not `pending`,
-  until their adapters (S2-L-proof) land; the other languages are covered. Zero admitted pin incidence:
-  `java_bash_and_lua_calls_give_no_operand_candidate_and_js_does`.
+- Operand candidates exist only for the call and assignment shapes of JS/TS, Python, Go, C and C++
+  calls and assignments. Java method invocations and object creation, C++ `new`, Rust macros, Bash
+  commands and Lua calls give no candidate, so an edge-driven visit there gives no child and its parent
+  is `unreached`; a spanless visit there still yields a pending parent-only child. The adapters
+  (S2-L-proof) own these shapes. Zero admitted pin incidence:
+  `java_bash_and_lua_calls_give_no_operand_candidate_and_js_does` and
+  `uncovered_call_shapes_give_no_candidate_but_a_spanless_visit_still_gets_a_parent_child`.
 
 **Change log, 2026-11-24.** Stage D fixed the publication tables, both open-grid rules, all 540 TSV
 decisions and the 300 source-only candidate dispositions at design HEAD `457ea9ffa6de`. The matrix

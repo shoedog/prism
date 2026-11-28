@@ -141,6 +141,11 @@ fn operand_candidates(parsed: &ParsedFile, detector: (usize, usize)) -> Vec<(usi
             return arguments
                 .named_children(&mut cursor)
                 .filter(|n| !n.is_extra())
+                // A keyword argument's operand is its value; the keyword is a label.
+                .map(|n| match n.kind() {
+                    "keyword_argument" => n.child_by_field_name("value").unwrap_or(n),
+                    _ => n,
+                })
                 .map(|n| (n.start_byte(), n.end_byte()))
                 .collect();
         }
@@ -160,17 +165,27 @@ fn operand_candidates(parsed: &ParsedFile, detector: (usize, usize)) -> Vec<(usi
 enum Destination {
     /// Inside a candidate, at a read position.
     Operand((usize, usize)),
-    /// Inside a candidate but in literal text (string, character, comment): not a read.
-    Literal,
+    /// Inside a candidate but not at a read node (a literal, a label): not a read.
+    NotRead,
     /// Inside no candidate (an assignment target, a callee).
     Outside,
 }
 
-fn is_literal_text(kind: &str) -> bool {
-    ["string", "char", "comment", "fragment", "content", "escape"]
-        .iter()
-        .any(|k| kind.contains(k))
-}
+/// The kinds of node an edge destination may be to count as a read: identifiers and the
+/// member/field/attribute/selector/subscript expressions that name a path. Every other kind
+/// (literals of any language, labels such as property names, comments) is not a read.
+pub(super) const READ_KINDS: &[&str] = &[
+    "identifier",
+    "shorthand_property_identifier",
+    "this",
+    "member_expression",
+    "attribute",
+    "selector_expression",
+    "field_expression",
+    "subscript_expression",
+    "subscript",
+    "index_expression",
+];
 
 fn classify(parsed: &ParsedFile, detector: (usize, usize), at: (usize, usize)) -> Destination {
     let candidate = operand_candidates(parsed, detector)
@@ -184,10 +199,10 @@ fn classify(parsed: &ParsedFile, detector: (usize, usize), at: (usize, usize)) -
         .tree
         .root_node()
         .descendant_for_byte_range(at.0, at.1);
-    if leaf.is_some_and(|n| is_literal_text(n.kind())) {
-        Destination::Literal
-    } else {
+    if leaf.is_some_and(|n| READ_KINDS.contains(&n.kind())) {
         Destination::Operand(operand)
+    } else {
+        Destination::NotRead
     }
 }
 
@@ -251,7 +266,7 @@ fn evidence_line(
         (None, _, _) => "none",
         (Some(at), Some(span), Some(parsed)) => match classify(parsed, span, at) {
             Destination::Operand(_) => "read",
-            Destination::Literal => "literal",
+            Destination::NotRead => "not_read",
             Destination::Outside => "outside",
         },
         _ => "unlocated",
