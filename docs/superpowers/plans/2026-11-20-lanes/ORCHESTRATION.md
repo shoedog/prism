@@ -345,7 +345,7 @@ heads on 11-26 (notice 33.2), and one head's coverage check was read mid-upload 
 **Build everything after merging main.** After merging `origin/main` into a PR branch, build all targets
 (examples and benches included) and run the lane's tests before pushing and before calling earlier approvals
 carried over. A fix the merge forces is a post-review change and goes to the reviewers. A merge starts only
-when every assigned reviewer has approved the exact head; "folded", "immaterial", "the other reviewer approved"
+when every assigned reviewer has approved the exact head (or a carry-over the watcher records); "folded", "immaterial", "the other reviewer approved"
 and "cap reached" are not approvals, mechanical CI fixes to product code are not carry-over, and the watcher
 is given each reviewer with the head that reviewer approved (notices 30 and 31). A clean textual merge
 into lane 10's branch broke an exhaustive match in an example the PR added (notice 35).
@@ -364,12 +364,12 @@ as an amendment both reviewers see (notice 33.1, condition a).
 
 **Accept by a closed list.** A rule that accepts everything except a list of exclusions is an open class:
 every review round finds another member. Write the supported forms as a closed positive list, and count what
-it withholds on real corpora before the first review round, and put that result in the PR. Lane 12's rule passed five rounds while
-withholding most real cases (notices 29 and 31).
+it withholds on real corpora before the first review round, and put that result in the PR. Lane 12's rule went five review rounds while its
+product run on real applications withheld most cases (notices 29 and 31).
 
 **Count real usage before widening a rule.** The owner's wording for lane 12 was "we cover what is not what
 may be". Patterns a census shows in use get covered; patterns it does not show are recorded as out of scope.
-Lane 12's census of three real applications found 6 of 2,206 registration candidates in the widened class (a syntax-only, unadjudicated count; lane 12's handoff).
+Lane 12's census of 17 real repositories and 63 patterns found 20 used patterns and 36 never observed (lane 12's handoff).
 
 **"Observed" has a strict meaning.** A finding is observed only when the real producer (the data-flow graph,
 the census, the CLI) emits that input on a named corpus, and the review cites the row or command that shows
@@ -393,7 +393,7 @@ started on lane 2's worktree while the first was still alive, and a `git add -A`
 half-finished fold.
 
 **Check names against the right pattern file.** Before every commit and every public post, confirm the run's
-private-names pattern file is not empty (`wc -l`), then run the case-insensitive fixed-string grep of section 9 (`-i -F -f`) against the staged additions
+private-names pattern file is not empty (`wc -l`), then run the grep of section 9 with `-i` added (`-i -F -f`) against the staged additions
 and against the text of the post; it must print nothing. Put the command and the pattern file's location in
 every implementer and writer brief. A grep against an empty pattern file prints nothing
 and proves nothing. A lane 5 implementer checked against the wrong, empty list; its orchestrator caught it
