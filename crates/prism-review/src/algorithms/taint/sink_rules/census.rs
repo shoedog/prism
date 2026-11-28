@@ -216,10 +216,6 @@ fn merge_decisions(a: Decision, b: Decision) -> Decision {
     }
 }
 
-fn is_proved(decision: &Decision) -> bool {
-    matches!(decision, Decision::Proved(_))
-}
-
 /// Join the visits (old) with the supplied children (D) on the admitted population.
 pub(super) fn join(
     admitted: &[Admission],

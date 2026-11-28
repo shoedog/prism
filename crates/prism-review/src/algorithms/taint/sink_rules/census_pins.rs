@@ -312,4 +312,72 @@ mod tests {
         assert!(read_pins(dir.path()).is_err());
         assert!(read_pins(&dir.path().join("missing")).is_err());
     }
+
+    #[test]
+    fn manifest_paths_resolve_against_the_directory_unless_absolute_and_skip_notes() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let absolute = dir.path().join("elsewhere");
+        let manifest = format!(
+            "name\trepo\tdiff\n# a note\n\nrel\trepo\tdiff.json\nabs\t{}\t{}\n",
+            absolute.display(),
+            absolute.join("d.json").display()
+        );
+        write(&dir.path().join("inputs.tsv"), &manifest);
+        let pins = read_pins(dir.path()).unwrap();
+        let names: Vec<_> = pins.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["rel", "abs"]);
+        assert_eq!(pins[0].repo, dir.path().join("repo"));
+        assert_eq!(pins[0].diff, dir.path().join("diff.json"));
+        assert_eq!(pins[1].repo, absolute);
+        assert_eq!(pins[1].diff, absolute.join("d.json"));
+    }
+
+    #[test]
+    fn evidence_names_the_channel_that_drove_the_visit() {
+        let visit = |path| Visit {
+            round: 0,
+            file: "a.js".into(),
+            line: 2,
+            family: Family::Flat,
+            tag: crate::algorithms::taint::sink_rules::old_visits::Tag::Flat("r".into()),
+            detector: Some((1, 2)),
+            path,
+            operand: None,
+            guard: vec!["Sqli".into(), "Xss".into()],
+        };
+        let channel = |path| {
+            let line = evidence_line("in", "baseline", &visit(path));
+            line.split('\t').nth(8).unwrap().to_string()
+        };
+        assert_eq!(channel(Some((3, Some(1)))), "path#3.1");
+        assert_eq!(channel(Some((3, None))), "path#3");
+        assert_eq!(channel(None), "inline");
+        let line = evidence_line("in", "baseline", &visit(None));
+        assert!(line.ends_with("guard=Sqli+Xss\n"), "{line}");
+    }
+
+    #[test]
+    fn an_input_that_cannot_be_read_is_reported_and_does_not_stop_the_others() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path();
+        write(
+            &root.join("repo/a.js"),
+            "function f(req) {\n  eval(req.body);\n}\n",
+        );
+        write(
+            &root.join("diff.json"),
+            r#"{"files":[{"file_path":"a.js","modify_type":"Modified","diff_lines":[1]}]}"#,
+        );
+        write(
+            &root.join("inputs.tsv"),
+            "name\trepo\tdiff\nbroken\trepo\tno-such-diff.json\ngood\trepo\tdiff.json\n",
+        );
+        let text = census_pins(root).unwrap();
+        let errors = text.split("# errors\n").nth(1).unwrap();
+        assert!(errors.starts_with("error\tbroken\t"), "{text}");
+        assert!(errors.contains("no-such-diff.json"), "{text}");
+        assert!(!errors.contains("error\tgood"), "{text}");
+        assert!(text.contains("input\tgood\tbaseline\t"), "{text}");
+        assert!(!text.contains("input\tbroken"), "{text}");
+    }
 }
