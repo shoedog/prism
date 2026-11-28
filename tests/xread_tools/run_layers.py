@@ -338,8 +338,10 @@ def l2(args):
         elif case_effects:
             historical[case] = lines(golden) if (prior or completed_c) else base_edges
             if 'S1a' in route['completed']:
-                if not completed_c:
-                    for entry in case_effects:
+                for entry in case_effects:
+                    if entry['annotation']['id'] == 'S071':
+                        check_removals(entry, docs[0], docs[1])
+                    elif not completed_c:
                         check_removals(entry, docs[0], docs[1], already_fixed=bool(prior))
                 fixed = fixture_root() / 'goldens-s1a' / rel
                 # S1m changed independent edges in s04_forms. The merged digest

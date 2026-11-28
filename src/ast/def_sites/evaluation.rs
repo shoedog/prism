@@ -181,24 +181,39 @@ fn alignof(request: &Request<'_, '_>, node: Node<'_>) -> bool {
         && matches!(tokens.as_slice(), [eq, value] if eq.kind()=="=" && value.kind()=="number_literal" && !value.has_error())
 }
 
-// S4b owns the whole operand. An enclosing independently proved S4a
-// region can still suppress its contents. Complex written operands retain
-// the full target bundle pinned by decisions 11.2 and 12.2.
+// Walking outwards, an S4b operand cancels inner S4a decisions. A farther
+// outer never-evaluated region can still suppress the entire operand.
 fn pinned_operand(request: &Request<'_, '_>, node: Node<'_>, child: Node<'_>) -> bool {
-    match node.kind() {
-        "sizeof_expression" => node.child_by_field_name("value") == Some(child),
-        "typeof_specifier" | "typeid_expression" => true,
-        "call_expression" => node.child_by_field_name("function").is_some_and(|name| {
-            matches!(
-                request.file.node_text(&name),
-                "typeof" | "__typeof" | "__typeof__" | "typeof_unqual" | "typeid"
-            )
-        }),
-        "assignment_expression" => {
-            node.child_by_field_name("left") == Some(child) && child.kind() != "identifier"
+    let name = match node.kind() {
+        "sizeof_expression" => {
+            // In sizeof(decltype(expr)), expr belongs directly to the type
+            // specifier (T087). A separate declarator can carry VLA bounds.
+            return !(node.child_by_field_name("type") == Some(child)
+                && !node.has_error()
+                && child.child_by_field_name("declarator").is_none()
+                && child
+                    .child_by_field_name("type")
+                    .is_some_and(|ty| ty.kind() == "decltype"));
         }
+        "typeof_specifier" | "typeid_expression" => return true,
+        "call_expression" => node.child_by_field_name("function"),
+        "macro_type_specifier" => node.child_by_field_name("name"),
+        // Depending on the declaration context the grammar also represents
+        // GNU typeof(T) as a declarator with parameters.
+        "function_declarator" => node.child_by_field_name("declarator"),
+        "type_descriptor" if node.child_by_field_name("declarator") == Some(child) => {
+            node.child_by_field_name("type")
+        }
+        "assignment_expression" => {
+            return node.child_by_field_name("left") == Some(child) && child.kind() != "identifier";
+        }
+        _ => return false,
+    };
+    name.is_some_and(|name| match request.file.node_text(&name) {
+        "typeof" | "__typeof" | "__typeof__" | "typeof_unqual" => true,
+        "typeid" => request.file.language == Language::Cpp,
         _ => false,
-    }
+    })
 }
 
 fn class_method(node: Node<'_>) -> bool {
@@ -227,6 +242,7 @@ fn rule(request: &Request<'_, '_>, span: &PathSpan) -> Option<&'static str> {
         .descendant_for_byte_range(span.start_byte, span.end_byte)?;
     let mut child = leaf;
     let mut never = false;
+    let mut retained_operand = false;
     let mut ordinary_regions = Vec::new();
     for n in std::iter::successors(Some(leaf), |n| n.parent()) {
         if request.file.language == Language::Cpp
@@ -274,7 +290,9 @@ fn rule(request: &Request<'_, '_>, span: &PathSpan) -> Option<&'static str> {
         }
         // A known invocation can substitute tokens into a different context.
         // A proved outer never-evaluated operand still dominates its argument.
-        if pinned_operand(request, n, child)
+        let pinned = pinned_operand(request, n, child);
+        retained_operand |= pinned;
+        if pinned
             || values::opaque_invocation(request, n)
             || matches!(
                 n.kind(),
@@ -301,7 +319,7 @@ fn rule(request: &Request<'_, '_>, span: &PathSpan) -> Option<&'static str> {
         }
         return Some("never-evaluated");
     }
-    if ordinary_regions.is_empty() {
+    if retained_operand || ordinary_regions.is_empty() {
         return None;
     }
     let ordinary = if request.file.language == Language::C {
@@ -313,7 +331,7 @@ fn rule(request: &Request<'_, '_>, span: &PathSpan) -> Option<&'static str> {
 }
 
 fn crosses_body(node: Node<'_>, span: &PathSpan) -> bool {
-    if node.end_byte() <= span.start_byte || span.end_byte <= node.start_byte {
+    if node.end_byte() <= span.start_byte || span.end_byte <= node.start_byte() {
         return false;
     }
     if class_method(node)

@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "decision": 28,
+  "slice": "S4a",
+  "rows": {
+    "S071": {
+      "annotation": {
+        "lang": "c",
+        "case": "s04_forms",
+        "id": "S071",
+        "tag": "PIN",
+        "kind": "pin",
+        "path": "o",
+        "def": {
+          "line": 49,
+          "start_byte": 1238
+        },
+        "use_line": 51,
+        "kill_line": null,
+        "xread": [],
+        "reads": [],
+        "owner": "s071",
+        "why": "generic_controlling_update",
+        "expect_provisional": "exact"
+      },
+      "source_sha256": "64e9842cb16d75e005e4c37a01a13a157b94f4801ec26144f17b2ea1302cadd0",
+      "rhs_removal_bytes": [
+        1238
+      ],
+      "fixed": {
+        "def": {
+          "line": 48,
+          "start_byte": 1196
+        },
+        "use_start_byte": 1308,
+        "xread": [
+          {
+            "line": 49,
+            "start_byte": 1238,
+            "end_byte": 1239
+          }
+        ],
+        "expect_provisional": "exact",
+        "kill_line": null,
+        "why": "generic_control_leaves_parameter_reaching_return"
+      }
+    }
+  }
+}

@@ -12,7 +12,7 @@ from s2_controls import edge_digest
 from s3a_samples import Inventory, REFERENCE as CENSUS_REFERENCE, carried_key
 from s3b_samples import SNAPSHOT_ORACLE
 from s3a.oracle_refused_gains import Allowance, DEFAULT, pinned_oracle
-from s0b_locks import validate_lock
+from s0b_locks import historical_w032_source
 from sample_lock_guard import check_digest, spooled_lock
 
 PIN = '9a998f1f229dfde6a9ac64c3e39afc4c22b8477cd207ba77365a9b1e72601f89'
@@ -43,13 +43,9 @@ def reference(history):
 def historical_w32(key, census, campaign):
     # The sole source change is an equal-width authored comment. Verify both
     # complete byte strings before comparing with the historical member hashes.
-    root = fixture_root()
-    entry = validate_lock('s4a_l2_w032.v1.json',(root/'s4a_l2_w032.v1.json').read_bytes())['rows']['W032']
     raw = (campaign/'captures/l2/sources'/key['lane']/key['path']).read_bytes()
-    new = ('exact:GREEN/control:'+entry['authored']['why']).encode()
-    old = ('killed:PIN/pin:'+entry['annotation']['why']).encode()
-    require(len(new)==len(old) and raw.count(new)==1 and sha(raw)==key['sha256']==entry['source_sha256']
-            and sha(raw.replace(new,old))==entry['historical_source_sha256'], 'W032 source amendment drift')
+    historical_sha = sha(historical_w032_source(fixture_root(), raw))
+    require(sha(raw) == key['sha256'], 'W032 source amendment drift')
     previous = census[key['lane']]['merged']
     capture = read(campaign/'captures/l2/observations'/key['lane']/'base/census.json')
     manifests = {k:v for k,v in capture['input_identity'].items() if k.startswith('c-census:')}
@@ -58,9 +54,9 @@ def historical_w32(key, census, campaign):
     def scope(rows):
         return digest([rows, [], manifests, 'production-hybrid: src/repo_loader/c_census.rs'])
     require(key['census_digest']==[scope(inputs),capture['digest']] and
-            previous==[scope([[key['path'],entry['historical_source_sha256'],'Cpp']]),capture['digest']],
+            previous==[scope([[key['path'],historical_sha,'Cpp']]),capture['digest']],
             'W032 macro facts or census identity changed')
-    return dict(key,sha256=entry['historical_source_sha256'],census_digest=previous)
+    return dict(key,sha256=historical_sha,census_digest=previous)
 
 
 def transition(lock, campaign, ref):

@@ -1,8 +1,45 @@
 # S4a verification
 
-The candidate worktree and the clean controller base both resolve to `b6ff9c2173334dd718f861d541c06826d510d50e`. The pinned original-main datum is `a0f2c427`. S4a has no native run or admission receipt. All commands below were run from `~/code/prism-818-s4a`.
+The draft is `aea9e848383d39b7d21ddd238488f24ef5685ed0` over the admitted S3b base `b6ff9c2173334dd718f861d541c06826d510d50e`. The original-main datum is `a0f2c427`. Controller attempt-01 exercised the draft with its compile fix. Both folds are in the working tree.
 
-## Executed locally
+## Fold 02
+
+The controller reported clean fmt, 3,985 lib passes on a clean rerun after a step5c flake (3/3 isolated), 643 AST passes and Python 2,121 passed / 30 skipped / one W032 failure on fold 01. Locally, reversing just the W032 comment reproduced the S3b blob and made the original failing test pass. All 134 fixture digests and all 2,848 historical span texts verified after the fold. One extra byte in each of the other 133 files and a second edit to W032 were rejected. A synthetic span inside the edited marker accepted the historical text and rejected the candidate text. [Source comparison](/private/tmp/xread-s4a/fold-02/source-audit.txt) · [Binding controls](/private/tmp/xread-s4a/fold-02/reader-checks.txt)
+
+```bash
+cd ~/code/prism-818-s4a
+F=/private/tmp/xread-s4a/fold-02
+unset XREAD_S3B_PROFILE_DRIVER
+export TMPDIR="$F" PYTHONDONTWRITEBYTECODE=1 XREAD_SPAN_PROBE=/tmp/xread-labeller/span_probe
+export XREAD_S0E_JAVA="$HOME/prism-evidence/x-read-818-tools/truth_java_strict" XREAD_TRUTH_JAVA="$HOME/prism-evidence/x-read-818-tools/truth_java_strict"
+python3 -m pytest -q --tb=short -p no:cacheprovider --basetemp="$F/pytest-focused" \
+  tests/xread_tools/test_s0b.py::{test_locked_population_and_bindings,test_w032_span_reads_historical_bytes,test_frozen_sources_reject_other_drift} \
+  tests/xread_tools/test_s4a{,_decision28}.py
+python3 -m pytest -q --tb=short tests/xread_tools tests/fixtures/dfg_xread --basetemp="$F/pytest-full" -p no:cacheprovider
+XREAD_L2_OWNER_SWEEP="$F/owners.json" XREAD_SPAN_SWEEP="$F/spans.json" python3 -m pytest -q --tb=short -p no:cacheprovider \
+  tests/xread_tools/test_s0f_fold5.py::test_complete_static_l2_owner_sweep tests/xread_tools/test_s0f_fold6.py::test_complete_span_capture_sweep
+```
+
+The focused run passed 40/40. The full sandbox selection collected 2,154 and finished with 2,119 passes, 30 skips and five failures. All five failures reproduced on the draft plus the SHA-verified fold-01 overlay in the same sandbox. They cover process profiling and multiprocessing. Both additional sweep tests passed with fresh receipts for all 134 fixtures. The controller's expected full selection is 2,124 passed and 30 skipped. Controller-native Rust, replay and the full pre-merge workspace suite remain pending for fold 02. [Focused](/private/tmp/xread-s4a/fold-02/python-focused.txt) · [Full](/private/tmp/xread-s4a/fold-02/python-full.txt) · [Same-environment control](/private/tmp/xread-s4a/fold-02/fold01-control-tests.txt) · [Sweeps](/private/tmp/xread-s4a/fold-02/sweep-tests.txt) · [Exact controller commands](/private/tmp/xread-s4a/fold-02/report.md)
+
+## Fold 01
+
+- On the draft tooling, the new projection and routing tests failed behaviorally. S071 still generated a PIN and routed to main. The affected selection below passes with the versioned decision in place. It covers seven binding faults, strict historical and fixed edges, both outgoing fabricated edges, an edge-independent owner-span check, and historical routes after a simulated later admission.
+- The frozen 101 C/C++ sources and the two S4a sources contain 18 `sizeof` expressions and one `typeid`. Only T087 and its counterpart contain an S4a region. The new lib test checks 12 precedence cases. All 12 passed Clang syntax checks. Pinned Tree-sitter exposes the probed inner read or assignment in every case, including the C++ declaration it recovers around a GNU typeof declarator.
+- Controller attempt-01 reported 3,983 lib passes and one failure, the stale expectation for `Good<T>`. AST passed 643 with six ignored. Positions, adapter, both alias captures and comparison, both hybrid gates, prune inventory and prune, language targets, integration, navigation, prism-review, consumers and supplemental passed on that draft. Its prune inventory reports 204/204 C and 376/376 C++ keys unchanged. The later controller results on fold 01 are recorded above. S071's live label, replay, L2, L3 and Tier-A remain pending, as do the full workspace suite and current-main integration before merge.
+
+```bash
+cd ~/code/prism-818-s4a
+F=/private/tmp/xread-s4a/fold-01
+env -u XREAD_SPAN_PROBE -u XREAD_S3B_PROFILE_DRIVER TMPDIR="$F" PYTHONDONTWRITEBYTECODE=1 \
+  python3 -m pytest -q --tb=short -p no:cacheprovider \
+  tests/xread_tools/{test_s4a_decision28,test_s4a,test_s1a_fold6,test_s2,test_s2_namespace,test_s3a,test_s3b,test_s3b_decision25,test_verify_rows,test_gen_rows}.py \
+  --basetemp="$F/pytest-affected"
+```
+
+The affected selection passed 227 tests with 22 skips. The configured full selection collected 2,152 cases. The fold report contains the native commands, counts and complete nesting inventory. [Affected output](/private/tmp/xread-s4a/fold-01/python-affected.txt) · [Fold report](/private/tmp/xread-s4a/fold-01/report.md)
+
+## Original draft checks
 
 | Check | Result and scope |
 |---|---|
@@ -28,17 +65,17 @@ git diff --check
 
 Local receipts are under `/private/tmp/xread-s4a`. See `verification-final.txt`, `clang-c.txt`, `clang-cpp.txt`, `tree.c`, `tree.cpp`, `s071-control.txt`, `s3b-rebuilt.json` and `weighted.txt`.
 
-## Diagnostic evidence
+## Original draft diagnostic evidence
 
-- The tests-first Python run failed the pre-S4a staging and W032 assertions. The third failure was an unavailable new reference module and gives no behavioral RED. The Rust additions and assigned contract are prepared as a test-only overlay. Native pre-change behavior of the new token rows remains unverified.
+- The tests-first Python run failed the pre-S4a staging and W032 assertions. The third failure was an unavailable new reference module and gives no behavioral RED. The Rust additions and assigned contract are prepared as a test-only overlay. The subsequent attempt-01 RED and adapter receipts cover these rows on the draft.
 - An intermediate run reported 134 passes, one skip and one failure. The historical S3b test paired an S3b route with an S4a completion list. Pairing the stage with its own reconstructed route fixed that test and retained the rejection of unrelated fixed PINs.
 - A whole-operand guard could have hidden T087 if the outer `sizeof` used an expression operand. The grammar instead exposes a `type` field enclosing `decltype`. A focused lib test requires the nested suppression and a separate test keeps a complex written operand intact.
-- An owner-wide S071 line match could have admitted the true parameter origin. The verifier binds the def byte as well as its line, and the archived subtractive control failed. The gate remains open.
+- An owner-wide S071 line match could have admitted the true parameter origin. The verifier binds the def byte as well as its line, and the archived subtractive control failed. Decision 28 supersedes that draft-only control in fold 01.
 
 ## Size
 
-Net weighted production growth is 386. New weighted test and data sizes include the Rust AST contract (146.5), lib controls (149), prune probe (69), controller (198), witness checker (50), prune comparator (25), transition checker (122), Python controls (107), C/C++ witnesses (27/20), additions/controls manifests (35/17) and S3b summary (361). Sizes use `python3 scripts/file_size.py`. The budget excludes tests/data.
+Folded production growth is 402.5 weighted lines. The draft accounted for 386. New weighted test and data sizes include the Rust AST contract (146.5), lib controls (191.5 after fold 01), prune probe (69), controller (198), witness checker (50), prune comparator (25), transition checker (122), Python controls (107), C/C++ witnesses (27/20), additions/controls manifests (35/17) and S3b summary (361). Sizes use `python3 scripts/file_size.py`. Fold 01 also adds the decision 28 tests and versioned JSON. The budget excludes tests/data.
 
 ## Controller-only gates
 
-The task forbids cargo, Prism and memguard in this sandbox. The fresh native base RED, candidate positions, lib/AST/alias/prune suites, release builds, consumer/intervention parity, full Python selection with the two Java helper variables and native span probe, certification, L2, replay, 13 L3 lanes and Tier-A matrix/quick are all **pending**. The successful local Python selection does not cover these gates. The prune missing-pair inventory is pending on both products. No altered obligation or native pass is inferred. Commands, expected counts, attempt custody and stop conditions are in [S4A-REPORT.md](../S4A-REPORT.md) and [controller.sh](controller.sh). Current-main integration and the full workspace suite remain pending before merge to main.
+The fold brief reserves Cargo, Prism and memguard for the controller. Use the fold-02 commands for the W032 readers and full Python selection. The fold-01 campaign instructions cover the remaining replay and L2 gates. [Fold 02](/private/tmp/xread-s4a/fold-02/report.md) · [Fold 01 campaign](/private/tmp/xread-s4a/fold-01/report.md)

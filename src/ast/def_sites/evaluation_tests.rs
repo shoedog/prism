@@ -115,6 +115,50 @@ fn xread_s4a_context_whole_operand_boundaries() {
 }
 
 #[test]
+fn xread_s4a_context_s4b_operand_precedence() {
+    // Ordinary cleanup of the selected arm must also preserve the typeof operand.
+    let selected = "int f(int o){int k=_Generic(0,int:((__typeof__(int[__builtin_classify_type(o+1)])*)0 != 0),default:0);return k;}";
+    assert_eq!(at(Language::C, selected, "o+1"), None);
+    for (language, source) in [
+        (Language::Cpp, "int f(int o){return sizeof(noexcept(o=1));}"),
+        (
+            Language::Cpp,
+            "#include <typeinfo>\nint f(int o){return typeid(noexcept(o=1)).hash_code();}",
+        ),
+        (
+            Language::Cpp,
+            "int f(int o,int n){return sizeof(decltype(+(o=1))[n]);}",
+        ),
+        (
+            Language::C,
+            "int f(int o,int n){return sizeof(int[n+_Generic((o=1),int:1,default:0)]);}",
+        ),
+        (
+            Language::C,
+            "int f(int o,int n){__typeof__(int[n+_Generic((o=1),int:1,default:0)]) a;return 0;}",
+        ),
+        (
+            Language::Cpp,
+            "int f(int o){using T=__typeof__(decltype(+(o=1)));return 0;}",
+        ),
+        (
+            Language::Cpp,
+            "int f(int o){__typeof__(decltype(+(o=1))) a;return 0;}",
+        ),
+    ] {
+        assert_eq!(at(language, source, "o=1"), None, "{source}");
+    }
+    for (language, source) in [
+        (Language::C, "int f(int o){return _Alignof(int[sizeof(_Generic((o=1),int:1,default:0))]);}"),
+        (Language::C, "int f(int o,int n){return _Alignof(__typeof__(int[n+_Generic((o=1),int:1,default:0)]));}"),
+        (Language::C, "int typeid(int); int f(int o){return typeid(_Generic((o=1),int:1,default:0));}"),
+        (Language::Cpp, "int f(int o){return noexcept(sizeof(noexcept(o=1)));}"),
+    ] {
+        assert_eq!(at(language, source, "o=1"), Some("never-evaluated"), "{source}");
+    }
+}
+
+#[test]
 fn xread_s4a_context_every_w032_emitter_reaches_the_final_filter() {
     let source = include_str!("../../../tests/fixtures/dfg_xread/cpp/w32_noexcept_update.cpp");
     let file = ParsedFile::parse("witness.cpp", source, Language::Cpp).unwrap();

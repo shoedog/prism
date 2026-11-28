@@ -440,9 +440,9 @@ fn xread_s2_nested_binding_regions() {
     let src = "int f(int o) { auto l = [k = (o = 1)] { return k; }; return l(); }";
     probe(src, "o = 1", &["o", "o"], &["o", "o"]);
     probe(src, "k =", &["k"], &[]);
-    // Keep the S4 boundary around the complete unevaluated operand.
+    // S4b owns the whole sizeof expression operand, including the constraint.
     let src = "auto s = sizeof([](auto x) requires Good<T> { return x; });";
-    probe(src, "Good<T>", &["Good", "T"], &[]);
+    probe(src, "Good<T>", &["Good", "T"], &["Good", "T"]);
     // Only the first declarator gets the outer value walk.
     let later = "void f(int o) { int a = 0, n = [o](int p) { return p; }(1); }";
     probe(later, "[o](int p)", &[], &[]);

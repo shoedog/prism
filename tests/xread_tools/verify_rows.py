@@ -65,6 +65,8 @@ def owner_contains(source, owner, line):
 
 def verify(row, edges, source, main):
     errors = []
+    if main and 'def' in row.get('historical_control', {}):
+        row = row | {'def': row['historical_control']['def']}
     if not owner_contains(source, row['owner'], row['def']['line']): errors.append('def outside owner or owner ambiguous')
     # Section 11: a Use->Def argument-binding edge (`from.access == "use"`) is legitimate, belongs to the parity class and is invisible
     # to every check below; any other edge must be def -> use.
@@ -79,6 +81,12 @@ def verify(row, edges, source, main):
             if not check_set(matches(edges, row, read['line']), label, row['kill_line']): errors.append(f"read guard at line {read['line']}")
     target = matches(edges, row, row['use_line'])
     if row['tag'] == 'EFFECT':
+        if 'use_start_byte' in row:
+            target = [e for e in target if e['to'].get('start_byte') == row['use_start_byte']]
+        if not main:
+            for read in row['xread']:
+                if fabricated_at(edges, row, read):
+                    errors.append(f"fabricated def remains at line {read['line']}")
         control = row['historical_control']
         label = control['label'] if main else row['expect_provisional']
         kill = control['kill_line'] if main else row['kill_line']
