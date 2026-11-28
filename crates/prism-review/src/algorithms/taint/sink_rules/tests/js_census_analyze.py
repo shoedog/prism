@@ -3,6 +3,7 @@
 import csv, sys, collections, os, random
 
 out = sys.argv[1]
+os.makedirs(out, exist_ok=True)
 rows = []
 for p in sys.argv[2:]:
     with open(p) as f:

@@ -6,10 +6,17 @@
 //! `prove` on a one-edge path and write one TSV row. Ignored; set `JS_CENSUS_ROOTS` (a path
 //! list) and `JS_CENSUS_OUT`.
 //!
-//! Reproduce (one measurement process at a time; `<RUN>` is the lanes-run directory):
-//! `JS_CENSUS_ROOTS=<dir>[:<dir>..] JS_CENSUS_OUT=rows.tsv <RUN>/bin/measure <RUN>/bin/cg test --release
-//! -p prism-review --lib js_census -- --ignored --nocapture`, then
-//! `python3 -I js_census_analyze.py <outdir> rows.tsv` (this directory) writes the tables.
+//! Reproduce (`<RUN>` wrappers are the lanes-run host throttles; plain `cargo test` works too). Every
+//! command uses `--exact` because a substring filter would also run the other ignored tests:
+//! - rows: `JS_CENSUS_ROOTS=<dir>[:<dir>..] JS_CENSUS_OUT=rows.tsv [JS_CENSUS_MAX_BYTES=1500000]
+//!   cargo test --release -p prism-review --lib -- --ignored --exact
+//!   algorithms::taint::sink_rules::tests::js_census::js_census` (files larger than
+//!   `JS_CENSUS_MAX_BYTES` are skipped and reported on stderr);
+//! - tables: `python3 -I js_census_analyze.py <existing outdir> rows.tsv` (writes `summary.txt` and
+//!   the `table*.tsv` files; it does not write `all.tsv`);
+//! - seed lines: `JS_SEED_TSV=<file<TAB>line list> JS_SEED_OUT=out.tsv` with `...::js_census_seed_lines`;
+//! - one file's DFG edges: `JS_PROBE_FILE=<file> JS_PROBE_LINES=<n,m>` with `...::js_census_probe`.
+//! The probe and seed tests skip when their variables are unset.
 
 use super::js_proof_support::{identifiers, operation_of};
 use super::*;
@@ -349,7 +356,10 @@ fn js_census() {
 #[test]
 #[ignore]
 fn js_census_probe() {
-    let file = std::env::var("JS_PROBE_FILE").unwrap();
+    let Ok(file) = std::env::var("JS_PROBE_FILE") else {
+        eprintln!("js_census_probe: JS_PROBE_FILE unset, skipped");
+        return;
+    };
     let lines: Vec<usize> = std::env::var("JS_PROBE_LINES")
         .unwrap()
         .split(',')
@@ -398,7 +408,11 @@ fn js_census_probe() {
 #[test]
 #[ignore]
 fn js_census_seed_lines() {
-    let input = fs::read_to_string(std::env::var("JS_SEED_TSV").unwrap()).unwrap();
+    let Ok(seed_tsv) = std::env::var("JS_SEED_TSV") else {
+        eprintln!("js_census_seed_lines: JS_SEED_TSV unset, skipped");
+        return;
+    };
+    let input = fs::read_to_string(seed_tsv).unwrap();
     let mut out = String::new();
     let mut cache: BTreeMap<String, BTreeMap<(usize, usize), String>> = BTreeMap::new();
     for row in input.lines() {
