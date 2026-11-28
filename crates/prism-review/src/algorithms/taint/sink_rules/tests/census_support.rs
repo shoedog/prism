@@ -136,13 +136,7 @@ pub(super) fn x_path(
 }
 
 pub(super) fn parent_of(visit: &Visit) -> Parent {
-    Parent {
-        file: visit.file.clone(),
-        line: visit.line,
-        family: visit.family,
-        tag: visit.tag.clone(),
-        span: visit.detector.expect("located visit"),
-    }
+    Parent::of(visit, visit.detector.expect("located visit"))
 }
 
 pub(super) fn owner_node<'a>(parsed: &'a ParsedFile, node: Node<'a>) -> Node<'a> {
@@ -224,7 +218,7 @@ pub(super) fn standin_children(run: &Run, file: &str, config: &TaintConfig) -> V
             };
             out.push(Child {
                 parent: parent_of(visit),
-                operand: (arg.start_byte(), arg.end_byte()),
+                operand: Some((arg.start_byte(), arg.end_byte())),
                 slot: Some(slot),
                 decision,
                 edge: Some((visit.round, path_index, edge_index)),

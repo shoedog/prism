@@ -8,7 +8,7 @@ use crate::algorithms::taint::js_ts::sinks::js_ts_sink_outcome;
 use crate::algorithms::taint::python::sinks::python_sink_outcome;
 use crate::algorithms::taint::sink_match::SinkMatchOutcome;
 use crate::algorithms::taint::sink_rules::census::{
-    join, Admission, Child, Decision, Parent, Refusal,
+    join, Admission, Child, Decision, DetectorFamily, Parent, Refusal,
 };
 use crate::algorithms::taint::sink_rules::old_visits::{
     begin_site, entry_tag, flask_inline, take_selected, Family, Observation, Observer, Tag, Visit,
@@ -30,7 +30,7 @@ fn audit_child(run: &Run, slot: usize, decision: Decision) -> Child {
     let visit = &run.observation.visits[0];
     Child {
         parent: parent_of(visit),
-        operand: visit.operand.unwrap(),
+        operand: visit.operand,
         slot: Some(slot),
         decision,
         edge: Some((0, 0, 0)),
@@ -135,11 +135,11 @@ fn visits_and_children_on_unadmitted_lines_are_a_separate_population() {
         parent: Parent {
             file: "a.js".into(),
             line: 9,
-            family: Family::Configured,
+            family: DetectorFamily::Configured,
             tag: Tag::Name("=audit".into()),
             span: (4, 9),
         },
-        operand: (10, 11),
+        operand: Some((10, 11)),
         slot: Some(0),
         decision: Decision::Pending,
         edge: None,
@@ -206,7 +206,7 @@ fn unresolved_child(run: &Run, edge: Option<(usize, usize, usize)>) -> Child {
         .expect("a located visit");
     Child {
         parent: parent_of(visit),
-        operand: visit.operand.unwrap(),
+        operand: visit.operand,
         slot: Some(0),
         decision: Decision::Refused(Refusal::UnresolvedBinding),
         edge,

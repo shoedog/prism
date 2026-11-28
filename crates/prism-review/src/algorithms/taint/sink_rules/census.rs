@@ -5,7 +5,7 @@
 //! supplied: the S2-W writer receipts or a test stand-in. An adapter decision that does not
 //! exist yet is `Decision::Pending`, never a refusal.
 
-use super::old_visits::{Family, Observation, Tag};
+use super::old_visits::{Family, Observation, Tag, Visit};
 use super::Selection;
 use prism::ast::ParsedFile;
 use prism::data_flow::VarAccessKind;
@@ -60,21 +60,65 @@ impl Decision {
     }
 }
 
+/// The detector family of a parent: what kind of detector was selected. The admission branch
+/// that reached it (path, YAML, Flask, Go routes) is a channel of the parent, not its identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum DetectorFamily {
+    Flat,
+    Configured,
+    Wrapper,
+    Structured,
+}
+
+impl DetectorFamily {
+    pub(super) fn of(branch: Family) -> Self {
+        match branch {
+            Family::Flat => Self::Flat,
+            Family::Configured => Self::Configured,
+            Family::Wrapper => Self::Wrapper,
+            _ => Self::Structured,
+        }
+    }
+
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Flat => "flat",
+            Self::Configured => "configured",
+            Self::Wrapper => "wrapper",
+            Self::Structured => "structured",
+        }
+    }
+}
+
 /// A located detector site: where the old code (or a child) says the parent is.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Parent {
     pub(super) file: String,
     pub(super) line: usize,
-    pub(super) family: Family,
+    pub(super) family: DetectorFamily,
     pub(super) tag: Tag,
     pub(super) span: Span,
+}
+
+impl Parent {
+    /// The parent a visit selected, at the located `span`.
+    pub(super) fn of(visit: &Visit, span: Span) -> Self {
+        Self {
+            file: visit.file.clone(),
+            line: visit.line,
+            family: DetectorFamily::of(visit.family),
+            tag: visit.tag.clone(),
+            span,
+        }
+    }
 }
 
 /// A supplied operand decision. `edge` is (round, path, edge) when a path drove it.
 #[derive(Clone, Debug)]
 pub(super) struct Child {
     pub(super) parent: Parent,
-    pub(super) operand: Span,
+    /// `None` keys the child by its parent alone (a visit with no located operand).
+    pub(super) operand: Option<Span>,
     pub(super) slot: Option<usize>,
     pub(super) decision: Decision,
     pub(super) edge: Option<(usize, usize, usize)>,
@@ -89,6 +133,13 @@ pub(super) struct Unmatched {
     pub(super) raw_visits: usize,
 }
 
+/// One common parent and the sorted public ids its proved children select.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Common {
+    pub(super) parent: Parent,
+    pub(super) ids: Vec<String>,
+}
+
 #[derive(Default)]
 pub(super) struct Census {
     counts: BTreeMap<String, usize>,
@@ -96,6 +147,7 @@ pub(super) struct Census {
     unmatched: Vec<Unmatched>,
     rules: BTreeMap<FindingKey, Vec<String>>,
     multi_rd: BTreeSet<FindingKey>,
+    common: Vec<Common>,
 }
 
 impl Census {
@@ -116,6 +168,11 @@ impl Census {
         self.rules
             .get(&(file.to_string(), line))
             .map_or(&[], Vec::as_slice)
+    }
+
+    /// The common parents, each with the sorted ids its own proved children select.
+    pub(super) fn common(&self) -> &[Common] {
+        &self.common
     }
 
     pub(super) fn multi_rd_keys(&self) -> &BTreeSet<FindingKey> {
@@ -153,7 +210,15 @@ impl Census {
                 .entry(key)
                 .or_insert_with(|| format!("{label}:{value}"));
         }
-        self.unmatched.extend(other.unmatched);
+        self.unmatched
+            .extend(other.unmatched.into_iter().map(|mut u| {
+                u.file = format!("{label}:{}", u.file);
+                u
+            }));
+        self.common.extend(other.common.into_iter().map(|mut c| {
+            c.parent.file = format!("{label}:{}", c.parent.file);
+            c
+        }));
         self.multi_rd.extend(
             other
                 .multi_rd
@@ -185,6 +250,18 @@ impl Census {
                 u.family.name(),
                 u.tag,
                 u.raw_visits
+            ));
+        }
+        for c in &self.common {
+            out.push_str(&format!(
+                "common\t{}:{}\t{}\t{:?}\t{}-{}\t{}\n",
+                c.parent.file,
+                c.parent.line,
+                c.parent.family.name(),
+                c.parent.tag,
+                c.parent.span.0,
+                c.parent.span.1,
+                c.ids.join(",")
             ));
         }
         for (file, line) in &self.multi_rd {
@@ -236,7 +313,7 @@ pub(super) fn join(
     }
 
     // Visits: admitted-key denominators; the rest is a separate population.
-    let mut parents: BTreeMap<Parent, usize> = BTreeMap::new();
+    let mut parents: BTreeMap<Parent, (usize, BTreeSet<Family>)> = BTreeMap::new();
     let mut groups: BTreeMap<(FindingKey, Family, Tag), usize> = BTreeMap::new();
     let mut unadmitted: BTreeSet<(FindingKey, Family)> = BTreeSet::new();
     let mut visited: BTreeSet<FindingKey> = BTreeSet::new();
@@ -250,20 +327,26 @@ pub(super) fn join(
         visited.insert(key.clone());
         census.bump("visits.raw", 1);
         census.bump(format!("visits.raw.{}", v.family.name()), 1);
-        if v.operand.is_none() {
-            census.bump("visits.missing_operand", 1);
-            census.bump(format!("visits.missing_operand.{}", v.family.name()), 1);
+        // An edge-driven visit with no destination span; line hits and per-path visits have
+        // no edge, so they are counted under their own keys.
+        let own = match (v.path, v.operand) {
+            (Some((_, Some(_))), None) => Some("missing_operand"),
+            (None, _) => Some("line_hit"),
+            (Some((_, None)), _) => Some("path_no_edge"),
+            _ => None,
+        };
+        if let Some(own) = own {
+            census.bump(format!("visits.{own}"), 1);
+            if own != "path_no_edge" {
+                census.bump(format!("visits.{own}.{}", v.family.name()), 1);
+            }
         }
         match v.detector {
             Some(span) => {
-                let parent = Parent {
-                    file: v.file.clone(),
-                    line: v.line,
-                    family: v.family,
-                    tag: v.tag.clone(),
-                    span,
-                };
-                *parents.entry(parent).or_default() += 1;
+                let parent = Parent::of(v, span);
+                let entry = parents.entry(parent).or_default();
+                entry.0 += 1;
+                entry.1.insert(v.family);
             }
             None => {
                 census.bump_at("visits.unlocated", &v.file, v.line);
@@ -288,13 +371,19 @@ pub(super) fn join(
             raw_visits,
         });
     }
-    for parent in parents.keys() {
+    for (parent, (_, channels)) in &parents {
         census.bump("parents.located", 1);
         census.bump(format!("parents.located.{}", parent.family.name()), 1);
+        for channel in channels {
+            census.bump(format!("parents.channels.{}", channel.name()), 1);
+        }
+        if channels.len() > 1 {
+            census.bump_at("parents.multi_channel", &parent.file, parent.line);
+        }
     }
 
     // Children: merged by (parent, operand, prospective slot); proved beats pending beats refused.
-    type ChildKey = (Parent, Span, Option<usize>);
+    type ChildKey = (Parent, Option<Span>, Option<usize>);
     let mut merged: BTreeMap<ChildKey, Merged> = BTreeMap::new();
     for child in children {
         let key = (child.parent.file.clone(), child.parent.line);
@@ -328,6 +417,7 @@ pub(super) fn join(
     let mut child_parents: BTreeSet<&Parent> = BTreeSet::new();
     let mut by_parent: BTreeMap<&Parent, Vec<&Decision>> = BTreeMap::new();
     let mut contributions: BTreeMap<FindingKey, Vec<(&'static str, bool)>> = BTreeMap::new();
+    let mut parent_ids: BTreeMap<&Parent, BTreeSet<&'static str>> = BTreeMap::new();
     for ((parent, _, _), child) in &merged {
         census.bump("children.total", 1);
         child_parents.insert(parent);
@@ -336,10 +426,19 @@ pub(super) fn join(
             Decision::Proved(rows) => {
                 census.bump("children.proved", 1);
                 proved_parents.insert(parent);
+                // One child contributes each id once; any strong row of the id wins.
+                let mut reduced: BTreeMap<&'static str, bool> = BTreeMap::new();
+                for (id, weak) in rows {
+                    *reduced.entry(id).or_insert(true) &= *weak;
+                }
+                parent_ids
+                    .entry(parent)
+                    .or_default()
+                    .extend(reduced.keys().copied());
                 contributions
                     .entry((parent.file.clone(), parent.line))
                     .or_default()
-                    .extend(rows.iter().copied());
+                    .extend(reduced);
             }
             Decision::Pending => census.bump("children.pending", 1),
             Decision::Refused(reason) => {
@@ -356,6 +455,16 @@ pub(super) fn join(
     // Parents: old (located visits) against D (parents of proved children).
     let old: BTreeSet<&Parent> = parents.keys().collect();
     census.bump("parents.common", old.intersection(&proved_parents).count());
+    for parent in old.intersection(&proved_parents) {
+        let ids = parent_ids[*parent]
+            .iter()
+            .map(|id| id.to_string())
+            .collect();
+        census.common.push(Common {
+            parent: (*parent).clone(),
+            ids,
+        });
+    }
     census.bump("parents.d_only", proved_parents.difference(&old).count());
     census.bump(
         "parents.d_candidate_only",
@@ -425,7 +534,7 @@ fn publication(
 /// more than one definition edge reaches the same use. Unknown reachability is its own count.
 fn multi_rd(
     census: &mut Census,
-    merged: &BTreeMap<(Parent, Span, Option<usize>), Merged>,
+    merged: &BTreeMap<(Parent, Option<Span>, Option<usize>), Merged>,
     observation: &Observation,
     files: &BTreeMap<String, ParsedFile>,
 ) {
@@ -465,6 +574,10 @@ fn multi_rd(
             .into_iter()
             .filter(|id| parsed.node_text(id) == name)
             .collect();
+        if reads.is_empty() {
+            unknown(census);
+            continue;
+        }
         let [read] = reads.as_slice() else { continue };
         // A field path's destination spans the member expression; its base is the read.
         if !(read.start_byte() < to.end_byte && to.start_byte < read.end_byte()) {

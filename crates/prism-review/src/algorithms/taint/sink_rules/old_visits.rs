@@ -175,7 +175,7 @@ fn leaf(mut node: Node<'_>) -> (usize, usize) {
     }
 }
 
-fn callee_leaf(call: &Node<'_>) -> Option<(usize, usize)> {
+pub(in crate::algorithms::taint) fn callee_leaf(call: &Node<'_>) -> Option<(usize, usize)> {
     let function = call
         .child_by_field_name("function")
         .or_else(|| call.child_by_field_name("constructor"))?;

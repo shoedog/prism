@@ -17,9 +17,10 @@ use crate::api::{
     ReviewAuthority, ReviewInputs, ReviewOptions, TaintContextMode,
 };
 use anyhow::{bail, Context, Result};
+use prism::ast::ParsedFile;
 use prism::cpg::CpgContext;
 use prism::slice::{SliceConfig, SliceFinding, SlicingAlgorithm};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 struct Pin {
@@ -112,27 +113,80 @@ fn admissions(input: &str, variant: &str, findings: &[SliceFinding]) -> Vec<Admi
         .collect()
 }
 
-/// Every located operand is a prospective child whose adapter decision is pending.
-fn pending_children(observation: &Observation) -> Vec<Child> {
+/// The operand candidates of the selected site: the arguments of the call whose callee holds
+/// `detector`, the value of an assignment whose target holds it, or an HTML attribute itself.
+fn operand_candidates(parsed: &ParsedFile, detector: (usize, usize)) -> Vec<(usize, usize)> {
+    let Some(leaf) = parsed
+        .tree
+        .root_node()
+        .descendant_for_byte_range(detector.0, detector.1)
+    else {
+        return Vec::new();
+    };
+    let holds = |outer: Option<tree_sitter::Node<'_>>| {
+        outer.is_some_and(|n| n.start_byte() <= detector.0 && detector.1 <= n.end_byte())
+    };
+    for node in std::iter::successors(Some(leaf), tree_sitter::Node::parent) {
+        if node.kind() == "jsx_attribute" {
+            return vec![(node.start_byte(), node.end_byte())];
+        }
+        let callee = node
+            .child_by_field_name("function")
+            .or_else(|| node.child_by_field_name("constructor"));
+        if holds(callee) {
+            let Some(arguments) = node.child_by_field_name("arguments") else {
+                return Vec::new();
+            };
+            let mut cursor = arguments.walk();
+            return arguments
+                .named_children(&mut cursor)
+                .filter(|n| !n.is_extra())
+                .map(|n| (n.start_byte(), n.end_byte()))
+                .collect();
+        }
+        if parsed.language.is_assignment_node(node.kind())
+            && holds(node.child_by_field_name("left"))
+        {
+            return node
+                .child_by_field_name("right")
+                .map(|n| vec![(n.start_byte(), n.end_byte())])
+                .unwrap_or_default();
+        }
+    }
+    Vec::new()
+}
+
+/// Prospective children, every adapter decision pending. An edge-driven visit whose destination
+/// lies inside an operand candidate of its selected site gives a child at that operand; one whose
+/// destination lies outside every candidate (an assignment target) gives none. A located visit
+/// with no destination (line hit, spanless edge, per-path) gives a child keyed by its parent
+/// alone, so its parent is pending rather than unreached.
+pub(super) fn pending_children(
+    observation: &Observation,
+    files: &BTreeMap<String, ParsedFile>,
+) -> Vec<Child> {
+    let child = |v: &Visit, span, operand, edge| Child {
+        parent: Parent::of(v, span),
+        operand,
+        slot: None,
+        decision: Decision::Pending,
+        edge,
+    };
     observation
         .visits
         .iter()
         .filter_map(|v| {
-            let (span, operand) = (v.detector?, v.operand?);
+            let span = v.detector?;
+            let Some(destination) = v.operand else {
+                return Some(child(v, span, None, None));
+            };
+            let candidates = operand_candidates(files.get(&v.file)?, span);
+            let operand = candidates
+                .into_iter()
+                .filter(|c| c.0 <= destination.0 && destination.1 <= c.1)
+                .min_by_key(|c| c.1 - c.0)?;
             let (path, edge) = v.path?;
-            Some(Child {
-                parent: Parent {
-                    file: v.file.clone(),
-                    line: v.line,
-                    family: v.family,
-                    tag: v.tag.clone(),
-                    span,
-                },
-                operand,
-                slot: None,
-                decision: Decision::Pending,
-                edge: Some((v.round, path, edge?)),
-            })
+            Some(child(v, span, Some(operand), Some((v.round, path, edge?))))
         })
         .collect()
 }
@@ -182,14 +236,15 @@ fn census_input(pin: &Pin, report: &mut Report) -> Result<()> {
             .filter(|a| a.category == "taint_sink")
             .map(|a| (a.file.clone(), a.line))
             .collect();
-        let children = pending_children(&observation);
+        let children = pending_children(&observation, &inputs.files);
         let census = join(&admitted, &observation, &children, &inputs.files);
         report.inputs.push_str(&format!(
-            "input\t{}\t{variant}\tsinks={}\tvisits={}\tmissing_operand={}\tparents={}\tunmatched={}\tmulti_rd_children={}\tmulti_rd_keys={}\n",
+            "input\t{}\t{variant}\tsinks={}\tvisits={}\tmissing_operand={}\tline_hit={}\tparents={}\tunmatched={}\tmulti_rd_children={}\tmulti_rd_keys={}\n",
             pin.name,
             sinks.len(),
             census.count("visits.raw"),
             census.count("visits.missing_operand"),
+            census.count("visits.line_hit"),
             census.count("parents.located"),
             census.count("unmatched.groups"),
             census.count("multi_rd.children"),

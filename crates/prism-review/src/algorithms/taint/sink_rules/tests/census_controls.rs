@@ -120,7 +120,7 @@ fn two_paths_to_one_response_call_make_one_parent_one_child_one_id_and_no_collap
     let operand = flat[0].operand.unwrap();
     let child = |path| Child {
         parent: parent.clone(),
-        operand,
+        operand: Some(operand),
         slot: Some(0),
         decision: Decision::proved(&[(&JS_EVAL, false)]),
         edge: Some((0, path, 0)),
@@ -165,7 +165,7 @@ fn a_substitution_only_hit_is_one_old_only_parent_one_refusal_and_one_admitted_e
         };
         let child = Child {
             parent: parent_of(visit),
-            operand: visit.operand.unwrap(),
+            operand: visit.operand,
             slot: Some(1),
             decision,
             edge: Some((0, 0, 0)),
@@ -196,7 +196,7 @@ fn refusals_take_f_first_applicable_order_and_unreached_parents_are_named() {
     let operand = visit.operand.unwrap();
     let child = |decision| Child {
         parent: parent_of(visit),
-        operand,
+        operand: Some(operand),
         slot: Some(0),
         decision,
         edge: Some((0, 0, 0)),
@@ -231,7 +231,7 @@ fn publication_stages_are_counted_separately() {
     let operand = visit.operand.unwrap();
     let make = |slot, row: &'static prism::rule_registry::RuleInfo, weak| Child {
         parent: parent_of(visit),
-        operand,
+        operand: Some(operand),
         slot: Some(slot),
         decision: Decision::proved(&[(row, weak)]),
         edge: Some((0, 0, 0)),
@@ -288,7 +288,7 @@ fn a_single_read_reached_by_two_definitions_is_its_own_bucket() {
             .filter(|v| v.operand.is_some() || v.path.is_some())
             .map(|v| Child {
                 parent: parent_of(v),
-                operand: v.operand.unwrap_or((0, 0)),
+                operand: v.operand,
                 slot: Some(0),
                 decision: Decision::Refused(Refusal::UnresolvedBinding),
                 edge: v.path.map(|(p, e)| (v.round, p, e.unwrap())),
@@ -344,7 +344,7 @@ fn another_token_of_the_definition_line_is_not_a_second_definition() {
         .filter(|v| v.operand.is_some() || v.path.is_some())
         .map(|v| Child {
             parent: parent_of(v),
-            operand: v.operand.unwrap_or((0, 0)),
+            operand: v.operand,
             slot: Some(0),
             decision: Decision::Refused(Refusal::UnresolvedBinding),
             edge: v.path.map(|(p, e)| (v.round, p, e.unwrap())),
