@@ -224,13 +224,14 @@ extras are ignored or carried):
 | `prediction` record | closed keys |
 | Corpus manifest envelope | closed keys; its `corpora` map is keyed by corpus keys matching `[A-Za-z0-9_@+~-]+(\.[A-Za-z0-9_@+~-]+)*`; an entry's `name` is descriptive, except that an `SB.` entry's `name` must equal its key |
 | Classifier `LEGACY_MECHANISM_ORDER` | free-form by classifier: corpus key to a list of distinct tags |
-| Inventory `recorded_path` and `chain_path` columns | free-form in S2: FORMATS gives both the `{base, fields}` shape but the parser projects extras away (open-s2-2) |
+| Inventory `recorded_path` and `chain_path` columns | closed keys: the `{base, fields}` shape is enforced and an undeclared member refuses (open-s2-2, closed in S5); raw edge paths and trace payloads keep their free-form rules |
 
 Known limits of S2: the free-form maps above are not checked for undeclared
-members, and the inventory `recorded_path` and `chain_path` shapes are not enforced (open-s2-2).
-A lane-side exception raised from a lane-local SQLite connection inside a
-validator's lazily evaluated result can be reported as kit storage failure
-(open-s2-1).
+members. The inventory shape (open-s2-2) and the classification of a lane-side
+exception raised from a lane-local SQLite connection inside a validator's lazily
+evaluated result (open-s2-1) were closed in S5: the validator's results are
+materialized inside the validation handler, so such an exception stays a
+validation failure and is not relabelled as a kit storage error.
 
 The accept-list has **17 named refusal or failure classes**, grouped below.
 An ignored trace line, a counted unmatched record or a classified ambiguous
@@ -297,7 +298,7 @@ marks all remaining selected ordinals refused. A guard that returns no status
 while the child wrote output or errors keeps both streams and fails the arm
 (`review-guard-status-missing`).
 
-The S4 fixture suite (`test_population` and `test_review_diff`) contains 71 tests, including two skips, owned by S5, for
+The S4 fixture suite (`test_population` and `test_review_diff`) contains 71 tests, including two skips whose rows S5 closed at the gate (`test_gate_review`), for
 environment recording and arm-specific literal `::` arguments. It also runs
 15 review matrix rows and the `review-019` worktree drift ledger case. See
 [the review format](../../docs/superpowers/plans/2026-11-20-lanes/lane11-measurement-kit/FORMATS.md#5-review-population-and-comparison).
@@ -831,7 +832,7 @@ Known limit (PROVISIONAL, known-s4-3): replay checks the internal integrity of t
 
 Input contract of `review-diff` (FORMATS §5): (i) the patch bytes are the output of the pinned `git diff` invocation of §5, run by the kit itself; the parser validates the shapes Git produces and the `spec_sha256`, `n_files` and `n_lines` pins gate the result, it does not defend against hand-built patch bytes. (ii) A review receipt is a record the same tool wrote; `admit` verifies internal integrity (stream hashes, positional roles, argv, the sample draw, the quiet and missing-status dispositions) and does not authenticate a receipt against a forger who can rewrite every field consistently or build self-contradictory arm records. (iii) The guard and executables are unchanged during one command (known-s4-2); a persistent guard or helper change during `--version` is the S4 occurrence of known-s1-4. S5's gate supplies the independent pins.
 
-Known limits (PROVISIONAL; zero incidence: 120 of 120 real patches regenerate their pinned specs and the two real 120-ordinal runs produced only tool-written receipts; rows and pinning tests in FORMATS-OPEN-ROWS.md): known-s4-4, patches Git does not produce are admitted when they keep the pinned spec (regressing preimage ranges, two pure deletions at one point, record names that differ from the ---/+++ names, `diff --git a/ b/`, an unterminated record quote, arbitrary metadata, context under `-U0`, a premature no-newline marker, a nonzero start or two absent sides), and a Git record from a non-UTF-8 old name refuses the ordinal exactly when it carries an old `---` header (non-empty text deletion, rename with changed lines); a header-less record (pure rename, binary or empty-file deletion) is admitted and measures nothing; known-s4-5, `admit` accepts internally contradictory receipts (a success after a quiet ordinal, a wrong quiet reason, a quiet tail with the wrong reason, quiet without a guard event, a non-quiet guard error labelled refused, an `ok` base with an unusable envelope while the head failed, a failed head whose pre-arm digest differs from the base's), and with a missing guard status only non-empty captures are kept while a guard-only diagnostic appears under `commands`; known-s4-6, a persistent guard or helper change during `--version` is not rechecked before the quiet result is honoured. Owner: S5 where S5 binds identities.
+Known limits (PROVISIONAL; zero incidence: 120 of 120 real patches regenerate their pinned specs and the two real 120-ordinal runs produced only tool-written receipts; rows and pinning tests in FORMATS-OPEN-ROWS.md): known-s4-4, patches Git does not produce are admitted when they keep the pinned spec (regressing preimage ranges, two pure deletions at one point, record names that differ from the ---/+++ names, `diff --git a/ b/`, an unterminated record quote, arbitrary metadata, context under `-U0`, a premature no-newline marker, a nonzero start or two absent sides), and a Git record from a non-UTF-8 old name refuses the ordinal exactly when it carries an old `---` header (non-empty text deletion, rename with changed lines); a header-less record (pure rename, binary or empty-file deletion) is admitted and measures nothing; known-s4-5, `admit` accepts internally contradictory receipts (a success after a quiet ordinal, a wrong quiet reason, a quiet tail with the wrong reason, quiet without a guard event, a non-quiet guard error labelled refused, an `ok` base with an unusable envelope while the head failed, a failed head whose pre-arm digest differs from the base's), and with a missing guard status only non-empty captures are kept while a guard-only diagnostic appears under `commands`; known-s4-6, a persistent guard or helper change during `--version` is not rechecked before the quiet result is honoured. The gate recomputes each launched row's pinned identity, and hand-built patch bytes stay out of contract (IC-2).
 
 Known limit (PROVISIONAL, known-s4-1, issue #992): `review-diff` refuses an ordinal whose pinned tree holds a gitlink, so the 20 apache/superset ordinals of `602-m2-120.json` are REFUSED and the command exits 1 on the full population (100 of 120 measured).
 
@@ -859,8 +860,16 @@ comparison. A prospective reused run additionally requires the original
 receipt's SHA-256 in `reuse.receipt_sha256`. `--retrospective` permits a
 retrospective evaluation with no prospective claim credit.
 
-The output includes `decision.json`, per-step receipts, `REPORT.md` and
-`gate.json`. Exit 0 indicates a prospective pass, including controls.
+The output of a gate that ran includes `decision.json`, one `step-receipt.json`
+per attempted step, `REPORT.md` and `gate.json`. A gate refused early publishes
+only `gate.json` and `REPORT.md`, plus `decision.json` when a decision had been
+frozen. A step wrapper exists only for a step the gate admitted and attempted.
+The gate file and an explicit `--manifest` must be named by a canonical path: a
+`..` component or a symlinked ancestor is refused with the diagnosis `canonical
+path required`. A pair of review arms that use the same executable earns a
+differential only when their credit-bearing options differ; the closed list and
+the default-spelling limit are in FORMATS section 6. Host configuration and
+ambient libraries of a reused arm are controller-trusted (IC-8). Exit 0 indicates a prospective pass, including controls.
 Exit 1 indicates a measurement or threshold failure or a retrospective
 result. Exit 2 indicates refusal. Exit 75 indicates a structured host-quiet
 interruption. Product consumers check the result's `claim_scope` and the

@@ -28,9 +28,10 @@ def register(commands):
 
 def completed_credit(summary, result):
     if result != "pass":
-        if result == "retrospective":
-            for row in summary["steps"]:
-                row["claim_scope"] = "none"
+        # No step of an unsuccessful or retrospective gate keeps a scope.
+        for row in summary["steps"]:
+            row["claim_scope"] = "none"
+        summary.update(claim_scope="none", product_steps=[])
         return
     products = [row["id"] for row in summary["steps"] if row["claim_scope"] == "product"]
     control = any(row["claim_scope"] == "control" for row in summary["steps"])
@@ -38,8 +39,8 @@ def completed_credit(summary, result):
 
 
 def execute(args, summary):
-    decision = None
-    diagnostics, waivers, wrappers = [], {}, {}
+    decision = execution = None
+    diagnostics, waivers = [], {}
     try:
         path, raw, gate = gate_file.load(args.file)
         summary.update(lane=gate["lane"], steps=[
@@ -66,7 +67,6 @@ def execute(args, summary):
                     spec, row["metrics"], context["waived"],
                     [previous[ref] for ref in gate_file.references(spec)])
             previous[spec["id"]] = row
-        wrappers = {ident: entry[0] for ident, entry in execution.wrappers.items()}
         summary["node_versions"] = sorted(execution.node_versions)
         execution.verify_all()
         decision.recheck()
@@ -77,7 +77,7 @@ def execute(args, summary):
         result = "refused"
     completed_credit(summary, result)
     summary.update(result=result, exit=EXIT[result])
-    return decision, diagnostics, waivers, wrappers
+    return decision, diagnostics, waivers, execution
 
 
 def run_gate(args):
@@ -90,7 +90,9 @@ def run_gate(args):
                            kit_commit=git(REPO, "rev-parse", "HEAD").decode("ascii").strip(),
                            python_version=platform.python_version(), node_versions=[], steps=[])
             with receipt.legacy_gate_receipts(args.retrospective):
-                decision, diagnostics, waivers, wrappers = execute(args, summary)
+                decision, diagnostics, waivers, execution = execute(args, summary)
+            wrappers = {} if execution is None else {
+                ident: entry[0] for ident, entry in execution.wrappers.items()}
             with TemporaryDirectory(prefix=".publish-", dir=args.out) as temporary:
                 stage = Path(temporary)
                 if decision is not None:
@@ -98,14 +100,18 @@ def run_gate(args):
                 (stage / "REPORT.md").write_bytes(report.render(summary, decision, diagnostics, waivers, wrappers))
                 (stage / "gate.json").write_bytes(canonical(summary) + b"\n")
                 if decision is not None:
-                    # If reporting raced a persistent input change, publish a refusal using the
-                    # original decision and prediction bytes, with all attempted evidence retained.
+                    # The last verification follows rendering and precedes the renames. If a
+                    # persistent change raced the staging, publish a refusal with the original
+                    # decision bytes and every attempted artifact retained.
                     try:
                         decision.recheck()
+                        if execution is not None:
+                            execution.verify_all()
                     except (OSError, ValueError) as error:
                         if str(error) not in diagnostics:
                             diagnostics.append(str(error))
-                        summary.update(result="refused", exit=2, claim_scope="none", product_steps=[])
+                        summary.update(result="refused", exit=2)
+                        completed_credit(summary, "refused")
                         (stage / "REPORT.md").write_bytes(report.render(summary, decision, diagnostics, waivers, wrappers))
                         (stage / "gate.json").write_bytes(canonical(summary) + b"\n")
                     (stage / "decision.json").replace(args.out / "decision.json")

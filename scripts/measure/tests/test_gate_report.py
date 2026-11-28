@@ -7,7 +7,8 @@ import platform
 import re
 from unittest.mock import patch
 
-from .gate_fixtures import GateWorkbench, REPORT_SECTIONS, read_json, require_gate, section
+from .comparator_fixtures import edge
+from .gate_fixtures import GateWorkbench, REPORT_SECTIONS, jsonl, read_json, require_gate, section
 from .helpers import REPO, sha256_of, write_tree
 
 
@@ -176,3 +177,78 @@ class GateReportTests(GateWorkbench):
             write_tree(checker.parent, {checker.name: "// different checker bytes\n"})
             self.gate(plan, pin=pin, expected=2)
             self.assert_no_launch()
+
+    def test_kit_commit_sentence_only_for_a_consumed_reuse(self):
+        """SOL6 (S5 fold 1): an unconsumed preflight candidate is never described as reused."""
+        require_gate("report")
+        from measure import run
+
+        earlier_commit = "c" * 40
+        plan = self.pair()
+        plan["steps"].insert(0, {"id": "inventory", "do": "corpora-list", "expect": {"listed": {"min": 99}}})
+        pin = self.pin(plan)
+        git = run.git
+
+        def old_commit(root, *argv):
+            if root == REPO and argv == ("rev-parse", "HEAD"):
+                return (earlier_commit + "\n").encode()
+            return git(root, *argv)
+
+        with patch.object(run, "git", side_effect=old_commit):
+            old = self.prior_run(plan, "base", self.work / "earlier", gate_pin=pin,
+                                 prediction=self.prediction)
+        reused = self.reuse(plan, "base", old)
+        self.next_output("not-consumed")
+        self.gate(reused, pin=pin, expected=1)
+        self.assertEqual(self.step("base")["status"], "not_run")
+        limits = section(self.report(), "Limits")
+        self.assertNotIn("reused a run from kit commit", limits)
+        self.assertIn("not consumed", limits)
+        # Control: with the first step satisfied the reuse is consumed and the sentence is printed.
+        self.next_output("consumed")
+        reused["steps"][0]["expect"] = {"listed": {"min": 1}}
+        consumed_pin = self.pin(reused)
+        with patch.object(run, "git", side_effect=old_commit):
+            old = self.prior_run(reused, "base", self.work / "earlier2", gate_pin=consumed_pin,
+                                 prediction=self.prediction)
+        reused = self.reuse(reused, "base", old)
+        self.gate(reused, pin=consumed_pin)
+        self.assertIn(f"base reused a run from kit commit {earlier_commit}",
+                      section(self.report(), "Limits"))
+
+    def test_known_limit_host_configuration_of_a_reused_arm_is_controller_trusted(self):
+        """known-s5-1 (IC-8; n1-3, n1-4, n2-9, n3-1, n3-3): ambient host inputs of a reused arm are unbound."""
+        require_gate("report")
+        home_a, home_b = self.work / "home-a", self.work / "home-b"
+        for home in (home_a, home_b):
+            home.mkdir()
+        (home_b / "config").write_text("changes the head output\n")
+        reads = ("import os\nif os.path.exists(os.path.join(os.environ['HOME'], 'config')): "
+                 "sys.stdout.buffer.write(" + repr(jsonl([edge(sb=500)])) + ")")
+        head = self.product("head", actions={"edges": reads})
+        plan = self.pair(head=head)
+        pin = self.pin(plan)
+        self.env["HOME"] = str(home_a)
+        old = self.prior_run(plan, "base", self.work / "earlier", gate_pin=pin, prediction=self.prediction)
+        reused = self.reuse(plan, "base", old)
+        self.env["HOME"] = str(home_b)
+        self.gate(reused, pin=pin)
+        self.assertEqual(self.step("compare")["metrics"]["changed_keys"], 1)
+        self.assertEqual(self.result()["product_steps"], ["compare"])
+        limits = section(self.report(), "Limits")
+        self.assertRegex(limits, r"(?i)IC-8.*controller-trusted|controller-trusted.*IC-8")
+        # Control: a wrong supplied receipt digest for the same reuse still refuses before any launch.
+        self.next_output("wrong-receipt-digest-control")
+        reused["steps"][0]["reuse"]["receipt_sha256"] = "b" * 64
+        self.gate(reused, pin=pin, expected=2)
+        self.assert_no_launch()
+
+    def test_oracle_limits_count_undecided_verdicts(self):
+        """O4 (S5 fold 1): Limits states how many graded verdicts are UNDECIDED."""
+        require_gate("report")
+        from .gate_oracle_fixtures import oracle_fixture
+
+        with oracle_fixture(self) as oracle:
+            plan = oracle.edges([("binding", "other", "CORRECT"), ("binding", "slot", "UNDECIDED")])
+            self.gate(plan, pin=self.pin(plan))
+            self.assertRegex(section(self.report(), "Limits"), r"UNDECIDED 1 of 2")

@@ -171,3 +171,33 @@ class GateFileTests(GateWorkbench):
         plan["binaries"]["base"]["expect_version"] = "9d1a7d0"
         self.gate(plan)
         self.assertEqual(self.step("base")["status"], "pass")
+
+    def test_noncanonical_gate_or_manifest_path_names_the_canonical_requirement(self):
+        """SOL7 (S5 fold 1): a `..` or symlinked ancestor is refused with a diagnosis, not as a link."""
+        require_gate("gate_file")
+        plan = self.pair()
+        pin = self.pin(plan)
+        (self.work / "elsewhere").mkdir()
+        (self.work / "alias").symlink_to(self.work, target_is_directory=True)
+        canonical_path, canonical_manifest = self.gate_path, self.manifest
+        for label, path in (("dotdot", self.work / "elsewhere" / ".." / "gate.json"),
+                            ("symlinked-ancestor", self.work / "alias" / "gate.json")):
+            with self.subTest(label=label, file="gate"):
+                self.next_output(label)
+                self.gate_path = path
+                self.gate(plan, expected=2, pin=pin)
+                self.assertIn("canonical path required", self.diagnostic)
+                self.assert_no_launch()
+        self.gate_path = canonical_path
+        for label, path in (("manifest-dotdot", self.work / "elsewhere" / ".." / canonical_manifest.name),
+                            ("manifest-symlinked-ancestor", self.work / "alias" / canonical_manifest.name)):
+            with self.subTest(label=label):
+                self.next_output(label)
+                self.manifest = path
+                self.gate(plan, expected=2, pin=pin)
+                self.assertIn("canonical path required", self.diagnostic)
+                self.assert_no_launch()
+        self.manifest = canonical_manifest
+        # Control: the canonical spelling of the same files is accepted (the acceptance rule is unchanged).
+        self.next_output("canonical-control")
+        self.gate(plan, pin=pin)

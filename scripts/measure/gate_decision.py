@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from hashlib import sha256
 from importlib.machinery import PathFinder
 from pathlib import Path
+import platform
 import sys
 import sysconfig
 
@@ -172,6 +173,10 @@ def bind_oracle(decision, step):
     typescript = oracle_inputs.checker_path(root / step["typescript"] if "typescript" in step else None)
     prepared = oracle_inputs.prepare_inputs(typescript, question)
     validate_scope_selection(step, prepared)
+    # Admission is knowable without launching Node: the oracle child repeats both checks.
+    prior = oracle_inputs.cached(prepared)
+    gate_file.require(prior["runtime"]["python"] == platform.python_version(),
+                      "selfcheck-runtime: use the self-check Python runtime")
     for key, component in (("question", "question_sha256"), ("typescript", "checker_tree_sha256")):
         decision.files[f"{ident}/{key}"] = prepared["components"][component]
     decision.paths[f"{ident}/typescript"] = typescript
@@ -211,6 +216,10 @@ def bind_step(decision, step, manifest_digest):
         available = {row["ordinal"] for row in registered.diffs}
         selected = set(step.get("only", available))
         gate_file.require(selected <= available, f"{ident}: unknown population ordinal")
+        clones = root / step["clones"]
+        gate_file.require(clones.is_dir(), f"{ident}: clones directory unavailable")
+        for repo in sorted({row["repo"] for row in registered.diffs if row["ordinal"] in selected}):
+            gate_file.require((clones / repo).is_dir(), f"{ident}: clones has no repository {repo!r}")
 
 
 def freeze(args, path, raw, record):

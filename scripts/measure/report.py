@@ -30,7 +30,11 @@ def notes(summary, decision, diagnostics, waivers, wrappers):
         ticks = max((len(match[0]) for match in re.finditer(r"`+", text)), default=0)
         fence = "`" * max(3, ticks + 1)
         prediction.extend(("", fence + "\n" + text + ("" if text.endswith("\n") else "\n") + fence))
+        outcomes = {row["id"]: row["status"] for row in summary["steps"]}
         for entry in decision.limits:
+            if outcomes.get(entry["step"]) != "pass":
+                limits.append(f"- Reuse candidate, not consumed {item(entry)}")
+                continue
             limits.append(f"- Reuse {item(entry)}")
             if entry["kit_commit"] != summary["kit_commit"]:
                 limits.append(f"- {entry['step']} reused a run from kit commit {entry['kit_commit']}.")
@@ -38,6 +42,7 @@ def notes(summary, decision, diagnostics, waivers, wrappers):
         "- The kit cannot determine when the controller first saw an outcome or prevent reruns under the same decision pin.",
         "- Kit commit, Python and observed Node versions are recorded and unbound by the decision digest.",
         "- Guard configuration read indirectly and changes restored within a step are outside the input contract.",
+        "- Host configuration, environment and ambient libraries of a reused arm are controller-trusted (IC-8).",
     ))
     limits.extend(f"- Refused: {item(message)}" for message in diagnostics)
     result.extend((f"- Result **{summary['result']}** with exit {summary['exit']}.",
@@ -67,9 +72,9 @@ def notes(summary, decision, diagnostics, waivers, wrappers):
             controls.append(f"- {ident} {status.replace('_', ' ')}, scope {step['claim_scope']}. "
                             f"Expected {item(step['expect'])}. Observed {item(control_metrics(kind, metrics))}.")
         if kind == "review-diff" and "population" in metrics:
-            review_population(ident, metrics, populations)
+            review_population(ident, metrics, populations, limits)
         elif kind.startswith("oracle ") and "denominators" in metrics:
-            oracle_sections(ident, metrics, populations, verdicts, controls)
+            oracle_sections(ident, metrics, populations, verdicts, controls, limits)
         elif metrics and kind != "diff-edges":
             populations.append(f"- {ident} {item(metrics)}")
         if kind == "diff-edges" and metrics:
@@ -87,16 +92,25 @@ def control_metrics(kind, metrics):
     return metrics
 
 
-def review_population(ident, metrics, lines):
+def review_population(ident, metrics, lines, limits):
     lines.append(f"- {ident} measured {metrics['ok']} of {metrics['population']} ordinals "
-                 f"({metrics['selected']} selected), covering {metrics['distinct_diffs']} distinct diffs. "
+                 f"({metrics['selected']} selected, scope `{metrics['scope']}`), "
+                 f"covering {metrics['distinct_diffs']} distinct diffs. "
                  f"Ordinals with eligible lines {item(metrics['eligible_ordinals'])}.")
+    groups = {}
     for row in metrics["dispositions"]:
         lines.append(f"  - Ordinal {row['ordinal']} {row['status']}. {item(row['reason'])}")
+        groups.setdefault((row["status"], row["reason"]), []).append(row["ordinal"])
+    for (status, reason), ordinals in groups.items():
+        limits.append(f"- {ident} unmeasured ordinals, status {status}, reason {item(reason)}: {item(ordinals)}")
 
 
-def oracle_sections(ident, metrics, populations, verdicts, controls):
+def oracle_sections(ident, metrics, populations, verdicts, controls, limits):
     denominators = metrics["denominators"]
+    undecided = sum(row["UNDECIDED"] for row in denominators["scopes"])
+    if undecided:
+        limits.append(f"- {ident} unmeasured quantity: UNDECIDED {undecided} of {denominators['graded']} "
+                      "graded verdicts decide no claim.")
     overall = {key: value for key, value in denominators.items() if key not in ("scopes", "populations")}
     populations.append(f"- {ident} {item(overall)}")
     for confidence, counts in denominators["populations"].items():

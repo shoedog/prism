@@ -45,8 +45,12 @@ def regular(path):
 
 
 def controller_bytes(path):
-    require(path == path.resolve(strict=True) and path.lstat().st_nlink == 1,
-            f"linked controller input: {path}")
+    resolved = path.resolve(strict=True)
+    if path != resolved:
+        # A leaf link is a link. A `..` or a symlinked ancestor is a path that is not canonical.
+        raise ValueError(f"linked controller input: {path}" if path.is_symlink() else
+                         f"canonical path required (no '..' or symlinked component): {path}")
+    require(path.lstat().st_nlink == 1, f"linked controller input: {path}")
     return regular(path)
 
 

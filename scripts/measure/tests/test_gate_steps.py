@@ -11,8 +11,8 @@ import sys
 from unittest.mock import patch
 
 from .comparator_fixtures import edge
-from .gate_fixtures import (GateWorkbench, QUIET, artifact, jsonl, read_json, require_gate,
-                            save_json)
+from .gate_fixtures import (GateWorkbench, QUIET, artifact, canonical, jsonl, read_json,
+                            require_gate, save_json)
 from .helpers import sha256_of
 
 
@@ -115,21 +115,91 @@ class GateStepsTests(GateWorkbench):
         self.assertFalse((self.out / "later/step-receipt.json").exists())
 
     def test_oracle_admission_three_and_node_75_have_different_results(self):
-        """gate-018: missing self-check is refused; a launched Node 75 is a failure."""
+        """gate-018: a self-check receipt lost after preflight is refused by the oracle child (3)."""
         require_gate("gate_steps")
+        from .gate_oracle_fixtures import oracle_fixture
+
+        with oracle_fixture(self) as oracle:
+            erase = f"import shutil\nif command == 'edges': shutil.rmtree({str(self.work / 'selfcheck')!r})"
+            self.make_guard(hook=erase)
+            plan = oracle.edges([("binding", "other", "CORRECT")])
+            self.gate(plan, expected=2, pin=self.pin(plan))
+            self.assertEqual((self.result()["result"], self.step("grade")["child_exit"]), ("refused", 3))
+            self.make_guard()
+            oracle.selfcheck()
+            self.next_output("node-failure")
+            (self.work / "node-exit").write_text("75")
+            self.gate(plan, expected=1, pin=self.pin(plan))
+            self.assertEqual((self.result()["result"], self.step("grade")["child_exit"]), ("fail", 75))
+
+    def test_missing_or_runtime_mismatched_selfcheck_refuses_before_any_launch(self):
+        """S5 fold 1 (late oracle admission): the receipt is checked in preflight, before any run step."""
+        require_gate("gate_decision")
+        import platform
+
         from .gate_oracle_fixtures import oracle_fixture
 
         with oracle_fixture(self, selfcheck=False) as oracle:
             plan = oracle.edges([("binding", "other", "CORRECT")])
             pin = self.pin(plan)
             self.gate(plan, expected=2, pin=pin)
-            self.assertEqual((self.result()["result"], self.step("grade")["child_exit"]), ("refused", 3))
+            self.assert_no_launch()
+            self.assertIn("selfcheck-receipt", self.diagnostic)
             oracle.selfcheck()
-            self.next_output("node-failure")
-            (self.work / "node-exit").write_text("75")
-            self.gate(plan, expected=1, pin=pin)
-            self.assertEqual((self.result()["result"], self.step("grade")["child_exit"]), ("fail", 75))
+            self.next_output("runtime-mismatch")
+            with patch.object(platform, "python_version", return_value="0.0.1"):
+                self.gate(plan, expected=2, pin=pin)
+            self.assert_no_launch()
+            self.assertIn("selfcheck-runtime", self.diagnostic)
+            # Control: the matching receipt and runtime are admitted and the graph runs.
+            self.next_output("admitted")
+            self.gate(plan, pin=pin)
+            self.assertEqual(self.step("grade")["status"], "pass")
 
+    def test_publication_rechecks_wrappers_artifacts_and_reused_receipts(self):
+        """S5 fold 1 (publication custody): the last check follows rendering and covers step evidence."""
+        require_gate("gate_steps")
+        from measure import report
+
+        real_render = report.render
+        counter = {"id": "stats", "do": "diff-stats", "base": "base", "head": "head",
+                   "expect": {"deltas": 0}}
+        plan = self.pair(step=counter)
+        pin = self.pin(plan)
+        original = canonical(self.projection(plan))
+        prior = self.prior_run(plan, "base", self.work / "prior-base", gate_pin=pin,
+                               prediction=self.prediction)
+        reused = self.reuse(plan, "base", prior)
+        cases = {
+            "step-artifact": (plan, lambda: (self.out / "stats/stats.stdout").write_bytes(b"{}\n")),
+            "reused-receipt": (reused, lambda: (prior / "receipt.json").write_bytes(
+                (prior / "receipt.json").read_bytes() + b"\n")),
+            "step-wrapper": (plan, lambda: (self.out / "base/step-receipt.json").write_bytes(b"{}\n")),
+        }
+        for label, (candidate, mutate) in cases.items():
+            with self.subTest(label=label):
+                self.next_output(label)
+                fired = []
+
+                def render(*args, **kwargs):
+                    if not fired:
+                        fired.append(True)
+                        mutate()
+                    return real_render(*args, **kwargs)
+
+                with patch.object(report, "render", side_effect=render):
+                    self.gate(candidate, pin=pin, expected=2)
+                self.assertEqual(fired, [True])
+                result = self.result()
+                self.assertEqual((result["result"], result["claim_scope"], result["product_steps"]),
+                                 ("refused", "none", []))
+                self.assertEqual({row["claim_scope"] for row in result["steps"]}, {"none"})
+                self.assertEqual((self.out / "decision.json").read_bytes(), original)
+                self.assertIn("changed", self.diagnostic)
+        # Control: with nothing changed after rendering the same graph publishes its product step.
+        self.next_output("unchanged")
+        self.gate(plan, pin=pin)
+        self.assertEqual(self.result()["product_steps"], ["stats"])
     def test_persistent_executable_mutation_refuses_even_if_child_failed(self):
         """n3-10: persistent measurement-side replacement is a custody refusal, exit 2."""
         require_gate("gate_steps")

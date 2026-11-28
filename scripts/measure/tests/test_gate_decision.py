@@ -172,3 +172,14 @@ class GateDecisionTests(GateWorkbench):
         self.gate(changed, retrospective=True, expected=1)
         self.assertEqual((self.result()["result"], self.result()["product_steps"]), ("retrospective", []))
         self.assertEqual(self.result()["prediction_sha256"], sha256_of(self.prediction))
+
+    def test_non_regular_quiet_helper_refuses_before_any_launch(self):
+        """known-s1-1 (gate side): a pipe-backed helper is refused at decision custody, never hashed."""
+        require_gate("gate_decision")
+        plan = self.pair()
+        pin = self.pin(plan)
+        self.quiet_helper.unlink()
+        os.mkfifo(self.quiet_helper)
+        self.gate(plan, expected=2, pin=pin)
+        self.assert_no_launch()
+        self.assertIn("regular file", self.diagnostic)

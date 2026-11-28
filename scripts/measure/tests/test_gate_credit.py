@@ -186,3 +186,91 @@ class GateCreditTests(GateWorkbench):
                                          "product" if earns else "execution")
                     else:
                         self.assertIn(self.step("grade")["claim_scope"], ("execution", "control"))
+
+    def test_forbidden_claim_without_allow_list_earns_no_product(self):
+        """n4-7 (S5 fold 1): `forbidden` is only defined against an allow-list; without one it is no claim."""
+        require_gate("gate_credit")
+        base = self.product("base", dfg={"count": 1}, call={"count": 1})
+        head = self.product("head", dfg={"count": 2}, call={"count": 2})
+        for path in ("forbidden", "tables.dfg.forbidden", "tables.call.forbidden"):
+            with self.subTest(path=path):
+                self.next_output(path.replace(".", "-"))
+                stats = dict(id="compare", do="diff-stats", base="base", head="head", expect={path: 0})
+                plan = self.pair(base=base, head=head, step=stats)
+                self.gate(plan, pin=self.pin(plan))
+                self.assertEqual(self.step("compare")["metrics"]["deltas"], 2)
+                self.assert_credit("execution", [])
+        # Control: the same claim against a declared allow-list is a performed check.
+        allow = self.work / "allow.txt"
+        allow.write_text("count\n")
+        self.next_output("allow-control")
+        stats = dict(id="compare", do="diff-stats", base="base", head="head", allow=allow.name,
+                     expect={"forbidden": 0})
+        plan = self.pair(base=base, head=head, step=stats)
+        self.gate(plan, pin=self.pin(plan))
+        self.assert_credit("product", ["compare"])
+        # Control: a claim about the observed deltas is a claim without an allow-list.
+        self.next_output("deltas-control")
+        stats = dict(id="compare", do="diff-stats", base="base", head="head",
+                     expect={"forbidden": 0, "deltas": 2})
+        plan = self.pair(base=base, head=head, step=stats)
+        self.gate(plan, pin=self.pin(plan))
+        self.assert_credit("product", ["compare"])
+
+    def test_coverage_restating_expectations_are_not_a_claim(self):
+        """O6 (S5 fold 1): expecting only the coverage minimum itself earns execution."""
+        require_gate("gate_credit")
+        for label, expect, scope in (
+            ("edges-coverage-only", {"base_edges": {"min": 1}, "head_edges": {"min": 1}}, "execution"),
+            ("edges-claim", {"base_edges": {"min": 1}, "unattributed": 0}, "product"),
+        ):
+            with self.subTest(label=label):
+                self.next_output(label)
+                plan = self.pair(step=self.edge_step(expect=expect))
+                self.gate(plan, pin=self.pin(plan))
+                self.assert_credit(scope, ["compare"] if scope == "product" else [])
+        for label, expect, scope in (
+            ("stats-coverage-only", {"base_leaves": {"min": 1}, "tables.dfg.head_leaves": {"min": 1}}, "execution"),
+            ("stats-claim", {"base_leaves": {"min": 1}, "deltas": 0}, "product"),
+        ):
+            with self.subTest(label=label):
+                self.next_output(label)
+                stats = dict(id="compare", do="diff-stats", base="base", head="head", expect=expect)
+                plan = self.pair(step=stats)
+                self.gate(plan, pin=self.pin(plan))
+                self.assert_credit(scope, ["compare"] if scope == "product" else [])
+
+    def test_failed_or_refused_gate_leaves_no_step_scope(self):
+        """O7 (S5 fold 1): no step of an unsuccessful gate keeps a product or execution scope."""
+        require_gate("gate_credit")
+        plan = self.pair(step=self.edge_step(expect={"unattributed": 1}))
+        plan["steps"].append(self.run_step("later", binary="base"))
+        self.gate(plan, pin=self.pin(plan), expected=1)
+        self.assertEqual(self.step("compare")["status"], "fail")
+        self.assertEqual({row["claim_scope"] for row in self.result()["steps"]}, {"none"})
+        self.assert_credit("none", [])
+
+    def test_vacuous_quality_cannot_launder_wrong_verdicts_into_product(self):
+        """O1 (S5 fold 1): WRONG outside every non-vacuous quality bound blocks product credit."""
+        require_gate("gate_credit")
+        from .gate_oracle_fixtures import oracle_fixture
+
+        grades = [("binding", "other", "CORRECT")] + [("binding", "other", "WRONG")] * 3
+        vacuous = [{"scope": {}, "max_wrong": [1, 1], "min_decided": 1}]
+        with oracle_fixture(self) as oracle:
+            for label, expect in (("tuple", {"tuples.binding.other.CORRECT": 1}),
+                                  ("global", {"denominators.correct": 1})):
+                with self.subTest(label=label):
+                    self.next_output(label)
+                    plan = oracle.edges(grades, quality=vacuous, expect=expect)
+                    self.gate(plan, pin=self.pin(plan))
+                    self.assertEqual(self.step("grade")["metrics"]["denominators"]["wrong"], 3)
+                    self.assertEqual(self.result()["product_steps"], [])
+                    self.assertIn(self.step("grade")["claim_scope"], ("execution", "control"))
+            # Control: the same verdicts inside a non-vacuous bound that they satisfy still earn product.
+            self.next_output("bounded-control")
+            bounded = [{"scope": {"relation": "binding", "property": "other"},
+                        "max_wrong": [3, 4], "min_decided": 1}]
+            plan = oracle.edges(grades, quality=bounded, expect={"tuples.binding.other.CORRECT": 1})
+            self.gate(plan, pin=self.pin(plan))
+            self.assertEqual(self.result()["product_steps"], ["grade"])

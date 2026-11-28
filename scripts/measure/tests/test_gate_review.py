@@ -28,7 +28,7 @@ class GateReviewTests(GateFixture, ReviewFixture):
         step = dict(id="review", do="review-diff", population=self.population.name,
                     clones=str(self.clones), arms=[dict(name=name, binary=name, args=[])
                                                    for name in ("base", "head")],
-                    expect={"ok": {"min": 1}})
+                    expect={"ok": {"min": 1}, "ambiguous_bags": {"min": 0}})
         step.update(options)
         return self.plan([step], **self.binaries)
 
@@ -135,7 +135,7 @@ class GateReviewTests(GateFixture, ReviewFixture):
         """n1-28: two successful ordinals for the same spec count as one distinct diff."""
         require_gate("gate_credit")
         self.make_population(ordinals=(1, 2))
-        plan = self.review_plan(expect={"ok": {"min": 2}})
+        plan = self.review_plan(expect={"ok": {"min": 2}, "ambiguous_bags": {"min": 0}})
         step = self.gate_review(plan)
         self.assertEqual((step["metrics"]["ok"], step["claim_scope"]), (2, "product"))
         population = section(self.report(), "Population and denominators")
@@ -165,6 +165,67 @@ class GateReviewTests(GateFixture, ReviewFixture):
         plan["steps"][0]["arms"][1]["args"] = ["--taint-source", "std::exec"]
         self.assertEqual(self.gate_review(plan)["claim_scope"], "product")
 
+    def test_same_binary_arms_need_a_difference_in_credit_bearing_options(self):
+        """n4-2, O3 (S5 fold 1): equal normalised credit-bearing options are an identity control."""
+        require_gate("gate_credit")
+        self.make_population()
+        refused = (
+            ("equals-spelling", ["--resolution", "scoped"], ["--resolution=scoped"]),
+            ("reordered", ["--resolution", "scoped", "--min-confidence", "exact"],
+             ["--min-confidence=exact", "--resolution=scoped"]),
+            ("full-slices", [], ["--review-full-slices"]),
+            ("no-diagrams", [], ["--review-no-diagrams"]),
+            ("caller-depth", [], ["--caller-depth", "3"]),
+            ("min-severity", [], ["--review-min-severity", "suggestion"]),
+            ("other-options-differ", ["--resolution", "scoped", "--caller-depth", "2"],
+             ["--resolution=scoped", "--caller-depth", "3"]),
+        )
+        for label, left, right in refused:
+            with self.subTest(label=label):
+                plan = self.review_plan()
+                plan["binaries"]["head"]["path"] = plan["binaries"]["base"]["path"]
+                plan["steps"][0]["arms"][0]["args"], plan["steps"][0]["arms"][1]["args"] = left, right
+                self.next_output(f"refused-{label}")
+                self.gate_review(plan, 2)
+                self.assert_no_launch()
+                self.assertIn("identity_control", self.diagnostic)
+                self.next_output(f"declared-{label}")
+                plan["steps"][0]["identity_control"] = True
+                self.assertEqual(self.gate_review(plan)["claim_scope"], "control")
+        earned = (
+            ("scoped-vs-nominal", ["--resolution", "scoped"], ["--resolution", "nominal"]),
+            ("scoped-vs-nominal-equals", ["--resolution=scoped"], ["--resolution=nominal"]),
+            ("taint-sources", ["--taint-source", "a"], ["--taint-source", "b"]),
+            ("repeated-option-counts", ["--taint-source", "a"], ["--taint-source", "a", "--taint-source", "a"]),
+            # Known limit (known-s5-3): a spelling of the default value is a different
+            # multiset from the absent option, so the controller must not rely on it.
+            ("default-spelling", [], ["--resolution", "nominal"]),
+        )
+        for label, left, right in earned:
+            with self.subTest(label=label):
+                plan = self.review_plan()
+                plan["binaries"]["head"]["path"] = plan["binaries"]["base"]["path"]
+                plan["steps"][0]["arms"][0]["args"], plan["steps"][0]["arms"][1]["args"] = left, right
+                self.next_output(f"earned-{label}")
+                self.assertEqual(self.gate_review(plan)["claim_scope"], "product")
+
+    def test_missing_clones_or_repo_refuse_before_any_launch(self):
+        """O5 (S5 fold 1): an unavailable clone locator is refused in preflight, not by a later step."""
+        require_gate("gate_decision")
+        self.make_population()
+        empty = self.work / "empty-clones"
+        empty.mkdir()
+        for label, clones in (("missing-directory", self.work / "no-such-clones"),
+                              ("missing-repo", empty)):
+            with self.subTest(label=label):
+                plan = self.review_plan(clones=str(clones))
+                self.next_output(label)
+                self.gate_review(plan, 2)
+                self.assert_no_launch()
+                self.assertIn("clones", self.diagnostic)
+        self.next_output("only-unselected-repo-not-required")
+        self.gate_review(self.review_plan(only=[1]))
+
     def test_partial_population_names_each_refusal_without_zero_filling(self):
         """gate-014, known-s4-5: the 100 ok / 20 gitlink-refused accounting is explicit."""
         require_gate("gate_steps")
@@ -186,6 +247,11 @@ class GateReviewTests(GateFixture, ReviewFixture):
         population = section(self.report(), "Population and denominators")
         self.assertIn("100 of 120", population)
         self.assertIn("gitlink", population)
+        self.assertRegex(population, r"scope `population`")
+        limits = section(self.report(), "Limits")
+        self.assertRegex(limits, r"(?i)unmeasured")
+        self.assertIn("gitlink", limits)
+        self.assertIn(json.dumps(refused, separators=(",", ":")), limits)
         for row in rows[100:]:
             self.assertTrue(all(row[key] is None for key in METRICS))
             self.assertIn("gitlink", row["reason"])
@@ -194,6 +260,7 @@ class GateReviewTests(GateFixture, ReviewFixture):
         self.next_output("only-refused")
         step = self.gate_review(self.review_plan(only=[101], allow_empty=True), 1)
         self.assertEqual((step["metrics"]["ok"], step["metrics"]["refused_ordinals"]), (0, [101]))
+        self.assertRegex(section(self.report(), "Population and denominators"), r"scope `subset`")
 
     def test_review_population_binary_and_row_identity_mismatch_refuse(self):
         """known-s4-3, known-s4-5: gate expectations independently bind the live receipt and row identity."""
