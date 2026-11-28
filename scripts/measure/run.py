@@ -159,7 +159,7 @@ def recheck_binary(path, expected):
         raise OSError("executable changed during measurement")
 
 
-# lstat errors that mean "no helper beside this guard" (Path.is_file ignores the same three).
+# lstat errors that mean "no helper beside this guard": the ones Path.is_file ignores that a path lstat can raise.
 HELPER_ABSENT_ERRNOS = (errno.ENOENT, errno.ENOTDIR, errno.ELOOP)
 
 

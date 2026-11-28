@@ -27,7 +27,7 @@ Stage D, lane 11. Option B grades the occurrence and property identified by boun
 | S6b | 34 | f6, f7, f11, n1-19, n1-20, n1-21, n1-30, n1-31, n1-32, n1-33, n1-34, n2-10, n2-11, n2-19, n2-20, n2-21, n2-22, n2-28, n2-29, n2-31, n3-13, n3-14, n3-24, n3-25, n3-26, n3-27, n4-4, n4-6, n4-8, n4-9, n4-10, n4-17, n4-20, n4-21 |
 | S8 | 2 | n1-35, n2-30 |
 
-Known-limit rows (`known-*` in [FORMATS-OPEN-ROWS.md](FORMATS-OPEN-ROWS.md)) are listed beside the open rows and are not in the counts of the two tables: 17 rows, S1 4 (known-s1-1 to known-s1-4), S4 6 (known-s4-1 to known-s4-6) and S5 7 (known-s5-1 to known-s5-7: IC-8, IC-6, review treatments without effect, decimal thresholds, incompatible receipt pairs, the custom-guard helper and the class-table check). Each S1 row carries its S5 disposition. Every S4 row, known-s5-1 to known-s5-5 and known-s5-7 is a PROVISIONAL known limit; known-s5-6 is a closed requirement row (three named tests), not a limit.
+Known-limit rows (`known-*` in [FORMATS-OPEN-ROWS.md](FORMATS-OPEN-ROWS.md)) are listed beside the open rows and are not in the counts of the two tables: 18 rows, S1 5 (known-s1-1 to known-s1-5), S4 6 (known-s4-1 to known-s4-6) and S5 7 (known-s5-1 to known-s5-7: IC-8, IC-6, review treatments without effect, decimal thresholds, incompatible receipt pairs, the custom-guard helper and the class-table check). Each S1 row carries its S5 disposition. Every S4 row, known-s5-1 to known-s5-5 and known-s5-7 is a PROVISIONAL known limit; known-s5-6 is a closed requirement row (three named tests), not a limit.
 
 **Rows by FORMATS section** (by the first FORMATS.md line each row cites, mapped to its section heading; DESIGN, PLAN and companion-only rows are grouped apart)
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 from .edges import canonical
+from . import gate_expect
 from .gate_expect import scope_counts
 
 SECTIONS = ("Receipt", "Prediction", "Population and denominators", "Classes and certificate",
@@ -86,9 +87,14 @@ def notes(summary, decision, diagnostics, waivers, wrappers):
     return areas
 
 
-def observed_path(metrics, path):
+def observed_path(metrics, text):
+    """The metric an expectation key names, found with the gate's own path decoder."""
+    try:
+        parts = gate_expect.metric_path(text)
+    except ValueError:
+        return "unavailable"
     value = metrics
-    for part in path.split("."):
+    for part in parts:
         if not isinstance(value, dict) or part not in value:
             return "unavailable"
         value = value[part]
@@ -101,8 +107,10 @@ def control_metrics(kind, metrics, expect):
         shown = {key: metrics[key] for key in ("selected", "ok", "distinct_diffs") if key in metrics}
     elif kind.startswith("oracle "):
         shown = {"coverage_checks": metrics.get("coverage_checks", [])}
-    else:
+    elif metrics:
         return metrics
+    else:
+        shown = {}
     shown.update({path: observed_path(metrics, path) for path in expect})
     return shown
 

@@ -703,3 +703,31 @@ class GateReviewTests(GateFixture, ReviewFixture):
         missing = report.control_metrics("review-diff", {}, {"presence_changes": 0, "ok": {"min": 1}})
         self.assertEqual(missing["presence_changes"], "unavailable")
         self.assertEqual(missing["ok"], "unavailable")
+
+    def test_control_metrics_decode_escaped_expectation_paths_like_the_gate(self):
+        """S5 fold 6 (1): the renderer uses the gate's own path decoder, so escapes find the observed value."""
+        from measure import report
+
+        metrics = {"tuples": {"a.b": {"p": {"WRONG": 2}}}, "denominators": {"x#y": 3}}
+        shown = report.control_metrics("oracle ts-edges", metrics,
+                                       {r"tuples.a\.b.p.WRONG": 0, r"denominators.x\#y": 0, "denominators.absent": 0})
+        self.assertEqual(shown[r"tuples.a\.b.p.WRONG"], 2)
+        self.assertEqual(shown[r"denominators.x\#y"], 3)
+        self.assertEqual(shown["denominators.absent"], "unavailable")
+        # Control: a plain key is unchanged.
+        self.assertEqual(report.control_metrics("review-diff", {"ok": 4}, {"ok": {"min": 1}})["ok"], 4)
+
+    def test_a_control_that_did_not_run_names_its_expected_paths_for_every_kind(self):
+        """S5 fold 6 (2): no `Observed {}`; each expected path reads unavailable, for every step kind."""
+        from measure import report
+
+        cases = (("corpora-list", {"listed": 1}), ("corpora-verify", {"verified": 1}), ("run", {"commands": 3}),
+                 ("diff-edges", {"unattributed": 0}), ("diff-stats", {"deltas": 0}),
+                 ("review-diff", {"presence_changes": 0}), ("oracle ts-edges", {"denominators.wrong": 0}))
+        for kind, expect in cases:
+            with self.subTest(kind=kind):
+                shown = report.control_metrics(kind, {}, expect)
+                self.assertEqual(shown[next(iter(expect))], "unavailable")
+        # Control: the same kind with metrics still shows the observed value.
+        self.assertEqual(report.control_metrics("run", {"commands": 3}, {"commands": 3})["commands"], 3)
+
