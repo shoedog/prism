@@ -1873,13 +1873,27 @@ that asserts the current outcome beside a control, and none is fixed:
   `limit_flat_tag_of_a_gated_legacy_name_and_the_callee_span_of_a_parenthesized_callee`.
 - A conditional definition on the same physical line as another definition counts as one definition:
   `limit_two_definitions_on_one_physical_line_are_one_definition`.
-- Operand candidates exist only for the call and assignment shapes of JS/TS, Python, Go, C and C++
-  calls and assignments. Java method invocations and object creation, C++ `new`, Rust macros, Bash
-  commands and Lua calls give no candidate, so an edge-driven visit there gives no child and its parent
-  is `unreached`; a spanless visit there still yields a pending parent-only child. The adapters
-  (S2-L-proof) own these shapes. Zero admitted pin incidence:
-  `java_bash_and_lua_calls_give_no_operand_candidate_and_js_does` and
-  `uncovered_call_shapes_give_no_candidate_but_a_spanless_visit_still_gets_a_parent_child`.
+- The operand kinds the census reads are DEFINED by the constant `READ_KINDS` in
+  `sink_rules/census_pins.rs` and pinned by the test that asserts its exact contents
+  (`a_go_rune_literal_is_not_a_read_but_an_identifier_is` and the list test beside it in
+  `tests/census_round3.rs`). A destination whose node kind is not on that list is not a read and gives
+  no child; a call or assignment whose node kinds and fields `operand_candidates` does not locate gives
+  no candidate, so an edge-driven visit there gives no child and its parent is `unreached`; a spanless
+  visit still yields a pending parent-only child. Pinned beside controls by
+  `java_bash_and_lua_calls_give_no_operand_candidate_and_js_does`,
+  `uncovered_call_shapes_give_no_candidate_but_a_spanless_visit_still_gets_a_parent_child` and
+  `limit_these_node_kinds_are_not_read_kinds` (`tests/census_limits.rs`). Kinds absent from the list
+  today include Java `field_access`, Rust `self` and C++ `qualified_identifier` / `scoped_identifier`:
+  zero admitted pin incidence; they close in S2-L, which owns the Java, Bash and Lua operands.
+- The cause label of the multiple-definition bucket depends on receipt order when one key has two
+  reaching definitions whose edges carry different decisions. `multi_rd.children` and `multi_rd.keys`
+  are order-independent; only `multi_rd.cause.*` differs:
+  `limit_cause_label_depends_on_receipt_order_for_two_definitions`. Zero incidence today because every
+  decision on the pins is Pending (no adapter exists yet). It MUST be fixed in S2-JS, the first adapter
+  slice, before any non-Pending receipt can occur: it is a checked item of S2-JS's entry gate in PLAN.md.
+
+**Census input contract (condition (a) of notice 33.1).** Receipts the census can receive today: none
+from an adapter, every decision is Pending. Operand kinds are those of `READ_KINDS`.
 
 **Change log, 2026-11-24.** Stage D fixed the publication tables, both open-grid rules, all 540 TSV
 decisions and the 300 source-only candidate dispositions at design HEAD `457ea9ffa6de`. The matrix

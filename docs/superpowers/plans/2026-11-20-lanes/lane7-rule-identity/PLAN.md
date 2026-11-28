@@ -654,6 +654,14 @@ preserving every active key there. Only activations raise the count, in JS → P
 read-only accessors if necessary. Across all S2 PRs, projection corrections belong in the projection.
 Do not rewrite private classifier tags, tables, strengths or exclusions to satisfy the identity TSV.
 
+**Entry gate (before any other S2-JS work).**
+
+- [ ] S2-WC known limit: the census's `multi_rd.cause.*` label depends on receipt order when one key has
+      two reaching definitions with different decisions (S2-WC, PR #1010; DESIGN "S2-WC known limits").
+      First RED test of S2-JS: both edge orders give the same cause counts; fix by reducing causes
+      independently of receipt order (fixed precedence or bump every cause present). Required before any
+      non-Pending receipt can occur.
+
 - [ ] Collect every eligible flat/structured occurrence and operand in the 40 JS entries, both
       rename slots, JSX/RHS, continuations and nested calls. Include per-call guards, the TypeORM
       clause, SQLite, VM/Function, Mongoose, browser-only destinations, fixed-path data, SQL bind

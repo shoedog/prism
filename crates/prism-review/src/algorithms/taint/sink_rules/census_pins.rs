@@ -163,11 +163,12 @@ fn operand_candidates(parsed: &ParsedFile, detector: (usize, usize)) -> Vec<(usi
 
 /// Where an old edge destination lies relative to the operand candidates of its site.
 enum Destination {
-    /// Inside a candidate, at a read position.
+    /// Inside a candidate, at a node whose kind is listed in `READ_KINDS`.
     Operand((usize, usize)),
-    /// Inside a candidate but not at a read node (a literal, a label): not a read.
+    /// Inside a candidate, but the destination's node kind is not on `READ_KINDS` (a literal,
+    /// a JS property key).
     NotRead,
-    /// Inside no candidate (an assignment target, a callee).
+    /// Inside no candidate (an assignment target, a callee, a Python keyword-argument label).
     Outside,
 }
 
