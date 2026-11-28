@@ -1875,16 +1875,17 @@ that asserts the current outcome beside a control, and none is fixed:
   `limit_two_definitions_on_one_physical_line_are_one_definition`.
 - The operand kinds the census reads are DEFINED by the constant `READ_KINDS` in
   `sink_rules/census_pins.rs` and pinned by the test that asserts its exact contents
-  (`a_go_rune_literal_is_not_a_read_but_an_identifier_is` and the list test beside it in
-  `tests/census_round3.rs`). A destination whose node kind is not on that list is not a read and gives
+  (`the_accepted_read_kinds_are_exactly_this_list` in `tests/census_round3.rs`; the Go rune negative is
+  `a_go_rune_literal_is_not_a_read_but_an_identifier_is`). A destination whose node kind is not on that list is not a read and gives
   no child; a call or assignment whose node kinds and fields `operand_candidates` does not locate gives
   no candidate, so an edge-driven visit there gives no child and its parent is `unreached`; a spanless
   visit still yields a pending parent-only child. Pinned beside controls by
   `java_bash_and_lua_calls_give_no_operand_candidate_and_js_does`,
   `uncovered_call_shapes_give_no_candidate_but_a_spanless_visit_still_gets_a_parent_child` and
   `limit_these_node_kinds_are_not_read_kinds` (`tests/census_limits.rs`). Kinds absent from the list
-  today include Java `field_access`, Rust `self` and C++ `qualified_identifier` / `scoped_identifier`:
-  zero admitted pin incidence; they close in S2-L, which owns the Java, Bash and Lua operands.
+  today include Java `field_access`, Rust `self` and `scoped_identifier`, and C++ `qualified_identifier`:
+  zero admitted pin incidence; they close in S2-L (S2-L-proof), which owns the operands of the remaining
+  grammars.
 - The cause label of the multiple-definition bucket depends on receipt order when one key has two
   reaching definitions whose edges carry different decisions. `multi_rd.children` and `multi_rd.keys`
   are order-independent; only `multi_rd.cause.*` differs:
