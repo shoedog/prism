@@ -243,9 +243,15 @@ impl<'a, 'p> Occurrence<'a, 'p> {
                 path,
                 edge_index,
                 route,
-                ..
+                proof,
             } => {
                 // The destination nominates a line. The adapter supplies the actual read.
+                // A JS stable local slot is the one proof whose edge may land on a sibling
+                // read of the nominated line: the adapter has bound the edge and the read
+                // to one declaration, so the edge need not touch the read's bytes.
+                let nominated = matches!(proof, PathProof::StableLocal)
+                    && matches!(route, PathRoute::Destination)
+                    && parsed.language.is_js_family();
                 let read_line = self.reached.start_position().row + 1;
                 let owner_line = self.owner.start_position().row + 1;
                 let read = self.reached.byte_range();
@@ -259,9 +265,9 @@ impl<'a, 'p> Occurrence<'a, 'p> {
                         start < read.end && read.start < end
                     };
                     to.file == key.0
-                        && to.line == read_line
+                        && to.line == if nominated { key.1 } else { read_line }
                         && (self.owner == root || to.function_start_line == owner_line)
-                        && touches
+                        && (touches || nominated)
                 }) {
                     return false;
                 }

@@ -1892,6 +1892,23 @@ that asserts the current outcome beside a control, and none is fixed:
   `CAUSE_PRECEDENCE` in `census.rs` (`unresolved_binding`, then `pending`), pinned by
   `cause_label_is_independent_of_receipt_order_for_two_definitions` in `tests/census_limits.rs`.
 
+**S2-JS-proof input contract.** The JS-family proof adapter (`taint/sink_rules/js_proof*`, dormant, test-driven)
+accepts valid JavaScript, TypeScript and TSX source in a default build, from files the admission loop
+visits. Given a located detector site and an incoming path edge from the same parse, it proves the syntactic
+and semantic role of one value read: that the read names one declaration token and that the formal's incoming
+value or the declarator's initializer is that binding's only value at the read (dominates it, with no other
+write, update, pattern write, capture, escape or dynamic-scope hazard over the binding's lifetime). It does
+NOT claim that the operation executes, that the program compiles, the identity of an unmodelled callee, the
+contents of heap storage reached through the value, or that the read reaches a sink through any transfer the
+adapter does not model. Every construct outside its closed grammar inventory (unknown node kinds, `ERROR` and
+`MISSING` nodes, escaped identifier spellings, destructured/default/rest origins, loop and catch binders,
+mapped `arguments`, direct `eval`, `with`) withholds the dependent proof with a typed refusal; the refusal is
+an `UnresolvedBinding` decision of the census, never a silent credit. Part 1 delivers the stable-local proof
+of plain formals and initialised plain declarators; Parts 2 to 4 (see LEDGER) widen it row by row. The one
+receipt change: for `PathProof::StableLocal` the edge destination nominates the file, line and owner but need
+not touch the proved read's bytes (a sibling read of the same stable local); `PathProof::ExactPoint` keeps the
+byte-touch rule.
+
 **Census input contract (condition (a) of notice 33.1).** Receipts the census can receive today: none
 from an adapter, every decision is Pending. Operand kinds are those of `READ_KINDS`.
 
