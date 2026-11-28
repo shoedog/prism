@@ -718,7 +718,7 @@ class GateReviewTests(GateFixture, ReviewFixture):
         self.assertEqual(report.control_metrics("review-diff", {"ok": 4}, {"ok": {"min": 1}})["ok"], 4)
 
     def test_a_control_that_did_not_run_names_its_expected_paths_for_every_kind(self):
-        """S5 fold 6 (2): no `Observed {}`; each expected path reads unavailable, for every step kind."""
+        """S5 fold 6 (2): a not-run control with expectations names each expected path as unavailable, for every step kind."""
         from measure import report
 
         cases = (("corpora-list", {"listed": 1}), ("corpora-verify", {"verified": 1}), ("run", {"commands": 3}),
