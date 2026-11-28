@@ -90,33 +90,35 @@ def run_gate(args):
                            kit_commit=git(REPO, "rev-parse", "HEAD").decode("ascii").strip(),
                            python_version=platform.python_version(), node_versions=[], steps=[])
             with receipt.legacy_gate_receipts(args.retrospective):
+                # The reader context lasts through the last verification: a legacy receipt
+                # admitted by the run step must be readmitted the same way before publication.
                 decision, diagnostics, waivers, execution = execute(args, summary)
-            wrappers = {} if execution is None else {
-                ident: entry[0] for ident, entry in execution.wrappers.items()}
-            with TemporaryDirectory(prefix=".publish-", dir=args.out) as temporary:
-                stage = Path(temporary)
-                if decision is not None:
-                    (stage / "decision.json").write_bytes(decision.encoded)
-                (stage / "REPORT.md").write_bytes(report.render(summary, decision, diagnostics, waivers, wrappers))
-                (stage / "gate.json").write_bytes(canonical(summary) + b"\n")
-                if decision is not None:
-                    # The last verification follows rendering and precedes the renames. If a
-                    # persistent change raced the staging, publish a refusal with the original
-                    # decision bytes and every attempted artifact retained.
-                    try:
-                        decision.recheck()
-                        if execution is not None:
-                            execution.verify_all()
-                    except (OSError, ValueError) as error:
-                        if str(error) not in diagnostics:
-                            diagnostics.append(str(error))
-                        summary.update(result="refused", exit=2)
-                        completed_credit(summary, "refused")
-                        (stage / "REPORT.md").write_bytes(report.render(summary, decision, diagnostics, waivers, wrappers))
-                        (stage / "gate.json").write_bytes(canonical(summary) + b"\n")
-                    (stage / "decision.json").replace(args.out / "decision.json")
-                for name in ("REPORT.md", "gate.json"):
-                    (stage / name).replace(args.out / name)
+                wrappers = {} if execution is None else {
+                    ident: entry[0] for ident, entry in execution.wrappers.items()}
+                with TemporaryDirectory(prefix=".publish-", dir=args.out) as temporary:
+                    stage = Path(temporary)
+                    if decision is not None:
+                        (stage / "decision.json").write_bytes(decision.encoded)
+                    (stage / "REPORT.md").write_bytes(report.render(summary, decision, diagnostics, waivers, wrappers))
+                    (stage / "gate.json").write_bytes(canonical(summary) + b"\n")
+                    if decision is not None:
+                        # The last verification follows rendering and precedes the renames. If a
+                        # persistent change raced the staging, publish a refusal with the original
+                        # decision bytes and every attempted artifact retained.
+                        try:
+                            decision.recheck()
+                            if execution is not None:
+                                execution.verify_all()
+                        except (OSError, ValueError) as error:
+                            if str(error) not in diagnostics:
+                                diagnostics.append(str(error))
+                            summary.update(result="refused", exit=2)
+                            completed_credit(summary, "refused")
+                            (stage / "REPORT.md").write_bytes(report.render(summary, decision, diagnostics, waivers, wrappers))
+                            (stage / "gate.json").write_bytes(canonical(summary) + b"\n")
+                        (stage / "decision.json").replace(args.out / "decision.json")
+                    for name in ("REPORT.md", "gate.json"):
+                        (stage / name).replace(args.out / name)
     except (OSError, ValueError, RuntimeError) as error:
         print(f"measure gate: {error}", file=sys.stderr)
         return 2

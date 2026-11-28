@@ -216,6 +216,44 @@ class GateReportTests(GateWorkbench):
         self.assertIn(f"base reused a run from kit commit {earlier_commit}",
                       section(self.report(), "Limits"))
 
+    def test_reuse_sentence_follows_the_recorded_reuse_action_not_step_status(self):
+        """SOL8 (S5 fold 2): a reuse whose receipt was copied is consumed even when its step then fails."""
+        require_gate("report")
+        from measure import run
+
+        earlier_commit = "d" * 40
+        plan = self.pair()
+        plan["steps"][0]["expect"] = {"commands": 4}
+        pin = self.pin(plan)
+        git = run.git
+
+        def old_commit(root, *argv):
+            if root == REPO and argv == ("rev-parse", "HEAD"):
+                return (earlier_commit + "\n").encode()
+            return git(root, *argv)
+
+        with patch.object(run, "git", side_effect=old_commit):
+            old = self.prior_run(plan, "base", self.work / "earlier", gate_pin=pin,
+                                 prediction=self.prediction)
+        reused = self.reuse(plan, "base", old)
+        self.gate(reused, pin=pin, expected=1)
+        self.assertEqual(self.step("base")["status"], "fail")
+        self.assertTrue((self.out / "base/receipt.json").is_file())
+        limits = section(self.report(), "Limits")
+        self.assertIn(f"base reused a run from kit commit {earlier_commit}", limits)
+        self.assertNotIn("not consumed", limits)
+        # Control: a reuse whose step never ran (an earlier step failed) keeps the candidate wording.
+        self.next_output("never-ran")
+        plan = self.pair()
+        plan["steps"].insert(0, {"id": "inventory", "do": "corpora-list", "expect": {"listed": {"min": 99}}})
+        pin = self.pin(plan)
+        with patch.object(run, "git", side_effect=old_commit):
+            old = self.prior_run(plan, "base", self.work / "earlier2", gate_pin=pin,
+                                 prediction=self.prediction)
+        self.gate(self.reuse(plan, "base", old), pin=pin, expected=1)
+        self.assertEqual(self.step("base")["status"], "not_run")
+        self.assertIn("not consumed", section(self.report(), "Limits"))
+
     def test_known_limit_host_configuration_of_a_reused_arm_is_controller_trusted(self):
         """known-s5-1 (IC-8; n1-3, n1-4, n2-9, n3-1, n3-3): ambient host inputs of a reused arm are unbound."""
         require_gate("report")

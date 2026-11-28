@@ -331,7 +331,9 @@ def child_argv(args, decision, step, directory, runs):
         argv.extend(("corpora", kind.split("-", 1)[1]))
         if kind == "corpora-verify":
             roots()
-            argv.extend(step.get("keys", []))
+            if step.get("keys"):
+                # Keys are data: after the terminator an option-shaped key is a key, not an option.
+                argv.extend(("--", *step["keys"]))
     elif kind == "run":
         argv.append(kind)
         pair("out", directory)

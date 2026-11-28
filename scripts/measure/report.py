@@ -30,9 +30,11 @@ def notes(summary, decision, diagnostics, waivers, wrappers):
         ticks = max((len(match[0]) for match in re.finditer(r"`+", text)), default=0)
         fence = "`" * max(3, ticks + 1)
         prediction.extend(("", fence + "\n" + text + ("" if text.endswith("\n") else "\n") + fence))
-        outcomes = {row["id"]: row["status"] for row in summary["steps"]}
+        # A reuse is consumed once the gate copied the original receipt into the step's directory,
+        # whatever the step's later status.
+        copied = {row["id"] for row in summary["steps"] if "receipt.json" in row["artifacts"]}
         for entry in decision.limits:
-            if outcomes.get(entry["step"]) != "pass":
+            if entry["step"] not in copied:
                 limits.append(f"- Reuse candidate, not consumed {item(entry)}")
                 continue
             limits.append(f"- Reuse {item(entry)}")
@@ -42,7 +44,7 @@ def notes(summary, decision, diagnostics, waivers, wrappers):
         "- The kit cannot determine when the controller first saw an outcome or prevent reruns under the same decision pin.",
         "- Kit commit, Python and observed Node versions are recorded and unbound by the decision digest.",
         "- Guard configuration read indirectly and changes restored within a step are outside the input contract.",
-        "- Host configuration, environment and ambient libraries of a reused arm are controller-trusted (IC-8).",
+        "- Host configuration, environment and ambient libraries of every arm, reused or fresh, are controller-trusted (IC-8).",
     ))
     limits.extend(f"- Refused: {item(message)}" for message in diagnostics)
     result.extend((f"- Result **{summary['result']}** with exit {summary['exit']}.",

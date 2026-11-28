@@ -28,7 +28,7 @@ class GateReviewTests(GateFixture, ReviewFixture):
         step = dict(id="review", do="review-diff", population=self.population.name,
                     clones=str(self.clones), arms=[dict(name=name, binary=name, args=[])
                                                    for name in ("base", "head")],
-                    expect={"ok": {"min": 1}, "ambiguous_bags": {"min": 0}})
+                    expect={"ok": {"min": 1}, "presence_changes": 0})
         step.update(options)
         return self.plan([step], **self.binaries)
 
@@ -45,15 +45,15 @@ class GateReviewTests(GateFixture, ReviewFixture):
         self.env["GIT_CONFIG_GLOBAL"] = "/dev/null"
         plan = self.review_plan()
         arm = plan["steps"][0]["arms"][1]
-        arm["args"] = ["--taint-source", "std::exec"]
+        arm["args"] = ["--taint-source", "src.ts:3"]
         step = self.gate_review(plan)
         self.assertEqual((step["status"], step["metrics"]["ok"]), ("pass", 1))
         review = read_json(self.out / "review/review-receipt.json")
         self.assertEqual((review["gate_sha256"], review["gate_step_id"]), (self.pin(plan), "review"))
-        self.assertEqual(review["arms"]["head"]["arm_args"], ["--taint-source", "std::exec"])
+        self.assertEqual(review["arms"]["head"]["arm_args"], ["--taint-source", "src.ts:3"])
         log = self.attempts()
         self.assertEqual([row["role"] for row in log], ["base", "head"])
-        self.assertIn("std::exec", log[1]["argv"])
+        self.assertIn("src.ts:3", log[1]["argv"])
         for row in self.fake_log():
             self.assertFalse(any(key.startswith("PRISM_") for key in row["env"]))
         inputs = json.dumps(self.record("review")["inputs"], sort_keys=True)
@@ -135,56 +135,101 @@ class GateReviewTests(GateFixture, ReviewFixture):
         """n1-28: two successful ordinals for the same spec count as one distinct diff."""
         require_gate("gate_credit")
         self.make_population(ordinals=(1, 2))
-        plan = self.review_plan(expect={"ok": {"min": 2}, "ambiguous_bags": {"min": 0}})
+        plan = self.review_plan(expect={"ok": {"min": 2}, "presence_changes": 0})
         step = self.gate_review(plan)
         self.assertEqual((step["metrics"]["ok"], step["claim_scope"]), (2, "product"))
         population = section(self.report(), "Population and denominators")
         self.assertRegex(population, r"(?i)2\s+of\s+2")
         self.assertRegex(population, r"(?i)(?:1\s+distinct diff|distinct diff[s ]*[:=]\s*1)")
 
-    def test_output_neutral_review_arguments_require_identity_control(self):
-        """n4-2: output-neutral options do not distinguish arms under forced JSON."""
-        require_gate("gate_credit")
-        self.make_population()
-        for index, args in enumerate((["--review-min-severity", "suggestion"],
-                                      ["--review-min-severity=suggestion"], ["--no-cache"],
-                                      ["--cache-dir", "isolated cache"])):
-            with self.subTest(args=args):
-                plan = self.review_plan()
-                plan["binaries"]["head"]["path"] = plan["binaries"]["base"]["path"]
-                plan["steps"][0]["arms"][1]["args"] = args
-                self.next_output(f"undeclared-{index}")
-                self.gate_review(plan, 2)
-                self.assert_no_launch()
-                self.next_output(f"declared-{index}")
-                plan["steps"][0]["identity_control"] = True
-                self.assertEqual(self.gate_review(plan)["claim_scope"], "control")
-                self.assertEqual(self.result()["product_steps"], [])
-        self.next_output("measurement-option")
-        plan["steps"][0].pop("identity_control")
-        plan["steps"][0]["arms"][1]["args"] = ["--taint-source", "std::exec"]
-        self.assertEqual(self.gate_review(plan)["claim_scope"], "product")
+    def same_binary(self, left, right, **options):
+        plan = self.review_plan(**{"review_args": "--algorithm taint", **options})
+        plan["binaries"]["head"]["path"] = plan["binaries"]["base"]["path"]
+        plan["steps"][0]["arms"][0]["args"], plan["steps"][0]["arms"][1]["args"] = left, right
+        return plan
 
-    def test_same_binary_arms_need_a_difference_in_credit_bearing_options(self):
-        """n4-2, O3 (S5 fold 1): equal normalised credit-bearing options are an identity control."""
+    def test_review_arguments_outside_the_closed_grammar_refuse_at_preflight(self):
+        """n4-2, S5 fold 2: only four options are admitted; anything else refuses naming the option."""
         require_gate("gate_credit")
         self.make_population()
         refused = (
-            ("equals-spelling", ["--resolution", "scoped"], ["--resolution=scoped"]),
-            ("reordered", ["--resolution", "scoped", "--min-confidence", "exact"],
-             ["--min-confidence=exact", "--resolution=scoped"]),
-            ("full-slices", [], ["--review-full-slices"]),
-            ("no-diagrams", [], ["--review-no-diagrams"]),
-            ("caller-depth", [], ["--caller-depth", "3"]),
-            ("min-severity", [], ["--review-min-severity", "suggestion"]),
-            ("other-options-differ", ["--resolution", "scoped", "--caller-depth", "2"],
-             ["--resolution=scoped", "--caller-depth", "3"]),
+            ("review-min-severity", ["--review-min-severity", "suggestion"], "--review-min-severity"),
+            ("min-severity-equals", ["--review-min-severity=suggestion"], "--review-min-severity"),
+            ("no-cache", ["--no-cache"], "--no-cache"),
+            ("cache-dir", ["--cache-dir", "isolated cache"], "--cache-dir"),
+            ("full-slices", ["--review-full-slices"], "--review-full-slices"),
+            ("caller-depth", ["--caller-depth", "3"], "--caller-depth"),
+            ("files", ["--files=absent.ts"], "--files"),
+            ("files-spaced", ["--files", "absent.ts"], "--files"),
+            ("short-algorithm", ["-a", "taint"], "-a"),
+            ("spiral", ["--spiral-max-ring", "3"], "--spiral-max-ring"),
+            ("barrier-depth", ["--barrier-depth", "3"], "--barrier-depth"),
+            ("compile-commands", ["--compile-commands", "cc.json"], "--compile-commands"),
+            ("old-repo", ["--old-repo", "old"], "--old-repo"),
+            ("abbreviation", ["--resol", "scoped"], "--resol"),
+            ("positional", ["taint"], "taint"),
         )
-        for label, left, right in refused:
+        for label, args, option in refused:
+            for where in ("arm", "shared"):
+                with self.subTest(label=label, where=where):
+                    plan = self.review_plan()
+                    if where == "arm":
+                        plan["steps"][0]["arms"][1]["args"] = args
+                    else:
+                        plan["steps"][0]["review_args"] = " ".join(["--algorithm taint", *args])
+                    for declared in (False, True):
+                        self.next_output(f"{label}-{where}-{declared}")
+                        plan["steps"][0]["identity_control"] = declared
+                        self.gate_review(plan, 2)
+                        self.assert_no_launch()
+                        self.assertIn(f"review option outside the gate grammar: {option}", self.diagnostic)
+        bad_values = (
+            ("source-not-file-line", ["--taint-source", "std::exec"]),
+            ("source-no-line", ["--taint-source", "src.ts"]),
+            ("source-letters", ["--taint-source", "src.ts:x"]),
+            ("algorithm-unknown", ["--algorithm", "nosuch"]),
+            ("algorithm-alias", ["--algorithm", "taint_analysis"]),
+            ("algorithm-empty-member", ["--algorithm", "taint,"]),
+            ("algorithm-preset-in-list", ["--algorithm", "review,taint"]),
+            ("resolution-unknown", ["--resolution", "both"]),
+            ("resolution-case", ["--resolution", "Scoped"]),
+            ("confidence-unknown", ["--min-confidence", "none"]),
+            ("missing-value", ["--min-confidence"]),
+        )
+        for label, args in bad_values:
             with self.subTest(label=label):
-                plan = self.review_plan()
-                plan["binaries"]["head"]["path"] = plan["binaries"]["base"]["path"]
-                plan["steps"][0]["arms"][0]["args"], plan["steps"][0]["arms"][1]["args"] = left, right
+                plan = self.review_plan(review_args="--algorithm taint")
+                plan["steps"][0]["arms"][1]["args"] = [a for a in args]
+                if args[0] == "--algorithm":
+                    plan["steps"][0]["review_args"] = ""
+                self.next_output(f"value-{label}")
+                self.gate_review(plan, 2)
+                self.assert_no_launch()
+                self.assertIn(args[0], self.diagnostic)
+        # Control: the grammar's own options are admitted and distinguish arms.
+        self.next_output("grammar-control")
+        plan = self.same_binary([], ["--taint-source", "src.ts:3"])
+        self.assertEqual(self.gate_review(plan)["claim_scope"], "product")
+
+    def test_same_binary_arms_need_a_difference_in_normalised_grammar(self):
+        """n4-2, O3, S5 fold 2: spelling is not a difference; the normalised effective grammar is."""
+        require_gate("gate_credit")
+        self.make_population()
+        same = (
+            ("equals-spelling", ["--resolution", "scoped"], ["--resolution=scoped"], "--algorithm taint"),
+            ("reordered", ["--resolution", "scoped", "--min-confidence", "exact"],
+             ["--min-confidence=exact", "--resolution=scoped"], "--algorithm taint"),
+            ("algorithm-case", ["--algorithm=taint"], ["--algorithm=Taint"], "--resolution scoped"),
+            ("algorithm-upper", ["--algorithm", "taint"], ["--algorithm", "TAINT"], "--resolution scoped"),
+            ("taint-source-set", ["--taint-source", "a.ts:1", "--taint-source", "b.ts:2"],
+             ["--taint-source=b.ts:2", "--taint-source", "a.ts:1", "--taint-source", "a.ts:1"],
+             "--algorithm taint"),
+            ("taint-source-line-spelling", ["--taint-source", "a.ts:1"], ["--taint-source", "a.ts:01"],
+             "--algorithm taint"),
+        )
+        for label, left, right, shared in same:
+            with self.subTest(label=label):
+                plan = self.same_binary(left, right, review_args=shared)
                 self.next_output(f"refused-{label}")
                 self.gate_review(plan, 2)
                 self.assert_no_launch()
@@ -195,19 +240,62 @@ class GateReviewTests(GateFixture, ReviewFixture):
         earned = (
             ("scoped-vs-nominal", ["--resolution", "scoped"], ["--resolution", "nominal"]),
             ("scoped-vs-nominal-equals", ["--resolution=scoped"], ["--resolution=nominal"]),
-            ("taint-sources", ["--taint-source", "a"], ["--taint-source", "b"]),
-            ("repeated-option-counts", ["--taint-source", "a"], ["--taint-source", "a", "--taint-source", "a"]),
-            # Known limit (known-s5-3): a spelling of the default value is a different
-            # multiset from the absent option, so the controller must not rely on it.
+            ("min-confidence", [], ["--min-confidence", "exact"]),
+            ("taint-sources", ["--taint-source", "a.ts:1"], ["--taint-source", "b.ts:1"]),
+            ("taint-source-line", ["--taint-source", "a.ts:1"], ["--taint-source", "a.ts:2"]),
+            ("taint-source-added", ["--taint-source", "a.ts:1"],
+             ["--taint-source", "a.ts:1", "--taint-source", "b.ts:1"]),
+            # Known limit (known-s5-3): a spelling of the default value differs from the absent option.
             ("default-spelling", [], ["--resolution", "nominal"]),
         )
         for label, left, right in earned:
             with self.subTest(label=label):
-                plan = self.review_plan()
-                plan["binaries"]["head"]["path"] = plan["binaries"]["base"]["path"]
-                plan["steps"][0]["arms"][0]["args"], plan["steps"][0]["arms"][1]["args"] = left, right
+                plan = self.same_binary(left, right)
                 self.next_output(f"earned-{label}")
                 self.assertEqual(self.gate_review(plan)["claim_scope"], "product")
+        # A shared algorithm and an arm algorithm are one option: the product rejects the repeat.
+        self.next_output("duplicate-single-valued")
+        plan = self.review_plan()
+        plan["steps"][0]["arms"][1]["args"] = ["--algorithm", "fullflow"]
+        self.gate_review(plan, 2)
+        self.assertIn("duplicate review option: --algorithm", self.diagnostic)
+        # An inactive taint source (the algorithm cannot run taint) is no treatment.
+        self.next_output("inactive-taint-source")
+        plan = self.review_plan(review_args="--algorithm leftflow")
+        plan["binaries"]["head"]["path"] = plan["binaries"]["base"]["path"]
+        plan["steps"][0]["arms"][1]["args"] = ["--taint-source", "src.ts:3"]
+        self.gate_review(plan, 2)
+        self.assertIn("identity_control", self.diagnostic)
+        # Different executables always distinguish arms, but their arguments stay in the grammar.
+        self.next_output("different-executables-same-args")
+        plan = self.review_plan()
+        self.assertEqual(self.gate_review(plan)["claim_scope"], "product")
+        self.next_output("different-executables-outside-grammar")
+        plan["steps"][0]["arms"][1]["args"] = ["--caller-depth", "3"]
+        self.gate_review(plan, 2)
+        self.assertIn("review option outside the gate grammar: --caller-depth", self.diagnostic)
+
+    def test_bounds_that_cannot_fail_are_not_claims(self):
+        """F2 (S5 fold 2): input-determined fields and zero lower bounds earn execution at most."""
+        require_gate("gate_credit")
+        self.make_population()
+        cases = (
+            ("min-zero-only", {"ok": {"min": 1}, "ambiguous_bags": {"min": 0}}, "execution"),
+            ("min-negative", {"ok": {"min": 1}, "presence_changes": {"min": -3}}, "execution"),
+            ("population", {"ok": {"min": 1}, "population": 1}, "execution"),
+            ("selected", {"ok": {"min": 1}, "selected": {"min": 1}}, "execution"),
+            ("sample-size", {"ok": {"min": 1}, "sample_size": 1}, "execution"),
+            ("seed", {"ok": {"min": 1}, "seed": {"min": 1}}, "execution"),
+            ("max-zero", {"ok": {"min": 1}, "ambiguous_bags": {"max": 0}}, "product"),
+            ("min-and-max", {"ok": {"min": 1}, "presence_changes": {"min": 0, "max": 0}}, "product"),
+            ("exact-zero", {"ok": {"min": 1}, "presence_changes": 0}, "product"),
+        )
+        for label, expect, scope in cases:
+            with self.subTest(label=label):
+                self.next_output(label)
+                step = self.gate_review(self.review_plan(expect=expect))
+                self.assertEqual(step["claim_scope"], scope)
+                self.assertEqual(self.result()["product_steps"], ["review"] if scope == "product" else [])
 
     def test_missing_clones_or_repo_refuse_before_any_launch(self):
         """O5 (S5 fold 1): an unavailable clone locator is refused in preflight, not by a later step."""

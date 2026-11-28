@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-import shlex
 import stat
 from pathlib import Path
 
-from . import corpora, edges, inputs, receipt, review_diff
-from .gate_credit import NEUTRAL_REVIEW_ARGS, without_review_options
+from . import corpora, edges, gate_review_args, inputs, receipt
 from .gate_expect import validate_claims, validate_expect
 from .oracle_inputs import name, safe_path
 from .oracle_selection import TARGET_CONFIDENCES
-from .review_receipt import check_args
 
 SCHEMA = "prism.measure.gate/1"
 STEPS = {
@@ -79,17 +76,9 @@ def used_binaries(step):
 
 
 def review_arguments(step):
-    cache_options = {name: value for name, value in NEUTRAL_REVIEW_ARGS.items()
-                     if name != "--review-min-severity"}
-
-    def effective(args):
-        without_review_options(args, NEUTRAL_REVIEW_ARGS)
-        args = without_review_options(args, cache_options)
-        check_args(args)
-        return args
-
-    return (effective(shlex.split(step.get("review_args", review_diff.DEFAULT_SHARED))),
-            [effective(arm["args"]) for arm in step["arms"]])
+    """The shared and per-arm review arguments, refusing anything outside the gate grammar."""
+    gate_review_args.configurations(step)
+    return gate_review_args.split(step)
 
 
 def validate_review(step):

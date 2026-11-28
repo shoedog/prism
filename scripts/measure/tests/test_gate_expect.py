@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from .gate_fixtures import GateWorkbench, require_gate
+import json
+from unittest.mock import patch
+
+from . import gate_fixtures
+from .gate_fixtures import GateWorkbench, canonical, require_gate
 from .helpers import write_tree
 
 
@@ -56,6 +60,32 @@ class GateExpectTests(GateWorkbench):
                           self.step("verify")["metrics"]["verified"]), ("fail", 3, 0))
         self.assertEqual(self.step("base")["status"], "not_run")
         self.assertEqual(self.fake_log(), [])
+
+    def test_known_limit_decimal_thresholds_are_parsed_floats(self):
+        """known-s5-4 (S5 fold 2): a threshold that loses precision shares the digest of its rounded value."""
+        require_gate("gate_expect")
+
+        def raw(path, value):
+            text = canonical(value).decode("utf-8")
+            for token, literal in tokens.items():
+                text = text.replace(json.dumps(token), literal)
+            path.write_bytes(text.encode("utf-8") + b"\n")
+
+        tokens = {"@rounded": "0.99999999999999999", "@one": "1.0", "@underflow": "1e-400",
+                  "@zero": "0.0", "@half": "0.5"}
+        digests = {}
+        for label, bound in (("rounded", {"max": "@rounded"}), ("one", {"max": "@one"}),
+                             ("underflow", "@underflow"), ("zero", "@zero"), ("half", {"max": "@half"})):
+            stats = dict(id="compare", do="diff-stats", base="base", head="head", expect={"deltas": bound})
+            self.next_output(label)
+            with patch.object(gate_fixtures, "save_json", raw):
+                self.gate(self.pair(step=stats), retrospective=True, expected=1)
+            digests[label] = self.result()["gate_sha256"]
+        self.assertEqual(digests["rounded"], digests["one"])
+        self.assertEqual(digests["underflow"], digests["zero"])
+        # Controls: exactly representable bounds of different value have different digests.
+        self.assertNotEqual(digests["one"], digests["half"])
+        self.assertNotEqual(digests["zero"], digests["half"])
 
     def test_each_stats_table_requires_numeric_leaves_on_each_arm(self):
         """gate-014, n1-15: other tables and textual metadata cannot cover an empty table."""

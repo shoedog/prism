@@ -45,6 +45,29 @@ class GateStepsTests(GateWorkbench):
         record = read_json(self.out / "compare/certificate.json")
         self.assertEqual((record["gate_sha256"], record["gate_step_id"]), (pin, "compare"))
 
+    def test_option_shaped_corpus_keys_are_data_not_options(self):
+        """SOL6 (S5 fold 2): registered keys `--` and `-h` reach the child after a terminator."""
+        require_gate("gate_steps")
+        self.write_manifest({self.key: self.entry, "--": self.entry, "-h": self.entry})
+        for index, keys in enumerate((["--"], ["-h"], [self.key, "--", "-h"])):
+            with self.subTest(keys=keys):
+                self.next_output(f"keys-{index}")
+                plan = self.plan([{"id": "verify", "do": "corpora-verify", "keys": keys,
+                                   "expect": {"verified": len(keys)}}])
+                self.gate(plan)
+                step = self.step("verify")
+                self.assertEqual((step["status"], step["metrics"]["verified"]), ("pass", len(keys)))
+                self.assertEqual([row["key"] for row in step["metrics"]["dispositions"]], keys)
+        # Controls: the same keys are unknown to a registry without them, in the gate and in the child.
+        self.write_manifest()
+        self.next_output("unknown")
+        plan = self.plan([{"id": "verify", "do": "corpora-verify", "keys": ["-h"]}])
+        self.gate(plan, expected=2)
+        for key in ("--", "-h"):
+            result = self.kit("corpora", "verify", "--corpora-root", self.work, "--", key)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("unknown corpus key", result.stderr)
+
     def test_oracle_edges_and_calls_receive_gate_binding(self):
         """gate-024: both oracle step kinds publish actual child receipts with gate bindings."""
         require_gate("gate_steps")

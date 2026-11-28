@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from copy import deepcopy
 import shutil
+import subprocess
 
 from .comparator_fixtures import edge
 from .gate_fixtures import GateWorkbench, require_gate
+from .helpers import write_tree
 
 
 class GateCreditTests(GateWorkbench):
@@ -239,6 +241,32 @@ class GateCreditTests(GateWorkbench):
                 plan = self.pair(step=stats)
                 self.gate(plan, pin=self.pin(plan))
                 self.assert_credit(scope, ["compare"] if scope == "product" else [])
+
+    def test_known_limit_incompatible_pinned_receipts_are_refused_at_the_comparator_step(self):
+        """known-s5-5 (S5 fold 2): unequal authenticated input digests with no tree pins are caught at the step."""
+        require_gate("gate_credit")
+        other = self.work / "corpus2"
+        other.mkdir()
+        write_tree(other, {"b.ts": "export const b = 1;\n"})
+        subprocess.run(["git", "-C", str(other), "init", "-q"], check=True, env=self.env)
+        subprocess.run(["git", "-C", str(other), "add", "-A"], check=True, env=self.env)
+        subprocess.run(["git", "-C", str(other), "-c", "user.name=Test", "-c", "user.email=t@example.invalid",
+                        "-c", "commit.gpgsign=false", "commit", "-qm", "fixture"], check=True, env=self.env)
+        commit = subprocess.check_output(["git", "-C", str(other), "rev-parse", "HEAD"], env=self.env).decode().strip()
+        self.write_manifest({self.key: self.entry, "Y": dict(self.entry, commit=commit, local=[other.name])})
+        stats = dict(id="compare", do="diff-stats", base="base", head="head", expect={"deltas": 0})
+        plan = self.pair(step=stats)
+        plan["steps"][1]["corpus"] = "Y"
+        self.gate(plan, pin=self.pin(plan), expected=2)
+        self.assertEqual([self.step(ident)["status"] for ident in ("base", "head", "compare")],
+                         ["pass", "pass", "refused"])
+        self.assertIn("different corpus input digests", str(self.step("compare")["failures"]))
+        self.assertEqual(self.result()["product_steps"], [])
+        # Control: the same corpus on both arms passes the same comparator.
+        self.next_output("same-corpus")
+        plan = self.pair(step=stats)
+        self.gate(plan, pin=self.pin(plan))
+        self.assertEqual(self.result()["product_steps"], ["compare"])
 
     def test_failed_or_refused_gate_leaves_no_step_scope(self):
         """O7 (S5 fold 1): no step of an unsuccessful gate keeps a product or execution scope."""

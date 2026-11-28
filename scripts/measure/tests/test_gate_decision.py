@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import json
 import os
 import shutil
 
@@ -74,6 +75,35 @@ class GateDecisionTests(GateWorkbench):
         self.assertEqual(self.result()["claim_scope"], "none")
         self.assertEqual(self.result()["product_steps"], [])
         self.assert_no_product_execution()
+
+    def test_legacy_receipt_survives_the_publication_recheck_in_a_retrospective_gate(self):
+        """SOL3 (S5 fold 2): a legacy receipt admitted by its step is readmitted the same way at publication."""
+        require_gate("gate_decision")
+        for variant in ("omitted", "explicit-null"):
+            with self.subTest(variant=variant):
+                plan = self.plan([self.run_step()], base=self.fake)
+                prior = self.prior_run(plan, "base", self.work / f"legacy-{variant}")
+                path = prior / "receipt.json"
+                record = json.loads(path.read_text(encoding="utf-8"))
+                for field in ("prediction", "gate_sha256", "gate_step_id"):
+                    if variant == "omitted":
+                        record.pop(field, None)
+                    else:
+                        record[field] = None
+                path.write_text(json.dumps(record), encoding="utf-8")
+                legacy = self.reuse(plan, "base", prior)
+                self.next_output(f"retrospective-{variant}")
+                self.gate(legacy, expected=1, retrospective=True)
+                result = self.result()
+                self.assertEqual((result["result"], result["exit"], result["claim_scope"]),
+                                 ("retrospective", 1, "none"))
+                self.assertEqual(self.step("base")["status"], "pass")
+                # Control: the same receipt is refused before any launch in a prospective gate.
+                self.next_output(f"prospective-{variant}")
+                self.gate(legacy, expected=2)
+                self.assertIn("invalid receipt record" if variant == "omitted" else "prediction-digest-missing",
+                              self.report() + self.diagnostic)
+                self.assert_no_launch()
 
     def test_prediction_rechecked_between_steps_and_at_close(self):
         """gate-003, sol2-gate-001: a real final or intermediate child changes prediction bytes."""

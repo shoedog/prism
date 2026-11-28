@@ -863,13 +863,19 @@ retrospective evaluation with no prospective claim credit.
 The output of a gate that ran includes `decision.json`, one `step-receipt.json`
 per attempted step, `REPORT.md` and `gate.json`. A gate refused early publishes
 only `gate.json` and `REPORT.md`, plus `decision.json` when a decision had been
-frozen. A step wrapper exists only for a step the gate admitted and attempted.
+frozen, and only when the output directory could be allocated: if allocation
+fails the gate exits 2 with a diagnostic on stderr and writes no file. A step wrapper exists only for a step the gate admitted and attempted.
 The gate file and an explicit `--manifest` must be named by a canonical path: a
 `..` component or a symlinked ancestor is refused with the diagnosis `canonical
-path required`. A pair of review arms that use the same executable earns a
-differential only when their credit-bearing options differ; the closed list and
-the default-spelling limit are in FORMATS section 6. Host configuration and
-ambient libraries of a reused arm are controller-trusted (IC-8). Exit 0 indicates a prospective pass, including controls.
+path required`. A review step's arguments (the arms' and the shared `review_args`) may use only
+`--algorithm`, `--resolution`, `--min-confidence` and `--taint-source FILE:LINE`;
+any other option refuses at preflight with `review option outside the gate
+grammar: NAME`. A pair of review arms that use the same executable earns a
+differential only when their normalised grammar differs; equal grammar needs
+`identity_control:true`. The grammar, the default-spelling limit and the
+unsupported algorithm-specific options are in FORMATS section 6. Host
+configuration and ambient libraries of every arm, reused or fresh, are
+controller-trusted (IC-8). Exit 0 indicates a prospective pass, including controls.
 Exit 1 indicates a measurement or threshold failure or a retrospective
 result. Exit 2 indicates refusal. Exit 75 indicates a structured host-quiet
 interruption. Product consumers check the result's `claim_scope` and the
