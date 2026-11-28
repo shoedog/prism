@@ -1905,9 +1905,11 @@ adapter does not model. Every construct outside its closed grammar inventory (un
 mapped `arguments`, direct `eval`, `with`) withholds the dependent proof with a typed refusal; the refusal is
 an `UnresolvedBinding` decision of the census, never a silent credit. Part 1 delivers the stable-local proof
 of plain formals and initialised plain declarators; Parts 2 to 4 (see LEDGER) widen it row by row. The one
-receipt change: for `PathProof::StableLocal` the edge destination nominates the file, line and owner but need
-not touch the proved read's bytes (a sibling read of the same stable local); `PathProof::ExactPoint` keeps the
-byte-touch rule.
+receipt change: `PathProof::JsStableLocal(StableWitness)`, minted only by `js_proof::prove`, lets the edge destination
+nominate the file, line and owner without touching the proved read's bytes (a sibling read of the same stable
+local); `Occurrence::verifies` then checks the witness's read, destination and declaration ranges, the
+spelling of the read and of the destination identifier, and the owner by node. `PathProof::StableLocal` (Go) and
+`PathProof::ExactPoint` keep the byte-touch rule.
 
 **Census input contract (condition (a) of notice 33.1).** Receipts the census can receive today: none
 from an adapter, every decision is Pending. Operand kinds are those of `READ_KINDS`.
