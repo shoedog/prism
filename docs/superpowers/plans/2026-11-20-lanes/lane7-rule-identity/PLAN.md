@@ -669,6 +669,7 @@ Do not rewrite private classifier tags, tables, strengths or exclusions to satis
       range filter, all config/wrapper overlaps and lane 4's side-set migration if present. Route
       YAML and any side-set rows through the same typed attachment as ordinary JS sinks.
 - [ ] Consume S2-JS-proof's read and operation evidence for flat and structured projection.
+      Prerequisite (S2-JS-proof design return): a `JsStableLocal` receipt proves binding identity only. Consume it for a finding only on routes where the walk (lane 8, #851) binds the authorized source to the exact formal input or initializer value on the same path; add `known_limit_line_seed_selects_clean_declarator` with its exact-source control through normal finding assembly.
       Gate on both orders of `ri02`, nested `res.send(eval(x))`, continued `send(prefix + x)`,
       indexed comment disagreements, JSX `__html` versus a plain object and wrong-key inline YAML.
       On admitted `astra-r1-47` expect empty, on a single eligible request-field access retain
