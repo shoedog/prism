@@ -1,0 +1,315 @@
+//! Pin census (S2-WC): the joined census over a directory of pinned review inputs.
+//!
+//! Input contract: valid source, default build, files the admission loop visits. Each input is
+//! loaded and built like `prism --algorithm taint` (`load_review_inputs`, `build_context`,
+//! `run_algorithm`), once per analysis variant: baseline (context off) and expanded (import
+//! context). The adapter decisions do not exist yet, so every located operand is supplied as a
+//! pending child. The report is defined by `join` and `report`, not by this text.
+//!
+//! `cargo test -p prism-review --lib census_pinned_inputs -- --ignored` with `PIN_INPUTS=<dir>`
+//! (holding `inputs.tsv`, rows `name<TAB>repo<TAB>diff`, relative paths read against the
+//! directory) and `PIN_OUT=<report path>`.
+
+use super::census::{join, Admission, Census, Child, Decision, Parent};
+use super::old_visits::{Family, Observation, Observer, Visit};
+use crate::api::{
+    build_context, load_review_inputs, run_algorithm, run_review_authorized, AlgorithmParams,
+    ReviewAuthority, ReviewInputs, ReviewOptions, TaintContextMode,
+};
+use anyhow::{bail, Context, Result};
+use prism::cpg::CpgContext;
+use prism::slice::{SliceConfig, SliceFinding, SlicingAlgorithm};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+struct Pin {
+    name: String,
+    repo: PathBuf,
+    diff: PathBuf,
+}
+
+fn read_pins(dir: &Path) -> Result<Vec<Pin>> {
+    let manifest = dir.join("inputs.tsv");
+    let text = std::fs::read_to_string(&manifest)
+        .with_context(|| format!("read {}", manifest.display()))?;
+    let resolve = |cell: &str| {
+        let path = Path::new(cell);
+        if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            dir.join(path)
+        }
+    };
+    let mut pins = Vec::new();
+    for (number, row) in text.lines().enumerate() {
+        let row = row.trim_end();
+        if row.is_empty() || row.starts_with('#') {
+            continue;
+        }
+        let cells: Vec<&str> = row.split('\t').collect();
+        if cells.len() < 3 {
+            bail!(
+                "{}:{}: expected name, repo, diff",
+                manifest.display(),
+                number + 1
+            );
+        }
+        if cells[0] == "name" && number == 0 {
+            continue;
+        }
+        pins.push(Pin {
+            name: cells[0].to_string(),
+            repo: resolve(cells[1]),
+            diff: resolve(cells[2]),
+        });
+    }
+    if pins.is_empty() {
+        bail!("{} lists no input", manifest.display());
+    }
+    Ok(pins)
+}
+
+fn run_variant(
+    inputs: &ReviewInputs,
+    ctx: &CpgContext<'_>,
+    repo: &Path,
+    expanded: bool,
+) -> Result<(Observation, Vec<SliceFinding>)> {
+    // The observer is thread-local: enable it on the thread that runs the admission loop.
+    prism::api::with_build_pool(|| {
+        let observer = Observer::enable();
+        let mut params = AlgorithmParams::default();
+        let config = SliceConfig::default();
+        let findings = if expanded {
+            params.taint_context.mode = TaintContextMode::Imports;
+            run_review_authorized(
+                ctx,
+                ReviewAuthority::capture(inputs),
+                &[SlicingAlgorithm::Taint],
+                &config,
+                &params,
+                repo,
+            )
+            .findings
+        } else {
+            run_algorithm(SlicingAlgorithm::Taint, ctx, inputs, &config, &params, repo)?.findings
+        };
+        Ok((observer.finish(), findings))
+    })
+}
+
+fn admissions(input: &str, variant: &str, findings: &[SliceFinding]) -> Vec<Admission> {
+    findings
+        .iter()
+        .map(|f| Admission {
+            input: input.to_string(),
+            variant: variant.to_string(),
+            file: f.file.clone(),
+            line: f.line,
+            category: f.category.clone().unwrap_or_default(),
+            severity: f.severity.clone(),
+        })
+        .collect()
+}
+
+/// Every located operand is a prospective child whose adapter decision is pending.
+fn pending_children(observation: &Observation) -> Vec<Child> {
+    observation
+        .visits
+        .iter()
+        .filter_map(|v| {
+            let (span, operand) = (v.detector?, v.operand?);
+            let (path, edge) = v.path?;
+            Some(Child {
+                parent: Parent {
+                    file: v.file.clone(),
+                    line: v.line,
+                    family: v.family,
+                    tag: v.tag.clone(),
+                    span,
+                },
+                operand,
+                slot: None,
+                decision: Decision::Pending,
+                edge: Some((v.round, path, edge?)),
+            })
+        })
+        .collect()
+}
+
+fn span(span: Option<(usize, usize)>) -> String {
+    span.map_or("-".to_string(), |(a, b)| format!("{a}-{b}"))
+}
+
+/// The D-5 reference evidence of one visit on an admitted key.
+fn evidence_line(input: &str, variant: &str, v: &Visit) -> String {
+    let channel = match v.path {
+        Some((path, Some(edge))) => format!("path#{path}.{edge}"),
+        Some((path, None)) => format!("path#{path}"),
+        None => "inline".to_string(),
+    };
+    format!(
+        "evidence\t{input}\t{variant}\t{}:{}\t{}\t{:?}\tparent={}\toperand={}\t{channel}\tguard={}\n",
+        v.file,
+        v.line,
+        v.family.name(),
+        v.tag,
+        span(v.detector),
+        span(v.operand),
+        v.guard.join("+"),
+    )
+}
+
+struct Report {
+    total: Census,
+    inputs: String,
+    evidence: String,
+    errors: Vec<String>,
+}
+
+fn census_input(pin: &Pin, report: &mut Report) -> Result<()> {
+    let diff = std::fs::read_to_string(&pin.diff)
+        .with_context(|| format!("read {}", pin.diff.display()))?;
+    let mut options = ReviewOptions::new(&pin.repo);
+    options.no_cache = true;
+    let inputs = load_review_inputs(&options, &diff)?;
+    let built = build_context(&inputs, &options)?;
+    for (variant, expanded) in [("baseline", false), ("expanded", true)] {
+        let (observation, findings) = run_variant(&inputs, &built.ctx, &pin.repo, expanded)?;
+        let admitted = admissions(&pin.name, variant, &findings);
+        let sinks: BTreeSet<_> = admitted
+            .iter()
+            .filter(|a| a.category == "taint_sink")
+            .map(|a| (a.file.clone(), a.line))
+            .collect();
+        let children = pending_children(&observation);
+        let census = join(&admitted, &observation, &children, &inputs.files);
+        report.inputs.push_str(&format!(
+            "input\t{}\t{variant}\tsinks={}\tvisits={}\tmissing_operand={}\tparents={}\tunmatched={}\tmulti_rd_children={}\tmulti_rd_keys={}\n",
+            pin.name,
+            sinks.len(),
+            census.count("visits.raw"),
+            census.count("visits.missing_operand"),
+            census.count("parents.located"),
+            census.count("unmatched.groups"),
+            census.count("multi_rd.children"),
+            census.count("multi_rd.keys"),
+        ));
+        for v in observation
+            .visits
+            .iter()
+            .filter(|v| sinks.contains(&(v.file.clone(), v.line)))
+        {
+            report
+                .evidence
+                .push_str(&evidence_line(&pin.name, variant, v));
+        }
+        report
+            .total
+            .merge(&format!("{}/{variant}", pin.name), census);
+    }
+    Ok(())
+}
+
+/// The joined report over every pin: totals, per-input rows, then the D-5 evidence.
+pub(super) fn census_pins(dir: &Path) -> Result<String> {
+    let mut report = Report {
+        total: Census::default(),
+        inputs: String::new(),
+        evidence: String::new(),
+        errors: Vec::new(),
+    };
+    for pin in read_pins(dir)? {
+        if let Err(error) = census_input(&pin, &mut report) {
+            report
+                .errors
+                .push(format!("error\t{}\t{error:#}\n", pin.name));
+        }
+    }
+    let mut text = String::from("# totals (adapter decisions pending)\n");
+    text.push_str(&report.total.render());
+    text.push_str("# inputs\n");
+    text.push_str(&report.inputs);
+    text.push_str("# evidence\n");
+    text.push_str(&report.evidence);
+    text.push_str("# errors\n");
+    text.push_str(&report.errors.concat());
+    Ok(text)
+}
+
+#[test]
+#[ignore = "pin census: set PIN_INPUTS=<dir with inputs.tsv> and PIN_OUT=<report>"]
+fn census_pinned_inputs() {
+    let dir = std::env::var("PIN_INPUTS").expect("PIN_INPUTS");
+    let out = std::env::var("PIN_OUT").expect("PIN_OUT");
+    let text = census_pins(Path::new(&dir)).expect("census");
+    std::fs::write(&out, &text).expect("write report");
+    assert!(!text.contains("\nerror\t"), "some inputs failed; see {out}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write(path: &Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn the_census_runs_end_to_end_on_a_synthetic_pin() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path();
+        write(
+            &root.join("repo/a.js"),
+            "function f(req) {\n  eval(req.body);\n}\n",
+        );
+        write(
+            &root.join("diff.json"),
+            r#"{"files":[{"file_path":"a.js","modify_type":"Modified","diff_lines":[1]}]}"#,
+        );
+        write(
+            &root.join("inputs.tsv"),
+            "name\trepo\tdiff\nsynthetic\trepo\tdiff.json\n",
+        );
+        let text = census_pins(root).unwrap();
+        let row = |prefix: &str| {
+            text.lines()
+                .find(|l| l.starts_with(prefix))
+                .unwrap_or_else(|| panic!("{prefix} in {text}"))
+                .to_string()
+        };
+        assert!(
+            text.contains("# errors\n") && !text.contains("\nerror\t"),
+            "{text}"
+        );
+        assert!(
+            row("count\tadmission.keys.taint_sink\t").ends_with("\t2"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("admission.sink_keys_without_visit"),
+            "{text}"
+        );
+        assert!(row("count\tvisits.raw.flat\t").ends_with("\t2"), "{text}");
+        assert!(
+            text.contains("evidence\tsynthetic\tbaseline\ta.js:2\tflat"),
+            "{text}"
+        );
+        assert!(
+            text.contains("input\tsynthetic\texpanded\tsinks=1"),
+            "{text}"
+        );
+        assert_eq!(Family::Flat.name(), "flat");
+    }
+
+    #[test]
+    fn a_malformed_manifest_row_or_an_empty_one_is_an_error() {
+        let dir = tempfile::TempDir::new().unwrap();
+        write(&dir.path().join("inputs.tsv"), "only-one-cell\n");
+        assert!(read_pins(dir.path()).is_err());
+        write(&dir.path().join("inputs.tsv"), "name\trepo\tdiff\n");
+        assert!(read_pins(dir.path()).is_err());
+        assert!(read_pins(&dir.path().join("missing")).is_err());
+    }
+}

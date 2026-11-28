@@ -18,6 +18,8 @@ use crate::algorithms::taint::sink_match::{
     arg_node_taints_match, call_passes_sink_semantics, line_matches_structured_sink,
     sink_call_has_tainted_arg_in_path, sink_call_path_matches, SinkMatchOutcome,
 };
+#[cfg(test)]
+use crate::algorithms::taint::sink_rules::old_visits;
 use prism::ast::tree_helpers::{call_path_text, collect_calls, is_js_ts_language};
 use prism::ast::ParsedFile;
 use prism::cpg::CodePropertyGraph;
@@ -94,6 +96,8 @@ pub(in crate::algorithms::taint) fn js_ts_inline_framework_source_yaml_sink_line
                 continue;
             }
             if js_ts_sink_call_has_inline_framework_source_arg(parsed, call, pat) {
+                #[cfg(test)]
+                old_visits::selected_yaml(parsed, call, pat);
                 lines.insert(call.start_position().row + 1);
                 break;
             }
@@ -169,9 +173,13 @@ fn js_ts_dangerously_set_inner_html_outcome(
         had_attr = true;
         if let Some(p) = path {
             if arg_node_taints_match(parsed, attr, p) {
+                #[cfg(test)]
+                old_visits::selected_attribute(parsed, attr, pat);
                 return Some(SinkMatchOutcome::Match(pat));
             }
         } else {
+            #[cfg(test)]
+            old_visits::selected_attribute(parsed, attr, pat);
             return Some(SinkMatchOutcome::Match(pat));
         }
     }

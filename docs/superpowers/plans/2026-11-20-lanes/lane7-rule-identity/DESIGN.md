@@ -1849,6 +1849,16 @@ where the pins have no witness. At S4 count specific-mode empty fallbacks by alg
 the pins and check their indexed descriptors for tags. Use the mixed synthetic pair to exercise
 the external-input collision. Stage M has no external-input population.
 
+**S2-WC input contract (observer and joined census).** The old-site observer is `cfg(test)` code
+(`sink_rules/old_visits.rs`) with hook calls at the sites where the old admission code actually selects a
+detector; no non-test build contains it, no output, id, registry entry or cache changes, and it
+grants no proof route. Its input contract is "valid source, default build, files the admission loop
+visits": it records what that loop did on parses it was given, never what a program would do. The census
+tool is defined by its code and regression tests in `sink_rules/old_visits.rs` and `sink_rules/census.rs`; this
+text states no selection rule of it. Adapter decisions that do not exist yet (S2-JS/PY/GO-proof) are
+reported as pending, never as refusals. Counts and their artifacts are recorded in the lane
+LEDGER, not here.
+
 **Change log, 2026-11-24.** Stage D fixed the publication tables, both open-grid rules, all 540 TSV
 decisions and the 300 source-only candidate dispositions at design HEAD `457ea9ffa6de`. The matrix
 checkout advanced from `a3986ce333f1` to `5e9e4d864cbb` during D. Stage M used a separate binary.

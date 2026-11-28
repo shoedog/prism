@@ -577,6 +577,9 @@ fn receipt_checks_parse_key_range_owner_and_operand_membership() {
 }
 
 mod callee;
+mod census_branches;
+mod census_controls;
+mod census_support;
 mod certificate_rows;
 mod fixtures;
 mod receipt;
