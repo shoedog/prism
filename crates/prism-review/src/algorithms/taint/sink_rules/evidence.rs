@@ -1,8 +1,9 @@
 use super::certificate::{self, Reason, Refusals};
+use super::js_proof::{self, StableWitness};
 use super::FindingKey;
 use crate::algorithms::taint::cleansing::node_contains_line;
 use prism::ast::ParsedFile;
-use prism::data_flow::FlowPath;
+use prism::data_flow::{FlowEdge, FlowPath, VarAccessKind};
 use prism::languages::Language;
 use std::iter::successors;
 use tree_sitter::Node;
@@ -83,6 +84,8 @@ pub(super) enum PathRoute {
 #[derive(Clone, Copy)]
 pub(super) enum PathProof {
     StableLocal,
+    /// A JS stable local slot, with the witness only `js_proof` mints.
+    JsStableLocal(StableWitness),
     ExactPoint,
 }
 
@@ -183,6 +186,40 @@ impl<'a, 'p> Occurrence<'a, 'p> {
         self.provenance
     }
 
+    /// What a stable-local witness lets the receipt re-check without a scope analysis: the read is
+    /// an identifier spelled as the edge's variable, the edge ends on an identifier of this owner
+    /// with the same spelling, and the witness names exactly this read, this destination and this
+    /// edge's source token. Which declaration the read resolves to is the adapter's claim, and
+    /// only `js_proof` can mint the witness that carries it.
+    fn stable_witness_holds(
+        &self,
+        key: FindingKey<'_>,
+        edge: &FlowEdge,
+        witness: &StableWitness,
+    ) -> bool {
+        let parsed = self.parsed;
+        let spelling = parsed.node_text(&self.reached);
+        let variable = &edge.to.path;
+        let span = |node: Node<'_>| (node.start_byte(), node.end_byte());
+        let Some(destination) = js_proof::destination(parsed, &edge.to) else {
+            return false;
+        };
+        edge.from.file == key.0
+            && edge.from.kind == VarAccessKind::Def
+            && edge.to.kind == VarAccessKind::Use
+            && witness.binds(parsed, self.owner, edge)
+            && self.reached.kind() == "identifier"
+            && variable.fields.is_empty()
+            && variable.base == spelling
+            && edge.from.path == *variable
+            && parsed.node_text(&destination) == spelling
+            && destination_owner(parsed, destination) == self.owner
+            && witness.reached() == span(self.reached)
+            && witness.reached() == span(self.bound.operand)
+            && witness.destination() == span(destination)
+            && witness.declaration() == (edge.from.start_byte, edge.from.end_byte)
+    }
+
     pub(super) fn verifies(
         &self,
         parsed: &ParsedFile,
@@ -243,9 +280,15 @@ impl<'a, 'p> Occurrence<'a, 'p> {
                 path,
                 edge_index,
                 route,
-                ..
+                proof,
             } => {
                 // The destination nominates a line. The adapter supplies the actual read.
+                // A JS stable local slot is the one proof whose edge may land on a sibling
+                // read of the nominated line: the adapter has bound the edge and the read
+                // to one declaration, so the edge need not touch the read's bytes.
+                let nominated = matches!(proof, PathProof::JsStableLocal(_))
+                    && matches!(route, PathRoute::Destination)
+                    && parsed.language.is_js_family();
                 let read_line = self.reached.start_position().row + 1;
                 let owner_line = self.owner.start_position().row + 1;
                 let read = self.reached.byte_range();
@@ -259,9 +302,15 @@ impl<'a, 'p> Occurrence<'a, 'p> {
                         start < read.end && read.start < end
                     };
                     to.file == key.0
-                        && to.line == read_line
+                        && to.line == if nominated { key.1 } else { read_line }
                         && (self.owner == root || to.function_start_line == owner_line)
-                        && touches
+                        && (touches || nominated)
+                        && match proof {
+                            PathProof::JsStableLocal(witness) => {
+                                self.stable_witness_holds(key, edge, &witness)
+                            }
+                            _ => true,
+                        }
                 }) {
                     return false;
                 }
@@ -310,6 +359,13 @@ impl<'a, 'p> Occurrence<'a, 'p> {
             }
         }
     }
+}
+
+fn destination_owner<'a>(parsed: &'a ParsedFile, node: Node<'a>) -> Node<'a> {
+    let boundaries = parsed.language.callable_boundary_node_types();
+    ancestors(node)
+        .find(|node| boundaries.contains(&node.kind()))
+        .unwrap_or_else(|| parsed.tree.root_node())
 }
 
 fn ancestors(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {

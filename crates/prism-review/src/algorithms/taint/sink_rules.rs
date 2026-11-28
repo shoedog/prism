@@ -8,6 +8,8 @@ use std::collections::BTreeSet;
 #[cfg_attr(not(test), allow(dead_code))]
 mod certificate;
 mod evidence;
+#[cfg_attr(not(test), allow(dead_code))]
+mod js_proof;
 use certificate::Refusals;
 use evidence::{Detector, Occurrence, Role};
 
