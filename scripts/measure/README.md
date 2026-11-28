@@ -49,7 +49,7 @@ byte switch, `--sites` adds the call-site dump, and repeatable
 the version token or at least seven hex digits of the reported commit. A
 build whose commit token carries a `-dirty` suffix cannot match a commit pin;
 pin its version token or build from a clean tree. The receipt also records the
-guard's SHA-256, the SHA-256 of the host-quiet helper at `../hostquiet/host_quiet.py` relative to the guard file (null when absent or not a regular file; a symlink to a regular file is followed here and refused by `gate`, known-s1-5; other dependencies of a custom guard are not bound, see open-n3-21) and
+guard's SHA-256, the SHA-256 of the host-quiet helper at `../hostquiet/host_quiet.py` relative to the guard file (null when absent or not a regular file; a symlink helper is followed here (to a regular file: the target's digest; dangling: null) and refused by `gate`, known-s1-5; other dependencies of a custom guard are not bound, see open-n3-21) and
 `kit_dirty`, which marks Git-visible edits to the kit (tracked changes and untracked
 non-ignored files under the kit directories) and, as a fallback for tracked edits that
 `assume-unchanged` or `skip-worktree` index flags hide, any tracked kit path that cannot be shown to match the
