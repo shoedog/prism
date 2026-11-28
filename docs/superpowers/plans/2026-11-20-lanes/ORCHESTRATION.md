@@ -336,39 +336,48 @@ rule changes an earlier section it applies instead of that section.
 
 **Read CI first.** Run `gh pr checks <PR> --repo shoedog/prism` on the exact head before every review round
 and before every merge request. Proceed only on a full check set with nothing pending, and report any check
-that is not passing in the same turn. The patch-coverage check reads as failed until all coverage uploads
+that is not passing in the same turn. A failed patch-coverage check is not waived: an uncovered refusal branch
+gets behaviour tests (a negative and a control, RED when the guard is removed), and an unreachable branch is
+reported, not tested (notice 29, item 4). The patch-coverage check reads as failed until all coverage uploads
 have arrived, so take its value only when nothing is pending. Reviews were dispatched on red CI for seven
 heads on 11-26 (notice 33.2), and one head's coverage check was read mid-upload and looked red.
 
 **Build everything after merging main.** After merging `origin/main` into a PR branch, build all targets
 (examples and benches included) and run the lane's tests before pushing and before calling earlier approvals
-carried over. A fix the merge forces is a post-review change and goes to the reviewers. A clean textual merge
+carried over. A fix the merge forces is a post-review change and goes to the reviewers. A merge starts only
+when every assigned reviewer has approved the exact head; "folded", "immaterial", "the other reviewer approved"
+and "cap reached" are not approvals, mechanical CI fixes to product code are not carry-over, and the watcher
+is given each reviewer with the head that reviewer approved (notices 30 and 31). A clean textual merge
 into lane 10's branch broke an exhaustive match in an example the PR added (notice 35).
 
 **At the cap, a finding can become a known limit.** A finding left open after the declared cap is pinned as
 a known-limit row beside a control, with a design limits entry, and does not block the merge only when all
 hold: it lies outside an input contract the design states, its measured incidence on the lane's corpora is
-zero, and the other reviewer approved the exact head. The controller starts that merge, never the lane. A
-sentence that is untrue is corrected, not pinned. Without all three conditions, fix the finding or stop
-(notices 29 and 33.1).
+zero, and the other reviewer approved the exact head. Add the row and the design limits entry, record an issue,
+push, get the approving reviewer's closure pass on the new head, then stop and report the three conditions to
+the controller, who starts that merge, never the lane. A sentence that is untrue is corrected, not pinned.
+Without all three conditions, fix the finding or stop (notices 29 and 33.1).
 
 **State the input contract before round 1.** Each slice's design says which inputs the code is promised to
-handle. Without that text no finding can be judged outside the contract (notice 33.1, condition a).
+handle. Without that text no finding can be judged outside the contract; if it is missing, write it first
+as an amendment both reviewers see (notice 33.1, condition a).
 
 **Accept by a closed list.** A rule that accepts everything except a list of exclusions is an open class:
 every review round finds another member. Write the supported forms as a closed positive list, and count what
-it withholds on real corpora before the first review round. Lane 12's rule passed five rounds while
+it withholds on real corpora before the first review round, and put that result in the PR. Lane 12's rule passed five rounds while
 withholding most real cases (notices 29 and 31).
 
-**Count real usage before widening a rule.** The owner's wording for lane 12 was "we cover what is, not what
+**Count real usage before widening a rule.** The owner's wording for lane 12 was "we cover what is not what
 may be". Patterns a census shows in use get covered; patterns it does not show are recorded as out of scope.
-Lane 12's census of three real applications found 6 of 2,206 candidates in the widened class (notice 36).
+Lane 12's census of three real applications found 6 of 2,206 registration candidates in the widened class (a syntax-only, unadjudicated count; lane 12's handoff).
 
 **"Observed" has a strict meaning.** A finding is observed only when the real producer (the data-flow graph,
 the census, the CLI) emits that input on a named corpus, and the review cites the row or command that shows
 it. A shape that exists in a real file but was fed to the function by hand is constructed. Every review brief
 asks for this split. When a component takes its inputs from another, measure the producer's real output on the
-lane corpora before review round 1, with a test-only driver if the component is still dormant. The
+lane corpora before review round 1, with a test-only driver if the component is still dormant. An observed
+pattern is fixed; a constructed one with zero incidence is a candidate for a known-limit row, not another fold,
+and hand-backs report findings with this split (notice 36). The
 orchestrator checks each "observed" citation before a fold answers it. On lane 7's PR #1011 a reviewer cited
 real files for four findings; a census of the producer's candidates found none at three of the four places
 (notice 38).
@@ -384,8 +393,9 @@ started on lane 2's worktree while the first was still alive, and a `git add -A`
 half-finished fold.
 
 **Check names against the right pattern file.** Before every commit and every public post, confirm the run's
-private-names pattern file is not empty (`wc -l`), then run the staged-diff grep of section 9 against the staged additions
-and against the text of the post; it must print nothing. A grep against an empty pattern file prints nothing
+private-names pattern file is not empty (`wc -l`), then run the case-insensitive fixed-string grep of section 9 (`-i -F -f`) against the staged additions
+and against the text of the post; it must print nothing. Put the command and the pattern file's location in
+every implementer and writer brief. A grep against an empty pattern file prints nothing
 and proves nothing. A lane 5 implementer checked against the wrong, empty list; its orchestrator caught it
 (notice 37).
 
@@ -393,7 +403,8 @@ and proves nothing. A lane 5 implementer checked against the wrong, empty list; 
 after every test and reviewer process using that worktree has ended. Cleaning is still required (notice 32),
 but it comes after the process, not during it.
 
-**Check convergence at the cap.** If findings are fewer, smaller and not repeating, one extension is allowed,
-disclosed in one line in the ledger and the PR. If each round finds new members of the same kind, stop
+**Check convergence at the cap.** If findings are fewer, smaller and not repeating, fold the valid fixes and
+continue, saying so in one line in the ledger. If each round finds new members of the same kind, stop
 folding and return to measurement and design: price the boundary, write the supported forms as a list, and
-pin the reviewers' instances as known-limit rows (notice 29, item 2, and section 7).
+pin the reviewers' instances as known-limit rows, and get that amendment through both reviewers; a split goes
+to the owner with the numbers (notice 29, item 2, and section 7).
