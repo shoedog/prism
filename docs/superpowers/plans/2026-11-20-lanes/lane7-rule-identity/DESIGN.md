@@ -1903,7 +1903,7 @@ contents of heap storage reached through the value, or that the read reaches a s
 adapter does not model. Every construct outside its closed grammar inventory (unknown node kinds, `ERROR` and
 `MISSING` nodes, escaped identifier spellings, destructured/default/rest origins, loop and catch binders,
 mapped `arguments`, direct `eval`, `with`) withholds the dependent proof with a typed refusal; the refusal is
-an `UnresolvedBinding` decision of the census, never a silent credit. Part 1 delivers the stable-local proof
+an `UnresolvedBinding` decision of the census, never a silent credit. Proofs refuse a program-scoped `var` (however nested in blocks) and the whole subtree of any TS/TSX namespace or module, including a dotted namespace name spelled like the binding. Receipts bind the witness to the minting parse (tree, owner text hash, edge lines and file) and re-check it. Destination anchors in erased TS contexts, or on another physical line than the nominated one, are not runtime reads. Cross-script writes to program-level `const`/`let` stay out of model like Exact's runtime-mutation clause. Part 1 delivers the stable-local proof
 of plain formals and initialised plain declarators; Parts 2 to 4 (see LEDGER) widen it row by row. The one
 receipt change: `PathProof::JsStableLocal(StableWitness)`, minted only by `js_proof::prove`, lets the edge destination
 nominate the file, line and owner without touching the proved read's bytes (a sibling read of the same stable

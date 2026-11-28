@@ -3,7 +3,7 @@ use super::js_proof::{self, StableWitness};
 use super::FindingKey;
 use crate::algorithms::taint::cleansing::node_contains_line;
 use prism::ast::ParsedFile;
-use prism::data_flow::{FlowEdge, FlowPath};
+use prism::data_flow::{FlowEdge, FlowPath, VarAccessKind};
 use prism::languages::Language;
 use std::iter::successors;
 use tree_sitter::Node;
@@ -191,7 +191,12 @@ impl<'a, 'p> Occurrence<'a, 'p> {
     /// with the same spelling, and the witness names exactly this read, this destination and this
     /// edge's source token. Which declaration the read resolves to is the adapter's claim, and
     /// only `js_proof` can mint the witness that carries it.
-    fn stable_witness_holds(&self, edge: &FlowEdge, witness: &StableWitness) -> bool {
+    fn stable_witness_holds(
+        &self,
+        key: FindingKey<'_>,
+        edge: &FlowEdge,
+        witness: &StableWitness,
+    ) -> bool {
         let parsed = self.parsed;
         let spelling = parsed.node_text(&self.reached);
         let variable = &edge.to.path;
@@ -199,7 +204,11 @@ impl<'a, 'p> Occurrence<'a, 'p> {
         let Some(destination) = js_proof::destination(parsed, &edge.to) else {
             return false;
         };
-        self.reached.kind() == "identifier"
+        edge.from.file == key.0
+            && edge.from.kind == VarAccessKind::Def
+            && edge.to.kind == VarAccessKind::Use
+            && witness.binds(parsed, self.owner, edge)
+            && self.reached.kind() == "identifier"
             && variable.fields.is_empty()
             && variable.base == spelling
             && edge.from.path == *variable
@@ -297,7 +306,7 @@ impl<'a, 'p> Occurrence<'a, 'p> {
                         && (touches || nominated)
                         && match proof {
                             PathProof::JsStableLocal(witness) => {
-                                self.stable_witness_holds(edge, &witness)
+                                self.stable_witness_holds(key, edge, &witness)
                             }
                             _ => true,
                         }

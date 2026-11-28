@@ -212,19 +212,23 @@ pub(super) fn js_children(run: &Run, file: &str, config: &TaintConfig) -> Vec<Ch
     out
 }
 
-/// A stable-local provenance carrying a witness for the given read and destination ranges.
+/// A stable-local provenance whose witness is minted for `reached` (and the edge's own source
+/// and destination), bound to this parse, the read's callable and the edge.
 pub(super) fn stable<'p>(
+    parsed: &ParsedFile,
     path: &'p FlowPath,
     edge_index: usize,
     reached: Node<'_>,
 ) -> Provenance<'static, 'p> {
-    let to = &path.edges[edge_index].to;
+    let edge = &path.edges[edge_index];
     let span = |node: Node<'_>| (node.start_byte(), node.end_byte());
-    let from = &path.edges[edge_index].from;
     let witness = StableWitness::for_test(
-        (from.start_byte, from.end_byte),
+        parsed,
+        owner(parsed, reached),
+        edge,
+        (edge.from.start_byte, edge.from.end_byte),
         span(reached),
-        (to.start_byte, to.end_byte),
+        (edge.to.start_byte, edge.to.end_byte),
     );
     witnessed(path, edge_index, witness)
 }

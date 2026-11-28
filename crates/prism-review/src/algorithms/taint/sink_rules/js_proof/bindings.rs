@@ -6,7 +6,7 @@
 //! owner is a read of the origin or of a binding outside the owner, which the order check
 //! excludes by scope. Any occurrence the tables below cannot classify refuses the whole name.
 
-use super::{ancestors, ProofRefusal};
+use super::{ancestors, certificate, line, ProofRefusal};
 use prism::ast::ParsedFile;
 use prism::data_flow::VarLocation;
 use tree_sitter::Node;
@@ -313,6 +313,16 @@ pub(super) fn inventory<'a>(
 ) -> Result<Inventory<'a>, ProofRefusal> {
     let mut occurrences = Vec::new();
     walk(owner, |node| {
+        if NAMESPACES.contains(&node.kind())
+            && node.child_by_field_name("name").is_some_and(|segments| {
+                parsed
+                    .node_text(&segments)
+                    .split('.')
+                    .any(|s| s.trim() == name)
+            })
+        {
+            return Err(ProofRefusal::NamespaceScope);
+        }
         if NAME_KINDS.contains(&node.kind()) && parsed.node_text(&node) == name {
             occurrences.push((node, classify(node)));
         }
@@ -355,7 +365,7 @@ pub(super) fn destination<'a>(
     } else {
         to.start_byte + 1
     };
-    parsed
+    let node = parsed
         .tree
         .root_node()
         .descendant_for_byte_range(to.start_byte, end)
@@ -363,7 +373,23 @@ pub(super) fn destination<'a>(
         .filter(|node| {
             to.end_byte <= to.start_byte || node.byte_range() == (to.start_byte..to.end_byte)
         })
-        .ok_or(ProofRefusal::EdgeMismatch)
+        .ok_or(ProofRefusal::EdgeMismatch)?;
+    // A type position names no runtime read, and the bytes must sit on the nominated line.
+    if certificate::erased_context(parsed, node) {
+        return Err(ProofRefusal::ErasedContext);
+    }
+    if line(node) != to.line {
+        return Err(ProofRefusal::EdgeMismatch);
+    }
+    Ok(node)
+}
+
+/// Namespaces and modules open a scope whose exported members shadow the spelling, and a
+/// dotted name (`namespace A.x`) declares each of its segments.
+const NAMESPACES: &[&str] = &["internal_module", "module"];
+
+pub(super) fn in_namespace(node: Node<'_>) -> bool {
+    ancestors(node).any(|ancestor| NAMESPACES.contains(&ancestor.kind()))
 }
 
 /// Resolve the source token to the one supported declaration of its spelling in the owner.
@@ -372,6 +398,9 @@ pub(super) fn origin<'a>(
     token: Node<'a>,
 ) -> Result<Origin<'a>, ProofRefusal> {
     let class = inventory.class_of(token).ok_or(ProofRefusal::WrongOwner)?;
+    if in_namespace(token) {
+        return Err(ProofRefusal::NamespaceScope);
+    }
     let kind = match class {
         Class::Declaration(Declared::Formal) => {
             let callable = ancestors(token)
@@ -397,13 +426,17 @@ pub(super) fn origin<'a>(
                 return Err(ProofRefusal::UnsupportedOrigin);
             }
             if declaration.kind() == "variable_declaration" {
-                // A program-level `var` is a property of the global object, which writes
-                // that spell no identifier (`globalThis.x = ..`) can replace.
-                if list.kind() == "program" {
+                let owner = inventory.owner();
+                // A `var` scoped to the program, however deep in blocks it sits, is a property
+                // of the global object, which writes that spell no identifier
+                // (`globalThis.x = ..`) can replace. Only a static block bounds the scope.
+                let bounded = ancestors(declarator)
+                    .take_while(|node| *node != owner)
+                    .any(|node| node.kind() == "class_static_block");
+                if owner.kind() == "program" && !bounded {
                     return Err(ProofRefusal::UnsupportedOrigin);
                 }
                 // One slot shared by every iteration: a deferred reader sees a later store.
-                let owner = inventory.owner();
                 let looped = ancestors(declarator)
                     .take_while(|node| *node != owner)
                     .any(|node| LOOPS.contains(&node.kind()));

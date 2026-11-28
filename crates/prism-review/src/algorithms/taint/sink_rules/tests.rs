@@ -589,6 +589,7 @@ mod certificate_rows;
 mod fixtures;
 mod js_proof_refusals;
 mod js_proof_round1;
+mod js_proof_round2;
 mod js_proof_rows;
 mod js_proof_support;
 mod receipt;

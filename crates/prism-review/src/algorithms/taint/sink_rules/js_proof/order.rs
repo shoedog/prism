@@ -1,6 +1,6 @@
 //! Dominance of a read by the origin's single store (Part 1: structured, never by byte order).
 
-use super::bindings::{Class, Inventory, Origin, OriginKind};
+use super::bindings::{in_namespace, Class, Inventory, Origin, OriginKind};
 use super::{ancestors, ProofRefusal};
 use tree_sitter::Node;
 
@@ -16,6 +16,9 @@ pub(super) fn stable_local<'a>(
     origin: &Origin<'a>,
     read: Node<'a>,
 ) -> Result<(), ProofRefusal> {
+    if in_namespace(read) {
+        return Err(ProofRefusal::NamespaceScope);
+    }
     if inventory.class_of(read) != Some(Class::Read) {
         return Err(ProofRefusal::UnclassifiedOccurrence);
     }

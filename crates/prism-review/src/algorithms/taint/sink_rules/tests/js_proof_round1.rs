@@ -175,40 +175,28 @@ mod receipt {
         let path = path_to(&parsed, xs[0], xs[1]);
         let span = |n: Node<'_>| (n.start_byte(), n.end_byte());
         let (decl, dest) = (span(xs[0]), span(xs[1]));
+        let mint = |declaration, reached, destination| {
+            StableWitness::for_test(
+                &parsed,
+                owner(&parsed, xs[2]),
+                &path.edges[0],
+                declaration,
+                reached,
+                destination,
+            )
+        };
         let with = |witness: StableWitness| {
             receipt(&parsed, 1, two, xs[2], FLAT, witnessed(&path, 0, witness))
         };
-        assert_eq!(
-            count(
-                &parsed,
-                1,
-                with(StableWitness::for_test(decl, span(xs[2]), dest))
-            ),
-            1
-        );
+        assert_eq!(count(&parsed, 1, with(mint(decl, span(xs[2]), dest))), 1);
         // Minted for another read, another destination or another declaration.
+        assert_eq!(count(&parsed, 1, with(mint(decl, span(xs[1]), dest))), 0);
         assert_eq!(
-            count(
-                &parsed,
-                1,
-                with(StableWitness::for_test(decl, span(xs[1]), dest))
-            ),
+            count(&parsed, 1, with(mint(decl, span(xs[2]), span(xs[2])))),
             0
         );
         assert_eq!(
-            count(
-                &parsed,
-                1,
-                with(StableWitness::for_test(decl, span(xs[2]), span(xs[2])))
-            ),
-            0
-        );
-        assert_eq!(
-            count(
-                &parsed,
-                1,
-                with(StableWitness::for_test(span(xs[2]), span(xs[2]), dest))
-            ),
+            count(&parsed, 1, with(mint(span(xs[2]), span(xs[2]), dest))),
             0
         );
         // The unit proof no longer carries the sibling exception.
@@ -231,7 +219,14 @@ mod receipt {
         let (xs, ys) = (identifiers(&parsed, "x"), identifiers(&parsed, "y"));
         let two = site(&parsed, "two(y)", "two", "y", Role::Argument(0));
         let path = path_to(&parsed, xs[0], xs[1]);
-        let witness = receipt(&parsed, 1, two, ys[1], FLAT, stable(&path, 0, ys[1]));
+        let witness = receipt(
+            &parsed,
+            1,
+            two,
+            ys[1],
+            FLAT,
+            stable(&parsed, &path, 0, ys[1]),
+        );
         assert_eq!(count(&parsed, 1, witness), 0);
 
         // The inner `x` of a shadowing block, with a witness minted for the outer read.
@@ -242,7 +237,14 @@ mod receipt {
         let xs = identifiers(&parsed, "x");
         let two = site(&parsed, "two(x)", "two", "x", Role::Argument(0));
         let path = path_to(&parsed, xs[0], xs[1]);
-        let outer = receipt(&parsed, 1, two, xs[3], FLAT, stable(&path, 0, xs[1]));
+        let outer = receipt(
+            &parsed,
+            1,
+            two,
+            xs[3],
+            FLAT,
+            stable(&parsed, &path, 0, xs[1]),
+        );
         assert_eq!(count(&parsed, 1, outer), 0);
 
         // A nested arrow on the same line: its owner is not the destination's owner.
@@ -253,7 +255,14 @@ mod receipt {
         let xs = identifiers(&parsed, "x");
         let two = site(&parsed, "two(x)", "two", "x", Role::Argument(0));
         let path = path_to(&parsed, xs[0], xs[1]);
-        let arrow = receipt(&parsed, 1, two, xs[2], FLAT, stable(&path, 0, xs[2]));
+        let arrow = receipt(
+            &parsed,
+            1,
+            two,
+            xs[2],
+            FLAT,
+            stable(&parsed, &path, 0, xs[2]),
+        );
         assert_eq!(count(&parsed, 1, arrow), 0);
     }
 }

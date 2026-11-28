@@ -22,32 +22,76 @@ use super::evidence::{
 use super::FindingKey;
 use prism::access_path::AccessPath;
 use prism::ast::ParsedFile;
-use prism::data_flow::{FlowPath, VarAccessKind};
+use prism::data_flow::{FlowEdge, FlowPath, VarAccessKind};
 use std::iter::successors;
 use tree_sitter::Node;
 
-/// What `prove` resolved, in bytes: the declaration token, the proved read and the identifier the
-/// edge's destination names. Only this module mints one, so the receipt can require it.
+/// What `prove` resolved: the declaration token, the proved read and the identifier the edge's
+/// destination names (as bytes), tied to the parse, owner text and edge it was minted from. Only
+/// this module mints one, so the receipt can require it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct StableWitness {
     declaration: (usize, usize),
     reached: (usize, usize),
     destination: (usize, usize),
+    parse: Fingerprint,
+}
+
+/// The parse and edge a witness belongs to: tree identity, the owner's byte range and a hash of
+/// its text, the edge's endpoint lines and a hash of its file name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Fingerprint {
+    tree: usize,
+    owner: (usize, usize),
+    owner_text: u64,
+    lines: (usize, usize),
+    file: u64,
+}
+
+fn hash_of(text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
+impl Fingerprint {
+    fn of(parsed: &ParsedFile, owner: Node<'_>, edge: &FlowEdge) -> Self {
+        Self {
+            tree: owner.into_raw().tree as usize,
+            owner: (owner.start_byte(), owner.end_byte()),
+            owner_text: hash_of(parsed.node_text(&owner)),
+            lines: (edge.from.line, edge.to.line),
+            file: hash_of(&edge.to.file),
+        }
+    }
 }
 
 impl StableWitness {
-    fn mint(declaration: Node<'_>, reached: Node<'_>, destination: Node<'_>) -> Self {
+    fn mint(
+        parsed: &ParsedFile,
+        owner: Node<'_>,
+        edge: &FlowEdge,
+        declaration: Node<'_>,
+        reached: Node<'_>,
+        destination: Node<'_>,
+    ) -> Self {
         let span = |node: Node<'_>| (node.start_byte(), node.end_byte());
         Self {
             declaration: span(declaration),
             reached: span(reached),
             destination: span(destination),
+            parse: Fingerprint::of(parsed, owner, edge),
         }
     }
 
-    /// Test seam: a witness for arbitrary ranges, to build verifier-level negatives.
+    /// Test seam: a witness for arbitrary ranges of a given parse, owner and edge, to build
+    /// verifier-level negatives.
     #[cfg(test)]
     pub(super) fn for_test(
+        parsed: &ParsedFile,
+        owner: Node<'_>,
+        edge: &FlowEdge,
         declaration: (usize, usize),
         reached: (usize, usize),
         destination: (usize, usize),
@@ -56,7 +100,13 @@ impl StableWitness {
             declaration,
             reached,
             destination,
+            parse: Fingerprint::of(parsed, owner, edge),
         }
+    }
+
+    /// Whether the witness was minted from this parse, owner text and edge.
+    pub(super) fn binds(&self, parsed: &ParsedFile, owner: Node<'_>, edge: &FlowEdge) -> bool {
+        self.parse == Fingerprint::of(parsed, owner, edge)
     }
 
     pub(super) fn declaration(&self) -> (usize, usize) {
@@ -122,6 +172,8 @@ pub(super) enum ProofRefusal {
     EnumScope,
     DeferredRegion,
     LoopCarried,
+    NamespaceScope,
+    ErasedContext,
     CleansedOrSafe,
 }
 
@@ -151,7 +203,9 @@ impl ProofRefusal {
             | Self::UnclassifiedOccurrence
             | Self::EnumScope
             | Self::DeferredRegion
-            | Self::LoopCarried => Refusal::UnresolvedBinding,
+            | Self::LoopCarried
+            | Self::NamespaceScope
+            | Self::ErasedContext => Refusal::UnresolvedBinding,
             Self::CleansedOrSafe => Refusal::CleansedOrSafe,
             Self::Certificate(_)
             | Self::UnsupportedRole
@@ -272,6 +326,9 @@ pub(super) fn prove<'a, 'p>(
             ProofRefusal::WrongSlot
         });
     }
+    if certificate::erased_context(parsed, read) {
+        return Err(ProofRefusal::ErasedContext);
+    }
     let owner = callable_owner(parsed, site.operation());
     if callable_owner(parsed, read) != owner {
         return Err(ProofRefusal::WrongOwner);
@@ -322,7 +379,14 @@ pub(super) fn prove<'a, 'p>(
         path,
         edge_index,
         route: PathRoute::Destination,
-        proof: PathProof::JsStableLocal(StableWitness::mint(token, read, destination)),
+        proof: PathProof::JsStableLocal(StableWitness::mint(
+            parsed,
+            owner,
+            edge,
+            token,
+            read,
+            destination,
+        )),
     };
     Ok(Occurrence::from_adapter(
         parsed, key, owner, site, read, provenance,
