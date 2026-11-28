@@ -160,3 +160,8 @@ folded as well.
 
 Research reports, probes, review reports and private bindings are under `~/prism-evidence/lanes-2026-11-20/`
 (local, not in this repository). Each lane's own evidence directory is named in its plan.
+
+## Rules learned in the run
+
+The run of 2026-11-24 added working rules (CI reads, observed versus constructed findings, known limits at
+the cap, shared worktrees). They are in `ORCHESTRATION.md`, section 12.
