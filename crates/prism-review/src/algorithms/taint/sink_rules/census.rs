@@ -650,12 +650,23 @@ fn multi_rd(
 /// The causes a multiple-definition operand can carry, strongest first. An operand whose edges
 /// carry different causes is labelled by the strongest, so the label never depends on receipt
 /// order (S2-JS entry gate).
-const CAUSE_PRECEDENCE: [&str; 2] = ["unresolved_binding", "pending"];
+pub(super) const CAUSE_PRECEDENCE: [&str; 2] = ["unresolved_binding", "pending"];
 
-fn stronger_cause(held: Option<&'static str>, cause: &'static str) -> &'static str {
-    let rank = |c: &str| CAUSE_PRECEDENCE.iter().position(|p| *p == c);
+pub(super) fn stronger_cause(held: Option<&'static str>, cause: &'static str) -> &'static str {
+    debug_assert!(CAUSE_PRECEDENCE.contains(&cause), "unranked cause {cause}");
+    // An unranked cause is the weakest, and ties break on the name, so the label never depends
+    // on the order the causes arrive in.
+    let key = |c: &'static str| {
+        (
+            CAUSE_PRECEDENCE
+                .iter()
+                .position(|p| *p == c)
+                .unwrap_or(usize::MAX),
+            c,
+        )
+    };
     match held {
-        Some(held) if rank(held) <= rank(cause) => held,
+        Some(held) if key(held) <= key(cause) => held,
         _ => cause,
     }
 }

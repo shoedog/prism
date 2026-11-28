@@ -1898,7 +1898,7 @@ visits. Given a located detector site and an incoming path edge from the same pa
 and semantic role of one value read: that the read names one declaration token and that the formal's incoming
 value or the declarator's initializer is that binding's only value at the read (dominates it, with no other
 write, update, pattern write, capture, escape or dynamic-scope hazard over the binding's lifetime). It does
-NOT claim that the operation executes, that the program compiles, the identity of an unmodelled callee, the
+NOT claim that the operation executes, nor model writes from another script, `new Function`/`window.eval` strings or the global object (out of model like Exact's runtime-mutation clause; program-level `var` origins are refused anyway), that the program compiles, the identity of an unmodelled callee, the
 contents of heap storage reached through the value, or that the read reaches a sink through any transfer the
 adapter does not model. Every construct outside its closed grammar inventory (unknown node kinds, `ERROR` and
 `MISSING` nodes, escaped identifier spellings, destructured/default/rest origins, loop and catch binders,

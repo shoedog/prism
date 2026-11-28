@@ -7,7 +7,7 @@ use super::census_support::{parent_of, Run};
 use super::*;
 use crate::algorithms::taint::sink_rules::census::{Child, Decision, Refusal};
 use crate::algorithms::taint::sink_rules::js_proof::{
-    bind, prove, Input, ProofRefusal, SiteGuards,
+    bind, prove, Input, ProofRefusal, SiteGuards, StableWitness,
 };
 use crate::algorithms::taint::sink_rules::old_visits::{Family, Tag};
 use crate::algorithms::taint::TaintConfig;
@@ -212,12 +212,33 @@ pub(super) fn js_children(run: &Run, file: &str, config: &TaintConfig) -> Vec<Ch
     out
 }
 
-pub(super) fn stable<'p>(path: &'p FlowPath, edge_index: usize) -> Provenance<'static, 'p> {
+/// A stable-local provenance carrying a witness for the given read and destination ranges.
+pub(super) fn stable<'p>(
+    path: &'p FlowPath,
+    edge_index: usize,
+    reached: Node<'_>,
+) -> Provenance<'static, 'p> {
+    let to = &path.edges[edge_index].to;
+    let span = |node: Node<'_>| (node.start_byte(), node.end_byte());
+    let from = &path.edges[edge_index].from;
+    let witness = StableWitness::for_test(
+        (from.start_byte, from.end_byte),
+        span(reached),
+        (to.start_byte, to.end_byte),
+    );
+    witnessed(path, edge_index, witness)
+}
+
+pub(super) fn witnessed<'p>(
+    path: &'p FlowPath,
+    edge_index: usize,
+    witness: StableWitness,
+) -> Provenance<'static, 'p> {
     Provenance::Path {
         path,
         edge_index,
         route: PathRoute::Destination,
-        proof: PathProof::StableLocal,
+        proof: PathProof::JsStableLocal(witness),
     }
 }
 

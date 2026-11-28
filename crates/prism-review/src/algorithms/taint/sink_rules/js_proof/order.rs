@@ -19,6 +19,7 @@ pub(super) fn stable_local<'a>(
     if inventory.class_of(read) != Some(Class::Read) {
         return Err(ProofRefusal::UnclassifiedOccurrence);
     }
+    deferred_free(inventory, origin, read)?;
     match origin.kind {
         OriginKind::Formal { callable } => callable
             .child_by_field_name("body")
@@ -42,4 +43,36 @@ pub(super) fn stable_local<'a>(
             }
         }
     }
+}
+
+/// A non-static field initialiser runs per construction, later than its position: a read there
+/// is not ordered by the statements around the class (static fields and blocks run in order).
+fn deferred_free<'a>(
+    inventory: &Inventory<'a>,
+    origin: &Origin<'a>,
+    read: Node<'a>,
+) -> Result<(), ProofRefusal> {
+    if !matches!(origin.kind, OriginKind::Declarator { .. }) {
+        return Ok(());
+    }
+    let owner = inventory.owner();
+    let mut child = read;
+    while child != owner {
+        let Some(parent) = child.parent() else { break };
+        let field = matches!(
+            parent.kind(),
+            "field_definition" | "public_field_definition"
+        );
+        if field && parent.child_by_field_name("value") == Some(child) && !is_static(parent) {
+            return Err(ProofRefusal::DeferredRegion);
+        }
+        child = parent;
+    }
+    Ok(())
+}
+
+fn is_static(field: Node<'_>) -> bool {
+    let mut cursor = field.walk();
+    let mut children = field.children(&mut cursor);
+    children.any(|child| !child.is_named() && child.kind() == "static")
 }

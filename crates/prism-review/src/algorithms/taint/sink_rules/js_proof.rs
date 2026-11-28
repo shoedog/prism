@@ -26,6 +26,52 @@ use prism::data_flow::{FlowPath, VarAccessKind};
 use std::iter::successors;
 use tree_sitter::Node;
 
+/// What `prove` resolved, in bytes: the declaration token, the proved read and the identifier the
+/// edge's destination names. Only this module mints one, so the receipt can require it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct StableWitness {
+    declaration: (usize, usize),
+    reached: (usize, usize),
+    destination: (usize, usize),
+}
+
+impl StableWitness {
+    fn mint(declaration: Node<'_>, reached: Node<'_>, destination: Node<'_>) -> Self {
+        let span = |node: Node<'_>| (node.start_byte(), node.end_byte());
+        Self {
+            declaration: span(declaration),
+            reached: span(reached),
+            destination: span(destination),
+        }
+    }
+
+    /// Test seam: a witness for arbitrary ranges, to build verifier-level negatives.
+    #[cfg(test)]
+    pub(super) fn for_test(
+        declaration: (usize, usize),
+        reached: (usize, usize),
+        destination: (usize, usize),
+    ) -> Self {
+        Self {
+            declaration,
+            reached,
+            destination,
+        }
+    }
+
+    pub(super) fn declaration(&self) -> (usize, usize) {
+        self.declaration
+    }
+
+    pub(super) fn reached(&self) -> (usize, usize) {
+        self.reached
+    }
+
+    pub(super) fn destination(&self) -> (usize, usize) {
+        self.destination
+    }
+}
+
 pub(super) enum Input<'a, 'p> {
     Edge {
         path: &'p FlowPath,
@@ -73,6 +119,9 @@ pub(super) enum ProofRefusal {
     MappedArguments,
     EscapedIdentifier,
     UnclassifiedOccurrence,
+    EnumScope,
+    DeferredRegion,
+    LoopCarried,
     CleansedOrSafe,
 }
 
@@ -99,7 +148,10 @@ impl ProofRefusal {
             | Self::DynamicScope
             | Self::MappedArguments
             | Self::EscapedIdentifier
-            | Self::UnclassifiedOccurrence => Refusal::UnresolvedBinding,
+            | Self::UnclassifiedOccurrence
+            | Self::EnumScope
+            | Self::DeferredRegion
+            | Self::LoopCarried => Refusal::UnresolvedBinding,
             Self::CleansedOrSafe => Refusal::CleansedOrSafe,
             Self::Certificate(_)
             | Self::UnsupportedRole
@@ -172,6 +224,14 @@ pub(super) fn bind<'a>(
     Ok(Bound::from_binder(
         operation, target, operand, role, detector,
     ))
+}
+
+/// The identifier an edge's destination names (see `bindings::destination`), for the receipt.
+pub(super) fn destination<'a>(
+    parsed: &'a ParsedFile,
+    to: &prism::data_flow::VarLocation,
+) -> Option<Node<'a>> {
+    bindings::destination(parsed, to).ok()
 }
 
 /// Prove that `read`, the whole operand of `site`, reads the binding the edge leaves.
@@ -262,7 +322,7 @@ pub(super) fn prove<'a, 'p>(
         path,
         edge_index,
         route: PathRoute::Destination,
-        proof: PathProof::StableLocal,
+        proof: PathProof::JsStableLocal(StableWitness::mint(token, read, destination)),
     };
     Ok(Occurrence::from_adapter(
         parsed, key, owner, site, read, provenance,

@@ -456,7 +456,7 @@ fn stable_local_receipt_pins() {
         read: Node<'a>,
         path: &'p FlowPath,
     ) -> Occurrence<'a, 'p> {
-        receipt(parsed, 1, two, read, FLAT, stable(path, 0))
+        receipt(parsed, 1, two, read, FLAT, stable(path, 0, read))
     }
     assert_eq!(count(1, sibling(&parsed, two, xs[2], &path)), 1);
     // The exact-point proof keeps the byte-touch rule.
@@ -474,7 +474,7 @@ fn stable_local_receipt_pins() {
     for bad in [&line, &file, &owner] {
         assert_eq!(count(1, sibling(&parsed, two, xs[2], bad)), 0);
     }
-    let missing = receipt(&parsed, 1, two, xs[2], FLAT, stable(&path, 0));
+    let missing = receipt(&parsed, 1, two, xs[2], FLAT, stable(&path, 0, xs[2]));
     let admitted_elsewhere =
         collect_rules(&parsed, 1, &admitted(&parsed, &[2]), [missing], select_eval);
     assert!(admitted_elsewhere.is_empty());
@@ -484,7 +484,14 @@ fn stable_local_receipt_pins() {
     let oxs = identifiers(&other, "x");
     let other_two = site(&other, "two(x)", "two", "x", Role::Argument(0));
     let other_path = path_to(&other, oxs[0], oxs[1]);
-    let foreign = receipt(&other, 1, other_two, oxs[2], FLAT, stable(&other_path, 0));
+    let foreign = receipt(
+        &other,
+        1,
+        other_two,
+        oxs[2],
+        FLAT,
+        stable(&other_path, 0, oxs[2]),
+    );
     assert!(collect_rules(&parsed, 1, &admitted(&parsed, &[1]), [foreign], select_eval).is_empty());
 
     // A continuation read with no admitted key at its own line.
@@ -495,7 +502,7 @@ fn stable_local_receipt_pins() {
     let sx = identifiers(&spread, "x");
     let one = site(&spread, "one(\n x\n )", "one", "x", Role::Argument(0));
     let first_path = path_to(&spread, sx[0], sx[1]);
-    let continued = receipt(&spread, 2, one, sx[1], FLAT, stable(&first_path, 0));
+    let continued = receipt(&spread, 2, one, sx[1], FLAT, stable(&first_path, 0, sx[1]));
     assert!(collect_rules(
         &spread,
         2,
@@ -504,7 +511,7 @@ fn stable_local_receipt_pins() {
         select_eval
     )
     .is_empty());
-    let continued = receipt(&spread, 2, one, sx[1], FLAT, stable(&first_path, 0));
+    let continued = receipt(&spread, 2, one, sx[1], FLAT, stable(&first_path, 0, sx[1]));
     assert_eq!(
         collect_rules(
             &spread,
@@ -523,7 +530,7 @@ fn stable_local_receipt_pins() {
     let pxs = identifiers(&py, "x");
     let py_two = site(&py, "two(x)", "two", "x", Role::Argument(0));
     let py_path = path_to(&py, pxs[0], pxs[1]);
-    let witness = receipt(&py, 2, py_two, pxs[2], FLAT, stable(&py_path, 0));
+    let witness = receipt(&py, 2, py_two, pxs[2], FLAT, stable(&py_path, 0, pxs[2]));
     assert!(collect_rules(&py, 2, &admitted(&py, &[2]), [witness], select_eval).is_empty());
     let touching = path_to(&py, pxs[0], pxs[2]);
     let witness = receipt(&py, 2, py_two, pxs[2], FLAT, destination(&touching));

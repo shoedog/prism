@@ -15,6 +15,13 @@ use tree_sitter::Node;
 /// writes the caller's scope, and `with` makes every name a possible property.
 pub(super) const DYNAMIC: &[&str] = &["eval"];
 const DYNAMIC_STATEMENTS: &[&str] = &["with_statement"];
+const SCOPING_DECLARATIONS: &[&str] = &["enum_declaration"];
+const LOOPS: &[&str] = &[
+    "for_statement",
+    "for_in_statement",
+    "while_statement",
+    "do_statement",
+];
 const MAPPED_ARGUMENTS: &str = "arguments";
 
 /// Identifier-like kinds whose spelling can name a binding.
@@ -144,7 +151,9 @@ fn field_is(parent: Node<'_>, field: &str, child: Node<'_>) -> bool {
 fn plain_typed_parameter(parameter: Node<'_>) -> bool {
     let mut cursor = parameter.walk();
     let mut named = parameter.named_children(&mut cursor);
-    named.all(|child| matches!(child.kind(), "identifier" | "type_annotation" | "comment"))
+    // A default (`= clean`) is a store at entry and, with an identifier, a second named child.
+    parameter.child_by_field_name("value").is_none()
+        && named.all(|child| matches!(child.kind(), "identifier" | "type_annotation" | "comment"))
 }
 
 /// Declarations are recognised by their direct parent edge.
@@ -262,7 +271,7 @@ fn walk<'a>(
 /// Owner-wide refusals that hold whatever the spelling: recovery, `with`, direct `eval` and any
 /// escaped identifier spelling. Returns whether the owner mentions `arguments`.
 pub(super) fn screen<'a>(parsed: &'a ParsedFile, owner: Node<'a>) -> Result<bool, ProofRefusal> {
-    if owner.has_error() {
+    if owner.has_error() || parsed.tree.root_node().has_error() {
         return Err(ProofRefusal::ParseRecovery);
     }
     if ancestors(owner).any(|node| DYNAMIC_STATEMENTS.contains(&node.kind())) {
@@ -273,6 +282,10 @@ pub(super) fn screen<'a>(parsed: &'a ParsedFile, owner: Node<'a>) -> Result<bool
         let kind = node.kind();
         if DYNAMIC_STATEMENTS.contains(&kind) {
             return Err(ProofRefusal::DynamicScope);
+        }
+        // Enum members are in scope in every initialiser of the enum, shadowing the spelling.
+        if SCOPING_DECLARATIONS.contains(&kind) {
+            return Err(ProofRefusal::EnumScope);
         }
         if !NAME_KINDS.contains(&kind) {
             return Ok(());
@@ -285,7 +298,7 @@ pub(super) fn screen<'a>(parsed: &'a ParsedFile, owner: Node<'a>) -> Result<bool
         if kind == "identifier" && DYNAMIC.contains(&text) {
             return Err(ProofRefusal::DynamicScope);
         }
-        uses_arguments |= kind == "identifier" && text == MAPPED_ARGUMENTS;
+        uses_arguments |= text == MAPPED_ARGUMENTS;
         Ok(())
     })?;
     Ok(uses_arguments)
@@ -382,6 +395,21 @@ pub(super) fn origin<'a>(
                 .ok_or(ProofRefusal::UnsupportedOrigin)?;
             if declarator.child_by_field_name("value").is_none() {
                 return Err(ProofRefusal::UnsupportedOrigin);
+            }
+            if declaration.kind() == "variable_declaration" {
+                // A program-level `var` is a property of the global object, which writes
+                // that spell no identifier (`globalThis.x = ..`) can replace.
+                if list.kind() == "program" {
+                    return Err(ProofRefusal::UnsupportedOrigin);
+                }
+                // One slot shared by every iteration: a deferred reader sees a later store.
+                let owner = inventory.owner();
+                let looped = ancestors(declarator)
+                    .take_while(|node| *node != owner)
+                    .any(|node| LOOPS.contains(&node.kind()));
+                if looped {
+                    return Err(ProofRefusal::LoopCarried);
+                }
             }
             OriginKind::Declarator { declarator, list }
         }
