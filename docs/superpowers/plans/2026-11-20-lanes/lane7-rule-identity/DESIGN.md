@@ -1892,24 +1892,57 @@ that asserts the current outcome beside a control, and none is fixed:
   `CAUSE_PRECEDENCE` in `census.rs` (`unresolved_binding`, then `pending`), pinned by
   `cause_label_is_independent_of_receipt_order_for_two_definitions` in `tests/census_limits.rs`.
 
-**S2-JS-proof input contract.** The JS-family proof adapter (`taint/sink_rules/js_proof*`, dormant, test-driven)
-accepts valid JavaScript, TypeScript and TSX source in a default build, from files the admission loop
-visits. Given a located detector site and an incoming path edge from the same parse, it proves the syntactic
-and semantic role of one value read: that the read names one declaration token and that the formal's incoming
-value or the declarator's initializer is that binding's only value at the read (dominates it, with no other
-write, update, pattern write, capture, escape or dynamic-scope hazard over the binding's lifetime). It does
-NOT claim that the operation executes, nor model writes from another script, `new Function`/`window.eval` strings or the global object (out of model like Exact's runtime-mutation clause; program-level `var` origins are refused anyway), that the program compiles, the identity of an unmodelled callee, the
-contents of heap storage reached through the value, or that the read reaches a sink through any transfer the
-adapter does not model. Every construct outside its closed grammar inventory (unknown node kinds, `ERROR` and
-`MISSING` nodes, escaped identifier spellings, destructured/default/rest origins, loop and catch binders,
-mapped `arguments`, direct `eval`, `with`) withholds the dependent proof with a typed refusal; the refusal is
-an `UnresolvedBinding` decision of the census, never a silent credit. Proofs refuse a program-scoped `var` (however nested in blocks) and the whole subtree of any TS/TSX namespace or module, including a dotted namespace name spelled like the binding. Receipts bind the witness to the minting parse (tree, owner text hash, edge lines and file) and re-check it. Destination anchors in erased TS contexts, or on another physical line than the nominated one, are not runtime reads. Cross-script writes to program-level `const`/`let` stay out of model like Exact's runtime-mutation clause. Part 1 delivers the stable-local proof
-of plain formals and initialised plain declarators; Parts 2 to 4 (see LEDGER) widen it row by row. The one
-receipt change: `PathProof::JsStableLocal(StableWitness)`, minted only by `js_proof::prove`, lets the edge destination
-nominate the file, line and owner without touching the proved read's bytes (a sibling read of the same stable
-local); `Occurrence::verifies` then checks the witness's read, destination and declaration ranges, the
-spelling of the read and of the destination identifier, and the owner by node. `PathProof::StableLocal` (Go) and
-`PathProof::ExactPoint` keep the byte-touch rule.
+**S2-JS-proof input contract (rewritten after the census, 2026-11-28; tables are lane evidence under `js-census/`).**
+
+The dormant Part 1 adapter accepts valid JavaScript, TypeScript and TSX in a default build, at admission-loop sites that pass S2-W `certificate::certify` and the Part 1 tables `ANCHOR_POSITIONS`, `FORMAL_DEF_POSITIONS` and `DECLARATOR_DEF_POSITIONS`. The tests below pin those tables and their refusal results.
+
+A `JsStableLocal` receipt certifies that, if evaluated, the edge’s destination and the bound operand on the same physical line read the same exact local declaration in the current parsed owner, whose formal-entry store or declarator initializer dominates both reads with no other store or storage exposure in the modeled owner.
+
+Seed provenance, execution and reachability, callee resolution, heap contents and effects outside the modeled owner are outside this claim. The JS destination route permits a same-binding sibling anchor without byte contact with the operand. Each failed gate yields one typed result and withholds credit.
+
+**Census.** `js_census` and `operation_of` define the candidate population. It covers express, TypeScript `src`, directus and excalidraw, with 150,356 candidate pairs and 63,095 accepts (42.0%). The accepts cover 63.6% of 99,198 distinct reads, keyed by file and read span. These are one-file DFG candidates before seed selection. File omissions and the walk comparison are recorded in `RECONCILE.md` §2. (`summary.txt` row 1, `table1b-corpus.tsv` all rows, `all.tsv` grouped by `file,read_bytes`.)
+
+**A. Anchors.** `ANCHOR_POSITIONS` equals the 19 keys in `table2-anchor-key.tsv` rows 2–20, including the exact child field or its absence. The price is **zero accepted rows lost in each group**. All groups have TRUE READ samples, and the accepted full chains contain no type positions, type-level `typeof`, JSX closing names or declaration anchors. (Anchor keys (js-census/table2-anchor-key.tsv:2), `table2-anchor-dest-full.tsv` all rows, `labels.md` Task A.)
+
+`bindings::destination` replaces `READ_POSITIONS` as the destination authority with `ANCHOR_POSITIONS` and the certificate’s JS runtime-context check. A located occurrence outside that gate returns `UnclassifiedOccurrence`. Endpoint recovery and physical-line failures retain `EdgeMismatch`. `READ_KINDS` stays the S2-WC census prefilter. S2-W certifies the operation and operand roles, and its context check is reused for the independent anchor. Neither supplies a Def or scope proof.
+
+**B. Origins.** `FORMAL_DEF_POSITIONS` takes the formal keys and their exact callable owners from `table3-def-key.tsv` rows 3–12. A wrapped formal admits an identifier pattern, optional type annotation and comments, with no default or modifier. `DECLARATOR_DEF_POSITIONS` takes `variable_declarator.name` with an initializer, through `lexical_declaration` or `variable_declaration` directly into `statement_block`, under the same callable-owner set. Unlisted origins return `UnsupportedOrigin`.
+
+The grammar price is **zero accepted rows lost**. The Def keys give 33,018 formal and 30,077 declarator rows. Every true declarator has `decl_parent=statement_block…` and a callable owner in the formal table, including blocks nested in switch arms. The apparent `program` and `export_statement<program` declarators in `RECONCILE.md` are enclosing declarators of bare-arrow **formals**. The driver's `def_is_formal` bit misses bare arrows, and `at_program` cannot establish ownership. (`table3-def-key.tsv` rows 2–12, `table3-param-info.tsv` rows 2–4, `table3-declkw-program.tsv` all rows, `all.tsv` rows 8347 and 15296 and accepted declarator-key rows joined to their read owners.)
+
+| Existing fact | Part 1 decision |
+|---|---|
+| JS write census `walk`, `schema`, `refusals`, `alias_cert` | **Call through a narrow core query.** Use the unfiltered owner inventory and reuse `alias_cert`’s uniqueness check for the exact Def token. `schema` pins the grammar, `walk` records binders and writes including nested ones, and `refusals` supplies implicit effects. The census lacks the Part 1 formal-child, statement-list and read-order verdicts. |
+| `js_binding*.rs` | **No separate adapter call.** `js_ts_site_declaration` can resolve a nearest explicit declaration and decline uncertain scopes. It cannot certify the Part 1 Def form or owner-wide uniqueness and stability. |
+| `js_scope_bindings.rs` | **No direct call.** Its name sets support the existing scope and refusal helpers. A set loses declaration bytes, multiplicity and initializer identity. |
+| `BindingFacts` | **No adapter call.** It supplies reaching-def scope relations and has implicit and flat fallback identities. It cannot certify this syntax subset or completeness of the owner inventory. |
+
+Check `bindings::inventory` against the core census for Part 1, with the core result required for credit. Keep the adapter’s read, scope and ordering checks. Reprice any inventory disagreements against `all.tsv` before widening.
+
+| Review evidence | Disposition and control |
+|---|---|
+| **OBSERVED** R1 identifier default | `bindEach` already returns `UnsupportedOrigin`. Keep the identifier-default row beside a typed plain formal. (`all.tsv` row 3273, `RECONCILE.md` binder row.) |
+| **CONSTRUCTED** R2 type-query anchor and R3 JSX closing anchor | The cited `tracing.ts` and `AppSidebar.tsx` shapes have zero candidate rows at those occurrences. Pin known limits beside value-level `typeof` and a runtime member receiver. The shared anchor gate supplies the result. (`RECONCILE.md` tracing and sidebar rows.) |
+| **CONSTRUCTED** R3 `readonly` parameter property and commented dotted namespace | The Directus occurrence has zero candidate rows. The namespace citation is in TypeScript `tests`, outside the measured `src` frame. Pin known limits beside a plain constructor formal and an unrelated namespace. Use the existing origin and scope gates. (`RECONCILE.md` Directus row and corpus scope, `078-…/last.md` item 3.) |
+
+**Seed limit and activation gate.** R3’s **CONSTRUCTED** clean sibling initializer is `known_limit_line_seed_selects_clean_declarator`, with a control seeded at the value actually stored in the selected Def. The published companion bucket is 1,404 of 31,783 rows (4.4%). Correcting the bare-arrow classification gives 942 of 30,077 declarator rows (3.1%), including eight candidate rows across two multi-declarator statements. All 30 hand-read samples resolve to the recorded binding. That observation establishes binding identity only. Before a finding can rely on the receipt, the walk must independently bind the authorized source to the exact formal input or initializer value, certify any coalesced transfer on the same path, and deliver it to a verified occurrence on an admitted finding key. Lane 8 owns that evidence under [taint parity #851](https://github.com/shoedog/prism/issues/851). (`table4b-declarator-defs.tsv` rows 2–4, `table4c-declarator-defs-by-companion-init.tsv` rows 3, 14–15, `all.tsv` accepted declarator-key rows, `labels.md` Task C rows 1–30.)
+
+**C. Receipt boundary.** `StableWitness` is visible as `pub(super)` with private fields. Only `js_proof::prove` mints it in production. That privacy is the minting guarantee. The fingerprint detects accidental mismatches in parse, owner text and endpoint metadata. A witness copied or altered by code inside the crate is outside the contract. Add no fingerprint fields for the **CONSTRUCTED** R3 `edge.from.function_start_line` copy. Keep `prove`’s source-owner check. The **CONSTRUCTED** R3 reached-versus-operand case needs code because `Occurrence::verifies` checks the operand relationship itself. Require `reached == operand` for this receipt and keep the intact sibling receipt as the control.
+
+**Deferred prices**
+
+- **Native points.** All 49,327 zero-width candidates (32.8%) are refused, including 43,289 whose recovered kind is `statement_block` or `switch_case`. The raw rows give 6,992 reads with only zero-width candidates and 12,203 with a zero-width candidate and no accept. They do not reproduce the brief’s 12,175 as “only candidate.” Recovery requires producer-supplied read bytes or an independently proved unique runtime occurrence. (`all.tsv` rows filtered by `to_width=0`, grouped by `to_kind` and by `file,read_bytes`, `table3-to-zero-width.tsv` row 2.)
+- **Defaults.** `UnsupportedOrigin` totals 19,136 across origin forms. Defaulted formals are one subset, including the observed `bindEach` row. Admission requires a path-specific proof of whether the incoming argument or default supplies the value. (`table1-verdicts.tsv` row `UnsupportedOrigin`, `all.tsv` row 3273.)
+
+**RED first. Code and test rows**
+
+| Test rows and controls | File and function |
+|---|---|
+| `js_anchor_positions_match_census` has a positive per key and paired controls for unlisted fields, declaration/type/closing positions, off-token points and wrong physical lines. | `js_proof/bindings.rs::destination` applies the closed anchor gate. `certificate.rs` and `certificate/js.rs` share the runtime-context check with receipt verification. |
+| `js_def_positions_match_census` has a positive per formal key and declaration parent, with default, modifier, pattern, missing initializer, for-head and program/export controls. | `js_proof/bindings.rs::origin` applies the closed Def tables. `js_proof.rs::prove` checks the exact owner. |
+| `js_origin_agrees_with_write_census` pairs a unique exact Def with duplicate, nested-write, implicit-effect and unclassified-target refusals. Retain the scope and order refusal controls. | `src/ast/js_write_census/{walk,refusals,alias_cert}.rs` and the `ParsedFile` boundary expose the narrow query. `bindings.rs::inventory` requires agreement before `order.rs::stable_local`. |
+| `js_stable_receipt_requires_whole_operand` rejects a reached descendant and accepts an intact sibling receipt. Retain foreign-parse and physical-line controls and the source-owner mint refusal beside its valid edge. | `evidence.rs::Occurrence::verifies` enforces exact operand identity for `JsStableLocal`. |
+| `known_limit_line_seed_selects_clean_declarator` pairs separate-binding and exact-source controls. The activation row requires the clean sibling to receive no credit through normal finding assembly. | `tests/js_proof_rows.rs` pins the local claim. `DESIGN.md` §5.2 and the S2-JS activation gate require #851’s walk evidence before consumption. |
 
 **Census input contract (condition (a) of notice 33.1).** Receipts the census can receive today: none
 from an adapter, every decision is Pending. Operand kinds are those of `READ_KINDS`.
