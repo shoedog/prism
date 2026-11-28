@@ -35,6 +35,8 @@ pub(super) fn import_attribute_edge(parent: Node<'_>) -> bool {
 
 pub(super) fn erased_edge(parent: Node<'_>, child: Node<'_>) -> bool {
     match parent.kind() {
+        // A closing tag's name is not evaluated.
+        "jsx_closing_element" => true,
         "ambient_declaration"
         | "interface_declaration"
         | "object_type"

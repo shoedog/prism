@@ -106,8 +106,11 @@ fn formal_origins_across_callable_forms() {
         (Language::JavaScript, "const f = function(x){ audit(x); };"),
         (Language::JavaScript, "const f = x => audit(x);"),
         (Language::JavaScript, "const f = (x) => { audit(x); };"),
-        (Language::JavaScript, "class K { m(x){ audit(x); } }"),
-        (Language::JavaScript, "function* f(x){ audit(x); }"),
+        (
+            Language::TypeScript,
+            "class K { m(x: string){ audit(x); } }",
+        ),
+        (Language::TypeScript, "function* f(x: string){ audit(x); }"),
         (
             Language::JavaScript,
             "async function f(x){ audit(await x); audit(x); }",
@@ -128,13 +131,23 @@ fn formal_origins_across_callable_forms() {
         let read = *xs.last().unwrap();
         assert_proved(&parsed, xs[0], read);
     }
+    // A bare JS formal of a method or generator has no census row (`FORMAL_DEF_POSITIONS`).
     let refused = [
-        "function f(x?: string){ audit(x); }",
-        "class K { constructor(private x: string){ audit(x); } }",
-        "function f(x: string = 'd'){ audit(x); }",
+        (Language::JavaScript, "class K { m(x){ audit(x); } }"),
+        (Language::JavaScript, "function* f(x){ audit(x); }"),
+        (Language::TypeScript, "function* f(x){ audit(x); }"),
+        (Language::TypeScript, "function f(x?: string){ audit(x); }"),
+        (
+            Language::TypeScript,
+            "class K { constructor(private x: string){ audit(x); } }",
+        ),
+        (
+            Language::TypeScript,
+            "function f(x: string = 'd'){ audit(x); }",
+        ),
     ];
-    for source in refused {
-        let parsed = parse(source, Language::TypeScript);
+    for (language, source) in refused {
+        let parsed = parse(source, language);
         let xs = identifiers(&parsed, "x");
         let from = tokens_named(&parsed, "x")[0];
         let read = *xs.last().unwrap();
@@ -200,10 +213,6 @@ fn immutable_js_ts_tsx() {
         (
             Language::JavaScript,
             "function f(i,res){ const x=i.v; res.send(x); }",
-        ),
-        (
-            Language::JavaScript,
-            "function f(i,res){ let x=i.v; res.send(x); }",
         ),
         (
             Language::JavaScript,

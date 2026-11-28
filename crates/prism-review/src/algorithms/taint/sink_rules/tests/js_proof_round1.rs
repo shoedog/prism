@@ -69,11 +69,17 @@ fn shorthand_arguments_is_a_mapped_arguments_mention() {
 }
 
 #[test]
-fn program_level_var_is_not_a_slot_but_const_and_let_are() {
+fn program_level_declarators_are_not_credited_and_callable_var_is() {
     let js = Language::JavaScript;
-    refused(js, "var x=source();\naudit(x);\n", R::UnsupportedOrigin);
-    proved(js, "const x=source();\naudit(x);\n");
-    proved(js, "let x=source();\naudit(x);\n");
+    // `DECLARATOR_DEF_POSITIONS` has no program owner (round 2 credited program const/let; the
+    // census-fixed list withdraws that, a price of zero accepted census rows).
+    for source in [
+        "var x=source();\naudit(x);\n",
+        "const x=source();\naudit(x);\n",
+        "let x=source();\naudit(x);\n",
+    ] {
+        refused(js, source, R::UnsupportedOrigin);
+    }
     // A `var` inside a callable is function scoped: not a global property.
     proved(js, "function f(){ var x=source(); audit(x); }");
 }

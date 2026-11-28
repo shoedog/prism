@@ -215,6 +215,7 @@ impl<'a, 'p> Occurrence<'a, 'p> {
             && parsed.node_text(&destination) == spelling
             && destination_owner(parsed, destination) == self.owner
             && witness.reached() == span(self.reached)
+            && witness.reached() == span(self.bound.operand)
             && witness.destination() == span(destination)
             && witness.declaration() == (edge.from.start_byte, edge.from.end_byte)
     }

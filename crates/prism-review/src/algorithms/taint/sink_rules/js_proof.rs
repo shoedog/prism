@@ -13,6 +13,10 @@
 //! closed tables); later parts turn refusals into proofs one family at a time.
 
 mod bindings;
+#[cfg(test)]
+pub(super) use bindings::{
+    field_of, FormalShape, ANCHOR_POSITIONS, DECLARATOR_DEF_POSITIONS, FORMAL_DEF_POSITIONS,
+};
 mod order;
 
 use super::certificate::{self, Reason};
@@ -364,14 +368,18 @@ pub(super) fn prove<'a, 'p>(
         return Err(ProofRefusal::EdgeMismatch);
     }
     let destination = bindings::destination(parsed, &edge.to)?;
+    if parsed.node_text(&destination) != name {
+        return Err(ProofRefusal::EdgeMismatch);
+    }
     if callable_owner(parsed, destination) != owner {
         return Err(ProofRefusal::WrongOwner);
     }
 
     let inventory = bindings::inventory(parsed, owner, name, uses_arguments)?;
     let origin = bindings::origin(&inventory, token)?;
-    order::stable_local(&inventory, &origin, read)?;
-    order::stable_local(&inventory, &origin, destination)?;
+    bindings::agree_with_census(parsed, owner, name, token)?;
+    order::stable_local(&inventory, &origin, read, true)?;
+    order::stable_local(&inventory, &origin, destination, false)?;
     if guards.cleansed_or_safe {
         return Err(ProofRefusal::CleansedOrSafe);
     }

@@ -55,6 +55,7 @@ pub mod framework_entries;
 pub mod frameworks;
 #[path = "ast/js_write_census.rs"]
 pub(crate) mod js_write_census;
+pub use js_write_census::unique_def::UniqueDefRefusal;
 pub mod languages;
 pub mod process_usage;
 pub mod profile;

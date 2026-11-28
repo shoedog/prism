@@ -90,6 +90,89 @@ pub(super) const READ_POSITIONS: &[(&str, Option<&str>)] = &[
     ("public_field_definition", Some("value")),
 ];
 
+/// The destination positions the census observed (`table2-anchor-key.tsv` rows 2 to 20): the field
+/// the identifier holds in its parent (`None`: an unnamed child) and the parent's kind. Nothing else
+/// anchors a stable-local edge; a located destination outside this table is `UnclassifiedOccurrence`.
+pub(in crate::algorithms::taint::sink_rules) const ANCHOR_POSITIONS: &[(Option<&str>, &str)] = &[
+    (None, "arguments"),
+    (Some("right"), "assignment_expression"),
+    (Some("object"), "member_expression"),
+    (Some("left"), "binary_expression"),
+    (None, "parenthesized_expression"),
+    (Some("condition"), "ternary_expression"),
+    (Some("argument"), "unary_expression"),
+    (None, "template_substitution"),
+    (Some("right"), "binary_expression"),
+    (None, "array"),
+    (Some("value"), "pair"),
+    (Some("object"), "subscript_expression"),
+    (Some("consequence"), "ternary_expression"),
+    (None, "spread_element"),
+    (Some("index"), "subscript_expression"),
+    (None, "as_expression"),
+    (Some("function"), "call_expression"),
+    (None, "non_null_expression"),
+    (None, "jsx_expression"),
+];
+
+/// How a formal sits under its callable: `Wrapped` (a `required_parameter` in `formal_parameters`),
+/// `Bare` (an identifier directly in `formal_parameters`) or `ArrowParameter` (`x => ..`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::algorithms::taint::sink_rules) enum FormalShape {
+    Wrapped,
+    Bare,
+    ArrowParameter,
+}
+
+/// The formal Def positions the census observed (`table3-def-key.tsv` rows 3 to 12): shape and the
+/// exact callable kind that owns the formal.
+pub(in crate::algorithms::taint::sink_rules) const FORMAL_DEF_POSITIONS: &[(FormalShape, &str)] = &[
+    (FormalShape::Wrapped, "function_declaration"),
+    (FormalShape::Wrapped, "arrow_function"),
+    (FormalShape::Wrapped, "method_definition"),
+    (FormalShape::ArrowParameter, "arrow_function"),
+    (FormalShape::Bare, "function_expression"),
+    (FormalShape::Wrapped, "function_expression"),
+    (FormalShape::Bare, "function_declaration"),
+    (FormalShape::Bare, "arrow_function"),
+    (FormalShape::Wrapped, "generator_function"),
+    (FormalShape::Wrapped, "generator_function_declaration"),
+];
+
+/// Owners whose wrapped formal must carry a type annotation (every accepted census row does).
+const GENERATOR_OWNERS: &[&str] = &["generator_function", "generator_function_declaration"];
+
+/// The declarator Def positions the census observed: the declaring keyword and the callable kind
+/// that owns the statement block (`table3-declkw-program.tsv`, joined to the owners of the accepted
+/// declarators). An initialised `let`, a declarator of a generator or of the program, and a method
+/// `var` have no observed row and are refused.
+pub(in crate::algorithms::taint::sink_rules) const DECLARATOR_DEF_POSITIONS: &[(&str, &str)] = &[
+    ("const", "function_declaration"),
+    ("const", "arrow_function"),
+    ("const", "method_definition"),
+    ("const", "function_expression"),
+    ("var", "function_declaration"),
+    ("var", "function_expression"),
+    ("var", "arrow_function"),
+];
+
+/// The field a node holds in its parent, `None` for an unnamed child.
+pub(in crate::algorithms::taint::sink_rules) fn field_of(node: Node<'_>) -> Option<&'static str> {
+    let parent = node.parent()?;
+    let mut cursor = parent.walk();
+    if !cursor.goto_first_child() {
+        return None;
+    }
+    loop {
+        if cursor.node() == node {
+            return cursor.field_name();
+        }
+        if !cursor.goto_next_sibling() {
+            return None;
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Declared {
     /// A plain identifier formal of a callable (JS formal, single arrow parameter, TS plain
@@ -148,12 +231,16 @@ fn field_is(parent: Node<'_>, field: &str, child: Node<'_>) -> bool {
     parent.child_by_field_name(field) == Some(child)
 }
 
+/// A wrapped formal admits exactly one identifier pattern, an optional annotation and comments:
+/// any other child, named (a default value, a decorator, `public`) or anonymous (`readonly`, a
+/// `?`), is a modifier or a store.
 fn plain_typed_parameter(parameter: Node<'_>) -> bool {
     let mut cursor = parameter.walk();
-    let mut named = parameter.named_children(&mut cursor);
-    // A default (`= clean`) is a store at entry and, with an identifier, a second named child.
-    parameter.child_by_field_name("value").is_none()
-        && named.all(|child| matches!(child.kind(), "identifier" | "type_annotation" | "comment"))
+    let children: Vec<_> = parameter.children(&mut cursor).collect();
+    children
+        .iter()
+        .all(|child| matches!(child.kind(), "identifier" | "type_annotation" | "comment"))
+        && children.iter().filter(|c| c.kind() == "identifier").count() == 1
 }
 
 /// Declarations are recognised by their direct parent edge.
@@ -374,12 +461,17 @@ pub(super) fn destination<'a>(
             to.end_byte <= to.start_byte || node.byte_range() == (to.start_byte..to.end_byte)
         })
         .ok_or(ProofRefusal::EdgeMismatch)?;
-    // A type position names no runtime read, and the bytes must sit on the nominated line.
+    // The bytes must sit on the nominated line; then the shared runtime-context check (type
+    // positions, closing tags); then the census's anchor keys and nothing else.
+    if line(node) != to.line {
+        return Err(ProofRefusal::EdgeMismatch);
+    }
     if certificate::erased_context(parsed, node) {
         return Err(ProofRefusal::ErasedContext);
     }
-    if line(node) != to.line {
-        return Err(ProofRefusal::EdgeMismatch);
+    let parent = node.parent().ok_or(ProofRefusal::EdgeMismatch)?;
+    if !ANCHOR_POSITIONS.contains(&(field_of(node), parent.kind())) {
+        return Err(ProofRefusal::UnclassifiedOccurrence);
     }
     Ok(node)
 }
@@ -390,6 +482,19 @@ const NAMESPACES: &[&str] = &["internal_module", "module"];
 
 pub(super) fn in_namespace(node: Node<'_>) -> bool {
     ancestors(node).any(|ancestor| NAMESPACES.contains(&ancestor.kind()))
+}
+
+/// The write census must agree: the Def token is the sole declaration of the spelling in the
+/// owner's whole subtree. A disagreement is an ambiguous declaration.
+pub(super) fn agree_with_census(
+    parsed: &ParsedFile,
+    owner: Node<'_>,
+    name: &str,
+    token: Node<'_>,
+) -> Result<(), ProofRefusal> {
+    parsed
+        .js_unique_def(&owner, name, token.byte_range())
+        .map_err(|_| ProofRefusal::AmbiguousDeclaration)
 }
 
 /// Resolve the source token to the one supported declaration of its spelling in the owner.
@@ -408,6 +513,27 @@ pub(super) fn origin<'a>(
                 .find(|node| !matches!(node.kind(), "formal_parameters" | "required_parameter"))
                 .filter(|&node| node == inventory.owner())
                 .ok_or(ProofRefusal::WrongOwner)?;
+            // The census's formal keys only (`FORMAL_DEF_POSITIONS`); a wrapped formal of a
+            // generator must carry its annotation, as every accepted census row does.
+            let parent = token.parent().ok_or(ProofRefusal::UnsupportedOrigin)?;
+            let shape = match parent.kind() {
+                "formal_parameters" => FormalShape::Bare,
+                "arrow_function" => FormalShape::ArrowParameter,
+                _ => FormalShape::Wrapped,
+            };
+            let annotated = {
+                let mut cursor = parent.walk();
+                let found = parent
+                    .children(&mut cursor)
+                    .any(|child| child.kind() == "type_annotation");
+                found
+            };
+            let generator = GENERATOR_OWNERS.contains(&callable.kind());
+            if !FORMAL_DEF_POSITIONS.contains(&(shape, callable.kind()))
+                || (generator && shape == FormalShape::Wrapped && !annotated)
+            {
+                return Err(ProofRefusal::UnsupportedOrigin);
+            }
             OriginKind::Formal { callable }
         }
         Class::Declaration(Declared::Declarator) => {
@@ -420,22 +546,20 @@ pub(super) fn origin<'a>(
                 .ok_or(ProofRefusal::UnsupportedOrigin)?;
             let list = declaration
                 .parent()
-                .filter(|node| matches!(node.kind(), "statement_block" | "program"))
+                .filter(|node| node.kind() == "statement_block")
                 .ok_or(ProofRefusal::UnsupportedOrigin)?;
             if declarator.child_by_field_name("value").is_none() {
                 return Err(ProofRefusal::UnsupportedOrigin);
             }
+            // The census's (keyword, owner) pairs only (`DECLARATOR_DEF_POSITIONS`): a program
+            // owner is not among them, so no program-scoped `var` (a global-object property)
+            // and no program-level binding is ever credited.
+            let keyword = declaration.child(0).map_or("", |token| token.kind());
+            let owner = inventory.owner();
+            if !DECLARATOR_DEF_POSITIONS.contains(&(keyword, owner.kind())) {
+                return Err(ProofRefusal::UnsupportedOrigin);
+            }
             if declaration.kind() == "variable_declaration" {
-                let owner = inventory.owner();
-                // A `var` scoped to the program, however deep in blocks it sits, is a property
-                // of the global object, which writes that spell no identifier
-                // (`globalThis.x = ..`) can replace. Only a static block bounds the scope.
-                let bounded = ancestors(declarator)
-                    .take_while(|node| *node != owner)
-                    .any(|node| node.kind() == "class_static_block");
-                if owner.kind() == "program" && !bounded {
-                    return Err(ProofRefusal::UnsupportedOrigin);
-                }
                 // One slot shared by every iteration: a deferred reader sees a later store.
                 let looped = ancestors(declarator)
                     .take_while(|node| *node != owner)

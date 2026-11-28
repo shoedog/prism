@@ -48,11 +48,19 @@ fn a_var_scoped_to_the_program_is_refused_however_it_nests() {
         js,
         "const f = () => { if (c) { var x=source(); audit(x); } };",
     );
-    proved(js, "class C { static { var x=source(); audit(x); } }");
-    // Block-scoped declarations are not properties of the global object.
+    // A static block's var is scoped to the block, but its owner is the program (no list entry).
+    refused(
+        js,
+        "class C { static { var x=source(); audit(x); } }",
+        R::UnsupportedOrigin,
+    );
+    // Block-scoped declarations of the program are not credited either.
     for kind in ["let", "const"] {
-        proved(js, &format!("{{ {kind} x=source(); audit(x); }}"));
-        proved(js, &format!("if (c) {{ {kind} x=source(); audit(x); }}"));
+        refused(
+            js,
+            &format!("{{ {kind} x=source(); audit(x); }}"),
+            R::UnsupportedOrigin,
+        );
     }
 }
 
@@ -74,12 +82,12 @@ fn namespaces_and_modules_scope_their_names() {
     // A read or an origin inside a namespace body.
     refused(
         ts,
-        "const x=source(); namespace N { exec(x); }",
+        "function f(){ const x=source(); namespace N { exec(x); } }",
         R::NamespaceScope,
     );
     refused(
         ts,
-        "const x=source(); module N { exec(x); }",
+        "function f(){ const x=source(); module N { exec(x); } }",
         R::NamespaceScope,
     );
     refused(
@@ -93,7 +101,10 @@ fn namespaces_and_modules_scope_their_names() {
         R::NamespaceScope,
     );
     // A namespace elsewhere with another spelling does not matter.
-    proved(ts, "const x=source(); audit(x); namespace B { other(); }");
+    proved(
+        ts,
+        "function f(){ const x=source(); audit(x); } namespace B { other(); }",
+    );
 }
 
 #[test]

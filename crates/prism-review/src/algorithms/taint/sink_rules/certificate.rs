@@ -122,10 +122,11 @@ pub(super) fn certify(
 /// Whether a node sits in a type-only (erased) context of a TS/TSX file, or in a declaration
 /// file: such a token is never a runtime read.
 pub(super) fn erased_context(parsed: &ParsedFile, node: Node<'_>) -> bool {
-    if !matches!(parsed.language, Language::TypeScript | Language::Tsx) {
+    if !parsed.language.is_js_family() {
         return false;
     }
-    js::declaration_file(&parsed.path)
+    (matches!(parsed.language, Language::TypeScript | Language::Tsx)
+        && js::declaration_file(&parsed.path))
         || ancestors(node)
             .zip(ancestors(node).skip(1))
             .any(|(child, parent)| js::erased_edge(parent, child))

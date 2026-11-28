@@ -15,11 +15,13 @@ pub(super) fn stable_local<'a>(
     inventory: &Inventory<'a>,
     origin: &Origin<'a>,
     read: Node<'a>,
+    claimed: bool,
 ) -> Result<(), ProofRefusal> {
     if in_namespace(read) {
         return Err(ProofRefusal::NamespaceScope);
     }
-    if inventory.class_of(read) != Some(Class::Read) {
+    // The claimed read must be a listed read; the destination is gated by `ANCHOR_POSITIONS`.
+    if claimed && inventory.class_of(read) != Some(Class::Read) {
         return Err(ProofRefusal::UnclassifiedOccurrence);
     }
     deferred_free(inventory, origin, read)?;

@@ -161,6 +161,27 @@ fn other_bindings<'a>(
         .filter(move |s| s.path.base == name && s.path.comps.is_empty() && s.target_start != skip)
 }
 
+/// The one declaration of `name` among the census `sites`, when no other site binds, writes or declares the
+/// spelling as a whole: the uniqueness predicate of the alias target, shared with the JS stable-local
+/// adapter's census agreement (`unique_def`). `skip` is the start byte of a site that does not count (the
+/// alias declarator itself; `usize::MAX` for none). The refusal is the alias target's own.
+pub(crate) fn sole_declaration<'a>(
+    sites: &'a [Site],
+    name: &'a str,
+    skip: usize,
+) -> Result<&'a Site, Reason> {
+    let bindings = || other_bindings(sites, name, skip);
+    if bindings().any(|s| s.form != Form::Declare) {
+        return Err(Reason::TargetRebound);
+    }
+    let mut decls = bindings();
+    match (decls.next(), decls.next()) {
+        (Some(decl), None) => Ok(decl),
+        (None, _) => Err(Reason::TargetUnresolved),
+        _ => Err(Reason::TargetRedeclared),
+    }
+}
+
 fn judge(
     parsed: &ParsedFile,
     owner: Node<'_>,
@@ -245,16 +266,9 @@ fn refusal(
     if bindings(u).next().is_some() {
         return Some(Reason::AliasRedeclared);
     }
-    if bindings(o).any(|s| s.form != Form::Declare) {
-        return Some(Reason::TargetRebound);
-    }
-    let mut decls = bindings(o);
-    let (Some(decl), None) = (decls.next(), decls.next()) else {
-        return Some(if bindings(o).next().is_none() {
-            Reason::TargetUnresolved
-        } else {
-            Reason::TargetRedeclared
-        });
+    let decl = match sole_declaration(sites, o, site.target_start) {
+        Ok(decl) => decl,
+        Err(reason) => return Some(reason),
     };
     cand.target_start = Some(decl.target_start);
     let dr = decl.region;
