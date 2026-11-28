@@ -72,7 +72,7 @@ def notes(summary, decision, diagnostics, waivers, wrappers):
         if (step["claim_scope"] == "control" or spec.get("identity_control")
                 or spec.get("absence") or spec.get("allow_empty")):
             controls.append(f"- {ident} {status.replace('_', ' ')}, scope {step['claim_scope']}. "
-                            f"Expected {item(step['expect'])}. Observed {item(control_metrics(kind, metrics))}.")
+                            f"Expected {item(step['expect'])}. Observed {item(control_metrics(kind, metrics, step['expect']))}.")
         if kind == "review-diff" and "population" in metrics:
             review_population(ident, metrics, populations, limits)
         elif kind.startswith("oracle ") and "denominators" in metrics:
@@ -86,12 +86,25 @@ def notes(summary, decision, diagnostics, waivers, wrappers):
     return areas
 
 
-def control_metrics(kind, metrics):
+def observed_path(metrics, path):
+    value = metrics
+    for part in path.split("."):
+        if not isinstance(value, dict) or part not in value:
+            return "unavailable"
+        value = value[part]
+    return value
+
+
+def control_metrics(kind, metrics, expect):
+    """The observed values of a control: the kind's summary plus every path its expectations name."""
     if kind == "review-diff":
-        return {key: metrics[key] for key in ("selected", "ok", "distinct_diffs") if key in metrics}
-    if kind.startswith("oracle "):
-        return {"coverage_checks": metrics.get("coverage_checks", [])}
-    return metrics
+        shown = {key: metrics[key] for key in ("selected", "ok", "distinct_diffs") if key in metrics}
+    elif kind.startswith("oracle "):
+        shown = {"coverage_checks": metrics.get("coverage_checks", [])}
+    else:
+        return metrics
+    shown.update({path: observed_path(metrics, path) for path in expect})
+    return shown
 
 
 def review_population(ident, metrics, lines, limits):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from datetime import datetime, timezone
+import errno
 import fcntl
 import gzip
 import hashlib
@@ -156,6 +157,15 @@ def executable_hash(path):
 def recheck_binary(path, expected):
     if executable_hash(path) != expected:
         raise OSError("executable changed during measurement")
+
+
+# lstat errors that mean "no helper beside this guard" (Path.is_file ignores the same three).
+HELPER_ABSENT_ERRNOS = (errno.ENOENT, errno.ENOTDIR, errno.ELOOP)
+
+
+def command_succeeded(command):
+    """True for a recorded command that `outcome` accepts: a valid child status and exit 0."""
+    return outcome(command) == 0
 
 
 def quiet_helper_hash(guard):

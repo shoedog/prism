@@ -8,7 +8,7 @@ import io
 from pathlib import Path
 import stat
 
-from . import gate_classifier, gate_expect, gate_file, gate_review, inputs, receipt
+from . import gate_classifier, gate_expect, gate_file, gate_review, inputs, receipt, run
 from .edges import canonical
 from .gate_decision import digest
 from .gate_oracle import read_oracle
@@ -241,7 +241,7 @@ class Execution:
                 return {"commands": len(bound[1]["commands"])}
             if path.is_file():
                 partial = read_object(path)
-                return {"commands": sum(command["exit"] == 0 for command in partial["commands"]),
+                return {"commands": sum(run.command_succeeded(command) for command in partial["commands"]),
                         "corpus_input_sha256": partial["corpus"]["input_sha256"]}
         if kind == "diff-stats" and "stats" in context:
             directory.mkdir(exist_ok=True)

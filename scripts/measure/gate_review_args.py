@@ -112,7 +112,7 @@ def effective(args):
             raise ValueError(f"review option value outside the gate grammar: {name} {value!r}")
     chosen = single.get("--algorithm", ())
     if not chosen:
-        raise ValueError("review step needs --algorithm (the product requires one)")
+        raise ValueError("review step needs --algorithm (the gate requires an explicit algorithm list)")
     if "--min-confidence" in single and not FINDING.intersection(chosen):
         raise ValueError("confidence floor has no effect on traversal-only algorithms")
     return (chosen, single.get("--resolution"), single.get("--min-confidence"),

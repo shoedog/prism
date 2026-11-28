@@ -249,3 +249,34 @@ class GateDecisionTests(GateWorkbench):
         pin = digest(canonical(self.projection(plan)))
         self.gate(plan, pin=pin, expected=2)
         self.assertIn("changed", self.report() + self.diagnostic)
+
+    def test_helper_digest_follows_run_py_for_every_absent_class_layout(self):
+        """S5 fold 5 (h): ENOENT, ENOTDIR and ELOOP are all an absent helper, as in run.quiet_helper_hash."""
+        require_gate("gate_decision")
+        from measure import gate_decision, run
+
+        def layout(label):
+            guard = self.work / f"h-{label}" / "bin" / "guard"
+            guard.parent.mkdir(parents=True)
+            shutil.copy2(self.guard, guard)
+            return guard, guard.parent.parent / "hostquiet"
+
+        absent, _ = layout("absent")
+        notdir, hostquiet = layout("notdir")
+        hostquiet.write_text("a file where the directory should be")
+        loop, hostquiet = layout("loop")
+        hostquiet.symlink_to(hostquiet.name)
+        for label, guard in (("absent", absent), ("notdir", notdir), ("loop", loop)):
+            with self.subTest(label=label):
+                self.assertIsNone(run.quiet_helper_hash(guard))
+                self.assertIsNone(gate_decision.helper_digest(guard))
+        # Controls: a regular helper has the same digest in both; a pipe still refuses in the gate.
+        regular, hostquiet = layout("regular")
+        hostquiet.mkdir()
+        (hostquiet / "host_quiet.py").write_text("# helper")
+        self.assertEqual(gate_decision.helper_digest(regular), run.quiet_helper_hash(regular))
+        pipe, hostquiet = layout("pipe")
+        hostquiet.mkdir()
+        os.mkfifo(hostquiet / "host_quiet.py")
+        with self.assertRaises(ValueError):
+            gate_decision.helper_digest(pipe)

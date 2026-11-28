@@ -678,3 +678,28 @@ class GateReviewTests(GateFixture, ReviewFixture):
                 self.gate_review(self.review_plan(), 75 if transient else 2)
                 self.assertEqual(self.result()["result"], "host_quiet" if transient else "refused")
                 self.assertEqual(self.quiet_helper.read_bytes() == b"# fixture helper\n", transient)
+
+    def test_review_control_report_shows_observed_values_beside_expectations(self):
+        """S5 fold 5 (g): a control's Observed side carries the values its expectations name."""
+        require_gate("gate_credit")
+        self.make_population()
+        plan = self.same_binary([], [], review_args="--algorithm taint")
+        plan["steps"][0]["identity_control"] = True
+        plan["steps"][0]["expect"]["payload_changes"] = 0
+        self.next_output("control-observed")
+        self.gate_review(plan)
+        observed = section(self.report(), "Controls").split("Observed")[1]
+        self.assertIn('"presence_changes":0', observed)
+        self.assertIn('"payload_changes":0', observed)
+
+    def test_control_metrics_render_observed_paths_and_mark_missing_ones(self):
+        """S5 fold 5 (g): oracle controls show their expected denominators; absent values say unavailable."""
+        from measure import report
+
+        shown = report.control_metrics("oracle ts-edges", {"denominators": {"wrong": 1}, "coverage_checks": []},
+                                       {"denominators.wrong": {"min": 1}})
+        self.assertEqual(shown["denominators.wrong"], 1)
+        self.assertEqual(shown["coverage_checks"], [])
+        missing = report.control_metrics("review-diff", {}, {"presence_changes": 0, "ok": {"min": 1}})
+        self.assertEqual(missing["presence_changes"], "unavailable")
+        self.assertEqual(missing["ok"], "unavailable")

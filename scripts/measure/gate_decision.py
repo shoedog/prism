@@ -134,8 +134,10 @@ def helper_digest(guard):
     helper = quiet_helper(guard)
     try:
         helper.lstat()
-    except FileNotFoundError:
-        return None
+    except OSError as error:
+        if error.errno in run.HELPER_ABSENT_ERRNOS:
+            return None
+        raise
     return digest(gate_file.regular(helper))
 
 

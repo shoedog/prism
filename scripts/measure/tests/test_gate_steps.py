@@ -510,3 +510,22 @@ def classify(change, context):
         save_json(registered / "receipt.json", record)
         self.next_output("undeclared-artifact")
         self.assert_refused_before_launch(self.reuse(plan, "base", registered), pin=pin)
+
+    def test_failed_run_counts_only_commands_that_run_py_would_accept(self):
+        """S5 fold 5 (f): a wrapper exit 0 without a valid guard status is no successful command."""
+        require_gate("gate_steps")
+        cases = (("no-status", {"dfg-stats": (0, None)}, 0),
+                 ("second-command-no-status", {"call-stats": (0, None)}, 1))
+        for label, responses, counted in cases:
+            with self.subTest(label=label):
+                self.make_guard(responses)
+                self.next_output(label)
+                plan = self.plan([self.run_step()], base=self.fake)
+                self.gate(plan, expected=1, pin=self.pin(plan))
+                self.assertEqual(self.step("base")["metrics"]["commands"], counted)
+        # Control: a valid child status on every command counts all three.
+        self.make_guard()
+        self.next_output("control")
+        plan = self.plan([self.run_step()], base=self.fake)
+        self.gate(plan, pin=self.pin(plan))
+        self.assertEqual(self.step("base")["metrics"]["commands"], 3)
