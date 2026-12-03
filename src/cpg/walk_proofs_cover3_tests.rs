@@ -728,3 +728,14 @@ fn a_cached_dispatch_verdict_is_not_recomputed_for_the_same_hop() {
     );
     assert_eq!(cache.entries(), 1);
 }
+
+#[test]
+fn a_go_compound_assignment_or_a_jump_over_the_write_is_not_a_kill() {
+    let (case, from, root) = go_hop("t += \"x\"");
+    assert_eq!(
+        version(&case, from, root),
+        Verdict::Unknown("kill_not_straight_line")
+    );
+    let (case, from, root) = go_hop("if t == \"\" { goto L }\n\tt = \"fixed\"\nL:");
+    assert_ne!(version(&case, from, root), KILLED);
+}

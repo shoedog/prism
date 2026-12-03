@@ -141,3 +141,23 @@ fn constant_write_kills_only_the_earlier_root() {
         }
     });
 }
+
+#[test]
+fn a_compound_assignment_is_not_a_constant_kill() {
+    unknown_with_strict_control("t += \"!\";", "kill_not_straight_line");
+}
+
+#[test]
+fn a_short_circuited_assignment_is_not_a_kill() {
+    unknown_with_strict_control("flag && (t = \"fixed\");", "kill_not_straight_line");
+    unknown_with_strict_control("flag ? (t = \"fixed\") : 0;", "conditional_write");
+}
+
+#[test]
+fn a_plain_constant_assignment_still_kills() {
+    let (case, from, _to, root) = hop("t = \"fixed\";");
+    assert_eq!(
+        prove_version(&case.cpg, &case.view(), from, root),
+        Verdict::Refused(LossReason::NoMatchingSite, "intervening_write")
+    );
+}

@@ -337,3 +337,32 @@ fn dispatch_cache_uses_certified_target_and_slot() {
     assert!(!cache.contains(&key(0, cert.target.clone())));
     assert!(!cache.contains(&key(1, cert.caller.clone())));
 }
+
+/// Known limit L-go-methodset: the method-set proof reads one receiver spelling per interface
+/// method across the targets, so a pointer-receiver `Run` beside a value-receiver `Stop` is
+/// refused although both pointer types satisfy the interface. The control (every method on the
+/// value receiver, the d01 shape plus `Stop`) descends. A fix turns the first assertion red.
+#[test]
+fn known_limit_go_mixed_receiver_method_set_refuses() {
+    let source = |run_a: &str, run_b: &str| {
+        format!(
+            "package main\n\ntype Runner interface {{\n\tRun(c string)\n\tStop()\n}}\n\ntype A struct{{}}\ntype B struct{{}}\n\nfunc ({run_a}) Run(c string) {{\n\tsink(c)\n}}\n\nfunc ({run_b}) Run(c string) {{\n\tprintln(c)\n}}\n\nfunc (a A) Stop() {{}}\n\nfunc (b B) Stop() {{}}\n\nfunc use(r Runner) {{\n\tt := getInput()\n\tr.Run(t)\n}}\n\nfunc getInput() string {{ return \"\" }}\n"
+        )
+    };
+    let reached = |src: &str, arm: Option<&str>| {
+        let case = Case::new(Language::Go, "go", src);
+        let root = occurrence(&case.cpg, src.find("t := ").unwrap(), VarAccess::Def);
+        let sink = occurrence(&case.cpg, src.find("sink(c)").unwrap() + 5, VarAccess::Use);
+        case.walk(arm, root).frontier_by_root[&root].contains(&sink)
+    };
+    let value = source("a A", "b B");
+    assert!(
+        reached(&value, Some("iii")),
+        "control: value receivers descend"
+    );
+    let mixed = source("a *A", "b *B");
+    assert!(
+        !reached(&mixed, Some("iii")),
+        "pinned limit: pointer Run with value Stop refuses"
+    );
+}

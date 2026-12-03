@@ -13,6 +13,7 @@ use super::syntax::{
     CONDITIONALS, FUNCTIONS, IDENTS,
 };
 use super::Verdict;
+use crate::ast::ParsedFile;
 use crate::cpg::{CodePropertyGraph, CpgNode, LossReason, SameLineOrderView, VarAccess};
 
 /// Constructs that need a CFG or binding proof the lexical reading does not have.
@@ -176,6 +177,9 @@ pub(in crate::cpg) fn prove_version(
                         .any(|n| matches!(n.kind(), "interpolation" | "template_substitution"))
             });
             if killed || write.kind() == "delete_statement" {
+                if !replaces_on_every_path(parsed, function, *leaf, node) {
+                    return Verdict::Unknown("kill_not_straight_line");
+                }
                 return Verdict::Refused(LossReason::NoMatchingSite, "intervening_write");
             }
         }
@@ -184,4 +188,65 @@ pub(in crate::cpg) fn prove_version(
         return Verdict::VersionProved("single_local_version");
     }
     Verdict::Unknown("unbound_incoming_version")
+}
+
+/// Nodes a plain write statement may be made of, between the written name and the block that
+/// holds it. Anything else on that chain (a conditional, a loop, a short-circuit operand, a call,
+/// a handler) is not a straight-line replacement.
+const WRAPPERS: [&str; 20] = [
+    "statement_list",
+    "delete_statement",
+    "assignment",
+    "assignment_expression",
+    "assignment_statement",
+    "augmented_assignment",
+    "augmented_assignment_expression",
+    "expression_statement",
+    "lexical_declaration",
+    "variable_declaration",
+    "variable_declarator",
+    "short_var_declaration",
+    "var_declaration",
+    "var_spec",
+    "declaration",
+    "init_declarator",
+    "local_variable_declaration",
+    "expression_list",
+    "parenthesized_expression",
+    "pattern_list",
+];
+
+const BLOCKS: [&str; 3] = ["statement_block", "block", "compound_statement"];
+
+/// Positive certificate that the write at `leaf` replaces the variable's value on every path to
+/// `use_node`: the chain from the name to its block holds only `WRAPPERS`, every assignment on it
+/// is a plain `=` or `:=` (a compound `t += x` keeps the old value as an operand), the block
+/// holds the use, and the owner has no `goto` or label that could jump over the write.
+fn replaces_on_every_path(
+    parsed: &ParsedFile,
+    function: Node<'_>,
+    leaf: Node<'_>,
+    use_node: Node<'_>,
+) -> bool {
+    if own_nodes(function)
+        .iter()
+        .any(|n| matches!(n.kind(), "goto_statement" | "labeled_statement"))
+    {
+        return false;
+    }
+    for node in ancestors(Some(leaf)).skip(1) {
+        if BLOCKS.contains(&node.kind()) {
+            return covers(node, span(use_node));
+        }
+        if !WRAPPERS.contains(&node.kind()) {
+            return false;
+        }
+        let operator = node
+            .child_by_field_name("operator")
+            .and_then(|operator| txt(parsed, Some(operator)));
+        if operator.is_some_and(|operator| operator != "=" && operator != ":=") {
+            return false;
+        }
+    }
+    false
 }
