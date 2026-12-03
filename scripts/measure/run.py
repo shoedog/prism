@@ -159,7 +159,10 @@ def recheck_binary(path, expected):
         raise OSError("executable changed during measurement")
 
 
-# Absence of the quiet helper is exactly these errors (see test_helper_digest_follows_run_py_for_every_absent_class_layout).
+# The gate's own helper lookup treats exactly these errors as absence (see
+# test_helper_digest_follows_run_py_for_every_absent_class_layout). For any other lookup error the
+# standalone run follows the interpreter's Path.is_file(), which differs by Python version, while
+# the gate propagates the error.
 HELPER_ABSENT_ERRNOS = (errno.ENOENT, errno.ENOTDIR, errno.ELOOP)
 
 
