@@ -147,7 +147,7 @@ class World:
         return path
 
     def report(self, witnesses="all", precision="good", approved="a-credit", all_survivors=None, excluded=None,
-               outside=None):
+               outside=None, residuals_sha=None):
         """`approved`: the `--approved-population` value (None: the flag is absent); `all_survivors`: the
         all-survivors receipt path, or "good" for a passing one."""
         meta = json.loads((self.root / "adm" / "prepared.json").read_text())
@@ -172,6 +172,9 @@ class World:
             argv += ["--excluded-unreconciled", excluded]
         if outside:
             argv += ["--outside-frame-reconciliation", outside]
+            if residuals_sha is None:
+                residuals_sha = ad.digest((self.root / "adm" / "residuals.jsonl").read_bytes())
+            argv += ["--residuals-sha256", residuals_sha]
         return run_cli(argv)
 
 
@@ -1019,6 +1022,28 @@ class AdmissionTests(unittest.TestCase):
         self.assertIn("madeup.py", err)
         self.assertNotIn("I2: ADMITTED", out)
 
+    def test_the_residual_bytes_must_be_the_pinned_ones(self):
+        w, excluded, rows = self.outside_world()
+        good = w.precision()
+        recon = self.exclusion(w, rows, "outside.json")
+        res = w.root / "adm" / "residuals.jsonl"
+        pinned = ad.digest(res.read_bytes())
+        code, out, err = w.report(precision=good, approved="a-credit", excluded=excluded, outside=recon,
+                                  residuals_sha=pinned)
+        self.assertEqual((code, "I2: ADMITTED" in out), (0, True), (out, err))  # control
+        self.assertIn(f"residuals.jsonl sha256 {pinned} (pinned)", out)
+        # one outside owner replaced by a made-up one in both files, the count unchanged
+        res.write_text(res.read_text().replace("ghost2.py", "fabricated.py"))
+        fake = [dict(r, file="fabricated.py") if r["file"] == "ghost2.py" else r for r in rows]
+        code, out, err = w.report(precision=good, approved="a-credit", excluded=excluded, residuals_sha=pinned,
+                                  outside=self.exclusion(w, fake, "fake.json"))
+        self.assertEqual(code, 3, (out, err))
+        self.assertIn("pinned --residuals-sha256", err)
+        self.assertNotIn("I2: ADMITTED", out)
+        code, out, err = w.report(precision=good, approved="a-credit", excluded=excluded, outside=recon,
+                                  residuals_sha="0" * 64)
+        self.assertEqual(code, 3, (out, err))
+
     def test_outside_frame_tampering_and_degenerate_rows_are_refused(self):
         w, excluded, rows = self.outside_world()
         good = w.precision()
@@ -1040,8 +1065,16 @@ class AdmissionTests(unittest.TestCase):
         res = adm / "residuals.jsonl"
         text = res.read_text()
         res.write_text(text.replace('"field": "raw_pairs"', '"field": "rd"'))
-        code, out, err = run(rows, "field")
+        rd_rows = [dict(r, field="rd") if r["field"] == "raw_pairs" else r for r in rows]
+        code, out, err = run(rd_rows, "field")
         self.assertEqual(code, 3, (out, err))
+        self.assertIn("not supported", err)
+        for bad in (0, 0.5):  # a count that is not a positive integer
+            res.write_text(text.replace('"count": 1', f'"count": {bad}', 1))
+            code, out, err = run(rows, f"count{bad}")
+            self.assertEqual(code, 3, (bad, out, err))
+            self.assertIn("positive integer", err)
+        res.write_text(text)
         res.write_text(text + dump_lines([dict(corpus="P1", file="empty.py", owner="e@1", residual=[])]))
         meta["residual_owners"] += 1
         (adm / "prepared.json").write_text(json.dumps(meta))

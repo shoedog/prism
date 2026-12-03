@@ -559,7 +559,7 @@ def residual_row_key(corpus, file, owner, row):
         return (corpus, file, owner, "raw_pairs", d.get("independent"), d.get("independent_max"), d.get("product"))
     if row.get("field") != "pair":
         raise ValueError(f"residual field {row.get('field')!r} of {file} {owner} is not supported by the "
-                         "outside-frame class (pair and raw_pairs only)")
+                         "outside-frame class (pair and raw_pairs only; an `owner` row of an unpaired or decorated-differently owner refuses, failing closed)")
     return (corpus, file, owner, "pair", row.get("side"), row.get("role"), tuple(row.get("w") or ()),
             tuple(row.get("r") or ()))
 
@@ -578,9 +578,9 @@ def load_outside_frame(path, frame, residuals):
     for r in residuals:
         k = (r["corpus"], r["file"], r["owner"])
         if k not in frame:
-            if not r["residual"] or any(x.get("field") == "pair" and not x.get("count", 1) > 0
-                                        for x in r["residual"]):
-                raise ValueError(f"residual owner {k[1]} {k[2]} has no residual rows or a non-positive count")
+            if not r["residual"] or any(x.get("field") == "pair" and not (
+                    isinstance(x.get("count", 1), int) and x.get("count", 1) > 0) for x in r["residual"]):
+                raise ValueError(f"residual owner {k[1]} {k[2]} has no residual rows or a count that is not a positive integer")
             outside.setdefault(k, []).extend(r["residual"])
     data = Path(path).read_bytes()
     rows = json.loads(data)
@@ -674,6 +674,10 @@ def report(a):
     if a.outside_frame_reconciliation:
         if len(residual_owners) != meta["residual_owners"]:
             raise ValueError("residuals.jsonl does not match the residual owner count of prepared.json")
+        res_sha = digest((prep / "residuals.jsonl").read_bytes())
+        if a.residuals_sha256 != res_sha:
+            raise ValueError(f"residuals.jsonl sha256 {res_sha} is not the pinned --residuals-sha256 "
+                             f"{a.residuals_sha256}")
         frame = {(o["corpus"], o["file"], o["owner"]) for o in owners}
         outside, g_rows, g_owners, out_sha, kinds = load_outside_frame(a.outside_frame_reconciliation, frame,
                                                                        residual_rows)
@@ -684,7 +688,7 @@ def report(a):
               f"as a second exclusion class")
         for g in sorted(g_rows):
             print(f"  group {g}: {g_rows[g]} rows in {g_owners[g]} owners")
-        print(f"outside-frame reconciliation file sha256 {out_sha}")
+        print(f"outside-frame reconciliation file sha256 {out_sha}; residuals.jsonl sha256 {res_sha} (pinned)")
     stray_residuals = len(residual_owners - excluded - outside)
     clean = meta["residual_owners"] == 0 or ((bool(excluded) or bool(outside)) and not uncovered and not stray_residuals and not (
         {o["status"] for o in owners} - {"ok", "unreconciled"}))
@@ -764,6 +768,8 @@ def main(argv=None, frozen=FROZEN):
                    "the denominator (corpus, file, owner, cls); it must cover every unreconciled owner")
     r.add_argument("--outside-frame-reconciliation", help="JSON list reconciling every residual row of the residual "
                    "owners that are not in the frame (second exclusion class); every such owner must be covered")
+    r.add_argument("--residuals-sha256", help="required with --outside-frame-reconciliation: the sha256 of "
+                   "residuals.jsonl the reconciliation was made against (the report refuses any other bytes)")
     r.add_argument("--approved-population", choices=sorted(precision.POPULATIONS),
                    help="the owner-approved precision population; without it I2 stays BLOCKED")
     r.set_defaults(fn=report)
