@@ -21,7 +21,10 @@ include a case SHA-256 and a `reads` list with role, line and bytes. In
 cases with multiple reads, R is the primary read and R1 marks the
 additional read.
 
-The Rust baseline enables `control`, `baseline-gap` and `boundary`.
+The Rust baseline enables `control`, `baseline-gap`, `boundary`, `recall-py` and `limits`
+(I2 activation; `recall-js` and `recall-go` stay disabled). Five `limits` rows need a limit
+below its production constant (`Q10.raw-1000001`, `Q11.*`); the matrix has no public seam for
+that, so the run skips them and the injected-limit unit tests cover them (`INJECTED_LIMIT_ROWS`).
 Controls retain their draft assertions. Baseline gaps pin the existing
 verdict and byte-bound graph observations, including the absent complete
 sink Uses in C01.java and M04.js. Boundary rows require a complete sink
