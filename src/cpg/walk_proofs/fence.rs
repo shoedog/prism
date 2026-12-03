@@ -111,33 +111,25 @@ fn occurrences<'a>(
     found
 }
 
-/// Is `expr` (an `xs[..]` or `xs.length` read) in a write or call position: left of an assignment
-/// or augmented assignment, operand of an update or `delete`, an element of a destructuring
-/// pattern, the left of `for..in`/`for..of`, or a callee (`xs[0]()` runs with `this` = `xs`)?
-fn in_write_or_call(parsed: &crate::ast::ParsedFile, expr: Node<'_>) -> bool {
+/// Is `expr` (an `xs[..]` or `xs.length` read) in a closed list of value-reading positions: an
+/// argument, a declarator value, the right of an assignment, a binary operand, a `return` or a
+/// template substitution? Every other parent (write, call, wrapper, pattern, spread) is refused.
+fn value_position(expr: Node<'_>) -> bool {
     let Some(parent) = expr.parent() else {
-        return true;
+        return false;
     };
     let is = |names: &[&str]| field(Some(parent), names).map(span) == Some(span(expr));
     match parent.kind() {
-        "assignment_expression" | "augmented_assignment_expression" => is(&["left"]),
-        "for_in_statement" => is(&["left"]),
-        "call_expression" | "new_expression" => is(&["function", "constructor"]),
-        "update_expression" => true,
-        "unary_expression" => txt(parsed, field(Some(parent), &["operator"])) == Some("delete"),
-        "array_pattern"
-        | "object_pattern"
-        | "pair_pattern"
-        | "assignment_pattern"
-        | "rest_pattern"
-        | "object_assignment_pattern" => true,
+        "arguments" | "binary_expression" | "return_statement" | "template_substitution" => true,
+        "variable_declarator" => is(&["value"]),
+        "assignment_expression" | "augmented_assignment_expression" => is(&["right"]),
         _ => false,
     }
 }
 
 /// The positive certificate under which the fence may cut: EVERY spelling of the rest name in the
 /// whole function (nested callables included, the rest binding itself excluded) is `xs.length` or
-/// `xs[j]` with a plain decimal literal, outside write and call positions. Any other occurrence (a
+/// `xs[j]` with a plain decimal literal, in a value-reading position (`value_position`). Any other occurrence (a
 /// bare `xs`, a method call, an alias, an argument, a spread, a parenthesised form, a mutator, a
 /// swap) may change which element a literal index names, so the fence passes.
 pub(in crate::cpg) fn read_only(
@@ -157,9 +149,7 @@ pub(in crate::cpg) fn read_only(
             continue;
         }
         let expr = node.parent();
-        if matches!(classify(parsed, node), Read::Other)
-            || expr.is_none_or(|expr| in_write_or_call(parsed, expr))
-        {
+        if matches!(classify(parsed, node), Read::Other) || !expr.is_some_and(value_position) {
             return false;
         }
     }
