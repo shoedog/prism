@@ -218,3 +218,21 @@ fn a_formal_of_an_enclosing_callable_is_not_an_unshared_start() {
     assert_eq!(states, [GuardState::Partial], "{refusals:?}");
     assert_eq!(refusals.get("unproved_start"), Some(&1), "{refusals:?}");
 }
+
+/// The occurrence walk charges every node of the file to the target's work budget, so a file too
+/// large to walk gives no proof: the target is refused for its budget, never graded sufficient.
+#[test]
+fn an_occurrence_walk_that_spends_the_budget_fails_closed() {
+    let allow = include_str!("../../../tests/proto_writes_matrix/cases/t2-073.js");
+    let padded = |elements: usize| format!("const filler = [{}];\n{allow}", "0,".repeat(elements));
+    // Control: a small file and a moderate pad are walked to the end and keep the grade.
+    for elements in [0, 2_000] {
+        let (states, refusals) = graded(&padded(elements));
+        assert_eq!(states, [GuardState::Sufficient], "{elements}: {refusals:?}");
+        assert!(!refusals.contains_key("budget"), "{elements}: {refusals:?}");
+    }
+    // Negative: the pad alone costs more than the budget of one target.
+    let (states, refusals) = graded(&padded(20_000));
+    assert_eq!(states, [GuardState::None], "{refusals:?}");
+    assert_eq!(refusals.get("budget"), Some(&1), "{refusals:?}");
+}
