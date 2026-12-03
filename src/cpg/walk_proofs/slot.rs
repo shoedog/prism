@@ -18,9 +18,7 @@ use tree_sitter::Node;
 use super::formals::{formals, Formal};
 use super::python_binding::{self, Binding};
 use super::spread::{expansion, is_spread, is_undefined, later_spread_aborts};
-use super::syntax::{
-    actual_covered_by, args, at, call_at, covers, field, owned_by, owner, receiver, selector, txt,
-};
+use super::syntax::{actual_covered_by, args, at, call_at, covers, field, owned_by, owner, txt};
 use super::{destructure, SiteCert, Verdict};
 use crate::ast::ParsedFile;
 use crate::cpg::build::rest_params::rest_yield::{at_spread, Yield};
