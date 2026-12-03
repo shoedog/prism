@@ -5,13 +5,13 @@ use super::*;
 mod graph;
 
 #[derive(Clone, Copy)]
-struct Check<'a> {
-    call: Node<'a>,
-    namespace: Node<'a>,
+pub(super) struct Check<'a> {
+    pub(super) call: Node<'a>,
+    pub(super) namespace: Node<'a>,
     object: Node<'a>,
     key: Node<'a>,
     fallback: Option<Node<'a>>,
-    legacy: bool,
+    pub(super) legacy: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -74,7 +74,7 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
         (state, Vec::new())
     }
 
-    fn own_call(&self, call: Node<'a>) -> Option<Check<'a>> {
+    pub(super) fn own_call(&self, call: Node<'a>) -> Option<Check<'a>> {
         let (receiver, method) = self.method(call)?;
         let (namespace, legacy) = match method {
             "hasOwn" if identifier(receiver) && self.text(receiver) == "Object" => {

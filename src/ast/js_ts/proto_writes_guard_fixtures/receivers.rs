@@ -171,8 +171,8 @@ pub(super) const SHAPES: &[Shape] = &[
         form: "header_scratch",
         class: PathWalk,
         store: "section[key] = Number(value)",
-        state: Sufficient,
-        refusal: None,
+        state: Partial,
+        refusal: Some("header_scratch_builtin"),
         edits: &[],
         variants: [
             ("header-js", JavaScript, (545, 557)),

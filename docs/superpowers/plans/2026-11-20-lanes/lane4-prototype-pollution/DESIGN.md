@@ -271,12 +271,16 @@ literal strings can establish its own domain on the accepting branch.
 | Redirect the one string header selection to a fresh scratch object on the reserved name, with no second selector before the store. | g28 (the name is a literal regexp's captured string) |
 | Admit the selected receiver by identity in a closed collection of fresh objects or by its local private brand. | t2-118, t2-153 |
 
+Since 2026-12-02 the first and the fifth row (the name forms) are capped at `partial` by 5.2.1; the rest of the table
+stands, subject to the receiver-start rule there.
+
 Ownness and enumerability restrict which slots are followed. On an opaque destination their existing
 values have unknown identity. Both `g24` and `g25` therefore have a partial guard and fire (`R-CHILD`).
 Filling a missing slot covers only that branch. In `t3-039` an own slot of a null table visibly holds a
 shared object. In `t3-040` the ordinary table's presence test admits inherited children. Both require
 `nested_keys`, guard `none`, and a warning. The independent identity/brand tests in `t2-118/153` establish
-the actual receiver. The 14 sufficient rows are the witnesses in the table above.
+the actual receiver. The 14 sufficient rows (13 graded: g01 has no fact; 10 after the caps of 5.2.1) are the
+witnesses in the table above.
 
 A guard form without an executed safe witness **meeting its premises** stays at most partial. This includes the
 current split-only deny-lists, deny-list helpers, switch, regexp checks, filtered/mapped segments and
@@ -308,6 +312,95 @@ require a warning and share loss `R-COERCE`. The supplied family enumeration rec
 each if a non-JSON element supplies conversion methods. The four-root and extended-root fields keep their
 recorded values. In particular `g33` is already `pollutes` under JSON inputs and requires an ordinary
 partial-guard warning.
+
+### 5.2.1 What `sufficient` means (owner decision 2026-12-02, reading B)
+
+**Meaning.** `sufficient` says: from an ordinary root, no write of the fact can reach a shared built-in object,
+whatever key is supplied. A shared built-in object is one every program in the realm shares: a prototype object,
+a built-in constructor or function object, a namespace object such as `Math` or `JSON`, `globalThis`, and the host
+objects a module system hands to every importer.
+
+**What a consumer may conclude.** That the guarded write cannot change a shared built-in object, for any key the
+caller supplies, when the root the caller passes is an ordinary object. **What it may not conclude:** anything
+about a root that is itself a shared object (a caller that passes `Object.prototype` defeats every guard inside
+the function), or anything under runtime mutation of built-ins, which is out of model as in section 11. A
+`partial` grade makes no claim and keeps the warning.
+
+**Input contract.** The grade holds for the fact's own function, with a root that the function does not
+choose (a formal parameter without a default). The root, and every other formal parameter of the owner that the walk
+reaches (a formal stored into a slot the walk reads), is a plain-data graph (objects, arrays, strings, numbers,
+booleans, null) that holds no shared object. The stores the function itself makes into those graphs are checked by
+the receiver-start rule below, and a store of anything the rule cannot prove fresh makes the start not fresh.
+Writes the file cannot show (runtime mutation of built-ins, `eval`, `with`, another module's code) are out of
+model. A local helper that the same file calls with a shared object is outside the contract (the rule does not
+look at its callers). A start that the function chooses itself must be proved unshared by the receiver-start rule
+below.
+The caller does not alias the graded function's formals or captures: two formals given the same object, an object also reachable through a captured name, and access to the arguments object beyond the spellings the belt reads are out of model, as runtime mutation is for `Exact`. The belt (item 5) is a best-effort refusal of the listed spellings, not a closure of the class; known limits are pinned in #1025.
+
+**Two caps** (both in `classify`, `src/ast/js_ts/proto_writes/guards.rs`, applied after the guard forms are
+computed; each turns `sufficient` into `partial` with a refusal reason, and clears the reported forms):
+1. A result carrying `GuardForm::DenyNames` or `GuardForm::HeaderScratch` is `partial` (refusals
+   `deny_list_builtin`, `header_scratch_builtin`). A deny-list names three reserved keys, and an ordinary object
+   also inherits the built-in function objects under other names (`toString`, `map`, `call`), so a name guard
+   alone cannot exclude a shared built-in. Pinned by `proto_writes_start_tests::the_name_forms_are_capped_at_partial`
+   and by the matrix rows g26, t2-048 and g28, which move to `partial` (`tests/proto_writes_matrix/rows.jsonl`).
+2. A `sufficient` result whose receiver start is not proved unshared is `partial` (refusal `unproved_start`).
+
+**Receiver-start rule** (`src/ast/js_ts/proto_writes/guards/start.rs`, `Proof::unshared_start`, and the occurrence
+rule in `guards/start_uses.rs`). Positive, and reduced in round 4 (a design return after the review cap, an open
+class of listed names and raw-text comparisons) to the members that a graded `sufficient` matrix row uses
+(`~/prism-evidence/pp/pb/r4/USED.md`, owner-side census); everything else is `partial`, which is the safe grade.
+We cover what is used, not what may be:
+1. *Used members only.* Fresh origins are a formal of the owner, and, read through at least one step, a slot of an
+   object literal (boolean, number, string, `null`, nested literal, shorthand), `Object.create(x)`,
+   `Object.assign(..)` and `structuredClone(x)`. A literal or call that is the start itself, `new`, ternary,
+   `||`/`??`/`&&`, sequence, assignment, function, regular expression, `JSON.parse`, `Array.from/of`,
+   `Object.fromEntries`, `let x;` and template starts are not fresh; so are the occurrence arms for conditions,
+   `for..in`, arrow bodies, `JSON.stringify`, `Array.from/of`, `Object.assign` as the first argument, and the
+   read-only natives other than `structuredClone`. Grouping and erased-type wrappers and a sequence's dropped operands
+   stay (the TypeScript and TSX variants of the graded rows use them).
+2. *Arguments proven.* A kept call form (one rule, no per-callee exception) is fresh only when every argument is
+   walked by this same walk as a slot: `Object.create` and `structuredClone` take one argument, `Object.assign` all.
+3. *Stores through another object.* A store `h.x = V` runs `h`'s setter or trap with `V`, so the chain root of its
+   target is walked by the main walk itself, descended, with the shared visit set and leaf output (round 5, F-1: no
+   second walk with a set of its own), so every occurrence of it is checked and its holders are classified; an
+   `Object.assign` target is a plain literal or `Object.create(null | plain literal)`; a named target is not admitted.
+4. *Admitted keys proven from syntax.* A covered step (a key the guard proves) is plain only when the walked selection is the guarded step's own node (round 5, F-2: node identity, never the spelling of its object and key) and its guard form says
+   so: a finite list (`new Set([..])`, exact paths split by a string literal, `!==` chains, assertion and
+   normalisation helpers) whose elements, read from the tree and split by the literal delimiter, name no built-in
+   (`BUILTIN_NAMES`, compared with Node by `run.mjs names`), or a form that checks the selected slot or value itself
+   (own slot, identity set, private brand; `plain_steps` in `guards.rs`). The file-wide raw-text scan
+   `spells_builtin_name` and its reserved-name exemption are gone.
+5. *Escape belt.* A file whose identifier, property name, string or template string holds a backslash is not graded `sufficient`
+   (`escaped_names`, which decides every escaped spelling, a call-argument string such as `Reflect.get(set, "\x61rguments")` included).
+A binding the walk steps below (a formal, a local or a module-level
+container) is relied on for what it holds, so every occurrence of it in the file must be one the rule accounts for;
+any other occurrence makes the start not fresh. Tests: `proto_writes_start_tests` (the 719 rows of
+`tests/proto_writes_matrix/starts`, among them the round-4 rows `r4_*` and the round-5 rows `r5_*`, and `an_escaped_name_in_the_file_caps_sufficient`).
+Every enumerated start form inside
+the input contract and the template walk shapes is a generated row in `tests/proto_writes_matrix/starts/`
+(`forms.json`, rendered by the six templates of `run.mjs`: a walk with a loop, the same walk filling a missing slot,
+one selection with no loop, the first and third in TypeScript, and a walk of an exact path) and is graded by
+`proto_writes_start_tests::receiver_start_forms_are_graded_by_what_they_reach`: a form that reaches a shared
+built-in is never `sufficient`, a fresh control keeps its grade. The test grades every fact of a case file: a
+row lists the grade of each fact other than its designated write (`others`), and a fact it does not list fails
+the test (`every_case_file_belongs_to_a_row` keeps a case file without a row out of the directory). The forms outside the contract or the template
+shapes are listed in the not-expressed records of the enumeration, `~/prism-evidence/pp/pb/enum/` (owner-side
+evidence, not in the repository). The truth of each row is a Node run, `node run.mjs gen && node run.mjs check` in
+that directory; it is run by hand and is not part of `cargo test` or CI. `cargo test` checks the grades and, by
+`proto_writes_start_tests::start_row_labels_are_consistent`, that the labels of the rows agree with each other.
+
+**Limits.** The rule is positive, so a start it cannot classify costs recall (a `partial` where `sufficient`
+could be argued), never a silence. A fresh start that the rule refuses is a pinned conservative row, not a defect.
+The matrix has 13 graded `sufficient` rows today and 10 after the caps (`rows.jsonl` labels 14 and 11; g01 has no
+fact); the five pinned repositories have no fact above `none`, so the caps change no measured fact there. A function
+whose name guard is a deny-list stops the guard search at that form, so the finite, own-slot and receiver guards are
+not tried and the result is `partial` even where one of them would have been `sufficient` (a recall cost, not
+changed). The occurrence rule accepts a closed list of occurrences of a container the walk reads
+(`guards/start_uses.rs`); a holder that a value of the walk flows into is classified by the same list. Any other
+occurrence, a call argument that is not on the list included, makes the start not fresh; that too is recall, not a
+silence. A final store whose value is not a formal, a literal or another form the rule proves fresh costs the same
+recall, because the fact's own store is walked like any other.
 
 ### 5.3 The sink
 
@@ -730,9 +823,29 @@ discovery becomes an executed matrix row, with its neighbour and named requireme
 fixes the gap**. Add seeded or producer probes there when the distinction concerns reach rather than execution
 truth. Refresh changed base RED/GREEN receipts before enabling the row. In particular S2 tests same-line version
 changes, shadowed owners and stable shared RHS reads. The executed 007/037 pair is available if a later slice broadens the template cut.
+5. *Aliasing belt (round 6).* The walk reads the receiver's origins by name, and in sloppy code `arguments[i]` aliases a formal while `fn.arguments` and `fn.caller` reach another call's frame, so a store through them can write an object the walk never classified. `unshared_start` therefore refuses (`partial`) when the owner, or an arrow nested in it, reads the identifier `arguments` (also as a shorthand property `{ arguments }`, and in the computed key of a nested method, which runs in the owner's scope), when the file reads a `.arguments` or `.caller` property (also as a string or template-string subscript key, or a shorthand destructuring pattern `{ arguments } = fn`), or when the owner holds a `with` statement. A gap of the same kind is already `sufficient` on main (a control run, same environment); this belt only removes it.
 Split-dependent suppression still needs a discriminating pair satisfying its actual premises.
 
 ## 12. Change log
+
+**2026-12-03 · Reading B, round 6.** Section 5.2.1 item 5: the `arguments`, `.arguments`/`.caller` and `with` belt on the receiver-start rule (a delta closure; the gap was on main).
+
+**2026-12-03 · Reading B, design return (round 4).** Section 5.2.1: the receiver-start rule is cut to the members a
+graded `sufficient` row uses; kept call forms walk their arguments; a store through another object needs a proven fresh
+object; the admitted key set of a guard form is checked against `BUILTIN_NAMES` in place of the file-wide text scan;
+escaped names refuse. 77 of the 103 `fresh` start rows become `fresh-refused` (`partial`).
+
+**2026-12-03 · Reading B, review round 2 fold.** Section 5.2.1: the fact's own store is walked; a holder that a
+value of the walk flows into is classified; the occurrence arms that hand the value to user code (tagged template,
+`instanceof`, `JSON.stringify` with a replacer, `Array.from` with a mapper, an `Object.assign` or `Object.create`
+target that can run a setter) are refused; a step below a regular expression literal is refused; a literal spelling
+a built-in name is read through the delimiters the file splits by; an ambient TypeScript declaration is not a
+fresh start; an occurrence too deep to resolve is refused; the input contract no longer defers to the rule it
+constrains.
+
+**2026-12-02 · Reading B of `sufficient`.** Section 5.2.1: meaning, input contract, two caps
+(name forms at `partial`; unproved receiver start at `partial`) and the receiver-start rule. g26, t2-048 and
+g28 move to `partial`.
 
 **2026-11-25 · Reduced S1a-2, review round 1 fold.** Record the deferral
 of private table children, null walks, shared-slot proofs, closed-data

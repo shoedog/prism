@@ -206,28 +206,32 @@ fn guard_forms_states_and_refusals_agree_in_json_and_text() {
     )
     .unwrap();
 
+    // A deny-list is capped at `partial` (DESIGN 5.2.1); an allow-list stays `sufficient`.
+    fs::write(
+        root.path().join("allowed.js"),
+        include_str!("../../../../tests/proto_writes_matrix/cases/t2-073.js"),
+    )
+    .unwrap();
     let json = listing(root.path());
     assert_eq!(
         json["guard_counts"],
-        json!({ "none": 1, "partial": 1, "sufficient": 2 })
+        json!({ "none": 1, "partial": 3, "sufficient": 1 })
     );
-    assert_eq!(
-        json["discharged_by_form"],
-        json!({ "deny_names": 2, "allow_assertion": 1 })
-    );
-    assert_eq!(json["discharged_with_multiple_forms"], 1);
+    assert_eq!(json["discharged_by_form"], json!({ "allow_set": 1 }));
+    assert_eq!(json["discharged_with_multiple_forms"], 0);
     assert_eq!(
         json["guard_refusals"]["guard_unrecognised:intrinsic_rebound"],
         1
     );
-    let facts = json["facts"].as_array().unwrap();
-    assert_eq!(facts[0]["guard_forms"], json!(["deny_names"]));
     assert_eq!(
-        facts[1]["guard_forms"],
-        json!(["deny_names", "allow_assertion"])
+        json["guard_refusals"]["guard_unrecognised:deny_list_builtin"],
+        2
     );
-    assert!(facts[2].get("guard_forms").is_none());
-    assert!(facts[3].get("guard_forms").is_none());
+    let facts = json["facts"].as_array().unwrap();
+    assert_eq!(facts[0]["guard_forms"], json!(["allow_set"]));
+    for fact in &facts[1..] {
+        assert!(fact.get("guard_forms").is_none());
+    }
 
     let out = crate::prism_bin()
         .unwrap()
@@ -239,9 +243,9 @@ fn guard_forms_states_and_refusals_agree_in_json_and_text() {
         .stdout
         .clone();
     let text = String::from_utf8(out).unwrap();
-    assert!(text.contains("guard=sufficient forms=deny_names"));
-    assert!(text.contains("guard_counts none=1 partial=1 sufficient=2"));
-    assert!(text.contains("discharged_by_form deny_names=2 allow_assertion=1"));
-    assert!(text.contains("discharged_with_multiple_forms=1"));
+    assert!(text.contains("guard=sufficient forms=allow_set"));
+    assert!(text.contains("guard_counts none=1 partial=3 sufficient=1"));
+    assert!(text.contains("discharged_by_form allow_set=1"));
+    assert!(text.contains("guard_unrecognised:deny_list_builtin=2"));
     assert!(text.contains("guard_unrecognised:intrinsic_rebound=1"));
 }
