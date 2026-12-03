@@ -38,11 +38,6 @@ fn xread_s4a_all_assigned_rows() {
                     .map(|c| (c.span.start_byte, c.span.end_byte, c.span.path.to_string()))
                     .collect();
                 for &r in &assigned {
-                    if owner.start_byte() > r["start"].as_u64().unwrap() as usize
-                        || owner.end_byte() < r["end"].as_u64().unwrap() as usize
-                    {
-                        continue;
-                    }
                     let id = s(&r["id"]);
                     checked[index].insert(id.to_owned());
                     let mut row = r.clone();
@@ -102,9 +97,7 @@ fn xread_s4a_additions() {
         let census = CMacroCensus::of_file(&p);
         for route in [Route::Manual, Route::Query] {
             for owner in std::iter::once(p.tree.root_node()).chain(p.all_functions()) {
-                if start < owner.start_byte() || end > owner.end_byte() {
-                    continue;
-                }
+                let inside = owner.start_byte() <= start && end <= owner.end_byte();
                 let (lo, hi) = p.node_line_range(&owner);
                 let observation =
                     p.observe_assignment_lvalue_spans(&owner, &(lo..=hi).collect(), route, &census);
@@ -120,14 +113,15 @@ fn xread_s4a_additions() {
                     .iter()
                     .filter(|c| c.span.start_byte <= start && c.span.end_byte >= end)
                     .count();
+                let scope = if inside { "witness" } else { "outside" };
                 println!(
-                    "witness {id} {route:?} {}..{} exact={exact} covering={cover}",
+                    "{scope} {id} {route:?} {}..{} exact={exact} covering={cover}",
                     owner.start_byte(),
                     owner.end_byte()
                 );
                 let ok = match s(&row[1]) {
                     "absent" | "control-absent" => cover == 0,
-                    "present" => exact > 0,
+                    "present" => !inside || exact > 0,
                     "either" => true,
                     other => panic!("unknown expectation {other}"),
                 };

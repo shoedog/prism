@@ -8,7 +8,7 @@ PLAN_SHA256 = '25cf28b5bcee33e4a06a973d9be246ef7f4b9861bcd2c2f466a201d598f7e379'
 HASHES = {
     # Decision 28 preserves S071's main edge and binds the replacement parameter edge.
     's4a_l2_decision28.v1.json': '958b666240706bfeaeb4766299adc68027e7b2539284c57005b34388bf7a5125',
-    's4a_l2_w032.v1.json': '0c7c04d642c0cd514d8b0ff1eac452164df46b43d3a6fe12f53c4a86025cc6a0',
+    's4a_l2_w032.v1.json': '5a439167161c08640e4dc7d294d4bd2a7bf208e621b9c4735badbc0efdc55b50',
     # Decision 19: the exact three authored PINs, owner-local removals and state pairs.
     's1a_l2_decision19.v1.json': '1b90c9c196fa3ebc573bf22c69ce81958ab681b24dde320de44a145dee1ee81e',
     # Decision 25 binds the anonymous-field reads and their two Java PIN transitions.

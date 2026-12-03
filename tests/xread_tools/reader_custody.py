@@ -16,7 +16,10 @@ def occurrence(row):
 
 
 def membership(row, eligibility):
-    return digest([eligibility, row['family'], row['product'], row.get('emitter')])
+    fields = [eligibility, row['family'], row['product'], row.get('emitter')]
+    if row['before'] != row['after'] and 'candidate_trace' in row:
+        fields.extend([row['candidate_trace'], row.get('capture'), row.get('lexical_owner', row['key']['owner'])])
+    return digest(fields)
 
 
 def file_inventory(file):
@@ -94,12 +97,14 @@ def publish(lock, folder, contract='strict-only', *, baseline=None, frame=None):
     else:
         inventories = baseline_inventories(lock, baseline, lanes)
     raw = json.dumps(dict(sample_id=lock['sha256'], contract=contract, lanes=lanes,
-                          inventories=inventories), sort_keys=True).encode()
+                          inventories=inventories, population_sha256=lock.get('population_sha256')), sort_keys=True).encode()
     (folder/'index.json').write_bytes(raw)
     return sha(raw)
 
 
 def proof_digest(row):
+    if row['disposition'] == 'rule-certified, fixture':
+        return dict(disposition=row['disposition'], sha256=digest(row))
     return digest([row['disposition'], row['oracle']])
 
 
@@ -112,14 +117,15 @@ def publish_proofs(path, sample, contract, proofs):
         stream.write(sha(raw)+'\n')
 
 
-def check_proof(row, sample, contract):
+def check_proof(row, sample, contract, *, required=True):
     path,pin = (os.environ.get(v) for v in ('XREAD_STRICT_PROOFS','XREAD_STRICT_PROOFS_SHA256'))
     if not path or not pin:
         raise ValueError('missing independently held certification proofs')
     proofs = checked(Path(path),pin)
     if (proofs['sample_id']!=sample or proofs['contract']!=contract
-            or proofs['proofs'].get(row['certificate_id']) != proof_digest(row)):
-        raise ValueError('strict evidence differs from certification: '+row['certificate_id'])
+            or (required or row['certificate_id'] in proofs['proofs'])
+            and proofs['proofs'].get(row['certificate_id']) != proof_digest(row)):
+        raise ValueError('strict evidence differs from certification proof: '+row['certificate_id'])
 
 
 @lru_cache(maxsize=4)
@@ -152,6 +158,7 @@ class LaneProjection:
         self.lane = lane
         self.sample = sample
         self.contract = doc['contract']
+        self.population_bound = doc.get('population_sha256') is not None
         self.remaining = checked(folder/pin, pin).copy()
 
     def consume(self, row):
@@ -159,8 +166,10 @@ class LaneProjection:
         if (row['key']['lane'] != self.lane or ident != occurrence(row) or
                 self.remaining.pop(ident, None) != membership(row, row['labellability'])):
             raise ValueError('duplicate or mismatched occurrence in active lock: '+ident)
-        if row['key']['language']=='Java' and row['before']!=row['after']:
-            check_proof(row,self.sample,self.contract)
+        if row['before'] != row['after']:
+            required = row['key']['language'] == 'Java' or row['disposition'] == 'rule-certified, fixture'
+            if required or self.population_bound or os.environ.get('XREAD_STRICT_PROOFS'):
+                check_proof(row,self.sample,self.contract,required=required)
 
     def finish(self):
         if self.remaining:

@@ -7,7 +7,7 @@ G="$HOME/prism-evidence/tools/memguard.sh"
 scratch=/private/tmp/xread-s4a
 attempt=${S4A_ATTEMPT:?set a fresh S4A_ATTEMPT}
 [[ "$attempt" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ && "$attempt" != base ]]
-R="$scratch/$attempt"
+R="${S4A_RUN_ROOT:-$scratch}/$attempt"
 B="$scratch/base"
 revision=b6ff9c2173334dd718f861d541c06826d510d50e
 git merge-base --is-ancestor "$revision" HEAD
@@ -111,6 +111,7 @@ adapter)
     run cargo test "${testargs[@]}" --lib xread_s4a_context -- --test-threads=1
     run cargo test "${testargs[@]}" --test ast xread_s4a -- --nocapture --test-threads=1 > "$R/candidate-witnesses.txt" 2>&1
     python3 "$T/s4a/check_witnesses.py" "$R" candidate
+    run cargo test "${testargs[@]}" --test ast xread_fold_r1:: -- --test-threads=1
     ;;
 positions) run cargo test "${testargs[@]}" --test ast xread_positions_test -- --test-threads=1 ;;
 alias-base|alias-candidate)

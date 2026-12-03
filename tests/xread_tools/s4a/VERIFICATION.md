@@ -1,5 +1,29 @@
 # S4a verification
 
+## 2026-12-02 · Review round 1 on 0688ad900
+
+The test-first tooling overlay produced 14 behavioral failures and 30 passes on the reviewed code. With the final test files overlaid on an archive of the exact HEAD, 17 failed and 29 passed. Fifteen failed on incorrect acceptance or byte verification, and two required certificate fields were missing. The final affected Python selection passed 302 with one skip for the native G27 probe. A second RED demonstrated that semantically equivalent byte edits bypassed an intermediate population binding. The final tests cover both a scope edit and a whitespace-only edit. The configured full selection collected 2,192. The estimated controller result is 2,162 passed and 30 skipped. [Initial RED](/private/tmp/xread-s4a/fold-r1/python-red.log) · [Wire-byte RED](/private/tmp/xread-s4a/fold-r1/population-wire-red.log) · [Final exact-HEAD RED](/private/tmp/xread-s4a/fold-r1/python-head-final-red.log) · [Affected pass](/private/tmp/xread-s4a/fold-r1/verified-final-state.log) · [Collection](/private/tmp/xread-s4a/fold-r1/collection-final.log)
+
+```bash
+cd ~/code/prism-818-s4a
+R=/private/tmp/xread-s4a/fold-r1
+env TMPDIR="$R" PYTHONDONTWRITEBYTECODE=1 \
+  XREAD_S0E_JAVA="$HOME/prism-evidence/x-read-818-tools/truth_java_strict" \
+  XREAD_TRUTH_JAVA="$HOME/prism-evidence/x-read-818-tools/truth_java_strict" \
+  python3 -m pytest -q -rs -p no:cacheprovider --tb=short --basetemp="$R/verified-final-state" \
+  tests/xread_tools/test_s4a*.py tests/xread_tools/test_s3a_disclosure.py \
+  tests/xread_tools/test_s1a_fold2.py tests/xread_tools/test_verify_rows.py \
+  tests/xread_tools/test_s3b_reader.py tests/xread_tools/test_s0e_fold{1,2}.py
+python3 "$R/clang-cases.py"
+python3 "$R/cpp-oracles.py"
+python3 "$R/clang-extra.py"
+python3 "$R/fixture-audit.py"
+```
+
+Clang syntax-checked 82 sources, preprocessed 11 macro cases and checked 27 paired C++ controls. Twenty-four pairs discriminate between the original write and its mutation. Three genuinely unevaluated pairs compile both ways. The pinned Tree-sitter query exposed two intersecting captures for the single-line method and zero eligible enclosing captures for the different-line control. These probes establish the compiler and capture premises. Native Prism RED and GREEN results still require the controller. [Clang](/private/tmp/xread-s4a/fold-r1/clang-cases.log) · [Constexpr pairs](/private/tmp/xread-s4a/fold-r1/constexpr.log) · [Owner-query evidence](/private/tmp/xread-s4a/fold-r1/intersection.log)
+
+Run `bash /private/tmp/xread-s4a/fold-r1/native-checks.sh` from this checkout for guarded fmt, a test-only exact-HEAD RED overlay, all ten new AST groups, six focused lib tests, 52 def-site lib tests, two original S4a AST tests, positions (49 passed / 3 ignored), the lib total (3,986 / 19 ignored), AST total (653 / 6 ignored) and the full Python selection. The complete release campaign adds native 13+33 multiplicity checks against S3b, byte parity for Java and foreign lanes, transition, certification, replay, L2/L3 and Tier-A. The full workspace suite and integration of current main remain pending before merge to main. The controller owns native execution, branch integration and git writes. [Exact commands and exclusions](/private/tmp/xread-s4a/fold-r1/report.md)
+
 The draft is `aea9e848383d39b7d21ddd238488f24ef5685ed0` over the admitted S3b base `b6ff9c2173334dd718f861d541c06826d510d50e`. The original-main datum is `a0f2c427`. Controller attempt-01 exercised the draft with its compile fix. Both folds are in the working tree.
 
 ## Fold 03

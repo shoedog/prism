@@ -34,6 +34,14 @@ def test_w032_historical_and_candidate_obligation():
     exact[0].pop('kill_line')
     assert not verify(row, exact, source, False)
     assert verify(row, [], source, False)
+    same_line = dict(exact[0], **{'from': dict(exact[0]['from'], start_byte=36, end_byte=37),
+                                  'to': dict(exact[0]['to'], start_byte=111, end_byte=112)})
+    assert verify(row, [same_line], source, False)
+    assert verify(row, [dict(exact[0], confidence='nameonly')], source, False)
+    for endpoint, field, value in [('from','start_byte',36), ('from','end_byte',37),
+                                   ('to','start_byte',111), ('to','end_byte',112)]:
+        wrong = [dict(e, **{endpoint:dict(e[endpoint], **{field:value})}) for e in exact]
+        assert verify(row, wrong, source, False), (endpoint, field)
 
 
 def test_reference_and_manifest_geometry():

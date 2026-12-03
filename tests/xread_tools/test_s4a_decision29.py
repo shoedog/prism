@@ -60,15 +60,22 @@ def campaign(tmp, monkeypatch, *, stage='S4a', corpus=None, draw=None):
                 rows.append(dict(key=dict(key, owner=owner), before=dict(span, duplicate=0), after=None,
                                  family='c-value', version=1, premise=cert.RULES['c-value']['premise'],
                                  product='Resolved', emitter='query.assign', census_incomplete=False))
+                rows[-1].update(capture=[byte,byte+len(token)], candidate_trace=dict(
+                    rule='evaluation-value',version=1,baseline_id=dict(owner=[start,end],
+                    capture=[byte,byte+len(token)], discovery=len(spans)-1, emission=0, emitter='query.assign')))
             owners.append(dict(owner=owner, root=name is None, spans=spans))
         baseline.append(dict(key, owners=owners, status='parsed'))
         write_new(tmp/'coverage'/(case+'.json'), coverage[case])
-    lock = cert.prepare(rows, lanes, coverage, 818, baseline_binding=cert.bind_base(rows, baseline),
-                        oracle_identity=cert.oracle_cache.identity())
-    write_new(tmp/'lock', lock)
+    population = dict(product_slice=stage, lanes=bindings)
     write_new(tmp/'frame.json', dict(lanes=lanes))
-    write_new(tmp/'population.json', dict(product_slice=stage, lanes=bindings))
+    write_new(tmp/'population.json', population)
+    write_new(tmp/'candidate.json', rows)
     (tmp/'base').write_text(''.join(json.dumps(f)+'\n' for f in baseline))
+    argv = ['certify_families.py', 'lock', '--frame', tmp/'frame.json', '--coverage', tmp/'coverage',
+            '--base', tmp/'base', '--candidate', tmp/'candidate.json', '--out', tmp/'lock']
+    monkeypatch.setattr(sys, 'argv', list(map(str, argv)))
+    cert.main()
+    lock = json.loads((tmp/'lock').read_bytes())
     original = cert.selected_observations
     if draw in ('error', 'refusal'):
         def observe(*args):
@@ -97,6 +104,9 @@ def test_fixture_only_18_through_readers(tmp_path, monkeypatch):
     assert doc['accepted'] and len(doc['ledger']) == 18
     assert [g['N'] for g in doc['groups']] == [0, 0, 0]
     assert all(r['reason'] == r['disposition'] == FIXTURE for r in doc['ledger'])
+    for row in doc['ledger']:
+        assert row['fixture_inspection'] == dict(status='valid', fixture=row['key']['lane'],
+            source_sha256=row['key']['sha256'], token_map_sha256=row['labellability']['oracle_binary'])
     assert not doc['unsampled']
     distribute(tmp_path/'population.json', tmp_path/'cert.json', tmp_path/'out', sample)
     for file in base:
@@ -250,6 +260,7 @@ def test_original_lock_authority_is_diagnostic_only(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match='authority'):
         cert.certify(old, frame, coverage, old['sha256'], population=pop)
     replay = cert.certify(old, frame, coverage, old['sha256'], population=pop, attempt_02=True)
+    assert replay['control_only']
     assert replay['accepted'] and all(r['sample_id'] == old['sha256'] and
                                       r['policy_version'] == doc['ledger'][0]['policy_version']
                                       for r in replay['ledger'])
@@ -257,3 +268,71 @@ def test_original_lock_authority_is_diagnostic_only(tmp_path, monkeypatch):
     monkeypatch.setattr(cert.oracle_cache, 'identity', lambda *a: 'changed')
     with pytest.raises(ValueError, match='oracle identity'):
         cert.certify(old, frame, coverage, old['sha256'], population=pop, attempt_02=True)
+
+
+@pytest.mark.parametrize('fault', ['wrong fixture', 'stale source', 'stale token', 'stale map', 'unavailable'])
+def test_refused_inspection_cannot_certify_family(tmp_path, monkeypatch, fault):
+    import fixture_oracle
+    original = fixture_oracle.inspect
+
+    def inspect(lane, file, classify=False, **kwargs):
+        if lane['lane'] == READ:
+            if fault == 'wrong fixture':
+                file = dict(file, frozen_l1_fixture=UPDATE)
+            elif fault == 'stale source':
+                file = dict(file, sha256='0'*64)
+            elif fault == 'stale map':
+                return dict(original(lane, file, classify, **kwargs), oracle_binary='0'*64)
+            elif fault == 'stale token':
+                rows, pin = kwargs.get('index') or fixture_oracle.token_index()
+                kwargs['index'] = (dict(rows, **{READ:[dict(rows[READ][0], text='wrong')]}), pin)
+            else:
+                raise OSError('unavailable inspector')
+        return original(lane, file, classify, **kwargs)
+
+    monkeypatch.setattr(fixture_oracle, 'inspect', inspect)
+    result, _, _ = campaign(tmp_path, monkeypatch)
+    assert not result['accepted']
+    assert not any(r['disposition'] == FIXTURE for r in result['ledger'])
+
+
+@pytest.mark.parametrize('fault', ['capture', 'rule', 'version', 'discovery', 'emission', 'owner', 'disposition'])
+def test_held_fixture_binding_at_comparator(tmp_path, monkeypatch, fault):
+    doc, sample, files = campaign(tmp_path, monkeypatch)
+    distribute(tmp_path/'population.json', tmp_path/'cert.json', tmp_path/'out', sample)
+    local = json.loads((tmp_path/'out'/READ/'certificates.json').read_bytes())
+    row = local['ledger'][0]
+    if fault == 'disposition':
+        row['reason'] = row['disposition'] = 'rule-certified, unsampled'
+    else:
+        trace = row['candidate_trace']
+        if fault == 'capture':
+            row['capture'] = trace['baseline_id']['capture'] = [0, 1]
+        elif fault in ('rule', 'version'):
+            trace[fault] = 'never-evaluated' if fault == 'rule' else 2
+        else:
+            trace['baseline_id'][fault] = [0, 1] if fault == 'owner' else 98
+    file = next(f for f in files if f['lane'] == READ)
+    before = dict(files=[file], identity=dict(lane=READ,scope='l2-fixture'), edges=[], exact_calls=[])
+    after = copy.deepcopy(before)
+    for owner in after['files'][0]['owners']:
+        owner['spans'].clear()
+    with pytest.raises(ValueError, match='proof|certification|occurrence|fixture'):
+        compare_records(before, after, after, local, [], fixture=True, active_sample=sample, emit=lambda _:None)
+
+
+@pytest.mark.parametrize('fault', ['scope', 'bytes'])
+def test_sibling_population_drift(tmp_path, monkeypatch, fault):
+    original = cert.main
+    def mutate():
+        if sys.argv[1] != 'certify':
+            return original()
+        path = tmp_path/'population.json'
+        doc = json.loads(path.read_bytes())
+        if fault == 'scope':
+            doc['product_slice'] = 'S4a'
+        path.write_text(json.dumps(doc))
+        return original()
+    monkeypatch.setattr(cert, 'main', mutate)
+    with pytest.raises(ValueError, match='population'):
+        campaign(tmp_path, monkeypatch, stage='S3b')

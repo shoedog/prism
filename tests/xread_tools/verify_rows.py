@@ -81,6 +81,9 @@ def verify(row, edges, source, main):
             if not check_set(matches(edges, row, read['line']), label, row['kill_line']): errors.append(f"read guard at line {read['line']}")
     target = matches(edges, row, row['use_line'])
     if row['tag'] == 'EFFECT':
+        if not main and 'endpoint_bytes' in row:
+            target = [e for e in target if all([e[side].get('start_byte'), e[side].get('end_byte')] == bounds
+                                               for side, bounds in row['endpoint_bytes'].items())]
         if 'use_start_byte' in row:
             target = [e for e in target if e['to'].get('start_byte') == row['use_start_byte']]
         if not main:

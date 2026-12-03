@@ -7,8 +7,8 @@ import sys
 T = Path(__file__).resolve().parents[1]
 
 
-def witness_counts(raw):
-    pattern = r'witness (\S+) (Manual|Query) (\d+\.\.\d+) exact=(\d+) covering=(\d+)'
+def witness_counts(raw, scope="witness"):
+    pattern = scope + r' (\S+) (Manual|Query) (\d+\.\.\d+) exact=(\d+) covering=(\d+)'
     counts = {}
     for ident,route,owner,exact,cover in re.findall(pattern,raw):
         key = (ident,route,owner)
@@ -43,6 +43,11 @@ def check(root, candidate=False):
     if candidate:
         raw = (root/'candidate-witnesses.txt').read_text()
         assert '2 passed; 0 failed' in raw
+        outside = witness_counts(base, "outside")
+        observed = witness_counts(raw, "outside")
+        assert outside.keys() == observed.keys(), 'out-of-owner inventory changed'
+        for key, value in observed.items():
+            assert value == ((0, 0) if key[0] in additions else outside[key]), key
         after = witness_counts(raw)
         assert after.keys()==counts.keys(), 'owner membership changed'
         for (ident,route,owner),v in after.items():

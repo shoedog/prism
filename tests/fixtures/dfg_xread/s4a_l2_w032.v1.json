@@ -49,6 +49,7 @@
         79
       ],
       "fixed": {
+        "endpoint_bytes": {"from": [10, 11], "to": [107, 108]},
         "expect_provisional": "exact",
         "kill_line": null,
         "why": "noexcept_operands_leave_o_reaching"

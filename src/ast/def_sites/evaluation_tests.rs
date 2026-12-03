@@ -21,6 +21,7 @@ fn at(language: Language, source: &str, marker: &str) -> Option<&'static str> {
             census: &census,
         },
         &target,
+        &mut BTreeMap::new(),
     )
 }
 
@@ -107,10 +108,10 @@ fn xread_s4a_context_comments_selection_and_nested_method() {
 fn xread_s4a_context_whole_operand_boundaries() {
     let typed = "int f(int o){return sizeof(decltype(o++));}";
     assert_eq!(at(Language::Cpp, typed, "o++"), Some("never-evaluated"));
-    // A nested condition alone has no authority to split a retained operand.
+    // The outer subscript keeps its geometry. Its independently captured index store is dead.
     let source =
         "int f(int o,int *p){p[0 ? (o=1) : 0]=2; return __builtin_constant_p(p[0 ? (o=3) : 0]=2);}";
-    assert_eq!(at(Language::C, source, "o=1"), None);
+    assert_eq!(at(Language::C, source, "o=1"), Some("never-evaluated"));
     assert_eq!(at(Language::C, source, "o=3"), Some("never-evaluated"));
 }
 
@@ -137,14 +138,6 @@ fn xread_s4a_context_s4b_operand_precedence() {
             Language::C,
             "int f(int o,int n){__typeof__(int[n+_Generic((o=1),int:1,default:0)]) a;return 0;}",
         ),
-        (
-            Language::Cpp,
-            "int f(int o){using T=__typeof__(decltype(+(o=1)));return 0;}",
-        ),
-        (
-            Language::Cpp,
-            "int f(int o){__typeof__(decltype(+(o=1))) a;return 0;}",
-        ),
     ] {
         assert_eq!(at(language, source, "o=1"), None, "{source}");
     }
@@ -152,6 +145,8 @@ fn xread_s4a_context_s4b_operand_precedence() {
         (Language::C, "int f(int o){return _Alignof(int[sizeof(_Generic((o=1),int:1,default:0))]);}"),
         (Language::C, "int f(int o,int n){return _Alignof(__typeof__(int[n+_Generic((o=1),int:1,default:0)]));}"),
         (Language::C, "int typeid(int); int f(int o){return typeid(_Generic((o=1),int:1,default:0));}"),
+        (Language::Cpp, "int f(int o){using T=__typeof__(decltype(+(o=1)));return 0;}"),
+        (Language::Cpp, "int f(int o){__typeof__(decltype(+(o=1))) a;return 0;}"),
         (Language::Cpp, "int f(int o){return noexcept(sizeof(noexcept(o=1)));}"),
     ] {
         assert_eq!(at(language, source, "o=1"), Some("never-evaluated"), "{source}");
@@ -196,4 +191,29 @@ fn xread_s4a_context_every_w032_emitter_reaches_the_final_filter() {
             assert_eq!(ids(&removed), before);
         }
     }
+}
+
+#[test]
+fn xread_s4a_context_keyword_shadow_and_default_grammar() {
+    for (lang, name, expression) in [
+        (Language::Cpp, "decltype", "using A=decltype(o=1)"),
+        (Language::Cpp, "noexcept", "(void)noexcept(o=1)"),
+        (Language::Cpp, "requires", "(void)requires {o=1;}"),
+        (Language::Cpp, "alignof", "(void)alignof(int[(o=1)])"),
+        (Language::C, "_Generic", "(void)_Generic((o=1),int:0)"),
+        (Language::Cpp, "assume", "[[assume((o=1))]]"),
+    ] {
+        let source = format!("#define {name} {name}\nvoid f(int o){{{expression};}}");
+        assert_eq!(at(lang, &source, "o=1"), None, "{name}");
+    }
+    let source = "int f(){return _Generic(0,float:1,/*comment*/default:2);}";
+    let file = ParsedFile::parse("probe.c", source, Language::C).unwrap();
+    let start = source.find("default").unwrap();
+    let label = file
+        .tree
+        .root_node()
+        .named_descendant_for_byte_range(start, start + 7)
+        .unwrap();
+    assert_eq!(label.kind(), "type_identifier");
+    assert_eq!(label.parent().unwrap().kind(), "type_descriptor");
 }

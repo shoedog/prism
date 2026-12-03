@@ -14,7 +14,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from certify_families import RULES, bind_base, FIXTURE_DISPOSITION, check_fixture_certificate, fixture_proof_ids
 from compare_layers import encoded, owners, read, require
-from corpus_manifest import digest, write_new, verify_lane
+from corpus_manifest import digest, sha, write_new, verify_lane
 from coverage_accounting import verify_coverage
 from stream_layers import rows, file_hash, same_bytes
 
@@ -233,13 +233,18 @@ def prepare(manifest,coverage_root,captures,traces,fixtures,out,slice_name="S1a"
 
 def distribute(population,certificate,out,active_sample=None):
     import s3a.oracle_refused_gains as decision
-    population_doc = read(population)
+    raw_population = Path(population).read_bytes()
+    population_pin = sha(raw_population)
+    population_doc = json.loads(raw_population)
     names = population_doc['lanes']
     bound = population_doc.get('product_slice') in ('S3a','S3b','S4a') or active_sample is not None
     projections = {}
     if bound:
         decision.validate_sample(active_sample)
-        locked = decision.reader_custody.index(active_sample)[1]['lanes']
+        custody = decision.reader_custody.index(active_sample)[1]
+        if custody.get('population_sha256') is not None:
+            require(population_pin == custody['population_sha256'], 'population differs from reader custody')
+        locked = custody['lanes']
         require(set(names) == locked.keys() and len(names) == len(locked), 'population differs from locked lanes')
     allowance = (decision.Allowance(decision.DEFAULT, decision.pinned_oracle())
                  if population_doc.get('product_slice') == 'S3a' else None)
@@ -283,7 +288,7 @@ def distribute(population,certificate,out,active_sample=None):
             allowance.verify_summary(cert)
         else:
             require('disclosed' not in cert, 'decision 22 requires an S3a population')
-        cert.update(campaign_certificate_sha256=file_hash(certificate), population_sha256=file_hash(population))
+        cert.update(campaign_certificate_sha256=file_hash(certificate), population_sha256=population_pin)
         groups, unsampled = defaultdict(list), defaultdict(dict)
         for g in cert['groups']: groups[g['stratum'][2]].append(g)
         for k,v in cert['unsampled'].items(): unsampled[k.split('/',1)[1]][k] = v
