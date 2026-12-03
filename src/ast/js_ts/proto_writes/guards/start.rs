@@ -276,14 +276,11 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
                 return;
             };
             seen.classified.insert(start);
-            let Some(writes) = self.bindings.proof_writes(&binding).cloned() else {
+            let writes = self.bindings.proof_writes(&binding).cloned();
+            let Some(writes) = writes.filter(|writes| self.spend(writes.len())) else {
                 self.leaf(out, false);
                 continue;
             };
-            if !self.spend(writes.len()) {
-                self.leaf(out, false);
-                continue;
-            }
             let mut stores = Vec::new();
             if !self.uses_accounted(input, &binding, &name, &writes, seen, &mut stores) {
                 self.leaf(out, false);

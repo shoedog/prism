@@ -822,9 +822,12 @@ discovery becomes an executed matrix row, with its neighbour and named requireme
 fixes the gap**. Add seeded or producer probes there when the distinction concerns reach rather than execution
 truth. Refresh changed base RED/GREEN receipts before enabling the row. In particular S2 tests same-line version
 changes, shadowed owners and stable shared RHS reads. The executed 007/037 pair is available if a later slice broadens the template cut.
+5. *Aliasing belt (round 6).* The walk reads the receiver's origins by name, and in sloppy code `arguments[i]` aliases a formal while `fn.arguments` and `fn.caller` reach another call's frame, so a store through them can write an object the walk never classified. `unshared_start` therefore refuses (`partial`) when the owner, or an arrow nested in it, reads the identifier `arguments`, when the file reads a `.arguments` or `.caller` property (also as a string subscript key), or when the owner holds a `with` statement. A gap of the same kind is already `sufficient` on main (a control run, same environment); this belt only removes it.
 Split-dependent suppression still needs a discriminating pair satisfying its actual premises.
 
 ## 12. Change log
+
+**2026-12-03 · Reading B, round 6.** Section 5.2.1 item 5: the `arguments`, `.arguments`/`.caller` and `with` belt on the receiver-start rule (a delta closure; the gap was on main).
 
 **2026-12-03 · Reading B, design return (round 4).** Section 5.2.1: the receiver-start rule is cut to the members a
 graded `sufficient` row uses; kept call forms walk their arguments; a store through another object needs a proven fresh

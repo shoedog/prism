@@ -43,6 +43,7 @@ mod proto_writes_guard_shadow_tests;
 #[cfg(test)]
 mod proto_writes_guard_tests;
 #[cfg(test)]
+mod proto_writes_start_closure_tests;
 mod proto_writes_start_tests;
 #[cfg(test)]
 mod proto_writes_switch_tests;
