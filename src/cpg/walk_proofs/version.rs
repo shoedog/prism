@@ -3,8 +3,8 @@
 //! label the product's reaching-definition analysis put on the DataFlow edge the walk followed
 //! into the read (the LAST edge only: earlier edges of the chain back to the root are not
 //! consulted, so the proof is relative to the parent def, not to the root), and answers
-//! `VersionProved` only for an `Exact` label; every other label, relation or absence is
-//! `Unknown`. It never refuses (a refusal would be a kill verdict of its own).
+//! `VersionProved` only for an `Exact` label (all parallel edges must be `Exact`) or when the read
+//! is the walk's own seed (`seed_version`); every other label, relation or absence is `Unknown`. It never refuses (a refusal would be a kill verdict of its own).
 
 use petgraph::graph::NodeIndex;
 use petgraph::visit::EdgeRef;

@@ -211,7 +211,8 @@ fn receiver_type<'a>(parsed: &'a ParsedFile, method: Node<'a>) -> Option<&'a str
 }
 
 /// Every package-level `type_spec` and every `method_declaration` of the file. A type declared
-/// inside a function body cannot be named by a formal's type, so it is never a candidate.
+/// inside a function body is never a candidate: a declared function's formal cannot name it, and
+/// a function literal's formal can, which is why `go_interface_dispatch` refuses literal callers.
 fn declarations(parsed: &ParsedFile) -> (Vec<Node<'_>>, Vec<Node<'_>>) {
     let (mut types, mut methods) = (Vec::new(), Vec::new());
     let mut stack = vec![parsed.tree.root_node()];
@@ -245,7 +246,7 @@ pub(in crate::cpg) fn go_interface_dispatch(
     let (Some(recv), Some(caller)) = (receiver(call), owner(Some(call))) else {
         return false;
     };
-    if recv.kind() != "identifier" {
+    if recv.kind() != "identifier" || caller.kind() == "func_literal" {
         return false;
     }
     let recv_name = txt(parsed, Some(recv));

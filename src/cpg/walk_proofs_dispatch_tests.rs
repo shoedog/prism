@@ -343,7 +343,8 @@ fn dispatch_cache_uses_certified_target_and_slot() {
 /// target with that target's own receiver spelling, so a pointer-receiver `Run` beside a
 /// value-receiver `Stop` on the same target is refused although both pointer types satisfy the
 /// interface. The control (every method on the value receiver, the d01 shape plus `Stop`)
-/// descends. A fix turns the second assertion red.
+/// descends. The pin asserts an OFF witness, the two Exact pool entries and, per `r.Run(t)`
+/// target, rule iii's `multiple_member` verdict; a fix turns the last assertion red.
 #[test]
 fn known_limit_go_mixed_receiver_method_set_refuses() {
     let source = |run_a: &str, run_b: &str| {
@@ -381,13 +382,26 @@ fn known_limit_go_mixed_receiver_method_set_refuses() {
         "the base resolver admits two Exact targets: {pool:?}"
     );
     let root = occurrence(&case.cpg, mixed.find("t := ").unwrap(), VarAccess::Def);
-    let refused = case
-        .walk(Some("iii"), root)
-        .boundary
+    let site = case.site(mixed.find("r.Run(t)").unwrap());
+    let from = occurrence(&case.cpg, site.end_byte - 2, VarAccess::Use);
+    let off = case.walk(None, root);
+    let targets: Vec<_> = off
+        .parents_by_root
         .iter()
-        .filter(|hop| hop.relation == Relation::CallDescent && hop.reason == LossReason::NotExact)
-        .count();
-    assert_eq!(refused, 2, "rule iii refuses both targets (not_exact)");
+        .filter(|(&(seed, _), &(parent, relation))| {
+            seed == root && parent == from && relation == Relation::CallDescent
+        })
+        .map(|(&(_, target), _)| target)
+        .collect();
+    assert_eq!(targets.len(), 2, "the OFF walk descends into both targets");
+    for target in targets {
+        let cert = case.cert(site, (site.end_byte - 2, site.end_byte - 1), target);
+        assert_eq!(
+            walk_proofs::prove_dispatch(&case.cpg, &case.view(), &cert).describe(),
+            ("refused", "not_exact".to_owned(), "multiple_member"),
+            "rule iii refuses each r.Run(t) target with multiple_member"
+        );
+    }
     assert!(
         !reached(&mixed, Some("iii")),
         "pinned limit: pointer Run with value Stop refuses"
@@ -433,11 +447,12 @@ fn go_block_local_homonym_type_does_not_defeat_dispatch() {
     );
 }
 
-/// The restriction still refuses an interface that is not the formal's own: the formal is typed
-/// by another package's `sub.Runner` while this file declares a package-level `Runner` of the
-/// same method set. The resolver builds no pool for such a formal (measured: empty), so the
-/// proof is asked directly with the two-target Exact pool of the unmodified d01 shape (the edit
-/// keeps every line, so the pool's method ranges still name the same methods).
+/// One file, qualified spelling: the formal's type text is `sub.Runner` (there is no second
+/// package) while the file declares a package-level `Runner` of the same method set. The helper
+/// accepts the bare spelling and refuses the qualified one (the spelling comparison, not the
+/// package-level restriction, decides this, so the row is a pin and not a RED-before test). The
+/// resolver builds no pool for such a formal (measured: empty), so the proof is asked directly
+/// with the two-target Exact pool of the unmodified d01 shape (the edit keeps every line).
 #[test]
 fn go_homonym_interface_of_another_package_still_refuses() {
     let other = D01.replace("use(r Runner)", "use(r sub.Runner)");
@@ -455,4 +470,34 @@ fn go_homonym_interface_of_another_package_still_refuses() {
     };
     assert!(ask(D01), "control: the file's own Runner is certified");
     assert!(!ask(&other), "another package's Runner is not");
+}
+
+/// A function literal's formal can name a type declared in the enclosing block, which the
+/// package-level lookup never sees, so the proof refuses a literal caller. The ordinary resolver
+/// also screens this shape (its local-type guard); the pool is supplied by hand from the
+/// unmodified d01 shape, so this pins the helper alone. Beside the d01 control.
+#[test]
+fn go_function_literal_caller_never_certifies() {
+    let probe = format!(
+        "{D01}\nfunc probe() {{\n\ttype Runner interface {{\n\t\tRun(c string)\n\t\tStop()\n\t}}\n\t_ = func(r Runner) {{\n\t\tr.Run(\"x\")\n\t}}\n}}\n"
+    );
+    let control = Case::new(Language::Go, "go", D01);
+    let site = control.site(D01.find("r.Run(t)").unwrap());
+    let pool = control.cpg.call_graph.resolve_call_site_full(site).resolved;
+    assert_eq!(pool.len(), 2);
+    let ask = |src: &str, needle: &str| {
+        let case = Case::new(Language::Go, "go", src);
+        let parsed = &case.files["a.go"];
+        let at = src.find(needle).unwrap();
+        let call = super::walk_proofs::syntax::call_at(parsed, (at, at + needle.len())).unwrap();
+        super::walk_proofs::dispatch::go_interface_dispatch(parsed, "a.go", call, &pool)
+    };
+    assert!(
+        ask(D01, "r.Run(t)"),
+        "control: a declared function certifies"
+    );
+    assert!(
+        !ask(&probe, "r.Run(\"x\")"),
+        "a function literal's formal may name a block-local type"
+    );
 }

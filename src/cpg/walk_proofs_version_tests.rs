@@ -156,8 +156,8 @@ fn a_same_line_redefinition_is_not_proved() {
     );
     let from = occurrence(&case.cpg, source.find("g(t)").unwrap() + 2, VarAccess::Use);
     let (verdict, labels) = verdict(&case, from, root);
-    // The redefinition is on the root's own line: the walk reaches the read through no DataFlow
-    // edge from the root (the pair is pruned), so there is nothing to prove from.
+    // The redefinition is on the root's own line: the walk's parent entry for the read is not a
+    // DataFlow hop and no DataFlow label is present, so there is nothing to prove from.
     assert_eq!(labels, []);
     assert_eq!(verdict, Verdict::Unknown("incoming_not_dataflow"));
 }
