@@ -17,8 +17,10 @@ lookup tries each `--corpora-root` in order, then `PRISM_MEASURE_CORPORA`
 Within each location the registry supplies ordered checkout paths and a query
 root. The first existing query root must pass admission. Git pins require the
 registered commit, a clean query root and a match to the raw pinned blobs.
-Filter-converted bytes, hard links, gitlinks and links that escape the root,
-enter `.git` or form cycles are refused. Extracted trees require a complete
+Filter-converted bytes, hard links and links that escape the root,
+enter `.git` or form cycles are refused. A Git submodule pointer (gitlink) is an
+opaque entry: the digest binds its path and commit id and the kit never reads
+anything below it (a populated, empty or absent directory is the same digest). Extracted trees require a complete
 `tree_sha256` for that query root, including literal symlink targets. The
 perf-cloud manifest is an additional check when supplied. `RS` and `R`
 select the same ripgrep registration. `GIN` selects gin and `G` selects guava.
@@ -834,7 +836,7 @@ Input contract of `review-diff` (FORMATS §5): (i) the patch bytes are the outpu
 
 Known limits (PROVISIONAL; zero incidence: 120 of 120 real patches regenerate their pinned specs and the two real 120-ordinal runs produced only tool-written receipts; rows and pinning tests in FORMATS-OPEN-ROWS.md): known-s4-4, patches Git does not produce are admitted when they keep the pinned spec (regressing preimage ranges, two pure deletions at one point, record names that differ from the ---/+++ names, `diff --git a/ b/`, an unterminated record quote, arbitrary metadata, context under `-U0`, a premature no-newline marker, a nonzero start or two absent sides), and a Git record from a non-UTF-8 old name refuses the ordinal exactly when it carries an old `---` header (non-empty text deletion, rename with changed lines); a header-less record (pure rename, binary or empty-file deletion) is admitted and measures nothing; known-s4-5, `admit` accepts internally contradictory receipts (a success after a quiet ordinal, a wrong quiet reason, a quiet tail with the wrong reason, quiet without a guard event, a non-quiet guard error labelled refused, an `ok` base with an unusable envelope while the head failed, a failed head whose pre-arm digest differs from the base's), and with a missing guard status only non-empty captures are kept while a guard-only diagnostic appears under `commands`; known-s4-6, a persistent guard or helper change during `--version` is not rechecked before the quiet result is honoured. The gate recomputes each launched row's pinned identity, and hand-built patch bytes stay out of contract (IC-2).
 
-Known limit (PROVISIONAL, known-s4-1, issue #992): `review-diff` refuses an ordinal whose pinned tree holds a gitlink, so the 20 apache/superset ordinals of `602-m2-120.json` are REFUSED and the command exits 1 on the full population (100 of 120 measured).
+Gitlinks (issue #992, 2026-12-02): `review-diff` admits an ordinal whose pinned tree holds a gitlink, with the pointer opaque (the scratch worktree has an empty directory there), so every ordinal of `602-m2-120.json` is measurable. Known limit (PROVISIONAL, known-s992-1): a diff whose old or new mode is `160000` on any record (a pointer bump, an addition, a removal) refuses its ordinal before either arm, and a measured ordinal says nothing about code inside a submodule.
 
 ## Run a measurement gate
 

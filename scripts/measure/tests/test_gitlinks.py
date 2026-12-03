@@ -138,7 +138,7 @@ class BindTreeTests(Workbench):
         snapshot = self.work / "snapshot"
         snapshot.mkdir()
         inputs.copy_snapshot(tree, snapshot, binding)
-        self.assertEqual(sorted(os.listdir(snapshot)), [PATH, "a.ts"])
+        self.assertEqual(sorted(os.listdir(snapshot)), ["a.ts", PATH])
         self.assertEqual(os.listdir(snapshot / PATH), [])
         self.assertEqual(inputs.bind_tree(snapshot, gitlinks=binding.gitlinks).sha256, binding.sha256)
         inputs.remove_tree(snapshot)

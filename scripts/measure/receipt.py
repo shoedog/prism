@@ -10,7 +10,7 @@ import re
 import stat
 
 from .corpora import COMMIT, DEFAULT_MANIFEST, KEY, load_manifest
-from .inputs import SHA256, json_object, jsonl_objects, sha256_file
+from .inputs import SHA256, corpus_gitlinks, json_object, jsonl_objects, sha256_file
 
 SCHEMA = "prism.measure.receipt/1"
 HOST_ENV = ("PATH", "HOME", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT")
@@ -31,7 +31,8 @@ LEGACY_GATE_RECEIPTS = ContextVar("legacy_gate_receipts", default=False)
 BINARY_KEYS = (frozenset({"path", "sha256", "version"}), frozenset())
 CORPUS_KEYS = (frozenset({"key", "commit", "root", "pin_check", "manifest_sha256", "tree_sha256",
                           "input_sha256", "end_input_sha256", "input_state_sha256",
-                          "end_input_state_sha256"}), frozenset())
+                          "end_input_state_sha256"}), frozenset({"gitlinks"}))
+OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 VERSION_KEYS = (frozenset({"argv", "env", "exit", "guard_status", "start", "end", "stdout_sha256",
                            "stdout_bytes", "stderr"}), frozenset())
 COMMAND_KEYS = (frozenset({"id", "argv", "env", "output", "output_sha256", "bytes", "stderr",
@@ -265,6 +266,23 @@ def legacy_gate_receipts(enabled):
         LEGACY_GATE_RECEIPTS.reset(token)
 
 
+def check_gitlinks(gitlinks, pin_check):
+    """`corpus.gitlinks`: opaque entries of a Git-derived tree, path -> object id."""
+    if pin_check != "git-clean" or not isinstance(gitlinks, dict) or not gitlinks:
+        raise ValueError("invalid binary or corpus binding: gitlinks need a Git pin and a non-empty object")
+    for path, oid in gitlinks.items():
+        pieces = path.split("/") if isinstance(path, str) else None
+        try:
+            path.encode("utf-8")
+        except (AttributeError, UnicodeEncodeError):
+            pieces = None
+        if (pieces is None or any(piece in ("", ".", "..", ".git") for piece in pieces)
+                or not isinstance(oid, str) or not OID.fullmatch(oid)):
+            raise ValueError(f"invalid binary or corpus binding: gitlinks entry {path!r}")
+        if any("/".join(pieces[:count]) in gitlinks for count in range(1, len(pieces))):
+            raise ValueError(f"invalid binary or corpus binding: gitlinks entry {path!r} is nested")
+
+
 def _admit(directory, selected, entries):
     path = directory / "receipt.json"
     if not stat.S_ISREG(path.lstat().st_mode):
@@ -299,6 +317,8 @@ def _admit(directory, selected, entries):
             or (corpus["pin_check"] == "manifest" or corpus["tree_sha256"] is not None)
             and corpus["tree_sha256"] != corpus["input_sha256"]):
         raise ValueError("invalid binary or corpus binding")
+    if "gitlinks" in corpus:
+        check_gitlinks(corpus["gitlinks"], corpus["pin_check"])
     if corpus["pin_check"] == "manifest" and entries is None:
         entries = load_manifest(DEFAULT_MANIFEST)
     if entries is not None:
