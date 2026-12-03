@@ -1,3 +1,5 @@
+import re
+from collections import Counter
 import contextlib
 import hashlib
 import io
@@ -146,7 +148,8 @@ class World:
             path.write_text(json.dumps(receipt))
         return path
 
-    def report(self, witnesses="all", precision="good", approved="a-credit", all_survivors=None, excluded=None):
+    def report(self, witnesses="all", precision="good", approved="a-credit", all_survivors=None, excluded=None,
+               outside=None, residuals_sha=None):
         """`approved`: the `--approved-population` value (None: the flag is absent); `all_survivors`: the
         all-survivors receipt path, or "good" for a passing one."""
         meta = json.loads((self.root / "adm" / "prepared.json").read_text())
@@ -169,6 +172,11 @@ class World:
             argv += ["--approved-population", approved]
         if excluded:
             argv += ["--excluded-unreconciled", excluded]
+        if outside:
+            argv += ["--outside-frame-reconciliation", outside]
+            if residuals_sha is None:
+                residuals_sha = ad.digest((self.root / "adm" / "residuals.jsonl").read_bytes())
+            argv += ["--residuals-sha256", residuals_sha]
         return run_cli(argv)
 
 
@@ -867,6 +875,8 @@ class AdmissionTests(unittest.TestCase):
         meta = json.loads(meta_path.read_text())
         meta["residual_owners"] = 1
         meta_path.write_text(json.dumps(meta))
+        (w.root / "adm" / "residuals.jsonl").write_text(dump_lines([dict(
+            corpus="P1", file="ghost.py", owner="g@1", residual=[dict(field="pair")])]))
         code, out, _ = w.report(precision=good, approved="a-credit")
         self.assertEqual(code, 4, out)
         self.assertIn("I2: BLOCKED by unreconciled predictions", out)
@@ -937,10 +947,258 @@ class AdmissionTests(unittest.TestCase):
         res = w.root / "adm" / "residuals.jsonl"
         res.write_text(res.read_text() + dump_lines([dict(corpus="P1", file="ghost.py", owner="g@1",
                                                          residual=[dict(field="pair")])]))
+        meta_path = w.root / "adm" / "prepared.json"
+        meta = json.loads(meta_path.read_text())
+        meta["residual_owners"] += 1  # the receipt counts the owner too: this is the stray-owner path, not the count
+        meta_path.write_text(json.dumps(meta))
         code, out, _ = w.report(precision=good, approved="a-credit", excluded=path)
         self.assertEqual(code, 4, out)
         self.assertIn("1 residual owners outside the exclusion file", out)
         self.assertNotIn("I2: ADMITTED", out)
+
+    def test_the_observed_residual_count_is_checked_against_the_residual_owners_on_every_path(self):
+        w, marked = self.unreconciled_world()
+        good = w.precision()
+        path = self.exclusion(w, [dict(m, cls="try") for m in marked])
+        code, out, err = w.report(precision=good, approved="a-credit", excluded=path)  # control: counts agree
+        self.assertEqual((code, "I2: ADMITTED" in out), (0, True), (out, err))
+        meta_path = w.root / "adm" / "prepared.json"
+        meta = json.loads(meta_path.read_text())
+        for tampered in (0, 1):  # fewer than the two owners in residuals.jsonl, zero included
+            meta["residual_owners"] = tampered
+            meta_path.write_text(json.dumps(meta))
+            for kw in (dict(excluded=path), dict()):  # with and without an exclusion file
+                code, out, err = w.report(precision=good, approved="a-credit", **kw)
+                self.assertEqual(code, 3, (tampered, kw, out, err))
+                self.assertIn("residual owner count", err)
+                self.assertNotIn("I2: ADMITTED", out)
+
+    def test_the_observed_residual_count_is_checked_with_the_outside_frame_class_too(self):
+        w2, excluded, rows = self.outside_world()
+        recon = self.exclusion(w2, rows, "outside.json")
+        code, out, err = w2.report(precision=w2.precision(), approved="a-credit", excluded=excluded, outside=recon)
+        self.assertEqual((code, "I2: ADMITTED" in out), (0, True), (out, err))  # control
+        meta_path = w2.root / "adm" / "prepared.json"
+        meta = json.loads(meta_path.read_text())
+        meta["residual_owners"] = 0
+        meta_path.write_text(json.dumps(meta))
+        code, out, err = w2.report(precision=w2.precision(), approved="a-credit", excluded=excluded, outside=recon)
+        self.assertEqual(code, 3, (out, err))
+        self.assertNotIn("I2: ADMITTED", out)
+
+    OUTSIDE_RESIDUALS = (
+        dict(field="pair", side="independent_only", role="arg", w=[1, 2], r=[3, 4], count=1),
+        dict(field="pair", side="product_only", role="return", w=[5, 6], r=[7, 8], count=1),
+        dict(field="raw_pairs", independent=1, independent_max=1, product=0))
+
+    def outside_world(self):
+        """The unreconciled world plus two residual owners that are not in the frame (`ghost.py`, `ghost2.py`),
+        the exclusion file covering the in-frame ones; returns (world, exclusion path, reconciliation rows)."""
+        w, marked = self.unreconciled_world()
+        res = w.root / "adm" / "residuals.jsonl"
+        rows = []
+        for f, group in (("ghost.py", "A_with"), ("ghost2.py", "G_raw")):
+            res.write_text(res.read_text() + dump_lines([dict(
+                corpus="P1", file=f, owner="g@1", residual=[dict(r) for r in self.OUTSIDE_RESIDUALS])]))
+            rows += [dict(corpus="P1", file=f, owner="g@1", group=group, **(
+                dict(field="raw_pairs", detail={k: v for k, v in r.items() if k != "field"})
+                if r["field"] == "raw_pairs" else r)) for r in self.OUTSIDE_RESIDUALS]
+        meta_path = w.root / "adm" / "prepared.json"
+        meta = json.loads(meta_path.read_text())
+        meta["residual_owners"] += 2
+        meta_path.write_text(json.dumps(meta))
+        return w, self.exclusion(w, [dict(m, cls="try") for m in marked]), rows
+
+    def test_residual_owners_outside_the_frame_are_excluded_counted_and_printed_with_their_groups(self):
+        w, excluded, rows = self.outside_world()
+        good = w.precision()
+        code, out, _ = w.report(precision=good, approved="a-credit", excluded=excluded)  # control: no class, blocked
+        self.assertEqual(code, 4, out)
+        self.assertIn("2 residual owners outside the exclusion file", out)
+        recon = self.exclusion(w, rows, "outside.json")
+        code, out, err = w.report(precision=good, approved="a-credit", excluded=excluded, outside=recon)
+        self.assertEqual((code, "I2: ADMITTED" in out), (0, True), (out, err))
+        self.assertIn("A=128 of 128 (", out)  # the in-frame result is unchanged and printed first
+        self.assertIn("outside the frame: 2 residual owners (P1 2), 6 residual rows "
+                      "(4 pair rows, 2 raw-count rows); not in the frame of 130 owners, not in any denominator", out)
+        self.assertIn("  group A_with: 3 rows in 1 owners", out)
+        self.assertIn("  group G_raw: 3 rows in 1 owners", out)
+        self.assertIn("outside-frame reconciliation file sha256 ", out)
+
+    def test_an_outside_frame_class_does_not_excuse_an_in_frame_owner_that_does_not_reconcile(self):
+        w, excluded, rows = self.outside_world()
+        good = w.precision()
+        recon = self.exclusion(w, rows, "outside.json")
+        first = ad.jsonl(w.root / "adm" / "residuals.jsonl")[0]
+        partial = self.exclusion(w, [dict(corpus=first["corpus"], file=first["file"], owner=first["owner"],
+                                          cls="try")], "partial.json")
+        code, out, _ = w.report(precision=good, approved="a-credit", excluded=partial, outside=recon)
+        self.assertEqual(code, 4, out)
+        self.assertIn("1 of 2 unreconciled owners not in the exclusion file", out)
+        self.assertNotIn("I2: ADMITTED", out)
+        code, out, _ = w.report(precision=good, approved="a-credit", outside=recon)  # no in-frame file at all
+        self.assertEqual(code, 4, out)
+        self.assertNotIn("I2: ADMITTED", out)
+
+    def test_a_residual_owner_in_no_class_or_a_class_that_does_not_match_its_rows_is_refused(self):
+        w, excluded, rows = self.outside_world()
+        good = w.precision()
+        res = w.root / "adm" / "residuals.jsonl"
+        res.write_text(res.read_text() + dump_lines([dict(corpus="P1", file="madeup.py", owner="m@9",
+                                                         residual=[dict(field="pair", side="independent_only",
+                                                                        role="arg", w=[1, 1], r=[2, 2], count=1)])]))
+        recon = self.exclusion(w, rows, "outside.json")
+        code, out, err = w.report(precision=good, approved="a-credit", excluded=excluded, outside=recon)
+        self.assertEqual(code, 3, (out, err))  # the residual count of the receipt disagrees with the file
+        self.assertIn("residual owner count", err)
+        meta_path = w.root / "adm" / "prepared.json"
+        meta = json.loads(meta_path.read_text())
+        meta["residual_owners"] += 1
+        meta_path.write_text(json.dumps(meta))
+        code, out, err = w.report(precision=good, approved="a-credit", excluded=excluded, outside=recon)
+        self.assertEqual(code, 3, (out, err))
+        self.assertIn("madeup.py", err)
+        self.assertNotIn("I2: ADMITTED", out)
+
+    def test_every_input_is_read_once_and_the_printed_digest_is_that_of_the_bytes_parsed(self):
+        w, excluded, rows = self.outside_world()
+        good = w.precision()
+        recon = self.exclusion(w, rows, "outside.json")
+        res = w.root / "adm" / "residuals.jsonl"
+        pin = ad.digest(res.read_bytes())
+        argv_files = {"prepared": w.root / "adm" / "prepared.json", "candidates": w.root / "adm" / "candidates.jsonl",
+                      "owners": w.root / "adm" / "owners.jsonl", "residuals": res,
+                      "survivors": w.root / "adm" / "survivors.jsonl", "witnesses": w.root / "witnesses.jsonl",
+                      "excluded-unreconciled": Path(excluded), "outside-frame-reconciliation": Path(recon),
+                      "precision-receipt-a-credit": Path(good), "draw.json": w.root / "draw.json",
+                      "judgments.jsonl": w.root / "judgments.jsonl"}
+        calls = Counter()
+        real = ad._read_bytes
+
+        def reader(path, junk=True):
+            key = str(Path(path).resolve())
+            calls[key] += 1
+            return real(path) if calls[key] == 1 else b"not json {"  # a second open would read other bytes
+
+        with mock.patch.object(ad, "_read_bytes", reader):
+            code, out, err = w.report(precision=good, approved="a-credit", excluded=excluded, outside=recon,
+                                      residuals_sha=pin)
+        self.assertEqual((code, "I2: ADMITTED" in out), (0, True), (out, err))
+        self.assertEqual({k: n for k, n in calls.items() if n != 1}, {})  # nothing opened twice
+        table = dict(re.findall(r"^  (\S+): sha256 ([0-9a-f]{64})$", out, re.M))
+        for label, path in argv_files.items():
+            self.assertEqual(table.get(label), ad.digest(real(path)), label)
+        with self.subTest("control: an unpatched run prints the same digests"):
+            code, out2, _ = w.report(precision=good, approved="a-credit", excluded=excluded, outside=recon,
+                                     residuals_sha=pin)
+            self.assertEqual(dict(re.findall(r"^  (\S+): sha256 ([0-9a-f]{64})$", out2, re.M)), table)
+
+    def test_a_bool_is_not_a_count_and_a_digest_argument_is_validated_before_anything_prints(self):
+        w, excluded, rows = self.outside_world()
+        good = w.precision()
+        recon = self.exclusion(w, rows, "outside.json")
+        res = w.root / "adm" / "residuals.jsonl"
+        res.write_text(res.read_text().replace('"count": 1', '"count": true', 1))
+        code, out, err = w.report(precision=good, approved="a-credit", excluded=excluded, outside=recon)
+        self.assertEqual(code, 3, (out, err))
+        self.assertIn("positive integer", err)
+        res.write_text(res.read_text().replace('"count": true', '"count": 1', 1))  # control
+        code, out, err = w.report(precision=good, approved="a-credit", excluded=excluded, outside=recon)
+        self.assertEqual(code, 0, (out, err))
+        for bad in ("X\nI2: ADMITTED\n", "ABC", "0" * 63, "g" * 64):
+            o, e = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(o), contextlib.redirect_stderr(e), self.assertRaises(SystemExit) as cm:
+                w.report(precision=good, approved="a-credit", excluded=excluded, outside=recon, residuals_sha=bad)
+            self.assertEqual(cm.exception.code, 2, bad)
+            self.assertNotIn("I2:", o.getvalue() + e.getvalue())
+            self.assertEqual(o.getvalue(), "")
+
+    def test_the_residual_bytes_must_be_the_pinned_ones(self):
+        w, excluded, rows = self.outside_world()
+        good = w.precision()
+        recon = self.exclusion(w, rows, "outside.json")
+        res = w.root / "adm" / "residuals.jsonl"
+        pinned = ad.digest(res.read_bytes())
+        code, out, err = w.report(precision=good, approved="a-credit", excluded=excluded, outside=recon,
+                                  residuals_sha=pinned)
+        self.assertEqual((code, "I2: ADMITTED" in out), (0, True), (out, err))  # control
+        self.assertIn(f"residuals.jsonl sha256 {pinned} (pinned)", out)
+        # one outside owner replaced by a made-up one in both files, the count unchanged
+        res.write_text(res.read_text().replace("ghost2.py", "fabricated.py"))
+        fake = [dict(r, file="fabricated.py") if r["file"] == "ghost2.py" else r for r in rows]
+        code, out, err = w.report(precision=good, approved="a-credit", excluded=excluded, residuals_sha=pinned,
+                                  outside=self.exclusion(w, fake, "fake.json"))
+        self.assertEqual(code, 3, (out, err))
+        self.assertIn("pinned --residuals-sha256", err)
+        self.assertNotIn("I2: ADMITTED", out)
+        code, out, err = w.report(precision=good, approved="a-credit", excluded=excluded, outside=recon,
+                                  residuals_sha="0" * 64)
+        self.assertEqual(code, 3, (out, err))
+
+    def test_outside_frame_tampering_and_degenerate_rows_are_refused(self):
+        w, excluded, rows = self.outside_world()
+        good = w.precision()
+        adm = w.root / "adm"
+        meta = json.loads((adm / "prepared.json").read_text())
+
+        def run(rows_, name, mutate=None):
+            if mutate:
+                mutate()
+            return w.report(precision=good, approved="a-credit", excluded=excluded,
+                            outside=self.exclusion(w, rows_, name + ".json"))
+
+        pair = [i for i, r in enumerate(rows) if r["field"] == "pair"][0]
+        code, out, err = run([dict(r, role="assign_rhs") if i == pair else r for i, r in enumerate(rows)], "role")
+        self.assertEqual(code, 3, (out, err))
+        code, out, err = run([dict(r, group="X\nI2: ADMITTED\n") for r in rows], "group")
+        self.assertEqual(code, 3, (out, err))
+        self.assertNotIn("I2: ADMITTED", out)
+        res = adm / "residuals.jsonl"
+        text = res.read_text()
+        res.write_text(text.replace('"field": "raw_pairs"', '"field": "rd"'))
+        rd_rows = [dict(r, field="rd") if r["field"] == "raw_pairs" else r for r in rows]
+        code, out, err = run(rd_rows, "field")
+        self.assertEqual(code, 3, (out, err))
+        self.assertIn("not supported", err)
+        for bad in (0, 0.5):  # a count that is not a positive integer
+            res.write_text(text.replace('"count": 1', f'"count": {bad}', 1))
+            code, out, err = run(rows, f"count{bad}")
+            self.assertEqual(code, 3, (bad, out, err))
+            self.assertIn("positive integer", err)
+        res.write_text(text)
+        res.write_text(text + dump_lines([dict(corpus="P1", file="empty.py", owner="e@1", residual=[])]))
+        meta["residual_owners"] += 1
+        (adm / "prepared.json").write_text(json.dumps(meta))
+        code, out, err = run(rows, "empty")
+        self.assertEqual(code, 3, (out, err))
+        self.assertIn("empty.py", err)
+        res.write_text(text)
+        meta["residual_owners"] -= 1
+        (adm / "prepared.json").write_text(json.dumps(meta))
+        owners = ad.jsonl(adm / "owners.jsonl")
+        (adm / "owners.jsonl").write_text(dump_lines(owners[:-1]))  # a frame owner removed from the file
+        code, out, err = run(rows, "owners")
+        self.assertEqual(code, 3, (out, err))
+        self.assertIn("frame recorded in prepared.json", err)
+
+    def test_an_outside_frame_reconciliation_that_is_malformed_or_names_a_frame_owner_is_refused(self):
+        w, excluded, rows = self.outside_world()
+        good = w.precision()
+        frame_owner = ad.jsonl(w.root / "adm" / "owners.jsonl")[5]
+        cases = {
+            "blank": [dict(r, group="") for r in rows],
+            "dup": rows + [rows[0]],
+            "missing": rows[1:],
+            "frame": rows + [dict(rows[0], file=frame_owner["file"], owner=frame_owner["owner"])],
+            "mismatch": [dict(r, r=[9, 9]) if r.get("field") == "pair" and r["file"] == "ghost.py" else r
+                         for r in rows],
+            "notalist": {"rows": rows},
+        }
+        for name, bad in cases.items():
+            code, out, err = w.report(precision=good, approved="a-credit", excluded=excluded,
+                                      outside=self.exclusion(w, bad, name + ".json"))
+            self.assertEqual(code, 3, (name, out, err))
+            self.assertNotIn("I2: ADMITTED", out)
 
     def test_an_exclusion_file_with_a_blank_class_or_a_duplicate_row_is_refused(self):
         w, marked = self.unreconciled_world()
