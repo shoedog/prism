@@ -2,10 +2,12 @@
 //! from the reached actual to a formal Def is certified only when the call's argument at the
 //! actual's position binds exactly that formal: ordinary positional arguments, a one-to-one
 //! mapping through the receiver offset of a Python method, the fixed prefix of a known-length
-//! array spread, JS/TS rest membership, and an object literal into a destructured formal
+//! array spread, JS/TS rest membership (a dense literal, or a spread operand the producer proves
+//! non-empty, `rest_yield::at_spread`), and an object literal into a destructured formal
 //! (`destructure.rs`). Everything else the syntax view cannot map refuses `unproven_slot`:
 //! keyword arguments, Python `*args`/`**kwargs` and expansion at or before the slot, Go variadic
-//! slots and method expressions, call/apply/bind, a JS default fed `undefined`, a non-built-in
+//! slots and method expressions, the call/apply/bind adapters (a callee itself named so is an
+//! ordinary method), a JS default fed `undefined`, a non-built-in
 //! decorator, a wrong ordinal after the receiver offset, a later spread that provably throws.
 //! The verdict's `family` names the shape (the measurement groups real crossings by it).
 //!
@@ -21,6 +23,7 @@ use super::syntax::{
 };
 use super::{destructure, SiteCert, Verdict};
 use crate::ast::ParsedFile;
+use crate::cpg::build::rest_params::rest_yield::{at_spread, Yield};
 use crate::cpg::{CodePropertyGraph, CpgNode, LossReason, SameLineOrderView};
 use crate::languages::Language;
 use petgraph::graph::NodeIndex;
@@ -50,6 +53,8 @@ pub(super) struct Slot<'a> {
     pub ordinal: usize,
     /// The destination Def's bytes.
     pub to: (usize, usize),
+    /// The resolved callee's own name (the function the Def belongs to).
+    pub target_name: &'a str,
 }
 
 impl<'a> Slot<'a> {
@@ -77,7 +82,10 @@ pub(in crate::cpg) fn prove_slot(
             family,
             ..cert.clone()
         }),
-        Err(Reject::Refused(family)) => Verdict::Refused(LossReason::UnprovenSlot, family),
+        Err(Reject::Refused(family)) => {
+            super::tripwire::tripwire(family);
+            Verdict::Refused(LossReason::UnprovenSlot, family)
+        }
         Err(Reject::Unknown(family)) => Verdict::Unknown(family),
     }
 }
@@ -139,6 +147,7 @@ fn decide(
         formals,
         ordinal,
         to,
+        target_name: &cert.target.1,
     };
     match caller.language {
         Language::Python => python(&slot),
@@ -186,20 +195,30 @@ fn python(slot: &Slot<'_>) -> Decision {
 }
 
 /// Go closed list: a plain identifier callee, or a selector whose operand is a plain identifier
-/// (a package qualifier for a function, a local or parameter VALUE for a method). A method
-/// expression or any other receiver shape (parenthesised, pointer type, qualified, generic,
-/// alias, a type name) supplies the receiver as an argument and is refused.
+/// (a package qualifier for a function, a local or parameter VALUE for a method) or a field
+/// chain (`h.svc.Run`) rooted at such an identifier; a chain's static type is the field's, so
+/// the receiver-type comparison is skipped for it and only a method target is admitted. A
+/// method expression or any other receiver shape (parenthesised, pointer type, qualified,
+/// generic, alias, a type name, a chain rooted at a package or type) supplies the receiver as an
+/// argument and is refused.
 fn go(slot: &Slot<'_>) -> Decision {
     let formal = slot.formal();
     let mut family = "plain_positional";
     let callee = field(Some(slot.call), &["function"]);
     let operand = field(callee, &["operand"]);
-    if callee.is_none_or(|c| {
-        c.kind() != "identifier" && operand.is_none_or(|o| o.kind() != "identifier")
-    }) {
+    let mut root = operand;
+    while let Some(chain) = root.filter(|r| r.kind() == "selector_expression") {
+        root = field(Some(chain), &["operand"]);
+    }
+    let chain = root != operand;
+    let is_method = slot.function.kind() == "method_declaration";
+    if callee
+        .is_none_or(|c| c.kind() != "identifier" && root.is_none_or(|o| o.kind() != "identifier"))
+        || (chain && !is_method)
+    {
         return refuse("callee_shape");
     }
-    if slot.function.kind() == "method_declaration" {
+    if is_method {
         family = "go_method_call";
         let receiver_type = slot
             .function
@@ -210,8 +229,8 @@ fn go(slot: &Slot<'_>) -> Decision {
                 "pointer_type" => super::syntax::children(ty).last().copied().unwrap_or(ty),
                 _ => ty,
             });
-        if operand.is_none_or(|o| {
-            txt(slot.caller, Some(o)) == txt(slot.target, receiver_type)
+        if root.is_none_or(|o| {
+            (!chain && txt(slot.caller, Some(o)) == txt(slot.target, receiver_type))
                 || !is_value_binding(slot.caller, slot.call, o)
         }) {
             return refuse("go_method_expression");
@@ -234,8 +253,9 @@ fn go(slot: &Slot<'_>) -> Decision {
 
 /// JS/TS callee closed list: a plain identifier, or a dot member whose property is an unescaped
 /// identifier other than `call`/`apply`/`bind`. Anything else (computed or subscript callee,
-/// escaped spelling, parenthesised callee, call result) maps no argument position. A same-named
-/// ordinary method is refused too (a disclosed limit).
+/// escaped spelling, parenthesised callee, call result) maps no argument position. A callee
+/// that is itself NAMED `call`/`apply`/`bind` is an ordinary method: the property equal to the
+/// resolved callee's own name takes the plain proof (`run.call(t)` into `run` stays an adapter).
 fn callee_refusal(slot: &Slot<'_>) -> Option<&'static str> {
     let Some(callee) = field(Some(slot.call), &["function", "constructor"]) else {
         return Some("callee_shape");
@@ -246,7 +266,9 @@ fn callee_refusal(slot: &Slot<'_>) -> Option<&'static str> {
     match (callee.kind(), name.and_then(|p| txt(slot.caller, Some(p)))) {
         ("identifier", _) => None,
         (_, Some(name)) if name.contains('\\') => Some("callee_shape"),
-        (_, Some("call" | "apply" | "bind")) => Some("call_apply_bind_adapter"),
+        (_, Some(n @ ("call" | "apply" | "bind"))) if n != slot.target_name => {
+            Some("call_apply_bind_adapter")
+        }
         (_, Some(_)) => None,
         _ => Some("callee_shape"),
     }
@@ -282,10 +304,16 @@ fn js(slot: &Slot<'_>) -> Decision {
     if slot.spread_at_or_before() || formal.rest {
         let position = expansion(&slot.args, slot.idx, slot.actual);
         contained = position.contained_only;
-        if !position.yielded {
+        let membership = !position.yielded
+            && formal.rest
+            && position.minimum >= slot.ordinal
+            && opaque_spread_nonempty(slot);
+        if !position.yielded && !membership {
             return refuse("opaque_spread");
         }
-        if formal.rest {
+        if membership {
+            family = "rest_membership_spread";
+        } else if formal.rest {
             if position.minimum < slot.ordinal {
                 return refuse("rest_before_start");
             }
@@ -316,6 +344,23 @@ fn js(slot: &Slot<'_>) -> Decision {
         return refuse("initializer_instead_of_actual");
     }
     Ok(family)
+}
+
+/// The producer's own proof that the selected non-literal spread operand yields at least one
+/// element (`rest_yield::at_spread`, which also emits the edge this proof certifies).
+fn opaque_spread_nonempty(slot: &Slot<'_>) -> bool {
+    let spread = slot.actual_arg();
+    let span = spread.byte_range();
+    let arguments: Vec<_> = slot
+        .args
+        .iter()
+        .map(|arg| (slot.caller.node_text(arg).to_string(), arg.byte_range()))
+        .collect();
+    slot.caller
+        .spread_argument_operand(&span)
+        .is_some_and(|operand| {
+            at_spread(slot.caller, &arguments, &span, operand) == Yield::Nonempty
+        })
 }
 
 /// Is `name` declared as a value (parameter, receiver, `var`, `:=`, range target) in the function

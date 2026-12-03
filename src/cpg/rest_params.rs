@@ -5,7 +5,7 @@ use crate::ast::JsBindingCache;
 use tree_sitter::Node;
 
 #[path = "rest_yield.rs"]
-mod rest_yield;
+pub(in crate::cpg) mod rest_yield;
 
 /// Locate the runtime implementation and verify the entry Def against the identifier's bytes.
 pub(super) fn compute_rest_def_node(

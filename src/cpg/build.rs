@@ -34,7 +34,7 @@ mod object_literal_args;
 pub(super) mod props_binding;
 
 #[path = "rest_params.rs"]
-mod rest_params;
+pub(in crate::cpg) mod rest_params;
 
 #[path = "spread_args.rs"]
 pub(crate) mod spread_args;

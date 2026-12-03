@@ -4,12 +4,13 @@
 //! is a local DataFlow cut under the same `iv` switch, applied by the walk to the hop from a rest
 //! Def, entered by a membership hop, to a Use that does not read the supplied element.
 //!
-//! The supplied element's index is the actual's runtime position minus the rest ordinal. A Use
-//! is a witness when an occurrence of the rest name on its line (or inside its bytes) is `xs[k]`
-//! with a literal `k` equal to that index. Any other read (`xs.length`, `xs[0]` for element 1, a
-//! computed index, the bare array) is no witness and is cut `unproven_slot`. When the index is
-//! unknown (an unknown-length prefix) a literal subscript is `Unknown` (cut only under
-//! `iv+unknown`), a non-subscript read is still cut.
+//! The supplied element's index is the actual's runtime position minus the rest ordinal. The hop
+//! is cut only on a contradiction: every occurrence of the rest name the Use stands for is
+//! `xs[j]` with `j` a plain decimal literal other than that index, or `xs.length`. Any other
+//! read (the bare array, a method call, `for..of`, a spread, a computed or non-normalised index,
+//! the witness `xs[k]`) may read the element and passes, so one passing occurrence passes the
+//! Use. When the index is unknown (an unknown-length prefix) `xs.length` alone is still cut and
+//! literal subscripts are `Unknown` (cut only under `iv+unknown`).
 
 use petgraph::graph::NodeIndex;
 use tree_sitter::Node;
@@ -42,20 +43,47 @@ fn entered_element(
     Some((known && position.minimum >= ordinal).then(|| position.minimum - ordinal))
 }
 
-/// A literal subscript `name[k]` reading the identifier: `Some(k)`.
-fn subscript_literal(parsed: &crate::ast::ParsedFile, ident: Node<'_>) -> Option<Option<usize>> {
-    let parent = ident.parent()?;
-    if parent.kind() != "subscript_expression"
-        || field(Some(parent), &["object"]).map(span) != Some(span(ident))
-    {
-        return None;
+/// How one occurrence of the rest name reads the array.
+enum Read {
+    /// `xs.length`.
+    Length,
+    /// `xs[j]` with `j` a plain decimal integer literal.
+    Literal(usize),
+    /// Anything else, including a witness: it may read the supplied element.
+    Other,
+}
+
+/// A plain decimal literal: ASCII digits only, `0` or no leading zero.
+fn plain_decimal(text: &str) -> Option<usize> {
+    let digits = !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    (digits && (text == "0" || !text.starts_with('0')))
+        .then(|| text.parse().ok())
+        .flatten()
+}
+
+fn classify(parsed: &crate::ast::ParsedFile, ident: Node<'_>) -> Read {
+    let Some(parent) = ident.parent() else {
+        return Read::Other;
+    };
+    let is_object =
+        |parent: Node<'_>| field(Some(parent), &["object"]).map(span) == Some(span(ident));
+    match parent.kind() {
+        "member_expression" if is_object(parent) => {
+            let property = field(Some(parent), &["property"]);
+            let length = property.is_some_and(|p| p.kind() == "property_identifier")
+                && txt(parsed, property) == Some("length");
+            if length {
+                Read::Length
+            } else {
+                Read::Other
+            }
+        }
+        "subscript_expression" if is_object(parent) => field(Some(parent), &["index"])
+            .filter(|index| index.kind() == "number")
+            .and_then(|index| plain_decimal(txt(parsed, Some(index))?))
+            .map_or(Read::Other, Read::Literal),
+        _ => Read::Other,
     }
-    let index = field(Some(parent), &["index"])?;
-    Some(
-        (index.kind() == "number")
-            .then(|| txt(parsed, Some(index)).and_then(|text| text.parse().ok()))
-            .flatten(),
-    )
 }
 
 /// Every identifier spelled `name` that the Use stands for: inside its bytes, or on its line
@@ -138,14 +166,19 @@ pub(in crate::cpg) fn element_fence(
         // The Use's bytes or line show no spelling of the array (a multi-line statement).
         return Some(Verdict::Unknown("element_use_unbound"));
     }
-    let reads: Vec<_> = idents
-        .into_iter()
-        .filter_map(|ident| subscript_literal(parsed, ident))
-        .collect();
+    let reads: Vec<_> = idents.into_iter().map(|id| classify(parsed, id)).collect();
     let refused = Verdict::Refused(LossReason::UnprovenSlot, "element_not_witnessed");
-    match (index, reads.is_empty()) {
-        (_, true) => Some(refused),
-        (Some(k), false) => (!reads.contains(&Some(k))).then_some(refused),
-        (None, false) => Some(Verdict::Unknown("element_index_unknown")),
+    // Cut only when every occurrence contradicts the supplied element.
+    let contradicts = |read: &Read| match (read, index) {
+        (Read::Length, _) => true,
+        (Read::Literal(j), Some(k)) => *j != k,
+        _ => false,
+    };
+    if reads.iter().all(contradicts) {
+        return Some(refused);
     }
+    let unknown_literal = index.is_none()
+        && reads.iter().all(|r| !matches!(r, Read::Other))
+        && reads.iter().any(|r| matches!(r, Read::Literal(_)));
+    unknown_literal.then_some(Verdict::Unknown("element_index_unknown"))
 }
