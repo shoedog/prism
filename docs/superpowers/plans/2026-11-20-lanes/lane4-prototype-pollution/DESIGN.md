@@ -271,6 +271,9 @@ literal strings can establish its own domain on the accepting branch.
 | Redirect the one string header selection to a fresh scratch object on the reserved name, with no second selector before the store. | g28 (the name is a literal regexp's captured string) |
 | Admit the selected receiver by identity in a closed collection of fresh objects or by its local private brand. | t2-118, t2-153 |
 
+Since 2026-12-02 the first and the fifth row (the name forms) are capped at `partial` by 5.2.1; the rest of the table
+stands, subject to the receiver-start rule there.
+
 Ownness and enumerability restrict which slots are followed. On an opaque destination their existing
 values have unknown identity. Both `g24` and `g25` therefore have a partial guard and fire (`R-CHILD`).
 Filling a missing slot covers only that branch. In `t3-039` an own slot of a null table visibly holds a
@@ -308,6 +311,47 @@ require a warning and share loss `R-COERCE`. The supplied family enumeration rec
 each if a non-JSON element supplies conversion methods. The four-root and extended-root fields keep their
 recorded values. In particular `g33` is already `pollutes` under JSON inputs and requires an ordinary
 partial-guard warning.
+
+### 5.2.1 What `sufficient` means (owner decision 2026-12-02, reading B)
+
+**Meaning.** `sufficient` says: from an ordinary root, no write of the fact can reach a shared built-in object,
+whatever key is supplied. A shared built-in object is one every program in the realm shares: a prototype object,
+a built-in constructor or function object, a namespace object such as `Math` or `JSON`, `globalThis`, and the host
+objects a module system hands to every importer.
+
+**What a consumer may conclude.** That the guarded write cannot change a shared built-in object, for any key the
+caller supplies, when the root the caller passes is an ordinary object. **What it may not conclude:** anything
+about a root that is itself a shared object (a caller that passes `Object.prototype` defeats every guard inside
+the function), or anything under runtime mutation of built-ins, which is out of model as in section 11. A
+`partial` grade makes no claim and keeps the warning.
+
+**Input contract.** The grade holds for the fact's own function, with a root that the function does not
+choose (a formal parameter), receives no shared object from its caller and is not rebound before the walk. A start
+that the function chooses itself must be proved unshared by the receiver-start rule below.
+
+**Two caps** (both in `classify`, `src/ast/js_ts/proto_writes/guards.rs`, applied after the guard forms are
+computed; each turns `sufficient` into `partial` with a refusal reason, and clears the reported forms):
+1. A result carrying `GuardForm::DenyNames` or `GuardForm::HeaderScratch` is `partial` (refusals
+   `deny_list_builtin`, `header_scratch_builtin`). A deny-list names three reserved keys, and an ordinary object
+   also inherits the built-in function objects under other names (`toString`, `map`, `call`), so a name guard
+   alone cannot exclude a shared built-in. Pinned by `proto_writes_start_tests::the_name_forms_are_capped_at_partial`
+   and by the matrix rows g26, t2-048 and g28, which move to `partial` (`tests/proto_writes_matrix/rows.jsonl`).
+2. A `sufficient` result whose receiver start is not proved unshared is `partial` (refusal `unproved_start`).
+
+**Receiver-start rule** (`src/ast/js_ts/proto_writes/guards/start.rs`, `Proof::unshared_start`). Positive: every
+origin of the receiver must be on the rule's fresh list, and a form that is not on it is not `sufficient`. The
+forms, the built-in names a step may not use (`BUILTIN_NAMES`, compared with Node by
+`tests/proto_writes_matrix/starts/run.mjs names`) and the native allocation calls are defined in that file and
+are not repeated here. Every enumerated start form is a generated row in `tests/proto_writes_matrix/starts/`
+(`forms.json`, truth by a Node run through `run.mjs check`) and is graded by
+`proto_writes_start_tests::receiver_start_forms_are_graded_by_what_they_reach`: a form that reaches a shared
+built-in is never `sufficient`, a fresh control keeps its grade. The enumeration record is
+`~/prism-evidence/pp/pb/enum/` (owner-side evidence, not in the repository).
+
+**Limits.** The rule is positive, so a start it cannot classify costs recall (a `partial` where `sufficient`
+could be argued), never a silence. A fresh start that the rule refuses is a pinned conservative row, not a defect.
+The matrix has 13 `sufficient` rows today and 10 after the caps; the five pinned repositories have no fact above
+`none`, so the caps change no measured fact there.
 
 ### 5.3 The sink
 
@@ -733,6 +777,10 @@ changes, shadowed owners and stable shared RHS reads. The executed 007/037 pair 
 Split-dependent suppression still needs a discriminating pair satisfying its actual premises.
 
 ## 12. Change log
+
+**2026-12-02 · Reading B of `sufficient`.** Section 5.2.1: meaning, input contract, two caps
+(name forms at `partial`; unproved receiver start at `partial`) and the receiver-start rule. g26, t2-048 and
+g28 move to `partial`.
 
 **2026-11-25 · Reduced S1a-2, review round 1 fold.** Record the deferral
 of private table children, null walks, shared-slot proofs, closed-data
