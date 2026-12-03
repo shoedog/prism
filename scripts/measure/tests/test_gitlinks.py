@@ -67,6 +67,18 @@ class AdmissionTests(GitlinkCorpus):
         self.assertEqual(second["input_sha256"], fixture_digest(self.source, gitlinks={PATH: POINTER_B}))
         self.assertEqual(second["gitlinks"], {PATH: POINTER_B})
 
+    def test_cleanliness_outside_the_gitlink_is_still_enforced(self):
+        # Submodule state is ignored by the status check, nothing else is.
+        self.point(POINTER_A)
+        (self.source / PATH).mkdir()
+        (self.source / PATH / ".git").write_text("gitdir: elsewhere\n")
+        self.assert_exit(self.verify(), 0)
+        (self.source / "untracked.ts").write_text("x\n")
+        self.assert_exit(self.verify(), 3)
+        (self.source / "untracked.ts").unlink()
+        (self.source / "a.ts").write_text("changed\n")
+        self.assert_exit(self.verify(), 3)
+
     def test_a_tree_without_a_gitlink_keeps_its_digest_and_records_none(self):
         # Control: the rule only adds a record for a gitlink.
         corpus, _ = self.measured("plain")
