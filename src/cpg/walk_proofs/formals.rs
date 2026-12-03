@@ -5,13 +5,16 @@ use tree_sitter::Node;
 
 use super::syntax::{children, field, REST};
 
-/// One formal: its binding node (absent for an unnamed Go parameter), declared type node, and
-/// whether it is a rest/variadic formal.
+/// One formal: its binding node (absent for an unnamed Go parameter), declared type node,
+/// whether it is a rest/variadic formal, its initializer (JS/TS and Python defaults) and whether
+/// it can only be passed by keyword (Python, after `*` or `*args`).
 #[derive(Clone, Copy)]
 pub(super) struct Formal<'a> {
     pub binding: Option<Node<'a>>,
     pub type_node: Option<Node<'a>>,
     pub rest: bool,
+    pub default: Option<Node<'a>>,
+    pub keyword_only: bool,
 }
 
 /// The formals in declaration order; `None` when the function has no parameter list. A TS `this`
@@ -23,12 +26,18 @@ pub(super) fn formals(function: Node<'_>) -> Option<Vec<Formal<'_>>> {
                 binding: Some(bare),
                 type_node: None,
                 rest: false,
+                default: None,
+                keyword_only: false,
             }]
         });
     };
     let mut result = Vec::new();
+    let mut keyword_only = false;
     for node in children(parameters) {
         let kind = node.kind();
+        if kind == "keyword_separator" {
+            keyword_only = true;
+        }
         if matches!(kind, "positional_separator" | "keyword_separator") {
             continue;
         }
@@ -46,6 +55,8 @@ pub(super) fn formals(function: Node<'_>) -> Option<Vec<Formal<'_>>> {
                     binding: name,
                     type_node: field(Some(node), &["type"]),
                     rest: REST.contains(&kind),
+                    default: None,
+                    keyword_only: false,
                 });
             }
             continue;
@@ -68,7 +79,11 @@ pub(super) fn formals(function: Node<'_>) -> Option<Vec<Formal<'_>>> {
             binding,
             type_node: field(Some(node), &["type"]),
             rest,
+            default: field(Some(node), &["value", "right"]),
+            keyword_only,
         });
+        // Python: everything after `*args` is keyword-only.
+        keyword_only |= rest && matches!(kind, "list_splat_pattern" | "typed_parameter");
     }
     Some(result)
 }

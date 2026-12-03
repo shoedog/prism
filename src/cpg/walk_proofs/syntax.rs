@@ -442,7 +442,7 @@ pub(in crate::cpg) fn same_line_peers<'a>(
         .collect()
 }
 
-fn binding_leaves(node: Option<Node<'_>>) -> Vec<Node<'_>> {
+pub(in crate::cpg) fn binding_leaves(node: Option<Node<'_>>) -> Vec<Node<'_>> {
     let Some(node) = node else {
         return Vec::new();
     };
@@ -464,7 +464,7 @@ fn binding_leaves(node: Option<Node<'_>>) -> Vec<Node<'_>> {
     }
 }
 
-fn lhs_rhs(node: Node<'_>) -> (Option<Node<'_>>, Option<Node<'_>>) {
+pub(in crate::cpg) fn lhs_rhs(node: Node<'_>) -> (Option<Node<'_>>, Option<Node<'_>>) {
     match node.kind() {
         "assignment"
         | "assignment_expression"

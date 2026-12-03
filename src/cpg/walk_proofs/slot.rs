@@ -1,17 +1,280 @@
-//! Rule (iv), the slot proof (lane 8, I-walk PR 3). STUB for the RED phase: every crossing the
-//! occurrence proof can certify is `Proved`. The implementation replaces this body; the tests
-//! in `walk_proofs_slot*_tests.rs` are its specification.
+//! Rule (iv), the slot proof (lane 8, I-walk PR 3; DESIGN 5.2 (iv)). The existing DataFlow edge
+//! from the reached actual to a formal Def is certified only when the call's argument at the
+//! actual's position binds exactly that formal: ordinary positional arguments, a one-to-one
+//! mapping through the receiver offset of a Python method, the fixed prefix of a known-length
+//! array spread, JS/TS rest membership, and an object literal into a destructured formal
+//! (`destructure.rs`). Everything else the syntax view cannot map refuses `unproven_slot`:
+//! keyword arguments, Python `*args`/`**kwargs` and expansion at or before the slot, Go variadic
+//! slots and method expressions, call/apply/bind, a JS default fed `undefined`, a non-built-in
+//! decorator, a wrong ordinal after the receiver offset, a later spread that provably throws.
+//! The verdict's `family` names the shape (the measurement groups real crossings by it).
+//!
+//! A hop with no site (a JSX attribute) is not asked: rule (iv) is `Unknown` there and passes.
 
+use tree_sitter::Node;
+
+use super::formals::{formals, Formal};
+use super::python_binding::{self, Binding};
+use super::spread::{expansion, is_spread, is_undefined, later_spread_aborts};
+use super::syntax::{
+    actual_covered_by, args, at, call_at, covers, owned_by, owner, receiver, selector, txt,
+};
+use super::{destructure, SiteCert, Verdict};
+use crate::ast::ParsedFile;
+use crate::cpg::{CodePropertyGraph, CpgNode, LossReason, SameLineOrderView};
+use crate::languages::Language;
 use petgraph::graph::NodeIndex;
 
-use super::{SiteCert, Verdict};
-use crate::cpg::{CodePropertyGraph, SameLineOrderView};
+/// Why the call does not prove the slot.
+#[derive(Clone, Copy)]
+pub(super) enum Reject {
+    Refused(&'static str),
+    Unknown(&'static str),
+}
+
+/// The family of a proved slot, or why not.
+pub(super) type Decision = Result<&'static str, Reject>;
+
+/// The call, its selected argument and the destination formal, with both parsed files.
+pub(super) struct Slot<'a> {
+    pub caller: &'a ParsedFile,
+    pub target: &'a ParsedFile,
+    pub call: Node<'a>,
+    pub args: Vec<Node<'a>>,
+    pub idx: usize,
+    /// The reached bytes inside the selected argument.
+    pub actual: (usize, usize),
+    pub function: Node<'a>,
+    pub formals: Vec<Formal<'a>>,
+    /// The destination formal's ordinal (TS `this` excluded, unbound formals counted).
+    pub ordinal: usize,
+    /// The destination Def's bytes.
+    pub to: (usize, usize),
+}
+
+impl<'a> Slot<'a> {
+    pub(super) fn formal(&self) -> &Formal<'a> {
+        &self.formals[self.ordinal]
+    }
+
+    pub(super) fn actual_arg(&self) -> Node<'a> {
+        self.args[self.idx]
+    }
+
+    fn spread_at_or_before(&self) -> bool {
+        self.args[..=self.idx].iter().any(|arg| is_spread(*arg))
+    }
+}
 
 pub(in crate::cpg) fn prove_slot(
-    _cpg: &CodePropertyGraph,
-    _view: &dyn SameLineOrderView,
+    cpg: &CodePropertyGraph,
+    view: &dyn SameLineOrderView,
     cert: &SiteCert,
-    _to: NodeIndex,
+    to: NodeIndex,
 ) -> Verdict {
-    Verdict::Proved(cert.clone())
+    match decide(cpg, view, cert, to) {
+        Ok(family) => Verdict::Proved(SiteCert {
+            family,
+            ..cert.clone()
+        }),
+        Err(Reject::Refused(family)) => Verdict::Refused(LossReason::UnprovenSlot, family),
+        Err(Reject::Unknown(family)) => Verdict::Unknown(family),
+    }
+}
+
+fn decide(
+    cpg: &CodePropertyGraph,
+    view: &dyn SameLineOrderView,
+    cert: &SiteCert,
+    to: NodeIndex,
+) -> Decision {
+    let unknown = Reject::Unknown;
+    let CpgNode::Variable {
+        start_byte,
+        end_byte,
+        ..
+    } = cpg.node(to)
+    else {
+        return Err(unknown("not_variable"));
+    };
+    let to = (*start_byte, *end_byte);
+    let caller = view.ledger_file(&cert.file).ok_or(unknown("no_source"))?;
+    let target = view
+        .ledger_file(&cert.target.0)
+        .ok_or(unknown("no_source"))?;
+    if caller.language != target.language
+        && !(caller.language.is_js_family() && target.language.is_js_family())
+    {
+        return Err(unknown("cross_language"));
+    }
+    let call = call_at(caller, cert.site).ok_or(unknown("no_call_site"))?;
+    let args = args(call);
+    let idx = cert.slot;
+    if !args
+        .get(idx)
+        .is_some_and(|arg| actual_covered_by(*arg, cert.actual))
+    {
+        return Err(unknown("slot_unbound"));
+    }
+    let function = owner(at(target, to))
+        .filter(|function| owned_by(target, Some(*function), &cert.target))
+        .ok_or(unknown("target_unbound"))?;
+    let formals = formals(function).ok_or(unknown("no_formal_list"))?;
+    let mut matching = formals
+        .iter()
+        .enumerate()
+        .filter(|(_, formal)| formal.binding.is_some_and(|binding| covers(binding, to)))
+        .map(|(ordinal, _)| ordinal);
+    let (Some(ordinal), None) = (matching.next(), matching.next()) else {
+        return Err(unknown("no_formal_list"));
+    };
+    let slot = Slot {
+        caller,
+        target,
+        call,
+        args,
+        idx,
+        actual: cert.actual,
+        function,
+        formals,
+        ordinal,
+        to,
+    };
+    match caller.language {
+        Language::Python => python(&slot),
+        Language::Go => go(&slot),
+        language if language.is_js_family() => js(&slot),
+        _ => Err(unknown("unsupported_language")),
+    }
+}
+
+fn refuse(family: &'static str) -> Decision {
+    Err(Reject::Refused(family))
+}
+
+/// Python: keywords, `*args`/`**kwargs` and expansion refuse; the receiver offset and
+/// descriptor come from `python_binding`.
+fn python(slot: &Slot<'_>) -> Decision {
+    let formal = slot.formal();
+    if formal.keyword_only
+        || slot.args[..=slot.idx]
+            .iter()
+            .any(|arg| arg.kind() == "keyword_argument")
+    {
+        return refuse("keyword");
+    }
+    let (family, offset) = match python_binding::binding(slot)? {
+        Binding::Plain(family) => (family, 0),
+        Binding::Offset(family) => (family, 1),
+    };
+    if formal
+        .binding
+        .is_some_and(|binding| binding.kind() != "identifier")
+    {
+        return refuse("destructured_formal");
+    }
+    if slot.spread_at_or_before() || formal.rest {
+        return refuse("expansion_or_rest");
+    }
+    if slot.idx + offset != slot.ordinal {
+        return refuse("wrong_formal_ordinal");
+    }
+    if later_spread_aborts(&slot.args, slot.idx) {
+        return refuse("later_spread_aborts");
+    }
+    Ok(family)
+}
+
+/// Go: a method call offsets nothing (the receiver is not a formal), a method expression and the
+/// variadic slot refuse, and a spread at or before the slot cannot be mapped.
+fn go(slot: &Slot<'_>) -> Decision {
+    let formal = slot.formal();
+    let mut family = "plain_positional";
+    if slot.function.kind() == "method_declaration" {
+        family = "go_method_call";
+        let receiver_type = slot
+            .function
+            .child_by_field_name("receiver")
+            .and_then(|list| super::syntax::children(list).first().copied())
+            .and_then(|declaration| declaration.child_by_field_name("type"))
+            .map(|ty| match ty.kind() {
+                "pointer_type" => super::syntax::children(ty).last().copied().unwrap_or(ty),
+                _ => ty,
+            });
+        let receiver = super::syntax::unwrap_wrappers(receiver(slot.call));
+        if receiver.is_none() || txt(slot.caller, receiver) == txt(slot.target, receiver_type) {
+            return refuse("go_method_expression");
+        }
+    }
+    if formal
+        .binding
+        .is_some_and(|binding| binding.kind() != "identifier")
+    {
+        return refuse("destructured_formal");
+    }
+    if slot.spread_at_or_before() || formal.rest {
+        return refuse("variadic_or_spread");
+    }
+    if slot.idx != slot.ordinal {
+        return refuse("wrong_formal_ordinal");
+    }
+    Ok(family)
+}
+
+/// JS/TS: the fixed slot after a known-length prefix, rest membership, defaults and the
+/// destructure certificate.
+fn js(slot: &Slot<'_>) -> Decision {
+    let formal = slot.formal();
+    let name = txt(slot.caller, selector(slot.call));
+    if receiver(slot.call).is_some() && matches!(name, Some("call" | "apply" | "bind")) {
+        return refuse("call_apply_bind_adapter");
+    }
+    let pattern = formal
+        .binding
+        .filter(|binding| binding.kind() == "object_pattern");
+    if formal
+        .binding
+        .is_some_and(|binding| binding.kind() != "identifier" && pattern.is_none())
+        || (pattern.is_some() && formal.rest)
+    {
+        return refuse("destructured_formal");
+    }
+    let mut family = if formal.default.is_some() {
+        "plain_positional_default"
+    } else {
+        "plain_positional"
+    };
+    if slot.spread_at_or_before() || formal.rest {
+        let position = expansion(&slot.args, slot.idx, slot.actual);
+        if !position.yielded {
+            return refuse("opaque_spread");
+        }
+        if formal.rest {
+            if position.minimum < slot.ordinal {
+                return refuse("rest_before_start");
+            }
+            family = "rest_membership";
+        } else if !position.exact {
+            return refuse("unknown_prefix");
+        } else if position.minimum != slot.ordinal {
+            return refuse("wrong_formal_ordinal");
+        } else {
+            family = "dense_spread_prefix";
+        }
+    } else if slot.idx != slot.ordinal {
+        return refuse("wrong_formal_ordinal");
+    }
+    if later_spread_aborts(&slot.args, slot.idx) {
+        return refuse("later_spread_aborts");
+    }
+    if pattern.is_some() {
+        return destructure::prove(slot);
+    }
+    if formal.default.is_some()
+        && !is_spread(slot.actual_arg())
+        && is_undefined(Some(slot.actual_arg()))
+    {
+        return refuse("initializer_instead_of_actual");
+    }
+    Ok(family)
 }

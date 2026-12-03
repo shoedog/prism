@@ -72,8 +72,10 @@ destructure! {
         pattern: "{cmd = 'x'}: {cmd?: string}", leaf: ("{cmd =", 1, 3), ..SHORTHAND };
     rename_is_covered: assert_admitted, Fixture {
         pattern: "{cmd: c}: {cmd: string}", leaf: ("cmd: c", 5, 1), sink: "c", ..SHORTHAND };
-    spread_after_the_key_is_covered: assert_admitted, Fixture {
-        pre: "const extra = {};", call: "run({cmd: t, ...extra})", ..SHORTHAND };
+    spread_before_the_key_is_covered: assert_admitted, Fixture {
+        pre: "const extra = {cmd: 'x'};", call: "run({...extra, cmd: t})", from: ("cmd: t", 5), ..SHORTHAND };
+    computed_key_before_the_key_is_covered: assert_admitted, Fixture {
+        pre: "const k = 'cmd';", call: "run({[k]: 1, cmd: t})", from: ("cmd: t", 5), ..SHORTHAND };
     duplicate_key_last_wins_is_covered: assert_admitted, Fixture {
         call: "run({cmd: 'x', cmd: t})", from: ("cmd: t", 5), ..SHORTHAND };
     key_is_found_after_unrelated_plain_keys: assert_admitted, Fixture {
@@ -94,10 +96,10 @@ destructure! {
         pattern: "{[k]: v}: Record<string, string>", outer: "const k = 'cmd';\n",
         leaf: ("[k]: v", 5, 1), sink: "v", ..SHORTHAND };
     // Refused: the literal does not prove the key.
-    spread_before_the_key_is_refused: assert_refused, Fixture {
-        pre: "const extra = {cmd: 'x'};", call: "run({...extra, cmd: t})", ..SHORTHAND };
-    computed_key_before_the_key_is_refused: assert_refused, Fixture {
-        pre: "const k = 'cmd';", call: "run({[k]: 1, cmd: t})", ..SHORTHAND };
+    spread_after_the_key_is_refused: assert_refused, Fixture {
+        pre: "const extra = {};", call: "run({cmd: t, ...extra})", ..SHORTHAND };
+    computed_key_after_the_key_is_refused: assert_refused, Fixture {
+        pre: "const k = 'cmd';", call: "run({cmd: t, [k]: 1})", ..SHORTHAND };
     wrong_key_is_refused: assert_refused, Fixture {
         pattern: "{cmd}: {cmd: string, other?: string}", call: "run({other: t})",
         from: ("other: t", 7), ..SHORTHAND };

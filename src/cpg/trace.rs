@@ -610,6 +610,14 @@ impl CodePropertyGraph {
                     // Only a ReturnInput edge that survived the CFG cut above can be refused.
                     record_cut(trace, reason);
                     continue;
+                } else if let Some(reason) = self.walk_proof_element_fence(
+                    proof_view,
+                    trace.parents_by_root.get(&(root, node)).copied(),
+                    (node, next),
+                ) {
+                    // Rule (iv)'s element fence: a local cut, only with `iv` real.
+                    record_cut(trace, reason);
+                    continue;
                 }
 
                 if enqueued.insert(next) {

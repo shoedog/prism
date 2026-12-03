@@ -162,7 +162,7 @@ pub(super) fn assert_refused(name: &str, case: &Case, root: NodeIndex, sink: Nod
 pub(super) fn two_formals(language: Language, ext: &str, sig: &str, call: &str) -> (Case, String) {
     let xs = if ext == "ts" { "xs: string[]" } else { "xs" };
     let source = format!(
-        "function run({sig}) {{ observeA(a); observeB(b); }}\nfunction main({xs}) {{ const t = acquire(); {call}; }}\n"
+        "function run({sig}) {{\n  observeA(a);\n  observeB(b);\n}}\nfunction main({xs}) {{ const t = acquire(); {call}; }}\n"
     );
     (files_case(language, ext, &[("a", &source)]), source)
 }
@@ -286,10 +286,10 @@ fn w06_natural_graph_has_no_edge_to_b() {
 
 #[test]
 fn w06_constructed_wrong_edge_to_b_is_refused() {
-    for caller in [W06_A, W07_A] {
-        let (case, root, sink) = w06_case(caller, true);
-        assert_refused("w06_constructed_wrong_edge", &case, root, sink);
-    }
+    // W07's `go(..)` is an import alias: the base gate refuses that hop `no_matching_site`
+    // before rule (iv) is asked, so only W06 can meet the OFF precondition.
+    let (case, root, sink) = w06_case(W06_A, true);
+    assert_refused("w06_constructed_wrong_edge", &case, root, sink);
 }
 
 /// call/apply/bind sites are not listed callers of `run`, so the base gate refuses them

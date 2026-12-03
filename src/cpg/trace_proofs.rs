@@ -61,7 +61,7 @@ use petgraph::graph::NodeIndex;
 use serde::Deserialize;
 
 use super::walk_proofs::{self, ProofCtx, Verdict};
-use super::{CodePropertyGraph, LossReason, Relation};
+use super::{CodePropertyGraph, LossReason, Relation, SameLineOrderView};
 
 const SWITCHES: &str = "PRISM_TAINT_WALK_PROOFS";
 const FILE: &str = "PRISM_TAINT_WALK_PROOFS_FILE";
@@ -635,6 +635,25 @@ impl CodePropertyGraph {
             proofs.filter(|proofs| !proofs.real.rules.is_empty())?;
             self.is_recursive_use_binding(from, to, relation)
                 .then_some(super::BoundaryKind::SelfFunctionParam)
+        })
+    }
+
+    /// With rule `iv` real, the reason the element fence cuts the local hop `node -> next` out of
+    /// a rest Def the walk entered by `incoming` (a local DataFlow cut, not a crossing: it needs
+    /// the same `iv` switch and never runs otherwise). `None` (one `Option` test) when off.
+    pub(super) fn walk_proof_element_fence(
+        &self,
+        view: Option<&dyn SameLineOrderView>,
+        incoming: Option<(NodeIndex, Relation)>,
+        (node, next): (NodeIndex, NodeIndex),
+    ) -> Option<LossReason> {
+        with_proofs(|proofs| {
+            let proofs = proofs.filter(|proofs| proofs.real.rules.contains(&Rule::Iv))?;
+            match walk_proofs::element_fence(self, view?, incoming?, node, next)? {
+                Verdict::Refused(reason, _) => Some(reason),
+                Verdict::Unknown(_) if proofs.real.unknown => Some(LossReason::UnprovenSlot),
+                _ => None,
+            }
         })
     }
 

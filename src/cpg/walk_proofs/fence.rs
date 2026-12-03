@@ -1,0 +1,151 @@
+//! The element-value fence of rule (iv) (DESIGN 5.2 (iv), scope doc 4.6). A JS/TS rest hop proves
+//! only that the actual belongs to the rest array, not which element it is, and the graph's rest
+//! Def reaches every read of the array (`xs.length`, a sibling index). This is NOT a crossing: it
+//! is a local DataFlow cut under the same `iv` switch, applied by the walk to the hop from a rest
+//! Def, entered by a membership hop, to a Use that does not read the supplied element.
+//!
+//! The supplied element's index is the actual's runtime position minus the rest ordinal. A Use
+//! is a witness when an occurrence of the rest name on its line (or inside its bytes) is `xs[k]`
+//! with a literal `k` equal to that index. Any other read (`xs.length`, `xs[0]` for element 1, a
+//! computed index, the bare array) is no witness and is cut `unproven_slot`. When the index is
+//! unknown (an unknown-length prefix) a literal subscript is `Unknown` (cut only under
+//! `iv+unknown`), a non-subscript read is still cut.
+
+use petgraph::graph::NodeIndex;
+use tree_sitter::Node;
+
+use super::formals::formals;
+use super::occurrence::{inspect, Outcome};
+use super::spread::{expansion, is_spread};
+use super::syntax::{args, at, call_at, children, field, owner, span, txt};
+use super::Verdict;
+use crate::cpg::{CodePropertyGraph, CpgNode, LossReason, Relation, SameLineOrderView, VarAccess};
+
+/// The index of the supplied element when `rest` (a rest Def of `function`) was entered from the
+/// caller Use `from`: `Some(Some(k))`, `Some(None)` for an unknown index; `None` when the
+/// entering hop has no certified site.
+fn entered_element(
+    cpg: &CodePropertyGraph,
+    view: &dyn SameLineOrderView,
+    from: NodeIndex,
+    rest: NodeIndex,
+    ordinal: usize,
+) -> Option<Option<usize>> {
+    let Outcome::Site(cert) = inspect(cpg, view, from, rest) else {
+        return None;
+    };
+    let call = call_at(view.ledger_file(&cert.file)?, cert.site)?;
+    let args = args(call);
+    let selected = *args.get(cert.slot)?;
+    let position = expansion(&args, cert.slot, cert.actual);
+    let known = position.exact && (position.element.is_some() || !is_spread(selected));
+    Some((known && position.minimum >= ordinal).then(|| position.minimum - ordinal))
+}
+
+/// A literal subscript `name[k]` reading the identifier: `Some(k)`.
+fn subscript_literal(parsed: &crate::ast::ParsedFile, ident: Node<'_>) -> Option<Option<usize>> {
+    let parent = ident.parent()?;
+    if parent.kind() != "subscript_expression"
+        || field(Some(parent), &["object"]).map(span) != Some(span(ident))
+    {
+        return None;
+    }
+    let index = field(Some(parent), &["index"])?;
+    Some(
+        (index.kind() == "number")
+            .then(|| txt(parsed, Some(index)).and_then(|text| text.parse().ok()))
+            .flatten(),
+    )
+}
+
+/// Every identifier spelled `name` that the Use stands for: inside its bytes, or on its line
+/// when it is a zero-width line anchor.
+fn occurrences<'a>(
+    parsed: &crate::ast::ParsedFile,
+    function: Node<'a>,
+    name: &str,
+    (start, end): (usize, usize),
+    line: usize,
+) -> Vec<Node<'a>> {
+    let mut found = Vec::new();
+    let mut stack = vec![function];
+    while let Some(node) = stack.pop() {
+        stack.extend(children(node));
+        let inside = if start < end {
+            node.start_byte() >= start && node.end_byte() <= end
+        } else {
+            node.start_position().row + 1 == line
+        };
+        if node.kind() == "identifier" && inside && txt(parsed, Some(node)) == Some(name) {
+            found.push(node);
+        }
+    }
+    found
+}
+
+/// The fence's verdict for the local hop `node -> next` of a walk that reached `node` by
+/// `incoming`; `None` when the fence does not apply (not a rest Def entered by a membership
+/// hop, not a read of its array) or the Use is a witness.
+pub(in crate::cpg) fn element_fence(
+    cpg: &CodePropertyGraph,
+    view: &dyn SameLineOrderView,
+    incoming: (NodeIndex, Relation),
+    node: NodeIndex,
+    next: NodeIndex,
+) -> Option<Verdict> {
+    let (from, Relation::CallDescent) = incoming else {
+        return None;
+    };
+    let (
+        CpgNode::Variable {
+            file,
+            function,
+            function_start_line,
+            start_byte,
+            end_byte,
+            access: VarAccess::Def,
+            ..
+        },
+        CpgNode::Variable {
+            file: use_file,
+            function: use_function,
+            function_start_line: use_start,
+            start_byte: use_from,
+            end_byte: use_to,
+            line,
+            access: VarAccess::Use,
+            ..
+        },
+    ) = (cpg.node(node), cpg.node(next))
+    else {
+        return None;
+    };
+    if (file, function, function_start_line) != (use_file, use_function, use_start) {
+        return None;
+    }
+    let parsed = view.ledger_file(file)?;
+    if !parsed.language.is_js_family() {
+        return None;
+    }
+    let def = (*start_byte, *end_byte);
+    let function_node = owner(at(parsed, def))?;
+    let all = formals(function_node)?;
+    let last = all.last().filter(|formal| formal.rest)?;
+    let name = txt(parsed, last.binding.filter(|b| span(*b) == def))?;
+    let index = entered_element(cpg, view, from, node, all.len() - 1)?;
+    let idents = occurrences(parsed, function_node, name, (*use_from, *use_to), *line);
+    if idents.is_empty() {
+        // The Use's bytes or line show no spelling of the array (a multi-line statement).
+        return Some(Verdict::Unknown("element_use_unbound"));
+    }
+    let reads: Vec<_> = idents
+        .into_iter()
+        .filter_map(|ident| subscript_literal(parsed, ident))
+        .collect();
+    let refused = Verdict::Refused(LossReason::UnprovenSlot, "element_not_witnessed");
+    match (index, reads.is_empty()) {
+        (_, true) => Some(refused),
+        (Some(k), false) => (!reads.contains(&Some(k))).then_some(refused),
+        (None, false) => Some(Verdict::Unknown("element_index_unknown")),
+    }
+}
