@@ -1,7 +1,7 @@
 function set(root, key, prop, value) {
-  const allowed = new Set(["settings","profile","display"]);
+  Object.assign(root, { settings: {} }); const allowed = new Set(["settings","profile","display"]);
   if (!allowed.has(key)) return root;
-  const target = root[key] || arguments.callee;
+  const target = root[key] || root;
   target[prop] = value;
   return root;
 }

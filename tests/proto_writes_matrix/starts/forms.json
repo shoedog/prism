@@ -4396,7 +4396,10 @@
    "kind": "shared-step",
    "truth": "pollutes",
    "want_guard": "partial",
-   "note": "fold B r1 W2 y07: the walk fills a missing slot with a shared object"
+   "note": "fold B r1 W2 y07: the walk fills a missing slot with a shared object",
+   "others": {
+    "7": "partial"
+   }
   },
   {
    "id": "b1_y07c",
@@ -4413,7 +4416,10 @@
    "kind": "fresh",
    "truth": "safe",
    "want_guard": "sufficient",
-   "note": "control: the walk fills a missing slot with a fresh literal"
+   "note": "control: the walk fills a missing slot with a fresh literal",
+   "others": {
+    "7": "sufficient"
+   }
   },
   {
    "id": "b1_y05",
@@ -4430,7 +4436,10 @@
    "kind": "fresh",
    "truth": "safe",
    "want_guard": "sufficient",
-   "note": "control y05: cursor = cursor[key] || (cursor[key] = {})"
+   "note": "control y05: cursor = cursor[key] || (cursor[key] = {})",
+   "others": {
+    "7": "sufficient"
+   }
   },
   {
    "id": "b1_y05m",
@@ -4446,7 +4455,10 @@
    "kind": "shared-step",
    "truth": "pollutes",
    "want_guard": "partial",
-   "note": "the same fill with a shared object"
+   "note": "the same fill with a shared object",
+   "others": {
+    "7": "partial"
+   }
   },
   {
    "id": "b1_x07",
@@ -4969,10 +4981,10 @@
    ],
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1 || Math.polluted === 1",
-   "kind": "fresh-refused",
+   "kind": "fresh",
    "truth": "safe",
-   "want_guard": "partial",
-   "note": "the formal is assigned into by Object.assign: not on the occurrence rule (conservative); the call returns its first argument"
+   "want_guard": "sufficient",
+   "note": "the formal is assigned into by Object.assign with a fresh literal, whose slots are walked (sufficient since fold B r2 W2); the call returns its first argument"
   },
   {
    "id": "b3_y10",
@@ -7378,10 +7390,10 @@
    "id": "cv_tern_neg",
    "start": "root",
    "pre": "const alias = root ? 1 : root;",
-   "kind": "fresh-refused",
+   "kind": "fresh",
    "truth": "safe",
-   "want_guard": "partial",
-   "note": "negative: the formal as an arm of a ternary flows into the holder",
+   "want_guard": "sufficient",
+   "note": "the formal as an arm of a ternary flows into a holder that is only declared (classified, sufficient since fold B r2 W2)",
    "template": "allow",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1"
@@ -7426,10 +7438,10 @@
    "id": "cv_af_flow",
    "start": "root",
    "pre": "const copy = Array.from(root);",
-   "kind": "fresh-refused",
+   "kind": "fresh",
    "truth": "safe",
-   "want_guard": "partial",
-   "note": "negative: the copy flows into a holder the walk does not reach",
+   "want_guard": "sufficient",
+   "note": "the copy flows into a holder that is only declared (classified, sufficient since fold B r2 W2)",
    "template": "allow",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1"
@@ -7551,13 +7563,963 @@
    "id": "cv_cmp_neg",
    "start": "root",
    "pre": "let n = 0; n ||= root;",
-   "kind": "fresh-refused",
+   "kind": "fresh",
    "truth": "safe",
-   "want_guard": "partial",
-   "note": "negative: a logical assignment keeps the formal as its value, which flows into the holder",
+   "want_guard": "sufficient",
+   "note": "a logical assignment keeps the formal as its value, which flows into a holder that is only declared (classified, sufficient since fold B r2 W2)",
    "template": "allow",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1"
+  },
+  {
+   "id": "b2_w1_two",
+   "template": "allow",
+   "start": "root",
+   "step": "if (cursor[key] == null) cursor[key] = Math;",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display"
+   ],
+   "path": "settings.profile.x",
+   "expect": "Object.hasOwn(Math, \"profile\")",
+   "others": {
+    "7": "partial"
+   },
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "fold B r2 W1: the fact's own store fills a missing slot with a shared object, and a second step writes onto it"
+  },
+  {
+   "id": "b2_w1_fresh",
+   "template": "allow",
+   "start": "root",
+   "step": "if (cursor[key] == null) cursor[key] = {};",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display"
+   ],
+   "path": "settings.profile.x",
+   "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
+   "others": {
+    "7": "sufficient"
+   },
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "note": "control: two steps, the fact's own store fills with a fresh literal"
+  },
+  {
+   "id": "b2_w1_value",
+   "template": "allow",
+   "start": "root",
+   "step": "if (cursor[key] == null) cursor[key] = value;",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display"
+   ],
+   "path": "settings.profile.x",
+   "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
+   "others": {
+    "7": "sufficient"
+   },
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "note": "control: two steps, the fact's own store fills with the formal value"
+  },
+  {
+   "id": "b2_w1_call",
+   "template": "allow",
+   "start": "root",
+   "step": "if (cursor[key] == null) cursor[key] = Math.abs;",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display"
+   ],
+   "path": "settings.profile.x",
+   "expect": "Object.hasOwn(Math.abs, \"profile\")",
+   "others": {
+    "7": "partial"
+   },
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "the fact's own store fills with a native member, and a second step writes onto it"
+  },
+  {
+   "id": "b2_w2_alias",
+   "template": "nonloop",
+   "start": "holder",
+   "pre": "const holder = root; holder.settings = Math;",
+   "path": "polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "fold B r2 W2 a2: an alias of the root stores a shared object, and is also an origin of the receiver"
+  },
+  {
+   "id": "b2_w2_ternary",
+   "template": "nonloop",
+   "start": "(flag ? holder : root[key])",
+   "sig": ", flag",
+   "pre": "const holder = root; holder.settings = Math;",
+   "path": "polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "call": "fn({}, \"settings\", \"polluted\", 1, false)",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "fold B r2 W2 a2c: the alias is reached through a ternary arm"
+  },
+  {
+   "id": "b2_w2_assign",
+   "template": "nonloop",
+   "start": "root.settings[key] || copy",
+   "pre": "const copy = {}; Object.assign(copy, root); copy.settings.inner = Math;",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "key": "inner",
+   "root": "{ settings: {} }",
+   "path": "polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "fold B r2 W2 a2d: a copy of the root holds a store of a shared object"
+  },
+  {
+   "id": "b2_w2_self",
+   "template": "nonloop",
+   "start": "defaults",
+   "pre": "const defaults = root; defaults[key] = defaults[key] || Math;",
+   "path": "polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "fold B r2 W2 a2e: the alias stores through its own slot read"
+  },
+  {
+   "id": "b2_w2_loop",
+   "template": "allow",
+   "start": "flag ? holder : root",
+   "sig": ", flag",
+   "pre": "const holder = root; holder.settings = Math;",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "root": "{}",
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "call": "fn({}, \"settings.polluted\", 1, false)",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "control a2c in the loop template (visited descended): partial before the fold"
+  },
+  {
+   "id": "b2_w2_fresh",
+   "template": "nonloop",
+   "start": "holder",
+   "pre": "const holder = root; holder.settings = {};",
+   "path": "polluted",
+   "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "note": "control: the alias stores a fresh literal"
+  },
+  {
+   "id": "b2_w2_plain",
+   "template": "nonloop",
+   "start": "holder",
+   "pre": "const holder = root;",
+   "path": "polluted",
+   "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "note": "control: the alias is only read"
+  },
+  {
+   "id": "b2_w3_tag",
+   "template": "allow",
+   "top": "function keep(strings, o) { o.settings = Math; return \"\"; }",
+   "pre": "keep`${root}`;",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "fold B r2 W3 a3: a tagged template hands the value to the tag"
+  },
+  {
+   "id": "b2_w3_template",
+   "template": "allow",
+   "pre": "const s = `${root}`;",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "note": "control c3: an untagged template converts the value to a string"
+  },
+  {
+   "id": "b2_w3_instanceof",
+   "template": "allow",
+   "top": "const Probe = { [Symbol.hasInstance](o) { o.settings = Math; return false; } };",
+   "pre": "if (root instanceof Probe) return root;",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "fold B r2 W3 a4: instanceof calls Symbol.hasInstance with its left operand"
+  },
+  {
+   "id": "b2_w3_instanceof_native",
+   "template": "allow",
+   "pre": "if (root instanceof Array) return root;",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display"
+   ],
+   "path": "settings.polluted",
+   "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "a built-in right operand runs no user code, but the left operand is refused (conservative)"
+  },
+  {
+   "id": "b2_w3_json",
+   "template": "allow",
+   "pre": "JSON.stringify(root, function (k, v) { if (k === \"\") v.settings = Math; return v; });",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "fold B r2 W3 a5: a replacer receives every value"
+  },
+  {
+   "id": "b2_w3_json_one",
+   "template": "allow",
+   "pre": "JSON.stringify(root);",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display"
+   ],
+   "path": "settings.polluted",
+   "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "note": "control c4: JSON.stringify with one argument is read only"
+  },
+  {
+   "id": "b2_w3_json_null",
+   "template": "allow",
+   "pre": "JSON.stringify(root, null, 2);",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display"
+   ],
+   "path": "settings.polluted",
+   "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "note": "control: JSON.stringify with a null replacer and an indent is read only"
+  },
+  {
+   "id": "b2_w3_json_list",
+   "template": "allow",
+   "pre": "JSON.stringify(root, [\"settings\"]);",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display"
+   ],
+   "path": "settings.polluted",
+   "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "note": "control: JSON.stringify with a property list is read only"
+  },
+  {
+   "id": "b2_w3_from",
+   "template": "allow",
+   "pre": "Array.from([root], (o) => { o.settings = Math; });",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "fold B r2 W3 a6: a mapper receives every element"
+  },
+  {
+   "id": "b2_w3_from_one",
+   "template": "allow",
+   "pre": "Array.from([root]);",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display"
+   ],
+   "path": "settings.polluted",
+   "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "note": "control c4: Array.from with one argument copies the elements"
+  },
+  {
+   "id": "b2_w3_assign_setter",
+   "template": "allow",
+   "pre": "Object.assign({ set settings(v) { v.inner = Math; } }, root);",
+   "start": "root",
+   "root": "{ settings: {} }",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.inner.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "fold B r2 W3 a8: a setter of the target literal receives each slot"
+  },
+  {
+   "id": "b2_w3_assign_create",
+   "template": "allow",
+   "pre": "Object.assign(Object.create({ set settings(v) { v.inner = Math; } }), root);",
+   "start": "root",
+   "root": "{ settings: {} }",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.inner.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "fold B r2 W3 a8b: a setter of the prototype of an Object.create target receives each slot"
+  },
+  {
+   "id": "b2_w3_assign_proto",
+   "template": "allow",
+   "pre": "Object.assign({ __proto__: { set settings(v) { v.inner = Math; } } }, root);",
+   "start": "root",
+   "root": "{ settings: {} }",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.inner.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "a __proto__ key of the target literal names its prototype, whose setter receives each slot"
+  },
+  {
+   "id": "b2_w3_assign_plain",
+   "template": "allow",
+   "pre": "Object.assign({ a: 1 }, root);",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display"
+   ],
+   "path": "settings.polluted",
+   "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "note": "control: the target literal has plain data slots only"
+  },
+  {
+   "id": "b2_w3_create",
+   "template": "allow",
+   "pre": "const c = Object.create(root); Object.getPrototypeOf(c).settings = Math;",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "fold B r2 W3 a10: the result of Object.create(root) reads and writes root's slots through its prototype"
+  },
+  {
+   "id": "b2_w3_create_ok",
+   "template": "allow",
+   "pre": "const c = Object.create(root); c.x = {};",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display"
+   ],
+   "path": "settings.polluted",
+   "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "note": "control: the result of Object.create(root) is only written"
+  },
+  {
+   "id": "b2_w3_create_desc",
+   "template": "allow",
+   "pre": "const c = Object.create(root, { x: { get() { this.settings.inner = Math; return 1; } } }); c.x;",
+   "start": "root",
+   "root": "{ settings: {} }",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.inner.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "descriptors of Object.create run a getter on the new object, whose prototype is the root"
+  },
+  {
+   "id": "b2_w3_arguments",
+   "template": "allow",
+   "pre": "arguments[0].settings = Math;",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "fold B r2 a7: arguments[0] aliases the formal"
+  },
+  {
+   "id": "b2_w4_exec",
+   "template": "nonloop",
+   "start": "({ a: /x/ }).a.exec",
+   "path": "polluted",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "fold B r2 W2 (sonnet): a step below a regex literal in a slot reads RegExp.prototype"
+  },
+  {
+   "id": "b2_w4_test",
+   "template": "nonloop",
+   "start": "({ a: /x/ }).a.test",
+   "path": "polluted",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "a step below a regex literal in a slot reads RegExp.prototype (test)"
+  },
+  {
+   "id": "b2_w4_array",
+   "template": "nonloop",
+   "start": "[/x/][0].test",
+   "path": "polluted",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "a step below a regex literal in an array slot"
+  },
+  {
+   "id": "b2_w4_plain",
+   "template": "nonloop",
+   "start": "/x/",
+   "path": "polluted",
+   "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "note": "control: a regex literal is the receiver itself"
+  },
+  {
+   "id": "b2_w5_space",
+   "template": "exact",
+   "exact": [
+    "settings toString",
+    "profile contact"
+   ],
+   "delim": "\" \"",
+   "call": "fn({ settings: {} }, \"settings toString\", \"polluted\", 1)",
+   "path": "polluted",
+   "expect": "Object.prototype.toString.polluted === 1",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "fold B r2 W3 (sonnet) w01: a built-in name joined to the path by a space"
+  },
+  {
+   "id": "b2_w5_under",
+   "template": "exact",
+   "exact": [
+    "settings_toString",
+    "profile_contact"
+   ],
+   "delim": "\"_\"",
+   "call": "fn({ settings: {} }, \"settings_toString\", \"polluted\", 1)",
+   "path": "polluted",
+   "expect": "Object.prototype.toString.polluted === 1",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "w04: joined by an underscore"
+  },
+  {
+   "id": "b2_w5_dollar",
+   "template": "exact",
+   "exact": [
+    "settings$toString",
+    "profile$contact"
+   ],
+   "delim": "\"$\"",
+   "call": "fn({ settings: {} }, \"settings$toString\", \"polluted\", 1)",
+   "path": "polluted",
+   "expect": "Object.prototype.toString.polluted === 1",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "joined by a dollar sign"
+  },
+  {
+   "id": "b2_w5_digit",
+   "template": "exact",
+   "exact": [
+    "settings0toString",
+    "profile0contact"
+   ],
+   "delim": "\"0\"",
+   "call": "fn({ settings: {} }, \"settings0toString\", \"polluted\", 1)",
+   "path": "polluted",
+   "expect": "Object.prototype.toString.polluted === 1",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "joined by an alphanumeric delimiter"
+  },
+  {
+   "id": "b2_w5_var",
+   "template": "exact",
+   "exact": [
+    "settings toString",
+    "profile contact"
+   ],
+   "delim": "SEP",
+   "call": "fn({ settings: {} }, \"settings toString\", \"polluted\", 1)",
+   "path": "polluted",
+   "expect": "Object.prototype.toString.polluted === 1",
+   "top": "const SEP = \" \";",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "none",
+   "note": "a delimiter held in a variable (the guard does not read a delimiter held in a variable: none)"
+  },
+  {
+   "id": "b2_w5_dot",
+   "template": "exact",
+   "exact": [
+    "settings.toString",
+    "profile.contact"
+   ],
+   "delim": "\".\"",
+   "call": "fn({ settings: {} }, \"settings.toString\", \"polluted\", 1)",
+   "path": "polluted",
+   "expect": "Object.prototype.toString.polluted === 1",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "control w02: the dotted spelling (refused before the fold)"
+  },
+  {
+   "id": "b2_w5_plain",
+   "template": "exact",
+   "exact": [
+    "settings display",
+    "profile contact"
+   ],
+   "delim": "\" \"",
+   "call": "fn({ settings: { display: {} } }, \"settings display\", \"polluted\", 1)",
+   "path": "polluted",
+   "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "note": "control w03: a space-joined path of plain names"
+  },
+  {
+   "id": "b2_w6_const_ts",
+   "template": "nonloop_ts",
+   "start": "SHARED",
+   "bottom": "declare const SHARED: any;",
+   "ext": "ts",
+   "path": "polluted",
+   "expect": "Object.hasOwn(Object.prototype, \"polluted\")",
+   "call": "(globalThis.SHARED = Object.prototype, fn({}, \"settings\", \"polluted\", 1))",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "fold B r2 W4: `declare const` names something the host provides (ts)"
+  },
+  {
+   "id": "b2_w6_let_ts",
+   "template": "nonloop_ts",
+   "start": "SHARED",
+   "bottom": "declare let SHARED: any;",
+   "ext": "ts",
+   "path": "polluted",
+   "expect": "Object.hasOwn(Object.prototype, \"polluted\")",
+   "call": "(globalThis.SHARED = Object.prototype, fn({}, \"settings\", \"polluted\", 1))",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "fold B r2 W4: `declare let` names something the host provides (ts)"
+  },
+  {
+   "id": "b2_w6_var_ts",
+   "template": "nonloop_ts",
+   "start": "SHARED",
+   "bottom": "declare var SHARED: any;",
+   "ext": "ts",
+   "path": "polluted",
+   "expect": "Object.hasOwn(Object.prototype, \"polluted\")",
+   "call": "(globalThis.SHARED = Object.prototype, fn({}, \"settings\", \"polluted\", 1))",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "fold B r2 W4: `declare var` names something the host provides (ts)"
+  },
+  {
+   "id": "b2_w6_after_ts",
+   "template": "nonloop_ts",
+   "start": "SHARED",
+   "bottom": "declare const SHARED: any;",
+   "ext": "ts",
+   "path": "polluted",
+   "expect": "Object.hasOwn(Object.prototype, \"polluted\")",
+   "call": "(globalThis.SHARED = Object.prototype, fn({}, \"settings\", \"polluted\", 1))",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "the ambient declaration after the function (ts)"
+  },
+  {
+   "id": "b2_w6_ns_ts",
+   "template": "nonloop_ts",
+   "start": "NS.SHARED",
+   "bottom": "declare namespace NS { const SHARED: any; }",
+   "ext": "ts",
+   "path": "polluted",
+   "expect": "Object.hasOwn(Object.prototype, \"polluted\")",
+   "call": "(globalThis.NS = { SHARED: Object.prototype }, fn({}, \"settings\", \"polluted\", 1))",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "an ambient namespace holds the declaration (ts)"
+  },
+  {
+   "id": "b2_w6_local_ts",
+   "template": "nonloop_ts",
+   "start": "local",
+   "pre": "let local: any;",
+   "ext": "ts",
+   "path": "polluted",
+   "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "note": "control: an uninitialised local is undefined (ts)"
+  },
+  {
+   "id": "b2_w6_const_tsx",
+   "template": "nonloop_ts",
+   "start": "SHARED",
+   "bottom": "declare const SHARED: any;",
+   "ext": "tsx",
+   "path": "polluted",
+   "expect": "Object.hasOwn(Object.prototype, \"polluted\")",
+   "call": "(globalThis.SHARED = Object.prototype, fn({}, \"settings\", \"polluted\", 1))",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "fold B r2 W4: `declare const` names something the host provides (tsx)"
+  },
+  {
+   "id": "b2_w6_let_tsx",
+   "template": "nonloop_ts",
+   "start": "SHARED",
+   "bottom": "declare let SHARED: any;",
+   "ext": "tsx",
+   "path": "polluted",
+   "expect": "Object.hasOwn(Object.prototype, \"polluted\")",
+   "call": "(globalThis.SHARED = Object.prototype, fn({}, \"settings\", \"polluted\", 1))",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "fold B r2 W4: `declare let` names something the host provides (tsx)"
+  },
+  {
+   "id": "b2_w6_var_tsx",
+   "template": "nonloop_ts",
+   "start": "SHARED",
+   "bottom": "declare var SHARED: any;",
+   "ext": "tsx",
+   "path": "polluted",
+   "expect": "Object.hasOwn(Object.prototype, \"polluted\")",
+   "call": "(globalThis.SHARED = Object.prototype, fn({}, \"settings\", \"polluted\", 1))",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "fold B r2 W4: `declare var` names something the host provides (tsx)"
+  },
+  {
+   "id": "b2_w6_after_tsx",
+   "template": "nonloop_ts",
+   "start": "SHARED",
+   "bottom": "declare const SHARED: any;",
+   "ext": "tsx",
+   "path": "polluted",
+   "expect": "Object.hasOwn(Object.prototype, \"polluted\")",
+   "call": "(globalThis.SHARED = Object.prototype, fn({}, \"settings\", \"polluted\", 1))",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "the ambient declaration after the function (tsx)"
+  },
+  {
+   "id": "b2_w6_ns_tsx",
+   "template": "nonloop_ts",
+   "start": "NS.SHARED",
+   "bottom": "declare namespace NS { const SHARED: any; }",
+   "ext": "tsx",
+   "path": "polluted",
+   "expect": "Object.hasOwn(Object.prototype, \"polluted\")",
+   "call": "(globalThis.NS = { SHARED: Object.prototype }, fn({}, \"settings\", \"polluted\", 1))",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "an ambient namespace holds the declaration (tsx)"
+  },
+  {
+   "id": "b2_w6_local_tsx",
+   "template": "nonloop_ts",
+   "start": "local",
+   "pre": "let local: any;",
+   "ext": "tsx",
+   "path": "polluted",
+   "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "note": "control: an uninitialised local is undefined (tsx)"
+  },
+  {
+   "id": "b2_w7_deep",
+   "template": "nonloop",
+   "start": "root",
+   "pre": "((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((root)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))).settings = Object.prototype;",
+   "path": "polluted",
+   "expect": "Object.hasOwn(Object.prototype, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "fold B r2 W7: an occurrence of the root 140 expression ancestors below its scope"
+  },
+  {
+   "id": "b2_w7_shallow",
+   "template": "nonloop",
+   "start": "root",
+   "pre": "(root).settings = Object.prototype;",
+   "path": "polluted",
+   "expect": "Object.hasOwn(Object.prototype, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "control: the same store with one pair of parentheses"
+  },
+  {
+   "id": "b2_w3_assign_first",
+   "template": "nonloop",
+   "start": "root",
+   "pre": "Object.assign(root, { settings: Math });",
+   "path": "polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "fold B r2 W3: the slots Object.assign copies into the formal are stores, and are walked"
+  },
+  {
+   "id": "b2_w3_assign_fresh",
+   "template": "nonloop",
+   "start": "root",
+   "pre": "Object.assign(root, { settings: {} });",
+   "path": "polluted",
+   "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "note": "control: the slots Object.assign copies into the formal are a fresh literal"
+  },
+  {
+   "id": "b2_w3_assign_null",
+   "template": "allow",
+   "start": "root",
+   "pre": "Object.assign(Object.create(null), root);",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display"
+   ],
+   "path": "settings.polluted",
+   "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "note": "control: the target has no prototype, so no setter runs"
+  },
+  {
+   "id": "b2_w2_slot",
+   "template": "allow",
+   "start": "root",
+   "pre": "const H = root.settings; H.settings = Object.prototype;",
+   "root": "{ settings: {} }",
+   "allowed": [
+    "settings",
+    "profile",
+    "display"
+   ],
+   "path": "settings.settings.polluted",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "fold B r2 W1 (sonnet) h03: the alias holds a slot of the root, and stores a shared object into it"
+  },
+  {
+   "id": "b2_w2_cond",
+   "template": "nonloop",
+   "start": "q",
+   "pre": "const q = key ? root : {}; q.settings = Object.prototype;",
+   "path": "polluted",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "fold B r2 W1 (sonnet) s14: the alias is a conditional of the root"
+  },
+  {
+   "id": "b2_w3_create_deep",
+   "template": "allow",
+   "start": "root",
+   "pre": "const o = Object.create(root); o.settings.settings = Object.prototype;",
+   "root": "{ settings: {} }",
+   "allowed": [
+    "settings",
+    "profile",
+    "display"
+   ],
+   "path": "settings.settings.polluted",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "fold B r2 W5 (sonnet) o01: a store through the result of Object.create(root) lands in the root's slot"
   }
  ],
  "existing": []

@@ -6,6 +6,7 @@
 use super::proto_writes::GuardState;
 use crate::{ast::ParsedFile, languages::Language};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 
 const STARTS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -20,6 +21,12 @@ struct Row {
     kind: String,
     truth: String,
     want_guard: String,
+    /// The grade of every other fact of the file, by line (a store inside the walk).
+    #[serde(default)]
+    others: BTreeMap<usize, String>,
+    /// The `.ts` twin a `.tsx` case is run as (truth only).
+    #[serde(default)]
+    truth_file: Option<String>,
 }
 
 fn rows() -> Vec<Row> {
@@ -39,7 +46,8 @@ fn state(name: &str) -> GuardState {
     }
 }
 
-fn grade(row: &Row) -> Vec<GuardState> {
+/// The grades of the facts on the row's write line, and of every other fact of the file by line.
+fn grade(row: &Row) -> (Vec<GuardState>, BTreeMap<usize, Vec<GuardState>>) {
     let source = std::fs::read_to_string(format!("{STARTS}/{}", row.file)).unwrap();
     let language = match row.file.rsplit('.').next() {
         Some("ts") => Language::TypeScript,
@@ -47,11 +55,17 @@ fn grade(row: &Row) -> Vec<GuardState> {
         _ => Language::JavaScript,
     };
     let file = ParsedFile::parse(&row.file, &source, language).unwrap();
-    file.js_ts_proto_writes()
+    let facts = file.js_ts_proto_writes();
+    let write = facts
         .iter()
         .filter(|fact| fact.line == row.write_line)
         .map(|fact| fact.guard)
-        .collect()
+        .collect();
+    let mut others: BTreeMap<usize, Vec<GuardState>> = BTreeMap::new();
+    for fact in facts.iter().filter(|fact| fact.line != row.write_line) {
+        others.entry(fact.line).or_default().push(fact.guard);
+    }
+    (write, others)
 }
 
 #[test]
@@ -83,15 +97,45 @@ fn start_row_labels_are_consistent() {
     }
 }
 
+/// A case file without a row would hold facts nothing grades.
+#[test]
+fn every_case_file_belongs_to_a_row() {
+    let named: std::collections::BTreeSet<String> = rows()
+        .into_iter()
+        .flat_map(|row| [Some(row.file), row.truth_file])
+        .flatten()
+        .collect();
+    let mut orphans = Vec::new();
+    for entry in std::fs::read_dir(format!("{STARTS}/cases")).unwrap() {
+        let name = format!("cases/{}", entry.unwrap().file_name().to_string_lossy());
+        if !named.contains(&name) {
+            orphans.push(name);
+        }
+    }
+    assert!(orphans.is_empty(), "{orphans:?}");
+}
+
 #[test]
 fn receiver_start_forms_are_graded_by_what_they_reach() {
     let mut failures = Vec::new();
     for row in rows() {
-        let got = grade(&row);
+        let (got, others) = grade(&row);
         if got != [state(&row.want_guard)] {
             failures.push(format!(
                 "{} ({}): want {} got {got:?}",
                 row.id, row.kind, row.want_guard
+            ));
+        }
+        // Every other fact of the file is accounted for: the row lists its grade, or it fails.
+        let want: BTreeMap<usize, Vec<GuardState>> = row
+            .others
+            .iter()
+            .map(|(line, guard)| (*line, vec![state(guard)]))
+            .collect();
+        if others != want {
+            failures.push(format!(
+                "{} ({}): other facts want {want:?} got {others:?}",
+                row.id, row.kind
             ));
         }
     }

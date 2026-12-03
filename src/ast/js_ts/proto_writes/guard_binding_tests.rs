@@ -201,8 +201,13 @@ const SPELLING_READS: &[(&str, &str, &str)] = &[
         "GUARD-SELECTION",
     ),
     (
+        "start.rs",
+        r#".is_some_and(|property| self.text(property) == "split");"#,
+        "PROPERTY",
+    ),
+    (
         "start_uses.rs",
-        "&& self.bindings.canonical(self.text(node)) == name",
+        "if identifier(node) && self.bindings.canonical(self.text(node)) == name {",
         "BINDING",
     ),
 ];

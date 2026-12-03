@@ -327,11 +327,14 @@ the function), or anything under runtime mutation of built-ins, which is out of 
 `partial` grade makes no claim and keeps the warning.
 
 **Input contract.** The grade holds for the fact's own function, with a root that the function does not
-choose (a formal parameter without a default). The root is a plain-data graph (objects, arrays, strings, numbers,
-booleans, null) that holds no shared object. The function does not rebind the root or store into it, or into a
-container the walk reads, except by stores the receiver-start rule walks. A local helper that the same file calls
-with a shared object is outside the contract (the rule does not look at its callers). A start that the function
-chooses itself must be proved unshared by the receiver-start rule below.
+choose (a formal parameter without a default). The root, and every other formal parameter of the owner that the walk
+reaches (a formal stored into a slot the walk reads), is a plain-data graph (objects, arrays, strings, numbers,
+booleans, null) that holds no shared object. The stores the function itself makes into those graphs are checked by
+the receiver-start rule below, and a store of anything the rule cannot prove fresh makes the start not fresh.
+Writes the file cannot show (runtime mutation of built-ins, `eval`, `with`, another module's code) are out of
+model. A local helper that the same file calls with a shared object is outside the contract (the rule does not
+look at its callers). A start that the function chooses itself must be proved unshared by the receiver-start rule
+below.
 
 **Two caps** (both in `classify`, `src/ast/js_ts/proto_writes/guards.rs`, applied after the guard forms are
 computed; each turns `sufficient` into `partial` with a refusal reason, and clears the reported forms):
@@ -350,9 +353,12 @@ any other occurrence makes the start not fresh. The forms, the built-in names a 
 compared with Node by `tests/proto_writes_matrix/starts/run.mjs names`), the native allocation calls and the
 accounted occurrences are defined in those two files and are not repeated here. Every enumerated start form inside
 the input contract and the template walk shapes is a generated row in `tests/proto_writes_matrix/starts/`
-(`forms.json`; two templates, a walk with a loop and one selection with none) and is graded by
+(`forms.json`, rendered by the six templates of `run.mjs`: a walk with a loop, the same walk filling a missing slot,
+one selection with no loop, the first and third in TypeScript, and a walk of an exact path) and is graded by
 `proto_writes_start_tests::receiver_start_forms_are_graded_by_what_they_reach`: a form that reaches a shared
-built-in is never `sufficient`, a fresh control keeps its grade. The forms outside the contract or the template
+built-in is never `sufficient`, a fresh control keeps its grade. The test grades every fact of a case file: a
+row lists the grade of each fact other than its designated write (`others`), and a fact it does not list fails
+the test (`every_case_file_belongs_to_a_row` keeps a case file without a row out of the directory). The forms outside the contract or the template
 shapes are listed in the not-expressed records of the enumeration, `~/prism-evidence/pp/pb/enum/` (owner-side
 evidence, not in the repository). The truth of each row is a Node run, `node run.mjs gen && node run.mjs check` in
 that directory; it is run by hand and is not part of `cargo test` or CI. `cargo test` checks the grades and, by
@@ -364,8 +370,11 @@ The matrix has 13 graded `sufficient` rows today and 10 after the caps (`rows.js
 fact); the five pinned repositories have no fact above `none`, so the caps change no measured fact there. A function
 whose name guard is a deny-list stops the guard search at that form, so the finite, own-slot and receiver guards are
 not tried and the result is `partial` even where one of them would have been `sufficient` (a recall cost, not
-changed). The occurrence rule refuses a container that is handed to a helper, aliased or iterated by the same
-function; that too is recall, not a silence.
+changed). The occurrence rule accepts a closed list of occurrences of a container the walk reads
+(`guards/start_uses.rs`); a holder that a value of the walk flows into is classified by the same list. Any other
+occurrence, a call argument that is not on the list included, makes the start not fresh; that too is recall, not a
+silence. A final store whose value is not a formal, a literal or another form the rule proves fresh costs the same
+recall, because the fact's own store is walked like any other.
 
 ### 5.3 The sink
 
@@ -791,6 +800,14 @@ changes, shadowed owners and stable shared RHS reads. The executed 007/037 pair 
 Split-dependent suppression still needs a discriminating pair satisfying its actual premises.
 
 ## 12. Change log
+
+**2026-12-03 · Reading B, review round 2 fold.** Section 5.2.1: the fact's own store is walked; a holder that a
+value of the walk flows into is classified; the occurrence arms that hand the value to user code (tagged template,
+`instanceof`, `JSON.stringify` with a replacer, `Array.from` with a mapper, an `Object.assign` or `Object.create`
+target that can run a setter) are refused; a step below a regular expression literal is refused; a literal spelling
+a built-in name is read through the delimiters the file splits by; an ambient TypeScript declaration is not a
+fresh start; an occurrence too deep to resolve is refused; the input contract no longer defers to the rule it
+constrains.
 
 **2026-12-02 · Reading B of `sufficient`.** Section 5.2.1: meaning, input contract, two caps
 (name forms at `partial`; unproved receiver start at `partial`) and the receiver-start rule. g26, t2-048 and

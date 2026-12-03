@@ -22,9 +22,15 @@ const forms = JSON.parse(fs.readFileSync(path.join(here, 'forms.json'), 'utf8'))
 // (statements on the line before the guard), `mid` (statements after the walk's start is
 // chosen), `post` (statements before the final write), `top` (module-level statements before
 // the function), `sig` (extra formal parameters), `call`, `root`.
-// Templates: `allow` walks a dotted path in a loop; `nonloop` selects one allow-listed key
-// with no loop, so the start is read on its own, not through the loop's descent; `allow_ts`
-// is `allow` in TypeScript with the walk's root as a last, optionally defaulted formal.
+// Templates: `allow` walks a dotted path in a loop; `fill` is `allow` whose walk fills a missing
+// slot as it descends; `nonloop` selects one allow-listed key with no loop, so the start is read
+// on its own, not through the loop's descent; `allow_ts` is `allow` in TypeScript with the
+// walk's root as a last, optionally defaulted formal; `nonloop_ts` is `nonloop` in TypeScript
+// (`bottom`: statements after the function); `exact` guards the whole path against two exact
+// strings and walks the names of the path it was split into (`exact`: the two strings, `delim`:
+// the split argument as source text).
+// A form field `others` maps a line of the case to the grade of every other fact of the file
+// (a store in the walk, for instance): the test fails on a fact the row does not list.
 // A row without `expect` asks `pwned()`: did the write leave `key` on any built-in object
 // reachable from the global object (depth 4, descriptors only, plus the iterator and generator
 // prototypes and the module registry)?
@@ -81,6 +87,41 @@ module.exports = set;
 module.exports = set;
 `,
   },
+  nonloop_ts: {
+    ext: 'ts',
+    nonloop: true,
+    typescript: true,
+    source: `@TOP@function set(root: any, key: string, prop: string, value: any@SIG@) {
+  @PRE@const allowed = new Set(@ALLOWED@);
+  if (!allowed.has(key)) return root;
+  const target = root[key] || @START@;
+  @POST@target[prop] = value;
+  return root;
+}
+@BOTTOM@
+module.exports = set;
+`,
+  },
+  // An exact-path allow-list: the path is one of two strings, split into the names it walks.
+  exact: {
+    ext: 'js',
+    exact: true,
+    source: `@TOP@function put(root, path, field, value) {
+  if (path !== @A@ && path !== @B@) {
+    return root;
+  }
+  let cursor = root;
+  for (const key of path.split(@DELIM@)) {
+    cursor = cursor[key];
+    if (cursor == null) return root;
+  }
+  cursor[field] = value;
+  return root;
+}
+
+module.exports = put;
+`,
+  },
   allow_ts: {
     ext: 'ts',
     typescript: true,
@@ -105,7 +146,9 @@ module.exports = set;
 function writeLine(source) {
   // The line of the final write `cursor[...] = value`.
   const lines = source.split('\n');
-  return lines.findIndex((l) => /(cursor\[keys\[keys\.length - 1\]\]|target\[prop\]) = value/.test(l)) + 1;
+  return (
+    lines.findIndex((l) => /(cursor\[keys\[keys\.length - 1\]\]|target\[prop\]|cursor\[field\]) = value/.test(l)) + 1
+  );
 }
 
 function gen() {
@@ -121,6 +164,10 @@ function gen() {
       .replace('@PRE@', () => (f.pre ? `${f.pre} ` : ''))
       .replace('@MID@', () => (f.mid ? `${f.mid}\n  ` : ''))
       .replace('@POST@', () => (f.post ? `${f.post}\n  ` : ''))
+      .replace('@BOTTOM@', () => (f.bottom ? `${f.bottom}\n` : ''))
+      .replace('@A@', () => JSON.stringify(f.exact?.[0]))
+      .replace('@B@', () => JSON.stringify(f.exact?.[1]))
+      .replace('@DELIM@', () => f.delim ?? '"."')
       .replace('@STEP@', () =>
         f.template === 'fill' ? (f.step ?? 'cursor[key]') : f.step ? `${f.step}\n    ` : '',
       )
@@ -153,6 +200,7 @@ function gen() {
       truth: f.truth,
       want_guard: f.want_guard,
       note: f.note ?? '',
+      ...(f.others ? { others: f.others } : {}),
     });
   }
   for (const f of forms.existing ?? []) rows.push(f);

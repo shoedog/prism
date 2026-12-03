@@ -1,7 +1,7 @@
 function set(root, key, prop, value) {
   const allowed = new Set(["settings","profile","display"]);
   if (!allowed.has(key)) return root;
-  const target = root[key] || (root ??= Object.prototype);
+  const target = root[key] || ({ a: /x/ }).a.test;
   target[prop] = value;
   return root;
 }

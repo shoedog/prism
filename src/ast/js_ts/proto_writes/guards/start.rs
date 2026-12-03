@@ -3,13 +3,16 @@
 //! literal, an allocation or a formal parameter of the owner, reached through plain steps.
 use super::names::RESERVED;
 use super::*;
+use std::collections::BTreeMap;
 
 /// Own property names of the prototypes a value of a plain-data graph can read members from
 /// (`Object`, `Array`, `Function`, `String`, `Number`, `Boolean`, `BigInt` and `Symbol`), read
 /// from Node by `tests/proto_writes_matrix/starts/run.mjs names` (`builtin_names.json`;
 /// `guard_binding_tests::builtin_names_equal_the_node_list` compares the two). A step named
 /// like one of them can read an inherited shared built-in function from an ordinary object,
-/// array, function or primitive.
+/// array, function or primitive. The list is complete only for those: a regular expression, a
+/// date, a collection or a promise has prototype members of its own, so the walk takes none of
+/// them as a plain value (a step below a regular expression literal is refused).
 pub(super) const BUILTIN_NAMES: [&str; 101] = [
     "__defineGetter__",
     "__defineSetter__",
@@ -140,13 +143,11 @@ pub(super) struct Seen {
     /// `(binding, descended, ok)` of every visit; `ACTIVE` marks the ones in progress. `ok`
     /// is part of the key: the same binding reached by a non-plain step must be judged again.
     visits: BTreeSet<(usize, bool, bool)>,
-    /// Every binding the walk reached.
-    pub(super) visited: BTreeSet<usize>,
-    /// Bindings reached below the start, whose occurrences were classified.
+    /// Bindings whose occurrences were classified: reached below the start, or a holder.
     classified: BTreeSet<usize>,
-    /// Bindings that a value read from a classified binding flows into. Each must be on the
-    /// walk, or the flow reaches a holder whose stores nothing checks.
-    pub(super) flows: BTreeSet<usize>,
+    /// Bindings that a value read from a classified binding flows into, by start byte. Each is
+    /// classified in turn, or the flow reaches a holder whose stores nothing checks.
+    pub(super) flows: BTreeMap<usize, (AstSpan, String)>,
 }
 
 const DEPTH: usize = 24;
@@ -178,10 +179,41 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
             &mut seen,
             &mut out,
         );
-        if seen.flows.iter().any(|flow| !seen.visited.contains(flow)) {
-            self.leaf(&mut out, false);
-        }
+        self.classify_holders(input, &mut seen, &mut out);
         out
+    }
+
+    /// A holder that a value of the walk flows into is reached below the start whether or not the
+    /// receiver's own walk descended through it: classify its occurrences, and walk the stores it
+    /// yields, until no holder is new.
+    fn classify_holders(&mut self, input: &GuardInput<'a>, seen: &mut Seen, out: &mut Vec<Leaf>) {
+        loop {
+            let Some((start, (binding, name))) = seen
+                .flows
+                .iter()
+                .find(|(start, _)| !seen.classified.contains(*start))
+                .map(|(start, holder)| (*start, holder.clone()))
+            else {
+                return;
+            };
+            seen.classified.insert(start);
+            let Some(writes) = self.bindings.proof_writes(&binding).cloned() else {
+                self.leaf(out, false);
+                continue;
+            };
+            if !self.spend(writes.len()) {
+                self.leaf(out, false);
+                continue;
+            }
+            let mut stores = Vec::new();
+            if !self.uses_accounted(input, &binding, &name, &writes, seen, &mut stores) {
+                self.leaf(out, false);
+            }
+            for value in stores {
+                let mut steps = vec![Step::Slot];
+                self.start_walk(input, value, true, true, &mut steps, 1, seen, out);
+            }
+        }
     }
 
     fn static_name(&self, node: Node<'a>) -> Option<String> {
@@ -205,25 +237,76 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
     }
 
     /// Some literal of the file spells a name that a plain object, array or function inherits,
-    /// so a guard that names keys by literals may admit a built-in member. The three reserved
-    /// names are the guard forms' own business (an allow-list that holds one is refused there).
+    /// so a guard that names keys by literals may admit a built-in member. A literal is read
+    /// the way the file may split it: at every character that is not part of an identifier, at
+    /// `_` and `$` as well, and at each string the file passes to `split`, so a path
+    /// (`"a toString"`, `"a_toString"`, `"a0toString"`) spells the names it is split into. The
+    /// three reserved names are the guard forms' own business (an allow-list that holds one is
+    /// refused there).
     fn spells_builtin_name(&self) -> bool {
+        let mut literals = Vec::new();
+        let mut delimiters: Vec<String> = Vec::new();
         let mut stack = vec![self.file.tree.root_node()];
         while let Some(node) = stack.pop() {
-            if matches!(node.kind(), "string" | "template_string" | "regex") {
-                let text = self.text(node);
-                if !text.contains(char::is_whitespace)
-                    && text
-                        .split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '$')))
-                        .any(|token| BUILTIN_NAMES.contains(&token) && !RESERVED.contains(&token))
-                {
-                    return true;
+            match node.kind() {
+                "string" | "template_string" | "regex" => {
+                    literals.push(self.text(node));
+                    continue;
                 }
-                continue;
+                "call_expression" => {
+                    let split = field(node, "function")
+                        .map(peel)
+                        .filter(|callee| callee.kind() == "member_expression")
+                        .and_then(|callee| field(callee, "property"))
+                        .is_some_and(|property| self.text(property) == "split");
+                    let delimiter = field(node, "arguments")
+                        .and_then(|list| children(list).next())
+                        .map(peel)
+                        .filter(|arg| arg.kind() == "string")
+                        .and_then(|arg| self.string(arg));
+                    if let (true, Some(delimiter)) = (split, delimiter) {
+                        if !delimiter.is_empty() {
+                            delimiters.push(delimiter.to_owned());
+                        }
+                    }
+                }
+                _ => {}
             }
             stack.extend(children_all(node));
         }
-        false
+        let names = |token: &&str| BUILTIN_NAMES.contains(token) && !RESERVED.contains(token);
+        literals.iter().any(|text| {
+            let splits: [&dyn Fn(char) -> bool; 2] = [
+                &|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '$')),
+                &|c: char| !c.is_alphanumeric(),
+            ];
+            splits.iter().any(|split| {
+                let mut pieces: Vec<&str> = text.split(|c: char| split(c)).collect();
+                if pieces.iter().any(|token| names(token)) {
+                    return true;
+                }
+                for delimiter in &delimiters {
+                    pieces = pieces
+                        .into_iter()
+                        .flat_map(|piece| piece.split(delimiter.as_str()))
+                        .collect();
+                }
+                pieces.iter().any(|token| names(token))
+            })
+        })
+    }
+
+    /// A write to the literal runs no setter of its own or of a prototype it names: it has no
+    /// method, accessor or `__proto__` key.
+    pub(super) fn plain_literal(&self, node: Node<'a>) -> bool {
+        matches!(node.kind(), "object" | "array")
+            && children(node).all(|item| {
+                item.kind() != "method_definition"
+                    && !(item.kind() == "pair"
+                        && field(item, "key").is_some_and(|key| {
+                            self.static_name(key).as_deref() == Some("__proto__")
+                        }))
+            })
     }
 
     /// Evaluating the expression runs no user code: names, literals and strict comparisons.
@@ -306,16 +389,7 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
             }
             "object" | "array" => {
                 if !descended {
-                    // A write to the literal runs its own setter, or the one of a prototype
-                    // it names.
-                    let plain = children(node).all(|item| {
-                        item.kind() != "method_definition"
-                            && !(item.kind() == "pair"
-                                && field(item, "key").is_some_and(|key| {
-                                    self.static_name(key).as_deref() == Some("__proto__")
-                                }))
-                    });
-                    self.leaf(out, ok && plain);
+                    self.leaf(out, ok && self.plain_literal(node));
                     return;
                 }
                 // A step below a literal reads one of its slots, or an inherited one.
@@ -412,7 +486,7 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
             }
             // A step below a primitive reads a member of its shared prototype, unless the
             // primitive is the slot the last step entered.
-            "string" | "template_string" | "number" | "true" | "false" | "regex" => {
+            "string" | "template_string" | "number" | "true" | "false" => {
                 let slot = descended && matches!(steps.last(), Some(Step::Slot));
                 self.leaf(out, ok && (!descended || slot));
                 if slot {
@@ -421,6 +495,9 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
                     }
                 }
             }
+            // A regular expression literal is an object with prototype members of its own, so
+            // only the literal itself is fresh, never a slot entered by a step.
+            "regex" => self.leaf(out, ok && !descended),
             "null" | "undefined" => self.leaf(out, ok),
             _ => self.leaf(out, false),
         }
@@ -565,7 +642,6 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
             self.leaf(out, false);
             return;
         };
-        seen.visited.insert(binding.start_byte);
         if !seen.visits.insert((binding.start_byte, descended, ok)) {
             if seen
                 .visits
@@ -635,6 +711,12 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
                 && field(p, "name") == Some(node)
                 && field(p, "value").is_none()
         }) {
+            // An ambient declaration (`declare const x: any`) names what the host provides.
+            if std::iter::successors(node.parent(), Node::parent)
+                .any(|ancestor| ancestor.kind() == "ambient_declaration")
+            {
+                return "declaration:ambient".to_owned();
+            }
             return "declaration:no-value".to_owned();
         }
         // A TypeScript formal with a default is the function's own choice of start.

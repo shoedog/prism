@@ -67,7 +67,8 @@ impl Shape {
         let (receiver, keys) = target.split_once('[').unwrap();
         let target = format!("({receiver} as any)![{keys}");
         let store = if language == Language::Tsx {
-            format!("void <>{{({target} = {rhs})}}</>")
+            // The stored value is not handed to the element: the store is an earlier operand.
+            format!("void <>{{({target} = {rhs}, 0)}}</>")
         } else {
             format!("{target} = {rhs}")
         };

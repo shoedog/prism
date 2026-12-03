@@ -7,8 +7,9 @@
 use super::start::Seen;
 use super::*;
 
-/// Natives that only read their arguments and return a boolean, strings or a deep copy.
-const READ_ONLY: [&str; 8] = [
+/// Natives that only read their arguments and return a boolean, strings or a deep copy, whatever
+/// the other arguments are (`JSON.stringify` runs a replacer, so it is judged on its own).
+const READ_ONLY: [&str; 7] = [
     "structuredClone",
     "Object.hasOwn",
     "Object.keys",
@@ -16,11 +17,16 @@ const READ_ONLY: [&str; 8] = [
     "Reflect.has",
     "Reflect.ownKeys",
     "Array.isArray",
-    "JSON.stringify",
 ];
 
 /// Most steps a use is followed through the expressions that carry its value.
 const CARRY: usize = 64;
+
+/// Most ancestors searched for the scope of an occurrence.
+const ANCESTORS: usize = 128;
+
+/// An occurrence too deep below its scope to resolve: it cannot be accounted for.
+struct TooDeep;
 
 impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
     /// Every occurrence of `binding` in the file is accounted for. A store `name[..] = V` is
@@ -40,12 +46,16 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
             if !self.spend(node.named_child_count() + 1) {
                 return false;
             }
-            if identifier(node)
-                && self.bindings.canonical(self.text(node)) == name
-                && self.binds(node, name) == Some(binding.start_byte)
-                && !self.use_accounted(input, node, writes, seen, stores)
-            {
-                return false;
+            if identifier(node) && self.bindings.canonical(self.text(node)) == name {
+                match self.binds(node, name) {
+                    Err(TooDeep) => return false,
+                    Ok(Some(span)) if span.start_byte == binding.start_byte => {
+                        if !self.use_accounted(input, node, writes, seen, stores) {
+                            return false;
+                        }
+                    }
+                    Ok(_) => {}
+                }
             }
             nodes.extend(children(node));
         }
@@ -53,23 +63,36 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
     }
 
     /// The binding an identifier occurrence resolves to, by lexical scope.
-    fn binds(&self, node: Node<'a>, name: &str) -> Option<usize> {
-        let scope = std::iter::successors(Some(node), Node::parent)
-            .take(128)
-            .find(|scope| is_scope(*scope))?;
-        self.bindings
+    fn binds(&self, node: Node<'a>, name: &str) -> Result<Option<AstSpan>, TooDeep> {
+        let mut scope = None;
+        for (depth, ancestor) in std::iter::successors(Some(node), Node::parent).enumerate() {
+            if depth >= ANCESTORS {
+                return Err(TooDeep);
+            }
+            if is_scope(ancestor) {
+                scope = Some(ancestor);
+                break;
+            }
+        }
+        let Some(scope) = scope else {
+            return Ok(None);
+        };
+        Ok(self
+            .bindings
             .lexical_entry(scope, node, name)
             .and_then(Option::as_ref)
-            .map(|span| span.start_byte)
+            .cloned())
     }
 
-    fn binding_of(&self, node: Node<'a>) -> Option<usize> {
+    /// The binding a plain identifier names, with its spelling: a holder the walk must classify.
+    fn holder_of(&self, node: Node<'a>) -> Option<(AstSpan, String)> {
         let node = peel(node);
         if !identifier(node) {
             return None;
         }
         let name = self.bindings.canonical(self.text(node));
-        self.binds(node, name)
+        let span = self.binds(node, name).ok()??;
+        Some((span, name.to_owned()))
     }
 
     /// The root identifier of a member or subscript chain.
@@ -141,8 +164,15 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
                             && field(parent, "index") == Some(value);
                     }
                 }
-                "expression_statement" | "template_substitution" | "computed_property_name" => {
-                    return true
+                "expression_statement" | "computed_property_name" => return true,
+                // A tagged template passes its substitutions to the tag.
+                "template_substitution" => {
+                    let string = parent.parent();
+                    return !string
+                        .and_then(|string| string.parent())
+                        .is_some_and(|call| {
+                            call.kind() == "call_expression" && field(call, "arguments") == string
+                        });
                 }
                 "if_statement" | "while_statement" | "do_statement" | "switch_statement"
                 | "for_statement" => return true,
@@ -167,22 +197,22 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
                     }
                     value = parent;
                 }
-                "binary_expression" => {
-                    if !matches!(operator(parent, self.file), "||" | "&&" | "??") {
-                        return true;
-                    }
-                    value = parent;
-                }
+                "binary_expression" => match operator(parent, self.file) {
+                    "||" | "&&" | "??" => value = parent,
+                    // `instanceof` calls `Symbol.hasInstance` of the right operand with the left.
+                    "instanceof" if field(parent, "left") == Some(value) => return false,
+                    _ => return true,
+                },
                 "unary_expression" => return operator(parent, self.file) != "delete",
                 "variable_declarator" => {
                     if field(parent, "value") != Some(value) {
                         return false;
                     }
-                    let Some(holder) = field(parent, "name").and_then(|name| self.binding_of(name))
+                    let Some(holder) = field(parent, "name").and_then(|name| self.holder_of(name))
                     else {
                         return false;
                     };
-                    seen.flows.insert(holder);
+                    seen.flows.insert(holder.0.start_byte, holder);
                     return true;
                 }
                 "assignment_expression" | "augmented_assignment_expression" => {
@@ -198,14 +228,18 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
                         }
                         let Some(holder) = field(parent, "left")
                             .and_then(|left| self.chain_root(left))
-                            .and_then(|root| self.binding_of(root))
+                            .and_then(|root| self.holder_of(root))
                         else {
                             return false;
                         };
-                        seen.flows.insert(holder);
+                        seen.flows.insert(holder.0.start_byte, holder);
                         value = parent;
                     } else if field(parent, "left") == Some(value) {
-                        if parent.id() == input.store.id() || value.id() == input.target.id() {
+                        // The fact's own store is one more store, when it can write a slot that
+                        // a later step reads: its value is walked like any other.
+                        let own =
+                            parent.id() == input.store.id() || value.id() == input.target.id();
+                        if own && !(stepped && carries) {
                             return true;
                         }
                         if !stepped || !carries {
@@ -226,6 +260,7 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
                         return false;
                     };
                     let position = children(parent).position(|arg| arg == value);
+                    let args: Vec<_> = children(parent).map(peel).collect();
                     return match call.kind() {
                         "new_expression" => self.retaining_constructor(call),
                         "call_expression" => {
@@ -241,6 +276,10 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
                                         || self
                                             .unwritten(call, &["Function", "prototype", "call"]));
                             }
+                            // A membership test on a local native collection keeps nothing.
+                            if position == Some(0) && self.membership_test(call) {
+                                return true;
+                            }
                             let Some(callee) = field(call, "function")
                                 .and_then(|callee| self.native_path(callee))
                                 .map(|path| path.join("."))
@@ -252,24 +291,44 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
                             };
                             match callee.as_str() {
                                 name if READ_ONLY.contains(&name) => true,
-                                // A new object with the argument as its prototype: a store
-                                // through the result lands on the result.
-                                "Object.create" if position == 0 => true,
-                                // The result holds a copy of the slots: the value goes on.
-                                "Array.from" | "Array.of" | "Object.fromEntries" => {
+                                // A replacer receives every value: only the forms without one.
+                                "JSON.stringify" => {
+                                    position == 0
+                                        && (args.len() == 1
+                                            || matches!(args[1].kind(), "null" | "array"))
+                                }
+                                // A new object with the argument as its prototype: the result is
+                                // one more holder of the slots, and a getter of the descriptors
+                                // runs with it as `this`.
+                                "Object.create" if position == 0 && args.len() == 1 => {
                                     value = call;
                                     continue;
                                 }
-                                // The slots are copied into the first argument.
+                                // The result holds a copy of the slots: the value goes on. A
+                                // mapper receives every element.
+                                "Array.from" if args.len() == 1 => {
+                                    value = call;
+                                    continue;
+                                }
+                                "Array.of" | "Object.fromEntries" => {
+                                    value = call;
+                                    continue;
+                                }
+                                // The first argument receives the slots of the others.
+                                "Object.assign" if position == 0 => {
+                                    stores.extend(args[1..].iter().copied());
+                                    value = call;
+                                    continue;
+                                }
+                                // The slots are copied into the first argument, by assignment: a
+                                // setter of the target, or of its prototype, receives each one.
                                 "Object.assign" if position > 0 => {
-                                    let into = children(parent).next().map(peel);
-                                    match into {
-                                        Some(first)
-                                            if matches!(first.kind(), "object" | "array")
-                                                || self.creates_object(first) => {}
-                                        Some(first) => match self.binding_of(first) {
+                                    match args.first() {
+                                        Some(first) if self.plain_literal(*first) => {}
+                                        Some(first) if self.plain_object(*first) => {}
+                                        Some(first) => match self.holder_of(*first) {
                                             Some(holder) => {
-                                                seen.flows.insert(holder);
+                                                seen.flows.insert(holder.0.start_byte, holder);
                                             }
                                             None => return false,
                                         },
@@ -290,12 +349,83 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
         false
     }
 
-    /// A call of the native `Object.create`: a new ordinary object.
-    fn creates_object(&mut self, node: Node<'a>) -> bool {
-        node.kind() == "call_expression"
-            && field(node, "function")
-                .and_then(|callee| self.native_path(callee))
-                .is_some_and(|path| path == ["Object", "create"])
+    /// A new object with no prototype, or one that is a plain literal: no setter to run.
+    fn plain_object(&mut self, node: Node<'a>) -> bool {
+        let Some(path) = (node.kind() == "call_expression")
+            .then(|| field(node, "function"))
+            .flatten()
+            .and_then(|callee| self.native_path(callee))
+        else {
+            return false;
+        };
+        let Some([prototype]) = self.args(node) else {
+            return false;
+        };
+        path == ["Object", "create"]
+            && (prototype.kind() == "null" || self.plain_literal(prototype))
+    }
+
+    /// `collection.has(value)` on a local built by an unshadowed native `Set`, `WeakSet`, `Map` or
+    /// `WeakMap`, whose every other occurrence is a call of one of its methods: the test reads
+    /// the argument and keeps nothing of it.
+    fn membership_test(&mut self, call: Node<'a>) -> bool {
+        let Some((collection, "has")) = self.method(call) else {
+            return false;
+        };
+        let Some((binding, name)) = self.holder_of(collection) else {
+            return false;
+        };
+        let Some(constructor) = self.initializer(collection) else {
+            return false;
+        };
+        let Some(path) = (constructor.kind() == "new_expression")
+            .then(|| field(constructor, "constructor"))
+            .flatten()
+            .and_then(|callee| self.native_path(callee))
+        else {
+            return false;
+        };
+        matches!(path.as_slice(), ["Set" | "WeakSet" | "Map" | "WeakMap"])
+            && !self.natives.written(&[path[0], "prototype", "has"])
+            && self.only_called(&binding, &name)
+    }
+
+    /// Every occurrence of the binding is its declaration or the object of a method call.
+    fn only_called(&mut self, binding: &AstSpan, name: &str) -> bool {
+        let mut nodes = vec![self.file.tree.root_node()];
+        while let Some(node) = nodes.pop() {
+            if !self.spend(node.named_child_count() + 1) {
+                return false;
+            }
+            if identifier(node) && self.bindings.canonical(self.text(node)) == name {
+                match self.binds(node, name) {
+                    Err(TooDeep) => return false,
+                    Ok(Some(span)) if span.start_byte == binding.start_byte => {
+                        let declaration = node.parent().is_some_and(|parent| {
+                            parent.kind() == "variable_declarator"
+                                && field(parent, "name") == Some(node)
+                        });
+                        let called = node
+                            .parent()
+                            .filter(|member| {
+                                member.kind() == "member_expression"
+                                    && field(*member, "object") == Some(node)
+                            })
+                            .and_then(|member| member.parent().map(|call| (member, call)))
+                            .is_some_and(|(member, call)| {
+                                call.kind() == "call_expression"
+                                    && field(call, "function") == Some(member)
+                            });
+                        if !declaration && !called {
+                            return false;
+                        }
+                    }
+                    Ok(_) => {}
+                }
+            }
+            nodes.extend(children(node));
+        }
+        true
     }
 
     /// `new WeakSet(..)` on the unshadowed global keeps its elements as keys it never gives back.
