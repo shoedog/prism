@@ -1,11 +1,11 @@
 //! Rule (iv), PR 3 fold 1 (review r1): Go method expressions, JS adapter spellings, the
 //! destructure key certificate, value containment, tagged templates, the TS instantiation
-//! wrapper in a spread prefix, the Python constructor call and the pinned known limit
-//! `L-iv-fence-whole-read`. Every refusal has a control that stays `Proved`.
+//! wrapper in a spread prefix, the Python constructor call and the former known limit
+//! `L-iv-fence-whole-read` (closed by fold 3). Every refusal has a control that stays `Proved`.
 
 use super::walk_proofs::Verdict;
 use super::walk_proofs_slot_rest_tests::{rest, Sink, JS};
-use super::walk_proofs_slot_tests::assert_refused;
+use super::walk_proofs_slot_tests::assert_admitted;
 use super::walk_proofs_slot_unit_tests::{js, proved, refused, verdict, Ask};
 use crate::languages::Language;
 
@@ -303,18 +303,17 @@ fn a_python_constructor_call_into_init_is_unknown() {
     ));
 }
 
-// ---- L-iv-fence-whole-read -------------------------------------------------------------------------
+// ---- L-iv-fence-whole-read (closed by fold 3) ------------------------------------------------------
 
-/// Known limit, pinned: `sh(t)` flows `t` to `exec` through `p.join(' ')`, and the element
-/// fence cuts every whole-array read (`join`, a bare `xs`, `for..of`, `.at`, `.map`, a computed
-/// index). True flow lost under iv, material to default promotion.
+/// `run(t)` flows `t` to `exec` through `p.join(' ')`: a whole-array read is no contradiction of
+/// the supplied element, so the element fence lets it pass (fold 3, F1).
 #[test]
-fn l_iv_fence_whole_read_is_cut_today() {
+fn whole_array_read_passes_the_fence() {
     let (case, root, sink) = rest(
         JS,
         ("...p", "exec(p.join(' '));", "run(t)"),
         ("p)", 0, 1),
         Sink::Use("exec(p.join", 5, "p.join"),
     );
-    assert_refused("L-iv-fence-whole-read", &case, root, sink);
+    assert_admitted("whole_array_read_passes_the_fence", &case, root, sink);
 }

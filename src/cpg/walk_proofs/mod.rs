@@ -16,6 +16,7 @@ mod python_binding;
 mod slot;
 mod spread;
 pub(super) mod syntax;
+pub(super) mod tripwire;
 mod version;
 
 pub(super) use dispatch::prove_dispatch;

@@ -1,7 +1,7 @@
 //! Rule (iv) for JS/TS rest formals and the element-value fence (DESIGN 5.2 (iv)): a rest hop
-//! proves membership only, so onward flow from the rest Def reaches only the read of the
-//! supplied element (`xs[k]`, literal `k`); `.length`, a sibling index and a computed index are
-//! no witness. Controls (admitted) sit beside every refusal.
+//! proves membership only, so onward flow from the rest Def is cut only by a contradiction of
+//! the supplied element (`xs.length` or a sibling literal index `xs[j]`); every other read,
+//! a computed index included, passes (fold 3). Controls (admitted) sit beside every refusal.
 
 use petgraph::graph::NodeIndex;
 
@@ -78,8 +78,8 @@ rest_cases! {
         JS, ("...xs", "const value = xs[0]; observe(value);", "run('fixed', t)"), ("xs)", 0, 2), Sink::Use("observe(value", 8, "value"), assert_refused;
     length_is_no_witness_for_the_supplied_element:
         JS, ("...xs", "observe(xs.length);", "run(...['fixed', t])"), ("xs)", 0, 2), Sink::Use("observe(xs.length", 8, "xs.length"), assert_refused;
-    computed_index_is_no_witness:
-        JS, ("...xs", "const i = 1; const value = xs[i]; observe(value);", "run('fixed', t)"), ("xs)", 0, 2), Sink::Use("observe(value", 8, "value"), assert_refused;
+    computed_index_passes_the_fence:
+        JS, ("...xs", "const i = 1; const value = xs[i]; observe(value);", "run('fixed', t)"), ("xs)", 0, 2), Sink::Use("observe(value", 8, "value"), assert_admitted;
     dense_spread_element_one_reaches_xs_one:
         JS, ("...xs", "const value = xs[1]; observe(value);", "run(...['fixed', t])"), ("xs)", 0, 2), Sink::Use("observe(value", 8, "value"), assert_admitted;
     dense_spread_sibling_index_is_no_witness:

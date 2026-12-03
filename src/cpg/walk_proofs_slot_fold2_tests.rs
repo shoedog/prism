@@ -229,19 +229,7 @@ fn a_proto_shorthand_member_is_a_witness_but_a_pair_is_not() {
     refused(ask("run({\"__proto__\": t})", "t})", 1));
 }
 
-// ---- E. pinned limits ------------------------------------------------------------------------------
-
-#[test]
-fn l_iv_spread_rest_nonempty_operand_into_rest_is_refused() {
-    refused(call_js(
-        Language::JavaScript,
-        "js",
-        "a, ...r",
-        "run(...xs)",
-        ("...xs", 3, 2),
-        ("...r", 3),
-    ));
-}
+// ---- E. pinned limits (the spread-alias pin moved to fold 3, F5) ------------------------------------------------------------------------------
 
 #[test]
 fn l_iv_composed_values_are_containment_unknown() {
