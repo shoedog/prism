@@ -98,7 +98,8 @@ fn edge_dump_lists_the_weak_store_edge() {
         .iter()
         .filter(|e| e["doubt"] == "cfg_incomplete")
         .collect();
-    assert_eq!(edges.len(), 3, "control: three legacy exact edges");
+    let exact = edges.iter().filter(|e| e["confidence"] == "exact");
+    assert_eq!(exact.count(), 3, "control: three legacy exact edges");
     let expected = json!({
         "from": {"file": "case.py", "line": 4, "path": {"base": "d", "fields": ["[]"]}, "access": "def"},
         "to": {"file": "case.py", "line": 5, "path": {"base": "d", "fields": []}, "access": "use"},

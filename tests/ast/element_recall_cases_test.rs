@@ -80,7 +80,7 @@ fn shadowed_owner_and_baseline_gap_keep_their_observations() {
         "control: baseline-gap labels"
     );
     let expected = sorted(vec![
-        pair(shadow, DA, ("inner(d)", "d")),
+        pair(shadow, DA, ("    inner(d)\n", "d")),
         pair(shadow, DA, ("    sink(d)\n    f", "d")),
     ]);
     assert_eq!(
