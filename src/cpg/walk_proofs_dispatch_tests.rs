@@ -105,7 +105,7 @@ fn compare_prints_the_new_rules_for_an_accepted_crossing() {
         .lines()
         .find_map(|line| line.strip_prefix("DESCENT "))
         .unwrap();
-    for (rule, family) in [("iii", "singleton_exact"), ("v", "single_local_version")] {
+    for (rule, family) in [("iii", "singleton_exact"), ("v", "seed_version")] {
         let line = format!(
             "taint-walk-proof-compare rule={rule} relation=CallDescent {keys} verdict=proved reason=- family={family}"
         );
@@ -320,6 +320,7 @@ fn dispatch_cache_uses_certified_target_and_slot() {
     let mut ctx = ProofCtx {
         view: Some(&view),
         label: None,
+        parent: None,
         cache: &mut cache,
     };
     walk_proofs::prove(
@@ -338,10 +339,11 @@ fn dispatch_cache_uses_certified_target_and_slot() {
     assert!(!cache.contains(&key(1, cert.caller.clone())));
 }
 
-/// Known limit L-go-methodset: the method-set proof reads one receiver spelling per interface
-/// method across the targets, so a pointer-receiver `Run` beside a value-receiver `Stop` is
-/// refused although both pointer types satisfy the interface. The control (every method on the
-/// value receiver, the d01 shape plus `Stop`) descends. A fix turns the first assertion red.
+/// Known limit L-go-methodset: the method-set proof requires every required method on each
+/// target with that target's own receiver spelling, so a pointer-receiver `Run` beside a
+/// value-receiver `Stop` on the same target is refused although both pointer types satisfy the
+/// interface. The control (every method on the value receiver, the d01 shape plus `Stop`)
+/// descends. A fix turns the second assertion red.
 #[test]
 fn known_limit_go_mixed_receiver_method_set_refuses() {
     let source = |run_a: &str, run_b: &str| {

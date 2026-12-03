@@ -1,4 +1,4 @@
-//! Behaviour tests for the guards of the dispatch (iii), version (v) and formals proofs that the
+//! Behaviour tests for the guards of the dispatch (iii) and formals proofs that the
 //! other walk-proof tests leave unreached. Each refusal or `Unknown` test has a control that
 //! proves with the guard's input made ordinary.
 
@@ -9,208 +9,12 @@ use petgraph::graph::NodeIndex;
 use super::object_literal_arg_tests::parse_files;
 use super::trace_descent_tests::occurrence;
 use super::trace_proofs::Rule;
-use super::walk_proofs::{self, prove_version, ProofCache, ProofCtx, SiteCert, Verdict};
+use super::walk_proofs::{self, ProofCache, ProofCtx, SiteCert, Verdict};
 use super::walk_proofs_dispatch_tests::Case;
 use super::{LossReason, Relation, SameLineOrderView, VarAccess};
 use crate::languages::Language;
 use crate::reasoning::order::AstOrderView;
 use crate::resolution::ResolutionConfidence;
-
-/// `(case, from, to, root)` of `acquire()`'s value reaching `g(t)`, with `middle` between them
-/// and `tail` as the statement holding the call.
-fn js_hop(middle: &str, call: &str) -> (Case, NodeIndex, NodeIndex) {
-    let source = format!(
-        "function g(p) {{ sink(p); }}\nfunction f(flag) {{\n  let t = acquire();\n  {middle}\n  {call}\n}}\n"
-    );
-    let case = Case::js(&source);
-    let root = occurrence(
-        &case.cpg,
-        source.find("t = acquire").unwrap(),
-        VarAccess::Def,
-    );
-    let from = occurrence(&case.cpg, source.find("g(t)").unwrap() + 2, VarAccess::Use);
-    (case, from, root)
-}
-
-fn version(case: &Case, from: NodeIndex, root: NodeIndex) -> Verdict {
-    prove_version(&case.cpg, &case.view(), from, root)
-}
-
-const KILLED: Verdict = Verdict::Refused(LossReason::NoMatchingSite, "intervening_write");
-
-#[test]
-fn a_nested_function_body_is_not_the_owners_control_flow() {
-    // The loop lives in a nested function: it does not make the owner's own order unknowable,
-    // so the constant kill still refuses.
-    let (case, from, root) = js_hop("t = 'fixed'; const h = () => { for (;;) {} };", "g(t);");
-    assert_eq!(version(&case, from, root), KILLED);
-    // Control: the same loop in the owner itself is control flow the lexical view cannot order.
-    let (case, from, root) = js_hop("t = 'fixed'; for (;;) {}", "g(t);");
-    assert_eq!(
-        version(&case, from, root),
-        Verdict::Unknown("scope_or_control")
-    );
-}
-
-#[test]
-fn a_read_that_is_not_a_use_has_no_version() {
-    let (case, from, root) = js_hop("", "g(t);");
-    let source = &case.files["a.js"].source;
-    let def = occurrence(&case.cpg, source.find("p) {").unwrap(), VarAccess::Def);
-    assert_eq!(
-        version(&case, def, root),
-        Verdict::Unknown("non_scalar_or_unbound")
-    );
-    assert_eq!(version(&case, from, root).describe().0, "proved");
-}
-
-#[test]
-fn a_view_without_the_reads_file_leaves_the_version_unknown() {
-    let (case, from, root) = js_hop("", "g(t);");
-    let empty = BTreeMap::new();
-    let view = AstOrderView::new(&case.cpg, &empty);
-    assert_eq!(
-        prove_version(&case.cpg, &view, from, root),
-        Verdict::Unknown("no_source")
-    );
-    assert_eq!(version(&case, from, root).describe().0, "proved");
-}
-
-#[test]
-fn bytes_the_view_cannot_resolve_leave_the_version_unknown() {
-    let (case, from, root) = js_hop("t = 'fixed';", "g(t);");
-    assert_eq!(version(&case, from, root), KILLED);
-    // The view's file is shorter than the graph's: the read's bytes name no node.
-    let files = parse_files(Language::JavaScript, &[("a", "")], "js");
-    let view = AstOrderView::new(&case.cpg, &files);
-    assert_eq!(
-        prove_version(&case.cpg, &view, from, root),
-        Verdict::Unknown("non_scalar_or_unbound")
-    );
-}
-
-#[test]
-fn a_view_whose_bytes_spell_another_name_leaves_the_version_unknown() {
-    let (case, from, root) = js_hop("t = 'fixed';", "g(t);");
-    assert_eq!(version(&case, from, root), KILLED);
-    // Same length, so the bytes and owners line up; the identifier there is `u`, not `t`.
-    let changed = case.files["a.js"].source.replace("g(t)", "g(u)");
-    let files = parse_files(Language::JavaScript, &[("a", &changed)], "js");
-    let view = AstOrderView::new(&case.cpg, &files);
-    assert_eq!(
-        prove_version(&case.cpg, &view, from, root),
-        Verdict::Unknown("non_scalar_or_unbound")
-    );
-}
-
-#[test]
-fn a_read_under_a_condition_after_a_plain_write_is_unknown() {
-    let (case, from, root) = js_hop("t = other();", "if (flag) { g(t); }");
-    assert_eq!(
-        version(&case, from, root),
-        Verdict::Unknown("scope_or_control")
-    );
-    // Control: unguarded, the unmodelled call result stays an undecided incoming version.
-    let (case, from, root) = js_hop("t = other();", "g(t);");
-    assert_eq!(
-        version(&case, from, root),
-        Verdict::Unknown("unbound_incoming_version")
-    );
-}
-
-#[test]
-fn a_constant_write_in_an_inner_block_is_not_a_straight_line_kill() {
-    let (case, from, root) = js_hop("{ t = 'fixed'; }", "g(t);");
-    assert_eq!(
-        version(&case, from, root),
-        Verdict::Unknown("nested_scope_write")
-    );
-    // Control: the same write in the use's own block kills.
-    let (case, from, root) = js_hop("t = 'fixed';", "g(t);");
-    assert_eq!(version(&case, from, root), KILLED);
-}
-
-fn go_hop(middle: &str) -> (Case, NodeIndex, NodeIndex) {
-    let source = format!(
-        "package main\n\nfunc g(p string) {{ sink(p) }}\n\nfunc f() {{\n\tt := acquire()\n\t{middle}\n\tg(t)\n}}\n"
-    );
-    let case = Case::new(Language::Go, "go", &source);
-    let root = occurrence(&case.cpg, source.find("t := ").unwrap(), VarAccess::Def);
-    let from = occurrence(&case.cpg, source.find("g(t)").unwrap() + 2, VarAccess::Use);
-    (case, from, root)
-}
-
-#[test]
-fn a_go_constant_assignment_kills_through_its_expression_list() {
-    let (case, from, root) = go_hop("t = \"fixed\"");
-    assert_eq!(version(&case, from, root), KILLED);
-    // Control: a call result is not a fixed constant.
-    let (case, from, root) = go_hop("t = other()");
-    assert_eq!(
-        version(&case, from, root),
-        Verdict::Unknown("unbound_incoming_version")
-    );
-}
-
-/// `(case, from, root)` for a read of the formal `t` in `owner_src` (a function whose formal is
-/// spelled at `formal` and whose call `g(t)` reads it), with `g` declared before it.
-fn formal_read(
-    (language, ext): (Language, &str),
-    prelude: &str,
-    owner_src: &str,
-    formal: &str,
-) -> (Case, NodeIndex, NodeIndex) {
-    let source = format!("{prelude}{owner_src}");
-    let case = Case::new(language, ext, &source);
-    let owner_at = prelude.len();
-    let root = occurrence(
-        &case.cpg,
-        owner_at + owner_src.find(formal).unwrap(),
-        VarAccess::Def,
-    );
-    let from = occurrence(&case.cpg, source.find("g(t)").unwrap() + 2, VarAccess::Use);
-    (case, from, root)
-}
-
-const SINGLE_FORMAL: Verdict = Verdict::VersionProved("single_formal_version");
-const JS_G: &str = "function g(p) { sink(p); }\n";
-
-#[test]
-fn a_bare_arrow_parameter_is_a_formal() {
-    let js = (Language::JavaScript, "js");
-    let (case, from, root) = formal_read(js, JS_G, "const f = t => { g(t); };\n", "t =>");
-    assert_eq!(version(&case, from, root), SINGLE_FORMAL);
-    // Control: the same read of a parenthesised formal.
-    let (case, from, root) = formal_read(js, JS_G, "const f = (t) => { g(t); };\n", "t)");
-    assert_eq!(version(&case, from, root), SINGLE_FORMAL);
-}
-
-#[test]
-fn a_rest_formal_binds_its_inner_name() {
-    let js = (Language::JavaScript, "js");
-    let (case, from, root) = formal_read(js, JS_G, "function f(a, ...t) { g(t); }\n", "t)");
-    assert_eq!(version(&case, from, root), SINGLE_FORMAL);
-    let (case, from, root) = formal_read(js, JS_G, "function f(a, t) { g(t); }\n", "t)");
-    assert_eq!(version(&case, from, root), SINGLE_FORMAL);
-}
-
-#[test]
-fn a_typescript_this_parameter_is_not_a_formal() {
-    let ts = (Language::TypeScript, "ts");
-    let src = "function f(this: Ctx, t: string) { g(t); }\n";
-    let (case, from, root) = formal_read(ts, JS_G, src, "t:");
-    assert_eq!(version(&case, from, root), SINGLE_FORMAL);
-}
-
-#[test]
-fn a_typed_python_parameter_is_a_formal_and_separators_are_not() {
-    let py = (Language::Python, "py");
-    let g = "def g(p):\n    sink(p)\n\n";
-    let (case, from, root) = formal_read(py, g, "def f(a, /, t: int, *, k=1):\n    g(t)\n", "t:");
-    assert_eq!(version(&case, from, root), SINGLE_FORMAL);
-    let (case, from, root) = formal_read(py, g, "def f(a, t):\n    g(t)\n", "t)");
-    assert_eq!(version(&case, from, root), SINGLE_FORMAL);
-}
 
 // ---- dispatch (iii) -------------------------------------------------------------------------
 
@@ -476,6 +280,7 @@ fn dispatch_is_unknown_for_a_hop_that_is_not_use_to_def() {
     let mut ctx = ProofCtx {
         view: Some(&view),
         label: None,
+        parent: None,
         cache: &mut cache,
     };
     let go = |ctx: &mut ProofCtx<'_>, a, b| {
@@ -501,6 +306,7 @@ fn a_repeated_dispatch_hop_is_answered_from_the_cache() {
         let mut ctx = ProofCtx {
             view: Some(&view),
             label: None,
+            parent: None,
             cache: &mut cache,
         };
         verdicts.push(walk_proofs::prove(
@@ -518,6 +324,7 @@ fn a_repeated_dispatch_hop_is_answered_from_the_cache() {
     let mut ctx = ProofCtx {
         view: Some(&view),
         label: Some(super::FlowConfidence::Exact),
+        parent: None,
         cache: &mut cache,
     };
     walk_proofs::prove(
@@ -539,7 +346,7 @@ fn the_uncached_entry_refuses_a_version_proof_without_a_root() {
 }
 
 #[test]
-fn the_version_entry_needs_a_view_and_variable_ends() {
+fn the_version_entry_needs_variable_ends() {
     let (case, _, from, to) = single();
     let root = from;
     let view = case.view();
@@ -550,6 +357,7 @@ fn the_version_entry_needs_a_view_and_variable_ends() {
         let mut ctx = ProofCtx {
             view,
             label: None,
+            parent: None,
             cache,
         };
         walk_proofs::prove_for_root(
@@ -560,9 +368,10 @@ fn the_version_entry_needs_a_view_and_variable_ends() {
             (a, b, root),
         )
     };
-    assert_eq!(
+    // Rule (v) reads no syntax: a hop needs no view, only variable ends.
+    assert_ne!(
         run(None, &mut cache, (from, to)),
-        Verdict::Unknown("no_view")
+        Verdict::Unknown("not_variable")
     );
     let function = case
         .cpg
@@ -612,76 +421,6 @@ fn go_interface_signature_ignores_parameter_names_but_not_types() {
     assert_eq!(run_pool(&source, Some(&edited), None), MEMBER);
 }
 
-fn go_multi(middle: &str) -> Verdict {
-    let (case, from, root) = go_hop(middle);
-    version(&case, from, root)
-}
-
-#[test]
-fn a_go_multi_value_assignment_is_not_unwrapped_to_one_constant() {
-    // Control: the single-value list is its one constant.
-    assert_eq!(go_multi("t = \"x\""), KILLED);
-    // Two values: the list is not a constant, whichever value is the constant.
-    for middle in ["t, u = other(), \"x\"", "t, u = \"x\", other()"] {
-        assert_eq!(
-            go_multi(middle),
-            Verdict::Unknown("unbound_incoming_version"),
-            "{middle}"
-        );
-    }
-}
-
-#[test]
-fn a_root_written_from_its_own_previous_value_is_not_killed_by_that_value() {
-    let source = "function g(p) { sink(p); }\nfunction f() {\n  let t = 'x'; t = g(t);\n}\n";
-    let case = Case::js(source);
-    let from = occurrence(&case.cpg, source.find("g(t)").unwrap() + 2, VarAccess::Use);
-    let first = occurrence(&case.cpg, source.find("t = 'x'").unwrap(), VarAccess::Def);
-    let second = occurrence(&case.cpg, source.find("t = g(t)").unwrap(), VarAccess::Def);
-    // The read sees the first write's version, which the first Def produced.
-    assert_eq!(
-        version(&case, from, first),
-        Verdict::VersionProved("same_seed_version")
-    );
-    // The second Def is later than that write: the constant does not kill it.
-    assert_eq!(
-        version(&case, from, second),
-        Verdict::Unknown("unbound_incoming_version")
-    );
-}
-
-#[test]
-fn an_unrefuted_version_keeps_the_ambiguous_site_reason() {
-    let kill = include_str!("../../tests/taint_parity/l07/a.js");
-    let keep = kill.replace("t='fixed'", "t=other()");
-    let hop = |source: &str| {
-        let case = Case::js(source);
-        let root = occurrence(&case.cpg, source.find("t=acquire").unwrap(), VarAccess::Def);
-        let to = occurrence(&case.cpg, source.find("a, b").unwrap(), VarAccess::Def);
-        let reasons = |rule| {
-            case.walk(rule, root)
-                .boundary
-                .iter()
-                .filter(|hop| hop.to == to)
-                .map(|hop| hop.reason)
-                .collect::<Vec<_>>()
-        };
-        (reasons(None), reasons(Some("v")))
-    };
-    // Control: the constant kill refines the reason.
-    let (off, on) = hop(kill);
-    assert_eq!(
-        (off, on),
-        (
-            vec![LossReason::AmbiguousSite],
-            vec![LossReason::NoMatchingSite]
-        )
-    );
-    let (off, on) = hop(&keep);
-    assert_eq!(off, vec![LossReason::AmbiguousSite]);
-    assert_eq!(on, off);
-}
-
 #[test]
 fn a_cached_dispatch_verdict_is_not_recomputed_for_the_same_hop() {
     let source = go_runner(" bool");
@@ -704,6 +443,7 @@ fn a_cached_dispatch_verdict_is_not_recomputed_for_the_same_hop() {
         let mut ctx = ProofCtx {
             view: Some(view),
             label: None,
+            parent: None,
             cache,
         };
         walk_proofs::prove(
@@ -727,40 +467,4 @@ fn a_cached_dispatch_verdict_is_not_recomputed_for_the_same_hop() {
         "go_interface_dispatch"
     );
     assert_eq!(cache.entries(), 1);
-}
-
-#[test]
-fn a_go_compound_assignment_or_a_jump_over_the_write_is_not_a_kill() {
-    let (case, from, root) = go_hop("t += \"x\"");
-    assert_eq!(
-        version(&case, from, root),
-        Verdict::Unknown("kill_not_straight_line")
-    );
-    let (case, from, root) = go_hop("if t == \"\" { goto L }\n\tt = \"fixed\"\nL:");
-    assert_ne!(version(&case, from, root), KILLED);
-}
-
-#[test]
-fn a_kill_the_owner_may_have_undone_through_another_name_is_not_certified() {
-    let unknown = Verdict::Unknown("kill_not_straight_line");
-    for middle in [
-        "saved, p := t, &t\n\tt = \"fixed\"\n\t*p = saved",
-        "restore := func() { t = \"z\" }\n\tt = \"fixed\"\n\trestore()",
-        "t.Reset()\n\tt = \"fixed\"",
-    ] {
-        let (case, from, root) = go_hop(middle);
-        assert_eq!(version(&case, from, root), unknown, "{middle}");
-    }
-    // Control: a plain read of the name beside the kill keeps the kill certified.
-    let (case, from, root) = go_hop("saved := t\n\tt = \"fixed\"\n\t_ = saved");
-    assert_eq!(version(&case, from, root), KILLED);
-}
-
-#[test]
-fn a_shadowed_go_true_is_not_a_constant() {
-    let (case, from, root) = go_hop("var true = t\n\tt = true");
-    assert_ne!(version(&case, from, root), KILLED);
-    // Control: the predeclared `true`, never rebound, is a constant.
-    let (case, from, root) = go_hop("t = true");
-    assert_eq!(version(&case, from, root), KILLED);
 }

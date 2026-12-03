@@ -638,31 +638,6 @@ impl CodePropertyGraph {
         })
     }
 
-    /// The cause of a CallDescent the base gate already refused as `AmbiguousSite`, refined by
-    /// rule (v) when it is real: version facts that disprove the reached value at that
-    /// occurrence replace the cause (l07). It never admits a hop, and any other base reason, or
-    /// a version that is not refuted, keeps `reason`.
-    pub(super) fn walk_proof_refine(
-        &self,
-        ctx: &mut ProofCtx<'_>,
-        relation: Relation,
-        (from, to, root): (NodeIndex, NodeIndex, NodeIndex),
-        reason: LossReason,
-    ) -> LossReason {
-        if relation != Relation::CallDescent || reason != LossReason::AmbiguousSite {
-            return reason;
-        }
-        with_proofs(|proofs| {
-            let Some(_) = proofs.filter(|proofs| proofs.real.rules.contains(&Rule::V)) else {
-                return reason;
-            };
-            match walk_proofs::prove_for_root(Rule::V, self, ctx, relation, (from, to, root)) {
-                Verdict::Refused(refined, _) => refined,
-                _ => reason,
-            }
-        })
-    }
-
     /// The reason a switched-on walk-proof rule (filed or real) refuses the hop `from -> to`
     /// under `root`; `None` (one `Option` test) when no switch is on.
     pub(super) fn walk_proof_verdicts(

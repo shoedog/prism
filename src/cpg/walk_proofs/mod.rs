@@ -17,6 +17,8 @@ pub(super) use dispatch::prove_dispatch;
 #[cfg(test)]
 pub(super) use dispatch::prove_pool;
 pub(super) use version::prove_version;
+#[cfg(test)]
+pub(super) use version::verdict_for_labels;
 
 use std::collections::BTreeMap;
 
@@ -181,6 +183,8 @@ impl ProofCache {
 pub(super) struct ProofCtx<'a> {
     pub view: Option<&'a dyn SameLineOrderView>,
     pub label: Option<FlowConfidence>,
+    /// The walk's parent entry for the hop's `from` under the root being walked.
+    pub parent: Option<(NodeIndex, Relation)>,
     pub cache: &'a mut ProofCache,
 }
 
@@ -275,9 +279,6 @@ pub(super) fn prove_for_root(
     if rule != Rule::V {
         return prove(rule, cpg, ctx, relation, from, to);
     }
-    let Some(view) = ctx.evidence(cpg, from, to) else {
-        return Verdict::Unknown("no_view");
-    };
     let Some(key) = ProofKey::of_hop(cpg, rule, relation, ctx.label, from, to) else {
         return Verdict::Unknown("not_variable");
     };
@@ -285,7 +286,7 @@ pub(super) fn prove_for_root(
     if let Some(verdict) = ctx.cache.versions.get(&key) {
         return verdict.clone();
     }
-    let verdict = prove_version(cpg, view, from, root);
+    let verdict = prove_version(cpg, ctx.parent, from, root);
     ctx.cache.versions.insert(key, verdict.clone());
     verdict
 }

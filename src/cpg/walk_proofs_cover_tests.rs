@@ -149,6 +149,7 @@ fn a_hop_with_no_parsed_file_in_the_view_is_unknown_no_view() {
         let mut ctx = ProofCtx {
             view: view.map(|view| view as &dyn super::SameLineOrderView),
             label: None,
+            parent: None,
             cache: &mut cache,
         };
         prove(
@@ -187,6 +188,7 @@ fn a_hop_between_non_variable_nodes_is_unknown_not_variable() {
         let mut ctx = ProofCtx {
             view: Some(&view),
             label: None,
+            parent: None,
             cache: &mut cache,
         };
         let verdict = prove(
@@ -202,6 +204,7 @@ fn a_hop_between_non_variable_nodes_is_unknown_not_variable() {
     let mut ctx = ProofCtx {
         view: Some(&view),
         label: None,
+        parent: None,
         cache: &mut cache,
     };
     let control = prove(
