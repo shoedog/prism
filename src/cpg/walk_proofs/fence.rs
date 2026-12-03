@@ -140,7 +140,7 @@ fn in_write_or_call(parsed: &crate::ast::ParsedFile, expr: Node<'_>) -> bool {
 /// `xs[j]` with a plain decimal literal, outside write and call positions. Any other occurrence (a
 /// bare `xs`, a method call, an alias, an argument, a spread, a parenthesised form, a mutator, a
 /// swap) may change which element a literal index names, so the fence passes.
-fn read_only(
+pub(in crate::cpg) fn read_only(
     parsed: &crate::ast::ParsedFile,
     function: Node<'_>,
     name: &str,

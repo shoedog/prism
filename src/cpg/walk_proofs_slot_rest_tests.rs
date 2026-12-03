@@ -55,7 +55,7 @@ pub(super) fn rest(
 }
 
 pub(super) const JS: (Language, &str) = (Language::JavaScript, "js");
-const TS: (Language, &str) = (Language::TypeScript, "ts");
+pub(super) const TS: (Language, &str) = (Language::TypeScript, "ts");
 
 macro_rules! rest_cases {
     ($($name:ident: $lang:ident, ($params:literal, $body:literal, $call:literal), ($fneedle:literal, $fdelta:literal, $flen:literal), $sink:expr, $verdict:ident;)*) => {$(

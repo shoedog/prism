@@ -23,6 +23,8 @@ pub(super) use dispatch::prove_dispatch;
 #[cfg(test)]
 pub(super) use dispatch::prove_pool;
 pub(super) use fence::element_fence;
+#[cfg(test)]
+pub(super) use fence::read_only;
 pub(super) use slot::prove_slot;
 pub(super) use version::prove_version;
 #[cfg(test)]
