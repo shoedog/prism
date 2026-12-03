@@ -8982,6 +8982,288 @@
    "call": "fn({ settings: {} }, \"settings\", 1, \"polluted\", 1)",
    "id": "r5_w2_single",
    "note": "control: the guarded selection itself stays sufficient"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "pre": "\"use strict\"; arguments[0].settings = Math;",
+   "id": "r6_s2",
+   "note": "round 5 W-3: strict arguments[0] is the root itself",
+   "call": "fn({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "pre": "\"use strict\"; const h = other; arguments[3].__proto__ = { set x(v) { v.settings = Math; } }; h.x = root;",
+   "id": "r6_s1",
+   "note": "W-3: strict arguments aliases the walked target",
+   "sig": ", other",
+   "call": "fn({}, \"settings.polluted\", 1, {})"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "pre": "\"use strict\"; const h = other; Object.setPrototypeOf(arguments[3], { set x(v) { v.settings = Math; } }); h.x = root;",
+   "id": "r6_s3",
+   "note": "W-3: strict arguments, native call",
+   "sig": ", other",
+   "call": "fn({}, \"settings.polluted\", 1, {})"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "pre": "\"use strict\"; const a = arguments; a[0].settings = Math;",
+   "id": "r6_alias",
+   "note": "W-3: an alias of arguments",
+   "call": "fn({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "pre": "\"use strict\"; Array.prototype.slice.call(arguments)[0].settings = Math;",
+   "id": "r6_slice",
+   "note": "W-3: a copy of arguments",
+   "call": "fn({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "pre": "\"use strict\"; const f = () => { arguments[0].settings = Math; }; f();",
+   "id": "r6_arrow",
+   "note": "W-3: a nested arrow reads the owner's arguments",
+   "call": "fn({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "pre": "set.arguments[0].settings = Math;",
+   "id": "r6_fnargs",
+   "note": "W-3: sloppy fn.arguments",
+   "call": "fn({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "pre": "set[\"arguments\"][0].settings = Math;",
+   "id": "r6_fnargs_key",
+   "note": "W-3: fn[\"arguments\"]",
+   "call": "fn({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "esm",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "pre": "arguments[0].settings = Math;",
+   "id": "r6_esm",
+   "note": "W-3: ES module (strict)",
+   "call": "fn.default({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "method",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "pre": "arguments[0].settings = Math;",
+   "id": "r6_method",
+   "note": "W-3: class method (strict)",
+   "call": "new fn().set({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "allow_ts",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "pre": "\"use strict\"; arguments[2].settings = Math;",
+   "id": "r6_ts",
+   "note": "W-3: TypeScript owner",
+   "call": "fn(\"settings.polluted\", 1, {})"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "pre": "arguments[0].settings = Math;",
+   "id": "r6_sloppy",
+   "note": "control: sloppy arguments (already refused by the round-2 fold)",
+   "call": "fn({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\") || ({}).polluted === 1 || Object.polluted === 1",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "pre": "",
+   "id": "r6_ctl_none",
+   "note": "control: an owner that never reads arguments",
+   "call": "fn({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\") || ({}).polluted === 1 || Object.polluted === 1",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "pre": "function inner() { return arguments.length; } inner(1);",
+   "id": "r6_ctl_inner",
+   "note": "control: a nested non-arrow function reads its own arguments",
+   "call": "fn({}, \"settings.polluted\", 1)"
   }
  ],
  "existing": []

@@ -116,6 +116,43 @@ module.exports = set;
 module.exports = set;
 `,
   },
+  // `allow` as an ES module function (the module's default export) and as a class method.
+  esm: {
+    ext: 'mjs',
+    source: `@TOP@export default function set(root, path, value@SIG@) {
+  @PRE@const allowed = new Set(@ALLOWED@);
+  const keys = path.split(".");
+  let cursor = @START@;
+  @MID@for (const key of keys.slice(0, -1)) {
+    if (!allowed.has(key)) return root;
+    @STEP@cursor = cursor[key];
+    if (cursor == null) return root;
+  }
+  @POST@cursor[keys[keys.length - 1]] = value;
+  return root;
+}
+`,
+  },
+  method: {
+    ext: 'js',
+    source: `@TOP@class S {
+ set(root, path, value@SIG@) {
+  @PRE@const allowed = new Set(@ALLOWED@);
+  const keys = path.split(".");
+  let cursor = @START@;
+  @MID@for (const key of keys.slice(0, -1)) {
+    if (!allowed.has(key)) return root;
+    @STEP@cursor = cursor[key];
+    if (cursor == null) return root;
+  }
+  @POST@cursor[keys[keys.length - 1]] = value;
+  return root;
+ }
+}
+
+module.exports = S;
+`,
+  },
   // An exact-path allow-list: the path is one of two strings, split into the names it walks.
   exact: {
     ext: 'js',

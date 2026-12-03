@@ -156,7 +156,7 @@ const DEPTH: usize = 24;
 
 impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
     pub(super) fn unshared_start(&mut self, input: &GuardInput<'a>) -> bool {
-        if self.escaped_names() {
+        if self.escaped_names() || self.aliases_by_arguments(input) {
             return false;
         }
         let leaves = self.start_leaves(input);
@@ -168,6 +168,45 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
             && leaves
                 .iter()
                 .all(|leaf| leaf.fresh && !(unbounded && leaf.slot))
+    }
+
+    /// `arguments[i]` is the i-th formal's own object in every mode, `fn.arguments` and `.caller`
+    /// reach it through a property, and a `with` body resolves names at run time: none is a name
+    /// the occurrence rule looks up. A file whose owner (or an arrow in it) reads `arguments`, or
+    /// that has a property key `arguments` or `caller`, or a `with` in the owner, is not graded
+    /// `sufficient`. Escaped spellings are refused by `escaped_names`.
+    fn aliases_by_arguments(&mut self, input: &GuardInput<'a>) -> bool {
+        if !["arguments", "caller", "with"]
+            .iter()
+            .any(|word| self.file.source.contains(word))
+        {
+            return false;
+        }
+        let within = |n: Node<'a>| {
+            n.start_byte() >= input.owner.start_byte() && n.end_byte() <= input.owner.end_byte()
+        };
+        let mut stack = vec![self.file.tree.root_node()];
+        while let Some(node) = stack.pop() {
+            let hit = !self.spend(1)
+                || match node.kind() {
+                    "identifier" => {
+                        within(node)
+                            && self.text(node) == "arguments"
+                            && std::iter::successors(node.parent(), Node::parent)
+                                .find(|a| is_owner(*a) && a.kind() != "arrow_function")
+                                .is_some_and(|a| a.id() == input.owner.id())
+                    }
+                    "property_identifier" => matches!(self.text(node), "arguments" | "caller"),
+                    "string" => matches!(self.string(node), Some("arguments" | "caller")),
+                    "with_statement" => within(node),
+                    _ => false,
+                };
+            if hit {
+                return true;
+            }
+            stack.extend(children_all(node));
+        }
+        false
     }
 
     /// An identifier, property name or key string spelled with a backslash escape is read by

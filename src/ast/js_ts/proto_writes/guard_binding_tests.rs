@@ -186,6 +186,12 @@ const SPELLING_READS: &[(&str, &str, &str)] = &[
         r#"&& field(value, "constructor").is_some_and(|ctor| self.text(ctor) == "Set")"#,
         "NATIVE",
     ),
+    ("start.rs", "&& self.text(node) == \"arguments\"", "LITERAL"),
+    (
+        "start.rs",
+        "\"property_identifier\" => matches!(self.text(node), \"arguments\" | \"caller\"),",
+        "LITERAL",
+    ),
     (
         "start_uses.rs",
         "if identifier(node) && self.bindings.canonical(self.text(node)) == name {",
