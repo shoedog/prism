@@ -10,12 +10,14 @@ pub(super) mod dispatch;
 mod emission;
 mod formals;
 mod occurrence;
+mod slot;
 pub(super) mod syntax;
 mod version;
 
 pub(super) use dispatch::prove_dispatch;
 #[cfg(test)]
 pub(super) use dispatch::prove_pool;
+pub(super) use slot::prove_slot;
 pub(super) use version::prove_version;
 #[cfg(test)]
 pub(super) use version::verdict_for_labels;
@@ -217,6 +219,11 @@ pub(super) fn prove_rule(
         Rule::Iii => match dispatch::certify(cpg, view, from, to) {
             Some(cert) => prove_dispatch(cpg, view, &cert),
             None => Verdict::Unknown("no_site"),
+        },
+        Rule::Iv => match occurrence::inspect(cpg, view, from, to) {
+            occurrence::Outcome::Site(cert) => prove_slot(cpg, view, &cert, to),
+            // Another rule's business (i, ii): this one cannot decide a hop with no site.
+            _ => Verdict::Unknown("no_site"),
         },
         Rule::V => panic!("walk proof rule `v` needs the walk's root: use `prove_for_root`"),
         Rule::Ii => match occurrence::inspect(cpg, view, from, to) {

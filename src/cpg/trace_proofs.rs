@@ -35,7 +35,7 @@
 //! walk's own proof of each listed rule instead of a filed exclusion. Spellings mirror the offline
 //! replay's arms: a comma list of `i`, `ii`, ..., `i-v` (i to v) or `all`; a trailing `+unknown`
 //! also refuses a crossing the proof cannot decide (fail closed), otherwise only a proved
-//! refusal refuses. Only rules `i` and `ii` are implemented; another panics naming it. A rule
+//! refusal refuses. Only rules `i` to `v` are implemented; another panics naming it. A rule
 //! named in both this variable and `PRISM_TAINT_WALK_PROOFS` is a misconfiguration. With a real
 //! rule on, a crossing whose endpoint files the walk's view does not hold (a graph-only entry)
 //! is refused `no_matching_site`; local flow is untouched.
@@ -142,7 +142,7 @@ impl Rule {
 
     /// Whether the walk computes this rule's proof itself (`PRISM_TAINT_WALK_PROOFS_REAL`).
     fn implemented(self) -> bool {
-        matches!(self, Rule::I | Rule::Ii | Rule::Iii | Rule::V)
+        matches!(self, Rule::I | Rule::Ii | Rule::Iii | Rule::Iv | Rule::V)
     }
 
     pub(super) fn name(self) -> &'static str {

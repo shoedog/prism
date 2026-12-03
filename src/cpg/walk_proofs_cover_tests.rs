@@ -126,14 +126,14 @@ fn unknown_verdict_describes_itself_without_reason() {
 }
 
 #[test]
-#[should_panic(expected = "walk proof rule `iv` is not implemented")]
+#[should_panic(expected = "walk proof rule `return_flow` is not implemented")]
 fn an_unimplemented_rule_is_asked_for_by_name_and_panics() {
     let case = Case::new(Language::JavaScript, "js", JS_FLOW);
     let from = case.at(JS_FLOW, "g(t)", 2, VarAccess::Use);
     let to = case.at(JS_FLOW, "g(p)", 2, VarAccess::Def);
     // Control: an implemented rule answers.
     assert_eq!(kind(&case.prove(Rule::I, from, to)).0, "proved");
-    case.prove(Rule::Iv, from, to);
+    case.prove(Rule::ReturnFlow, from, to);
 }
 
 #[test]
