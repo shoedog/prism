@@ -550,6 +550,65 @@ def load_exclusions(path, owners):
     return keys, classes, digest(data)
 
 
+def residual_row_key(corpus, file, owner, row):
+    """The identity of one residual row, as a hashable tuple: pair rows by side, role and both spans, raw-count
+    rows by their three counters. A reconciliation row carries the same fields."""
+    if row.get("field") == "raw_pairs":
+        d = row.get("detail", row)
+        return (corpus, file, owner, "raw_pairs", d.get("independent"), d.get("independent_max"), d.get("product"))
+    return (corpus, file, owner, row.get("field"), row.get("side"), tuple(row.get("w") or ()),
+            tuple(row.get("r") or ()))
+
+
+def load_outside_frame(path, frame, residuals):
+    """The second exclusion class (owner decision 2026-12-02, option 1): residual owners that are not in the
+    frame. The predicate is checkable: an owner is OUTSIDE THE FRAME iff it has a row in `residuals.jsonl` and
+    its key is not one of the frame's owners (`owners.jsonl`). The class is admitted only with a reconciliation
+    file, a JSON list of `{corpus, file, owner, field, side, w, r, group}` (raw-count rows carry `detail`),
+    one row per residual row of every outside-frame owner: every row names a group, matches exactly one
+    residual row, names no frame owner, and every residual row of an outside-frame owner is matched.
+    Returns `(owner keys, Counter of group rows, Counter of group owners sets, sha256, rows counters)`;
+    raises ValueError otherwise (an owner in no class is refused)."""
+    outside = {}
+    for r in residuals:
+        k = (r["corpus"], r["file"], r["owner"])
+        if k not in frame:
+            outside.setdefault(k, []).extend(r["residual"])
+    data = Path(path).read_bytes()
+    rows = json.loads(data)
+    if not isinstance(rows, list):
+        raise ValueError("the outside-frame reconciliation file is not a JSON list")
+    pending = Counter()
+    for k, rs in outside.items():
+        for x in rs:
+            pending[residual_row_key(*k, x)] += 1 if x.get("field") == "raw_pairs" else x.get("count", 1)
+    group_rows, group_owners, kinds = Counter(), defaultdict(set), Counter()
+    for row in rows:
+        try:
+            k = (row["corpus"], row["file"], row["owner"])
+            group = row["group"]
+        except (KeyError, TypeError):
+            raise ValueError(f"outside-frame row {row!r} lacks corpus, file, owner or group")
+        if not isinstance(group, str) or not group:
+            raise ValueError(f"outside-frame row for {k} has no group")
+        if k in frame:
+            raise ValueError(f"outside-frame row names {k[1]} {k[2]}, which is a frame owner")
+        if k not in outside:
+            raise ValueError(f"outside-frame row names {k[1]} {k[2]}, which is not a residual owner")
+        key = residual_row_key(*k, row)
+        if pending[key] <= 0:
+            raise ValueError(f"outside-frame row for {k[1]} {k[2]} matches no (or an already matched) residual row")
+        pending[key] -= 1
+        group_rows[group] += 1
+        group_owners[group].add(k)
+        kinds["raw" if row.get("field") == "raw_pairs" else "pair"] += 1
+    left = sorted(f"{key[1]} {key[2]}" for key, n in pending.items() if n > 0)
+    if left:
+        raise ValueError(f"residual owner outside the frame in no class: {', '.join(left[:5])}"
+                         f"{' ...' if len(left) > 5 else ''} ({len(left)} unmatched residual rows)")
+    return set(outside), group_rows, {g: len(v) for g, v in group_owners.items()}, digest(data), kinds
+
+
 def report(a):
     prep = Path(a.prepared)
     meta = json.loads((prep / "prepared.json").read_text())
@@ -598,9 +657,23 @@ def report(a):
               f"exclusion file sha256 {excl_sha}")
         print(f"A={A} of {total} ({100 * A / total:.1f}%); A={A_reconciled} of {reconciled} "
               f"({100 * A_reconciled / reconciled:.1f}%) credited owners outside the exclusion")
-    residual_owners = {(r["corpus"], r["file"], r["owner"]) for r in jsonl(prep / "residuals.jsonl")}
-    stray_residuals = len(residual_owners - excluded)
-    clean = meta["residual_owners"] == 0 or (bool(excluded) and not uncovered and not stray_residuals and not (
+    residual_rows = jsonl(prep / "residuals.jsonl")
+    residual_owners = {(r["corpus"], r["file"], r["owner"]) for r in residual_rows}
+    outside = set()
+    if a.outside_frame_reconciliation:
+        frame = {(o["corpus"], o["file"], o["owner"]) for o in owners}
+        outside, g_rows, g_owners, out_sha, kinds = load_outside_frame(a.outside_frame_reconciliation, frame,
+                                                                       residual_rows)
+        by_corpus = Counter(k[0] for k in outside)
+        print(f"outside the frame: {len(outside)} residual owners ({', '.join(f'{c} {n}' for c, n in sorted(by_corpus.items()))}), "
+              f"{sum(g_rows.values())} residual rows ({kinds['pair']} pair rows, {kinds['raw']} raw-count rows); "
+              f"not in the frame of {total} owners, not in any denominator; ruled out of the I2 decision "
+              f"as a second exclusion class")
+        for g in sorted(g_rows):
+            print(f"  group {g}: {g_rows[g]} rows in {g_owners[g]} owners")
+        print(f"outside-frame reconciliation file sha256 {out_sha}")
+    stray_residuals = len(residual_owners - excluded - outside)
+    clean = meta["residual_owners"] == 0 or ((bool(excluded) or bool(outside)) and not uncovered and not stray_residuals and not (
         {o["status"] for o in owners} - {"ok", "unreconciled"}))
     print(f"reconciliation: {meta['residual_owners']} residual owners; run valid: {meta['valid']}")
     for row in meta["categories"]:
@@ -676,6 +749,8 @@ def main(argv=None, frozen=FROZEN):
     r.add_argument("--precision-all-survivors", help="all-survivors population receipt")
     r.add_argument("--excluded-unreconciled", help="JSON list of the unreconciled owners the owner ruled out of "
                    "the denominator (corpus, file, owner, cls); it must cover every unreconciled owner")
+    r.add_argument("--outside-frame-reconciliation", help="JSON list reconciling every residual row of the residual "
+                   "owners that are not in the frame (second exclusion class); every such owner must be covered")
     r.add_argument("--approved-population", choices=sorted(precision.POPULATIONS),
                    help="the owner-approved precision population; without it I2 stays BLOCKED")
     r.set_defaults(fn=report)
