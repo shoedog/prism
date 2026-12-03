@@ -148,9 +148,9 @@ class ReviewExecution:
                 return None
         return "failed", self.version_failures[role]
 
-    def _input(self, scratch, spec, pin, pinned, observed, when, state):
+    def _input(self, scratch, spec, pin, pinned, gitlinks, observed, when, state):
         try:
-            binding = inputs.bind_tree(scratch)
+            binding = inputs.bind_tree(scratch, gitlinks=gitlinks)
             observed[f"input_{when}_sha256"] = binding.sha256
             if (binding.sha256 == pinned and (state is None or binding.state_sha256 == state)
                     and stat.S_ISREG(spec.lstat().st_mode)
@@ -179,7 +179,7 @@ class ReviewExecution:
             for name in streams.values():
                 (self.stage / name).unlink(missing_ok=True)
 
-    def _measure_arm(self, role, pin, scratch, spec, pinned, observed, state):
+    def _measure_arm(self, role, pin, scratch, spec, pinned, gitlinks, observed, state):
         arm = self.arms[role]
         binary = arm["binary"]
         try:
@@ -195,13 +195,13 @@ class ReviewExecution:
         stdout, stderr = (self.stage / name for name in streams.values())
         stdout.parent.mkdir(parents=True, exist_ok=True)
         argv = argv_for(arm, str(scratch), str(spec))
-        state = self._input(scratch, spec, pin, pinned, observed, "before", state)
+        state = self._input(scratch, spec, pin, pinned, gitlinks, observed, "before", state)
         if state is None:
             return "refused", INPUT_DRIFT, None, None
         attempt = self._guarded(argv, stdout, stderr)
         status = attempt["guard_status"]
         launched = status and status["launched"]
-        after = self._input(scratch, spec, pin, pinned, observed, "after", state) if launched else None
+        after = self._input(scratch, spec, pin, pinned, gitlinks, observed, "after", state) if launched else None
         self._retain(role, pin["ordinal"], argv, observed, attempt, streams)
         result = run.outcome(attempt)
         if result == 75:
@@ -230,7 +230,7 @@ class ReviewExecution:
             scratch = Path(temp) / "repo"
             spec = Path(temp) / "spec.json"
             try:
-                raw, pinned = population.materialize(source, scratch, pin)
+                raw, pinned, gitlinks = population.materialize(source, scratch, pin)
                 spec.write_bytes(raw)
                 spec.chmod(0o400)
             except (OSError, ValueError) as error:
@@ -243,7 +243,7 @@ class ReviewExecution:
             for role, arm in self.arms.items():
                 observed = row["arms"][arm["name"]]
                 status, reason, findings_for_arm, state = self._measure_arm(
-                    role, pin, scratch, spec, pinned, observed, state)
+                    role, pin, scratch, spec, pinned, gitlinks, observed, state)
                 observed["status"] = status
                 if status != "ok":
                     row.update(status=status, reason=reason)

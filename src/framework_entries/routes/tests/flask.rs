@@ -21,6 +21,7 @@ mod review;
 mod round_one;
 mod round_two;
 mod source_fact_gaps;
+mod star_all;
 mod static_import;
 
 fn parsed(sources: &[(&str, &str)]) -> BTreeMap<String, ParsedFile> {

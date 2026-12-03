@@ -11,7 +11,7 @@ from pathlib import Path
 import sys
 from types import MappingProxyType, ModuleType
 
-from .inputs import PinError, bind_tree
+from .inputs import PinError, bind_tree, corpus_gitlinks
 
 LINE_BREAKS = frozenset("\t\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029")
 
@@ -155,7 +155,7 @@ class Context(Frozen):
         try:
             if not path.is_absolute():
                 raise ValueError("expected an absolute snapshot path")
-            observed = bind_tree(path)
+            observed = bind_tree(path, gitlinks=corpus_gitlinks(corpus))
             if (observed.sha256, observed.state_sha256) != (
                     corpus["input_sha256"], corpus["input_state_sha256"]):
                 raise ValueError("snapshot differs from the receipt")

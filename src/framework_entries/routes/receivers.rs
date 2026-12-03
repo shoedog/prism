@@ -226,7 +226,7 @@ mod mutations;
 pub(crate) mod refusals;
 mod writes;
 use mutations::AttributeWrites;
-use refusals::{Capture, ImportRefusals};
+use refusals::{Capture, ImportRefusals, StarAll};
 use writes::LexicalWrites;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -271,6 +271,7 @@ pub(crate) struct PythonBindings<'a> {
     writes: BTreeMap<&'a str, LexicalWrites<'a>>,
     mutations: Option<AttributeWrites<'a>>,
     refusals: ImportRefusals,
+    star_all: StarAll,
     certificates: RefCell<BTreeMap<(String, usize, String), Result<(), certificate::Clause>>>,
 }
 
@@ -294,6 +295,7 @@ pub(crate) fn index_python(files: &BTreeMap<String, ParsedFile>) -> PythonBindin
         writes,
         mutations: None,
         refusals: ImportRefusals::default(),
+        star_all: StarAll::default(),
         certificates: RefCell::default(),
     };
     bindings.mutations = Some(AttributeWrites::index(&bindings));

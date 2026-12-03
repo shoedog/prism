@@ -159,7 +159,10 @@ def recheck_binary(path, expected):
         raise OSError("executable changed during measurement")
 
 
-# Absence of the quiet helper is exactly these errors (see test_helper_digest_follows_run_py_for_every_absent_class_layout).
+# The gate's own helper lookup treats exactly these errors as absence (see
+# test_helper_digest_follows_run_py_for_every_absent_class_layout). For any other lookup error the
+# standalone run follows the interpreter's Path.is_file(), which differs by Python version, while
+# the gate propagates the error.
 HELPER_ABSENT_ERRNOS = (errno.ENOENT, errno.ENOTDIR, errno.ELOOP)
 
 
@@ -292,7 +295,7 @@ def measure(expect_version, corpus, out, stage, binary, guard, record, *, observ
     retain = False
     try:
         copy_snapshot(corpus.root, root, corpus.binding)
-        snapshot = bind_tree(root)
+        snapshot = bind_tree(root, gitlinks=corpus.binding.gitlinks)
         admitted = corpus.binding
         if (snapshot.sha256, snapshot.state_sha256) != (admitted.sha256, admitted.state_sha256):
             return diagnostic("private snapshot differs from the admitted input", 4)
@@ -369,6 +372,8 @@ def measure(expect_version, corpus, out, stage, binary, guard, record, *, observ
                             "tree_sha256": entry["tree_sha256"], "input_sha256": admitted.sha256,
                             "end_input_sha256": final_digest, "input_state_sha256": admitted.state_sha256,
                             "end_input_state_sha256": final_state}
+        if admitted.gitlinks:
+            record["corpus"]["gitlinks"] = dict(admitted.gitlinks)
         record.update(status=status, end=now())
         publish(out, stage, record)
         retain = True
@@ -416,8 +421,8 @@ def check_completion(corpus, root, binary, expected_binary, status, code):
         diagnostic(error, 4)
         status, code = "failed", 75 if code == 75 else 4
     try:
-        final = bind_tree(root)
-        original = bind_tree(corpus.root)
+        final = bind_tree(root, gitlinks=corpus.binding.gitlinks)
+        original = bind_tree(corpus.root, gitlinks=corpus.binding.gitlinks)
         admitted = corpus.binding
         if any((tree.sha256, tree.state_sha256) != (admitted.sha256, admitted.state_sha256)
                for tree in (final, original)):

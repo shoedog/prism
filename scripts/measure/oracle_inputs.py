@@ -8,7 +8,7 @@ from pathlib import Path
 import stat
 
 from .edges import canonical
-from .inputs import bind_tree, json_object, record_header, sha256_file
+from .inputs import bind_tree, corpus_gitlinks, json_object, record_header, sha256_file
 from .receipt import is_digest
 
 KIT = Path(__file__).resolve().parent / "oracle"
@@ -356,7 +356,8 @@ def source(run, *, recheck=False):
         raise OracleError(1 if recheck else 2, "source-root: recorded snapshot unavailable")
     files = {} if not recheck else None
     try:
-        binding = bind_tree(root, file_digests=files)
+        binding = bind_tree(root, file_digests=files,
+                            gitlinks=corpus_gitlinks(run.receipt["corpus"]))
     except (OSError, ValueError) as error:
         raise OracleError(1 if recheck else 2, f"source-root: {error}") from error
     state = binding.sha256, binding.state_sha256

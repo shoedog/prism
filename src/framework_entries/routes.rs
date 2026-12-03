@@ -599,7 +599,7 @@ pub fn routes(
         })
         .collect();
 
-    let diagnostics = bindings
+    let diagnostics: Vec<Diagnostic> = bindings
         .import_refusals()
         .into_iter()
         .map(|refusal| Diagnostic {
@@ -612,6 +612,17 @@ pub fn routes(
             reason: refusal.reason.into(),
         })
         .collect();
+
+    // A withheld proof through a star import's `__all__` entry (#1015): one note per process,
+    // on stderr, only when a star-import refusal was reported.
+    if diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.reason == Reason::StarImport)
+    {
+        if let Some(note) = bindings.star_all_note() {
+            receivers::refusals::emit_star_all_note(&note);
+        }
+    }
 
     Ok(RouteTable::new(
         registrations,

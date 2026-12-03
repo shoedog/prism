@@ -11,7 +11,7 @@ import subprocess
 
 from .corpora import COMMIT, KEY, digest, text
 from .edges import integer
-from .inputs import PinError, git_args, git_env, git_tree_digest, json_object
+from .inputs import PinError, git_args, git_env, git_tree_inventory, json_object
 
 SCHEMA = "prism.measure.population/1"
 SPEC_RULE = {
@@ -187,8 +187,20 @@ def patch_spec(patch):
     ]}
 
 
+def refuse_gitlink_change(checkout, row):
+    """A diff record with a gitlink on either side cannot be reviewed: its content is not there."""
+    fields = _git(checkout, "diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev",
+                  row["parent"], row["commit"]).split(b"\0")
+    # Records: `:oldmode newmode oldoid newoid status` NUL path NUL (no renames, one path each).
+    for meta, name in zip(fields[0::2], fields[1::2]):
+        modes = meta.lstrip(b":").split()[:2]
+        if b"160000" in modes:
+            raise PinError(f"diff changes a gitlink: {name.decode('utf-8', 'replace')!r}")
+
+
 def regenerate_spec(checkout, row):
     commit = row["commit"]
+    refuse_gitlink_change(checkout, row)
     if (_git(checkout, "rev-parse", "--verify", f"{commit}^").strip().decode("ascii") != row["parent"]
             or _git(checkout, "rev-parse", "--verify", f"{commit}^{{tree}}").strip().decode("ascii")
             != row["tree"]):
@@ -209,6 +221,6 @@ def materialize(source, scratch, row):
     _git(source, "clone", "--shared", "--local", "--no-checkout", "--template=", "--", ".",
          str(scratch))
     spec = regenerate_spec(scratch, row)
-    pinned = git_tree_digest(scratch, row["commit"], ".")
+    pinned, gitlinks = git_tree_inventory(scratch, row["commit"], ".")
     _git(scratch, "-c", "core.hooksPath=/dev/null", "checkout", "--detach", row["commit"])
-    return spec, pinned
+    return spec, pinned, gitlinks

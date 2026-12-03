@@ -1,7 +1,7 @@
 //! Counted refusals of the Python static import binding rule (DESIGN section 5.3).
 
 use super::{ParsedFile, PythonBindings, Reason};
-use std::{cell::RefCell, collections::BTreeMap};
+use std::{cell::RefCell, collections::BTreeMap, sync::Once};
 use tree_sitter::Node;
 
 #[derive(Clone, Copy)]
@@ -79,4 +79,29 @@ impl PythonBindings<'_> {
             })
             .collect()
     }
+}
+
+/// A package whose export set stayed open because a star import in its initializer chain can
+/// load a submodule through a literal `__all__` (issue #1015): the package and the child.
+pub(super) type StarAll = RefCell<Option<(String, String)>>;
+
+impl PythonBindings<'_> {
+    /// The one-line note for a proof withheld through the star-`__all__` path, if one was.
+    pub(crate) fn star_all_note(&self) -> Option<String> {
+        let (package, child) = self.star_all.borrow().clone()?;
+        Some(format!(
+            "prism: a route proof was withheld: a star import of package '{package}' can load a submodule through __all__ that installs '{child}' (https://github.com/shoedog/prism/issues/1015)"
+        ))
+    }
+}
+
+/// Write `note` through `write` the first time `once` is asked; stdout is never used.
+pub(crate) fn note_once(once: &Once, note: &str, write: impl FnOnce(&str)) {
+    once.call_once(|| write(note));
+}
+
+/// The process-wide guard of the star-`__all__` note.
+pub(crate) fn emit_star_all_note(note: &str) {
+    static ONCE: Once = Once::new();
+    note_once(&ONCE, note, |line| eprintln!("{line}"));
 }

@@ -7,7 +7,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 
-from .inputs import (PinError, SHA256, TreeBinding, bind_tree, git, git_tree_digest,
+from .inputs import (PinError, SHA256, TreeBinding, bind_tree, git, git_tree_inventory,
                      has_git_member, json_object, manifest_hash)
 
 REPO = Path(__file__).resolve().parents[2]
@@ -117,19 +117,22 @@ def verify(key, entry, search_roots):
             top = os.fsdecode(git(checkout, "rev-parse", "--show-toplevel").rstrip(b"\n"))
             if Path(top).resolve() != checkout or git(checkout, "rev-parse", "HEAD").strip().decode() != entry["commit"]:
                 raise PinError("Git checkout or commit pin mismatch")
-            expected = git_tree_digest(checkout, entry["commit"], entry["root"])
+            expected, gitlinks = git_tree_inventory(checkout, entry["commit"], entry["root"])
             if tree_pin is not None and expected != tree_pin:
                 raise PinError("registered tree pin disagrees with the Git commit")
         else:
             if tree_pin is None:
                 raise PinError("missing registered tree_sha256")
             expected = tree_pin
-        binding = bind_tree(root)
+            gitlinks = {}
+        binding = bind_tree(root, gitlinks=gitlinks)
         if binding.sha256 != expected:
             raise PinError("query root differs from its pinned bytes or entry types")
         if git_checkout:
             status = git(checkout, "--literal-pathspecs", "status", "--porcelain=v1", "-z",
-                         "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none",
+                         "--untracked-files=all", "--ignored=matching",
+                         # A gitlink is opaque: the submodule's own state is not examined.
+                         "--ignore-submodules=all" if gitlinks else "--ignore-submodules=none",
                          "--", entry["root"])
             if status:
                 raise PinError("dirty Git query root")
