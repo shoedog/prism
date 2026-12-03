@@ -182,3 +182,33 @@ fn an_unproved_start_caps_sufficient_and_a_fresh_start_does_not() {
     assert_eq!(states, [GuardState::Partial]);
     assert_eq!(refusals.get("unproved_start"), Some(&1), "{refusals:?}");
 }
+
+/// A receiver read from a formal of an enclosing callable is not a formal of the owner: the
+/// caller of the outer function chooses it, so it can be a shared built-in.
+#[test]
+fn a_formal_of_an_enclosing_callable_is_not_an_unshared_start() {
+    let source = |formal: &str, outer: &str, inner: &str| {
+        format!(
+            "function outer({outer}) {{
+  return function set({inner}) {{
+    const allowed = new Set([\"settings\", \"profile\"]);
+    let cursor = {formal};
+    for (const key of path.split(\".\")) {{
+      if (!allowed.has(key)) return;
+      cursor = cursor[key];
+      if (cursor == null) return;
+    }}
+    cursor[property] = value;
+  }};
+}}"
+        )
+    };
+    // Control: the same walk from a formal of the function that holds the write is unshared.
+    let (states, refusals) = graded(&source("root", "unused", "root, path, property, value"));
+    assert_eq!(states, [GuardState::Sufficient], "{refusals:?}");
+    assert!(!refusals.contains_key("unproved_start"));
+    // The start is a formal of `outer`: not proved.
+    let (states, refusals) = graded(&source("shared", "shared", "root, path, property, value"));
+    assert_eq!(states, [GuardState::Partial], "{refusals:?}");
+    assert_eq!(refusals.get("unproved_start"), Some(&1), "{refusals:?}");
+}
