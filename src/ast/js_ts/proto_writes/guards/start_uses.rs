@@ -94,20 +94,25 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
         identifier(chain).then_some(chain)
     }
 
-    /// The object a store lands in is one the walk already reached, or is proven fresh by the
-    /// same start walk (a formal, or slots of fresh literals).
-    fn fresh_target(&mut self, input: &GuardInput<'a>, left: Node<'a>, seen: &mut Seen) -> bool {
-        let Some((binding, _)) = self.chain_root(left).and_then(|root| self.holder_of(root)) else {
-            return false;
-        };
-        if seen.reached(binding.start_byte) {
-            return true;
+    /// The binding a carried assignment stores into. A store into another object runs its setter
+    /// or trap with the value, so that object must be one the walk already reached, or one this
+    /// same walk proves fresh (a formal, or slots of fresh literals).
+    fn assigned_holder(
+        &mut self,
+        input: &GuardInput<'a>,
+        assignment: Node<'a>,
+        seen: &mut Seen,
+    ) -> Option<(AstSpan, String)> {
+        let left = peel(field(assignment, "left")?);
+        let root = self.chain_root(left)?;
+        let holder = self.holder_of(root)?;
+        if !identifier(left) && !seen.reached(holder.0.start_byte) {
+            let leaves = self.walk_leaves(input, root);
+            if leaves.is_empty() || !leaves.iter().all(|leaf| leaf.fresh) {
+                return None;
+            }
         }
-        let Some(root) = self.chain_root(left) else {
-            return false;
-        };
-        let leaves = self.walk_leaves(input, root, seen);
-        !leaves.is_empty() && leaves.iter().all(|leaf| leaf.fresh)
+        Some(holder)
     }
 
     /// The nearest callable around `node` is the owner of the fact.
@@ -217,17 +222,7 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
                         if !carries {
                             return true;
                         }
-                        // A plain variable receives the value. A store into another object
-                        // runs its setter or trap with the value, so the object must itself be
-                        // proven fresh by this walk.
-                        let Some(left) = field(parent, "left").map(peel) else {
-                            return false;
-                        };
-                        if !identifier(left) && !self.fresh_target(input, left, seen) {
-                            return false;
-                        }
-                        let Some(holder) = self.chain_root(left).and_then(|r| self.holder_of(r))
-                        else {
+                        let Some(holder) = self.assigned_holder(input, parent, seen) else {
                             return false;
                         };
                         seen.flows.insert(holder.0.start_byte, holder);

@@ -212,15 +212,20 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
         false
     }
 
-    /// The leaves of a walk of `node` as a start of its own, sharing what this proof has seen.
-    pub(super) fn walk_leaves(
-        &mut self,
-        input: &GuardInput<'a>,
-        node: Node<'a>,
-        seen: &mut Seen,
-    ) -> Vec<Leaf> {
+    /// The leaves of a walk of `node` as a start of its own, with nothing seen yet.
+    pub(super) fn walk_leaves(&mut self, input: &GuardInput<'a>, node: Node<'a>) -> Vec<Leaf> {
         let mut out = Vec::new();
-        self.start_walk(input, node, true, false, &mut Vec::new(), 0, seen, &mut out);
+        let mut seen = Seen::default();
+        self.start_walk(
+            input,
+            node,
+            true,
+            false,
+            &mut Vec::new(),
+            0,
+            &mut seen,
+            &mut out,
+        );
         out
     }
 
@@ -555,29 +560,27 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
     /// The write is a plain formal parameter of the owner (a TypeScript default is the
     /// function's own choice of start, so it is not one).
     fn is_owner_formal(&self, input: &GuardInput<'a>, site: &AstSpan, binding: &AstSpan) -> bool {
-        let Some(node) = self
-            .file
-            .tree
-            .root_node()
-            .descendant_for_byte_range(site.start_byte, site.end_byte)
-        else {
-            return false;
-        };
-        let Some(parent) = node.parent() else {
-            return false;
-        };
-        let defaulted = matches!(parent.kind(), "required_parameter" | "optional_parameter")
-            && field(parent, "value").is_some();
-        identifier(node)
-            && !defaulted
-            && matches!(
-                parent.kind(),
-                "formal_parameters" | "required_parameter" | "optional_parameter"
+        let formal = || -> Option<bool> {
+            let node = self
+                .file
+                .tree
+                .root_node()
+                .descendant_for_byte_range(site.start_byte, site.end_byte)?;
+            let parent = node.parent()?;
+            let defaulted = matches!(parent.kind(), "required_parameter" | "optional_parameter")
+                && field(parent, "value").is_some();
+            let owner = self.bindings.binding_owner(binding)?;
+            Some(
+                identifier(node)
+                    && !defaulted
+                    && matches!(
+                        parent.kind(),
+                        "formal_parameters" | "required_parameter" | "optional_parameter"
+                    )
+                    && *owner == AstSpan::from(input.owner),
             )
-            && self
-                .bindings
-                .binding_owner(binding)
-                .is_some_and(|owner| *owner == AstSpan::from(input.owner))
+        };
+        formal().unwrap_or(false)
     }
 }
 

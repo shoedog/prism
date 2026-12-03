@@ -301,3 +301,41 @@ fn an_escaped_name_in_the_file_caps_sufficient() {
         assert_eq!(refusals.get("unproved_start"), Some(&1), "{extra}");
     }
 }
+
+/// A store `h.x = V` runs a setter of `h`, so `h` must be an object the walk reaches or proves
+/// fresh: a name that resolves to no binding, or a call result, is not accounted for.
+#[test]
+fn a_store_into_an_unresolvable_object_is_not_accounted() {
+    let allow = include_str!("../../../tests/proto_writes_matrix/cases/t2-073.js");
+    for pre in ["globalThing.x = root;", "make().x = root;"] {
+        let source = allow.replace(
+            "let cursor = root;",
+            &format!("{pre}\n  let cursor = root;"),
+        );
+        assert_ne!(source, allow);
+        let (states, refusals) = graded(&source);
+        assert_eq!(states, [GuardState::Partial], "{pre}: {refusals:?}");
+        assert_eq!(refusals.get("unproved_start"), Some(&1), "{pre}");
+    }
+    // Control: the holder is a copy of the root, fresh by the same walk.
+    let source = allow.replace(
+        "let cursor = root;",
+        "const held = root;\n  held.settings = root.settings;\n  let cursor = root;",
+    );
+    let (states, refusals) = graded(&source);
+    assert_eq!(states, [GuardState::Sufficient], "{refusals:?}");
+}
+
+/// The escape scan charges the budget like every other walk: a file too large to scan is refused
+/// for its budget, never graded `sufficient`.
+#[test]
+fn the_escape_scan_spends_the_budget_fails_closed() {
+    let allow = include_str!("../../../tests/proto_writes_matrix/cases/t2-073.js");
+    let source = format!(
+        "const e = {{ \"a\\u0062\": 1 }};\nconst filler = [{}];\n{allow}",
+        "0,".repeat(20_000)
+    );
+    let (states, refusals) = graded(&source);
+    assert_eq!(states, [GuardState::None], "{refusals:?}");
+    assert_eq!(refusals.get("budget"), Some(&1), "{refusals:?}");
+}
