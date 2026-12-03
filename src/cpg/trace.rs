@@ -537,12 +537,15 @@ impl CodePropertyGraph {
                     let mut proofs = ProofCtx {
                         view: proof_view,
                         label,
+                        parent: trace.parents_by_root.get(&(root, node)).copied(),
                         cache: &mut *proof_cache,
                     };
-                    let gate = gate.and_then(|()| {
-                        self.walk_proof_verdicts(&mut proofs, relation, node, next, root)
-                            .map_or(Ok(()), Err)
-                    });
+                    let gate = match gate {
+                        Ok(()) => self
+                            .walk_proof_verdicts(&mut proofs, relation, node, next, root)
+                            .map_or(Ok(()), Err),
+                        Err(reason) => Err(reason),
+                    };
                     let site = site_for(node, next, relation);
                     let location = site.as_ref().map(|site| site.location);
                     if let Err(reason) = gate {
@@ -597,6 +600,7 @@ impl CodePropertyGraph {
                         let mut proofs = ProofCtx {
                             view: proof_view,
                             label,
+                            parent: trace.parents_by_root.get(&(root, node)).copied(),
                             cache: &mut *proof_cache,
                         };
                         self.walk_proof_verdicts(&mut proofs, rel, node, next, root)

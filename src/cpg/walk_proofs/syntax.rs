@@ -143,7 +143,7 @@ const CALLS: [&str; 4] = [
     "new_expression",
     "type_conversion_expression",
 ];
-const FUNCTIONS: [&str; 11] = [
+pub(in crate::cpg) const FUNCTIONS: [&str; 11] = [
     "function_definition",
     "lambda",
     "function_declaration",
@@ -163,7 +163,7 @@ const WRAPPERS: [&str; 5] = [
     "non_null_expression",
     "type_assertion",
 ];
-const IDENTS: [&str; 3] = [
+pub(in crate::cpg) const IDENTS: [&str; 3] = [
     "identifier",
     "shorthand_property_identifier",
     "shorthand_property_identifier_pattern",
@@ -176,13 +176,13 @@ const LHS_LISTS: [&str; 6] = [
     "array_pattern",
     "object_pattern",
 ];
-const REST: [&str; 4] = [
+pub(in crate::cpg) const REST: [&str; 4] = [
     "list_splat_pattern",
     "dictionary_splat_pattern",
     "rest_pattern",
     "variadic_parameter_declaration",
 ];
-const CONDITIONALS: [&str; 19] = [
+pub(in crate::cpg) const CONDITIONALS: [&str; 19] = [
     "if_statement",
     "if_expression",
     "for_statement",

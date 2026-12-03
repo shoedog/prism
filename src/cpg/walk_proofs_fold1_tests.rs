@@ -294,6 +294,7 @@ fn the_production_key_reuses_a_verdict_only_for_the_same_hop() {
         let mut ctx = ProofCtx {
             view: Some(&view as &dyn super::SameLineOrderView),
             label,
+            parent: None,
             cache: &mut cache,
         };
         let verdict = prove(rule, &case.cpg, &mut ctx, relation, from, to);

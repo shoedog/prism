@@ -250,7 +250,7 @@ const ENABLED: &[&str] = &["control"];   // "reasons": also check the reasons of
 | b06 | `pick({bad:t, clean:'fixed'})` into `observe(p['clean'])` (`literal_index`) | review exact (wrong edge; filed); BoundaryExited | binding: BoundaryExited, `target_not_binding` |
 | b07, b08 | the same into `p.clean` / `p.bad` (`literal_dot`, `literal_tainted`) | NotReached / BoundaryExited | control / binding: Reached d1 |
 | l06 | `other.run(t); this.run('fixed')` (`method_mixed`) | BoundaryExited | guard: BoundaryExited, `not_exact` |
-| l07 | `first('fixed', t); t = 'fixed'; first(t, 'fixed')` (`rebound_site`) | review nameonly (line granularity; truth no_flow); BoundaryExited | same_line: BoundaryExited, `no_matching_site` once the version proof refutes the remaining candidate |
+| l07 | `first('fixed', t); t = 'fixed'; first(t, 'fixed')` (`rebound_site`) | review nameonly (line granularity; truth no_flow); BoundaryExited | same_line: BoundaryExited, `no_matching_site` once the version proof refutes the remaining candidate (pending binding-resolved kills, #851; PR 2's v never refutes, the row keeps `ambiguous_site`) |
 | x01 | `z = forget(t)` returning a literal; `document.write(z)` (`constant_return_flat`) | review reports (known wrong; filed); NotReached | control, default review `uncertified_flow`, trace shortcut cut `shortcut_suppressed` |
 | c07 | `x = escapeHtml(t); exec(x)` (`sanitizer_domain`) | line query Sanitized (documented any-category) | catalog: Reached, XSS sanitizer advisory |
 | c08 | multiline `render_template_string("{{ name \| safe }}", other="fixed", name=t)` (`template_operand`) | review reports | catalog: one sink, operand the `name=` value |
@@ -490,7 +490,7 @@ pub(super) struct State { node: NodeIndex, entered: Vec<Frame>, initial_cfg: boo
       `two_site_witness_returns_through_its_own_site` (two separately identifiable multiline sites in `a1-js-equal-budget-return-sites`, querying `exec(first)` and `exec(second)` in separate variants, or constructed frames; assert both destination-specific interior chains),
       `site_cache_key_includes_target_and_slot`, and in `taint_parity_test.rs` `both_clients_pass_ast_site_view`.
       Enable `"walk"`: RED.
-- [ ] Implement `prove_site` for `descend_target` and ascent. Assert l07’s version-refuted CURRENT reason at I-walk even if I-same-line is deferred. Run all enabled groups and `test_self_call_param_stays_boundary`.
+- [ ] Implement `prove_site` for `descend_target` and ascent. Assert l07’s version-refuted CURRENT reason at I-walk even if I-same-line is deferred (pending binding-resolved kills, #851: PR 2's v never refutes, so the row keeps `ambiguous_site`). Run all enabled groups and `test_self_call_param_stays_boundary`.
 - [ ] Census, Benchmark, Sound, wall time, Tier-A, cloud tests and PR body as in the descent slices below.
 
 ### Slice option B: certified reachability and bounded attribution
