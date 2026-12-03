@@ -72,3 +72,101 @@ pub(super) fn formals(function: Node<'_>) -> Option<Vec<Formal<'_>>> {
     }
     Some(result)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ast::ParsedFile;
+    use crate::cpg::walk_proofs::syntax::{txt, FUNCTIONS};
+    use crate::languages::Language;
+
+    /// `(binding text, rest)` of every formal of the last function in `source`.
+    fn bindings(language: Language, ext: &str, source: &str) -> Vec<(String, bool)> {
+        let parsed = ParsedFile::parse(&format!("a.{ext}"), source, language).unwrap();
+        assert_eq!(parsed.parse_error_count, 0, "{source}");
+        let mut last = None;
+        let mut stack = vec![parsed.tree.root_node()];
+        while let Some(node) = stack.pop() {
+            if FUNCTIONS.contains(&node.kind())
+                && last.is_none_or(|l: Node<'_>| node.start_byte() > l.start_byte())
+            {
+                last = Some(node);
+            }
+            stack.extend(children(node));
+        }
+        formals(last.unwrap())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|f| (txt(&parsed, f.binding).unwrap_or("").to_owned(), f.rest))
+            .collect()
+    }
+
+    fn named(items: &[(&str, bool)]) -> Vec<(String, bool)> {
+        items.iter().map(|(n, r)| (n.to_string(), *r)).collect()
+    }
+
+    #[test]
+    fn a_bare_arrow_parameter_is_a_formal() {
+        let js = Language::JavaScript;
+        assert_eq!(
+            bindings(js, "js", "const f = t => { g(t); };"),
+            named(&[("t", false)])
+        );
+        // Control: the parenthesised form.
+        assert_eq!(
+            bindings(js, "js", "const f = (t) => { g(t); };"),
+            named(&[("t", false)])
+        );
+    }
+
+    #[test]
+    fn a_rest_formal_binds_its_inner_name() {
+        let js = Language::JavaScript;
+        assert_eq!(
+            bindings(js, "js", "function f(a, ...t) { g(t); }"),
+            named(&[("a", false), ("t", true)])
+        );
+        assert_eq!(
+            bindings(js, "js", "function f(a, t) { g(t); }"),
+            named(&[("a", false), ("t", false)])
+        );
+    }
+
+    #[test]
+    fn a_typescript_this_parameter_is_not_a_formal() {
+        assert_eq!(
+            bindings(
+                Language::TypeScript,
+                "ts",
+                "function f(this: Ctx, t: string) { g(t); }"
+            ),
+            named(&[("t", false)])
+        );
+    }
+
+    #[test]
+    fn a_typed_python_parameter_is_a_formal_and_separators_are_not() {
+        let py = Language::Python;
+        assert_eq!(
+            bindings(py, "py", "def f(a, /, t: int, *, k=1):\n    g(t)\n"),
+            named(&[("a", false), ("t", false), ("k", false)])
+        );
+        assert_eq!(
+            bindings(py, "py", "def f(a, t):\n    g(t)\n"),
+            named(&[("a", false), ("t", false)])
+        );
+    }
+
+    #[test]
+    fn go_names_share_one_type_and_an_unnamed_parameter_has_no_binding() {
+        let go = Language::Go;
+        assert_eq!(
+            bindings(go, "go", "package p\nfunc f(a, b string, ns ...int) {}\n"),
+            named(&[("a", false), ("b", false), ("ns", true)])
+        );
+        assert_eq!(
+            bindings(go, "go", "package p\nfunc f(string) {}\n"),
+            named(&[("", false)])
+        );
+    }
+}
