@@ -85,7 +85,8 @@ pub(super) struct Position<'a> {
     /// The selected argument is ordinary, or a dense literal spread that holds the actual once.
     pub yielded: bool,
     /// An element of the selected dense spread contains the actual without delivering it as its
-    /// own value (`...[void t]`): the position proves nothing.
+    /// own value (`...[void t]`): `Unknown` once no independent check refuses (`minimum` keeps
+    /// the element's index).
     pub contained_only: bool,
 }
 
@@ -124,8 +125,8 @@ pub(super) fn expansion<'a>(
         .filter(|(_, element)| covers(*element, actual))
         .collect();
     match held.as_slice() {
-        [(_, element)] if !delivers(*element, actual) => Position {
-            minimum,
+        [(k, element)] if !delivers(*element, actual) => Position {
+            minimum: minimum + k,
             exact,
             element: None,
             yielded,

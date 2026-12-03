@@ -133,11 +133,6 @@ pub(super) fn prove(slot: &Slot<'_>) -> Decision {
         return refuse("destructured_formal");
     };
     let (key, defaulted) = leaf_key(slot.target, pattern, slot.to)?;
-    // `__proto__: v` in a literal is the prototype setter, not a data property (a string or
-    // number value is ignored), so no pair of that key witnesses a value.
-    if key == "__proto__" {
-        return refuse("destructure_proto_key");
-    }
     let Some(literal) = unwrap_wrappers(Some(slot.actual_arg())).filter(|n| n.kind() == "object")
     else {
         return refuse("object_arg_not_literal");
@@ -145,6 +140,10 @@ pub(super) fn prove(slot: &Slot<'_>) -> Decision {
     let Some((value, blocked)) = winner(slot.caller, literal, key) else {
         return refuse("object_literal_lacks_key");
     };
+    // `__proto__: v` is the prototype setter, not a data property; a shorthand `{__proto__}` is.
+    if key == "__proto__" && value.kind() != "shorthand_property_identifier" {
+        return refuse("destructure_proto_key");
+    }
     // A spread or computed key AFTER the winning key can override it (`{cmd: t, ...e}` with
     // `e.cmd`), so the slot is unproven; one before it cannot (the later explicit key wins,
     // #594: "a spread refuses the keys written before it"). Orchestrator ruling 2026-12-03:
@@ -155,13 +154,13 @@ pub(super) fn prove(slot: &Slot<'_>) -> Decision {
     if !covers(value, slot.actual) {
         return refuse("object_key_value_not_actual");
     }
+    if defaulted && is_undefined(Some(value)) {
+        return refuse("initializer_instead_of_actual");
+    }
     // Only a value-producing child certifies: `{cmd: (t, "x")}` and `{cmd: c ? t : "x"}` hold
     // the actual's bytes without delivering its value.
     if !delivers(value, slot.actual) {
         return Err(Reject::Unknown("value_not_delivered"));
-    }
-    if defaulted && is_undefined(Some(value)) {
-        return refuse("initializer_instead_of_actual");
     }
     Ok("destructure_literal_key")
 }

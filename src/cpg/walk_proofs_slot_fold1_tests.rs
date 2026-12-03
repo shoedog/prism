@@ -96,8 +96,8 @@ fn bracketed_call_apply_bind_are_refused_like_the_dot_spelling() {
             },
         ));
     }
-    // Controls: an unrelated static key and the plain call are proved.
-    for call in ["run[\"other\"](t, \"x\")", "run(t, \"x\")"] {
+    // Controls: an unrelated dot member and the plain call are proved.
+    for call in ["obj.other(t, \"x\")", "run(t, \"x\")"] {
         let src = js("a", call, "");
         proved(verdict(
             Language::JavaScript,

@@ -185,11 +185,20 @@ fn python(slot: &Slot<'_>) -> Decision {
     Ok(family)
 }
 
-/// Go: a method call offsets nothing (the receiver is not a formal), a method expression and the
-/// variadic slot refuse, and a spread at or before the slot cannot be mapped.
+/// Go closed list: a plain identifier callee, or a selector whose operand is a plain identifier
+/// (a package qualifier for a function, a local or parameter VALUE for a method). A method
+/// expression or any other receiver shape (parenthesised, pointer type, qualified, generic,
+/// alias, a type name) supplies the receiver as an argument and is refused.
 fn go(slot: &Slot<'_>) -> Decision {
     let formal = slot.formal();
     let mut family = "plain_positional";
+    let callee = field(Some(slot.call), &["function"]);
+    let operand = field(callee, &["operand"]);
+    if callee.is_none_or(|c| {
+        c.kind() != "identifier" && operand.is_none_or(|o| o.kind() != "identifier")
+    }) {
+        return refuse("callee_shape");
+    }
     if slot.function.kind() == "method_declaration" {
         family = "go_method_call";
         let receiver_type = slot
@@ -201,16 +210,10 @@ fn go(slot: &Slot<'_>) -> Decision {
                 "pointer_type" => super::syntax::children(ty).last().copied().unwrap_or(ty),
                 _ => ty,
             });
-        let receiver = super::syntax::unwrap_wrappers(receiver(slot.call));
-        if receiver.is_none() || txt(slot.caller, receiver) == txt(slot.target, receiver_type) {
-            return refuse("go_method_expression");
-        }
-        // `(*A).Run(t, x)`, `pkg.T.M(t, x)`, `T[X].M(t, x)`: the receiver is supplied as the
-        // first argument, so a non-variadic method gets formals + 1 arguments.
-        if !slot.args.iter().any(|arg| is_spread(*arg))
-            && !slot.formals.last().is_some_and(|last| last.rest)
-            && slot.args.len() == slot.formals.len() + 1
-        {
+        if operand.is_none_or(|o| {
+            txt(slot.caller, Some(o)) == txt(slot.target, receiver_type)
+                || !is_value_binding(slot.caller, slot.call, o)
+        }) {
             return refuse("go_method_expression");
         }
     }
@@ -229,36 +232,32 @@ fn go(slot: &Slot<'_>) -> Decision {
     Ok(family)
 }
 
-/// `fn.call`, `fn.apply`, `fn.bind` and the same names as a static string key (`fn["call"]`,
-/// `fn['apply']`, a substitution-free template). A same-named ordinary method is refused too (a
-/// disclosed limit: the intrinsic cannot be told from it without dispatch evidence).
-fn adapter_spelling(slot: &Slot<'_>) -> bool {
-    const NAMES: [&str; 3] = ["call", "apply", "bind"];
-    if receiver(slot.call).is_none() {
-        return false;
-    }
-    let Some(selected) = selector(slot.call) else {
-        return false;
+/// JS/TS callee closed list: a plain identifier, or a dot member whose property is an unescaped
+/// identifier other than `call`/`apply`/`bind`. Anything else (computed or subscript callee,
+/// escaped spelling, parenthesised callee, call result) maps no argument position. A same-named
+/// ordinary method is refused too (a disclosed limit).
+fn callee_refusal(slot: &Slot<'_>) -> Option<&'static str> {
+    let Some(callee) = field(Some(slot.call), &["function", "constructor"]) else {
+        return Some("callee_shape");
     };
-    if selected.kind() != "subscript_expression" {
-        return NAMES.contains(&txt(slot.caller, Some(selected)).unwrap_or(""));
+    let name = field(Some(callee), &["property"])
+        .filter(|_| callee.kind() == "member_expression")
+        .filter(|property| property.kind() == "property_identifier");
+    match (callee.kind(), name.and_then(|p| txt(slot.caller, Some(p)))) {
+        ("identifier", _) => None,
+        (_, Some(name)) if name.contains('\\') => Some("callee_shape"),
+        (_, Some("call" | "apply" | "bind")) => Some("call_apply_bind_adapter"),
+        (_, Some(_)) => None,
+        _ => Some("callee_shape"),
     }
-    let Some(index) = field(Some(selected), &["index"]) else {
-        return false;
-    };
-    let text = txt(slot.caller, Some(index)).unwrap_or("");
-    matches!(index.kind(), "string" | "template_string")
-        && text
-            .get(1..text.len().saturating_sub(1))
-            .is_some_and(|inner| NAMES.contains(&inner))
 }
 
 /// JS/TS: the fixed slot after a known-length prefix, rest membership, defaults and the
 /// destructure certificate.
 fn js(slot: &Slot<'_>) -> Decision {
     let formal = slot.formal();
-    if adapter_spelling(slot) {
-        return refuse("call_apply_bind_adapter");
+    if let Some(family) = callee_refusal(slot) {
+        return refuse(family);
     }
     // A tagged template passes the strings array as formal 0: no argument position maps.
     if field(Some(slot.call), &["arguments"]).is_some_and(|list| list.kind() == "template_string") {
@@ -279,11 +278,10 @@ fn js(slot: &Slot<'_>) -> Decision {
     } else {
         "plain_positional"
     };
+    let mut contained = false;
     if slot.spread_at_or_before() || formal.rest {
         let position = expansion(&slot.args, slot.idx, slot.actual);
-        if position.contained_only {
-            return Err(Reject::Unknown("value_not_delivered"));
-        }
+        contained = position.contained_only;
         if !position.yielded {
             return refuse("opaque_spread");
         }
@@ -305,6 +303,9 @@ fn js(slot: &Slot<'_>) -> Decision {
     if later_spread_aborts(&slot.args, slot.idx) {
         return refuse("later_spread_aborts");
     }
+    if contained {
+        return Err(Reject::Unknown("value_not_delivered"));
+    }
     if pattern.is_some() {
         return destructure::prove(slot);
     }
@@ -315,4 +316,32 @@ fn js(slot: &Slot<'_>) -> Decision {
         return refuse("initializer_instead_of_actual");
     }
     Ok(family)
+}
+
+/// Is `name` declared as a value (parameter, receiver, `var`, `:=`, range target) in the function
+/// that holds the call? A type name or package qualifier is not.
+fn is_value_binding(parsed: &ParsedFile, call: Node<'_>, name: Node<'_>) -> bool {
+    let text = parsed.node_text(&name);
+    let Some(function) = owner(Some(call)) else {
+        return false;
+    };
+    let mut stack = vec![function];
+    while let Some(node) = stack.pop() {
+        stack.extend(super::syntax::children(node));
+        let declares = |parent: Node<'_>| match parent.kind() {
+            "parameter_declaration" | "variadic_parameter_declaration" | "var_spec" => true,
+            "expression_list" => parent.parent().is_some_and(|p| {
+                matches!(p.kind(), "short_var_declaration" | "range_clause")
+                    && p.child_by_field_name("left") == Some(parent)
+            }),
+            _ => false,
+        };
+        if node.kind() == "identifier"
+            && parsed.node_text(&node) == text
+            && node.parent().is_some_and(declares)
+        {
+            return true;
+        }
+    }
+    false
 }
