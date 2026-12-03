@@ -19,14 +19,14 @@ use crate::languages::Language;
 
 /// What a synthetic `prove_slot` call is asked: the call `site` (needle), the reached `actual`
 /// (needle, delta, length), the argument `slot` and the destination formal `leaf` Def.
-struct Ask<'a> {
-    site: &'a str,
-    actual: (&'a str, usize, usize),
-    slot: usize,
-    leaf: (&'a str, usize, usize),
+pub(super) struct Ask<'a> {
+    pub(super) site: &'a str,
+    pub(super) actual: (&'a str, usize, usize),
+    pub(super) slot: usize,
+    pub(super) leaf: (&'a str, usize, usize),
 }
 
-fn verdict(language: Language, ext: &str, src: &str, ask: &Ask<'_>) -> Verdict {
+pub(super) fn verdict(language: Language, ext: &str, src: &str, ask: &Ask<'_>) -> Verdict {
     let case = files_case(language, ext, &[("a", src)]);
     let file = format!("a.{ext}");
     let span = |(needle, delta, len): (&str, usize, usize)| {
@@ -52,18 +52,18 @@ fn verdict(language: Language, ext: &str, src: &str, ask: &Ask<'_>) -> Verdict {
     walk_proofs::prove_slot(&case.cpg, &case.view(), &cert, to)
 }
 
-fn proved(verdict: Verdict) {
+pub(super) fn proved(verdict: Verdict) {
     assert!(matches!(verdict, Verdict::Proved(_)), "{verdict:?}");
 }
 
-fn refused(verdict: Verdict) {
+pub(super) fn refused(verdict: Verdict) {
     assert!(
         matches!(verdict, Verdict::Refused(LossReason::UnprovenSlot, _)),
         "{verdict:?}"
     );
 }
 
-fn js(formals: &str, call: &str, extra: &str) -> String {
+pub(super) fn js(formals: &str, call: &str, extra: &str) -> String {
     format!("{extra}function run({formals}) {{\n  observe(a);\n}}\nfunction main(xs) {{\n  const t = acquire();\n  {call};\n}}\n")
 }
 
@@ -123,7 +123,7 @@ synthetic! {
 
 const GO: &str = "package main\n\ntype A struct{}\n\nfunc (a A) Run(c string) {\n\tsink(c)\n}\n\nfunc Vari(a string, xs ...string) {\n\tsink(a)\n\tsink(xs[0])\n}\n\nfunc main() {\n\tt := acquire()\n\tvar a A\n\tCALL\n}\n\nfunc acquire() string { return \"\" }\nfunc sink(string) {}\n";
 
-fn go(call: &str) -> String {
+pub(super) fn go(call: &str) -> String {
     GO.replace("CALL", call)
 }
 

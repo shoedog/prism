@@ -13,7 +13,7 @@ use super::VarAccess::{Def, Use};
 use crate::languages::Language;
 
 /// What the sink is: a `Use` spelled `name` after `needle` (+delta), or the formal Def itself.
-enum Sink<'a> {
+pub(super) enum Sink<'a> {
     Use(&'a str, usize, &'a str),
     Formal,
 }
@@ -21,7 +21,7 @@ enum Sink<'a> {
 /// `function run(PARAMS) { BODY }` called as `CALL` from `main(xs)`, with `t` flowing from the
 /// call into the formal spelled at `formal` (needle, delta, name length) and on to `sink`.
 #[allow(clippy::too_many_arguments)]
-fn rest(
+pub(super) fn rest(
     (language, ext): (Language, &str),
     (params, body, call): (&str, &str, &str),
     formal: (&str, usize, usize),
@@ -54,7 +54,7 @@ fn rest(
     (case, root, sink)
 }
 
-const JS: (Language, &str) = (Language::JavaScript, "js");
+pub(super) const JS: (Language, &str) = (Language::JavaScript, "js");
 const TS: (Language, &str) = (Language::TypeScript, "ts");
 
 macro_rules! rest_cases {
