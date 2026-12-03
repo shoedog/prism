@@ -539,10 +539,17 @@ impl CodePropertyGraph {
                         label,
                         cache: &mut *proof_cache,
                     };
-                    let gate = gate.and_then(|()| {
-                        self.walk_proof_verdicts(&mut proofs, relation, node, next, root)
-                            .map_or(Ok(()), Err)
-                    });
+                    let gate = match gate {
+                        Ok(()) => self
+                            .walk_proof_verdicts(&mut proofs, relation, node, next, root)
+                            .map_or(Ok(()), Err),
+                        Err(reason) => Err(self.walk_proof_refine(
+                            &mut proofs,
+                            relation,
+                            (node, next, root),
+                            reason,
+                        )),
+                    };
                     let site = site_for(node, next, relation);
                     let location = site.as_ref().map(|site| site.location);
                     if let Err(reason) = gate {

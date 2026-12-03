@@ -26,7 +26,7 @@ const L05: &str = include_str!("../../tests/taint_parity/l05/a.py");
 const FLOW: &str =
     "function g(p) { return p; }\nfunction f(t) {\n  const out = g(t);\n  sink(out);\n}\n";
 
-fn child(case: &str, env: &[(&str, &str)]) -> Output {
+pub(super) fn child(case: &str, env: &[(&str, &str)]) -> Output {
     let mut command = Command::new(std::env::current_exe().unwrap());
     command.args([
         "--exact",
@@ -300,14 +300,12 @@ fn l04_compare_reports_ii_ambiguity_without_changing_the_walk() {
 #[test]
 fn unsupported_and_overlapping_real_rules_panic_by_name() {
     for (list, rule) in [
-        ("iii", "iii"),
         ("iv", "iv"),
-        ("v", "v"),
         ("return_flow", "return_flow"),
         ("return_input+unknown", "return_input"),
-        ("all", "iii"),
-        ("all+unknown", "iii"),
-        ("i-v+unknown", "iii"),
+        ("all", "iv"),
+        ("all+unknown", "iv"),
+        ("i-v+unknown", "iv"),
     ] {
         let output = child("l01", &[(REAL, list)]);
         assert!(!output.status.success(), "{list}");
@@ -356,6 +354,7 @@ fn prove(
             site: cert.site,
             slot: cert.slot,
         },
+        Verdict::VersionProved(_) => panic!("expected site evidence from {rule:?}"),
         Verdict::Refused(reason, _) => Proof::Refused(reason),
         Verdict::Unknown(_) => Proof::Unknown,
     }

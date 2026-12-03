@@ -142,7 +142,7 @@ impl Rule {
 
     /// Whether the walk computes this rule's proof itself (`PRISM_TAINT_WALK_PROOFS_REAL`).
     fn implemented(self) -> bool {
-        matches!(self, Rule::I | Rule::Ii)
+        matches!(self, Rule::I | Rule::Ii | Rule::Iii | Rule::V)
     }
 
     pub(super) fn name(self) -> &'static str {
@@ -552,8 +552,9 @@ impl WalkProofs {
                 if rule.relation() != relation {
                     continue;
                 }
-                match walk_proofs::prove(rule, cpg, ctx, relation, from, to) {
+                match walk_proofs::prove_for_root(rule, cpg, ctx, relation, (from, to, root)) {
                     Verdict::Proved(_) => {}
+                    Verdict::VersionProved(_) => {}
                     Verdict::Refused(reason, _) => return Some(reason),
                     Verdict::Unknown(_) if self.real.unknown => {
                         return Some(LossReason::NoMatchingSite)
@@ -601,7 +602,13 @@ impl WalkProofs {
             cpg.trace_key(root)
         );
         for rule in Rule::ALL.into_iter().filter(|rule| rule.implemented()) {
-            let verdict = walk_proofs::prove(rule, cpg, ctx, Relation::CallDescent, from, to);
+            let verdict = walk_proofs::prove_for_root(
+                rule,
+                cpg,
+                ctx,
+                Relation::CallDescent,
+                (from, to, root),
+            );
             let (kind, reason, family) = verdict.describe();
             // A diagnostic only: it has no bearing on the walk, including when stderr is closed.
             let _ = writeln!(
@@ -628,6 +635,31 @@ impl CodePropertyGraph {
             proofs.filter(|proofs| !proofs.real.rules.is_empty())?;
             self.is_recursive_use_binding(from, to, relation)
                 .then_some(super::BoundaryKind::SelfFunctionParam)
+        })
+    }
+
+    /// The cause of a CallDescent the base gate already refused as `AmbiguousSite`, refined by
+    /// rule (v) when it is real: version facts that disprove the reached value at that
+    /// occurrence replace the cause (l07). It never admits a hop, and any other base reason, or
+    /// a version that is not refuted, keeps `reason`.
+    pub(super) fn walk_proof_refine(
+        &self,
+        ctx: &mut ProofCtx<'_>,
+        relation: Relation,
+        (from, to, root): (NodeIndex, NodeIndex, NodeIndex),
+        reason: LossReason,
+    ) -> LossReason {
+        if relation != Relation::CallDescent || reason != LossReason::AmbiguousSite {
+            return reason;
+        }
+        with_proofs(|proofs| {
+            let Some(_) = proofs.filter(|proofs| proofs.real.rules.contains(&Rule::V)) else {
+                return reason;
+            };
+            match walk_proofs::prove_for_root(Rule::V, self, ctx, relation, (from, to, root)) {
+                Verdict::Refused(refined, _) => refined,
+                _ => reason,
+            }
         })
     }
 

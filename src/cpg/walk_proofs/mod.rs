@@ -1,14 +1,22 @@
 //! Real proofs for the taint walk's crossings (lane 8, I-walk; DESIGN 5.2). A proof reads the
 //! call site from the parsed files the walk's view hands out, and answers `Proved`, `Refused`
-//! (with the walk's own reason) or `Unknown`. PR 1 holds rule (i), the occurrence proof, rule
-//! (ii), the emission proof, and the per-walk cache; the other rules panic by name when asked
-//! for (`trace_proofs.rs`).
+//! (with the walk's own reason) or `Unknown`. It holds rule (i), the occurrence proof, rule (ii),
+//! the emission proof, rule (iii), the dispatch proof, rule (v), the value version proof, and
+//! the per-walk cache; the other rules panic by name when asked for (`trace_proofs.rs`).
 //!
 //! Nothing here runs unless a real rule or compare mode is switched on.
 
+mod dispatch;
 mod emission;
+mod formals;
 mod occurrence;
 pub(super) mod syntax;
+mod version;
+
+pub(super) use dispatch::prove_dispatch;
+#[cfg(test)]
+pub(super) use dispatch::prove_pool;
+pub(super) use version::prove_version;
 
 use std::collections::BTreeMap;
 
@@ -34,6 +42,9 @@ pub(super) struct SiteCert {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Verdict {
     Proved(SiteCert),
+    /// A value version proved (rule v): it certifies no call site, so it carries only its
+    /// family.
+    VersionProved(&'static str),
     /// Provably not a hop the walk may take; `&str` names the shape.
     Refused(LossReason, &'static str),
     /// The evidence at hand does not decide.
@@ -45,6 +56,7 @@ impl Verdict {
     pub(super) fn describe(&self) -> (&'static str, String, &'static str) {
         match self {
             Self::Proved(cert) => ("proved", "-".into(), cert.family),
+            Self::VersionProved(family) => ("proved", "-".into(), family),
             Self::Refused(reason, family) => ("refused", reason.to_string(), family),
             Self::Unknown(family) => ("unknown", "-".into(), family),
         }
@@ -147,13 +159,20 @@ impl ProofKey {
 #[derive(Debug, Default)]
 pub(super) struct ProofCache {
     verdicts: BTreeMap<ProofKey, Verdict>,
+    /// Rule (v) depends on the walk's root, so its verdicts are keyed by it as well.
+    versions: BTreeMap<(ProofKey, NodeIndex), Verdict>,
 }
 
 impl ProofCache {
+    #[cfg(test)]
+    pub(super) fn contains(&self, key: &ProofKey) -> bool {
+        self.verdicts.contains_key(key)
+    }
+
     /// How many hops hold a verdict.
     #[cfg(test)]
     pub(super) fn entries(&self) -> usize {
-        self.verdicts.len()
+        self.verdicts.len() + self.versions.len()
     }
 }
 
@@ -191,6 +210,11 @@ pub(super) fn prove_rule(
 ) -> Verdict {
     match rule {
         Rule::I => occurrence::prove_occurrence(cpg, view, from, to),
+        Rule::Iii => match dispatch::certify(cpg, view, from, to) {
+            Some(cert) => prove_dispatch(cpg, view, &cert),
+            None => Verdict::Unknown("no_site"),
+        },
+        Rule::V => panic!("walk proof rule `v` needs the walk's root: use `prove_for_root`"),
         Rule::Ii => match occurrence::inspect(cpg, view, from, to) {
             occurrence::Outcome::Site(cert) => emission::prove_emission(cpg, view, &cert),
             occurrence::Outcome::Multiple => {
@@ -217,6 +241,18 @@ pub(super) fn prove(
     let Some(view) = ctx.evidence(cpg, from, to) else {
         return Verdict::Unknown("no_view");
     };
+    if rule == Rule::Iii {
+        let Some(cert) = dispatch::certify(cpg, view, from, to) else {
+            return Verdict::Unknown("no_site");
+        };
+        let key = dispatch::cache_key(&cert, relation, ctx.label, (from, to));
+        if let Some(verdict) = ctx.cache.verdicts.get(&key) {
+            return verdict.clone();
+        }
+        let verdict = prove_dispatch(cpg, view, &cert);
+        ctx.cache.verdicts.insert(key, verdict.clone());
+        return verdict;
+    }
     let Some(key) = ProofKey::of_hop(cpg, rule, relation, ctx.label, from, to) else {
         return Verdict::Unknown("not_variable");
     };
@@ -225,5 +261,31 @@ pub(super) fn prove(
     }
     let verdict = prove_rule(rule, cpg, view, from, to);
     ctx.cache.verdicts.insert(key, verdict.clone());
+    verdict
+}
+
+/// [`prove`] for any rule; rule (v) also reads the walk's `root` (and is cached under it).
+pub(super) fn prove_for_root(
+    rule: Rule,
+    cpg: &CodePropertyGraph,
+    ctx: &mut ProofCtx<'_>,
+    relation: Relation,
+    (from, to, root): (NodeIndex, NodeIndex, NodeIndex),
+) -> Verdict {
+    if rule != Rule::V {
+        return prove(rule, cpg, ctx, relation, from, to);
+    }
+    let Some(view) = ctx.evidence(cpg, from, to) else {
+        return Verdict::Unknown("no_view");
+    };
+    let Some(key) = ProofKey::of_hop(cpg, rule, relation, ctx.label, from, to) else {
+        return Verdict::Unknown("not_variable");
+    };
+    let key = (key, root);
+    if let Some(verdict) = ctx.cache.versions.get(&key) {
+        return verdict.clone();
+    }
+    let verdict = prove_version(cpg, view, from, root);
+    ctx.cache.versions.insert(key, verdict.clone());
     verdict
 }

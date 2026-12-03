@@ -162,6 +162,8 @@ mod walk_proofs_cover2_tests;
 #[cfg(test)]
 mod walk_proofs_cover_tests;
 #[cfg(test)]
+mod walk_proofs_dispatch_tests;
+#[cfg(test)]
 mod walk_proofs_fold1_cfg_tests;
 #[cfg(test)]
 mod walk_proofs_fold1_tests;
@@ -173,6 +175,8 @@ mod walk_proofs_golden_tests;
 mod walk_proofs_limits_tests;
 #[cfg(test)]
 mod walk_proofs_tests;
+#[cfg(test)]
+mod walk_proofs_version_tests;
 
 // Items the test module reaches via `use super::*;`. On the original
 // single-file module these were ordinary top-of-file imports; re-export them
