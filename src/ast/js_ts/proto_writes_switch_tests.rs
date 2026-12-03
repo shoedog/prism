@@ -40,12 +40,7 @@ fn pair(control: &str, negative: &str, expected: GuardState) {
 
 /// A control the guard recognises at `control_state`; the negative must fall to `expected`. A
 /// deny-list control is `Partial` (the name forms are capped there, DESIGN 5.2.1).
-fn pair_graded(
-    control: &str,
-    negative: &str,
-    control_state: GuardState,
-    expected: GuardState,
-) {
+fn pair_graded(control: &str, negative: &str, control_state: GuardState, expected: GuardState) {
     for (ext, language) in LANGUAGES {
         let got = states(control, ext, language);
         assert!(

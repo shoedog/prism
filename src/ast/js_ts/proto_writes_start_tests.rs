@@ -139,3 +139,43 @@ fn matrix_sufficient_rows_stay_sufficient() {
     assert!(seen >= 10 && graded >= 9, "{seen} rows, {graded} graded");
     assert!(failures.is_empty(), "{failures:#?}");
 }
+
+fn graded(
+    source: &str,
+) -> (
+    Vec<GuardState>,
+    std::collections::BTreeMap<&'static str, usize>,
+) {
+    let file = ParsedFile::parse("case.js", source, Language::JavaScript).unwrap();
+    let states = file.js_ts_proto_writes().iter().map(|f| f.guard).collect();
+    (states, file.js_ts_proto_write_guard_refusals())
+}
+
+#[test]
+fn the_name_forms_are_capped_at_partial() {
+    let deny = "function put(root, raw, field) {
+  const key = String(raw);
+  if (key === '__proto__' || key === 'constructor') return;
+  root[key][field] = 1;
+}";
+    let (states, refusals) = graded(deny);
+    assert_eq!(states, [GuardState::Partial]);
+    assert_eq!(refusals.get("deny_list_builtin"), Some(&1));
+    let header = include_str!("../../../tests/proto_writes_matrix/cases/g28.js");
+    let (states, refusals) = graded(header);
+    assert!(states.contains(&GuardState::Partial) && !states.contains(&GuardState::Sufficient));
+    assert_eq!(refusals.get("header_scratch_builtin"), Some(&1));
+}
+
+#[test]
+fn an_unproved_start_caps_sufficient_and_a_fresh_start_does_not() {
+    let allow = include_str!("../../../tests/proto_writes_matrix/cases/t2-073.js");
+    let (states, refusals) = graded(allow);
+    assert_eq!(states, [GuardState::Sufficient]);
+    assert!(!refusals.contains_key("unproved_start"));
+    let shared = allow.replace("let cursor = root;", "let cursor = Object.getPrototypeOf({});");
+    assert_ne!(shared, allow);
+    let (states, refusals) = graded(&shared);
+    assert_eq!(states, [GuardState::Partial]);
+    assert_eq!(refusals.get("unproved_start"), Some(&1), "{refusals:?}");
+}

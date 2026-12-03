@@ -112,29 +112,6 @@ pub(super) fn classify<'a>(
             forms.clear();
         }
     }
-    // PP-DIAG-BEGIN
-    if let Ok(path) = std::env::var("PP_START_TRACE") {
-        use std::io::Write;
-        let leaves = proof.start_leaves(input);
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-        {
-            for leaf in leaves {
-                let _ = writeln!(
-                    f,
-                    "{}\t{}:{}\t{:?}\t{}",
-                    leaf.form,
-                    file.path,
-                    input.target.start_position().row + 1,
-                    state,
-                    leaf.fresh
-                );
-            }
-        }
-    }
-    // PP-DIAG-END
     let (state, forms) = if proof.exhausted {
         proof.refuse(input.target, "budget");
         (GuardState::None, Vec::new())
