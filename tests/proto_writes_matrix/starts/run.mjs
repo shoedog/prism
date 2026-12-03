@@ -153,6 +153,30 @@ module.exports = set;
 module.exports = S;
 `,
   },
+  // `allow` as an arrow function owner `set` inside an outer function `g(o, path, value)` that
+  // passes its own `o` as the root: the arrow can read `o` as a captured name and the outer
+  // function's `arguments` (an arrow has none of its own). The arrow is the owner graded.
+  outer_arrow: {
+    ext: 'js',
+    source: `@TOP@function g(o, path, value@SIG@) {
+  const set = (root, path, value) => {
+    @PRE@const allowed = new Set(@ALLOWED@);
+    const keys = path.split(".");
+    let cursor = @START@;
+    @MID@for (const key of keys.slice(0, -1)) {
+      if (!allowed.has(key)) return root;
+      @STEP@cursor = cursor[key];
+      if (cursor == null) return root;
+    }
+    @POST@cursor[keys[keys.length - 1]] = value;
+    return root;
+  };
+  return set(o, path, value);
+}
+
+module.exports = g;
+`,
+  },
   // An exact-path allow-list: the path is one of two strings, split into the names it walks.
   exact: {
     ext: 'js',

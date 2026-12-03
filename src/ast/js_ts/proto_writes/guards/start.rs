@@ -174,7 +174,9 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
     /// reach it through a property, and a `with` body resolves names at run time: none is a name
     /// the occurrence rule looks up. A file whose owner (or an arrow in it) reads `arguments`, or
     /// that has a property key `arguments` or `caller`, or a `with` in the owner, is not graded
-    /// `sufficient`. Escaped spellings are refused by `escaped_names`.
+    /// `sufficient`. A best-effort belt over the listed spellings (identifier, shorthand, property
+    /// name, shorthand pattern, string and template key); it does not close the class (#1025).
+    /// Escaped spellings of any string or name are decided by `escaped_names`, not here.
     fn aliases_by_arguments(&mut self, input: &GuardInput<'a>) -> bool {
         if !["arguments", "caller", "with"]
             .iter()
@@ -189,15 +191,31 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
         while let Some(node) = stack.pop() {
             let hit = !self.spend(1)
                 || match node.kind() {
-                    "identifier" => {
+                    "identifier" | "shorthand_property_identifier" => {
+                        // A computed method key runs in the enclosing scope, so an ancestor
+                        // whose `name` holds the identifier does not bind `arguments` for it.
+                        let in_key = |a: &Node<'a>| {
+                            a.child_by_field_name("name").is_some_and(|k| {
+                                k.start_byte() <= node.start_byte()
+                                    && node.end_byte() <= k.end_byte()
+                            })
+                        };
                         within(node)
                             && self.text(node) == "arguments"
                             && std::iter::successors(node.parent(), Node::parent)
-                                .find(|a| is_owner(*a) && a.kind() != "arrow_function")
+                                .find(|a| {
+                                    is_owner(*a) && a.kind() != "arrow_function" && !in_key(a)
+                                })
                                 .is_some_and(|a| a.id() == input.owner.id())
                     }
-                    "property_identifier" => matches!(self.text(node), "arguments" | "caller"),
+                    "property_identifier" | "shorthand_property_identifier_pattern" => {
+                        matches!(self.text(node), "arguments" | "caller")
+                    }
                     "string" => matches!(self.string(node), Some("arguments" | "caller")),
+                    "template_string" => {
+                        let t = self.text(node);
+                        t.contains("arguments") || t.contains("caller")
+                    }
                     "with_statement" => within(node),
                     _ => false,
                 };
@@ -209,9 +227,10 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
         false
     }
 
-    /// An identifier, property name or key string spelled with a backslash escape is read by
-    /// the proof as raw text, so a spelling it does not recognise could hide a built-in name
-    /// (`root.__proto__`): such a file is not graded `sufficient`.
+    /// Any identifier, property name, string or template string spelled with a backslash escape
+    /// is read by the proof (and by `aliases_by_arguments`) as raw text, so a spelling they do not
+    /// recognise could hide a built-in name (`root.__proto__`, `Reflect.get(set, "\x61rguments")`):
+    /// such a file is not graded `sufficient`. This function decides every escaped spelling.
     fn escaped_names(&mut self) -> bool {
         if !self.file.source.contains('\\') {
             return false;
@@ -221,13 +240,7 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
             if !self.spend(1) {
                 return true;
             }
-            let key_string = node.kind() == "string"
-                && node.parent().is_some_and(|parent| {
-                    matches!(
-                        parent.kind(),
-                        "pair" | "subscript_expression" | "computed_property_name"
-                    )
-                });
+            let key_string = matches!(node.kind(), "string" | "template_string");
             let name = matches!(
                 node.kind(),
                 "identifier"

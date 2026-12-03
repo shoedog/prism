@@ -9264,6 +9264,493 @@
    "id": "r6_ctl_inner",
    "note": "control: a nested non-arrow function reads its own arguments",
    "call": "fn({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "pre": "\"use strict\"; class K { [(arguments[0].settings = Math, \"m\")]() {} }",
+   "id": "r7_v7s",
+   "note": "round 6 W-1: strict class computed key reads the owner arguments",
+   "call": "fn({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "pre": "\"use strict\"; ({ [(arguments[0].settings = Math, \"m\")]() {} });",
+   "id": "r7_v8s",
+   "note": "round 6 W-1: strict object-literal computed key reads the owner arguments",
+   "call": "fn({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "pre": "\"use strict\"; Object.values({ arguments })[0][0].settings = Math;",
+   "id": "r7_v11",
+   "note": "round 6 W-1: strict shorthand property { arguments }",
+   "call": "fn({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "pre": "set[`arguments`][0].settings = Math;",
+   "id": "r7_v1",
+   "note": "round 6 W-2: template-literal subscript reads .arguments",
+   "call": "fn({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "pre": "peek()[0].settings = Math;",
+   "top": "function peek() { const { arguments } = set; return arguments; }",
+   "id": "r7_v4",
+   "note": "round 6 W-2: helper with shorthand destructuring const { arguments } = set",
+   "call": "fn({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "pre": "peek()[0].settings = Math;",
+   "top": "function peek() { const { caller } = peek; const { arguments } = caller; return arguments; }",
+   "id": "r7_v5",
+   "note": "round 6 W-2: const { caller } = peek; const { arguments } = caller",
+   "call": "fn({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "pre": "Reflect.get(set, \"\\x61rguments\")[0].settings = Math;",
+   "id": "r7_v3",
+   "note": "round 6 W-2: escaped string argument to Reflect.get",
+   "call": "fn({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\") || ({}).polluted === 1 || Object.polluted === 1",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "pre": "\"use strict\"; const other = [{}]; Object.values({ other })[0][0].settings = 1;",
+   "id": "r7_ctl_shorthand",
+   "note": "control: shorthand property of another name",
+   "call": "fn({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\") || ({}).polluted === 1 || Object.polluted === 1",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "pre": "\"use strict\"; const other = [{}]; class K { [(other[0].settings = 1, \"m\")]() {} }",
+   "id": "r7_ctl_method_key",
+   "note": "control: strict method computed key reading another name",
+   "call": "fn({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\") || ({}).polluted === 1 || Object.polluted === 1",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "pre": "const o = { other: [{}] }; o[`other`][0].settings = 1;",
+   "id": "r7_ctl_template",
+   "note": "control: template-literal subscript of another name",
+   "call": "fn({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\") || ({}).polluted === 1 || Object.polluted === 1",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "pre": "peek();",
+   "top": "function peek() { const { other } = set; return other; }",
+   "id": "r7_ctl_destructure",
+   "note": "control: helper with shorthand destructuring of another name",
+   "call": "fn({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\") || ({}).polluted === 1 || Object.polluted === 1",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "pre": "Reflect.get(set, \"abc\");",
+   "id": "r7_ctl_plain_string",
+   "note": "control: plain unescaped string argument",
+   "call": "fn({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "known-limit",
+   "truth": "pollutes",
+   "want_guard": "sufficient",
+   "pre": "set[\"argu\" + \"ments\"][0].settings = Math;",
+   "id": "known_limit_1025_v2",
+   "note": "v2: concatenated key (known limit, issue #1025)",
+   "call": "fn({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\") || ({}).polluted === 1 || Object.polluted === 1",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "pre": "const unused = \"argu\" + \"ments\";",
+   "id": "known_limit_1025_v2_ctl",
+   "note": "control for v2: the concatenation is never used as a key",
+   "call": "fn({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "known-limit",
+   "truth": "pollutes",
+   "want_guard": "sufficient",
+   "pre": "for (const k of Object.getOwnPropertyNames(set)) { const v = set[k]; if (v && typeof v === \"object\" && 0 in v) v[0].settings = Math; }",
+   "id": "known_limit_1025_v6",
+   "note": "v6: loop over getOwnPropertyNames (known limit, issue #1025)",
+   "call": "fn({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\") || ({}).polluted === 1 || Object.polluted === 1",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "pre": "for (const k of Object.getOwnPropertyNames(set)) { const v = set[k]; if (v && typeof v === \"object\" && 0 in v) v[0].settings = 1; }",
+   "id": "known_limit_1025_v6_ctl",
+   "note": "control for v6: the loop stores a plain value",
+   "call": "fn({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "known-limit",
+   "truth": "pollutes",
+   "want_guard": "sufficient",
+   "pre": "other.settings = Math;",
+   "id": "known_limit_1025_v15",
+   "note": "v15: 4th formal aliases the root (known limit, issue #1025)",
+   "sig": ", other",
+   "call": "(() => { const o = {}; return fn(o, \"settings.polluted\", 1, o); })()"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\") || ({}).polluted === 1 || Object.polluted === 1",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "pre": "other.settings = Math;",
+   "id": "known_limit_1025_v15_ctl",
+   "note": "control for v15: the caller passes two distinct objects",
+   "sig": ", other",
+   "call": "fn({}, \"settings.polluted\", 1, {})"
+  },
+  {
+   "template": "outer_arrow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "known-limit",
+   "truth": "pollutes",
+   "want_guard": "sufficient",
+   "pre": "o.settings = Math;",
+   "id": "known_limit_1025_v14b",
+   "note": "v14b: arrow owner stores through captured o (known limit, issue #1025)",
+   "call": "fn({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "outer_arrow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\") || ({}).polluted === 1 || Object.polluted === 1",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "pre": "o.settings = 1;",
+   "id": "known_limit_1025_v14b_ctl",
+   "note": "control for v14b: the captured store is a plain value",
+   "call": "fn({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "outer_arrow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "known-limit",
+   "truth": "pollutes",
+   "want_guard": "sufficient",
+   "pre": "arguments[0].settings = Math;",
+   "id": "known_limit_1025_v14a",
+   "note": "v14a: arrow owner reads the enclosing arguments (known limit, issue #1025)",
+   "call": "fn({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "outer_arrow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\") || ({}).polluted === 1 || Object.polluted === 1",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "pre": "arguments[0].settings = 1;",
+   "id": "known_limit_1025_v14a_ctl",
+   "note": "control for v14a: the enclosing arguments store is a plain value",
+   "call": "fn({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "known-limit",
+   "truth": "pollutes",
+   "want_guard": "sufficient",
+   "pre": "h().settings = Math;",
+   "top": "const k = [\"argu\", \"ments\"].join(\"\"); function h() { return set[k][0]; }",
+   "id": "known_limit_1025_f2",
+   "note": "F-2: key built by join, read in a helper (known limit, issue #1025)",
+   "call": "fn({}, \"settings.polluted\", 1)"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\") || ({}).polluted === 1 || Object.polluted === 1",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "pre": "h().settings = 1;",
+   "top": "const k = [\"argu\", \"ments\"].join(\"\"); function h() { return set[k][0]; }",
+   "id": "known_limit_1025_f2_ctl",
+   "note": "control for f2: the helper result takes a plain value",
+   "call": "fn({}, \"settings.polluted\", 1)"
   }
  ],
  "existing": []

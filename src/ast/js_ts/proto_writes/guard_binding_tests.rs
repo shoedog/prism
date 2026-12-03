@@ -189,7 +189,7 @@ const SPELLING_READS: &[(&str, &str, &str)] = &[
     ("start.rs", "&& self.text(node) == \"arguments\"", "LITERAL"),
     (
         "start.rs",
-        "\"property_identifier\" => matches!(self.text(node), \"arguments\" | \"caller\"),",
+        "matches!(self.text(node), \"arguments\" | \"caller\")",
         "LITERAL",
     ),
     (

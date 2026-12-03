@@ -335,6 +335,7 @@ Writes the file cannot show (runtime mutation of built-ins, `eval`, `with`, anot
 model. A local helper that the same file calls with a shared object is outside the contract (the rule does not
 look at its callers). A start that the function chooses itself must be proved unshared by the receiver-start rule
 below.
+The caller does not alias the graded function's formals or captures: two formals given the same object, an object also reachable through a captured name, and access to the arguments object beyond the spellings the belt reads are out of model, as runtime mutation is for `Exact`. The belt (item 5) is a best-effort refusal of the listed spellings, not a closure of the class; known limits are pinned in #1025.
 
 **Two caps** (both in `classify`, `src/ast/js_ts/proto_writes/guards.rs`, applied after the guard forms are
 computed; each turns `sufficient` into `partial` with a refusal reason, and clears the reported forms):
@@ -370,8 +371,8 @@ We cover what is used, not what may be:
    (`BUILTIN_NAMES`, compared with Node by `run.mjs names`), or a form that checks the selected slot or value itself
    (own slot, identity set, private brand; `plain_steps` in `guards.rs`). The file-wide raw-text scan
    `spells_builtin_name` and its reserved-name exemption are gone.
-5. *Escape belt.* A file whose identifier, property name or key string holds a backslash is not graded `sufficient`
-   (`escaped_names`).
+5. *Escape belt.* A file whose identifier, property name, string or template string holds a backslash is not graded `sufficient`
+   (`escaped_names`, which decides every escaped spelling, a call-argument string such as `Reflect.get(set, "\x61rguments")` included).
 A binding the walk steps below (a formal, a local or a module-level
 container) is relied on for what it holds, so every occurrence of it in the file must be one the rule accounts for;
 any other occurrence makes the start not fresh. Tests: `proto_writes_start_tests` (the 719 rows of
@@ -822,7 +823,7 @@ discovery becomes an executed matrix row, with its neighbour and named requireme
 fixes the gap**. Add seeded or producer probes there when the distinction concerns reach rather than execution
 truth. Refresh changed base RED/GREEN receipts before enabling the row. In particular S2 tests same-line version
 changes, shadowed owners and stable shared RHS reads. The executed 007/037 pair is available if a later slice broadens the template cut.
-5. *Aliasing belt (round 6).* The walk reads the receiver's origins by name, and in sloppy code `arguments[i]` aliases a formal while `fn.arguments` and `fn.caller` reach another call's frame, so a store through them can write an object the walk never classified. `unshared_start` therefore refuses (`partial`) when the owner, or an arrow nested in it, reads the identifier `arguments`, when the file reads a `.arguments` or `.caller` property (also as a string subscript key), or when the owner holds a `with` statement. A gap of the same kind is already `sufficient` on main (a control run, same environment); this belt only removes it.
+5. *Aliasing belt (round 6).* The walk reads the receiver's origins by name, and in sloppy code `arguments[i]` aliases a formal while `fn.arguments` and `fn.caller` reach another call's frame, so a store through them can write an object the walk never classified. `unshared_start` therefore refuses (`partial`) when the owner, or an arrow nested in it, reads the identifier `arguments` (also as a shorthand property `{ arguments }`, and in the computed key of a nested method, which runs in the owner's scope), when the file reads a `.arguments` or `.caller` property (also as a string or template-string subscript key, or a shorthand destructuring pattern `{ arguments } = fn`), or when the owner holds a `with` statement. A gap of the same kind is already `sufficient` on main (a control run, same environment); this belt only removes it.
 Split-dependent suppression still needs a discriminating pair satisfying its actual premises.
 
 ## 12. Change log

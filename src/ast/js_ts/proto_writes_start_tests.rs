@@ -73,6 +73,17 @@ fn start_row_labels_are_consistent() {
     let rows = rows();
     assert!(rows.len() >= 100, "{} rows", rows.len());
     for row in &rows {
+        // A `known-limit` row pins a documented gap: the form pollutes in Node and is graded
+        // `sufficient` today (issue #1025). Nothing else is graded sufficient while it pollutes.
+        if row.kind == "known-limit" {
+            assert_eq!(row.truth, "pollutes", "{}: a known limit pollutes", row.id);
+            assert_eq!(
+                row.want_guard, "sufficient",
+                "{}: a known limit is graded sufficient",
+                row.id
+            );
+            continue;
+        }
         let shared = row.kind.starts_with("shared");
         assert_eq!(
             shared,
@@ -281,16 +292,18 @@ fn an_occurrence_walk_that_spends_the_budget_fails_closed() {
     assert_eq!(refusals.get("budget"), Some(&1), "{refusals:?}");
 }
 
-/// A backslash in an identifier, property name or key string is read as raw text by the proof, so
-/// a file holding one is not graded `sufficient`; a backslash elsewhere in a string is no escape
-/// of a name.
+/// A backslash in an identifier, property name, string or template string is read as raw text by
+/// the proof, so a file holding one is not graded `sufficient` (`escaped_names` decides every
+/// escaped spelling, a call-argument string included).
 #[test]
 fn an_escaped_name_in_the_file_caps_sufficient() {
     let allow = include_str!("../../../tests/proto_writes_matrix/cases/t2-073.js");
     let with = |extra: &str| format!("{extra}\n{allow}");
-    let (states, refusals) = graded(&with("const message = \"a\\n\";"));
+    let (states, refusals) = graded(&with("const message = \"a\";"));
     assert_eq!(states, [GuardState::Sufficient], "{refusals:?}");
     for extra in [
+        "const message = \"a\\n\";",
+        "const g = Reflect.get(o, \"\\x61rguments\");",
         "const o = { \"a\\u0062\": 1 };",
         "const k = o[\"a\\u0062\"];",
         "const p = o.\\u0061b;",
