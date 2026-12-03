@@ -588,3 +588,22 @@ fn element_recall_stats_on_cold_full_and_partial_hit() {
     let after = CodePropertyGraph::build_incremental(pre.call_graph, pre.dfg, &gone, &f2, None);
     same("after delete", &after, &cold2, [2, 2, 0, 0, 0, 0, 2, 0, 0]);
 }
+
+/// The shortcut that makes `Q02.clean-return` Reached on head is the parent's: with no store at all
+/// (`d` built holding `t`), the callee that returns a literal and ignores its formal is not a
+/// certified clean return (`return_flow_suppression_void_unbound_uses`), so the argument still
+/// flows to the call's result. Control for the matrix row, not a claim about the feature.
+#[test]
+fn q02_clean_return_store_free_control_is_the_parents_own_shortcut() {
+    let src = "def case():\n    t = src()\n    d = {\"a\": t, \"b\": \"\"}\n    v = take(d)\n    sink(v)\n\ndef take(value):\n    return {}\n";
+    let b = build(&[("case.py", src)]);
+    assert!(
+        element(b.cpg()).is_empty(),
+        "control: no element edge without a store"
+    );
+    assert_eq!(
+        reach(&b, "case.py", 2, 5).0,
+        "Reached",
+        "control: the parent's own caller shortcut reaches the sink (a known false verdict, not the feature's)"
+    );
+}
