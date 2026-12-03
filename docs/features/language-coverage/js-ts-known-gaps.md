@@ -305,15 +305,19 @@ in slice S1b (`none`/`partial`/`sufficient`, a closed list of 12 forms; see
 CLAUDE.md). Recursive descent and review-taint matching are later slices.
 Known limits of guard states:
 
-- `header_scratch` and `deny_names` credit a two-level write as `sufficient`
-  under DESIGN's single-selection argument even when a reserved-adjacent name
-  such as `toString`, `valueOf` or `constructor` selects a shared builtin
-  (`out[name] || {}` with `constructor` installs `Object`, so the next level
-  writes `Object.keys`). No prototype object itself is written. Owner to
-  confirm that `sufficient` means "no write to a prototype object".
-- `shared_receiver` recognises only the obvious `Object`/`Function`/
-  `Array.prototype` spellings (and `globalThis.` forms). `x.constructor.prototype`,
-  `Object.getPrototypeOf(x)` and `x.__proto__` receivers are not recognised.
+- `sufficient` means no write can reach a shared built-in object from an ordinary
+  root (DESIGN 5.2.1). `deny_names` and `header_scratch` are capped at `partial`
+  (`classify` in `guards.rs`), and a receiver start that is not on the positive fresh
+  list of `guards/start.rs` is `partial`. Known limits: the rule withholds
+  `sufficient` from a fresh start it cannot classify, and from a guarded walk in a file
+  that spells a built-in member name as a literal (`length`, `keys`); the start walk
+  matches the guard's selected step by text; a store into a local literal through an
+  alias or call argument, and a primitive slot in a chain longer than its syntactic
+  steps, are not followed. A caller that passes a shared object as the root is outside
+  the grade.
+- The receiver-start rule recognises its fresh list only; the former limit that
+  `x.constructor.prototype`, `Object.getPrototypeOf(x)` and `x.__proto__` starts were
+  "not recognised" is closed by it (they are not fresh).
 - Helper deny functions (`denial_helper`) credit any strict string comparison
   of the parameter, regardless of polarity or literal; they reach `partial` only.
 - The native-write inventory (`reflection()`) treats `Object.assign`,

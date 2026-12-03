@@ -173,7 +173,10 @@ fn an_unproved_start_caps_sufficient_and_a_fresh_start_does_not() {
     let (states, refusals) = graded(allow);
     assert_eq!(states, [GuardState::Sufficient]);
     assert!(!refusals.contains_key("unproved_start"));
-    let shared = allow.replace("let cursor = root;", "let cursor = Object.getPrototypeOf({});");
+    let shared = allow.replace(
+        "let cursor = root;",
+        "let cursor = Object.getPrototypeOf({});",
+    );
     assert_ne!(shared, allow);
     let (states, refusals) = graded(&shared);
     assert_eq!(states, [GuardState::Partial]);
