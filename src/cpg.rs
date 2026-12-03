@@ -188,6 +188,8 @@ mod walk_proofs_slot_fold3_tests;
 #[cfg(test)]
 mod walk_proofs_slot_fold3b_tests;
 #[cfg(test)]
+mod walk_proofs_slot_fold4_tests;
+#[cfg(test)]
 mod walk_proofs_slot_python_tests;
 #[cfg(test)]
 mod walk_proofs_slot_rest_tests;

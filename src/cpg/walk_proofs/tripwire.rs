@@ -43,6 +43,11 @@ pub(in crate::cpg) fn note_once_per_kind(
     first
 }
 
+/// Write `line` and a newline to `out`, ignoring any error (stub: panics until fold 4).
+pub(in crate::cpg) fn write_best_effort(out: &mut impl std::io::Write, line: &str) {
+    writeln!(out, "{line}").unwrap();
+}
+
 fn process_seen() -> &'static Mutex<BTreeSet<String>> {
     static SEEN: OnceLock<Mutex<BTreeSet<String>>> = OnceLock::new();
     SEEN.get_or_init(Mutex::default)
