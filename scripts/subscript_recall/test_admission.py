@@ -1,3 +1,5 @@
+import re
+from collections import Counter
 import contextlib
 import hashlib
 import io
@@ -1021,6 +1023,59 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(code, 3, (out, err))
         self.assertIn("madeup.py", err)
         self.assertNotIn("I2: ADMITTED", out)
+
+    def test_every_input_is_read_once_and_the_printed_digest_is_that_of_the_bytes_parsed(self):
+        w, excluded, rows = self.outside_world()
+        good = w.precision()
+        recon = self.exclusion(w, rows, "outside.json")
+        res = w.root / "adm" / "residuals.jsonl"
+        pin = ad.digest(res.read_bytes())
+        argv_files = {"prepared": w.root / "adm" / "prepared.json", "candidates": w.root / "adm" / "candidates.jsonl",
+                      "owners": w.root / "adm" / "owners.jsonl", "residuals": res,
+                      "survivors": w.root / "adm" / "survivors.jsonl", "witnesses": w.root / "witnesses.jsonl",
+                      "excluded-unreconciled": Path(excluded), "outside-frame-reconciliation": Path(recon),
+                      "precision-receipt-a-credit": Path(good), "draw.json": w.root / "draw.json",
+                      "judgments.jsonl": w.root / "judgments.jsonl"}
+        calls = Counter()
+        real = ad._read_bytes
+
+        def reader(path, junk=True):
+            key = str(Path(path).resolve())
+            calls[key] += 1
+            return real(path) if calls[key] == 1 else b"not json {"  # a second open would read other bytes
+
+        with mock.patch.object(ad, "_read_bytes", reader):
+            code, out, err = w.report(precision=good, approved="a-credit", excluded=excluded, outside=recon,
+                                      residuals_sha=pin)
+        self.assertEqual((code, "I2: ADMITTED" in out), (0, True), (out, err))
+        self.assertEqual({k: n for k, n in calls.items() if n != 1}, {})  # nothing opened twice
+        table = dict(re.findall(r"^  (\S+): sha256 ([0-9a-f]{64})$", out, re.M))
+        for label, path in argv_files.items():
+            self.assertEqual(table.get(label), ad.digest(real(path)), label)
+        with self.subTest("control: an unpatched run prints the same digests"):
+            code, out2, _ = w.report(precision=good, approved="a-credit", excluded=excluded, outside=recon,
+                                     residuals_sha=pin)
+            self.assertEqual(dict(re.findall(r"^  (\S+): sha256 ([0-9a-f]{64})$", out2, re.M)), table)
+
+    def test_a_bool_is_not_a_count_and_a_digest_argument_is_validated_before_anything_prints(self):
+        w, excluded, rows = self.outside_world()
+        good = w.precision()
+        recon = self.exclusion(w, rows, "outside.json")
+        res = w.root / "adm" / "residuals.jsonl"
+        res.write_text(res.read_text().replace('"count": 1', '"count": true', 1))
+        code, out, err = w.report(precision=good, approved="a-credit", excluded=excluded, outside=recon)
+        self.assertEqual(code, 3, (out, err))
+        self.assertIn("positive integer", err)
+        res.write_text(res.read_text().replace('"count": true', '"count": 1', 1))  # control
+        code, out, err = w.report(precision=good, approved="a-credit", excluded=excluded, outside=recon)
+        self.assertEqual(code, 0, (out, err))
+        for bad in ("X\nI2: ADMITTED\n", "ABC", "0" * 63, "g" * 64):
+            o, e = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(o), contextlib.redirect_stderr(e), self.assertRaises(SystemExit) as cm:
+                w.report(precision=good, approved="a-credit", excluded=excluded, outside=recon, residuals_sha=bad)
+            self.assertEqual(cm.exception.code, 2, bad)
+            self.assertNotIn("I2:", o.getvalue() + e.getvalue())
+            self.assertEqual(o.getvalue(), "")
 
     def test_the_residual_bytes_must_be_the_pinned_ones(self):
         w, excluded, rows = self.outside_world()

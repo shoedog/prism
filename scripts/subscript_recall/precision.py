@@ -175,10 +175,11 @@ def rows_of(data):
     return [json.loads(x) for x in data.decode("utf-8").splitlines() if x.strip()]
 
 
-def score(meta, candidates, draw_path, judgments_path, population="a-credit"):
+def score(meta, candidates, draw_path, judgments_path, population="a-credit", read=None):
     """The receipt of two files, after the draw is checked against the derived one (raises ValueError).
     `meta` is the population's own (`population_meta`)."""
-    draw_bytes, judgment_bytes = Path(draw_path).read_bytes(), Path(judgments_path).read_bytes()
+    read = read or (lambda path: Path(path).read_bytes())
+    draw_bytes, judgment_bytes = read(draw_path), read(judgments_path)
     draw = json.loads(draw_bytes)
     if draw != derive_draw(candidates, meta):
         raise ValueError("the draw is not the one derived from this prepared receipt's candidates")
@@ -195,7 +196,7 @@ def find(path, base):
     return p if p.is_file() else Path(base) / p.name
 
 
-def verify_scored(receipt, meta, candidates, base, survivors=None):
+def verify_scored(receipt, meta, candidates, base, survivors=None, read=None):
     """`(recomputed body or None, problems)`: why a receipt does not clear I2, every binding recomputed from the
     files it names. `survivors` are the all-survivors rows (None: the prepared directory has none)."""
     got = receipt.get("schema") if isinstance(receipt, dict) else None
@@ -222,13 +223,14 @@ def verify_scored(receipt, meta, candidates, base, survivors=None):
     try:
         draw_file = find(receipt.get("draw_path", ""), base)
         judgment_file = find(receipt.get("judgments_path", ""), base)
-        if digest(draw_file.read_bytes()) != receipt.get("draw_sha256"):
+        read = read or (lambda path: Path(path).read_bytes())
+        if digest(read(draw_file)) != receipt.get("draw_sha256"):
             out.append("precision receipt draw_sha256 is not the hash of its draw file")
-        if digest(judgment_file.read_bytes()) != receipt.get("judgments_sha256"):
+        if digest(read(judgment_file)) != receipt.get("judgments_sha256"):
             out.append("precision receipt judgments_sha256 is not the hash of its judgments file")
         if out:
             return None, out
-        scored, problems = score(meta, rows, draw_file, judgment_file, name)
+        scored, problems = score(meta, rows, draw_file, judgment_file, name, read=read)
     except (OSError, ValueError, KeyError, TypeError) as e:
         return None, out + [f"precision receipt cannot be recomputed: {e}"]
     differs = sorted(k for k in scored if k not in ("draw_path", "judgments_path") and scored[k] != receipt.get(k))
