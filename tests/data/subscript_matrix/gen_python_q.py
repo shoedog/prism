@@ -96,7 +96,9 @@ def python_q():
 
     simple("Q01.argument", initial='d = {}; k = "a"', write="«w:d[k]» = t")
     simple("Q01.integer", initial="d = [None]", write="«w:d[0]» = t")
-    simple("Q01.keyword", read="take(value=«r:d»)\n", helper="def take(value):\n    sink(«s:value»)")
+    simple("Q01.keyword", read="take(value=«r:d»)\n", helper="def take(value):\n    sink(«s:value»)",
+           verdict="NotReached",
+           loss="a keyword argument is not bound to its formal: the plain control without a store is NotReached too")
     simple("Q01.fstring", initial='d = {}; k = "a"', write='«w:d[f"slot-{k}"]» = t')
     simple("Q01.key-effect", write='«w:d[(key := "a")]» = t')
     simple("Q01.assignment", read="e = «r:d»\nsink(«s:e»)", role="assignment_rhs")
@@ -120,7 +122,8 @@ def python_q():
              loss="first formal does not flow to the sink")
     simple("Q02.clean-return", read="v = take(«r:d»)\nsink(«s:v»)", role="argument",
            helper="def take(value):\n    return {}",
-           present=False, verdict="NotReached", loss="clean return suppresses caller shortcut")
+           present=False, verdict="Reached",
+           loss="the callee's dict-literal return is not a certified clean return: the plain control without a store is Reached too")
     simple("Q02.alternate-exact",
            "a1 = t", "a2 = a1", "a3 = a2", "a4 = a3", "a5 = a4",
            read="copy = «r:d»\njoined = (copy, a5)\nsink(«s:joined»)", role="assignment_rhs",
