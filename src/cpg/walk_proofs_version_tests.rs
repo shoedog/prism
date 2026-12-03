@@ -156,51 +156,69 @@ fn a_same_line_redefinition_is_not_proved() {
     );
     let from = occurrence(&case.cpg, source.find("g(t)").unwrap() + 2, VarAccess::Use);
     let (verdict, labels) = verdict(&case, from, root);
-    // Whatever label the producer gives, only an all-Exact set proves.
-    assert_eq!(
-        verdict == PROVED,
-        !labels.is_empty() && labels.iter().all(|l| *l == FlowConfidence::Exact),
-        "{labels:?}"
-    );
+    // The redefinition is on the root's own line: the walk reaches the read through no DataFlow
+    // edge from the root (the pair is pruned), so there is nothing to prove from.
+    assert_eq!(labels, []);
+    assert_eq!(verdict, Verdict::Unknown("incoming_not_dataflow"));
 }
 
 #[test]
-fn an_owner_without_a_cfg_gives_no_exact_label() {
-    // One statement, no CFG edges: the label cannot be Exact, so the rule cannot prove.
+fn a_one_statement_owner_is_labelled_same_line_and_not_proved() {
+    // One statement, no CFG edges: the label is `SameLine` (a change in the label code is a DFG
+    // change and turns this row red), so the rule cannot prove.
     let source = "function g(p) { sink(p); }\nfunction f(t) { g(t); }\n";
     let case = Case::js(source);
     let root = occurrence(&case.cpg, source.find("f(t)").unwrap() + 2, VarAccess::Def);
     let from = occurrence(&case.cpg, source.find("g(t)").unwrap() + 2, VarAccess::Use);
     let (verdict, labels) = verdict(&case, from, root);
-    assert_eq!(
-        verdict == PROVED,
-        !labels.is_empty() && labels.iter().all(|l| *l == FlowConfidence::Exact),
-        "{labels:?}"
-    );
+    assert_eq!(labels, [FlowConfidence::NameOnly(FlowDoubt::SameLine)]);
+    assert_eq!(verdict, Verdict::Unknown("incoming_same_line"));
 }
 
 /// The inputs of review rounds 1 to 3 of the lexical kill certificate. Each is now the label
-/// code's question: the row records what the label gives, and a proved verdict where the review
-/// showed the read is not the single version is a finding about the DFG label.
+/// code's question, and each row pins the label printed for it: a change here is a change of the
+/// DFG label, not of rule (v), and the PR body quotes these values.
 #[test]
-fn review_inputs_get_whatever_the_label_gives() {
-    let cases: [(&str, &str); 6] = [
-        ("t += '!';", "compound"),
-        ("flag && (t = 'fixed');", "short_circuit"),
+fn review_inputs_get_the_label_pinned_per_row() {
+    use FlowConfidence::{Exact, NameOnly};
+    let killed = [NameOnly(FlowDoubt::Killed { kill_line: 4 })];
+    let cases: [(&str, &str, Vec<FlowConfidence>, Verdict); 6] = [
+        ("t += '!';", "compound", vec![Exact], PROVED),
+        (
+            "flag && (t = 'fixed');",
+            "short_circuit",
+            killed.to_vec(),
+            Verdict::Unknown("incoming_killed"),
+        ),
         (
             "const saved = t; const restore = () => { t = saved; }; t = 'fixed'; restore();",
             "closure",
+            vec![NameOnly(FlowDoubt::CfgIncomplete)],
+            Verdict::Unknown("incoming_cfg_incomplete"),
         ),
-        ("(t) = 'fixed';", "parenthesised"),
-        ("t = 'fixed';", "plain_kill"),
-        ("if (flag) { t = 'fixed'; }", "conditional"),
+        (
+            "(t) = 'fixed';",
+            "parenthesised",
+            killed.to_vec(),
+            Verdict::Unknown("incoming_killed"),
+        ),
+        (
+            "t = 'fixed';",
+            "plain_kill",
+            vec![],
+            Verdict::Unknown("no_incoming_edge"),
+        ),
+        (
+            "if (flag) { t = 'fixed'; }",
+            "conditional",
+            killed.to_vec(),
+            Verdict::Unknown("incoming_killed"),
+        ),
     ];
-    for (middle, name) in cases {
+    for (middle, name, expected_labels, expected) in cases {
         let (case, from, root) = js_case(middle, "g(t);");
         let (verdict, labels) = verdict(&case, from, root);
-        let all_exact = !labels.is_empty() && labels.iter().all(|l| *l == FlowConfidence::Exact);
-        assert_eq!(verdict == PROVED, all_exact, "{name}: {labels:?}");
-        println!("review-row {name}: labels={labels:?} verdict={verdict:?}");
+        assert_eq!((labels, verdict), (expected_labels, expected), "{name}");
     }
 }
 
@@ -211,9 +229,10 @@ fn a_go_input_is_judged_by_its_label_too() {
     let root = occurrence(&case.cpg, source.find("t := ").unwrap(), VarAccess::Def);
     let from = occurrence(&case.cpg, source.find("g(t)").unwrap() + 2, VarAccess::Use);
     let (verdict, labels) = verdict(&case, from, root);
-    let all_exact = !labels.is_empty() && labels.iter().all(|l| *l == FlowConfidence::Exact);
-    assert_eq!(verdict == PROVED, all_exact, "{labels:?}");
-    println!("review-row go_pointer_restore: labels={labels:?} verdict={verdict:?}");
+    // The producer prunes the restored pair (Go rule D: paths are fixed storage), so the walk
+    // takes no DataFlow edge into the read.
+    assert_eq!(labels, []);
+    assert_eq!(verdict, Verdict::Unknown("no_incoming_edge"));
 }
 
 const L07: &str = include_str!("../../tests/taint_parity/l07/a.js");

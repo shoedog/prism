@@ -364,7 +364,95 @@ fn known_limit_go_mixed_receiver_method_set_refuses() {
     );
     let mixed = source("a *A", "b *B");
     assert!(
+        reached(&mixed, None),
+        "OFF witness: the walk reaches the sink without a rule"
+    );
+    let case = Case::new(Language::Go, "go", &mixed);
+    let pool = case
+        .cpg
+        .call_graph
+        .resolve_call_site_full(case.site(mixed.find("r.Run(t)").unwrap()))
+        .resolved;
+    assert!(
+        pool.len() == 2
+            && pool
+                .iter()
+                .all(|entry| entry.confidence == ResolutionConfidence::Exact),
+        "the base resolver admits two Exact targets: {pool:?}"
+    );
+    let root = occurrence(&case.cpg, mixed.find("t := ").unwrap(), VarAccess::Def);
+    let refused = case
+        .walk(Some("iii"), root)
+        .boundary
+        .iter()
+        .filter(|hop| hop.relation == Relation::CallDescent && hop.reason == LossReason::NotExact)
+        .count();
+    assert_eq!(refused, 2, "rule iii refuses both targets (not_exact)");
+    assert!(
         !reached(&mixed, Some("iii")),
         "pinned limit: pointer Run with value Stop refuses"
     );
+}
+
+/// Rule iii looks the formal's interface up among package-level declarations only. A type of the
+/// same name declared inside another function's block cannot be what `use(r Runner)` names.
+/// Beside the unmodified d01 control and an OFF-walk witness.
+#[test]
+fn go_block_local_homonym_type_does_not_defeat_dispatch() {
+    let noisy = format!("{D01}\nfunc noise() {{\n\ttype Runner int\n\tvar _ Runner\n}}\n");
+    let reached = |src: &str, arm: Option<&str>| {
+        let case = Case::new(Language::Go, "go", src);
+        let root = occurrence(&case.cpg, src.find("t := ").unwrap(), VarAccess::Def);
+        let sink = occurrence(
+            &case.cpg,
+            src.find("Command(c)").unwrap() + 8,
+            VarAccess::Use,
+        );
+        case.walk(arm, root).frontier_by_root[&root].contains(&sink)
+    };
+    let pool = {
+        let case = Case::new(Language::Go, "go", &noisy);
+        let site = case.site(noisy.find("r.Run(t)").unwrap());
+        let pool = case.cpg.call_graph.resolve_call_site_full(site).resolved;
+        (
+            pool.len(),
+            pool.iter()
+                .all(|entry| entry.confidence == ResolutionConfidence::Exact),
+        )
+    };
+    assert_eq!(
+        pool,
+        (2, true),
+        "the base resolver still admits two Exact targets"
+    );
+    assert!(reached(&noisy, None), "OFF walk witness");
+    assert!(reached(D01, Some("iii")), "unmodified control descends");
+    assert!(
+        reached(&noisy, Some("iii")),
+        "block-local homonym must not refuse"
+    );
+}
+
+/// The restriction still refuses an interface that is not the formal's own: the formal is typed
+/// by another package's `sub.Runner` while this file declares a package-level `Runner` of the
+/// same method set. The resolver builds no pool for such a formal (measured: empty), so the
+/// proof is asked directly with the two-target Exact pool of the unmodified d01 shape (the edit
+/// keeps every line, so the pool's method ranges still name the same methods).
+#[test]
+fn go_homonym_interface_of_another_package_still_refuses() {
+    let other = D01.replace("use(r Runner)", "use(r sub.Runner)");
+    assert_ne!(other, D01);
+    let control = Case::new(Language::Go, "go", D01);
+    let site = control.site(D01.find("r.Run(t)").unwrap());
+    let pool = control.cpg.call_graph.resolve_call_site_full(site).resolved;
+    assert_eq!(pool.len(), 2);
+    let ask = |src: &str| {
+        let case = Case::new(Language::Go, "go", src);
+        let parsed = &case.files["a.go"];
+        let at = src.find("r.Run(t)").unwrap();
+        let call = super::walk_proofs::syntax::call_at(parsed, (at, at + 8)).unwrap();
+        super::walk_proofs::dispatch::go_interface_dispatch(parsed, "a.go", call, &pool)
+    };
+    assert!(ask(D01), "control: the file's own Runner is certified");
+    assert!(!ask(&other), "another package's Runner is not");
 }

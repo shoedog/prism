@@ -1,7 +1,9 @@
-//! Rule (v), value version: the value a walk carries into a call actual is a single version of
-//! the root's value. The rule proves nothing of its own. It consumes the label the product's
-//! reaching-definition analysis put on the DataFlow edge the walk followed into the read, and
-//! answers `VersionProved` only for an `Exact` label; every other label, relation or absence is
+//! Rule (v), value version: the read a walk carries into a call actual holds the version of its
+//! variable that the incoming def reaches. The rule proves nothing of its own. It consumes the
+//! label the product's reaching-definition analysis put on the DataFlow edge the walk followed
+//! into the read (the LAST edge only: earlier edges of the chain back to the root are not
+//! consulted, so the proof is relative to the parent def, not to the root), and answers
+//! `VersionProved` only for an `Exact` label; every other label, relation or absence is
 //! `Unknown`. It never refuses (a refusal would be a kill verdict of its own).
 
 use petgraph::graph::NodeIndex;

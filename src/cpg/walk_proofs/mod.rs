@@ -6,7 +6,7 @@
 //!
 //! Nothing here runs unless a real rule or compare mode is switched on.
 
-mod dispatch;
+pub(super) mod dispatch;
 mod emission;
 mod formals;
 mod occurrence;

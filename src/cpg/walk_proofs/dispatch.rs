@@ -210,13 +210,14 @@ fn receiver_type<'a>(parsed: &'a ParsedFile, method: Node<'a>) -> Option<&'a str
     txt(parsed, field(Some(declaration), &["type"]))
 }
 
-/// Every `type_spec` and `method_declaration` of the file.
+/// Every package-level `type_spec` and every `method_declaration` of the file. A type declared
+/// inside a function body cannot be named by a formal's type, so it is never a candidate.
 fn declarations(parsed: &ParsedFile) -> (Vec<Node<'_>>, Vec<Node<'_>>) {
     let (mut types, mut methods) = (Vec::new(), Vec::new());
     let mut stack = vec![parsed.tree.root_node()];
     while let Some(node) = stack.pop() {
         match node.kind() {
-            "type_spec" => types.push(node),
+            "type_spec" if is_package_level(node) => types.push(node),
             "method_declaration" => methods.push(node),
             _ => {}
         }
@@ -225,10 +226,17 @@ fn declarations(parsed: &ParsedFile) -> (Vec<Node<'_>>, Vec<Node<'_>>) {
     (types, methods)
 }
 
+/// A `type_spec` whose `type_declaration` is a direct child of the source file.
+fn is_package_level(spec: Node<'_>) -> bool {
+    spec.parent()
+        .and_then(|declaration| declaration.parent())
+        .is_some_and(|top| top.kind() == "source_file")
+}
+
 /// Go: the receiver is a parameter of the caller typed as an interface declared in this file, and
 /// every pool target is a method of that name and signature whose declaring receiver type
 /// implements every method of the interface (the whole method set, by name and signature).
-fn go_interface_dispatch(
+pub(in crate::cpg) fn go_interface_dispatch(
     parsed: &ParsedFile,
     file: &str,
     call: Node<'_>,
