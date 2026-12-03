@@ -16,6 +16,7 @@ mod natives;
 mod own;
 mod receiver;
 mod sequences;
+mod start;
 use bindings::Bindings;
 pub(super) use natives::NativeWrites;
 
@@ -93,6 +94,47 @@ pub(super) fn classify<'a>(
     if state == GuardState::None && !proof.exhausted {
         proof.report_misplaced_checks(input);
     }
+    if state == GuardState::Sufficient {
+        for (form, reason) in [
+            (GuardForm::DenyNames, "deny_list_builtin"),
+            (GuardForm::HeaderScratch, "header_scratch_builtin"),
+        ] {
+            if forms.contains(&form) {
+                proof.refuse(input.target, reason);
+                state = GuardState::Partial;
+            }
+        }
+        if state == GuardState::Sufficient && !proof.unshared_start(input) {
+            proof.refuse(input.target, "unproved_start");
+            state = GuardState::Partial;
+        }
+        if state != GuardState::Sufficient {
+            forms.clear();
+        }
+    }
+    // PP-DIAG-BEGIN
+    if let Ok(path) = std::env::var("PP_START_TRACE") {
+        use std::io::Write;
+        let leaves = proof.start_leaves(input);
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            for leaf in leaves {
+                let _ = writeln!(
+                    f,
+                    "{}\t{}:{}\t{:?}\t{}",
+                    leaf.form,
+                    file.path,
+                    input.target.start_position().row + 1,
+                    state,
+                    leaf.fresh
+                );
+            }
+        }
+    }
+    // PP-DIAG-END
     let (state, forms) = if proof.exhausted {
         proof.refuse(input.target, "budget");
         (GuardState::None, Vec::new())
