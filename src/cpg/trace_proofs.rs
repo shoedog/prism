@@ -142,7 +142,7 @@ impl Rule {
 
     /// Whether the walk computes this rule's proof itself (`PRISM_TAINT_WALK_PROOFS_REAL`).
     fn implemented(self) -> bool {
-        matches!(self, Rule::I | Rule::Ii)
+        matches!(self, Rule::I | Rule::Ii | Rule::Iii | Rule::V)
     }
 
     pub(super) fn name(self) -> &'static str {
@@ -552,8 +552,9 @@ impl WalkProofs {
                 if rule.relation() != relation {
                     continue;
                 }
-                match walk_proofs::prove(rule, cpg, ctx, relation, from, to) {
+                match walk_proofs::prove_for_root(rule, cpg, ctx, relation, (from, to, root)) {
                     Verdict::Proved(_) => {}
+                    Verdict::VersionProved(_) => {}
                     Verdict::Refused(reason, _) => return Some(reason),
                     Verdict::Unknown(_) if self.real.unknown => {
                         return Some(LossReason::NoMatchingSite)
@@ -601,7 +602,13 @@ impl WalkProofs {
             cpg.trace_key(root)
         );
         for rule in Rule::ALL.into_iter().filter(|rule| rule.implemented()) {
-            let verdict = walk_proofs::prove(rule, cpg, ctx, Relation::CallDescent, from, to);
+            let verdict = walk_proofs::prove_for_root(
+                rule,
+                cpg,
+                ctx,
+                Relation::CallDescent,
+                (from, to, root),
+            );
             let (kind, reason, family) = verdict.describe();
             // A diagnostic only: it has no bearing on the walk, including when stderr is closed.
             let _ = writeln!(
