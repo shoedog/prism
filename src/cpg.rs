@@ -160,6 +160,8 @@ mod walk_proofs;
 #[cfg(test)]
 mod walk_proofs_cover2_tests;
 #[cfg(test)]
+mod walk_proofs_cover3_tests;
+#[cfg(test)]
 mod walk_proofs_cover_tests;
 #[cfg(test)]
 mod walk_proofs_dispatch_tests;

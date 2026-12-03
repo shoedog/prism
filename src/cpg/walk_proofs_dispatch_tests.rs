@@ -44,7 +44,7 @@ impl Case {
         })
     }
 
-    fn site(&self, start: usize) -> &CallSite {
+    pub(super) fn site(&self, start: usize) -> &CallSite {
         self.cpg
             .call_graph
             .calls
@@ -54,7 +54,12 @@ impl Case {
             .unwrap()
     }
 
-    fn cert(&self, site: &CallSite, actual: (usize, usize), target: NodeIndex) -> SiteCert {
+    pub(super) fn cert(
+        &self,
+        site: &CallSite,
+        actual: (usize, usize),
+        target: NodeIndex,
+    ) -> SiteCert {
         SiteCert {
             file: site.caller.file.clone(),
             caller: (
