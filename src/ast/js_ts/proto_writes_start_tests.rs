@@ -1,7 +1,8 @@
 //! Reading B of `sufficient`: no write can reach a shared built-in object from an ordinary
 //! root. `tests/proto_writes_matrix/starts/rows.jsonl` holds one row per receiver start or step
-//! form, each with a Node run (`starts/run.mjs check`) that decides whether the write lands on
-//! a shared built-in. Forms that do are never `sufficient`; the controls keep their grade.
+//! form, each labelled by a Node run (`node run.mjs gen && node run.mjs check` in `starts/`, run
+//! by hand: it is not part of `cargo test` or CI) that decides whether the write lands on a
+//! shared built-in. Forms that do are never `sufficient`; the controls keep their grade.
 use super::proto_writes::GuardState;
 use crate::{ast::ParsedFile, languages::Language};
 use serde::Deserialize;
@@ -40,7 +41,12 @@ fn state(name: &str) -> GuardState {
 
 fn grade(row: &Row) -> Vec<GuardState> {
     let source = std::fs::read_to_string(format!("{STARTS}/{}", row.file)).unwrap();
-    let file = ParsedFile::parse(&row.file, &source, Language::JavaScript).unwrap();
+    let language = match row.file.rsplit('.').next() {
+        Some("ts") => Language::TypeScript,
+        Some("tsx") => Language::Tsx,
+        _ => Language::JavaScript,
+    };
+    let file = ParsedFile::parse(&row.file, &source, language).unwrap();
     file.js_ts_proto_writes()
         .iter()
         .filter(|fact| fact.line == row.write_line)
@@ -49,7 +55,7 @@ fn grade(row: &Row) -> Vec<GuardState> {
 }
 
 #[test]
-fn start_rows_are_consistent_with_their_node_runs() {
+fn start_row_labels_are_consistent() {
     let rows = rows();
     assert!(rows.len() >= 100, "{} rows", rows.len());
     for row in &rows {

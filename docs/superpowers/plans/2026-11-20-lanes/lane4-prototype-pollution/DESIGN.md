@@ -279,7 +279,8 @@ values have unknown identity. Both `g24` and `g25` therefore have a partial guar
 Filling a missing slot covers only that branch. In `t3-039` an own slot of a null table visibly holds a
 shared object. In `t3-040` the ordinary table's presence test admits inherited children. Both require
 `nested_keys`, guard `none`, and a warning. The independent identity/brand tests in `t2-118/153` establish
-the actual receiver. The 14 sufficient rows are the witnesses in the table above.
+the actual receiver. The 14 sufficient rows (13 graded: g01 has no fact; 10 after the caps of 5.2.1) are the
+witnesses in the table above.
 
 A guard form without an executed safe witness **meeting its premises** stays at most partial. This includes the
 current split-only deny-lists, deny-list helpers, switch, regexp checks, filtered/mapped segments and
@@ -326,8 +327,11 @@ the function), or anything under runtime mutation of built-ins, which is out of 
 `partial` grade makes no claim and keeps the warning.
 
 **Input contract.** The grade holds for the fact's own function, with a root that the function does not
-choose (a formal parameter), receives no shared object from its caller and is not rebound before the walk. A start
-that the function chooses itself must be proved unshared by the receiver-start rule below.
+choose (a formal parameter without a default). The root is a plain-data graph (objects, arrays, strings, numbers,
+booleans, null) that holds no shared object. The function does not rebind the root or store into it, or into a
+container the walk reads, except by stores the receiver-start rule walks. A local helper that the same file calls
+with a shared object is outside the contract (the rule does not look at its callers). A start that the function
+chooses itself must be proved unshared by the receiver-start rule below.
 
 **Two caps** (both in `classify`, `src/ast/js_ts/proto_writes/guards.rs`, applied after the guard forms are
 computed; each turns `sufficient` into `partial` with a refusal reason, and clears the reported forms):
@@ -338,20 +342,30 @@ computed; each turns `sufficient` into `partial` with a refusal reason, and clea
    and by the matrix rows g26, t2-048 and g28, which move to `partial` (`tests/proto_writes_matrix/rows.jsonl`).
 2. A `sufficient` result whose receiver start is not proved unshared is `partial` (refusal `unproved_start`).
 
-**Receiver-start rule** (`src/ast/js_ts/proto_writes/guards/start.rs`, `Proof::unshared_start`). Positive: every
-origin of the receiver must be on the rule's fresh list, and a form that is not on it is not `sufficient`. The
-forms, the built-in names a step may not use (`BUILTIN_NAMES`, compared with Node by
-`tests/proto_writes_matrix/starts/run.mjs names`) and the native allocation calls are defined in that file and
-are not repeated here. Every enumerated start form is a generated row in `tests/proto_writes_matrix/starts/`
-(`forms.json`, truth by a Node run through `run.mjs check`) and is graded by
+**Receiver-start rule** (`src/ast/js_ts/proto_writes/guards/start.rs`, `Proof::unshared_start`, and the occurrence
+rule in `guards/start_uses.rs`). Positive: every origin of the receiver must be on the rule's fresh list, and a form
+that is not on it is not `sufficient`. A binding the walk steps below (a formal, a local or a module-level
+container) is relied on for what it holds, so every occurrence of it in the file must be one the rule accounts for;
+any other occurrence makes the start not fresh. The forms, the built-in names a step may not use (`BUILTIN_NAMES`,
+compared with Node by `tests/proto_writes_matrix/starts/run.mjs names`), the native allocation calls and the
+accounted occurrences are defined in those two files and are not repeated here. Every enumerated start form inside
+the input contract and the template walk shapes is a generated row in `tests/proto_writes_matrix/starts/`
+(`forms.json`; two templates, a walk with a loop and one selection with none) and is graded by
 `proto_writes_start_tests::receiver_start_forms_are_graded_by_what_they_reach`: a form that reaches a shared
-built-in is never `sufficient`, a fresh control keeps its grade. The enumeration record is
-`~/prism-evidence/pp/pb/enum/` (owner-side evidence, not in the repository).
+built-in is never `sufficient`, a fresh control keeps its grade. The forms outside the contract or the template
+shapes are listed in the not-expressed records of the enumeration, `~/prism-evidence/pp/pb/enum/` (owner-side
+evidence, not in the repository). The truth of each row is a Node run, `node run.mjs gen && node run.mjs check` in
+that directory; it is run by hand and is not part of `cargo test` or CI. `cargo test` checks the grades and, by
+`proto_writes_start_tests::start_row_labels_are_consistent`, that the labels of the rows agree with each other.
 
 **Limits.** The rule is positive, so a start it cannot classify costs recall (a `partial` where `sufficient`
 could be argued), never a silence. A fresh start that the rule refuses is a pinned conservative row, not a defect.
-The matrix has 13 `sufficient` rows today and 10 after the caps; the five pinned repositories have no fact above
-`none`, so the caps change no measured fact there.
+The matrix has 13 graded `sufficient` rows today and 10 after the caps (`rows.jsonl` labels 14 and 11; g01 has no
+fact); the five pinned repositories have no fact above `none`, so the caps change no measured fact there. A function
+whose name guard is a deny-list stops the guard search at that form, so the finite, own-slot and receiver guards are
+not tried and the result is `partial` even where one of them would have been `sufficient` (a recall cost, not
+changed). The occurrence rule refuses a container that is handed to a helper, aliased or iterated by the same
+function; that too is recall, not a silence.
 
 ### 5.3 The sink
 

@@ -4,25 +4,36 @@
 use super::names::RESERVED;
 use super::*;
 
-/// Own property names of `Object.prototype`, `Array.prototype` and `Function.prototype`, read
-/// from Node by `tests/proto_writes_matrix/starts/run.mjs names` (`builtin_names.json`; a test
-/// compares the two). A step named like one of them can read an inherited shared built-in
-/// function from an ordinary object, array or function.
-pub(super) const BUILTIN_NAMES: [&str; 55] = [
+/// Own property names of the prototypes a value of a plain-data graph can read members from
+/// (`Object`, `Array`, `Function`, `String`, `Number`, `Boolean`, `BigInt` and `Symbol`), read
+/// from Node by `tests/proto_writes_matrix/starts/run.mjs names` (`builtin_names.json`;
+/// `guard_binding_tests::builtin_names_equal_the_node_list` compares the two). A step named
+/// like one of them can read an inherited shared built-in function from an ordinary object,
+/// array, function or primitive.
+pub(super) const BUILTIN_NAMES: [&str; 101] = [
     "__defineGetter__",
     "__defineSetter__",
     "__lookupGetter__",
     "__lookupSetter__",
     "__proto__",
+    "anchor",
     "apply",
     "arguments",
     "at",
+    "big",
     "bind",
+    "blink",
+    "bold",
     "call",
     "caller",
+    "charAt",
+    "charCodeAt",
+    "codePointAt",
     "concat",
     "constructor",
     "copyWithin",
+    "description",
+    "endsWith",
     "entries",
     "every",
     "fill",
@@ -31,35 +42,72 @@ pub(super) const BUILTIN_NAMES: [&str; 55] = [
     "findIndex",
     "findLast",
     "findLastIndex",
+    "fixed",
     "flat",
     "flatMap",
+    "fontcolor",
+    "fontsize",
     "forEach",
     "hasOwnProperty",
     "includes",
     "indexOf",
     "isPrototypeOf",
+    "isWellFormed",
+    "italics",
     "join",
     "keys",
     "lastIndexOf",
     "length",
+    "link",
+    "localeCompare",
     "map",
+    "match",
+    "matchAll",
     "name",
+    "normalize",
+    "padEnd",
+    "padStart",
     "pop",
     "propertyIsEnumerable",
     "push",
     "reduce",
     "reduceRight",
+    "repeat",
+    "replace",
+    "replaceAll",
     "reverse",
+    "search",
     "shift",
     "slice",
+    "small",
     "some",
     "sort",
     "splice",
+    "split",
+    "startsWith",
+    "strike",
+    "sub",
+    "substr",
+    "substring",
+    "sup",
+    "toExponential",
+    "toFixed",
+    "toLocaleLowerCase",
     "toLocaleString",
+    "toLocaleUpperCase",
+    "toLowerCase",
+    "toPrecision",
     "toReversed",
     "toSorted",
     "toSpliced",
     "toString",
+    "toUpperCase",
+    "toWellFormed",
+    "trim",
+    "trimEnd",
+    "trimLeft",
+    "trimRight",
+    "trimStart",
     "unshift",
     "valueOf",
     "values",
@@ -83,8 +131,23 @@ struct Leaf {
     cycle: bool,
 }
 
-/// Marks a binding whose writes are being walked, in the `seen` set.
+/// Marks a binding whose writes are being walked, in the `visits` set.
 const ACTIVE: usize = 1 << 63;
+
+/// What one receiver-start walk has seen.
+#[derive(Default)]
+pub(super) struct Seen {
+    /// `(binding, descended, ok)` of every visit; `ACTIVE` marks the ones in progress. `ok`
+    /// is part of the key: the same binding reached by a non-plain step must be judged again.
+    visits: BTreeSet<(usize, bool, bool)>,
+    /// Every binding the walk reached.
+    pub(super) visited: BTreeSet<usize>,
+    /// Bindings reached below the start, whose occurrences were classified.
+    classified: BTreeSet<usize>,
+    /// Bindings that a value read from a classified binding flows into. Each must be on the
+    /// walk, or the flow reaches a holder whose stores nothing checks.
+    pub(super) flows: BTreeSet<usize>,
+}
 
 const DEPTH: usize = 24;
 
@@ -103,7 +166,7 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
 
     fn start_leaves(&mut self, input: &GuardInput<'a>) -> Vec<Leaf> {
         let mut out = Vec::new();
-        let mut seen = BTreeSet::new();
+        let mut seen = Seen::default();
         let mut steps = Vec::new();
         self.start_walk(
             input,
@@ -115,6 +178,9 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
             &mut seen,
             &mut out,
         );
+        if seen.flows.iter().any(|flow| !seen.visited.contains(flow)) {
+            self.leaf(&mut out, false);
+        }
         out
     }
 
@@ -160,42 +226,6 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
         false
     }
 
-    /// An assignment, update or `delete` other than the classified write that stores through
-    /// a member chain rooted at `name` in the owner.
-    fn stored_into(&self, input: &GuardInput<'a>, name: &str) -> bool {
-        let mut stack = vec![input.owner];
-        while let Some(node) = stack.pop() {
-            let left = match node.kind() {
-                "assignment_expression" | "augmented_assignment_expression" => field(node, "left"),
-                "update_expression" => field(node, "argument"),
-                "unary_expression" if operator(node, self.file) == "delete" => {
-                    field(node, "argument")
-                }
-                _ => None,
-            };
-            if let Some(left) = left {
-                let mut chain = peel(left);
-                let member = matches!(chain.kind(), "member_expression" | "subscript_expression");
-                while matches!(chain.kind(), "member_expression" | "subscript_expression") {
-                    match field(chain, "object") {
-                        Some(object) => chain = peel(object),
-                        None => break,
-                    }
-                }
-                if member
-                    && identifier(chain)
-                    && self.text(chain) == name
-                    && node.id() != input.store.id()
-                    && left.id() != input.target.id()
-                {
-                    return true;
-                }
-            }
-            stack.extend(children_all(node));
-        }
-        false
-    }
-
     /// Evaluating the expression runs no user code: names, literals and strict comparisons.
     fn pure(&self, node: Node<'a>) -> bool {
         let node = peel(node);
@@ -232,7 +262,7 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
         descended: bool,
         steps: &mut Vec<Step>,
         depth: usize,
-        seen: &mut BTreeSet<(usize, bool)>,
+        seen: &mut Seen,
         out: &mut Vec<Leaf>,
     ) {
         let node = peel(node);
@@ -276,7 +306,16 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
             }
             "object" | "array" => {
                 if !descended {
-                    self.leaf(out, ok);
+                    // A write to the literal runs its own setter, or the one of a prototype
+                    // it names.
+                    let plain = children(node).all(|item| {
+                        item.kind() != "method_definition"
+                            && !(item.kind() == "pair"
+                                && field(item, "key").is_some_and(|key| {
+                                    self.static_name(key).as_deref() == Some("__proto__")
+                                }))
+                    });
+                    self.leaf(out, ok && plain);
                     return;
                 }
                 // A step below a literal reads one of its slots, or an inherited one.
@@ -362,15 +401,13 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
                 }
             }
             "new_expression" => {
-                let callee = field(node, "constructor").map_or("?", |c| self.text(c));
-                // A Proxy runs its handler's traps on every read and write.
-                let proxy = callee == "Proxy";
-                self.leaf(out, ok && !descended && !proxy);
+                let fresh = ok && !descended && self.fresh_constructor(node);
+                self.leaf(out, fresh);
             }
             "call_expression" => {
                 self.start_call(input, node, ok, descended, steps, depth, seen, out)
             }
-            "function_expression" | "arrow_function" | "generator_function" | "class" => {
+            "function_expression" | "arrow_function" | "generator_function" => {
                 self.leaf(out, ok && !descended);
             }
             // A step below a primitive reads a member of its shared prototype, unless the
@@ -400,7 +437,7 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
         descended: bool,
         steps: &mut Vec<Step>,
         depth: usize,
-        seen: &mut BTreeSet<(usize, bool)>,
+        seen: &mut Seen,
         out: &mut Vec<Leaf>,
     ) {
         let Some(path) = field(call, "function").and_then(|c| self.native_path(c)) else {
@@ -417,11 +454,32 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
             return;
         }
         let walked: &[Node<'a>] = match path.join(".").as_str() {
+            // The call returns its first argument: that argument is the origin.
+            "Object.assign" => {
+                match args.first() {
+                    Some(first) if !descended => {
+                        self.start_walk(input, *first, ok, false, steps, depth + 1, seen, out)
+                    }
+                    Some(_) => {
+                        for arg in &args {
+                            self.start_walk(input, *arg, ok, true, steps, depth + 1, seen, out);
+                        }
+                    }
+                    None => self.leaf(out, false),
+                }
+                return;
+            }
             "structuredClone" => &[],
             // A reviver can return any object.
             "JSON.parse" if args.len() == 1 => &[],
+            // A write to the new object runs a setter of its prototype chain: the prototype
+            // must be as fresh as the receiver.
+            "Object.create" if args.len() == 1 && !descended => {
+                self.start_walk(input, args[0], ok, false, steps, depth + 1, seen, out);
+                return;
+            }
             "Object.create" if args.len() == 1 => &args[..1],
-            "Object.assign" | "Object.fromEntries" | "Array.from" | "Array.of" => &args,
+            "Object.fromEntries" | "Array.from" | "Array.of" => &args,
             _ => {
                 self.leaf(out, false);
                 return;
@@ -436,8 +494,31 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
         }
     }
 
+    /// A `new` of an unshadowed, unwritten native constructor that always allocates a new
+    /// ordinary object: `Object` with no argument, or a collection, date, expression or error
+    /// whose arguments are all scalar literals. `new Object(x)` returns `x`, a user constructor
+    /// can return any object and an aliased `Proxy` forwards to its target, so none is fresh.
+    fn fresh_constructor(&mut self, construction: Node<'a>) -> bool {
+        let Some(path) = field(construction, "constructor").and_then(|c| self.native_path(c))
+        else {
+            return false;
+        };
+        let args: Vec<_> = field(construction, "arguments")
+            .map(|list| children(list).map(peel).collect())
+            .unwrap_or_default();
+        let scalar =
+            |arg: &Node<'a>| matches!(arg.kind(), "string" | "number" | "true" | "false" | "null");
+        match path.as_slice() {
+            ["Object"] => args.is_empty(),
+            ["Array" | "Map" | "Set" | "WeakMap" | "WeakSet" | "Date" | "RegExp" | "Error"] => {
+                args.iter().all(scalar)
+            }
+            _ => false,
+        }
+    }
+
     /// `["Object", "create"]` for an unshadowed, unwritten native member or global function.
-    fn native_path(&mut self, callee: Node<'a>) -> Option<Vec<&'a str>> {
+    pub(super) fn native_path(&mut self, callee: Node<'a>) -> Option<Vec<&'a str>> {
         let callee = peel(callee);
         let (root, path): (Node<'a>, Vec<&'a str>) = if identifier(callee) {
             (callee, vec![self.text(callee)])
@@ -467,10 +548,10 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
         descended: bool,
         steps: &mut Vec<Step>,
         depth: usize,
-        seen: &mut BTreeSet<(usize, bool)>,
+        seen: &mut Seen,
         out: &mut Vec<Leaf>,
     ) {
-        let name = self.text(node);
+        let name = self.bindings.canonical(self.text(node));
         let Some(read) = self.bindings.bare_read(node) else {
             self.leaf(out, false);
             return;
@@ -484,9 +565,13 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
             self.leaf(out, false);
             return;
         };
-        if !seen.insert((binding.start_byte, descended)) {
-            if seen.contains(&(binding.start_byte | ACTIVE, descended)) {
-                self.leaf(out, true);
+        seen.visited.insert(binding.start_byte);
+        if !seen.visits.insert((binding.start_byte, descended, ok)) {
+            if seen
+                .visits
+                .contains(&(binding.start_byte | ACTIVE, descended, ok))
+            {
+                self.leaf(out, ok);
                 if let Some(leaf) = out.last_mut() {
                     leaf.cycle = true;
                 }
@@ -497,21 +582,25 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
             self.leaf(out, false);
             return;
         }
-        seen.insert((binding.start_byte | ACTIVE, descended));
+        // Below the start, a slot of this binding is read: every other occurrence of it in the
+        // file must be accounted for, and each store into it is one more origin to walk.
+        if descended && seen.classified.insert(binding.start_byte) {
+            let mut stores = Vec::new();
+            if !self.uses_accounted(input, &binding, name, &writes, seen, &mut stores) {
+                self.leaf(out, false);
+            }
+            for value in stores {
+                steps.push(Step::Slot);
+                self.start_walk(input, value, ok, true, steps, depth + 1, seen, out);
+                steps.pop();
+            }
+        }
+        seen.visits
+            .insert((binding.start_byte | ACTIVE, descended, ok));
         for site in writes {
             match self.bindings.site_origin(&site) {
                 Some(Origin::Value(value)) => {
-                    // A literal or allocation held in a local, read below its start, may have
-                    // had a slot filled by an earlier store through the name.
-                    let held = matches!(
-                        peel(value).kind(),
-                        "object" | "array" | "new_expression" | "call_expression"
-                    );
-                    if descended && held && self.stored_into(input, name) {
-                        self.leaf(out, false);
-                    } else {
-                        self.start_walk(input, value, ok, descended, steps, depth + 1, seen, out)
-                    }
+                    self.start_walk(input, value, ok, descended, steps, depth + 1, seen, out)
                 }
                 Some(Origin::Unknown) | None => {
                     let form = self.formal_form(input, &site, Some(&binding));
@@ -522,7 +611,8 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
                 Some(Origin::Child(..)) => self.leaf(out, false),
             }
         }
-        seen.remove(&(binding.start_byte | ACTIVE, descended));
+        seen.visits
+            .remove(&(binding.start_byte | ACTIVE, descended, ok));
     }
 
     fn formal_form(
@@ -546,6 +636,13 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
                 && field(p, "value").is_none()
         }) {
             return "declaration:no-value".to_owned();
+        }
+        // A TypeScript formal with a default is the function's own choice of start.
+        if node.parent().is_some_and(|p| {
+            matches!(p.kind(), "required_parameter" | "optional_parameter")
+                && field(p, "value").is_some()
+        }) {
+            return "origin:default".to_owned();
         }
         let plain = identifier(node)
             && matches!(

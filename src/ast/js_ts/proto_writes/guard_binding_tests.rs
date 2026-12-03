@@ -81,8 +81,6 @@ fn proto_writes_guard_raw_binding_lookups_stay_in_adapter() {
 ///   that a step is the one the guard covers (a known limit: the same spelling bound
 ///   differently is not told apart; the covered step is also refused when the file spells a
 ///   built-in name).
-/// OVER-APPROXIMATION: a store through a same-spelled root counts as a store into the start's
-///   binding; a wrong spelling match only refuses more.
 /// NATIVE-PARTIAL: as NATIVE, but a shadowed global keeps Partial (known
 ///   limit, constructed only: see the shadow tests).
 const SPELLING_READS: &[(&str, &str, &str)] = &[
@@ -203,9 +201,9 @@ const SPELLING_READS: &[(&str, &str, &str)] = &[
         "GUARD-SELECTION",
     ),
     (
-        "start.rs",
-        "&& self.text(chain) == name",
-        "OVER-APPROXIMATION",
+        "start_uses.rs",
+        "&& self.bindings.canonical(self.text(node)) == name",
+        "BINDING",
     ),
 ];
 
@@ -325,4 +323,18 @@ fn proto_writes_guard_lookup_scan_detects_raw_calls() {
         raw_lookups(source),
         [".read(", "::read_at(", ".declaration("]
     );
+}
+
+/// The step-name set of the receiver-start rule is the union read from Node by
+/// `tests/proto_writes_matrix/starts/run.mjs names`, kept in `builtin_names.json`.
+#[test]
+fn builtin_names_equal_the_node_list() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/proto_writes_matrix/starts/builtin_names.json");
+    let node: Vec<String> = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+    let rust: Vec<&str> = super::start::BUILTIN_NAMES.to_vec();
+    assert_eq!(rust, node, "regenerate with `node run.mjs names`");
+    let mut sorted = rust.clone();
+    sorted.dedup();
+    assert_eq!(sorted.len(), rust.len(), "duplicate names");
 }

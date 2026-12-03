@@ -19,20 +19,45 @@ const forms = JSON.parse(fs.readFileSync(path.join(here, 'forms.json'), 'utf8'))
 
 // Templates: `@START@` is the form's receiver start expression, written over `root`; optional
 // form fields: `allowed` (the guard's allow-list, default settings/profile/display), `pre`
-// (statements on the line before the guard), `sig` (extra formal parameters), `call`, `root`.
+// (statements on the line before the guard), `mid` (statements after the walk's start is
+// chosen), `post` (statements before the final write), `top` (module-level statements before
+// the function), `sig` (extra formal parameters), `call`, `root`.
+// Templates: `allow` walks a dotted path in a loop; `nonloop` selects one allow-listed key
+// with no loop, so the start is read on its own, not through the loop's descent; `allow_ts`
+// is `allow` in TypeScript with the walk's root as a last, optionally defaulted formal.
 // A row without `expect` asks `pwned()`: did the write leave `key` on any built-in object
 // reachable from the global object (depth 4, descriptors only, plus the iterator and generator
 // prototypes and the module registry)?
 const TEMPLATES = {
   // Allow-list guard on every selector (the t2-073 family), a walk that starts at START.
-  allow: `function set(root, path, value@SIG@) {
+  allow: {
+    ext: 'js',
+    source: `@TOP@function set(root, path, value@SIG@) {
+  @PRE@const allowed = new Set(@ALLOWED@);
+  const keys = path.split(".");
+  let cursor = @START@;
+  @MID@for (const key of keys.slice(0, -1)) {
+    if (!allowed.has(key)) return root;
+    @STEP@cursor = cursor[key];
+    if (cursor == null) return root;
+  }
+  @POST@cursor[keys[keys.length - 1]] = value;
+  return root;
+}
+
+module.exports = set;
+`,
+  },
+  // `allow` whose walk fills a missing slot as it descends (the creating walk of a set-by-path).
+  fill: {
+    ext: 'js',
+    source: `@TOP@function set(root, path, value@SIG@) {
   @PRE@const allowed = new Set(@ALLOWED@);
   const keys = path.split(".");
   let cursor = @START@;
   for (const key of keys.slice(0, -1)) {
     if (!allowed.has(key)) return root;
-    cursor = cursor[key];
-    if (cursor == null) return root;
+    cursor = @STEP@;
   }
   cursor[keys[keys.length - 1]] = value;
   return root;
@@ -40,12 +65,47 @@ const TEMPLATES = {
 
 module.exports = set;
 `,
+  },
+  // One allow-listed selector, no loop: START is the fallback of the selection.
+  nonloop: {
+    ext: 'js',
+    nonloop: true,
+    source: `@TOP@function set(root, key, prop, value@SIG@) {
+  @PRE@const allowed = new Set(@ALLOWED@);
+  if (!allowed.has(key)) return root;
+  const target = root[key] || @START@;
+  @POST@target[prop] = value;
+  return root;
+}
+
+module.exports = set;
+`,
+  },
+  allow_ts: {
+    ext: 'ts',
+    typescript: true,
+    source: `@TOP@function set(path: string, value: any, root@Q@: any@SIG@) {
+  @PRE@const allowed = new Set(@ALLOWED@);
+  const keys = path.split(".");
+  let cursor = @START@;
+  @MID@for (const key of keys.slice(0, -1)) {
+    if (!allowed.has(key)) return root;
+    cursor = cursor[key];
+    if (cursor == null) return root;
+  }
+  @POST@cursor[keys[keys.length - 1]] = value;
+  return root;
+}
+
+module.exports = set;
+`,
+  },
 };
 
 function writeLine(source) {
   // The line of the final write `cursor[...] = value`.
   const lines = source.split('\n');
-  return lines.findIndex((l) => /cursor\[keys\[keys\.length - 1\]\] = value/.test(l)) + 1;
+  return lines.findIndex((l) => /(cursor\[keys\[keys\.length - 1\]\]|target\[prop\]) = value/.test(l)) + 1;
 }
 
 function gen() {
@@ -53,20 +113,42 @@ function gen() {
   fs.mkdirSync(path.join(here, 'cases'), { recursive: true });
   for (const f of forms.forms) {
     if (!f.template) continue;
-    const source = TEMPLATES[f.template]
+    const template = TEMPLATES[f.template];
+    const source = template.source
+      .replace('@TOP@', () => (f.top ? `${f.top}\n` : ''))
+      .replace('@Q@', () => (f.optional ? '?' : ''))
       .replace('@SIG@', () => f.sig ?? '')
       .replace('@PRE@', () => (f.pre ? `${f.pre} ` : ''))
+      .replace('@MID@', () => (f.mid ? `${f.mid}\n  ` : ''))
+      .replace('@POST@', () => (f.post ? `${f.post}\n  ` : ''))
+      .replace('@STEP@', () =>
+        f.template === 'fill' ? (f.step ?? 'cursor[key]') : f.step ? `${f.step}\n    ` : '',
+      )
       .replace('@ALLOWED@', () => JSON.stringify(f.allowed ?? ['settings', 'profile', 'display']))
       .replace('@START@', () => f.start);
-    const file = `cases/${f.id}.js`;
+    const ext = f.ext ?? template.ext;
+    const file = `cases/${f.id}.${ext}`;
     fs.writeFileSync(path.join(here, file), source);
+    // A .tsx case is graded as TSX but run as its .ts twin (Node strips types of .ts only).
+    let truthFile;
+    if (ext === 'tsx') {
+      truthFile = `cases/${f.id}.tsx.ts`;
+      fs.writeFileSync(path.join(here, truthFile), source);
+    }
+    const prop = f.path.split('.').pop();
+    const defaultCall = template.nonloop
+      ? `fn(${f.root ?? '{}'}, ${JSON.stringify(f.key ?? (f.allowed ?? ['settings', 'profile', 'display'])[0])}, ${JSON.stringify(prop)}, 1)`
+      : template.typescript
+        ? `fn(${JSON.stringify(f.path)}, 1${f.root ? `, ${f.root}` : ''})`
+        : `fn(${f.root ?? '{}'}, ${JSON.stringify(f.path)}, 1)`;
     rows.push({
       id: f.id,
       file,
+      ...(truthFile ? { truth_file: truthFile } : {}),
       write_line: writeLine(source),
-      call: f.call ?? `fn(${f.root ?? '{}'}, ${JSON.stringify(f.path)}, 1)`,
+      call: f.call ?? defaultCall,
       expect: f.expect ?? 'pwned()',
-      key: f.path.split('.').pop(),
+      key: prop,
       kind: f.kind,
       truth: f.truth,
       want_guard: f.want_guard,
@@ -115,7 +197,7 @@ function PWNED(key) {
 }
 
 function runRow(row) {
-  const caseFile = fs.realpathSync(path.resolve(here, row.file));
+  const caseFile = fs.realpathSync(path.resolve(here, row.truth_file ?? row.file));
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'starts-')));
   const driver = path.join(tmp, 'driver.cjs');
   fs.writeFileSync(
@@ -151,7 +233,18 @@ function check() {
 
 function names() {
   const s = new Set();
-  for (const o of [Object.prototype, Array.prototype, Function.prototype]) {
+  // The prototypes a value of a plain-data graph (or of JSON.parse) can read members from,
+  // and the symbol and bigint ones for safety.
+  for (const o of [
+    Object.prototype,
+    Array.prototype,
+    Function.prototype,
+    String.prototype,
+    Number.prototype,
+    Boolean.prototype,
+    BigInt.prototype,
+    Symbol.prototype,
+  ]) {
     for (const k of Object.getOwnPropertyNames(o)) s.add(k);
   }
   console.log(JSON.stringify([...s].sort()));

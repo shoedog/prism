@@ -311,10 +311,12 @@ Known limits of guard states:
   list of `guards/start.rs` is `partial`. Known limits: the rule withholds
   `sufficient` from a fresh start it cannot classify, and from a guarded walk in a file
   that spells a built-in member name as a literal (`length`, `keys`); the start walk
-  matches the guard's selected step by text; a store into a local literal through an
-  alias or call argument, and a primitive slot in a chain longer than its syntactic
-  steps, are not followed. A caller that passes a shared object as the root is outside
-  the grade.
+  matches the guard's selected step by text; a primitive slot in a chain longer than its
+  syntactic steps is not followed. A binding the walk steps below must have every
+  occurrence in the file accounted for (`guards/start_uses.rs`): a container that is
+  handed to a call, aliased, iterated or stored through by anything but a walked store
+  makes the start `partial`. A caller, or a same-file helper call, that passes a shared
+  object as the root is outside the grade.
 - The receiver-start rule recognises its fresh list only; the former limit that
   `x.constructor.prototype`, `Object.getPrototypeOf(x)` and `x.__proto__` starts were
   "not recognised" is closed by it (they are not fresh).

@@ -238,7 +238,7 @@ fn allow_set_premises() {
             edits: &[(
                 r#"    cursor = cursor[key];
     if (cursor == null)"#,
-                r#"    try { if (key !== "settings") throw root; } catch (e) {}
+                r#"    try { if (key !== "settings") throw new Error("x"); } catch (e) {}
     cursor = cursor[key];
     if (cursor == null)"#,
             )],

@@ -389,8 +389,8 @@ write-back and intrinsic-trusting key domains are deferred.
 Each fact carries a guard state (slice S1b, `src/ast/js_ts/proto_writes/guards/`): `none`
 (no recognised check on the route), `partial` (a check was recognised but does not cover
 every step or name) or `sufficient`. `sufficient` means no write can reach a shared built-in object from an ordinary root
-(DESIGN 5.2.1; the caps and the receiver-start rule are in `guards.rs` `classify` and
-`guards/start.rs`); it comes only from a closed accept-list of 12 forms, of which
+(DESIGN 5.2.1; the caps and the receiver-start rule are in `guards.rs` `classify`,
+`guards/start.rs` and the occurrence rule `guards/start_uses.rs`); it comes only from a closed accept-list of 12 forms, of which
 `deny_names` and `header_scratch` are capped at `partial` (so a `sufficient` fact never
 carries them). Reported in JSON as `guard_forms` (omitted unless sufficient): `deny_names`,
 `allow_set`, `allow_exact_path`, `allow_literal_after_lookup`, `allow_assertion`,
