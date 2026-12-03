@@ -115,8 +115,22 @@ impl<'a> PythonBindings<'a> {
         let Some(package) = source.path.strip_suffix("/__init__.py") else {
             return false;
         };
-        let child = format!("{}.{name}", package.replace('/', "."));
-        self.executed_imports_name(source, &child, &mut vec![source.path.as_str()], 0)
+        let package = package.replace('/', ".");
+        let child = format!("{package}.{name}");
+        let walk = |star_all| {
+            self.executed_imports_name(source, &child, &mut vec![source.path.as_str()], 0, star_all)
+        };
+        if !walk(true) {
+            return false;
+        }
+        // Found only through a star import's `__all__` entry: remember it for the note
+        // (#1015); the answer stays the same.
+        if !walk(false) {
+            self.star_all
+                .borrow_mut()
+                .get_or_insert((package, child.clone()));
+        }
+        true
     }
 
     /// True when `file`'s module-level imports, or those of the in-repo modules they reach
@@ -129,6 +143,7 @@ impl<'a> PythonBindings<'a> {
         child: &str,
         visited: &mut Vec<&'a str>,
         depth: usize,
+        star_all: bool,
     ) -> bool {
         if depth >= INSTALL_DEPTH {
             return self.source_module(child);
@@ -139,7 +154,7 @@ impl<'a> PythonBindings<'a> {
             .imports(root)
             .iter()
             .any(|&import| {
-                self.executed_modules(file, import)
+                self.executed_modules(file, import, star_all)
                     .into_iter()
                     .any(|module| {
                         if module == child || module.starts_with(&below) {
@@ -148,7 +163,13 @@ impl<'a> PythonBindings<'a> {
                         match self.module_file(&module) {
                             Some(next) if !visited.contains(&next.path.as_str()) => {
                                 visited.push(&next.path);
-                                self.executed_imports_name(next, child, visited, depth + 1)
+                                self.executed_imports_name(
+                                    next,
+                                    child,
+                                    visited,
+                                    depth + 1,
+                                    star_all,
+                                )
                             }
                             _ => false,
                         }
@@ -157,8 +178,9 @@ impl<'a> PythonBindings<'a> {
     }
 
     /// The modules an import statement can execute: the imported module and its parents, and
-    /// each imported member as a possible submodule.
-    fn executed_modules(&self, file: &ParsedFile, import: Node<'_>) -> Vec<String> {
+    /// each imported member as a possible submodule. With `star_all`, a star import of a
+    /// package also lists the source submodules its literal `__all__` names (#1015).
+    fn executed_modules(&self, file: &ParsedFile, import: Node<'_>, star_all: bool) -> Vec<String> {
         let mut written: Vec<String> = Vec::new();
         match import.child_by_field_name("module_name") {
             Some(from) => {
@@ -167,6 +189,9 @@ impl<'a> PythonBindings<'a> {
                         import_items(import)
                             .map(|(path, _)| format!("{module}.{}", source_path(file, path))),
                     );
+                    if star_all {
+                        written.extend(self.star_all_submodules(import, &module));
+                    }
                     written.push(module);
                 }
             }
@@ -182,6 +207,36 @@ impl<'a> PythonBindings<'a> {
             modules.push(name);
         }
         modules
+    }
+}
+
+impl PythonBindings<'_> {
+    /// The source submodules `from module import *` loads because the package's literal
+    /// `__all__` names them (nothing for a non-wildcard import, a plain module, a missing or
+    /// non-literal `__all__`, or an entry that is no source module).
+    fn star_all_submodules(&self, import: Node<'_>, module: &str) -> Vec<String> {
+        if !children(import)
+            .iter()
+            .any(|child| child.kind() == "wildcard_import")
+        {
+            return Vec::new();
+        }
+        let Some(file) = self.module_file(module) else {
+            return Vec::new();
+        };
+        let root = file.tree.root_node();
+        let [all] = self.writes[file.path.as_str()].module_sites("__all__") else {
+            return Vec::new();
+        };
+        if !direct(*all, root) {
+            return Vec::new();
+        }
+        literal_exports(file, *all)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|export| format!("{module}.{export}"))
+            .filter(|submodule| self.source_module(submodule))
+            .collect()
     }
 }
 
