@@ -120,7 +120,8 @@ function runRow(row) {
   const driver = path.join(tmp, 'driver.cjs');
   fs.writeFileSync(
     driver,
-    PWNED(row.key ?? 'polluted') +
+    `process.on('unhandledRejection', () => {});\n` +
+      PWNED(row.key ?? 'polluted') +
       `const fn = require(${JSON.stringify(caseFile)});\ntry { ${row.call}; } catch (e) {}\n` +
       `let hit = false; try { hit = Boolean(${row.expect}); } catch (e) {}\n` +
       `console.log(JSON.stringify({ hit }));\n`,

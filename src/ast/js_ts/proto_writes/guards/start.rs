@@ -196,6 +196,25 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
         false
     }
 
+    /// Evaluating the expression runs no user code: names, literals and strict comparisons.
+    fn pure(&self, node: Node<'a>) -> bool {
+        let node = peel(node);
+        match node.kind() {
+            "identifier" | "number" | "string" | "true" | "false" | "null" | "undefined" => true,
+            "unary_expression" => {
+                matches!(operator(node, self.file), "typeof" | "!" | "void")
+                    && field(node, "argument").is_some_and(|a| self.pure(a))
+            }
+            "binary_expression" => {
+                matches!(operator(node, self.file), "===" | "!==" | "&&" | "||")
+                    && ["left", "right"]
+                        .iter()
+                        .all(|side| field(node, side).is_some_and(|n| self.pure(n)))
+            }
+            _ => false,
+        }
+    }
+
     fn leaf(&self, out: &mut Vec<Leaf>, steps: &[Step], form: &str, fresh: bool) {
         let mut text = format!("{form}@@");
         for step in steps.iter().rev() {
@@ -327,6 +346,11 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
                 }
             }
             "ternary_expression" => {
+                // The condition runs before either arm, and may store into the receiver.
+                if !field(node, "condition").is_some_and(|c| self.pure(c)) {
+                    self.leaf(out, steps, "ternary:effects", false);
+                    return;
+                }
                 for arm in ["consequence", "alternative"] {
                     if let Some(arm) = field(node, arm) {
                         self.start_walk(input, arm, ok, descended, steps, depth + 1, seen, out);
@@ -340,13 +364,17 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
                     }
                 }
             }
-            // The value is the last operand; the grammar names no field for it.
-            "sequence_expression" => match children(node).last() {
-                Some(last) => {
-                    self.start_walk(input, last, ok, descended, steps, depth + 1, seen, out)
+            // The value is the last operand; the grammar names no field for it. The earlier
+            // operands run first, and may store into the receiver.
+            "sequence_expression" => {
+                let operands: Vec<_> = children(node).collect();
+                match operands.split_last() {
+                    Some((last, earlier)) if earlier.iter().all(|n| self.pure(*n)) => {
+                        self.start_walk(input, *last, ok, descended, steps, depth + 1, seen, out)
+                    }
+                    _ => self.leaf(out, steps, "sequence:effects", false),
                 }
-                None => self.leaf(out, steps, "sequence:empty", false),
-            },
+            }
             "new_expression" => {
                 let callee = field(node, "constructor").map_or("?", |c| self.text(c));
                 // A Proxy runs its handler's traps on every read and write.
