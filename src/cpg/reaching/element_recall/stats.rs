@@ -102,16 +102,7 @@ impl ElementLedger {
         }
     }
 
-    /// Insert the counters into a JSON stats object under their public names, unless all are zero.
-    pub(crate) fn project(&self, stats: &mut Map<String, Value>) {
-        if !self.is_zero() {
-            for (name, n) in NAMES.iter().zip(self.values()) {
-                stats.insert(format!("{PREFIX}{name}"), n.into());
-            }
-        }
-    }
-
-    /// Inverse of [`ElementLedger::project`]: take the flat keys out of a JSON stats object.
+    /// Take the flat keys out of a JSON stats object.
     pub(crate) fn gather(stats: &mut Map<String, Value>) -> Self {
         let mut at = |name: &str| {
             let n = stats.remove(&format!("{PREFIX}{name}"));
@@ -143,20 +134,53 @@ impl DfgLabelStats {
     }
 }
 
-/// The JSON form of the stats: the derived layout with the element ledger lifted to flat keys, or
-/// omitted when zero. Binary formats keep the derived (positional) layout.
+/// A JSON object read as its pairs in document order (a `Map` would sort the keys).
+struct OrderedPairs(Vec<(String, Value)>);
+
+impl<'de> Deserialize<'de> for OrderedPairs {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = OrderedPairs;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("an object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut m: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut pairs = Vec::new();
+                while let Some(pair) = m.next_entry::<String, Value>()? {
+                    pairs.push(pair);
+                }
+                Ok(OrderedPairs(pairs))
+            }
+        }
+        d.deserialize_map(V)
+    }
+}
+
+/// The JSON form of the stats: the derived layout, in declaration order, with the element ledger
+/// lifted to flat keys appended after the last field, or omitted when zero (so a repository with no
+/// published element edge prints the bytes it always did). Binary formats keep the derived
+/// (positional) layout.
 impl Serialize for DfgLabelStats {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         if !s.is_human_readable() {
             return DfgLabelStats::serialize(self, s);
         }
-        let plain = DfgLabelStats::serialize(self, serde_json::value::Serializer);
-        let Value::Object(mut map) = plain.map_err(serde::ser::Error::custom)? else {
-            return Err(serde::ser::Error::custom("DfgLabelStats is an object"));
-        };
-        map.remove("dfg_element_recall");
-        self.dfg_element_recall.project(&mut map);
-        Value::Object(map).serialize(s)
+        let mut text = Vec::new();
+        DfgLabelStats::serialize(self, &mut serde_json::Serializer::new(&mut text))
+            .map_err(serde::ser::Error::custom)?;
+        let OrderedPairs(mut pairs) =
+            serde_json::from_slice(&text).map_err(serde::ser::Error::custom)?;
+        pairs.retain(|(k, _)| k != "dfg_element_recall");
+        if !self.dfg_element_recall.is_zero() {
+            for (name, n) in NAMES.iter().zip(self.dfg_element_recall.values()) {
+                pairs.push((format!("{PREFIX}{name}"), n.into()));
+            }
+        }
+        s.collect_map(pairs)
     }
 }
 
