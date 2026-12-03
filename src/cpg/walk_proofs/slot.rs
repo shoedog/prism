@@ -17,7 +17,7 @@ use super::formals::{formals, Formal};
 use super::python_binding::{self, Binding};
 use super::spread::{expansion, is_spread, is_undefined, later_spread_aborts};
 use super::syntax::{
-    actual_covered_by, args, at, call_at, covers, owned_by, owner, receiver, selector, txt,
+    actual_covered_by, args, at, call_at, covers, field, owned_by, owner, receiver, selector, txt,
 };
 use super::{destructure, SiteCert, Verdict};
 use crate::ast::ParsedFile;
@@ -205,6 +205,14 @@ fn go(slot: &Slot<'_>) -> Decision {
         if receiver.is_none() || txt(slot.caller, receiver) == txt(slot.target, receiver_type) {
             return refuse("go_method_expression");
         }
+        // `(*A).Run(t, x)`, `pkg.T.M(t, x)`, `T[X].M(t, x)`: the receiver is supplied as the
+        // first argument, so a non-variadic method gets formals + 1 arguments.
+        if !slot.args.iter().any(|arg| is_spread(*arg))
+            && !slot.formals.last().is_some_and(|last| last.rest)
+            && slot.args.len() == slot.formals.len() + 1
+        {
+            return refuse("go_method_expression");
+        }
     }
     if formal
         .binding
@@ -221,13 +229,40 @@ fn go(slot: &Slot<'_>) -> Decision {
     Ok(family)
 }
 
+/// `fn.call`, `fn.apply`, `fn.bind` and the same names as a static string key (`fn["call"]`,
+/// `fn['apply']`, a substitution-free template). A same-named ordinary method is refused too (a
+/// disclosed limit: the intrinsic cannot be told from it without dispatch evidence).
+fn adapter_spelling(slot: &Slot<'_>) -> bool {
+    const NAMES: [&str; 3] = ["call", "apply", "bind"];
+    if receiver(slot.call).is_none() {
+        return false;
+    }
+    let Some(selected) = selector(slot.call) else {
+        return false;
+    };
+    if selected.kind() != "subscript_expression" {
+        return NAMES.contains(&txt(slot.caller, Some(selected)).unwrap_or(""));
+    }
+    let Some(index) = field(Some(selected), &["index"]) else {
+        return false;
+    };
+    let text = txt(slot.caller, Some(index)).unwrap_or("");
+    matches!(index.kind(), "string" | "template_string")
+        && text
+            .get(1..text.len().saturating_sub(1))
+            .is_some_and(|inner| NAMES.contains(&inner))
+}
+
 /// JS/TS: the fixed slot after a known-length prefix, rest membership, defaults and the
 /// destructure certificate.
 fn js(slot: &Slot<'_>) -> Decision {
     let formal = slot.formal();
-    let name = txt(slot.caller, selector(slot.call));
-    if receiver(slot.call).is_some() && matches!(name, Some("call" | "apply" | "bind")) {
+    if adapter_spelling(slot) {
         return refuse("call_apply_bind_adapter");
+    }
+    // A tagged template passes the strings array as formal 0: no argument position maps.
+    if field(Some(slot.call), &["arguments"]).is_some_and(|list| list.kind() == "template_string") {
+        return refuse("tagged_template");
     }
     let pattern = formal
         .binding
@@ -246,6 +281,9 @@ fn js(slot: &Slot<'_>) -> Decision {
     };
     if slot.spread_at_or_before() || formal.rest {
         let position = expansion(&slot.args, slot.idx, slot.actual);
+        if position.contained_only {
+            return Err(Reject::Unknown("value_not_delivered"));
+        }
         if !position.yielded {
             return refuse("opaque_spread");
         }

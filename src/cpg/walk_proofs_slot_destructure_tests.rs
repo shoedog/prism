@@ -1,6 +1,7 @@
 //! Rule (iv), the destructure certificate (DESIGN 5.2 (iv); RECOVERY.md `tr1-ts-destructure`):
 //! an object-literal actual whose destination Def is the leaf of an object pattern is admitted
-//! when the literal supplies the leaf's key (plain key, no spread or computed key before it).
+//! when the literal supplies the leaf's key (plain key, no spread, computed or non-plain key
+//! AFTER it; one before it cannot override it).
 //! Each covered form is a control; each refused form is the same fixture with one change and
 //! must be refused `unproven_slot`. A site-less (JSX attribute) crossing is not decided here.
 

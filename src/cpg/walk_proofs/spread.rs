@@ -4,7 +4,7 @@
 
 use tree_sitter::Node;
 
-use super::syntax::{children, covers, unwrap_wrappers};
+use super::syntax::{children, covers, span, unwrap_wrappers};
 
 const SPREADS: [&str; 4] = [
     "list_splat",
@@ -21,7 +21,7 @@ pub(super) fn is_spread(node: Node<'_>) -> bool {
 /// no spread element, no parse error. `[] as []` is dense with zero elements; a tuple assertion
 /// on any other expression proves no length.
 pub(super) fn dense_elements(node: Option<Node<'_>>) -> Option<Vec<Node<'_>>> {
-    let node = unwrap_wrappers(node)?;
+    let node = spread_operand(node)?;
     if node.kind() != "array" || node.has_error() {
         return None;
     }
@@ -48,6 +48,31 @@ pub(super) fn dense_elements(node: Option<Node<'_>>) -> Option<Vec<Node<'_>>> {
     Some(elements)
 }
 
+/// The operand of a spread, with the same unwrapping as `ParsedFile::spread_argument_operand`:
+/// parentheses and erased TS wrappers, and a TS/TSX instantiation expression's value (its type
+/// arguments are erased, `([0] as G)<number>`).
+fn spread_operand(node: Option<Node<'_>>) -> Option<Node<'_>> {
+    let mut node = node;
+    loop {
+        let peeled = unwrap_wrappers(node)?;
+        if peeled.kind() != "instantiation_expression" {
+            return Some(peeled);
+        }
+        node = children(peeled).first().copied();
+    }
+}
+
+/// Does `value` deliver the actual as its own value? The actual may be wrapped only by
+/// parentheses and TS `as`/`!`/`satisfies`/angle assertions; a comma sequence, conditional,
+/// `&&`/`||`/`??`, `void e` or any other expression that merely contains it may discard it.
+pub(super) fn delivers(value: Node<'_>, actual: (usize, usize)) -> bool {
+    let Some(peeled) = unwrap_wrappers(Some(value)) else {
+        return false;
+    };
+    let (start, end) = span(peeled);
+    actual.0 <= start && end <= actual.1 || (start, end) == actual
+}
+
 /// Where the selected actual sits at runtime.
 pub(super) struct Position<'a> {
     /// The least runtime position: each preceding ordinary argument counts one and each dense
@@ -59,6 +84,9 @@ pub(super) struct Position<'a> {
     pub element: Option<Node<'a>>,
     /// The selected argument is ordinary, or a dense literal spread that holds the actual once.
     pub yielded: bool,
+    /// An element of the selected dense spread contains the actual without delivering it as its
+    /// own value (`...[void t]`): the position proves nothing.
+    pub contained_only: bool,
 }
 
 pub(super) fn expansion<'a>(
@@ -84,6 +112,7 @@ pub(super) fn expansion<'a>(
             exact,
             element: None,
             yielded: true,
+            contained_only: false,
         };
     }
     let elements = dense_elements(children(arg).first().copied());
@@ -95,17 +124,26 @@ pub(super) fn expansion<'a>(
         .filter(|(_, element)| covers(*element, actual))
         .collect();
     match held.as_slice() {
+        [(_, element)] if !delivers(*element, actual) => Position {
+            minimum,
+            exact,
+            element: None,
+            yielded,
+            contained_only: true,
+        },
         [(k, element)] => Position {
             minimum: minimum + k,
             exact,
             element: Some(*element),
             yielded: true,
+            contained_only: false,
         },
         _ => Position {
             minimum,
             exact,
             element: None,
             yielded,
+            contained_only: false,
         },
     }
 }

@@ -180,6 +180,8 @@ mod walk_proofs_slot_cover_tests;
 #[cfg(test)]
 mod walk_proofs_slot_destructure_tests;
 #[cfg(test)]
+mod walk_proofs_slot_fold1_tests;
+#[cfg(test)]
 mod walk_proofs_slot_python_tests;
 #[cfg(test)]
 mod walk_proofs_slot_rest_tests;

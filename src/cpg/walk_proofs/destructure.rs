@@ -1,15 +1,18 @@
 //! The destructure certificate of rule (iv) (RECOVERY.md `tr1-ts-destructure`, DESIGN 5.2 (iv)).
 //! An OBJECT LITERAL actual passed to an OBJECT PATTERN formal is admitted when the destination
 //! Def is the pattern leaf for key `K` and the literal supplies `K` by a plain (identifier or
-//! string) key with no spread element or computed key before it.
+//! string) key that no later spread element, computed key or non-plain key can override.
 //!
 //! Covered members: shorthand `{cmd}`, shorthand with a default `{cmd = 'x'}`, rename
 //! `{cmd: c}` (also with a default) and TS annotations. Refused (`unproven_slot`): a rest member,
-//! a nested pattern, a computed pattern key, a literal with a spread or computed key before the
-//! winning `K` (a spread AFTER `K` is admitted, as the lane's rows pin), an argument that is not
-//! a literal (the object is built elsewhere, so there is no key to read) and a supplied value
-//! proved `undefined` into a defaulted member (the initializer wins, no witness). A duplicate key
-//! is won by the last property.
+//! a nested pattern, a computed pattern key, a literal with a spread, computed or non-plain
+//! (escaped, numeric) key AFTER the winning `K` (it can override `K` at run time; one written
+//! BEFORE `K` cannot, as the lane's rows pin and #594 states), the key `__proto__` (the
+//! prototype setter, not a data property), an argument that is not a literal (the object is
+//! built elsewhere, so there is no key to read) and a supplied value proved `undefined` into a
+//! defaulted member (the initializer wins, no witness). A duplicate key is won by the last
+//! property. A value that merely CONTAINS the actual (a comma sequence, conditional,
+//! `&&`/`||`/`??`, `void e`) is `Unknown`: only parentheses and TS wrappers around it deliver.
 //!
 //! A site-less crossing (a JSX attribute) never reaches this proof: the occurrence proof finds
 //! no call site, so rule (iv) answers `Unknown` and the crossing passes as it does today.
@@ -17,7 +20,7 @@
 use tree_sitter::Node;
 
 use super::slot::{Decision, Reject, Slot};
-use super::spread::is_undefined;
+use super::spread::{delivers, is_undefined};
 use super::syntax::{children, covers, field, span, txt, unwrap_wrappers};
 use crate::ast::ParsedFile;
 
@@ -30,7 +33,7 @@ fn refuse<T>(family: &'static str) -> Result<T, Reject> {
 fn plain_key<'a>(parsed: &'a ParsedFile, key: Option<Node<'_>>) -> Option<&'a str> {
     let key = key?;
     match key.kind() {
-        "property_identifier" => txt(parsed, Some(key)),
+        "property_identifier" => txt(parsed, Some(key)).filter(|text| !text.contains('\\')),
         "string" => {
             let text = txt(parsed, Some(key))?;
             let inner = text.get(1..text.len().checked_sub(1)?)?;
@@ -105,13 +108,20 @@ fn winner<'a>(parsed: &ParsedFile, literal: Node<'a>, key: &str) -> Option<(Node
         if name.is_some_and(|name| name.kind() == "computed_property_name") {
             blocked = true;
         } else if name.is_some_and(|name| name.kind() == "shorthand_property_identifier") {
-            if txt(parsed, name) == Some(key) {
+            let text = txt(parsed, name).unwrap_or("");
+            if text.contains('\\') {
+                // An escaped spelling can name any key.
+                blocked = true;
+            } else if text == key {
                 won = value;
                 blocked = false;
             }
         } else if plain_key(parsed, name) == Some(key) {
             won = value;
             blocked = false;
+        } else if plain_key(parsed, name).is_none() {
+            // A numeric, escaped or otherwise non-plain key can alias `key` at run time.
+            blocked = true;
         }
     }
     won.map(|value| (value, blocked))
@@ -123,6 +133,11 @@ pub(super) fn prove(slot: &Slot<'_>) -> Decision {
         return refuse("destructured_formal");
     };
     let (key, defaulted) = leaf_key(slot.target, pattern, slot.to)?;
+    // `__proto__: v` in a literal is the prototype setter, not a data property (a string or
+    // number value is ignored), so no pair of that key witnesses a value.
+    if key == "__proto__" {
+        return refuse("destructure_proto_key");
+    }
     let Some(literal) = unwrap_wrappers(Some(slot.actual_arg())).filter(|n| n.kind() == "object")
     else {
         return refuse("object_arg_not_literal");
@@ -139,6 +154,11 @@ pub(super) fn prove(slot: &Slot<'_>) -> Decision {
     }
     if !covers(value, slot.actual) {
         return refuse("object_key_value_not_actual");
+    }
+    // Only a value-producing child certifies: `{cmd: (t, "x")}` and `{cmd: c ? t : "x"}` hold
+    // the actual's bytes without delivering its value.
+    if !delivers(value, slot.actual) {
+        return Err(Reject::Unknown("value_not_delivered"));
     }
     if defaulted && is_undefined(Some(value)) {
         return refuse("initializer_instead_of_actual");

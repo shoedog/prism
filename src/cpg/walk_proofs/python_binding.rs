@@ -248,6 +248,13 @@ pub(super) fn binding(slot: &Slot<'_>) -> Result<Binding, Reject> {
             receiver(slot.call).ok_or(unproved)?;
             Binding::Offset("python_classmethod_offset")
         }
+        // `C(x)` into `__init__(self, ..)`: no receiver expression, the instance is created by
+        // the call (L-iv-ctor: no proved descriptor, so `Unknown`, not a refusal).
+        None if receiver(slot.call).is_none()
+            && txt(target, field(Some(function), &["name"])) == Some("__init__") =>
+        {
+            return Err(Reject::Unknown("python_constructor_call"));
+        }
         None => match receiver_mode(slot, class).ok_or(unproved)? {
             Mode::Class => Binding::Plain("python_function_explicit_self"),
             Mode::Instance => Binding::Offset("python_instance_offset"),
