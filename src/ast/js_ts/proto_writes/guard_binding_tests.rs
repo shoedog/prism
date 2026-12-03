@@ -186,6 +186,17 @@ const SPELLING_READS: &[(&str, &str, &str)] = &[
         r#"&& field(value, "constructor").is_some_and(|ctor| self.text(ctor) == "Set")"#,
         "NATIVE",
     ),
+    ("start.rs", "&& self.text(node) == \"arguments\"", "LITERAL"),
+    (
+        "start.rs",
+        "matches!(self.text(node), \"arguments\" | \"caller\")",
+        "LITERAL",
+    ),
+    (
+        "start_uses.rs",
+        "if identifier(node) && self.bindings.canonical(self.text(node)) == name {",
+        "BINDING",
+    ),
 ];
 
 /// The only lines outside the adapter that may mention the analysis type or
@@ -304,4 +315,18 @@ fn proto_writes_guard_lookup_scan_detects_raw_calls() {
         raw_lookups(source),
         [".read(", "::read_at(", ".declaration("]
     );
+}
+
+/// The step-name set of the receiver-start rule is the union read from Node by
+/// `tests/proto_writes_matrix/starts/run.mjs names`, kept in `builtin_names.json`.
+#[test]
+fn builtin_names_equal_the_node_list() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/proto_writes_matrix/starts/builtin_names.json");
+    let node: Vec<String> = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+    let rust: Vec<&str> = super::start::BUILTIN_NAMES.to_vec();
+    assert_eq!(rust, node, "regenerate with `node run.mjs names`");
+    let mut sorted = rust.clone();
+    sorted.dedup();
+    assert_eq!(sorted.len(), rust.len(), "duplicate names");
 }

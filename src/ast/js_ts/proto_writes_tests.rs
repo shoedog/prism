@@ -295,8 +295,8 @@ fn matrix_nonrecursive_rows() {
     assert_eq!(designated.len(), 302);
     eprintln!("matrix expected guard rows (none/partial/sufficient): {guard_rows:?}");
     eprintln!("matrix designated facts by expected guard: {guard_facts:?}");
-    assert_eq!(guard_rows, [248, 41, 13]);
-    assert_eq!(guard_facts, [179, 41, 13]);
+    assert_eq!(guard_rows, [248, 44, 10]);
+    assert_eq!(guard_facts, [179, 44, 10]);
     eprintln!("matrix discharged_by_form: {discharged_by_form:?}");
     for (reason, count) in &guard_refusals {
         eprintln!("guard_unrecognised:{reason}={count}");
@@ -341,8 +341,10 @@ fn matrix_nonrecursive_rows() {
         failures.len(),
         failures.join("\n")
     );
-    assert_eq!(discharged_by_form.remove(&GuardForm::DenyNames), Some(2));
-    assert_eq!(discharged_by_form.len(), 11);
+    // The two name forms are capped at `partial` (DESIGN 5.2.1): no sufficient fact carries them.
+    assert_eq!(discharged_by_form.remove(&GuardForm::DenyNames), None);
+    assert_eq!(discharged_by_form.remove(&GuardForm::HeaderScratch), None);
+    assert_eq!(discharged_by_form.len(), 10);
     assert!(discharged_by_form.values().all(|&count| count == 1));
     assert_eq!(changed, 0);
 }

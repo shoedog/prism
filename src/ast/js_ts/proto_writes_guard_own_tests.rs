@@ -407,13 +407,13 @@ fn closed_clone_premises() {
             refusals: &[("unproved_child", 1)],
         },
         Case {
-            label: "pos array of leaves",
+            label: "array literal slot is not an admitted start member",
             edits: &[(
                 r#"card: Object.create(defaults)"#,
                 r#"card: Object.create(defaults), list: [1, 2]"#,
             )],
-            states: "S",
-            refusals: &[],
+            states: "P",
+            refusals: &[("unproved_start", 1)],
         },
         Case {
             label: "neg function member",

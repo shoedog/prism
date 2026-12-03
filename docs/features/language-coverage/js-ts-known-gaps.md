@@ -305,15 +305,23 @@ in slice S1b (`none`/`partial`/`sufficient`, a closed list of 12 forms; see
 CLAUDE.md). Recursive descent and review-taint matching are later slices.
 Known limits of guard states:
 
-- `header_scratch` and `deny_names` credit a two-level write as `sufficient`
-  under DESIGN's single-selection argument even when a reserved-adjacent name
-  such as `toString`, `valueOf` or `constructor` selects a shared builtin
-  (`out[name] || {}` with `constructor` installs `Object`, so the next level
-  writes `Object.keys`). No prototype object itself is written. Owner to
-  confirm that `sufficient` means "no write to a prototype object".
-- `shared_receiver` recognises only the obvious `Object`/`Function`/
-  `Array.prototype` spellings (and `globalThis.` forms). `x.constructor.prototype`,
-  `Object.getPrototypeOf(x)` and `x.__proto__` receivers are not recognised.
+- `sufficient` means no write can reach a shared built-in object from an ordinary
+  root (DESIGN 5.2.1). `deny_names` and `header_scratch` are capped at `partial`
+  (`classify` in `guards.rs`), and a receiver start that is not on the positive fresh
+  list of `guards/start.rs` is `partial`. Known limits: the rule withholds
+  `sufficient` from a fresh start it cannot classify (only the members a graded matrix row
+  uses are admitted: a literal, `new`, `JSON.parse` or call as the start itself is not), from
+  a guarded step whose admitted allow-list names a built-in member (`length`, `keys`) and
+  from a file with a backslash-escaped name; the start walk
+  matches the guard's selected step by text; a primitive slot in a chain longer than its
+  syntactic steps is not followed. A binding the walk steps below must have every
+  occurrence in the file accounted for (`guards/start_uses.rs`): a container that is
+  handed to a call, aliased, iterated or stored through by anything but a walked store
+  makes the start `partial`. A caller, or a same-file helper call, that passes a shared
+  object as the root is outside the grade.
+- The receiver-start rule recognises its fresh list only; the former limit that
+  `x.constructor.prototype`, `Object.getPrototypeOf(x)` and `x.__proto__` starts were
+  "not recognised" is closed by it (they are not fresh).
 - Helper deny functions (`denial_helper`) credit any strict string comparison
   of the parameter, regardless of polarity or literal; they reach `partial` only.
 - The native-write inventory (`reflection()`) treats `Object.assign`,

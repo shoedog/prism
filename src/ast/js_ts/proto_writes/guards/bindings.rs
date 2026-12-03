@@ -85,6 +85,11 @@ impl<'a, 'b> Bindings<'a, 'b> {
         }
     }
 
+    /// The raw origin recorded at a definition site.
+    pub(super) fn site_origin(&self, site: &AstSpan) -> Option<Origin<'a>> {
+        self.analysis.origins.get(&site.start_byte).copied()
+    }
+
     pub(super) fn element_origin(&self, site: &AstSpan) -> Option<Node<'a>> {
         match self.analysis.origins.get(&site.start_byte)? {
             Origin::Element(sequence) => Some(peel(*sequence)),

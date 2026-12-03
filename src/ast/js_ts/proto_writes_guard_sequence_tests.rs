@@ -352,10 +352,10 @@ fn native_rebinding_forms() {
     let base = witness("t2-048.js");
     let cases = [
         Case {
-            label: "control",
+            label: "capped control",
             edits: &[],
-            states: "S",
-            refusals: &[],
+            states: "P",
+            refusals: &[("deny_list_builtin", 1)],
         },
         Case {
             label: "neg window property store",

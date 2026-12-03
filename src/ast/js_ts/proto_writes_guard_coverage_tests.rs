@@ -62,7 +62,8 @@ pub(super) fn erased(name: &str) -> String {
 }
 
 /// `control` must keep a sufficient fact; a `neg` case must not, a `pos`
-/// case must.
+/// case must. A `capped` case is a deny-list or header form: recognised, and held at
+/// `partial` by DESIGN 5.2.1, so it must not be sufficient.
 pub(super) fn run(family: &str, base: &str, cases: &[Case]) {
     run_in(&LANGUAGES, family, base, cases);
 }
@@ -95,7 +96,7 @@ fn run_in(languages: &[(&str, Language)], family: &str, base: &str, cases: &[Cas
             let sufficient = states.contains('S');
             let level_matches = match case.label.split(' ').next().unwrap() {
                 "control" | "pos" => sufficient,
-                "neg" => !sufficient,
+                "neg" | "capped" => !sufficient,
                 _ => true,
             };
             let want: BTreeMap<_, _> = case.refusals.iter().copied().collect();
@@ -116,10 +117,14 @@ fn header_redirect_premises() {
     let base = witness("g28.js");
     let cases = [
         Case {
-            label: "control",
+            label: "capped control",
             edits: &[],
-            states: "PS",
-            refusals: &[("incomplete_coverage", 1), ("unsupported_predicate", 1)],
+            states: "PP",
+            refusals: &[
+                ("header_scratch_builtin", 1),
+                ("incomplete_coverage", 2),
+                ("unsupported_predicate", 1),
+            ],
         },
         Case {
             label: "neg undeclared receiver",
@@ -328,10 +333,10 @@ fn flow_premises() {
     .to_owned();
     let cases = [
         Case {
-            label: "control",
+            label: "capped control",
             edits: &[],
-            states: "S",
-            refusals: &[],
+            states: "P",
+            refusals: &[("deny_list_builtin", 1)],
         },
         Case {
             label: "neg with statement",
@@ -343,13 +348,13 @@ fn flow_premises() {
             refusals: &[("unmodelled_flow", 1)],
         },
         Case {
-            label: "pos store inside a ternary condition",
+            label: "capped store inside a ternary condition",
             edits: &[(
                 r#"  root[key][field] = 1;"#,
                 r#"  const out = (root[key][field] = 1) ? 1 : 0;"#,
             )],
-            states: "S",
-            refusals: &[],
+            states: "P",
+            refusals: &[("deny_list_builtin", 1)],
         },
     ];
     run("flow_premises", &base, &cases);
