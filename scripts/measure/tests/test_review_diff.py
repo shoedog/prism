@@ -664,7 +664,7 @@ with open({str(self.log)!r}, encoding="utf-8") as prior:
         pair, = anchor["pairs"]
         self.assertEqual((pair["fields"], pair["text_only"]), (["description", "message"], True))
 
-    @unittest.skip("OPEN-ROW open-n2-11: re-scoped to S5 (review environment recording for gate custody)")
+    @unittest.skip("OPEN-ROW open-n2-11: closed at the gate by test_gate_review.GateReviewTests.test_review_child_versions_structured_arguments_and_clean_environment")
     def test_effective_review_environment_is_recorded(self):
         """open-n2-11: §5 gives no location in its exact receipt shapes for the effective environment."""
         self.make_population()
@@ -709,7 +709,7 @@ with open({str(self.log)!r}, encoding="utf-8") as prior:
         totals = self.read_json("totals.json")
         self.assertEqual((totals["selected"], totals["scope"]), (2, "population"))
 
-    @unittest.skip("OPEN-ROW open-n4-19: re-scoped to S5 (structured arm argument array in gate steps)")
+    @unittest.skip("OPEN-ROW open-n4-19: closed at the gate by test_gate_review.GateReviewTests.test_review_child_versions_structured_arguments_and_clean_environment")
     def test_literal_double_colon_in_one_arm_only(self):
         """open-n4-19: the shared-argument escape route applies to both arms."""
         self.make_population()
