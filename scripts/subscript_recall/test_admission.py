@@ -959,7 +959,13 @@ class AdmissionTests(unittest.TestCase):
         for f, group in (("ghost.py", "A_with"), ("ghost2.py", "G_raw")):
             res.write_text(res.read_text() + dump_lines([dict(
                 corpus="P1", file=f, owner="g@1", residual=[dict(r) for r in self.OUTSIDE_RESIDUALS])]))
-            rows += [dict(corpus="P1", file=f, owner="g@1", group=group, **r) for r in self.OUTSIDE_RESIDUALS]
+            rows += [dict(corpus="P1", file=f, owner="g@1", group=group, **(
+                dict(field="raw_pairs", detail={k: v for k, v in r.items() if k != "field"})
+                if r["field"] == "raw_pairs" else r)) for r in self.OUTSIDE_RESIDUALS]
+        meta_path = w.root / "adm" / "prepared.json"
+        meta = json.loads(meta_path.read_text())
+        meta["residual_owners"] += 2
+        meta_path.write_text(json.dumps(meta))
         return w, self.exclusion(w, [dict(m, cls="try") for m in marked]), rows
 
     def test_residual_owners_outside_the_frame_are_excluded_counted_and_printed_with_their_groups(self):
@@ -1002,9 +1008,54 @@ class AdmissionTests(unittest.TestCase):
                                                                         role="arg", w=[1, 1], r=[2, 2], count=1)])]))
         recon = self.exclusion(w, rows, "outside.json")
         code, out, err = w.report(precision=good, approved="a-credit", excluded=excluded, outside=recon)
+        self.assertEqual(code, 3, (out, err))  # the residual count of the receipt disagrees with the file
+        self.assertIn("residual owner count", err)
+        meta_path = w.root / "adm" / "prepared.json"
+        meta = json.loads(meta_path.read_text())
+        meta["residual_owners"] += 1
+        meta_path.write_text(json.dumps(meta))
+        code, out, err = w.report(precision=good, approved="a-credit", excluded=excluded, outside=recon)
         self.assertEqual(code, 3, (out, err))
         self.assertIn("madeup.py", err)
         self.assertNotIn("I2: ADMITTED", out)
+
+    def test_outside_frame_tampering_and_degenerate_rows_are_refused(self):
+        w, excluded, rows = self.outside_world()
+        good = w.precision()
+        adm = w.root / "adm"
+        meta = json.loads((adm / "prepared.json").read_text())
+
+        def run(rows_, name, mutate=None):
+            if mutate:
+                mutate()
+            return w.report(precision=good, approved="a-credit", excluded=excluded,
+                            outside=self.exclusion(w, rows_, name + ".json"))
+
+        pair = [i for i, r in enumerate(rows) if r["field"] == "pair"][0]
+        code, out, err = run([dict(r, role="assign_rhs") if i == pair else r for i, r in enumerate(rows)], "role")
+        self.assertEqual(code, 3, (out, err))
+        code, out, err = run([dict(r, group="X\nI2: ADMITTED\n") for r in rows], "group")
+        self.assertEqual(code, 3, (out, err))
+        self.assertNotIn("I2: ADMITTED", out)
+        res = adm / "residuals.jsonl"
+        text = res.read_text()
+        res.write_text(text.replace('"field": "raw_pairs"', '"field": "rd"'))
+        code, out, err = run(rows, "field")
+        self.assertEqual(code, 3, (out, err))
+        res.write_text(text + dump_lines([dict(corpus="P1", file="empty.py", owner="e@1", residual=[])]))
+        meta["residual_owners"] += 1
+        (adm / "prepared.json").write_text(json.dumps(meta))
+        code, out, err = run(rows, "empty")
+        self.assertEqual(code, 3, (out, err))
+        self.assertIn("empty.py", err)
+        res.write_text(text)
+        meta["residual_owners"] -= 1
+        (adm / "prepared.json").write_text(json.dumps(meta))
+        owners = ad.jsonl(adm / "owners.jsonl")
+        (adm / "owners.jsonl").write_text(dump_lines(owners[:-1]))  # a frame owner removed from the file
+        code, out, err = run(rows, "owners")
+        self.assertEqual(code, 3, (out, err))
+        self.assertIn("frame recorded in prepared.json", err)
 
     def test_an_outside_frame_reconciliation_that_is_malformed_or_names_a_frame_owner_is_refused(self):
         w, excluded, rows = self.outside_world()

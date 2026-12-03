@@ -32,6 +32,7 @@ import argparse
 import json
 import math
 import subprocess
+import re
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -556,7 +557,10 @@ def residual_row_key(corpus, file, owner, row):
     if row.get("field") == "raw_pairs":
         d = row.get("detail", row)
         return (corpus, file, owner, "raw_pairs", d.get("independent"), d.get("independent_max"), d.get("product"))
-    return (corpus, file, owner, row.get("field"), row.get("side"), tuple(row.get("w") or ()),
+    if row.get("field") != "pair":
+        raise ValueError(f"residual field {row.get('field')!r} of {file} {owner} is not supported by the "
+                         "outside-frame class (pair and raw_pairs only)")
+    return (corpus, file, owner, "pair", row.get("side"), row.get("role"), tuple(row.get("w") or ()),
             tuple(row.get("r") or ()))
 
 
@@ -565,7 +569,8 @@ def load_outside_frame(path, frame, residuals):
     frame. The predicate is checkable: an owner is OUTSIDE THE FRAME iff it has a row in `residuals.jsonl` and
     its key is not one of the frame's owners (`owners.jsonl`). The class is admitted only with a reconciliation
     file, a JSON list of `{corpus, file, owner, field, side, w, r, group}` (raw-count rows carry `detail`),
-    one row per residual row of every outside-frame owner: every row names a group, matches exactly one
+    one row per unit of residual weight (a pair row of `count` n needs n identical rows) of every
+    outside-frame owner: every row names a group, matches exactly one
     residual row, names no frame owner, and every residual row of an outside-frame owner is matched.
     Returns `(owner keys, Counter of group rows, Counter of group owners sets, sha256, rows counters)`;
     raises ValueError otherwise (an owner in no class is refused)."""
@@ -573,6 +578,9 @@ def load_outside_frame(path, frame, residuals):
     for r in residuals:
         k = (r["corpus"], r["file"], r["owner"])
         if k not in frame:
+            if not r["residual"] or any(x.get("field") == "pair" and not x.get("count", 1) > 0
+                                        for x in r["residual"]):
+                raise ValueError(f"residual owner {k[1]} {k[2]} has no residual rows or a non-positive count")
             outside.setdefault(k, []).extend(r["residual"])
     data = Path(path).read_bytes()
     rows = json.loads(data)
@@ -589,8 +597,8 @@ def load_outside_frame(path, frame, residuals):
             group = row["group"]
         except (KeyError, TypeError):
             raise ValueError(f"outside-frame row {row!r} lacks corpus, file, owner or group")
-        if not isinstance(group, str) or not group:
-            raise ValueError(f"outside-frame row for {k} has no group")
+        if not isinstance(group, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", group):
+            raise ValueError(f"outside-frame row for {k} has no group or a group that is not a one-line identifier")
         if k in frame:
             raise ValueError(f"outside-frame row names {k[1]} {k[2]}, which is a frame owner")
         if k not in outside:
@@ -658,9 +666,14 @@ def report(a):
         print(f"A={A} of {total} ({100 * A / total:.1f}%); A={A_reconciled} of {reconciled} "
               f"({100 * A_reconciled / reconciled:.1f}%) credited owners outside the exclusion")
     residual_rows = jsonl(prep / "residuals.jsonl")
+    if len(owners) != meta["frame_owners"] or digest(json.dumps(sorted(
+            (o["corpus"], o["file"], o["owner"], o["lang"]) for o in owners)).encode()) != meta["frame_sha256"]:
+        raise ValueError("owners.jsonl does not match the frame recorded in prepared.json")
     residual_owners = {(r["corpus"], r["file"], r["owner"]) for r in residual_rows}
     outside = set()
     if a.outside_frame_reconciliation:
+        if len(residual_owners) != meta["residual_owners"]:
+            raise ValueError("residuals.jsonl does not match the residual owner count of prepared.json")
         frame = {(o["corpus"], o["file"], o["owner"]) for o in owners}
         outside, g_rows, g_owners, out_sha, kinds = load_outside_frame(a.outside_frame_reconciliation, frame,
                                                                        residual_rows)
