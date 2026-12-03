@@ -710,9 +710,9 @@ def report(a):
         raise ValueError("owners.jsonl does not match the frame recorded in prepared.json")
     residual_owners = {(r["corpus"], r["file"], r["owner"]) for r in residual_rows}
     outside = set()
+    if len(residual_owners) != meta["residual_owners"]:
+        raise ValueError("residuals.jsonl does not match the residual owner count of prepared.json")
     if a.outside_frame_reconciliation:
-        if len(residual_owners) != meta["residual_owners"]:
-            raise ValueError("residuals.jsonl does not match the residual owner count of prepared.json")
         res_sha = inputs.sha(prep / "residuals.jsonl")
         if a.residuals_sha256 != res_sha:
             raise ValueError(f"residuals.jsonl sha256 {res_sha} is not the pinned --residuals-sha256 "

@@ -875,6 +875,8 @@ class AdmissionTests(unittest.TestCase):
         meta = json.loads(meta_path.read_text())
         meta["residual_owners"] = 1
         meta_path.write_text(json.dumps(meta))
+        (w.root / "adm" / "residuals.jsonl").write_text(dump_lines([dict(
+            corpus="P1", file="ghost.py", owner="g@1", residual=[dict(field="pair")])]))
         code, out, _ = w.report(precision=good, approved="a-credit")
         self.assertEqual(code, 4, out)
         self.assertIn("I2: BLOCKED by unreconciled predictions", out)
@@ -945,9 +947,43 @@ class AdmissionTests(unittest.TestCase):
         res = w.root / "adm" / "residuals.jsonl"
         res.write_text(res.read_text() + dump_lines([dict(corpus="P1", file="ghost.py", owner="g@1",
                                                          residual=[dict(field="pair")])]))
+        meta_path = w.root / "adm" / "prepared.json"
+        meta = json.loads(meta_path.read_text())
+        meta["residual_owners"] += 1  # the receipt counts the owner too: this is the stray-owner path, not the count
+        meta_path.write_text(json.dumps(meta))
         code, out, _ = w.report(precision=good, approved="a-credit", excluded=path)
         self.assertEqual(code, 4, out)
         self.assertIn("1 residual owners outside the exclusion file", out)
+        self.assertNotIn("I2: ADMITTED", out)
+
+    def test_the_observed_residual_count_is_checked_against_the_residual_owners_on_every_path(self):
+        w, marked = self.unreconciled_world()
+        good = w.precision()
+        path = self.exclusion(w, [dict(m, cls="try") for m in marked])
+        code, out, err = w.report(precision=good, approved="a-credit", excluded=path)  # control: counts agree
+        self.assertEqual((code, "I2: ADMITTED" in out), (0, True), (out, err))
+        meta_path = w.root / "adm" / "prepared.json"
+        meta = json.loads(meta_path.read_text())
+        for tampered in (0, 1):  # fewer than the two owners in residuals.jsonl, zero included
+            meta["residual_owners"] = tampered
+            meta_path.write_text(json.dumps(meta))
+            for kw in (dict(excluded=path), dict()):  # with and without an exclusion file
+                code, out, err = w.report(precision=good, approved="a-credit", **kw)
+                self.assertEqual(code, 3, (tampered, kw, out, err))
+                self.assertIn("residual owner count", err)
+                self.assertNotIn("I2: ADMITTED", out)
+
+    def test_the_observed_residual_count_is_checked_with_the_outside_frame_class_too(self):
+        w2, excluded, rows = self.outside_world()
+        recon = self.exclusion(w2, rows, "outside.json")
+        code, out, err = w2.report(precision=w2.precision(), approved="a-credit", excluded=excluded, outside=recon)
+        self.assertEqual((code, "I2: ADMITTED" in out), (0, True), (out, err))  # control
+        meta_path = w2.root / "adm" / "prepared.json"
+        meta = json.loads(meta_path.read_text())
+        meta["residual_owners"] = 0
+        meta_path.write_text(json.dumps(meta))
+        code, out, err = w2.report(precision=w2.precision(), approved="a-credit", excluded=excluded, outside=recon)
+        self.assertEqual(code, 3, (out, err))
         self.assertNotIn("I2: ADMITTED", out)
 
     OUTSIDE_RESIDUALS = (
