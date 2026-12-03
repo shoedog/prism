@@ -71,6 +71,8 @@ fn control_a_plain_module_has_no_submodules() {
         "__all__ = ['loader']\nloader = 1\n".into(),
     ));
     files.push(("pkg/loader.py", "import pkg.child\n".into()));
+    // The nested file exists but `pkg/bootstrap.py` makes `pkg.bootstrap` a module, not a package.
+    files.push(("pkg/bootstrap/loader.py", "import pkg.child\n".into()));
     let (got, verdict) = outcome(&files);
     assert_eq!(verdict, Ok(()));
     assert_eq!(got, [pair("old.py", "handle")]);
@@ -124,4 +126,35 @@ fn the_note_is_written_once_per_guard() {
         });
     }
     assert_eq!(written, ["note"]);
+}
+
+fn listing_reasons(files: &[(&'static str, String)]) -> Vec<Reason> {
+    let files: BTreeMap<String, ParsedFile> = files
+        .iter()
+        .map(|(path, source)| {
+            let file = ParsedFile::parse(path, source, Language::Python).unwrap();
+            ((*path).to_owned(), file)
+        })
+        .collect();
+    let table = routes(
+        &files,
+        &CallGraph::empty(),
+        &ManifestSnapshot::default(),
+        None,
+    )
+    .unwrap();
+    table
+        .summary()
+        .diagnostics
+        .iter()
+        .map(|d| d.reason)
+        .collect()
+}
+#[test]
+fn the_listing_reports_the_star_refusal_for_the_chain_and_none_for_the_control() {
+    // `routes()` also writes the note (once per process, to stderr) on the first call.
+    let reasons = listing_reasons(&chain("__all__ = ['loader']\n", "import pkg.child\n"));
+    assert!(reasons.contains(&Reason::StarImport), "{reasons:?}");
+    let reasons = listing_reasons(&chain("__all__ = ['loader']\n", "marker = 1\n"));
+    assert!(!reasons.contains(&Reason::StarImport), "{reasons:?}");
 }
