@@ -111,60 +111,59 @@ fn occurrences<'a>(
     found
 }
 
-/// Can the function mutate the rest array `name` in place (so a read's index no longer names the
-/// entry position)? A call `name.<mutator>(..)` or a write whose target is `name`, `name[..]` or
-/// `name.length` (assignment, update, `delete`).
-fn may_mutate(parsed: &crate::ast::ParsedFile, function: Node<'_>, name: &str) -> bool {
-    const MUTATORS: [&str; 9] = [
-        "shift",
-        "unshift",
-        "splice",
-        "reverse",
-        "sort",
-        "pop",
-        "push",
-        "fill",
-        "copyWithin",
-    ];
-    let is_name = |n: Option<Node<'_>>| {
-        n.is_some_and(|n| n.kind() == "identifier") && txt(parsed, n) == Some(name)
+/// Is `expr` (an `xs[..]` or `xs.length` read) in a write or call position: left of an assignment
+/// or augmented assignment, operand of an update or `delete`, an element of a destructuring
+/// pattern, the left of `for..in`/`for..of`, or a callee (`xs[0]()` runs with `this` = `xs`)?
+fn in_write_or_call(parsed: &crate::ast::ParsedFile, expr: Node<'_>) -> bool {
+    let Some(parent) = expr.parent() else {
+        return true;
     };
-    let target = |n: Option<Node<'_>>| {
-        n.is_some_and(|n| match n.kind() {
-            "subscript_expression" => is_name(field(Some(n), &["object"])),
-            "member_expression" => {
-                is_name(field(Some(n), &["object"]))
-                    && txt(parsed, field(Some(n), &["property"])) == Some("length")
-            }
-            _ => is_name(Some(n)),
-        })
-    };
+    let is = |names: &[&str]| field(Some(parent), names).map(span) == Some(span(expr));
+    match parent.kind() {
+        "assignment_expression" | "augmented_assignment_expression" => is(&["left"]),
+        "for_in_statement" => is(&["left"]),
+        "call_expression" | "new_expression" => is(&["function", "constructor"]),
+        "update_expression" => true,
+        "unary_expression" => txt(parsed, field(Some(parent), &["operator"])) == Some("delete"),
+        "array_pattern"
+        | "object_pattern"
+        | "pair_pattern"
+        | "assignment_pattern"
+        | "rest_pattern"
+        | "object_assignment_pattern" => true,
+        _ => false,
+    }
+}
+
+/// The positive certificate under which the fence may cut: EVERY spelling of the rest name in the
+/// whole function (nested callables included, the rest binding itself excluded) is `xs.length` or
+/// `xs[j]` with a plain decimal literal, outside write and call positions. Any other occurrence (a
+/// bare `xs`, a method call, an alias, an argument, a spread, a parenthesised form, a mutator, a
+/// swap) may change which element a literal index names, so the fence passes.
+fn read_only(
+    parsed: &crate::ast::ParsedFile,
+    function: Node<'_>,
+    name: &str,
+    def: (usize, usize),
+) -> bool {
     let mut stack = vec![function];
     while let Some(node) = stack.pop() {
         stack.extend(children(node));
-        let hit = match node.kind() {
-            "call_expression" => field(Some(node), &["function"])
-                .filter(|f| f.kind() == "member_expression")
-                .is_some_and(|f| {
-                    is_name(field(Some(f), &["object"]))
-                        && txt(parsed, field(Some(f), &["property"]))
-                            .is_some_and(|m| MUTATORS.contains(&m))
-                }),
-            "assignment_expression" | "augmented_assignment_expression" => {
-                target(field(Some(node), &["left"]))
-            }
-            "update_expression" => target(field(Some(node), &["argument"])),
-            "unary_expression" => {
-                txt(parsed, field(Some(node), &["operator"])) == Some("delete")
-                    && target(field(Some(node), &["argument"]))
-            }
-            _ => false,
-        };
-        if hit {
-            return true;
+        if node.child_count() != 0
+            || node.kind() == "property_identifier"
+            || txt(parsed, Some(node)) != Some(name)
+            || span(node) == def
+        {
+            continue;
+        }
+        let expr = node.parent();
+        if matches!(classify(parsed, node), Read::Other)
+            || expr.is_none_or(|expr| in_write_or_call(parsed, expr))
+        {
+            return false;
         }
     }
-    false
+    true
 }
 
 /// The fence's verdict for the local hop `node -> next` of a walk that reached `node` by
@@ -216,7 +215,7 @@ pub(in crate::cpg) fn element_fence(
     let all = formals(function_node)?;
     let last = all.last().filter(|formal| formal.rest)?;
     let name = txt(parsed, last.binding.filter(|b| span(*b) == def))?;
-    if may_mutate(parsed, function_node, name) {
+    if !read_only(parsed, function_node, name, def) {
         return None;
     }
     let index = entered_element(cpg, view, from, node, all.len() - 1)?;

@@ -64,9 +64,6 @@ fn an_assignment_to_the_rest_array_disables_the_cut() {
 #[test]
 fn a_non_mutating_use_or_another_array_keeps_the_cut() {
     for body in [
-        "const s = xs.slice(1);",
-        "const m = xs.map(String);",
-        "const j = xs.join('');",
         "const n = xs.length;",
         "const y = xs[1];",
         "other.shift();",
@@ -78,6 +75,34 @@ fn a_non_mutating_use_or_another_array_keeps_the_cut() {
     ] {
         let (case, root, sink) = mutated(body);
         assert_refused(body, &case, root, sink);
+    }
+}
+
+/// The fence cuts only when the function reads the rest array SOLELY by literal index or
+/// `.length`, outside write and call positions: any other occurrence passes (fold 4, positive
+/// certificate; the deny-list of mutator names missed every one of these).
+#[test]
+fn any_other_occurrence_of_the_rest_array_disables_the_cut() {
+    for body in [
+        "[xs[0], xs[1]] = [xs[1], xs[0]];",
+        "xs['reverse']();",
+        "const ys = xs; ys.reverse();",
+        "mutate(xs);",
+        "Array.prototype.reverse.call(xs);",
+        "for (xs[0] of other) {}",
+        "xs[0]();",
+        "const o = { xs };",
+        "const s = xs.slice(1);",
+        "const m = xs.map(String);",
+        "const j = xs.join('');",
+        "const f = () => xs.reverse();",
+        "const [a, b] = xs;",
+        "forward(...xs);",
+        "const p = (xs);",
+        "xs[1] += 1;",
+    ] {
+        let (case, root, sink) = mutated(body);
+        assert_admitted(body, &case, root, sink);
     }
 }
 
