@@ -86,6 +86,40 @@ fn a_non_literal_all_already_withholds_and_is_unchanged() {
     assert!(!got.contains(&pair("old.py", "handle")), "{got:?}");
 }
 
+#[test]
+fn control_no_all_in_the_star_imported_package_is_unchanged() {
+    let (got, verdict) = outcome(&chain("marker = 1\n", "import pkg.child\n"));
+    assert_eq!(verdict, Ok(()));
+    assert_eq!(got, [pair("old.py", "handle")]);
+}
+#[test]
+fn an_all_that_is_not_one_direct_assignment_already_withholds_and_is_unchanged() {
+    // Two `__all__` sites, or one inside an `if`: the export set is undetermined, so the star
+    // clause withheld before this change; the guard adds no entry for them.
+    for all in [
+        "__all__ = ['loader']\n__all__ += ['marker']\n",
+        "if flag:\n    __all__ = ['loader']\n",
+    ] {
+        let (got, verdict) = outcome(&chain(all, "import pkg.child\n"));
+        assert_eq!(verdict, Err(Clause::Star), "{all}");
+        assert!(!got.contains(&pair("old.py", "handle")), "{all}: {got:?}");
+    }
+}
+#[test]
+fn a_star_import_of_a_module_outside_the_repository_adds_nothing() {
+    let mut files = chain("__all__ = ['loader']\n", "import pkg.child\n");
+    files[1].1.push_str("from external_lib import *\n");
+    let (got, verdict) = outcome(&files);
+    assert_eq!(verdict, Err(Clause::Star));
+    assert!(!got.contains(&pair("old.py", "handle")), "{got:?}");
+    // The same initializer with a harmless loader keeps the proof.
+    let mut files = chain("__all__ = ['loader']\n", "marker = 1\n");
+    files[1].1.push_str("from external_lib import *\n");
+    let (got, verdict) = outcome(&files);
+    assert_eq!(verdict, Ok(()));
+    assert_eq!(got, [pair("old.py", "handle")]);
+}
+
 fn note_of(files: &[(&'static str, String)]) -> Option<String> {
     let sources: Vec<(&str, &str)> = files.iter().map(|(p, s)| (*p, s.as_str())).collect();
     let files = parsed(&sources);
@@ -157,4 +191,20 @@ fn the_listing_reports_the_star_refusal_for_the_chain_and_none_for_the_control()
     assert!(reasons.contains(&Reason::StarImport), "{reasons:?}");
     let reasons = listing_reasons(&chain("__all__ = ['loader']\n", "marker = 1\n"));
     assert!(!reasons.contains(&Reason::StarImport), "{reasons:?}");
+}
+#[test]
+fn a_star_refusal_with_no_star_all_path_reports_no_note() {
+    // A star refusal that is not the #1015 path: the listing reports it and writes no note.
+    let files = [
+        (
+            "app.py",
+            format!(
+                "{APP}from views import handle\nfrom lib import *\napp.add_url_rule('/x', endpoint='x', view_func=handle)\n"
+            ),
+        ),
+        ("lib.py", "def handle(): pass\n".to_owned()),
+        ("views.py", "def handle(): pass\n".to_owned()),
+    ];
+    let reasons = listing_reasons(&files);
+    assert!(reasons.contains(&Reason::StarImport), "{reasons:?}");
 }
