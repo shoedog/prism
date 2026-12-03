@@ -111,6 +111,62 @@ fn occurrences<'a>(
     found
 }
 
+/// Can the function mutate the rest array `name` in place (so a read's index no longer names the
+/// entry position)? A call `name.<mutator>(..)` or a write whose target is `name`, `name[..]` or
+/// `name.length` (assignment, update, `delete`).
+fn may_mutate(parsed: &crate::ast::ParsedFile, function: Node<'_>, name: &str) -> bool {
+    const MUTATORS: [&str; 9] = [
+        "shift",
+        "unshift",
+        "splice",
+        "reverse",
+        "sort",
+        "pop",
+        "push",
+        "fill",
+        "copyWithin",
+    ];
+    let is_name = |n: Option<Node<'_>>| {
+        n.is_some_and(|n| n.kind() == "identifier") && txt(parsed, n) == Some(name)
+    };
+    let target = |n: Option<Node<'_>>| {
+        n.is_some_and(|n| match n.kind() {
+            "subscript_expression" => is_name(field(Some(n), &["object"])),
+            "member_expression" => {
+                is_name(field(Some(n), &["object"]))
+                    && txt(parsed, field(Some(n), &["property"])) == Some("length")
+            }
+            _ => is_name(Some(n)),
+        })
+    };
+    let mut stack = vec![function];
+    while let Some(node) = stack.pop() {
+        stack.extend(children(node));
+        let hit = match node.kind() {
+            "call_expression" => field(Some(node), &["function"])
+                .filter(|f| f.kind() == "member_expression")
+                .is_some_and(|f| {
+                    is_name(field(Some(f), &["object"]))
+                        && txt(parsed, field(Some(f), &["property"]))
+                            .is_some_and(|m| MUTATORS.contains(&m))
+                }),
+            "assignment_expression" | "augmented_assignment_expression" => {
+                target(field(Some(node), &["left"]))
+            }
+            "update_expression" => target(field(Some(node), &["argument"])),
+            "unary_expression" => {
+                txt(parsed, field(Some(node), &["operator"])) == Some("delete")
+                    && target(field(Some(node), &["argument"]))
+            }
+            _ => false,
+        };
+        if hit {
+            return true;
+        }
+    }
+    false
+}
+
 /// The fence's verdict for the local hop `node -> next` of a walk that reached `node` by
 /// `incoming`; `None` when the fence does not apply (not a rest Def entered by a membership
 /// hop, not a read of its array) or the Use is a witness.
@@ -160,6 +216,9 @@ pub(in crate::cpg) fn element_fence(
     let all = formals(function_node)?;
     let last = all.last().filter(|formal| formal.rest)?;
     let name = txt(parsed, last.binding.filter(|b| span(*b) == def))?;
+    if may_mutate(parsed, function_node, name) {
+        return None;
+    }
     let index = entered_element(cpg, view, from, node, all.len() - 1)?;
     let idents = occurrences(parsed, function_node, name, (*use_from, *use_to), *line);
     if idents.is_empty() {

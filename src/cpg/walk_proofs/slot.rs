@@ -386,5 +386,28 @@ fn is_value_binding(parsed: &ParsedFile, call: Node<'_>, name: Node<'_>) -> bool
             return true;
         }
     }
-    false
+    package_var(parsed, function, text)
+}
+
+/// Is `text` declared by a top-level `var` spec of the file (also inside a grouped `var ( .. )`)?
+fn package_var(parsed: &ParsedFile, function: Node<'_>, text: &str) -> bool {
+    let mut root = function;
+    while let Some(parent) = root.parent() {
+        root = parent;
+    }
+    let specs = super::syntax::children(root)
+        .into_iter()
+        .filter(|top| top.kind() == "var_declaration")
+        .flat_map(super::syntax::children)
+        .flat_map(|spec| match spec.kind() {
+            "var_spec_list" => super::syntax::children(spec),
+            _ => vec![spec],
+        });
+    specs.filter(|spec| spec.kind() == "var_spec").any(|spec| {
+        let mut cursor = spec.walk();
+        let names: Vec<_> = spec.children_by_field_name("name", &mut cursor).collect();
+        names
+            .iter()
+            .any(|n| n.kind() == "identifier" && parsed.node_text(n) == text)
+    })
 }

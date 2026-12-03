@@ -43,9 +43,9 @@ pub(in crate::cpg) fn note_once_per_kind(
     first
 }
 
-/// Write `line` and a newline to `out`, ignoring any error (stub: panics until fold 4).
+/// Write `line` and a newline to `out`; a failing writer (closed stderr) is ignored, never a panic.
 pub(in crate::cpg) fn write_best_effort(out: &mut impl std::io::Write, line: &str) {
-    writeln!(out, "{line}").unwrap();
+    let _ = writeln!(out, "{line}");
 }
 
 fn process_seen() -> &'static Mutex<BTreeSet<String>> {
@@ -57,7 +57,9 @@ fn process_seen() -> &'static Mutex<BTreeSet<String>> {
 /// kind (never stdout).
 pub(in crate::cpg) fn tripwire(family: &str) {
     if let Some(kind) = kind_for(family) {
-        note_once_per_kind(process_seen(), kind, |line| eprintln!("{line}"));
+        note_once_per_kind(process_seen(), kind, |line| {
+            write_best_effort(&mut std::io::stderr().lock(), line)
+        });
     }
 }
 

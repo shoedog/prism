@@ -52,7 +52,6 @@ fn an_assignment_to_the_rest_array_disables_the_cut() {
         "xs[1] = 0;",
         "xs[0] = 0;",
         "xs.length = 0;",
-        "xs = [];",
         "xs[1]++;",
         "delete xs[0];",
         "xs.length--;",
@@ -96,6 +95,18 @@ fn a_mutator_in_the_function_disables_the_cut_whatever_its_position() {
         Sink::Use("observe(value", 8, "value"),
     );
     assert_admitted("after", &case, root, sink);
+    // A rebinding of the name (a write after the read: before it the base walk is killed).
+    let (case, root, sink) = rest(
+        JS,
+        (
+            "...xs",
+            "const value = xs[0]; observe(value); xs = [];",
+            KNOWN,
+        ),
+        ("xs)", 0, 2),
+        Sink::Use("observe(value", 8, "value"),
+    );
+    assert_admitted("rebinding", &case, root, sink);
     let (case, root, sink) = rest(
         JS,
         (
