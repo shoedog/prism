@@ -161,3 +161,14 @@ fn a_plain_constant_assignment_still_kills() {
         Verdict::Refused(LossReason::NoMatchingSite, "intervening_write")
     );
 }
+
+#[test]
+fn a_closure_that_writes_the_name_makes_the_kill_unknown() {
+    let (case, from, _to, root) = hop(
+        "const saved = t;\n  const restore = () => { t = saved; };\n  t = \"fixed\";\n  restore();",
+    );
+    assert_eq!(
+        prove_version(&case.cpg, &case.view(), from, root),
+        Verdict::Unknown("kill_not_straight_line")
+    );
+}

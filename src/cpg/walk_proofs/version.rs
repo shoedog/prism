@@ -177,7 +177,10 @@ pub(in crate::cpg) fn prove_version(
                         .any(|n| matches!(n.kind(), "interpolation" | "template_substitution"))
             });
             if killed || write.kind() == "delete_statement" {
-                if !replaces_on_every_path(parsed, function, *leaf, node) {
+                if !replaces_on_every_path(parsed, function, *leaf, node)
+                    || !name_is_private(parsed, function, name)
+                    || shadowable_literal(parsed, value)
+                {
                     return Verdict::Unknown("kill_not_straight_line");
                 }
                 return Verdict::Refused(LossReason::NoMatchingSite, "intervening_write");
@@ -247,6 +250,73 @@ fn replaces_on_every_path(
         if operator.is_some_and(|operator| operator != "=" && operator != ":=") {
             return false;
         }
+    }
+    false
+}
+
+/// Parents an occurrence of the written name may have for the owner to count as the only writer
+/// of it: a plain write, a plain read operand, or a call argument. Any other parent (an
+/// address-of, a selector or method call on the name, a reference binding, a closure capture)
+/// leaves the name open to a writer the lexical view cannot order.
+const PLAIN_PARENTS: [&str; 6] = [
+    "argument_list",
+    "arguments",
+    "binary_expression",
+    "return_statement",
+    "pointer_declarator",
+    "parenthesized_expression",
+];
+
+fn is_callable(kind: &str) -> bool {
+    FUNCTIONS.contains(&kind) || matches!(kind, "lambda_expression" | "closure_expression")
+}
+
+/// Positive census: every occurrence of `name` in the owner's subtree (nested callables
+/// included) is the owner's own formal or has a parent in `WRAPPERS` or `PLAIN_PARENTS`, and none
+/// sits inside a nested callable. A captured write (`nonlocal`, a closure), `&name`, a
+/// method call on the name or a reference binding fail it, so the kill is Unknown.
+fn name_is_private(parsed: &ParsedFile, function: Node<'_>, name: &str) -> bool {
+    let formal_spans: Vec<(usize, usize)> = formals(function)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|formal| formal.binding)
+        .map(span)
+        .collect();
+    let mut stack = vec![function];
+    while let Some(node) = stack.pop() {
+        if IDENTS.contains(&node.kind()) && txt(parsed, Some(node)) == Some(name) {
+            let inside_callable = ancestors(Some(node))
+                .take_while(|a| *a != function)
+                .any(|a| is_callable(a.kind()));
+            let plain = node.parent().is_some_and(|parent| {
+                WRAPPERS.contains(&parent.kind()) || PLAIN_PARENTS.contains(&parent.kind())
+            });
+            if inside_callable || !(plain || formal_spans.contains(&span(node))) {
+                return false;
+            }
+        }
+        stack.extend(children(node));
+    }
+    true
+}
+
+/// Go's `true`, `false` and `nil` are predeclared identifiers a file can rebind
+/// (`var true = t`); the grammar still parses a later `true` as the literal node. A file that
+/// declares or uses any identifier spelled like one makes such a value no constant.
+fn shadowable_literal(parsed: &ParsedFile, value: Option<Node<'_>>) -> bool {
+    let Some(value) = unwrap_wrappers(value) else {
+        return false;
+    };
+    if !matches!(value.kind(), "true" | "false" | "nil") {
+        return false;
+    }
+    let word = txt(parsed, Some(value));
+    let mut stack = vec![parsed.tree.root_node()];
+    while let Some(node) = stack.pop() {
+        if node.kind() == "identifier" && txt(parsed, Some(node)) == word {
+            return true;
+        }
+        stack.extend(children(node));
     }
     false
 }

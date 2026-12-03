@@ -739,3 +739,28 @@ fn a_go_compound_assignment_or_a_jump_over_the_write_is_not_a_kill() {
     let (case, from, root) = go_hop("if t == \"\" { goto L }\n\tt = \"fixed\"\nL:");
     assert_ne!(version(&case, from, root), KILLED);
 }
+
+#[test]
+fn a_kill_the_owner_may_have_undone_through_another_name_is_not_certified() {
+    let unknown = Verdict::Unknown("kill_not_straight_line");
+    for middle in [
+        "saved, p := t, &t\n\tt = \"fixed\"\n\t*p = saved",
+        "restore := func() { t = \"z\" }\n\tt = \"fixed\"\n\trestore()",
+        "t.Reset()\n\tt = \"fixed\"",
+    ] {
+        let (case, from, root) = go_hop(middle);
+        assert_eq!(version(&case, from, root), unknown, "{middle}");
+    }
+    // Control: a plain read of the name beside the kill keeps the kill certified.
+    let (case, from, root) = go_hop("saved := t\n\tt = \"fixed\"\n\t_ = saved");
+    assert_eq!(version(&case, from, root), KILLED);
+}
+
+#[test]
+fn a_shadowed_go_true_is_not_a_constant() {
+    let (case, from, root) = go_hop("var true = t\n\tt = true");
+    assert_ne!(version(&case, from, root), KILLED);
+    // Control: the predeclared `true`, never rebound, is a constant.
+    let (case, from, root) = go_hop("t = true");
+    assert_eq!(version(&case, from, root), KILLED);
+}
