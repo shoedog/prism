@@ -110,6 +110,8 @@ cargo test --test integration coverage_test::      # Coverage matrix
 - `diff.rs` — Diff parsing and `DiffInput`/`DiffInfo` types.
 - `slice.rs` — `SlicingAlgorithm` enum (30 variants), `SliceConfig`, and `SliceResult`.
   `SliceFinding.rules` contains `RuleRef` entries sorted by id, with at most one entry per id. The field is skipped when empty and additive under the API handle promise.
+  `prism::slice::attach_rules` is available for built-in producers once they begin publishing rule identities. It reduces named registry rows per finding. A strong occurrence wins for a shared id, and an all-weak id on a warning gets a suggestion override.
+  The dormant taint sink collector accepts parse-bound operand witnesses from adapters and checks them against the final admission key. Each path keeps its own cleansing decision, and no taint sink partition publishes rules yet.
 - `rule_registry.rs` and `rule_registry/` own the named finding rules, `RuleInfo`, and `RuleRef`.
   Both types have private fields and borrowed read accessors. Named rows make references via `rule_ref()`. `prism::slice::RuleRef` and `prism_review::output::rule_registry` re-export the core API.
 - `reasoning/` — Tier-2 reasoning layer: `taint_trace` consumer, `SeedSet`, output shaper.
@@ -665,6 +667,28 @@ alias of a refused formal (seam, eval, `arguments`) are not aliases. See the kno
 residual list. `PRISM_RD_CENSUS_TRACE=1` names the owners as
 `rd-census-owner<TAB>param-alias|param-bare<TAB>file<TAB>owner<TAB>first<TAB>last`. See
 `docs/features/language-coverage/js-ts-known-gaps.md` §6.
+
+JS/TS/TSX argument-follow evidence (lane 9, E1, cache v196; E2 route, cache v198) records each eligible parameter
+invocation by full bytes and callee, with the holder, runtime slot, selection path and binding
+declaration. Singleton Exact Source callers ground at most one relay and eight distinct
+callable declarations per site. `nav call-stats` reports the `js_arg_follow` facts and refusal
+counts. `PRISM_E_ARG_FOLLOW_TRACE=1` writes each decision as JSON to stderr.
+E2 reads the index (`CallGraph::js_ts_argument_follow`, `src/resolution/js_ts/arg_follow/route.rs`),
+the step of `admit_and_filter_family` between anonymous-caller admission and the family filter. It
+changes only an empty `UnknownName` or `LocalBindingUnproven` outcome for a site the index holds:
+`Targets` resolves as NameOnly `ResolutionKind::ArgumentFollow` (`argument_follow`, `via_alias_route`
+false, never Exact), `Fanout` (a ninth distinct callable) drops as `DropReason::ArgFanout` (counted
+as `dropped_arg_fanout`), `Empty` keeps the earlier drop. The index is computed with the step inert,
+so a caller's value never rides on another site's route. Payload edges are ordinary Step 5b edges
+labelled `nameonly/call_nameonly`: fixed slots, the rest formal (a same-file NameOnly rest edge is
+admitted only for this kind) and, for this kind only, the fixed formals of an anonymous callable
+(`callee_params::admit_anonymous_slots`; every other route keeps slice C's bare-arrow reach). The
+trace engine stops at such an edge as `BoundaryExited/not_exact` (lane 8's I-guard), so a
+same-line direct Exact argument still descends. A classic-script global function is refused as a
+terminal (accept-list F2), so the route credits module code.
+Body destructures require stable source and key bindings through the read, including
+`arguments` aliases. Inherited selections require a prototype path that survives caller
+evaluation. JSX syntax supplies no `key` or `ref` delivery witness.
 
 JS/TS/TSX positional bindings read the argument list by the call node's full byte span and source
 callee name, so inner and outer calls in a chain have separate arguments. A dense array-literal
