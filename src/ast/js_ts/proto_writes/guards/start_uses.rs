@@ -94,23 +94,20 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
         identifier(chain).then_some(chain)
     }
 
-    /// The binding a carried assignment stores into. A store into another object runs its setter
-    /// or trap with the value, so that object must be one the walk already reached, or one this
-    /// same walk proves fresh (a formal, or slots of fresh literals).
+    /// The binding a carried assignment stores into. A store through a member runs the setter
+    /// or trap of the object it reaches, so the chain root of the target is pushed onto
+    /// `stores` and walked by the main walk, descended: its occurrences are checked and the
+    /// holders it flows into are classified like any other binding the walk is below.
     fn assigned_holder(
         &mut self,
-        input: &GuardInput<'a>,
         assignment: Node<'a>,
-        seen: &mut Seen,
+        stores: &mut Vec<Node<'a>>,
     ) -> Option<(AstSpan, String)> {
         let left = peel(field(assignment, "left")?);
         let root = self.chain_root(left)?;
         let holder = self.holder_of(root)?;
-        if !identifier(left) && !seen.reached(holder.0.start_byte) {
-            let leaves = self.walk_leaves(input, root);
-            if leaves.is_empty() || !leaves.iter().all(|leaf| leaf.fresh) {
-                return None;
-            }
+        if !identifier(left) {
+            stores.push(root);
         }
         Some(holder)
     }
@@ -222,7 +219,7 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
                         if !carries {
                             return true;
                         }
-                        let Some(holder) = self.assigned_holder(input, parent, seen) else {
+                        let Some(holder) = self.assigned_holder(parent, stores) else {
                             return false;
                         };
                         seen.flows.insert(holder.0.start_byte, holder);

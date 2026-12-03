@@ -360,10 +360,11 @@ We cover what is used, not what may be:
    stay (the TypeScript and TSX variants of the graded rows use them).
 2. *Arguments proven.* A kept call form (one rule, no per-callee exception) is fresh only when every argument is
    walked by this same walk as a slot: `Object.create` and `structuredClone` take one argument, `Object.assign` all.
-3. *Stores through another object.* A store `h.x = V` runs `h`'s setter or trap with `V`, so `h` must be an object the
-   walk has reached or proves fresh by the same walk (`fresh_target`); an `Object.assign` target is a plain literal or
-   `Object.create(null | plain literal)`; a named target is not admitted.
-4. *Admitted keys proven from syntax.* A covered step (a key the guard proves) is plain only when its guard form says
+3. *Stores through another object.* A store `h.x = V` runs `h`'s setter or trap with `V`, so the chain root of its
+   target is walked by the main walk itself, descended, with the shared visit set and leaf output (round 5, F-1: no
+   second walk with a set of its own), so every occurrence of it is checked and its holders are classified; an
+   `Object.assign` target is a plain literal or `Object.create(null | plain literal)`; a named target is not admitted.
+4. *Admitted keys proven from syntax.* A covered step (a key the guard proves) is plain only when the walked selection is the guarded step's own node (round 5, F-2: node identity, never the spelling of its object and key) and its guard form says
    so: a finite list (`new Set([..])`, exact paths split by a string literal, `!==` chains, assertion and
    normalisation helpers) whose elements, read from the tree and split by the literal delimiter, name no built-in
    (`BUILTIN_NAMES`, compared with Node by `run.mjs names`), or a form that checks the selected slot or value itself
@@ -373,8 +374,8 @@ We cover what is used, not what may be:
    (`escaped_names`).
 A binding the walk steps below (a formal, a local or a module-level
 container) is relied on for what it holds, so every occurrence of it in the file must be one the rule accounts for;
-any other occurrence makes the start not fresh. Tests: `proto_writes_start_tests` (the 702 rows of
-`tests/proto_writes_matrix/starts`, among them the round-4 rows `r4_*`, and `an_escaped_name_in_the_file_caps_sufficient`).
+any other occurrence makes the start not fresh. Tests: `proto_writes_start_tests` (the 719 rows of
+`tests/proto_writes_matrix/starts`, among them the round-4 rows `r4_*` and the round-5 rows `r5_*`, and `an_escaped_name_in_the_file_caps_sufficient`).
 Every enumerated start form inside
 the input contract and the template walk shapes is a generated row in `tests/proto_writes_matrix/starts/`
 (`forms.json`, rendered by the six templates of `run.mjs`: a walk with a loop, the same walk filling a missing slot,

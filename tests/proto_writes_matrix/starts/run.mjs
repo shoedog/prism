@@ -102,6 +102,20 @@ module.exports = set;
 module.exports = set;
 `,
   },
+  // A guarded selection followed by a second read of the same spelling under another binding.
+  shadow: {
+    ext: 'js',
+    source: `@TOP@function set(root, key, name, prop, value@SIG@) {
+  const allowed = new Set(["settings"]);
+  if (!allowed.has(key)) return root;
+  let target = root[key];
+  @MID@target[prop] = value;
+  return root;
+}
+
+module.exports = set;
+`,
+  },
   // An exact-path allow-list: the path is one of two strings, split into the names it walks.
   exact: {
     ext: 'js',

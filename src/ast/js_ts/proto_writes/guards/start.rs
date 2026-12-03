@@ -152,13 +152,6 @@ pub(super) struct Seen {
     pub(super) flows: BTreeMap<usize, (AstSpan, String)>,
 }
 
-impl Seen {
-    /// The binding is one the walk is walking or has walked.
-    pub(super) fn reached(&self, binding: usize) -> bool {
-        self.visits.iter().any(|(b, ..)| b & !ACTIVE == binding)
-    }
-}
-
 const DEPTH: usize = 24;
 
 impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
@@ -210,23 +203,6 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
             stack.extend(children_all(node));
         }
         false
-    }
-
-    /// The leaves of a walk of `node` as a start of its own, with nothing seen yet.
-    pub(super) fn walk_leaves(&mut self, input: &GuardInput<'a>, node: Node<'a>) -> Vec<Leaf> {
-        let mut out = Vec::new();
-        let mut seen = Seen::default();
-        self.start_walk(
-            input,
-            node,
-            true,
-            false,
-            &mut Vec::new(),
-            0,
-            &mut seen,
-            &mut out,
-        );
-        out
     }
 
     fn start_leaves(&mut self, input: &GuardInput<'a>) -> Vec<Leaf> {
@@ -292,18 +268,12 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
         }
     }
 
-    /// The selection is one the guard itself proves (same object and key text as a guarded
-    /// step), and the keys that guard admits are proven plain: no guarded step of that text
-    /// admits a name a plain object, array or function inherits (`plain_steps`).
-    fn covered_key(&self, input: &GuardInput<'a>, object: Node<'a>, index: Node<'a>) -> bool {
-        let mut matched = input.steps.iter().filter(|step| {
-            self.text(peel(step.object)) == self.text(peel(object))
-                && self.text(peel(step.key)) == self.text(peel(index))
-        });
-        matched
-            .next()
-            .is_some_and(|first| self.plain_steps.contains(&first.effect.id()))
-            && matched.all(|step| self.plain_steps.contains(&step.effect.id()))
+    /// The walked selection is the guard's own: the very node of a guarded step, whose admitted
+    /// keys are proven plain (`plain_steps`). Another selection of the same spelling is not.
+    fn covered_key(&self, input: &GuardInput<'a>, node: Node<'a>) -> bool {
+        input.steps.iter().any(|step| {
+            peel(step.effect).id() == node.id() && self.plain_steps.contains(&step.effect.id())
+        })
     }
 
     /// A write to the literal runs no setter of its own or of a prototype it names: it has no
@@ -357,12 +327,7 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
                             && !BUILTIN_NAMES.contains(&name.as_str());
                         (Step::Name, plain)
                     }
-                    None => {
-                        let covered = field(node, "index")
-                            .zip(field(node, "object"))
-                            .is_some_and(|(i, o)| self.covered_key(input, o, i));
-                        (Step::Covered, covered)
-                    }
+                    None => (Step::Covered, self.covered_key(input, node)),
                 };
                 let Some(base) = field(node, "object") else {
                     self.leaf(out, false);

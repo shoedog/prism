@@ -77,10 +77,6 @@ fn proto_writes_guard_raw_binding_lookups_stay_in_adapter() {
 ///   binding (`lexical_entry` / `bare_read` equality).
 /// NATIVE: a global's spelling selects the candidate; the sufficient tier is
 ///   proved by `native` (canonical name plus `is_shadowed`).
-/// GUARD-SELECTION: the start walk matches the guard's own selected step by text, to decide
-///   that a step is the one the guard covers (a known limit: the same spelling bound
-///   differently is not told apart; the covered step is also refused when the file spells a
-///   built-in name).
 /// NATIVE-PARTIAL: as NATIVE, but a shadowed global keeps Partial (known
 ///   limit, constructed only: see the shadow tests).
 const SPELLING_READS: &[(&str, &str, &str)] = &[
@@ -189,16 +185,6 @@ const SPELLING_READS: &[(&str, &str, &str)] = &[
         "sequences.rs",
         r#"&& field(value, "constructor").is_some_and(|ctor| self.text(ctor) == "Set")"#,
         "NATIVE",
-    ),
-    (
-        "start.rs",
-        "self.text(peel(step.object)) == self.text(peel(object))",
-        "GUARD-SELECTION",
-    ),
-    (
-        "start.rs",
-        "&& self.text(peel(step.key)) == self.text(peel(index))",
-        "GUARD-SELECTION",
     ),
     (
         "start_uses.rs",
