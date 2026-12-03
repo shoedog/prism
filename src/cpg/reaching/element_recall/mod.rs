@@ -1,5 +1,5 @@
-//! Opt-in element-recall diagnostics (lane 10, #847). I0 syntax inventory:
-//! indexed-store sources (W) and whole-operand consumers (R) of one Python owner.
+//! Python element recall (lane 10, #847). I0 syntax inventory: indexed-store sources (W) and
+//! whole-operand consumers (R) of one owner; I1 previews and I2 publication of the survivors.
 mod join;
 #[cfg(test)]
 mod join_tests;
@@ -8,11 +8,15 @@ mod loops;
 mod preview;
 #[cfg(test)]
 mod preview_tests;
+mod publish;
 mod python;
 mod rebind;
 mod route;
 #[cfg(test)]
 mod route_tests;
+mod stats;
+#[cfg(test)]
+mod stats_tests;
 #[cfg(test)]
 mod syntax_tests;
 mod trace;
@@ -20,7 +24,10 @@ mod transfer;
 #[cfg(test)]
 mod transfer_tests;
 
+#[cfg(test)]
+pub(crate) use publish::without_publication;
 pub(crate) use python::scan_file;
+pub use stats::ElementLedger;
 pub(crate) use trace::{FileTrace, Final};
 
 /// Half-open UTF-8 byte span of a node plus its 1-indexed start line.

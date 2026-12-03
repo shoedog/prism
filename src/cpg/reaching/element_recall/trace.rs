@@ -1,6 +1,8 @@
-//! `PRISM_ELEMENT_RECALL_TRACE=1`: versioned stderr records of the I0 inventory and its physical
-//! joins, Python only. Unset or any other value, no analysis runs and nothing is written. The
-//! trace never changes the graph, the statistics or the review output.
+//! Per-file driver of the element-recall pass (Python only) and its opt-in trace. Every owner is
+//! judged once against the file's pre-publication state; the survivors are published
+//! (`publish.rs`) and counted (`stats.rs`), and `PRISM_ELEMENT_RECALL_TRACE=1` additionally writes
+//! versioned stderr records of those same judgments. Unset or any other value, nothing is written;
+//! the records never change the graph or the statistics.
 //!
 //! Line: `element-recall\tv1\t<json>`. `kind` is `owner` (one per owner holding a candidate store),
 //! `write` (every indexed store candidate, refused ones included), `node` (every occurrence of a
@@ -13,9 +15,10 @@
 //! its exact pair count and `omitted_pair_records` the exact number of rows left out. Predictions are finalized once the file's edges, labels and
 //! supplemental exact keys are known.
 use super::super::{DefSite, RdUnavailable};
-use super::join::{join_owner, Buckets, Endpoint, Originals};
+use super::join::{join_owner, Buckets, Endpoint, Originals, OwnerJoin};
 use super::limits::{Limits, Rd, RdExit};
 use super::preview::{preview, Inputs, Occupied, OwnerPreview, RdFacts};
+use super::publish;
 use super::*;
 use crate::ast::{ParsedFile, PathSpan};
 use crate::data_flow::{ExactFlowEdge, FlowEdge, VarLocation};
@@ -73,13 +76,22 @@ pub(crate) struct FileTrace {
     rd: BTreeMap<(String, usize), RdFacts>,
 }
 
-/// The file-wide results the predictions are finalized against.
+/// The file-wide results the predictions are finalized against, and where the survivors go: the
+/// edges and labels are only read until every owner is judged, then only added to.
 pub(crate) struct Final<'a> {
     pub defs: &'a Buckets,
     pub uses: &'a Buckets,
-    pub edges: &'a [FlowEdge],
-    pub labels: &'a BTreeMap<(VarLocation, VarLocation), crate::cpg::FlowConfidence>,
+    pub edges: &'a mut Vec<FlowEdge>,
+    pub labels: &'a mut BTreeMap<(VarLocation, VarLocation), crate::cpg::FlowConfidence>,
     pub exact: &'a BTreeMap<ExactFlowEdge, crate::cpg::FlowConfidence>,
+    pub stats: &'a mut crate::cpg::RdFileStats,
+}
+
+/// One owner with a candidate store, judged against the pre-publication state of its file.
+struct Judged {
+    scan: usize,
+    joined: OwnerJoin,
+    pv: OwnerPreview,
 }
 
 fn occurrences(spans: &[PathSpan]) -> Vec<join::Occurrence> {
@@ -137,12 +149,17 @@ fn ledger(rec: &mut Value, pv: &OwnerPreview) {
 }
 
 impl FileTrace {
-    /// `Some` only for a Python file while the trace is on.
-    pub(crate) fn begin(file: &str, parsed: &ParsedFile) -> Option<Self> {
-        let on = parsed.language == Language::Python && (enabled() || captured(file));
-        on.then(|| FileTrace {
+    /// `Some` only for a Python file that holds an indexed-store candidate: the pass runs for
+    /// every such file (admitted language: Python), the trace records only on request.
+    pub(crate) fn begin(_file: &str, parsed: &ParsedFile) -> Option<Self> {
+        if parsed.language != Language::Python || publish::off() {
+            return None;
+        }
+        let scans = python::scan_file(parsed);
+        let any = scans.iter().any(|s| !s.writes.is_empty());
+        any.then(|| FileTrace {
             owners: Vec::new(),
-            scans: python::scan_file(parsed),
+            scans,
             rd: BTreeMap::new(),
         })
     }
@@ -167,6 +184,7 @@ impl FileTrace {
             .find(|s| s.name == name && s.span.line == line);
         let facts = match (exit, scan) {
             (_, None) => return,
+            (_, Some(scan)) if scan.writes.is_empty() => return,
             (None, Some(scan)) => RdFacts::available(parsed, func, scan, defs, edges),
             (Some((why, early)), _) => {
                 let exit = match why {
@@ -196,9 +214,28 @@ impl FileTrace {
         });
     }
 
-    /// Join the inventory to the final buckets and write the records.
+    /// Judge every owner once against the file's pre-publication state, publish the survivors,
+    /// and, when the trace is on, write the records of those same judgments.
     pub(crate) fn finish(self, file: &str, parsed: &ParsedFile, done: Final) {
-        let lines = self.records(file, parsed, &done);
+        let Final {
+            defs,
+            uses,
+            edges,
+            labels,
+            exact,
+            stats,
+        } = done;
+        let judged = self.judge(file, parsed, (defs, uses), (&edges[..], &*labels, exact));
+        for j in &judged {
+            let scan = &self.scans[j.scan];
+            stats.element_recall.record_owner(&j.pv);
+            let emitted = publish::emit(file, scan, &j.pv, defs, uses, edges, labels);
+            stats.element_recall.edges += emitted;
+        }
+        if !(enabled() || captured(file)) {
+            return;
+        }
+        let lines = self.records(file, &judged);
         #[cfg(test)]
         if let Some(sink) = CAPTURE
             .lock()
@@ -217,18 +254,30 @@ impl FileTrace {
         let _ = std::io::stderr().lock().write_all(out.as_bytes());
     }
 
-    fn records(&self, file: &str, parsed: &ParsedFile, done: &Final) -> Vec<String> {
-        let (scans, Final { defs, uses, .. }) = (&self.scans, done);
-        let pairs = done.labels.keys().map(|(f, t)| (f, t));
-        let exact: Vec<_> = done
-            .exact
+    fn judge(
+        &self,
+        file: &str,
+        parsed: &ParsedFile,
+        (defs, uses): (&Buckets, &Buckets),
+        (edges, labels, exact): (
+            &[FlowEdge],
+            &BTreeMap<(VarLocation, VarLocation), crate::cpg::FlowConfidence>,
+            &BTreeMap<ExactFlowEdge, crate::cpg::FlowConfidence>,
+        ),
+    ) -> Vec<Judged> {
+        let scans = &self.scans;
+        let pairs = labels.keys().map(|(f, t)| (f, t));
+        let exact: Vec<_> = exact
             .keys()
             .map(|e| (e.from.as_legacy(), e.to.as_legacy()))
             .collect();
-        let legacy = done.edges.iter().map(|e| (&e.from, &e.to));
+        let legacy = edges.iter().map(|e| (&e.from, &e.to));
         let occupied = Occupied::new(legacy.chain(pairs).chain(exact.iter().map(|(f, t)| (f, t))));
         let mut out = Vec::new();
-        for scan in scans.iter().filter(|s| !s.writes.is_empty()) {
+        for (index, scan) in scans.iter().enumerate() {
+            if scan.writes.is_empty() {
+                continue;
+            }
             let key = |o: &Originals| o.name == scan.name && o.start_line == scan.span.line;
             let count = scans
                 .iter()
@@ -252,9 +301,22 @@ impl FileTrace {
                 occupied: &occupied,
                 limits: limits(file),
             });
+            out.push(Judged {
+                scan: index,
+                joined,
+                pv,
+            });
+        }
+        out
+    }
+
+    fn records(&self, file: &str, judged: &[Judged]) -> Vec<String> {
+        let mut out = Vec::new();
+        for Judged { scan, joined, pv } in judged {
+            let scan = &self.scans[*scan];
             let at = |kind: &str| json!({"kind": kind, "file": file, "owner": scan.name, "owner_line": scan.span.line});
             let mut rec = at("owner");
-            ledger(&mut rec, &pv);
+            ledger(&mut rec, pv);
             rec["span"] = bytes(scan.span);
             rec["writes"] = json!(scan.writes.len());
             rec["nodes"] = json!(scan.operands.len());

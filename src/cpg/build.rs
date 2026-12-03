@@ -164,7 +164,9 @@ pub struct ReturnFlowStats {
     pub return_flow_suppression_void_unbound_uses: usize,
 }
 
+// The `Serialize`/`Deserialize` impls are in `reaching/element_recall/stats.rs` (flat JSON keys).
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(remote = "Self")]
 pub struct DfgLabelStats {
     pub dfg_label_exact: usize,
     pub dfg_label_loop_carried: usize,
@@ -189,6 +191,8 @@ pub struct DfgLabelStats {
     pub dfg_recall_functions_over_rd_cap: usize,
     pub dfg_recall_functions_without_cfg: usize,
     pub dfg_recall_receiver_field_refused: usize,
+    /// Python element recall (lane 10, I2): `dfg_element_recall_*` in JSON, omitted when all zero.
+    pub dfg_element_recall: crate::cpg::ElementLedger,
     /// JS/TS/TSX loop-plan counters summed over the files (#693, #697): `trees`, `admitted`,
     /// `refused.<reason>`, `overlap.<class>`, `owners_refused`. Empty when no file has a loop.
     pub dfg_loop_plan: BTreeMap<String, usize>,
@@ -223,6 +227,7 @@ impl DfgLabelStats {
 
     fn record_rd_stats(&mut self, dfg: &DataFlowGraph) {
         self.record_recall_stats(dfg);
+        self.record_element_stats(dfg);
         self.dfg_fallback_functions_capped = dfg
             .rd_function_stats()
             .values()

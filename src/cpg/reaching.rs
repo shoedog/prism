@@ -128,7 +128,9 @@ type RdFunctionKey = (String, usize);
 // Byte identity distinguishes different callables sharing a name and start line.
 type FallbackFunctionKey = (String, usize, usize);
 
+// `Serialize`/`Deserialize` are in `element_recall/stats.rs`: JSON omits a zero `element_recall`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(remote = "Self")]
 pub struct RdFileStats {
     pub functions_over_cap: usize,
     pub functions_without_cfg: usize,
@@ -147,6 +149,8 @@ pub struct RdFileStats {
     #[serde(with = "compact_wire::cap_counts")]
     fallback_capped_function_counts: BTreeMap<FallbackFunctionKey, usize>,
     pub recall: recall_stats::RecallStats,
+    /// Python element recall counters of the file (lane 10, I2; `element_recall/stats.rs`).
+    pub element_recall: element_recall::ElementLedger,
     /// The file's JS/TS/TSX loop-plan counters (#693, #697; `cfg::js_loops::LoopPlan::counters`): trees,
     /// admitted, refused by reason, overlapping reasons, owners refused. Empty for every other file.
     pub loop_plan: BTreeMap<String, usize>,
@@ -192,6 +196,7 @@ impl RdFileStats {
 
     pub(crate) fn merge(&mut self, other: Self) {
         self.recall.merge(other.recall);
+        self.element_recall.merge(&other.element_recall);
         for ((function, line, byte), count) in other.fallback_capped_function_counts {
             self.record_fallback_capped(function, line, byte, count);
         }

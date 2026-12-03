@@ -98,7 +98,7 @@ impl Producer {
         let declared_types = std::cell::OnceCell::new();
         // The exposed-owner test of the C/C++ rules (#829 G10), read once per file.
         let c_file_parens = std::cell::OnceCell::new();
-        // Lane 10 diagnostics: Some only for Python with PRISM_ELEMENT_RECALL_TRACE=1.
+        // Lane 10 element recall: Some for a Python file with an indexed-store candidate.
         let mut element_trace = ElementTrace::begin(file_path, parsed);
         let mut owner_counts = BTreeMap::new();
         for func_node in &function_nodes {
@@ -1039,7 +1039,7 @@ impl Producer {
         }
 
         if let Some(trace) = element_trace {
-            trace.finish(file_path, parsed, ElementFinal { defs: &defs, uses: &uses, edges: &edges, labels: &labels, exact: &exact_labels });
+            trace.finish(file_path, parsed, ElementFinal { defs: &defs, uses: &uses, edges: &mut edges, labels: &mut labels, exact: &exact_labels, stats: &mut rd_function_stats });
         }
         FileRefs {
             file_path: file_path.clone(),

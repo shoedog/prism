@@ -185,6 +185,9 @@ use std::collections::{BTreeMap, BTreeSet};
 pub use build::{CodePropertyGraph, DfgLabelStats, ReturnFlowStats};
 pub use context::{CpgContext, CpgScope};
 pub use flow_confidence::{FlowConfidence, FlowDoubt};
+#[cfg(test)]
+pub(crate) use reaching::element_recall::without_publication as without_element_recall;
+pub use reaching::element_recall::ElementLedger;
 pub(crate) use reaching::element_recall::{FileTrace as ElementTrace, Final as ElementFinal};
 pub use reaching::RdFileStats;
 pub(crate) use reaching::{ReceiverEdge, ReceiverKey};

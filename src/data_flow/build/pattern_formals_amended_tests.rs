@@ -190,7 +190,7 @@ fn assert_legacy_replay(live: FileRefs) {
     // 4138d8b9f4af producer compiled with the same runtime and test limits.
     assert_eq!(
         seam_digest(&live),
-        "c91f6bca074452b76b0412ef6f0e7f1458b65b1dc7dd3b91512a0b9799cc7f62"
+        "9e9b3fca545d8ed72fffa3d1e2fc801feef73ce46d452e5ea503755b5f93eaf7"
     );
 }
 
