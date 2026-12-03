@@ -27,12 +27,20 @@ def write_tree(root, files):
         path.write_bytes(value if isinstance(value, bytes) else value.encode())
 
 
-def fixture_digest(root):
-    """Independent small-fixture implementation of the §2 records."""
+def fixture_digest(root, gitlinks=None):
+    """Independent small-fixture implementation of the §2 records. `gitlinks` maps a relative
+    POSIX path to the commit id of an opaque submodule pointer: nothing at or below it is read."""
+    gitlinks = gitlinks or {}
     records = []
+    for location, oid in gitlinks.items():
+        name, value = os.fsencode(location), b"160000 " + oid.encode("ascii")
+        records.append((name, b"G" + len(name).to_bytes(8, "big") + name
+                        + len(value).to_bytes(8, "big") + value))
     for path in root.rglob("*"):
         relative = path.relative_to(root)
         if ".git" in relative.parts:
+            continue
+        if any(relative.as_posix() == g or relative.as_posix().startswith(g + "/") for g in gitlinks):
             continue
         if path.is_symlink():
             kind, value = b"L", os.fsencode(os.readlink(path))

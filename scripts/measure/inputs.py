@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict, deque
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import gzip
 import hashlib
 import io
@@ -219,8 +219,17 @@ class Member:
     target: bytes = b""
 
 
-def tree_members(root):
+def gitlink_parts(gitlinks):
+    """The gitlink mapping (posix path -> object id) as {parts tuple: value bytes}."""
+    return {tuple(os.fsencode(path).split(b"/")): b"160000 " + oid.encode("ascii")
+            for path, oid in (gitlinks or {}).items()}
+
+
+def tree_members(root, gitlinks=None):
+    """Inventory the tree. `gitlinks` maps parts tuples to the `G` record value: those
+    paths are opaque, a directory (never entered) or absent, anything else refuses."""
     members = {}
+    opaque = gitlinks or {}
 
     def walk(fd, parts):
         for name in os.listdir(fd):
@@ -229,7 +238,12 @@ def tree_members(root):
                 continue
             location = (*parts, name)
             info = os.stat(name, dir_fd=fd, follow_symlinks=False)
-            if stat.S_ISDIR(info.st_mode):
+            if location in opaque:
+                if not stat.S_ISDIR(info.st_mode):
+                    raise OSError(
+                        f"gitlink path is not a directory: {os.fsdecode(b'/'.join(location))!r}")
+                members[location] = Member(b"G", info, opaque[location])
+            elif stat.S_ISDIR(info.st_mode):
                 members[location] = Member(b"D", info)
                 child = os.open(name, DIRECTORY, dir_fd=fd)
                 try:
@@ -314,7 +328,10 @@ def link_states(root, members):
                 expand(candidate, member.target)
             else:
                 position = candidate
-        return (b"missing", ()) if dangling else (members[position].kind, position)
+        # An opaque directory is the same state as an absent one.
+        if dangling or members[position].kind == b"G":
+            return (b"missing", ())
+        return (members[position].kind, position)
 
     for parts, member in members.items():
         if parts and member.kind == b"D":
@@ -382,16 +399,31 @@ class TreeBinding:
     sha256: str
     state_sha256: str
     members: dict[tuple[bytes, ...], Member]
+    gitlinks: dict = field(default_factory=dict)
 
 
-def bind_tree(root, *, file_digests=None):
-    members = tree_members(root)
+def corpus_gitlinks(corpus):
+    """The opaque entries a receipt's corpus record names (none when it has no such member)."""
+    return dict(corpus.get("gitlinks", {}))
+
+
+def bind_tree(root, *, file_digests=None, gitlinks=None):
+    opaque = gitlink_parts(gitlinks)
+    members = tree_members(root, opaque)
     states = link_states(root, members)
     content = hashlib.sha256()
     structure = hashlib.sha256()
-    for parts in sorted(members, key=b"/".join):
-        member = members[parts]
+    for parts in sorted({*members, *opaque}, key=b"/".join):
         name = b"/".join(parts)
+        if parts in opaque:
+            value = opaque[parts]
+            record_header(content, b"G", name, len(value))
+            content.update(value)
+            structure.update(b"G")
+            frame(structure, name)
+            frame(structure, value)
+            continue
+        member = members[parts]
         structure.update(member.kind)
         frame(structure, name)
         if member.kind == b"L":
@@ -413,15 +445,23 @@ def bind_tree(root, *, file_digests=None):
                         file_digests[b"/".join(parts).decode("utf-8")] = member_digest.hexdigest()
                     if stream.read(1):
                         raise OSError(f"input grew while hashing {os.fsdecode(name)!r}")
-    return TreeBinding(content.hexdigest(), structure.hexdigest(), members)
+    return TreeBinding(content.hexdigest(), structure.hexdigest(), members, dict(gitlinks or {}))
 
 
 def copy_snapshot(source, destination, binding):
     # Create directories before their contents and copy only the inventoried
     # regular files and literal links. No working-tree checkout filters run.
-    for parts, member in sorted(binding.members.items()):
+    # An opaque gitlink path (present or not) becomes an empty directory.
+    opaque = gitlink_parts(binding.gitlinks)
+    entries = dict(binding.members)
+    for parts in opaque:
+        for count in range(1, len(parts) + 1):
+            entries.setdefault(parts[:count], None)
+    for parts, member in sorted(entries.items()):
         path = destination.joinpath(*(os.fsdecode(part) for part in parts))
-        if member.kind == b"D":
+        if not parts and path.is_dir() and not any(path.iterdir()):
+            continue  # the caller's empty destination is the root
+        if member is None or member.kind in (b"D", b"G"):
             path.mkdir(mode=0o700)
         elif member.kind == b"L":
             os.symlink(member.target, path)
@@ -453,28 +493,53 @@ def git(checkout, *args):
 
 
 def git_tree_digest(checkout, commit, root):
+    return git_tree_inventory(checkout, commit, root)[0]
+
+
+def git_tree_inventory(checkout, commit, root):
+    """(digest, gitlinks) of a pinned Git tree: blob records plus one opaque `G` record per gitlink."""
     tree = f"{commit}^{{tree}}" if root == "." else f"{commit}:{root}"
     if git(checkout, "cat-file", "-t", tree) != b"tree\n":
         raise PinError("the pinned query root is not a Git tree")
     entries = {}
+    gitlinks = {}
     for row in git(checkout, "ls-tree", "-rz", tree).split(b"\0"):
         if not row:
             continue
         metadata, name = row.split(b"\t", 1)
         mode, kind, oid = metadata.split()
-        if mode == b"160000":
-            raise PinError(f"gitlink in pinned query root: {os.fsdecode(name)!r}")
-        if kind != b"blob" or mode not in (b"100644", b"100755", b"120000"):
+        if mode == b"160000" and kind == b"commit":
+            if b".git" in name.split(b"/"):
+                continue
+            try:
+                path = name.decode("utf-8")
+            except UnicodeDecodeError:
+                raise PinError(f"gitlink path is not UTF-8: {os.fsdecode(name)!r}") from None
+            gitlinks[path] = oid.decode("ascii")
+        elif kind != b"blob" or mode not in (b"100644", b"100755", b"120000"):
             raise PinError(f"unsupported Git entry: {os.fsdecode(name)!r}")
-        if b".git" not in name.split(b"/"):
+        elif b".git" not in name.split(b"/"):
             entries[name] = (mode, oid)
+    for path in gitlinks:
+        pieces = path.split("/")
+        for count in range(1, len(pieces)):
+            if "/".join(pieces[:count]) in gitlinks:
+                raise PinError(f"nested gitlinks: {'/'.join(pieces[:count])!r} and {path!r}")
 
+    records = [(name, False, mode, oid) for name, (mode, oid) in entries.items()]
+    records += [(os.fsencode(path), True, b"160000", oid.encode("ascii"))
+                for path, oid in gitlinks.items()]
     digest = hashlib.sha256()
     with subprocess.Popen(git_args(checkout, "cat-file", "--batch"),
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, env=git_env()) as blobs:
         try:
-            for name, (mode, oid) in sorted(entries.items()):
+            for name, opaque, mode, oid in sorted(records):
+                if opaque:
+                    value = b"160000 " + oid
+                    record_header(digest, b"G", name, len(value))
+                    digest.update(value)
+                    continue
                 blobs.stdin.write(oid + b"\n")
                 blobs.stdin.flush()
                 fields = blobs.stdout.readline().split()
@@ -491,4 +556,4 @@ def git_tree_digest(checkout, commit, root):
             blobs.stdout.close()
         if blobs.wait():
             raise PinError("cannot read pinned Git tree")
-    return digest.hexdigest()
+    return digest.hexdigest(), gitlinks

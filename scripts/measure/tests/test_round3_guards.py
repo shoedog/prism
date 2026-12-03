@@ -24,7 +24,7 @@ RECORDS = {
     ("binary",): ({"path", "sha256", "version"}, set()),
     ("corpus",): ({"key", "commit", "root", "pin_check", "manifest_sha256", "tree_sha256",
                    "input_sha256", "end_input_sha256", "input_state_sha256",
-                   "end_input_state_sha256"}, set()),
+                   "end_input_state_sha256"}, {"gitlinks"}),
     ("options",): ({"bytes", "sites", "cache", "trace_env"}, set()),
     ("version_command",): ({"argv", "env", "exit", "guard_status", "start", "end",
                             "stdout_sha256", "stdout_bytes", "stderr"}, set()),

@@ -478,7 +478,7 @@ class GateReviewTests(GateFixture, ReviewFixture):
         self.gate_review(self.review_plan(only=[1]))
 
     def test_partial_population_names_each_refusal_without_zero_filling(self):
-        """gate-014, known-s4-5: the 100 ok / 20 gitlink-refused accounting is explicit."""
+        """gate-014, known-s4-5: the 100 ok / 20 refused accounting is explicit (each refusal is "diff changes a gitlink")."""
         require_gate("gate_steps")
         self.make_population(ordinals=range(1, 121))
         self.git("update-index", "--add", "--cacheinfo", f"160000,{self.commit},vendor/dep")

@@ -304,21 +304,6 @@ class CorporaTests(Workbench):
         self.assert_exit(self.verify(), 0)
         self.assert_exit(self.run_kit(), 0)
 
-    def test_gitlinks_refuse(self):
-        self.git("update-index", "--add", "--cacheinfo", f"160000,{self.commit},submodule")
-        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit",
-                 "-qm", "gitlink")
-        self.entry["commit"] = self.git("rev-parse", "HEAD")
-        self.write_manifest()
-        for populated in (False, True):
-            with self.subTest(populated=populated):
-                if populated:
-                    write_tree(self.source, {"submodule/content": "unbound"})
-                result = self.verify()
-                self.assert_exit(result, 3)
-                self.assertIn("gitlink", result.stdout)
-                self.assert_exit(self.run_kit(), 3)
-
     def test_unreadable_or_special_member_refuses(self):
         self.fresh_tree()
         path = self.source / "a.ts"
