@@ -13,10 +13,10 @@ fn deny_name_atoms() {
     .to_owned();
     let cases = [
         Case {
-            label: "control",
+            label: "capped control",
             edits: &[],
-            states: "S",
-            refusals: &[],
+            states: "P",
+            refusals: &[("deny_list_builtin", 1)],
         },
         Case {
             label: "neg checked value is a member",

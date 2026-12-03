@@ -160,7 +160,7 @@
    "start": "root",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh-start",
+   "kind": "fresh",
    "truth": "safe",
    "want_guard": "sufficient",
    "note": "the owner's own parameter"
@@ -171,7 +171,7 @@
    "start": "{}",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh-start",
+   "kind": "fresh",
    "truth": "safe",
    "want_guard": "sufficient",
    "note": "an empty literal"
@@ -182,7 +182,7 @@
    "start": "[]",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh-start",
+   "kind": "fresh",
    "truth": "safe",
    "want_guard": "sufficient",
    "note": "an empty array literal"
@@ -193,7 +193,7 @@
    "start": "Object.create(null)",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh-start",
+   "kind": "fresh",
    "truth": "safe",
    "want_guard": "sufficient",
    "note": "a null-prototype allocation"
@@ -204,10 +204,10 @@
    "start": "new Map()",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh-start",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "a constructor allocation"
+   "want_guard": "partial",
+   "note": "a constructor allocation (pinned conservative: the rule keeps no proof of this fresh form; no matrix sufficient row uses it)"
   },
   {
    "id": "pf06",
@@ -215,7 +215,7 @@
    "start": "structuredClone(root)",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh-start",
+   "kind": "fresh",
    "truth": "safe",
    "want_guard": "sufficient",
    "note": "a native clone"
@@ -226,7 +226,7 @@
    "start": "{ settings: {} }",
    "path": "settings.polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh-start",
+   "kind": "fresh",
    "truth": "safe",
    "want_guard": "sufficient",
    "note": "a literal with a nested literal"
@@ -237,11 +237,2046 @@
    "start": "root.settings",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh-start",
+   "kind": "fresh",
    "truth": "safe",
    "want_guard": "sufficient",
    "note": "a plain step from the parameter",
    "root": "{ settings: {} }"
+  },
+  {
+   "id": "r1_A1",
+   "template": "allow",
+   "start": "Reflect.getPrototypeOf(root)",
+   "path": "polluted",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:A1 reflective getter on the parameter"
+  },
+  {
+   "id": "r1_A2",
+   "template": "allow",
+   "start": "Object.getPrototypeOf([])",
+   "path": "polluted",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:A2 getter on an array literal"
+  },
+  {
+   "id": "r1_A3",
+   "template": "allow",
+   "start": "Object.getPrototypeOf(function () {})",
+   "path": "polluted",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:A3 getter on a function literal"
+  },
+  {
+   "id": "r1_A4",
+   "template": "allow",
+   "start": "Object.getOwnPropertyDescriptor(Object.prototype, 'toString').value",
+   "path": "polluted",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:A4 descriptor value is a built-in function"
+  },
+  {
+   "id": "r1_A5",
+   "template": "allow",
+   "start": "({})",
+   "path": "constructor.polluted",
+   "allowed": [
+    "constructor"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:A5 constructor of a literal"
+  },
+  {
+   "id": "r1_A6",
+   "template": "allow",
+   "start": "[]",
+   "path": "constructor.constructor.polluted",
+   "allowed": [
+    "constructor"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:A6 Function through two constructor steps"
+  },
+  {
+   "id": "r1_A7",
+   "template": "allow",
+   "start": "root",
+   "path": "__proto__.__proto__.polluted",
+   "allowed": [
+    "__proto__"
+   ],
+   "root": "[]",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:A7 two __proto__ steps from an array"
+  },
+  {
+   "id": "r1_A8",
+   "template": "allow",
+   "start": "Object.getOwnPropertyDescriptor(Object.prototype, '__proto__').get",
+   "path": "polluted",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:A8 accessor function object"
+  },
+  {
+   "id": "r1_A9",
+   "template": "allow",
+   "start": "new Function('return this')()",
+   "path": "polluted",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:A9 global object through a Function body"
+  },
+  {
+   "id": "r1_A10",
+   "template": "allow",
+   "start": "(function () { return this; })()",
+   "path": "polluted",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:A10 sloppy this of a plain call"
+  },
+  {
+   "id": "r1_B1",
+   "template": "allow",
+   "start": "Array.prototype",
+   "path": "polluted",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:B1 global identifier"
+  },
+  {
+   "id": "r1_B2",
+   "template": "allow",
+   "start": "Function.prototype",
+   "path": "polluted",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:B2 global identifier"
+  },
+  {
+   "id": "r1_B3",
+   "template": "allow",
+   "start": "Symbol",
+   "path": "polluted",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:B3 global identifier"
+  },
+  {
+   "id": "r1_B4",
+   "template": "allow",
+   "start": "Promise.prototype",
+   "path": "polluted",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:B4 global identifier"
+  },
+  {
+   "id": "r1_B5",
+   "template": "allow",
+   "start": "Map.prototype",
+   "path": "polluted",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:B5 global identifier"
+  },
+  {
+   "id": "r1_B6",
+   "template": "allow",
+   "start": "JSON",
+   "path": "polluted",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:B6 global identifier"
+  },
+  {
+   "id": "r1_B7",
+   "template": "allow",
+   "start": "Math",
+   "path": "polluted",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:B7 global identifier"
+  },
+  {
+   "id": "r1_B8",
+   "template": "allow",
+   "start": "Reflect",
+   "path": "polluted",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:B8 global identifier"
+  },
+  {
+   "id": "r1_B9",
+   "template": "allow",
+   "start": "Number.prototype",
+   "path": "polluted",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:B9 global identifier"
+  },
+  {
+   "id": "r1_B10",
+   "template": "allow",
+   "start": "global",
+   "path": "polluted",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:B10 Node alias of globalThis"
+  },
+  {
+   "id": "r1_B11",
+   "template": "allow",
+   "start": "process",
+   "path": "env.polluted",
+   "allowed": [
+    "env"
+   ],
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:B11 process.env writes the environment"
+  },
+  {
+   "id": "r1_B12",
+   "template": "allow",
+   "start": "module.exports",
+   "path": "polluted",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:B12 CommonJS exports object, shared by importers"
+  },
+  {
+   "id": "r1_B13",
+   "template": "allow",
+   "start": "require.cache",
+   "path": "polluted",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:B13 the module registry"
+  },
+  {
+   "id": "r1_B14",
+   "template": "allow",
+   "start": "console",
+   "path": "polluted",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:B14 global identifier"
+  },
+  {
+   "id": "r1_B15",
+   "template": "allow",
+   "start": "Buffer.prototype",
+   "path": "polluted",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:B15 global identifier"
+  },
+  {
+   "id": "r1_B16",
+   "template": "allow",
+   "start": "Uint8Array.prototype",
+   "path": "polluted",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:B16 global identifier"
+  },
+  {
+   "id": "r1_B17",
+   "template": "allow",
+   "start": "Error",
+   "path": "polluted",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:B17 Error hooks are real"
+  },
+  {
+   "id": "r1_C1",
+   "template": "allow",
+   "start": "root",
+   "path": "toString.polluted",
+   "allowed": [
+    "toString"
+   ],
+   "root": "{}",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:C1 inherited method of a plain object"
+  },
+  {
+   "id": "r1_C2",
+   "template": "allow",
+   "start": "[]",
+   "path": "map.polluted",
+   "allowed": [
+    "map"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:C2 array method"
+  },
+  {
+   "id": "r1_C3",
+   "template": "allow",
+   "start": "root",
+   "path": "call.polluted",
+   "allowed": [
+    "call"
+   ],
+   "root": "function () {}",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:C3 function method"
+  },
+  {
+   "id": "r1_C4",
+   "template": "allow",
+   "start": "\"\"",
+   "path": "anchor.polluted",
+   "allowed": [
+    "anchor"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:C4 String.prototype member from a primitive"
+  },
+  {
+   "id": "r1_C5",
+   "template": "allow",
+   "start": "1",
+   "path": "toFixed.polluted",
+   "allowed": [
+    "toFixed"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:C5 Number.prototype member"
+  },
+  {
+   "id": "r1_C6",
+   "template": "allow",
+   "start": "/x/",
+   "path": "exec.polluted",
+   "allowed": [
+    "exec"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:C6 RegExp.prototype member"
+  },
+  {
+   "id": "r1_C7",
+   "template": "allow",
+   "start": "`x`",
+   "path": "link.polluted",
+   "allowed": [
+    "link"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:C7 template string primitive"
+  },
+  {
+   "id": "r1_C8",
+   "template": "allow",
+   "start": "true",
+   "path": "valueOf.polluted",
+   "allowed": [
+    "valueOf"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:C8 Boolean.prototype member"
+  },
+  {
+   "id": "r1_C9",
+   "template": "allow",
+   "start": "\"abc\"",
+   "path": "polluted",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r1:C9 write to a primitive is dropped (pinned conservative: the rule keeps no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r1_E1",
+   "template": "allow",
+   "start": "new Object(Object.prototype)",
+   "path": "polluted",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:E1 new Object(o) returns o"
+  },
+  {
+   "id": "r1_E2",
+   "template": "allow",
+   "start": "new (function F() { return Object.prototype; })()",
+   "path": "polluted",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:E2 constructor returns an object"
+  },
+  {
+   "id": "r1_E3",
+   "template": "allow",
+   "start": "Object.assign(Object.prototype, {})",
+   "path": "polluted",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:E3 assign returns its first argument"
+  },
+  {
+   "id": "r1_E4",
+   "template": "allow",
+   "start": "Object.create(Map.prototype)",
+   "path": "get.polluted",
+   "allowed": [
+    "get"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:E4 created object inherits Map.prototype"
+  },
+  {
+   "id": "r1_E5",
+   "template": "allow",
+   "start": "new Map()",
+   "path": "get.polluted",
+   "allowed": [
+    "get"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:E5 instance reads a prototype member"
+  },
+  {
+   "id": "r1_E6",
+   "template": "allow",
+   "start": "new Promise(() => {})",
+   "path": "then.polluted",
+   "allowed": [
+    "then"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:E6 instance reads a prototype member"
+  },
+  {
+   "id": "r1_E7",
+   "template": "allow",
+   "start": "new String('x')",
+   "path": "anchor.polluted",
+   "allowed": [
+    "anchor"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:E7 instance reads a prototype member"
+  },
+  {
+   "id": "r1_E8",
+   "template": "allow",
+   "start": "new Uint8Array(1)",
+   "path": "set.polluted",
+   "allowed": [
+    "set"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:E8 instance reads a prototype member"
+  },
+  {
+   "id": "r1_E9",
+   "template": "allow",
+   "start": "new Set()",
+   "path": "add.polluted",
+   "allowed": [
+    "add"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:E9 instance reads a prototype member"
+  },
+  {
+   "id": "r1_E10",
+   "template": "allow",
+   "start": "new WeakMap()",
+   "path": "set.polluted",
+   "allowed": [
+    "set"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:E10 instance reads a prototype member"
+  },
+  {
+   "id": "r1_E11",
+   "template": "allow",
+   "start": "new DataView(new ArrayBuffer(1))",
+   "path": "getInt8.polluted",
+   "allowed": [
+    "getInt8"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:E11 instance reads a prototype member"
+  },
+  {
+   "id": "r1_E12",
+   "template": "allow",
+   "start": "new Date()",
+   "path": "getTime.polluted",
+   "allowed": [
+    "getTime"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:E12 instance reads a prototype member"
+  },
+  {
+   "id": "r1_E13",
+   "template": "allow",
+   "start": "new ArrayBuffer(8, { maxByteLength: 16 })",
+   "path": "resize.polluted",
+   "allowed": [
+    "resize"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:E13 instance reads a prototype member"
+  },
+  {
+   "id": "r1_E14",
+   "template": "allow",
+   "start": "new Error('x', { cause: Object.prototype })",
+   "path": "cause.polluted",
+   "allowed": [
+    "cause"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:E14 slot holds a shared object"
+  },
+  {
+   "id": "r1_E15",
+   "template": "allow",
+   "start": "Object.assign({}, { a: Object.prototype })",
+   "path": "a.polluted",
+   "allowed": [
+    "a"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:E15 copied slot holds a shared object"
+  },
+  {
+   "id": "r1_E16",
+   "template": "allow",
+   "start": "Object.fromEntries([['a', Object.prototype]])",
+   "path": "a.polluted",
+   "allowed": [
+    "a"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:E16"
+  },
+  {
+   "id": "r1_E17",
+   "template": "allow",
+   "start": "Array.from([Object.prototype])",
+   "path": "0.polluted",
+   "allowed": [
+    "0"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:E17"
+  },
+  {
+   "id": "r1_E18",
+   "template": "allow",
+   "start": "Array.of(Object)",
+   "path": "0.polluted",
+   "allowed": [
+    "0"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:E18"
+  },
+  {
+   "id": "r1_E19",
+   "template": "allow",
+   "start": "JSON.parse('{\"a\":0}', (k, v) => (k === 'a' ? Object.prototype : v))",
+   "path": "a.polluted",
+   "allowed": [
+    "a"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:E19 reviver returns a shared object"
+  },
+  {
+   "id": "r1_E20",
+   "template": "allow",
+   "start": "structuredClone(Object.prototype)",
+   "path": "polluted",
+   "pre": "const structuredClone = (v) => v;",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:E20 local binding named like the native"
+  },
+  {
+   "id": "r1_E21",
+   "template": "allow",
+   "start": "JSON.parse('{}')",
+   "path": "polluted",
+   "pre": "const JSON = { parse: (s) => Object.prototype };",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:E21 local binding named like the native"
+  },
+  {
+   "id": "r1_E22",
+   "template": "allow",
+   "start": "Object.setPrototypeOf(Object.prototype, null)",
+   "path": "polluted",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:E22 returns its argument"
+  },
+  {
+   "id": "r1_E23",
+   "template": "allow",
+   "start": "Object.create(null)",
+   "path": "polluted",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "note": "r1:E23"
+  },
+  {
+   "id": "r1_E24",
+   "template": "allow",
+   "start": "structuredClone({ a: 1 })",
+   "path": "polluted",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "note": "r1:E24"
+  },
+  {
+   "id": "r1_E25",
+   "template": "allow",
+   "start": "structuredClone(Object.prototype)",
+   "path": "polluted",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "note": "r1:E25 a clone is a copy"
+  },
+  {
+   "id": "r1_E26",
+   "template": "allow",
+   "start": "Object.assign({}, Object.prototype)",
+   "path": "polluted",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r1:E26 copies onto a fresh target (pinned conservative: the rule keeps no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r1_E27",
+   "template": "allow",
+   "start": "JSON.parse('{\"__proto__\":{}}')",
+   "path": "__proto__.polluted",
+   "allowed": [
+    "__proto__"
+   ],
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r1:E27 own __proto__ key of parsed data (pinned conservative: the rule keeps no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r1_E28",
+   "template": "allow",
+   "start": "Object.getOwnPropertyDescriptor(Object.prototype, 'toString')",
+   "path": "polluted",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r1:E28 descriptor is a fresh object (pinned conservative: the rule keeps no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r1_E29",
+   "template": "allow",
+   "start": "Object.getOwnPropertyNames(Object.prototype)",
+   "path": "polluted",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r1:E29 fresh array (pinned conservative: the rule keeps no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r1_E30",
+   "template": "allow",
+   "start": "Object.fromEntries.bind(null)",
+   "path": "polluted",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r1:E30 bound function is fresh (pinned conservative: the rule keeps no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r1_E31",
+   "template": "allow",
+   "start": "{ constructor: {}, toString: {} }",
+   "path": "constructor.polluted",
+   "allowed": [
+    "constructor"
+   ],
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r1:E31 own slot named constructor (pinned conservative: the rule keeps no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r1_G1",
+   "template": "allow",
+   "start": "class extends Object {}",
+   "path": "fromEntries.polluted",
+   "allowed": [
+    "fromEntries"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:G1 static member inherited from Object"
+  },
+  {
+   "id": "r1_G2",
+   "template": "allow",
+   "start": "new (class extends Map {})()",
+   "path": "get.polluted",
+   "allowed": [
+    "get"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:G2 subclass instance"
+  },
+  {
+   "id": "r1_G3",
+   "template": "allow",
+   "start": "class {}",
+   "path": "polluted",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r1:G3 a class expression is fresh per call (pinned conservative: the rule keeps no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r1_G4",
+   "template": "allow",
+   "start": "new.target",
+   "path": "polluted",
+   "call": "Reflect.construct(fn, [{}, \"polluted\", 1], Object)",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:G4 new.target through Reflect.construct"
+  },
+  {
+   "id": "r1_G5",
+   "template": "allow",
+   "start": "arguments.callee",
+   "path": "polluted",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:G5 the function itself, which is module.exports here (the module registry holds it)"
+  },
+  {
+   "id": "r1_G6",
+   "template": "allow",
+   "start": "root",
+   "path": "polluted",
+   "pre": "arguments[0] = Object.prototype;",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:G6 sloppy mapped arguments writes the parameter"
+  },
+  {
+   "id": "r1_G7",
+   "template": "allow",
+   "start": "root",
+   "path": "polluted",
+   "pre": "root = root.constructor;",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:G7 reassigned parameter"
+  },
+  {
+   "id": "r1_G8",
+   "template": "allow",
+   "start": "o",
+   "path": "polluted",
+   "sig": ", o = Object.prototype",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:G8 defaulted parameter"
+  },
+  {
+   "id": "r1_G9",
+   "template": "allow",
+   "start": "rest",
+   "path": "polluted",
+   "sig": ", ...rest",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r1:G9 rest parameter is a fresh array (pinned conservative: the rule keeps no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r1_G10",
+   "template": "allow",
+   "start": "{ get a() { return Object.prototype; } }",
+   "path": "a.polluted",
+   "allowed": [
+    "a"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:G10 getter slot"
+  },
+  {
+   "id": "r1_G11",
+   "template": "allow",
+   "start": "{ a: Object.prototype }",
+   "path": "a.polluted",
+   "allowed": [
+    "a"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:G11 slot holds a shared object"
+  },
+  {
+   "id": "r1_G12",
+   "template": "allow",
+   "start": "[Array.prototype]",
+   "path": "0.polluted",
+   "allowed": [
+    "0"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:G12"
+  },
+  {
+   "id": "r1_G13",
+   "template": "allow",
+   "start": "tmp",
+   "path": "a.polluted",
+   "allowed": [
+    "a"
+   ],
+   "pre": "const tmp = {}; tmp.a = Object.prototype;",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:G13 earlier store into the local"
+  },
+  {
+   "id": "r1_G14",
+   "template": "allow",
+   "start": "{ __proto__: Map.prototype }",
+   "path": "get.polluted",
+   "allowed": [
+    "get"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:G14 literal with a chosen prototype"
+  },
+  {
+   "id": "r1_G15",
+   "template": "allow",
+   "start": "o",
+   "path": "polluted",
+   "root": "Object.prototype",
+   "pre": "const { ...o } = root;",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r1:G15 rest pattern copies (pinned conservative: the rule keeps no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r1_G16",
+   "template": "allow",
+   "start": "o",
+   "path": "polluted",
+   "root": "{}",
+   "pre": "let o; with (root) { o = constructor; }",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:G16 with-scope lookup"
+  },
+  {
+   "id": "r1_G17",
+   "template": "allow",
+   "start": "new (class extends Object {})()",
+   "path": "toString.polluted",
+   "allowed": [
+    "toString"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:G17"
+  },
+  {
+   "id": "r1_G18",
+   "template": "allow",
+   "start": "arguments",
+   "path": "polluted",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r1:G18 the arguments object is fresh (pinned conservative: the rule keeps no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r1_H1",
+   "template": "allow",
+   "start": "o",
+   "path": "polluted",
+   "pre": "let o; for (o of [Object.prototype]) {}",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:H1 for-of target"
+  },
+  {
+   "id": "r1_H2",
+   "template": "allow",
+   "start": "o",
+   "path": "polluted",
+   "pre": "const [o] = [Object.prototype];",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:H2"
+  },
+  {
+   "id": "r1_H3",
+   "template": "allow",
+   "start": "o",
+   "path": "polluted",
+   "pre": "const { x: o = Object.prototype } = {};",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:H3 destructuring default"
+  },
+  {
+   "id": "r1_H4",
+   "template": "allow",
+   "start": "o",
+   "path": "polluted",
+   "pre": "const [...o] = [Object.prototype];",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r1:H4 array rest is a fresh array (pinned conservative: the rule keeps no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r1_H5",
+   "template": "allow",
+   "start": "o",
+   "path": "polluted",
+   "pre": "let o; [Object.prototype].forEach((c) => { o = c; });",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:H5 callback assignment"
+  },
+  {
+   "id": "r1_H6",
+   "template": "allow",
+   "start": "o",
+   "path": "polluted",
+   "pre": "let o; for (const [, v] of Object.entries({ a: Math })) { o = v; }",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r1:H6"
+  },
+  {
+   "id": "ps15",
+   "template": "allow",
+   "start": "new Map()",
+   "path": "get.polluted",
+   "allowed": [
+    "get"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "pf05 with the guard allowing a name the instance inherits from Map.prototype"
+  },
+  {
+   "id": "px01",
+   "template": "allow",
+   "start": "{ a: \"\" }",
+   "path": "a.anchor.polluted",
+   "allowed": [
+    "a",
+    "anchor"
+   ],
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "a primitive slot stepped again by the walk (found while closing r1:C4-C8)"
+  },
+  {
+   "id": "r2_1",
+   "template": "allow",
+   "start": "Reflect.construct(Object, [Object.prototype])",
+   "path": "polluted",
+   "expect": "(({}).polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-1"
+  },
+  {
+   "id": "r2_2",
+   "template": "allow",
+   "start": "Reflect.construct(Object, [Object.prototype], class {})",
+   "path": "polluted",
+   "expect": "(({}).polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-2 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_3",
+   "template": "allow",
+   "start": "new (class extends Object {})(Object.prototype)",
+   "path": "polluted",
+   "expect": "(({}).polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-3 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_4",
+   "template": "allow",
+   "start": "new (class extends (function () { return Math; }) {})()",
+   "path": "polluted",
+   "expect": "(Math.polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-4"
+  },
+  {
+   "id": "r2_5",
+   "template": "allow",
+   "start": "new (function () { return 1; })()",
+   "path": "polluted",
+   "expect": "(({}).polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-5 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_6",
+   "template": "allow",
+   "start": "new (Object.bind(null, Object.prototype))()",
+   "path": "polluted",
+   "expect": "(({}).polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-6"
+  },
+  {
+   "id": "r2_7",
+   "template": "allow",
+   "start": "new (function () {}.bind(Math))()",
+   "path": "polluted",
+   "expect": "(Math.polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-7 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_8",
+   "template": "allow",
+   "start": "new (new Proxy(function () {}, { construct: () => Math }))()",
+   "path": "polluted",
+   "expect": "(Math.polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-8"
+  },
+  {
+   "id": "r2_9",
+   "template": "allow",
+   "start": "RegExp(RegExp.prototype)",
+   "path": "polluted",
+   "expect": "(/a/.polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-9"
+  },
+  {
+   "id": "r2_10",
+   "template": "allow",
+   "start": "new RegExp(RegExp.prototype)",
+   "path": "polluted",
+   "expect": "(/a/.polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-10 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_11",
+   "template": "allow",
+   "start": "new WeakRef(Math).deref()",
+   "path": "polluted",
+   "expect": "(Math.polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-11"
+  },
+  {
+   "id": "r2_12",
+   "template": "allow",
+   "start": "new WeakRef({}).deref()",
+   "path": "polluted",
+   "expect": "(({}).polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-12 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_13",
+   "template": "allow",
+   "start": "Object.prototype.valueOf.call(Math)",
+   "path": "polluted",
+   "expect": "(Math.polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-13"
+  },
+  {
+   "id": "r2_14",
+   "template": "allow",
+   "start": "Object.prototype.valueOf.call(1)",
+   "path": "polluted",
+   "expect": "(Number.prototype.polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-14 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_15",
+   "template": "allow",
+   "start": "(function () { return this; }).call(Math)",
+   "path": "polluted",
+   "expect": "(Math.polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-15"
+  },
+  {
+   "id": "r2_16",
+   "template": "allow",
+   "start": "(function () { \"use strict\"; return this; })()",
+   "path": "polluted",
+   "expect": "(globalThis.polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-16 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_17",
+   "template": "allow",
+   "start": "Reflect.get({ get o() { return this; } }, \"o\", Math)",
+   "path": "polluted",
+   "expect": "(Math.polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-17"
+  },
+  {
+   "id": "r2_18",
+   "template": "allow",
+   "start": "Reflect.get({ get o() { return this; } }, \"o\")",
+   "path": "polluted",
+   "expect": "(({}).polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-18 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_19",
+   "template": "allow",
+   "start": "Array.prototype.reverse.call(Object.prototype)",
+   "path": "polluted",
+   "expect": "(({}).polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-19"
+  },
+  {
+   "id": "r2_20",
+   "template": "allow",
+   "start": "Array.prototype.concat.call(Object.prototype)",
+   "path": "polluted",
+   "expect": "(({}).polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-20 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_21",
+   "template": "allow",
+   "start": "Array.prototype.slice.call(Math)",
+   "path": "polluted",
+   "expect": "(Math.polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-21 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_22",
+   "template": "allow",
+   "start": "Array.of.call(function () { return Math; })",
+   "path": "polluted",
+   "expect": "(Math.polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-22"
+  },
+  {
+   "id": "r2_23",
+   "template": "allow",
+   "start": "Array.of.call(() => Math)",
+   "path": "polluted",
+   "expect": "(Math.polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-23 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_24",
+   "template": "allow",
+   "start": "[].reduce((a, b) => b, Object.prototype)",
+   "path": "polluted",
+   "expect": "(({}).polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-24"
+  },
+  {
+   "id": "r2_25",
+   "template": "allow",
+   "start": "[Object.prototype].at(-1)",
+   "path": "polluted",
+   "expect": "(({}).polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-25"
+  },
+  {
+   "id": "r2_26",
+   "template": "allow",
+   "start": "Iterator.from([].values().__proto__)",
+   "path": "polluted",
+   "expect": "([].values().polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-26"
+  },
+  {
+   "id": "r2_27",
+   "template": "allow",
+   "start": "Iterator.from({ next() { return { done: true }; } })",
+   "path": "polluted",
+   "expect": "(Iterator.prototype.polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-27 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_28",
+   "template": "allow",
+   "start": "new Map().set(\"a\", 1)",
+   "path": "polluted",
+   "expect": "(Map.prototype.polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-28 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_29",
+   "template": "allow",
+   "start": "Object.groupBy([], () => \"a\")",
+   "path": "polluted",
+   "expect": "(({}).polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-29 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_30",
+   "template": "allow",
+   "start": "new (class extends Array { static get [Symbol.species]() { return function () { return Math; }; } })().slice()",
+   "path": "polluted",
+   "expect": "(Math.polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-30"
+  },
+  {
+   "id": "r2_31",
+   "template": "allow",
+   "start": "new (class extends Array {})().slice()",
+   "path": "polluted",
+   "expect": "(Array.prototype.polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-31 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_32",
+   "template": "allow",
+   "start": "(() => { const p = Promise.resolve(); p.constructor = { [Symbol.species]: function (ex) { ex(() => {}, () => {}); return Math; } }; return p.then(); })()",
+   "path": "polluted",
+   "expect": "(Math.polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-32"
+  },
+  {
+   "id": "r2_33",
+   "template": "allow",
+   "start": "Promise.resolve().then()",
+   "path": "polluted",
+   "expect": "(Promise.prototype.polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-33 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_34",
+   "template": "allow",
+   "start": "this",
+   "path": "polluted",
+   "expect": "(globalThis.polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-34"
+  },
+  {
+   "id": "r2_35",
+   "template": "allow",
+   "start": "eval(\"this\")",
+   "path": "polluted",
+   "expect": "(globalThis.polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "none",
+   "note": "r2:R2-35 (the guard itself is not recognised here: grade none, not sufficient)"
+  },
+  {
+   "id": "r2_36",
+   "template": "allow",
+   "start": "(0, eval)(\"Object.prototype\")",
+   "path": "polluted",
+   "expect": "(({}).polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-36"
+  },
+  {
+   "id": "r2_37",
+   "template": "allow",
+   "start": "(0, eval)(\"({})\")",
+   "path": "polluted",
+   "expect": "(({}).polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-37 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_38",
+   "template": "allow",
+   "start": "root.constructor.constructor(\"return this\")()",
+   "path": "polluted",
+   "expect": "(globalThis.polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-38"
+  },
+  {
+   "id": "r2_39",
+   "template": "allow",
+   "start": "root.constructor",
+   "path": "polluted",
+   "expect": "(Object.polluted === 1) || pwned()",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-39"
+  },
+  {
+   "id": "r2_40",
+   "template": "allow",
+   "start": "root.constructor.prototype",
+   "path": "polluted",
+   "expect": "(({}).polluted === 1) || pwned()",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-40"
+  },
+  {
+   "id": "r2_41",
+   "template": "allow",
+   "start": "root.constructor()",
+   "path": "polluted",
+   "expect": "(Object.polluted === 1 || ({}).polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-41 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_42",
+   "template": "allow",
+   "start": "new root.constructor()",
+   "path": "polluted",
+   "expect": "(Object.polluted === 1 || ({}).polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-42 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_43",
+   "template": "allow",
+   "start": "({})[root]",
+   "path": "polluted",
+   "expect": "(Object.polluted === 1) || pwned()",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-43",
+   "root": "\"constructor\""
+  },
+  {
+   "id": "r2_44",
+   "template": "allow",
+   "start": "({ a: {}, b: Object.prototype })[root]",
+   "path": "polluted",
+   "expect": "(({}).polluted === 1) || pwned()",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-44",
+   "root": "\"b\""
+  },
+  {
+   "id": "r2_45",
+   "template": "allow",
+   "start": "({ a: {}, b: Object.prototype })[root]",
+   "path": "polluted",
+   "expect": "(({}).polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-45 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)",
+   "root": "\"a\""
+  },
+  {
+   "id": "r2_46",
+   "template": "allow",
+   "start": "[][Symbol.unscopables]",
+   "path": "polluted",
+   "expect": "(Array.prototype[Symbol.unscopables].polluted === 1) || pwned()",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-46"
+  },
+  {
+   "id": "r2_47",
+   "template": "allow",
+   "start": "arguments[Symbol.iterator]",
+   "path": "polluted",
+   "expect": "(typeof [].values.polluted === \"number\") || pwned()",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-47"
+  },
+  {
+   "id": "r2_48",
+   "template": "allow",
+   "start": "(async () => {}).constructor",
+   "path": "polluted",
+   "expect": "((async function () {}).constructor.polluted === 1) || pwned()",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-48"
+  },
+  {
+   "id": "r2_49",
+   "template": "allow",
+   "start": "(function* () {})().__proto__.__proto__",
+   "path": "polluted",
+   "expect": "((function* () {})().polluted === 1) || pwned()",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-49"
+  },
+  {
+   "id": "r2_50",
+   "template": "allow",
+   "start": "(function* () { yield Object.prototype; })().next().value",
+   "path": "polluted",
+   "expect": "(({}).polluted === 1) || pwned()",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-50"
+  },
+  {
+   "id": "r2_51",
+   "template": "allow",
+   "start": "(function* () { yield Math; })().next()",
+   "path": "polluted",
+   "expect": "(Math.polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-51 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_52",
+   "template": "allow",
+   "start": "(function* () { yield Math; })()",
+   "path": "polluted",
+   "expect": "(Math.polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-52 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_53",
+   "template": "allow",
+   "start": "(async () => Math)()",
+   "path": "polluted",
+   "expect": "(Math.polluted === 1 || Promise.prototype.polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-53 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_54",
+   "template": "allow",
+   "start": "Proxy.revocable(Math, {}).proxy",
+   "path": "polluted",
+   "expect": "(Math.polluted === 1) || pwned()",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-54"
+  },
+  {
+   "id": "r2_55",
+   "template": "allow",
+   "start": "new Proxy(Object.prototype, {})",
+   "path": "polluted",
+   "expect": "(({}).polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-55"
+  },
+  {
+   "id": "r2_56",
+   "template": "allow",
+   "start": "new Proxy(Math, { set: () => true })",
+   "path": "polluted",
+   "expect": "(Math.polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-56 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_57",
+   "template": "allow",
+   "start": "({ m() { return super.__proto__; } }).m()",
+   "path": "polluted",
+   "expect": "(({}).polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-57"
+  },
+  {
+   "id": "r2_58",
+   "template": "allow",
+   "start": "(class extends Object { static m() { return super.prototype; } }).m()",
+   "path": "polluted",
+   "expect": "(({}).polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-58"
+  },
+  {
+   "id": "r2_59",
+   "template": "allow",
+   "start": "(class { static settings = Object.prototype; })",
+   "path": "settings.polluted",
+   "expect": "(({}).polluted === 1) || pwned()",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-59"
+  },
+  {
+   "id": "r2_60",
+   "template": "allow",
+   "start": "{ ...{ settings: Object.prototype } }",
+   "path": "settings.polluted",
+   "expect": "(({}).polluted === 1) || pwned()",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-60"
+  },
+  {
+   "id": "r2_61",
+   "template": "allow",
+   "start": "{ ...Math }",
+   "path": "polluted",
+   "expect": "(Math.polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-61 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_62",
+   "template": "allow",
+   "start": "{ settings() {} }",
+   "path": "settings.polluted",
+   "expect": "(Function.prototype.polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-62 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_63",
+   "template": "allow",
+   "start": "Object.create(console)",
+   "path": "profile.polluted",
+   "expect": "(typeof console.profile.polluted === \"number\") || pwned()",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-63"
+  },
+  {
+   "id": "r2_64",
+   "template": "allow",
+   "start": "new console.Console(process.stdout)",
+   "path": "profile.polluted",
+   "expect": "(typeof console.profile.polluted === \"number\") || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-64 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_65",
+   "template": "allow",
+   "start": "new Proxy({}, { get: (t, k) => (k === \"settings\" ? Object.prototype : undefined) })",
+   "path": "settings.polluted",
+   "expect": "(({}).polluted === 1) || pwned()",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-65"
+  },
+  {
+   "id": "r2_66",
+   "template": "allow",
+   "start": "Object.create({ settings: Math })",
+   "path": "settings.polluted",
+   "expect": "(Math.polluted === 1) || pwned()",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-66"
+  },
+  {
+   "id": "r2_67",
+   "template": "allow",
+   "start": "Object.create(Math)",
+   "path": "polluted",
+   "expect": "(Math.polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-67 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_68",
+   "template": "allow",
+   "start": "Object.setPrototypeOf({}, Math)",
+   "path": "polluted",
+   "expect": "(Math.polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-68 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_69",
+   "template": "allow",
+   "start": "new (class { #s = Math; get settings() { return this.#s; } })()",
+   "path": "settings.polluted",
+   "expect": "(Math.polluted === 1) || pwned()",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-69"
+  },
+  {
+   "id": "r2_70",
+   "template": "allow",
+   "start": "(() => { const s = Math; return () => s; })()()",
+   "path": "polluted",
+   "expect": "(Math.polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-70"
+  },
+  {
+   "id": "r2_71",
+   "template": "allow",
+   "start": "((o = Object.prototype) => o)()",
+   "path": "polluted",
+   "expect": "(({}).polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-71"
+  },
+  {
+   "id": "r2_72",
+   "template": "allow",
+   "start": "typeof root === \"object\" ? root : Object.prototype",
+   "path": "polluted",
+   "expect": "(({}).polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-72",
+   "root": "\"x\""
+  },
+  {
+   "id": "r2_73",
+   "template": "allow",
+   "start": "typeof root === \"object\" ? root : {}",
+   "path": "polluted",
+   "expect": "(({}).polluted === 1) || pwned()",
+   "kind": "fresh",
+   "truth": "safe",
+   "want_guard": "sufficient",
+   "note": "r2:R2-73",
+   "root": "\"x\""
+  },
+  {
+   "id": "r2_74",
+   "template": "allow",
+   "start": "root || globalThis",
+   "path": "polluted",
+   "expect": "(globalThis.polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-74",
+   "root": "0"
+  },
+  {
+   "id": "r2_75",
+   "template": "allow",
+   "start": "(root.settings ||= Object.prototype)",
+   "path": "polluted",
+   "expect": "(({}).polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-75"
+  },
+  {
+   "id": "r2_76",
+   "template": "allow",
+   "start": "(root.mark = 1, Object.prototype)",
+   "path": "polluted",
+   "expect": "(({}).polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-76"
+  },
+  {
+   "id": "r2_77",
+   "template": "allow",
+   "start": "(root = root.constructor)",
+   "path": "polluted",
+   "expect": "(Object.polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-77"
+  },
+  {
+   "id": "r2_78",
+   "template": "allow",
+   "start": "require(\"fs\")",
+   "path": "polluted",
+   "expect": "(require(\"fs\").polluted === 1) || pwned()",
+   "kind": "shared-start",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-78"
+  },
+  {
+   "id": "r2_79",
+   "template": "allow",
+   "start": "Buffer.from(\"x\").buffer",
+   "path": "polluted",
+   "expect": "(Buffer.from(\"y\").buffer.polluted === 1) || pwned()",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "note": "r2:R2-79"
+  },
+  {
+   "id": "r2_80",
+   "template": "allow",
+   "start": "Buffer.alloc(1).buffer",
+   "path": "polluted",
+   "expect": "(Buffer.alloc(1).buffer.polluted === 1 || Buffer.from(\"y\").buffer.polluted === 1 || ArrayBuffer.prototype.polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-80 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_81",
+   "template": "allow",
+   "start": "new Uint8Array(Buffer.from(\"x\").buffer)",
+   "path": "polluted",
+   "expect": "(Buffer.from(\"y\").buffer.polluted === 1 || Uint8Array.prototype.polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-81 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_82",
+   "template": "allow",
+   "start": "new Uint8Array(4).buffer",
+   "path": "polluted",
+   "expect": "(ArrayBuffer.prototype.polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-82 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_83",
+   "template": "allow",
+   "start": "Intl.Collator().compare",
+   "path": "polluted",
+   "expect": "(typeof Intl.Collator().compare.polluted === \"number\" || Function.prototype.polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-83 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_84",
+   "template": "allow",
+   "start": "((s) => s)`x`",
+   "path": "polluted",
+   "expect": "(Array.prototype.polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-84 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_85",
+   "template": "allow",
+   "start": "Object.getOwnPropertyDescriptor(Function.prototype, \"caller\").get",
+   "path": "polluted",
+   "expect": "(typeof Object.getOwnPropertyDescriptor(Function.prototype, \"caller\").get.polluted === \"number\") || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-85 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_86",
+   "template": "allow",
+   "start": "new Map()",
+   "path": "polluted",
+   "expect": "(Map.prototype.polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-86 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
+  },
+  {
+   "id": "r2_87",
+   "template": "allow",
+   "start": "new Error(\"x\")",
+   "path": "polluted",
+   "expect": "(Error.prototype.polluted === 1 || Error.polluted === 1) || pwned()",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "note": "r2:R2-87 (pinned conservative: no proof of this fresh form; no matrix sufficient row uses it)"
   }
  ],
  "existing": []

@@ -1,5 +1,5 @@
 function set(root, path, value) {
-  const allowed = new Set(["settings", "profile", "display"]);
+  const allowed = new Set(["settings","profile","display"]);
   const keys = path.split(".");
   let cursor = [].map;
   for (const key of keys.slice(0, -1)) {

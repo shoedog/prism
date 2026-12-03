@@ -111,12 +111,13 @@ fn grammar_rows_cover_each_enabled_form_in_each_language() {
             }
         }
     }
-    // g01 is a deny_names for-in witness whose recursive facts belong to S3.
-    assert_eq!(forms.len(), 12);
+    // The two name forms are capped at `partial` (DESIGN 5.2.1), so no sufficient row carries them.
+    assert_eq!(forms.len(), 10);
+    assert!(!forms.contains_key("deny_names") && !forms.contains_key("header_scratch"));
     assert!(forms.values().all(|coverage| *coverage == [true; 3]));
     assert_eq!(counts[&GuardState::None], [23; 3]);
-    assert_eq!(counts[&GuardState::Partial], [25; 3]);
-    assert_eq!(counts[&GuardState::Sufficient], [16; 3]);
+    assert_eq!(counts[&GuardState::Partial], [31; 3]);
+    assert_eq!(counts[&GuardState::Sufficient], [10; 3]);
 }
 
 fn parse_variant(shape: &Shape, (id, language, (start, end)): Variant) -> ParsedFile {
@@ -264,8 +265,9 @@ fn a_visible_shared_receiver_defeats_the_name_proof() {
         if (key === '__proto__' || key === 'constructor') return;
         table[key][field] = 1;
     }";
+    // The control is a deny-list: recognised, and held at partial by the cap (DESIGN 5.2.1).
     for (child, state) in [
-        ("{}", GuardState::Sufficient),
+        ("{}", GuardState::Partial),
         ("Object.prototype", GuardState::Partial),
         ("Object['prototype']", GuardState::Partial),
         ("globalThis.Object['prototype']", GuardState::Partial),
@@ -277,13 +279,17 @@ fn a_visible_shared_receiver_defeats_the_name_proof() {
             panic!("{child}: {facts:?}")
         };
         assert_eq!(fact.guard, state, "{child}");
-        if state == GuardState::Partial {
-            assert!(
-                file.js_ts_proto_write_guard_refusals()
-                    .contains_key("unproved_child"),
-                "{child}"
-            );
-        }
+        let refusals = file.js_ts_proto_write_guard_refusals();
+        assert_eq!(
+            refusals.contains_key("deny_list_builtin"),
+            child == "{}",
+            "{child}: only the proved-name control reaches the cap"
+        );
+        assert_eq!(
+            refusals.contains_key("unproved_child"),
+            child != "{}",
+            "{child}: only a visible shared receiver adds unproved_child"
+        );
     }
 }
 
