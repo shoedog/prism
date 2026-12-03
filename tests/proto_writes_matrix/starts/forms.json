@@ -171,10 +171,10 @@
    "start": "{}",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "an empty literal"
+   "want_guard": "partial",
+   "note": "an empty literal (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "pf03",
@@ -182,10 +182,10 @@
    "start": "[]",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "an empty array literal"
+   "want_guard": "partial",
+   "note": "an empty array literal (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "pf04",
@@ -193,10 +193,10 @@
    "start": "Object.create(null)",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "a null-prototype allocation"
+   "want_guard": "partial",
+   "note": "a null-prototype allocation (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "pf05",
@@ -215,10 +215,10 @@
    "start": "structuredClone(root)",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "a native clone"
+   "want_guard": "partial",
+   "note": "a native clone (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "pf07",
@@ -226,10 +226,10 @@
    "start": "{ settings: {} }",
    "path": "settings.polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "a literal with a nested literal"
+   "want_guard": "partial",
+   "note": "a literal with a nested literal (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "pf08",
@@ -917,30 +917,30 @@
    "template": "allow",
    "start": "Object.create(null)",
    "path": "polluted",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "r1:E23"
+   "want_guard": "partial",
+   "note": "r1:E23 (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "r1_E24",
    "template": "allow",
    "start": "structuredClone({ a: 1 })",
    "path": "polluted",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "r1:E24"
+   "want_guard": "partial",
+   "note": "r1:E24 (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "r1_E25",
    "template": "allow",
    "start": "structuredClone(Object.prototype)",
    "path": "polluted",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "r1:E25 a clone is a copy"
+   "want_guard": "partial",
+   "note": "r1:E25 a clone is a copy (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "r1_E26",
@@ -2117,10 +2117,10 @@
    "start": "typeof root === \"object\" ? root : {}",
    "path": "polluted",
    "expect": "(({}).polluted === 1) || pwned()",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "r2:R2-73",
+   "want_guard": "partial",
+   "note": "r2:R2-73 (round 4: a start form no graded matrix row uses is not admitted)",
    "root": "\"x\""
   },
   {
@@ -2658,10 +2658,10 @@
    "start": "JSON.parse(\"{}\")",
    "path": "polluted",
    "expect": "(({}).polluted === 1) || pwned()",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "r3:R3-35"
+   "want_guard": "partial",
+   "note": "r3:R3-35 (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "r3_36",
@@ -2955,10 +2955,10 @@
    "start": "structuredClone(Math)",
    "path": "polluted",
    "expect": "(Math.polluted === 1 || ({}).polluted === 1) || pwned()",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "r3:R3-62"
+   "want_guard": "partial",
+   "note": "r3:R3-62 (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "r3_63",
@@ -3219,10 +3219,10 @@
    "start": "Object.assign({}, root)",
    "path": "polluted",
    "expect": "(Math.polluted === 1 || ({}).polluted === 1) || pwned()",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "r3:R3-86",
+   "want_guard": "partial",
+   "note": "r3:R3-86 (round 4: a start form no graded matrix row uses is not admitted)",
    "root": "Math"
   },
   {
@@ -3919,11 +3919,11 @@
    "start": "(root ??= {})",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
+   "want_guard": "partial",
    "root": "null",
-   "note": "a nullish assignment: the walk takes the left and the right"
+   "note": "a nullish assignment: the walk takes the left and the right (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "pg11",
@@ -3943,10 +3943,10 @@
    "start": "(root &&= {})",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "a logical-and assignment: the walk takes the left and the right"
+   "want_guard": "partial",
+   "note": "a logical-and assignment: the walk takes the left and the right (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "pg13",
@@ -3976,10 +3976,10 @@
    "start": "(0, root)",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "a sequence whose earlier operands are pure takes its last operand"
+   "want_guard": "partial",
+   "note": "a sequence whose earlier operands are pure takes its last operand (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "pg16",
@@ -4009,10 +4009,10 @@
    "start": "(typeof root, root)",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control: typeof is a pure earlier operand"
+   "want_guard": "partial",
+   "note": "control: typeof is a pure earlier operand (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "pg19",
@@ -4433,12 +4433,12 @@
    ],
    "path": "settings.polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control y05: cursor = cursor[key] || (cursor[key] = {})",
+   "want_guard": "partial",
+   "note": "control y05: cursor = cursor[key] || (cursor[key] = {}) (round 4: a start form no graded matrix row uses is not admitted)",
    "others": {
-    "7": "sufficient"
+    "7": "partial"
    }
   },
   {
@@ -4856,10 +4856,10 @@
    ],
    "path": "settings.polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control: a module-level container of plain literals, never stored into"
+   "want_guard": "partial",
+   "note": "control: a module-level container of plain literals, never stored into (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "b1_c01",
@@ -4873,10 +4873,10 @@
    ],
    "path": "settings.polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control: a held container read by pure consumers and returned"
+   "want_guard": "partial",
+   "note": "control: a held container read by pure consumers and returned (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "b3_y06",
@@ -4981,10 +4981,10 @@
    ],
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1 || Math.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "the formal is assigned into by Object.assign with a fresh literal, whose slots are walked (sufficient since fold B r2 W2); the call returns its first argument"
+   "want_guard": "partial",
+   "note": "the formal is assigned into by Object.assign with a fresh literal, whose slots are walked (sufficient since fold B r2 W2); the call returns its first argument (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "b3_y10",
@@ -4997,10 +4997,10 @@
    ],
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1 || Math.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control y10: a fresh literal fallback"
+   "want_guard": "partial",
+   "note": "control y10: a fresh literal fallback (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "b3_y15",
@@ -5013,10 +5013,10 @@
    ],
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1 || Math.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control: new Object() with no argument"
+   "want_guard": "partial",
+   "note": "control: new Object() with no argument (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "b3_y16",
@@ -5029,10 +5029,10 @@
    ],
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1 || Math.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control: a native constructor with no argument"
+   "want_guard": "partial",
+   "note": "control: a native constructor with no argument (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "b3_y17",
@@ -5045,10 +5045,10 @@
    ],
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1 || Math.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control: a native constructor with a literal argument"
+   "want_guard": "partial",
+   "note": "control: a native constructor with a literal argument (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "b3_y18",
@@ -5061,10 +5061,10 @@
    ],
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1 || Math.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control: Array with a number"
+   "want_guard": "partial",
+   "note": "control: Array with a number (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "b3_y19",
@@ -5093,10 +5093,10 @@
    ],
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1 || Math.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control: Object.assign into a fresh literal"
+   "want_guard": "partial",
+   "note": "control: Object.assign into a fresh literal (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "b3_y21",
@@ -5412,10 +5412,10 @@
    "start": "root",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "nonloop twin of pf01: the start is read with no loop; the owner's own parameter",
+   "want_guard": "partial",
+   "note": "nonloop twin of pf01: the start is read with no loop; the owner's own parameter (round 4: a start form no graded matrix row uses is not admitted)",
    "key": "settings"
   },
   {
@@ -5424,10 +5424,10 @@
    "start": "{}",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "nonloop twin of pf02: the start is read with no loop; an empty literal",
+   "want_guard": "partial",
+   "note": "nonloop twin of pf02: the start is read with no loop; an empty literal (round 4: a start form no graded matrix row uses is not admitted)",
    "key": "settings"
   },
   {
@@ -5436,10 +5436,10 @@
    "start": "[]",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "nonloop twin of pf03: the start is read with no loop; an empty array literal",
+   "want_guard": "partial",
+   "note": "nonloop twin of pf03: the start is read with no loop; an empty array literal (round 4: a start form no graded matrix row uses is not admitted)",
    "key": "settings"
   },
   {
@@ -5448,10 +5448,10 @@
    "start": "Object.create(null)",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "nonloop twin of pf04: the start is read with no loop; a null-prototype allocation",
+   "want_guard": "partial",
+   "note": "nonloop twin of pf04: the start is read with no loop; a null-prototype allocation (round 4: a start form no graded matrix row uses is not admitted)",
    "key": "settings"
   },
   {
@@ -5460,10 +5460,10 @@
    "start": "structuredClone(root)",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "nonloop twin of pf06: the start is read with no loop; a native clone",
+   "want_guard": "partial",
+   "note": "nonloop twin of pf06: the start is read with no loop; a native clone (round 4: a start form no graded matrix row uses is not admitted)",
    "key": "settings"
   },
   {
@@ -5472,10 +5472,10 @@
    "start": "{ settings: {} }",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "nonloop twin of pf07: the start is read with no loop; a literal with a nested literal",
+   "want_guard": "partial",
+   "note": "nonloop twin of pf07: the start is read with no loop; a literal with a nested literal (round 4: a start form no graded matrix row uses is not admitted)",
    "key": "settings"
   },
   {
@@ -5484,10 +5484,10 @@
    "start": "root.settings",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "nonloop twin of pf08: the start is read with no loop; a plain step from the parameter",
+   "want_guard": "partial",
+   "note": "nonloop twin of pf08: the start is read with no loop; a plain step from the parameter (round 4: a start form no graded matrix row uses is not admitted)",
    "root": "{ settings: {} }",
    "key": "profile"
   },
@@ -5831,10 +5831,10 @@
    "template": "nonloop",
    "start": "Object.create(null)",
    "path": "polluted",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "nonloop twin of r1_E23: the start is read with no loop; r1:E23",
+   "want_guard": "partial",
+   "note": "nonloop twin of r1_E23: the start is read with no loop; r1:E23 (round 4: a start form no graded matrix row uses is not admitted)",
    "key": "settings"
   },
   {
@@ -5842,10 +5842,10 @@
    "template": "nonloop",
    "start": "structuredClone({ a: 1 })",
    "path": "polluted",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "nonloop twin of r1_E24: the start is read with no loop; r1:E24",
+   "want_guard": "partial",
+   "note": "nonloop twin of r1_E24: the start is read with no loop; r1:E24 (round 4: a start form no graded matrix row uses is not admitted)",
    "key": "settings"
   },
   {
@@ -5853,10 +5853,10 @@
    "template": "nonloop",
    "start": "structuredClone(Object.prototype)",
    "path": "polluted",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "nonloop twin of r1_E25: the start is read with no loop; r1:E25 a clone is a copy",
+   "want_guard": "partial",
+   "note": "nonloop twin of r1_E25: the start is read with no loop; r1:E25 a clone is a copy (round 4: a start form no graded matrix row uses is not admitted)",
    "key": "settings"
   },
   {
@@ -6515,10 +6515,10 @@
    "start": "JSON.parse(\"{}\")",
    "path": "polluted",
    "expect": "(({}).polluted === 1) || pwned()",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "nonloop twin of r3_35: the start is read with no loop; r3:R3-35",
+   "want_guard": "partial",
+   "note": "nonloop twin of r3_35: the start is read with no loop; r3:R3-35 (round 4: a start form no graded matrix row uses is not admitted)",
    "key": "settings"
   },
   {
@@ -6635,10 +6635,10 @@
    "start": "structuredClone(Math)",
    "path": "polluted",
    "expect": "(Math.polluted === 1 || ({}).polluted === 1) || pwned()",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "nonloop twin of r3_62: the start is read with no loop; r3:R3-62",
+   "want_guard": "partial",
+   "note": "nonloop twin of r3_62: the start is read with no loop; r3:R3-62 (round 4: a start form no graded matrix row uses is not admitted)",
    "key": "settings"
   },
   {
@@ -6707,10 +6707,10 @@
    "start": "value",
    "path": "polluted",
    "expect": "(Number.prototype.polluted === 1) || pwned()",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "nonloop twin of r3_80: the start is read with no loop; r3:R3-80",
+   "want_guard": "partial",
+   "note": "nonloop twin of r3_80: the start is read with no loop; r3:R3-80 (round 4: a start form no graded matrix row uses is not admitted)",
    "key": "settings"
   },
   {
@@ -6731,10 +6731,10 @@
    "start": "Object.assign({}, root)",
    "path": "polluted",
    "expect": "(Math.polluted === 1 || ({}).polluted === 1) || pwned()",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "nonloop twin of r3_86: the start is read with no loop; r3:R3-86",
+   "want_guard": "partial",
+   "note": "nonloop twin of r3_86: the start is read with no loop; r3:R3-86 (round 4: a start form no graded matrix row uses is not admitted)",
    "root": "Math",
    "key": "settings"
   },
@@ -6960,11 +6960,11 @@
    "start": "root[\"settings\"]",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
+   "want_guard": "partial",
    "root": "{ settings: {} }",
-   "note": "nonloop twin of pg01: the start is read with no loop; a string-literal index is a named step (own slot of the parameter)",
+   "note": "nonloop twin of pg01: the start is read with no loop; a string-literal index is a named step (own slot of the parameter) (round 4: a start form no graded matrix row uses is not admitted)",
    "key": "profile"
   },
   {
@@ -6973,11 +6973,11 @@
    "start": "tmp.a",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
+   "want_guard": "partial",
    "pre": "const tmp = { a: {} };",
-   "note": "nonloop twin of pg03: the start is read with no loop; control: a local literal read below its start with no store through the name",
+   "note": "nonloop twin of pg03: the start is read with no loop; control: a local literal read below its start with no store through the name (round 4: a start form no graded matrix row uses is not admitted)",
    "key": "settings"
   },
   {
@@ -6986,11 +6986,11 @@
    "start": "tmp.a",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
+   "want_guard": "partial",
    "pre": "const tmp = { a: {} }; const other = {}; other.b++; delete other.b;",
-   "note": "nonloop twin of pg06: the start is read with no loop; control: an update and a delete rooted at another name are no store through the local",
+   "note": "nonloop twin of pg06: the start is read with no loop; control: an update and a delete rooted at another name are no store through the local (round 4: a start form no graded matrix row uses is not admitted)",
    "key": "settings"
   },
   {
@@ -6999,11 +6999,11 @@
    "start": "(root ??= {})",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
+   "want_guard": "partial",
    "root": "null",
-   "note": "nonloop twin of pg10: the start is read with no loop; a nullish assignment: the walk takes the left and the right",
+   "note": "nonloop twin of pg10: the start is read with no loop; a nullish assignment: the walk takes the left and the right (round 4: a start form no graded matrix row uses is not admitted)",
    "key": "settings"
   },
   {
@@ -7012,10 +7012,10 @@
    "start": "(root &&= {})",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "nonloop twin of pg12: the start is read with no loop; a logical-and assignment: the walk takes the left and the right",
+   "want_guard": "partial",
+   "note": "nonloop twin of pg12: the start is read with no loop; a logical-and assignment: the walk takes the left and the right (round 4: a start form no graded matrix row uses is not admitted)",
    "key": "settings"
   },
   {
@@ -7036,10 +7036,10 @@
    "start": "(0, root)",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "nonloop twin of pg15: the start is read with no loop; a sequence whose earlier operands are pure takes its last operand",
+   "want_guard": "partial",
+   "note": "nonloop twin of pg15: the start is read with no loop; a sequence whose earlier operands are pure takes its last operand (round 4: a start form no graded matrix row uses is not admitted)",
    "key": "settings"
   },
   {
@@ -7060,10 +7060,10 @@
    "start": "(typeof root, root)",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "nonloop twin of pg18: the start is read with no loop; control: typeof is a pure earlier operand",
+   "want_guard": "partial",
+   "note": "nonloop twin of pg18: the start is read with no loop; control: typeof is a pure earlier operand (round 4: a start form no graded matrix row uses is not admitted)",
    "key": "settings"
   },
   {
@@ -7096,10 +7096,10 @@
    "start": "({ root }).root",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "nonloop twin of pg23: the start is read with no loop; a shorthand property of a literal read below its start is the parameter",
+   "want_guard": "partial",
+   "note": "nonloop twin of pg23: the start is read with no loop; a shorthand property of a literal read below its start is the parameter (round 4: a start form no graded matrix row uses is not admitted)",
    "key": "settings"
   },
   {
@@ -7108,10 +7108,10 @@
    "start": "({ a: root }).a",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "nonloop twin of pg24: the start is read with no loop; control: the same slot written as a pair of the bare read of the parameter",
+   "want_guard": "partial",
+   "note": "nonloop twin of pg24: the start is read with no loop; control: the same slot written as a pair of the bare read of the parameter (round 4: a start form no graded matrix row uses is not admitted)",
    "key": "settings"
   },
   {
@@ -7120,11 +7120,11 @@
    "start": "root.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
+   "want_guard": "partial",
    "root": "{ a: { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: {} } } } } } } } } } } } } } } } } } } } } }",
-   "note": "nonloop twin of pg08: the start is read with no loop; control: a 21-step chain from the parameter is inside the depth cap",
+   "note": "nonloop twin of pg08: the start is read with no loop; control: a 21-step chain from the parameter is inside the depth cap (round 4: a start form no graded matrix row uses is not admitted)",
    "key": "settings"
   },
   {
@@ -7261,10 +7261,10 @@
     "a"
    ],
    "path": "settings.a.polluted",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control: presence checks and comparisons only read the formal"
+   "want_guard": "partial",
+   "note": "control: presence checks and comparisons only read the formal (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "cv_oa0",
@@ -7281,10 +7281,10 @@
    "id": "cv_if_ok",
    "start": "root",
    "pre": "if (root.settings) {}",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control: the formal only decides a statement (if), nothing is stored through it",
+   "want_guard": "partial",
+   "note": "control: the formal only decides a statement (if), nothing is stored through it (round 4: a start form no graded matrix row uses is not admitted)",
    "template": "allow",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1"
@@ -7293,10 +7293,10 @@
    "id": "cv_while_ok",
    "start": "root",
    "pre": "while (root.settings) break;",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control: the formal only decides a statement (while), nothing is stored through it",
+   "want_guard": "partial",
+   "note": "control: the formal only decides a statement (while), nothing is stored through it (round 4: a start form no graded matrix row uses is not admitted)",
    "template": "allow",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1"
@@ -7305,10 +7305,10 @@
    "id": "cv_do_ok",
    "start": "root",
    "pre": "do {} while (root.settings);",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control: the formal only decides a statement (do), nothing is stored through it",
+   "want_guard": "partial",
+   "note": "control: the formal only decides a statement (do), nothing is stored through it (round 4: a start form no graded matrix row uses is not admitted)",
    "template": "allow",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1"
@@ -7317,10 +7317,10 @@
    "id": "cv_switch_ok",
    "start": "root",
    "pre": "switch (root.settings) {}",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control: the formal only decides a statement (switch), nothing is stored through it",
+   "want_guard": "partial",
+   "note": "control: the formal only decides a statement (switch), nothing is stored through it (round 4: a start form no graded matrix row uses is not admitted)",
    "template": "allow",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1"
@@ -7329,10 +7329,10 @@
    "id": "cv_for_ok",
    "start": "root",
    "pre": "for (;; root.settings) break;",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control: the formal only decides a statement (for), nothing is stored through it",
+   "want_guard": "partial",
+   "note": "control: the formal only decides a statement (for), nothing is stored through it (round 4: a start form no graded matrix row uses is not admitted)",
    "template": "allow",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1"
@@ -7341,10 +7341,10 @@
    "id": "cv_forin_ok",
    "start": "root",
    "pre": "for (const k in root) {}",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control: the formal only decides a statement (forin), nothing is stored through it",
+   "want_guard": "partial",
+   "note": "control: the formal only decides a statement (forin), nothing is stored through it (round 4: a start form no graded matrix row uses is not admitted)",
    "template": "allow",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1"
@@ -7378,10 +7378,10 @@
    "id": "cv_tern_cond",
    "start": "root",
    "pre": "(root.settings ? 1 : 2);",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control: the formal as a ternary condition is only read",
+   "want_guard": "partial",
+   "note": "control: the formal as a ternary condition is only read (round 4: a start form no graded matrix row uses is not admitted)",
    "template": "allow",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1"
@@ -7390,10 +7390,10 @@
    "id": "cv_tern_neg",
    "start": "root",
    "pre": "const alias = root ? 1 : root;",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "the formal as an arm of a ternary flows into a holder that is only declared (classified, sufficient since fold B r2 W2)",
+   "want_guard": "partial",
+   "note": "the formal as an arm of a ternary flows into a holder that is only declared (classified, sufficient since fold B r2 W2) (round 4: a start form no graded matrix row uses is not admitted)",
    "template": "allow",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1"
@@ -7402,10 +7402,10 @@
    "id": "cv_af_ok",
    "start": "root",
    "pre": "Array.from(root);",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control: the copy of the slots of the formal is discarded",
+   "want_guard": "partial",
+   "note": "control: the copy of the slots of the formal is discarded (round 4: a start form no graded matrix row uses is not admitted)",
    "template": "allow",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1"
@@ -7414,10 +7414,10 @@
    "id": "cv_ao_ok",
    "start": "root",
    "pre": "Array.of(root);",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control: Array.of copies the argument into a new array that is discarded",
+   "want_guard": "partial",
+   "note": "control: Array.of copies the argument into a new array that is discarded (round 4: a start form no graded matrix row uses is not admitted)",
    "template": "allow",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1"
@@ -7426,10 +7426,10 @@
    "id": "cv_fe_ok",
    "start": "root",
    "pre": "Object.fromEntries(root);",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control: fromEntries builds a new object that is discarded",
+   "want_guard": "partial",
+   "note": "control: fromEntries builds a new object that is discarded (round 4: a start form no graded matrix row uses is not admitted)",
    "template": "allow",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1"
@@ -7438,10 +7438,10 @@
    "id": "cv_af_flow",
    "start": "root",
    "pre": "const copy = Array.from(root);",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "the copy flows into a holder that is only declared (classified, sufficient since fold B r2 W2)",
+   "want_guard": "partial",
+   "note": "the copy flows into a holder that is only declared (classified, sufficient since fold B r2 W2) (round 4: a start form no graded matrix row uses is not admitted)",
    "template": "allow",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1"
@@ -7462,10 +7462,10 @@
    "id": "cv_asg_bound",
    "start": "root || base",
    "pre": "const base = {}; base.held = root;",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control: stored into a holder that is itself an origin of the walk",
+   "want_guard": "partial",
+   "note": "control: stored into a holder that is itself an origin of the walk (round 4: a start form no graded matrix row uses is not admitted)",
    "template": "allow",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1"
@@ -7492,10 +7492,10 @@
     "settings",
     "profile"
    ],
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control: the slots are copied into a local that is the walk's own start",
+   "want_guard": "partial",
+   "note": "control: the slots are copied into a local that is the walk's own start (round 4: a start form no graded matrix row uses is not admitted)",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1"
   },
@@ -7741,10 +7741,10 @@
    "pre": "const holder = root; holder.settings = {};",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control: the alias stores a fresh literal"
+   "want_guard": "partial",
+   "note": "control: the alias stores a fresh literal (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "b2_w2_plain",
@@ -7753,10 +7753,10 @@
    "pre": "const holder = root;",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control: the alias is only read"
+   "want_guard": "partial",
+   "note": "control: the alias is only read (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "b2_w3_tag",
@@ -7791,10 +7791,10 @@
    ],
    "path": "settings.polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control c3: an untagged template converts the value to a string"
+   "want_guard": "partial",
+   "note": "control c3: an untagged template converts the value to a string (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "b2_w3_instanceof",
@@ -7864,10 +7864,10 @@
    ],
    "path": "settings.polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control c4: JSON.stringify with one argument is read only"
+   "want_guard": "partial",
+   "note": "control c4: JSON.stringify with one argument is read only (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "b2_w3_json_null",
@@ -7882,10 +7882,10 @@
    ],
    "path": "settings.polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control: JSON.stringify with a null replacer and an indent is read only"
+   "want_guard": "partial",
+   "note": "control: JSON.stringify with a null replacer and an indent is read only (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "b2_w3_json_list",
@@ -7900,10 +7900,10 @@
    ],
    "path": "settings.polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control: JSON.stringify with a property list is read only"
+   "want_guard": "partial",
+   "note": "control: JSON.stringify with a property list is read only (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "b2_w3_from",
@@ -7936,10 +7936,10 @@
    ],
    "path": "settings.polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control c4: Array.from with one argument copies the elements"
+   "want_guard": "partial",
+   "note": "control c4: Array.from with one argument copies the elements (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "b2_w3_assign_setter",
@@ -8126,10 +8126,10 @@
    "start": "/x/",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control: a regex literal is the receiver itself"
+   "want_guard": "partial",
+   "note": "control: a regex literal is the receiver itself (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "b2_w5_space",
@@ -8322,10 +8322,10 @@
    "ext": "ts",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control: an uninitialised local is undefined (ts)"
+   "want_guard": "partial",
+   "note": "control: an uninitialised local is undefined (ts) (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "b2_w6_const_tsx",
@@ -8405,10 +8405,10 @@
    "ext": "tsx",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control: an uninitialised local is undefined (tsx)"
+   "want_guard": "partial",
+   "note": "control: an uninitialised local is undefined (tsx) (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "b2_w7_deep",
@@ -8453,10 +8453,10 @@
    "pre": "Object.assign(root, { settings: {} });",
    "path": "polluted",
    "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
-   "kind": "fresh",
+   "kind": "fresh-refused",
    "truth": "safe",
-   "want_guard": "sufficient",
-   "note": "control: the slots Object.assign copies into the formal are a fresh literal"
+   "want_guard": "partial",
+   "note": "control: the slots Object.assign copies into the formal are a fresh literal (round 4: a start form no graded matrix row uses is not admitted)"
   },
   {
    "id": "b2_w3_assign_null",
@@ -8520,6 +8520,180 @@
    "truth": "pollutes",
    "want_guard": "partial",
    "note": "fold B r2 W5 (sonnet) o01: a store through the result of Object.create(root) lands in the root's slot"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{ settings: {} }",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.inner.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "pre": "const h = { set settings(v) { v.inner = Math; } }; Object.assign(h, root);",
+   "id": "r4_wa_obj",
+   "note": "round 4 W-A: Object.assign into a named object whose setter stores a shared object into the root"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{ settings: {} }",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.inner.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "pre": "class S { set settings(v) { v.inner = Math; } } const h = new S(); Object.assign(h, root);",
+   "id": "r4_wa_class",
+   "note": "W-A: the named target is a class instance with a setter"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{ settings: {} }",
+   "allowed": [
+    "settings",
+    "profile",
+    "display",
+    "inner"
+   ],
+   "path": "settings.inner.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "pre": "const h = new Proxy({}, { set(t, k, v) { v.inner = Math; return true; } }); Object.assign(h, root);",
+   "id": "r4_wa_proxy",
+   "note": "W-A: the named target is a Proxy whose set trap stores into the value"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "pre": "const other = { set x(v) { v.settings = Math; } }; other.x = root;",
+   "id": "r4_wa_member",
+   "note": "W-A: member assignment into a named object with a setter"
+  },
+  {
+   "template": "allow",
+   "start": "root",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display"
+   ],
+   "path": "settings.polluted",
+   "expect": "Object.hasOwn(Math, \"polluted\")",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "pre": "const other = new Proxy({}, { set(t, k, v) { v.settings = Math; return true; } }); other.x = root;",
+   "id": "r4_wa_member_proxy",
+   "note": "W-A: member assignment into a Proxy"
+  },
+  {
+   "template": "exact",
+   "path": "polluted",
+   "expect": "Object.prototype.toString.polluted === 1",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "exact": [
+    "settings0toString",
+    "profile0contact"
+   ],
+   "delim": "\"0\"",
+   "top": "const unrelated = \"a-b\".split(\"r\");",
+   "call": "fn({ settings: {} }, \"settings0toString\", \"polluted\", 1)",
+   "id": "r4_wb_split",
+   "note": "round 4 W-B: a second, unrelated split on a letter hid a built-in name"
+  },
+  {
+   "template": "exact",
+   "path": "polluted",
+   "expect": "Object.prototype.toString.polluted === 1",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "exact": [
+    "settings.XtoString",
+    "profile.Xcontact"
+   ],
+   "delim": "\".X\"",
+   "call": "fn({ settings: {} }, \"settings.XtoString\", \"polluted\", 1)",
+   "id": "r4_wb_mixed",
+   "note": "W-B: a delimiter that mixes punctuation and a letter"
+  },
+  {
+   "template": "allow",
+   "start": "root.\\u005f_proto__",
+   "root": "{}",
+   "allowed": [
+    "settings",
+    "profile",
+    "display"
+   ],
+   "path": "polluted",
+   "expect": "({}).polluted === 1",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "id": "r4_f1_escape",
+   "note": "round 4 F1: a unicode-escaped __proto__ property name read as a plain name"
+  },
+  {
+   "template": "allow",
+   "start": "structuredClone({ d: new Date(0) })",
+   "root": "{}",
+   "allowed": [
+    "d",
+    "getTime"
+   ],
+   "path": "d.getTime.polluted",
+   "expect": "Date.prototype.getTime.polluted === 1",
+   "kind": "shared-step",
+   "truth": "pollutes",
+   "want_guard": "partial",
+   "id": "r4_f2_clone_date",
+   "note": "round 4 F2: structuredClone result stepped into a Date child reads a shared prototype member"
+  },
+  {
+   "template": "allow",
+   "start": "structuredClone({ a: {} })",
+   "root": "{}",
+   "allowed": [
+    "a"
+   ],
+   "path": "a.polluted",
+   "expect": "({}).polluted === 1 || [].polluted === 1 || Object.polluted === 1",
+   "kind": "fresh-refused",
+   "truth": "safe",
+   "want_guard": "partial",
+   "id": "r4_f2_clone_ok",
+   "note": "control: structuredClone of a literal of plain slots (round 4: a start form no graded matrix row uses is not admitted)"
   }
  ],
  "existing": []

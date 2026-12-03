@@ -1,6 +1,8 @@
 //! Where a guarded walk's receiver starts. A guard proves nothing about a write that lands on a
-//! shared built-in object, so a receiver counts as unshared only when every origin of it is a fresh
-//! literal, an allocation or a formal parameter of the owner, reached through plain steps.
+//! shared built-in object, so a receiver counts as unshared only when every origin of it is a
+//! formal parameter of the owner, or a slot of a literal or of an allocation whose arguments are
+//! themselves proven by this walk, reached through plain steps. Only the members that a graded
+//! `sufficient` matrix row uses are admitted (DESIGN 5.2.1): anything else is not fresh.
 use super::names::RESERVED;
 use super::*;
 use std::collections::BTreeMap;
@@ -121,13 +123,13 @@ pub(super) const BUILTIN_NAMES: [&str; 101] = [
 enum Step {
     Name,
     Covered,
-    /// The read of one slot of a literal or a copying call, entered from below.
+    /// The read of one slot of a literal or an allocating call, entered from below.
     Slot,
 }
 
 /// One origin of a receiver, and whether its form proves the receiver unshared.
-struct Leaf {
-    fresh: bool,
+pub(super) struct Leaf {
+    pub(super) fresh: bool,
     /// Fresh only because a primitive is the slot the last step entered.
     slot: bool,
     /// The walk revisits a binding it is inside of: the receiver can be stepped without bound.
@@ -150,10 +152,20 @@ pub(super) struct Seen {
     pub(super) flows: BTreeMap<usize, (AstSpan, String)>,
 }
 
+impl Seen {
+    /// The binding is one the walk is walking or has walked.
+    pub(super) fn reached(&self, binding: usize) -> bool {
+        self.visits.iter().any(|(b, ..)| b & !ACTIVE == binding)
+    }
+}
+
 const DEPTH: usize = 24;
 
 impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
     pub(super) fn unshared_start(&mut self, input: &GuardInput<'a>) -> bool {
+        if self.escaped_names() {
+            return false;
+        }
         let leaves = self.start_leaves(input);
         // A step below a slot primitive reads its prototype; a walk that can repeat its step
         // may take one.
@@ -163,6 +175,53 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
             && leaves
                 .iter()
                 .all(|leaf| leaf.fresh && !(unbounded && leaf.slot))
+    }
+
+    /// An identifier, property name or key string spelled with a backslash escape is read by
+    /// the proof as raw text, so a spelling it does not recognise could hide a built-in name
+    /// (`root.__proto__`): such a file is not graded `sufficient`.
+    fn escaped_names(&mut self) -> bool {
+        if !self.file.source.contains('\\') {
+            return false;
+        }
+        let mut stack = vec![self.file.tree.root_node()];
+        while let Some(node) = stack.pop() {
+            if !self.spend(1) {
+                return true;
+            }
+            let key_string = node.kind() == "string"
+                && node.parent().is_some_and(|parent| {
+                    matches!(
+                        parent.kind(),
+                        "pair" | "subscript_expression" | "computed_property_name"
+                    )
+                });
+            let name = matches!(
+                node.kind(),
+                "identifier"
+                    | "property_identifier"
+                    | "shorthand_property_identifier"
+                    | "shorthand_property_identifier_pattern"
+                    | "private_property_identifier"
+            );
+            if (key_string || name) && self.text(node).contains('\\') {
+                return true;
+            }
+            stack.extend(children_all(node));
+        }
+        false
+    }
+
+    /// The leaves of a walk of `node` as a start of its own, sharing what this proof has seen.
+    pub(super) fn walk_leaves(
+        &mut self,
+        input: &GuardInput<'a>,
+        node: Node<'a>,
+        seen: &mut Seen,
+    ) -> Vec<Leaf> {
+        let mut out = Vec::new();
+        self.start_walk(input, node, true, false, &mut Vec::new(), 0, seen, &mut out);
+        out
     }
 
     fn start_leaves(&mut self, input: &GuardInput<'a>) -> Vec<Leaf> {
@@ -228,72 +287,18 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
         }
     }
 
-    /// The selection is one the guard itself proves: same object and key text as a guarded step.
+    /// The selection is one the guard itself proves (same object and key text as a guarded
+    /// step), and the keys that guard admits are proven plain: no guarded step of that text
+    /// admits a name a plain object, array or function inherits (`plain_steps`).
     fn covered_key(&self, input: &GuardInput<'a>, object: Node<'a>, index: Node<'a>) -> bool {
-        input.steps.iter().any(|step| {
+        let mut matched = input.steps.iter().filter(|step| {
             self.text(peel(step.object)) == self.text(peel(object))
                 && self.text(peel(step.key)) == self.text(peel(index))
-        })
-    }
-
-    /// Some literal of the file spells a name that a plain object, array or function inherits,
-    /// so a guard that names keys by literals may admit a built-in member. A literal is read
-    /// the way the file may split it: at every character that is not part of an identifier, at
-    /// `_` and `$` as well, and at each string the file passes to `split`, so a path
-    /// (`"a toString"`, `"a_toString"`, `"a0toString"`) spells the names it is split into. The
-    /// three reserved names are the guard forms' own business (an allow-list that holds one is
-    /// refused there).
-    fn spells_builtin_name(&self) -> bool {
-        let mut literals = Vec::new();
-        let mut delimiters: Vec<String> = Vec::new();
-        let mut stack = vec![self.file.tree.root_node()];
-        while let Some(node) = stack.pop() {
-            match node.kind() {
-                "string" | "template_string" | "regex" => {
-                    literals.push(self.text(node));
-                    continue;
-                }
-                "call_expression" => {
-                    let split = field(node, "function")
-                        .map(peel)
-                        .filter(|callee| callee.kind() == "member_expression")
-                        .and_then(|callee| field(callee, "property"))
-                        .is_some_and(|property| self.text(property) == "split");
-                    let delimiter = field(node, "arguments")
-                        .and_then(|list| children(list).next())
-                        .map(peel)
-                        .filter(|arg| arg.kind() == "string")
-                        .and_then(|arg| self.string(arg));
-                    if let (true, Some(delimiter)) = (split, delimiter) {
-                        if !delimiter.is_empty() {
-                            delimiters.push(delimiter.to_owned());
-                        }
-                    }
-                }
-                _ => {}
-            }
-            stack.extend(children_all(node));
-        }
-        let names = |token: &&str| BUILTIN_NAMES.contains(token) && !RESERVED.contains(token);
-        literals.iter().any(|text| {
-            let splits: [&dyn Fn(char) -> bool; 2] = [
-                &|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '$')),
-                &|c: char| !c.is_alphanumeric(),
-            ];
-            splits.iter().any(|split| {
-                let mut pieces: Vec<&str> = text.split(|c: char| split(c)).collect();
-                if pieces.iter().any(|token| names(token)) {
-                    return true;
-                }
-                for delimiter in &delimiters {
-                    pieces = pieces
-                        .into_iter()
-                        .flat_map(|piece| piece.split(delimiter.as_str()))
-                        .collect();
-                }
-                pieces.iter().any(|token| names(token))
-            })
-        })
+        });
+        matched
+            .next()
+            .is_some_and(|first| self.plain_steps.contains(&first.effect.id()))
+            && matched.all(|step| self.plain_steps.contains(&step.effect.id()))
     }
 
     /// A write to the literal runs no setter of its own or of a prototype it names: it has no
@@ -307,25 +312,6 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
                             self.static_name(key).as_deref() == Some("__proto__")
                         }))
             })
-    }
-
-    /// Evaluating the expression runs no user code: names, literals and strict comparisons.
-    fn pure(&self, node: Node<'a>) -> bool {
-        let node = peel(node);
-        match node.kind() {
-            "identifier" | "number" | "string" | "true" | "false" | "null" | "undefined" => true,
-            "unary_expression" => {
-                matches!(operator(node, self.file), "typeof" | "!" | "void")
-                    && field(node, "argument").is_some_and(|a| self.pure(a))
-            }
-            "binary_expression" => {
-                matches!(operator(node, self.file), "===" | "!==" | "&&" | "||")
-                    && ["left", "right"]
-                        .iter()
-                        .all(|side| field(node, side).is_some_and(|n| self.pure(n)))
-            }
-            _ => false,
-        }
     }
 
     fn leaf(&self, out: &mut Vec<Leaf>, fresh: bool) {
@@ -367,12 +353,9 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
                         (Step::Name, plain)
                     }
                     None => {
-                        // A guarded key names an own slot or an inherited member; the guard's
-                        // names are plain only when no literal of the file spells a built-in name.
                         let covered = field(node, "index")
                             .zip(field(node, "object"))
-                            .is_some_and(|(i, o)| self.covered_key(input, o, i))
-                            && !self.spells_builtin_name();
+                            .is_some_and(|(i, o)| self.covered_key(input, o, i));
                         (Step::Covered, covered)
                     }
                 };
@@ -387,20 +370,15 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
             "identifier" | "shorthand_property_identifier" => {
                 self.start_identifier(input, node, ok, descended, steps, depth, seen, out)
             }
-            "object" | "array" => {
-                if !descended {
-                    self.leaf(out, ok && self.plain_literal(node));
-                    return;
-                }
-                // A step below a literal reads one of its slots, or an inherited one.
+            // A step below a literal reads one of its slots, or an inherited one. The literal
+            // itself, as the start, is not admitted: no graded row starts at one.
+            "object" if descended => {
                 let mut values = 0;
                 for item in children(node) {
                     values += 1;
                     let value = match item.kind() {
                         "pair" => field(item, "value"),
                         "shorthand_property_identifier" => Some(item),
-                        "spread_element" | "method_definition" | "comment" => None,
-                        _ if node.kind() == "array" => Some(item),
                         _ => None,
                     };
                     match value {
@@ -416,95 +394,29 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
                     self.leaf(out, ok);
                 }
             }
-            "assignment_expression" | "augmented_assignment_expression" => {
-                let op = if node.kind() == "assignment_expression" {
-                    "="
-                } else {
-                    operator(node, self.file)
-                };
-                if matches!(op, "=" | "||=" | "??=" | "&&=") {
-                    if op != "=" {
-                        if let Some(left) = field(node, "left") {
-                            self.start_walk(
-                                input,
-                                left,
-                                ok,
-                                descended,
-                                steps,
-                                depth + 1,
-                                seen,
-                                out,
-                            );
-                        }
-                    }
-                    if let Some(right) = field(node, "right") {
-                        self.start_walk(input, right, ok, descended, steps, depth + 1, seen, out);
-                    }
-                } else {
-                    self.leaf(out, false);
-                }
-            }
-            "ternary_expression" => {
-                // The condition runs before either arm, and may store into the receiver.
-                if !field(node, "condition").is_some_and(|c| self.pure(c)) {
-                    self.leaf(out, false);
-                    return;
-                }
-                for arm in ["consequence", "alternative"] {
-                    if let Some(arm) = field(node, arm) {
-                        self.start_walk(input, arm, ok, descended, steps, depth + 1, seen, out);
-                    }
-                }
-            }
-            "binary_expression" if matches!(operator(node, self.file), "||" | "??" | "&&") => {
-                for side in ["left", "right"] {
-                    if let Some(side) = field(node, side) {
-                        self.start_walk(input, side, ok, descended, steps, depth + 1, seen, out);
-                    }
-                }
-            }
-            // The value is the last operand; the grammar names no field for it. The earlier
-            // operands run first, and may store into the receiver.
-            "sequence_expression" => {
-                let operands: Vec<_> = children(node).collect();
-                match operands.split_last() {
-                    Some((last, earlier)) if earlier.iter().all(|n| self.pure(*n)) => {
-                        self.start_walk(input, *last, ok, descended, steps, depth + 1, seen, out)
-                    }
-                    _ => self.leaf(out, false),
-                }
-            }
-            "new_expression" => {
-                let fresh = ok && !descended && self.fresh_constructor(node);
-                self.leaf(out, fresh);
-            }
             "call_expression" => {
                 self.start_call(input, node, ok, descended, steps, depth, seen, out)
             }
-            "function_expression" | "arrow_function" | "generator_function" => {
-                self.leaf(out, ok && !descended);
-            }
             // A step below a primitive reads a member of its shared prototype, unless the
             // primitive is the slot the last step entered.
-            "string" | "template_string" | "number" | "true" | "false" => {
+            "true" | "false" | "number" | "string" => {
                 let slot = descended && matches!(steps.last(), Some(Step::Slot));
-                self.leaf(out, ok && (!descended || slot));
+                self.leaf(out, ok && slot);
                 if slot {
                     if let Some(leaf) = out.last_mut() {
                         leaf.slot = true;
                     }
                 }
             }
-            // A regular expression literal is an object with prototype members of its own, so
-            // only the literal itself is fresh, never a slot entered by a step.
-            "regex" => self.leaf(out, ok && !descended),
-            "null" | "undefined" => self.leaf(out, ok),
+            "null" => self.leaf(out, ok),
             _ => self.leaf(out, false),
         }
     }
 
-    /// A native call that allocates: its result is fresh, and a step below it reads the slots
-    /// of the arguments it copies from.
+    /// A native call that allocates, read through a step: `Object.create(x)`, `Object.assign(..)`
+    /// and `structuredClone(x)`. A step below it reads the slots of the arguments it copies from,
+    /// so every argument is walked, as a slot, by this same walk; a call that is the start itself
+    /// is not admitted.
     #[allow(clippy::too_many_arguments)]
     fn start_call(
         &mut self,
@@ -524,73 +436,23 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
         let args: Vec<_> = field(call, "arguments")
             .map(|list| children(list).map(peel).collect())
             .unwrap_or_default();
-        if field(call, "optional_chain").is_some()
+        if !descended
+            || field(call, "optional_chain").is_some()
             || args.iter().any(|arg| arg.kind() == "spread_element")
         {
             self.leaf(out, false);
             return;
         }
         let walked: &[Node<'a>] = match path.join(".").as_str() {
-            // The call returns its first argument: that argument is the origin.
-            "Object.assign" => {
-                match args.first() {
-                    Some(first) if !descended => {
-                        self.start_walk(input, *first, ok, false, steps, depth + 1, seen, out)
-                    }
-                    Some(_) => {
-                        for arg in &args {
-                            self.start_walk(input, *arg, ok, true, steps, depth + 1, seen, out);
-                        }
-                    }
-                    None => self.leaf(out, false),
-                }
-                return;
-            }
-            "structuredClone" => &[],
-            // A reviver can return any object.
-            "JSON.parse" if args.len() == 1 => &[],
-            // A write to the new object runs a setter of its prototype chain: the prototype
-            // must be as fresh as the receiver.
-            "Object.create" if args.len() == 1 && !descended => {
-                self.start_walk(input, args[0], ok, false, steps, depth + 1, seen, out);
-                return;
-            }
-            "Object.create" if args.len() == 1 => &args[..1],
-            "Object.fromEntries" | "Array.from" | "Array.of" => &args,
+            "Object.assign" if !args.is_empty() => &args,
+            "Object.create" | "structuredClone" if args.len() == 1 => &args,
             _ => {
                 self.leaf(out, false);
                 return;
             }
         };
-        if walked.is_empty() || !descended {
-            self.leaf(out, ok);
-            return;
-        }
         for arg in walked {
             self.start_walk(input, *arg, ok, true, steps, depth + 1, seen, out);
-        }
-    }
-
-    /// A `new` of an unshadowed, unwritten native constructor that always allocates a new
-    /// ordinary object: `Object` with no argument, or a collection, date, expression or error
-    /// whose arguments are all scalar literals. `new Object(x)` returns `x`, a user constructor
-    /// can return any object and an aliased `Proxy` forwards to its target, so none is fresh.
-    fn fresh_constructor(&mut self, construction: Node<'a>) -> bool {
-        let Some(path) = field(construction, "constructor").and_then(|c| self.native_path(c))
-        else {
-            return false;
-        };
-        let args: Vec<_> = field(construction, "arguments")
-            .map(|list| children(list).map(peel).collect())
-            .unwrap_or_default();
-        let scalar =
-            |arg: &Node<'a>| matches!(arg.kind(), "string" | "number" | "true" | "false" | "null");
-        match path.as_slice() {
-            ["Object"] => args.is_empty(),
-            ["Array" | "Map" | "Set" | "WeakMap" | "WeakSet" | "Date" | "RegExp" | "Error"] => {
-                args.iter().all(scalar)
-            }
-            _ => false,
         }
     }
 
@@ -679,8 +541,7 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
                     self.start_walk(input, value, ok, descended, steps, depth + 1, seen, out)
                 }
                 Some(Origin::Unknown) | None => {
-                    let form = self.formal_form(input, &site, Some(&binding));
-                    let fresh = matches!(form.as_str(), "formal" | "declaration:no-value") && ok;
+                    let fresh = ok && self.is_owner_formal(input, &site, &binding);
                     self.leaf(out, fresh);
                 }
                 Some(Origin::Element(_)) => self.leaf(out, false),
@@ -691,58 +552,32 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
             .remove(&(binding.start_byte | ACTIVE, descended, ok));
     }
 
-    fn formal_form(
-        &self,
-        input: &GuardInput<'a>,
-        site: &AstSpan,
-        binding: Option<&AstSpan>,
-    ) -> String {
+    /// The write is a plain formal parameter of the owner (a TypeScript default is the
+    /// function's own choice of start, so it is not one).
+    fn is_owner_formal(&self, input: &GuardInput<'a>, site: &AstSpan, binding: &AstSpan) -> bool {
         let Some(node) = self
             .file
             .tree
             .root_node()
             .descendant_for_byte_range(site.start_byte, site.end_byte)
         else {
-            return "origin:unknown".to_owned();
+            return false;
         };
-        let parent = node.parent().map_or("none", |p| p.kind());
-        if node.parent().is_some_and(|p| {
-            p.kind() == "variable_declarator"
-                && field(p, "name") == Some(node)
-                && field(p, "value").is_none()
-        }) {
-            // An ambient declaration (`declare const x: any`) names what the host provides.
-            if std::iter::successors(node.parent(), Node::parent)
-                .any(|ancestor| ancestor.kind() == "ambient_declaration")
-            {
-                return "declaration:ambient".to_owned();
-            }
-            return "declaration:no-value".to_owned();
-        }
-        // A TypeScript formal with a default is the function's own choice of start.
-        if node.parent().is_some_and(|p| {
-            matches!(p.kind(), "required_parameter" | "optional_parameter")
-                && field(p, "value").is_some()
-        }) {
-            return "origin:default".to_owned();
-        }
-        let plain = identifier(node)
+        let Some(parent) = node.parent() else {
+            return false;
+        };
+        let defaulted = matches!(parent.kind(), "required_parameter" | "optional_parameter")
+            && field(parent, "value").is_some();
+        identifier(node)
+            && !defaulted
             && matches!(
-                parent,
+                parent.kind(),
                 "formal_parameters" | "required_parameter" | "optional_parameter"
-            );
-        if !plain {
-            return format!("origin:{parent}");
-        }
-        let owner = AstSpan::from(input.owner);
-        let in_owner = binding
-            .and_then(|b| self.bindings.binding_owner(b))
-            .is_some_and(|o| *o == owner);
-        if in_owner {
-            "formal".to_owned()
-        } else {
-            "formal:other-callable".to_owned()
-        }
+            )
+            && self
+                .bindings
+                .binding_owner(binding)
+                .is_some_and(|owner| *owner == AstSpan::from(input.owner))
     }
 }
 

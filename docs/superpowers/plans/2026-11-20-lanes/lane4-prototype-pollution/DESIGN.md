@@ -346,12 +346,36 @@ computed; each turns `sufficient` into `partial` with a refusal reason, and clea
 2. A `sufficient` result whose receiver start is not proved unshared is `partial` (refusal `unproved_start`).
 
 **Receiver-start rule** (`src/ast/js_ts/proto_writes/guards/start.rs`, `Proof::unshared_start`, and the occurrence
-rule in `guards/start_uses.rs`). Positive: every origin of the receiver must be on the rule's fresh list, and a form
-that is not on it is not `sufficient`. A binding the walk steps below (a formal, a local or a module-level
+rule in `guards/start_uses.rs`). Positive, and reduced in round 4 (a design return after the review cap, an open
+class of listed names and raw-text comparisons) to the members that a graded `sufficient` matrix row uses
+(`~/prism-evidence/pp/pb/r4/USED.md`, owner-side census); everything else is `partial`, which is the safe grade.
+We cover what is used, not what may be:
+1. *Used members only.* Fresh origins are a formal of the owner, and, read through at least one step, a slot of an
+   object literal (boolean, number, string, `null`, nested literal, shorthand), `Object.create(x)`,
+   `Object.assign(..)` and `structuredClone(x)`. A literal or call that is the start itself, `new`, ternary,
+   `||`/`??`/`&&`, sequence, assignment, function, regular expression, `JSON.parse`, `Array.from/of`,
+   `Object.fromEntries`, `let x;` and template starts are not fresh; so are the occurrence arms for conditions,
+   `for..in`, arrow bodies, `JSON.stringify`, `Array.from/of`, `Object.assign` as the first argument, and the
+   read-only natives other than `structuredClone`. Grouping and erased-type wrappers and a sequence's dropped operands
+   stay (the TypeScript and TSX variants of the graded rows use them).
+2. *Arguments proven.* A kept call form (one rule, no per-callee exception) is fresh only when every argument is
+   walked by this same walk as a slot: `Object.create` and `structuredClone` take one argument, `Object.assign` all.
+3. *Stores through another object.* A store `h.x = V` runs `h`'s setter or trap with `V`, so `h` must be an object the
+   walk has reached or proves fresh by the same walk (`fresh_target`); an `Object.assign` target is a plain literal or
+   `Object.create(null | plain literal)`; a named target is not admitted.
+4. *Admitted keys proven from syntax.* A covered step (a key the guard proves) is plain only when its guard form says
+   so: a finite list (`new Set([..])`, exact paths split by a string literal, `!==` chains, assertion and
+   normalisation helpers) whose elements, read from the tree and split by the literal delimiter, name no built-in
+   (`BUILTIN_NAMES`, compared with Node by `run.mjs names`), or a form that checks the selected slot or value itself
+   (own slot, identity set, private brand; `plain_steps` in `guards.rs`). The file-wide raw-text scan
+   `spells_builtin_name` and its reserved-name exemption are gone.
+5. *Escape belt.* A file whose identifier, property name or key string holds a backslash is not graded `sufficient`
+   (`escaped_names`).
+A binding the walk steps below (a formal, a local or a module-level
 container) is relied on for what it holds, so every occurrence of it in the file must be one the rule accounts for;
-any other occurrence makes the start not fresh. The forms, the built-in names a step may not use (`BUILTIN_NAMES`,
-compared with Node by `tests/proto_writes_matrix/starts/run.mjs names`), the native allocation calls and the
-accounted occurrences are defined in those two files and are not repeated here. Every enumerated start form inside
+any other occurrence makes the start not fresh. Tests: `proto_writes_start_tests` (the 702 rows of
+`tests/proto_writes_matrix/starts`, among them the round-4 rows `r4_*`, and `an_escaped_name_in_the_file_caps_sufficient`).
+Every enumerated start form inside
 the input contract and the template walk shapes is a generated row in `tests/proto_writes_matrix/starts/`
 (`forms.json`, rendered by the six templates of `run.mjs`: a walk with a loop, the same walk filling a missing slot,
 one selection with no loop, the first and third in TypeScript, and a walk of an exact path) and is graded by
@@ -800,6 +824,11 @@ changes, shadowed owners and stable shared RHS reads. The executed 007/037 pair 
 Split-dependent suppression still needs a discriminating pair satisfying its actual premises.
 
 ## 12. Change log
+
+**2026-12-03 · Reading B, design return (round 4).** Section 5.2.1: the receiver-start rule is cut to the members a
+graded `sufficient` row uses; kept call forms walk their arguments; a store through another object needs a proven fresh
+object; the admitted key set of a guard form is checked against `BUILTIN_NAMES` in place of the file-wide text scan;
+escaped names refuse. 77 of the 103 `fresh` start rows become `fresh-refused` (`partial`).
 
 **2026-12-03 · Reading B, review round 2 fold.** Section 5.2.1: the fact's own store is walked; a holder that a
 value of the walk flows into is classified; the occurrence arms that hand the value to user code (tagged template,

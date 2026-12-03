@@ -3,21 +3,11 @@
 //! every occurrence of it in the file, nested callables and module level included, must be one
 //! the walk accounts for. Anything else (a call argument, an alias initializer, a destructuring
 //! or `for` target, a native mutator, a callback that stores, an escaping use) can put a shared
-//! built-in object into a slot the walk reads, and makes the start not fresh.
+//! built-in object into a slot the walk reads, and makes the start not fresh. Only the arms that
+//! a graded `sufficient` matrix row uses are admitted (DESIGN 5.2.1); every other parent kind
+//! of an occurrence is not accounted for.
 use super::start::Seen;
 use super::*;
-
-/// Natives that only read their arguments and return a boolean, strings or a deep copy, whatever
-/// the other arguments are (`JSON.stringify` runs a replacer, so it is judged on its own).
-const READ_ONLY: [&str; 7] = [
-    "structuredClone",
-    "Object.hasOwn",
-    "Object.keys",
-    "Object.getOwnPropertyNames",
-    "Reflect.has",
-    "Reflect.ownKeys",
-    "Array.isArray",
-];
 
 /// Most steps a use is followed through the expressions that carry its value.
 const CARRY: usize = 64;
@@ -104,6 +94,22 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
         identifier(chain).then_some(chain)
     }
 
+    /// The object a store lands in is one the walk already reached, or is proven fresh by the
+    /// same start walk (a formal, or slots of fresh literals).
+    fn fresh_target(&mut self, input: &GuardInput<'a>, left: Node<'a>, seen: &mut Seen) -> bool {
+        let Some((binding, _)) = self.chain_root(left).and_then(|root| self.holder_of(root)) else {
+            return false;
+        };
+        if seen.reached(binding.start_byte) {
+            return true;
+        }
+        let Some(root) = self.chain_root(left) else {
+            return false;
+        };
+        let leaves = self.walk_leaves(input, root, seen);
+        !leaves.is_empty() && leaves.iter().all(|leaf| leaf.fresh)
+    }
+
     /// The nearest callable around `node` is the owner of the fact.
     fn in_owner(&self, input: &GuardInput<'a>, node: Node<'a>) -> bool {
         std::iter::successors(node.parent(), Node::parent)
@@ -143,13 +149,14 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
                 return false;
             };
             match parent.kind() {
+                // Erased-type and grouping syntax: the same value.
                 "parenthesized_expression"
                 | "non_null_expression"
                 | "as_expression"
                 | "satisfies_expression"
                 | "type_assertion"
-                | "array" => value = parent,
-                "object" => value = parent,
+                | "array"
+                | "object" => value = parent,
                 "pair" if field(parent, "value") == Some(value) => match parent.parent() {
                     Some(object) => value = object,
                     None => return false,
@@ -164,46 +171,30 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
                             && field(parent, "index") == Some(value);
                     }
                 }
-                "expression_statement" | "computed_property_name" => return true,
-                // A tagged template passes its substitutions to the tag.
-                "template_substitution" => {
-                    let string = parent.parent();
-                    return !string
-                        .and_then(|string| string.parent())
-                        .is_some_and(|call| {
-                            call.kind() == "call_expression" && field(call, "arguments") == string
-                        });
-                }
-                "if_statement" | "while_statement" | "do_statement" | "switch_statement"
-                | "for_statement" => return true,
-                "for_in_statement" => {
-                    // Only the keys of a `for ... in` are taken from the binding.
-                    return field(parent, "right") == Some(value)
-                        && operator(parent, self.file) == "in";
-                }
+                "expression_statement" => return true,
                 "return_statement" => return self.in_owner(input, parent),
-                "arrow_function" => {
-                    return field(parent, "body") == Some(value) && parent.id() == input.owner.id()
-                }
-                "ternary_expression" => {
-                    if field(parent, "condition") == Some(value) {
-                        return true;
-                    }
-                    value = parent;
-                }
+                // Earlier operands are evaluated and dropped (the TSX variants of the graded
+                // rows hold the store as one); the last carries the value.
                 "sequence_expression" => {
                     if children(parent).last() != Some(value) {
                         return true;
                     }
                     value = parent;
                 }
-                "binary_expression" => match operator(parent, self.file) {
-                    "||" | "&&" | "??" => value = parent,
-                    // `instanceof` calls `Symbol.hasInstance` of the right operand with the left.
-                    "instanceof" if field(parent, "left") == Some(value) => return false,
-                    _ => return true,
-                },
-                "unary_expression" => return operator(parent, self.file) != "delete",
+                // A comparison reads the value without running its code; every other
+                // operator (`+`, `<`, `instanceof`, ...) converts it, and the logical ones
+                // carry it on.
+                "binary_expression" => {
+                    // A private brand test (`#x in value`) runs no trap either.
+                    let brand = operator(parent, self.file) == "in"
+                        && field(parent, "left")
+                            .is_some_and(|left| left.kind() == "private_property_identifier");
+                    return brand
+                        || matches!(operator(parent, self.file), "==" | "!=" | "===" | "!==");
+                }
+                "unary_expression" => {
+                    return matches!(operator(parent, self.file), "typeof" | "!" | "void")
+                }
                 "variable_declarator" => {
                     if field(parent, "value") != Some(value) {
                         return false;
@@ -226,9 +217,16 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
                         if !carries {
                             return true;
                         }
-                        let Some(holder) = field(parent, "left")
-                            .and_then(|left| self.chain_root(left))
-                            .and_then(|root| self.holder_of(root))
+                        // A plain variable receives the value. A store into another object
+                        // runs its setter or trap with the value, so the object must itself be
+                        // proven fresh by this walk.
+                        let Some(left) = field(parent, "left").map(peel) else {
+                            return false;
+                        };
+                        if !identifier(left) && !self.fresh_target(input, left, seen) {
+                            return false;
+                        }
+                        let Some(holder) = self.chain_root(left).and_then(|r| self.holder_of(r))
                         else {
                             return false;
                         };
@@ -290,13 +288,8 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
                                 return false;
                             };
                             match callee.as_str() {
-                                name if READ_ONLY.contains(&name) => true,
-                                // A replacer receives every value: only the forms without one.
-                                "JSON.stringify" => {
-                                    position == 0
-                                        && (args.len() == 1
-                                            || matches!(args[1].kind(), "null" | "array"))
-                                }
+                                // The deep copy reads its argument and keeps nothing of it.
+                                "structuredClone" => position == 0 && args.len() == 1,
                                 // A new object with the argument as its prototype: the result is
                                 // one more holder of the slots, and a getter of the descriptors
                                 // runs with it as `this`.
@@ -304,35 +297,16 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
                                     value = call;
                                     continue;
                                 }
-                                // The result holds a copy of the slots: the value goes on. A
-                                // mapper receives every element.
-                                "Array.from" if args.len() == 1 => {
-                                    value = call;
-                                    continue;
-                                }
-                                "Array.of" | "Object.fromEntries" => {
-                                    value = call;
-                                    continue;
-                                }
-                                // The first argument receives the slots of the others.
-                                "Object.assign" if position == 0 => {
-                                    stores.extend(args[1..].iter().copied());
-                                    value = call;
-                                    continue;
-                                }
                                 // The slots are copied into the first argument, by assignment: a
                                 // setter of the target, or of its prototype, receives each one.
                                 "Object.assign" if position > 0 => {
+                                    // The target is a fresh literal or an object with no
+                                    // prototype; a named target is not admitted.
                                     match args.first() {
-                                        Some(first) if self.plain_literal(*first) => {}
-                                        Some(first) if self.plain_object(*first) => {}
-                                        Some(first) => match self.holder_of(*first) {
-                                            Some(holder) => {
-                                                seen.flows.insert(holder.0.start_byte, holder);
-                                            }
-                                            None => return false,
-                                        },
-                                        None => return false,
+                                        Some(first)
+                                            if self.plain_literal(*first)
+                                                || self.plain_object(*first) => {}
+                                        _ => return false,
                                     }
                                     value = call;
                                     continue;

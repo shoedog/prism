@@ -280,3 +280,24 @@ fn an_occurrence_walk_that_spends_the_budget_fails_closed() {
     assert_eq!(states, [GuardState::None], "{refusals:?}");
     assert_eq!(refusals.get("budget"), Some(&1), "{refusals:?}");
 }
+
+/// A backslash in an identifier, property name or key string is read as raw text by the proof, so
+/// a file holding one is not graded `sufficient`; a backslash elsewhere in a string is no escape
+/// of a name.
+#[test]
+fn an_escaped_name_in_the_file_caps_sufficient() {
+    let allow = include_str!("../../../tests/proto_writes_matrix/cases/t2-073.js");
+    let with = |extra: &str| format!("{extra}\n{allow}");
+    let (states, refusals) = graded(&with("const message = \"a\\n\";"));
+    assert_eq!(states, [GuardState::Sufficient], "{refusals:?}");
+    for extra in [
+        "const o = { \"a\\u0062\": 1 };",
+        "const k = o[\"a\\u0062\"];",
+        "const p = o.\\u0061b;",
+        "const \\u0061b = 1;",
+    ] {
+        let (states, refusals) = graded(&with(extra));
+        assert_eq!(states, [GuardState::Partial], "{extra}: {refusals:?}");
+        assert_eq!(refusals.get("unproved_start"), Some(&1), "{extra}");
+    }
+}

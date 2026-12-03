@@ -309,8 +309,10 @@ Known limits of guard states:
   root (DESIGN 5.2.1). `deny_names` and `header_scratch` are capped at `partial`
   (`classify` in `guards.rs`), and a receiver start that is not on the positive fresh
   list of `guards/start.rs` is `partial`. Known limits: the rule withholds
-  `sufficient` from a fresh start it cannot classify, and from a guarded walk in a file
-  that spells a built-in member name as a literal (`length`, `keys`); the start walk
+  `sufficient` from a fresh start it cannot classify (only the members a graded matrix row
+  uses are admitted: a literal, `new`, `JSON.parse` or call as the start itself is not), from
+  a guarded step whose admitted allow-list names a built-in member (`length`, `keys`) and
+  from a file with a backslash-escaped name; the start walk
   matches the guard's selected step by text; a primitive slot in a chain longer than its
   syntactic steps is not followed. A binding the walk steps below must have every
   occurrence in the file accounted for (`guards/start_uses.rs`): a container that is

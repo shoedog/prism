@@ -55,6 +55,12 @@ struct Proof<'a, 'b, F> {
     charge: F,
     exhausted: bool,
     refusals: BTreeSet<(usize, &'static str)>,
+    /// Guarded steps (by node id) whose admitted key set is proven plain from the guard's own
+    /// syntax: a finite list holding no name a plain value inherits, or a check on the selected
+    /// value itself. A covered step of the receiver walk needs one.
+    plain_steps: BTreeSet<usize>,
+    /// The key strings the guard form being read admitted, read from the tree.
+    admitted: Vec<&'a str>,
 }
 
 pub(super) fn classify<'a>(
@@ -71,6 +77,8 @@ pub(super) fn classify<'a>(
         charge,
         exhausted: false,
         refusals: BTreeSet::new(),
+        plain_steps: BTreeSet::new(),
+        admitted: Vec::new(),
     };
     let (mut state, name_steps) = proof.name_guard(input);
     let mut forms = Vec::new();
@@ -84,11 +92,17 @@ pub(super) fn classify<'a>(
     }
     if state != GuardState::Sufficient {
         let (own, admitted) = proof.own_guard(input);
+        if own == GuardState::Sufficient {
+            proof.plain_all(input);
+        }
         state = state.max(own);
         forms.extend(admitted);
     }
     if state != GuardState::Sufficient {
         let (receiver, admitted) = proof.receiver_guard(input);
+        if receiver == GuardState::Sufficient {
+            proof.plain_all(input);
+        }
         state = state.max(receiver);
         forms.extend(admitted);
     }
@@ -132,6 +146,13 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
             self.exhausted = !(self.charge)(cost);
         }
         !self.exhausted
+    }
+
+    /// The guard checks the selected slot or value itself (own slot, identity, brand), so the
+    /// key it admits can name no inherited member.
+    fn plain_all(&mut self, input: &GuardInput<'a>) {
+        self.plain_steps
+            .extend(input.steps.iter().map(|step| step.effect.id()));
     }
 
     fn refuse(&mut self, candidate: Node<'a>, reason: &'static str) {
