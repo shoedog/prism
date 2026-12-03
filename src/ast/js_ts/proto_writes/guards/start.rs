@@ -406,12 +406,11 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
             // primitive is the slot the last step entered.
             "true" | "false" | "number" | "string" => {
                 let slot = descended && matches!(steps.last(), Some(Step::Slot));
-                self.leaf(out, ok && slot);
-                if slot {
-                    if let Some(leaf) = out.last_mut() {
-                        leaf.slot = true;
-                    }
-                }
+                out.push(Leaf {
+                    fresh: ok && slot,
+                    slot,
+                    cycle: false,
+                });
             }
             "null" => self.leaf(out, ok),
             _ => self.leaf(out, false),
@@ -514,10 +513,11 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
                 .visits
                 .contains(&(binding.start_byte | ACTIVE, descended, ok))
             {
-                self.leaf(out, ok);
-                if let Some(leaf) = out.last_mut() {
-                    leaf.cycle = true;
-                }
+                out.push(Leaf {
+                    fresh: ok,
+                    slot: false,
+                    cycle: true,
+                });
             }
             return;
         }
