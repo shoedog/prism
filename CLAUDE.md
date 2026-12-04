@@ -263,7 +263,7 @@ output and must never overwrite an existing file.
 
 `prism nav routes --repo <dir> [--entry <selector>] [--mounts] [--format json|text]`
 lists source registrations, optional mount edges, and a final summary. The
-summary names the enabled adapters. S1b adds composition behind an adapter
+summary names the enabled adapters. Its import-refusal diagnostics are reported only when the refusal's subject (the definition or allocation it resolved to, by file and node id, including the values handed to a refused callee) is the callback or receiver of a candidate registration or mount, withheld ones included; a refusal about a module, an unknown value or a definition no candidate uses is not listed (a superset of "the refusal changed a row": a refusal about a candidate is kept even when its row was withheld for another cause). S1b adds composition behind an adapter
 interface. Its adapter set is empty, so an empty listing carries no evidence
 of route absence. Explicit entries require a unique, statically evidenced root and otherwise return `entry_unproven`.
 The wire contract distinguishes router and unproven receivers, full, suffix
