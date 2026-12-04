@@ -589,12 +589,13 @@ fn element_recall_stats_on_cold_full_and_partial_hit() {
     same("after delete", &after, &cold2, [2, 2, 0, 0, 0, 0, 2, 0, 0]);
 }
 
-/// The shortcut that makes `Q02.clean-return` Reached on head is the parent's: with no store at all
-/// (`d` built holding `t`), the callee that returns a literal and ignores its formal is not a
-/// certified clean return (`return_flow_suppression_void_unbound_uses`), so the argument still
-/// flows to the call's result. Control for the matrix row, not a claim about the feature.
+/// Known limit, issue #1027: the shortcut that makes `Q02.clean-return` Reached on head is the
+/// parent's: with no store at all (`d` built holding `t`), the callee that returns a literal and
+/// ignores its formal is not a certified clean return
+/// (`return_flow_suppression_void_unbound_uses`), so the argument still flows to the call's
+/// result. Control for the matrix row, not a claim about the feature.
 #[test]
-fn q02_clean_return_store_free_control_is_the_parents_own_shortcut() {
+fn known_limit_1027_clean_return_store_free_control_is_the_parents_own_shortcut() {
     let src = "def case():\n    t = src()\n    d = {\"a\": t, \"b\": \"\"}\n    v = take(d)\n    sink(v)\n\ndef take(value):\n    return {}\n";
     let b = build(&[("case.py", src)]);
     assert!(
@@ -605,5 +606,25 @@ fn q02_clean_return_store_free_control_is_the_parents_own_shortcut() {
         reach(&b, "case.py", 2, 5).0,
         "Reached",
         "control: the parent's own caller shortcut reaches the sink (a known false verdict, not the feature's)"
+    );
+}
+
+/// Known limit, issue #1027, the stored form: the element edge is published (true: `d` holds `t`)
+/// and the parent's shortcut then carries it into the result of a callee that ignores its formal.
+/// Pins today's verdict; when the unused-formal certificate lands this turns red and is to be
+/// flipped to `NotReached`.
+#[test]
+fn known_limit_1027_clean_return_stored_form_reaches_the_sink() {
+    let src = "def case():\n    t = src()\n    d = {\"a\": \"\", \"b\": \"\"}\n    d[\"a\"] = t\n    v = take(d)\n    sink(v)\n\ndef take(value):\n    return {}\n";
+    let b = build(&[("case.py", src)]);
+    assert_eq!(
+        element(b.cpg()).len(),
+        1,
+        "the store-to-argument edge is published"
+    );
+    assert_eq!(
+        reach(&b, "case.py", 2, 6).0,
+        "Reached",
+        "known limit #1027: the false argument-to-result verdict"
     );
 }
