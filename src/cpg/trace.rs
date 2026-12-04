@@ -1004,14 +1004,16 @@ impl CodePropertyGraph {
         let (tfile, tline) = match &self.graph[target] {
             CpgNode::Variable { file, line, .. } => (file.clone(), *line),
             // Under the `return_input` rule the owning return STATEMENT's line stands for it (the
-            // component's own line can be a later one). Without the source, the component's line.
-            node @ CpgNode::ReturnValue { file, line, .. }
-                if self.walk_proof_maps_return_values() =>
-            {
+            // component's own line can be a later one). Without the source or a node the file's
+            // own return list holds, the hop is refused (main's behaviour for a `ReturnValue`).
+            node @ CpgNode::ReturnValue { file, .. } if self.walk_proof_maps_return_values() => {
                 let statement = view
                     .and_then(|view| view.ledger_file(file))
                     .and_then(|parsed| super::walk_proofs::return_statement_line(parsed, node));
-                (file.clone(), statement.unwrap_or(*line))
+                let Some(statement) = statement else {
+                    return false;
+                };
+                (file.clone(), statement)
             }
             _ => return false,
         };
