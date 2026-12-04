@@ -547,7 +547,7 @@ fn depth_zero_excluded_role_is_cut_with_its_own_reason() {
 }
 
 #[test]
-fn a_graph_only_walk_admits_every_return_hop_and_cuts_them_with_unknown() {
+fn a_graph_only_walk_refuses_the_return_hop_at_the_cfg_gate() {
     let src = SEEDED.replace("EXPR", "v === 'x' || g(v)");
     let case = files_case(Language::JavaScript, "js", &[("a", &src)]);
     let root = var_span(
@@ -570,8 +570,9 @@ fn a_graph_only_walk_admits_every_return_hop_and_cuts_them_with_unknown() {
                 .contains(&sink)
         })
     };
-    // No view: the proof knows nothing, so the plain arm admits and the strict arm cuts.
-    assert!(reached("return_input"));
+    // No view: the depth-zero gate cannot map the return to its statement and refuses, as main
+    // does for a `ReturnValue` (lane 8 leftovers), under either arm.
+    assert!(!reached("return_input"));
     assert!(!reached("return_input+unknown"));
 }
 

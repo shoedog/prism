@@ -108,7 +108,7 @@ fn root_spelling<'a>(parsed: &'a ParsedFile, used: Node<'a>) -> Option<&'a str> 
 }
 
 /// Nodes that write a name: an operand or test holding one can carry the operand's data elsewhere.
-const WRITES: [&str; 9] = [
+const WRITES: [&str; 10] = [
     "assignment_expression",
     "augmented_assignment_expression",
     "update_expression",
@@ -117,13 +117,17 @@ const WRITES: [&str; 9] = [
     "assignment",
     "assignment_statement",
     "short_var_declaration",
-    "inc_dec_statement",
+    "inc_statement",
+    "dec_statement",
 ];
 
 fn holds_write(node: Node<'_>) -> bool {
     let mut stack = vec![node];
     while let Some(node) = stack.pop() {
-        if WRITES.contains(&node.kind()) {
+        // A comprehension target stores only when it is not a plain (comprehension-local) name.
+        let target = node.kind() == "for_in_clause"
+            && field(Some(node), &["left"]).is_some_and(|left| left.kind() != "identifier");
+        if target || WRITES.contains(&node.kind()) {
             return true;
         }
         stack.extend(children(node));
