@@ -3,8 +3,9 @@
 
 use tree_sitter::Node;
 
-use super::syntax::{at, owner};
+use super::syntax::{at, covers};
 use crate::ast::ParsedFile;
+use crate::cpg::build::callee_returns::function_key;
 use crate::cpg::CpgNode;
 
 /// One returned component of a function: the expression the return statement hands back in
@@ -34,16 +35,11 @@ pub(super) fn return_component<'a>(
         return None;
     };
     let value = at(parsed, (*start_byte, *end_byte))?;
-    let function = owner(value.parent())?;
-    // The producer's own function key (`callee_returns`): the function node's start line and name.
-    if parsed.node_line_range(&function).0 != *function_start_line
-        || !parsed
-            .language
-            .function_name(&function)
-            .is_some_and(|found| parsed.node_text(&found) == name)
-    {
-        return None;
-    }
+    // The function node the producer keyed this node by: the first one of that line and name.
+    let key = (*function_start_line, name.clone());
+    let function = (parsed.all_functions().into_iter())
+        .find(|node| function_key(parsed, node).as_ref() == Some(&key))
+        .filter(|node| covers(*node, (*start_byte, *end_byte)))?;
     parsed
         .return_value_nodes(&function)
         .iter()

@@ -15,7 +15,7 @@ mod builtin_callbacks;
 mod callee_params;
 
 #[path = "callee_returns.rs"]
-mod callee_returns;
+pub(in crate::cpg) mod callee_returns;
 
 #[path = "e5_trace.rs"]
 mod e5_trace;
