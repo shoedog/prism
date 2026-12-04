@@ -380,4 +380,33 @@ mod tests {
             );
         }
     }
+
+    const CP1_REASONS: [&str; 4] = [
+        "non_literal_methods",
+        "setup_guard_unproven",
+        "setup_activation_unproven",
+        "setup_order_unproven",
+    ];
+
+    #[test]
+    fn cp1_reasons_are_closed_in_row_pins() {
+        for field in ["reason", "mount_refusal", "expect_error"] {
+            for reason in CP1_REASONS {
+                let mut errors = Vec::new();
+                validate_reasons(&json!({ field: reason }), "row", &mut errors);
+                assert!(
+                    errors.is_empty(),
+                    "{field}={reason} must be accepted: {errors:?}"
+                );
+                let typo = &reason[..reason.len() - 1];
+                let mut errors = Vec::new();
+                validate_reasons(&json!({ field: typo }), "row", &mut errors);
+                assert_eq!(
+                    errors,
+                    [format!("row.{field}: unknown reason \"{typo}\"")],
+                    "{field}={typo} must be rejected at the exact field"
+                );
+            }
+        }
+    }
 }

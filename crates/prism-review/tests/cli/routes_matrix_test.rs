@@ -394,6 +394,112 @@ fn core_routes_text_json_and_explicit_refusals() {
     }
 }
 
+const CP1_FASTAPI_IDS: [&str; 7] = ["fa01", "fa04", "fa05", "fa06", "es2-10", "es2-11", "es3-10"];
+
+fn routes_json(dir: &Path, mounts: bool, entry: Option<&str>) -> (bool, String, String) {
+    let mut command = crate::prism_std();
+    command
+        .args(["nav", "--no-cache", "routes", "--repo"])
+        .arg(dir);
+    if mounts {
+        command.arg("--mounts");
+    }
+    command.args(["--format", "json"]);
+    if let Some(entry) = entry {
+        command.args(["--entry", entry]);
+    }
+    let output = command.output().unwrap();
+    (
+        output.status.success(),
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
+}
+
+fn baseline_summary() -> Value {
+    json!({"summary": {"enabled_adapters": ["flask"], "registrations": 0, "proven": 0,
+        "unproven": 0, "candidates": 0, "mounts": 0, "diagnostics": [], "failed_roots": []}})
+}
+
+/// Checkpoint 1 keeps FastAPI private: FastAPI fixtures, an empty control and a mixed Flask plus
+/// FastAPI source list exactly what main lists (no FastAPI rows, mounts, diagnostics or failed
+/// roots; Flask alone is enabled), and explicit entries fail as they did.
+#[test]
+fn fastapi_cp1_public_output_stays_staged() {
+    let root = fixture_root();
+    let empty = tempfile::tempdir().unwrap();
+    let mut dirs: Vec<(String, PathBuf)> = CP1_FASTAPI_IDS
+        .iter()
+        .map(|id| (id.to_string(), root.join(id)))
+        .collect();
+    dirs.push(("empty".into(), empty.path().to_path_buf()));
+    for (id, dir) in &dirs {
+        for mounts in [false, true] {
+            let (ok, stdout, stderr) = routes_json(dir, mounts, None);
+            assert!(ok, "{id}: {stderr}");
+            assert_eq!(stdout.lines().count(), 1, "{id}: only a summary line");
+            assert_eq!(
+                serde_json::from_str::<Value>(&stdout).unwrap(),
+                baseline_summary(),
+                "{id} mounts={mounts}"
+            );
+            assert_eq!(stderr, "", "{id}: no stderr hook");
+        }
+        for entry in ["app:app", "app:factory()", "app.js#default"] {
+            let (ok, stdout, _) = routes_json(dir, false, Some(entry));
+            assert!(!ok, "{id} {entry:?}");
+            assert_eq!(
+                serde_json::from_str::<Value>(&stdout).unwrap(),
+                json!({"error": {"entry": entry, "reason": "entry_unproven"}}),
+                "{id} {entry:?}"
+            );
+        }
+    }
+
+    // Mixed control: Flask rows stay raw Flask rows; FastAPI-looking syntax adds nothing.
+    let mixed = tempfile::tempdir().unwrap();
+    std::fs::write(
+        mixed.path().join("owner.py"),
+        "from fastapi import APIRouter as R\nrouter=R()\n",
+    )
+    .unwrap();
+    std::fs::write(
+        mixed.path().join("app.py"),
+        "from fastapi import FastAPI as App\napp=App()\n\
+         from flask import Flask\nfl=Flask(__name__)\n@fl.get('/flask')\ndef f(): pass\n\
+         from owner import router as r\ndef h(): pass\n@r.get('/held')\ndef g(): pass\nr=object()\n\
+         @app.get('/fastapi')\ndef read(): pass\n",
+    )
+    .unwrap();
+    let (ok, stdout, stderr) = routes_json(mixed.path(), true, None);
+    assert!(ok, "{stderr}");
+    let listing = read_listing(&stdout).unwrap();
+    assert!(
+        listing
+            .routes
+            .iter()
+            .all(|route| route["framework"] == "flask"),
+        "no FastAPI row: {stdout}"
+    );
+    assert_eq!(listing.mounts.len(), 0, "no added mounts: {stdout}");
+    assert_eq!(listing.summary["enabled_adapters"], json!(["flask"]));
+    assert_eq!(listing.summary["failed_roots"], json!([]));
+    let flask_paths: Vec<_> = listing
+        .routes
+        .iter()
+        .filter_map(|route| route["path"]["literal"].as_str())
+        .collect();
+    assert_eq!(flask_paths, ["/flask"], "baseline Flask rows: {stdout}");
+    // Pinned on main (same environment, base binary): the whole diagnostics array, in order.
+    assert_eq!(
+        listing.summary["diagnostics"],
+        json!([{"site": {"file": "app.py", "start_byte": 138, "end_byte": 144, "line": 7},
+            "reason": "multi_write"}]),
+        "baseline diagnostics: {stdout}"
+    );
+    assert_eq!(stderr, "");
+}
+
 fn listing_example() -> Value {
     json!({
         "site": {"file": "app.js", "line": 7},

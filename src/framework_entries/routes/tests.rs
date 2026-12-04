@@ -3,6 +3,7 @@ use serde_json::json;
 
 mod composition;
 mod diagnostics;
+mod fastapi;
 mod flask;
 mod listing_b;
 mod table;
