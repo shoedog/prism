@@ -3,6 +3,38 @@
 Scope: slice
 Full suite: pending before merge to main
 
+## Fold 02 · S073B
+
+**Replay L2 passed. The full Python selection had 44 failures.** The 134-fixture replay recorded zero mandatory errors, 187 fixed and 148 main edge rows. Both provisional failures, W023 and W024, were present on attempt-01. Three separate full-L2 fault injections each made S073B fail by corrupting the actual base label, reverting the candidate label or deleting the candidate edge. [Replay ledger](/private/tmp/xread-s4b/fold-02-l2/ledger.json) · [Fault-injection receipts and exact L2 command](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-02/report.md#continuation)
+
+Run from `~/code/prism-818-s4b` using Python 3.9.6 and pytest 8.4.2. The Java and span helpers matched the hashes in attempt-01’s `inputs.sha256`.
+
+```bash
+export TMPDIR=/tmp PYTHONDONTWRITEBYTECODE=1
+export XREAD_S0E_JAVA="$HOME/prism-evidence/x-read-818-tools/truth_java_strict"
+export XREAD_TRUTH_JAVA="$XREAD_S0E_JAVA" XREAD_SPAN_PROBE=/tmp/xread-labeller/span_probe
+
+# Before editing the tooling, with the regression tests in the pinned checkout
+python3 -m pytest -q --tb=short -p no:cacheprovider tests/xread_tools/test_s4b_decision28.py tests/xread_tools/test_s4b.py::test_s4b_staging_and_reference
+# With the new decision data available to the same pre-fold tooling
+python3 -m pytest -q --tb=short -p no:cacheprovider 'tests/xread_tools/test_s4b_decision28.py::test_stage_binds_amendment_and_frozen_pin[changed endpoint]'
+# After the tooling change
+python3 -m pytest -q --tb=short -p no:cacheprovider tests/xread_tools/test_s4b_decision28.py tests/xread_tools/test_s4b.py tests/xread_tools/test_s4a_decision28.py tests/xread_tools/test_s4a_decision31.py tests/xread_tools/test_s4a.py tests/xread_tools/test_s3b_decision25.py tests/xread_tools/test_s1a_fold6.py
+python3 -m pytest -q --tb=short -rs tests/xread_tools tests/fixtures/dfg_xread
+```
+
+| Selection | Result and coverage |
+|---|---|
+| Pre-fold tests | 28 failures. The valid exact edge failed while the injected old label passed. The count assertion saw 186 fixed and 149 main. One tamper test initially failed in setup. The second command reached the old loader with a corrupted decision and recorded one failure because staging accepted it. [RED run](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-02/red-pytest.txt) · [Tamper control](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-02/red-tamper-pytest.txt) |
+| Affected Python | **212 passed** in 77.19 s. Covered pre- and post-admission routing, route reconstruction, source decision and frozen PIN binding, both endpoint byte ranges and filenames, confidence, doubt, kill line, a missing edge and owner-local removal. Includes the S4a decision-28 tests. [Affected run](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-02/affected-pytest.txt) |
+| Full Python | **2,192 passed, 44 failed, 30 skipped** in 305.29 s. All 44 failing test IDs also failed on a `git archive` of `790b1b048` in the same sandbox with the same Python and helpers. [Full run and skip reasons](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-02/full-pytest.txt) · [Exact pre-fold selection](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-02/pre-fold-initial.ids) · [Pre-fold run](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-02/pre-fold-initial.txt) |
+
+Of the 44 failures, 39 are in the S0h wrong-design suite. Its matrix checks 18 input digests and stops at the first mismatch. Both `policy.json` and `verdict.py` already disagreed with their pins on `790b1b048`. Five failures are in older profiling and multiprocessing tests. Three explicitly report a denied `ps` invocation, one reports a denied manager socket bind, and the controller-timer test reports a failed profiler subprocess on both revisions.
+
+The 30 skips comprise eight controller-driver tests, two missing sweep receipts, twelve missing cached-grammar cases, two Redis observation tests, five historical-snapshot cases and one Java profile-driver test. This fold used the supplied native replay observations. Native campaign continuation, integration of main and the full workspace suite remain pending with the controller.
+
+## Fold 01 · historical receipt
+
 Commands: `TMPDIR=/tmp PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q --tb=short -p no:cacheprovider --basetemp=/private/tmp/xread-s4b/fold-01/hook-tests tests/xread_tools/test_s4b.py`
 
 Coverage: The receipt regression accepts the historical type descriptor at byte 524, rejects a substituted exact `n` and rejects an empty PRESENT control. The Python suite also covers fixed/VM policy decisions, missing type evidence and the outer alignof override. Compiler probes cover all seven VLA positions and distinguish the fixed C23 declaration from the adjacent VM declaration.
@@ -70,7 +102,7 @@ The following entries record the implementation pass on the S4a base before the 
 | Final policy/hidden-operand control selection on the exact base | 6 failed, 5 passed, 5 deselected. Both VLA writes and both evaluated type-bound variants were misqualified. The two fixed/VM outer-alignof witnesses kept their independently established UNEVAL decision. |
 | Candidate affected Python selection | 1,030 passed, 1 skipped. The skipped S071 row-generator test needs the historical native G27 span probe. |
 | Complete Python selection, collection only | 2,238 tests. The controller supplies both Java helper variables and the native span probe for the full execution. |
-| Frozen denominator | All 608 checked. Zero decision/verdict/slice moves. Historical 249 RED, 150 GREEN, 209 PIN. Staged routes have 186 fixed edge rows, 51 fixed span rows, nine fixed issue effects and 30 fixed anchors. |
+| Frozen denominator | All 608 checked. Zero decision/verdict/slice moves. Historical 249 RED, 150 GREEN, 209 PIN. Pre-fold-02 staging had 186 fixed edge rows, 51 fixed span rows, nine fixed issue effects and 30 fixed anchors. |
 | Grammar and compiler evidence | Apple Clang 21 GNU11 executed the fixed and VLA typeof probes. In C23 the compiler accepted both declaration spellings. In GNU++20 it reported evaluated side effects for the polymorphic and class-overload operands. Its diagnostic for a GNU variable-sized structure member expressly refuses that extension. |
 | Metadata, formatting and syntax | Direct rustc checked the candidate library and position integration module via `--emit=metadata`. It used previously built release dependencies from `~/code/prism-818/target/release`. Five warnings came from files outside this change. The native product and test binaries were never invoked. Direct rustfmt checked all changed Rust paths, Bash parsed the controller and `git diff --check` passed. |
 | Transition reference | Recomputed from archived attempt-05. Both historical transition files are byte-identical. The stored reference matches the regenerated bytes. The 58 old removals reduce the expected input from 892,767 to 892,709. A synthetic trace test recovered the correct duplicate ordinal with the full observer text and rejected a mismatched path. |

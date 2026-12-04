@@ -5,7 +5,7 @@ from pathlib import Path
 
 from l2_routing import validate_routing
 from s0b_locks import load_lock
-from s1a_l2_effects import S3B_IDS, S4A_IDS
+from s1a_l2_effects import STAGED_EFFECT_SLICE
 
 HERE = Path(__file__).parent
 
@@ -27,8 +27,8 @@ def staging(product_slice="S2"):
         for ident, positions in owners[kind].items():
             if positions:
                 route[kind][ident] = 'fixed' if all(allocation[i] in completed for i in positions) else 'main'
-    route['rows'].update(dict.fromkeys(S3B_IDS, 'fixed' if 'S3b' in completed else 'main'))
-    route['rows'].update(dict.fromkeys(S4A_IDS, 'fixed' if 'S4a' in completed else 'main'))
+    for rid, slice_name in STAGED_EFFECT_SLICE.items():
+        route['rows'][rid] = 'fixed' if slice_name in completed else 'main'
     route['anchors'] = {i: (route['rows'] | route['issues'])[i] for i in route['anchors']}
     validate_routing(route, completed)
     return route

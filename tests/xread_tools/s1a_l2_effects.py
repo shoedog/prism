@@ -8,10 +8,16 @@ from s0b_locks import validate_lock
 DECISION = 's1a_l2_decision19.v1.json'
 S3B_IDS = frozenset({'S178', 'S179'})
 S4A_IDS = frozenset({'S071', 'W032'})
+S4B_IDS = frozenset({'S073B'})
+STAGED_EFFECT_SLICE = {
+    **dict.fromkeys(S3B_IDS, 'S3b'),
+    **dict.fromkeys(S4A_IDS, 'S4a'),
+    **dict.fromkeys(S4B_IDS, 'S4b'),
+}
 
 
 def decision_number(rid):
-    if rid == 'S071':
+    if rid in ('S071', 'S073B'):
         return 28
     if rid == 'W032':
         return '11.3'
@@ -43,6 +49,8 @@ def load_effects(root, *, completed=(), subset_ids=None):
     if 'S4a' in completed:
         entries.update(load_decision(root, 28, 's4a_l2_decision28.v1.json', {'S071'}, subset_ids))
         entries.update(load_decision(root, '11.3', 's4a_l2_w032.v1.json', {'W032'}, subset_ids))
+    if 'S4b' in completed:
+        entries.update(load_decision(root, 28, 's4b_l2_s073b.v1.json', S4B_IDS, subset_ids))
     return entries
 
 
@@ -67,8 +75,7 @@ def check_rows(rows, entries, *, authored=False, published=False, complete=True)
             continue
         fixed = fixed_row(entries[rid])
         number = decision_number(rid)
-        # The S3b and S4a projections bind the original published PIN.
-        staged_pin = published and (rid in S3B_IDS or rid in S4A_IDS) and row['tag'] == 'PIN'
+        staged_pin = published and rid in STAGED_EFFECT_SLICE and row['tag'] == 'PIN'
         expected = entries[rid]['annotation'] if authored or staged_pin else fixed
         if authored:
             expected = entries[rid].get('authored', expected)
@@ -109,12 +116,13 @@ def check_removals(entry, base, candidate, *, already_fixed=False):
         if dropped != approved:
             raise ValueError(f"{row['id']}: decision 25 owner removal inventory mismatch")
         dropped = Counter({span: n for span, n in dropped.items() if span[2] == name})
-    if row['id'] in S4A_IDS:
+    if row['id'] in S4A_IDS or row['id'] in S4B_IDS:
         if owner != after_owner:
             raise ValueError(f"{row['id']}: decision {number} owner mismatch")
         # Operator/type text can also disappear. Bind every removal of the named path.
         dropped = Counter({s: n for s, n in dropped.items() if s[2] == name})
-    expected = Counter((b, b + len(name), name, name) for b in entry['rhs_removal_bytes'])
+    rhs_text = entry.get('rhs_text', name)
+    expected = Counter((b, b + len(rhs_text.encode()), name, rhs_text) for b in entry['rhs_removal_bytes'])
     actual = Counter((s, e, path, text) for s, e, path, line, text in dropped.elements())
     surviving_rhs = any(span[0] in entry['rhs_removal_bytes'] for span in after)
     if already_fixed:

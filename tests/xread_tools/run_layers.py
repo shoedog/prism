@@ -316,10 +316,13 @@ def l2(args):
                 # the actual S4a base before evaluating any S4b transition.
                 prior_route = staging('S4a')
                 for row in edge_rows:
-                    if row['lang']+'/'+row['case']==case and row['tag']!='EFFECT':
-                        source=(fixture_root()/(case+'.'+rows.EXT[row['lang']])).read_text()
-                        errors.extend([row['id'],msg] for msg in rows.verify(row,base_edges,source,prior_route['rows'][row['id']]=='main')
-                                      if not rows.advisory(row,prior_route['rows'][row['id']]=='main'))
+                    if row['lang']+'/'+row['case'] != case:
+                        continue
+                    main = prior_route['rows'][row['id']] == 'main'
+                    # A newly projected EFFECT still owes its historical label on this base.
+                    if (row['tag'] != 'EFFECT' or main) and not rows.advisory(row, main):
+                        source = (fixture_root()/(case+'.'+rows.EXT[row['lang']])).read_text()
+                        errors.extend([row['id'], msg] for msg in rows.verify(row, base_edges, source, main))
             if rel.parts[0]=='java':
                 from stream_layers import same_bytes
                 require(docs[0]['files']==docs[1]['files'] and
@@ -361,6 +364,8 @@ def l2(args):
                 for entry in case_effects:
                     if entry['annotation']['id'] == 'S071':
                         check_removals(entry, docs[0], docs[1], already_fixed=product_slice == 'S4b')
+                    elif entry['annotation']['id'] == 'S073B':
+                        check_removals(entry, docs[0], docs[1])
                     elif not completed_c:
                         check_removals(entry, docs[0], docs[1], already_fixed=bool(prior))
                 fixed = fixture_root() / 'goldens-s1a' / rel

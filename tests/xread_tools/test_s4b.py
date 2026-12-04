@@ -64,7 +64,8 @@ def test_s4b_staging_and_reference():
     assert ('S4b' in manifest['completed']) != ('S4b' in manifest['required_before_admission'])
     route=staging('S4b')
     assert route['completed'][-2:]==['S4a','S4b']
-    assert [list(route[k].values()).count('fixed') for k in ('rows','spans','issues','anchors')]==[186,51,9,30]
+    assert Counter(route['rows'].values()) == {'fixed': 187, 'main': 148}
+    assert [list(route[k].values()).count('fixed') for k in ('spans','issues','anchors')]==[51,9,30]
     doc=json.loads(REFERENCE.read_bytes())
     assert doc['lock']==PIN and sum(sum(group.values()) for group in doc['removals'].values())==58
     assert doc['sources']['transition.json']==doc['sources']['sample-equality.json']

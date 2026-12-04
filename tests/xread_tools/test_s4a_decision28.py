@@ -89,7 +89,8 @@ def test_routes_and_reconstruction_after_admission(monkeypatch):
         validate_routing(bad, old['completed'])
     # Simulate a later admission moving a genuine S4b-owned row. Replaying
     # S4a must roll it back while retaining the decision 28 exception.
-    later = dict(route, completed=[*route['completed'], 'S4b'], rows=dict(route['rows'], T019='fixed'))
+    later = staging('S4b')
+    assert later['rows']['T019'] == 'fixed'
     assert route['rows']['T019'] == 'main'
     admit(monkeypatch, later)
     assert staging('S4a') == route
