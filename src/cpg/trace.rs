@@ -516,7 +516,9 @@ impl CodePropertyGraph {
                     // that survives the CFG test is fenced: a CFG-impossible one keeps main's
                     // `CfgPruned` cut, so no sink boundary lands on an earlier read.
                     self.walk_proof_self_binding(node, next, rel).filter(|_| {
-                        depth > 0 || self.cfg_valid(src_file, src_line, cfg_scope, has_cfg, next)
+                        depth > 0
+                            || self
+                                .cfg_valid(src_file, src_line, cfg_scope, has_cfg, next, proof_view)
                     })
                 });
                 if let Some(kind) = kind {
@@ -591,7 +593,7 @@ impl CodePropertyGraph {
                     }
                     next_depth += 1;
                 } else if depth == 0
-                    && !self.cfg_valid(src_file, src_line, cfg_scope, has_cfg, next)
+                    && !self.cfg_valid(src_file, src_line, cfg_scope, has_cfg, next, proof_view)
                 {
                     record_cut(trace, LossReason::CfgPruned);
                     continue;
@@ -991,6 +993,7 @@ impl CodePropertyGraph {
         cfg_set: Option<&BTreeSet<(String, usize)>>,
         has_cfg: bool,
         target: NodeIndex,
+        view: Option<&dyn SameLineOrderView>,
     ) -> bool {
         if !has_cfg {
             return true;
@@ -1000,6 +1003,16 @@ impl CodePropertyGraph {
         };
         let (tfile, tline) = match &self.graph[target] {
             CpgNode::Variable { file, line, .. } => (file.clone(), *line),
+            // Under the `return_input` rule the owning return STATEMENT's line stands for it (the
+            // component's own line can be a later one). Without the source, the component's line.
+            node @ CpgNode::ReturnValue { file, line, .. }
+                if self.walk_proof_maps_return_values() =>
+            {
+                let statement = view
+                    .and_then(|view| view.ledger_file(file))
+                    .and_then(|parsed| super::walk_proofs::return_statement_line(parsed, node));
+                (file.clone(), statement.unwrap_or(*line))
+            }
             _ => return false,
         };
         if tfile == src_file && tline == src_line {
