@@ -84,3 +84,19 @@ fn express_and_unproven_receivers_keep_firing() {
     );
     assert_eq!(js_hit(&foo, "send"), RESP, "method outside the table");
 }
+
+#[test]
+fn only_send_and_write_are_covered_by_the_builder_proof() {
+    let r = format!("{IMP}function t(app) {{\n  request(app).post('/').respond(x); // SINK\n}}\n");
+    assert_eq!(
+        js_hit(&r, "respond"),
+        RESP,
+        "respond is not a builder method"
+    );
+    let w = format!("{IMP}function t(app) {{\n  request(app).post('/').writeln(x); // SINK\n}}\n");
+    assert_eq!(
+        js_hit(&w, "writeln"),
+        WRITE,
+        "writeln is not a builder method"
+    );
+}

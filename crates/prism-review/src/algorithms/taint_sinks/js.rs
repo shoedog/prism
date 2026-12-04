@@ -378,7 +378,7 @@ pub(super) fn classify(p: Src<'_>, id: Node<'_>, text: &str) -> Option<SinkHit> 
             }
             match c.receiver {
                 None if is_local_helper(p, id, text) => None,
-                Some(r) if super::js_supertest::is_builder(p, r) => None,
+                Some(r) if text == "send" && super::js_supertest::is_builder(p, r) => None,
                 Some(r) => {
                     let names = chain_names(p, r);
                     if any_name(&names, RESPONSES) {
@@ -404,7 +404,7 @@ pub(super) fn classify(p: Src<'_>, id: Node<'_>, text: &str) -> Option<SinkHit> 
                     None
                 };
             };
-            if super::js_supertest::is_builder(p, r) {
+            if text == "write" && super::js_supertest::is_builder(p, r) {
                 return None;
             }
             let names = chain_names(p, r);
