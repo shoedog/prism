@@ -122,3 +122,33 @@ fn the_note_line_is_one_line_on_stderr_and_stdout_has_no_issue_text() {
     assert_eq!(notes(&err).len(), 1);
     assert!(!stdout.to_string().contains("1028"));
 }
+
+#[test]
+fn every_kind_in_many_files_is_noted_once_each() {
+    let dir = tempfile::tempdir().unwrap();
+    let bodies = [
+        "    if 0x1:\n        d.clear()\n",
+        "    False and sink(d)\n",
+        "    for ch in \"ab\":\n        d.clear()\n",
+        "    out = {}\n    for out[(d.clear(), 0)[1]] in [0]:\n        pass\n",
+    ];
+    for (i, body) in bodies.iter().enumerate() {
+        for j in 0..3 {
+            let src = format!("{}{}", func("a", body), func("b", body));
+            std::fs::write(dir.path().join(format!("f{i}_{j}.py")), src).unwrap();
+        }
+    }
+    let out = crate::prism_bin()
+        .unwrap()
+        .args(["nav", "--no-cache", "dfg-stats", "--repo"])
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "{err}");
+    let mut kinds: Vec<_> = notes(&err).iter().map(|l| l.to_string()).collect();
+    kinds.sort();
+    kinds.dedup();
+    assert_eq!(notes(&err).len(), 4, "{err}");
+    assert_eq!(kinds.len(), 4, "{err}");
+}

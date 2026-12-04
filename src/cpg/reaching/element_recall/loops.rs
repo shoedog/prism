@@ -25,8 +25,7 @@ fn items(n: Node) -> Items {
             _ => break,
         }
     }
-    let text = |c: &Node| matches!(c.kind(), "string_content" | "escape_sequence");
-    if n.kind() == "string" && kids(n).iter().any(text) {
+    if n.kind() == "string" && kids(n).iter().any(|c| c.kind() == "string_content") {
         super::notes::note("string loop");
     }
     if !matches!(n.kind(), "list" | "tuple" | "set" | "dictionary") {
