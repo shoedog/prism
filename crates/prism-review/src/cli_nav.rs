@@ -13,6 +13,13 @@ use std::io::Write;
 /// implementation MCP's loc-seed parser also calls into, so `./app.py:2` and
 /// line `0` are handled identically on both paths (F3, P6bc review). See
 /// CLAUDE.md's MCP Adapter section.
+/// The projection of the label statistics nested under `dfg_labels` in `nav call-stats` (bare
+/// `nav dfg-stats` prints the struct itself, which keeps declaration order): the `dfg_element_recall_*` counters (lane 10) are flat keys
+/// beside the others, and omitted when every one is zero (`prism::cpg::ElementLedger`).
+fn dfg_label_stats(cpg: &prism::cpg::CodePropertyGraph) -> anyhow::Result<serde_json::Value> {
+    Ok(serde_json::to_value(&cpg.dfg_label_stats)?)
+}
+
 fn parse_loc_seeds(
     specs: &[String],
 ) -> std::result::Result<Vec<prism::reasoning::seeds::SeedSpec>, String> {
@@ -239,10 +246,10 @@ pub(super) fn run_nav(nav: &NavArgs) -> anyhow::Result<()> {
                     "return_flow".into(),
                     serde_json::to_value(&session.index.cpg().return_flow_stats)?,
                 );
-                stats.as_object_mut().expect("call-stats object").insert(
-                    "dfg_labels".into(),
-                    serde_json::to_value(&session.index.cpg().dfg_label_stats)?,
-                );
+                stats
+                    .as_object_mut()
+                    .expect("call-stats object")
+                    .insert("dfg_labels".into(), dfg_label_stats(session.index.cpg())?);
                 println!("{}", serde_json::to_string_pretty(&stats)?);
             }
             Ok(())

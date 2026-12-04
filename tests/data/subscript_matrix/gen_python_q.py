@@ -18,7 +18,7 @@ def python_q():
 
     def add(name, body, *, group="recall-py", present=True, verdict=None, helper="",
             role="argument", loss=None, additions=None, pairs=None, source=SRC, limit=None,
-            absent=(), ambiguous=()):
+            absent=(), ambiguous=(), issue=None):
         case_marked = "def case():\n" + indent(
             "\n".join(filter(None, (source, dedent(body).strip("\n")))), "    "
         )
@@ -83,7 +83,7 @@ def python_q():
         if mixed:
             row["truth_protocol"] = "ab"
         if loss:
-            row["accepted_loss"] = dict(reason=loss, issue=None)
+            row["accepted_loss"] = dict(reason=loss, issue=issue)
         if limit:
             row["limit"] = limit
         cases.append((row, case))
@@ -96,7 +96,9 @@ def python_q():
 
     simple("Q01.argument", initial='d = {}; k = "a"', write="«w:d[k]» = t")
     simple("Q01.integer", initial="d = [None]", write="«w:d[0]» = t")
-    simple("Q01.keyword", read="take(value=«r:d»)\n", helper="def take(value):\n    sink(«s:value»)")
+    simple("Q01.keyword", read="take(value=«r:d»)\n", helper="def take(value):\n    sink(«s:value»)",
+           verdict="NotReached",
+           loss="the pair is published (asserted by the pair check); the sink stays NotReached because the parent does not bind a keyword argument to its formal (the store-free keyword control is NotReached on the parent too): a parent limit, not a flow the feature lost")
     simple("Q01.fstring", initial='d = {}; k = "a"', write='«w:d[f"slot-{k}"]» = t')
     simple("Q01.key-effect", write='«w:d[(key := "a")]» = t')
     simple("Q01.assignment", read="e = «r:d»\nsink(«s:e»)", role="assignment_rhs")
@@ -120,7 +122,8 @@ def python_q():
              loss="first formal does not flow to the sink")
     simple("Q02.clean-return", read="v = take(«r:d»)\nsink(«s:v»)", role="argument",
            helper="def take(value):\n    return {}",
-           present=False, verdict="NotReached", loss="clean return suppresses caller shortcut")
+           present=False, issue="#1027",
+           loss="known limit (issue 1027): the callee ignores its formal, so the parent's Step 5c certificate is void and its argument-to-result shortcut carries the new element edge into the call result; the store-free control is Reached on the parent too")
     simple("Q02.alternate-exact",
            "a1 = t", "a2 = a1", "a3 = a2", "a4 = a3", "a5 = a4",
            read="copy = «r:d»\njoined = (copy, a5)\nsink(«s:joined»)", role="assignment_rhs",

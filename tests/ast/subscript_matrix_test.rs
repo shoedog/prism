@@ -18,7 +18,16 @@ use tempfile::TempDir;
 
 mod subscript_matrix_q;
 
-const ENABLED: &[&str] = &["control", "baseline-gap", "boundary"];
+const ENABLED: &[&str] = &["control", "baseline-gap", "boundary", "recall-py", "limits"];
+// Rows that cannot run at production limits (see `Row::needs_injected_limit`): asserted below
+// to be exactly the rows that need an injected limit, never silently grown.
+const INJECTED_LIMIT_ROWS: &[&str] = &[
+    "Q10.raw-1000001.py",
+    "Q11.def-cap.py",
+    "Q11.fallback-cap.py",
+    "Q11.line-cap.py",
+    "Q11.without-cfg.py",
+];
 const ENABLED_MODES: &[&str] = &["py", "js", "ts", "tsx", "go", "c", "java", "rs"];
 // Stage D selects the policy before enabling the policy-dependent rows.
 const ALIAS_POLICY: Option<&str> = None;
@@ -47,6 +56,17 @@ struct Row {
     sink: Option<subscript_matrix_q::Site>,
     #[serde(default)]
     markers: Vec<subscript_matrix_q::Marker>,
+    limit: Option<serde_json::Value>,
+}
+
+impl Row {
+    /// A `limits` row whose expected additions need a limit below its production constant (an
+    /// injected one): the matrix has no public seam for that, so the injected-limit unit tests
+    /// cover it and the production-limit run skips it.
+    fn needs_injected_limit(&self) -> bool {
+        let flag = |key| self.limit.as_ref().and_then(|l| l[key].as_bool()) == Some(true);
+        flag("inject") || flag("raw_refused")
+    }
 }
 
 #[derive(Deserialize)]
@@ -591,6 +611,16 @@ mod subscript_matrix {
         } else {
             ENABLED
         };
+        let injected: Vec<_> = rows
+            .iter()
+            .filter(|row| row.needs_injected_limit())
+            .map(|row| row.id.as_str())
+            .collect();
+        assert_eq!(
+            injected, INJECTED_LIMIT_ROWS,
+            "rows needing an injected limit"
+        );
+        let groups_to_run: Vec<&str> = groups_to_run.to_vec();
         let mut failures = Vec::new();
         let mut enabled = 0;
         let mut groups = BTreeMap::new();
@@ -605,10 +635,9 @@ mod subscript_matrix {
                 row.lang
             );
         }
-        for row in rows
-            .iter()
-            .filter(|row| groups_to_run.contains(&row.group.as_str()))
-        {
+        for row in rows.iter().filter(|row| {
+            groups_to_run.contains(&row.group.as_str()) && !row.needs_injected_limit()
+        }) {
             enabled += 1;
             *groups.entry(row.group.as_str()).or_insert(0usize) += 1;
             if let Some(pin) = &row.pinned_main {
@@ -656,7 +685,7 @@ mod subscript_matrix {
             eprintln!("T2_PARENT_TOTAL {enabled}");
         }
         assert!(enabled > 0, "no subscript matrix rows enabled");
-        for group in groups_to_run {
+        for group in &groups_to_run {
             assert!(
                 groups.get(group).copied().unwrap_or(0) > 0,
                 "no rows ran for group {group}"

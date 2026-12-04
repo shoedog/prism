@@ -26,7 +26,9 @@ pub enum FlowDoubt {
     /// Two Defs of one AccessPath collapse onto one line-granular endpoint (§4.3).
     SameLine,
     /// No CFG node for the def or use line, function over the RD cap, or the
-    /// function has no CFG edges at all.
+    /// function has no CFG edges at all. Also the one label of a Python element-recall edge
+    /// (`Def(d[k]) -> Use(d)`, lane 10): a structural possibility, never a known kill or exact
+    /// identity (`element_recall/publish.rs::LABEL`).
     CfgIncomplete,
     /// The edge exists only through the alias map.
     AliasUnstable,
