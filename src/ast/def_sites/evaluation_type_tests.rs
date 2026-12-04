@@ -86,6 +86,33 @@ fn xread_s4b_context_unresolved_trace() {
 fn xread_s4b_context_typeof_dialect() {
     for (src, fixed) in [
         ("void f(int o){typeof_unqual(/* a */ o=1) x;}", true),
+        // The same declaration can be recovered as two statements separated by
+        // a missing semicolon. A physical semicolon makes it an ordinary call.
+        (
+            "void f(int o){typeof_unqual(/* a */ o=1) unqualified;}",
+            true,
+        ),
+        (
+            "void f(int o){typeof_unqual(/* a */ o=1) /* gap */ unqualified;}",
+            true,
+        ),
+        (
+            "void f(int o){typeof_unqual(/* a */ o=1); unqualified;}",
+            false,
+        ),
+        (
+            "int typeof_unqual(int);void f(int o){typeof_unqual(/* a */ o=1) unqualified;}",
+            false,
+        ),
+        ("void f(int o){typeof_unqual(/* a */ o=1) x+y;}", false),
+        (
+            "#define x +1\nvoid f(int o){typeof_unqual(/* a */ o=1) x;}",
+            false,
+        ),
+        (
+            "void f(int n,int (*p)[n]){typeof_unqual(*/* a */ p++) unqualified;}",
+            false,
+        ),
         ("void f(int o){typeof(/* a */ o=1) x;}", true),
         ("void f(int o){__typeof__(/* a */ o=1) x;}", true),
         ("void f(int o){typeof_unqual(/* a */ o=1);}", false),

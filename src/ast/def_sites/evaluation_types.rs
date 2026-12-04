@@ -243,6 +243,48 @@ fn base_type(r: &Request<'_, '_>, n: Node<'_>) -> Option<Type> {
     Some(Type::Object)
 }
 
+// In C23, typeof(expr) name; is a declaration. The C grammar can recover
+// its declarator inside ERROR or after an inserted semicolon. In both cases
+// require the complete source declaration, including the real terminator.
+fn recovered_typeof_declarator(call: Node<'_>) -> Option<Node<'_>> {
+    let stmt = call.parent()?;
+    if call.kind() != "call_expression"
+        || call.has_error()
+        || stmt.kind() != "expression_statement"
+        || !matches!(
+            stmt.parent()?.kind(),
+            "compound_statement" | "translation_unit"
+        )
+    {
+        return None;
+    }
+    fn parts(n: Node<'_>) -> Vec<Node<'_>> {
+        n.children(&mut n.walk())
+            .filter(|c| c.kind() != "comment")
+            .collect()
+    }
+    let name = match parts(stmt).as_slice() {
+        [expr, err, semi]
+            if *expr == call && err.is_error() && semi.kind() == ";" && !semi.is_missing() =>
+        {
+            only(*err).filter(|id| id.byte_range() == err.byte_range())?
+        }
+        [expr, semi] if *expr == call && semi.kind() == ";" && semi.is_missing() => {
+            let next = std::iter::successors(stmt.next_sibling(), |n| n.next_sibling())
+                .find(|n| n.kind() != "comment")?;
+            if next.kind() != "expression_statement" || next.has_error() {
+                return None;
+            }
+            match parts(next).as_slice() {
+                [id, end] if end.kind() == ";" && !end.is_missing() => *id,
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    (name.kind() == "identifier").then_some(name)
+}
+
 fn typeof_name(r: &Request<'_, '_>, name: Node<'_>) -> bool {
     if name.kind() != "identifier" || r.census.get(r.file.node_text(&name)).is_some() {
         return false;
@@ -254,13 +296,8 @@ fn typeof_name(r: &Request<'_, '_>, name: Node<'_>) -> bool {
             // Require a declaration type slot (or its narrow grammar recovery).
             let typed = name.parent().is_some_and(|p| {
                 p.kind() == "macro_type_specifier"
-                    || p.kind() == "call_expression"
-                        && p.next_named_sibling().is_some_and(|err| {
-                            err.is_error()
-                                && only(err).is_some_and(|n| {
-                                    n.kind() == "identifier" && n.byte_range() == err.byte_range()
-                                })
-                        })
+                    || recovered_typeof_declarator(p)
+                        .is_some_and(|id| r.census.get(r.file.node_text(&id)).is_none())
             });
             typed && boundaries::builtin(r, name)
         }

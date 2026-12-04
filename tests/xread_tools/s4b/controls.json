@@ -11,8 +11,13 @@
   ],
   "c/operands@524": [
     "n",
-    "present",
-    "sizeof(int[n++])"
+    "remove-type-carrier",
+    "sizeof(int[n++])",
+    [
+      520,
+      528,
+      "int[]"
+    ]
   ],
   "c/operands@585": [
     "p",
@@ -83,5 +88,45 @@
     "p",
     "either",
     "typeof_unqual(*p++)"
+  ],
+  "c/vla_bounds@175": [
+    "size",
+    "present",
+    "sizeof(unsigned int[size++])"
+  ],
+  "c/vla_bounds@204": [
+    "ty",
+    "present",
+    "__typeof__(int[ty += 1])"
+  ],
+  "c/vla_bounds@227": [
+    "decl",
+    "present",
+    "int d[decl += 1]"
+  ],
+  "c/vla_bounds@275": [
+    "cast",
+    "present",
+    "(int (*)[cast += 1])p"
+  ],
+  "c/vla_bounds@308": [
+    "literal",
+    "present",
+    "(int (*)[literal += 1]){p}"
+  ],
+  "c/vla_bounds@359": [
+    "rows",
+    "present",
+    "sizeof(unsigned int[rows++][cols++])"
+  ],
+  "c/vla_bounds@367": [
+    "cols",
+    "present",
+    "sizeof(unsigned int[rows++][cols++])"
+  ],
+  "c/vla_bounds@390": [
+    "ptr",
+    "present",
+    "int (*q)[ptr += 1] = p"
   ]
 }

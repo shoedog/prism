@@ -27,8 +27,24 @@ def check(root, candidate=False):
     assert '0 passed; 2 failed' in base
     failures = re.findall(r'^((?:cpp|c)/\S+) (Manual|Query) \d+\.\.\d+$',base,re.M)
     counts = witness_counts(base)
+    carriers = {i: row[3] for i, row in controls.items() if row[1] == 'remove-type-carrier'}
+    # A zero exact count alone cannot distinguish a fabricated descriptor
+    # from a real write at wider geometry. Bind every historical selection.
+    seen = set()
+    for ident, route, owner, payload in re.findall(
+            r'\bselection (\S+) (Manual|Query) (\d+\.\.\d+) (\[.*\])$', base, re.M):
+        key = (ident, route, owner)
+        if ident in carriers and key in counts:
+            assert key not in seen, key
+            seen.add(key)
+            assert [span[:3] for span in json.loads(payload)] == [carriers[ident]], key
+            assert counts[key] == (0, 1), key
+    assert seen == {key for key in counts if key[0] in carriers}
+    for (ident, route, owner), (exact_count, _) in counts.items():
+        if ident in controls and controls[ident][1] == 'present':
+            assert exact_count > 0, (ident, route, owner, 'missing historical write')
     for route in ('Manual','Query'):
-        expected = assigned|set(additions)
+        expected = assigned|set(additions)|carriers.keys()
         found = {i for i,r in failures if r==route}
         assert found==expected, (route,'missing/extra base failures',sorted(expected^found))
         exact = {i for (i,r,owner),v in counts.items() if r==route and owner.startswith('0..') and v[0]>0}
@@ -47,10 +63,8 @@ def check(root, candidate=False):
         after = witness_counts(raw)
         assert after.keys()==counts.keys(), 'owner membership changed'
         for (ident,route,owner),v in after.items():
-            if ident in additions:
+            if ident in additions or ident in carriers:
                 assert v==(0,0),(ident,route,owner,v)
-            elif ident=='c/operands@524':
-                assert v[0]==counts[ident,route,owner][0], 'executed VLA bound lost its write'
             else:
                 assert v==counts[ident,route,owner],(ident,route,owner,'control multiplicity changed')
     print(f'{len(assigned)} frozen and {len(additions)} additional real-def failures per route; {len(controls)} controls')

@@ -163,6 +163,32 @@ fn xread_s4b_additions() {
                 );
                 let ok = match s(&row[1]) {
                     "absent" | "control-absent" => cover == 0,
+                    // This postfix has no historical exact origin. S4b owns
+                    // the fabricated descriptor. Restoration of the missing
+                    // declaration-contained update belongs to S5.
+                    "remove-type-carrier" => {
+                        let removed: Vec<_> = observation
+                            .removed
+                            .iter()
+                            .filter(|c| c.span.start_byte < end && start < c.span.end_byte)
+                            .map(|c| {
+                                (
+                                    serde_json::json!([
+                                        c.span.start_byte,
+                                        c.span.end_byte,
+                                        c.span.path.to_string()
+                                    ]),
+                                    c.rule_id,
+                                )
+                            })
+                            .collect();
+                        cover == 0
+                            && if inside {
+                                removed == [(row[3].clone(), "fixed-evaluation")]
+                            } else {
+                                removed.is_empty()
+                            }
+                    }
                     "present" => !inside || exact > 0,
                     "either" => true,
                     other => panic!("unknown expectation {other}"),

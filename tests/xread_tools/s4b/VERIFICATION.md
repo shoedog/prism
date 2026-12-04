@@ -1,8 +1,68 @@
 # S4b verification · 2026-12-04
 
-**Native status is pending.** The worktree and separate clean base both resolve to `d6e51ca99606602437de3b467ad2565c2cfe9eae`. The worktree contains the candidate. Nothing was staged, committed, fetched or pushed. The controller owns all Cargo, Prism and memguard execution. The full workspace suite and integration of current main remain pending before merge to main.
+Scope: slice
+Full suite: pending before merge to main
 
-## Locally executed
+Commands: `TMPDIR=/tmp PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q --tb=short -p no:cacheprovider --basetemp=/private/tmp/xread-s4b/fold-01/hook-tests tests/xread_tools/test_s4b.py`
+
+Coverage: The receipt regression accepts the historical type descriptor at byte 524, rejects a substituted exact `n` and rejects an empty PRESENT control. The Python suite also covers fixed/VM policy decisions, missing type evidence and the outer alignof override. Compiler probes cover all seven VLA positions and distinguish the fixed C23 declaration from the adjacent VM declaration.
+
+Excluded: The G27 native span probe was unavailable in the affected Python run. The fold's native Rust tests, exact S4a base/candidate comparisons, release build, G0–G4 campaign, complete Python execution and Tier-A require the controller's native environment. Fetching and integrating main require network access and Git writes, which the fold instructions reserve to the controller.
+
+## Verified
+
+The focused Python rerun recorded **17 passed**. The same new regression against the exact draft checker recorded **1 failed, 16 deselected** on `c/operands@524`. The broader fold run recorded **1,031 passed, 1 skipped**. The focused rerun overlaps that total. The broader run surfaced no unrelated failures.
+
+The following command ran the fail-on-draft check in the same checkout and Python environment. It verified the imported checker's bytes against commit `0ab0eb9da` before running pytest.
+
+```bash
+TMPDIR=/tmp PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/private/tmp/xread-s4b/fold-01/draft-checker python3 -c 'import sys, subprocess, pathlib, pytest; from s4b import check_witnesses as v; assert pathlib.Path(v.__file__).read_bytes() == subprocess.check_output(["git","show","0ab0eb9da:tests/xread_tools/s4b/check_witnesses.py"]); sys.exit(pytest.main(["-q","--tb=short","-p","no:cacheprovider","tests/xread_tools/test_s4b.py","-k","vla_base_carrier"]))'
+```
+
+## Not verified
+
+Folded Prism behavior on either native route remains open. The draft's four supplied Rust failures precede the fold. The seven new VLA tests and the C23 tests for an inserted or physical semicolon, an ordinary binding, a macro suffix, an invalid expression and a VM operand have type-checked. Native RED/GREEN, the exact historical carrier at byte 524 on the S4a base, main integration and the full pre-merge suite remain pending.
+
+**Fold 01 is on draft `0ab0eb9da69632da79c36ee29f3c1a45d91638dd` against S4a `d6e51ca99606602437de3b467ad2565c2cfe9eae`.** The controller ran the native suites on the draft. Folded Cargo, Prism, release, Tier-A, corpus and full pre-merge gates await controller execution. The worktree contains the fold, with no Git writes. Current main integration and the full workspace suite remain pending before merge.
+
+## Fold 01 verification
+
+| Check | Result and limits |
+|---|---|
+| Draft native receipts supplied by the controller | fmt clean. Lib 4,003 passed, 2 failed, 19 ignored. AST 659 passed, 2 failed, 6 ignored. The 11-row S4b test passed. C 100, C++ 38, Java 23, integration 1,617 and navigation 283 passed. |
+| Test-first controls | The supplied draft failed both historical lib assertions, the S2 control and two source positions in the S4b additions test. The fold's Python regression on the byte-identical draft receipt checker failed with the unexpected `c/operands@524` carrier. The folded checker accepts the recorded geometry and rejects both a substituted `n` origin and an empty PRESENT control. |
+| Language and parser evidence | Apple Clang 21.0.0 GNU11 executed all seven bound positions and both dimensions of the nested array. The original `sizeof(int[n++])` advanced `n` from 2 to 3. The pointer-bound sizeof counter stayed at 2. C23's AST gives `unqualified` type `int` and `vm` type `int[n]`. The tree-sitter probe found the inserted semicolon in the former declaration. |
+| Metadata and formatting | Direct rustc produced metadata for the candidate library, its lib tests and the position tests using this checkout's existing debug fingerprints. The Rust binaries were neither linked nor run. Direct rustfmt, Bash syntax and whitespace checks passed. |
+| Affected Python | 1,031 passed, 1 skipped. `tests/xread_tools/test_s4a_decision28.py:59` requires the historical native G27 span probe. Full collection found 2,239 tests. |
+| Weights | The type recognizer grew by 34.5 from 479.5 to 514. Total production growth from S4a is 563.5, including dispatch +49 and cache history +0.5. The VLA lib tests weigh 72 and their C source weighs 20. Changed test and tooling weights are in the fold receipt. |
+| Row custody | 11 assigned, 23 proposed additional removals and 25 controls. All 48 supplementary token offsets match source. SHA-256 for additions is `16c13ca1a9eaab726c9a7bd2df6334778167ca7366c00ad9abdea98f08006a62`. Controls hash to `94d655ccd45d0bb20c311c1303cbee2f9de6831ec29b54ec3febccf63a9d9955`. The matching frozen T065 observation has one `[195,203,"int[]",11]` over byte 199 for both owners. Native acceptance of the analogous exact `@524` base geometry remains open. |
+
+The exact debug memguard-8 commands and expected totals are in the slice report. The durable fold notes include the test-only draft overlay, disambiguating evidence for all four failures, per-file sizes, and the candidate source snapshot. [Slice report](../S4B-REPORT.md) · [Fold 01 handoff](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-01/report.md)
+
+```bash
+cd ~/code/prism-818-s4b
+R=/private/tmp/xread-s4b/fold-01
+clang -std=gnu11 -O0 tests/xread_tools/s4b/vla_bounds.c -o "$R/vla-bounds"
+"$R/vla-bounds"
+clang -std=c23 -pedantic-errors -Xclang -ast-dump -fsyntax-only tests/xread_tools/s4b/spellings.c
+python3 "$R/metadata.py"
+rustfmt --edition 2021 --check src/ast/def_sites/{cpp_tests,evaluation_type_tests,evaluation_types,tests,vla_bound_tests}.rs tests/ast/{xread_s2_test,xread_s4b_test}.rs
+bash -n tests/xread_tools/s4b/controller.sh
+git diff --check
+TMPDIR=/tmp PYTHONDONTWRITEBYTECODE=1 \
+  XREAD_S0E_JAVA="$HOME/prism-evidence/x-read-818-tools/truth_java_strict" \
+  XREAD_TRUTH_JAVA="$HOME/prism-evidence/x-read-818-tools/truth_java_strict" \
+  python3 -m pytest -q -rs --tb=short -p no:cacheprovider --basetemp="$R/final-pytest" \
+  tests/xread_tools/test_s4b.py tests/xread_tools/test_truth_regressions.py \
+  tests/xread_tools/test_truth.py tests/xread_tools/test_policy_apply.py \
+  tests/xread_tools/test_policy_decision13.py tests/xread_tools/test_s4a*.py \
+  tests/xread_tools/test_s0b.py tests/xread_tools/test_s0b_fold.py
+TMPDIR=/tmp PYTHONDONTWRITEBYTECODE=1 python3 -m pytest --collect-only -q -p no:cacheprovider tests/xread_tools tests/fixtures/dfg_xread
+```
+
+## Original draft verification
+
+The following entries record the implementation pass on the S4a base before the controller committed `0ab0eb9da`. The native and size figures above supersede the draft's pending status and weights.
 
 | Check | Result |
 |---|---|
@@ -49,7 +109,7 @@ cmp "$R/reference-repeat.json" tests/xread_tools/s4b/s4a-transition.json
 
 With a GNU GCC executable, `S4B_GNU_CC=/path/to/gcc` enables the guarded `-std=gnu11 -O0` build and execution of `vla_member.c` in the compiler stage. Its output reports both object sizes and whether the pointer advanced for each size.
 
-## Hypothesis and control log
+## Original draft hypothesis and control log
 
 | Hypothesis | Alternative and discriminating observation | Observation |
 |---|---|---|
@@ -58,10 +118,10 @@ With a GNU GCC executable, `S4B_GNU_CC=/path/to/gcc` enables the guarded `-std=g
 | A file containing a GNU VM struct cannot establish a fixed pointee merely by being parsed. | A compiler recognizing the extension can report dynamic sizes. | Local Clang rejected the member. The native retention control and a genuine GNU GCC run remain open. |
 | A historical duplicate could get ordinal zero if historical trace spans were keyed with observer-only text. | Identical geometric projections with another surviving occurrence should restore ordinal one. | The synthetic reconstruction produced one and refused an unbound owner trace. |
 
-## Size and custody
+## Original draft size and custody
 
 The repository's `scripts/file_size.py` measures 529 net new weighted production lines, including the v196 history entry. Test-only modules and campaign machinery are outside that budget. The new behavior tests weigh 132 (lib) and 182.5 (integration). The v3 policy archive weighs 1,177 and retains its original bytes for hash verification. The compact S4a transition summary weighs 206. The exact per-file weights and SHA-256 inventories are in `receipts/sizes.txt` and `receipts/inputs.sha256` in the durable evidence directory.
 
-The 23 addition candidates and 17 controls are individually listed in the [slice report](../S4B-REPORT.md). Their respective manifest digests are `16c13ca1a9eaab726c9a7bd2df6334778167ca7366c00ad9abdea98f08006a62` and `fbb223f18e2fc541985b14021aba006fb337f2e882f9c8f76f96757262c6376e`. The qualified policy-witness digest is `9854f6d15fdf9bfed1ff416f5c5aa5df18fc295bd03f2813f18b79677b8bb088`. Native status remains pending for all 11 + 23 rows and all 17 controls. The controller records source hashes and emits an ordered owner/contribution selection on both native routes, plus the complete pre/post prune-key inventory, before any migration.
+The draft had 23 addition candidates and 17 controls. Their original manifest digests were `16c13ca1a9eaab726c9a7bd2df6334778167ca7366c00ad9abdea98f08006a62` and `fbb223f18e2fc541985b14021aba006fb337f2e882f9c8f76f96757262c6376e`. The qualified policy-witness digest is `9854f6d15fdf9bfed1ff416f5c5aa5df18fc295bd03f2813f18b79677b8bb088`. Native execution was pending at the original draft handoff. The controller records source hashes and emits an ordered owner/contribution selection on both native routes, plus the complete pre/post prune-key inventory, before any migration.
 
 The campaign's [exact guarded commands](controller.sh) cover G0–G4. Ordinary native work uses 8 GB. Population, lock, sampling, certificate operations, cpython and guava trace/replay use 14 GB. Source and local receipts are also snapshotted under `~/prism-evidence/x-read-818/s4b-reviews/impl/` so the scratch purge does not remove the handoff.

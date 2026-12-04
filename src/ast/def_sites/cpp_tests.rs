@@ -187,7 +187,13 @@ fn xread_s2_ambiguous_and_damaged_declarations_stay_frozen() {
 #[test]
 fn xread_s2_known_macro_and_evaluation_bundles_across_qualifiers() {
     let source = "#define STEP(x) x ## x\nint f(int o) { int n = ns::STEP(o) + typeid(o++).hash_code() + sizeof(o=1); int q = unknown(o); auto l = [&] { [[assume(o > 0)]]; }; return n+q; }";
-    compare(source, |old, new| {
+    compare_routes(source, |_, old, new, observation| {
+        let fixed_removals: Vec<_> = observation
+            .removed
+            .iter()
+            .filter(|c| c.rule_id == "fixed-evaluation")
+            .map(|c| c.span.clone())
+            .collect();
         let start = source.find("assume(").unwrap();
         assert!(region(new, start, start + "assume(o > 0)".len()).is_empty());
         for text in ["ns::STEP(o)", "typeid(o++)", "sizeof(o=1)"] {
@@ -202,12 +208,25 @@ fn xread_s2_known_macro_and_evaluation_bundles_across_qualifiers() {
             if text == "ns::STEP(o)" {
                 assert_eq!(selected(new), selected(old), "{text}");
             } else {
-                assert!(!selected(old).is_empty(), "{text}");
+                // S2 preserved these bundles. The dotted initializer's wide
+                // carrier never supplied an origin inside typeid(o++). The
+                // assignment in sizeof has its own exact capture.
+                assert_eq!(selected(old).is_empty(), text == "typeid(o++)", "{text}");
+                assert_eq!(selected(old), selected(&fixed_removals), "{text}");
                 assert!(selected(new).is_empty(), "{text}");
             }
         }
         let a = source.find("unknown(o)").unwrap() + 8;
         assert!(!region(old, a, a + 1).is_empty());
+        assert!(region(new, a, a + 1).is_empty());
+    });
+    // Without the dotted carrier the same scalar operand really emits o.
+    let twin = "#include <typeinfo>\nvoid f(int o) { auto &v = typeid(o++); }";
+    let a = twin.find("o++").unwrap();
+    compare(twin, |old, new| {
+        assert!(old
+            .iter()
+            .any(|s| s.start_byte == a && s.end_byte == a + 1 && s.path.to_string() == "o"));
         assert!(region(new, a, a + 1).is_empty());
     });
 }

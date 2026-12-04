@@ -92,22 +92,25 @@ fn xread_s2_cpp_controls_on_both_routes() {
                     )
                     .map(|c| &c.span)
                     .collect();
-                // Reconstruct the S2 output only for rows reassigned to S4a.
-                let historical: Vec<_> =
+                // S2 pinned evaluation bundles until their assigned slice.
+                // Restore only the rules that slice owns for its historical control.
+                let restored = |rules: &[&str]| -> Vec<_> {
                     got.emitted
                         .iter()
-                        .chain(got.removed.iter().filter(|c| {
-                            matches!(c.rule_id, "never-evaluated" | "evaluation-value")
-                        }))
+                        .chain(got.removed.iter().filter(|c| rules.contains(&c.rule_id)))
                         .map(|c| &c.span)
-                        .collect();
+                        .collect()
+                };
+                let before_s4a = restored(&["never-evaluated", "evaluation-value"]);
+                let before_s4b = restored(&["fixed-evaluation"]);
                 let live: Vec<_> = got.emitted.iter().map(|c| &c.span).collect();
                 for &r in &group {
                     let id = s(&r["id"]);
-                    let now = if allocation["allocations"][id] == "S4a" {
-                        &historical
-                    } else {
-                        &live
+                    let slice = allocation["allocations"][id].as_str();
+                    let now = match slice {
+                        Some("S4a") => &before_s4a,
+                        Some("S4b") => &before_s4b,
+                        _ => &live,
                     };
                     if allocation["allocations"][id] == "S2"
                         || owner.start_byte() > r["start"].as_u64().unwrap() as usize
@@ -151,6 +154,10 @@ fn xread_s2_cpp_controls_on_both_routes() {
                             values
                         };
                         assert_eq!(selected(&raw), selected(now), "{id} {route:?}");
+                        if slice == Some("S4b") {
+                            assert!(!selected(&raw).is_empty(), "historical {id} {route:?}");
+                            assert!(selected(&live).is_empty(), "current {id} {route:?}");
+                        }
                     }
                 }
             }

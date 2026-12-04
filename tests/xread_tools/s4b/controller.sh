@@ -101,6 +101,8 @@ compiler)
     done
     grep -E '^VM declaration advanced=1 size=[1-9][0-9]*$' "$R/typeof-probe.txt"
     grep -E '^fixed alignof/declaration m=1 size=[1-9][0-9]*$' "$R/typeof-probe.txt"
+    run clang -std=gnu11 -O0 "$T/s4b/vla_bounds.c" -o "$R/vla-bounds"
+    run "$R/vla-bounds" | tee "$R/vla-bounds.txt"
     run clang -std=c23 -fsyntax-only "$T/s4b/spellings.c"
     run clang++ -std=gnu++20 -fsyntax-only "$T/s4b/operands.cpp"
     if [[ -n "${S4B_GNU_CC:-}" ]]; then
@@ -120,7 +122,7 @@ red)
     git -C "$B" archive "$revision" | tar -x -C "$redtree"
     overlay=(src/ast/def_sites/{evaluation_tests,evaluation_type_tests}.rs
         tests/ast/xread_positions_test.rs tests/ast/xread_s4b_test.rs
-        tests/fixtures/dfg_xread/policy.json "$T"/s4b/{additions.json,controls.json,retain-regions.json,policy-witnesses.json,operands.c,operands.cpp,spellings.c})
+        tests/fixtures/dfg_xread/policy.json "$T"/s4b/{additions.json,controls.json,retain-regions.json,policy-witnesses.json,operands.c,operands.cpp,spellings.c,vla_bounds.c})
     shasum -a 256 "${overlay[@]}" > "$R/test-overlay.sha256"
     tar -cf - "${overlay[@]}" | tar -xf - -C "$redtree"
     (cd "$redtree" && shasum -a 256 -c "$R/test-overlay.sha256")
@@ -128,7 +130,7 @@ red)
     if run cargo test "${flags[@]}" --test ast xread_s4b -- --nocapture --test-threads=1 > "$R/base-red.txt" 2>&1; then
         echo 'Base unexpectedly passed' >&2; exit 1
     fi
-    for file in "$T"/s4b/{operands.c,operands.cpp,spellings.c}; do
+    for file in "$T"/s4b/{operands.c,operands.cpp,spellings.c,vla_bounds.c}; do
         run "$XREAD_SPAN_PROBE" --root "$file" > "$R/main-$(basename "$file").tsv"
     done
     run python3 "$T/s4b/check_witnesses.py" "$R"
@@ -154,6 +156,7 @@ drivers)
 adapter)
     run cargo test "${testargs[@]}" --lib xread_s4a_context -- --test-threads=1
     run cargo test "${testargs[@]}" --lib xread_s4b_context -- --test-threads=1
+    run cargo test "${testargs[@]}" --lib xread_s4b_vla_ -- --test-threads=1
     run cargo test "${testargs[@]}" --test ast xread_s4b -- --nocapture --test-threads=1 > "$R/candidate-witnesses.txt" 2>&1
     run python3 "$T/s4b/check_witnesses.py" "$R" candidate
     run cargo test "${testargs[@]}" --test ast xread_fold_r1:: -- --test-threads=1

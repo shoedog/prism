@@ -136,3 +136,36 @@ def test_four_qualified_typeof_truth_labels():
         assert verdict.decision(table,k)=='keep-as-today'
         fixed=verdict.policy_key('UNEVAL','uneval-operand','typeof:'+label,{'typeof_operand':'fixed'})
         assert verdict.decision(table,fixed)=='must-not-define'
+
+
+def test_vla_base_carrier_and_executed_write_receipt(tmp_path, monkeypatch):
+    from s4b import check_witnesses as verifier
+
+    monkeypatch.setattr(verifier, "T", tmp_path)
+    (tmp_path / "s4b").mkdir()
+    assigned = {f"c/frozen@{i}": "S4b" for i in range(11)}
+    (tmp_path / "slice_allocation.json").write_text(json.dumps({"allocations": assigned}))
+    (tmp_path / "s4b/additions.json").write_text("{}")
+    carrier = "c/operands@524"
+    bound = "c/vla_bounds@175"
+    controls = json.loads((T / "s4b/controls.json").read_bytes())
+    (tmp_path / "s4b/controls.json").write_text(json.dumps({i: controls[i] for i in (carrier, bound)}))
+    lines = []
+    for route in ("Manual", "Query"):
+        lines.extend(f"{i} {route} 0..1455" for i in (*assigned, carrier))
+        lines.extend([
+            f'selection {carrier} {route} 0..1455 [[520,528,"int[]",16,"test",[500,530],1,0]]',
+            f"witness {carrier} {route} 0..1455 exact=0 covering=1",
+            f"witness {bound} {route} 0..800 exact=1 covering=1",
+        ])
+    base = tmp_path / "base-red.txt"
+    log = "\n".join([*lines, "0 passed; 2 failed"])
+    base.write_text(log)
+    verifier.check(tmp_path)
+    # A real target masquerading as the discarded carrier must block the fold.
+    base.write_text(log.replace('[520,528,"int[]"', '[524,525,"n"'))
+    with pytest.raises(AssertionError):
+        verifier.check(tmp_path)
+    base.write_text(log.replace("exact=1 covering=1", "exact=0 covering=0"))
+    with pytest.raises(AssertionError):
+        verifier.check(tmp_path)
