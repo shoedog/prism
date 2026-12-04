@@ -623,6 +623,7 @@ api_route/add_api_route, websocket/add_api_websocket_route, compatibility route/
 of a grounded ASGI app. Known empty method set has a registered path and zero HTTP operations. Omitted defaults are
 reported separately from declaration. WebSocket protocol and null methods. Dependencies and include_in_schema do not
 add/remove declarations. StaticFiles mounts, constructor routes and enabled documentation URLs contribute internal claims (§5.2).
+The census-bounded FastAPI rollout and its exceptions to §§5.2–5.4 are specified in [§12](#12-fastapi-slices-1-to-3-amendment-of-2026-12-04).
 
 #### Express 4
 
@@ -1278,3 +1279,289 @@ Under question 11’s proposed opt-in, lane 5 may join a plugin_contract record 
 Lane 5 owns composition and its tests. Use §5.2’s Hapi join (/api plus / gives /api), preserve token boundaries, and refuse ambiguity or unknown constraints. Label the result **configured** with configuration provenance, plugin, original suffix and refusal. Producer gates count only producer evidence.
 
 Without a configured match the record remains plugin-local. Decision 7 alone gives the pilot zero producer-proven bindings. The controller's prototype bound 236/316 client calls with zero wrong in 50 checked. That measurement does not establish SH's configured yield.
+
+## 12. FastAPI slices 1 to 3 (amendment of 2026-12-04)
+
+A FastAPI route whose registration and mounts are unconditional, module-level and literal is listed
+with its full path and methods when the §5.3 static-binding and setup proofs hold. Withhold each
+unproved claim with a named reason. Flask-only and non-Python output must be byte-identical to main.
+This section governs FastAPI S2b in the plan, including which matrix rows can be enabled. The wider
+FastAPI scope in §§5.2–5.4 and the S2b all-88-row gate yield to this amendment. Flask follows main.
+
+The December 3 census measured `b1bc5be75`. All ten applications emitted zero FastAPI rows. The
+2,361 detector sites comprise A 1,056, F 1,063, C 78, E 6, O 151 and X 7. A and E are opportunity
+pools shared with later package-root work. E includes path patterns that may be unkeyed. O is a
+pool for independently proved suffixes. The number admitted by the existing certificate is unknown.
+Pattern hits overlap. The evidence names 49 used and 25 unobserved IDs against a stated 75, so
+the disposition below covers the published IDs. The two earlier applications are counted separately.
+The design baseline is local `origin/main` at `ea56829084a3`.
+[Census](../../../../../../../prism-evidence/routes/fastapi-census/PAGE.md) · [Sizing](../../../../../../../prism-evidence/routes/fastapi-census/out/SIZE-SOL.md)
+
+### 12.1 Delivery and staging
+
+| Order | Product files relative to `src/framework_entries/routes/`, except where qualified | Added product line budget |
+|---|---|---:|
+| 1 Registration facts | New `python/fastapi.rs`, the declaration in `python.rs`, scoped policy at `receivers.rs`, `receivers/imports.rs` and `receivers/mutations.rs` | 400 |
+| 2a Local snapshots | New `python/fastapi/snapshots.rs`, with private integration in `python/fastapi.rs` | 300 |
+| 2b Import order and roots | New `python/fastapi/schedule.rs`, using `receivers.rs` and `receivers/imports.rs` | 400 |
+| 3a Ordered dispatch | New `python/fastapi/dispatch.rs` and its integration in `python/fastapi/snapshots.rs` | 400 |
+| 3b Internal claims and refusals | New `python/fastapi/claims.rs`, its scheduling hook and refusal variants in `../routes.rs` | 450 |
+| 3c Public listing | `../routes.rs`, using `table.rs` and the existing `src/navigation/routes.rs` render path | 250 |
+
+Land in that order. Each checkpoint has a hard ceiling of 450 gross added product lines, including
+shared edits and excluding tests and fixtures. Split snapshots from import order before implementation.
+Split native dispatch from claims and publication because copied slot order and opaque setup each need
+their own proof. Keep the literal snapshot and byte-identity gates inside the budget. Use uncertain
+overlap for converter pairs outside the supported grammar and an opaque block for unproved entries
+in a route list. This keeps converter-specific matching and route-list reconstruction out of the slice.
+Cap review at two rounds per checkpoint and apply the lane convergence rule at the cap.
+
+Through 2b the public listing has zero FastAPI routes, mounts and diagnostics. 3a and 3b also stay
+private. A Rust test-only debug dump under `src/framework_entries/routes/tests/fastapi/` reports
+ordered facts, setup roots, snapshot slots and refusals as those stages land. Compare typed values
+and deterministic dump bytes. The dump has no CLI flag, environment switch, cache or normal stderr
+sink. Only 3c connects the completed FastAPI projection to `routes()`.
+
+### 12.2 Slice 1 registration facts and binding
+
+The constructor allowlist is exactly `fastapi.FastAPI` and `fastapi.APIRouter`, resolved before
+local aliasing. Accept `from fastapi import FastAPI as App`, `from fastapi import APIRouter as R`,
+and `import fastapi` or `import fastapi as fa` followed by the corresponding member. A source
+module, package or namespace shadow blocks native proof, as do lookalike classes and uses before
+import. The suffix `Router` in a type name carries no weight.
+
+Add `FastApiApp` and `ApiRouter` to `PythonKind`. In `receivers/imports.rs`, scope `native_module`
+and `module_member` to the active binding view. Select the view before `index_python` builds
+mutation state. Preserve the current Flask index path and its exact native set (`flask.Flask`,
+`flask.Blueprint`, `flask.views.View`, `flask.views.MethodView`). The FastAPI view owns its
+captures, mutation classification and refusal sink. Some Flask consumers of `PythonValue::Router`
+accept any kind, so filtering at final projection would be too late. Apply the same
+`PythonBindings::certify` and `value_at` checks at each relied-on use, including NFKC keys,
+scope, reaching writes, import hops and terminal ownership. The file-wide taint detector
+`src/frameworks/python/fastapi.rs::route_receivers` remains on its existing path.
+
+Admit direct assignments of native allocations and use §5.3 for direct imports, import aliases
+and module members. Use allocation file, binding, construction byte and `invocations=[]` for
+identity. Recognize a decorated module `def` or `async def`, or a direct module-body call
+statement. Check statement ancestry as well as lexical scope. A call under module `if`, `try`
+or `with` still has module scope. Keep one fact per decorator or call span and retain its
+receiver, protocol, registration family, path, methods, callback slot and execution position.
+
+D01–D03 and C01 supply local and imported receivers. D05–D08 cover the verb decorators (`get`,
+`head`, `post`, `put`, `delete`, `patch`, `options`, `trace`), `api_route`, `add_api_route`,
+`websocket` and `add_api_websocket_route` on native owners that implement the member in the
+pinned environment. The `add_` forms install at the call. The decorator factories install when
+applied to the definition, so a bare `app.get('/x')` statement installs nothing.
+All three D07 hits used `add_api_websocket_route`. Compatibility `route`,
+`add_route` and `add_websocket_route` have no public registration implementation in this rollout.
+Attribute them only on a proved FastAPI owner and emit `unsupported_registration` (see 3b).
+
+Use `python.rs` helpers `arguments`, `literal_string`, `literal_methods` and `site` at the
+native parameter positions. Admit list and tuple syntax before calling `literal_methods`.
+Accept the API's positional or keyword `path` and `endpoint`.
+Reject missing or duplicate required arguments and refuse hidden slots under an opaque spread.
+Keep source spelling and decoded literals independently. Metadata such as tags, dependencies,
+response options and `include_in_schema=False` supplies no proof of registration or dispatch.
+
+| Registration | Declared and default methods | Dispatch input |
+|---|---|---|
+| Verb decorator | Singleton uppercase verb | Same verb. FastAPI API GET supplies no implicit HEAD or OPTIONS. |
+| `api_route` or `add_api_route`, omitted or `None` | Null with separate known GET default when the slot is proved | GET. |
+| Literal method list or tuple | Sorted unique uppercase strings, including known empty | Distinct from the declared schema set. Pin native matching for an empty set in 3a. |
+| Mixed or computed method collection or hidden slot | Unknown with source text and `non_literal_methods` | Possible method overlap. No guessed subset or default. |
+| WebSocket decorator or API WebSocket call | Protocol `websocket`, methods null | Independent of HTTP, including at the same path. |
+
+For D14/D15 evaluate decorator expressions in source order and apply them bottom-up. A certified
+native route decorator returns the callable it receives. With `@app.get('/a')`, `@wrap`, then
+`@app.post('/b')` above a `def`, POST captures the definition and GET gets `inner_decorator`.
+An opaque outer decorator leaves earlier stored callbacks intact. For a named endpoint argument,
+prove the reaching local or imported definition and the transparency of its decorators. Use the
+definition span starting at its first decorator where applicable. Retain the written slot and
+its existing role reason on a callback refusal. An unresolved callback can coexist with proved
+path/method facts. A receiver refusal yields a candidate with `paths=[]` and callbacks bearing
+the receiver's reason. Keep `delegate` null for arbitrary wrappers.
+
+### 12.3 Slice 2 literal snapshot composition
+
+2a records `include_router` as a source mount with parent, child, site and `MountPrefix` status.
+M01/M02 accept a distinct certified `APIRouter` as positional child or `router=`, with absent
+or literal `prefix=`, including `""`. Use `mount_child_unproven` when child identity is unavailable.
+M16 admits an `APIRouter` parent. M17 `tags` and `dependencies` leave native path composition intact.
+Record a mount for an empty snapshot or a failed child proof even if it has no descendant row.
+
+At the include call, append copies of the child's then-current API HTTP and WebSocket slots in
+child order. Carry original declaration, family, ordered include-site/ordinal chain and new
+parent position. The copy sees earlier nested copies, and a route subsequently appended to the
+child cannot enter this snapshot. For include at `/a`, then child registration `/x`, then
+include at `/b`, only `/b/x` installs. Repeat includes at different or identical prefixes
+have distinct positions and sites. M10/M11 cover chains of two and three under the same version rule.
+Reciprocal includes of distinct routers revisit earlier versions and can terminate with valid copies.
+
+M07/M09 compose constructor and include prefixes. At registration the native API slot stores
+`router.prefix + leaf`. On copy it stores `parent.prefix + include_prefix + stored_child_path`.
+The app contributes an empty router prefix.
+For child `/items` with leaf `""`, middle router `/mid` with edge `/v1`, and app edge `/api`,
+the result is `/api/mid/v1/items`. A `"/"` leaf retains the final slash. Concatenate verbatim,
+including interior double slashes. A nonempty native prefix begins with `/` and has no trailing
+`/`. An empty include prefix with an empty stored child path is a setup rejection. On any proved
+native rejection record `unsupported_registration` at its site and the affected `FailedRoot`,
+and deny served credit on that root.
+
+2b schedules each evidenced or selected app from its uniquely resolved module, over the direct
+statements relevant to setup and the established source import edges. At a proved import, process
+eligible package initializers and the dependency at that point, once per root schedule, then
+resume the importer. A later registration on an imported router executes at the registration
+statement's position in the importing module. `module_file` and the existing certificate supply
+the owner for R01/R02/R04/R06, including an initializer that allocates the object. File-index
+presence supplies no activation. Terminal forwards and layouts needing additional package roots
+use the ledger. Refuse materially uncertain import/capture order (including unresolved cycles
+and guarded imports) while retaining independently established facts. Use `setup_order_unproven`
+for a known child whose snapshot is uncertain, even when the child binding itself is proved.
+
+Use FastAPI-local ordered slot sequences with references to earlier versions, the contract of
+`mounts::MountEpoch::Snapshot`. The existing `mounts::compose` calls `events::replay` then
+`graph::project`. Its `Target::Mount` partitions do not give per-copy parent order inside a
+single include. Project FastAPI copies once from its ordered parent sequence, leaving shared
+replay and Flask intact. Keep the §5.2 bound of 64 distinct exposures plus one
+`expansion_truncated` marker. Bound traversal work before expansion and retain opaque contention
+where a budgeted-away slot could precede a winner. Coalesce exposures only within a single
+origin, after dispatch restrictions agree. Never coalesce mount sites.
+
+A proved orphan gets its longest literal suffix, null root and `no_known_mount`. Retain a proved
+root on a suffix below an unknown prefix (`variable_prefix`). A nonliteral leaf is dynamic
+(`non_literal_path`). When order or membership is unproved, keep independently proved source,
+root and suffix facts with the reason. A proved-impossible copy contributes zero exposures.
+
+### 12.4 Slice 3 dispatch, internal claims and publication
+
+3a compares direct entries and copies in the destination root's native order. First FULL wins.
+An earlier HTTP method PARTIAL cannot beat a later FULL. An earlier parameter GET may win over a
+later literal GET. In reverse order only the intersecting domain of the later parameter loses.
+HTTP and WebSocket are independent unless a native contender accepts both. Compare raw native
+patterns and use §5.2's supported path tokens. Tail or unproved converter patterns may retain
+proved installation spelling with null tokens/key. Treat uncertain intersections conservatively.
+A normalized display key alone cannot establish a collision. Pin an explicit empty-method API
+route against a later GET with actual ASGI scopes. Its installed path has zero schema operations.
+Until matching is pinned, reserve its possibly matching methods.
+
+Keep installed paths and record `dispatch_conflict` with the earlier competing site. Set
+`shadowed=true` only for a proved whole-domain loser. Use `binding_blocked` for the affected
+methods, or `"any"` if the set is unrepresentable. Where a path subset is unrepresentable,
+block the contested method across that pattern. Unknown order blocks all possible losers.
+An opaque append cannot beat a proved earlier FULL. An unknown destructive write can affect
+earlier membership, which is a separate proof.
+
+3b handles the following internal evidence at its position. Claims can block a binding without
+creating a route. Carry the affected slot or uncertainty through a later include only where the
+child's contents at that include can contribute it.
+
+| Evidence | Treatment |
+|---|---|
+| M19 documentation URLs | Reserve OpenAPI, Swagger UI, its OAuth redirect and ReDoc as native GET/effective HEAD, after constructor seeds and before user appends. Defaults are `/openapi.json`, `/docs`, `/docs/oauth2-redirect` and `/redoc`. Read the four corresponding URL keywords (`openapi_url`, `docs_url`, `swagger_ui_oauth2_redirect_url`, `redoc_url`). `None` or empty disables that claim. Disabled OpenAPI disables all four, and disabled Swagger disables its redirect. A literal override relocates the claim. Unknown values reserve possible claims. |
+| M13/M15 StaticFiles and opaque ASGI mounts | `unsupported_registration` at the mount. Reserve the native mount boundary using a proved literal prefix and native protocols, broadening if either is unknown. `/s` can intercept `/s/x` but cannot intercept `/sibling`. A downstream 404 still occupies a FULL match. Emit zero public mount edges for these forms. |
+| D13 route objects/`routes=` and attributable compatibility registrations | `unsupported_registration` at the object, opaque list or call. Reserve claims at their actual position, before docs for constructor seeds. For a directly imported native `Route` or `APIRoute` in a literal seed list, use its proved literal path to bound contention (es3-08). Use an opaque block for unproved entries. A child `Mount` is skipped by native include. Emit no synthetic public row. |
+| D11 custom `route_class` | `unsupported_registration` and an opaque claim for affected API entries and possible copies. Withhold native path and callback proof on those entries. |
+| B05/B09 traced route-list or attribute writes | `unsupported_registration` when the effect on route state is unproved. A proved append position can affect later winners. For destructive or unknown writes withhold possibly removed membership and subsequent dependent copies. Prior independent copies survive. Reuse §5.3 store/escape independence checks. |
+| Include with unproved child or deferred setup affecting a root | Reserve possible copied slots or effects at the attributable site, restricted by independently proved prefix, event order and protocol. Where removal or reordering is possible, withhold dependent membership as well. Apply the ledger reason. |
+
+3c publishes source routes, `include_router` mount records, diagnostics and failed roots through
+`routes()` and a single final `RouteTable::new`. Keep §5.4 sorting, partitions and callback
+suppression. A proved receiver contributes to `summary.proven`. A rooted `full` exposure proves
+installation under the setup contract. Served operation credit needs a healthy root and eligible
+method/key after dispatch, and handler credit also needs proved callback identity. Admit explicit
+`module:app` and serialized `RouterId` by resolving unique FastAPI module-app evidence through
+`RootSelector::resolve`. Missing, ambiguous, router-only or factory selectors yield
+`entry_unproven`. Inference uses independent certified apps. Retain independently known orphan
+declarations under the existing listing rule.
+
+**Owner decision on `enabled_adapters`.** §5.4 describes a build-wide inventory. `routes()` on
+main consumes only `python::flask::flask_facts` and passes `[Framework::Flask]` to `RouteTable::new`
+on every successful query. For FastAPI only, replace build-wide advertisement with query-scoped
+activation. Include `fastapi` on inference if the query has a certified native app or router
+(including an empty app), or a refused setup/registration candidate traceable to such native
+constructor provenance. For an explicit query activate only after unique FastAPI root selection.
+An unused import, shadowed module, client `.get` or generic Python refusal supplies no activation.
+An activated query reports `["fastapi","flask"]`. Every other successful query reports `["flask"]`.
+Preserve main's explicit-entry error for every selector outside the admitted FastAPI roots.
+
+On mixed queries retain the byte-identical Flask route records in their relative order and the
+same Flask diagnostics and stderr. Counts include both adapters once. Attribute added diagnostics
+through a traced FastAPI site and use §5.3 precedence for counted import refusals. Never publish
+an ungrounded FastAPI diagnostic solely from the sibling index. Keep text, JSON and `--mounts`
+rendering in `src/navigation/routes.rs::RouteFormat::render`.
+
+### 12.5 Withholding ledger
+
+Each ledger entry applies to the affected field or site. A withheld registration can retain its
+written declaration and independent proofs. When no record is justified emit a diagnostic at
+the attributable source site. Retain role-only reasons on their own slots.
+
+| Observed shape or refusal | Named reason and retained evidence |
+|---|---|
+| D20/C03/M21/F01 local allocations or app factory, F02/F03 router factory and factory-result R09 | `setup_activation_unproven`. No simulated factory, return transfer or full route. `mount_child_unproven` on the failed include child. |
+| C04/C05/D04/M20 installer/helper body and formals | `setup_activation_unproven` even with a visible caller. `receiver_unproven` on a formal receiver. No argument transfer. A provably dormant body has no install effect. |
+| C02/C09 guarded setup, M12/C07 loops and comprehensions | `setup_guard_unproven` for a conditional, try/with or settings guard. `runtime_generated_registration` for iteration, including fixed lists. Reserve possible effects on traced roots. |
+| D12 nonliteral leaf, M08 variable router prefix, earlier-group M04 settings prefix | `non_literal_path` or `variable_prefix`. Preserve raw text and independently proved dynamic or suffix evidence. |
+| R03 terminal forward, R02/R04/R06 requiring other roots, unresolved import order on those branches | `terminal_reexport` for the forwarded receiver, `imported_unproven` for missing/ambiguous owners, `setup_order_unproven` for a proved owner with uncertain order. `mount_child_unproven` on an unproved child. No basename guessing. |
+| R09 other child expressions and B06 dynamic discovery | `mount_child_unproven` for the child expression. `runtime_generated_registration` at the attributable discovery/install site. |
+| B04 app/router passed to an extension | `unsupported_registration` on an unproved escape effect. Withhold dependent receiver or route-list proof. A proved independent call leaves its siblings eligible. |
+| D06/D14/D15 opaque callbacks or wrappers, malformed attributable call | `callback_unproven`, `imported_unproven`, `inner_decorator`, `wrapper_call`, `member_handler` or `anonymous_unindexed` as warranted at the slot. `unsupported_registration` for malformed calls. Preserve independent declaration facts. |
+| D11/D13/M13/M15/B05/B09 and residual D07 compatibility spellings | `unsupported_registration` where withheld, with the 3b claims above. `dispatch_conflict` on affected public competitors, including M19 built-ins. Enabled docs alone emit no diagnostic. |
+| Orphan, material order ambiguity, or exhausted projection | `no_known_mount`, `setup_order_unproven` or `expansion_truncated` respectively. Keep independently proved source and partial path evidence. |
+
+Add four variants to `Reason` and the closed-enum validators, serialized in snake case.
+`SetupActivationUnproven` names a registration whose enclosing setup invocation lacks proof.
+`SetupGuardUnproven` names a proved source site whose execution depends on a guard.
+`SetupOrderUnproven` names uncertain relative activation affecting snapshot membership or priority.
+`NonLiteralMethods` names missing verb proof on a known registration, independently of its path.
+All other entries reuse existing reasons and the existing wire fields.
+
+**Out of scope, unobserved in the ten applications.** D09 attribute decorator receiver, D10
+class views, D16 non-name add endpoint, D17 rebound receiver, D18 call-result receiver and D19
+built-in `app.router` decorators. M03–M06 dynamic include prefixes (constant/settings/f-string/
+call), M14 sub-application mounts and M18 `root_path`. C06 lifespan and C08 class-body setup.
+R05 star child, R07 rebound child, R08 formal/loop child, R10 library child and R11 function-local
+construct-and-mount. B01 rebinding, B02 globals, B03 mounting-module star, B07 initializer import,
+B08 assignment alias and B10 container-held router. M04 occurred only in the earlier group,
+with two settings prefix sites and 22 P-tier sites behind them. Existing §5.3 controls still apply.
+
+### 12.6 Verification, predictions and remaining risks
+
+Use lane-authored `tests/routes_matrix` fixtures, `rows.jsonl` and [STAGE-D-ROWS.md](STAGE-D-ROWS.md).
+Keep every affected row ID with an admitted, refusal/control or deferred disposition. Fixtures
+requiring deferred forms keep their historical truth and are not enabled as positive public rows.
+Run only lane fixtures in the pinned offline [truth environment](../../../../../tests/routes_matrix/truth/ENV.md)
+(CPython 3.12, FastAPI 0.115.12, Starlette 0.46.2, Flask 3.1.3). Preserve fixture SHA-256 and
+join traced source call IDs, copy ordinals and endpoint identity to native ordered entries.
+Extend `truth/fastapi_routes.py::install` where needed for claims and ASGI request scopes.
+Use the first FULL's handler/layer as the selection oracle, including a mounted child's 404.
+`fa12`, `es4-07`, `d2-15` and `d3-03` have hand or runner-limited coverage. Promote each executed
+claim only with its own receipt. Assert static reasons separately from native behavior.
+
+| Checkpoint | Matrix families and controls | Prediction to freeze before running |
+|---|---|---|
+| 1 | `fa01`, `fa04–fa06`, `es2-10/11`, `es3-10`, D03 imported receiver, stacks and wrapper reversal. Spoof, shadow, use-before-import, competing writes and guarded/body negatives. | Per-ID declaration/receiver/callback counts and reasons, methods split by explicit/default/empty/unknown/WS. Zero public delta. |
+| 2a | `fa08/09`, `et6-01`, `es1-18`, `es2-12`, `es7-08`; reverse order, repeat same prefix, depths 2 and 3, empty leaf and slash, invalid prefix and empty include. | Exact mount and copy multiplicities by origin, removed late-child copies, paths and parent order. Zero public delta. |
+| 2b | `fa02/03/07/10/11/13/14`; direct, alias and established module child, importer appends after import, repeated import, orphan, unproved child, terminal forward, uncertain order and expansion truncation. | Counts by full/suffix/dynamic/refused, exact roots and cutoffs, independent mount totals including zero-descendant sites. Zero public delta. |
+| 3a | `d2-15`'s PARTIAL/FULL and reversed literal/parameter cases on native verb registrations, `es7-08` copied/direct order and `es3-10` with a competing GET. Disjoint protocol, method and root. | Per-request winner and exact contested methods and sites. Both competing installs retained. Zero public delta. |
+| 3b | `d3-03`, `fa12`, `es3-08`, `es4-07` refusal, custom class and writes before/after copy. Docs disabled/relocated, mount order and `/sibling` controls. | Per-site diagnostic, affected root/version, failed-root and blocked-method totals, zero synthetic public registrations. Zero public delta. |
+| 3c | Inferred and explicit roots, router-only and empty-app inference, refused roots/selectors, incidental import, client lookalike, mixed adapter and both render formats with/without mounts. | Exact per-query registrations/proven/unproven/candidates, mount and refusal counts, enabled array and error bytes. Separate installed, served-operation and handler totals. Zero Flask-only and non-Python byte diffs. |
+
+At every checkpoint freeze the baseline and input revisions, expected counts and differences,
+elapsed time and peak RSS predictions. Compare same-environment predecessor and checkpoint.
+Record fail-on-pre-change evidence for the new behavior and a negative or edge case per new path.
+Compare stdout, stderr and query errors byte for byte to main, in JSON and text, with and without
+mounts. Cover §10's Flask census applications, the five lane listing corpora (CTFd, Flask,
+microblog, Redash, Superset), all non-Python matrix/listing inputs and an empty repo. Scan corpus
+source only. In mixed controls compare raw Flask lines and separately reconcile summary deltas.
+Bind evidence to each build and record commands, totals, exclusions and unexplained differences
+in `VERIFICATION.md`. Integrate current main at each product closeout and rerun affected tests.
+Run the full suite before merging to main. Require zero false full paths, roots, methods or
+handler bindings. A hand pin and a byte-identity control earn only their respective credit.
+
+Package roots, import order and opaque state can reduce the A/E yield. Measure those losses by
+reason. Forwarding and arbitrary setup execution stay outside the slice budget.
+Ordered snapshots can grow rapidly under repeated includes. The budget and opaque remainder
+protect dispatch proof as well as output size. The rollout funds native module-level declarations
+and literal includes first, with query-scoped enablement only after all internal claims are in
+place. Future factory/helper activation belongs in a shared Python setup design with Flask.
