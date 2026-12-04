@@ -340,7 +340,7 @@ Python only. `element_recall::publish` adds one `DataFlow Def(d[]) -> Use(d)` ed
 
 ### Remaining losses
 
-No edge for stores whose route needs `try`, `with`, `match`, loop re-entry or an alias of the container; `global` and `nonlocal` roots are refused. A same-slot overwrite or an alias mutation leaves a stale weak edge, which review consumers see as candidate evidence (severity describes the sink). Keyword arguments are not bound to callee formals (pre-existing; `Q01.keyword.py`), and the callee-return shortcut of `v = take(d)` is not suppressed for a dict-literal return (pre-existing; `Q02.clean-return.py`). JS/TS and Go publish nothing (`recall-js`, `recall-go` groups stay disabled).
+No edge for stores whose route needs `try`, `with`, `match`, loop re-entry or an alias of the container; `global` and `nonlocal` roots are refused. A same-slot overwrite or an alias mutation leaves a stale weak edge, which review consumers see as candidate evidence (severity describes the sink). Keyword arguments are not bound to callee formals (pre-existing; `Q01.keyword.py`), and the callee-return shortcut of `v = take(d)` is not suppressed for a dict-literal return (the shortcut predates element recall, but the new weak edge now feeds it through a formal the callee does not return: issue #1027, `Q02.clean-return.py`). JS/TS and Go publish nothing (`recall-js`, `recall-go` groups stay disabled).
 
 ---
 

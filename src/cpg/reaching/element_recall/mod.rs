@@ -5,6 +5,7 @@ mod join;
 mod join_tests;
 mod limits;
 mod loops;
+mod notes;
 mod preview;
 #[cfg(test)]
 mod preview_tests;

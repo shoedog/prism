@@ -197,11 +197,12 @@ pub(super) fn truth(n: Node, src: &str) -> Truth {
         "integer" => {
             let t = text(n, src);
             match t.bytes().all(|b| b.is_ascii_digit() || b == b'_') {
-                false => Truth::Unknown,
                 true if t.bytes().all(|b| b == b'0' || b == b'_') => Truth::False,
                 true => Truth::True,
+                false => numeric_unknown(),
             }
         }
+        "float" => numeric_unknown(),
         "not_operator" => match n.child_by_field_name("argument").map(|a| truth(a, src)) {
             Some(Truth::True) => Truth::False,
             Some(Truth::False) => Truth::True,
@@ -209,6 +210,11 @@ pub(super) fn truth(n: Node, src: &str) -> Truth {
         },
         _ => Truth::Unknown,
     }
+}
+
+fn numeric_unknown() -> Truth {
+    super::notes::note("numeric literal test");
+    Truth::Unknown
 }
 
 const CLAUSES: [&str; 5] = [

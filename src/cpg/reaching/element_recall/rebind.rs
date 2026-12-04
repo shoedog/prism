@@ -127,6 +127,9 @@ fn deferred(parent: Node, index: usize, src: &str) -> bool {
                 (Some("and"), Some(true)) | (Some("or"), Some(false)) => true,
                 _ => false,
             };
+            if index == 1 && !runs && left.is_some_and(|l| literal_truth(l, src).is_some()) {
+                super::notes::note("literal short-circuit");
+            }
             index == 1 && !runs
         }
         "comparison_operator" => index >= 2,
