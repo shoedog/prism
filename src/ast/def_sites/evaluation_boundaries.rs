@@ -58,11 +58,31 @@ pub(super) fn builtin(request: &Request<'_, '_>, name: Node<'_>) -> bool {
             pending.extend(n.named_children(&mut n.walk()));
         }
     }
+    unbound_spelling(file, name)
+}
+
+// A name seen in a declaration (including a recovered old-mode keyword) is
+// positive evidence of a possible ordinary binding. A grammar keyword used
+// in a specifier elsewhere in the same file is not such a declaration.
+pub(super) fn unbound_spelling(file: &ParsedFile, name: Node<'_>) -> bool {
+    let text = file.node_text(&name);
+    let root = file.tree.root_node();
     file.source.match_indices(text).all(|(start, _)| {
         let Some(token) = root.descendant_for_byte_range(start, start + text.len()) else {
             return false;
         };
-        token == name
+        let keyword = token.parent().is_some_and(|parent| {
+            parent.child(0) == Some(token)
+                && matches!(
+                    (text, parent.kind()),
+                    ("alignof", "alignof_expression")
+                        | ("decltype", "decltype")
+                        | ("noexcept", "noexcept")
+                        | ("requires", "requires_clause" | "requires_expression")
+                )
+        });
+        keyword
+            || token == name
             || matches!(token.kind(), "comment" | "string_content")
             || std::iter::successors(token.parent(), |n| n.parent())
                 .take_while(|n| {
@@ -139,7 +159,31 @@ fn member_definition(n: Node<'_>) -> bool {
         .is_some_and(|p| p.kind() == "field_declaration_list")
 }
 
-fn invoked_lambda(mut n: Node<'_>) -> bool {
+fn invoked_lambda(file: &ParsedFile, mut n: Node<'_>) -> bool {
+    if let Some(declarator) = n.child_by_field_name("declarator") {
+        if declarator.has_error() {
+            return false;
+        }
+        if let Some(params) = declarator.child_by_field_name("parameters") {
+            // C++ 0.23.4 represents 'this auto' as a constrained placeholder.
+            // Inspect the first parameter token, skipping trivia and attributes.
+            let mut first = operands(params).first().copied();
+            while let Some(part) = first {
+                if part.child_count() == 0 {
+                    if file.node_text(&part) == "this" {
+                        return false;
+                    }
+                    break;
+                }
+                first = part.children(&mut part.walk()).find(|c| {
+                    !matches!(
+                        c.kind(),
+                        "comment" | "attribute_declaration" | "attribute_specifier"
+                    )
+                });
+            }
+        }
+    }
     while let Some(parent) = n.parent() {
         if parent.kind() == "call_expression" {
             return parent.child_by_field_name("function") == Some(n);
@@ -157,7 +201,7 @@ fn field(n: Node<'_>, child: Node<'_>, name: &str) -> bool {
         .any(|c| c == child)
 }
 
-pub(super) fn deferred(n: Node<'_>, child: Node<'_>) -> bool {
+pub(super) fn deferred(file: &ParsedFile, n: Node<'_>, child: Node<'_>) -> bool {
     match n.kind() {
         "function_definition" => {
             matches!(
@@ -165,7 +209,9 @@ pub(super) fn deferred(n: Node<'_>, child: Node<'_>) -> bool {
                 "compound_statement" | "field_initializer_list" | "try_statement"
             ) && member_definition(n)
         }
-        "lambda_expression" => n.child_by_field_name("body") == Some(child) && !invoked_lambda(n),
+        "lambda_expression" => {
+            n.child_by_field_name("body") == Some(child) && !invoked_lambda(file, n)
+        }
         "field_declaration" | "optional_parameter_declaration" => field(n, child, "default_value"),
         _ => false,
     }
@@ -236,8 +282,30 @@ fn alignof_vla_store(file: &ParsedFile, bound: Node<'_>) -> bool {
     })
 }
 
-pub(super) fn constant_context(file: &ParsedFile, n: Node<'_>, child: Node<'_>) -> bool {
+pub(super) fn assume_attribute(request: &Request<'_, '_>, n: Node<'_>) -> bool {
+    request.file.language == Language::Cpp
+        && n.child_by_field_name("prefix").is_none()
+        && n.child_by_field_name("name")
+            .is_some_and(|name| request.file.node_text(&name) == "assume")
+        && request.census.get("assume").is_none()
+}
+
+pub(super) fn constant_context(request: &Request<'_, '_>, n: Node<'_>, child: Node<'_>) -> bool {
+    let file = request.file;
+    // GNU attribute names look like ordinary calls in the C and C++ trees,
+    // even when the attribute itself is named __builtin_assume.
+    if n.parent()
+        .filter(|p| p.kind() == "argument_list")
+        .and_then(|p| p.parent())
+        .is_some_and(|p| p.kind() == "attribute_specifier")
+    {
+        return true;
+    }
     match n.kind() {
+        "attribute" => child.kind() == "argument_list" && !assume_attribute(request, n),
+        "attribute_specifier" => child.kind() == "argument_list",
+        "argument_list" => builtin_constant_operand(file, n, child),
+        _ if file.language != Language::Cpp => false,
         "noexcept"
         | "requires_clause"
         | "type_requirement"
@@ -252,18 +320,6 @@ pub(super) fn constant_context(file: &ParsedFile, n: Node<'_>, child: Node<'_>) 
             (field(n, child, "size") || field(n, child, "length"))
                 && !alignof_vla_store(file, child)
         }
-        "argument_list" => {
-            let name = n
-                .parent()
-                .and_then(|call| call.child_by_field_name("function"))
-                .and_then(callee_name);
-            let index = match name.map(|name| file.node_text(&name)) {
-                Some("__builtin_choose_expr") => 0,
-                Some("__builtin_object_size" | "__builtin_dynamic_object_size") => 1,
-                _ => return false,
-            };
-            operands(n).get(index) == Some(&child)
-        }
         "compound_requirement" => child.kind() == "trailing_return_type",
         "requires_expression" => field(n, child, "parameters"),
         "case_statement" => field(n, child, "value"),
@@ -276,4 +332,41 @@ pub(super) fn constant_context(file: &ParsedFile, n: Node<'_>, child: Node<'_>) 
             .any(|c| matches!(file.node_text(&c), "constexpr" | "constinit" | "const")),
         _ => false,
     }
+}
+
+fn builtin_constant_operand(file: &ParsedFile, args: Node<'_>, child: Node<'_>) -> bool {
+    let Some(name) = args
+        .parent()
+        .and_then(|call| call.child_by_field_name("function"))
+        .and_then(callee_name)
+    else {
+        return false;
+    };
+    let index = match file.node_text(&name) {
+        "__builtin_choose_expr" => 0,
+        "__builtin_object_size" | "__builtin_dynamic_object_size" => 1,
+        "__builtin_assume"
+        | "__builtin_classify_type"
+        | "__builtin_constant_p"
+        | "__builtin_types_compatible_p"
+        | "__alignof"
+        | "__alignof__"
+        | "_Alignof"
+        | "__typeof"
+        | "__typeof__"
+        | "__typeof_unqual"
+        | "__typeof_unqual__" => return false,
+        // Implementation-reserved callees include target-specific intrinsics
+        // outside the __builtin_ namespace. Do not infer their operand modes.
+        spelling => {
+            let reserved = spelling.starts_with("__")
+                || spelling
+                    .as_bytes()
+                    .strip_prefix(b"_")
+                    .and_then(|rest| rest.first())
+                    .is_some_and(u8::is_ascii_uppercase);
+            return reserved && child.is_named();
+        }
+    };
+    operands(args).get(index) == Some(&child)
 }

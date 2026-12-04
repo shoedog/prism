@@ -14,7 +14,7 @@ from pathlib import Path
 
 from fixture_root import fixture_root
 from l2_routing import load_routing
-from s0b_locks import load_lock
+from s0b_locks import load_lock, w032_record
 from s1a_l2_effects import check_rows, decision_number, load_effects
 
 HERE = fixture_root()
@@ -80,10 +80,20 @@ def verify(row, edges, source, main):
             label = (read['guard_main'] if main else read['guard_fixed']) if 'guard_main' in read else read.get('guard', 'exact')
             if not check_set(matches(edges, row, read['line']), label, row['kill_line']): errors.append(f"read guard at line {read['line']}")
     target = matches(edges, row, row['use_line'])
+    endpoint_row = row
+    endpoint_bytes = row.get('endpoint_bytes')
+    if row.get('id') == 'W032':
+        # The original published PIN lacks the geometry carried by the staged
+        # EFFECT row. The equal-width amendment gives both the same endpoints.
+        record = w032_record()
+        endpoint_row = record['annotation']
+        endpoint_bytes = record['fixed']['endpoint_bytes']
+    if endpoint_bytes is not None:
+        filename = endpoint_row['case'] + '.' + EXT[endpoint_row['lang']]
+        target = [e for e in target if all(e[side].get('file') == filename and
+                                           [e[side].get('start_byte'), e[side].get('end_byte')] == bounds
+                                           for side, bounds in endpoint_bytes.items())]
     if row['tag'] == 'EFFECT':
-        if not main and 'endpoint_bytes' in row:
-            target = [e for e in target if all([e[side].get('start_byte'), e[side].get('end_byte')] == bounds
-                                               for side, bounds in row['endpoint_bytes'].items())]
         if 'use_start_byte' in row:
             target = [e for e in target if e['to'].get('start_byte') == row['use_start_byte']]
         if not main:

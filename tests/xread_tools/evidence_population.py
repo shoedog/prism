@@ -237,11 +237,14 @@ def distribute(population,certificate,out,active_sample=None):
     population_pin = sha(raw_population)
     population_doc = json.loads(raw_population)
     names = population_doc['lanes']
-    bound = population_doc.get('product_slice') in ('S3a','S3b','S4a') or active_sample is not None
+    bound = population_doc.get('product_slice') in ('S3a','S3b','S4a') or active_sample is not None or decision.reader_custody.s4a_custody_supplied()
     projections = {}
     if bound:
         decision.validate_sample(active_sample)
         custody = decision.reader_custody.index(active_sample)[1]
+        if population_doc.get('product_slice') == 'S4a':
+            require(custody.get('contract') == decision.reader_custody.S4A_CONTRACT
+                    and custody.get('population_sha256') == population_pin, 'S4a population/reader custody mismatch')
         if custody.get('population_sha256') is not None:
             require(population_pin == custody['population_sha256'], 'population differs from reader custody')
         locked = custody['lanes']

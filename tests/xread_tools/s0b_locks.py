@@ -41,10 +41,18 @@ def load_lock(name):
     return validate_lock(name, Path(__file__).with_name(name).read_bytes())
 
 
+def w032_record(root=None):
+    # The verifier can receive an original-main fixture inventory that predates
+    # the decision. Its own versioned obligation still authenticates both states.
+    if root is None:
+        root = Path(__file__).resolve().parents[1] / 'fixtures' / 'dfg_xread'
+    name = 's4a_l2_w032.v1.json'
+    return validate_lock(name, (root / name).read_bytes())['rows']['W032']
+
+
 def historical_w032_source(root, source):
     """Reverse the one authored comment amendment and verify both full-file digests."""
-    name = 's4a_l2_w032.v1.json'
-    record = validate_lock(name, (root / name).read_bytes())['rows']['W032']
+    record = w032_record(root)
     new = ('exact:GREEN/control:' + record['authored']['why']).encode()
     old = ('killed:PIN/pin:' + record['annotation']['why']).encode()
     if (hashlib.sha256(source).hexdigest() != record['source_sha256']

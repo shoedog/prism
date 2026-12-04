@@ -115,14 +115,22 @@ fn call(
     let name = boundaries::callee_name(fun)?;
     let spelling = request.file.node_text(&name);
     match spelling {
-        "noexcept" if request.file.language == Language::Cpp => Some(Region::Never),
+        "noexcept"
+            if request.file.language == Language::Cpp
+                && fun == name
+                && operands(node.child_by_field_name("arguments")?).len() == 1 =>
+        {
+            (*builtins
+                .entry(spelling.to_owned())
+                .or_insert_with(|| boundaries::builtin(request, name)))
+            .then_some(Region::Never)
+        }
         "__alignof__" | "__alignof" | "_Alignof"
-            if operands(node.child_by_field_name("arguments")?).len() == 1 =>
+            if fun == name && operands(node.child_by_field_name("arguments")?).len() == 1 =>
         {
             Some(Region::Never)
         }
         "__builtin_constant_p"
-        | "__assume"
         | "__builtin_object_size"
         | "__builtin_classify_type"
         | "__builtin_types_compatible_p"
@@ -166,12 +174,19 @@ fn call(
 // The grammar accepts only type-descriptors here. GNU expression alignof of
 // a plain assignment has a complete type_identifier followed by ERROR(= integer).
 // Bound the entire recovery, including the real closing delimiter.
-fn alignof(request: &Request<'_, '_>, node: Node<'_>) -> bool {
+fn alignof(request: &Request<'_, '_>, node: Node<'_>, names: &mut BTreeMap<String, bool>) -> bool {
     let Some(keyword) = node.child(0) else {
         return false;
     };
     if !matches!(keyword.kind(), "_Alignof" | "__alignof" | "__alignof__")
         && !(keyword.kind() == "alignof" && request.file.language == Language::Cpp)
+    {
+        return false;
+    }
+    if keyword.kind() == "alignof"
+        && !*names
+            .entry("alignof".into())
+            .or_insert_with(|| boundaries::builtin(request, keyword))
     {
         return false;
     }
@@ -246,6 +261,38 @@ fn direct_decltype(mut node: Node<'_>, direct: Option<usize>) -> bool {
     false
 }
 
+// An old-dialect ordinary call can be recovered as ERROR(:: decltype(...))
+// or a free-standing decltype in expression position. Only allow transparent
+// error recovery for the already admitted direct typeid type-operand.
+fn decltype_operator(file: &ParsedFile, n: Node<'_>, names: &mut BTreeMap<String, bool>) -> bool {
+    let Some(keyword) = n.child(0) else {
+        return false;
+    };
+    if !n.is_named()
+        || keyword.kind() != "decltype"
+        || !*names
+            .entry("decltype".into())
+            .or_insert_with(|| boundaries::unbound_spelling(file, keyword))
+    {
+        return false;
+    }
+    let Some(parent) = n.parent() else {
+        return false;
+    };
+    if !parent.is_error() {
+        return parent.child_by_field_name("type") == Some(n)
+            || parent.child_by_field_name("scope") == Some(n);
+    }
+    parent.parent().is_some_and(|args| {
+        args.kind() == "argument_list"
+            && direct_decltype(args, Some(n.id()))
+            && args
+                .parent()
+                .and_then(|call| call.child_by_field_name("function"))
+                .is_some_and(|name| file.node_text(&name) == "typeid")
+    })
+}
+
 // Walking outwards, an S4b operand cancels inner S4a decisions. A farther
 // outer never-evaluated region can still suppress the entire operand.
 fn pinned_operand(
@@ -295,31 +342,38 @@ fn rule(
     let mut retained_operand = false;
     let mut ordinary_regions = Vec::new();
     for n in std::iter::successors(Some(leaf), |n| n.parent()) {
-        if request.file.language == Language::Cpp && boundaries::deferred(n, child) {
+        if request.file.language == Language::Cpp && boundaries::deferred(request.file, n, child) {
+            // No outer evaluation decision crosses this body. The S4b bundle,
+            // however, owns every enclosed span, even beyond another body.
+            let mut body = n;
+            while let Some(parent) = body.parent() {
+                if pinned_operand(request, parent, body, None) {
+                    return None;
+                }
+                body = parent;
+            }
             break;
         }
-        if request.file.language == Language::Cpp
-            && boundaries::constant_context(request.file, n, child)
-        {
+        if boundaries::constant_context(request, n, child) {
             inherit = false;
         }
         let syntax = match n.kind() {
             _ if !inherit => None,
-            "alignof_expression" if alignof(request, n) => Some(Region::Never),
+            "alignof_expression" if alignof(request, n, builtins) => Some(Region::Never),
             _ if n.has_error() => None,
-            "decltype" | "requires_expression" if request.file.language == Language::Cpp => {
-                Some(Region::Never)
-            }
-            "attribute"
+            "decltype"
                 if request.file.language == Language::Cpp
-                    && n.child_by_field_name("prefix").is_none()
-                    && n.child_by_field_name("name").is_some_and(|name| {
-                        request.file.node_text(&name) == "assume"
-                            && request.census.get("assume").is_none()
-                    }) =>
+                    && decltype_operator(request.file, n, builtins) =>
             {
                 Some(Region::Never)
             }
+            "requires_expression"
+                if request.file.language == Language::Cpp
+                    && n.child_by_field_name("requirements").is_some() =>
+            {
+                Some(Region::Never)
+            }
+            "attribute" if boundaries::assume_attribute(request, n) => Some(Region::Never),
             "call_expression" => call(request, n, child, leaf, builtins),
             "generic_expression" | "conditional_expression"
                 if boundaries::macro_geometry(request, n, Some(leaf)) =>
@@ -390,7 +444,7 @@ fn rule(
     if never {
         // A wide text fallback can straddle a separately evaluated method.
         // Its geometry cannot authorize removal of the enclosed method body.
-        if request.file.language == Language::Cpp && crosses_body(request.file, leaf, span) {
+        if crosses_body(request, leaf, span) {
             return None;
         }
         return Some("never-evaluated");
@@ -411,13 +465,14 @@ fn rule(
     ordinary.then_some("evaluation-value")
 }
 
-fn crosses_body(file: &ParsedFile, node: Node<'_>, span: &PathSpan) -> bool {
+fn crosses_body(request: &Request<'_, '_>, node: Node<'_>, span: &PathSpan) -> bool {
     node.named_children(&mut node.walk()).any(|child| {
         child.start_byte() < span.end_byte
             && span.start_byte < child.end_byte()
-            && (boundaries::deferred(node, child)
-                || boundaries::constant_context(file, node, child)
-                || crosses_body(file, child, span))
+            && ((request.file.language == Language::Cpp
+                && boundaries::deferred(request.file, node, child))
+                || boundaries::constant_context(request, node, child)
+                || crosses_body(request, child, span))
     })
 }
 

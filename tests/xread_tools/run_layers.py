@@ -9,6 +9,7 @@ from compare_layers import compare, compare_write, load, read, require, encoded,
 from corpus_manifest import write_new, sha, verify_lane
 from comparison_reuse import reusable_comparison
 from s3a.oracle_refused_gains import read_certificate
+from reader_custody import S4A_CONTRACT, disabled_arm_certificate
 from compare_layers import disclosure_metadata
 from ledger_reference import compare_reference, input_checks, preflight, publish_equality, record_input_refusal
 from stream_json import array_items
@@ -98,7 +99,8 @@ def check_slice_disclosure(results, slice_name):
                     ('guava','vitess_java','cockroach_java','excalidraw-ts','excalidraw-js','ripgrep','caddy','black')):
                 require(result['changes']==0, 'foreign lane changed: '+lane)
             if slice_name in ('S3b','S4a'):
-                require(result.get('contract') == 'strict-only','missing strict-only certificate')
+                expected = S4A_CONTRACT if slice_name == 'S4a' else 'strict-only'
+                require(result.get('contract') == expected, 'missing ' + expected + ' certificate')
             require(('disclosed' in result) == (slice_name == 'S3a'),
                     'disclosure does not match product slice ' + slice_name + ': ' + lane)
             if slice_name == 'S3a':
@@ -188,8 +190,8 @@ def corpus(args):
         fixture = getattr(args, 'fixture', False)
         disabled=run('arm','disabled',PRISM_XREAD_SURVEY_FILES_DUMP=str((folder/'catalogue.json').resolve()))
         def compare_disabled():
-            return compare_write(base, disabled, disabled, dict(accepted=True, ledger=[]), [],
-                                 folder/'disabled-ledger.json', fixture=fixture, active_sample=None)
+            return compare_write(base, disabled, disabled, disabled_arm_certificate(), [],
+                                 folder/'disabled-ledger.json', fixture=fixture, sensitivity_control=True)
         if ref_root is None:
             compare_disabled()
         catalogue=read(folder/'catalogue.json')

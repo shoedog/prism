@@ -1,5 +1,30 @@
 # S4a verification
 
+## 2026-12-03 · Review round 2 on bc0c97c6d
+
+The final 30 tooling regressions overlaid on an exact archive of the reviewed revision produced **22 behavioral failures and 8 passing controls**. The candidate passed all 30. Six historical endpoint mutations also exercised the published W032 PIN directly, before staging adds its byte fields. All six passed incorrectly on the intermediate fold. Both forms now use the authenticated W032 endpoint record. The affected Python selection passed **464 with 2 skips**. The skips require the native G27 span probe and the S3b Java profile corpus driver. Real replay accepted an issued row and rejected both oracle and contract tampering. L2 rejected both mutations before writing the affected fixture ledger. Its unmodified one-fixture control reached the separate 134-fixture completeness gate. [Exact-HEAD RED](/Users/wesleyjinks/prism-evidence/x-read-818/s4a-reviews/fold-r2/red-final.log) · [Candidate selection](/Users/wesleyjinks/prism-evidence/x-read-818/s4a-reviews/fold-r2/stable-published.log) · [Stage probes](/Users/wesleyjinks/prism-evidence/x-read-818/s4a-reviews/fold-r2/stage-readers.log)
+
+```bash
+cd ~/code/prism-818-s4a
+R="$HOME/prism-evidence/x-read-818/s4a-reviews/fold-r2"
+bash "$R/python-checks.sh" "$R/pytest/recheck"
+python3 "$R/check_clang.py"
+python3 "$R/compiler_evidence.py"
+python3 "$R/typecheck.py"
+python3 "$R/audit.py"
+```
+
+Apple Clang 21 checked all 138 witness sources and the separate compiler controls. Rust metadata compilation checked the edited library and the integration test module against it. The five new native groups cover 56 new sources, in addition to 82 round-1 sources. The expanded matrix consequently has 15 groups. The native tests, format gate, full Python selection, corpus replay and foreign-language byte parity require the controller. [Command script](/Users/wesleyjinks/prism-evidence/x-read-818/s4a-reviews/fold-r2/controller-checks.sh) · [Test-by-test counts and recall](/Users/wesleyjinks/prism-evidence/x-read-818/s4a-reviews/fold-r2/report.md)
+
+```bash
+cd ~/code/prism-818-s4a
+R="$HOME/prism-evidence/x-read-818/s4a-reviews/fold-r2"
+bash "$R/controller-checks.sh"
+S4A_RUN_ROOT="$R" S4A_ATTEMPT=attempt-05 bash tests/xread_tools/s4a/controller.sh campaign
+```
+
+Expected controller totals are 3,986 lib passes / 19 ignored, 658 AST passes / 6 ignored and 2,192 Python passes / 30 skips with both Java helpers and the native span probe configured. Positions remain 49 passes / 3 ignored over 608 positions. The adapter filter matches all 15 groups. The full workspace suite and integration of current main remain pending before merge to main.
+
 ## 2026-12-02 · Review round 1 on 0688ad900
 
 The test-first tooling overlay produced 14 behavioral failures and 30 passes on the reviewed code. With the final test files overlaid on an archive of the exact HEAD, 17 failed and 29 passed. Fifteen failed on incorrect acceptance or byte verification, and two required certificate fields were missing. The final affected Python selection passed 302 with one skip for the native G27 probe. A second RED demonstrated that semantically equivalent byte edits bypassed an intermediate population binding. The final tests cover both a scope edit and a whitespace-only edit. The configured full selection collected 2,192. The estimated controller result is 2,162 passed and 30 skipped. [Initial RED](/private/tmp/xread-s4a/fold-r1/python-red.log) · [Wire-byte RED](/private/tmp/xread-s4a/fold-r1/population-wire-red.log) · [Final exact-HEAD RED](/private/tmp/xread-s4a/fold-r1/python-head-final-red.log) · [Affected pass](/private/tmp/xread-s4a/fold-r1/verified-final-state.log) · [Collection](/private/tmp/xread-s4a/fold-r1/collection-final.log)

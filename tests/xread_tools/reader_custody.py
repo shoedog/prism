@@ -11,6 +11,34 @@ from corpus_manifest import KEY, digest, sha
 from sample_lock_guard import check_digest, spooled_lock
 
 
+S4A_CONTRACT = 's4a-all-changes-v1'
+
+
+def s4a_custody_supplied():
+    for source, digest_var in [('XREAD_READER_INDEX', 'XREAD_READER_SHA256'),
+                               ('XREAD_STRICT_PROOFS', 'XREAD_STRICT_PROOFS_SHA256')]:
+        path, pin = os.environ.get(source), os.environ.get(digest_var)
+        if path is None and pin is None:
+            continue
+        if not path or not pin:
+            raise ValueError('incomplete certificate reader custody')
+        contract = checked(Path(path), pin)['contract']
+        if contract == S4A_CONTRACT:
+            return True
+        if contract not in ('strict-only', 'decision-22'):
+            raise ValueError('unknown held certificate contract')
+    return False
+
+
+def disabled_arm_certificate():
+    # The observer equality control has no issued changes. Mark it explicitly
+    # under S4a so standalone production readers always require custody.
+    cert = dict(accepted=True, ledger=[])
+    if s4a_custody_supplied():
+        cert['control_only'] = True
+    return cert
+
+
 def occurrence(row):
     return digest({k: row[k] for k in ('key', 'before', 'after')})
 
@@ -56,10 +84,13 @@ def check_inventory(files, lane, sample):
         raise ValueError(f'file/owner inventory differs from locked baseline: {lane}')
 
 
-def publish(lock, folder, contract='strict-only', *, baseline=None, frame=None):
+def publish(lock, folder, contract=None, *, baseline=None, frame=None):
     # Read the sample, never the certificate. The controller carries this digest
     # separately into every reader, just as it carries the active sample digest.
     check_digest(lock, lock['sha256'])
+    if 'reader_contract' in lock and contract not in (None, lock['reader_contract']):
+        raise ValueError('reader contract differs from lock')
+    contract = contract or lock.get('reader_contract', 'strict-only')
     # An empty lane has no occurrence from which to infer its name. Only a
     # frame bound by the lock can authorize additional empty projections.
     names = None
@@ -102,8 +133,8 @@ def publish(lock, folder, contract='strict-only', *, baseline=None, frame=None):
     return sha(raw)
 
 
-def proof_digest(row):
-    if row['disposition'] == 'rule-certified, fixture':
+def proof_digest(row, contract=None):
+    if contract == S4A_CONTRACT or row['disposition'] == 'rule-certified, fixture':
         return dict(disposition=row['disposition'], sha256=digest(row))
     return digest([row['disposition'], row['oracle']])
 
@@ -117,15 +148,21 @@ def publish_proofs(path, sample, contract, proofs):
         stream.write(sha(raw)+'\n')
 
 
-def check_proof(row, sample, contract, *, required=True):
-    path,pin = (os.environ.get(v) for v in ('XREAD_STRICT_PROOFS','XREAD_STRICT_PROOFS_SHA256'))
+def held_proofs(sample, contract):
+    path, pin = (os.environ.get(v) for v in ('XREAD_STRICT_PROOFS', 'XREAD_STRICT_PROOFS_SHA256'))
     if not path or not pin:
         raise ValueError('missing independently held certification proofs')
-    proofs = checked(Path(path),pin)
-    if (proofs['sample_id']!=sample or proofs['contract']!=contract
-            or (required or row['certificate_id'] in proofs['proofs'])
-            and proofs['proofs'].get(row['certificate_id']) != proof_digest(row)):
-        raise ValueError('strict evidence differs from certification proof: '+row['certificate_id'])
+    index = checked(Path(path), pin)
+    if index['sample_id'] != sample or index['contract'] != contract:
+        raise ValueError('wrong sample or contract in held certification proofs')
+    return index['proofs']
+
+
+def check_proof(row, sample, contract, *, required=True):
+    proofs = held_proofs(sample, contract)
+    ident = row['certificate_id']
+    if (required or ident in proofs) and proofs.get(ident) != proof_digest(row, contract):
+        raise ValueError('strict evidence differs from certification proof: ' + ident)
 
 
 @lru_cache(maxsize=4)
@@ -167,7 +204,8 @@ class LaneProjection:
                 self.remaining.pop(ident, None) != membership(row, row['labellability'])):
             raise ValueError('duplicate or mismatched occurrence in active lock: '+ident)
         if row['before'] != row['after']:
-            required = row['key']['language'] == 'Java' or row['disposition'] == 'rule-certified, fixture'
+            required = (self.contract == S4A_CONTRACT or row['key']['language'] == 'Java'
+                        or row['disposition'] == 'rule-certified, fixture')
             if required or self.population_bound or os.environ.get('XREAD_STRICT_PROOFS'):
                 check_proof(row,self.sample,self.contract,required=required)
 
@@ -181,7 +219,7 @@ if __name__ == '__main__':
     parser.add_argument('lock', type=Path)
     parser.add_argument('sample')
     parser.add_argument('folder', type=Path)
-    parser.add_argument('contract', choices=['strict-only','decision-22'])
+    parser.add_argument('contract', choices=['strict-only','decision-22', S4A_CONTRACT])
     parser.add_argument('--frame', type=Path, help='locked frame, required to project lanes with zero rows')
     parser.add_argument('--base', required=True, type=Path, help='baseline JSONL verified against the sample lock')
     args = parser.parse_args()

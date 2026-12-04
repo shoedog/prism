@@ -6,7 +6,7 @@ from compare_layers import comparison_authority
 from corpus_manifest import sha
 from ledger_reference import LEDGERS, OBSERVATION_FILES, SIDES, hash_pair, mismatches
 from ledger_writer import sidecar
-from reader_custody import check_inventory
+from reader_custody import S4A_CONTRACT, check_inventory
 from s3a.oracle_refused_gains import check_header, has_reader_header, read_metadata, verify_reuse
 from stream_layers import file_hash, rows
 
@@ -92,7 +92,8 @@ def reusable_comparison(folder, reference, replay, checks, manifest, identity, l
             header = read_metadata(path, skip=('edge_owner_table','certificate_table','ledger'))
         except ValueError:
             return None
-        if (header.get('control_only') or header.get('ledger_format') != 3 or header.get('owner_ledger') != sidecar(path).name
+        disabled_control = prefix and active_sample is not None and replay.get('contract') == S4A_CONTRACT
+        if (header.get('control_only') and not disabled_control or header.get('ledger_format') != 3 or header.get('owner_ledger') != sidecar(path).name
                 or header.get('owner_ledger_sha256') != owner_hash or header.get('exact_call_parity') != 'pass'
                 or type(header.get('owners')) is not int or type(header.get('changes')) is not int
                 or header['changes'] != (0 if prefix else replay.get('changes'))):

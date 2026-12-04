@@ -217,7 +217,7 @@ def test_l2_stage_rejects_uncovered_fixture_removal(tmp_path, monkeypatch):
                    owner=['function_definition',0,100,'f']), before=dict(start=10,end=11,line=1,path='o'),
                    after=None)
     monkeypatch.setattr(layers, 'read_certificate', lambda p: dict(ledger=[changed] if p.parent.name=='f0' else []))
-    monkeypatch.setattr(layers, 'compare_write', lambda *a, **kw: dict(contract='strict-only', changes=0))
+    monkeypatch.setattr(layers, 'compare_write', lambda *a, **kw: dict(contract=reader_custody.S4A_CONTRACT, changes=0))
     monkeypatch.setattr(verify_anchors, 'check_frozen_rows', lambda: ([],0))
     out = tmp_path/'out'
     with pytest.raises(ValueError, match='L2 obligations failed'):

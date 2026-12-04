@@ -102,5 +102,10 @@ check!(
     owner,
     target,
     pinned,
-    default_arm
+    default_arm,
+    r2_operands,
+    r2_operators,
+    r2_object,
+    r2_bundles,
+    r2_limits
 );
