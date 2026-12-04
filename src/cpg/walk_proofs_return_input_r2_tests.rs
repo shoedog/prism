@@ -43,7 +43,13 @@ fn verdicts(case: &Case, file: &str, from: NodeIndex) -> Vec<Verdict> {
 }
 
 /// No Use inside `expr` is cut: every (Use, return) pair that holds it is Unknown.
-fn assert_none_cut(name: &str, language: Language, ext: &str, template: &str, expr: &str) {
+pub(super) fn assert_none_cut(
+    name: &str,
+    language: Language,
+    ext: &str,
+    template: &str,
+    expr: &str,
+) {
     let src = template.replace("EXPR", expr);
     let case = files_case(language, ext, &[("a", &src)]);
     let file = format!("a.{ext}");
@@ -65,7 +71,7 @@ fn assert_none_cut(name: &str, language: Language, ext: &str, template: &str, ex
 }
 
 /// The Use at `(needle, delta, len)` is cut with `family` by every return that holds it.
-fn assert_cut(name: &str, language: Language, ext: &str, template: &str, row: Row) {
+pub(super) fn assert_cut(name: &str, language: Language, ext: &str, template: &str, row: Row) {
     let (expr, (needle, delta, len), family) = row;
     let src = template.replace("EXPR", expr);
     let case = files_case(language, ext, &[("a", &src)]);
@@ -84,12 +90,12 @@ fn assert_cut(name: &str, language: Language, ext: &str, template: &str, row: Ro
 }
 
 /// `(expression, (needle, delta, len) of the Use, family)`.
-type Row = (&'static str, (&'static str, usize, usize), &'static str);
+pub(super) type Row = (&'static str, (&'static str, usize, usize), &'static str);
 
-const JS: &str = "function f(p, v, c) {\n  let out;\n  return EXPR;\n}\nfunction main() {\n  const r = f(1, 2, 3);\n  sink(r);\n}\n";
-const PY: &str =
+pub(super) const JS: &str = "function f(p, v, c) {\n  let out;\n  return EXPR;\n}\nfunction main() {\n  const r = f(1, 2, 3);\n  sink(r);\n}\n";
+pub(super) const PY: &str =
     "def f(v, c, xs):\n    out = None\n    return EXPR\n\ndef main():\n    r = f(1, 2, 3)\n    sink(r)\n";
-const GO: &str = "package main\n\nfunc f(v string, c string) []any {\n\tvar out string\n\treturn EXPR\n}\n\nfunc main() {\n\tr := f(\"a\", \"b\")\n\tsink(r)\n}\n";
+pub(super) const GO: &str = "package main\n\nfunc f(v string, c string) []any {\n\tvar out string\n\treturn EXPR\n}\n\nfunc main() {\n\tr := f(\"a\", \"b\")\n\tsink(r)\n}\n";
 
 // ---- F4: the root token rule --------------------------------------------------------------
 
