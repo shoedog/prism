@@ -289,3 +289,29 @@ fn a_real_undecorated_python_return_keeps_the_depth_zero_hop() {
     let src = PY_DECORATED.replace("DECORATOR\n", "");
     assert!(reached(Language::Python, "py", &src, ("w = v", 1)));
 }
+
+// ---- review round 2: other languages' function nodes keep the hop (controls) ---------------
+
+#[test]
+fn a_real_ts_decorated_method_return_keeps_the_depth_zero_hop() {
+    let src = "class C {\n  @dec\n  f(v: string) {\n    const w = v;\n    return w + \"!\";\n  }\n}\nfunction main() {\n  const c = new C();\n  const r = c.f(\"a\");\n  sink(r);\n}\n";
+    assert!(reached(Language::TypeScript, "ts", src, ("w = v", 1)));
+}
+
+#[test]
+fn a_real_js_export_function_return_keeps_the_depth_zero_hop() {
+    let src = "export function f(v) {\n  const w = v;\n  return w + \"!\";\n}\nfunction main() {\n  const r = f(\"a\");\n  sink(r);\n}\n";
+    assert!(reached(Language::JavaScript, "js", src, ("w = v", 1)));
+}
+
+#[test]
+fn a_real_java_annotated_method_return_keeps_the_depth_zero_hop() {
+    let src = "class C {\n  @Override\n  public String f(String v) {\n    String w = v;\n    return w + \"!\";\n  }\n  void run() {\n    String r = f(\"a\");\n    sink(r);\n  }\n}\n";
+    assert!(reached(Language::Java, "java", src, ("w = v", 1)));
+}
+
+#[test]
+fn a_real_go_method_return_keeps_the_depth_zero_hop() {
+    let src = "package main\n\ntype T struct{}\n\nfunc (t T) f(v string) string {\n\tw := v\n\treturn w + \"!\"\n}\n\nfunc main() {\n\tvar t T\n\tr := t.f(\"a\")\n\tsink(r)\n}\n";
+    assert!(reached(Language::Go, "go", src, ("w := v", 1)));
+}
