@@ -6,10 +6,23 @@
 //! closed list of positive AST forms; every other role is `Unknown`, which the plain
 //! `return_input` arm admits and only `return_input+unknown` cuts. Nothing is ever `Proved`.
 //!
-//! Exclude (a), boolean results: the Use sits under an operand of an operator whose result is
-//! always a boolean, or in the test of a conditional (control only). Exclude (b), non-data names:
-//! a package-qualified callee path (`strings.TrimSpace`), a Go package qualifier, a Go
-//! struct-literal key. A receiver object, also in `v.trim()`, is Unknown.
+//! The Exclude set is boolean-result positions only: the operand of an operator whose result is
+//! always a boolean, and the test of a conditional (control only). A boolean result is not a
+//! carrier of its operands' data, also when an operand is itself boolean: a one-bit implicit flow,
+//! out of model like every implicit flow. Two rules keep the cut sound (round-1 folds):
+//!
+//! * Root tokens. The graph keeps one Use per path and line, so it can stand for any spelling of
+//!   its path. The occurrence's ROOT is the leftmost leaf of its member, subscript, optional-chain,
+//!   attribute or selector chain, an identifier-like token. Every identifier-like token of the
+//!   component spelled like the root must itself sit in an excluded position, or the hop is
+//!   Unknown; so is any component holding an identifier-like token with a backslash. More tokens
+//!   than strictly needed can only keep a hop.
+//! * No writes. An excluded operator node or conditional test that holds an assignment, an
+//!   augmented assignment, an update or a walrus anywhere inside is Unknown: the write can carry
+//!   the operand's data to a name the return reads.
+//!
+//! A receiver object, a callee path, a Go package qualifier and a Go struct-literal key are
+//! Unknown (the non-data-name roles were removed: each needs resolved bindings).
 
 use petgraph::graph::NodeIndex;
 use tree_sitter::Node;
@@ -50,18 +63,27 @@ pub(in crate::cpg) fn prove_return_input(
     let Some(used) = at(parsed, bounds).filter(|_| covers(component.value, bounds)) else {
         return Verdict::Unknown("use_outside_component");
     };
-    // The graph keeps one Use per path and line, so the node may stand for another spelling of
-    // the same path in the component: every one of them must be excluded for the hop to be cut.
-    let text = parsed.node_text(&used);
+    let Some(root) = root_spelling(parsed, used) else {
+        return Verdict::Unknown("root_not_identifier");
+    };
     let mut family = None;
     let mut stack = vec![component.value];
     while let Some(node) = stack.pop() {
         stack.extend(children(node));
-        if node.kind() == used.kind() && parsed.node_text(&node) == text {
-            match exclude_role(parsed, (node, component.value)) {
-                Some(found) => family = family.or(Some(found)),
-                None => return Verdict::Unknown("unclassified_role"),
-            }
+        if !identifier_like(node) {
+            continue;
+        }
+        let text = parsed.node_text(&node);
+        if text.contains('\\') {
+            return Verdict::Unknown("escaped_identifier");
+        }
+        if text != root {
+            continue;
+        }
+        match exclude_role(parsed, (node, component.value)) {
+            Some(Some(found)) => family = family.or(Some(found)),
+            Some(None) => return Verdict::Unknown("write_in_excluded_position"),
+            None => return Verdict::Unknown("unclassified_role"),
         }
     }
     match family {
@@ -70,18 +92,59 @@ pub(in crate::cpg) fn prove_return_input(
     }
 }
 
-/// The closed positive forms that exclude the Use `used` of the component `value`.
-fn exclude_role(parsed: &ParsedFile, (used, value): (Node<'_>, Node<'_>)) -> Option<&'static str> {
-    if let Some(family) = non_data_name(parsed, used) {
-        return Some(family);
+/// An identifier-like token: any node kind of the grammars that names something (`identifier`,
+/// `property_identifier`, `shorthand_property_identifier`, `field_identifier`, ...) or `this`.
+fn identifier_like(node: Node<'_>) -> bool {
+    node.child_count() == 0 && (node.kind() == "this" || node.kind().ends_with("identifier"))
+}
+
+/// The spelling of the root of the chain `used`: its leftmost leaf, when that is identifier-like.
+fn root_spelling<'a>(parsed: &'a ParsedFile, used: Node<'a>) -> Option<&'a str> {
+    let mut leaf = used;
+    while let Some(first) = leaf.child(0) {
+        leaf = first;
     }
+    identifier_like(leaf).then(|| parsed.node_text(&leaf))
+}
+
+/// Nodes that write a name: an operand or test holding one can carry the operand's data elsewhere.
+const WRITES: [&str; 9] = [
+    "assignment_expression",
+    "augmented_assignment_expression",
+    "update_expression",
+    "named_expression",
+    "augmented_assignment",
+    "assignment",
+    "assignment_statement",
+    "short_var_declaration",
+    "inc_dec_statement",
+];
+
+fn holds_write(node: Node<'_>) -> bool {
+    let mut stack = vec![node];
+    while let Some(node) = stack.pop() {
+        if WRITES.contains(&node.kind()) {
+            return true;
+        }
+        stack.extend(children(node));
+    }
+    false
+}
+
+/// The closed positive form that excludes the token `used` of the component `value`: `None` when
+/// it sits in no excluded position, `Some(None)` when the excluded form holds a write, else the
+/// family.
+fn exclude_role(
+    parsed: &ParsedFile,
+    (used, value): (Node<'_>, Node<'_>),
+) -> Option<Option<&'static str>> {
     let mut child = used;
     while let Some(parent) = child.parent() {
         if boolean_result(parsed, parent) {
-            return Some("boolean_operand");
+            return Some((!holds_write(parent)).then_some("boolean_operand"));
         }
         if conditional_test(parsed, parent) == Some(span(child)) {
-            return Some("conditional_test");
+            return Some((!holds_write(child)).then_some("conditional_test"));
         }
         child = parent;
         if covers(child, span(value)) {
@@ -142,119 +205,4 @@ fn conditional_test(parsed: &ParsedFile, parent: Node<'_>) -> Option<(usize, usi
         }
         _ => None,
     }
-}
-
-/// The Use is a name that holds none of the returned content's data: the callee member path of a
-/// call, a Go package qualifier, a Go struct-literal key.
-fn non_data_name(parsed: &ParsedFile, used: Node<'_>) -> Option<&'static str> {
-    let parent = used.parent()?;
-    // A path whose qualifier is a proven import (`strings.TrimSpace`): a package function's
-    // name. A receiver object (`v.trim`, `r.FormValue`) is Unknown whatever else carries it.
-    if parsed.language == Language::Go
-        && matches!(parent.kind(), "call_expression")
-        && parent.child_by_field_name("function").map(span) == Some(span(used))
-        && used.kind() == "selector_expression"
-        && field(Some(used), &["operand"])
-            .is_some_and(|qualifier| go_package_qualifier(parsed, qualifier, used).is_some())
-    {
-        return Some("package_function_path");
-    }
-    if parsed.language != Language::Go {
-        return None;
-    }
-    go_package_qualifier(parsed, used, parent).or_else(|| go_struct_key(parsed, used, parent))
-}
-
-/// `used` is an identifier spelled as an import's local name, every spelling of which in the file
-/// is the operand of a selector (so no parameter, variable or declaration ever rebinds it).
-fn go_package_qualifier(
-    parsed: &ParsedFile,
-    used: Node<'_>,
-    parent: Node<'_>,
-) -> Option<&'static str> {
-    let operand_of = |selector: Node<'_>, node: Node<'_>| {
-        selector.kind() == "selector_expression"
-            && selector.child_by_field_name("operand").map(span) == Some(span(node))
-    };
-    if used.kind() != "identifier" || !operand_of(parent, used) {
-        return None;
-    }
-    let name = parsed.node_text(&used);
-    let mut imported = false;
-    let mut stack = vec![parsed.tree.root_node()];
-    while let Some(node) = stack.pop() {
-        stack.extend(children(node));
-        match node.kind() {
-            "import_spec" => {
-                let local = field(Some(node), &["name"])
-                    .map(|alias| parsed.node_text(&alias))
-                    .or_else(|| {
-                        let path = parsed.node_text(&field(Some(node), &["path"])?);
-                        path.trim_matches(['"', '`']).rsplit('/').next()
-                    });
-                imported |= local == Some(name);
-            }
-            "identifier"
-                if parsed.node_text(&node) == name
-                    && !node.parent().is_some_and(|p| operand_of(p, node)) =>
-            {
-                return None;
-            }
-            _ => {}
-        }
-    }
-    imported.then_some("package_qualifier")
-}
-
-/// `used` is the key of a keyed element of a composite literal whose type is a struct declared in
-/// this file with a field of that name.
-fn go_struct_key(parsed: &ParsedFile, used: Node<'_>, element: Node<'_>) -> Option<&'static str> {
-    if used.kind() != "identifier" || element.kind() != "literal_element" {
-        return None;
-    }
-    let keyed = element.parent().filter(|keyed| {
-        keyed.kind() == "keyed_element"
-            && keyed.child_by_field_name("key").map(span) == Some(span(element))
-    })?;
-    let literal = keyed.parent()?.parent()?;
-    let ty = literal
-        .child_by_field_name("type")
-        .filter(|_| literal.kind() == "composite_literal")?;
-    let key = parsed.node_text(&used);
-    let declares = |structure: Node<'_>| {
-        let mut stack = vec![structure];
-        while let Some(node) = stack.pop() {
-            stack.extend(children(node));
-            if node.kind() == "field_declaration"
-                && field(Some(node), &["name"]).is_some_and(|n| parsed.node_text(&n) == key)
-            {
-                return true;
-            }
-        }
-        false
-    };
-    let structure = match ty.kind() {
-        "struct_type" => Some(ty),
-        "type_identifier" => {
-            // Exactly one declaration of the name: a second (a local type, a shadow) could be
-            // another type.
-            let wanted = parsed.node_text(&ty);
-            let mut stack = vec![parsed.tree.root_node()];
-            let mut specs = Vec::new();
-            while let Some(node) = stack.pop() {
-                stack.extend(children(node));
-                if node.kind() == "type_spec"
-                    && field(Some(node), &["name"]).is_some_and(|n| parsed.node_text(&n) == wanted)
-                {
-                    specs.push(node);
-                }
-            }
-            match specs[..] {
-                [spec] => field(Some(spec), &["type"]).filter(|t| t.kind() == "struct_type"),
-                _ => None,
-            }
-        }
-        _ => None,
-    };
-    structure.filter(|s| declares(*s)).map(|_| "struct_key")
 }

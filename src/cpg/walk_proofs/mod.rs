@@ -27,6 +27,7 @@ pub(super) use dispatch::prove_pool;
 pub(super) use fence::element_fence;
 #[cfg(test)]
 pub(super) use fence::read_only;
+pub(super) use returns::return_statement_line;
 pub(super) use slot::prove_slot;
 pub(super) use value_role::prove_return_input;
 pub(super) use version::prove_version;

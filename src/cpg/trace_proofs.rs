@@ -40,7 +40,8 @@
 //! rule on, a crossing whose endpoint files the walk's view does not hold (a graph-only entry)
 //! is refused `no_matching_site`; local flow is untouched.
 //! `PRISM_TAINT_WALK_PROOFS_COMPARE=1` is observational: it never changes the walk, and prints
-//! for every crossing the base gate admitted one stderr line per implemented rule,
+//! for every crossing the base gate admitted one stderr line per compared rule (rules `i` to `v`;
+//! `return_input` has no compare mode, so with the real switch unset the lines are main's),
 //! `taint-walk-proof-compare rule=<r> relation=<R> from=<key> to=<key> root=<key>
 //! verdict=proved|refused|unknown|unsupported reason=<r> family=<f>` (keys as the crossing
 //! ledger prints them). A ReturnFlow crossing prints `relation=ReturnFlow verdict=unsupported
@@ -585,7 +586,8 @@ impl WalkProofs {
         None
     }
 
-    /// One stderr line per implemented rule for an accepted return crossing. The walk has no
+    /// One stderr line per compared rule (every implemented rule but `return_input`, which has no
+    /// compare mode) for an accepted return crossing. The walk has no
     /// proof for the return relation yet (it needs relation-aware records), so the verdict is
     /// an explicit `unsupported`, never a silent gap in the table.
     fn print_compare_return(
@@ -598,7 +600,10 @@ impl WalkProofs {
             cpg.trace_key(to),
             cpg.trace_key(root)
         );
-        for rule in Rule::ALL.into_iter().filter(|rule| rule.implemented()) {
+        for rule in Rule::ALL
+            .into_iter()
+            .filter(|rule| rule.implemented() && *rule != Rule::ReturnInput)
+        {
             let _ = writeln!(
                 std::io::stderr().lock(),
                 "{COMPARE_LINE}rule={} relation=ReturnFlow {keys} verdict=unsupported reason=- family=return_proofs_pending",
@@ -607,7 +612,8 @@ impl WalkProofs {
         }
     }
 
-    /// One stderr line per implemented rule: its verdict for a crossing the base gate admitted.
+    /// One stderr line per compared rule (every implemented rule but `return_input`, which has no
+    /// compare mode): its verdict for a crossing the base gate admitted.
     fn print_compare(
         &self,
         cpg: &CodePropertyGraph,
@@ -620,7 +626,10 @@ impl WalkProofs {
             cpg.trace_key(to),
             cpg.trace_key(root)
         );
-        for rule in Rule::ALL.into_iter().filter(|rule| rule.implemented()) {
+        for rule in Rule::ALL
+            .into_iter()
+            .filter(|rule| rule.implemented() && *rule != Rule::ReturnInput)
+        {
             let verdict = walk_proofs::prove_for_root(
                 rule,
                 cpg,

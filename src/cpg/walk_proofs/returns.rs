@@ -45,3 +45,20 @@ pub(super) fn return_component<'a>(
         })
         .then_some(ReturnComponent { value })
 }
+
+/// The 1-based line of the return STATEMENT a `ReturnValue` node belongs to (the node's own `line`
+/// is its component's, which can start on a later line: `return a,\n  b`). `None` when the file's
+/// own return list does not hold the node, so a stale node maps to nothing.
+pub(in crate::cpg) fn return_statement_line(parsed: &ParsedFile, node: &CpgNode) -> Option<usize> {
+    return_component(parsed, node)?;
+    let CpgNode::ReturnValue {
+        return_start_byte,
+        return_end_byte,
+        ..
+    } = node
+    else {
+        return None;
+    };
+    let statement = at(parsed, (*return_start_byte, *return_end_byte))?;
+    Some(statement.start_position().row + 1)
+}
