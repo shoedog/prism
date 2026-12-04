@@ -35,7 +35,7 @@
 //! walk's own proof of each listed rule instead of a filed exclusion. Spellings mirror the offline
 //! replay's arms: a comma list of `i`, `ii`, ..., `i-v` (i to v) or `all`; a trailing `+unknown`
 //! also refuses a crossing the proof cannot decide (fail closed), otherwise only a proved
-//! refusal refuses. Only rules `i` to `v` are implemented; another panics naming it. A rule
+//! refusal refuses; the element fence (a local cut) runs only with `iv,fence`. Only rules `i` to `v` are implemented; another panics naming it. A rule
 //! named in both this variable and `PRISM_TAINT_WALK_PROOFS` is a misconfiguration. With a real
 //! rule on, a crossing whose endpoint files the walk's view does not hold (a graph-only entry)
 //! is refused `no_matching_site`; local flow is untouched.
@@ -248,21 +248,24 @@ pub(super) struct WalkProofs {
 struct RealRules {
     rules: BTreeSet<Rule>,
     unknown: bool,
+    fence: bool,
 }
 
-/// `<rules>[+unknown]` of `PRISM_TAINT_WALK_PROOFS_REAL`; every rule must be implemented.
+/// `<rules>[,fence][+unknown]` of `PRISM_TAINT_WALK_PROOFS_REAL`; every rule must be implemented.
 fn parse_real(value: Option<&str>) -> Result<RealRules, String> {
     let value = value.unwrap_or_default().trim();
     let (list, unknown) = value
         .strip_suffix("+unknown")
         .map_or((value, false), |list| (list, true));
     let mut rules = BTreeSet::new();
+    let mut fence = false;
     for item in list
         .split(',')
         .map(str::trim)
         .filter(|item| !item.is_empty())
     {
         match item {
+            "fence" => fence = true,
             "all" => rules.extend(Rule::ALL),
             "i-v" => rules.extend(&Rule::ALL[..5]),
             _ => {
@@ -283,7 +286,14 @@ fn parse_real(value: Option<&str>) -> Result<RealRules, String> {
             "{REAL}: `+unknown` needs at least one rule before it (got `{value}`)"
         ));
     }
-    Ok(RealRules { unknown, rules })
+    if fence && !rules.contains(&Rule::Iv) {
+        return Err(format!("{REAL}: `fence` needs `iv` (got `{value}`)"));
+    }
+    Ok(RealRules {
+        unknown,
+        rules,
+        fence,
+    })
 }
 
 /// `PRISM_TAINT_WALK_PROOFS_COMPARE`: `1` on, unset, empty or `0` off.
@@ -451,10 +461,11 @@ impl WalkProofs {
         if !self.real.rules.is_empty() || self.compare {
             let rules: Vec<_> = self.real.rules.iter().map(|rule| rule.name()).collect();
             lines.push_str(&format!(
-                "{SUMMARY}real={} unknown={} compare={}\n",
+                "{SUMMARY}real={} unknown={} compare={}{}\n",
                 rules.join(","),
                 self.real.unknown,
-                self.compare
+                self.compare,
+                if self.real.fence { " fence=true" } else { "" }
             ));
         }
         lines
@@ -638,9 +649,8 @@ impl CodePropertyGraph {
         })
     }
 
-    /// With rule `iv` real, the reason the element fence cuts the local hop `node -> next` out of
-    /// a rest Def the walk entered by `incoming` (a local DataFlow cut, not a crossing: it needs
-    /// the same `iv` switch and never runs otherwise). `None` (one `Option` test) when off.
+    /// With `iv,fence` real, the reason the element fence cuts the local hop `node -> next` out of
+    /// a rest Def entered by `incoming` (a local cut, not a crossing). `None` (one test) when off.
     pub(super) fn walk_proof_element_fence(
         &self,
         view: Option<&dyn SameLineOrderView>,
@@ -648,7 +658,7 @@ impl CodePropertyGraph {
         (node, next): (NodeIndex, NodeIndex),
     ) -> Option<LossReason> {
         with_proofs(|proofs| {
-            let proofs = proofs.filter(|proofs| proofs.real.rules.contains(&Rule::Iv))?;
+            let proofs = proofs.filter(|p| p.real.fence && p.real.rules.contains(&Rule::Iv))?;
             match walk_proofs::element_fence(self, view?, incoming?, node, next)? {
                 Verdict::Refused(reason, _) => Some(reason),
                 Verdict::Unknown(_) if proofs.real.unknown => Some(LossReason::UnprovenSlot),

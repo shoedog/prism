@@ -615,7 +615,7 @@ impl CodePropertyGraph {
                     trace.parents_by_root.get(&(root, node)).copied(),
                     (node, next),
                 ) {
-                    // Rule (iv)'s element fence: a local cut, only with `iv` real.
+                    // Rule (iv)'s element fence: a local cut, only with `iv,fence`.
                     record_cut(trace, reason);
                     continue;
                 }
