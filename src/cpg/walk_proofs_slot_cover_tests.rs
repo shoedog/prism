@@ -10,7 +10,7 @@ use super::trace_proofs::Rule;
 use super::walk_proofs::{self, SiteCert, Verdict};
 use super::walk_proofs_dispatch_tests::Case;
 use super::walk_proofs_slot_rest_tests::{rest, Sink, JS};
-use super::walk_proofs_slot_tests::{at, ensure_edge, files_case, run, var, var_span};
+use super::walk_proofs_slot_tests::{at, ensure_edge, files_case, run, run_fenced, var, var_span};
 use super::walk_proofs_slot_unit_tests::{go, js, proved, refused, verdict, Ask};
 use super::{CpgNode, LossReason, Relation, VarAccess, VarAccess::Def, VarAccess::Use};
 use crate::languages::Language;
@@ -534,9 +534,15 @@ fn an_unknown_element_index_passes_under_iv_and_is_cut_under_iv_plus_unknown() {
         ("r)", 0, 1),
         Sink::Use("observe(v", 8, "v"),
     );
+    let got = run_fenced(&case, root, sink);
+    assert!(
+        got.off && got.on,
+        "iv,fence passes an Unknown fence: {got:?}"
+    );
+    assert!(!got.strict, "iv,fence+unknown cuts it: {got:?}");
+    // Without the fence token no local cut exists: both `iv` arms pass.
     let got = run(&case, root, sink);
-    assert!(got.off && got.on, "iv passes an Unknown fence: {got:?}");
-    assert!(!got.strict, "iv+unknown cuts it: {got:?}");
+    assert!(got.off && got.on && got.strict, "{got:?}");
 }
 
 /// `run(...r)` entered by `run('x', t)`; the Def of `r`, the actual `t`, and a Use of `r`.

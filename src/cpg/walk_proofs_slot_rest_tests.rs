@@ -1,4 +1,5 @@
-//! Rule (iv) for JS/TS rest formals and the element-value fence (DESIGN 5.2 (iv)): a rest hop
+//! Rule (iv) for JS/TS rest formals and the element-value fence (DESIGN 5.2 (iv), the fence runs only
+//! under `iv,fence` since round 7): a rest hop
 //! proves membership only, so onward flow from the rest Def is cut only by a contradiction of
 //! the supplied element (`xs.length` or a sibling literal index `xs[j]`); every other read,
 //! a computed index included, passes (fold 3). Controls (admitted) sit beside every refusal.
@@ -7,7 +8,8 @@ use petgraph::graph::NodeIndex;
 
 use super::walk_proofs_dispatch_tests::Case;
 use super::walk_proofs_slot_tests::{
-    assert_admitted, assert_refused, at, ensure_edge, files_case, var, var_span,
+    assert_admitted, assert_fence_refused, assert_refused, at, ensure_edge, files_case, var,
+    var_span,
 };
 use super::VarAccess::{Def, Use};
 use crate::languages::Language;
@@ -75,20 +77,20 @@ rest_cases! {
     supplied_element_index_one_reaches_xs_one:
         JS, ("...xs", "const value = xs[1]; observe(value);", "run('fixed', t)"), ("xs)", 0, 2), Sink::Use("observe(value", 8, "value"), assert_admitted;
     sibling_index_zero_is_no_witness_for_element_one:
-        JS, ("...xs", "const value = xs[0]; observe(value);", "run('fixed', t)"), ("xs)", 0, 2), Sink::Use("observe(value", 8, "value"), assert_refused;
+        JS, ("...xs", "const value = xs[0]; observe(value);", "run('fixed', t)"), ("xs)", 0, 2), Sink::Use("observe(value", 8, "value"), assert_fence_refused;
     length_is_no_witness_for_the_supplied_element:
-        JS, ("...xs", "observe(xs.length);", "run(...['fixed', t])"), ("xs)", 0, 2), Sink::Use("observe(xs.length", 8, "xs.length"), assert_refused;
+        JS, ("...xs", "observe(xs.length);", "run(...['fixed', t])"), ("xs)", 0, 2), Sink::Use("observe(xs.length", 8, "xs.length"), assert_fence_refused;
     computed_index_passes_the_fence:
         JS, ("...xs", "const i = 1; const value = xs[i]; observe(value);", "run('fixed', t)"), ("xs)", 0, 2), Sink::Use("observe(value", 8, "value"), assert_admitted;
     dense_spread_element_one_reaches_xs_one:
         JS, ("...xs", "const value = xs[1]; observe(value);", "run(...['fixed', t])"), ("xs)", 0, 2), Sink::Use("observe(value", 8, "value"), assert_admitted;
     dense_spread_sibling_index_is_no_witness:
-        JS, ("...xs", "const value = xs[0]; observe(value);", "run(...['fixed', t])"), ("xs)", 0, 2), Sink::Use("observe(value", 8, "value"), assert_refused;
+        JS, ("...xs", "const value = xs[0]; observe(value);", "run(...['fixed', t])"), ("xs)", 0, 2), Sink::Use("observe(value", 8, "value"), assert_fence_refused;
     // Rest ordinal r = 1: `t` at runtime position 1 is r[0].
     rest_after_a_fixed_formal_indexes_from_the_rest_start:
         JS, ("a, ...r", "const v = r[0]; observe(v);", "run('x', t)"), ("r)", 0, 1), Sink::Use("observe(v", 8, "v"), assert_admitted;
     rest_after_a_fixed_formal_sibling_index_is_no_witness:
-        JS, ("a, ...r", "const v = r[1]; observe(v);", "run('x', t)"), ("r)", 0, 1), Sink::Use("observe(v", 8, "v"), assert_refused;
+        JS, ("a, ...r", "const v = r[1]; observe(v);", "run('x', t)"), ("r)", 0, 1), Sink::Use("observe(v", 8, "v"), assert_fence_refused;
     // Position 0 is formal a, not the rest.
     first_actual_never_enters_a_rest_that_starts_at_one:
         JS, ("a, ...r", "observe(a); observe(r);", "run(t)"), ("r)", 0, 1), Sink::Formal, assert_refused;

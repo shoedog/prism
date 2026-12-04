@@ -9,7 +9,8 @@ use super::walk_proofs::{self, SiteCert, Verdict};
 use super::walk_proofs_dispatch_tests::Case;
 use super::walk_proofs_slot_rest_tests::{rest, Sink, JS};
 use super::walk_proofs_slot_tests::{
-    assert_admitted, assert_refused, at, ensure_edge, files_case, run, var, var_span,
+    assert_admitted, assert_fence_refused, at, ensure_edge, files_case, run, run_fenced, var,
+    var_span,
 };
 use super::walk_proofs_slot_unit_tests::{proved, refused, verdict, Ask};
 use super::LossReason;
@@ -93,14 +94,14 @@ fn a_for_of_over_the_rest_array_passes_the_fence() {
 fn a_contradicting_read_is_cut() {
     for read in ["xs[0]", "xs[2]", "xs[10]", "xs.length"] {
         let (case, root, sink) = fence_walk(KNOWN, read);
-        assert_refused(read, &case, root, sink);
+        assert_fence_refused(read, &case, root, sink);
     }
 }
 
 #[test]
 fn one_passing_read_among_several_on_the_line_passes_the_use() {
     let (case, root, sink) = fence_walk(KNOWN, "xs[0] + xs.length");
-    assert_refused("two_contradictions", &case, root, sink);
+    assert_fence_refused("two_contradictions", &case, root, sink);
     let (case, root, sink) = fence_walk(KNOWN, "xs[0] + xs.join('')");
     assert_admitted("contradiction_plus_method", &case, root, sink);
     let (case, root, sink) = fence_walk(KNOWN, "xs[0] + xs[1]");
@@ -111,7 +112,7 @@ fn one_passing_read_among_several_on_the_line_passes_the_use() {
 fn with_an_unknown_index_only_length_is_cut_and_literals_are_unknown() {
     // `.length` is a contradiction whatever the supplied index.
     let (case, root, sink) = fence_walk(UNKNOWN, "xs.length");
-    assert_refused("unknown_length", &case, root, sink);
+    assert_fence_refused("unknown_length", &case, root, sink);
     // Every other read passes, also under iv+unknown.
     for read in [
         "xs",
@@ -126,7 +127,7 @@ fn with_an_unknown_index_only_length_is_cut_and_literals_are_unknown() {
     }
     // A literal subscript stays `Unknown("element_index_unknown")`: iv passes, iv+unknown cuts.
     let (case, root, sink) = fence_walk(UNKNOWN, "xs[0]");
-    let got = run(&case, root, sink);
+    let got = run_fenced(&case, root, sink);
     assert!(got.off && got.on && !got.strict, "{got:?}");
 }
 

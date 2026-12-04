@@ -91,17 +91,26 @@ pub(super) struct Run {
 }
 
 pub(super) fn run(case: &Case, root: NodeIndex, sink: NodeIndex) -> Run {
+    run_arms(case, root, sink, ("iv", "iv+unknown"))
+}
+
+/// The same under `iv,fence` and `iv,fence+unknown`: the experimental element fence's own token.
+pub(super) fn run_fenced(case: &Case, root: NodeIndex, sink: NodeIndex) -> Run {
+    run_arms(case, root, sink, ("iv,fence", "iv,fence+unknown"))
+}
+
+fn run_arms(case: &Case, root: NodeIndex, sink: NodeIndex, (on, strict): (&str, &str)) -> Run {
     let reached = |trace: &Trace| {
         trace
             .frontier_by_root
             .get(&root)
             .is_some_and(|f| f.contains(&sink))
     };
-    let on = case.walk(Some("iv"), root);
+    let on = case.walk(Some(on), root);
     Run {
         off: reached(&case.walk(None, root)),
         on: reached(&on),
-        strict: reached(&case.walk(Some("iv+unknown"), root)),
+        strict: reached(&case.walk(Some(strict), root)),
         crossing: on
             .boundary
             .iter()
@@ -123,8 +132,26 @@ pub(super) fn run(case: &Case, root: NodeIndex, sink: NodeIndex) -> Run {
     }
 }
 
-/// A control: the rule admits the flow, in both arms, and the base walk has it too.
+/// A control: the rule admits the flow, in both arms, and the base walk has it too. The flow
+/// also passes under `iv,fence` (the experimental element fence must not cut a control).
 pub(super) fn assert_admitted(name: &str, case: &Case, root: NodeIndex, sink: NodeIndex) {
+    assert_admitted_without_fence(name, case, root, sink);
+    let got = run_fenced(case, root, sink);
+    assert!(got.on, "{name}: iv,fence must admit this flow: {got:?}");
+    assert!(
+        got.strict,
+        "{name}: iv,fence+unknown must admit it too: {got:?}"
+    );
+}
+
+/// The flow is admitted under `iv` and `iv+unknown` (no local cut exists there); the parked
+/// fence under `iv,fence` is not asked (it may cut it, `L-iv-fence-*` of issue 1026).
+pub(super) fn assert_admitted_without_fence(
+    name: &str,
+    case: &Case,
+    root: NodeIndex,
+    sink: NodeIndex,
+) {
     let got = run(case, root, sink);
     assert!(
         got.off,
@@ -149,6 +176,27 @@ pub(super) fn assert_refused(name: &str, case: &Case, root: NodeIndex, sink: Nod
     assert!(
         !got.strict,
         "{name}: iv+unknown must refuse it too: {got:?}"
+    );
+    assert!(
+        got.crossing.contains(&LossReason::UnprovenSlot)
+            || got.cut.contains(&LossReason::UnprovenSlot),
+        "{name}: the refusal must be recorded unproven_slot: {got:?}"
+    );
+}
+
+/// A refusal of the experimental element fence: the base walk reaches the sink, `iv,fence` does
+/// not, and the hop is recorded
+/// `unproven_slot` (as the crossing or, for the element fence, as a local cut).
+pub(super) fn assert_fence_refused(name: &str, case: &Case, root: NodeIndex, sink: NodeIndex) {
+    let got = run_fenced(case, root, sink);
+    assert!(
+        got.off,
+        "{name}: OFF precondition: the base walk must reach the sink: {got:?}"
+    );
+    assert!(!got.on, "{name}: iv,fence must refuse this flow: {got:?}");
+    assert!(
+        !got.strict,
+        "{name}: iv,fence+unknown must refuse it too: {got:?}"
     );
     assert!(
         got.crossing.contains(&LossReason::UnprovenSlot)

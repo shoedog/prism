@@ -8,7 +8,7 @@ use super::walk_proofs::tripwire::write_best_effort;
 use super::walk_proofs::Verdict;
 use super::walk_proofs_dispatch_tests::Case;
 use super::walk_proofs_slot_rest_tests::{rest, Sink, JS};
-use super::walk_proofs_slot_tests::{assert_admitted, assert_refused};
+use super::walk_proofs_slot_tests::{assert_admitted, assert_fence_refused};
 use super::walk_proofs_slot_unit_tests::{proved, refused, verdict, Ask};
 use crate::languages::Language;
 
@@ -74,7 +74,7 @@ fn a_non_mutating_use_or_another_array_keeps_the_cut() {
         "xsother.shift();",
     ] {
         let (case, root, sink) = mutated(body);
-        assert_refused(body, &case, root, sink);
+        assert_fence_refused(body, &case, root, sink);
     }
 }
 

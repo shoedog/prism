@@ -8,7 +8,7 @@ use petgraph::graph::NodeIndex;
 use super::walk_proofs::read_only;
 use super::walk_proofs_dispatch_tests::Case;
 use super::walk_proofs_slot_rest_tests::{rest, Sink, JS, TS};
-use super::walk_proofs_slot_tests::{assert_admitted, assert_refused};
+use super::walk_proofs_slot_tests::{assert_admitted, assert_fence_refused};
 use crate::languages::Language;
 
 /// The supplied element is `xs[1]` (`run('fixed', t)`).
@@ -62,14 +62,14 @@ fn a_wrapped_update_passes_the_fence_which_is_the_safe_direction_with_no_true_fl
 #[test]
 fn the_sibling_index_and_length_controls_stay_cut() {
     let (case, root, sink) = wrapped(JS, "");
-    assert_refused("sibling index", &case, root, sink);
+    assert_fence_refused("sibling index", &case, root, sink);
     let (case, root, sink) = rest(
         JS,
         ("...xs", "observe(xs.length);", "run(...['fixed', t])"),
         ("xs)", 0, 2),
         Sink::Use("observe(xs.length", 8, "xs.length"),
     );
-    assert_refused("length", &case, root, sink);
+    assert_fence_refused("length", &case, root, sink);
 }
 
 /// Every closed-list position still certifies: each is a value read, so the cut stays.
@@ -84,7 +84,7 @@ fn each_listed_value_position_keeps_the_cut() {
         "observe(xs[1], xs.length);",
     ] {
         let (case, root, sink) = wrapped(JS, body);
-        assert_refused(body, &case, root, sink);
+        assert_fence_refused(body, &case, root, sink);
     }
 }
 
