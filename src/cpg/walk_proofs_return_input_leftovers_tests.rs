@@ -11,7 +11,9 @@ use super::trace_proofs::{with_walk_proofs, WalkProofs};
 use super::walk_proofs::return_statement_line;
 use super::walk_proofs_dispatch_tests::Case;
 use super::walk_proofs_return_input_r2_tests::{assert_cut, assert_none_cut, PY};
-use super::walk_proofs_slot_tests::files_case;
+use super::walk_proofs_return_input_tests::walk_on;
+use super::walk_proofs_slot_tests::{at, files_case, var_span};
+use super::VarAccess::{Def, Use};
 use super::{CodePropertyGraph, CpgNode};
 use crate::languages::Language;
 
@@ -190,4 +192,81 @@ fn the_return_gate_still_maps_the_real_node_to_its_return_statement_line() {
     let target = the_return(&case);
     assert!(gate(&case.cpg, &case, target, &[4], true));
     assert!(!gate(&case.cpg, &case, target, &[6], true));
+}
+
+// ---- review round 1: the identity check uses the producer's own function key ---------------
+
+/// The Def of `file` that overlaps `(lo, hi)` (a C declarator's span can include its `*`).
+fn def_at(case: &Case, file: &str, (lo, hi): (usize, usize)) -> NodeIndex {
+    let found: Vec<_> = case
+        .cpg
+        .graph
+        .node_indices()
+        .filter(|&id| matches!(case.cpg.node(id), CpgNode::Variable { file: f, start_byte, end_byte, access: Def, .. }
+            if f == file && *start_byte < hi && lo < *end_byte))
+        .collect();
+    assert_eq!(found.len(), 1, "Defs near {lo}..{hi}: {found:?}");
+    found[0]
+}
+
+/// Does the walk from the Def at `seed` (needle, length) reach the `sink(r)` Use under
+/// `return_input`, with the return hop at depth zero?
+fn reached(language: Language, ext: &str, src: &str, seed: (&str, usize)) -> bool {
+    let case = files_case(language, ext, &[("a", src)]);
+    let file = format!("a.{ext}");
+    let start = at(src, seed.0, 0);
+    let root = def_at(&case, &file, (start, start + seed.1));
+    let sink_at = at(src, "sink(r", 5);
+    let sink = var_span(&case.cpg, &file, (sink_at, sink_at + 1), Use);
+    walk_on(&case, Some("return_input"), root).frontier_by_root[&root].contains(&sink)
+}
+
+/// Fails on 37424e505: a C function's name is declarator-nested, so `owned_by` never matches it,
+/// the real node fails the identity check and the depth-zero gate refuses it.
+#[test]
+fn a_real_c_function_return_keeps_the_depth_zero_hop() {
+    let src = "char *next(char *p, int *len) {\n    char *q = p;\n    return q + 2 + (*len);\n}\n\nvoid run(char *t) {\n    char *r;\n    r = next(t, 0);\n    sink(r);\n}\n";
+    assert!(reached(Language::C, "c", src, ("q = p", 1)));
+}
+
+/// A JS class-field arrow has an inferred name `owned_by` cannot read. If this passes on
+/// 37424e505 it is a control (the name is read from the field), not a RED test.
+#[test]
+fn a_real_js_class_field_arrow_return_keeps_the_depth_zero_hop() {
+    let src = "class C {\n  static f = (v) => {\n    const w = v;\n    return w + \"!\";\n  };\n}\nfunction main() {\n  const r = C.f(\"a\");\n  sink(r);\n}\n";
+    assert!(reached(Language::JavaScript, "js", src, ("w = v", 1)));
+}
+
+/// A foreign node that changes only the name (same line), or only the line (same name), fails
+/// the identity check. Fails on main-of-this-branch only if `owned_by` is too loose; pins both.
+#[test]
+fn a_foreign_node_that_changes_only_the_name_or_only_the_line_maps_to_none() {
+    let case = go_two();
+    let parsed = &case.files["a.go"];
+    let (real, _) = real_and_foreign(&case);
+    for (name, line) in [("g", 3), ("f", 7)] {
+        let mut node = real.clone();
+        let CpgNode::ReturnValue {
+            function,
+            function_start_line,
+            ..
+        } = &mut node
+        else {
+            unreachable!()
+        };
+        *function = name.to_string();
+        *function_start_line = line;
+        assert_eq!(return_statement_line(parsed, &node), None, "{name}@{line}");
+    }
+}
+
+/// A destructured attribute target and a subscript target of a comprehension store too.
+#[test]
+fn python_comprehension_with_a_tuple_or_subscript_target_is_unknown() {
+    for (name, expr) in [
+        ("tuple target", "not [1 for (o.p, q) in xs]"),
+        ("subscript target", "not [1 for o[0] in xs]"),
+    ] {
+        assert_none_cut(name, Language::Python, "py", PY, expr);
+    }
 }
