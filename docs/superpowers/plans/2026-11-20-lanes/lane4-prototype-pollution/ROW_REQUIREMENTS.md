@@ -1,5 +1,6 @@
 # Stage D row requirements
 
+Since 2026-12-02 (DESIGN 5.2.1) the name forms are capped at `partial`: g26, g28 and t2-048 fire.
 The 326 rows follow fixture order. Each requirement identifies an individual write target in the recorded file. The saved Node 24.15.0
 observations supply the truth for the ordinary roots exercised by each call, including calls that construct
 their own root. [Fixture metadata](../../../../../tests/proto_writes_matrix/rows.jsonl) ·
@@ -15,11 +16,11 @@ including `sk11` from a source-only seed. Product measurements begin in Stage I.
 | Recorded truth and scope | Fires | Silent | Total |
 |---|---:|---:|---:|
 | In scope, `pollutes` | 138 | 16 | 154 |
-| In scope, `safe` | 69 | 70 | 139 |
+| In scope, `safe` | 72 | 67 | 139 |
 | Outside lane scope, `safe` with a scope note | 23 | 10 | 33 |
-| **All rows** | **230** | **96** | **326** |
+| **All rows** | **233** | **93** | **326** |
 
-Of the 96 silent rows, 70 require no fact, 14 have a sufficient guard and 12 have a fact with an
+Of the 93 silent rows, 70 require no fact, 11 have a sufficient guard and 12 have a fact with an
 insufficient guard and no matching selector base. All 33 scope rows have individual decisions. The named
 selector `req` fires in `t3-051`. S2 independently tests its selector source range. The receiver-only
 control `t3-017` stays silent.
@@ -102,9 +103,9 @@ On `t3-030`, require the source selector `path`, the direct selector `font` and 
 | g23 | safe | path_walk | partial | fires | k | R-KEY-PROOF |
 | g24 | safe | recursive_merge | partial | fires | key | R-CHILD |
 | g25 | safe | recursive_merge | partial | fires | key | R-CHILD |
-| g26 | safe | path_walk | sufficient | silent | k | — |
+| g26 | safe | path_walk | partial | fires | k | — |
 | g27 | pollutes | none | none | silent | — | M-CALL-WRITE |
-| g28 | safe | path_walk | sufficient | silent | name | — |
+| g28 | safe | path_walk | partial | fires | name | — |
 | g29 | pollutes | path_walk | partial | fires | k | — |
 | g30 | pollutes | path_walk | none | fires | k | — |
 | g31 | pollutes | path_walk | none | fires | k | — |
@@ -176,7 +177,7 @@ On `t3-030`, require the source selector `path`, the direct selector `font` and 
 | t2-045 | safe | nested_keys | none | fires | index | R-COERCE |
 | t2-046 | pollutes | nested_keys | none | fires | selector | — |
 | t2-047 | pollutes | nested_keys | none | fires | selector | — |
-| t2-048 | safe | path_walk | sufficient | silent | key | — |
+| t2-048 | safe | path_walk | partial | fires | key | — |
 | t2-049 | pollutes | nested_keys | partial | fires | selector | — |
 | t2-050 | pollutes | recursive_merge | partial | fires | path | — |
 | t2-051 | pollutes | path_walk | none | fires | keys | — |

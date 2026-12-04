@@ -1,6 +1,7 @@
 //! Finite accepting domains for keys and paths.
 use super::flow::{inside, Edge};
 use super::names::RESERVED;
+use super::start::BUILTIN_NAMES;
 use super::*;
 
 mod functions;
@@ -14,12 +15,14 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
         let mut forms = BTreeSet::new();
         let mut all = !input.steps.is_empty();
         let mut partial = false;
+        let mut plain = BTreeSet::new();
         for (step, &name_proved) in input.steps.iter().zip(name_steps) {
             if name_proved {
                 forms.insert(GuardForm::DenyNames);
                 continue;
             }
             let edges = self.route(step.effect);
+            self.admitted.clear();
             let (mut relevant, mut form) = self.finite_step(*step, &edges);
             if form.is_none() && self.assertion(*step) {
                 form = Some(GuardForm::AllowAssertion);
@@ -31,6 +34,9 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
             let shared = relevant && (step.shared_link || self.shared_receiver(step.object));
             if let Some(form) = form.filter(|_| !shared) {
                 forms.insert(form);
+                if self.admitted.iter().all(|key| !BUILTIN_NAMES.contains(key)) {
+                    plain.insert(step.effect.id());
+                }
             } else {
                 all = false;
                 if relevant && shared {
@@ -40,6 +46,7 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
             partial |= relevant;
         }
         if all && !self.shared_receiver(input.receiver) {
+            self.plain_steps = plain;
             (GuardState::Sufficient, forms.into_iter().collect())
         } else if partial {
             (GuardState::Partial, Vec::new())
@@ -111,10 +118,9 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
         items.kind() == "array"
             && items.named_child_count() > 0
             && children(items).all(|entry| {
-                self.spend(1)
-                    && self
-                        .string(entry)
-                        .is_some_and(|entry| !RESERVED.contains(&entry))
+                let key = self.string(entry).filter(|entry| !RESERVED.contains(entry));
+                self.admitted.extend(key);
+                self.spend(1) && key.is_some()
             })
             && self.dense(items)
             && self.native(use_site, constructor, &["Set", "prototype", "has"])
@@ -176,10 +182,9 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
                 }
                 continue;
             };
-            if allowed
-                .iter()
-                .any(|value| value.split(delimiter).any(|key| RESERVED.contains(&key)))
-            {
+            let pieces = allowed.iter().flat_map(|value| value.split(delimiter));
+            self.admitted.extend(pieces.clone());
+            if pieces.into_iter().any(|key| RESERVED.contains(&key)) {
                 continue;
             }
             return Some(
@@ -393,6 +398,7 @@ impl<'a, F: FnMut(usize) -> bool> Proof<'a, '_, F> {
             }
             allowed.insert(key);
         }
+        self.admitted.extend(allowed.iter().copied());
         (!allowed.is_empty()).then_some(allowed)
     }
 }

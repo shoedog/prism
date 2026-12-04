@@ -35,10 +35,16 @@ fn states(source: &str, ext: &str, language: Language) -> Vec<GuardState> {
 }
 
 fn pair(control: &str, negative: &str, expected: GuardState) {
+    pair_graded(control, negative, GuardState::Sufficient, expected);
+}
+
+/// A control the guard recognises at `control_state`; the negative must fall to `expected`. A
+/// deny-list control is `Partial` (the name forms are capped there, DESIGN 5.2.1).
+fn pair_graded(control: &str, negative: &str, control_state: GuardState, expected: GuardState) {
     for (ext, language) in LANGUAGES {
         let got = states(control, ext, language);
         assert!(
-            got.contains(&GuardState::Sufficient),
+            got.contains(&control_state),
             "{ext} control {got:?}\n{control}"
         );
         let got = states(negative, ext, language);
@@ -59,7 +65,7 @@ fn a_switch_over_deny_names_is_not_a_deny_list() {
         "GUARD",
         &format!("switch ({value}) {{ case true: console.warn('reserved'); break; }}"),
     );
-    pair(&control, &negative, GuardState::None);
+    pair_graded(&control, &negative, GuardState::Partial, GuardState::None);
     let control = PROBE.replace(
         "SWITCH",
         "if (key === '__proto__' || key === 'constructor') return;",
@@ -68,7 +74,7 @@ fn a_switch_over_deny_names_is_not_a_deny_list() {
         "SWITCH",
         "switch (key === '__proto__' || key === 'constructor') { case true: break; }",
     );
-    pair(&control, &negative, GuardState::None);
+    pair_graded(&control, &negative, GuardState::Partial, GuardState::None);
 }
 
 #[test]

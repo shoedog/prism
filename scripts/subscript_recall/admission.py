@@ -32,6 +32,7 @@ import argparse
 import json
 import math
 import subprocess
+import re
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -499,16 +500,16 @@ def make_precision(a):
     return 1 if problems else 0
 
 
-def population_line(name, rows, receipt_path, meta, candidates, survivors):
+def population_line(name, rows, receipt_path, meta, candidates, survivors, inputs=None):
     """`(printed line, problems or None)` of one precision population: `None` problems means no judgments."""
     if not receipt_path:
         return f"  population {name}: no judgments supplied", None
     try:
-        receipt = json.loads(Path(receipt_path).read_text(encoding="utf-8"))
+        receipt = inputs.json(receipt_path, f"precision-receipt-{name}")
     except (OSError, ValueError) as e:
         return f"  population {name}: precision receipt unreadable: {e}", [f"precision receipt unreadable: {e}"]
     scored, problems = precision.verify_scored(receipt, meta, candidates, Path(receipt_path).resolve().parent,
-                                               survivors)
+                                               survivors, read=inputs.load)
     if scored is None:
         return f"  population {name}: receipt not scored; verdict FAIL ({'; '.join(problems)})", problems
     if scored["population_name"] != name:
@@ -522,12 +523,49 @@ def population_line(name, rows, receipt_path, meta, candidates, survivors):
 
 
 
-def load_exclusions(path, owners):
+def _read_bytes(path):
+    return Path(path).read_bytes()
+
+
+class Inputs:
+    """The one rule for every file `report` reads (input contract, DESIGN 2026-12-02): each input is read ONCE
+    into bytes, the digest is computed over those bytes, parsing uses those bytes, and a second request for the
+    same path returns the same bytes without opening it again. The table is printed, so the digests say exactly
+    which bytes were judged."""
+
+    def __init__(self):
+        self.files = {}
+
+    def load(self, path, label=None):
+        key = str(Path(path).resolve())
+        if key not in self.files:
+            data = _read_bytes(path)
+            self.files[key] = (label or Path(path).name, data, digest(data))
+        return self.files[key][1]
+
+    def text(self, path, label=None):
+        return self.load(path, label).decode("utf-8")
+
+    def json(self, path, label=None):
+        return json.loads(self.load(path, label))
+
+    def jsonl(self, path, label=None):
+        return [json.loads(x) for x in self.text(path, label).splitlines() if x.strip()]
+
+    def sha(self, path):
+        self.load(path)
+        return self.files[str(Path(path).resolve())][2]
+
+    def table(self):
+        return [f"  {label}: sha256 {sha}" for label, _, sha in sorted(self.files.values(), key=lambda v: v[0])]
+
+
+def load_exclusions(path, owners, inputs=None):
     """The owner-ruled exclusion list (DESIGN change log 2026-11-27): a JSON list of `{corpus, file, owner, cls}`,
     one per unreconciled owner it covers. Returns `(set of owner keys, Counter of cls, sha256)`; raises
     ValueError for a row that is malformed, duplicated, has a blank class, or names an owner that is not an
     unreconciled owner of this prepared directory."""
-    data = Path(path).read_bytes()
+    data = (inputs or Inputs()).load(path, "excluded-unreconciled")
     rows = json.loads(data)
     if not isinstance(rows, list):
         raise ValueError("the exclusion file is not a JSON list")
@@ -550,15 +588,83 @@ def load_exclusions(path, owners):
     return keys, classes, digest(data)
 
 
+def residual_row_key(corpus, file, owner, row):
+    """The identity of one residual row, as a hashable tuple: pair rows by side, role and both spans, raw-count
+    rows by their three counters. A reconciliation row carries the same fields."""
+    if row.get("field") == "raw_pairs":
+        d = row.get("detail", row)
+        return (corpus, file, owner, "raw_pairs", d.get("independent"), d.get("independent_max"), d.get("product"))
+    if row.get("field") != "pair":
+        raise ValueError(f"residual field {row.get('field')!r} of {file} {owner} is not supported by the "
+                         "outside-frame class (pair and raw_pairs only; an `owner` row of an unpaired or decorated-differently owner refuses, failing closed)")
+    return (corpus, file, owner, "pair", row.get("side"), row.get("role"), tuple(row.get("w") or ()),
+            tuple(row.get("r") or ()))
+
+
+def load_outside_frame(path, frame, residuals, inputs=None):
+    """The second exclusion class (owner decision 2026-12-02, option 1): residual owners that are not in the
+    frame. The predicate is checkable: an owner is OUTSIDE THE FRAME iff it has a row in `residuals.jsonl` and
+    its key is not one of the frame's owners (`owners.jsonl`). The class is admitted only with a reconciliation
+    file, a JSON list of `{corpus, file, owner, field, side, w, r, group}` (raw-count rows carry `detail`),
+    one row per unit of residual weight (a pair row of `count` n needs n identical rows) of every
+    outside-frame owner: every row names a group, matches exactly one
+    residual row, names no frame owner, and every residual row of an outside-frame owner is matched.
+    Returns `(owner keys, Counter of group rows, Counter of group owners sets, sha256, rows counters)`;
+    raises ValueError otherwise (an owner in no class is refused)."""
+    outside = {}
+    for r in residuals:
+        k = (r["corpus"], r["file"], r["owner"])
+        if k not in frame:
+            if not r["residual"] or any(x.get("field") == "pair" and not (
+                    type(x.get("count", 1)) is int and x.get("count", 1) > 0) for x in r["residual"]):
+                raise ValueError(f"residual owner {k[1]} {k[2]} has no residual rows or a count that is not a positive integer")
+            outside.setdefault(k, []).extend(r["residual"])
+    data = (inputs or Inputs()).load(path, "outside-frame-reconciliation")
+    rows = json.loads(data)
+    if not isinstance(rows, list):
+        raise ValueError("the outside-frame reconciliation file is not a JSON list")
+    pending = Counter()
+    for k, rs in outside.items():
+        for x in rs:
+            pending[residual_row_key(*k, x)] += 1 if x.get("field") == "raw_pairs" else x.get("count", 1)
+    group_rows, group_owners, kinds = Counter(), defaultdict(set), Counter()
+    for row in rows:
+        try:
+            k = (row["corpus"], row["file"], row["owner"])
+            group = row["group"]
+        except (KeyError, TypeError):
+            raise ValueError(f"outside-frame row {row!r} lacks corpus, file, owner or group")
+        if not isinstance(group, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", group):
+            raise ValueError(f"outside-frame row for {k} has no group or a group that is not a one-line identifier")
+        if k in frame:
+            raise ValueError(f"outside-frame row names {k[1]} {k[2]}, which is a frame owner")
+        if k not in outside:
+            raise ValueError(f"outside-frame row names {k[1]} {k[2]}, which is not a residual owner")
+        key = residual_row_key(*k, row)
+        if pending[key] <= 0:
+            raise ValueError(f"outside-frame row for {k[1]} {k[2]} matches no (or an already matched) residual row")
+        pending[key] -= 1
+        group_rows[group] += 1
+        group_owners[group].add(k)
+        kinds["raw" if row.get("field") == "raw_pairs" else "pair"] += 1
+    left = sorted(f"{key[1]} {key[2]}" for key, n in pending.items() if n > 0)
+    if left:
+        raise ValueError(f"residual owner outside the frame in no class: {', '.join(left[:5])}"
+                         f"{' ...' if len(left) > 5 else ''} ({len(left)} unmatched residual rows)")
+    return set(outside), group_rows, {g: len(v) for g, v in group_owners.items()}, digest(data), kinds
+
+
 def report(a):
     prep = Path(a.prepared)
-    meta = json.loads((prep / "prepared.json").read_text())
-    candidates = jsonl(prep / "candidates.jsonl")
-    if digest((prep / "candidates.jsonl").read_bytes()) != meta["candidates_sha256"]:
+    inputs = Inputs()
+    meta = inputs.json(prep / "prepared.json", "prepared")
+    inputs.load(prep / "candidates.jsonl", "candidates")
+    if inputs.sha(prep / "candidates.jsonl") != meta["candidates_sha256"]:
         raise ValueError("candidates.jsonl does not match prepared.json")
-    witnesses = jsonl(a.witnesses) if a.witnesses and Path(a.witnesses).exists() else []
+    candidates = inputs.jsonl(prep / "candidates.jsonl", "candidates")
+    witnesses = inputs.jsonl(a.witnesses, "witnesses") if a.witnesses and Path(a.witnesses).exists() else []
     verdicts, counts = witnessed(candidates, witnesses, meta["prepared_sha256"])
-    owners = jsonl(prep / "owners.jsonl")
+    owners = inputs.jsonl(prep / "owners.jsonl", "owners")
     total = len(owners)
     credited, ceiling, stops = set(), set(), set()
     qualifying = []
@@ -579,7 +685,7 @@ def report(a):
     A = len(credited)
     excluded, classes, excl_sha = (set(), Counter(), None)
     if a.excluded_unreconciled:
-        excluded, classes, excl_sha = load_exclusions(a.excluded_unreconciled, owners)
+        excluded, classes, excl_sha = load_exclusions(a.excluded_unreconciled, owners, inputs)
     unreconciled = {(o["corpus"], o["file"], o["owner"]) for o in owners if o["status"] == "unreconciled"}
     uncovered = len(unreconciled - excluded)
     reconciled = total - len(excluded)
@@ -598,9 +704,32 @@ def report(a):
               f"exclusion file sha256 {excl_sha}")
         print(f"A={A} of {total} ({100 * A / total:.1f}%); A={A_reconciled} of {reconciled} "
               f"({100 * A_reconciled / reconciled:.1f}%) credited owners outside the exclusion")
-    residual_owners = {(r["corpus"], r["file"], r["owner"]) for r in jsonl(prep / "residuals.jsonl")}
-    stray_residuals = len(residual_owners - excluded)
-    clean = meta["residual_owners"] == 0 or (bool(excluded) and not uncovered and not stray_residuals and not (
+    residual_rows = inputs.jsonl(prep / "residuals.jsonl", "residuals")
+    if len(owners) != meta["frame_owners"] or digest(json.dumps(sorted(
+            (o["corpus"], o["file"], o["owner"], o["lang"]) for o in owners)).encode()) != meta["frame_sha256"]:
+        raise ValueError("owners.jsonl does not match the frame recorded in prepared.json")
+    residual_owners = {(r["corpus"], r["file"], r["owner"]) for r in residual_rows}
+    outside = set()
+    if len(residual_owners) != meta["residual_owners"]:
+        raise ValueError("residuals.jsonl does not match the residual owner count of prepared.json")
+    if a.outside_frame_reconciliation:
+        res_sha = inputs.sha(prep / "residuals.jsonl")
+        if a.residuals_sha256 != res_sha:
+            raise ValueError(f"residuals.jsonl sha256 {res_sha} is not the pinned --residuals-sha256 "
+                             f"{a.residuals_sha256}")
+        frame = {(o["corpus"], o["file"], o["owner"]) for o in owners}
+        outside, g_rows, g_owners, out_sha, kinds = load_outside_frame(a.outside_frame_reconciliation, frame,
+                                                                       residual_rows, inputs)
+        by_corpus = Counter(k[0] for k in outside)
+        print(f"outside the frame: {len(outside)} residual owners ({', '.join(f'{c} {n}' for c, n in sorted(by_corpus.items()))}), "
+              f"{sum(g_rows.values())} residual rows ({kinds['pair']} pair rows, {kinds['raw']} raw-count rows); "
+              f"not in the frame of {total} owners, not in any denominator; ruled out of the I2 decision "
+              f"as a second exclusion class")
+        for g in sorted(g_rows):
+            print(f"  group {g}: {g_rows[g]} rows in {g_owners[g]} owners")
+        print(f"outside-frame reconciliation file sha256 {out_sha}; residuals.jsonl sha256 {res_sha} (pinned)")
+    stray_residuals = len(residual_owners - excluded - outside)
+    clean = meta["residual_owners"] == 0 or ((bool(excluded) or bool(outside)) and not uncovered and not stray_residuals and not (
         {o["status"] for o in owners} - {"ok", "unreconciled"}))
     print(f"reconciliation: {meta['residual_owners']} residual owners; run valid: {meta['valid']}")
     for row in meta["categories"]:
@@ -626,7 +755,7 @@ def report(a):
         reasons.append(f"no flood evidence for full-loader corpora {', '.join(lacking)}")
     surv_path = prep / "survivors.jsonl"
     if surv_path.exists():
-        surv_bytes = surv_path.read_bytes()  # one read: the bytes hashed are the bytes parsed
+        surv_bytes = inputs.load(surv_path, "survivors")
         if digest(surv_bytes) != meta.get("survivors_sha256"):
             raise ValueError("survivors.jsonl does not match prepared.json")
         survivors = precision.rows_of(surv_bytes)
@@ -636,8 +765,10 @@ def report(a):
     lines = {}
     for name, rows, path in (("a-credit", candidates, a.precision),
                              ("all-survivors", survivors or [], a.precision_all_survivors)):
-        lines[name] = population_line(name, rows, path, meta, candidates, survivors)
+        lines[name] = population_line(name, rows, path, meta, candidates, survivors, inputs)
         print(lines[name][0])
+    print("inputs (each read once; sha256 of the bytes parsed):")
+    print("\n".join(inputs.table()))
     unapproved = not a.approved_population
     if verdict == "PASS":
         reasons += [] if clean else [
@@ -659,6 +790,14 @@ def report(a):
     return 2 if verdict == "INVALID" else 4 if reasons or unapproved else {"PASS": 0, "STOP": 1}[verdict]
 
 
+def sha256_arg(value):
+    """A digest argument: exactly 64 lowercase hex characters, refused (argparse exit 2) before anything is
+    printed; the value is never echoed."""
+    if not re.fullmatch(r"[0-9a-f]{64}", value):
+        raise argparse.ArgumentTypeError("not exactly 64 lowercase hex characters")
+    return value
+
+
 def main(argv=None, frozen=FROZEN):
     """`frozen` is the production frame; only a test passes another (or None) to `prepare`."""
     cli = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -676,6 +815,10 @@ def main(argv=None, frozen=FROZEN):
     r.add_argument("--precision-all-survivors", help="all-survivors population receipt")
     r.add_argument("--excluded-unreconciled", help="JSON list of the unreconciled owners the owner ruled out of "
                    "the denominator (corpus, file, owner, cls); it must cover every unreconciled owner")
+    r.add_argument("--outside-frame-reconciliation", help="JSON list reconciling every residual row of the residual "
+                   "owners that are not in the frame (second exclusion class); every such owner must be covered")
+    r.add_argument("--residuals-sha256", type=sha256_arg, help="required with --outside-frame-reconciliation: the sha256 of "
+                   "residuals.jsonl the reconciliation was made against (the report refuses any other bytes)")
     r.add_argument("--approved-population", choices=sorted(precision.POPULATIONS),
                    help="the owner-approved precision population; without it I2 stays BLOCKED")
     r.set_defaults(fn=report)
