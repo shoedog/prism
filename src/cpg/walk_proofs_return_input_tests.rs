@@ -7,7 +7,6 @@
 //! Each Exclude row is one change away from a control that stays admitted.
 
 use petgraph::graph::NodeIndex;
-use petgraph::visit::EdgeRef;
 
 use super::walk_proofs::{prove_return_input, Verdict};
 use super::walk_proofs_dispatch_tests::Case;
@@ -40,21 +39,7 @@ fn verdict(
 ) -> Verdict {
     let start = at(src, needle, delta);
     let from = var_span(&case.cpg, file, (start, start + len), Use);
-    prove_return_input(
-        &case.cpg,
-        &case.view(),
-        from,
-        return_node(&case.cpg, file),
-        parent_of(&case.cpg, from),
-    )
-}
-
-/// The node that feeds `from` by data flow: what the walk's parent entry is for a Use.
-fn parent_of(cpg: &CodePropertyGraph, from: NodeIndex) -> Option<NodeIndex> {
-    cpg.graph
-        .edges_directed(from, petgraph::Direction::Incoming)
-        .find(|edge| edge.weight().is_data_flow())
-        .map(|edge| edge.source())
+    prove_return_input(&case.cpg, &case.view(), from, return_node(&case.cpg, file))
 }
 
 fn assert_verdict(name: &str, got: Verdict, family: Option<&str>) {
@@ -282,9 +267,15 @@ fn go_booleans_package_qualifier_struct_key_and_callee_are_excluded() {
                 "callee path",
                 call,
                 spans("strings.Trim", 0, 17),
-                Some("callee_path"),
+                Some("package_function_path"),
             ),
             ("argument of the callee", call, spans("(v)", 1, 1), None),
+            (
+                "receiver object path stays Unknown",
+                "Form{Name: v.Fold()}",
+                spans("v.Fold", 0, 6),
+                None,
+            ),
         ],
     );
 }
@@ -414,17 +405,17 @@ fn a_pair_that_is_not_a_use_in_its_own_return_is_unknown() {
         .unwrap();
     // A Use of `h` against the return of `f`: outside its component.
     assert!(matches!(
-        prove_return_input(cpg, &case.view(), from, first_return, None),
+        prove_return_input(cpg, &case.view(), from, first_return),
         Verdict::Unknown("use_outside_component")
     ));
     // A Def is no Use, and a Use is no return.
     let def = var_span(cpg, "a.js", (at(src, "v, c", 0), at(src, "v, c", 1)), Def);
     assert!(matches!(
-        prove_return_input(cpg, &case.view(), def, first_return, None),
+        prove_return_input(cpg, &case.view(), def, first_return),
         Verdict::Unknown("not_use_to_return")
     ));
     assert!(matches!(
-        prove_return_input(cpg, &case.view(), from, from, None),
+        prove_return_input(cpg, &case.view(), from, from),
         Verdict::Unknown("not_use_to_return")
     ));
 }
@@ -445,7 +436,7 @@ fn a_return_node_the_file_does_not_hold_is_unknown() {
     let start = at(&src, "v ===", 0);
     let from = var_span(&case.cpg, "a.js", (start, start + 1), Use);
     assert!(matches!(
-        prove_return_input(&case.cpg, &case.view(), from, forged, None),
+        prove_return_input(&case.cpg, &case.view(), from, forged),
         Verdict::Unknown("no_return_component")
     ));
 }
