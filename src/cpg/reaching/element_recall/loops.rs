@@ -25,6 +25,9 @@ fn items(n: Node) -> Items {
             _ => break,
         }
     }
+    if n.kind() == "string" && kids(n).iter().any(|c| c.kind() == "string_content") {
+        super::notes::note("string loop");
+    }
     if !matches!(n.kind(), "list" | "tuple" | "set" | "dictionary") {
         return Items::Unknown;
     }
@@ -35,6 +38,10 @@ fn items(n: Node) -> Items {
         (_, true) => Items::Unknown,
         _ => Items::NonEmpty,
     }
+}
+
+fn holds_call(n: Node) -> bool {
+    n.kind() == "call" || kids(n).into_iter().any(holds_call)
 }
 
 impl<'a> Walk<'a> {
@@ -90,6 +97,9 @@ impl<'a> Walk<'a> {
         }
         if held == Items::Empty {
             return out;
+        }
+        if holds_call(left) {
+            super::notes::note("loop target");
         }
         if self.tr.kills_target(left, self.src) {
             self.killed.set(true);
