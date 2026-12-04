@@ -247,6 +247,13 @@ pub(crate) fn flask_facts<'a>(
         if !accepted_call(file, &options, method, decorator) {
             continue;
         }
+        // Every registration-shaped call is a candidate, withheld or not: what its receiver,
+        // callback or child names is a subject an import refusal may be reported for.
+        bindings.note_candidate(file, object, context);
+        capture_registration_argument(file, &options, method, |node| {
+            bindings.note_candidate(file, node, context);
+            PythonValue::Module
+        });
         let deferred = if method == "add_url_rule" {
             record_once_owner(bindings, file, scope, object)
                 .filter(|owner| active(python_scope(*owner)))

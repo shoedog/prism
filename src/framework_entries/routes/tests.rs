@@ -2,6 +2,7 @@ use super::*;
 use serde_json::json;
 
 mod composition;
+mod diagnostics;
 mod flask;
 mod listing_b;
 mod table;
