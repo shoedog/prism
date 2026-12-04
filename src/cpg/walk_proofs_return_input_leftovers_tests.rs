@@ -270,3 +270,22 @@ fn python_comprehension_with_a_tuple_or_subscript_target_is_unknown() {
         assert_none_cut(name, Language::Python, "py", PY, expr);
     }
 }
+
+// ---- review round 2: a decorated Python function is keyed by its decorator's line ----------
+
+const PY_DECORATED: &str = "DECORATOR\ndef f(v):\n    w = v\n    return w + \"!\"\n\ndef main():\n    r = f(\"a\")\n    sink(r)\n";
+
+/// Fails on 36fe7ef25: the producer keys a decorated function by the decorator line, the new
+/// identity check read only the `def` line, so the real node was refused at the depth-zero gate.
+#[test]
+fn a_real_decorated_python_return_keeps_the_depth_zero_hop() {
+    let src = PY_DECORATED.replace("DECORATOR", "@deco");
+    assert!(reached(Language::Python, "py", &src, ("w = v", 1)));
+}
+
+/// Control (passes on 36fe7ef25): the same function without a decorator.
+#[test]
+fn a_real_undecorated_python_return_keeps_the_depth_zero_hop() {
+    let src = PY_DECORATED.replace("DECORATOR\n", "");
+    assert!(reached(Language::Python, "py", &src, ("w = v", 1)));
+}
