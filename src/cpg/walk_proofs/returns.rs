@@ -3,7 +3,7 @@
 
 use tree_sitter::Node;
 
-use super::syntax::{at, owned_by, owner};
+use super::syntax::{at, owner};
 use crate::ast::ParsedFile;
 use crate::cpg::CpgNode;
 
@@ -26,7 +26,6 @@ pub(super) fn return_component<'a>(
         child_slot,
         start_byte,
         end_byte,
-        file,
         function: name,
         function_start_line,
         ..
@@ -36,12 +35,15 @@ pub(super) fn return_component<'a>(
     };
     let value = at(parsed, (*start_byte, *end_byte))?;
     let function = owner(value.parent())?;
-    owned_by(
-        parsed,
-        Some(function),
-        &(file.clone(), name.clone(), *function_start_line),
-    )
-    .then_some(())?;
+    // The producer's own function key (`callee_returns`): the function node's start line and name.
+    if parsed.node_line_range(&function).0 != *function_start_line
+        || !parsed
+            .language
+            .function_name(&function)
+            .is_some_and(|found| parsed.node_text(&found) == name)
+    {
+        return None;
+    }
     parsed
         .return_value_nodes(&function)
         .iter()
