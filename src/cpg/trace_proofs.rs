@@ -40,7 +40,8 @@
 //! rule on, a crossing whose endpoint files the walk's view does not hold (a graph-only entry)
 //! is refused `no_matching_site`; local flow is untouched.
 //! `PRISM_TAINT_WALK_PROOFS_COMPARE=1` is observational: it never changes the walk, and prints
-//! for every crossing the base gate admitted one stderr line per implemented rule,
+//! for every crossing the base gate admitted one stderr line per compared rule (rules `i` to `v`;
+//! `return_input` has no compare mode, so with the real switch unset the lines are main's),
 //! `taint-walk-proof-compare rule=<r> relation=<R> from=<key> to=<key> root=<key>
 //! verdict=proved|refused|unknown|unsupported reason=<r> family=<f>` (keys as the crossing
 //! ledger prints them). A ReturnFlow crossing prints `relation=ReturnFlow verdict=unsupported
@@ -142,7 +143,10 @@ impl Rule {
 
     /// Whether the walk computes this rule's proof itself (`PRISM_TAINT_WALK_PROOFS_REAL`).
     fn implemented(self) -> bool {
-        matches!(self, Rule::I | Rule::Ii | Rule::Iii | Rule::Iv | Rule::V)
+        matches!(
+            self,
+            Rule::I | Rule::Ii | Rule::Iii | Rule::Iv | Rule::V | Rule::ReturnInput
+        )
     }
 
     pub(super) fn name(self) -> &'static str {
@@ -555,9 +559,10 @@ impl WalkProofs {
                 {
                     return Some(rule.reason());
                 }
-            } else if self.real.rules.contains(&rule) && crossing {
-                // A crossing no parsed file can vouch for is refused, whatever the rule.
-                if ctx.evidence(cpg, from, to).is_none() {
+            } else if self.real.rules.contains(&rule) && (crossing || rule == Rule::ReturnInput) {
+                // A crossing no parsed file can vouch for is refused, whatever the rule. A
+                // return hop is no crossing: with no file the proof is just Unknown.
+                if crossing && rule != Rule::ReturnInput && ctx.evidence(cpg, from, to).is_none() {
                     return Some(LossReason::NoMatchingSite);
                 }
                 if rule.relation() != relation {
@@ -568,7 +573,11 @@ impl WalkProofs {
                     Verdict::VersionProved(_) => {}
                     Verdict::Refused(reason, _) => return Some(reason),
                     Verdict::Unknown(_) if self.real.unknown => {
-                        return Some(LossReason::NoMatchingSite)
+                        return Some(if rule == Rule::ReturnInput {
+                            rule.reason()
+                        } else {
+                            LossReason::NoMatchingSite
+                        })
                     }
                     Verdict::Unknown(_) => {}
                 }
@@ -577,7 +586,8 @@ impl WalkProofs {
         None
     }
 
-    /// One stderr line per implemented rule for an accepted return crossing. The walk has no
+    /// One stderr line per compared rule (every implemented rule but `return_input`, which has no
+    /// compare mode) for an accepted return crossing. The walk has no
     /// proof for the return relation yet (it needs relation-aware records), so the verdict is
     /// an explicit `unsupported`, never a silent gap in the table.
     fn print_compare_return(
@@ -590,7 +600,10 @@ impl WalkProofs {
             cpg.trace_key(to),
             cpg.trace_key(root)
         );
-        for rule in Rule::ALL.into_iter().filter(|rule| rule.implemented()) {
+        for rule in Rule::ALL
+            .into_iter()
+            .filter(|rule| rule.implemented() && *rule != Rule::ReturnInput)
+        {
             let _ = writeln!(
                 std::io::stderr().lock(),
                 "{COMPARE_LINE}rule={} relation=ReturnFlow {keys} verdict=unsupported reason=- family=return_proofs_pending",
@@ -599,7 +612,8 @@ impl WalkProofs {
         }
     }
 
-    /// One stderr line per implemented rule: its verdict for a crossing the base gate admitted.
+    /// One stderr line per compared rule (every implemented rule but `return_input`, which has no
+    /// compare mode): its verdict for a crossing the base gate admitted.
     fn print_compare(
         &self,
         cpg: &CodePropertyGraph,
@@ -612,7 +626,10 @@ impl WalkProofs {
             cpg.trace_key(to),
             cpg.trace_key(root)
         );
-        for rule in Rule::ALL.into_iter().filter(|rule| rule.implemented()) {
+        for rule in Rule::ALL
+            .into_iter()
+            .filter(|rule| rule.implemented() && *rule != Rule::ReturnInput)
+        {
             let verdict = walk_proofs::prove_for_root(
                 rule,
                 cpg,
@@ -643,9 +660,24 @@ impl CodePropertyGraph {
         relation: Relation,
     ) -> Option<super::BoundaryKind> {
         with_proofs(|proofs| {
-            proofs.filter(|proofs| !proofs.real.rules.is_empty())?;
+            // `return_input` alone has no self-call fence: that is rule (i)'s business.
+            proofs.filter(|proofs| {
+                proofs
+                    .real
+                    .rules
+                    .iter()
+                    .any(|rule| *rule != Rule::ReturnInput)
+            })?;
             self.is_recursive_use_binding(from, to, relation)
                 .then_some(super::BoundaryKind::SelfFunctionParam)
+        })
+    }
+
+    /// Whether the depth-zero CFG test maps a `ReturnValue` target to its return line: only
+    /// with `return_input` real.
+    pub(super) fn walk_proof_maps_return_values(&self) -> bool {
+        with_proofs(|proofs| {
+            proofs.is_some_and(|proofs| proofs.real.rules.contains(&Rule::ReturnInput))
         })
     }
 

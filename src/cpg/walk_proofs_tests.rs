@@ -226,6 +226,42 @@ fn both_clients_pass_ast_site_view() {
     }
 }
 
+/// The `(rule, relation)` pairs the compare lines of `stderr` name.
+fn compare_pairs(stderr: &str) -> BTreeSet<(String, String)> {
+    let word = |line: &str, key: &str| {
+        line.split_whitespace()
+            .find_map(|part| part.strip_prefix(key))
+            .unwrap()
+            .to_owned()
+    };
+    stderr
+        .lines()
+        .filter(|line| line.starts_with("taint-walk-proof-compare "))
+        .map(|line| (word(line, "rule="), word(line, "relation=")))
+        .collect()
+}
+
+#[test]
+fn compare_mode_covers_exactly_rules_i_to_v_whatever_real_rule_is_on() {
+    // Compare mode does not cover `return_input`: with the real switch unset the lines are
+    // main's, rules i..v for both crossing relations, and no `rule=return_input` line.
+    let expected: BTreeSet<(String, String)> = ["i", "ii", "iii", "iv", "v"]
+        .into_iter()
+        .flat_map(|rule| {
+            ["CallDescent", "ReturnFlow"].map(|relation| (rule.to_owned(), relation.to_owned()))
+        })
+        .collect();
+    for env in [
+        vec![(COMPARE, "1")],
+        vec![(COMPARE, "1"), (REAL, "return_input")],
+        vec![(COMPARE, "1"), (REAL, "i,ii")],
+    ] {
+        let (_, stderr) = succeeded(child("clients", &env));
+        assert!(!stderr.contains("rule=return_input"), "{env:?}\n{stderr}");
+        assert_eq!(compare_pairs(&stderr), expected, "{env:?}\n{stderr}");
+    }
+}
+
 #[test]
 fn graph_only_refuses_both_crossing_directions_and_keeps_local_flow() {
     succeeded(child("graph-only", &[(REAL, "i")]));
@@ -301,7 +337,6 @@ fn l04_compare_reports_ii_ambiguity_without_changing_the_walk() {
 fn unsupported_and_overlapping_real_rules_panic_by_name() {
     for (list, rule) in [
         ("return_flow", "return_flow"),
-        ("return_input+unknown", "return_input"),
         ("all", "return_flow"),
         ("all+unknown", "return_flow"),
     ] {
