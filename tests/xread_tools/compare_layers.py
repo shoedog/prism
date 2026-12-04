@@ -113,6 +113,20 @@ def comparison_authority():
     return authority()
 
 
+def fixture_replay_authority(sample, fixture):
+    # These are the independently held attempt-02 reader index and complete
+    # S4b change proofs. verified_lane checks their actual bytes and each lane.
+    if fixture and sample == '499a77c05d9eac1a7f562ecc4cc5003d889eafcc125a70c01a4d45b5e3981ddc':
+        import os
+        require(os.environ.get('XREAD_READER_SHA256') ==
+                '0f3f51df3ae7501c54b2e702c286660b791d73dfd57594f2268757c023c3ca00' and
+                os.environ.get('XREAD_STRICT_PROOFS_SHA256') ==
+                '4ba95603e79d998515835da0ed46cc920b13ace655ccb3961ee17dfb64e103b4',
+                'wrong historical S4b replay custody')
+        return '3fa263d1d7ebdd360e94010a01da75b8938c6f005585c1707dec9b3e911e7f82'
+    return comparison_authority()
+
+
 def compare(base,candidate,arm,certificates,attributions,fixture=False,*,active_sample=None,sensitivity_control=False,out=None):
     """With no output directory, return only the summary of a canonical ledger.json."""
     inputs = (base, candidate, arm, certificates, attributions)
@@ -132,11 +146,11 @@ def compare_records(base,candidate,arm,certificates,attributions,fixture=False,*
         for observation in (base, candidate, arm):
             check_inventory(observation['files'], base['identity']['lane'], active_sample)
     return compare_verified_records(base, candidate, arm, certificates, attributions, fixture,
-                                    disclosed_ids=disclosed_ids, bind_inventory=bool(certificates['ledger']) or active_sample is not None,
+                                    active_sample=active_sample, disclosed_ids=disclosed_ids, bind_inventory=bool(certificates['ledger']) or active_sample is not None,
                                     sensitivity_control=sensitivity_control, emit=emit)
 
 
-def compare_verified_records(base,candidate,arm,certificates,attributions,fixture,*,disclosed_ids,bind_inventory,sensitivity_control,emit):
+def compare_verified_records(base,candidate,arm,certificates,attributions,fixture,*,disclosed_ids,bind_inventory,sensitivity_control,emit,active_sample=None):
     require(sensitivity_control or not certificates.get('control_only'),'control-only evidence cannot authorize production acceptance')
     require(base['identity']==candidate['identity']==arm['identity'],'mode/frame/driver/scope mismatch')
     require(base['identity']['scope'] in (('l2-fixture',) if fixture else ('whole-repository','whole-family','forced-selection')),'per-file run is not whole-repo transport')
@@ -160,7 +174,7 @@ def compare_verified_records(base,candidate,arm,certificates,attributions,fixtur
     if bind_inventory:
         bind_base(list(certs.values()),[f for f in base['files'] if f['owners'] is not None])
     if certs:
-        policy_version=comparison_authority();l1=l1_evidence()
+        policy_version=fixture_replay_authority(active_sample, fixture);l1=l1_evidence()
     # Normalize contribution metadata, retaining each duplicate via Counter.
     def span(s): return {k:s[k] for k in ('start','end','line','path')}
     expected={k:multiset(map(span,o['spans'])) for k,o in b.items()}

@@ -44,12 +44,17 @@ if [[ "${1:-}" == campaign ]]; then
             [[ ! -f "$file" ]] || cp -p "$file" "$durable/"
         done
         cp -Rp "$R/logs" "$durable/"
-        for file in "$R"/{l2,l3-*}/ledger.json; do
-            [[ ! -f "$file" ]] || cp -p "$file" "$durable/$(basename "$(dirname "$file")")-ledger.json"
+        local lane failed=0
+        [[ ! -f "$R/l2/ledger.json" ]] || cp -p "$R/l2/ledger.json" "$durable/l2-ledger.json"
+        for lane in "${lanes[@]}"; do
+            cp -p "$R/l3-$lane/summary.json" "$durable/$lane-summary.json" || failed=1
+            cp -p "$R/replays/$lane/ledger.json" "$durable/$lane-ledger.json" || failed=1
+            cp -p "$R/l3-$lane/$lane/ledger-equality.json" "$durable/$lane-equality.json" || failed=1
         done
         for file in "$R"/{sample-lock,certificates-all}.json; do
             [[ ! -f "$file" ]] || shasum -a 256 "$file" >> "$durable/large-files.sha256"
         done
+        return "$failed"
     }
     trap archive_receipts EXIT
     for s in fmt compiler red build-base build drivers positions adapter alias-base alias-candidate alias prune-inventory prune hybrid-base hybrid-candidate lib ast lang_java lang_cpp lang_c navigation integration prism-review prism-mcp consumers parity supplemental capture-fixtures; do stage "$s"; done
@@ -122,7 +127,7 @@ red)
     git -C "$B" archive "$revision" | tar -x -C "$redtree"
     overlay=(src/ast/def_sites/{evaluation_tests,evaluation_type_tests}.rs
         tests/ast/xread_positions_test.rs tests/ast/xread_s4b_test.rs
-        tests/fixtures/dfg_xread/policy.json "$T"/s4b/{additions.json,controls.json,retain-regions.json,policy-witnesses.json,operands.c,operands.cpp,spellings.c,vla_bounds.c})
+        tests/fixtures/dfg_xread/policy.json "$T"/s4b/{additions.json,controls.json,retain-regions.json,policy-witnesses.json,lookup_scope.c,operands.c,operands.cpp,spellings.c,vla_bounds.c})
     shasum -a 256 "${overlay[@]}" > "$R/test-overlay.sha256"
     tar -cf - "${overlay[@]}" | tar -xf - -C "$redtree"
     (cd "$redtree" && shasum -a 256 -c "$R/test-overlay.sha256")
@@ -155,6 +160,7 @@ drivers)
     ;;
 adapter)
     run cargo test "${testargs[@]}" --lib xread_s4a_context -- --test-threads=1
+    run cargo test "${testargs[@]}" --lib xread_s4b_r1_ -- --test-threads=1
     run cargo test "${testargs[@]}" --lib xread_s4b_context -- --test-threads=1
     run cargo test "${testargs[@]}" --lib xread_s4b_vla_ -- --test-threads=1
     run cargo test "${testargs[@]}" --test ast xread_s4b -- --nocapture --test-threads=1 > "$R/candidate-witnesses.txt" 2>&1

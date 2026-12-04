@@ -293,6 +293,9 @@ def l2(args):
         previous_edges = read(REFERENCE)['fixture_edges']
         if product_slice == 'S4b':
             from s4b_samples import REFERENCE as prior_campaign
+            prior_route = staging('S4a')
+            prior_rows = check_rows(lines(fixture_root() / 'rows.jsonl'),
+                load_effects(fixture_root(), completed=prior_route['completed']), published=True)
             changed = read(prior_campaign)['removals']
             previous_edges = {k:v for k,v in previous_edges.items() if k not in changed}
     historical = {}
@@ -314,13 +317,11 @@ def l2(args):
             else:
                 # S4a changed this fixture. Check its admitted edge obligations on
                 # the actual S4a base before evaluating any S4b transition.
-                prior_route = staging('S4a')
-                for row in edge_rows:
+                for row in prior_rows:
                     if row['lang']+'/'+row['case'] != case:
                         continue
                     main = prior_route['rows'][row['id']] == 'main'
-                    # A newly projected EFFECT still owes its historical label on this base.
-                    if (row['tag'] != 'EFFECT' or main) and not rows.advisory(row, main):
+                    if not rows.advisory(row, main):
                         source = (fixture_root()/(case+'.'+rows.EXT[row['lang']])).read_text()
                         errors.extend([row['id'], msg] for msg in rows.verify(row, base_edges, source, main))
             if rel.parts[0]=='java':

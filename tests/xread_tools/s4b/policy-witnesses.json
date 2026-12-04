@@ -64,6 +64,36 @@
       "text": "o",
       "key": "UNKNOWN|typeof-evidence",
       "decision": "undecided"
+    },
+    {
+      "source": "void f(int n,int p){typeof_unqual(p++) result;}",
+      "lang": "c",
+      "dialect": "c23",
+      "start": 34,
+      "end": 35,
+      "text": "p",
+      "key": "UNEVAL|uneval-operand|typeof:WRITE",
+      "decision": "must-not-define"
+    },
+    {
+      "source": "void f(int n,int (*p)[n]){typeof_unqual(*p++) result;}",
+      "lang": "c",
+      "dialect": "c23",
+      "start": 41,
+      "end": 42,
+      "text": "p",
+      "key": "WRITE|evaluation-context|type-dependent",
+      "decision": "keep-as-today"
+    },
+    {
+      "source": "int typeof_unqual(int);void f(int p){typeof_unqual(p++);}",
+      "lang": "c",
+      "dialect": "c17",
+      "start": 51,
+      "end": 52,
+      "text": "p",
+      "key": "WRITE|update-nested-expr|form=plain-update:other",
+      "decision": "keep-as-today"
     }
   ]
 }

@@ -133,6 +133,10 @@ fn xread_s4b_additions() {
                                 r.span.end_byte,
                                 r.span.path.to_string(),
                                 r.span.line,
+                                r.baseline_id.emitter,
+                                r.baseline_id.capture,
+                                r.baseline_id.discovery,
+                                r.baseline_id.emission,
                             )
                         })
                         .collect();

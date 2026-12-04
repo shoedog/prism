@@ -88,11 +88,45 @@ def modification(typ):
     return 'unknown'
 
 
-def recover_hidden(src, path, chunks, occs, defines=(), window=None):
+def deferred_edge(stack):
+    parent, child = stack[-2:]
+    kind = parent.get('kind')
+    if method_body_boundary(stack, len(stack)-2):
+        return True
+    if kind in ('FieldDecl', 'ParmVarDecl') and parent.get('hasInClassInitializer', parent.get('init')):
+        return True
+    if kind != 'LambdaExpr' or child.get('kind') not in ('CompoundStmt', 'CoroutineBodyStmt'):
+        return False
+    # Only a direct, ordinary invocation shares the outer evaluation context.
+    current = parent
+    for ancestor in reversed(stack[:-2]):
+        if ancestor.get('kind') in ('ParenExpr','MaterializeTemporaryExpr','ImplicitCastExpr','ExprWithCleanups'):
+            current = ancestor
+            continue
+        args = ancestor.get('inner', [])
+        if ancestor.get('kind') != 'CXXOperatorCallExpr' or len(args) < 2 or args[1] is not current:
+            return True
+        def call_operator(n):
+            if n.get('kind') == 'CXXMethodDecl' and n.get('name') == 'operator()':
+                yield n
+            elif n.get('kind') in ('CXXRecordDecl','FunctionTemplateDecl'):
+                for member in ast_children(n):
+                    if member.get('kind') in ('CXXMethodDecl','FunctionTemplateDecl'):
+                        yield from call_operator(member)
+        def refers_to_call(n):
+            return ((n.get('referencedDecl') or {}).get('name') == 'operator()'
+                    or any(refers_to_call(c) for c in ast_children(n)))
+        closure = next((c for c in ast_children(parent) if c.get('kind') == 'CXXRecordDecl'), {})
+        return (not refers_to_call(args[0]) or any(p.get('explicitObjectParameter')
+                for method in call_operator(closure) for p in ast_children(method)))
+    return True
+
+
+def recover_hidden(src, path, chunks, occs, defines=(), window=None, dialect=None):
     """Classify omitted bounds/typeof/decltype with the ordinary AST classifier."""
     masked, pairs = delimiters(src)
     nodes, insertions, subscripts, lambdas, stacks = [], [], [], [], []
-    context = CClassifier(src, path)
+    context = CClassifier(src, path, dialect=dialect)
     context.run(chunks, defines)
 
     def visit(n, stack):
@@ -119,14 +153,28 @@ def recover_hidden(src, path, chunks, occs, defines=(), window=None):
 
     regions = []  # start, end, forced unevaluation or evaluated bound
     types = []
+    operator_starts = {}
     original_types = {}
+    ambiguous_calls = set()
     type_bounds = {}
     for m in re.finditer(rb'\b(typeof|__typeof__|typeof_unqual|decltype)\s*\(', masked):
         opening = m.end()-1
-        # An ordinary function named typeof in an older dialect is evaluated.
-        if opening in pairs and not any(start == m.start() and end == pairs[opening]+1
-                and n.get('kind') in ('CallExpr','CXXMemberCallExpr') for start,end,n in nodes):
-            types.append((opening+1, pairs[opening], m.group(1).decode()))
+        if opening not in pairs:
+            continue
+        def ordinary_callee(n):
+            children = n.get('inner', [])
+            # For overloaded operator(), the object is the first implicit argument.
+            slots = children[:2] if n.get('kind') == 'CXXOperatorCallExpr' else children[:1]
+            return any(s is not None and t is not None and s <= m.start() < t
+                       for s,t in map(geometry, slots))
+        calls = [n for _,end,n in nodes if end == pairs[opening]+1 and
+                 n.get('kind') in ('CallExpr','CXXMemberCallExpr','CXXOperatorCallExpr') and ordinary_callee(n)]
+        if calls:
+            if getattr(chunks, 'clean', True) or not re.match(rb'\s*[a-zA-Z_]\w*\s*;', masked[pairs[opening]+1:]):
+                continue
+            ambiguous_calls.add((opening+1, pairs[opening]))
+        operator_starts[opening+1, pairs[opening]] = m.start()
+        types.append((opening+1, pairs[opening], m.group(1).decode()))
     for b, e, word in types:
         # Type operands with array bounds are handled below, one bound at a time.
         # An expression operand (including a statement expression) is recovered whole.
@@ -142,7 +190,13 @@ def recover_hidden(src, path, chunks, occs, defines=(), window=None):
                 if not (start <= b and e <= end):
                     continue
                 ty = owner.get('argType') or owner.get('type') or {}
-                if re.sub(r'\s+', '', ty.get('qualType','')) in spellings:
+                printed = re.sub(r'\s+', '', ty.get('qualType',''))
+                # Clang may simplify a written VLA bound in its type spelling.
+                # Bind a bare declarator by its source range in that case.
+                bare = (owner.get('kind') == 'VarDecl' and start == operator_starts[b,e]
+                        and re.fullmatch(rb'\s*'+re.escape(owner.get('name','').encode()), masked[e+1:end])
+                        and any(printed.startswith(name+'(') and printed.endswith(')') for name in names))
+                if printed in spellings or bare:
                     original_types[b,e] = modification(ty.get('desugaredQualType',''))
                     break
             if type_operand:
@@ -215,45 +269,72 @@ def recover_hidden(src, path, chunks, occs, defines=(), window=None):
             else:
                 prefix = b'\nvoid __xread_truth_probe(void) { (void)('
                 suffix = b'); }\n'
+        # Moving across a declaration can change the meaning of a copied name,
+        # even in a recursively recovered bound. Refuse that entire transfer.
+        lo, hi = sorted((insertion, b))
+        crossed = {n.get('name') for _,_,n in nodes if n.get('kind','').endswith('Decl')
+                   and (pos := loc_off(n.get('loc', {}))) is not None and lo <= pos < hi}
+        # A prototype/body transfer has no common statement scope. A crossed
+        # directive, block or completed declaration can import names without
+        # spelling them. Neither admits a type fact for copied tokens.
+        prefix_changes_scope = (re.search(rb'[{};\\]|\busing\b', masked[lo:hi]) or
+                                any(k == 'directive' for _,_,k in lex_ranges(src[lo:hi])))
+        unsafe_binding = not containers or prefix_changes_scope or any(name in crossed for _,_,name in leaves)
         clone = src[:insertion] + prefix + src[b:e] + suffix + src[insertion:]
         with tempfile.TemporaryDirectory(prefix='xread-hidden-') as temp:
             p = Path(temp)/Path(path).name
             p.write_bytes(clone)
-            cl = CClassifier(clone, str(p), recovering=True)
-            clone_chunks = clang_ast(str(p), defines)
+            cl = CClassifier(clone, str(p), recovering=True, dialect=dialect)
+            clone_chunks = clang_ast(str(p), defines, dialect)
             cl.run(clone_chunks, defines)
             cb = insertion+len(prefix)
             typeof_fact = bound_fact
             if uneval == 'typeof':
                 # Preserve the original type across earlier declarators in this
                 # statement. The copy only supplies omitted expression geometry.
-                clean, _ = delimiters(clone[cb:cb+e-b])
-                exact = cb+len(clean)-len(clean.lstrip()), cb+len(clean.rstrip())
-                def operand_type(n):
-                    if (geometry(n) == exact and 'valueCategory' in n and
-                            n.get('kind') != 'ImplicitCastExpr' and not n.get('containsErrors')):
-                        return (n.get('type') or {}).get('desugaredQualType', qt(n))
-                    return next((t for child in ast_children(n) if (t := operand_type(child))), None)
-                typ = next((t for n in clone_chunks if (t := operand_type(n))), '')
-                typeof_fact = original_types.get((b,e), modification(typ)) if complete_expression(
-                    clone_chunks, clone, cb, cb+e-b) else 'unknown'
+                typeof_fact = original_types.get((b,e), 'unknown')
+                clean_copy = complete_expression(clone_chunks, clone, cb, cb+e-b)
+                if not clean_copy or (b,e) in ambiguous_calls:
+                    typeof_fact = 'unknown'
+                elif ((b,e) not in original_types and containers and not unsafe_binding
+                      and getattr(chunks, 'clean', False)
+                      and not re.search(rb'[{};,#=\\]|\busing\b', masked[insertion:b])):
+                    # Some builtins omit their type arguments entirely in JSON.
+                    # A type-name at the original operand bytes distinguishes a
+                    # type-taking operator from a call. Only infer the hidden
+                    # type across a binding-equivalent prefix in this block.
+                    probe = Path(temp)/('type-use'+p.suffix)
+                    probe.write_bytes(src[:b] + b'int' + src[e:])
+                    if getattr(clang_ast(str(probe), defines, dialect), 'clean', False):
+                        clean, _ = delimiters(clone[cb:cb+e-b])
+                        exact = cb+len(clean)-len(clean.lstrip()), cb+len(clean.rstrip())
+                        def copied_types(n):
+                            if (geometry(n) == exact and 'valueCategory' in n and
+                                    n.get('kind') != 'ImplicitCastExpr' and not n.get('containsErrors')):
+                                yield modification((n.get('type') or {}).get('desugaredQualType', qt(n)))
+                            for child in ast_children(n):
+                                yield from copied_types(child)
+                        facts = {fact for chunk in clone_chunks for fact in copied_types(chunk)}
+                        if len(facts) == 1:
+                            typeof_fact = facts.pop()
                 if typeof_fact != 'fixed':
                     uneval = None
-            method_bodies = []
+            deferred_ranges = []
             def bodies(n, stack):
                 stack = stack + [n]
-                if len(stack) > 1 and method_body_boundary(stack, len(stack)-2):
+                if len(stack) > 1 and deferred_edge(stack):
                     s, t = geometry(n)
                     if s is not None and t is not None and cb <= s and t <= cb+e-b:
-                        method_bodies.append((s, t))
+                        deferred_ranges.append((s, t))
                 for child in ast_children(n):
-                    bodies(child, stack)
+                    if n.get('kind') != 'LambdaExpr' or child.get('kind') != 'CXXRecordDecl':
+                        bodies(child, stack)
             for chunk in clone_chunks:
                 bodies(chunk, [])
-            cl.occs = merge_hidden(cl.occs, recover_hidden(clone, str(p), clone_chunks, cl.occs, defines, (cb, cb+e-b)))
+            cl.occs = merge_hidden(cl.occs, recover_hidden(clone, str(p), clone_chunks, cl.occs, defines, (cb, cb+e-b), dialect))
             if getattr(clone_chunks, 'reduced_requires', False):
                 from truth_requires import recover_requirements
-                cl.occs = merge_hidden(cl.occs, recover_requirements(clone, str(p), clone_chunks, defines))
+                cl.occs = merge_hidden(cl.occs, recover_requirements(clone, str(p), clone_chunks, defines, dialect))
             # The ordinary classifier deliberately omits designators, function
             # declarations and closure-internal names. Do not turn these holes
             # back into variable occurrences merely because they were copied
@@ -270,8 +351,15 @@ def recover_hidden(src, path, chunks, occs, defines=(), window=None):
                         covered.add((b+s, b+t))
         for o in cl.occs:
             if cb <= o['start'] and o['end'] <= cb+e-b:
-                own_scope = any(s <= o['start'] and o['end'] <= t for s, t in method_bodies)
+                own_scope = any(s <= o['start'] and o['end'] <= t for s, t in deferred_ranges)
                 o = dict(o, start=b+o['start']-cb, end=b+o['end']-cb)
+                if unsafe_binding and (uneval == 'typeof' or typeof_fact or o.get('typeof_operand')
+                                       or b'typeof' in src[b:e]):
+                    o.update(label='UNKNOWN', role='typeof-evidence', basis='unresolved:copied-binding',
+                             typeof_operand='unknown')
+                    recovered.append(o)
+                    covered.add((o['start'], o['end']))
+                    continue
                 if typeof_fact and not own_scope:
                     o['typeof_operand'] = typeof_fact
                 if typeof_fact == 'unknown' and bound_fact is None and not own_scope and o['label'] not in ('NONVAR', 'UNEVAL'):

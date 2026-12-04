@@ -4,6 +4,7 @@ No Python clang package, guessed language mode, or Prism input is used. The
 library's bytes join truth authority; its version must match the locked driver.
 """
 import ctypes as C
+from contextlib import contextmanager
 from bisect import bisect_right
 import hashlib
 import os
@@ -18,6 +19,10 @@ class String(C.Structure):
 
 class Cursor(C.Structure):
     _fields_ = [('kind', C.c_uint), ('xdata', C.c_int), ('data', C.c_void_p * 3)]
+
+
+class Type(C.Structure):
+    _fields_ = [('kind', C.c_uint), ('data', C.c_void_p * 2)]
 
 
 class Location(C.Structure):
@@ -65,6 +70,8 @@ class Index:
             'getRangeStart': (Location, [Range]), 'getRangeEnd': (Location, [Range]),
             'getSpellingLocation': (None, [Location, C.POINTER(P), C.POINTER(U), C.POINTER(U), C.POINTER(U)]),
             'getTranslationUnitCursor': (Cursor, [P]), 'getCursorExtent': (Range, [Cursor]),
+            'getCursorType': (Type, [Cursor]), 'getCanonicalType': (Type, [Type]),
+            'getArrayElementType': (Type, [Type]),
             'getCursorLocation': (Location, [Cursor]), 'getCursorReferenced': (Cursor, [Cursor]),
             'getCursorKindSpelling': (String, [U]),
             'tokenize': (None, [P, Range, C.POINTER(C.POINTER(Token)), C.POINTER(U)]),
@@ -120,7 +127,8 @@ def ast_refusal(api, tu, cwd, reason):
     return BoundRefusal(reason, files)
 
 
-def annotated_tokens(path, tu_path, argv, cwd, compiler, source_size):
+@contextmanager
+def translation_unit(path, tu_path, argv, cwd, compiler):
     identity = library_identity()
     api = Index(identity)
     version = api.string(api.getClangVersion())
@@ -131,8 +139,7 @@ def annotated_tokens(path, tu_path, argv, cwd, compiler, source_size):
         raise BoundRefusal('unexpected locked AST invocation')
     args = ['-working-directory', str(cwd), *argv[1:-4]]
     index = api.createIndex(0, 0)
-    tu, tokens = None, C.POINTER(Token)()
-    count = C.c_uint()
+    tu = None
     try:
         encoded = (C.c_char_p * len(args))(*(s.encode() for s in args))
         tu = api.parseTranslationUnit(index, str(tu_path).encode(), encoded, len(args), None, 0, 1)
@@ -155,6 +162,14 @@ def annotated_tokens(path, tu_path, argv, cwd, compiler, source_size):
             finally: api.disposeDiagnostic(diagnostic)
         file = api.getFile(tu, str(path).encode())
         if not file: raise ast_refusal(api, tu, cwd, 'locked source absent from libclang TU')
+        yield api, tu, file, dict(identity, version=version, argv=args, translation_unit=str(tu_path))
+    finally:
+        if tu: api.disposeTranslationUnit(tu)
+        api.disposeIndex(index)
+
+
+def annotated_tokens(path, tu_path, argv, cwd, compiler, source_size):
+    with translation_unit(path, tu_path, argv, cwd, compiler) as (api, tu, file, proof):
         macros = []
         def visit(cursor, parent, data):
             # Detailed preprocessing records are immediate TU children. Do not
@@ -170,21 +185,62 @@ def annotated_tokens(path, tu_path, argv, cwd, compiler, source_size):
             macro_starts.append(a)
             macro_ends.append(max(b, macro_ends[-1] if macro_ends else b))
         extent = api.getRange(api.getLocationForOffset(tu, file, 0), api.getLocationForOffset(tu, file, source_size))
+        tokens = C.POINTER(Token)()
+        count = C.c_uint()
         api.tokenize(tu, extent, C.byref(tokens), C.byref(count))
-        cursors = (Cursor * count.value)()
-        api.annotateTokens(tu, tokens, count, cursors)
-        rows = []
-        for i in range(count.value):
-            a, b = api.span(api.getTokenExtent(tu, tokens[i]), file)
-            if a is None or b is None: continue
-            cursor = cursors[i]
-            macro_index = bisect_right(macro_starts, a) - 1
-            rows.append(dict(start=a, end=b, token_kind=api.getTokenKind(tokens[i]),
-                cursor_kind=api.kind(cursor), reference_kind=api.kind(api.getCursorReferenced(cursor)),
-                cursor_offset=api.point(api.getCursorLocation(cursor), file),
-                macro=macro_index >= 0 and a < macro_ends[macro_index]))
-        return rows, dict(identity, version=version, argv=args, translation_unit=str(tu_path))
-    finally:
-        if tokens: api.disposeTokens(tu, tokens, count)
-        if tu: api.disposeTranslationUnit(tu)
-        api.disposeIndex(index)
+        try:
+            cursors = (Cursor * count.value)()
+            api.annotateTokens(tu, tokens, count, cursors)
+            rows = []
+            for i in range(count.value):
+                a, b = api.span(api.getTokenExtent(tu, tokens[i]), file)
+                if a is None or b is None: continue
+                cursor = cursors[i]
+                macro_index = bisect_right(macro_starts, a) - 1
+                rows.append(dict(start=a, end=b, token_kind=api.getTokenKind(tokens[i]),
+                    cursor_kind=api.kind(cursor), reference_kind=api.kind(api.getCursorReferenced(cursor)),
+                    cursor_offset=api.point(api.getCursorLocation(cursor), file),
+                    macro=macro_index >= 0 and a < macro_ends[macro_index]))
+            return rows, proof
+        finally:
+            if tokens: api.disposeTokens(tu, tokens, count)
+
+def sizeof_types(nodes, path, tu_path, argv, cwd, compiler):
+    """Bind each JSON expression operand to the same UnaryExpr and child extents."""
+    from truth_clang import ast_children, loc_off
+
+    def span(node):
+        region = node.get('range', {})
+        return loc_off(region.get('begin', {})), loc_off(region.get('end', {}), True)
+
+    wanted = {}
+    def collect(n):
+        if n.get('kind') == 'UnaryExprOrTypeTraitExpr' and n.get('name') == 'sizeof' and not n.get('argType'):
+            children = n.get('inner', [])
+            if len(children) == 1:
+                target = span(n), span(children[0])
+                if all(None not in extent for extent in target):
+                    wanted.setdefault(target, []).append(n)
+        for child in ast_children(n):
+            collect(child)
+    for n in nodes:
+        collect(n)
+    if not wanted:
+        return
+    with translation_unit(path, tu_path, argv, cwd, compiler) as (api, tu, file, _):
+        found = {}
+        def visit(cursor, parent, _):
+            if parent.kind == 136:  # CXCursor_UnaryExpr, including sizeof
+                key = api.span(api.getCursorExtent(parent), file), api.span(api.getCursorExtent(cursor), file)
+                if key in wanted:
+                    ty = api.getCanonicalType(api.getCursorType(cursor))
+                    while ty.kind == 112:  # ConstantArray may have a variable-sized element
+                        ty = api.getCanonicalType(api.getArrayElementType(ty))
+                    if ty.kind not in (0, 1, 26, 114, 116):  # invalid, unexposed, dependent or incomplete
+                        found.setdefault(key, set()).add(ty.kind == 115)  # VariableArray
+            return 2  # CXChildVisit_Recurse
+        api.visitChildren(api.getTranslationUnitCursor(tu), api.visitor(visit), None)
+        for key, values in found.items():
+            if len(values) == 1:
+                for n in wanted[key]:
+                    n['runtime_size'] = next(iter(values))

@@ -43,7 +43,7 @@ def erase_requirements(src, regions):
     return bytes(clone)
 
 
-def dump_without_requirements(src, path, defines):
+def dump_without_requirements(src, path, defines, dialect=None):
     from truth_clang import clang_ast
     regions = requirements(src)
     if not regions:
@@ -51,10 +51,10 @@ def dump_without_requirements(src, path, defines):
     with tempfile.TemporaryDirectory(prefix='xread-requires-scope-') as temp:
         p = Path(temp)/Path(path).name
         p.write_bytes(erase_requirements(src, regions))
-        return clang_ast(str(p), defines)
+        return clang_ast(str(p), defines, dialect)
 
 
-def recover_requirements(src, path, chunks, defines=()):
+def recover_requirements(src, path, chunks, defines=(), dialect=None):
     from truth_clang import CClassifier, ast_children, clang_ast
     from truth_hidden import complete_expression, geometry
     regions = requirements(src)
@@ -85,10 +85,10 @@ def recover_requirements(src, path, chunks, defines=()):
             with tempfile.TemporaryDirectory(prefix='xread-requires-expression-') as temp:
                 p = Path(temp)/Path(path).name
                 p.write_bytes(clone)
-                ast = clang_ast(str(p), defines)
+                ast = clang_ast(str(p), defines, dialect)
                 if not complete_expression(ast, clone, cb, cb+e-b):
                     continue
-                cl = CClassifier(clone, str(p), recovering=True)
+                cl = CClassifier(clone, str(p), recovering=True, dialect=dialect)
                 cl.run(ast, defines)
                 # The ordinary walker skips the implicit closure class. Its
                 # call operator is nevertheless a real AST route to lambda

@@ -232,6 +232,46 @@ fn xread_s2_known_macro_and_evaluation_bundles_across_qualifiers() {
 }
 
 #[test]
+fn xread_s4b_r1_qualified_callee_and_shadowing_declaration() {
+    let long_callee = format!("ns{}::step", " ".repeat(16_384));
+    for (prefix, callee, fixed) in [
+        ("", "ns::step", true),
+        // Clang declares a pointer to a VLA here. The grammar sees a call to
+        // ns::T inside a subscript and assignment expression statement.
+        (
+            "int rows[2][n]; ns::T (*o)[n] = (decltype(o))(void *)rows;",
+            "ns::step",
+            false,
+        ),
+        ("", long_callee.as_str(), false),
+    ] {
+        let source = format!(
+            "namespace ns {{ typedef int T; int step(); }}
+             int f(int *o, int n) {{ {{ {prefix} int k = {callee}() + sizeof(*o++); return k; }} }}"
+        );
+        let start = source.find("o++").unwrap();
+        let exact = |s: &PathSpan| {
+            s.start_byte == start && s.end_byte == start + 1 && s.path.to_string() == "o"
+        };
+        compare_routes(&source, |route, old, new, observation| {
+            let baseline = old.iter().filter(|s| exact(s)).count();
+            assert!(baseline > 0, "{route:?} {source}");
+            let kept = new.iter().filter(|s| exact(s)).count();
+            let removed = observation
+                .removed
+                .iter()
+                .filter(|c| exact(&c.span) && c.rule_id == "fixed-evaluation")
+                .count();
+            assert_eq!(
+                (kept, removed),
+                if fixed { (0, baseline) } else { (baseline, 0) },
+                "{route:?} {source}"
+            );
+        });
+    }
+}
+
+#[test]
 fn xread_s2_local_method_and_capture_have_distinct_writes() {
     let src="int f(int o) { auto l = [k=o,&o]() { struct L { int g(int v) { int n = v; v = n; return v; } }; o = k; return o; }; return l(); }";
     compare(src, |old, new| {

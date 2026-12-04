@@ -35,32 +35,32 @@ from truth_clang import CClassifier, clang_ast
 from truth_hidden import merge_hidden, ordinary_brackets, recover_hidden
 from truth_lex import KEYWORDS, lex_kind, lex_ranges, lexical_token, tokens
 
-def label_c(path):
+def label_c(path, dialect=None):
     src = Path(path).read_bytes()
-    cl = CClassifier(src, path)
-    chunks = clang_ast(path)
+    cl = CClassifier(src, path, dialect=dialect)
+    chunks = clang_ast(path, dialect=dialect)
     brackets, nonbounds = ordinary_brackets(src, chunks)
     cl.run(chunks)
     ranges = lex_ranges(src)
     occs = dedupe(cl.occs, ranges)
-    occs = dedupe(merge_hidden(occs, recover_hidden(src, path, chunks, occs)), ranges)
+    occs = dedupe(merge_hidden(occs, recover_hidden(src, path, chunks, occs, dialect=dialect)), ranges)
     if getattr(chunks, 'reduced_requires', False):
         from truth_requires import recover_requirements
-        occs = dedupe(merge_hidden(occs, recover_requirements(src, path, chunks)), ranges)
+        occs = dedupe(merge_hidden(occs, recover_requirements(src, path, chunks, dialect=dialect)), ranges)
     covered = {(o['start'], o['end']) for o in occs}
     # a second pass with every `#ifdef`/`#ifndef`/`#if defined` name defined labels the branches the first pass skipped
     names = sorted(set(re.findall(rb'#\s*(?:ifdef|ifndef|elif\s+defined\s*\(?|if\s+defined\s*\(?)\s*([A-Za-z_][A-Za-z0-9_]*)', src)))
     if names:
-        cl2 = CClassifier(src, path)
+        cl2 = CClassifier(src, path, dialect=dialect)
         defines = [n.decode() for n in names]
-        chunks2 = clang_ast(path, defines)
+        chunks2 = clang_ast(path, defines, dialect)
         _, nonbounds2 = ordinary_brackets(src, chunks2)
         nonbounds |= nonbounds2
         cl2.run(chunks2, defines)
-        cl2.occs = merge_hidden(cl2.occs, recover_hidden(src, path, chunks2, cl2.occs, defines))
+        cl2.occs = merge_hidden(cl2.occs, recover_hidden(src, path, chunks2, cl2.occs, defines, dialect=dialect))
         if getattr(chunks2, 'reduced_requires', False):
             from truth_requires import recover_requirements
-            cl2.occs = merge_hidden(cl2.occs, recover_requirements(src, path, chunks2, defines))
+            cl2.occs = merge_hidden(cl2.occs, recover_requirements(src, path, chunks2, defines, dialect))
         for o in dedupe(cl2.occs, ranges):
             if (o['start'], o['end']) not in covered:
                 o['basis'] += '+D' + ','.join(n.decode() for n in names)
@@ -139,11 +139,11 @@ def label_java(path, java_bin):
     return occs
 
 
-def label_file(path, java_bin=None):
+def label_file(path, java_bin=None, *, dialect=None):
     path = str(path)
     if path.endswith('.java'):
         return label_java(path, java_bin)
-    return label_c(path)
+    return label_c(path, dialect)
 
 
 def main(argv):

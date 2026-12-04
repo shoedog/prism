@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 
 from truth_clang import (ASSIGN_OPS, CClassifier, ast_children, clang_ast,
-                         loc_off, method_body_boundary, qt)
+                         loc_off, method_body_boundary, runtime_size)
 
 WRAPPERS = {'ImplicitCastExpr', 'ParenExpr', 'ExprWithCleanups'}
 BUILTINS = {'void', 'char', 'short', 'int', 'long', 'float', 'double', 'signed',
@@ -33,10 +33,9 @@ def bare_member(node):
 
 def type_dependent_operand(node):
     operand = (node.get('inner') or [{}])[0]
-    typ = (operand.get('type') or {}).get('desugaredQualType', qt(operand))
     return (node.get('kind') == 'CXXTypeidExpr' and operand.get('valueCategory') in ('lvalue', 'xvalue') or
             node.get('kind') == 'UnaryExprOrTypeTraitExpr' and node.get('name') == 'sizeof' and
-            not node.get('argType') and '(*' not in typ and bool(re.search(r'\[(?!\d+\])[^\]]+\]', typ)))
+            not node.get('argType') and runtime_size(node) is not False)
 
 
 def facts(src, stack):
@@ -86,7 +85,7 @@ def facts(src, stack):
     return ctx
 
 
-def contexts(path):
+def contexts(path, dialect=None):
     src = Path(path).read_bytes()
     out = {}
     dependent_regions = []
@@ -104,13 +103,13 @@ def contexts(path):
                 if rng:
                     out[rng] = facts(src,stack)
         for child in ast_children(n): visit(child,stack)
-    cl=CClassifier(src,str(path))
-    chunks = clang_ast(str(path))
+    cl=CClassifier(src,str(path), dialect=dialect)
+    chunks = clang_ast(str(path), dialect=dialect)
     for chunk in chunks: visit(chunk,[])
     if b'typeof' in src:
         from truth_hidden import recover_hidden
         cl.run(chunks)
-        for o in recover_hidden(src, str(path), chunks, cl.occs):
+        for o in recover_hidden(src, str(path), chunks, cl.occs, dialect=dialect):
             if fact := o.get('typeof_operand'):
                 ctx = out.setdefault((o['start'], o['end']), {})
                 ctx['typeof_operand'] = fact

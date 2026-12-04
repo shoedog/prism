@@ -21,8 +21,8 @@ def test_hidden_typeof(row, tmp_path):
     path = tmp_path/('case.'+row['lang'])
     path.write_text(row['source'])
     a,b = row['start'],row['end']
-    o, = truth.lookup(truth.label_file(path),a,b)
-    c = contexts(path).get((a,b),{})
+    o, = truth.lookup(truth.label_file(path, dialect=row.get('dialect')),a,b)
+    c = contexts(path, dialect=row.get('dialect')).get((a,b),{})
     key = verdict.policy_key(o['label'],o['role'],truth_subrole(o),c)
     assert (o['text'], key, verdict.decision(verdict.load_policy(),key)) == (row['text'],row['key'],row['decision']), (o,c)
 

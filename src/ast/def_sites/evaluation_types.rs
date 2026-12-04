@@ -21,22 +21,11 @@ fn only(n: Node<'_>) -> Option<Node<'_>> {
 fn primitive(r: &Request<'_, '_>, n: Node<'_>) -> bool {
     matches!(n.kind(), "primitive_type" | "sized_type_specifier")
         && r.file.node_text(&n).split_whitespace().all(|w| {
-            matches!(
+            (matches!(
                 w,
-                "bool"
-                    | "_Bool"
-                    | "char"
-                    | "short"
-                    | "int"
-                    | "long"
-                    | "signed"
-                    | "unsigned"
-                    | "float"
-                    | "double"
-                    | "wchar_t"
-                    | "char16_t"
-                    | "char32_t"
-            ) && r.census.get(w).is_none()
+                "char" | "short" | "int" | "long" | "signed" | "unsigned" | "float" | "double"
+            ) || w == "bool" && r.file.language == Language::Cpp)
+                && r.census.get(w).is_none()
         })
 }
 
@@ -66,136 +55,15 @@ fn declared(mut d: Node<'_>, mut ty: Type, spelling: &str, r: &Request<'_, '_>) 
     }
 }
 
-fn mentions(file: &ParsedFile, n: Node<'_>, name: &str) -> bool {
-    file.node_text(&n)
-        .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$')
-        .any(|w| w == name)
-}
+#[path = "evaluation_lookup.rs"]
+mod lookup;
+use lookup::visible;
 
 fn tag_kind(n: Node<'_>) -> bool {
     matches!(
         n.kind(),
         "struct_specifier" | "union_specifier" | "enum_specifier"
     )
-}
-
-// Visit declarations in reverse visibility order, including the declarator
-// currently being initialized. Do not search into siblings' nested scopes.
-fn visible<'t>(
-    r: &Request<'_, '_>,
-    at: Node<'t>,
-    name: &str,
-    tag: bool,
-) -> Option<(Node<'t>, Node<'t>)> {
-    let file = r.file;
-    let mut child = at;
-    while let Some(scope) = child.parent() {
-        let candidates = match scope.kind() {
-            "compound_statement" | "translation_unit" => operands(scope)
-                .into_iter()
-                .take_while(|n| n.start_byte() <= child.start_byte())
-                .collect::<Vec<_>>(),
-            "function_definition" if scope.child_by_field_name("body") == Some(child) => {
-                let f = scope.child_by_field_name("declarator")?;
-                if f.kind() != "function_declarator" {
-                    return None;
-                }
-                operands(f.child_by_field_name("parameters")?)
-            }
-            // These may introduce a binding outside an ordinary declaration.
-            "lambda_expression"
-            | "for_statement"
-            | "if_statement"
-            | "while_statement"
-            | "switch_statement"
-            | "catch_clause"
-            | "for_range_loop"
-            | "template_declaration"
-            | "field_declaration_list"
-            | "namespace_definition" => return None,
-            _ => {
-                child = scope;
-                continue;
-            }
-        };
-        for decl in candidates.into_iter().rev() {
-            if !mentions(file, decl, name) {
-                continue;
-            }
-            if matches!(decl.kind(), "declaration" | "parameter_declaration") {
-                let ty = decl.child_by_field_name("type")?;
-                if tag {
-                    if tag_kind(ty)
-                        && ty.child_by_field_name("body").is_some()
-                        && ty
-                            .child_by_field_name("name")
-                            .is_some_and(|n| file.node_text(&n) == name)
-                        && ty.end_byte() <= at.start_byte()
-                    {
-                        return Some((ty, ty));
-                    }
-                    continue;
-                }
-                for d in decl.children_by_field_name("declarator", &mut decl.walk()) {
-                    let spine = if d.kind() == "init_declarator" {
-                        d.child_by_field_name("declarator")?
-                    } else {
-                        d
-                    };
-                    if spine.end_byte() <= at.start_byte()
-                        && declarations::binding(spine).map_or_else(
-                            || mentions(file, spine, name),
-                            |(id, _)| file.node_text(&id) == name,
-                        )
-                    {
-                        // Even an unsupported declarator shadows an outer proof.
-                        return (!decl.has_error()).then_some((ty, spine));
-                    }
-                }
-            } else if tag
-                && tag_kind(decl)
-                && decl
-                    .child_by_field_name("name")
-                    .is_some_and(|n| file.node_text(&n) == name)
-            {
-                return Some((decl, decl)); // includes an incomplete forward declaration
-            } else if r.file.language == Language::Cpp
-                && decl.kind() == "expression_statement"
-                && decl != child
-                && operands(decl).iter().any(|n| {
-                    n.kind() == "call_expression"
-                        || n.child_by_field_name("left")
-                            .is_some_and(|left| left.kind() == "call_expression")
-                })
-            {
-                return None;
-            } else if decl.is_error()
-                || matches!(
-                    decl.kind(),
-                    "type_definition"
-                        | "alias_declaration"
-                        | "using_declaration"
-                        | "preproc_if"
-                        | "preproc_ifdef"
-                )
-            {
-                return None;
-            } else if !tag && tag_kind(decl) && decl.kind() == "enum_specifier" {
-                return None;
-            }
-        }
-        if scope.kind() == "function_definition"
-            && r.file.language == Language::Cpp
-            && !scope
-                .child_by_field_name("declarator")
-                .and_then(|d| d.child_by_field_name("declarator"))
-                .is_some_and(|d| d.kind() == "identifier")
-        {
-            return None; // a qualified definition can find members through its class
-        }
-        child = scope;
-    }
-    None
 }
 
 fn base_type(r: &Request<'_, '_>, n: Node<'_>) -> Option<Type> {
@@ -249,6 +117,7 @@ fn base_type(r: &Request<'_, '_>, n: Node<'_>) -> Option<Type> {
 fn recovered_typeof_declarator(call: Node<'_>) -> Option<Node<'_>> {
     let stmt = call.parent()?;
     if call.kind() != "call_expression"
+        || stmt.child_count() > 64
         || call.has_error()
         || stmt.kind() != "expression_statement"
         || !matches!(
@@ -267,12 +136,17 @@ fn recovered_typeof_declarator(call: Node<'_>) -> Option<Node<'_>> {
         [expr, err, semi]
             if *expr == call && err.is_error() && semi.kind() == ";" && !semi.is_missing() =>
         {
+            if err.child_count() > 64 {
+                return None;
+            }
             only(*err).filter(|id| id.byte_range() == err.byte_range())?
         }
         [expr, semi] if *expr == call && semi.kind() == ";" && semi.is_missing() => {
             let next = std::iter::successors(stmt.next_sibling(), |n| n.next_sibling())
+                .take(64)
                 .find(|n| n.kind() != "comment")?;
-            if next.kind() != "expression_statement" || next.has_error() {
+            if next.kind() != "expression_statement" || next.child_count() > 64 || next.has_error()
+            {
                 return None;
             }
             match parts(next).as_slice() {
@@ -295,7 +169,22 @@ fn typeof_name(r: &Request<'_, '_>, name: Node<'_>) -> bool {
             // Both spellings can name an ordinary function in earlier dialects.
             // Require a declaration type slot (or its narrow grammar recovery).
             let typed = name.parent().is_some_and(|p| {
-                p.kind() == "macro_type_specifier"
+                (p.kind() == "macro_type_specifier"
+                    && p.parent().is_some_and(|decl| {
+                        // A bare adjacent identifier cannot multiply, invoke or
+                        // subscript the call result in an older C dialect.
+                        decl.kind() == "declaration"
+                            && decl.child_by_field_name("type") == Some(p)
+                            && std::iter::successors(p.next_sibling(), |n| n.next_sibling())
+                                .take(64)
+                                .find(|n| n.kind() != "comment")
+                                .is_some_and(|d| {
+                                    d.kind() == "identifier"
+                                        && decl.child_by_field_name("declarator") == Some(d)
+                                        && r.census.get(r.file.node_text(&d)).is_none()
+                                })
+                            && !decl.has_error()
+                    }))
                     || recovered_typeof_declarator(p)
                         .is_some_and(|id| r.census.get(r.file.node_text(&id)).is_none())
             });
@@ -517,17 +406,26 @@ pub(super) fn recovered_alignof(r: &Request<'_, '_>, n: Node<'_>) -> bool {
     {
         return false;
     }
-    fn tokens<'t>(n: Node<'t>, out: &mut Vec<Node<'t>>) {
-        if n.is_missing() || n.child_count() == 0 {
-            out.push(n);
-        } else {
-            for c in n.children(&mut n.walk()).filter(|c| c.kind() != "comment") {
-                tokens(c, out);
+    let mut pending = vec![n];
+    let mut leaves = Vec::new();
+    let mut budget = 64;
+    while let Some(part) = pending.pop() {
+        if part.kind() == "comment" {
+            continue;
+        }
+        if part.is_missing() || part.child_count() == 0 {
+            if leaves.len() == 9 {
+                return false;
             }
+            leaves.push(part);
+        } else {
+            if part.child_count() > budget {
+                return false;
+            }
+            budget -= part.child_count();
+            pending.extend((0..part.child_count()).rev().filter_map(|i| part.child(i)));
         }
     }
-    let mut leaves = Vec::new();
-    tokens(n, &mut leaves);
     let kinds: Vec<_> = leaves.iter().map(|n| r.file.node_text(n)).collect();
     let ident = match kinds.as_slice() {
         ["_Alignof", "(", "__typeof__", "(", v, "++" | "--", ")", ")"]

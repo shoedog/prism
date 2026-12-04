@@ -1,0 +1,516 @@
+//! Search backwards from the use, including earlier declarators of its own
+//! declaration. A barrier ends this lookup; a completed block owns its locals.
+use super::*;
+
+type Binding<'t> = (Node<'t>, Node<'t>);
+type Search<'t> = Result<Option<Binding<'t>>, ()>;
+const MAX_CANDIDATE_BYTES: usize = 16_384;
+
+// Walk the children of these known grammar carriers. Binding, tag, recovery
+// and lexical-scope edges receive the additional checks below. A new wrapper
+// cannot silently become a transparent route to an outer declaration.
+fn searchable(kind: &str) -> bool {
+    matches!(
+        kind,
+        "translation_unit"
+            | "compound_statement"
+            | "declaration"
+            | "function_definition"
+            | "function_declarator"
+            | "parameter_declaration"
+            | "parameter_list"
+            | "expression_statement"
+            | "return_statement"
+            | "labeled_statement"
+            | "case_statement"
+            | "if_statement"
+            | "else_clause"
+            | "while_statement"
+            | "do_statement"
+            | "for_statement"
+            | "switch_statement"
+            | "break_statement"
+            | "continue_statement"
+            | "goto_statement"
+            | "init_declarator"
+            | "array_declarator"
+            | "pointer_declarator"
+            | "reference_declarator"
+            | "parenthesized_declarator"
+            | "abstract_array_declarator"
+            | "abstract_pointer_declarator"
+            | "abstract_parenthesized_declarator"
+            | "abstract_function_declarator"
+            | "struct_specifier"
+            | "class_specifier"
+            | "union_specifier"
+            | "enum_specifier"
+            | "enumerator_list"
+            | "enumerator"
+            | "field_declaration_list"
+            | "field_declaration"
+            | "type_definition"
+            | "type_descriptor"
+            | "type_qualifier"
+            | "storage_class_specifier"
+            | "sized_type_specifier"
+            | "primitive_type"
+            | "placeholder_type_specifier"
+            | "macro_type_specifier"
+            | "sizeof_expression"
+            | "alignof_expression"
+            | "argument_list"
+            | "parenthesized_expression"
+            | "assignment_expression"
+            | "call_expression"
+            | "cast_expression"
+            | "binary_expression"
+            | "comma_expression"
+            | "pointer_expression"
+            | "conditional_expression"
+            | "field_expression"
+            | "unary_expression"
+            | "update_expression"
+            | "subscript_expression"
+            | "subscript_argument_list"
+            | "initializer_list"
+            | "initializer_pair"
+            | "compound_literal_expression"
+            | "null"
+            | "string_literal"
+            | "char_literal"
+    )
+}
+
+struct Lookup<'a, 'f, 't> {
+    r: &'a Request<'f, 't>,
+    name: &'a str,
+    tag: bool,
+    left: usize,
+}
+
+impl Lookup<'_, '_, '_> {
+    fn spend(&mut self) -> Result<(), ()> {
+        self.left = self.left.checked_sub(1).ok_or(())?;
+        Ok(())
+    }
+
+    // ns::T(o), v = typeid(o++); can declare o even when parsed as a call.
+    // Admit a simple callee only in the value of a clean declaration, where
+    // the call and any enclosing binary operators are expressions.
+    fn initializer_callee(&mut self, n: Node<'_>) -> Result<bool, ()> {
+        if n.kind() != "qualified_identifier"
+            || n.end_byte() - n.start_byte() > MAX_CANDIDATE_BYTES
+            || n.child_count() != 3
+            || !n
+                .child(0)
+                .is_some_and(|c| c.kind() == "namespace_identifier")
+            || !n.child(1).is_some_and(|c| c.kind() == "::")
+            || !n.child(2).is_some_and(|c| c.kind() == "identifier")
+        {
+            return Ok(false);
+        }
+        let Some(mut expr) = n.parent().filter(|p| {
+            p.kind() == "call_expression" && p.child_by_field_name("function") == Some(n)
+        }) else {
+            return Ok(false);
+        };
+        for _ in 0..64 {
+            self.spend()?;
+            let parent = expr.parent().ok_or(())?;
+            if parent.kind() != "binary_expression" {
+                return Ok(parent.kind() == "init_declarator"
+                    && parent.child_by_field_name("value") == Some(expr)
+                    && parent
+                        .parent()
+                        .is_some_and(|d| d.kind() == "declaration" && !d.has_error()));
+            }
+            expr = parent;
+        }
+        Ok(false)
+    }
+
+    fn mentions(&self, n: Node<'_>) -> Result<bool, ()> {
+        if n.end_byte() - n.start_byte() > MAX_CANDIDATE_BYTES {
+            return Err(());
+        }
+        Ok(self
+            .r
+            .file
+            .node_text(&n)
+            .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$')
+            .any(|s| s == self.name))
+    }
+
+    fn scan<'t>(&mut self, n: Node<'t>, depth: usize) -> Search<'t> {
+        self.spend()?;
+        if depth > 64 {
+            return Err(());
+        }
+        let k = n.kind();
+        if k == "compound_statement" {
+            return if n
+                .child(n.child_count().saturating_sub(1))
+                .is_some_and(|end| end.kind() == "}" && !end.is_missing())
+            {
+                Ok(None)
+            } else {
+                Err(())
+            };
+        }
+        if k == "field_declaration_list" && self.r.file.language == Language::Cpp {
+            return Ok(None); // nested class names belong to the completed class
+        }
+        if matches!(k, "comment" | "string_literal" | "char_literal") {
+            return Ok(None);
+        }
+        if k.starts_with("preproc_")
+            || n.is_error()
+            || n.is_missing()
+            || k == "using_declaration"
+            || n.child_count() > 0 && !searchable(k) && !self.initializer_callee(n)?
+        {
+            return Err(());
+        }
+        let file = self.r.file;
+        if k.ends_with("identifier") {
+            let text = file.node_text(&n);
+            if !text.is_ascii() || text.contains('\\') {
+                return Err(());
+            }
+        }
+        if k == "alignof_expression" && recovered_alignof(self.r, n) {
+            return Ok(None); // the closed postfix grammar introduces no name
+        }
+        if k == "expression_statement" {
+            if let Some(call) = n.child(0).filter(|c| c.kind() == "call_expression") {
+                if let Some(id) = recovered_typeof_declarator(call).filter(|_| {
+                    call.child_by_field_name("function").is_some_and(|f| {
+                        matches!(
+                            file.node_text(&f),
+                            "__typeof__" | "typeof" | "typeof_unqual"
+                        )
+                    })
+                }) {
+                    let spelling = file.node_text(&id);
+                    if !spelling.is_ascii()
+                        || spelling.contains('\\')
+                        || spelling == self.name
+                        || self.r.census.get(spelling).is_some()
+                    {
+                        return Err(());
+                    }
+                    return self.scan(call, depth + 1);
+                }
+            }
+            if !self.tag
+                && declaration_shaped(n)
+                && self.mentions(n)?
+                && self.visible_token(n, depth)?
+            {
+                return Err(());
+            }
+        }
+        if (k.ends_with("_declaration")
+            && !matches!(k, "parameter_declaration" | "field_declaration")
+            || matches!(
+                k,
+                "type_definition"
+                    | "enumerator"
+                    | "namespace_definition"
+                    | "namespace_alias_definition"
+            ))
+            && self.mentions(n)?
+        {
+            return Err(());
+        }
+        if tag_kind(n) || k == "class_specifier" {
+            if self.tag
+                && n.child_by_field_name("name")
+                    .is_some_and(|id| file.node_text(&id) == self.name)
+            {
+                let parent = n.parent().ok_or(())?;
+                let bare = matches!(
+                    parent.kind(),
+                    "translation_unit" | "compound_statement" | "field_declaration_list"
+                );
+                if bare || n.child_by_field_name("body").is_some() {
+                    let direct = matches!(parent.kind(), "translation_unit" | "compound_statement")
+                        || matches!(parent.kind(), "declaration" | "parameter_declaration")
+                            && parent.parent().is_some_and(|scope| {
+                                matches!(
+                                    scope.kind(),
+                                    "translation_unit" | "compound_statement" | "parameter_list"
+                                )
+                            });
+                    if !direct || n.has_error() {
+                        return Err(());
+                    }
+                    return Ok(Some((n, n)));
+                }
+            }
+        }
+        // A prototype's parameter scope and an earlier function body are
+        // complete. A return type can still introduce a tag in the outer scope.
+        if k == "parameter_list" {
+            return Ok(None);
+        }
+        let parent = n.parent().ok_or(())?;
+        let declarator = match parent.kind() {
+            "declaration" | "parameter_declaration" => {
+                k == "identifier" || k.ends_with("_declarator")
+            }
+            "init_declarator" | "function_definition" => {
+                parent.child_by_field_name("declarator") == Some(n)
+            }
+            _ => false,
+        };
+        if !self.tag && declarator && k != "init_declarator" {
+            if let Some(found) = self.binding(n, parent)? {
+                return Ok(Some(found));
+            }
+        }
+        let mut c = n.child(n.child_count().saturating_sub(1));
+        while let Some(part) = c {
+            if let Some(found) = self.scan(part, depth + 1)? {
+                return Ok(Some(found));
+            }
+            c = part.prev_sibling();
+        }
+        Ok(None)
+    }
+
+    fn visible_token(&mut self, n: Node<'_>, depth: usize) -> Result<bool, ()> {
+        self.spend()?;
+        if depth > 64 {
+            return Err(());
+        }
+        if matches!(
+            n.kind(),
+            "compound_statement" | "comment" | "string_literal" | "char_literal"
+        ) {
+            return Ok(false);
+        }
+        if n.child_count() == 0 {
+            return Ok(self.r.file.node_text(&n) == self.name);
+        }
+        for child in n.children(&mut n.walk()) {
+            if self.visible_token(child, depth + 1)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn binding<'t>(&mut self, spine: Node<'t>, parent: Node<'t>) -> Search<'t> {
+        if spine.descendant_count() > 256 {
+            return Err(());
+        }
+        if !self.mentions(spine)? {
+            return Ok(None);
+        }
+        let (id, _) = declarations::binding(spine).ok_or(())?;
+        if self.r.file.node_text(&id) != self.name {
+            return Ok(None);
+        }
+        let decl = if parent.kind() == "init_declarator" {
+            parent.parent().ok_or(())?
+        } else {
+            parent
+        };
+        if decl.has_error() && !self.clean_prefix(decl, spine.end_byte(), 0)? {
+            return Err(());
+        }
+        if !decl.parent().is_some_and(|container| {
+            matches!(
+                container.kind(),
+                "compound_statement" | "translation_unit" | "parameter_list"
+            )
+        }) {
+            return Err(());
+        }
+        Ok(Some((decl.child_by_field_name("type").ok_or(())?, spine)))
+    }
+
+    fn clean_prefix(&mut self, n: Node<'_>, end: usize, depth: usize) -> Result<bool, ()> {
+        self.spend()?;
+        if depth > 64 {
+            return Err(());
+        }
+        if n.start_byte() >= end || !n.has_error() {
+            return Ok(true);
+        }
+        if n.end_byte() <= end || n.is_error() {
+            return Ok(false);
+        }
+        let mut c = n.child(0);
+        while let Some(part) = c {
+            if part.start_byte() >= end {
+                break;
+            }
+            if !self.clean_prefix(part, end, depth + 1)? {
+                return Ok(false);
+            }
+            c = part.next_sibling();
+        }
+        Ok(true)
+    }
+
+    fn parameters<'t>(&mut self, f: Node<'t>) -> Search<'t> {
+        if f.kind() != "function_declarator" {
+            return Err(());
+        }
+        let params = f.child_by_field_name("parameters").ok_or(())?;
+        let mut suffix = f.child(f.child_count().checked_sub(1).ok_or(())?);
+        while let Some(part) = suffix {
+            if part == params {
+                break;
+            }
+            if let Some(found) = self.scan(part, 0)? {
+                return Ok(Some(found));
+            }
+            suffix = part.prev_sibling();
+        }
+        let mut p = params.child(params.child_count().saturating_sub(1));
+        while let Some(part) = p {
+            self.spend()?;
+            if part.is_missing() || part.is_error() {
+                return Err(());
+            }
+            match part.kind() {
+                "(" | ")" | "," | "comment" => (),
+                "parameter_declaration" => {
+                    if let Some(found) = self.scan(part, 0)? {
+                        return Ok(Some(found));
+                    }
+                }
+                _ => return Err(()),
+            }
+            p = part.prev_sibling();
+        }
+        if !f
+            .child_by_field_name("declarator")
+            .is_some_and(|id| id.kind() == "identifier")
+        {
+            return Err(());
+        }
+        for first in [params.prev_sibling(), f.prev_sibling()] {
+            let mut before = first;
+            while let Some(part) = before {
+                if let Some(found) = self.scan(part, 0)? {
+                    return Ok(Some(found));
+                }
+                before = part.prev_sibling();
+            }
+        }
+        Ok(None)
+    }
+}
+
+fn declaration_shaped(stmt: Node<'_>) -> bool {
+    // Default to ambiguous: typedef-led declarators may be wrapped in calls,
+    // assignments, comma expressions, subscripts or grammar recovery.
+    if stmt.has_error() || stmt.child_count() > 64 {
+        return true;
+    }
+    let Some(expr) = stmt
+        .named_children(&mut stmt.walk())
+        .find(|c| c.kind() != "comment")
+    else {
+        return false;
+    };
+    match expr.kind() {
+        "identifier" | "update_expression" => false,
+        "call_expression"
+            if expr
+                .child_by_field_name("function")
+                .is_some_and(|f| f.kind() == "identifier") =>
+        {
+            expr.child_by_field_name("arguments").is_none_or(|args| {
+                args.child_count() > 64
+                    || args
+                        .named_children(&mut args.walk())
+                        .filter(|c| c.kind() != "comment")
+                        .take(2)
+                        .count()
+                        == 1
+            })
+        }
+        "assignment_expression" => !expr
+            .child_by_field_name("left")
+            .is_some_and(|lhs| lhs.kind() == "identifier"),
+        _ => true,
+    }
+}
+
+pub(super) fn visible<'t>(
+    r: &Request<'_, '_>,
+    at: Node<'t>,
+    name: &str,
+    tag: bool,
+) -> Option<Binding<'t>> {
+    if !name.is_ascii() || name.contains('\\') {
+        return None;
+    }
+    let mut search = Lookup {
+        r,
+        name,
+        tag,
+        left: 2048,
+    };
+    let mut child = at;
+    while let Some(scope) = child.parent() {
+        search.spend().ok()?;
+        match scope.kind() {
+            "function_declarator"
+            | "parameter_list"
+            | "parameter_declaration"
+            | "optional_parameter_declaration"
+            | "variadic_parameter_declaration"
+            | "lambda_expression"
+            | "for_statement"
+            | "if_statement"
+            | "while_statement"
+            | "switch_statement"
+            | "catch_clause"
+            | "for_range_loop"
+            | "template_declaration"
+            | "field_declaration_list"
+            | "namespace_definition"
+            | "labeled_statement"
+            | "ERROR" => return None,
+            k if !searchable(k) => return None,
+            "function_definition" => {
+                let f = scope.child_by_field_name("declarator")?;
+                if scope.child_by_field_name("body") != Some(child) {
+                    return None;
+                }
+                let mut prev = child.prev_named_sibling();
+                while let Some(p) = prev {
+                    search.spend().ok()?;
+                    if p == f {
+                        break;
+                    }
+                    if p.kind() != "comment" {
+                        return None;
+                    } // K&R declaration list
+                    prev = p.prev_named_sibling();
+                }
+                if let Some(found) = search.parameters(f).ok()? {
+                    return Some(found);
+                }
+            }
+            _ => {
+                let mut prior = child.prev_sibling();
+                while let Some(n) = prior {
+                    if let Some(found) = search.scan(n, 0).ok()? {
+                        return Some(found);
+                    }
+                    prior = n.prev_sibling();
+                }
+            }
+        }
+        child = scope;
+    }
+    None
+}

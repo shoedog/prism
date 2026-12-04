@@ -1,7 +1,130 @@
-# S4b verification · 2026-12-04
+# Prism 818 S4b review-round-one fold
 
 Scope: slice
 Full suite: pending before merge to main
+
+Commands: `TMPDIR=/tmp PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q --tb=short -p no:cacheprovider --basetemp=/private/tmp/xread-s4b/receipt-c2.WWf6ZQ/pytest tests/xread_tools/test_s4b_fold_oracle.py tests/xread_tools/test_s4b_fold_gates.py`
+
+Coverage: The original qualified call reaches the scalar parameter at byte 33 from byte 93 in the corrected lookup projection. The preceding fold stops at `ns::STEP`. Two Clang witnesses exercise genuine nearer bindings. Eleven standalone controls check the function field, initializer, declaration recovery, byte limit, ancestor depth and shared node budget.
+
+## Verified
+
+The focused run passed **42/42 in 5.95s** on the dirty overlay at `825100677117567be3a1af87b0b2eefb7a160e9e`. The following commands also ran, using the archived pinned grammars and the fresh scratch directory below. [Focused output](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/receipts/continuation-2-verify/focused.out)
+
+```sh
+cd /Users/wesleyjinks/code/prism-818-s4b
+rustfmt --edition 2021 --check src/ast/def_sites/{evaluation_lookup,evaluation_type_tests,cpp_tests}.rs
+git diff --check
+cd /private/tmp/xread-s4b/receipt-c2.WWf6ZQ
+export TMPDIR=/tmp PYTHONDONTWRITEBYTECODE=1
+export PYTHONPATH="$HOME/prism-evidence/x-read-818/s4b-reviews/fold-r1/receipts/continuation"
+python3 diagnose.py "$PYTHONPATH"
+python3 boundary_controls.py
+python3 test_projection.py
+python3 fixture_projection.py
+python3 project.py --raw
+clang++ -std=gnu++20 -O0 twin.cpp -o twin && ./twin
+clang++ -std=gnu++20 -O0 same-statement.cpp -o same-statement && ./same-statement
+```
+
+- **Fail-on-pre-change evidence.** The controller observed the original native assertion fail on the preceding fold. On identical pinned trees the preceding lookup rejects the scalar case, while the corrected lookup finds `int o`. A callee-only rule also incorrectly selects the outer scalar in the comma declaration. The final initializer guard rejects it. [Controller failure](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/natives-lib.out) · [Side-by-side projection](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/receipts/continuation-2-verify/trace.out)
+- **Negative and edge cases.** Clang measured pointer advancements of 0 and 1 for the fixed and VLA cases and exactly one overloaded increment for the same-statement declaration. All 11 boundary controls met the predicted outcomes, including 16,384/16,385 bytes, 63/64 binary ancestors and exhausted node budget. [Pointer twins](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/receipts/continuation-2-verify/twin.out) · [Overloaded increment](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/receipts/continuation-2-verify/same-statement.out) · [Boundary results](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/receipts/continuation-2-verify/boundary.out)
+- **Recall.** The two corpus flow streams reproduced 41 span multiplicities totaling 177 edges. The corrected model projects 168 preserved with the nine accepted Redis losses. All 34 fixtures and 124/124 paired table instances matched the preceding receipts. [Corpus](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/receipts/continuation-2-verify/corpus.out) · [Fixtures](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/receipts/continuation-2-verify/fixture.out) · [Paired cases](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/receipts/continuation-2-verify/table.out)
+- **Other failures.** The full Python selection earlier in Continuation 2 had 2,276 passes, five failures and 30 skips. The same five profiler/IPC failures reproduced on pre-fold code in this sandbox. Their exact node IDs appear below. [Full Python](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/receipts/continuation-2/python.out) · [Base control](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/receipts/pre-sandbox.txt)
+
+## Not verified
+
+Excluded: Native execution of the corrected original regression, both new Rust tests, the S4b and def_sites lib filters, full lib, AST and the folded corpus/parity campaign remains with the controller. The review brief reserves Cargo, Prism and memguard. Tier-A requires a rebuilt native executable. The checkout is a pinned, dirty review worktree subject to an explicit no-Git-writes instruction. Main synchronization on the integration branch and the full suite remain pending before merge. Corrected native pass counts in the report are expectations. [Exact native commands](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/report.md#native-receipts-and-controller-rerun)
+
+## Continuation 2
+
+The controller's full library run on the preceding overlay retained the exact assignment at `sizeof(o=1)` after a qualified callee. The pinned C++ tree on the corrected overlay reaches the `int o` parameter at byte 33 from byte 93. A qualified name qualifies for traversal only as the function in a call whose expression leads to a clean declaration initializer. The new tests cover both historical span routes, a closer pointer to a VLA, an oversized callee and an earlier declarator in the same statement. Clang measured pointer advancement of 0 and 1 in the fixed and VLA twins and one overloaded increment in the same-statement twin. [Diagnosis, sources and exact native commands](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/report.md#continuation-2)
+
+**Measured here.** All 41 raw corpus sites (177 edges), 34 fixture positions and 124 existing table instances reproduced their previous projections with zero visits to the new exception. Projected recall is 103/112 Redis, 65/65 CPython, 11/11 assigned and 23/23 additions. Historical L2 passed intact (187 fixed, W023/W024 provisional) and rejected the immediate-base fault at W032 alone. Full Python during this continuation gave 2,276 passed, five pre-fold-reproduced sandbox failures and 30 skipped. The focused selection on the final Rust source passed 42/42. [Full Python](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/receipts/continuation-2/python.out) · [Focused Python](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/receipts/continuation-2/focused.out) · [Per-population checks](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/receipts/continuation-2/checks.txt)
+
+**Controller receipts.** Before this correction the 48 review tests passed on the fold, and 36 of the 48 failed on the pre-fold source. Full lib had 4,044 passes, one failure and 19 ignored. On the final overlay, the original test and each new test should pass individually, `--lib xread_s4b` should pass 61, `--lib def_sites` should pass 113 and full lib should pass 4,047 with 19 ignored. Corrected native and corpus runs, Tier-A, main integration and the full pre-merge suite remain pending. [Previous native summary](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/natives-summary.txt) · [Controller handoff](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/report.md#continuation-2)
+
+Commands executed for this continuation include the following from the review worktree. The linked report gives the exact standalone projection and compiler commands.
+
+```sh
+D=/private/tmp/xread-s4b/fold-r1/c2
+export TMPDIR=/tmp PYTHONDONTWRITEBYTECODE=1
+export XREAD_S0E_JAVA="$HOME/prism-evidence/x-read-818-tools/truth_java_strict"
+export XREAD_TRUTH_JAVA="$XREAD_S0E_JAVA" XREAD_SPAN_PROBE=/tmp/xread-labeller/span_probe
+python3 -m pytest -q --tb=short -p no:cacheprovider --basetemp="$D/pytest" tests/xread_tools tests/fixtures/dfg_xread
+python3 -m pytest -q --tb=short -p no:cacheprovider --basetemp="$D/pytest-focused" tests/xread_tools/test_s4b_fold_oracle.py tests/xread_tools/test_s4b_fold_gates.py
+A=/private/tmp/xread-s4b/attempt-02
+export XREAD_READER_INDEX="$A/reader-custody/index.json" XREAD_READER_SHA256="$(cat "$A/reader-index.sha256")"
+export XREAD_STRICT_PROOFS="$A/strict-proofs.json" XREAD_STRICT_PROOFS_SHA256="$(cat "$A/strict-proofs.sha256")"
+python3 tests/xread_tools/run_layers.py l2 --lock-sha256 "$(cat "$A/lock.sha256")" --product-slice S4b --evidence "$A/evidence" --observations "$A/replays" --out "$D/l2-intact"
+python3 tests/xread_tools/run_layers.py l2 --lock-sha256 "$(cat "$A/lock.sha256")" --product-slice S4b --evidence "$A/evidence" --observations /private/tmp/xread-s4b/fold-r1/badprior --out "$D/l2-fault"
+rustfmt --edition 2021 --check src/ast/def_sites/{evaluation_lookup,evaluation_type_tests,cpp_tests}.rs
+git diff --check
+```
+
+## Historical verification before Continuation 2
+
+Commands: `TMPDIR=/tmp PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q --tb=short -p no:cacheprovider --basetemp=/private/tmp/xread-s4b/fold-r1/receipt-refresh-pytest tests/xread_tools/test_s4b_fold_oracle.py tests/xread_tools/test_s4b_fold_gates.py`
+
+### Previously verified
+
+The receipt refresh reran the affected selection in the pinned checkout. **42 passed in 5.76s**. [Rerun output](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/receipts/continuation/receipt-refresh-focused.txt)
+
+**The fold is implemented on `825100677117567be3a1af87b0b2eefb7a160e9e` with CPG cache v197.** The 41 tests from the stop checkpoint pass. The focused run including the extra identical-owner-deletion regression passed **42/42**. The full Python selection reported **2,276 passed, 5 failed and 30 skipped** in 322.19s (0:05:22). The five sandbox failures reproduced on the exact pre-fold revision. [Focused output](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/receipts/continuation/focused-final.txt) · [Full Python output](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/receipts/continuation/full-final.txt) · [Pre-fold control](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/receipts/pre-sandbox.txt)
+
+**L2** checked the attempt-02 replay at the original lock. Intact passed with 134 fixtures, 335 edge rows, 187 fixed, 148 main and provisional W023/W024. The immediate-base one-edge deletion failed with exactly W032. Both ledgers retain the full fixture inventory. [Intact](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/receipts/continuation/l2-intact.json) · [W032 fault](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/receipts/continuation/l2-fault.json)
+
+**Recall projection.** The pinned grammars and the 41 raw attempt-02 definition spans account for all 177 old removals. The fold projects 103/112 Redis and 65/65 CPython preserved. The losses are seven in `numericConfigGet` at Redis `src/config.c:2239` and two in `os_overcommits_proc` at `deps/jemalloc/src/pages.c:661`. All 11 assigned fixture removals and all 23 additions survive the projection. [Per-site counts and exact controller commands](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/report.md#continuation) · [Fixture proofs](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/receipts/continuation/projected-fixtures.json)
+
+### Other executed commands
+
+```sh
+cd "$HOME/code/prism-818-s4b"
+R=/private/tmp/xread-s4b/fold-r1
+A=/private/tmp/xread-s4b/attempt-02
+export TMPDIR=/tmp PYTHONDONTWRITEBYTECODE=1
+export XREAD_S0E_JAVA="$HOME/prism-evidence/x-read-818-tools/truth_java_strict"
+export XREAD_TRUTH_JAVA="$XREAD_S0E_JAVA" XREAD_SPAN_PROBE=/tmp/xread-labeller/span_probe
+python3 -m pytest -q --tb=short tests/xread_tools tests/fixtures/dfg_xread
+python3 -m pytest -q --tb=short -p no:cacheprovider --basetemp="$R/whole-owner-pytest" tests/xread_tools/test_s4b_fold_oracle.py tests/xread_tools/test_s4b_fold_gates.py
+export XREAD_READER_INDEX="$A/reader-custody/index.json" XREAD_READER_SHA256="$(cat "$A/reader-index.sha256")"
+export XREAD_STRICT_PROOFS="$A/strict-proofs.json" XREAD_STRICT_PROOFS_SHA256="$(cat "$A/strict-proofs.sha256")"
+python3 tests/xread_tools/run_layers.py l2 --lock-sha256 "$(cat "$A/lock.sha256")" --product-slice S4b --observations "$A/replays" --evidence "$A/evidence" --out "$R/final-l2-intact"
+python3 tests/xread_tools/run_layers.py l2 --lock-sha256 "$(cat "$A/lock.sha256")" --product-slice S4b --observations "$R/badprior" --evidence "$A/evidence" --out "$R/final-l2-fault"
+rustfmt --edition 2021 --check src/ast/def_sites/evaluation_types.rs src/ast/def_sites/evaluation_type_tests.rs src/ast/def_sites/evaluation_lookup.rs src/cpg_cache.rs src/cpg_cache/dfg_codec_tests.rs tests/ast/xread_s4b_test.rs
+bash -n tests/xread_tools/s4b/controller.sh
+git diff --check
+```
+
+Coverage: Pre-fold Python RED was 29 failures and 12 positive controls. Compiler witnesses exercise eight outer types, unsafe binding moves, ordinary callees, dialects and deferred contexts. Gate tests cover W032, selection identity and owner completeness, the region bundles and lane archive failures. The earlier 41-case focused run passed before the extra W11 regression. [Original RED](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/receipts/head-red.txt) · [41-case GREEN](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/receipts/continuation/verified-focused-final.txt) · [Additional W11 RED](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/receipts/continuation/whole-owner-red.txt)
+
+The five failing node IDs were
+
+- `tests/xread_tools/test_s1a_fold4.py::test_profiler_one_lane_no_gate_outputs[current]`
+- `tests/xread_tools/test_s1a_fold4b.py::test_profiles_by_stage`
+- `tests/xread_tools/test_s1a_fold4c.py::test_four_writers_one_key`
+- `tests/xread_tools/test_s1a_fold4c.py::test_profile_records_warm_and_fresh_phases`
+- `tests/xread_tools/test_s1a_fold4e.py::test_controller_timers_and_byte_counts`
+
+### Previous exclusions
+
+The previous handoff reserved all native commands for the controller. Its results and the outstanding checks on the corrected overlay are recorded under Continuation 2 above. [Native receipts](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/natives-summary.txt)
+
+## Historical round-one stop checkpoint
+
+**Stopped on W1 at nine projected Redis removal losses.** The two lookup paths, source hashes, original contributions, and seven plus two raw flow edges are bound in the fold report. No production or verifier code changed. CPG remains v196. The compiler twin printed `advance=0` and `advance=1` on Apple Clang 21.0.0. [Fold report and controller commands](</Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/report.md>)
+
+The full Python command below reported **2,243 passed, 34 failed and 30 skipped**. The tests-first overlay contributed 12 passes and 29 failures. The other five failures reproduced in the same sandbox on an archive of `825100677`. The failed node IDs, exact reproduction commands and output are in the report. The new Rust regressions require controller execution. The full workspace suite remains pending before merge to main.
+
+```sh
+TMPDIR=/tmp PYTHONDONTWRITEBYTECODE=1 \
+  XREAD_S0E_JAVA=$HOME/prism-evidence/x-read-818-tools/truth_java_strict \
+  XREAD_TRUTH_JAVA=$HOME/prism-evidence/x-read-818-tools/truth_java_strict \
+  XREAD_SPAN_PROBE=/tmp/xread-labeller/span_probe \
+  python3 -m pytest -q --tb=short tests/xread_tools tests/fixtures/dfg_xread
+```
+
+L2 accepted both the intact replay and the overlay with W032 deleted from the immediate base. The two ledgers are byte-identical, with 134 fixtures, 187 fixed and 148 main rows, and the two historical provisional failures. W9 remains RED.
 
 ## Fold 02 · S073B
 

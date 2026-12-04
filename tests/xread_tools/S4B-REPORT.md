@@ -1,5 +1,28 @@
 # S4b · C/C++ fixed evaluation operands
 
+## Review round 1 fold
+
+The folded source uses CPG v197. Barriers in the C/C++ lookup retain a definition when reaching an older fixed-type binding requires crossing an unaccounted declaration, tag introduction or directive. The primitive and unreserved-operator checks also require positive evidence. Lookup and recovered alignof have finite work limits. The controller accepted **nine projected Redis losses** under W1.
+
+| Source | Function and crossed node | Attempt-02 removals given back |
+|---|---|---:|
+| `src/config.c:2239` | `numericConfigGet` crosses a declaration-shaped `ERROR` from macro recovery before reaching `char buf[128]`. | 7 |
+| `deps/jemalloc/src/pages.c:661` | `os_overcommits_proc` crosses a `preproc_if` before reaching `char buf[1]`. | 2 |
+
+The controller's full lib run exposed one false retention at `sizeof(o=1)`. The earlier callee `ns::STEP` stopped lookup before the ordinary `int o` parameter. Lookup now traverses the two names of a simple qualified call after confirming it is in a declaration initializer. Clang confirmed both reasons for keeping the declaration barriers. A nearer pointer to a VLA advances under `sizeof(*o++)`, and `ns::T(o), v = typeid(o++);` declares an inner object whose overloaded increment executes. The original fold-01 assertion and the two paired regressions await native rerun. [Diagnosis and rerun commands](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/report.md#continuation-2)
+
+The raw attempt-02 base and candidate flows contain 177 disappearing edge occurrences at 41 distinct definition spans. The corrected lookup projects 103/112 Redis and 65/65 CPython removals preserved, plus 11/11 assigned fixture removals and 23/23 additions. The final native campaign is pending. The previous 563.5-weighted-line implementation grows by 397.5 in this fold, including the dedicated 497-line lookup module. The combined 961 exceeds the original 500-line estimate. The lookup was split from the 414-line type module to keep both reviewable. The existing cache module weighs 1,548 after a version-history line and the numeric update.
+
+W13 remains a recall limitation. A locally proved pointer postfix prvalue in `typeid(p++)` keeps its baseline contribution. W10's 54-row inventory, F2's Clang-only VM alignof evidence, and S2's table-only Rust mirror remain disclosed below. The fold report includes all per-site counts and the exact controller commands. [Round-one continuation](</Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/report.md#continuation>)
+
+## Historical round-one stop on W1
+
+The required nearer-binding barriers would retain the `buf` definition in two Redis `sizeof` operands. In attempt-02, seven disappearing edges originate at that definition in `src/config.c:2239` and two in `deps/jemalloc/src/pages.c:661`. Nine exceeded the original recall limit. The controller subsequently accepted these two losses and authorized the continuation. [Fold report](</Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r1/report.md>)
+
+- **W10.** Of 54 relabels, 52 changed from `Killed` to `Exact`. Removing the fabricated kill is warranted. The C-family reaching model can still report the earlier definition as exact across a call that writes through its address. The inventory distinguishes output-address uses, later reads, explicit assignments, and the two remaining `Killed` labels. [54-row review inventory](</Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/r1/astra.md:98>) · [Redis rows](</Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/r1/exhibits/astra-l3-redis.json>) · [CPython rows](</Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/r1/exhibits/astra-l3-cpython.json>)
+- **F2.** The VM removal under `_Alignof(__typeof__(*p++))` has Apple Clang runtime evidence. Genuine GNU GCC verification is open.
+- **S2.** The Rust mirror checks the policy table for a supplied key. Python exercises selection of that key from the source bytes and Clang context.
+
 ## Fold 02 · decision 28 applies to S073B
 
 **S4b L2 passed on the attempt-01 replays.** The controller accepted the diagnosis that paused the fold. The historical `sameline` label came from the collapse of a fabricated same-line definition site in the unevaluated `sizeof` operand. Each real pointer initialization reaches its use on line 66 with `exact` confidence.
@@ -77,7 +100,7 @@ The C/C++ adapter calls the same final filter for manual and query discovery. `s
 
 Decision 15.2 changed the policy/context and hidden-expression labeller first. Policy v4 SHA-256 is `6a0125e890a4c120b9bbab10effd7a3e86ca84ed87c82b3bcac94ca2ceb5509c`. The archived v3 bytes hash to `66fc5e611883f2e950329c4c78b157ca8aa2f10164c34419f910664c63e656f6`. Four typeof UNEVAL keys require independently established fixed evidence. A proved VM operand carries its READ, WRITE, ESCAPE or NONVAR truth into the corresponding type-dependent key. Missing evidence stays undecided. An enclosing alignof can independently supply UNEVAL. The shared source/byte witnesses exercise the Python and Rust mirrors. The frozen inventory comparison found zero policy decisions, verdicts or assigned slices moved across 608 positions (249 RED, 150 GREEN, 209 PIN, S4a 13 and S4b 11). The main position and edge observations retain their historical bytes.
 
-The CPG format is v196. The version history, four numeric assertions and C/C++ product documentation were updated. Production growth is **563.5 weighted lines**, 63.5 above the 500-line budget. Fold 01 adds 34.5 for the two fully delimited C declaration-recovery shapes and the declaration-name macro veto. The extra lines distinguish an admitted but unresolved operand from an ordinary old-dialect call in the observation ledger and retain the test-only compatibility entry for the same-source base overlay. The type module is 514, evaluation dispatch grew from 473 to 522, exposing the existing declarator helper added zero net weight, and cache history added 0.5. The existing cache module weighs 1,547.5. Test, fixture and campaign sizes are recorded separately in the verification receipt.
+Fold 02 used CPG v196. The version history, four numeric assertions and C/C++ product documentation were updated. Production growth is **563.5 weighted lines**, 63.5 above the 500-line budget. Fold 01 adds 34.5 for the two fully delimited C declaration-recovery shapes and the declaration-name macro veto. The extra lines distinguish an admitted but unresolved operand from an ordinary old-dialect call in the observation ledger and retain the test-only compatibility entry for the same-source base overlay. The type module is 514, evaluation dispatch grew from 473 to 522, exposing the existing declarator helper added zero net weight, and cache history added 0.5. The existing cache module weighs 1,547.5. Test, fixture and campaign sizes are recorded separately in the verification receipt.
 
 ## Frozen rows
 
