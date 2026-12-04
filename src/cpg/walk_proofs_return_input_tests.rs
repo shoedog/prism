@@ -1,6 +1,6 @@
 //! Rule `return_input` (lane 8 I-walk PR 4b): the walk cuts a hop into a returned component only
 //! when the returned content provably does not hold the selected occurrence's data (boolean
-//! results, test-only positions, non-data names, each by a closed positive AST form); every other
+//! results and conditional tests, each by a closed positive AST form); every other
 //! hop is admitted, and cut only by `return_input+unknown`. The depth-zero CFG test maps a
 //! `ReturnValue` target to its return line, only under the rule.
 //!
@@ -248,7 +248,9 @@ fn python_only_always_boolean_operators_are_excluded() {
 const GO: &str = "package main\n\nimport \"strings\"\n\ntype Form struct {\n\tName string\n}\n\nfunc f(v string, ok bool) Form {\n\treturn EXPR\n}\n\nfunc main() {\n\tr := f(\"a\", true)\n\tsink(r)\n}\n";
 
 #[test]
-fn go_booleans_package_qualifier_struct_key_and_callee_are_excluded() {
+fn go_non_data_names_are_unknown() {
+    // F3 (round 1): a package qualifier, a package-qualified callee path and a struct-literal key
+    // were Exclude roles; each needs resolved bindings to be sound, so each is Unknown now.
     let call = "Form{Name: strings.TrimSpace(v)}";
     let spans = |needle: &'static str, delta, len| (needle, delta, len);
     check_rows(
@@ -256,19 +258,9 @@ fn go_booleans_package_qualifier_struct_key_and_callee_are_excluded() {
         "go",
         GO,
         &[
-            ("struct key", call, spans("Name:", 0, 4), Some("struct_key")),
-            (
-                "package qualifier",
-                call,
-                spans("strings.Trim", 0, 7),
-                Some("package_qualifier"),
-            ),
-            (
-                "callee path",
-                call,
-                spans("strings.Trim", 0, 17),
-                Some("package_function_path"),
-            ),
+            ("struct key", call, spans("Name:", 0, 4), None),
+            ("package qualifier", call, spans("strings.Trim", 0, 7), None),
+            ("callee path", call, spans("strings.Trim", 0, 17), None),
             ("argument of the callee", call, spans("(v)", 1, 1), None),
             (
                 "receiver object path stays Unknown",
@@ -442,7 +434,7 @@ fn a_return_node_the_file_does_not_hold_is_unknown() {
 }
 
 /// The walk with return flow on (the mode the CLI's trace uses), under `rule`.
-fn walk_on(case: &Case, rule: Option<&str>, root: NodeIndex) -> super::Trace {
+pub(super) fn walk_on(case: &Case, rule: Option<&str>, root: NodeIndex) -> super::Trace {
     let proofs = rule.map(|rule| {
         super::trace_proofs::WalkProofs::from_parts_real(None, None, Some(rule), false)
             .unwrap()
