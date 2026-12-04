@@ -17,14 +17,16 @@ use super::returns::return_component;
 use super::syntax::{at, children, covers, field, span};
 use super::Verdict;
 use crate::ast::ParsedFile;
-use crate::cpg::{CodePropertyGraph, CpgNode, LossReason, SameLineOrderView, VarAccess};
+use crate::cpg::{CodePropertyGraph, CpgEdge, CpgNode, LossReason, SameLineOrderView, VarAccess};
 use crate::languages::Language;
+use petgraph::visit::EdgeRef;
 
 pub(in crate::cpg) fn prove_return_input(
     cpg: &CodePropertyGraph,
     view: &dyn SameLineOrderView,
     from: NodeIndex,
     to: NodeIndex,
+    parent: Option<NodeIndex>,
 ) -> Verdict {
     let (
         CpgNode::Variable {
@@ -57,7 +59,7 @@ pub(in crate::cpg) fn prove_return_input(
     while let Some(node) = stack.pop() {
         stack.extend(children(node));
         if node.kind() == used.kind() && parsed.node_text(&node) == text {
-            match exclude_role(parsed, node, component.value) {
+            match exclude_role(cpg, parsed, (node, component.value), (parent, to)) {
                 Some(found) => family = family.or(Some(found)),
                 None => return Verdict::Unknown("unclassified_role"),
             }
@@ -70,8 +72,13 @@ pub(in crate::cpg) fn prove_return_input(
 }
 
 /// The closed positive forms that exclude the Use `used` of the component `value`.
-fn exclude_role(parsed: &ParsedFile, used: Node<'_>, value: Node<'_>) -> Option<&'static str> {
-    if let Some(family) = non_data_name(parsed, used) {
+fn exclude_role(
+    cpg: &CodePropertyGraph,
+    parsed: &ParsedFile,
+    (used, value): (Node<'_>, Node<'_>),
+    hop: (Option<NodeIndex>, NodeIndex),
+) -> Option<&'static str> {
+    if let Some(family) = non_data_name(cpg, parsed, used, hop) {
         return Some(family);
     }
     let mut child = used;
@@ -145,7 +152,12 @@ fn conditional_test(parsed: &ParsedFile, parent: Node<'_>) -> Option<(usize, usi
 
 /// The Use is a name that holds none of the returned content's data: the callee member path of a
 /// call, a Go package qualifier, a Go struct-literal key.
-fn non_data_name(parsed: &ParsedFile, used: Node<'_>) -> Option<&'static str> {
+fn non_data_name(
+    cpg: &CodePropertyGraph,
+    parsed: &ParsedFile,
+    used: Node<'_>,
+    hop: (Option<NodeIndex>, NodeIndex),
+) -> Option<&'static str> {
     let parent = used.parent()?;
     if matches!(parent.kind(), "call" | "call_expression")
         && parent.child_by_field_name("function").map(span) == Some(span(used))
@@ -153,6 +165,7 @@ fn non_data_name(parsed: &ParsedFile, used: Node<'_>) -> Option<&'static str> {
             used.kind(),
             "member_expression" | "selector_expression" | "attribute"
         )
+        && callee_names_no_data(cpg, parsed, used, hop)
     {
         return Some("callee_path");
     }
@@ -254,4 +267,36 @@ fn go_struct_key(parsed: &ParsedFile, used: Node<'_>, element: Node<'_>) -> Opti
         _ => None,
     };
     structure.filter(|s| declares(*s)).map(|_| "struct_key")
+}
+
+/// The callee path `used` names no data of the return: its receiver is a Go package qualifier,
+/// or a Use that the walk's own parent feeds and that has its own `ReturnInput` edge into the same
+/// return (`r` of `r.FormValue`), so the path Use is only the method's name. Otherwise the path
+/// Use is how the receiver's data arrives (`v.trim()`), and the hop is not cut.
+fn callee_names_no_data(
+    cpg: &CodePropertyGraph,
+    parsed: &ParsedFile,
+    used: Node<'_>,
+    (parent, to): (Option<NodeIndex>, NodeIndex),
+) -> bool {
+    let Some(receiver) = field(Some(used), &["object", "operand"]) else {
+        return false;
+    };
+    if parsed.language == Language::Go && go_package_qualifier(parsed, receiver, used).is_some() {
+        return true;
+    }
+    let line = receiver.start_position().row + 1;
+    cpg.nodes_at(&parsed.path, line).into_iter().any(|id| {
+        matches!(cpg.node(id), CpgNode::Variable { start_byte, end_byte, access: VarAccess::Use, .. }
+            if (*start_byte, *end_byte) == span(receiver))
+            && parent.is_some_and(|parent| {
+                cpg.graph
+                    .edges_connecting(parent, id)
+                    .any(|edge| edge.weight().is_data_flow())
+            })
+            && cpg
+                .graph
+                .edges_connecting(id, to)
+                .any(|edge| matches!(edge.weight(), CpgEdge::ReturnInput))
+    })
 }

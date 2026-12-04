@@ -7,6 +7,7 @@
 //! Each Exclude row is one change away from a control that stays admitted.
 
 use petgraph::graph::NodeIndex;
+use petgraph::visit::EdgeRef;
 
 use super::walk_proofs::{prove_return_input, Verdict};
 use super::walk_proofs_dispatch_tests::Case;
@@ -39,7 +40,21 @@ fn verdict(
 ) -> Verdict {
     let start = at(src, needle, delta);
     let from = var_span(&case.cpg, file, (start, start + len), Use);
-    prove_return_input(&case.cpg, &case.view(), from, return_node(&case.cpg, file))
+    prove_return_input(
+        &case.cpg,
+        &case.view(),
+        from,
+        return_node(&case.cpg, file),
+        parent_of(&case.cpg, from),
+    )
+}
+
+/// The node that feeds `from` by data flow: what the walk's parent entry is for a Use.
+fn parent_of(cpg: &CodePropertyGraph, from: NodeIndex) -> Option<NodeIndex> {
+    cpg.graph
+        .edges_directed(from, petgraph::Direction::Incoming)
+        .find(|edge| edge.weight().is_data_flow())
+        .map(|edge| edge.source())
 }
 
 fn assert_verdict(name: &str, got: Verdict, family: Option<&str>) {
@@ -179,11 +194,12 @@ fn js_every_other_role_stays_unknown() {
 }
 
 #[test]
-fn js_callee_member_path_is_excluded_and_its_receiver_is_not() {
+fn js_callee_path_with_no_second_carrier_of_the_receiver_stays_unknown() {
     let src = JS.replace("EXPR", "v.run(1)");
     let case = files_case(Language::JavaScript, "js", &[("a", &src)]);
     let path = verdict(&case, "a.js", &src, ("v.run", 0, 5));
-    assert_verdict("callee path", path, Some("callee_path"));
+    // The formal's Def feeds only the path Use, so the path Use carries the receiver's data.
+    assert_verdict("callee path", path, None);
     let receiver = verdict(&case, "a.js", &src, ("v.run", 0, 1));
     assert_verdict("receiver", receiver, None);
 }
@@ -398,17 +414,17 @@ fn a_pair_that_is_not_a_use_in_its_own_return_is_unknown() {
         .unwrap();
     // A Use of `h` against the return of `f`: outside its component.
     assert!(matches!(
-        prove_return_input(cpg, &case.view(), from, first_return),
+        prove_return_input(cpg, &case.view(), from, first_return, None),
         Verdict::Unknown("use_outside_component")
     ));
     // A Def is no Use, and a Use is no return.
     let def = var_span(cpg, "a.js", (at(src, "v, c", 0), at(src, "v, c", 1)), Def);
     assert!(matches!(
-        prove_return_input(cpg, &case.view(), def, first_return),
+        prove_return_input(cpg, &case.view(), def, first_return, None),
         Verdict::Unknown("not_use_to_return")
     ));
     assert!(matches!(
-        prove_return_input(cpg, &case.view(), from, from),
+        prove_return_input(cpg, &case.view(), from, from, None),
         Verdict::Unknown("not_use_to_return")
     ));
 }
@@ -429,7 +445,7 @@ fn a_return_node_the_file_does_not_hold_is_unknown() {
     let start = at(&src, "v ===", 0);
     let from = var_span(&case.cpg, "a.js", (start, start + 1), Use);
     assert!(matches!(
-        prove_return_input(&case.cpg, &case.view(), from, forged),
+        prove_return_input(&case.cpg, &case.view(), from, forged, None),
         Verdict::Unknown("no_return_component")
     ));
 }
@@ -574,4 +590,26 @@ fn a_graph_only_walk_admits_every_return_hop_and_cuts_them_with_unknown() {
     // No view: the proof knows nothing, so the plain arm admits and the strict arm cuts.
     assert!(reached("return_input"));
     assert!(!reached("return_input+unknown"));
+}
+
+#[test]
+fn a_callee_path_that_is_the_only_carrier_of_the_receiver_is_not_cut() {
+    // d-return-ts-trim: the receiver `v` has no ReturnInput edge of its own, so the path Use `v.trim`
+    // is how the receiver's data reaches the return: Unknown, never excluded.
+    let src = include_str!("../../tests/taint_parity/d-return-ts-trim/a.ts");
+    let case = files_case(Language::TypeScript, "ts", &[("a", src)]);
+    let got = verdict(&case, "a.ts", src, ("v.trim", 0, 6));
+    assert!(matches!(got, Verdict::Unknown(_)), "{got:?}");
+}
+
+#[test]
+fn return_input_alone_does_not_fence_a_recursive_binding() {
+    // b04: the self-call fence belongs to rule (i); under `return_input` alone the walk is main's.
+    let src = include_str!("../../tests/taint_parity/b04/a.js");
+    let case = files_case(Language::JavaScript, "js", &[("a", src)]);
+    let root = var_span(&case.cpg, "a.js", (30, 31), Def);
+    let sink = var_span(&case.cpg, "a.js", (92, 95), Use);
+    let reached = |rule| walk_on(&case, rule, root).frontier_by_root[&root].contains(&sink);
+    assert!(reached(None), "the premise: main reaches the sink");
+    assert_eq!(reached(Some("return_input")), reached(None));
 }

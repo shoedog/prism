@@ -651,7 +651,14 @@ impl CodePropertyGraph {
         relation: Relation,
     ) -> Option<super::BoundaryKind> {
         with_proofs(|proofs| {
-            proofs.filter(|proofs| !proofs.real.rules.is_empty())?;
+            // `return_input` alone has no self-call fence: that is rule (i)'s business.
+            proofs.filter(|proofs| {
+                proofs
+                    .real
+                    .rules
+                    .iter()
+                    .any(|rule| *rule != Rule::ReturnInput)
+            })?;
             self.is_recursive_use_binding(from, to, relation)
                 .then_some(super::BoundaryKind::SelfFunctionParam)
         })

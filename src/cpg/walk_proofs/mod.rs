@@ -265,7 +265,7 @@ pub(super) fn prove(
     };
     if rule == Rule::ReturnInput {
         // Cheap (one return list and a walk up the expression), and not keyed by a variable pair.
-        return prove_return_input(cpg, view, from, to);
+        return prove_return_input(cpg, view, from, to, ctx.parent.map(|(node, _)| node));
     }
     if rule == Rule::Iii {
         let Some(cert) = dispatch::certify(cpg, view, from, to) else {
