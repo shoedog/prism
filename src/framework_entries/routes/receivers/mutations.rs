@@ -134,12 +134,12 @@ impl<'a> AttributeWrites<'a> {
                 if field == "config" {
                     self.replaced_configs.insert(allocation(&router));
                 }
-                if !setup_field(field) {
+                if !setup_field(bindings.fastapi, field) {
                     self.routers.insert(allocation(&router));
                 }
             }
         }
-        if !matches!(field, "converters" | "url_map") && !route_field(field) {
+        if !matches!(field, "converters" | "url_map") && !route_field(bindings.fastapi, field) {
             return;
         }
         let resolved = resolved || is_builtin_object(bindings, file, object);
@@ -153,7 +153,7 @@ impl<'a> AttributeWrites<'a> {
         } else if !resolved {
             if field == "url_map" {
                 self.converter_belts.insert(component);
-            } else if route_field(field) {
+            } else if route_field(bindings.fastapi, field) {
                 self.router_belts.insert(component);
             }
         }
@@ -209,11 +209,19 @@ impl<'a> AttributeWrites<'a> {
             }
         } else if let Some((object, method)) = attribute(callee) {
             let method = normalized(file.node_text(&method));
-            if method == "register_blueprint"
-                && args.accepts(file, &["blueprint"], true)
+            let (mount, slot) = match bindings.fastapi {
+                false => ("register_blueprint", "blueprint"),
+                true => ("include_router", "router"),
+            };
+            if method == mount
+                && args.accepts(file, &[slot], true)
                 && !args.unpacked()
+                && (!bindings.fastapi
+                    || call
+                        .parent()
+                        .is_some_and(|p| p.kind() == "expression_statement"))
             {
-                if let Some(child) = args.get(file, "blueprint", 0).written() {
+                if let Some(child) = args.get(file, slot, 0).written() {
                     if self.mount_children(bindings, file, object, child, mounts) {
                         native_owner = Some(child);
                     }
@@ -391,7 +399,10 @@ fn is_builtin_object<'a>(
             })
 }
 
-fn setup_field(field: &str) -> bool {
+fn setup_field(fastapi: bool, field: &str) -> bool {
+    if fastapi {
+        return false;
+    }
     matches!(
         field,
         "secret_key"
@@ -409,7 +420,12 @@ fn setup_field(field: &str) -> bool {
     )
 }
 
-fn route_field(field: &str) -> bool {
+const FASTAPI_ROUTE_FIELDS: &str = "get post put delete patch options head trace route api_route websocket add_api_route add_api_websocket_route add_route add_websocket_route include_router router routes";
+
+fn route_field(fastapi: bool, field: &str) -> bool {
+    if fastapi {
+        return FASTAPI_ROUTE_FIELDS.split(' ').any(|name| name == field);
+    }
     matches!(
         field,
         "route"
@@ -492,9 +508,11 @@ impl<'a> PythonBindings<'a> {
     }
 
     pub(super) fn router_mutated(&self, router: &PythonRouter<'a>) -> bool {
-        self.mutations
-            .as_ref()
-            .is_some_and(|writes| writes.router_tainted(allocation(router)))
+        !self.attributing.get()
+            && self
+                .mutations
+                .as_ref()
+                .is_some_and(|writes| writes.router_tainted(allocation(router)))
     }
 
     pub(super) fn checked_router(&self, value: PythonValue<'a>) -> PythonValue<'a> {

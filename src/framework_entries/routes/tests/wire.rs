@@ -52,6 +52,10 @@ fn reason_spellings_are_closed_and_round_trip() {
         (Superseded, "superseded"),
         (DispatchConflict, "dispatch_conflict"),
         (EntryUnproven, "entry_unproven"),
+        (NonLiteralMethods, "non_literal_methods"),
+        (SetupGuardUnproven, "setup_guard_unproven"),
+        (SetupActivationUnproven, "setup_activation_unproven"),
+        (SetupOrderUnproven, "setup_order_unproven"),
     ] {
         assert_wire(reason, json!(spelling));
     }

@@ -153,9 +153,9 @@ fn relevant_import(
     import: Node<'_>,
     name: &str,
 ) -> bool {
-    let relevant = |module: &str| {
-        module == "flask" || module.starts_with("flask.") || bindings.source_module(module)
-    };
+    let root = ["flask", "fastapi"][bindings.fastapi as usize];
+    let relevant =
+        |module: &str| module.split('.').next() == Some(root) || bindings.source_module(module);
     let from = import.child_by_field_name("module_name");
     import_items(import).any(|(path, alias)| {
         if effective_name(file, python_scope(import), imported_as(file, path, alias)) != name {

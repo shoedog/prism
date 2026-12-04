@@ -69,7 +69,17 @@ pub(super) fn dump(facts: &[FastApiFact], refusals: &[Refusal]) -> Vec<u8> {
         ];
         let body: Vec<String> = fields
             .iter()
-            .map(|(key, value)| format!("\"{key}\":{value}"))
+            .map(|(key, value)| match (*key, &fact.site) {
+                // `site` keys are in source order; every other nested object is key-sorted.
+                ("site", site) => format!(
+                    "\"site\":{{\"file\":{},\"start_byte\":{},\"end_byte\":{},\"line\":{}}}",
+                    json!(site.file),
+                    site.start_byte,
+                    site.end_byte,
+                    site.line
+                ),
+                _ => format!("\"{key}\":{value}"),
+            })
             .collect();
         out.extend(format!("{{{}}}\n", body.join(",")).bytes());
     }

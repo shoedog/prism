@@ -1,11 +1,14 @@
 //! FastAPI checkpoint 1 tests: registration facts and receiver binding (RED on main).
 //!
-//! `collect()` is the seam. On main it queries the existing Flask source pipeline
-//! (`index_python` / `flask_facts`) filtered to `Framework::FastApi`, which yields no facts,
-//! so every positive expectation fails at an assertion. On GREEN the seam is repointed at the
-//! private FastAPI producer; fixtures, expectations and assertions stay byte for byte.
-use super::super::python::flask::{flask_facts, FlaskEvent};
-use super::super::receivers::{index_python, PythonValue, SetupContext};
+//! `collect()` is the seam. On main it queried the existing Flask source pipeline filtered to
+//! `Framework::FastApi`, which yields no facts, so every positive expectation failed at an
+//! assertion. On GREEN the seam is repointed at the private FastAPI producer
+//! (`index_python_view(files, true)` / `fastapi_facts`); fixtures, expectations and assertions are unchanged.
+use super::super::python::fastapi::{fastapi_facts, FastApiFact as Product};
+use super::super::python::flask::flask_facts;
+use super::super::receivers::{
+    index_python, index_python_view, PythonKind, PythonValue, SetupContext,
+};
 use super::*;
 use crate::{ast::ParsedFile, languages::Language};
 
@@ -89,86 +92,88 @@ fn wire(reason: Reason) -> String {
         .to_owned()
 }
 
-fn fact_of(route: Route) -> FastApiFact {
-    let mut reasons = Vec::new();
-    let (receiver, receiver_reason) = match &route.receiver {
-        Receiver::Router { identity, .. } => (Some(identity.clone()), None),
-        Receiver::Unproven { reason } => (None, Some(*reason)),
+fn fact_of(fact: Product) -> FastApiFact {
+    let mut reasons: Vec<(&'static str, String)> = fact
+        .reasons
+        .iter()
+        .map(|&(field, reason)| (field, wire(reason)))
+        .collect();
+    let receiver = match &fact.receiver {
+        Receiver::Router { identity, .. } => Some(identity.clone()),
+        Receiver::Unproven { reason } => {
+            reasons.push(("receiver", wire(*reason)));
+            None
+        }
     };
-    if let Some(reason) = receiver_reason {
-        reasons.push(("receiver", wire(reason)));
-    }
-    if let Some(reason) = route.reason {
-        reasons.push(("registration", wire(reason)));
-    }
-    let callback = route
-        .callbacks
-        .first()
-        .map(|callback| match &callback.status {
-            CallbackStatus::Resolved { identity, .. }
-            | CallbackStatus::Anonymous { identity, .. } => Cb::Resolved {
+    let status = fact.callback.as_ref().map(|callback| &callback.status);
+    let callback = status.map(|status| match status {
+        CallbackStatus::Resolved { identity, .. } | CallbackStatus::Anonymous { identity, .. } => {
+            Cb::Resolved {
                 file: identity.file.clone(),
                 name: identity.name.clone(),
                 start_line: identity.start_line,
                 start_byte: identity.start_byte,
-            },
-            CallbackStatus::Unresolved { reason, .. } => {
-                reasons.push(("callback", wire(*reason)));
-                Cb::Unresolved
             }
-        });
-    let callback_text = route
-        .callbacks
-        .first()
-        .map(|callback| match &callback.status {
-            CallbackStatus::Resolved { argument_text, .. }
-            | CallbackStatus::Anonymous { argument_text, .. } => argument_text.clone(),
-            CallbackStatus::Unresolved { text, .. } => text.clone(),
-        });
-    let methods = route.declaration.as_ref().and_then(|d| d.methods.clone());
-    let methods_text = match &methods {
-        Some(MethodSet::Unknown { text, .. }) => Some(text.clone()),
-        _ => None,
-    };
+        }
+        CallbackStatus::Unresolved { reason, .. } => {
+            reasons.push(("callback", wire(*reason)));
+            Cb::Unresolved
+        }
+    });
+    let callback_text = status.map(|status| match status {
+        CallbackStatus::Resolved { argument_text, .. }
+        | CallbackStatus::Anonymous { argument_text, .. } => argument_text.clone(),
+        CallbackStatus::Unresolved { text, .. } => text.clone(),
+    });
     FastApiFact {
-        position: (route.site.file.clone(), route.site.start_byte, 0),
-        setup_guard: route.paths.first().and_then(|p| p.setup_guard.clone()),
-        site: route.site,
+        site: fact.site,
+        position: fact.position,
         receiver,
-        attributed: None,
-        receiver_kind: None,
-        family: None,
-        protocol: route.protocol,
-        path: route.declaration.map(|d| d.path),
-        methods,
-        methods_text,
-        default_methods: route.default_methods,
+        attributed: fact.attributed,
+        receiver_kind: fact.kind.map(|kind| match kind {
+            PythonKind::FastApiApp => "FastApiApp",
+            PythonKind::Blueprint => "ApiRouter",
+            _ => "other",
+        }),
+        family: Some(fact.family),
+        protocol: if fact.family.contains("websocket") {
+            Protocol::Websocket
+        } else {
+            Protocol::Http
+        },
+        path: fact.path,
+        methods: fact.methods,
+        methods_text: fact.methods_text,
+        default_methods: fact.default_methods,
         callback,
         callback_text,
+        setup_guard: fact.setup_guard,
         reasons,
     }
 }
 
-/// The seam. Main: FastAPI-framework routes of the existing Flask pipeline (none).
+/// The seam: the private FastAPI producer over a fresh FastAPI-view index.
 pub(super) fn collect(files: &Files) -> Collected {
-    let bindings = index_python(files);
-    let context = SetupContext::default();
+    let bindings = index_python_view(files, true);
     let mut facts: Vec<FastApiFact> = bindings
         .files
-        .keys()
-        .flat_map(|path| flask_facts(&bindings, path, &context))
-        .filter_map(|event| match event {
-            FlaskEvent::Rule(rule) if rule.route.framework == Framework::FastApi => {
-                Some(fact_of(rule.route))
-            }
-            _ => None,
-        })
+        .values()
+        .flat_map(|file| fastapi_facts(&bindings, file))
+        .map(fact_of)
         .collect();
     facts.sort_by(|a, b| a.position.cmp(&b.position));
-    Collected {
-        facts,
-        refusals: vec![],
-    }
+    let refusals = bindings
+        .import_refusals()
+        .into_iter()
+        .map(|r| Refusal {
+            kind: "import",
+            file: r.file,
+            start_byte: r.start_byte,
+            end_byte: r.end_byte,
+            reason: wire(r.reason.into()),
+        })
+        .collect();
+    Collected { facts, refusals }
 }
 
 pub(super) fn run(sources: &[(&str, &str)]) -> Collected {
@@ -191,10 +196,20 @@ pub(super) fn flask_refusals(files: &Files) -> Vec<(String, usize, usize, String
     refusals
 }
 
-/// Whether a FastAPI-view capture of `needle` (the identifier after `anchor`) yields a native
-/// receiver. Main has no FastAPI view: always false (GREEN repoints it at `index_fastapi`).
-pub(super) fn fastapi_yields_router(_files: &Files, _file: &str, _anchor: &str) -> bool {
-    false
+/// Whether a FastAPI-view capture of the identifier after `anchor` yields a native constructor
+/// or router (the FastAPI view's analogue of `flask_yields_router`).
+pub(super) fn fastapi_yields_router(files: &Files, file: &str, anchor: &str) -> bool {
+    let bindings = index_python_view(files, true);
+    let byte = files[file].source.find(anchor).unwrap() + 1;
+    let node = files[file]
+        .tree
+        .root_node()
+        .descendant_for_byte_range(byte, byte + 1)
+        .unwrap();
+    matches!(
+        bindings.capture_value(file, node, &SetupContext::default()),
+        PythonValue::Router(_) | PythonValue::Constructor(_)
+    )
 }
 
 /// Whether the Flask view captures the identifier at the first byte after `anchor` as a native

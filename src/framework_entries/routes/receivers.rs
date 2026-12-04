@@ -214,7 +214,7 @@ use super::python::{
 };
 use super::Framework;
 use crate::ast::ParsedFile;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use tree_sitter::Node;
 
@@ -232,9 +232,11 @@ use writes::LexicalWrites;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PythonKind {
     FlaskApp,
+    /// A mountable child router: a Flask blueprint or a FastAPI `APIRouter`.
     Blueprint,
     View,
     MethodView,
+    FastApiApp,
 }
 
 #[derive(Clone, Copy)]
@@ -274,9 +276,18 @@ pub(crate) struct PythonBindings<'a> {
     candidates: RefCell<refusals::Subjects>,
     star_all: StarAll,
     certificates: RefCell<BTreeMap<(String, usize, String), Result<(), certificate::Clause>>>,
+    fastapi: bool,
+    attributing: Cell<bool>,
 }
 
 pub(crate) fn index_python(files: &BTreeMap<String, ParsedFile>) -> PythonBindings<'_> {
+    index_python_view(files, false)
+}
+
+pub(crate) fn index_python_view(
+    files: &BTreeMap<String, ParsedFile>,
+    fastapi: bool,
+) -> PythonBindings<'_> {
     let files: BTreeMap<_, _> = files
         .iter()
         .filter(|(_, file)| file.language == Language::Python)
@@ -299,6 +310,8 @@ pub(crate) fn index_python(files: &BTreeMap<String, ParsedFile>) -> PythonBindin
         candidates: RefCell::default(),
         star_all: StarAll::default(),
         certificates: RefCell::default(),
+        fastapi,
+        attributing: Cell::new(false),
     };
     bindings.mutations = Some(AttributeWrites::index(&bindings));
     bindings
@@ -461,9 +474,10 @@ impl<'a> PythonBindings<'a> {
         depth: usize,
     ) -> PythonValue<'a> {
         let PythonMember { file, node } = member;
-        let certified = self.writes[file.path.as_str()]
-            .binding_scope_of_write(node, name)
-            .is_some_and(|scope| self.certify(file, scope, name).is_ok());
+        let certified = self.attributing.get()
+            || self.writes[file.path.as_str()]
+                .binding_scope_of_write(node, name)
+                .is_some_and(|scope| self.certify(file, scope, name).is_ok());
         if !certified {
             return PythonValue::Unknown(Reason::ReceiverUnproven);
         }
@@ -536,10 +550,17 @@ impl<'a> PythonBindings<'a> {
                 };
                 match self.evaluate(file, function, "", context, depth - 1) {
                     PythonValue::Constructor(
-                        kind @ (PythonKind::FlaskApp | PythonKind::Blueprint),
+                        kind @ (PythonKind::FlaskApp
+                        | PythonKind::Blueprint
+                        | PythonKind::FastApiApp),
                     ) => {
                         let scope = python_scope(value);
                         let invocations = if scope.kind() == "module" {
+                            vec![]
+                        } else if self.fastapi {
+                            if !self.attributing.get() {
+                                return unknown;
+                            }
                             vec![]
                         } else if !context.frames.is_empty()
                             && context.factory.is_some_and(|factory| {
@@ -566,7 +587,9 @@ impl<'a> PythonBindings<'a> {
                         })
                     }
                     PythonValue::Definition(member)
-                        if !arguments(value).unpacked() && arguments(value).nodes().is_empty() =>
+                        if !self.fastapi
+                            && !arguments(value).unpacked()
+                            && arguments(value).nodes().is_empty() =>
                     {
                         self.factory_at_call(file, value, member, context, depth - 1)
                             .map_or(
@@ -771,6 +794,28 @@ impl<'a> PythonBindings<'a> {
                             PythonValue::Constructor(PythonKind::FlaskApp | PythonKind::Blueprint)
                         )
                     })
+        })
+    }
+
+    /// A FastAPI receiver's allocation, evaluated without the certificate and the mutation check:
+    /// retention and attribution only, never proof.
+    pub(crate) fn fastapi_attribution(
+        &self,
+        file: &'a ParsedFile,
+        object: Node<'a>,
+        context: &SetupContext<'a>,
+    ) -> Option<RouterId> {
+        let held = self.attributing.replace(true);
+        let values = match self.capture_value(&file.path, object, context) {
+            PythonValue::Unknown(Reason::ImportedUnproven) => {
+                self.possible_imported_values(file, object, context, true)
+            }
+            value => vec![value],
+        };
+        self.attributing.set(held);
+        values.into_iter().find_map(|value| match value {
+            PythonValue::Router(router) => Some(router.identity),
+            _ => None,
         })
     }
 

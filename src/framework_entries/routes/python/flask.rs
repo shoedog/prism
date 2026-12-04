@@ -146,7 +146,7 @@ pub(crate) enum FlaskEvent<'a> {
     Diagnostic(Diagnostic),
 }
 
-fn receiver(value: PythonValue<'_>) -> Receiver {
+pub(super) fn receiver(value: PythonValue<'_>) -> Receiver {
     match value {
         PythonValue::Router(router) => Receiver::Router {
             identity: router.identity,

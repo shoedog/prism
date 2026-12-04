@@ -160,9 +160,13 @@ impl<'a> PythonBindings<'a> {
     }
 
     fn native_module(&self, module: &str) -> bool {
-        matches!(module, "flask" | "flask.views")
-            && !self.source_module("flask")
-            && !self.files.contains_key("flask.py")
+        let (root, native) = match self.fastapi {
+            false => ("flask", matches!(module, "flask" | "flask.views")),
+            true => ("fastapi", module == "fastapi"),
+        };
+        native
+            && !self.source_module(root)
+            && !self.files.contains_key(format!("{root}.py").as_str())
     }
 
     fn import_path(
@@ -395,6 +399,8 @@ impl<'a> PythonBindings<'a> {
                 ("flask", "Blueprint") => Some(PythonKind::Blueprint),
                 ("flask.views", "View") => Some(PythonKind::View),
                 ("flask.views", "MethodView") => Some(PythonKind::MethodView),
+                ("fastapi", "FastAPI") => Some(PythonKind::FastApiApp),
+                ("fastapi", "APIRouter") => Some(PythonKind::Blueprint),
                 _ => None,
             };
             if let Some(kind) = kind {
