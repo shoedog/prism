@@ -1299,6 +1299,8 @@ The design baseline is local `origin/main` at `ea56829084a3`.
 
 ### 12.1 Delivery and staging
 
+The delivery order and the number of checkpoints are subject to the owner's funding decision of record; this section fixes the technical design.
+
 | Order | Product files relative to `src/framework_entries/routes/`, except where qualified | Added product line budget |
 |---|---|---:|
 | 1 Registration facts | New `python/fastapi.rs`, the declaration in `python.rs`, scoped policy at `receivers.rs`, `receivers/imports.rs` and `receivers/mutations.rs` | 400 |
