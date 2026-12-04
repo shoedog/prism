@@ -300,12 +300,10 @@ fn l04_compare_reports_ii_ambiguity_without_changing_the_walk() {
 #[test]
 fn unsupported_and_overlapping_real_rules_panic_by_name() {
     for (list, rule) in [
-        ("iv", "iv"),
         ("return_flow", "return_flow"),
         ("return_input+unknown", "return_input"),
-        ("all", "iv"),
-        ("all+unknown", "iv"),
-        ("i-v+unknown", "iv"),
+        ("all", "return_flow"),
+        ("all+unknown", "return_flow"),
     ] {
         let output = child("l01", &[(REAL, list)]);
         assert!(!output.status.success(), "{list}");

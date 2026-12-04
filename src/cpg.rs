@@ -176,6 +176,32 @@ mod walk_proofs_golden_tests;
 #[cfg(test)]
 mod walk_proofs_limits_tests;
 #[cfg(test)]
+mod walk_proofs_slot_cover_tests;
+#[cfg(test)]
+mod walk_proofs_slot_destructure_tests;
+#[cfg(test)]
+mod walk_proofs_slot_fold1_tests;
+#[cfg(test)]
+mod walk_proofs_slot_fold2_tests;
+#[cfg(test)]
+mod walk_proofs_slot_fold3_tests;
+#[cfg(test)]
+mod walk_proofs_slot_fold3b_tests;
+#[cfg(test)]
+mod walk_proofs_slot_fold4_tests;
+#[cfg(test)]
+mod walk_proofs_slot_fold5_tests;
+#[cfg(test)]
+mod walk_proofs_slot_fold6_tests;
+#[cfg(test)]
+mod walk_proofs_slot_python_tests;
+#[cfg(test)]
+mod walk_proofs_slot_rest_tests;
+#[cfg(test)]
+mod walk_proofs_slot_tests;
+#[cfg(test)]
+mod walk_proofs_slot_unit_tests;
+#[cfg(test)]
 mod walk_proofs_tests;
 #[cfg(test)]
 mod walk_proofs_version_tests;

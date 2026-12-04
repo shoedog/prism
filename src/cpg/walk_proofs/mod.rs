@@ -1,21 +1,31 @@
 //! Real proofs for the taint walk's crossings (lane 8, I-walk; DESIGN 5.2). A proof reads the
 //! call site from the parsed files the walk's view hands out, and answers `Proved`, `Refused`
 //! (with the walk's own reason) or `Unknown`. It holds rule (i), the occurrence proof, rule (ii),
-//! the emission proof, rule (iii), the dispatch proof, rule (v), the value version proof, and
-//! the per-walk cache; the other rules panic by name when asked for (`trace_proofs.rs`).
+//! the emission proof, rule (iii), the dispatch proof, rule (iv), the slot proof (with its
+//! element fence), rule (v), the value version proof, and the per-walk cache; the other rules panic by name when asked for (`trace_proofs.rs`).
 //!
 //! Nothing here runs unless a real rule or compare mode is switched on.
 
+mod destructure;
 pub(super) mod dispatch;
 mod emission;
+mod fence;
 mod formals;
 mod occurrence;
+mod python_binding;
+mod slot;
+mod spread;
 pub(super) mod syntax;
+pub(super) mod tripwire;
 mod version;
 
 pub(super) use dispatch::prove_dispatch;
 #[cfg(test)]
 pub(super) use dispatch::prove_pool;
+pub(super) use fence::element_fence;
+#[cfg(test)]
+pub(super) use fence::read_only;
+pub(super) use slot::prove_slot;
 pub(super) use version::prove_version;
 #[cfg(test)]
 pub(super) use version::verdict_for_labels;
@@ -217,6 +227,11 @@ pub(super) fn prove_rule(
         Rule::Iii => match dispatch::certify(cpg, view, from, to) {
             Some(cert) => prove_dispatch(cpg, view, &cert),
             None => Verdict::Unknown("no_site"),
+        },
+        Rule::Iv => match occurrence::inspect(cpg, view, from, to) {
+            occurrence::Outcome::Site(cert) => prove_slot(cpg, view, &cert, to),
+            // Another rule's business (i, ii): this one cannot decide a hop with no site.
+            _ => Verdict::Unknown("no_site"),
         },
         Rule::V => panic!("walk proof rule `v` needs the walk's root: use `prove_for_root`"),
         Rule::Ii => match occurrence::inspect(cpg, view, from, to) {

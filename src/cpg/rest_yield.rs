@@ -6,13 +6,13 @@ use std::ops::Range;
 use tree_sitter::Node;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Yield {
+pub(in crate::cpg) enum Yield {
     Empty,
     Nonempty,
     Unknown,
 }
 
-pub(super) fn at_spread(
+pub(in crate::cpg) fn at_spread(
     parsed: &ParsedFile,
     arguments: &[(String, Range<usize>)],
     span: &Range<usize>,
