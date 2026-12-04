@@ -1,5 +1,7 @@
 # S4a — C and C++ evaluation contexts
 
+**Attempt-05 completed on `35b7c1611` (the decision-31 fold) against `b6ff9c21`; S4a is admitted.** RED 13 assigned and 33 additional removals per route with 15 controls; lib 3,986, AST 658, Python 2,192 / 30 skipped; certify accepted with 10 certified, 30 unsampled and 18 fixture-certified removals (as attempt-04: the fold returned no removal); L2 179 fixed rows, 52 span rows, zero errors; all 13 L3 lanes accepted with exact-call parity and zero changes except CPython's one `_Alignof` removal; wrong designs 14/14; Tier-A 178/178. Per decision 31 the controller check replaced a third review round. [Attempt-05 results](/Users/wesleyjinks/prism-evidence/x-read-818/s4a-reviews/attempt-05-CAMPAIGN-RESULTS.md)
+
 ## 2026-12-03 · Round 2 at the cap, decision 31
 
 The reviewed revision is `bc0c97c6d7c0cc3bf147f6cabcb274b47c850aed`. Attempt 04 measured 13 assigned and 33 additional removals on both routes, 15 controls, 3,986 lib passes and 653 AST passes on that revision. The round-2 candidate is an uncommitted fold over it. The owner chose the bounded fixes below and recorded the remaining limits. Attempt 05 and the controller check remain the admission gates. The review cap is exhausted. [Attempt 04](/Users/wesleyjinks/prism-evidence/x-read-818/s4a-reviews/attempt-04-CAMPAIGN-RESULTS.md) · [Decision 31](/Users/wesleyjinks/code/prism-evidence-repo/x-read-818/test-design/DECISIONS.md)

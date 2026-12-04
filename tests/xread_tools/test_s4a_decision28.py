@@ -101,7 +101,7 @@ def test_routes_and_reconstruction_after_admission(monkeypatch):
 
 @pytest.mark.parametrize('fault', ['missing', 'hash', 'bytes', 'extra-row', 'fixed-label', 'fixture', 'published-pin'])
 def test_binding_at_stage_and_admission(tmp_path, monkeypatch, fault):
-    future = staging('S4a')
+    future, prior = staging('S4a'), staging('S3b')
     for path in ROOT.iterdir():
         if path.name not in ('c', 'rows.jsonl', DECISION):
             (tmp_path/path.name).symlink_to(path)
@@ -128,19 +128,27 @@ def test_binding_at_stage_and_admission(tmp_path, monkeypatch, fault):
     if fault != 'missing':
         (tmp_path/DECISION).write_text(json.dumps(doc, indent=2) + '\n')
     monkeypatch.setenv('XREAD_FIXTURE_ROOT', str(tmp_path))
-    for stage in STAGES:
-        if fault == 'fixture':
-            # Decision 19 already binds the same entire file for S066.
-            with pytest.raises(ValueError, match='S066: decision 19 fixture bytes changed'):
-                staging(stage)
-        else:
-            assert staging(stage)['rows']['S071'] == 'main'
+    error = 'decision 19 fixture' if fault == 'fixture' else 'decision 28|SHA-256'
+    # Before admission (S3b's committed routes) only the S4a staging binds decision 28.
+    with monkeypatch.context() as m:
+        admit(m, prior)
+        for stage in STAGES:
+            if fault == 'fixture':
+                # Decision 19 already binds the same entire file for S066.
+                with pytest.raises(ValueError, match='S066: decision 19 fixture bytes changed'):
+                    staging(stage)
+            else:
+                assert staging(stage)['rows']['S071'] == 'main'
+        with pytest.raises(ValueError, match=error):
+            staging('S4a')
     if fault == 'fixture':
         with pytest.raises(ValueError, match='S071: decision 28 fixture bytes changed'):
             load_effects(tmp_path, completed=('S4a',), subset_ids={'S071'})
-    error = 'decision 19 fixture' if fault == 'fixture' else 'decision 28|SHA-256'
-    with pytest.raises(ValueError, match=error):
-        staging('S4a')
+    # S4a is admitted: every staging validates decision 28.
+    assert load_lock('completed_slices.json')['completed'][-1] == 'S4a'
+    for stage in (*STAGES, 'S4a'):
+        with pytest.raises(ValueError, match=error):
+            staging(stage)
     admit(monkeypatch, future)
     for stage in (*STAGES, 'S4a'):
         with pytest.raises(ValueError, match=error):
