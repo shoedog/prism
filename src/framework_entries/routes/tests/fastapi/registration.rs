@@ -78,7 +78,7 @@ fn body_activation_and_bare_factory() {
             .site("@local.get('/local')")
             .family("verb")
             .unproven("receiver_unproven")
-            .attrib("app.py", "local", "App()")
+            .attrib_nth("app.py", "local", "App()", 1)
             .path("'/local'", "/local")
             .m(&["GET"])
             .cb_refused("local_h", "receiver_unproven")

@@ -345,6 +345,17 @@ impl Exp {
         self.attributed = Some((file, binding, (ctor, 0)));
         self
     }
+    /// Like `attrib`, for the `nth` occurrence of the constructor text.
+    pub fn attrib_nth(
+        mut self,
+        file: &'static str,
+        binding: &'static str,
+        ctor: &'static str,
+        nth: usize,
+    ) -> Self {
+        self.attributed = Some((file, binding, (ctor, nth)));
+        self
+    }
     pub fn path(mut self, raw: &'static str, literal: &'static str) -> Self {
         self.path = Some((raw, Some(literal)));
         self
