@@ -627,6 +627,30 @@
    "if text == \"write\" && super::js_supertest",
    "if super::js_supertest",
    "algorithms::taint_sinks::tests_js_supertest::only_send_and_write_are_covered_by_the_builder_proof"
+  ],
+  "SR106-js-binding-import-alias-not-a-binding": [
+   "crates/prism-review/src/algorithms/taint_sinks/js_binding.rs",
+   "\"import_alias\" if stmt",
+   "\"import_aliasx\" if stmt",
+   "algorithms::taint_sinks::tests_js_resolver_refusals::ts_import_alias_is_a_binding"
+  ],
+  "SR107-js-binding-param-default-sees-body-var": [
+   "crates/prism-review/src/algorithms/taint_sinks/js_binding.rs",
+   ".filter(|_| !in_params)",
+   ".filter(|_| true)",
+   "algorithms::taint_sinks::tests_js_resolver_refusals::parameter_default_does_not_see_body_var"
+  ],
+  "SR108-js-binding-static-block-var-escapes": [
+   "crates/prism-review/src/algorithms/taint_sinks/js_binding.rs",
+   "k if is_func(k) || k == \"class_static_block\" => {}",
+   "k if is_func(k) => {}",
+   "algorithms::taint_sinks::tests_js_resolver_refusals::static_block_var_stays_in_the_block"
+  ],
+  "SR109-js-binding-static-block-scope-dropped": [
+   "crates/prism-review/src/algorithms/taint_sinks/js_binding.rs",
+   "\"class_static_block\" => hoisted(p, scope, name, out),",
+   "\"class_static_block\" => {}",
+   "algorithms::taint_sinks::tests_js_resolver_refusals::static_block_var_stays_in_the_block"
   ]
  }
 }

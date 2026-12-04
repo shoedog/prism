@@ -35,7 +35,7 @@ pub(super) fn lookup<'t>(p: Src<'_>, from: Node<'t>, name: &str) -> Lookup<'t> {
             return Lookup::Ambiguous;
         }
         let mut found = Vec::new();
-        collect(p, scope, name, &mut found);
+        collect(p, scope, from, name, &mut found);
         match found.len() {
             0 => {}
             1 => {
@@ -150,6 +150,10 @@ fn lexical<'t>(p: Src<'_>, scope: Node<'t>, name: &str, out: &mut Vec<Binding<'t
                     out.push(Binding::Other);
                 }
             }
+            // TS `import x = N.y`: a binding no table models.
+            "import_alias" if stmt.named_child(0).is_some_and(|n| p.node_text(&n) == name) => {
+                out.push(Binding::Other);
+            }
             "import_statement" if scope.kind() == "program" => {
                 if let Some(b) = in_import(p, stmt, name) {
                     out.push(b);
@@ -187,13 +191,20 @@ fn hoisted<'t>(p: Src<'_>, node: Node<'t>, name: &str, out: &mut Vec<Binding<'t>
                 }
                 hoisted(p, ch, name, out);
             }
-            k if is_func(k) => {}
+            // a static block is its own `var` scope (see `collect`)
+            k if is_func(k) || k == "class_static_block" => {}
             _ => hoisted(p, ch, name, out),
         }
     }
 }
 
-fn collect<'t>(p: Src<'_>, scope: Node<'t>, name: &str, out: &mut Vec<Binding<'t>>) {
+fn collect<'t>(
+    p: Src<'_>,
+    scope: Node<'t>,
+    from: Node<'t>,
+    name: &str,
+    out: &mut Vec<Binding<'t>>,
+) {
     let kind = scope.kind();
     if is_func(kind) {
         if params_bind(p, scope, name) {
@@ -208,7 +219,11 @@ fn collect<'t>(p: Src<'_>, scope: Node<'t>, name: &str, out: &mut Vec<Binding<'t
         if own_name {
             out.push(Binding::Function);
         }
-        if let Some(body) = scope.child_by_field_name("body") {
+        // A parameter default is evaluated before the body's `var`s exist for it: skip them.
+        let in_params = scope.child_by_field_name("parameters").is_some_and(|q| {
+            q.start_byte() <= from.start_byte() && from.end_byte() <= q.end_byte()
+        });
+        if let Some(body) = scope.child_by_field_name("body").filter(|_| !in_params) {
             if body.kind() == "statement_block" {
                 hoisted(p, body, name, out);
             }
@@ -221,6 +236,7 @@ fn collect<'t>(p: Src<'_>, scope: Node<'t>, name: &str, out: &mut Vec<Binding<'t
             hoisted(p, scope, name, out);
         }
         "statement_block" => lexical(p, scope, name, out),
+        "class_static_block" => hoisted(p, scope, name, out),
         // A class expression's own name is bound inside its body.
         "class" => {
             if scope
