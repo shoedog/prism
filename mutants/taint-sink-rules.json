@@ -573,6 +573,60 @@
    "if scope.kind() == \"with_statement\"",
    "if false && scope.kind() == \"with_statement\"",
    "algorithms::taint_sinks::tests_js_modules::js_binding_class_name_with_and_first_impostor"
+  ],
+  "SR97-supertest-method-table-dropped": [
+   "crates/prism-review/src/algorithms/taint_sinks/js_supertest.rs",
+   ".is_some_and(|m| SUPERTEST_BUILDER.contains(&p.node_text(&m)));",
+   ".is_some_and(|m| !p.node_text(&m).is_empty());",
+   "algorithms::taint_sinks::tests_js_supertest::express_and_unproven_receivers_keep_firing"
+  ],
+  "SR98-supertest-any-root-accepted": [
+   "crates/prism-review/src/algorithms/taint_sinks/js_supertest.rs",
+   "\"identifier\" | \"call_expression\" => return is_module(p, f, SUPERTEST, 0),",
+   "\"identifier\" | \"call_expression\" => return true,",
+   "algorithms::taint_sinks::tests_js_supertest::express_and_unproven_receivers_keep_firing"
+  ],
+  "SR99-supertest-one-hop-skipped": [
+   "crates/prism-review/src/algorithms/taint_sinks/js_supertest.rs",
+   "return one_hop(p, r, p.node_text(&r)).is_some_and(|init| chain(p, init));",
+   "return true;",
+   "algorithms::taint_sinks::tests_js_supertest::express_and_unproven_receivers_keep_firing"
+  ],
+  "SR100-supertest-send-wiring-dropped": [
+   "crates/prism-review/src/algorithms/taint_sinks/js.rs",
+   "Some(r) if text == \"send\" && super::js_supertest::is_builder(p, r) => None,",
+   "Some(r) if false && super::js_supertest::is_builder(p, r) => None,",
+   "algorithms::taint_sinks::tests_js_supertest::supertest_builders_are_not_sinks"
+  ],
+  "SR101-supertest-write-wiring-dropped": [
+   "crates/prism-review/src/algorithms/taint_sinks/js.rs",
+   "if text == \"write\" && super::js_supertest::is_builder(p, r) {",
+   "if false && super::js_supertest::is_builder(p, r) {",
+   "algorithms::taint_sinks::tests_js_supertest::supertest_builders_are_not_sinks"
+  ],
+  "SR102-supertest-other-module-accepted": [
+   "crates/prism-review/src/algorithms/taint_sinks/js_supertest.rs",
+   "const SUPERTEST: &[&str] = &[\"supertest\"];",
+   "const SUPERTEST: &[&str] = &[\"supertest\", \"not-supertest\"];",
+   "algorithms::taint_sinks::tests_js_supertest::express_and_unproven_receivers_keep_firing"
+  ],
+  "SR103-supertest-post-dropped-from-table": [
+   "crates/prism-review/src/algorithms/taint_sinks/js_supertest.rs",
+   "\"post\",",
+   "\"postx\",",
+   "algorithms::taint_sinks::tests_js_supertest::supertest_builders_are_not_sinks"
+  ],
+  "SR104-supertest-send-name-gate-dropped": [
+   "crates/prism-review/src/algorithms/taint_sinks/js.rs",
+   "Some(r) if text == \"send\" && super::js_supertest",
+   "Some(r) if super::js_supertest",
+   "algorithms::taint_sinks::tests_js_supertest::only_send_and_write_are_covered_by_the_builder_proof"
+  ],
+  "SR105-supertest-write-name-gate-dropped": [
+   "crates/prism-review/src/algorithms/taint_sinks/js.rs",
+   "if text == \"write\" && super::js_supertest",
+   "if super::js_supertest",
+   "algorithms::taint_sinks::tests_js_supertest::only_send_and_write_are_covered_by_the_builder_proof"
   ]
  }
 }
