@@ -197,9 +197,11 @@ def check_header(cert, active_sample):
     if cert.get('accepted') is not True or 'oracle_identity' not in cert or cert.get('control_only'):
         raise ValueError('invalid or control-only production certificate header')
     contract = cert.get('contract')
-    if (contract not in ('strict-only','decision-22') or reader_custody.index(active_sample)[1]['contract'] != contract
+    if (contract not in ('strict-only','decision-22',reader_custody.S4A_CONTRACT) or reader_custody.index(active_sample)[1]['contract'] != contract
             or ('disclosed' in cert) != (contract == 'decision-22')):
         raise ValueError('wrong certificate reader contract')
+    if contract == reader_custody.S4A_CONTRACT or reader_custody.s4a_custody_supplied():
+        reader_custody.held_proofs(active_sample, contract)
 
 
 def java_change(row):
@@ -213,6 +215,11 @@ def has_reader_header(doc):
 def verified_lane(cert, lane, active_sample=None, *, sensitivity_control=False):
     contract = cert.get('contract')
     if contract is None:
+        # The disabled-arm equality check has a caller-created empty ledger.
+        # A production reader with custody must check its independently held contract.
+        equality_control = sensitivity_control and cert == dict(accepted=True, ledger=[], control_only=True)
+        if reader_custody.s4a_custody_supplied() and not equality_control:
+            raise ValueError('missing certificate reader contract for supplied custody')
         if active_sample is not None or has_reader_header(cert) or any(
                 row['disposition'] in REFUSED or java_change(row) for row in cert['ledger']):
             raise ValueError('missing certificate reader contract')

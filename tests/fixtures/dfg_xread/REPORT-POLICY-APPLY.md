@@ -325,3 +325,7 @@ see `tests/xread_tools/S0B-REPORT.md` for current receipts, provenance and contr
 ## 2026-11-25 S3b staging amendment
 
 The S3b candidate applies the existing policy to 53 Java removals. The positions verifier retains historical main evidence, the 16 S3a gains and all Java PIN and GREEN obligations. All nine issue-effect anchors now require their fixed state in the S3b campaign. Native acceptance remains pending in `tests/xread_tools/S3B-REPORT.md`.
+
+## 2026-11-26 S4a staging amendment
+
+Decision 11.3 covers independently captured writes and declared names within a never-evaluated region. Decision 13 permits either result at evaluated asm output operands and requires absence inside the enclosing never-evaluated operand. W032's historical Killed label and edge bytes remain recorded. The candidate obligation requires Exact with no kill line and removal of both contributions at byte 60. Decision 15.2 reserves the type-dependent operands for S4b. The S4a campaign is pending.

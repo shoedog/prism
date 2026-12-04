@@ -6,6 +6,9 @@ from pathlib import Path
 
 PLAN_SHA256 = '25cf28b5bcee33e4a06a973d9be246ef7f4b9861bcd2c2f466a201d598f7e379'
 HASHES = {
+    # Decision 28 preserves S071's main edge and binds the replacement parameter edge.
+    's4a_l2_decision28.v1.json': '958b666240706bfeaeb4766299adc68027e7b2539284c57005b34388bf7a5125',
+    's4a_l2_w032.v1.json': '5a439167161c08640e4dc7d294d4bd2a7bf208e621b9c4735badbc0efdc55b50',
     # Decision 19: the exact three authored PINs, owner-local removals and state pairs.
     's1a_l2_decision19.v1.json': '1b90c9c196fa3ebc573bf22c69ce81958ab681b24dde320de44a145dee1ee81e',
     # Decision 25 binds the anonymous-field reads and their two Java PIN transitions.
@@ -36,3 +39,26 @@ def validate_lock(name, raw):
 
 def load_lock(name):
     return validate_lock(name, Path(__file__).with_name(name).read_bytes())
+
+
+def w032_record(root=None):
+    # The verifier can receive an original-main fixture inventory that predates
+    # the decision. Its own versioned obligation still authenticates both states.
+    if root is None:
+        root = Path(__file__).resolve().parents[1] / 'fixtures' / 'dfg_xread'
+    name = 's4a_l2_w032.v1.json'
+    return validate_lock(name, (root / name).read_bytes())['rows']['W032']
+
+
+def historical_w032_source(root, source):
+    """Reverse the one authored comment amendment and verify both full-file digests."""
+    record = w032_record(root)
+    new = ('exact:GREEN/control:' + record['authored']['why']).encode()
+    old = ('killed:PIN/pin:' + record['annotation']['why']).encode()
+    if (hashlib.sha256(source).hexdigest() != record['source_sha256']
+            or len(new) != len(old) or source.count(new) != 1):
+        raise ValueError('W032 source amendment drift')
+    historical = source.replace(new, old)
+    if hashlib.sha256(historical).hexdigest() != record['historical_source_sha256']:
+        raise ValueError('W032 historical source amendment drift')
+    return historical

@@ -24,17 +24,17 @@ def policies(files):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--arm-driver',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--language',choices=['C','Cpp','Java'],required=True)
-    p.add_argument('--product-slice', '--slice', choices=['S2', 'S3a', 'S3b'])
+    p.add_argument('--product-slice', '--slice', choices=['S2', 'S3a', 'S3b','S4a'])
     a=p.parse_args()
     a.out=a.out.resolve();a.out.mkdir(parents=True,exist_ok=False);root=a.out/'source';root.mkdir()
     path,prefix,gain,suffix=('T.java','class T {','int c=0, b=1;','}') if a.language=='Java' else ('a.c' if a.language=='C' else 'a.cpp','// control','int b [[maybe_unused]]=1;','')
     source = f'{prefix}\n int f(int x) {{\n  int a=x;\n  {gain}\n  return a+b+x;\n }}\n{suffix}\n'
-    if (a.product_slice in ('S2', 'S3a', 'S3b') and a.language == 'C'
-            or a.product_slice in ('S3a','S3b') and a.language == 'Cpp'):
+    if (a.product_slice in ('S2', 'S3a', 'S3b','S4a') and a.language == 'C'
+            or a.product_slice in ('S3a','S3b','S4a') and a.language == 'Cpp'):
         # On the S1a base the original read has gone and the attributed name exists.
         # Delete a real store and add a definition at a represented read instead.
         source = "// control\n int f(int x, int b) {\n  x=1;\n  int a=b;\n  return a+b+x;\n }\n"
-    if a.product_slice == 'S3b' and a.language == 'Java':
+    if a.product_slice in ('S3b','S4a') and a.language == 'Java':
         source = "class T {\n int f(int x,int b) {\n  x=1;\n  use(b);\n  return x+b;\n }\n}\n"
     (root/path).write_text(source)
     lane=freeze_lane(dict(lane='sensitivity',root=str(root),scope='.',extensions=[Path(path).suffix]),a.out/'blobs',sha(Path('Cargo.lock').read_bytes()))

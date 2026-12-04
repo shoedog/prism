@@ -1,4 +1,4 @@
-"""Generate and verify the L2 effects authorized by decisions 19 and 25."""
+"""Project versioned L2 decisions onto the historical row inventory."""
 import hashlib
 import json
 from collections import Counter
@@ -7,9 +7,14 @@ from s0b_locks import validate_lock
 
 DECISION = 's1a_l2_decision19.v1.json'
 S3B_IDS = frozenset({'S178', 'S179'})
+S4A_IDS = frozenset({'S071', 'W032'})
 
 
 def decision_number(rid):
+    if rid == 'S071':
+        return 28
+    if rid == 'W032':
+        return '11.3'
     return 25 if rid in S3B_IDS else 19
 
 
@@ -35,12 +40,17 @@ def load_effects(root, *, completed=(), subset_ids=None):
     entries = load_decision(root, 19, DECISION, {'S066', 'W015', 'W015B'}, subset_ids)
     if 'S3b' in completed:
         entries.update(load_decision(root, 25, 's3b_l2_decision25.v1.json', S3B_IDS, subset_ids))
+    if 'S4a' in completed:
+        entries.update(load_decision(root, 28, 's4a_l2_decision28.v1.json', {'S071'}, subset_ids))
+        entries.update(load_decision(root, '11.3', 's4a_l2_w032.v1.json', {'W032'}, subset_ids))
     return entries
 
 
 def fixed_row(entry):
     row = entry['annotation']
     historical = dict(label=row['expect_provisional'], kill_line=row['kill_line'])
+    if 'def' in entry['fixed']:
+        historical['def'] = row['def']
     return dict(row, tag='EFFECT', kind='control', historical_control=historical, **entry['fixed'])
 
 
@@ -57,9 +67,11 @@ def check_rows(rows, entries, *, authored=False, published=False, complete=True)
             continue
         fixed = fixed_row(entries[rid])
         number = decision_number(rid)
-        # Decision 19 is already published; decision 25 is staged over two published PINs.
-        staged_pin = published and rid in S3B_IDS and row['tag'] == 'PIN'
+        # The S3b and S4a projections bind the original published PIN.
+        staged_pin = published and (rid in S3B_IDS or rid in S4A_IDS) and row['tag'] == 'PIN'
         expected = entries[rid]['annotation'] if authored or staged_pin else fixed
+        if authored:
+            expected = entries[rid].get('authored', expected)
         if row != expected or rid in seen:
             raise ValueError(f'{rid}: decision {number} row mismatch')
         seen.add(rid)
@@ -97,6 +109,11 @@ def check_removals(entry, base, candidate, *, already_fixed=False):
         if dropped != approved:
             raise ValueError(f"{row['id']}: decision 25 owner removal inventory mismatch")
         dropped = Counter({span: n for span, n in dropped.items() if span[2] == name})
+    if row['id'] in S4A_IDS:
+        if owner != after_owner:
+            raise ValueError(f"{row['id']}: decision {number} owner mismatch")
+        # Operator/type text can also disappear. Bind every removal of the named path.
+        dropped = Counter({s: n for s, n in dropped.items() if s[2] == name})
     expected = Counter((b, b + len(name), name, name) for b in entry['rhs_removal_bytes'])
     actual = Counter((s, e, path, text) for s, e, path, line, text in dropped.elements())
     surviving_rhs = any(span[0] in entry['rhs_removal_bytes'] for span in after)

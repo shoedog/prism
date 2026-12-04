@@ -14,7 +14,7 @@ from pathlib import Path
 
 from fixture_root import fixture_root
 from l2_routing import load_routing
-from s0b_locks import load_lock
+from s0b_locks import load_lock, w032_record
 from s1a_l2_effects import check_rows, decision_number, load_effects
 
 HERE = fixture_root()
@@ -65,6 +65,8 @@ def owner_contains(source, owner, line):
 
 def verify(row, edges, source, main):
     errors = []
+    if main and 'def' in row.get('historical_control', {}):
+        row = row | {'def': row['historical_control']['def']}
     if not owner_contains(source, row['owner'], row['def']['line']): errors.append('def outside owner or owner ambiguous')
     # Section 11: a Use->Def argument-binding edge (`from.access == "use"`) is legitimate, belongs to the parity class and is invisible
     # to every check below; any other edge must be def -> use.
@@ -78,7 +80,26 @@ def verify(row, edges, source, main):
             label = (read['guard_main'] if main else read['guard_fixed']) if 'guard_main' in read else read.get('guard', 'exact')
             if not check_set(matches(edges, row, read['line']), label, row['kill_line']): errors.append(f"read guard at line {read['line']}")
     target = matches(edges, row, row['use_line'])
+    endpoint_row = row
+    endpoint_bytes = row.get('endpoint_bytes')
+    if row.get('id') == 'W032':
+        # The original published PIN lacks the geometry carried by the staged
+        # EFFECT row. The equal-width amendment gives both the same endpoints.
+        record = w032_record()
+        endpoint_row = record['annotation']
+        endpoint_bytes = record['fixed']['endpoint_bytes']
+    if endpoint_bytes is not None:
+        filename = endpoint_row['case'] + '.' + EXT[endpoint_row['lang']]
+        target = [e for e in target if all(e[side].get('file') == filename and
+                                           [e[side].get('start_byte'), e[side].get('end_byte')] == bounds
+                                           for side, bounds in endpoint_bytes.items())]
     if row['tag'] == 'EFFECT':
+        if 'use_start_byte' in row:
+            target = [e for e in target if e['to'].get('start_byte') == row['use_start_byte']]
+        if not main:
+            for read in row['xread']:
+                if fabricated_at(edges, row, read):
+                    errors.append(f"fabricated def remains at line {read['line']}")
         control = row['historical_control']
         label = control['label'] if main else row['expect_provisional']
         kill = control['kill_line'] if main else row['kill_line']

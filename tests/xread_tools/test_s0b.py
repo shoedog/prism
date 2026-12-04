@@ -1,4 +1,5 @@
 """Independent verifier counterexamples; candidate tests also run on old helpers."""
+import hashlib
 import json
 from collections import Counter
 from pathlib import Path
@@ -35,8 +36,43 @@ def test_target_consistency():
         assert verdict.cell_consistent(table,case['rows']) is case['expect']
 
 
+def check_fixture_bindings(fixture, source, frozen):
+    if fixture == 'cpp/w32_noexcept_update' and hashlib.sha256(source).hexdigest() != frozen['sha256']:
+        from s0b_locks import historical_w032_source
+        source = historical_w032_source(verdict.HERE, source)
+    assert hashlib.sha256(source).hexdigest() == frozen['sha256'], fixture
+    for obs in frozen['observations'].values():
+        for a, b, path, line, text in obs['spans']:
+            assert source[a:b].decode() == text, (fixture, a, b)
+
+
+def test_frozen_sources_reject_other_drift():
+    for fixture, frozen in load_lock('positions_baseline.json')['files'].items():
+        lang, stem = fixture.split('/')
+        source = (verdict.HERE / lang / (stem + '.' + lang)).read_bytes()
+        if fixture == 'cpp/w32_noexcept_update':
+            with pytest.raises(ValueError, match='W032 source amendment drift'):
+                check_fixture_bindings(fixture, source.replace(b'o = 2', b'o = 3'), frozen)
+        else:
+            with pytest.raises(AssertionError, match=fixture):
+                check_fixture_bindings(fixture, source + b' ', frozen)
+
+
+def test_w032_span_reads_historical_bytes():
+    fixture = 'cpp/w32_noexcept_update'
+    source = (verdict.HERE / (fixture + '.cpp')).read_bytes()
+    frozen = load_lock('positions_baseline.json')['files'][fixture]
+    # Probe the changed comment itself. Both snapshots agree at all real span offsets.
+    start = source.index(b'exact:GREEN/control:')
+    span = [start, start + 6, 'marker', 3, 'killed']
+    frozen['observations']['root']['spans'].append(span)
+    check_fixture_bindings(fixture, source, frozen)
+    span[-1] = 'exact:'
+    with pytest.raises(AssertionError, match=fixture):
+        check_fixture_bindings(fixture, source, frozen)
+
+
 def test_locked_population_and_bindings():
-    import hashlib
     base = load_lock('positions_baseline.json')
     rows = [json.loads(l) for l in (verdict.HERE / 'positions.jsonl').read_text().splitlines()]
     assert set(base['rows']) == {r['id'] for r in rows} and len(rows) == 608
@@ -46,9 +82,7 @@ def test_locked_population_and_bindings():
     for fixture, f in base['files'].items():
         lang, stem = fixture.split('/')
         source = (verdict.HERE / lang / (stem+'.'+lang)).read_bytes()
-        assert hashlib.sha256(source).hexdigest() == f['sha256']
-        for obs in f['observations'].values():
-            for a,b,path,line,text in obs['spans']: assert source[a:b].decode() == text
+        check_fixture_bindings(fixture, source, f)
     for row in rows:
         f, selector = base['files'][row['fixture']]['observations'],base['rows'][row['id']]
         assert verdict.pin_matches(f,f,row,selector)

@@ -35,10 +35,7 @@ fn xread_s1a_evaluation_and_array_bundles_keep_exact_geometry() {
         let mut nodes = vec![p.tree.root_node()];
         while let Some(node) = nodes.pop() {
             nodes.extend(node.named_children(&mut node.walk()));
-            if matches!(
-                node.kind(),
-                "sizeof_expression" | "alignof_expression" | "array_declarator"
-            ) {
+            if matches!(node.kind(), "sizeof_expression" | "array_declarator") {
                 let select = |s: &&PathSpan| {
                     node.start_byte() <= s.start_byte && s.end_byte <= node.end_byte()
                 };
@@ -51,7 +48,15 @@ fn xread_s1a_evaluation_and_array_bundles_keep_exact_geometry() {
             }
         }
         assert!(!new.iter().any(|s| s.path.to_string() == "a"));
-        assert!(ledger.removed.iter().all(|c| c.rule_id == "c-value"));
+        let q = source.find("_Alignof").unwrap();
+        let in_alignof =
+            |s: &&PathSpan| q <= s.start_byte && s.end_byte <= q + "_Alignof(int[o])".len();
+        assert!(old.iter().any(|s| in_alignof(&s)));
+        assert!(new.iter().filter(in_alignof).next().is_none());
+        assert!(ledger
+            .removed
+            .iter()
+            .all(|c| matches!(c.rule_id, "c-value" | "never-evaluated")));
     }
 }
 

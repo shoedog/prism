@@ -13,6 +13,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 from s3a.oracle_refused_gains import read_certificate
+from reader_custody import disabled_arm_certificate
 from compare_layers import disclosure_metadata, CAUSES, compare_write, encoded, load, read, require
 from corpus_manifest import digest, verify_lane, write_new
 from observer_identity import bundle, validate_run
@@ -104,7 +105,7 @@ def replay(capture,arm,evidence,out,active_sample=None):
         return load(dest)
     fixture=invocation['mode']=='fixture-observe';candidate=load(out/'candidate')
     disabled=run('disabled',PRISM_XREAD_SURVEY_FILES_DUMP=str((out/'catalogue.json').resolve()))
-    disabled_result=compare_write(base,disabled,disabled,dict(accepted=True,ledger=[]),[],out/'disabled-ledger.json',fixture=fixture,active_sample=None)
+    disabled_result=compare_write(base,disabled,disabled,disabled_arm_certificate(),[],out/'disabled-ledger.json',fixture=fixture,sensitivity_control=True)
     catalogue=read(out/'catalogue.json');policy=transport(catalogue['files'],candidate)
     write_new(out/'intervention.json',policy)
     arm_observation=run('arm',PRISM_XREAD_SURVEY_FILES=str((out/'intervention.json').resolve()))

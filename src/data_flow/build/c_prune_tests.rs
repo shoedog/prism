@@ -294,3 +294,5 @@ fn c_prune_formerly_capped_owner_regains_survivors_per_634() {
     let (b, a) = edge_count("cap.h", &src, Language::C);
     assert_eq!(a, b, "a `.h` is off and keeps the cap");
 }
+
+include!("../../../tests/xread_tools/s4a/prune_inventory.rs");

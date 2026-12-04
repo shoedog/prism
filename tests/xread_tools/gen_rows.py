@@ -166,17 +166,26 @@ def generate(probe=None, *, completed=()):
     rows = apply_anchors(rows)
     complete = (HERE / 'anchors.json').exists()
     entries = load_effects(HERE, completed=completed, subset_ids=None if complete else {r['id'] for r in rows})
+    if 'S4a' not in completed and any(r['id']=='W032' for r in rows):
+        from s1a_l2_effects import load_decision
+        w32 = load_decision(HERE, '11.3', 's4a_l2_w032.v1.json', {'W032'}, {'W032'})['W032']
+        for i, row in enumerate(rows):
+            if row['id'] == 'W032':
+                if row != w32['authored']:
+                    raise ValueError('W032 source annotation drift')
+                rows[i] = w32['annotation']
     return check_rows(rows, entries, authored=True, complete=complete)
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--probe', default=os.environ.get('XREAD_SPAN_PROBE'), help='compiled span_probe.rs (default: $XREAD_SPAN_PROBE)')
+    parser.add_argument('--stage-s4a', action='store_true', help='print prospective S4a obligations')
     parser.add_argument('--stage-s3b', action='store_true', help='emit S3b rows on stdout, preserving the published inventory')
     try:
         args = parser.parse_args()
-        rows = generate(args.probe, completed=('S3b',) if args.stage_s3b else ())
+        rows = generate(args.probe, completed=('S3b','S4a') if args.stage_s4a else ('S3b',) if args.stage_s3b else ())
         encoded = ''.join(json.dumps(row, separators=(',', ':')) + '\n' for row in rows)
-        if args.stage_s3b:
+        if args.stage_s3b or args.stage_s4a:
             sys.stdout.write(encoded)
         else:
             (HERE / 'rows.jsonl').write_text(encoded)

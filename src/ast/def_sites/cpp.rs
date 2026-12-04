@@ -226,14 +226,21 @@ fn contains_deferred(request: &Request<'_, '_>, n: Node<'_>) -> bool {
     found
 }
 
-fn protected(request: &Request<'_, '_>, leaf: Node<'_>, span: &PathSpan) -> bool {
+fn protected(
+    request: &Request<'_, '_>,
+    leaf: Node<'_>,
+    span: &PathSpan,
+    ordinary_regions: &[usize],
+) -> bool {
     let in_field = |n: Node<'_>, field| {
         n.child_by_field_name(field)
             .is_some_and(|part| contains(part, span.start_byte, span.end_byte))
     };
     let mut current = Some(leaf);
     while let Some(n) = current {
-        if deferred(request, n) || n.kind() == "update_expression" {
+        if deferred(request, n) && !ordinary_regions.contains(&n.id())
+            || n.kind() == "update_expression"
+        {
             return true;
         }
         match n.kind() {
@@ -292,7 +299,7 @@ fn inherited_lambda_nondef(
             "for_range_loop" => header |= in_field("declarator"),
             "catch_clause" => header |= in_field("parameters"),
             "lambda_expression" if header || constraint && !in_field("body") => {
-                return !protected(request, node, span)
+                return !protected(request, node, span, &[])
             }
             "declaration" | "init_declarator" => return false,
             // A directive's own name is never a macro invocation. Keep opacity
@@ -377,6 +384,7 @@ fn classify<'a>(
     leaf: Node<'a>,
     span: &PathSpan,
     inherited: bool,
+    ordinary_regions: &[usize],
 ) -> Action<'a> {
     if !contains(request.owner, span.start_byte, span.end_byte) {
         return Action::Unresolved;
@@ -398,7 +406,7 @@ fn classify<'a>(
     {
         return Action::Unresolved;
     }
-    if protected(request, leaf, span) {
+    if protected(request, leaf, span, ordinary_regions) {
         return Action::Keep;
     }
     if decl.kind() == "declaration" {
@@ -438,6 +446,18 @@ fn classify<'a>(
         return Action::Replace(b.name);
     }
     Action::Remove
+}
+
+pub(super) fn ordinary_value(
+    request: &Request<'_, '_>,
+    leaf: Node<'_>,
+    span: &PathSpan,
+    regions: &[usize],
+) -> bool {
+    matches!(
+        classify(request, leaf, span, false, regions),
+        Action::Remove
+    )
 }
 
 pub(super) fn collect(
@@ -486,7 +506,7 @@ pub(super) fn collect(
     for (span, inherited) in &original {
         let leaf = root.descendant_for_byte_range(span.start_byte, span.end_byte);
         let action = leaf.map_or(Action::Unresolved, |n| {
-            classify(request, n, span, *inherited)
+            classify(request, n, span, *inherited, &[])
         });
         let mut record = records.next();
         if let Some(c) = &mut record {

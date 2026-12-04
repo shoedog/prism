@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "slice": "S4a",
+  "rows": {
+    "W032": {
+      "annotation": {
+        "lang": "cpp",
+        "case": "w32_noexcept_update",
+        "id": "W032",
+        "tag": "PIN",
+        "kind": "pin",
+        "path": "o",
+        "def": {
+          "line": 1,
+          "start_byte": null
+        },
+        "use_line": 3,
+        "kill_line": 2,
+        "xread": [],
+        "reads": [],
+        "owner": "f",
+        "why": "noexcept_assignment_def_stays_update_removed_in_spans",
+        "expect_provisional": "killed"
+      },
+      "authored": {
+        "lang": "cpp",
+        "case": "w32_noexcept_update",
+        "id": "W032",
+        "tag": "GREEN",
+        "kind": "control",
+        "path": "o",
+        "def": {
+          "line": 1,
+          "start_byte": null
+        },
+        "use_line": 3,
+        "kill_line": 2,
+        "xread": [],
+        "reads": [],
+        "owner": "f",
+        "why": "noexcept_operands_leave_the_parameter_o_reaching",
+        "expect_provisional": "exact"
+      },
+      "historical_source_sha256": "16b523fd4a91bdd3b12eb5df4590ef0d66b10c931b451a2dc571277ff4173459",
+      "source_sha256": "1c5eece47aafa40fd3d4a99387481e1444c6309cbb8c4a43e190aad0c8751300",
+      "rhs_removal_bytes": [
+        60,
+        60,
+        79
+      ],
+      "fixed": {
+        "endpoint_bytes": {"from": [10, 11], "to": [107, 108]},
+        "expect_provisional": "exact",
+        "kill_line": null,
+        "why": "noexcept_operands_leave_o_reaching"
+      }
+    }
+  }
+}

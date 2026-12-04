@@ -132,10 +132,10 @@ def test_staged_and_admitted_routing_is_limited_to_two_pin_exceptions():
     assert {rid for rid in pins if prior['rows'][rid] != route['rows'][rid]} == PAIRS.keys()
     assert all(prior['rows'][rid] == 'main' and route['rows'][rid] == 'fixed' for rid in PAIRS)
     for completed in (list(STAGED), [*STAGED, 'S4a']):
-        admitted = dict(route, completed=completed)
+        admitted = staging(completed[-1])
         validate_routing(admitted, completed)
         for rid in PAIRS:
-            bad = dict(admitted, rows=dict(route['rows'], **{rid: 'main'}))
+            bad = dict(admitted, rows=dict(admitted['rows'], **{rid: 'main'}))
             with pytest.raises(ValueError, match=f'{rid}: decision 25 requires fixed'):
                 validate_routing(bad, completed)
     prior['rows']['S178'] = 'fixed'

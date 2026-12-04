@@ -97,7 +97,7 @@ fn xread_s2_whole_f6_targets() {
                             start_byte: part.start_byte(),
                             end_byte: part.end_byte(),
                         };
-                        assert!(protected(&request, part, &probe), "{target}: {part:?}");
+                        assert!(protected(&request, part, &probe, &[]), "{target}: {part:?}");
                     }
                     assert!(checked > 0, "{target}");
                     // The declaration carrier may legitimately disappear. Select all
@@ -151,14 +151,15 @@ fn xread_s2_scalar_same_spelling_and_protected_bundles() {
         let read = source.find("n = o").unwrap() + 4;
         assert!(!region(old, read, read + 1).is_empty());
         assert!(region(new, read, read + 1).is_empty());
-        for text in ["o = 1", "ID(o)", "sizeof(o++)", "noexcept(o = 1)"] {
-            for (a, _) in source.match_indices(text) {
-                assert_eq!(
-                    region(old, a, a + text.len()),
-                    region(new, a, a + text.len()),
-                    "{text}"
-                );
-            }
+        let a = source.find("noexcept").unwrap();
+        assert!(region(new, a, a + "noexcept(o = 1)".len()).is_empty());
+        for text in ["(o = 1)", "ID(o)", "sizeof(o++)"] {
+            let a = source.find(text).unwrap();
+            assert_eq!(
+                region(old, a, a + text.len()),
+                region(new, a, a + text.len()),
+                "{text}"
+            );
         }
     });
 }
@@ -184,7 +185,9 @@ fn xread_s2_ambiguous_and_damaged_declarations_stay_frozen() {
 fn xread_s2_known_macro_and_evaluation_bundles_across_qualifiers() {
     let source = "#define STEP(x) x ## x\nint f(int o) { int n = ns::STEP(o) + typeid(o++).hash_code() + sizeof(o=1); int q = unknown(o); auto l = [&] { [[assume(o > 0)]]; }; return n+q; }";
     compare(source, |old, new| {
-        for text in ["ns::STEP(o)", "typeid(o++)", "sizeof(o=1)", "assume(o > 0)"] {
+        let start = source.find("assume(").unwrap();
+        assert!(region(new, start, start + "assume(o > 0)".len()).is_empty());
+        for text in ["ns::STEP(o)", "typeid(o++)", "sizeof(o=1)"] {
             let a = source.find(text).unwrap();
             let selected = |spans: &[PathSpan]| {
                 spans
@@ -312,10 +315,13 @@ fn xread_s2_owner_cannot_change_another_owners_span() {
         start_byte: start,
         end_byte: start + 1,
     };
-    assert!(matches!(classify(&req, leaf, &span, false), Action::Remove));
+    assert!(matches!(
+        classify(&req, leaf, &span, false, &[]),
+        Action::Remove
+    ));
     req.owner = functions[1];
     assert!(matches!(
-        classify(&req, leaf, &span, false),
+        classify(&req, leaf, &span, false, &[]),
         Action::Unresolved
     ));
 }
@@ -434,7 +440,7 @@ fn xread_s2_nested_binding_regions() {
     let src = "int f(int o) { auto l = [k = (o = 1)] { return k; }; return l(); }";
     probe(src, "o = 1", &["o", "o"], &["o", "o"]);
     probe(src, "k =", &["k"], &[]);
-    // Keep the S4 boundary around the complete unevaluated operand.
+    // S4b owns the whole sizeof expression operand, including the constraint.
     let src = "auto s = sizeof([](auto x) requires Good<T> { return x; });";
     probe(src, "Good<T>", &["Good", "T"], &["Good", "T"]);
     // Only the first declarator gets the outer value walk.
