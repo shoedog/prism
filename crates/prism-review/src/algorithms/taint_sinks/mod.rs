@@ -26,6 +26,7 @@ mod js;
 mod js_binding;
 mod js_modules;
 mod js_scope;
+mod js_supertest;
 mod legacy;
 mod py_modules;
 mod py_scope;
@@ -120,5 +121,7 @@ impl SinkClassifier {
 mod tests;
 #[cfg(test)]
 mod tests_js_modules;
+#[cfg(test)]
+mod tests_js_supertest;
 #[cfg(test)]
 mod tests_py_modules;

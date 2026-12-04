@@ -258,3 +258,11 @@ fn class_expression_and_with_refuse() {
         js("R2-S1 impostor declared first, module binding last", "var files = fake();\nvar files = require('fs');\nfunction h(input) {\n  const x = input.v; // SEED\n  files.mkdir(x); // SINK\n}\n", NONE),
     ]);
 }
+
+#[test]
+fn supertest_builder_is_a_proven_non_sink() {
+    let st = "var request = require('supertest');\nfunction t(app, input) {\n  const buf = input.v; // SEED\n  var test = request(app).post('/');\n  test.write(buf); // SINK\n}\n";
+    assert_eq!(sink_findings("a.js", Language::JavaScript, st), 0);
+    let ex = "function h(res, input) {\n  const x = input.v; // SEED\n  res.send(x); // SINK\n}\n";
+    assert_eq!(sink_findings("a.js", Language::JavaScript, ex), 1);
+}
