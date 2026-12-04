@@ -1000,6 +1000,10 @@ impl CodePropertyGraph {
         };
         let (tfile, tline) = match &self.graph[target] {
             CpgNode::Variable { file, line, .. } => (file.clone(), *line),
+            // Under the `return_input` rule the owning return statement's line stands for it.
+            CpgNode::ReturnValue { file, line, .. } if self.walk_proof_maps_return_values() => {
+                (file.clone(), *line)
+            }
             _ => return false,
         };
         if tfile == src_file && tline == src_line {

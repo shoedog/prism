@@ -176,6 +176,8 @@ mod walk_proofs_golden_tests;
 #[cfg(test)]
 mod walk_proofs_limits_tests;
 #[cfg(test)]
+mod walk_proofs_return_input_tests;
+#[cfg(test)]
 mod walk_proofs_slot_cover_tests;
 #[cfg(test)]
 mod walk_proofs_slot_destructure_tests;

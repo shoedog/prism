@@ -214,6 +214,24 @@ function f(t) {
 }
 ```
 
+#### Amendment 2026-12-04 (I-walk PR 4b): `return_input` cuts only the roles whose observed truth is no_flow
+
+Controller ruling of 2026-12-04 on the PR 4 census (owner informed): the role table above says an ordinary call's argument or receiver and an aggregate's element value are Exclude. The census of the real `ReturnInput` hops contradicts that for both, so in PR 4b they are Unknown, admitted by the `return_input` arm and cut only by `return_input+unknown`. A rule that removes more true flows than false ones is not built.
+
+| DESIGN role | Distinct hops (frontier / old rows) | Truth of the hops | Frontier lines lost if cut | PR 4b |
+|---|---|---|---|---|
+| ordinary call result (`return f(x)`, builders, constructors) | 19 / 2 | flows 21 of 21 | 28 | Unknown |
+| boolean result (comparison, `in`, `not`, Go `&&` `||`) | 8 / 0 | no_flow 8 of 8 | 13 | Exclude |
+| aggregate element value | 2 / 1 | flows 3 | 4 | Unknown |
+| non-data name (struct key, package qualifier, callee path) | 5 / 0 | no_flow 5 of 5 | 0 | Exclude |
+| conditional arm | 1 / 0 | flows 1 | 22 | Unknown |
+| string method on an unannotated formal | 1 / 0 | flows 1 | 5 | Unknown |
+| concatenation | 0 / 2 | flows 2 | rows only | Unknown |
+
+As built (`walk_proofs/{returns,value_role}.rs`): the proof starts from the `ReturnValue` node, checks the file's own return list holds that return span, slot and component bytes, finds the Use's syntax node inside the component and walks up to the component root. It answers `Refused(unproven_return_input)` only for a closed positive form, otherwise `Unknown`; it never answers `Proved`. Forms: (a) the Use is under an operand of an operator that always yields a boolean (JS/TS/TSX `== != === !== < > <= >= in instanceof !`; Go `== != < > <= >= && || !`; Python `in`, `not in`, `is`, `is not` and `not`; Python `==` and `<` stay Unknown because an overloaded comparison can return an object holding the operand) or in the test of a JS/TS or Python conditional (control only); (b) the Use is the callee member path of a call, a Go package qualifier (an import's local name whose every spelling in the file is a selector operand), or a Go struct-literal key (type declared exactly once in the file as a struct with that field). The graph keeps one Use per path and line, so the node may stand for a second spelling of the same path in the component: the hop is cut only when every spelling of the path in the component is excluded. A hop with no parsed file for the walk (a graph-only entry) is Unknown.
+
+Depth zero: under `return_input` (real) `cfg_valid` maps a `ReturnValue` target to its line, so a depth-zero `ReturnInput` hop is no longer cut `cfg_pruned` before the role test (w05); with the switch off nothing changes. Limits: deferred-limits issue #1033 (call-result operands, aggregate element values, string methods on unannotated formals, the 4c and 4d roles).
+
 ### 5.3 Reasons
 
 Use one primary reason per refused hop. Sink attribution, including distal attribution in option B, assigns one primary per lost **or gained** sink identity (repository revision, file, projected line, direction, compared root sets/options). Preserve the root, state, from/to, site/slot when known and sink operand for each contributing path. This is the closed vocabulary, in priority order **within each applicable stage**:

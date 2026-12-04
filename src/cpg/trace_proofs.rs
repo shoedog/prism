@@ -142,7 +142,10 @@ impl Rule {
 
     /// Whether the walk computes this rule's proof itself (`PRISM_TAINT_WALK_PROOFS_REAL`).
     fn implemented(self) -> bool {
-        matches!(self, Rule::I | Rule::Ii | Rule::Iii | Rule::Iv | Rule::V)
+        matches!(
+            self,
+            Rule::I | Rule::Ii | Rule::Iii | Rule::Iv | Rule::V | Rule::ReturnInput
+        )
     }
 
     pub(super) fn name(self) -> &'static str {
@@ -555,9 +558,10 @@ impl WalkProofs {
                 {
                     return Some(rule.reason());
                 }
-            } else if self.real.rules.contains(&rule) && crossing {
-                // A crossing no parsed file can vouch for is refused, whatever the rule.
-                if ctx.evidence(cpg, from, to).is_none() {
+            } else if self.real.rules.contains(&rule) && (crossing || rule == Rule::ReturnInput) {
+                // A crossing no parsed file can vouch for is refused, whatever the rule. A
+                // return hop is no crossing: with no file the proof is just Unknown.
+                if crossing && rule != Rule::ReturnInput && ctx.evidence(cpg, from, to).is_none() {
                     return Some(LossReason::NoMatchingSite);
                 }
                 if rule.relation() != relation {
@@ -568,7 +572,11 @@ impl WalkProofs {
                     Verdict::VersionProved(_) => {}
                     Verdict::Refused(reason, _) => return Some(reason),
                     Verdict::Unknown(_) if self.real.unknown => {
-                        return Some(LossReason::NoMatchingSite)
+                        return Some(if rule == Rule::ReturnInput {
+                            rule.reason()
+                        } else {
+                            LossReason::NoMatchingSite
+                        })
                     }
                     Verdict::Unknown(_) => {}
                 }
@@ -646,6 +654,14 @@ impl CodePropertyGraph {
             proofs.filter(|proofs| !proofs.real.rules.is_empty())?;
             self.is_recursive_use_binding(from, to, relation)
                 .then_some(super::BoundaryKind::SelfFunctionParam)
+        })
+    }
+
+    /// Whether the depth-zero CFG test maps a `ReturnValue` target to its return line: only
+    /// with `return_input` real.
+    pub(super) fn walk_proof_maps_return_values(&self) -> bool {
+        with_proofs(|proofs| {
+            proofs.is_some_and(|proofs| proofs.real.rules.contains(&Rule::ReturnInput))
         })
     }
 

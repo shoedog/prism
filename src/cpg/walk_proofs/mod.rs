@@ -13,10 +13,12 @@ mod fence;
 mod formals;
 mod occurrence;
 mod python_binding;
+mod returns;
 mod slot;
 mod spread;
 pub(super) mod syntax;
 pub(super) mod tripwire;
+mod value_role;
 mod version;
 
 pub(super) use dispatch::prove_dispatch;
@@ -26,6 +28,7 @@ pub(super) use fence::element_fence;
 #[cfg(test)]
 pub(super) use fence::read_only;
 pub(super) use slot::prove_slot;
+pub(super) use value_role::prove_return_input;
 pub(super) use version::prove_version;
 #[cfg(test)]
 pub(super) use version::verdict_for_labels;
@@ -260,6 +263,10 @@ pub(super) fn prove(
     let Some(view) = ctx.evidence(cpg, from, to) else {
         return Verdict::Unknown("no_view");
     };
+    if rule == Rule::ReturnInput {
+        // Cheap (one return list and a walk up the expression), and not keyed by a variable pair.
+        return prove_return_input(cpg, view, from, to);
+    }
     if rule == Rule::Iii {
         let Some(cert) = dispatch::certify(cpg, view, from, to) else {
             return Verdict::Unknown("no_site");
