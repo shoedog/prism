@@ -39,7 +39,11 @@ def policy_key(truth, role, sub=None, context=None):
     are ordinary third components, so the Rust mirror's existing lookup works.
     """
     c = context or {}
+    if truth == 'UNEVAL' and (sub or '').startswith('typeof:') and c.get('typeof_operand') != 'fixed':
+        return 'UNKNOWN|typeof-evidence'
     if truth != 'UNEVAL':
+        if c.get('typeof_operand') == 'unknown':
+            return 'UNKNOWN|typeof-evidence'
         if c.get('type_dependent_operand'):
             return f'{truth}|evaluation-context|type-dependent'
         form = c.get('form')

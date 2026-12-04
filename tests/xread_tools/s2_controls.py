@@ -14,7 +14,7 @@ def staging(product_slice="S2"):
     completed = load_lock('completed_slices.json')['completed']
     route = load_lock('l2_routes.json')
     validate_routing(route, completed)
-    if product_slice not in ('S2', 'S3a', 'S3b', 'S4a'):
+    if product_slice not in ('S2', 'S3a', 'S3b', 'S4a','S4b'):
         raise ValueError('unknown staged product slice')
     if product_slice in completed:
         # Reconstruct the historical admission when replaying it after S3b.

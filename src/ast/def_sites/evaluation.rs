@@ -6,6 +6,9 @@ use std::collections::BTreeMap;
 #[path = "evaluation_boundaries.rs"]
 mod boundaries;
 
+#[path = "evaluation_types.rs"]
+mod types;
+
 #[cfg(test)]
 #[path = "evaluation_tests.rs"]
 mod tests;
@@ -325,10 +328,20 @@ fn pinned_operand(
         })
 }
 
+#[cfg(test)]
 fn rule(
     request: &Request<'_, '_>,
     span: &PathSpan,
     builtins: &mut BTreeMap<String, bool>,
+) -> Option<&'static str> {
+    assess(request, span, builtins, &mut false)
+}
+
+fn assess(
+    request: &Request<'_, '_>,
+    span: &PathSpan,
+    builtins: &mut BTreeMap<String, bool>,
+    unresolved: &mut bool,
 ) -> Option<&'static str> {
     let leaf = request
         .file
@@ -336,8 +349,11 @@ fn rule(
         .root_node()
         .descendant_for_byte_range(span.start_byte, span.end_byte)?;
     let mut child = leaf;
-    let mut never = false;
+    let mut never = None;
     let mut inherit = true;
+    let mut bound_host = None;
+    let mut fixed_host = None;
+    let mut released_body = false;
     let mut direct = None;
     let mut retained_operand = false;
     let mut ordinary_regions = Vec::new();
@@ -348,16 +364,27 @@ fn rule(
             let mut body = n;
             while let Some(parent) = body.parent() {
                 if pinned_operand(request, parent, body, None) {
-                    return None;
+                    let proof = types::proof(request, parent, leaf);
+                    if proof != Some(true) {
+                        *unresolved |= proof.is_some();
+                        return None;
+                    }
+                    released_body = true;
                 }
                 body = parent;
             }
             break;
         }
         if boundaries::constant_context(request, n, child) {
+            bound_host = inherit.then(|| types::bound_host(n, child)).flatten();
             inherit = false;
         }
+        let operand = pinned_operand(request, n, child, direct);
+        let proof = operand.then(|| types::proof(request, n, leaf)).flatten();
+        let fixed = (inherit || bound_host == Some(n.id()))
+            && (proof == Some(true) || types::recovered_alignof(request, n));
         let syntax = match n.kind() {
+            _ if fixed => Some(Region::Never),
             _ if !inherit => None,
             "alignof_expression" if alignof(request, n, builtins) => Some(Region::Never),
             _ if n.has_error() => None,
@@ -403,13 +430,18 @@ fn rule(
             };
         match syntax {
             Some(Region::Retain) => {
-                never = false;
+                never = None;
                 direct = None;
                 ordinary_regions.clear();
                 retained_operand = true;
             }
             Some(Region::Never) => {
-                never = true;
+                fixed_host = (fixed && n.kind() == "sizeof_expression").then_some(n.id());
+                never = Some(if fixed {
+                    "fixed-evaluation"
+                } else {
+                    "never-evaluated"
+                });
                 if n.kind() == "decltype" && child.is_named() && n != child {
                     direct = Some(n.id());
                 }
@@ -419,8 +451,9 @@ fn rule(
         }
         // A known invocation can substitute tokens into a different context.
         // A proved outer never-evaluated operand still dominates its argument.
-        let pinned = pinned_operand(request, n, child, direct);
+        let pinned = operand && !fixed;
         retained_operand |= pinned;
+        *unresolved |= pinned && proof.is_some();
         if pinned
             || values::opaque_invocation(request, n)
             || matches!(
@@ -435,19 +468,23 @@ fn rule(
                 .child(0)
                 .is_some_and(|token| request.census.get(request.file.node_text(&token)).is_some())
         {
-            never = false;
+            never = None;
             direct = None;
             ordinary_regions.clear();
         }
         child = n;
     }
-    if never {
+    if let Some(rule) = never {
         // A wide text fallback can straddle a separately evaluated method.
         // Its geometry cannot authorize removal of the enclosed method body.
-        if crosses_body(request, leaf, span) {
+        if crosses_body(request, leaf, span, fixed_host) {
             return None;
         }
-        return Some("never-evaluated");
+        return Some(if released_body {
+            "fixed-evaluation"
+        } else {
+            rule
+        });
     }
     if retained_operand || ordinary_regions.is_empty() {
         return None;
@@ -462,17 +499,27 @@ fn rule(
     } else {
         cpp::ordinary_value(request, leaf, span, &ordinary_regions)
     };
-    ordinary.then_some("evaluation-value")
+    ordinary.then_some(if released_body {
+        "fixed-evaluation"
+    } else {
+        "evaluation-value"
+    })
 }
 
-fn crosses_body(request: &Request<'_, '_>, node: Node<'_>, span: &PathSpan) -> bool {
+fn crosses_body(
+    request: &Request<'_, '_>,
+    node: Node<'_>,
+    span: &PathSpan,
+    fixed_host: Option<usize>,
+) -> bool {
     node.named_children(&mut node.walk()).any(|child| {
         child.start_byte() < span.end_byte
             && span.start_byte < child.end_byte()
             && ((request.file.language == Language::Cpp
                 && boundaries::deferred(request.file, node, child))
                 || boundaries::constant_context(request, node, child)
-                || crosses_body(request, child, span))
+                    && !(fixed_host.is_some() && types::bound_host(node, child) == fixed_host)
+                || crosses_body(request, child, span, fixed_host))
     })
 }
 
@@ -484,7 +531,8 @@ pub(super) fn finish(
     let mut records = std::mem::take(&mut observation.emitted).into_iter();
     let mut builtins = BTreeMap::new();
     spans.retain(|s| {
-        let suppression = rule(request, s, &mut builtins);
+        let mut unresolved = false;
+        let suppression = assess(request, s, &mut builtins, &mut unresolved);
         if observe {
             let mut record = records.next().expect("one observation per emitted span");
             debug_assert_eq!(record.span, *s);
@@ -493,6 +541,9 @@ pub(super) fn finish(
                 record.disposition = "read-or-nonvariable";
                 observation.removed.push(record);
             } else {
+                if unresolved {
+                    record.disposition = "unresolved-evaluation";
+                }
                 observation.emitted.push(record);
             }
         }

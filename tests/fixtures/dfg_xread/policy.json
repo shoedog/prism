@@ -1,6 +1,6 @@
 {
- "version": 3,
- "status": "PROVISIONAL contract entries plus explicit owner decisions 11-13 (2026-11-16); undecided entries quarantine rows; either accepts both def states.",
+ "version": 4,
+ "status": "PROVISIONAL contract entries plus explicit owner decisions 11-13 (2026-11-16); undecided entries quarantine rows; either accepts both def states. Decision 15.2 qualifies typeof by independent operand type evidence.",
  "decisions": [
   "must-define",
   "must-not-define",
@@ -180,13 +180,13 @@
   {
    "key": "UNEVAL|uneval-operand|typeof:READ",
    "decision": "must-not-define",
-   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "source": "owner decisions 11.3 and 15.2 (independently proved fixed typeof operand)",
    "status": "owner"
   },
   {
    "key": "UNEVAL|uneval-operand|typeof:WRITE",
    "decision": "must-not-define",
-   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "source": "owner decisions 11.3 and 15.2 (independently proved fixed typeof operand)",
    "status": "owner"
   },
   {
@@ -798,7 +798,7 @@
   {
    "key": "UNEVAL|uneval-operand|typeof:NONVAR",
    "decision": "must-not-define",
-   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "source": "owner decisions 11.3 and 15.2 (independently proved fixed typeof operand)",
    "status": "owner"
   },
   {
@@ -822,7 +822,7 @@
   {
    "key": "UNEVAL|uneval-operand|typeof:ESCAPE",
    "decision": "must-not-define",
-   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "source": "owner decisions 11.3 and 15.2 (independently proved fixed typeof operand)",
    "status": "owner"
   },
   {
@@ -1128,25 +1128,25 @@
   {
    "key": "WRITE|evaluation-context|type-dependent",
    "decision": "keep-as-today",
-   "source": "owner 2026-11-16 decision 11.3 (evaluated typeid glvalue / sizeof VLA-typed expression)",
+   "source": "owner 2026-11-16 decision 11.3 (evaluated typeid glvalue / sizeof VLA-typed expression); decision 15.2 (variably modified typeof operand)",
    "status": "owner"
   },
   {
    "key": "READ|evaluation-context|type-dependent",
    "decision": "keep-as-today",
-   "source": "owner 2026-11-16 decision 11.3 (evaluated typeid glvalue / sizeof VLA-typed expression)",
+   "source": "owner 2026-11-16 decision 11.3 (evaluated typeid glvalue / sizeof VLA-typed expression); decision 15.2 (variably modified typeof operand)",
    "status": "owner"
   },
   {
    "key": "ESCAPE|evaluation-context|type-dependent",
    "decision": "keep-as-today",
-   "source": "owner 2026-11-16 decision 11.3 (evaluated typeid glvalue / sizeof VLA-typed expression)",
+   "source": "owner 2026-11-16 decision 11.3 (evaluated typeid glvalue / sizeof VLA-typed expression); decision 15.2 (variably modified typeof operand)",
    "status": "owner"
   },
   {
    "key": "NONVAR|evaluation-context|type-dependent",
    "decision": "keep-as-today",
-   "source": "owner 2026-11-16 decision 11.3 (evaluated typeid glvalue / sizeof VLA-typed expression)",
+   "source": "owner 2026-11-16 decision 11.3 (evaluated typeid glvalue / sizeof VLA-typed expression); decision 15.2 (variably modified typeof operand)",
    "status": "owner"
   },
   {

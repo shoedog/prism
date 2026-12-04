@@ -102,8 +102,10 @@ def test_asm_entries_have_owner_authority(key):
 @pytest.mark.parametrize('inner', INNER_LABELS)
 def test_every_never_evaluated_sub_form_has_an_explicit_entry(kind, inner):
     sub = truth_subrole({'uneval': kind, 'inner': inner})
-    key = verdict.policy_key('UNEVAL', 'uneval-operand', sub,
-                             {'form': 'assignment', 'type_dependent_operand': True})
+    context = {'form':'assignment', 'type_dependent_operand':True}
+    if kind == 'typeof':
+        context['typeof_operand'] = 'fixed'
+    key = verdict.policy_key('UNEVAL','uneval-operand',sub,context)
     entry = verdict.load_policy()[key]
     assert entry['decision'] == 'must-not-define'
     assert verdict.derive({key: entry}, tok(key, 'exact', ['o'])) == 'RED'

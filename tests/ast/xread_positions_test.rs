@@ -24,6 +24,8 @@ mod s3a;
 mod s3b;
 #[path = "xread_s4a_test.rs"]
 mod s4a;
+#[path = "xread_s4b_test.rs"]
+mod s4b;
 #[path = "xread_staging.rs"]
 mod staging;
 use prism::ast::ParsedFile;
@@ -550,4 +552,43 @@ fn xread_positions_either_decision13() {
     }
     span["covered"] = json!([]);
     assert_eq!(derive(&policy, &span), "RED");
+}
+
+#[test]
+fn decision_15_2_policy_mirror() {
+    use sha2::{Digest, Sha256};
+    let witnesses = staging::lock("s4b/policy-witnesses.json");
+    let raw = std::fs::read(dir().join("policy.json")).unwrap();
+    assert_eq!(
+        witnesses["policy_sha256"],
+        format!("{:x}", Sha256::digest(raw))
+    );
+    let table = Policy::load();
+    for row in witnesses["witnesses"].as_array().unwrap() {
+        let source = s(&row["source"]);
+        assert_eq!(
+            &source[row["start"].as_u64().unwrap() as usize..row["end"].as_u64().unwrap() as usize],
+            s(&row["text"])
+        );
+        assert_eq!(table.decision(s(&row["key"])), s(&row["decision"]));
+    }
+    for inner in ["READ", "WRITE", "ESCAPE", "NONVAR"] {
+        for (key, expected) in [
+            (
+                format!("UNEVAL|uneval-operand|typeof:{inner}"),
+                "must-not-define",
+            ),
+            (
+                format!("{inner}|evaluation-context|type-dependent"),
+                "keep-as-today",
+            ),
+            (
+                format!("UNEVAL|uneval-operand|sizeof-or-alignof:{inner}"),
+                "must-not-define",
+            ),
+            ("UNKNOWN|typeof-evidence".to_owned(), "undecided"),
+        ] {
+            assert_eq!(table.decision(&key), expected);
+        }
+    }
 }

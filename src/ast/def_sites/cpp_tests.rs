@@ -153,7 +153,10 @@ fn xread_s2_scalar_same_spelling_and_protected_bundles() {
         assert!(region(new, read, read + 1).is_empty());
         let a = source.find("noexcept").unwrap();
         assert!(region(new, a, a + "noexcept(o = 1)".len()).is_empty());
-        for text in ["(o = 1)", "ID(o)", "sizeof(o++)"] {
+        let size = source.find("sizeof(o++)").unwrap();
+        assert!(!region(old, size, size + 11).is_empty());
+        assert!(region(new, size, size + 11).is_empty());
+        for text in ["(o = 1)", "ID(o)"] {
             let a = source.find(text).unwrap();
             assert_eq!(
                 region(old, a, a + text.len()),
@@ -196,7 +199,12 @@ fn xread_s2_known_macro_and_evaluation_bundles_across_qualifiers() {
                     .cloned()
                     .collect::<Vec<_>>()
             };
-            assert_eq!(selected(new), selected(old), "{text}");
+            if text == "ns::STEP(o)" {
+                assert_eq!(selected(new), selected(old), "{text}");
+            } else {
+                assert!(!selected(old).is_empty(), "{text}");
+                assert!(selected(new).is_empty(), "{text}");
+            }
         }
         let a = source.find("unknown(o)").unwrap() + 8;
         assert!(!region(old, a, a + 1).is_empty());

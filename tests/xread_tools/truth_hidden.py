@@ -77,6 +77,17 @@ def complete_expression(chunks, src, b, e):
     return any(visit(n) for n in chunks)
 
 
+def modification(typ):
+    """Classify only an independently parsed, canonical operand type."""
+    if not typ or 'dependent' in typ:
+        return 'unknown'
+    if re.search(r'\[(?!\d+\])[^\]]+\]', typ):
+        return 'vm'
+    if re.fullmatch(r'(?:(?:const|volatile|restrict|signed|unsigned|short|long|int|bool|_Bool|char|float|double|void)\b|\s|\*|[()]|\[\d+\])+', typ):
+        return 'fixed'
+    return 'unknown'
+
+
 def recover_hidden(src, path, chunks, occs, defines=(), window=None):
     """Classify omitted bounds/typeof/decltype with the ordinary AST classifier."""
     masked, pairs = delimiters(src)
@@ -108,21 +119,36 @@ def recover_hidden(src, path, chunks, occs, defines=(), window=None):
 
     regions = []  # start, end, forced unevaluation or evaluated bound
     types = []
-    for m in re.finditer(rb'\b(typeof|__typeof__|decltype)\s*\(', masked):
+    original_types = {}
+    type_bounds = {}
+    for m in re.finditer(rb'\b(typeof|__typeof__|typeof_unqual|decltype)\s*\(', masked):
         opening = m.end()-1
-        if opening in pairs:
+        # An ordinary function named typeof in an older dialect is evaluated.
+        if opening in pairs and not any(start == m.start() and end == pairs[opening]+1
+                and n.get('kind') in ('CallExpr','CXXMemberCallExpr') for start,end,n in nodes):
             types.append((opening+1, pairs[opening], m.group(1).decode()))
     for b, e, word in types:
         # Type operands with array bounds are handled below, one bound at a time.
         # An expression operand (including a statement expression) is recovered whole.
         first = masked[b:e].lstrip()
         type_operand = re.match(rb'(?:const\s+|volatile\s+)*(?:void|char|short|int|long|float|double|struct|union|unsigned|signed)\b', first)
+        # Bind the written operand, not the type of its initializer or a
+        # containing declaration with additional array/pointer declarators.
+        if word != 'decltype':
+            expr = re.sub(rb'\s+', b'', masked[b:e]).decode(errors='replace')
+            names = ('typeof_unqual',) if word == 'typeof_unqual' else ('typeof', '__typeof__')
+            spellings = {name+'('+expr+')' for name in names}
+            for start,end,owner in sorted(nodes, key=lambda item:item[1]-item[0]):
+                if not (start <= b and e <= end):
+                    continue
+                ty = owner.get('argType') or owner.get('type') or {}
+                if re.sub(r'\s+', '', ty.get('qualType','')) in spellings:
+                    original_types[b,e] = modification(ty.get('desugaredQualType',''))
+                    break
+            if type_operand:
+                type_bounds[b,e] = original_types.get((b,e),'unknown')
         if not type_operand:
-            vm = any(s <= b and e <= t and qt(n).startswith('typeof') and
-                     re.search(r'\[(?!\d+\])[^\]]+\]', (n.get('type') or {}).get('desugaredQualType', ''))
-                     for s, t, n in nodes if n.get('kind') in ('VarDecl', 'TypedefDecl', 'TypeAliasDecl'))
-            regions.append((b, e, None if vm and word != 'decltype' else
-                            'decltype' if word == 'decltype' else 'typeof'))
+            regions.append((b, e, 'decltype' if word == 'decltype' else 'typeof'))
 
     def prototype_owner(n, opening):
         if n.get('kind') != 'VarDecl' or not re.match(r'^[^()[\]]*\(\s*\*[^)]*\)\s*\(', qt(n)):
@@ -156,6 +182,8 @@ def recover_hidden(src, path, chunks, occs, defines=(), window=None):
         enclosing = [st for s, t, st in stacks if s <= b and e <= t]
         if enclosing:
             uneval = context.unevaluated(max(enclosing, key=len) + [{}]) or uneval
+        bound_fact = next((fact for (start,end),fact in type_bounds.items()
+                           if start <= b and e <= end), None) if not uneval else None
         if not uneval:
             # Typedef and sizeof type nodes sometimes expose the bound AST.
             # Give their reads the same role as reparsed bound reads without
@@ -164,7 +192,7 @@ def recover_hidden(src, path, chunks, occs, defines=(), window=None):
                              if b <= o['start'] and o['end'] <= e and
                              o['label'] == 'READ' and o['role'] != 'vla-bound')
         leaves = [(s, t, name) for s, t, name in tokens(src[b:e], lex_ranges(src[b:e])) if name not in KEYWORDS]
-        if not leaves or (not uneval and all((b+s, b+t) in covered for s, t, _ in leaves)):
+        if not leaves or (not uneval and not bound_fact and all((b+s, b+t) in covered for s, t, _ in leaves)):
             continue
         # The nearest enclosing statement supplies local variables and template context.
         containers = [(s, t) for s, t in insertions if s <= b and e <= t]
@@ -195,6 +223,22 @@ def recover_hidden(src, path, chunks, occs, defines=(), window=None):
             clone_chunks = clang_ast(str(p), defines)
             cl.run(clone_chunks, defines)
             cb = insertion+len(prefix)
+            typeof_fact = bound_fact
+            if uneval == 'typeof':
+                # Preserve the original type across earlier declarators in this
+                # statement. The copy only supplies omitted expression geometry.
+                clean, _ = delimiters(clone[cb:cb+e-b])
+                exact = cb+len(clean)-len(clean.lstrip()), cb+len(clean.rstrip())
+                def operand_type(n):
+                    if (geometry(n) == exact and 'valueCategory' in n and
+                            n.get('kind') != 'ImplicitCastExpr' and not n.get('containsErrors')):
+                        return (n.get('type') or {}).get('desugaredQualType', qt(n))
+                    return next((t for child in ast_children(n) if (t := operand_type(child))), None)
+                typ = next((t for n in clone_chunks if (t := operand_type(n))), '')
+                typeof_fact = original_types.get((b,e), modification(typ)) if complete_expression(
+                    clone_chunks, clone, cb, cb+e-b) else 'unknown'
+                if typeof_fact != 'fixed':
+                    uneval = None
             method_bodies = []
             def bodies(n, stack):
                 stack = stack + [n]
@@ -228,7 +272,11 @@ def recover_hidden(src, path, chunks, occs, defines=(), window=None):
             if cb <= o['start'] and o['end'] <= cb+e-b:
                 own_scope = any(s <= o['start'] and o['end'] <= t for s, t in method_bodies)
                 o = dict(o, start=b+o['start']-cb, end=b+o['end']-cb)
-                if o['basis'].startswith('lexical:'):
+                if typeof_fact and not own_scope:
+                    o['typeof_operand'] = typeof_fact
+                if typeof_fact == 'unknown' and bound_fact is None and not own_scope and o['label'] not in ('NONVAR', 'UNEVAL'):
+                    o.update(label='UNKNOWN', role='typeof-evidence', basis='unresolved:typeof-operand')
+                elif o['basis'].startswith('lexical:'):
                     pass  # recursive mapping must not attest a lexical omission as clang
                 elif uneval and not own_scope and (o['label'] != 'NONVAR' or o['role'].startswith('decl-name')):
                     o.update(inner=o.get('inner', o['label']), label='UNEVAL', role='uneval-operand',
@@ -239,7 +287,7 @@ def recover_hidden(src, path, chunks, occs, defines=(), window=None):
                         o['role'] = 'vla-bound'
                     prefix = f'clang:recovered-{uneval}:' if uneval else 'clang:recovered-bound:'
                     o['basis'] = prefix + o['basis'].removeprefix('clang:')
-                if uneval or (o['start'], o['end']) not in covered:
+                if uneval or typeof_fact or (o['start'], o['end']) not in covered:
                     recovered.append(o)
                     covered.add((o['start'], o['end']))
     return recovered

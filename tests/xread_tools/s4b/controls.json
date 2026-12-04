@@ -1,0 +1,87 @@
+{
+  "c/operands@228": [
+    "p",
+    "present",
+    "sizeof(__typeof__(*p++))"
+  ],
+  "c/operands@356": [
+    "p",
+    "either",
+    "__typeof__(*p++) y"
+  ],
+  "c/operands@524": [
+    "n",
+    "present",
+    "sizeof(int[n++])"
+  ],
+  "c/operands@585": [
+    "p",
+    "present",
+    "sizeof(*p++)"
+  ],
+  "c/operands@970": [
+    "incomplete",
+    "either",
+    "sizeof(*incomplete++)"
+  ],
+  "c/operands@1041": [
+    "shadow",
+    "either",
+    "sizeof(*shadow++)"
+  ],
+  "c/operands@1115": [
+    "dynamic",
+    "either",
+    "sizeof(*dynamic++)"
+  ],
+  "c/operands@1179": [
+    "m",
+    "present",
+    "sizeof(__typeof__(*m++))"
+  ],
+  "c/operands@1228": [
+    "alias",
+    "either",
+    "sizeof(alias++)"
+  ],
+  "c/operands@1257": [
+    "unknown",
+    "either",
+    "sizeof(unknown())"
+  ],
+  "c/operands@1287": [
+    "m",
+    "control-absent",
+    "return sizeof(m++)"
+  ],
+  "cpp/operands@204": [
+    "o",
+    "either",
+    "typeid(++o)"
+  ],
+  "cpp/operands@233": [
+    "p",
+    "present",
+    "typeid(*p++)"
+  ],
+  "cpp/operands@267": [
+    "a",
+    "present",
+    "typeid(a++)"
+  ],
+  "cpp/operands@325": [
+    "n",
+    "present",
+    "n = 4"
+  ],
+  "cpp/operands@413": [
+    "o",
+    "present",
+    "o = 5"
+  ],
+  "c/spellings@120": [
+    "p",
+    "either",
+    "typeof_unqual(*p++)"
+  ]
+}

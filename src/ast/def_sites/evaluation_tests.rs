@@ -217,3 +217,6 @@ fn xread_s4a_context_keyword_shadow_and_default_grammar() {
     assert_eq!(label.kind(), "type_identifier");
     assert_eq!(label.parent().unwrap().kind(), "type_descriptor");
 }
+
+#[path = "evaluation_type_tests.rs"]
+mod s4b;

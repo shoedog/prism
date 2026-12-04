@@ -95,11 +95,11 @@ def check_slice_disclosure(results, slice_name):
             from s3a.oracle_refused_gains import DEFAULT
             allowance_sha256 = sha(DEFAULT.read_bytes())
         for lane, result in results.items():
-            if slice_name == 'S4a' and (lane.startswith('java/') or lane in
+            if slice_name in ('S4a','S4b') and (lane.startswith('java/') or lane in
                     ('guava','vitess_java','cockroach_java','excalidraw-ts','excalidraw-js','ripgrep','caddy','black')):
                 require(result['changes']==0, 'foreign lane changed: '+lane)
-            if slice_name in ('S3b','S4a'):
-                expected = S4A_CONTRACT if slice_name == 'S4a' else 'strict-only'
+            if slice_name in ('S3b','S4a','S4b'):
+                expected = S4A_CONTRACT if slice_name in ('S4a','S4b') else 'strict-only'
                 require(result.get('contract') == expected, 'missing ' + expected + ' certificate')
             require(('disclosed' in result) == (slice_name == 'S3a'),
                     'disclosure does not match product slice ' + slice_name + ': ' + lane)
@@ -253,7 +253,7 @@ def check_l2_edge(row, base_edges, candidate_edges, source, main, errors, provis
 
 def l2(args):
     product_slice = getattr(args, 'product_slice', None)
-    incremental = product_slice in ('S2', 'S3a', 'S3b','S4a')
+    incremental = product_slice in ('S2', 'S3a', 'S3b','S4a','S4b')
     if incremental:
         from s2_controls import staging
         route = staging(product_slice)
@@ -288,9 +288,13 @@ def l2(args):
         pins = {f.relative_to(prior).as_posix(): sha(f.read_bytes()) for f in prior.rglob('*.edges.jsonl')}
         require(len(pins) == 134 and digest(pins) == '6efa2f76ebda037642a3c3f3bb4ee2ad95cda5445a5c7173fd606dd86fffaef4', 'S1a fold 6 fixture capture drift')
     java_base = read(HERE/'s3b/s3a-transition.json')['fixture_edges'] if product_slice=='S3b' else {}
-    if product_slice == 'S4a':
+    if product_slice in ('S4a','S4b'):
         from s4a_samples import REFERENCE
-        s3b_edges = read(REFERENCE)['fixture_edges']
+        previous_edges = read(REFERENCE)['fixture_edges']
+        if product_slice == 'S4b':
+            from s4b_samples import REFERENCE as prior_campaign
+            changed = read(prior_campaign)['removals']
+            previous_edges = {k:v for k,v in previous_edges.items() if k not in changed}
     historical = {}
     fixture_removals = {}
     span_rows = lines(fixture_root()/'span_rows.jsonl')
@@ -303,9 +307,19 @@ def l2(args):
         require(same(transport(read(folder/'catalogue.json')['files'],docs[1]),read(folder/'intervention.json')),'L2 arm policy binding')
         base_edges = lines(folder/'base'/'edges.jsonl')
         completed_c = incremental and rel.parts[0] == 'c'
-        if product_slice == 'S4a':
+        if product_slice in ('S4a','S4b'):
             from s2_controls import edge_digest
-            require(edge_digest(base_edges) == s3b_edges[case], 'S3b fixture edge mismatch: '+case)
+            if case in previous_edges:
+                require(edge_digest(base_edges) == previous_edges[case], 'previous fixture edge mismatch: '+case)
+            else:
+                # S4a changed this fixture. Check its admitted edge obligations on
+                # the actual S4a base before evaluating any S4b transition.
+                prior_route = staging('S4a')
+                for row in edge_rows:
+                    if row['lang']+'/'+row['case']==case and row['tag']!='EFFECT':
+                        source=(fixture_root()/(case+'.'+rows.EXT[row['lang']])).read_text()
+                        errors.extend([row['id'],msg] for msg in rows.verify(row,base_edges,source,prior_route['rows'][row['id']]=='main')
+                                      if not rows.advisory(row,prior_route['rows'][row['id']]=='main'))
             if rel.parts[0]=='java':
                 from stream_layers import same_bytes
                 require(docs[0]['files']==docs[1]['files'] and
@@ -340,20 +354,20 @@ def l2(args):
         elif case_effects and case == 'cpp/w32_noexcept_update':
             historical[case] = lines(golden)
             for entry in case_effects:
-                check_removals(entry, docs[0], docs[1])
+                check_removals(entry, docs[0], docs[1], already_fixed=product_slice == 'S4b')
         elif case_effects:
             historical[case] = lines(golden) if (prior or completed_c) else base_edges
             if 'S1a' in route['completed']:
                 for entry in case_effects:
                     if entry['annotation']['id'] == 'S071':
-                        check_removals(entry, docs[0], docs[1])
+                        check_removals(entry, docs[0], docs[1], already_fixed=product_slice == 'S4b')
                     elif not completed_c:
                         check_removals(entry, docs[0], docs[1], already_fixed=bool(prior))
                 fixed = fixture_root() / 'goldens-s1a' / rel
                 # S1m changed independent edges in s04_forms. The merged digest
                 # binds the whole fixture above; decision 19 still checks its row.
                 merged_pin = product_slice in ('S3a','S3b') and completed_c and case in pins
-                if product_slice != 'S4a' and not merged_pin and multiset(lines(fixed)) != multiset(base_edges if prior else captures[case]):
+                if product_slice not in ('S4a','S4b') and not merged_pin and multiset(lines(fixed)) != multiset(base_edges if prior else captures[case]):
                     errors.append([case, 'decision 19 fixed golden mismatch'])
         dest=args.out/'goldens'/rel;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_text((folder/'arm'/'edges.jsonl').read_text())
         candidate_files = docs[1]['files']
@@ -362,7 +376,7 @@ def l2(args):
         cert = read_certificate(evidence/'certificates.json') if args.evidence else dict(accepted=True,ledger=[])
         local = [r for r in cert['ledger'] if r['disposition'] == FIXTURE_DISPOSITION]
         if local:
-            require(product_slice == 'S4a', 'fixture-certified removal requires S4a')
+            require(product_slice in ('S4a','S4b'), 'fixture-certified removal requires S4a')
             fixture_removals[case] = (local, candidate_files)
         result=compare_write(*docs,cert,array_items(evidence/'attributions.json') if args.evidence else [],args.out/'fixture-ledgers'/case/'ledger.json',fixture=True,
                              active_sample=getattr(args, 'lock_sha256', None))
@@ -383,7 +397,7 @@ def l2(args):
     failed_obligations = {ident for ident, _ in errors + provisional}
     for case, (local, files) in fixture_removals.items():
         check_fixture_removals(case, local, files, edge_rows, span_rows, route, failed_obligations, coverage, errors)
-    if product_slice == 'S4a' and getattr(args, 'lock_sha256', None):
+    if product_slice in ('S4a','S4b') and getattr(args, 'lock_sha256', None):
         covered = {r['certificate_id'] for r in coverage}
         for ident in sorted(fixture_proof_ids(args.lock_sha256) - covered):
             errors.append([ident, 'missing fixture proof coverage'])
@@ -530,7 +544,7 @@ def main():
     c=sub.add_parser('corpus')
     for flag in ('manifest','base','candidate','arm','out'):c.add_argument('--'+flag,type=Path,required=True)
     c.add_argument('--lane',action='append');c.add_argument('--evidence',type=Path)
-    c.add_argument('--product-slice',choices=['S2','S3a','S3b','S4a'],help='require matching disclosure in L3 evidence')
+    c.add_argument('--product-slice',choices=['S2','S3a','S3b','S4a','S4b'],help='require matching disclosure in L3 evidence')
     c.add_argument('--reference-ledgers',type=Path,help='compare L3 bytes against this replay output root')
     c.add_argument('--observe-only',action='store_true',help='base/candidate capture only; grants no acceptance')
     # Owner decision 17: named native lanes run on the whole repository (whole-observe) instead of family scope.
@@ -549,6 +563,6 @@ def main():
     l.add_argument('--s1a-base-goldens',type=Path,help='pinned 134-fixture fold 6 control for incremental S1m comparisons')
     l.add_argument('--routing',type=Path,default=HERE/'l2_routes.json')
     l.add_argument('--observe-only',action='store_true')
-    l.add_argument('--product-slice','--slice',choices=['S2','S3a','S3b','S4a'],help='compare against the closed S1a base and require the S2 obligations')
+    l.add_argument('--product-slice','--slice',choices=['S2','S3a','S3b','S4a','S4b'],help='compare against the closed S1a base and require the S2 obligations')
     a=p.parse_args();{'corpus':corpus,'family-identity':family_identity,'sensitivity':sensitivity,'l2':l2}[a.mode](a)
 if __name__=='__main__':main()

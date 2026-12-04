@@ -344,7 +344,8 @@ mod stream;
 /// - v193: Java initialized declarators gain missing exact binding spans, changing DataFlow edges (#818 S3a).
 /// - v194: Java initializer values lose fabricated lvalue spans and their DataFlow edges (#818 S3b).
 /// - v195: suppress C/C++ definition origins in syntactically unevaluated contexts (#818 S4a).
-const CACHE_VERSION: u32 = 195;
+/// - v196: remove C/C++ definition origins in locally proved fixed evaluation operands (#818 S4b).
+const CACHE_VERSION: u32 = 196;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -877,7 +878,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 195);
+        assert_eq!(super::CACHE_VERSION, 196);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

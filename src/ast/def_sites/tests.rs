@@ -35,7 +35,7 @@ fn xread_s1a_evaluation_and_array_bundles_keep_exact_geometry() {
         let mut nodes = vec![p.tree.root_node()];
         while let Some(node) = nodes.pop() {
             nodes.extend(node.named_children(&mut node.walk()));
-            if matches!(node.kind(), "sizeof_expression" | "array_declarator") {
+            if node.kind() == "array_declarator" {
                 let select = |s: &&PathSpan| {
                     node.start_byte() <= s.start_byte && s.end_byte <= node.end_byte()
                 };
@@ -47,16 +47,34 @@ fn xread_s1a_evaluation_and_array_bundles_keep_exact_geometry() {
                 );
             }
         }
+        for (text, survives) in [("o = 1", false), ("o++", true)] {
+            let start = source.find(text).unwrap();
+            let origins = |spans: &[PathSpan]| {
+                spans
+                    .iter()
+                    .filter(|s| s.start_byte == start && s.end_byte == start + 1)
+                    .count()
+            };
+            assert!(origins(&old) > 0);
+            assert_eq!(origins(&new), if survives { origins(&old) } else { 0 });
+        }
+        let wide = source.find("int[o++]").unwrap();
+        assert!(old
+            .iter()
+            .any(|s| s.start_byte == wide && s.end_byte == wide + 8));
+        assert!(!new
+            .iter()
+            .any(|s| s.start_byte == wide && s.end_byte == wide + 8));
         assert!(!new.iter().any(|s| s.path.to_string() == "a"));
         let q = source.find("_Alignof").unwrap();
         let in_alignof =
             |s: &&PathSpan| q <= s.start_byte && s.end_byte <= q + "_Alignof(int[o])".len();
         assert!(old.iter().any(|s| in_alignof(&s)));
         assert!(new.iter().filter(in_alignof).next().is_none());
-        assert!(ledger
-            .removed
-            .iter()
-            .all(|c| matches!(c.rule_id, "c-value" | "never-evaluated")));
+        assert!(ledger.removed.iter().all(|c| matches!(
+            c.rule_id,
+            "c-value" | "never-evaluated" | "fixed-evaluation"
+        )));
     }
 }
 

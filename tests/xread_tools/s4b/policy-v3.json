@@ -1,0 +1,1177 @@
+{
+ "version": 3,
+ "status": "PROVISIONAL contract entries plus explicit owner decisions 11-13 (2026-11-16); undecided entries quarantine rows; either accepts both def states.",
+ "decisions": [
+  "must-define",
+  "must-not-define",
+  "keep-as-today",
+  "undecided",
+  "either"
+ ],
+ "lookup": "truth|role[|sub]; syntax qualifiers occupy sub; exact, truth|role, truth|*",
+ "entries": [
+  {
+   "key": "NONVAR_KEYWORD|*",
+   "decision": "must-not-define",
+   "source": "owner S1a fold3: positive clang lexer keyword in the locked dialect",
+   "status": "owner"
+  },
+  {
+   "key": "NONVAR_TYPE|*",
+   "decision": "must-not-define",
+   "source": "owner S1a fold3: token-local clang type declaration/reference; variable labels win",
+   "status": "owner"
+  },
+  {
+   "key": "NONVAR_LITERAL|*",
+   "decision": "must-not-define",
+   "source": "owner S1a fold3: positive clang lexer literal; macro expansion excluded",
+   "status": "owner"
+  },
+  {
+   "key": "NONVAR_FUNCTION|*",
+   "decision": "must-not-define",
+   "source": "owner S1a fold3: token-local clang function declaration/reference",
+   "status": "owner"
+  },
+  {
+   "key": "NONVAR_CONTEXTUAL|*",
+   "decision": "must-not-define",
+   "source": "owner S1a fold3: exact clang OverrideAttr/FinalAttr; no spelling fallback",
+   "status": "owner"
+  },
+  {
+   "key": "WRITE|decl-name",
+   "decision": "must-define",
+   "source": "contract 1a D1 D3 D5 D8 D15, A7 (a declared name with an initialiser is defined, every declarator)",
+   "status": "provisional"
+  },
+  {
+   "key": "WRITE|decl-name-binding",
+   "decision": "keep-as-today",
+   "source": "contract 1a D6 (structured binding names: keep)",
+   "status": "provisional"
+  },
+  {
+   "key": "WRITE|decl-name-cond",
+   "decision": "keep-as-today",
+   "source": "contract 1a D7 (condition declaration: GREEN control)",
+   "status": "provisional"
+  },
+  {
+   "key": "WRITE|decl-name-pattern",
+   "decision": "must-define",
+   "source": "contract 11 (Java pattern variable is a legitimate def; removing it is WRONG)",
+   "status": "provisional"
+  },
+  {
+   "key": "WRITE|decl-name-rangefor",
+   "decision": "keep-as-today",
+   "source": "contract 1a D12 (range-for and enhanced-for variable: PIN)",
+   "status": "provisional"
+  },
+  {
+   "key": "WRITE|assign-target",
+   "decision": "must-define",
+   "source": "contract 1a D9 (assignment target)",
+   "status": "provisional"
+  },
+  {
+   "key": "WRITE|assign-target-partial",
+   "decision": "keep-as-today",
+   "source": "contract 1 (storage-write bases: `a[i] = v` defines `a[]`, `s.f = v` is today's proxy path: PIN)",
+   "status": "provisional"
+  },
+  {
+   "key": "WRITE|assign-nested-init",
+   "decision": "must-define",
+   "source": "contract 1a D10 (`int n = (o = 3);` keeps the def of its own assignment capture)",
+   "status": "provisional"
+  },
+  {
+   "key": "WRITE|update-nested-init",
+   "decision": "undecided",
+   "source": "owner 2026-11-16 decision 11.1; contract 11 (syntax qualifier required)",
+   "status": "provisional",
+   "note": "owner decision pending: missing write-form evidence, qualify before gating"
+  },
+  {
+   "key": "WRITE|update-nested-expr",
+   "decision": "undecided",
+   "source": "owner 2026-11-16 decision 11.1; contract 11 (syntax qualifier required)",
+   "status": "provisional",
+   "note": "owner decision pending: missing write-form evidence, qualify before gating"
+  },
+  {
+   "key": "WRITE|update-standalone",
+   "decision": "undecided",
+   "source": "owner 2026-11-16 decision 11.1; contract 11 (syntax qualifier required)",
+   "status": "provisional",
+   "note": "owner decision pending: missing write-form evidence, qualify before gating"
+  },
+  {
+   "key": "WRITE|lambda-write-ref",
+   "decision": "undecided",
+   "source": "owner 2026-11-16 decision 11.1; contract 11 (syntax qualifier required)",
+   "status": "provisional",
+   "note": "owner decision pending: missing write-form evidence, qualify before gating"
+  },
+  {
+   "key": "WRITE|lambda-write-copy",
+   "decision": "undecided",
+   "source": "owner 2026-11-16 decision 11.1; contract 11 (syntax qualifier required)",
+   "status": "provisional",
+   "note": "owner decision pending: missing write-form evidence, qualify before gating"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|sizeof-or-alignof:READ",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|sizeof-or-alignof:WRITE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|sizeof-or-alignof:ESCAPE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|noexcept:READ",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|noexcept:WRITE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|noexcept:ESCAPE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|decltype:READ",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|decltype:WRITE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|decltype:ESCAPE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|typeof:READ",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|typeof:WRITE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|_Generic-controlling:READ",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|_Generic-controlling:WRITE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|_Generic-controlling:ESCAPE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|_Generic-unselected:READ",
+   "decision": "must-not-define",
+   "source": "contract 1b R1 and 1e A2; 10 G25 (reads/escapes store nothing)",
+   "status": "provisional"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|_Generic-unselected:WRITE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3 (mechanical)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|_Generic-unselected:ESCAPE",
+   "decision": "must-not-define",
+   "source": "contract 1e A2 and 10 G25 (an escape stores nothing)",
+   "status": "provisional"
+  },
+  {
+   "key": "READ|init-value",
+   "decision": "must-not-define",
+   "source": "contract 1b R1",
+   "status": "provisional"
+  },
+  {
+   "key": "READ|init-call-arg",
+   "decision": "must-not-define",
+   "source": "contract 1b R2",
+   "status": "provisional"
+  },
+  {
+   "key": "READ|init-callee",
+   "decision": "must-not-define",
+   "source": "contract 1b R2",
+   "status": "provisional"
+  },
+  {
+   "key": "READ|init-ctor-arg",
+   "decision": "must-not-define",
+   "source": "contract 1b R5",
+   "status": "provisional"
+  },
+  {
+   "key": "READ|init-capture-operand",
+   "decision": "must-not-define",
+   "source": "contract 1b R5 (capture-list operand)",
+   "status": "provisional"
+  },
+  {
+   "key": "READ|init-list-element",
+   "decision": "must-not-define",
+   "source": "contract 1b R3",
+   "status": "provisional"
+  },
+  {
+   "key": "READ|lambda-body-read",
+   "decision": "must-not-define",
+   "source": "contract 1d (a read in the callable body is READ)",
+   "status": "provisional"
+  },
+  {
+   "key": "READ|expr-operand",
+   "decision": "must-not-define",
+   "source": "contract 1b R1",
+   "status": "provisional"
+  },
+  {
+   "key": "READ|call-arg",
+   "decision": "must-not-define",
+   "source": "contract 1b R2",
+   "status": "provisional"
+  },
+  {
+   "key": "READ|rhs-value",
+   "decision": "must-not-define",
+   "source": "contract 1b D9 (the value of an assignment is read, no def on main)",
+   "status": "provisional"
+  },
+  {
+   "key": "READ|subscript-store-index",
+   "decision": "must-not-define",
+   "source": "contract 1b R9 (index of a subscript store)",
+   "status": "provisional"
+  },
+  {
+   "key": "READ|init-member-subscript",
+   "decision": "must-not-define",
+   "source": "contract 11 VLA read; contract 1b R6 and 1e A2 (reads and escapes do not store)",
+   "status": "provisional"
+  },
+  {
+   "key": "READ|vla-bound",
+   "decision": "must-not-define",
+   "source": "contract 11 VLA read; contract 1b R6 and 1e A2 (reads and escapes do not store)",
+   "status": "provisional"
+  },
+  {
+   "key": "READ|deref-store-base",
+   "decision": "keep-as-today",
+   "source": "contract 1 (`*p = v` defines p: the storage-write proxy, PIN)",
+   "status": "provisional"
+  },
+  {
+   "key": "READ|deref-store-operand-arith",
+   "decision": "keep-as-today",
+   "source": "owner 2026-11-16 decision 12.2",
+   "status": "owner"
+  },
+  {
+   "key": "READ|deref-store-operand-other",
+   "decision": "keep-as-today",
+   "source": "contract 11 (an operand under &, a call argument or a call-shaped subexpression of a deref store: PIN)",
+   "status": "provisional"
+  },
+  {
+   "key": "READ|target-call-arg",
+   "decision": "keep-as-today",
+   "source": "contract 11 (arguments of a call-shaped assignment target may be written through a reference return: PIN)",
+   "status": "provisional"
+  },
+  {
+   "key": "READ|target-callee",
+   "decision": "keep-as-today",
+   "source": "owner 2026-11-16 decision 11.2",
+   "status": "owner"
+  },
+  {
+   "key": "READ|subscript-store-base",
+   "decision": "keep-as-today",
+   "source": "contract 1 (`a[i] = v` defines a[]: PIN)",
+   "status": "provisional"
+  },
+  {
+   "key": "READ|arrow-store-base",
+   "decision": "keep-as-today",
+   "source": "contract 1 (`p->f = v` defines p.f: PIN)",
+   "status": "provisional"
+  },
+  {
+   "key": "READ|store-operand",
+   "decision": "keep-as-today",
+   "source": "contract 1 (operand of a storage-write target: PIN)",
+   "status": "provisional"
+  },
+  {
+   "key": "ESCAPE|init-value",
+   "decision": "must-not-define",
+   "source": "contract 1e A1 A2 A3: an escape is READ for the declaration walk (a later write is the alias lane's business)",
+   "status": "provisional"
+  },
+  {
+   "key": "ESCAPE|init-call-arg",
+   "decision": "must-not-define",
+   "source": "contract 1e A2 A3: an escape is READ for the declaration walk (a later write is the alias lane's business)",
+   "status": "provisional"
+  },
+  {
+   "key": "ESCAPE|init-ctor-arg",
+   "decision": "must-not-define",
+   "source": "contract 1e A3: an escape is READ for the declaration walk (a later write is the alias lane's business)",
+   "status": "provisional"
+  },
+  {
+   "key": "ESCAPE|init-list-element",
+   "decision": "must-not-define",
+   "source": "contract 1e A2: an escape is READ for the declaration walk (a later write is the alias lane's business)",
+   "status": "provisional"
+  },
+  {
+   "key": "ESCAPE|init-capture-operand",
+   "decision": "must-not-define",
+   "source": "contract 1b R5 (by-reference capture operand)",
+   "status": "provisional"
+  },
+  {
+   "key": "ESCAPE|expr-operand",
+   "decision": "must-not-define",
+   "source": "contract 1e A2: an escape is READ for the declaration walk (a later write is the alias lane's business)",
+   "status": "provisional"
+  },
+  {
+   "key": "ESCAPE|call-arg",
+   "decision": "must-not-define",
+   "source": "contract 1e A2: an escape is READ for the declaration walk (a later write is the alias lane's business)",
+   "status": "provisional"
+  },
+  {
+   "key": "ESCAPE|rhs-value",
+   "decision": "must-not-define",
+   "source": "contract 1e A2: an escape is READ for the declaration walk (a later write is the alias lane's business)",
+   "status": "provisional"
+  },
+  {
+   "key": "ESCAPE|callee-object",
+   "decision": "must-not-define",
+   "source": "contract 1b R2 and 1e A2 (value-context object reads and escapes)",
+   "status": "provisional"
+  },
+  {
+   "key": "ESCAPE|lambda-body-read",
+   "decision": "must-not-define",
+   "source": "contract 1b 1d",
+   "status": "provisional"
+  },
+  {
+   "key": "ESCAPE|deref-store-base",
+   "decision": "keep-as-today",
+   "source": "contract 1 (store-base proxy, PIN)",
+   "status": "provisional"
+  },
+  {
+   "key": "ESCAPE|deref-store-operand-other",
+   "decision": "keep-as-today",
+   "source": "contract 11 (`*&o = 5`, `*addr(o) = 5`: PIN)",
+   "status": "provisional"
+  },
+  {
+   "key": "ESCAPE|deref-store-operand-arith",
+   "decision": "keep-as-today",
+   "source": "owner 2026-11-16 decision 12.2",
+   "status": "owner"
+  },
+  {
+   "key": "ESCAPE|target-call-arg",
+   "decision": "keep-as-today",
+   "source": "contract 11 (arguments of call-shaped targets: PIN)",
+   "status": "provisional"
+  },
+  {
+   "key": "ESCAPE|target-callee",
+   "decision": "keep-as-today",
+   "source": "owner 2026-11-16 decision 11.2",
+   "status": "owner"
+  },
+  {
+   "key": "ESCAPE|init-member-subscript",
+   "decision": "must-not-define",
+   "source": "contract 11 VLA read; contract 1b R6 and 1e A2 (reads and escapes do not store)",
+   "status": "provisional"
+  },
+  {
+   "key": "NONVAR|literal",
+   "decision": "must-not-define",
+   "source": "contract 1b R4 (literal content)",
+   "status": "provisional"
+  },
+  {
+   "key": "NONVAR|comment",
+   "decision": "must-not-define",
+   "source": "contract 1b R4 (comment content)",
+   "status": "provisional"
+  },
+  {
+   "key": "NONVAR|directive",
+   "decision": "must-not-define",
+   "source": "contract 1b R4 (preprocessor line)",
+   "status": "provisional"
+  },
+  {
+   "key": "NONVAR|callee",
+   "decision": "must-not-define",
+   "source": "contract 1b R2 (callee name in an initialiser)",
+   "status": "provisional"
+  },
+  {
+   "key": "NONVAR|other-name",
+   "decision": "must-not-define",
+   "source": "contract 1b R7 (type tokens, tags, declaration names)",
+   "status": "provisional"
+  },
+  {
+   "key": "NONVAR|enumerator-or-other",
+   "decision": "must-not-define",
+   "source": "contract 1b R2",
+   "status": "provisional"
+  },
+  {
+   "key": "NONVAR|decl-internal",
+   "decision": "must-not-define",
+   "source": "contract 1b R7 (prototype parameter names, declarator-internal names)",
+   "status": "provisional"
+  },
+  {
+   "key": "NONVAR|no-occurrence",
+   "decision": "must-not-define",
+   "source": "contract 1b R4 (no variable occurrence at the range)",
+   "status": "provisional"
+  },
+  {
+   "key": "NONVAR|target-callee",
+   "decision": "keep-as-today",
+   "source": "owner 2026-11-16 decision 11.2",
+   "status": "owner"
+  },
+  {
+   "key": "NONVAR|member-name",
+   "decision": "must-not-define",
+   "source": "contract 1b R6 R7 (explicit member token; bare writes qualified per decision 12.3)",
+   "status": "provisional"
+  },
+  {
+   "key": "NONVAR|param-name",
+   "decision": "keep-as-today",
+   "source": "contract 1a D14 (a parameter keeps its def at the signature; Java has none: PIN)",
+   "status": "provisional"
+  },
+  {
+   "key": "NONVAR|decl-name-noinit",
+   "decision": "keep-as-today",
+   "source": "contract 1a D4 (a declarator without an initialiser stays defined)",
+   "status": "provisional"
+  },
+  {
+   "key": "NONVAR|decl-name-catch",
+   "decision": "keep-as-today",
+   "source": "contract 1a D13 (catch parameter: PIN)",
+   "status": "provisional"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|typeid-prvalue:READ",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|typeid-glvalue:READ",
+   "decision": "keep-as-today",
+   "source": "owner 2026-11-16 decision 11.3 (type-dependent operand)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|unevaluated:READ",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|typeid-prvalue:WRITE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|typeid-glvalue:WRITE",
+   "decision": "keep-as-today",
+   "source": "owner 2026-11-16 decision 11.3 (type-dependent operand)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|unevaluated:WRITE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|typeid-prvalue:ESCAPE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|typeid-glvalue:ESCAPE",
+   "decision": "keep-as-today",
+   "source": "owner 2026-11-16 decision 11.3 (type-dependent operand)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|unevaluated:ESCAPE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "READ|target-cond",
+   "decision": "must-not-define",
+   "source": "contract 10 G26 (the condition of a `(c ? x : y) = q` target is READ)",
+   "status": "provisional"
+  },
+  {
+   "key": "ESCAPE|target-cond",
+   "decision": "must-not-define",
+   "source": "contract 10 G26",
+   "status": "provisional"
+  },
+  {
+   "key": "NONVAR|prototype-param-name",
+   "decision": "must-not-define",
+   "source": "contract 1b R7 (a prototype parameter name is no variable of the owner; main gives it a def even with no initialiser)",
+   "status": "provisional"
+  },
+  {
+   "key": "NONVAR|decl-name-noinit-later",
+   "decision": "keep-as-today",
+   "source": "contract 11 later uninitialised C/C++ declarators",
+   "status": "provisional"
+  },
+  {
+   "key": "NONVAR|nested-callable-param-name",
+   "decision": "must-not-define",
+   "source": "contract 1d (lambda and anonymous-class parameters are no defs of the enclosing owner; main gives them defs only through the defective walk)",
+   "status": "provisional"
+  },
+  {
+   "key": "READ|callee-object",
+   "decision": "must-not-define",
+   "source": "contract 1b R2 and 1e A2 (value-context object reads and escapes)",
+   "status": "provisional"
+  },
+  {
+   "key": "READ|callee-object|syntax=value",
+   "decision": "must-not-define",
+   "source": "contract 1b R2 and 1e A2",
+   "status": "provisional"
+  },
+  {
+   "key": "READ|callee-object|syntax=assignment-target",
+   "decision": "keep-as-today",
+   "source": "owner 2026-11-16 decision 11.2",
+   "status": "owner"
+  },
+  {
+   "key": "ESCAPE|callee-object|syntax=value",
+   "decision": "must-not-define",
+   "source": "contract 1b R2 and 1e A2",
+   "status": "provisional"
+  },
+  {
+   "key": "ESCAPE|callee-object|syntax=assignment-target",
+   "decision": "keep-as-today",
+   "source": "owner 2026-11-16 decision 11.2",
+   "status": "owner"
+  },
+  {
+   "key": "ESCAPE|subscript-store-index",
+   "decision": "must-not-define",
+   "source": "contract 1b R9 and 1e A2",
+   "status": "provisional"
+  },
+  {
+   "key": "ESCAPE|subscript-store-base",
+   "decision": "keep-as-today",
+   "source": "contract 1 storage-write proxies and 11 (*&o stores through escaped address)",
+   "status": "provisional"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|choose-unselected:READ",
+   "decision": "must-not-define",
+   "source": "contract 1b R1 and 1e A2; 10 G25 (reads/escapes store nothing)",
+   "status": "provisional"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|builtin-constant-p:READ",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|builtin-assume:READ",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|requires:READ",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|builtin-assume:WRITE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|choose-unselected:WRITE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3 (mechanical)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|builtin-constant-p:WRITE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|builtin-object-size:READ",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|builtin-classify-type:READ",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|builtin-classify-type:WRITE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|builtin-object-size:WRITE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "WRITE|asm-output",
+   "decision": "either",
+   "source": "owner 2026-11-16 decision 13",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|requires:WRITE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|read-write",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3 (mechanical)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|choose-unselected:ESCAPE",
+   "decision": "must-not-define",
+   "source": "contract 1b R1 and 1e A2; 10 G25 (reads/escapes store nothing)",
+   "status": "provisional"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|builtin-assume:ESCAPE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|builtin-constant-p:ESCAPE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|builtin-assume:NONVAR",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "WRITE|asm-output|read-write",
+   "decision": "either",
+   "source": "owner 2026-11-16 decision 13",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|sizeof-or-alignof:NONVAR",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|choose-unselected:NONVAR",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3 (mechanical)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|builtin-constant-p:NONVAR",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|builtin-classify-type:NONVAR",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|builtin-object-size:NONVAR",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|typeof:NONVAR",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|prototype-bound:READ",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|builtin-classify-type:ESCAPE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|builtin-object-size:ESCAPE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|typeof:ESCAPE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|typeid-prvalue:NONVAR",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|requires:ESCAPE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|_Generic-controlling:NONVAR",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|noexcept:NONVAR",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|decltype:NONVAR",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|requires:NONVAR",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|constant-unselected:READ",
+   "decision": "must-not-define",
+   "source": "contract 1b R1 and 1e A2; 10 G25 (reads/escapes store nothing)",
+   "status": "provisional"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|sizeof-pointer-bound:WRITE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3 (mechanical)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|unevaluated:NONVAR",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|prototype-bound:WRITE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|prototype-bound:ESCAPE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|prototype-bound:NONVAR",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3; contract 1c N3 / 10 G25 (never evaluated)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|typeid-glvalue:NONVAR",
+   "decision": "keep-as-today",
+   "source": "owner 2026-11-16 decision 11.3 (type-dependent operand)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|constant-unselected:ESCAPE",
+   "decision": "must-not-define",
+   "source": "contract 1b R1 and 1e A2; 10 G25 (reads/escapes store nothing)",
+   "status": "provisional"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|constant-unselected:WRITE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3 (mechanical)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|constant-unselected:NONVAR",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3 (mechanical)",
+   "status": "owner"
+  },
+  {
+   "key": "WRITE|lambda-write-copy|form=assignment",
+   "decision": "must-define",
+   "source": "contract 1a D9 and contract 1 storage-write proxies; owner 2026-11-16 decision 11.1 (write-form qualification)",
+   "status": "provisional"
+  },
+  {
+   "key": "WRITE|lambda-write-copy|form=partial-write",
+   "decision": "keep-as-today",
+   "source": "contract 1a D9 and contract 1 storage-write proxies; owner 2026-11-16 decision 11.1 (write-form qualification)",
+   "status": "provisional"
+  },
+  {
+   "key": "WRITE|lambda-write-copy|form=path-update",
+   "decision": "keep-as-today",
+   "source": "owner 2026-11-16 decision 11.1; contract D9 and storage proxies (capture mode irrelevant)",
+   "status": "owner"
+  },
+  {
+   "key": "WRITE|lambda-write-copy|form=plain-update:declaration",
+   "decision": "must-define",
+   "source": "owner 2026-11-16 decision 11.1; contract D9 and storage proxies (capture mode irrelevant)",
+   "status": "owner"
+  },
+  {
+   "key": "WRITE|lambda-write-copy|form=plain-update:other",
+   "decision": "keep-as-today",
+   "source": "owner 2026-11-16 decision 11.1; contract D9 and storage proxies (capture mode irrelevant)",
+   "status": "owner"
+  },
+  {
+   "key": "WRITE|lambda-write-ref|form=assignment",
+   "decision": "must-define",
+   "source": "contract 1a D9 and contract 1 storage-write proxies; owner 2026-11-16 decision 11.1 (write-form qualification)",
+   "status": "provisional"
+  },
+  {
+   "key": "WRITE|lambda-write-ref|form=partial-write",
+   "decision": "keep-as-today",
+   "source": "contract 1a D9 and contract 1 storage-write proxies; owner 2026-11-16 decision 11.1 (write-form qualification)",
+   "status": "provisional"
+  },
+  {
+   "key": "WRITE|lambda-write-ref|form=path-update",
+   "decision": "keep-as-today",
+   "source": "owner 2026-11-16 decision 11.1; contract D9 and storage proxies (capture mode irrelevant)",
+   "status": "owner"
+  },
+  {
+   "key": "WRITE|lambda-write-ref|form=plain-update:declaration",
+   "decision": "must-define",
+   "source": "owner 2026-11-16 decision 11.1; contract D9 and storage proxies (capture mode irrelevant)",
+   "status": "owner"
+  },
+  {
+   "key": "WRITE|lambda-write-ref|form=plain-update:other",
+   "decision": "keep-as-today",
+   "source": "owner 2026-11-16 decision 11.1; contract D9 and storage proxies (capture mode irrelevant)",
+   "status": "owner"
+  },
+  {
+   "key": "WRITE|update-nested-init|form=assignment",
+   "decision": "must-define",
+   "source": "contract 1a D9 and contract 1 storage-write proxies; owner 2026-11-16 decision 11.1 (write-form qualification)",
+   "status": "provisional"
+  },
+  {
+   "key": "WRITE|update-nested-init|form=partial-write",
+   "decision": "keep-as-today",
+   "source": "contract 1a D9 and contract 1 storage-write proxies; owner 2026-11-16 decision 11.1 (write-form qualification)",
+   "status": "provisional"
+  },
+  {
+   "key": "WRITE|update-nested-init|form=path-update",
+   "decision": "keep-as-today",
+   "source": "owner 2026-11-16 decision 11.1; contract D9 and storage proxies (capture mode irrelevant)",
+   "status": "owner"
+  },
+  {
+   "key": "WRITE|update-nested-init|form=plain-update:declaration",
+   "decision": "must-define",
+   "source": "owner 2026-11-16 decision 11.1; contract D9 and storage proxies (capture mode irrelevant)",
+   "status": "owner"
+  },
+  {
+   "key": "WRITE|update-nested-init|form=plain-update:other",
+   "decision": "keep-as-today",
+   "source": "owner 2026-11-16 decision 11.1; contract D9 and storage proxies (capture mode irrelevant)",
+   "status": "owner"
+  },
+  {
+   "key": "WRITE|update-nested-expr|form=assignment",
+   "decision": "must-define",
+   "source": "contract 1a D9 and contract 1 storage-write proxies; owner 2026-11-16 decision 11.1 (write-form qualification)",
+   "status": "provisional"
+  },
+  {
+   "key": "WRITE|update-nested-expr|form=partial-write",
+   "decision": "keep-as-today",
+   "source": "contract 1a D9 and contract 1 storage-write proxies; owner 2026-11-16 decision 11.1 (write-form qualification)",
+   "status": "provisional"
+  },
+  {
+   "key": "WRITE|update-nested-expr|form=path-update",
+   "decision": "keep-as-today",
+   "source": "owner 2026-11-16 decision 11.1; contract D9 and storage proxies (capture mode irrelevant)",
+   "status": "owner"
+  },
+  {
+   "key": "WRITE|update-nested-expr|form=plain-update:declaration",
+   "decision": "must-define",
+   "source": "owner 2026-11-16 decision 11.1; contract D9 and storage proxies (capture mode irrelevant)",
+   "status": "owner"
+  },
+  {
+   "key": "WRITE|update-nested-expr|form=plain-update:other",
+   "decision": "keep-as-today",
+   "source": "owner 2026-11-16 decision 11.1; contract D9 and storage proxies (capture mode irrelevant)",
+   "status": "owner"
+  },
+  {
+   "key": "WRITE|update-standalone|form=assignment",
+   "decision": "must-define",
+   "source": "contract 1a D9 and contract 1 storage-write proxies; owner 2026-11-16 decision 11.1 (write-form qualification)",
+   "status": "provisional"
+  },
+  {
+   "key": "WRITE|update-standalone|form=partial-write",
+   "decision": "keep-as-today",
+   "source": "contract 1a D9 and contract 1 storage-write proxies; owner 2026-11-16 decision 11.1 (write-form qualification)",
+   "status": "provisional"
+  },
+  {
+   "key": "WRITE|update-standalone|form=path-update",
+   "decision": "keep-as-today",
+   "source": "owner 2026-11-16 decision 11.1; contract D9 and storage proxies (capture mode irrelevant)",
+   "status": "owner"
+  },
+  {
+   "key": "WRITE|update-standalone|form=plain-update:declaration",
+   "decision": "must-define",
+   "source": "owner 2026-11-16 decision 11.1; contract D9 and storage proxies (capture mode irrelevant)",
+   "status": "owner"
+  },
+  {
+   "key": "WRITE|update-standalone|form=plain-update:other",
+   "decision": "keep-as-today",
+   "source": "owner 2026-11-16 decision 11.1; contract D9 and storage proxies (capture mode irrelevant)",
+   "status": "owner"
+  },
+  {
+   "key": "READ|init-member-subscript|form=path-update",
+   "decision": "keep-as-today",
+   "source": "owner 2026-11-16 decision 11.1 (path update)",
+   "status": "owner"
+  },
+  {
+   "key": "ESCAPE|init-member-subscript|form=path-update",
+   "decision": "keep-as-today",
+   "source": "owner 2026-11-16 decision 11.1 (path update)",
+   "status": "owner"
+  },
+  {
+   "key": "NONVAR|member-name|syntax=bare-assignment",
+   "decision": "must-define",
+   "source": "owner 2026-11-16 decision 12.3",
+   "status": "owner"
+  },
+  {
+   "key": "NONVAR|member-name|syntax=assignment-target",
+   "decision": "keep-as-today",
+   "source": "owner 2026-11-16 decision 11.2",
+   "status": "owner"
+  },
+  {
+   "key": "NONVAR|member-name|form=plain-update:declaration",
+   "decision": "must-define",
+   "source": "owner 2026-11-16 decision 12.3; owner 2026-11-16 decision 11.1",
+   "status": "owner"
+  },
+  {
+   "key": "NONVAR|member-name|form=plain-update:other",
+   "decision": "keep-as-today",
+   "source": "owner 2026-11-16 decision 12.3; owner 2026-11-16 decision 11.1",
+   "status": "owner"
+  },
+  {
+   "key": "WRITE|decl-name|decl=builtin-misparse",
+   "decision": "must-define",
+   "source": "owner 2026-11-16 decision 11.4; contract D4/11 for no-init names",
+   "status": "owner"
+  },
+  {
+   "key": "WRITE|decl-name|decl=type-dependent-misparse",
+   "decision": "keep-as-today",
+   "source": "owner 2026-11-16 decision 11.4; contract D4/11 for no-init names",
+   "status": "owner"
+  },
+  {
+   "key": "WRITE|decl-name|decl=unknown-misparse",
+   "decision": "undecided",
+   "source": "owner 2026-11-16 decision 11.4; contract D4/11 for no-init names",
+   "status": "provisional"
+  },
+  {
+   "key": "WRITE|evaluation-context|type-dependent",
+   "decision": "keep-as-today",
+   "source": "owner 2026-11-16 decision 11.3 (evaluated typeid glvalue / sizeof VLA-typed expression)",
+   "status": "owner"
+  },
+  {
+   "key": "READ|evaluation-context|type-dependent",
+   "decision": "keep-as-today",
+   "source": "owner 2026-11-16 decision 11.3 (evaluated typeid glvalue / sizeof VLA-typed expression)",
+   "status": "owner"
+  },
+  {
+   "key": "ESCAPE|evaluation-context|type-dependent",
+   "decision": "keep-as-today",
+   "source": "owner 2026-11-16 decision 11.3 (evaluated typeid glvalue / sizeof VLA-typed expression)",
+   "status": "owner"
+  },
+  {
+   "key": "NONVAR|evaluation-context|type-dependent",
+   "decision": "keep-as-today",
+   "source": "owner 2026-11-16 decision 11.3 (evaluated typeid glvalue / sizeof VLA-typed expression)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|_Generic-unselected:NONVAR",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3 (mechanical)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|sizeof-pointer-bound:READ",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3 (mechanical)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|sizeof-pointer-bound:ESCAPE",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3 (mechanical)",
+   "status": "owner"
+  },
+  {
+   "key": "UNEVAL|uneval-operand|sizeof-pointer-bound:NONVAR",
+   "decision": "must-not-define",
+   "source": "owner 2026-11-16 decision 11.3 (mechanical)",
+   "status": "owner"
+  }
+ ]
+}

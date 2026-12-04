@@ -105,7 +105,17 @@ def contexts(path):
                     out[rng] = facts(src,stack)
         for child in ast_children(n): visit(child,stack)
     cl=CClassifier(src,str(path))
-    for chunk in clang_ast(str(path)): visit(chunk,[])
+    chunks = clang_ast(str(path))
+    for chunk in chunks: visit(chunk,[])
+    if b'typeof' in src:
+        from truth_hidden import recover_hidden
+        cl.run(chunks)
+        for o in recover_hidden(src, str(path), chunks, cl.occs):
+            if fact := o.get('typeof_operand'):
+                ctx = out.setdefault((o['start'], o['end']), {})
+                ctx['typeof_operand'] = fact
+                if fact == 'vm':
+                    ctx['type_dependent_operand'] = True
     # Clang omits cast-type bounds from inner: qualify their hidden tokens by
     # the positively observed containing expression, without replacing facts
     # at ordinary occurrences or crossing an observed method boundary.
