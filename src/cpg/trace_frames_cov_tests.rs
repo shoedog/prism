@@ -86,8 +86,8 @@ fn ledger_child() {
     assert!(trace.frontier_by_root.contains_key(&root));
 }
 
-/// The ledger of one walk: `(lines with the walk id removed, the frames diagnostic lines)`.
-fn ledger(case: &str, framed: bool, view: bool) -> (Vec<String>, Vec<String>) {
+/// The stderr of one walk run in a child process with the crossing ledger on.
+fn child_stderr(case: &str, framed: bool, view: bool) -> String {
     let spec = format!(
         "{case}:{}:{}",
         if framed { "framed" } else { "plain" },
@@ -111,9 +111,17 @@ fn ledger(case: &str, framed: bool, view: bool) -> (Vec<String>, Vec<String>) {
         "{spec}: {}\n{stderr}",
         String::from_utf8_lossy(&child.stdout)
     );
+    stderr
+}
+
+/// The ledger of one walk: `(lines with the walk id removed, the frames diagnostic lines)`. The
+/// framed descents counter has its own test (`the_framed_run_counts_its_descents`).
+fn ledger(case: &str, framed: bool, view: bool) -> (Vec<String>, Vec<String>) {
     let (mut lines, mut diagnostics) = (Vec::new(), Vec::new());
-    for line in stderr.lines() {
-        if line.starts_with("taint-walk-frames") {
+    for line in child_stderr(case, framed, view).lines() {
+        if line.starts_with("taint-walk-frames-descents") {
+            continue;
+        } else if line.starts_with("taint-walk-frames") {
             diagnostics.push(line.to_owned());
         } else if line.starts_with("taint-") {
             let line = line
@@ -479,6 +487,32 @@ fn a_root_with_a_dropped_claim_publishes_the_node_keyed_output() {
         published(&base),
         "a fallback root publishes exactly the node-keyed output"
     );
+}
+
+/// One `taint-walk-frames-descents` line per framed root, only under the switch: a descent with a
+/// recorded call site has a frame, one with no view has none; the node-keyed walk prints nothing.
+#[test]
+fn the_framed_run_counts_its_descents() {
+    let line = |case, framed, view| -> Vec<String> {
+        child_stderr(case, framed, view)
+            .lines()
+            .filter(|line| line.starts_with("taint-walk-frames-descents"))
+            .map(str::to_owned)
+            .collect()
+    };
+    assert_eq!(
+        line("id_once", true, true),
+        ["taint-walk-frames-descents framed=1 unframed=0 frame_lost=0"]
+    );
+    assert_eq!(
+        line("id_once", true, false),
+        ["taint-walk-frames-descents framed=0 unframed=1 frame_lost=0"]
+    );
+    assert_eq!(
+        line("cap3", true, true),
+        ["taint-walk-frames-descents framed=2 unframed=0 frame_lost=0"]
+    );
+    assert!(line("id_once", false, true).is_empty());
 }
 
 #[test]

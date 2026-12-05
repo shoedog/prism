@@ -1,5 +1,6 @@
 //! The framed walk over every row of the taint parity matrix: it reaches everything the node-keyed
-//! walk reaches (gains only, no cut) and every witness chain it publishes is a valid walk path
+//! walk reaches except what the frame rule refuses (a root that loses a node holds a
+//! `return_not_entered_site` cut) and every witness chain it publishes is a valid walk path
 //! (acyclic, every hop a `taint_neighbors` edge, within the crossing budget, first hop through the
 //! depth-0 CFG gate). The edge oracle is the walk's own neighbour function.
 
@@ -33,7 +34,7 @@ fn rows() -> Vec<serde_json::Value> {
 }
 
 #[test]
-fn framed_walk_gains_only_with_valid_chains_on_every_parity_row() {
+fn framed_walk_loses_only_to_frame_cuts_with_valid_chains_on_every_parity_row() {
     let rows = rows();
     assert_eq!(rows.len(), 506, "parity row count");
     for row in &rows {
@@ -62,8 +63,10 @@ fn framed_walk_gains_only_with_valid_chains_on_every_parity_row() {
             let got = &framed.frontier_by_root[root];
             for node in reached {
                 assert!(
-                    got.contains(node),
-                    "{id}: framed walk lost {node:?} from {root:?}"
+                    got.contains(node)
+                        || framed.cuts.iter().any(|cut| (cut.root, cut.reason)
+                            == (*root, super::LossReason::ReturnNotEnteredSite)),
+                    "{id}: framed walk lost {node:?} from {root:?} with no frame cut"
                 );
             }
         }

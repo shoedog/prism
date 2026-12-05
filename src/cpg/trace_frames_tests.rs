@@ -24,7 +24,7 @@ use crate::languages::Language;
 use crate::reasoning::order::AstOrderView;
 
 const REAL: &str = "PRISM_TAINT_WALK_PROOFS_REAL";
-pub(super) const FRAMED: &str = "return_flow,frames";
+pub(super) const FRAMED: &str = "return_flow";
 const RF: super::Relation = super::Relation::ReturnFlow;
 const CD: super::Relation = super::Relation::CallDescent;
 const DF: super::Relation = super::Relation::DataFlow;
@@ -681,53 +681,6 @@ fn parse(real: &str) -> Result<Option<WalkProofs>, String> {
     WalkProofs::from_parts_real(None, None, Some(real), false)
 }
 
-#[test]
-fn return_flow_alone_keeps_its_not_implemented_error() {
-    assert_eq!(
-        parse("return_flow").unwrap_err(),
-        format!("{REAL}: rule `return_flow` is not implemented in this binary")
-    );
-}
-
-#[test]
-fn return_flow_with_frames_parses_in_either_order() {
-    for spelling in [
-        "return_flow,frames",
-        "frames,return_flow",
-        " return_flow , frames ",
-    ] {
-        let on = parse(spelling)
-            .unwrap_or_else(|e| panic!("`{spelling}`: {e}"))
-            .unwrap_or_else(|| panic!("`{spelling}`: off"));
-        assert!(on.real.frames, "`{spelling}`");
-        assert!(
-            on.real.rules.is_empty(),
-            "`{spelling}`: frames is no rule, so `verdicts` cannot cut"
-        );
-    }
-}
-
-#[test]
-fn frames_with_anything_else_is_a_misconfiguration_naming_the_variable() {
-    for bad in [
-        "frames",
-        "return_flow,frames+unknown",
-        "return_flow,frames,i",
-        "return_flow,frames,return_input",
-        "return_flow,frames,i-v",
-        "return_flow,frames,all",
-        "return_flow,frames,fence",
-        "frames,iv,fence",
-    ] {
-        let message = parse(bad).expect_err(bad);
-        assert!(message.starts_with(REAL), "`{bad}`: {message}");
-        assert!(
-            !message.contains("unknown rule"),
-            "`{bad}`: `frames` is a known token: {message}"
-        );
-    }
-}
-
 /// Main's text for a rule list: `frames` is no rule there, so the first token main cannot read.
 fn main_unknown(token: &str) -> String {
     format!("{REAL}: unknown rule `{token}` (expected i, ii, iii, iv, v, return_flow, return_input, i-v or all, optionally followed by +unknown)")
@@ -752,91 +705,6 @@ fn a_repeated_token_keeps_mains_diagnostic() {
         ("x,frames,frames", "x"),
     ] {
         assert_eq!(parse(bad).unwrap_err(), main_unknown(token), "`{bad}`");
-    }
-}
-
-#[test]
-fn the_non_repeated_frames_inputs_keep_their_diagnostics() {
-    assert_eq!(
-        parse("frames").unwrap_err(),
-        format!("{REAL}: `frames` is accepted only as `return_flow,frames` (got `frames`)")
-    );
-    assert_eq!(
-        parse("return_flow,return_flow").unwrap_err(),
-        format!("{REAL}: rule `return_flow` is not implemented in this binary")
-    );
-    assert!(parse("return_flow,frames").unwrap().unwrap().real.frames);
-    assert!(parse("frames,return_flow").unwrap().unwrap().real.frames);
-}
-
-/// KNOWN LIMIT (notice 33.1, issue #851; the `frames` token is removed in PR 5c). A rejected value that
-/// contains `frames` without repeating a token is exit 101 on main and here, but for the three spellings
-/// below the message differs from main's `unknown rule frames`: it names the first other unknown token
-/// (`x`) or is the pair-specific text. Not every such value differs (`x,frames` prints `unknown rule x`
-/// on both). The message text is outside the identity contract
-/// (DESIGN, "Known limit of the framed switch's rejected spellings"). Control: the accepted pair selects the
-/// framed walk, and a repeated token keeps main's text (`a_repeated_token_keeps_mains_diagnostic`). A fix
-/// turns this pin red on purpose.
-#[test]
-fn a_known_limit_non_repeated_rejected_frames_lists_differ_from_mains_text() {
-    assert_eq!(
-        parse("return_flow,frames,x").unwrap_err(),
-        main_unknown("x")
-    );
-    assert_eq!(
-        parse("i,frames").unwrap_err(),
-        format!("{REAL}: `frames` is accepted only as `return_flow,frames` (got `i,frames`)")
-    );
-    assert_eq!(
-        parse("return_flow,frames+unknown").unwrap_err(),
-        format!(
-            "{REAL}: `frames` is accepted only as `return_flow,frames` (got `return_flow,frames+unknown`)"
-        )
-    );
-    // Control, same file: the accepted pair is the framed walk, and a repeat still prints main's text.
-    assert!(parse("return_flow,frames").unwrap().unwrap().real.frames);
-    assert_eq!(
-        parse("return_flow,frames,frames").unwrap_err(),
-        main_unknown("frames")
-    );
-}
-
-const COMPARE: &str = "PRISM_TAINT_WALK_PROOFS_COMPARE";
-
-#[test]
-fn frames_with_compare_mode_is_a_parse_error_naming_both_variables() {
-    for spelling in [
-        "return_flow,frames",
-        "return_flow, frames",
-        "frames,return_flow",
-    ] {
-        let message =
-            WalkProofs::from_parts_real(None, None, Some(spelling), true).expect_err(spelling);
-        assert!(message.contains(REAL), "`{spelling}`: {message}");
-        assert!(message.contains(COMPARE), "`{spelling}`: {message}");
-        assert!(
-            !message.contains("unknown rule"),
-            "`{spelling}`: not an unknown rule: {message}"
-        );
-    }
-}
-
-#[test]
-fn compare_mode_without_the_framed_pair_is_still_accepted() {
-    let framed = WalkProofs::from_parts_real(None, None, Some("return_flow,frames"), false)
-        .expect("frames without compare parses")
-        .expect("and is on");
-    assert!(framed.real.frames);
-    for real in [Some("return_flow"), None, Some("i")] {
-        let result = WalkProofs::from_parts_real(None, None, real, true);
-        match real {
-            // `return_flow` alone keeps its own not-implemented error, compare or not.
-            Some("return_flow") => assert_eq!(
-                result.unwrap_err(),
-                format!("{REAL}: rule `return_flow` is not implemented in this binary")
-            ),
-            _ => assert!(result.expect("parses").is_some(), "{real:?}"),
-        }
     }
 }
 
@@ -915,20 +783,32 @@ fn deeper_first_route_does_not_block_cheaper_route() {
     assert!(framed.frontier_by_root[&t].contains(&sink));
 }
 
+/// Two calls of one callee at equal cost: each result is reachable only through its own call, and
+/// the single-parent projection publishes one of them (the one whose route leads further, here the
+/// second, which feeds the sink). The other is a `frame_lost` node, refused by a published cut,
+/// and the root is not walked node-keyed (a `first`-feeding sink would be lost: open problem).
 #[test]
-fn equal_budget_return_sites_both_stay_admitted() {
+fn equal_budget_return_sites_publish_one_route_and_cut_the_other() {
     let a = include_str!("../../tests/taint_parity/a1-js-equal-budget-return-sites/a.js");
     let case = Case::js(&[("a", a)]);
     let t = case.def(a, "t = acquire()", 0);
-    let (_, framed) = gains_only(&case, t, true);
-    for name in ["first = id(", "second = id("] {
-        let def = case.def(a, name, 0);
-        assert!(
-            framed.frontier_by_root[&t].contains(&def),
-            "{name}: a mismatching return is admitted"
-        );
+    let framed = case.walk(true, true, &[t]);
+    let order = AstOrderView::new(&case.cpg, &case.files);
+    for &node in &framed.frontier_by_root[&t] {
+        check_chain(&case.cpg, &framed, Some(&order), t, node).unwrap();
     }
+    let (first, second) = (
+        case.def(a, "first = id(", 0),
+        case.def(a, "second = id(", 0),
+    );
+    assert!(framed.frontier_by_root[&t].contains(&second));
     assert!(framed.frontier_by_root[&t].contains(&case.use_(a, "exec(second)", 5)));
+    assert!(!framed.frontier_by_root[&t].contains(&first));
+    assert!(framed
+        .cuts
+        .iter()
+        .any(|cut| (cut.root, cut.to, cut.reason)
+            == (t, first, super::LossReason::ReturnNotEnteredSite)));
 }
 
 #[test]

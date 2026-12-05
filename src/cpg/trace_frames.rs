@@ -1,17 +1,26 @@
-//! The framed walk state (lane 8 I-walk PR 5b), chosen only under
-//! `PRISM_TAINT_WALK_PROOFS_REAL=return_flow,frames` with return flow on. A state is
+//! The framed walk state and the frame rule (lane 8 I-walk PR 5b and 5c), chosen only under
+//! `PRISM_TAINT_WALK_PROOFS_REAL=return_flow` (alone, or with `return_input`) with return flow on.
+//! A state is
 //! `(node, call-frame stack)` keyed with whether the depth is zero (the depth-0 CFG gate), a
 //! revision replaces its key's only for a strictly lower depth, and the revisions the walk keeps
-//! are projected at the end onto the node-keyed `parents`/`frontier`. The walk admits everything
-//! the node-keyed walk admits (a frame never vetoes a hop), so it visits every node that walk
-//! reaches; stack, depth and key only stop one arrival from hiding another. The projection
+//! are projected at the end onto the node-keyed `parents`/`frontier`. The one hop a frame vetoes
+//! is a certified return into a call other than the one the stack's top frame entered (the frame
+//! rule, `return_step`): a `return_not_entered_site` cut, with no successor, before the depth cap.
+//! Everything else the node-keyed walk admits is admitted, so stack, depth and key otherwise only
+//! stop one arrival from hiding another. A cut or boundary buffered by an expansion is published
+//! only when its target is not in the root's projected frontier (an arrival by another stack
+//! wins over the refusal). The projection
 //! claims a visit only through its predecessor node's claimant, so a node reached only through
 //! a revision the claimed chain does not contain (for instance a hop the depth-0 CFG gate
 //! prunes, taken again after a descent and a return) is not projected: it is `dropped`, with the
 //! nodes reachable only through it, and `taint-walk-frames dropped=<n>` counts those nodes of
 //! the root on stderr. Such a root publishes nothing of this walk (`finish` returns `true`,
 //! stderr adds ` fallback=node-keyed`) and the caller walks it node-keyed, so the arm never
-//! reaches less than main; a root with nothing dropped keeps its framed output.
+//! reaches less than main; a root with nothing dropped keeps its framed output. A second line,
+//! `taint-walk-frames-descents framed=<n> unframed=<m> frame_lost=<k>`, counts the distinct
+//! descents the walk took with and without a frame, and the visited nodes the single-parent
+//! projection cannot publish because the frame rule refuses their only routes (`frame_lost`: no
+//! fallback, see `frame_lost`); per root, framed state only.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
@@ -21,7 +30,8 @@ use petgraph::graph::NodeIndex;
 
 use super::trace_cuts::TraceCut;
 use super::trace_cuts::{byte_span, BoundaryEdge, CrossingLedger, CrossingSite, SiteEvidence};
-use super::trace_walk::{Hop, WalkState};
+use super::trace_walk::{Hop, ReturnStep, WalkRun, WalkState};
+use super::walk_proofs::{prove_return_flow, Verdict};
 use super::{
     CodePropertyGraph, FlowConfidence, LossReason, OrderingWarning, Relation, SameLineOrderView,
     Trace,
@@ -64,6 +74,11 @@ impl Stacks {
             frames.push((base, frame));
             frames.len() as StackId + 1
         })
+    }
+    /// The top frame of `id` (`None` for a base).
+    fn top(&self, id: StackId) -> Option<&Frame> {
+        let i = id.checked_sub(2)?;
+        self.frames.get(i as usize).map(|(_, top)| top)
     }
     /// Pops the top frame when it matches `ret` by caller, callee and call span (slot ignored);
     /// otherwise `id` unchanged.
@@ -135,29 +150,51 @@ pub(super) fn frame_for_descent(
     })
 }
 
-/// The frame a return `from -> to` leaves: the call whose result `to` receives.
+/// The frame a return `from -> to` leaves: the one call whose result `to` receives, certified by
+/// `prove_return_flow`; `None` when the evidence does not decide (no view, no site, several).
 fn frame_for_return(
     cpg: &CodePropertyGraph,
     view: Option<&dyn SameLineOrderView>,
     (from, to): (NodeIndex, NodeIndex),
 ) -> Option<Frame> {
-    let site = cpg
-        .ledger_site(from, to, Relation::ReturnFlow, view)?
-        .location;
-    let function = |node| {
-        let (file, name, start_line) = cpg.node_file_fn(node)?;
-        Some(FunctionId {
-            file,
-            name,
-            start_line,
-            end_line: 0,
-        })
+    let Verdict::Proved(cert) = prove_return_flow(cpg, view?, from, to) else {
+        return None;
+    };
+    let function = |(file, name, start_line)| FunctionId {
+        file,
+        name,
+        start_line,
+        end_line: 0,
     };
     Some(Frame {
-        caller: function(to)?,
-        site,
-        callee: function(from)?,
+        caller: function(cert.caller),
+        site: CrossingSite {
+            start_byte: cert.site.0,
+            end_byte: cert.site.1,
+            slot: None,
+        },
+        callee: function(cert.target),
     })
+}
+
+/// The frame rule's table for a return out of the stack `stack` (the returning function is the
+/// callee of `ret`): no certificate, or a top frame that entered another function, replaces the
+/// whole stack with `UNKNOWN`; a base stack (`ROOT`, `UNKNOWN`) stays; the top frame's call pops
+/// exactly one frame; a top frame that entered this function through another call is a mismatch.
+fn return_step(stacks: &mut Stacks, stack: StackId, ret: Option<&Frame>) -> ReturnStep {
+    let Some(ret) = ret else {
+        return ReturnStep::Next(Stacks::UNKNOWN);
+    };
+    let Some(top) = stacks.top(stack) else {
+        return ReturnStep::Next(stack);
+    };
+    if !same_function(&top.callee, &ret.callee) {
+        return ReturnStep::Next(Stacks::UNKNOWN);
+    }
+    match stacks.pop_matching(stack, ret) {
+        popped if popped != stack => ReturnStep::Next(popped),
+        _ => ReturnStep::Mismatch,
+    }
 }
 
 /// One accepted revision of a node; `pred` indexes the visit list.
@@ -176,6 +213,8 @@ pub(super) struct Projection {
     pub parents: BTreeMap<NodeIndex, (NodeIndex, Relation)>,
     pub order: Vec<NodeIndex>, // claim order: a parent precedes its child
     pub dropped: usize,
+    /// The visit each projected node claimed.
+    pub claimed: BTreeMap<NodeIndex, usize>,
 }
 
 /// Claims one visit per node, `visits[0]` being the root's. A visit is claimed exactly when its
@@ -185,11 +224,45 @@ pub(super) struct Projection {
 /// projected (`dropped`, with every node reachable only through it): the hop that reached it
 /// was admitted by a revision the claimed chain does not contain, so the claimed chain plus
 /// that hop is not a route of the walk (for instance a hop the depth-0 CFG gate prunes, taken
-/// again after a descent and a return).
+/// again after a descent and a return). Revisions of one node that tie on crossings and witness
+/// length (two stacks arriving at equal cost) are claimed by the one whose subtree of visits is
+/// larger, then by position: the loser's exclusive successors cannot be published, so the claim
+/// goes to the arrival that leads further.
 pub(super) fn project(root: NodeIndex, visits: &[Visit]) -> Projection {
-    type Rank<'a> = Reverse<(usize, usize, &'a (String, usize, usize), usize)>;
-    fn rank(visits: &[Visit], i: usize) -> Rank<'_> {
-        Reverse((visits[i].crossings, visits[i].path_len, &visits[i].place, i))
+    type Rank<'a> = Reverse<(
+        usize,
+        usize,
+        &'a (String, usize, usize),
+        Reverse<usize>,
+        usize,
+    )>;
+    let mut kids: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (i, v) in visits.iter().enumerate() {
+        if let Some(p) = v.pred {
+            kids.entry(p).or_default().push(i);
+        }
+    }
+    // Visits in each visit's subtree (itself included): a preorder, accumulated backwards.
+    let mut size = vec![1usize; visits.len()];
+    let mut preorder = Vec::new();
+    let mut pending = vec![0usize];
+    while let Some(i) = pending.pop() {
+        preorder.push(i);
+        pending.extend(kids.get(&i).into_iter().flatten().copied());
+    }
+    for &i in preorder.iter().rev() {
+        if let Some(pred) = visits[i].pred {
+            size[pred] += size[i];
+        }
+    }
+    fn rank<'a>(visits: &'a [Visit], size: &[usize], i: usize) -> Rank<'a> {
+        Reverse((
+            visits[i].crossings,
+            visits[i].path_len,
+            &visits[i].place,
+            Reverse(size[i]),
+            i,
+        ))
     }
     // The best queued visit of a node nobody has claimed yet.
     fn pop(
@@ -204,24 +277,24 @@ pub(super) fn project(root: NodeIndex, visits: &[Visit]) -> Projection {
         }
         None
     }
-    let mut kids: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    for (i, v) in visits.iter().enumerate() {
-        if let Some(p) = v.pred {
-            kids.entry(p).or_default().push(i);
-        }
-    }
     let mut heap = BinaryHeap::new();
     let (mut claimed, mut out) = (BTreeSet::new(), Projection::default());
     let mut next = Some(0);
     while let Some(i) = next {
         let node = visits[i].node;
         claimed.insert(node);
+        out.claimed.insert(node, i);
         if let Some(pred) = visits[i].pred {
             out.parents
                 .insert(node, (visits[pred].node, visits[i].relation));
             out.order.push(node);
         }
-        heap.extend(kids.get(&i).into_iter().flatten().map(|&w| rank(visits, w)));
+        heap.extend(
+            kids.get(&i)
+                .into_iter()
+                .flatten()
+                .map(|&w| rank(visits, &size, w)),
+        );
         next = pop(&mut heap, visits, &claimed);
     }
     let visited: BTreeSet<_> = visits.iter().map(|v| v.node).collect();
@@ -242,6 +315,52 @@ pub(super) fn chain_of(t: &Trace, root: NodeIndex, node: NodeIndex) -> Vec<(Node
     }
     out.reverse();
     out
+}
+
+/// The nodes the framed walk visited but the projection cannot publish because the frame rule
+/// refuses the hop into them from the route the projection did claim: every visit of such a node
+/// hangs off a revision that lost its node's claim, and the claimed revision of that predecessor
+/// holds a `return_not_entered_site` cut to it (or the predecessor is itself such a node). Their
+/// route exists only under another stack (the equal-cost diamond: two calls of one callee, each
+/// result reachable only through its own call), so they are no reason to walk the root
+/// node-keyed. A node lost for any other reason (a hop the depth-0 CFG gate prunes taken again
+/// after a descent) is not in the set.
+fn frame_lost(run: &FramedRun, projection: &Projection) -> BTreeSet<NodeIndex> {
+    let mut visits_of: BTreeMap<NodeIndex, Vec<&Visit>> = BTreeMap::new();
+    for visit in &run.visits {
+        if !projection.claimed.contains_key(&visit.node) {
+            visits_of.entry(visit.node).or_default().push(visit);
+        }
+    }
+    let refused = |from: NodeIndex, to: NodeIndex| {
+        projection
+            .claimed
+            .get(&from)
+            .and_then(|id| run.buffers.get(id))
+            .is_some_and(|buffer| {
+                buffer.cuts.iter().any(|cut| {
+                    (cut.from, cut.to, cut.reason) == (from, to, LossReason::ReturnNotEnteredSite)
+                })
+            })
+    };
+    let mut lost = BTreeSet::new();
+    loop {
+        let before = lost.len();
+        for (&node, visits) in &visits_of {
+            let explained = visits.iter().all(|visit| {
+                visit.pred.is_some_and(|pred| {
+                    let from = run.visits[pred].node;
+                    lost.contains(&from) || refused(from, node)
+                })
+            });
+            if explained {
+                lost.insert(node);
+            }
+        }
+        if lost.len() == before {
+            return lost;
+        }
+    }
 }
 
 /// A crossing-ledger line buffered by the expansion that logged it.
@@ -268,6 +387,22 @@ pub(super) struct FramedRun {
     best: BTreeMap<(NodeIndex, StackId, bool), usize>,
     buffers: BTreeMap<usize, Buffer>,
     events: Vec<Attempt>,
+    /// The descents the walk took, each hop once: whether it pushed a frame.
+    descents: BTreeMap<(NodeIndex, NodeIndex), bool>,
+}
+
+impl WalkRun for FramedRun {
+    type Key = (NodeIndex, StackId, bool);
+    fn return_step(
+        &mut self,
+        key: &Self::Key,
+        cpg: &CodePropertyGraph,
+        view: Option<&dyn SameLineOrderView>,
+        hop: (NodeIndex, NodeIndex),
+    ) -> Option<ReturnStep> {
+        let ret = frame_for_return(cpg, view, hop);
+        Some(return_step(&mut self.stacks, key.1, ret.as_ref()))
+    }
 }
 
 impl FramedRun {
@@ -316,12 +451,15 @@ impl WalkState for FramedState {
     fn advance(&self, run: &mut FramedRun, hop: &Hop<'_>) -> Self {
         let stack = match (hop.crossed, hop.relation) {
             (false, _) => self.stack,
-            (true, Relation::ReturnFlow) => frame_for_return(hop.cpg, hop.view, (hop.from, hop.to))
-                .map_or(self.stack, |frame| {
-                    run.stacks.pop_matching(self.stack, &frame)
-                }),
+            (true, Relation::ReturnFlow) => match hop.ret {
+                Some(ReturnStep::Next(stack)) => stack,
+                // An admitted return the rule never judged, or a mismatch (cut before here).
+                _ => Stacks::UNKNOWN,
+            },
             (true, _) => {
-                match frame_for_descent(hop.cpg, hop.view, (hop.from, hop.to, hop.label)) {
+                let frame = frame_for_descent(hop.cpg, hop.view, (hop.from, hop.to, hop.label));
+                run.descents.insert((hop.from, hop.to), frame.is_some());
+                match frame {
                     Some(frame) => run.stacks.push(self.stack, frame),
                     None => Stacks::UNKNOWN,
                 }
@@ -386,13 +524,21 @@ impl WalkState for FramedState {
         ledger: Option<CrossingLedger<'_>>,
     ) -> bool {
         let projection = project(root, &run.visits);
-        let fallback = projection.dropped > 0;
+        let lost = frame_lost(&run, &projection);
+        let fallback = projection.dropped > lost.len();
         // A diagnostic only: it has no bearing on the walk, including when stderr is closed.
         let _ = writeln!(
             std::io::stderr().lock(),
             "taint-walk-frames dropped={}{}",
             projection.dropped,
             if fallback { " fallback=node-keyed" } else { "" }
+        );
+        let framed = run.descents.values().filter(|&&framed| framed).count();
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "taint-walk-frames-descents framed={framed} unframed={} frame_lost={}",
+            run.descents.len() - framed,
+            lost.len()
         );
         if fallback {
             // Nothing of this walk is published: the caller walks the root node-keyed.
@@ -401,6 +547,14 @@ impl WalkState for FramedState {
         let frontier = trace.frontier_by_root.entry(root).or_default();
         frontier.insert(root);
         frontier.extend(projection.order.iter().copied());
+        // An arrival the projection kept wins over a refusal of the same target by another
+        // stack: a refused return (cut or boundary) is published only for a target this root's
+        // projection did not reach. Refusals of other relations do not depend on the stack and
+        // are published as the node-keyed walk publishes them.
+        let reached = frontier.clone();
+        let refused_return_reached = |relation: Relation, to: NodeIndex| {
+            relation == Relation::ReturnFlow && reached.contains(&to)
+        };
         for (&child, &parent) in &projection.parents {
             trace.parents_by_root.insert((root, child), parent);
         }
@@ -409,11 +563,24 @@ impl WalkState for FramedState {
             let Some(buffer) = run.buffers.remove(&id) else {
                 continue;
             };
-            trace.cuts.extend(buffer.cuts);
-            trace.boundary.extend(buffer.boundary);
+            trace.cuts.extend(
+                buffer
+                    .cuts
+                    .into_iter()
+                    .filter(|cut| !refused_return_reached(cut.relation, cut.to)),
+            );
+            trace.boundary.extend(
+                buffer
+                    .boundary
+                    .into_iter()
+                    .filter(|edge| !refused_return_reached(edge.relation, edge.to)),
+            );
             trace.ordering_warnings.extend(buffer.ordering);
             for event in buffer.events {
                 let (from, to, relation) = event.hop;
+                if event.reason.is_some() && refused_return_reached(relation, to) {
+                    continue;
+                }
                 let Some(ledger) =
                     ledger.filter(|_| logged.insert((event.hop, event.depth, event.reason)))
                 else {
