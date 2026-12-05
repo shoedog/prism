@@ -1299,7 +1299,7 @@ The design baseline is local `origin/main` at `ea56829084a3`.
 
 ### 12.1 Delivery and staging
 
-The delivery order and the number of checkpoints are subject to the owner's funding decision of record; this section fixes the technical design.
+The delivery order and the number of checkpoints are subject to the owner's funding decision of record; this section fixes the technical design. The owner's decision of record is in 12.7.
 
 | Order | Product files relative to `src/framework_entries/routes/`, except where qualified | Added product line budget |
 |---|---|---:|
@@ -1594,3 +1594,55 @@ Ordered snapshots can grow rapidly under repeated includes. The budget and opaqu
 protect dispatch proof as well as output size. The rollout funds native module-level declarations
 and literal includes first, with query-scoped enablement only after all internal claims are in
 place. Future factory/helper activation belongs in a shared Python setup design with Flask.
+
+### 12.7 Delivery decision of 2026-12-04
+
+The owner chose delivery option B. The funded order is 1, 2a, 2b, then 3c-lite.
+3c-lite is the public listing without ordered dispatch or internal claims. This decision
+governs staging and sets the conditions for publishing before those proofs are available.
+Through 2b the public listing has zero FastAPI routes, mounts and diagnostics.
+
+| Checkpoint | Funded scope | Gross added product lines |
+|---|---|---:|
+| 1 | Registration facts and binding | 400 |
+| 2a | Local snapshots | 300 |
+| 2b | Import order and roots | 400 |
+| 3c-lite | Public listing without ordered dispatch or claims | 250 |
+
+The overall estimate is about 1,050 gross added product lines, with a ceiling of 1,350.
+Budgets exclude tests. The §12.1 hard ceiling of 450 gross added product lines per
+checkpoint still applies.
+
+3a (ordered dispatch) and 3b (internal claims and refusals) are unfunded. Decide whether
+to fund them after measuring the yield of 3c-lite and counting overlapping route pairs
+on the census applications. §12.4 remains the design for both checkpoints if funded.
+After 2b and 3c-lite, expect public rows for 600 to 816 census sites. Refusal rates
+are unmeasured, so this range is a prediction and carries no gate.
+
+**3c-lite listing contract.** Report every dispatch-dependent field as unknown.
+`shadowed` is unknown on every row. Neither `true` nor `false` is a supported claim
+at this checkpoint. No row asserts that it is the first full match or wins dispatch.
+Report the installed path, methods, handler and mount prefix chain to the extent
+proved by §§12.2–12.3.
+
+Publish an application's routes as candidates when the application has an unresolved
+mount, a `Route` object, a `route_class`, a route-list write or other setup that §12.4
+would turn into a claim or dispatch effect. Use the existing candidate wording and
+withhold proved-row status for that application's routes.
+
+A proved row establishes that the application installs the route at that path for
+those methods under the §5.3 static-binding contract. Dispatch order, shadowing and
+the absence of other routes remain unknown. 3c-lite leaves docs URLs, StaticFiles
+and opaque mounts, and the other §12.4 claims unmodelled. An absent path supplies
+no evidence that the application leaves it unserved. A request may be answered by
+another listed or unlisted entry that overlaps the row.
+
+Apply the query-scoped `enabled_adapters` activation in §12.4. Flask-only and
+non-Python output stay byte-identical to main.
+
+**Open for lane 5.** The owner, with lane 5, must decide whether a 3c-lite row is
+binding-eligible while `binding_blocked` (§12.4) is uncomputed. Until that decision,
+lane 5 treats FastAPI rows as unknown for binding purposes.
+
+Merge §12.7 before starting 3c-lite. Checkpoints 1, 2a and 2b may proceed while
+this decision is awaiting merge.
