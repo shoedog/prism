@@ -1572,7 +1572,7 @@ executed claim only with its own receipt. Assert static reasons separately from 
 | 1 | `fa01`, `fa04–fa06`, `es2-10/11`, `es3-10`, D03 imported receiver, stacks and wrapper reversal. Spoof, shadow, use-before-import, competing writes and guarded/body negatives. Count the `fastapi.routing.APIRouter` spelling. Test all four new wire spellings through serialization and the closed-enum validators. | Per-ID declaration/receiver/callback counts and reasons, methods split by explicit/default/empty/unknown/WS. Exact new wire spellings and unchanged existing ones. Zero public delta. |
 | 2a | `fa08/09`, `et6-01`, `es1-18`, `es2-12`, `es7-08`; reverse order, repeat same prefix, depths 2 and 3, empty leaf and slash, invalid prefix and empty include. | Exact mount and copy multiplicities by origin, removed late-child copies, paths and parent order. Zero public delta. |
 | 2b | `fa02/03/07/10/11/13/14`; direct, alias and established module child, importer appends after import, repeated import, orphan, unproved child, terminal forward, uncertain order and expansion truncation. | Counts by full/suffix/dynamic/refused, exact roots and cutoffs, independent mount totals including zero-descendant sites. Zero public delta. |
-| 3c-lite | 3c query and render controls, overlapping routes, rooted full versus orphan suffix, a final path missing `/`, historical installs on a failed root, each of the four candidate triggers, a shared route on an unaffected root, and docs URLs and StaticFiles controls. | Exact candidate flags, reasons, retained exposures and receiver-based counts. `shadowed: null` and `binding_blocked: "any"` on every FastAPI exposure, omitted dispatch cuts, exact diagnostics and failed roots, zero served-operation and handler credit, and byte-identical Flask-only and non-Python output. |
+| 3c-lite | 3c query and render controls, overlapping routes, rooted full versus orphan suffix, a final path missing `/`, historical installs on a failed root, each of the four candidate triggers, a shared route on an unaffected root, and docs URLs and StaticFiles controls, including `FastAPI(docs_url="docs")` plus `GET /x`. | Exact candidate flags, reasons, retained exposures and receiver-based counts. No rooted `full` row for the invalid docs URL control. `shadowed: null` and `binding_blocked: "any"` on every FastAPI exposure, omitted dispatch cuts, exact diagnostics and failed roots, zero served-operation and handler credit, and byte-identical Flask-only and non-Python output. |
 | 3a | `d2-15`'s PARTIAL/FULL and reversed literal/parameter cases, `es7-08` copied/direct order, `es3-10` with a later GET and an ASGI request for another verb. Empty set with an explicit generator or with neither ID option. Installed path missing `/`. Disjoint protocol, method and root. | Both competing routes install. The earlier empty set wins at its path for every HTTP method and contributes zero schema operations. The default generator rejects the empty set without an ID option and fails setup. The slashless install gets `unsupported_registration` and no `full` row. Exact contested methods/sites. Zero public delta. |
 | 3b | `d3-03`, `fa12`, `es3-08` hand case, `es4-07` refusal, custom class, prefixed-parent compatibility copy and app-state insertion. Writes before/after copy. Docs disabled/relocated/invalid, mount order and HTTP/WS controls at `/s`, `/s/`, `/s/x` and `/sibling`. | Per-site diagnostic, affected root/version, failed-root and blocked-method totals, zero synthetic public registrations. Zero public delta. |
 | 3c | Inferred and explicit roots, router-only and empty-app inference, refused roots/selectors, `flask_only_with_fastapi_import` fixture repo, client lookalike, mixed shared-span diagnostics and both render formats with/without mounts. | Exact per-query registrations/proven/unproven/candidates, mount and refusal counts, enabled array and error bytes. Zero Flask rows on an explicit FastAPI root. Separate installed, served-operation and handler totals. Zero Flask-only and non-Python byte diffs. |
@@ -1635,7 +1635,11 @@ write, mark its §§12.2–12.3 source routes `candidate: true` with route-level
 in `summary.registrations`, once in `summary.candidates` and once in the receiver-proof partition
 (`summary.proven` or `summary.unproven`), and remove exposures through that application from
 `paths` while retaining independently proved exposures elsewhere.
-Those four triggers exhaust application-wide candidacy. Docs URLs and StaticFiles remain unmodelled.
+Those four triggers exhaust application-wide candidacy. StaticFiles remains unmodelled.
+
+3c-lite retains §12.2 constructor validation. An enabled docs URL must start with `/` and compile.
+If the listing cannot validate the constructor, it withholds `full` and retains the source candidate.
+Docs dispatch claims are deferred.
 
 Report path, methods, callback identity and mount prefix chain to the extent proved by §§12.2–12.3.
 In funded installation validation across checkpoints 1–2b for 3c-lite, check the final path at
@@ -1652,5 +1656,5 @@ An enabled `fastapi` adapter indicates query activation, and the listing can omi
 **Open for lane 5.** The owner, with lane 5, must decide whether a 3c-lite row may
 qualify for binding while dispatch remains unknown.
 
-**Controller's order.** Merge §12.7 before starting 3c-lite. Checkpoints 1, 2a and 2b
-may proceed while this decision is awaiting merge.
+Process order of the controller, 2026-12-04 (not part of the owner's decision): this section merges before the listing checkpoint starts.
+Checkpoints 1, 2a and 2b may proceed while this decision is awaiting merge.
