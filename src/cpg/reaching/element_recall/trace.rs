@@ -1,5 +1,5 @@
 //! Per-file driver of the element-recall pass (Python only) and its opt-in trace. Every owner is
-//! judged once against the file's pre-publication state; the survivors are published
+//! judged against the file's pre-publication state; the survivors are published
 //! (`publish.rs`) and counted (`stats.rs`), and `PRISM_ELEMENT_RECALL_TRACE=1` additionally writes
 //! versioned stderr records of those same judgments. Unset or any other value, nothing is written;
 //! the records never change the graph or the statistics.
@@ -17,8 +17,9 @@
 use super::super::{DefSite, RdUnavailable};
 use super::join::{join_owner, Buckets, Endpoint, Originals, OwnerJoin};
 use super::limits::{Limits, Rd, RdExit};
-use super::preview::{preview, Inputs, Occupied, OwnerPreview, RdFacts};
+use super::preview::{preview, Inputs, Occupied, OwnerPreview, RdFacts, Refusal};
 use super::publish;
+use super::route::Phase;
 use super::*;
 use crate::ast::{ParsedFile, PathSpan};
 use crate::data_flow::{ExactFlowEdge, FlowEdge, VarLocation};
@@ -130,6 +131,36 @@ fn bytes(s: Span) -> Value {
     json!([s.start, s.end])
 }
 
+fn preview_with_entry(i: &Inputs) -> OwnerPreview {
+    let expanded = preview(i);
+    if expanded.fanin_pairs == 0 && !expanded.over_edge_cap {
+        return expanded;
+    }
+
+    // An entry route can cross a cap, or make fan-in suppress enough pairs to clear
+    // an owner cap. Keep the original preview when that changes a pre-existing route.
+    let original = route::without_compound_entry(|| preview(i));
+    let changes_existing = original
+        .pairs
+        .iter()
+        .zip(&expanded.pairs)
+        .any(|(old, new)| match (&old.outcome, &new.outcome) {
+            (Ok(_), Err(_)) => true,
+            (Err(Refusal::FanIn | Refusal::OwnerCap), Ok(steps)) => !steps.iter().any(|step| {
+                matches!(
+                    step.phase,
+                    Phase::TryEntry | Phase::WithContext | Phase::WithEntry
+                )
+            }),
+            _ => false,
+        });
+    if changes_existing {
+        original
+    } else {
+        expanded
+    }
+}
+
 /// The owner-level ledger: RD exit, raw work, sequential attrition and the limit outcomes.
 fn ledger(rec: &mut Value, pv: &OwnerPreview) {
     let a = pv.attrition;
@@ -214,7 +245,7 @@ impl FileTrace {
         });
     }
 
-    /// Judge every owner once against the file's pre-publication state, publish the survivors,
+    /// Judge every owner against the file's pre-publication state, publish the survivors,
     /// and, when the trace is on, write the records of those same judgments.
     pub(crate) fn finish(self, file: &str, parsed: &ParsedFile, done: Final) {
         let Final {
@@ -290,7 +321,7 @@ impl FileTrace {
                 defs,
                 uses,
             );
-            let pv = preview(&Inputs {
+            let pv = preview_with_entry(&Inputs {
                 file,
                 parsed,
                 scan,
@@ -379,5 +410,29 @@ impl FileTrace {
             }
         }
         out.into_iter().map(|r| format!("{PREFIX}{r}")).collect()
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn entry_routes_preserve_published_edges_at_caps() {
+    use crate::data_flow::DataFlowGraph;
+
+    let file = "entry_route_caps.py";
+    let src = "def case(t):\n    d = {}\n    d[0] = t\n    try:\n        d[1] = t\n        copy = d\n    finally:\n        pass\n";
+    for (read_sources, owner_edges, expected) in [(8, 256, 2), (1, 256, 1), (8, 1, 1)] {
+        let parsed = ParsedFile::parse(file, src, Language::Python).unwrap();
+        LIMITS.lock().unwrap().insert(
+            file.into(),
+            Limits {
+                read_sources,
+                owner_edges,
+                ..Limits::PRODUCTION
+            },
+        );
+        let graph = DataFlowGraph::build(&BTreeMap::from([(file.to_string(), parsed)]));
+        LIMITS.lock().unwrap().remove(file);
+        let edges = graph.rd_function_stats()[file].element_recall.edges;
+        assert_eq!(edges, expected, "limits {read_sources}/{owner_edges}");
     }
 }

@@ -14,6 +14,8 @@ mod python;
 mod rebind;
 mod route;
 #[cfg(test)]
+mod route_entry_tests;
+#[cfg(test)]
 mod route_tests;
 mod stats;
 #[cfg(test)]

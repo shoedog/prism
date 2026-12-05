@@ -36,6 +36,9 @@ pub(crate) enum Phase {
     Exhaust,
     LoopElse,
     Exit,
+    TryEntry,
+    WithContext,
+    WithEntry,
     /// A jump statement, and the loop that resolves it.
     Break,
     Continue,
@@ -226,11 +229,25 @@ const CLAUSES: [&str; 5] = [
 ];
 const MAX_DEPTH: usize = 160;
 
+thread_local! { static COMPOUND_ENTRY: Cell<bool> = const { Cell::new(true) }; }
+
+pub(super) fn without_compound_entry<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            COMPOUND_ENTRY.set(self.0);
+        }
+    }
+    let _restore = Restore(COMPOUND_ENTRY.replace(false));
+    f()
+}
+
 /// One W's exploration. `reach` mode only asks whether a statement can complete normally.
 pub(super) struct Walk<'a> {
     pub(super) src: &'a str,
     pub(super) tr: &'a dyn Transfer,
     reach: bool,
+    in_entry_body: Cell<bool>,
     /// Outer spans of the candidate operands, by start byte, with their input index.
     rs: Vec<(Span, usize)>,
     hits: RefCell<Vec<Option<Trace>>>,
@@ -249,6 +266,7 @@ impl<'a> Walk<'a> {
             src,
             tr,
             reach,
+            in_entry_body: Cell::new(false),
             rs: by_start,
             hits: RefCell::new(vec![None; rs.len()]),
             cut: RefCell::default(),
@@ -339,10 +357,81 @@ impl<'a> Walk<'a> {
                 self.unsupported(Unsupported::AsyncFor, n, t)
             }
             "for_statement" => self.exec_for(n, t),
-            "try_statement" => self.unsupported(Unsupported::Try, n, t),
+            "try_statement" => self.exec_entry(Unsupported::Try, n, t),
+            "with_statement" if !kids(n).iter().any(|c| c.kind() == "async") => {
+                self.exec_entry(Unsupported::With, n, t)
+            }
             "with_statement" => self.unsupported(Unsupported::With, n, t),
             "match_statement" => self.unsupported(Unsupported::Match, n, t),
             _ => Flow::only(self.atom(n, t)),
+        }
+    }
+
+    fn exec_entry(&self, kind: Unsupported, n: Node<'a>, t: Trace) -> Flow {
+        if self.reach || self.in_entry_body.get() || !COMPOUND_ENTRY.get() {
+            return self.unsupported(kind, n, t);
+        }
+        let completion = self.unsupported(kind, n, t.clone());
+        let entry = match kind {
+            Unsupported::Try => Some(t.push(Phase::TryEntry, n)),
+            Unsupported::With => self.with_entry(n, t),
+            Unsupported::Match | Unsupported::AsyncFor => unreachable!(),
+        };
+        if let (Some(body), Some(t)) = (n.child_by_field_name("body"), entry) {
+            let deep = self.deep.get();
+            self.in_entry_body.set(true);
+            drop(self.exec_block(body, t));
+            self.in_entry_body.set(false);
+            // The entry walk contributes reads without changing the completion refusal.
+            self.deep.set(deep);
+        }
+        completion
+    }
+
+    fn with_entry(&self, n: Node<'a>, t: Trace) -> Option<Trace> {
+        let clause = kids(n).into_iter().find(|c| c.kind() == "with_clause")?;
+        let mut items = kids(clause).into_iter().filter(|c| c.kind() == "with_item");
+        let value = peel_down(items.next()?.child_by_field_name("value")?);
+        let expr = if value.kind() == "as_pattern" {
+            kids(value).into_iter().find(|c| c.is_named())?
+        } else {
+            value
+        };
+        let t = self.atom(expr, t.push(Phase::WithContext, expr))?;
+        // Later items supply no read positions or bindings. A definite kill in the
+        // header still rules out carrying W into the body.
+        if self.with_alias_kills(value)
+            || items.any(|item| {
+                item.child_by_field_name("value").is_some_and(|value| {
+                    self.tr.kills(value, self.src) || self.with_alias_kills(value)
+                })
+            })
+        {
+            self.killed.set(true);
+            return None;
+        }
+        Some(t.push(Phase::WithEntry, n))
+    }
+
+    fn with_alias_kills(&self, value: Node<'a>) -> bool {
+        peel_down(value)
+            .child_by_field_name("alias")
+            .is_some_and(|alias| {
+                self.tr.kills(alias, self.src)
+                    || kids(alias)
+                        .into_iter()
+                        .any(|target| self.with_target_kills(target))
+            })
+    }
+
+    fn with_target_kills(&self, target: Node<'a>) -> bool {
+        let target = peel_down(target);
+        match target.kind() {
+            "list" | "tuple" | "list_splat" => kids(target)
+                .into_iter()
+                .filter(|child| child.is_named())
+                .any(|child| self.with_target_kills(child)),
+            _ => self.tr.kills_target(target, self.src),
         }
     }
 
@@ -492,34 +581,69 @@ pub(super) fn statements(block: Node) -> Vec<Node> {
 
 /// Routes of every admitted pair of an owner scan, in `OwnerScan::pairs` order.
 pub(crate) fn routes(parsed: &ParsedFile, scan: &OwnerScan) -> Vec<((usize, usize), Route)> {
-    let body = parsed.all_functions().into_iter().find_map(|f| {
+    let owner = parsed
+        .all_functions()
+        .into_iter()
+        .find(|f| span(*f).start == scan.span.start && span(*f).end == scan.span.end);
+    let body = owner.and_then(|f| {
         let def = kids(f)
             .into_iter()
             .find(|c| c.kind() == "function_definition");
-        let same = span(f).start == scan.span.start && span(f).end == scan.span.end;
-        same.then(|| def.unwrap_or(f).child_by_field_name("body"))
-            .flatten()
+        def.unwrap_or(f).child_by_field_name("body")
     });
     let mut out: Vec<_> = scan
         .pairs()
         .into_iter()
         .map(|p| (p, Route::Refused(refused(Why::Syntax))))
         .collect();
-    let Some(body) = body else { return out };
+    let (Some(owner), Some(body)) = (owner, body) else {
+        return out;
+    };
+    let may_suspend = may_suspend(owner);
     let mut writes: Vec<usize> = out.iter().map(|(p, _)| p.0).collect();
     writes.dedup();
     for w in writes {
+        let write = &scan.writes[w];
+        let Some(wstmt) = store_statement(body, write) else {
+            continue;
+        };
         let slots: Vec<usize> = (0..out.len()).filter(|k| out[*k].0 .0 == w).collect();
         let spans: Vec<Span> = slots
             .iter()
             .map(|k| scan.operands[out[*k].0 .1].outer)
             .collect();
-        let results = route_one(parsed, body, &scan.writes[w], &spans);
+        let results = route_one(parsed, body, wstmt, write, &spans);
         for (k, route) in slots.into_iter().zip(results) {
-            out[k].1 = route;
+            let entry = matches!(&route, Route::Reached(steps) if steps.iter().any(|step| {
+                matches!(step.phase, Phase::TryEntry | Phase::WithContext | Phase::WithEntry)
+            }));
+            out[k].1 = if entry && may_suspend {
+                Route::Refused(refused(Why::NoRoute))
+            } else {
+                route
+            };
         }
     }
     out
+}
+
+/// An entry route is published only in an owner that cannot suspend between the store and the
+/// read. The owner is scanned whole, nested callables and their defaults included: an `await`,
+/// `yield` or `yield from`, an `async for` or `async with`, or an async comprehension.
+fn may_suspend(owner: Node) -> bool {
+    let mut pending = vec![owner];
+    while let Some(node) = pending.pop() {
+        if matches!(node.kind(), "await" | "yield")
+            || (matches!(
+                node.kind(),
+                "for_statement" | "with_statement" | "for_in_clause"
+            ) && kids(node).iter().any(|c| c.kind() == "async"))
+        {
+            return true;
+        }
+        pending.extend(kids(node));
+    }
+    false
 }
 
 fn refused(why: Why) -> Refused {
@@ -556,11 +680,8 @@ fn shares_loop(wstmt: Node, at: usize) -> bool {
     false
 }
 
-fn route_one(parsed: &ParsedFile, body: Node, w: &Write, rs: &[Span]) -> Vec<Route> {
+fn route_one(parsed: &ParsedFile, body: Node, wstmt: Node, w: &Write, rs: &[Span]) -> Vec<Route> {
     let mut all = vec![Route::Refused(refused(Why::Syntax)); rs.len()];
-    let Some(wstmt) = store_statement(body, w) else {
-        return all;
-    };
     if body.has_error() {
         return all;
     }
