@@ -668,7 +668,11 @@ fn dependencies_are_transparent_on_constructors() {
         let router = owner(&sources, "app.py", "router", key, 0);
         assert_eq!(
             paths(&snap, &router),
-            strs(&["/ok"]),
+            strs(&[if label.starts_with("prefix") {
+                "/agent/ok"
+            } else {
+                "/ok"
+            }]),
             "{label}: constructor slot"
         );
         assert_eq!(
