@@ -15,6 +15,10 @@ fn program(body: &str) -> String {
     format!("def case(t, k, manager, patch):\n    d = {{}}\n{body}")
 }
 
+fn async_program(body: &str) -> String {
+    format!("async {}", program(body))
+}
+
 fn parse(source: &str) -> ParsedFile {
     let parsed = ParsedFile::parse("case.py", source, Language::Python).unwrap();
     assert!(!parsed.tree.root_node().has_error(), "{source}");
@@ -24,10 +28,9 @@ fn parse(source: &str) -> ParsedFile {
 fn marked_route(source: &str, read: &str, role: Role) -> Route {
     let parsed = parse(source);
     let scans = scan_file(&parsed);
-    let [owner] = scans.as_slice() else {
-        panic!("expected one owner: {source}");
-    };
-    assert_eq!(owner.name, "case");
+    let mut owners = scans.iter().filter(|owner| owner.name == "case");
+    let owner = owners.next().expect("missing case owner");
+    assert!(owners.next().is_none(), "duplicate case owner: {source}");
     let write_at = source.find("d[k] = t").unwrap();
     let read_at = source.find(read).unwrap() + read.rfind('d').unwrap();
     let mut marked = routes(&parsed, owner).into_iter().filter(|&((w, r), _)| {
@@ -123,6 +126,76 @@ fn entry_reaches_whole_operands() {
 }
 
 #[test]
+fn entry_refuses_suspension_before_read() {
+    let expected = Route::Refused(Refused {
+        why: Why::NoRoute,
+        reentry_cut: false,
+        killed: false,
+        unproven: Vec::new(),
+    });
+    let mut failures = Vec::new();
+    let mut check = |suspended: String, plain: String, read| {
+        assert!(
+            marked_route(&plain, read, Role::Argument).is_reached(),
+            "plain call should reach the read: {plain}"
+        );
+        let route = marked_route(&suspended, read, Role::Argument);
+        if route != expected {
+            failures.push(format!(
+                "expected {expected:?}, got {route:?}:\n{suspended}"
+            ));
+        }
+    };
+
+    let await_call = "await ctx.debug(1)";
+    let plain_call = "ctx.debug(1)";
+    let before_try =
+        |call| async_program(&format!("{STORE}    {call}\n{TRY}        {ARG}\n{FINALLY}"));
+    check(before_try(await_call), before_try(plain_call), ARG);
+    let before_with = |call| async_program(&format!("{STORE}    {call}\n{WITH}        {ARG}\n"));
+    check(before_with(await_call), before_with(plain_call), ARG);
+    for (header, tail) in [(TRY, FINALLY), (WITH, "")] {
+        let in_body = |call| {
+            async_program(&format!(
+                "{STORE}{header}        {call}\n        {ARG}\n{tail}"
+            ))
+        };
+        check(in_body(await_call), in_body(plain_call), ARG);
+    }
+    let in_context = |call| {
+        async_program(&format!(
+            "{STORE}    {call}\n    with {HEADER}:\n        pass\n"
+        ))
+    };
+    check(in_context(await_call), in_context(plain_call), HEADER);
+    let generator = |call| program(&format!("{STORE}{WITH}        {call}\n        {ARG}\n"));
+    for suspension in ["yield t", "yield from t"] {
+        check(generator(suspension), generator(plain_call), ARG);
+    }
+
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn suspension_outside_entry_route_keeps_the_read_reachable() {
+    for body in [
+        format!("{STORE}    await ctx.debug(1)\n    {ARG}\n"),
+        format!("    d[k] = t or await ctx.debug(1)\n{WITH}        {ARG}\n"),
+        format!("{STORE}{TRY}        {ARG}\n        await ctx.debug(1)\n{FINALLY}"),
+        format!(
+            "{STORE}    async def nested():\n        await ctx.debug(1)\n{WITH}        {ARG}\n"
+        ),
+        format!("{STORE}    nested = lambda: (yield t)\n{WITH}        {ARG}\n"),
+    ] {
+        let source = async_program(&body);
+        assert!(
+            marked_route(&source, ARG, Role::Argument).is_reached(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn entry_refuses_other_regions_and_exits() {
     let cases = [
         (
@@ -182,10 +255,7 @@ fn entry_refuses_other_regions_and_exits() {
         "nested entry: {refused:?}"
     );
 
-    let asynchronous = format!(
-        "async {}",
-        program(&format!("{STORE}    async with {HEADER}:\n        {ARG}\n"))
-    );
+    let asynchronous = async_program(&format!("{STORE}    async with {HEADER}:\n        {ARG}\n"));
     for read in [HEADER, ARG] {
         let refused = no_route(&asynchronous, read);
         assert!(

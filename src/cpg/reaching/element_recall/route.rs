@@ -598,17 +598,46 @@ pub(crate) fn routes(parsed: &ParsedFile, scan: &OwnerScan) -> Vec<((usize, usiz
     let mut writes: Vec<usize> = out.iter().map(|(p, _)| p.0).collect();
     writes.dedup();
     for w in writes {
+        let write = &scan.writes[w];
+        let Some(wstmt) = store_statement(body, write) else {
+            continue;
+        };
         let slots: Vec<usize> = (0..out.len()).filter(|k| out[*k].0 .0 == w).collect();
         let spans: Vec<Span> = slots
             .iter()
             .map(|k| scan.operands[out[*k].0 .1].outer)
             .collect();
-        let results = route_one(parsed, body, &scan.writes[w], &spans);
-        for (k, route) in slots.into_iter().zip(results) {
-            out[k].1 = route;
+        let results = route_one(parsed, body, wstmt, write, &spans);
+        for ((k, read), route) in slots.into_iter().zip(spans).zip(results) {
+            let entry = matches!(&route, Route::Reached(steps) if steps.iter().any(|step| {
+                matches!(step.phase, Phase::TryEntry | Phase::WithContext | Phase::WithEntry)
+            }));
+            out[k].1 = if entry && has_suspension(body, wstmt.end_byte(), read.start) {
+                Route::Refused(refused(Why::NoRoute))
+            } else {
+                route
+            };
         }
     }
     out
+}
+
+/// The independent checker treats suspension between the store and read as unproven.
+fn has_suspension(body: Node, start: usize, end: usize) -> bool {
+    let mut pending = vec![body];
+    while let Some(node) = pending.pop() {
+        if node.end_byte() <= start || node.start_byte() >= end {
+            continue;
+        }
+        match node.kind() {
+            "function_definition" | "lambda" => {}
+            "await" | "yield" if start <= node.start_byte() && node.end_byte() <= end => {
+                return true;
+            }
+            _ => pending.extend(node.named_children(&mut node.walk())),
+        }
+    }
+    false
 }
 
 fn refused(why: Why) -> Refused {
@@ -645,11 +674,8 @@ fn shares_loop(wstmt: Node, at: usize) -> bool {
     false
 }
 
-fn route_one(parsed: &ParsedFile, body: Node, w: &Write, rs: &[Span]) -> Vec<Route> {
+fn route_one(parsed: &ParsedFile, body: Node, wstmt: Node, w: &Write, rs: &[Span]) -> Vec<Route> {
     let mut all = vec![Route::Refused(refused(Why::Syntax)); rs.len()];
-    let Some(wstmt) = store_statement(body, w) else {
-        return all;
-    };
     if body.has_error() {
         return all;
     }

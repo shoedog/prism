@@ -24,12 +24,13 @@ The entry boundary is closed to these cases.
 - R after S when W is inside S requires completing S. More generally, any `try` or `with` enclosing W alone requires an unsupported exit, including `__exit__` or suppression.
 - A read in the second or later with item follows an earlier `__enter__` that may act on the container. In item 0, a call receiving or closing over the container does not by itself disqualify a read within that context expression. Evaluation reaches the operand before `__enter__`, and ordinary expression ordering and kills still apply.
 - `async with` requires awaiting entry before reaching the body. The async statement stays unsupported in this step.
+- An entry route crossing an `await`, `yield` or `yield from` between the end of W's store statement and the start of R is refused. The checker lowers suspension to an unproven completion. The product scans this byte range conservatively and skips nested functions and lambdas. Other routes keep main's behaviour.
 - Entering two or more enclosing try/with blocks that do not enclose W (3 in-frame owners, 5 pair rows) would require composing multiple new entries. This step certifies one.
 - W in a with item expression is outside the admitted store form. Context expressions cannot directly assign to a subscript, and a subscript bound by `as` is a binding target.
 - `match` requires unsupported case selection and completion. Loop entry, exit and re-entry follow the existing loop rules.
 
-The independent checker (`scripts/subscript_recall/flow.py`, lowered by `python_frontend.py`) already predicts normal try-body and synchronous with-entry routes when no ordered kill intervenes.
-It marks handler, cleanup and statement exits unproven, but can also predict try `else`, later with items or multiple entries. This slice uses the subset defined above and needs no checker change.
+The product publishes only the subset of normal try-body and synchronous with-entry routes that the independent checker (`scripts/subscript_recall/flow.py`, lowered by `python_frontend.py`) predicts under the boundaries above.
+The checker marks handler, cleanup and statement exits unproven. It can also predict routes to try `else`, later with items or multiple entries. This slice needs no checker change.
 
 **2026-11-24.** The owner chose recall only. The old gate required 150 functions per language with a literal-key write and a later read of that key. Validation found 47 such owners in Python, zero in JS/TS and two in Go. The same census found 787, 142 and 182 owners respectively where a subscript write could contribute to a later **whole-container** read. This revision replaces the keyed-path design, the spelling oracle and the seven keyed implementation steps with one kind of graph addition. It retains the old S6 question, the executed matrix, byte-bound route checks and corpus controls.
 
