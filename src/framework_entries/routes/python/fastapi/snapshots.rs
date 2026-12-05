@@ -303,8 +303,40 @@ fn barrier_imports(
         .collect()
 }
 
+/// Starlette's `compile_path` accepts the path (DESIGN 12.8, F3): every brace belongs to
+/// `{name}` or `{name:converter}` of a built-in converter, and no name repeats.
+fn compiles(path: &str) -> bool {
+    let name = |text: &str| {
+        let mut chars = text.chars();
+        chars
+            .next()
+            .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+            && chars.all(|next| next.is_ascii_alphanumeric() || next == '_')
+    };
+    let mut seen = BTreeSet::new();
+    let mut rest = path;
+    while let Some(open) = rest.find(['{', '}']) {
+        let Some((param, after)) = rest[open..]
+            .strip_prefix('{')
+            .and_then(|inner| inner.split_once('}'))
+        else {
+            return false;
+        };
+        let (key, converter) = param.split_once(':').unzip();
+        let key = key.unwrap_or(param);
+        if !name(key)
+            || converter.is_some_and(|c| !matches!(c, "str" | "path" | "int" | "float" | "uuid"))
+            || !seen.insert(key)
+        {
+            return false;
+        }
+        rest = after;
+    }
+    true
+}
+
 fn installed(path: &str, kind: PythonKind) -> bool {
-    !path.contains(['{', '}']) && (kind != PythonKind::FastApiApp || path.starts_with('/'))
+    compiles(path) && (kind != PythonKind::FastApiApp || path.starts_with('/'))
 }
 
 pub(crate) fn collect(bindings: &PythonBindings<'_>, work_limit: usize) -> Snapshots {
