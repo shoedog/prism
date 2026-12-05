@@ -107,31 +107,60 @@ fn family_keys(family: &str) -> (&'static [&'static str], &'static [&'static str
 }
 
 const ROUTER_KEYS: (&[&str], &[&str]) = (
-    &["prefix", "tags", "dependencies"],
-    &["responses", "include_in_schema"],
+    &["prefix", "tags"],
+    &["responses", "include_in_schema", "dependencies"],
+);
+const INCLUDE_KEYS: (&[&str], &[&str]) = (
+    &["router", "prefix", "tags"],
+    &[
+        "responses",
+        "deprecated",
+        "include_in_schema",
+        "dependencies",
+    ],
 );
 
-/// A value whose evaluation runs no user code.
-fn inert(file: &ParsedFile, node: Node) -> bool {
+/// An inert expression (DESIGN 12.8): its evaluation runs no call. Under `dependencies` a call
+/// of import-proven `fastapi.Depends` or `fastapi.Security` with inert arguments is inert too.
+fn inert<'a>(
+    bindings: &PythonBindings<'a>,
+    file: &'a ParsedFile,
+    node: Node<'a>,
+    dependencies: bool,
+) -> bool {
     let node = ungroup(node);
-    let all = |node: Node| children(node).into_iter().all(|item| inert(file, item));
+    let all = |node: Node<'a>| {
+        children(node)
+            .into_iter()
+            .all(|item| inert(bindings, file, item, dependencies))
+    };
+    let field = |name| {
+        node.child_by_field_name(name)
+            .is_some_and(|part| inert(bindings, file, part, dependencies))
+    };
     match node.kind() {
         "integer" | "float" | "true" | "false" | "none" | "identifier" => true,
         "string" | "concatenated_string" => literal_string(file, node).is_some(),
         "attribute" => chain(node),
-        "subscript" | "list" | "tuple" | "set" => all(node),
+        "subscript" | "list" | "tuple" | "set" | "dictionary" | "list_splat"
+        | "dictionary_splat" => all(node),
+        "pair" => field("key") && field("value"),
+        "keyword_argument" => field("value"),
         "binary_operator" => {
             node.child_by_field_name("operator")
                 .is_some_and(|op| file.node_text(&op) == "|")
                 && all(node)
         }
-        "dictionary" => children(node).into_iter().all(|pair| {
-            pair.kind() == "pair"
-                && ["key", "value"].iter().all(|field| {
-                    pair.child_by_field_name(field)
-                        .is_some_and(|part| inert(file, part))
-                })
-        }),
+        "call" => {
+            dependencies
+                && node
+                    .child_by_field_name("function")
+                    .is_some_and(|callee| bindings.fastapi_dependency(file, callee))
+                && arguments(node)
+                    .nodes()
+                    .into_iter()
+                    .all(|arg| inert(bindings, file, arg, dependencies))
+        }
         _ => false,
     }
 }
@@ -144,70 +173,31 @@ fn chain(node: Node) -> bool {
     }
 }
 
-/// A certificate argument: a literal, a name, a dotted path, or a display of those.
-fn plain(file: &ParsedFile, node: Node) -> bool {
-    let node = ungroup(node);
-    match node.kind() {
-        "integer" | "float" | "true" | "false" | "none" | "identifier" => true,
-        "string" => literal_string(file, node).is_some(),
-        "attribute" => chain(node),
-        "list" | "tuple" => children(node).into_iter().all(|item| plain(file, item)),
-        _ => false,
-    }
-}
-
-/// `dependencies=` (DESIGN 12.8): a list or tuple display of calls of import-proven
-/// `fastapi.Depends` or `fastapi.Security` whose arguments are plain.
-fn dependency_list<'a>(
-    bindings: Option<&PythonBindings<'a>>,
-    file: &'a ParsedFile,
-    value: Node<'a>,
-) -> bool {
-    matches!(value.kind(), "list" | "tuple")
-        && children(value).into_iter().all(|call| {
-            let args = arguments(call);
-            call.kind() == "call"
-                && !args.unpacked()
-                && bindings.is_some_and(|bindings| {
-                    call.child_by_field_name("function")
-                        .is_some_and(|callee| bindings.fastapi_dependency(file, callee))
-                })
-                && args.nodes().into_iter().all(|arg| {
-                    let value = match arg.kind() {
-                        "keyword_argument" => arg.child_by_field_name("value"),
-                        _ => Some(arg),
-                    };
-                    value.is_some_and(|value| plain(file, value))
-                })
-        })
-}
-
-/// An ignorable keyword's value: native asserts each response is a dict, and `FastAPI.setup`
-/// asserts a truthy title and version.
+/// A non-installing keyword's value: native asserts each response is a dict, and
+/// `FastAPI.setup` asserts a truthy title and version.
 fn ignorable_value<'a>(
-    bindings: Option<&PythonBindings<'a>>,
+    bindings: &PythonBindings<'a>,
     file: &'a ParsedFile,
     key: &str,
     value: Node<'a>,
 ) -> bool {
     match key {
-        "dependencies" => dependency_list(bindings, file, value),
-        "responses" => {
-            value.kind() == "dictionary"
-                && children(value).into_iter().all(|pair| {
-                    pair.child_by_field_name("value")
+        "title" | "version" => literal_string(file, value).is_some_and(|text| !text.is_empty()),
+        "responses" if value.kind() == "dictionary" => {
+            children(value).into_iter().all(|entry| {
+                entry.kind() == "dictionary_splat"
+                    || entry
+                        .child_by_field_name("value")
                         .map(ungroup)
                         .is_some_and(|response| response.kind() == "dictionary")
-                })
-                && inert(file, value)
+            }) && inert(bindings, file, value, false)
         }
-        "title" | "version" => literal_string(file, value).is_some_and(|text| !text.is_empty()),
-        _ => inert(file, value),
+        _ => inert(bindings, file, value, key == "dependencies"),
     }
 }
 
 fn options<'a>(
-    bindings: Option<&PythonBindings<'a>>,
+    bindings: &PythonBindings<'a>,
     file: &'a ParsedFile,
     call: Node<'a>,
     positions: &[&str],
@@ -239,7 +229,6 @@ fn options<'a>(
                                 .into_iter()
                                 .all(|item| literal_string(file, item).is_some())
                     }
-                    "dependencies" => value.kind() == "list" && children(value).is_empty(),
                     "docs_url" | "redoc_url" | "openapi_url" => value.kind() == "none",
                     "name" | "operation_id" => {
                         value.kind() == "none" || literal_string(file, value).is_some()
@@ -328,26 +317,34 @@ fn duplicate_child<'a>(
     })
 }
 
-fn constructor_prefix(file: &ParsedFile, node: Node, kind: PythonKind) -> Result<String, Reason> {
+fn constructor_prefix<'a>(
+    bindings: &PythonBindings<'a>,
+    file: &'a ParsedFile,
+    node: Node<'a>,
+    kind: PythonKind,
+) -> Result<String, Reason> {
     if kind == PythonKind::FastApiApp {
         let keys = (
             &["docs_url", "redoc_url", "openapi_url"][..],
             &["responses", "include_in_schema", "title", "version"][..],
         );
-        return options(None, file, node, &[], keys)
+        return options(bindings, file, node, &[], keys)
             .then(String::new)
             .ok_or(UnsupportedRegistration);
     }
-    if !options(None, file, node, &[], ROUTER_KEYS) {
+    if !options(bindings, file, node, &[], ROUTER_KEYS) {
         return Err(UnsupportedRegistration);
     }
     let prefix = prefix(file, arguments(node).keyword(file, "prefix"));
     prefix_text(&prefix).map(str::to_owned)
 }
 
-fn router_prefix(router: &PythonRouter) -> Result<String, Reason> {
+fn router_prefix<'a>(
+    bindings: &PythonBindings<'a>,
+    router: &PythonRouter<'a>,
+) -> Result<String, Reason> {
     let PythonMember { file, node } = router.allocation;
-    constructor_prefix(file, node, router.kind)
+    constructor_prefix(bindings, file, node, router.kind)
 }
 
 fn rejected_constructor<'a>(
@@ -366,7 +363,7 @@ fn rejected_constructor<'a>(
         let written = prefix(file, arguments(call).keyword(file, "prefix"));
         let callee = call.child_by_field_name("function")?;
         (matches!(prefix_text(&written), Err(UnsupportedRegistration))
-            && options(None, file, call, &[], ROUTER_KEYS)
+            && options(bindings, file, call, &[], ROUTER_KEYS)
             && matches!(
                 bindings.capture_value(&file.path, callee, context),
                 PythonValue::Constructor(PythonKind::Blueprint)
@@ -536,13 +533,7 @@ pub(crate) fn collect(bindings: &PythonBindings<'_>, work_limit: usize) -> Snaps
                 let unguarded = reasons.is_empty();
                 let prefix = prefix(file, args.keyword(file, "prefix"));
                 let prefix_result = prefix_text(&prefix);
-                let shape = options(
-                    None,
-                    file,
-                    call,
-                    &["router"],
-                    (&["router", "prefix", "tags", "dependencies"], &[]),
-                );
+                let shape = options(bindings, file, call, &["router"], INCLUDE_KEYS);
                 let attributed = bindings.fastapi_attribution(file, object, &context);
                 if !matches!(&value, PythonValue::Router(_))
                     && attributed.is_none()
@@ -637,6 +628,7 @@ pub(crate) fn collect(bindings: &PythonBindings<'_>, work_limit: usize) -> Snaps
                         let app = (parent.kind == PythonKind::FastApiApp)
                             .then(|| parent.identity.clone());
                         match result.copy(
+                            bindings,
                             parent,
                             child,
                             prefix_result,
@@ -689,7 +681,7 @@ pub(crate) fn collect(bindings: &PythonBindings<'_>, work_limit: usize) -> Snaps
                         let admitted = fact.family != "legacy"
                             && !unscheduled
                             && options(
-                                Some(bindings),
+                                bindings,
                                 file,
                                 call,
                                 &["path", "endpoint", "name"],
@@ -699,7 +691,7 @@ pub(crate) fn collect(bindings: &PythonBindings<'_>, work_limit: usize) -> Snaps
                                 fact.callback.as_ref().map(|cb| &cb.status),
                                 Some(CallbackStatus::Resolved { .. })
                             );
-                        let path = router_prefix(parent)
+                        let path = router_prefix(bindings, parent)
                             .ok()
                             .zip(leaf)
                             .map(|(prefix, leaf)| prefix + leaf);
@@ -730,10 +722,11 @@ pub(crate) fn collect(bindings: &PythonBindings<'_>, work_limit: usize) -> Snaps
 }
 
 impl Snapshots {
-    fn copy(
+    fn copy<'a>(
         &mut self,
-        parent: &PythonRouter,
-        child: &PythonRouter,
+        bindings: &PythonBindings<'a>,
+        parent: &PythonRouter<'a>,
+        child: &PythonRouter<'a>,
         include: Result<&str, Reason>,
         mount: &mut Mount,
         index: usize,
@@ -741,8 +734,8 @@ impl Snapshots {
         visits: &mut usize,
         bytes: &mut usize,
     ) -> Result<(), (Reason, Option<Site>)> {
-        let parent_prefix = router_prefix(parent).map_err(|reason| (reason, None))?;
-        router_prefix(child).map_err(|reason| (reason, None))?;
+        let parent_prefix = router_prefix(bindings, parent).map_err(|reason| (reason, None))?;
+        router_prefix(bindings, child).map_err(|reason| (reason, None))?;
         let prefix = include.map_err(|reason| (reason, Some(mount.site.clone())))?;
         let child_seq = self.sequences.get(&child.identity);
         let slots = child_seq.map_or(&[][..], |seq| seq.slots.as_slice());
