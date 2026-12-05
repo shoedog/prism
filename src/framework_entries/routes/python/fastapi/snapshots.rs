@@ -439,19 +439,17 @@ fn rejected_constructor<'a>(
     bindings: &PythonBindings<'a>,
     file: &'a ParsedFile,
     context: &SetupContext<'a>,
-    import_before: usize,
 ) -> Option<Site> {
+    // The constructor raises on a bad literal prefix whatever its other arguments are, so the
+    // check is independent of the inert lists (DESIGN 12.8): any other argument that raises
+    // ends the module's replay at the same statement.
     bindings.nodes(&file.path).iter().copied().find_map(|call| {
-        if call.start_byte() >= import_before
-            || call.kind() != "call"
-            || allocation_target(call).is_none()
-        {
+        if call.kind() != "call" || allocation_target(call).is_none() {
             return None;
         }
         let written = prefix(file, arguments(call).keyword(file, "prefix"));
         let callee = call.child_by_field_name("function")?;
         (matches!(prefix_text(&written), Err(UnsupportedRegistration))
-            && options(bindings, file, call, &[], ROUTER_KEYS)
             && matches!(
                 bindings.capture_value(&file.path, callee, context),
                 PythonValue::Constructor(PythonKind::Blueprint)
@@ -565,12 +563,21 @@ pub(crate) fn collect(bindings: &PythonBindings<'_>, work_limit: usize) -> Snaps
     let witnesses = module_witnesses(bindings);
     for file in bindings.files.values().copied() {
         let barriers = barrier_imports(bindings, file, &witnesses);
-        let import_before = barriers.iter().copied().min().unwrap_or(usize::MAX);
         let barrier_between =
             |from: usize, to: usize| barriers.iter().any(|&at| at > from && at < to);
         let mut constructor_failure =
-            rejected_constructor(bindings, file, &context, import_before).map(|site| (site, None));
+            rejected_constructor(bindings, file, &context).map(|site| (site, None));
+        // A barrier import before the constructor means the raise is not proven reached: the
+        // tail is withheld, but no rejection is claimed.
+        let constructor_barred =
+            constructor_failure
+                .as_ref()
+                .is_some_and(|(site, _): &(Site, Option<RouterId>)| {
+                    barriers.iter().any(|&at| at < site.start_byte)
+                });
         let mut rejection = None;
+        // A duplicate `router` argument raises natively, barrier or not: the replay ends there.
+        let mut aborted = false;
         for (origin, ordinal) in sites(bindings, file) {
             let call = match origin.kind() {
                 "decorator" => match origin.named_child(0) {
@@ -592,7 +599,7 @@ pub(crate) fn collect(bindings: &PythonBindings<'_>, work_limit: usize) -> Snaps
             let constructor_failed = constructor_failure
                 .as_ref()
                 .is_some_and(|(site, _)| site.start_byte < origin.start_byte());
-            let failed = rejection.is_some() || constructor_failed;
+            let failed = rejection.is_some() || constructor_failed || aborted;
             if origin == call && normalized(file.node_text(&method)) == "include_router" {
                 let args = arguments(call);
                 let read = args.get(file, "router", 0).written();
@@ -694,6 +701,7 @@ pub(crate) fn collect(bindings: &PythonBindings<'_>, work_limit: usize) -> Snaps
                         )
                     }) && nodes.iter().any(router_keyword)
                     {
+                        aborted = true;
                         if barrier_between(parent.identity.construction_byte, origin.start_byte()) {
                             let seq = result.sequences.entry(parent.identity.clone()).or_default();
                             seq.stop
@@ -807,7 +815,9 @@ pub(crate) fn collect(bindings: &PythonBindings<'_>, work_limit: usize) -> Snaps
                 result.facts.push(fact);
             }
         }
-        result.rejections.extend(rejection.or(constructor_failure));
+        result
+            .rejections
+            .extend(rejection.or(constructor_failure.filter(|_| !constructor_barred)));
     }
     result
 }
