@@ -5,7 +5,7 @@ use crate::framework_entries::routes::{
     MountPrefix,
     Reason::*,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub(crate) struct Snapshots {
@@ -231,6 +231,78 @@ fn rejected_constructor<'a>(
     })
 }
 
+/// The first segment of every in-repo module path: each directory, and each `X.py` stem.
+fn module_witnesses<'a>(bindings: &PythonBindings<'a>) -> BTreeSet<&'a str> {
+    let mut found = BTreeSet::new();
+    for path in bindings.files.keys() {
+        let mut parts = path.split('/').peekable();
+        while let Some(part) = parts.next() {
+            if parts.peek().is_some() {
+                found.insert(part);
+            } else if let Some(stem) = part.strip_suffix(".py") {
+                found.insert(stem);
+            }
+        }
+    }
+    found
+}
+
+/// Start bytes of the imports that can run repository code (DESIGN 12.8, F1): an import counted
+/// at module run time is no barrier only when it is absolute and no repository file or
+/// directory has the first segment of any module it names.
+fn barrier_imports(
+    bindings: &PythonBindings<'_>,
+    file: &ParsedFile,
+    witnesses: &BTreeSet<&str>,
+) -> Vec<usize> {
+    let external = |name: Node| {
+        let text = file.node_text(&name);
+        let root = text.split('.').next().unwrap_or_default().trim();
+        root.is_ascii() && !root.is_empty() && !witnesses.contains(root)
+    };
+    let counted = |node: &Node| {
+        std::iter::successors(node.parent(), |parent| parent.parent()).all(|parent| {
+            matches!(
+                parent.kind(),
+                "module"
+                    | "block"
+                    | "if_statement"
+                    | "elif_clause"
+                    | "else_clause"
+                    | "try_statement"
+                    | "except_clause"
+                    | "finally_clause"
+                    | "with_statement"
+            )
+        })
+    };
+    let transparent = |node: &Node| match node.kind() {
+        "import_from_statement" => node
+            .child_by_field_name("module_name")
+            .is_some_and(external),
+        _ => {
+            let names: Vec<_> = children(*node)
+                .into_iter()
+                .map(|name| match name.kind() {
+                    "aliased_import" => name.child_by_field_name("name").unwrap_or(name),
+                    _ => name,
+                })
+                .collect();
+            !names.is_empty() && names.into_iter().all(external)
+        }
+    };
+    bindings
+        .nodes(&file.path)
+        .iter()
+        .filter(|node| {
+            matches!(node.kind(), "import_statement" | "import_from_statement")
+                && counted(node)
+                && !transparent(node)
+        })
+        .map(Node::start_byte)
+        .collect()
+}
+
 fn installed(path: &str, kind: PythonKind) -> bool {
     !path.contains(['{', '}']) && (kind != PythonKind::FastApiApp || path.starts_with('/'))
 }
@@ -239,23 +311,12 @@ pub(crate) fn collect(bindings: &PythonBindings<'_>, work_limit: usize) -> Snaps
     let mut result = Snapshots::default();
     let (mut copies, mut visits, mut bytes) = (work_limit.min(65_536), 131_072, 8_388_608);
     let context = SetupContext::default();
+    let witnesses = module_witnesses(bindings);
     for file in bindings.files.values().copied() {
-        let mut import_before = usize::MAX;
-        if bindings.files.len() > 1 {
-            import_before = bindings
-                .nodes(&file.path)
-                .iter()
-                .filter(|node| {
-                    matches!(node.kind(), "import_statement" | "import_from_statement")
-                        && node
-                            .parent()
-                            .is_some_and(|parent| parent.kind() == "module")
-                        && !file.node_text(node).starts_with("from fastapi import ")
-                })
-                .map(Node::start_byte)
-                .min()
-                .unwrap_or(usize::MAX);
-        }
+        let barriers = barrier_imports(bindings, file, &witnesses);
+        let import_before = barriers.iter().copied().min().unwrap_or(usize::MAX);
+        let barrier_between =
+            |from: usize, to: usize| barriers.iter().any(|&at| at > from && at < to);
         let mut constructor_failure =
             rejected_constructor(bindings, file, &context, import_before).map(|site| (site, None));
         let mut rejection = None;
@@ -277,7 +338,6 @@ pub(crate) fn collect(bindings: &PythonBindings<'_>, work_limit: usize) -> Snaps
                 PythonValue::Router(router) if local(file, object, router) => Some(router),
                 _ => None,
             };
-            let unscheduled = import_before < origin.start_byte();
             let constructor_failed = constructor_failure
                 .as_ref()
                 .is_some_and(|(site, _)| site.start_byte < origin.start_byte());
@@ -331,7 +391,17 @@ pub(crate) fn collect(bindings: &PythonBindings<'_>, work_limit: usize) -> Snaps
                     }
                     _ if !shape => reasons.push(("registration", UnsupportedRegistration)),
                     _ if child.is_none() => reasons.push(("child", MountChildUnproven)),
-                    _ if unscheduled => reasons.push(("setup", SetupOrderUnproven)),
+                    PythonValue::Router(router)
+                        if barrier_between(
+                            parent.map_or(0, |p| p.identity.construction_byte),
+                            origin.start_byte(),
+                        ) || barrier_between(
+                            router.identity.construction_byte,
+                            origin.start_byte(),
+                        ) =>
+                    {
+                        reasons.push(("setup", SetupOrderUnproven))
+                    }
                     _ => (),
                 }
                 let index = result.mounts.len();
@@ -413,6 +483,8 @@ pub(crate) fn collect(bindings: &PythonBindings<'_>, work_limit: usize) -> Snaps
                     let seq = result.sequences.entry(parent.identity.clone()).or_default();
                     if seq.stop.is_none() {
                         let reasons = fact.reasons.first().map(|&(_, reason)| reason);
+                        let unscheduled =
+                            barrier_between(parent.identity.construction_byte, origin.start_byte());
                         let leaf = fact.path.as_ref().and_then(|path| path.literal.as_deref());
                         let admitted = fact.family != "legacy"
                             && !unscheduled
