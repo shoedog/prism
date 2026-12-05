@@ -723,7 +723,16 @@ impl Snapshots {
         let prefix = include.map_err(|reason| (reason, Some(mount.site.clone())))?;
         let child_seq = self.sequences.get(&child.identity);
         let slots = child_seq.map_or(&[][..], |seq| seq.slots.as_slice());
-        let stop = child_seq.and_then(|seq| seq.stop.as_ref().map(|(_, reason)| *reason));
+        // A refused earlier mount into the child may have installed routes the sequence lacks.
+        let refused_into_child = self.mounts.iter().any(|earlier| {
+            !earlier.reasons.is_empty()
+                && (earlier.attributed.as_ref() == Some(&child.identity)
+                    || matches!(&earlier.parent, Receiver::Router { identity, .. }
+                        if *identity == child.identity))
+        });
+        let stop = child_seq
+            .and_then(|seq| seq.stop.as_ref().map(|(_, reason)| *reason))
+            .or(refused_into_child.then_some(SetupOrderUnproven));
         let len = slots.len();
         mount.version = Some(Version { len, stop });
         if stop.is_some()
