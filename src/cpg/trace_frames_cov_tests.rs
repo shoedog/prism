@@ -1,0 +1,428 @@
+//! Coverage tests of the framed walk (lane 8 I-walk PR 5b): the buffered crossing ledger and its
+//! publication in `trace_frames::finish`, the stale-revision skip of the walk loop, the
+//! non-Variable root, and the framed branches of the line and node entry points. The ledger is
+//! written to stderr when `PRISM_TAINT_CROSSING_TRACE=1`, so those tests run the walk in a child
+//! process and read its stderr.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use petgraph::graph::NodeIndex;
+
+use super::trace::MAX_TAINT_DESCENT_DEPTH;
+use super::trace_frames::FramedState;
+use super::trace_frames_tests::{check_chain, framed_proofs, Case};
+use super::trace_proofs::with_walk_proofs;
+use super::trace_walk::NodeState;
+use super::walk_proofs::ProofCache;
+use super::{CpgNode, ReturnFlowMode, SameLineOrderView, Trace};
+use crate::reasoning::order::AstOrderView;
+
+const CHILD: &str = "PRISM_FRAMES_COV_CHILD";
+const RF: super::Relation = super::Relation::ReturnFlow;
+const CD: super::Relation = super::Relation::CallDescent;
+
+const W03: &str = include_str!("../../tests/taint_parity/w03/a.js");
+const TWO_SITES: &str =
+    include_str!("../../tests/taint_parity/a1-js-equal-budget-return-sites/a.js");
+const ID_ONCE: &str = "function id(v) { return v; }
+function entry() {
+  const t = acquire();
+  const r = id(t);
+  exec(r);
+}
+";
+/// Three nested descents: the third crosses at depth 2 and is refused (`depth_cap`), and no other
+/// revision of any node exists, so nothing is superseded.
+const CAP3: &str = "function f3(z) { exec(z); }
+function f2(y) { f3(y); }
+function f1(x) { f2(x); }
+function entry() {
+  const t = acquire();
+  f1(t);
+}
+";
+
+/// The case's source and the text that starts its root `t`.
+fn case_source(name: &str) -> (&'static str, &'static str) {
+    match name {
+        "w03" => (W03, "t=acquire()"),
+        "two_sites" => (TWO_SITES, "t = acquire()"),
+        "id_once" => (ID_ONCE, "t = acquire()"),
+        "cap3" => (CAP3, "t = acquire()"),
+        other => panic!("no case {other}"),
+    }
+}
+
+/// The child of the ledger tests: `CHILD=<case>:<framed|plain>:<view|noview>`. Run as an ordinary
+/// test (no variable) it does nothing.
+#[test]
+fn ledger_child() {
+    let Ok(spec) = std::env::var(CHILD) else {
+        return;
+    };
+    let [name, mode, view] = spec.split(':').collect::<Vec<_>>()[..] else {
+        panic!("bad child spec {spec}");
+    };
+    let (source, root_text) = case_source(name);
+    let case = Case::js(&[("a", source)]);
+    let root = case.def(source, root_text, 0);
+    let trace = case.walk(mode == "framed", view == "view", &[root]);
+    assert!(trace.frontier_by_root.contains_key(&root));
+}
+
+/// The ledger of one walk: `(lines with the walk id removed, the frames diagnostic lines)`.
+fn ledger(case: &str, framed: bool, view: bool) -> (Vec<String>, Vec<String>) {
+    let spec = format!(
+        "{case}:{}:{}",
+        if framed { "framed" } else { "plain" },
+        if view { "view" } else { "noview" }
+    );
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "cpg::trace_frames_cov_tests::ledger_child",
+            "--nocapture",
+        ])
+        .env(CHILD, &spec)
+        .env("PRISM_TAINT_CROSSING_TRACE", "1")
+        .env_remove("PRISM_TAINT_WALK_PROOFS_REAL")
+        .env_remove("PRISM_TAINT_WALK_PROOFS")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(child.stderr).unwrap();
+    assert!(
+        child.status.success(),
+        "{spec}: {}\n{stderr}",
+        String::from_utf8_lossy(&child.stdout)
+    );
+    let (mut lines, mut diagnostics) = (Vec::new(), Vec::new());
+    for line in stderr.lines() {
+        if line.starts_with("taint-walk-frames") {
+            diagnostics.push(line.to_owned());
+        } else if line.starts_with("taint-") {
+            let line = line
+                .split(' ')
+                .filter(|field| !field.starts_with("walk_id="))
+                .collect::<Vec<_>>()
+                .join(" ");
+            lines.push(line);
+        }
+    }
+    (lines, diagnostics)
+}
+
+fn field<'a>(line: &'a str, name: &str) -> &'a str {
+    line.split(' ')
+        .find_map(|f| f.strip_prefix(name))
+        .unwrap_or_else(|| panic!("no {name} in {line}"))
+}
+
+fn sorted(mut lines: Vec<String>) -> Vec<String> {
+    lines.sort();
+    lines
+}
+
+// ---- the buffered ledger ---------------------------------------------------------------------
+
+#[test]
+fn without_stack_variation_the_framed_ledger_is_the_node_keyed_ledger() {
+    for case in ["id_once", "cap3"] {
+        for view in [false, true] {
+            let (plain, plain_diag) = ledger(case, false, view);
+            let (framed, framed_diag) = ledger(case, true, view);
+            assert!(!plain.is_empty(), "{case}: the ledger is on");
+            assert!(
+                plain_diag.is_empty(),
+                "{case}: node-keyed prints no frames line"
+            );
+            assert_eq!(
+                framed_diag.len(),
+                1,
+                "{case}: exactly one frames line: {framed_diag:?}"
+            );
+            assert!(framed_diag[0].starts_with("taint-walk-frames hybrid="));
+            assert_eq!(
+                sorted(framed),
+                sorted(plain),
+                "{case}, view {view}: same ledger apart from the frames line"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_depth_capped_refusal_is_published_once_by_the_framed_walk() {
+    let (lines, _) = ledger("cap3", true, true);
+    let refusals: Vec<_> = lines
+        .iter()
+        .filter(|l| l.starts_with("taint-refusal "))
+        .collect();
+    assert_eq!(refusals.len(), 1, "{lines:#?}");
+    assert!(refusals[0].contains("reason=depth_cap"), "{refusals:?}");
+    assert_eq!(
+        field(refusals[0], "depth="),
+        MAX_TAINT_DESCENT_DEPTH.to_string()
+    );
+    let crossings = lines
+        .iter()
+        .filter(|l| l.starts_with("taint-crossing "))
+        .count();
+    assert_eq!(crossings, MAX_TAINT_DESCENT_DEPTH, "{lines:#?}");
+}
+
+#[test]
+fn a_hop_refused_at_a_superseded_deeper_revision_is_not_logged_as_a_refusal() {
+    // `j` is reached at depth 2 (via, join) and, later, at depth 1 (c, join). With no parsed view
+    // both are one key; the depth-2 revision's refusal of the third crossing into `endpoint`
+    // is its own, and the cheaper revision crosses the same hop.
+    let (plain, _) = ledger("w03", false, false);
+    let (framed, _) = ledger("w03", true, false);
+    let refused = |lines: &[String]| {
+        lines
+            .iter()
+            .filter(|l| l.starts_with("taint-refusal ") && l.contains("reason=depth_cap"))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let crossed = |lines: &[String]| {
+        lines
+            .iter()
+            .filter(|l| l.starts_with("taint-crossing "))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    // Node-keyed: the depth-2 first insert refuses; the depth-1 route is never walked.
+    assert_eq!(refused(&plain).len(), 1, "{plain:#?}");
+    assert_eq!(field(&refused(&plain)[0], "depth="), "2");
+    assert_eq!(crossed(&plain).len(), 3, "{plain:#?}");
+    // Framed: the superseded revision is not published; the cheaper one crosses once.
+    assert!(
+        refused(&framed).is_empty(),
+        "a refusal at a superseded revision is not logged: {framed:#?}"
+    );
+    let crossings = crossed(&framed);
+    assert_eq!(
+        crossings.len(),
+        crossed(&plain).len() + 1,
+        "the cheaper revision's crossing is the one gain: {framed:#?}"
+    );
+    let unique: BTreeSet<_> = crossings.iter().collect();
+    assert_eq!(unique.len(), crossings.len(), "each crossing logged once");
+    assert!(
+        crossings
+            .iter()
+            .any(|l| field(l, "depth=") == "1" && l.contains("relation=CallDescent")),
+        "{crossings:#?}"
+    );
+}
+
+#[test]
+fn a_crossing_two_stacks_share_is_logged_once() {
+    // Two call sites of `id` with the same depth: two stacks, so two best revisions of the
+    // callee's nodes; each expansion buffers the same hop at the same depth, and `finish` logs it
+    // once, as the node-keyed walk (one expansion) does.
+    for view in [false, true] {
+        let (plain, _) = ledger("two_sites", false, view);
+        let (framed, _) = ledger("two_sites", true, view);
+        let unique: BTreeSet<_> = framed.iter().collect();
+        assert_eq!(unique.len(), framed.len(), "view {view}: {framed:#?}");
+        let crossings = |lines: &[String]| {
+            lines
+                .iter()
+                .filter(|l| l.starts_with("taint-crossing "))
+                .cloned()
+                .collect::<BTreeSet<_>>()
+        };
+        assert!(
+            crossings(&plain).is_subset(&crossings(&framed)),
+            "view {view}: the framed ledger keeps every node-keyed crossing"
+        );
+    }
+}
+
+// ---- a queued revision superseded before it is dequeued --------------------------------------
+
+/// `q` of `inner` is reached by two routes of the same length: through `mid` (two crossings) and
+/// through a local copy (one crossing). Both end in one key (no parsed view: every descent leaves
+/// the unknown stack). Which is queued first depends on the order of the two uses of `t`, so both
+/// orders are run: in one of them the worse revision is queued first and the better one replaces
+/// it before it is dequeued.
+fn stale_source(mid_first: bool) -> String {
+    let mid = "  mid(t);\n";
+    let copy = "  const c = t;\n  inner(c);\n";
+    let (first, second) = if mid_first { (mid, copy) } else { (copy, mid) };
+    format!(
+        "function inner(q) {{ exec(q); }}\nfunction mid(p) {{ inner(p); }}\nfunction entry() {{\n  const t = acquire();\n{first}{second}}}\n"
+    )
+}
+
+#[test]
+fn a_revision_superseded_before_it_is_dequeued_leaves_one_cheapest_parent() {
+    for mid_first in [true, false] {
+        let source = stale_source(mid_first);
+        let case = Case::js(&[("a", &source)]);
+        let t = case.def(&source, "t = acquire()", 0);
+        let q = case.def(&source, "q) { exec", 0);
+        let base = case.walk(false, false, &[t]);
+        let framed = case.walk(true, false, &[t]);
+        assert!(base.frontier_by_root[&t].contains(&q), "control");
+        for node in &base.frontier_by_root[&t] {
+            assert!(
+                framed.frontier_by_root[&t].contains(node),
+                "mid_first {mid_first}: lost {node:?}"
+            );
+        }
+        for &node in &framed.frontier_by_root[&t] {
+            check_chain(&case.cpg, &framed, None, t, node).unwrap();
+        }
+        let parents: Vec<_> = framed
+            .parents_by_root
+            .iter()
+            .filter(|((root, node), _)| (*root, *node) == (t, q))
+            .collect();
+        assert_eq!(parents.len(), 1, "one projected parent for `q`");
+        let crossings = |trace: &Trace| {
+            super::trace_frames::chain_of(trace, t, q)
+                .iter()
+                .filter(|(_, rel)| matches!(*rel, CD | RF))
+                .count()
+        };
+        assert_eq!(
+            crossings(&framed),
+            1,
+            "mid_first {mid_first}: the cheaper (local copy) revision is the projected one"
+        );
+        assert!(crossings(&base) >= 1);
+    }
+}
+
+// ---- a root that is not a Variable -----------------------------------------------------------
+
+fn non_variable(case: &Case) -> NodeIndex {
+    case.cpg
+        .graph
+        .node_indices()
+        .find(|&n| !matches!(case.cpg.node(n), CpgNode::Variable { .. }))
+        .expect("the graph has a non-Variable node")
+}
+
+fn walk_root_direct<S: super::trace_walk::WalkState>(case: &Case, root: NodeIndex) -> Trace {
+    let mut trace = Trace::default();
+    case.cpg.taint_trace_from_root::<S>(
+        &mut trace,
+        root,
+        "a.js",
+        1,
+        None,
+        case.cpg.has_cfg_edges(),
+        None,
+        (None, &mut ProofCache::default()),
+        &mut BTreeMap::new(),
+        &BTreeSet::new(),
+        ReturnFlowMode::On,
+        None,
+        None,
+    );
+    trace
+}
+
+#[test]
+fn a_root_that_is_not_a_variable_walks_nothing_in_either_instance() {
+    let case = Case::js(&[("a", ID_ONCE)]);
+    let root = non_variable(&case);
+    for trace in [
+        walk_root_direct::<NodeState>(&case, root),
+        walk_root_direct::<FramedState>(&case, root),
+    ] {
+        assert!(
+            trace.frontier_by_root.is_empty(),
+            "{:?}",
+            trace.frontier_by_root
+        );
+        assert!(trace.parents_by_root.is_empty());
+        assert!(trace.cuts.is_empty() && trace.boundary.is_empty());
+    }
+}
+
+#[test]
+fn the_node_walk_skips_a_non_variable_root_and_still_gains_only() {
+    let case = Case::js(&[("a", W03)]);
+    let t = case.def(W03, "t=acquire()", 0);
+    let sink = case.use_(W03, "exec(e)", 5);
+    let roots = [non_variable(&case), t];
+    for view in [false, true] {
+        let base = case.walk(false, view, &roots);
+        let framed = case.walk(true, view, &roots);
+        assert_eq!(
+            base.frontier_by_root.len(),
+            1,
+            "only the Variable is a root"
+        );
+        assert!(framed.frontier_by_root.contains_key(&t));
+        assert_eq!(framed.frontier_by_root.len(), 1);
+        for node in &base.frontier_by_root[&t] {
+            assert!(framed.frontier_by_root[&t].contains(node), "lost {node:?}");
+        }
+        assert!(
+            framed.frontier_by_root[&t].contains(&sink),
+            "gain, view {view}"
+        );
+        let order = AstOrderView::new(&case.cpg, &case.files);
+        let order = view.then_some(&order as &dyn SameLineOrderView);
+        for &node in &framed.frontier_by_root[&t] {
+            check_chain(&case.cpg, &framed, order, t, node).unwrap();
+        }
+    }
+}
+
+#[test]
+fn the_line_walk_with_the_framed_switch_gains_only_with_and_without_a_view() {
+    let case = Case::js(&[("a", W03)]);
+    let line = W03[..W03.find("t=acquire()").unwrap()]
+        .matches('\n')
+        .count()
+        + 1;
+    let seeds = [("a.js".to_owned(), line)];
+    let t = case.def(W03, "t=acquire()", 0);
+    let sink = case.use_(W03, "exec(e)", 5);
+
+    // `taint_trace_with_mode`: the line walk with no view.
+    let base = with_walk_proofs(None, || {
+        case.cpg.taint_trace_with_mode(&seeds, ReturnFlowMode::On)
+    });
+    let framed = with_walk_proofs(Some(framed_proofs()), || {
+        case.cpg.taint_trace_with_mode(&seeds, ReturnFlowMode::On)
+    });
+    let (base, framed) = (&base.frontier_by_root[&t], &framed.frontier_by_root[&t]);
+    assert!(base.is_subset(framed), "lost {:?}", base.difference(framed));
+    assert!(
+        framed.contains(&sink) && !base.contains(&sink),
+        "the w03 gain"
+    );
+
+    // The same walk with a parsed view (the labelled forward walk review mode uses).
+    let order = AstOrderView::new(&case.cpg, &case.files);
+    let edges = |proofs| {
+        with_walk_proofs(proofs, || {
+            case.cpg
+                .taint_forward_cfg_with_return_flow_labeled_with_view(
+                    &seeds,
+                    None,
+                    Some(&order as &dyn SameLineOrderView),
+                )
+                .0
+                .iter()
+                .flat_map(|path| path.edges.iter().map(|e| (e.from.clone(), e.to.clone())))
+                .collect::<BTreeSet<_>>()
+        })
+    };
+    let (base_edges, framed_edges) = (edges(None), edges(Some(framed_proofs())));
+    assert!(
+        base_edges.is_subset(&framed_edges),
+        "the framed line walk loses an edge"
+    );
+    assert!(
+        framed_edges.len() > base_edges.len(),
+        "and gains the w03 route"
+    );
+}
