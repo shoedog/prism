@@ -642,6 +642,13 @@ fn repository_own_fastapi_module_does_not_certify_depends() {
         !paths(&snap, &router).contains(&"/bad".to_string()),
         "/bad must not be admitted through a repository-owned Depends"
     );
+    // Admitted control: the same module shape on the installed library admits both slots, so the
+    // refusal above comes from the repository-owned `fastapi`, not from the fixture.
+    let control = source.replace("fastapi_real", "fastapi");
+    let sources = [other(), ("app.py", control.as_str())];
+    let snap = collect_snapshots(&parsed(&sources));
+    let router = owner(&sources, "app.py", "router", "APIRouter()", 0);
+    assert_eq!(paths(&snap, &router), strs(&["/ok", "/bad"]));
 }
 
 // Replaces `dependencies_stay_refused_on_constructors_and_includes` (my own earlier test, superseded
