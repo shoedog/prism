@@ -42,7 +42,7 @@ Rules for the seats:
   that a non-interactive shell finds answers `model_not_found` for gpt-6.1-sol and still exits 0. After every
   launch, check the log for the `OpenAI Codex v` banner and for `model_not_found`.
 - A codex seat that must run `cargo` or `prism` is launched as
-  `~/prism-evidence/tools/memguard.sh 8 <codex command>`; inside the codex sandbox memguard cannot read
+  `scripts/memguard/memguard.sh 8 <codex command>`; inside the codex sandbox memguard cannot read
   process memory.
 - The reviewer of a slice never shares a session with its implementer. A sol review runs in a fresh session.
 - Test-only and docs-only changes get one reviewer (Sonnet-5.5, high, a careful-reading review). Everything
@@ -129,7 +129,7 @@ slice branches from the updated `main`.
   slices that must be built side by side). Delete `target/` when the lane pauses for more than a day.
 - A codex reviewer works in a disposable clone of the pushed branch, never in the implementer's worktree.
 - Every `cargo test`, test binary, `prism` corpus run and checker run goes through
-  `~/prism-evidence/tools/memguard.sh 8 <command>`. If memguard refuses (exit 75), a measurement holds the
+  `scripts/memguard/memguard.sh 8 <command>`. If memguard refuses (exit 75), a measurement holds the
   host-quiet marker: run `python3 scripts/hostquiet/host_quiet.py wait` and retry. Never set
   `MEMGUARD_IGNORE_QUIET`. After a build that went through memguard, check `prism --version` shows the
   expected commit before using the binary.
@@ -318,7 +318,7 @@ rebases after it; two lanes never have open PRs on the same shared file at once.
 | `src/call_graph.rs`, `src/navigation/queries.rs` (over the size ceiling) | lane 9 (move-only splits first), lane 12 (calls only) | no lane adds logic there; move-only PRs are not combined with feature PRs |
 | `SliceFinding` and its struct literals | lane 7, PR #841 (merged) | lane 7's field slice is cut from a `main` that contains PR #841 |
 | The benchmark harness options (`eval/secbench`) | lanes 4, 8, 9 and 11 | one eval-only PR adds the pin and class options (lane 4's task); the others reuse it or do that task themselves if it has not merged, never a second variant |
-| Measurement scripts | lane 11 builds the shared kit; lanes 3, 6, 8, 9, 10 measure | a lane whose measurement stage starts after the kit's comparator has merged uses the kit and adds only a classifier |
+| Measurement scripts | lane 11 builds the shared kit; lanes 3, 6, 8, 9, 10 measure | a lane whose measurement stage starts after the kit's comparator has merged uses the kit and adds only a classifier; the commands and when to use them are in the "Measurement kit" section of `AGENTS.md` and `CLAUDE.md` |
 | `src/framework_entries/` | lane 12 | lanes 5 and 9 consume the route listing; they do not add route extraction of their own once lane 12 has started |
 | `crates/prism-review/src/targets/`, `docs/contracts/targets.schema.json` and `docs/contracts/targets-1.1.schema.json` | lane 2 | no other lane edits them, except lane 6's additive edits (visibility, an optional repository root in the site context) after lane 2's first slice. The shared identity extraction has one owner: the lane whose slice starts first does it and records the commit on both issues; the other rebases onto it and never repeats it |
 | The host | every measurement | section 4: one measurement process at a time across all lanes |
