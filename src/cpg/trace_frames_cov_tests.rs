@@ -140,7 +140,7 @@ fn without_stack_variation_the_framed_ledger_is_the_node_keyed_ledger() {
                 1,
                 "{case}: exactly one frames line: {framed_diag:?}"
             );
-            assert!(framed_diag[0].starts_with("taint-walk-frames hybrid="));
+            assert!(framed_diag[0].starts_with("taint-walk-frames dropped="));
             assert_eq!(
                 sorted(framed),
                 sorted(plain),

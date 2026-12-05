@@ -68,10 +68,12 @@ impl Case {
 }
 
 /// Checks the witness chain of `node` under `root` hop by hop against the walk's own neighbour
-/// function (an edge the walk invented cannot pass): acyclic (`chain_of` panics otherwise), every
-/// hop a `taint_neighbors` edge of its admitted relation, at most `MAX_TAINT_DESCENT_DEPTH`
-/// crossings over the whole chain, and, when the first hop is not a crossing (the chain starts at
-/// depth 0), that hop satisfies the depth-0 `cfg_valid` gate.
+/// function (an edge the walk invented cannot pass), strictly: acyclic (`chain_of` panics
+/// otherwise), every hop a `taint_neighbors` edge of its admitted relation, at most
+/// `MAX_TAINT_DESCENT_DEPTH` crossings over the whole chain, and EVERY hop before the first
+/// crossing (the hops the walk took at depth 0) satisfies the depth-0 `cfg_valid` gate for the
+/// root's seed line scope. A chain that runs through a depth-0 prefix and a hop that gate prunes
+/// is no route of the walk.
 pub(super) fn check_chain(
     cpg: &CodePropertyGraph,
     trace: &Trace,
@@ -97,14 +99,9 @@ pub(super) fn check_chain(
     if crossings > MAX_TAINT_DESCENT_DEPTH {
         return Err(format!("{crossings} crossings on the chain to {node:?}"));
     }
-    let (Some(&(first, rel)), CpgNode::Variable { file, line, .. }) =
-        (chain.first(), cpg.node(root))
-    else {
+    let CpgNode::Variable { file, line, .. } = cpg.node(root) else {
         return Ok(());
     };
-    if matches!(rel, CD | RF) {
-        return Ok(());
-    }
     let has_cfg = cpg.has_cfg_edges();
     let roots: Vec<_> = cpg
         .nodes_at(file, *line)
@@ -127,11 +124,17 @@ pub(super) fn check_chain(
     } else {
         cpg.cfg_scope_for_seed(file, *line, has_cfg, &mut Trace::default())
     };
-    if cpg.cfg_valid(file, *line, scope.as_ref(), has_cfg, first, view) {
-        Ok(())
-    } else {
-        Err(format!("first hop to {first:?} fails the depth-0 cfg gate"))
+    for &(cur, rel) in chain
+        .iter()
+        .take_while(|&&(_, rel)| !matches!(rel, CD | RF))
+    {
+        if !cpg.cfg_valid(file, *line, scope.as_ref(), has_cfg, cur, view) {
+            return Err(format!(
+                "depth-0 hop to {cur:?} ({rel:?}) fails the cfg gate"
+            ));
+        }
     }
+    Ok(())
 }
 
 // ---- the stack interner ----------------------------------------------------------------------
@@ -304,6 +307,11 @@ fn root_visit() -> Visit {
     visit(0, None, DF, 0, 0, 0)
 }
 
+/// The number of (root, node) pairs the projection visited but did not project.
+fn dropped(p: &Projection) -> usize {
+    p.hybrid
+}
+
 fn trace_of(root: NodeIndex, p: &Projection) -> Trace {
     let mut trace = Trace::default();
     for (&child, &parent) in &p.parents {
@@ -357,7 +365,7 @@ fn a_diamond_of_two_stacks_projects_one_parent_per_node() {
     ];
     let p = project(n(0), &v);
     let t = assert_sound(&v, &p);
-    assert_eq!(p.hybrid, 0, "every claim is exact");
+    assert_eq!(dropped(&p), 0, "every claim is exact");
     assert_eq!(p.parents.len(), 4, "A, B, X, Y: one parent each");
     assert_eq!(
         p.parents[&n(3)],
@@ -386,7 +394,7 @@ fn claim_prefers_fewest_crossings_then_the_shortest_witness() {
     ];
     let p = project(n(0), &v);
     assert_sound(&v, &p);
-    assert_eq!(p.hybrid, 0);
+    assert_eq!(dropped(&p), 0);
     assert_eq!(
         p.parents[&n(3)],
         (n(2), DF),
@@ -400,7 +408,7 @@ fn claim_prefers_fewest_crossings_then_the_shortest_witness() {
 }
 
 #[test]
-fn a_forced_claim_is_counted_once_and_its_chain_is_still_a_walk_path() {
+fn a_forced_claim_is_dropped_with_everything_reachable_only_through_it() {
     let v = vec![
         root_visit(),
         visit(1, Some(0), DF, 0, 1, 10), // A
@@ -408,39 +416,69 @@ fn a_forced_claim_is_counted_once_and_its_chain_is_still_a_walk_path() {
         visit(3, Some(1), DF, 0, 2, 30), // X, claimant (by A)
         visit(3, Some(2), DF, 1, 2, 30), // X by B
         visit(4, Some(4), DF, 1, 3, 40), // Y only through the superseded stack
-        visit(5, Some(5), DF, 1, 4, 50), // Z after Y: exact once Y is claimed
+        visit(5, Some(5), DF, 1, 4, 50), // Z after Y: reachable only through Y
     ];
     let p = project(n(0), &v);
     let t = assert_sound(&v, &p);
+    assert_eq!(dropped(&p), 2, "Y would be a forced claim; Z hangs off Y");
+    for node in [4, 5] {
+        assert!(!p.parents.contains_key(&n(node)), "{node} has no parent");
+        assert!(!p.order.contains(&n(node)), "{node} is not in the order");
+    }
     assert_eq!(
-        p.hybrid, 1,
-        "Y is forced; Z inherits the prefix and is exact"
-    );
-    assert_eq!(p.parents[&n(4)], (n(3), DF));
-    assert_eq!(
-        chain_of(&t, n(0), n(5)),
-        vec![(n(1), DF), (n(3), DF), (n(4), DF), (n(5), DF)]
+        chain_of(&t, n(0), n(3)),
+        vec![(n(1), DF), (n(3), DF)],
+        "the claimed nodes keep their routes"
     );
 }
 
 #[test]
-fn forced_claims_go_in_rank_order() {
+fn a_later_arrival_whose_successor_the_depth_zero_gate_pruned_is_not_projected() {
+    // The superset shape (api.py 333 -> 357): A is claimed by its depth-0 visit; after a
+    // descent and a return A is visited again (two crossings), and only that later visit reaches
+    // B, a hop the depth-0 gate prunes, and C after B.
+    let v = vec![
+        root_visit(),
+        visit(1, Some(0), DF, 0, 1, 10), // A at depth 0: the claimant
+        visit(2, Some(1), CD, 1, 2, 20), // P: the descent
+        visit(3, Some(2), DF, 1, 3, 30), // Q in the callee
+        visit(1, Some(3), RF, 2, 4, 10), // A again, after the return
+        visit(4, Some(4), DF, 2, 5, 40), // B: only the later A leads here
+        visit(5, Some(5), DF, 2, 6, 50), // C after B
+    ];
+    let p = project(n(0), &v);
+    let t = assert_sound(&v, &p);
+    assert!(
+        !p.order.contains(&n(4)) && !p.parents.contains_key(&n(4)),
+        "B"
+    );
+    assert!(
+        !p.order.contains(&n(5)) && !p.parents.contains_key(&n(5)),
+        "C"
+    );
+    assert_eq!(dropped(&p), 2, "B, and C reachable only through B");
+    assert_eq!(
+        chain_of(&t, n(0), n(1)),
+        vec![(n(1), DF)],
+        "A keeps its depth-0 chain"
+    );
+    assert_eq!(p.order, vec![n(1), n(2), n(3)]);
+}
+
+#[test]
+fn claims_that_hang_off_a_non_claimant_visit_are_all_dropped() {
     let v = vec![
         root_visit(),
         visit(1, Some(0), DF, 0, 1, 10), // A, claimant
         visit(1, Some(0), CD, 1, 1, 10), // A, another revision (not the claimant)
-        visit(2, Some(2), DF, 1, 2, 90), // Y: one crossing, late place
-        visit(3, Some(2), CD, 2, 2, 50), // Z: two crossings
-        visit(4, Some(2), DF, 1, 2, 30), // W: one crossing, early place
+        visit(2, Some(2), DF, 1, 2, 90), // Y
+        visit(3, Some(2), CD, 2, 2, 50), // Z
+        visit(4, Some(2), DF, 1, 2, 30), // W
     ];
     let p = project(n(0), &v);
     assert_sound(&v, &p);
-    assert_eq!(p.hybrid, 3);
-    assert_eq!(
-        p.order,
-        vec![n(1), n(4), n(2), n(3)],
-        "crossings, then place"
-    );
+    assert_eq!(dropped(&p), 3);
+    assert_eq!(p.order, vec![n(1)], "only A is projected");
 }
 
 #[test]
@@ -460,9 +498,9 @@ fn a_node_reached_again_through_its_descendant_never_closes_a_cycle() {
         "A keeps its cheapest, acyclic route"
     );
     assert_eq!(p.parents[&n(2)], (n(1), DF));
-    assert_eq!(p.parents[&n(3)], (n(1), DF), "D joins the claimed A");
-    assert_eq!(p.hybrid, 1);
-    assert_eq!(chain_of(&t, n(0), n(3)), vec![(n(1), DF), (n(3), DF)]);
+    assert!(!p.parents.contains_key(&n(3)), "D hangs off the second A");
+    assert_eq!(dropped(&p), 1);
+    assert_eq!(chain_of(&t, n(0), n(2)), vec![(n(1), DF), (n(2), DF)]);
 }
 
 #[test]
@@ -477,7 +515,8 @@ fn a_superseded_predecessor_is_not_spliced_into_a_rederived_child() {
     let p = project(n(0), &v);
     let t = assert_sound(&v, &p);
     assert_eq!(
-        p.hybrid, 0,
+        dropped(&p),
+        0,
         "the re-derived child claims through its own predecessor"
     );
     assert_eq!(
@@ -486,13 +525,13 @@ fn a_superseded_predecessor_is_not_spliced_into_a_rederived_child() {
         "A's parent is the improvement's, not CallDescent"
     );
     assert_eq!(chain_of(&t, n(0), n(2)), vec![(n(1), DF), (n(2), DF)]);
-    // Without the re-derivation the child is a forced claim, and is counted.
+    // Without the re-derivation the child hangs off the superseded revision: dropped.
     v.pop();
     let p = project(n(0), &v);
     assert_sound(&v, &p);
-    assert_eq!(p.hybrid, 1);
+    assert_eq!(dropped(&p), 1);
     assert_eq!(p.parents[&n(1)], (n(0), DF));
-    assert_eq!(p.parents[&n(2)], (n(1), DF));
+    assert!(!p.parents.contains_key(&n(2)));
 }
 
 #[test]
@@ -505,7 +544,7 @@ fn distinct_occurrences_on_one_line_stay_distinct_nodes() {
     ];
     let p = project(n(0), &v);
     let t = assert_sound(&v, &p);
-    assert_eq!(p.hybrid, 0);
+    assert_eq!(dropped(&p), 0);
     assert_eq!(p.parents.len(), 3, "both occurrences are claimed");
     assert_eq!(
         chain_of(&t, n(0), n(3)),
@@ -515,9 +554,9 @@ fn distinct_occurrences_on_one_line_stay_distinct_nodes() {
 }
 
 #[test]
-fn a_hybrid_chain_as_a_whole_stays_within_the_crossing_budget() {
+fn a_node_hanging_off_a_costlier_revision_is_dropped_not_spliced() {
     // A has a first-inserted revision with two crossings and a later one with none. C hangs off
-    // the first; the claimant of A is the fewest-crossings one, so the spliced chain is local.
+    // the first; the claimant of A is the fewest-crossings one, and C is not spliced onto it.
     let v = vec![
         root_visit(),
         visit(1, Some(0), CD, 1, 1, 10), // X, a crossing
@@ -529,8 +568,9 @@ fn a_hybrid_chain_as_a_whole_stays_within_the_crossing_budget() {
     ];
     let p = project(n(0), &v);
     let t = assert_sound(&v, &p);
-    assert_eq!(p.hybrid, 1);
-    let chain = chain_of(&t, n(0), n(5));
+    assert_eq!(dropped(&p), 1);
+    assert!(!p.parents.contains_key(&n(5)), "C is not projected");
+    let chain = chain_of(&t, n(0), n(2));
     let crossings = chain.iter().filter(|(_, r)| matches!(*r, CD | RF)).count();
     assert!(crossings <= MAX_TAINT_DESCENT_DEPTH, "{chain:?}");
     assert_eq!(
