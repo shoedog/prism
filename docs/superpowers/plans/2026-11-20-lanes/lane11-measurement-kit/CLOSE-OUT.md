@@ -11,7 +11,7 @@ every figure below is from the merged pull requests, the lane's ledger or the la
 | S2 | #942 | `1175ca5d8aa0` | `diff-edges`, `diff-stats`, classifiers |
 | S3 | #951 | `e20bec2f5dee` | TypeScript oracle and self-check (PROVISIONAL) |
 | S4 | #984 | `faf75a1edd80` | `review-diff` and the 120-diff population |
-| S5 | #1009 | `8921cea9ecce` | `gate` and the report skeleton |
+| S5 | #1009 | `8921cea9eccc` | `gate` and the report skeleton |
 | gitlinks | #1020 | `3ed4d382a799` | gitlinks as opaque digest entries (closes #992) |
 
 Merge commits were read with `gh pr view` on 2026-12-05. S6a, S6b and S8 were not merged (see below). S8 (documentation) was
@@ -20,10 +20,9 @@ partly done by every slice, which updated `scripts/measure/README.md`; the rest 
 
 ## Gates
 
-- **G-repro: met** (S2). The lane's ledger records the edge line and trace mechanism lines byte-equal to the recorded historical
-  comparison, with no counter deltas, and the R4B pair at 23 of 55 (evidence in the lane evidence directory, `grepro/`).
-- **G-selfcheck: met** (S3), per the ledger: the self-check exits 0 on each head merged.
-- **G-hermetic: met** (S1 to S5), per the ledger and the CI step that runs the kit's hermetic tests.
+- **G-repro: met** (S2), per the lane's handoff and ledger (evidence in the lane evidence directory, `grepro/`; not in the repository).
+- **G-selfcheck: met** (S3), per the lane ledger (not in the repository): the self-check exits 0 on each head merged.
+- **G-hermetic: met** (S1 to S5), per the lane ledger and the CI step that runs the kit's hermetic tests.
 - **G-adopt: NOT met.** No other lane has a recorded decision taken on kit output. Lane 10 wrote its own comparator, lane 9 closed
   with its own grader, and lane 6 wrote its own driver before `review-diff` merged. "No outside use" is from a search of text
   files written after S1 merged; logs, JSON, worktrees and chat were not searched, so the claim is "no recorded use found".

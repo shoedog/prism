@@ -118,7 +118,7 @@ paragraphs of the README (rows in `docs/superpowers/plans/2026-11-20-lanes/lane1
 Not built (unscheduled): finding-level scoring and verified negatives for `eval/secbench` (issue #1049).
 
 Host rule: run any corpus-scale measurement through the memory guard,
-`scripts/memguard/memguard.sh 8 <command>` (`run` and the oracle already do), and if the guard
+`scripts/memguard/memguard.sh 8 <command>` (`run`, `review-diff` and the oracle already do), and if the guard
 exits 75 a measurement holds the host-quiet marker: `python3 scripts/hostquiet/host_quiet.py wait`
 and retry, never bypass it. Run the kit's tests with
 `python3 -m unittest discover -s scripts/measure -t scripts -p 'test_*.py'`.
