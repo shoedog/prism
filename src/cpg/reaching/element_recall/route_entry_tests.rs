@@ -249,3 +249,28 @@ fn with_item_mutation_and_binding_do_not_supply_a_store() {
     assert_eq!(write.verdict, Err(WriteRefusal::BindingTarget));
     assert!(routes(&parsed, owner).is_empty(), "{binding}");
 }
+
+#[test]
+fn with_item_targets_that_rebind_the_container_stop_the_entry() {
+    for (name, header) in [
+        ("alias", "with manager() as d:"),
+        ("tuple", "with manager() as (spare, d):"),
+        ("list", "with manager() as [spare, d]:"),
+        ("starred", "with manager() as (spare, *d):"),
+        ("later item", "with manager(), patch() as d:"),
+        ("later item walrus", "with manager(), (d := {}):"),
+        ("parenthesized alias", "with (manager() as d):"),
+    ] {
+        let source = program(&format!("{STORE}    {header}\n        {ARG}\n"));
+        let refused = no_route(&source, ARG);
+        assert!(refused.killed, "{name}: {refused:?}");
+    }
+    let harmless = program(&format!(
+        "{STORE}    with manager() as spare:\n        {ARG}\n"
+    ));
+    assert!(marked_route(&harmless, ARG, Role::Argument).is_reached());
+    let harmless_pair = program(&format!(
+        "{STORE}    with manager() as (spare, other):\n        {ARG}\n"
+    ));
+    assert!(marked_route(&harmless_pair, ARG, Role::Argument).is_reached());
+}
