@@ -28,6 +28,10 @@ use super::{
 };
 use crate::call_graph::{CallSiteOrigin, FunctionId};
 
+#[cfg(test)]
+#[path = "trace_frames_rule2_tests.rs"]
+pub(super) mod trace_frames_rule2_tests;
+
 /// An interned call-frame stack (canonical: equal stacks, one id).
 pub(super) type StackId = u32;
 
