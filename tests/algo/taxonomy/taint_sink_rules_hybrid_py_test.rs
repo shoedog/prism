@@ -108,6 +108,10 @@ const PY_ROWS: &[Row] = &[
     Row { sink: false, label: "r2d: Optional[set] annotation remove", path: "a.py", lang: Language::Python, source: "def h(s: Optional[set], inp):\n    x = inp.v  # SEED\n    s.remove(x)  # SINK\n" },
     Row { sink: false, label: "r2: set[str] annotation remove", path: "a.py", lang: Language::Python, source: "def h(s: set[str], inp):\n    x = inp.v  # SEED\n    s.remove(x)  # SINK\n" },
     Row { sink: false, label: "r2: typing Set[str] annotation remove", path: "a.py", lang: Language::Python, source: "def h(s: Set[str], inp):\n    x = inp.v  # SEED\n    s.remove(x)  # SINK\n" },
+    Row { sink: false, label: "b: two functions each with open as f write", path: "a.py", lang: Language::Python, source: "def a(p, d):\n    x = d.v  # SEED\n    with open(p, 'wb') as f:\n        f.write(x)  # SINK\ndef b(p, d):\n    with open(p, 'wb') as f:\n        f.write(d)\n" },
+    Row { sink: true, label: "b: nonlocal rebinding keeps the file write a sink", path: "a.py", lang: Language::Python, source: "def outer(p, c, d):\n    x = d.v  # SEED\n    with open(p) as f:\n        def g():\n            nonlocal f\n            f = c\n        g()\n        f.write(x)  # SINK\n" },
+    Row { sink: false, label: "b: import-proven zipfile member write", path: "a.py", lang: Language::Python, source: "import zipfile\ndef a(p, d):\n    x = d.v  # SEED\n    with zipfile.ZipFile(p, 'w') as z:\n        z.write(x)  # SINK\n" },
+    Row { sink: false, label: "b: two with-open blocks on one name in one function", path: "a.py", lang: Language::Python, source: "def a(p, q, d):\n    x = d.v  # SEED\n    with open(p, 'wb') as f:\n        f.write(d)\n    with open(q, 'wb') as f:\n        f.write(x)  # SINK\n" },
 ];
 
 #[test]

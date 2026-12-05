@@ -91,6 +91,14 @@ fn import_at(p: Src<'_>, f: &Facts, ident: Node<'_>) -> Option<(String, String)>
     Some((m.clone(), x.clone()))
 }
 
+/// `v` is a call of `zipfile.ZipFile`, proven by imports alone.
+pub(super) fn is_zipfile_call(p: Src<'_>, f: &Facts, v: Node<'_>) -> bool {
+    v.kind() == "call"
+        && v.child_by_field_name("function")
+            .and_then(|func| path_of(p, f, func))
+            .is_some_and(|path| path == "zipfile.ZipFile")
+}
+
 /// The dotted path a name or attribute chain stands for through imports alone.
 fn path_of(p: Src<'_>, f: &Facts, expr: Node<'_>) -> Option<String> {
     match expr.kind() {
