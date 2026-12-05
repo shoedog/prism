@@ -16,6 +16,7 @@ mod binding;
 mod debug;
 mod matrix;
 mod registration;
+mod snapshots;
 
 pub(super) type Files = BTreeMap<String, ParsedFile>;
 
