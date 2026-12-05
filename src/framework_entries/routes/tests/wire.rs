@@ -52,6 +52,10 @@ fn reason_spellings_are_closed_and_round_trip() {
         (Superseded, "superseded"),
         (DispatchConflict, "dispatch_conflict"),
         (EntryUnproven, "entry_unproven"),
+        (NonLiteralMethods, "non_literal_methods"),
+        (SetupGuardUnproven, "setup_guard_unproven"),
+        (SetupActivationUnproven, "setup_activation_unproven"),
+        (SetupOrderUnproven, "setup_order_unproven"),
     ] {
         assert_wire(reason, json!(spelling));
     }
@@ -469,4 +473,54 @@ fn decoded_callable_on_unproven_receiver_has_placeholder_and_diagnostic() {
             reason: Reason::ImportedUnproven
         }
     );
+}
+
+/// Checkpoint 1 appends four reasons, in this order, after the existing variants. The test
+/// reads the wire spellings against the shared enum without naming the new Rust variants, so on
+/// a base without them RED is a deserialization error. On GREEN also append the variants to the
+/// complete round-trip table above.
+#[test]
+fn checkpoint_one_reason_spellings() {
+    for (rust, spelling) in [
+        ("NonLiteralMethods", "non_literal_methods"),
+        ("SetupGuardUnproven", "setup_guard_unproven"),
+        ("SetupActivationUnproven", "setup_activation_unproven"),
+        ("SetupOrderUnproven", "setup_order_unproven"),
+    ] {
+        let wire = format!("\"{spelling}\"");
+        let reason: Reason = serde_json::from_str(&wire)
+            .unwrap_or_else(|error| panic!("{rust} ({spelling}) does not deserialize: {error}"));
+        assert_eq!(
+            serde_json::to_string(&reason).unwrap(),
+            wire,
+            "{rust} must serialize to exactly {wire}"
+        );
+        assert_eq!(format!("{reason:?}"), rust, "{spelling} names {rust}");
+        // One-character misspellings are rejected.
+        let mut typo = spelling.to_owned();
+        typo.pop();
+        for bad in [
+            typo,
+            spelling.replacen('_', "-", 1),
+            spelling.to_uppercase(),
+        ] {
+            assert!(
+                serde_json::from_str::<Reason>(&format!("\"{bad}\"")).is_err(),
+                "{bad} must be rejected"
+            );
+        }
+    }
+    // The new variants sort after the last existing one (append order).
+    let last: Reason = serde_json::from_str("\"class_body_import\"").unwrap();
+    let mut previous = last;
+    for spelling in [
+        "non_literal_methods",
+        "setup_guard_unproven",
+        "setup_activation_unproven",
+        "setup_order_unproven",
+    ] {
+        let next: Reason = serde_json::from_str(&format!("\"{spelling}\"")).unwrap();
+        assert!(previous < next, "{spelling} is appended in order");
+        previous = next;
+    }
 }

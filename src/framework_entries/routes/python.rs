@@ -108,6 +108,7 @@ fn decode_string(text: &str) -> Option<String> {
     Some(result)
 }
 
+pub(crate) mod fastapi;
 pub(crate) mod flask;
 
 use super::{MethodSet, Site};

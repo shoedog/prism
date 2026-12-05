@@ -71,6 +71,10 @@ pub enum Reason {
     ModuleDescriptorName,
     ClassPrivateName,
     ClassBodyImport,
+    NonLiteralMethods,
+    SetupGuardUnproven,
+    SetupActivationUnproven,
+    SetupOrderUnproven,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]

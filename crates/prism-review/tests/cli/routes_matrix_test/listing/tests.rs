@@ -445,3 +445,55 @@ fn core_wire_rejects_generated_field_corruption() {
     }
     println!("core wire: {rejected}/{tested} corruptions rejected");
 }
+
+#[test]
+fn cp1_reasons_are_closed_in_listing_wire() {
+    let root = json!({"file":"app.py","binding":"app","construction_byte":0,"invocations":[]});
+    let site = json!({"file":"app.py","line":1,"start_byte":0,"end_byte":20});
+    let route = |reason: &str| {
+        json!({
+            "framework":"fastapi", "protocol":"http", "site":site,
+            "receiver":{"status":"router","file":"app.py","binding":"app","construction_byte":0,"invocations":[]},
+            "path":{"raw":"'/x'","literal":"/x"}, "methods":null,
+            "candidate":true, "reason":reason, "paths":[], "callbacks":[]
+        })
+    };
+    let summary = |reason: &str| {
+        json!({"enabled_adapters":["fastapi"],"registrations":1,"proven":1,"unproven":0,"candidates":1,
+            "mounts":0,"diagnostics":[{"site":site,"reason":reason}],
+            "failed_roots":[{"root":root,"site":site,"reason":reason}]})
+    };
+    for reason in [
+        "non_literal_methods",
+        "setup_guard_unproven",
+        "setup_activation_unproven",
+        "setup_order_unproven",
+    ] {
+        let mut errors = Vec::new();
+        validate(&[route(reason)], &[], &summary(reason), None, &mut errors);
+        assert!(
+            !errors.iter().any(|error| error.contains("unknown variant")),
+            "{reason} must pass the wire check: {errors:?}"
+        );
+        let typo = &reason[..reason.len() - 1];
+        for (field, errors) in [
+            ("route[0]", {
+                let mut errors = Vec::new();
+                validate(&[route(typo)], &[], &summary(reason), None, &mut errors);
+                errors
+            }),
+            ("summary", {
+                let mut errors = Vec::new();
+                validate(&[route(reason)], &[], &summary(typo), None, &mut errors);
+                errors
+            }),
+        ] {
+            assert!(
+                errors
+                    .iter()
+                    .any(|error| error.starts_with(field) && error.contains("unknown variant")),
+                "{typo} must be rejected at {field}: {errors:?}"
+            );
+        }
+    }
+}
