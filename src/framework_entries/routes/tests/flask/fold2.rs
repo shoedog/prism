@@ -465,13 +465,42 @@ fn opaque_mount_marks_competing_child() {
     let [FlaskEvent::Rule(rule)] = facts.as_slice() else {
         panic!("expected a retained child rule");
     };
-    assert!(matches!(
-        rule.route.receiver,
-        Receiver::Unproven {
-            reason: Reason::ReceiverUnproven
-        }
-    ));
+    // Stays: the competing mount child read (`child` is swapped from `first.bp` to `second.bp`)
+    // is still refused at the mount.
+    let mounts = flask_facts(&bindings, "app.py", &SetupContext::default());
+    assert!(
+        mounts.iter().all(|event| !matches!(event,
+            FlaskEvent::Mount(mount) if matches!(mount.child, Receiver::Router { .. }))),
+        "the competing child must not be read as proved at the mount"
+    );
+    // Stays: the retained declaration is written as `@bp.get('/x')` (GET declared, no default).
+    assert_eq!(
+        rule.route
+            .declaration
+            .as_ref()
+            .unwrap()
+            .path
+            .literal
+            .as_deref(),
+        Some("/x")
+    );
+    assert_eq!(
+        rule.route.declaration.as_ref().unwrap().methods,
+        Some(MethodSet::known(["GET"]))
+    );
     assert_eq!(rule.route.default_methods, None);
+    // Option A' (DESIGN 12.9, owner decision 2026-12-05): the second allocation's own declaration
+    // is genuine, so it is proved at `second.py`, and its callback follows the grade.
+    assert!(
+        matches!(&rule.route.receiver, Receiver::Router { identity, .. }
+            if identity.file == "second.py" && identity.binding == "bp"),
+        "{:?}",
+        rule.route.receiver
+    );
+    assert!(matches!(
+        &rule.route.callbacks[0].status,
+        CallbackStatus::Resolved { identity, .. } if identity.name == "f"
+    ));
 }
 
 #[test]

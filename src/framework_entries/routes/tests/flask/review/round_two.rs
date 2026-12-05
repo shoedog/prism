@@ -175,14 +175,17 @@ fn route_api_name_belt_tracks_static_file_reach() {
         [
             (true, true),
             (true, true),
-            (false, false),
-            (false, false),
+            // Option A' (DESIGN 12.9): a route-API member written on an unresolved owner in the
+            // same import component no longer withholds `app`'s own registration (rows 3 and 4).
+            (true, true),
+            (true, true),
             (true, false),
             (true, false),
             (true, false),
             (true, true),
         ]
     );
+    // Stays: a direct write of the route API on the receiver itself is still refused.
     check(
         "setattr(app, 'get', replacement)\n@app.get('/x')\ndef f(): pass\n",
         |events| {
