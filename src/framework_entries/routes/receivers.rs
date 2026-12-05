@@ -787,12 +787,17 @@ impl<'a> PythonBindings<'a> {
                     .is_some_and(|left| file.node_text(&left) == file.node_text(&object))
                 && node
                     .child_by_field_name("right")
-                    .and_then(|rhs| rhs.child_by_field_name("function"))
-                    .is_some_and(|callee| {
-                        matches!(
-                            self.value_at(&file.path, callee, context),
-                            PythonValue::Constructor(PythonKind::FlaskApp | PythonKind::Blueprint)
-                        )
+                    .filter(|rhs| rhs.kind() == "call")
+                    .is_some_and(|rhs| {
+                        let callee = rhs.child_by_field_name("function");
+                        callee.is_some_and(|callee| {
+                            matches!(
+                                self.value_at(&file.path, callee, context),
+                                PythonValue::Constructor(
+                                    PythonKind::FlaskApp | PythonKind::Blueprint
+                                )
+                            ) || self.refused_constructor(file, callee, rhs, context)
+                        })
                     })
         })
     }

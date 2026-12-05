@@ -567,7 +567,7 @@ dependent inferred metadata. Emit only the first applicable counted reason per d
 capture span. Use the candidate import's name before `as` for a bare from-import, including an
 earlier import hidden by a competing write. Use the full written expression for a qualified capture.
 For a counted import refusal of a no-effect callee, emit once at each distinct whole-call span
-(fk-65). Emit the diagnostic even when Flask drops a site for lack of a receiver hint. An unsupported
+(fk-65). Emit the diagnostic even when Flask drops a site for lack of a receiver hint. A receiver built by a Flask-native constructor (`Flask`, `Blueprint`) whose import the certificate refuses is not such a site: its registrations are retained as candidates (`receiver_unproven`, never proven) and the refused import, reported at the imported name, counts once however many registrations use it; an import under `if TYPE_CHECKING` is never bound at run time and is neither retained nor reported. An unsupported
 form with no counted reason, including an unestablished child hop or terminal re-export, keeps
 only its role-specific refusal. Use `mount_child_unproven` for a mount child,
 `terminal_reexport` for a receiver whose import is a terminal re-export (the Rule is retained with that receiver refusal and the callback slot carries the same reason) and

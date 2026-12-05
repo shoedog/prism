@@ -27,7 +27,7 @@ Each retained Flask HTTP rule emits `site` at the decorator or registration call
 - **B-06** A traceable child can escape through an unproved parent, so the written prefix and effective prefix have separate proof.
 - **B-07** The eligible forwarding target justifies retention at the source site under the current extractor's rule.
 - **B-08** `as_view` produces a callable and may supply view metadata, while the callable's body remains unresolved.
-- **B-09** Retention requires adapter evidence such as a router hint. A method spelling alone establishes no receiver.
+- **B-09** Retention requires adapter evidence such as a router hint. A method spelling alone establishes no receiver. The one retention without a proven hint: a receiver built by a Flask-native constructor (`Flask`, `Blueprint`) whose import the certificate refuses is listed as a candidate with `receiver_unproven`, and the refused import is reported once; registrations on other unproven receivers (lookalikes, imported receivers without a hint, subclasses) are still omitted.
 
 The 63 measured receiver-withheld rows fall under B-06 or B-07. B-09 pins the general retention rule.
 
@@ -35,7 +35,7 @@ Counted import refusals use `{site,reason}` in `summary.diagnostics`. The closed
 `getattr_module`, `star_import`, `global_write`, `multi_write`, `nested_single`,
 `submodule_shadow`, `module_descriptor_name`, `class_private_name` and `class_body_import`.
 Each refused span carries the first applicable reason in §5.3 order. Callee refusals use the
-whole call span, and a refusal can appear even when the extractor drops the registration.
+whole call span, and a refusal can appear even when the extractor drops the registration (a refused Flask-native constructor import instead retains its registrations as candidates, see B-09).
 `terminal_reexport` is a receiver or callback status reason and carries no counted diagnostic.
 
 ## Consumer pins
