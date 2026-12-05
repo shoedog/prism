@@ -65,8 +65,18 @@ fn entry_reaches_whole_operands() {
     };
 
     for (name, header, tail, intervening) in [
-        ("try body", TRY, FINALLY, "try body with intervening statements"),
-        ("with body", WITH, "", "with body with intervening statements"),
+        (
+            "try body",
+            TRY,
+            FINALLY,
+            "try body with intervening statements",
+        ),
+        (
+            "with body",
+            WITH,
+            "",
+            "with body with intervening statements",
+        ),
     ] {
         for (read, role) in [
             (ARG, Role::Argument),
@@ -97,7 +107,9 @@ fn entry_reaches_whole_operands() {
     );
     check(
         "with item 0 with an intervening statement",
-        program(&format!("{STORE}    spare = 1\n    with {HEADER}:\n        pass\n")),
+        program(&format!(
+            "{STORE}    spare = 1\n    with {HEADER}:\n        pass\n"
+        )),
         HEADER,
         Role::Argument,
     );
@@ -177,7 +189,10 @@ fn entry_refuses_other_regions_and_exits() {
     for read in [HEADER, ARG] {
         let refused = no_route(&asynchronous, read);
         assert!(
-            refused.unproven.iter().any(|(kind, _)| *kind == Unsupported::With),
+            refused
+                .unproven
+                .iter()
+                .any(|(kind, _)| *kind == Unsupported::With),
             "async with {read}: {refused:?}"
         );
     }
@@ -185,15 +200,22 @@ fn entry_refuses_other_regions_and_exits() {
 
 #[test]
 fn entry_refuses_routes_killed_before_the_read() {
-    for (header, tail, kind) in [(TRY, FINALLY, Unsupported::Try), (WITH, "", Unsupported::With)] {
-        let before = program(&format!("{STORE}    d = {{}}\n{header}        {ARG}\n{tail}"));
+    for (header, tail, kind) in [
+        (TRY, FINALLY, Unsupported::Try),
+        (WITH, "", Unsupported::With),
+    ] {
+        let before = program(&format!(
+            "{STORE}    d = {{}}\n{header}        {ARG}\n{tail}"
+        ));
         let refused = no_route(&before, ARG);
         assert!(
             refused.killed && refused.unproven.is_empty(),
             "before {header:?}: {refused:?}"
         );
 
-        let inside = program(&format!("{STORE}{header}        d = {{}}\n        {ARG}\n{tail}"));
+        let inside = program(&format!(
+            "{STORE}{header}        d = {{}}\n        {ARG}\n{tail}"
+        ));
         let refused = no_route(&inside, ARG);
         // The parent stops at the header. A walk into the body must stop at the rebind.
         assert!(
@@ -218,7 +240,10 @@ fn with_item_mutation_and_binding_do_not_supply_a_store() {
     assert_eq!(scans.len(), 1, "{binding}");
     let owner = &scans[0];
     let [write] = owner.writes.as_slice() else {
-        panic!("expected a single binding target: {binding}: {:?}", owner.writes);
+        panic!(
+            "expected a single binding target: {binding}: {:?}",
+            owner.writes
+        );
     };
     assert_eq!(&binding[write.span.start..write.span.end], "d[k]");
     assert_eq!(write.verdict, Err(WriteRefusal::BindingTarget));
