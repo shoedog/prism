@@ -9,6 +9,8 @@ HASHES = {
     # Decision 28 preserves S071's main edge and binds the replacement parameter edge.
     's4a_l2_decision28.v1.json': '958b666240706bfeaeb4766299adc68027e7b2539284c57005b34388bf7a5125',
     's4a_l2_w032.v1.json': '5a439167161c08640e4dc7d294d4bd2a7bf208e621b9c4735badbc0efdc55b50',
+    # S4b applies decision 28 to S073B at the same two pointer endpoints.
+    's4b_l2_s073b.v1.json': '09ec40e05c6e6818f0e0bcac1e3c3d4dae37232c38caa0b4ad1568e264b6d8ad',
     # Decision 19: the exact three authored PINs, owner-local removals and state pairs.
     's1a_l2_decision19.v1.json': '1b90c9c196fa3ebc573bf22c69ce81958ab681b24dde320de44a145dee1ee81e',
     # Decision 25 binds the anonymous-field reads and their two Java PIN transitions.

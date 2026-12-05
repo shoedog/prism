@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from fixture_root import fixture_root
 from s0b_locks import load_lock
-from s1a_l2_effects import S3B_IDS, S4A_IDS, check_rows, decision_number, load_effects
+from s1a_l2_effects import STAGED_EFFECT_SLICE, check_rows, decision_number, load_effects
 
 
 def load_routing(path):
@@ -25,7 +25,7 @@ def validate_routing(route, completed):
         if key == 'rows':
             rows = check_rows(rows, effects, published=True)
             for rid in effects:
-                slice_name = 'S4a' if rid in S4A_IDS else 'S3b' if rid in S3B_IDS else 'S1a'
+                slice_name = STAGED_EFFECT_SLICE.get(rid, 'S1a')
                 expected = 'fixed' if slice_name in completed else 'main'
                 if route[key].get(rid) != expected:
                     raise ValueError(f'{rid}: decision {decision_number(rid)} requires {expected} routing')

@@ -1,6 +1,9 @@
 use super::*;
 use std::{collections::BTreeMap, sync::Arc};
 
+#[path = "vla_bound_tests.rs"]
+mod vla;
+
 #[test]
 fn xread_s1m_macro_facts_distinguish_purity() {
     let p = ParsedFile::parse(
@@ -32,31 +35,67 @@ fn xread_s1a_evaluation_and_array_bundles_keep_exact_geometry() {
         };
         let (old, _) = legacy::collect(&request, DefSiteDispatch::C, false);
         let (new, ledger) = collect(request, true);
+        // S1a preserved the full sizeof bundles until S4b. Restore only
+        // S4b's removals and compare their original geometry and multiplicity.
+        let mut historical = new.clone();
+        historical.extend(
+            ledger
+                .removed
+                .iter()
+                .filter(|c| c.rule_id == "fixed-evaluation")
+                .map(|c| c.span.clone()),
+        );
+        historical.sort_by_key(|s| (s.line, s.start_byte, s.end_byte));
         let mut nodes = vec![p.tree.root_node()];
         while let Some(node) = nodes.pop() {
             nodes.extend(node.named_children(&mut node.walk()));
-            if matches!(node.kind(), "sizeof_expression" | "array_declarator") {
+            if matches!(node.kind(), "array_declarator" | "sizeof_expression") {
+                let control = if node.kind() == "sizeof_expression" {
+                    &historical
+                } else {
+                    &new
+                };
                 let select = |s: &&PathSpan| {
                     node.start_byte() <= s.start_byte && s.end_byte <= node.end_byte()
                 };
                 assert_eq!(
                     old.iter().filter(select).collect::<Vec<_>>(),
-                    new.iter().filter(select).collect::<Vec<_>>(),
+                    control.iter().filter(select).collect::<Vec<_>>(),
                     "{}",
                     p.node_text(&node)
                 );
             }
         }
+        // Only the plain assignment has an independent LHS capture. The
+        // postfix in int[o++] was masked by the int[] span even before S1a.
+        for (text, had_exact) in [("o = 1", true), ("o++", false)] {
+            let start = source.find(text).unwrap();
+            let origins = |spans: &[PathSpan]| {
+                spans
+                    .iter()
+                    .filter(|s| s.start_byte == start && s.end_byte == start + 1)
+                    .count()
+            };
+            assert_eq!(origins(&old) > 0, had_exact, "{text} {route:?}");
+            assert_eq!(origins(&new), 0, "{text} {route:?}");
+        }
+        let wide = source.find("int[o++]").unwrap();
+        assert!(old.iter().any(|s| s.start_byte == wide
+            && s.end_byte == wide + 8
+            && s.path.to_string() == "int[]"));
+        assert!(!new
+            .iter()
+            .any(|s| s.start_byte == wide && s.end_byte == wide + 8));
         assert!(!new.iter().any(|s| s.path.to_string() == "a"));
         let q = source.find("_Alignof").unwrap();
         let in_alignof =
             |s: &&PathSpan| q <= s.start_byte && s.end_byte <= q + "_Alignof(int[o])".len();
         assert!(old.iter().any(|s| in_alignof(&s)));
         assert!(new.iter().filter(in_alignof).next().is_none());
-        assert!(ledger
-            .removed
-            .iter()
-            .all(|c| matches!(c.rule_id, "c-value" | "never-evaluated")));
+        assert!(ledger.removed.iter().all(|c| matches!(
+            c.rule_id,
+            "c-value" | "never-evaluated" | "fixed-evaluation"
+        )));
     }
 }
 

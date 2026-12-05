@@ -105,7 +105,7 @@ def indexed(db,paths,identity,certificates,certs,attributions,out,fixture,writer
         metadata_identity=dict(identity,scope='whole-repository') if identity['scope']=='whole-family' else identity
         docs=[dict(identity=metadata_identity,files=[f],edges=[],exact_calls='') for f in fs]
         result=compare_verified_records(*docs,dict(certificates,ledger=local),[],fixture=fixture,sensitivity_control=sensitivity_control,emit=writer.append,disclosed_ids=disclosed_ids,
-                                        bind_inventory=bool(certs) or active_sample is not None)
+                                        bind_inventory=bool(certs) or active_sample is not None, active_sample=active_sample)
         bo,co=map(owners,docs[:2])
         for entry in result['owner_ledger']:
             k=encoded(entry['key']);oid=digest(entry['key'])

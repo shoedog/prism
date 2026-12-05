@@ -245,7 +245,7 @@ def prepare(rows, lanes, coverage, seed, full=(), escalation_of=None, *, baselin
     if population is not None:
         raw = population_bytes(population)
         lock['population_sha256'] = sha(raw)
-        if json.loads(raw).get('product_slice') == 'S4a':
+        if json.loads(raw).get('product_slice') in ('S4a','S4b'):
             lock['reader_contract'] = S4A_CONTRACT
     if baseline_binding is not None:
         lock['baseline_binding'] = baseline_binding
@@ -359,7 +359,7 @@ def selected_observations(lock, lanes, coverage, jobs=1, cache=None, fresh_sampl
 
 
 def fixture_only_families(groups, lanes, coverage, population):
-    if not population or population.get('product_slice') != 'S4a':
+    if not population or population.get('product_slice') not in ('S4a','S4b'):
         return set()
     # prepare() identifies fixtures from fixtures.lock.json. Join its capture mode
     # to the lock-verified frame and its independent fixture coverage receipt.
@@ -456,10 +456,10 @@ def certify(lock, lanes, coverage, lock_sha256=None, *, stream=None, jobs=1, cac
         groups.append(dict(g,errors=errors,successes=successes,refusals=refusals,gate=gate,upper_bound=None if errors or refusals else g['upper_bound']))
     passing={g['stratum'][0] for g in groups if g['gate']=='pass'}
     failed={g['stratum'][0] for g in groups if g['gate'] not in ('pass','no-labellable-evidence') or g['stratum'][0] not in passing}
-    if 'population_sha256' in lock or population and population.get('product_slice') == 'S4a' and not attempt_02:
+    if 'population_sha256' in lock or population and population.get('product_slice') in ('S4a','S4b') and not attempt_02:
         if not population or lock.get('population_sha256') != population_pin:
             raise ValueError('sibling population differs from locked population')
-    s4a = population and population.get('product_slice') == 'S4a' and not attempt_02
+    s4a = population and population.get('product_slice') in ('S4a','S4b') and not attempt_02
     if not attempt_02 and lock.get('reader_contract') != (S4A_CONTRACT if s4a else None):
         raise ValueError('wrong locked reader contract')
     if s4a and (allowance is not None or proof_index is None):
@@ -492,7 +492,7 @@ def ledger_rows(lock, observations, failed, l1, fixture_families, policy_version
         if disposition == FIXTURE_DISPOSITION:
             trace = r.get('candidate_trace', {})
             baseline = trace.get('baseline_id', {})
-            expected = 'never-evaluated' if r['family'] == 'never-evaluated' else 'evaluation-value'
+            expected = r['family'] if r['family'] in ('never-evaluated','fixed-evaluation') else 'evaluation-value'
             if (trace.get('rule') != expected or trace.get('version') != 1
                     or baseline.get('owner') != r['key']['owner'][1:3]
                     or baseline.get('emitter') != r.get('emitter') or baseline.get('capture') != r.get('capture')

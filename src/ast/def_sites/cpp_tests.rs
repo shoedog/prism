@@ -153,7 +153,10 @@ fn xread_s2_scalar_same_spelling_and_protected_bundles() {
         assert!(region(new, read, read + 1).is_empty());
         let a = source.find("noexcept").unwrap();
         assert!(region(new, a, a + "noexcept(o = 1)".len()).is_empty());
-        for text in ["(o = 1)", "ID(o)", "sizeof(o++)"] {
+        let size = source.find("sizeof(o++)").unwrap();
+        assert!(!region(old, size, size + 11).is_empty());
+        assert!(region(new, size, size + 11).is_empty());
+        for text in ["(o = 1)", "ID(o)"] {
             let a = source.find(text).unwrap();
             assert_eq!(
                 region(old, a, a + text.len()),
@@ -184,7 +187,13 @@ fn xread_s2_ambiguous_and_damaged_declarations_stay_frozen() {
 #[test]
 fn xread_s2_known_macro_and_evaluation_bundles_across_qualifiers() {
     let source = "#define STEP(x) x ## x\nint f(int o) { int n = ns::STEP(o) + typeid(o++).hash_code() + sizeof(o=1); int q = unknown(o); auto l = [&] { [[assume(o > 0)]]; }; return n+q; }";
-    compare(source, |old, new| {
+    compare_routes(source, |_, old, new, observation| {
+        let fixed_removals: Vec<_> = observation
+            .removed
+            .iter()
+            .filter(|c| c.rule_id == "fixed-evaluation")
+            .map(|c| c.span.clone())
+            .collect();
         let start = source.find("assume(").unwrap();
         assert!(region(new, start, start + "assume(o > 0)".len()).is_empty());
         for text in ["ns::STEP(o)", "typeid(o++)", "sizeof(o=1)"] {
@@ -196,12 +205,70 @@ fn xread_s2_known_macro_and_evaluation_bundles_across_qualifiers() {
                     .cloned()
                     .collect::<Vec<_>>()
             };
-            assert_eq!(selected(new), selected(old), "{text}");
+            if text == "ns::STEP(o)" {
+                assert_eq!(selected(new), selected(old), "{text}");
+            } else {
+                // S2 preserved these bundles. The dotted initializer's wide
+                // carrier never supplied an origin inside typeid(o++). The
+                // assignment in sizeof has its own exact capture.
+                assert_eq!(selected(old).is_empty(), text == "typeid(o++)", "{text}");
+                assert_eq!(selected(old), selected(&fixed_removals), "{text}");
+                assert!(selected(new).is_empty(), "{text}");
+            }
         }
         let a = source.find("unknown(o)").unwrap() + 8;
         assert!(!region(old, a, a + 1).is_empty());
         assert!(region(new, a, a + 1).is_empty());
     });
+    // Without the dotted carrier the same scalar operand really emits o.
+    let twin = "#include <typeinfo>\nvoid f(int o) { auto &v = typeid(o++); }";
+    let a = twin.find("o++").unwrap();
+    compare(twin, |old, new| {
+        assert!(old
+            .iter()
+            .any(|s| s.start_byte == a && s.end_byte == a + 1 && s.path.to_string() == "o"));
+        assert!(region(new, a, a + 1).is_empty());
+    });
+}
+
+#[test]
+fn xread_s4b_r1_qualified_callee_and_shadowing_declaration() {
+    let long_callee = format!("ns{}::step", " ".repeat(16_384));
+    for (prefix, callee, fixed) in [
+        ("", "ns::step", true),
+        // Clang declares a pointer to a VLA here. The grammar sees a call to
+        // ns::T inside a subscript and assignment expression statement.
+        (
+            "int rows[2][n]; ns::T (*o)[n] = (decltype(o))(void *)rows;",
+            "ns::step",
+            false,
+        ),
+        ("", long_callee.as_str(), false),
+    ] {
+        let source = format!(
+            "namespace ns {{ typedef int T; int step(); }}
+             int f(int *o, int n) {{ {{ {prefix} int k = {callee}() + sizeof(*o++); return k; }} }}"
+        );
+        let start = source.find("o++").unwrap();
+        let exact = |s: &PathSpan| {
+            s.start_byte == start && s.end_byte == start + 1 && s.path.to_string() == "o"
+        };
+        compare_routes(&source, |route, old, new, observation| {
+            let baseline = old.iter().filter(|s| exact(s)).count();
+            assert!(baseline > 0, "{route:?} {source}");
+            let kept = new.iter().filter(|s| exact(s)).count();
+            let removed = observation
+                .removed
+                .iter()
+                .filter(|c| exact(&c.span) && c.rule_id == "fixed-evaluation")
+                .count();
+            assert_eq!(
+                (kept, removed),
+                if fixed { (0, baseline) } else { (baseline, 0) },
+                "{route:?} {source}"
+            );
+        });
+    }
 }
 
 #[test]

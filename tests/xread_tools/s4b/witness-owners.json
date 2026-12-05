@@ -1,0 +1,37 @@
+{
+  "c/operands": {
+    "sha256": "b95d9c7a57b5d8edb87698d3b4815121d34c7a3a810f63ff62ebc61cd46e81c6",
+    "owners": [
+      "0..1455",
+      "115..1294",
+      "1295..1407",
+      "1408..1454"
+    ],
+    "base_selections_sha256": "43148714df34ce6367b5bc1bfa18a92fda03b1fff90635288a19f77926f145cb"
+  },
+  "c/spellings": {
+    "sha256": "719b76c7d3bc0f836f098b211bd7f5e3e735f1946ab68e242d00b55a6f0d9620",
+    "owners": [
+      "0..130",
+      "0..131"
+    ],
+    "base_selections_sha256": "449dcfdb75a25e4eef3c7f5aa1854bcfd2efd5d657dc2f3d7b8e40661a89a4f1"
+  },
+  "c/vla_bounds": {
+    "sha256": "718cbae4cf0eb14b890cb20facee10745580223ec1f3081c8c143233fbc3b7e0",
+    "owners": [
+      "0..824",
+      "20..823"
+    ],
+    "base_selections_sha256": "b222b4e3b52ca1ce99a73612dcec55b0d05029ce383c68a54ac6fc34ba85ee17"
+  },
+  "cpp/operands": {
+    "sha256": "ef05d6b458d54d8628e79c527c855724fc370610c928b0eb2460449e85e99833",
+    "owners": [
+      "0..451",
+      "310..364",
+      "94..450"
+    ],
+    "base_selections_sha256": "7790464b8a82372ac82184603d7cfac9098cb607ee2065c475a2ddc0be30cba0"
+  }
+}

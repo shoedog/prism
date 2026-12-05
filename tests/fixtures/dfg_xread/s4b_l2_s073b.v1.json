@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "decision": 28,
+  "slice": "S4b",
+  "rows": {
+    "S073B": {
+      "annotation": {
+        "lang": "c",
+        "case": "s04_forms",
+        "id": "S073B",
+        "tag": "PIN",
+        "kind": "pin",
+        "path": "p",
+        "def": {"line": 64, "start_byte": 1845},
+        "use_line": 66,
+        "kill_line": null,
+        "xread": [],
+        "reads": [],
+        "owner": "s073",
+        "why": "self_reference_sizeof_deref",
+        "expect_provisional": "sameline"
+      },
+      "source_sha256": "64e9842cb16d75e005e4c37a01a13a157b94f4801ec26144f17b2ea1302cadd0",
+      "rhs_removal_bytes": [1864],
+      "rhs_text": "*p",
+      "fixed": {
+        "endpoint_bytes": {"from": [1845, 1847], "to": [1950, 1951]},
+        "expect_provisional": "exact",
+        "kill_line": null,
+        "why": "removing_the_fabricated_sizeof_operand_definition_ends_same_line_collapse"
+      }
+    }
+  }
+}

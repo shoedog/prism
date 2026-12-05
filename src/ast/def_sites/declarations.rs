@@ -7,7 +7,7 @@ pub(super) fn contains(outer: Node<'_>, start: usize, end: usize) -> bool {
 }
 
 /// Only name-bearing edges, never parameters, attributes or array bounds.
-fn binding(mut node: Node<'_>) -> Option<(Node<'_>, bool)> {
+pub(super) fn binding(mut node: Node<'_>) -> Option<(Node<'_>, bool)> {
     let mut attributed = false;
     loop {
         match node.kind() {

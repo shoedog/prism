@@ -27,7 +27,7 @@ def main():
     for name in ('manifest','base-driver','candidate-driver','prism','out'):p.add_argument('--'+name,type=Path,required=True)
     mode=p.add_mutually_exclusive_group()
     mode.add_argument('--repeatability-control',action='store_true',help='S0g only: base and candidate may be the same driver')
-    mode.add_argument('--product-slice','--slice',choices=('S2','S3a','S3b','S4a'))
+    mode.add_argument('--product-slice','--slice',choices=('S2','S3a','S3b','S4a','S4b'))
     a=p.parse_args();a.out.mkdir(parents=True,exist_ok=False)
     frame=read(a.manifest);lanes=[l for l in frame['lanes'] if l['lane'] in LANES]
     require(len(lanes)==5 and {l['lane'] for l in lanes}==LANES,'missing/duplicate parity selection')

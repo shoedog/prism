@@ -21,7 +21,7 @@ def condition_offset(loc, end=False):
     return loc_off(loc,end)
 
 
-def constant_conditions(src, path, chunks, defines=(), *, argv=None, cwd=None, receipt=None, cache_audit=None):
+def constant_conditions(src, path, chunks, defines=(), *, dialect=None, argv=None, cwd=None, receipt=None, cache_audit=None):
     from truth_clang import clang_ast, ast_children
 
     def span(n):
@@ -83,7 +83,7 @@ def constant_conditions(src, path, chunks, defines=(), *, argv=None, cwd=None, r
             p = Path(temp)/Path(path).name
             p.write_bytes(clone)
             if argv is None:
-                ast = clang_ast(str(p), defines)
+                ast = clang_ast(str(p), defines, dialect)
             else:
                 # Overlay only this source in the unchanged, configured TU.
                 overlay=Path(temp)/'overlay.json'

@@ -1,5 +1,6 @@
 """clang half of the truth labeller (truth.py): runs `clang -Xclang -ast-dump=json` on a C or C++ fixture and classifies every
 variable occurrence by climbing from the DeclRefExpr to the node that uses the lvalue (see truth.py for the labels)."""
+from functools import lru_cache
 import json
 import re
 import subprocess
@@ -10,7 +11,12 @@ ASSIGN_OPS = {'=', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<=', '>>='}
 
 # ---------------------------------------------------------------- clang JSON, filtered to the fixture's own top-level declarations
 
-def clang_ast(path, defines=()):
+@lru_cache(maxsize=1)
+def compiler_version():
+    return subprocess.check_output(['clang', '--version'], text=True)
+
+
+def clang_ast(path, defines=(), dialect=None):
     # Constraints and requires-expressions are C++20 syntax. In C++17 clang
     # recovers by dropping entire constrained function bodies, including stores.
     with open(path, 'rb') as source:
@@ -21,10 +27,16 @@ def clang_ast(path, defines=()):
     modern = re.search(rb'\b(concept|requires|co_await|co_yield|co_return)\b|\[\s*\.\.\.', masked)
     assume = re.search(rb'\[\[\s*assume\s*\(', masked)
     lang_args = ['-std=c++23' if assume else '-std=c++20' if modern else '-std=c++17'] if path.endswith('.cpp') else ['-x', 'c']
+    if dialect:
+        lang_args = ['-x', 'c++' if path.endswith('.cpp') else 'c', '-std='+dialect]
     lang_args += [f'-D{d}=1' for d in defines]
-    proc = subprocess.Popen(['clang', *lang_args, '-fsyntax-only', '-Wno-everything', '-Xclang', '-ast-dump=json', path],
+    argv = ['clang', *lang_args, '-Wno-everything', '-fsyntax-only', '-Xclang', '-ast-dump=json', path]
+    proc = subprocess.Popen(argv,
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1 << 20)
-    chunks = []
+    class Chunks(list):
+        clean = False
+
+    chunks = Chunks()
     cur_file = None          # sticky: clang prints "file" only when it changes
     buf = None
     decided = False
@@ -70,11 +82,19 @@ def clang_ast(path, defines=()):
     proc.wait()
     if proc.returncode < 0 or buf is not None:
         from truth_requires import dump_without_requirements
-        reduced = dump_without_requirements(src, path, defines)
+        reduced = dump_without_requirements(src, path, defines, dialect)
         if reduced:
             class ReducedChunks(list):
                 reduced_requires = True
             return ReducedChunks(reduced)
+    chunks.clean = proc.returncode == 0
+    if b'sizeof' in src and chunks.clean:
+        from pathlib import Path
+        from truth_cindex import sizeof_types
+        try:
+            sizeof_types(chunks, path, path, argv, Path.cwd(), compiler_version())
+        except (OSError, ValueError):
+            pass  # Missing structural evidence keeps an unresolved size.
     return chunks
 
 
@@ -99,6 +119,16 @@ CALLS = {'CallExpr', 'CXXMemberCallExpr', 'CXXOperatorCallExpr', 'CXXConstructEx
 
 def qt(node):
     return (node.get('type') or {}).get('qualType', '')
+
+
+def runtime_size(n):
+    # Even a partial fixture AST gives an exact canonical builtin scalar spelling.
+    operand = (n.get('inner') or [{}])[0]
+    spelling = (operand.get('type') or {}).get('desugaredQualType', qt(operand))
+    if spelling and all(w in {'int','char','long','short','unsigned','signed','float','double',
+                              'bool','_Bool','const','volatile'} for w in spelling.split()):
+        return False
+    return n.get('runtime_size')
 
 
 def ast_children(node):
@@ -167,7 +197,8 @@ def is_const_method(sig):
 
 
 class CClassifier:
-    def __init__(self, src, path, recovering=False):
+    def __init__(self, src, path, recovering=False, dialect=None):
+        self.dialect = dialect
         self.src = src
         self.path = path
         self.recovering = recovering
@@ -210,7 +241,7 @@ class CClassifier:
     # -- walk
     def run(self, chunks, defines=(), constant_values=None):
         from truth_const import constant_conditions
-        self.constant_values = constant_conditions(self.src, self.path, chunks, defines) if constant_values is None else constant_values
+        self.constant_values = constant_conditions(self.src, self.path, chunks, defines, dialect=self.dialect) if constant_values is None else constant_values
         self.polymorphic = set()
         self.declaration_locations = {}
         self.declaration_types = {}
@@ -641,8 +672,7 @@ class CClassifier:
                 if n.get('argType') and n.get('name') == 'sizeof':
                     continue  # type operand: a VLA bound inside is evaluated
                 operand = (n.get('inner') or [{}])[0]
-                t = (operand.get('type') or {}).get('desugaredQualType', qt(operand))
-                if n.get('name') == 'sizeof' and '(*' not in t and re.search(r'\[(?!\d+\])[^\]]+\]', t):
+                if n.get('name') == 'sizeof' and runtime_size(n) is not False:
                     continue  # an expression of VLA type has a runtime size
                 return 'sizeof-or-alignof'
             if k == 'CXXTypeidExpr':

@@ -1,0 +1,99 @@
+{
+  "version": 4,
+  "policy_sha256": "6a0125e890a4c120b9bbab10effd7a3e86ca84ed87c82b3bcac94ca2ceb5509c",
+  "witnesses": [
+    {
+      "source": "void f(int m,int n,int (*p)[n]){sizeof(__typeof__(m++));}",
+      "lang": "c",
+      "start": 50,
+      "end": 51,
+      "text": "m",
+      "key": "UNEVAL|uneval-operand|typeof:WRITE",
+      "decision": "must-not-define"
+    },
+    {
+      "source": "void f(int m,int n,int (*p)[n]){sizeof(__typeof__(*p++));}",
+      "lang": "c",
+      "start": 51,
+      "end": 52,
+      "text": "p",
+      "key": "WRITE|evaluation-context|type-dependent",
+      "decision": "keep-as-today"
+    },
+    {
+      "source": "void f(int m,int n,int (*p)[n]){_Alignof(__typeof__(m++));}",
+      "lang": "c",
+      "start": 52,
+      "end": 53,
+      "text": "m",
+      "key": "UNEVAL|uneval-operand|sizeof-or-alignof:WRITE",
+      "decision": "must-not-define"
+    },
+    {
+      "source": "void f(int m,int n,int (*p)[n]){_Alignof(__typeof__(*p++));}",
+      "lang": "c",
+      "start": 53,
+      "end": 54,
+      "text": "p",
+      "key": "UNEVAL|uneval-operand|sizeof-or-alignof:WRITE",
+      "decision": "must-not-define"
+    },
+    {
+      "source": "void f(int m,int n,int (*p)[n]){__typeof__(m++) witness;}",
+      "lang": "c",
+      "start": 43,
+      "end": 44,
+      "text": "m",
+      "key": "UNEVAL|uneval-operand|typeof:WRITE",
+      "decision": "must-not-define"
+    },
+    {
+      "source": "void f(int m,int n,int (*p)[n]){__typeof__(*p++) witness;}",
+      "lang": "c",
+      "start": 44,
+      "end": 45,
+      "text": "p",
+      "key": "WRITE|evaluation-context|type-dependent",
+      "decision": "keep-as-today"
+    },
+    {
+      "source": "template<class T> void f(T o) { __typeof__(o++) missing; }",
+      "lang": "cpp",
+      "start": 43,
+      "end": 44,
+      "text": "o",
+      "key": "UNKNOWN|typeof-evidence",
+      "decision": "undecided"
+    },
+    {
+      "source": "void f(int n,int p){typeof_unqual(p++) result;}",
+      "lang": "c",
+      "dialect": "c23",
+      "start": 34,
+      "end": 35,
+      "text": "p",
+      "key": "UNEVAL|uneval-operand|typeof:WRITE",
+      "decision": "must-not-define"
+    },
+    {
+      "source": "void f(int n,int (*p)[n]){typeof_unqual(*p++) result;}",
+      "lang": "c",
+      "dialect": "c23",
+      "start": 41,
+      "end": 42,
+      "text": "p",
+      "key": "WRITE|evaluation-context|type-dependent",
+      "decision": "keep-as-today"
+    },
+    {
+      "source": "int typeof_unqual(int);void f(int p){typeof_unqual(p++);}",
+      "lang": "c",
+      "dialect": "c17",
+      "start": 51,
+      "end": 52,
+      "text": "p",
+      "key": "WRITE|update-nested-expr|form=plain-update:other",
+      "decision": "keep-as-today"
+    }
+  ]
+}

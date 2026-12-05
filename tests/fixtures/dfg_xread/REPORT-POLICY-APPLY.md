@@ -329,3 +329,7 @@ The S3b candidate applies the existing policy to 53 Java removals. The positions
 ## 2026-11-26 S4a staging amendment
 
 Decision 11.3 covers independently captured writes and declared names within a never-evaluated region. Decision 13 permits either result at evaluated asm output operands and requires absence inside the enclosing never-evaluated operand. W032's historical Killed label and edge bytes remain recorded. The candidate obligation requires Exact with no kill line and removal of both contributions at byte 60. Decision 15.2 reserves the type-dependent operands for S4b. The S4a campaign is pending.
+
+## 2026-12-04 S4b policy v4 amendment
+
+Under decision 15.2, typeof UNEVAL requires a fixed operand proof. Variably modified operands use independently established underlying truth and the four type-dependent keep-as-today keys. Outer alignof supplies its own UNEVAL evidence. All 608 frozen verdicts and their slice allocation survive the v3/v4 comparison. [Policy hashes, additional witnesses and controller status](../../xread_tools/S4B-REPORT.md)

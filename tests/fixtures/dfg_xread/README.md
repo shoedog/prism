@@ -244,3 +244,7 @@ Undecided entries (rows under them are quarantined) with the owner decision each
 ## 2026-11-26 S4a staging amendment
 
 The 608-position inventory and its historical 249 REDs remain the reference for allocation. S4a stages 13 of those removals. Separate assignment and context witnesses, including the W032 target at byte 60, live in `tests/xread_tools/s4a/`. The W032 source now describes the parameter reaching the return after suppression. Its equal-width comment amendment preserves the token offsets. The published PIN and main golden still describe the historical kill. Use the S4a staging route for the prospective exact edge. See `tests/xread_tools/S4A-REPORT.md` for the S071 conflict and native acceptance status.
+
+## 2026-12-04 S4b staging amendment
+
+Decision 15.2 adds separately counted fixed and variably modified typeof witnesses. The frozen inventory still assigns 11 removals to S4b. Both historical policy bytes and the new position/control manifests are under `tests/xread_tools/s4b/`. [S4b row status and controller gates](../../xread_tools/S4B-REPORT.md)

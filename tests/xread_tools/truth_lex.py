@@ -129,7 +129,7 @@ def lexical_token(src, s, e, text, var_names, array_bound=True):
     after = src[e:e + 40]
     # typeof(...) / decltype(...) operand
     m = None
-    for m in re.finditer(rb'(typeof|__typeof__|decltype)\s*\(', before):
+    for m in re.finditer(rb'(typeof|__typeof__|typeof_unqual|decltype)\s*\(', before):
         pass
     if m is not None:
         depth = 1
@@ -138,6 +138,8 @@ def lexical_token(src, s, e, text, var_names, array_bound=True):
         depth += tail.count(b'(') - tail.count(b')')
         if depth > 0:
             word = 'decltype' if m.group(1) == b'decltype' else 'typeof'
+            if word == 'typeof':
+                return dict(d, label='UNKNOWN', role='typeof-evidence', basis='lexical:unresolved-typeof')
             write = re.match(rb'\s*(\+\+|--|=[^=]|[+\-*/%&|^]=)', after) or re.search(rb'(\+\+|--)\s*$', before[m.end():])
             d.update(label='UNEVAL', role='uneval-operand', basis=f'lexical:{word}', uneval=word, inner='WRITE' if write else 'READ')
             return d

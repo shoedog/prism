@@ -107,6 +107,12 @@ def inspect(lane, file, coverage, classify=False, *, coverage_row=None, cache_au
             receipt.setdefault('conditional_refusal','constant truth unavailable; only affected condition arms refused')
             receipt['refused_conditions']=failed
         if classify:
+            from truth_cindex import sizeof_types
+            try:
+                sizeof_types([tree], path, tu, argv, lane['root'], coverage['compiler'])
+            except (OSError, ValueError) as exc:
+                if cache_audit is not None:
+                    cache_audit.append('sizeof type unavailable: ' + str(exc))
             cl=CClassifier(src,str(path)); cl.run(tree.get('inner',[]),constant_values=constants)
             labels=dedupe(cl.occs,lex_ranges(src))
             labels_by_span = defaultdict(list)

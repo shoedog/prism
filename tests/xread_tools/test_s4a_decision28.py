@@ -89,7 +89,8 @@ def test_routes_and_reconstruction_after_admission(monkeypatch):
         validate_routing(bad, old['completed'])
     # Simulate a later admission moving a genuine S4b-owned row. Replaying
     # S4a must roll it back while retaining the decision 28 exception.
-    later = dict(route, completed=[*route['completed'], 'S4b'], rows=dict(route['rows'], T019='fixed'))
+    later = staging('S4b')
+    assert later['rows']['T019'] == 'fixed'
     assert route['rows']['T019'] == 'main'
     admit(monkeypatch, later)
     assert staging('S4a') == route
@@ -144,9 +145,9 @@ def test_binding_at_stage_and_admission(tmp_path, monkeypatch, fault):
     if fault == 'fixture':
         with pytest.raises(ValueError, match='S071: decision 28 fixture bytes changed'):
             load_effects(tmp_path, completed=('S4a',), subset_ids={'S071'})
-    # S4a is admitted: every staging validates decision 28.
-    assert load_lock('completed_slices.json')['completed'][-1] == 'S4a'
-    for stage in (*STAGES, 'S4a'):
+    # S4a is admitted (S4b after it): every staging, S4b's included, validates decision 28.
+    assert load_lock('completed_slices.json')['completed'][-2:] == ['S4a', 'S4b']
+    for stage in (*STAGES, 'S4a', 'S4b'):
         with pytest.raises(ValueError, match=error):
             staging(stage)
     admit(monkeypatch, future)
