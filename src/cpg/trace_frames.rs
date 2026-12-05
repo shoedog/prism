@@ -26,7 +26,7 @@ use super::{
     CodePropertyGraph, FlowConfidence, LossReason, OrderingWarning, Relation, SameLineOrderView,
     Trace,
 };
-use crate::call_graph::FunctionId;
+use crate::call_graph::{CallSiteOrigin, FunctionId};
 
 /// An interned call-frame stack (canonical: equal stacks, one id).
 pub(super) type StackId = u32;
@@ -98,22 +98,35 @@ impl FramedState {
 }
 
 /// The frame an admitted descent pushes; `None` is an unframed (unknown) descent. It needs the
-/// parsed view (never the ledger), an Exact edge and a recorded site that resolves to exactly one
-/// Exact callee.
+/// parsed view (never the ledger), an Exact edge and the gate's call site (one source call node of
+/// its exact span) that resolves to exactly one Exact callee; the slot is not required.
 pub(super) fn frame_for_descent(
     cpg: &CodePropertyGraph,
     view: Option<&dyn SameLineOrderView>,
     (from, to, label): (NodeIndex, NodeIndex, Option<FlowConfidence>),
 ) -> Option<Frame> {
     let site = cpg.binding_site(from, to).ok()?;
-    let located = cpg
-        .ledger_site(from, to, Relation::CallDescent, view)?
-        .location;
+    let caller = view?.ledger_file(cpg.node(from).file())?;
+    let call = caller
+        .tree
+        .root_node()
+        .descendant_for_byte_range(site.start_byte, site.end_byte)?;
+    if call.byte_range() != (site.start_byte..site.end_byte)
+        || !caller.language.is_call_node(call.kind())
+        || call.has_error()
+        || site.origin != CallSiteOrigin::Source
+    {
+        return None;
+    }
     let resolved = cpg.call_graph.resolve_call_site_full(site);
     let callee = super::build::singleton_exact(&resolved)?;
     (label == Some(FlowConfidence::Exact)).then(|| Frame {
         caller: site.caller.clone(),
-        site: located,
+        site: CrossingSite {
+            start_byte: site.start_byte,
+            end_byte: site.end_byte,
+            slot: None,
+        },
         callee: callee.target.clone(),
     })
 }
