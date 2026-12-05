@@ -132,6 +132,53 @@ pub(super) fn binding_clean(file: &ParsedFile, first: usize, end: usize) -> bool
     phase_clean(file, lo, end)
 }
 
+// Owner-level translation-phase belt (#818 S4b round 3). A range check
+// cannot know the lexical state at its own start: a splice or trigraph
+// earlier in the owner can open a comment, move a literal's closing quote or
+// hide an operator keyword. So any trigraph, any backslash followed by
+// optional blanks and a line end, or any lone CR anywhere in the owner's
+// text, literals and comments included, refuses every positive S4b proof in
+// that owner. The owner is the outermost enclosing function definition, else
+// the top-level item. The class is the same as `c_prune::phase_divergence`
+// (#630 slice 6d-2s), which the data-flow layer owns. Residual: a hazard
+// before the owner whose effect reaches into it (disclosed).
+pub(super) fn owner_phase_clean(file: &ParsedFile, n: Node<'_>) -> bool {
+    let mut owner = n;
+    let mut function = None;
+    for a in std::iter::successors(Some(n), |a| a.parent()) {
+        if a.kind() == "function_definition" {
+            function = Some(a);
+        }
+        if a.parent().is_some() {
+            owner = a;
+        }
+    }
+    let owner = function.unwrap_or(owner);
+    let src = file.source.as_bytes();
+    let end = owner.end_byte().min(src.len());
+    for i in owner.start_byte()..end {
+        match src[i] {
+            b'?' if src.get(i + 1) == Some(&b'?')
+                && src.get(i + 2).is_some_and(|b| b"=/'()!<>-".contains(b)) =>
+            {
+                return false;
+            }
+            b'\\' => {
+                let mut j = i + 1;
+                while src.get(j).is_some_and(|&b| blank(b)) {
+                    j += 1;
+                }
+                if matches!(src.get(j), Some(b'\n' | b'\r')) {
+                    return false;
+                }
+            }
+            b'\r' if src.get(i + 1) != Some(&b'\n') => return false,
+            _ => {}
+        }
+    }
+    true
+}
+
 // Inspect gaps, comments and skipped subtrees. A splice beginning immediately
 // after the final token can join it to the next physical line.
 pub(super) fn phase_clean(file: &ParsedFile, lo: usize, end: usize) -> bool {

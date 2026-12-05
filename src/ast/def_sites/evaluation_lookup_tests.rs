@@ -131,7 +131,7 @@ fn xread_s4b_r2_spliced_tag_definition() {
 fn xread_s4b_r2_operand_and_literal_boundaries() {
     for lang in BOTH {
         let make = |tail| {
-            format!("#define UNUSED a \\\n+ b\nvoid f(int *p){{char s[]=\"a\\\nb\"; int c='a'; int k=sizeof(*p++ /* {tail} */);}}")
+            format!("#define UNUSED a \\\n+ b\nconst char *g=\"a\\\nb\";\nvoid f(int *p){{char s[]=\"ab\"; int c='a'; int k=sizeof(*p++ /* {tail} */);}}")
         };
         update(lang, &make("clean"), "p++", true);
         for tail in [
@@ -139,14 +139,24 @@ fn xread_s4b_r2_operand_and_literal_boundaries() {
         ] {
             update(lang, &make(tail), "p++", false);
         }
-        for splice in ["\\ \n", "\\\r\n"] {
-            let source = format!("void f(int *p){{char s[]=\"a{splice}b\"; int k=sizeof(*p++);}}");
-            update(lang, &source, "p++", true);
+        // Round 3: a splice anywhere in the owner, a literal included,
+        // refuses (owner-level belt); one outside the owner does not.
+        for splice in ["\\\n", "\\ \n", "\\\r\n"] {
+            let inside = format!("void f(int *p){{char s[]=\"a{splice}b\"; int k=sizeof(*p++);}}");
+            update(lang, &inside, "p++", false);
+            let outside =
+                format!("const char *g=\"a{splice}b\";\nvoid f(int *p){{int k=sizeof(*p++);}}");
+            update(lang, &outside, "p++", true);
         }
-        // The continued character literal precedes the candidate on its line.
         update(
             lang,
             "void f(){int c='a\\\n'; int *p; int k=sizeof(*p++);}",
+            "p++",
+            false,
+        );
+        update(
+            lang,
+            "void f(){int c='a'; int *p; int k=sizeof(*p++);}",
             "p++",
             true,
         );
@@ -316,4 +326,32 @@ fn xread_s4b_r2_same_statement_cpp_conversion() {
         "o++",
         Origin::Removed,
     );
+}
+
+// Round-3 review specimens (astra findings 1-3). Each hazard changes the
+// compiler's tokens where the tree does not see it; the twin without the
+// hazard still removes.
+#[test]
+fn xread_s4b_r3_owner_phase_belt() {
+    for lang in BOTH {
+        // A doubled backslash before a newline moves the literal's closing quote.
+        let quote = |s: &str| {
+            format!("int f(int n,int (*p)[n]){{\n {{\nconst char *s=\"a{s}; int *p; // \";\nint k=sizeof(*p++); return k;\n}}}}\n")
+        };
+        update(lang, &quote("\\\\\n\""), "p++", false);
+        update(lang, &quote("\""), "p++", true);
+        // A splice joins `/` and `*` into a comment opener.
+        let comment = |join: &str| {
+            format!("int probe(int n,int (*p)[n]) {{\n {{\n  int a = 4 /{join}* (&n);\n  int *p;\n  // */ ;\n  int k=sizeof(*p++);\n  return k;\n }}\n}}\n")
+        };
+        update(lang, &comment("\\\n"), "p++", false);
+        update(lang, &comment("\n"), "p++", true);
+    }
+    // Continued line comments hide the operator keywords of a recovered alignof.
+    let recovered = |mark: &str| {
+        format!("int f(int n) {{\n  int k =\n  // first {mark}\n  _Alignof\n  (\n  // second {mark}\n  __typeof__\n  (\n  n++\n  ));\n  return n;\n}}\n")
+    };
+    update(Language::C, &recovered("??/"), "n++", false);
+    update(Language::C, &recovered("\\ "), "n++", false);
+    update(Language::C, &recovered("plain"), "n++", true);
 }

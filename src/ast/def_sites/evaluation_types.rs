@@ -348,6 +348,7 @@ fn suppress(r: &Request<'_, '_>, n: Node<'_>, leaf: Node<'_>) -> bool {
     if n.has_error()
         || r.census.incomplete()
         || !guards::phase_clean(r.file, n.start_byte(), n.end_byte())
+        || !guards::owner_phase_clean(r.file, n)
         || boundaries::macro_geometry(r, n, None)
     {
         return false;
@@ -404,6 +405,7 @@ pub(super) fn recovered_alignof(r: &Request<'_, '_>, n: Node<'_>) -> bool {
         || !n.child(0).is_some_and(|k| k.kind() == "_Alignof")
         || r.census.get("_Alignof").is_some()
         || r.census.get("__typeof__").is_some()
+        || !guards::owner_phase_clean(r.file, n)
         || !n.child_by_field_name("type").is_some_and(|d| {
             d.child_by_field_name("type").is_some_and(|t| {
                 t.kind() == "type_identifier" && r.file.node_text(&t) == "__typeof__"

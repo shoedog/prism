@@ -347,7 +347,8 @@ mod stream;
 /// - v196: remove C/C++ definition origins in locally proved fixed evaluation operands (#818 S4b).
 /// - v197: retain C/C++ evaluation origins across unresolved bindings and ambiguous type spellings (#818).
 /// - v198: retain C/C++ evaluation origins when physical source or declaration scope invalidates lookup (#818).
-const CACHE_VERSION: u32 = 198;
+/// - v199: retain C/C++ evaluation origins in an owner whose text holds a trigraph, a backslash before a line end or a lone CR (#818 S4b owner-level phase belt).
+const CACHE_VERSION: u32 = 199;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -880,7 +881,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 198);
+        assert_eq!(super::CACHE_VERSION, 199);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
