@@ -199,11 +199,7 @@ impl<'a> PythonBindings<'a> {
     }
 
     /// The clause that refuses the root name of `expression`, if the certificate does.
-    pub(in crate::framework_entries::routes::receivers) fn root_clause(
-        &self,
-        file: &'a ParsedFile,
-        expression: Node<'a>,
-    ) -> Option<Clause> {
+    fn root_clause(&self, file: &'a ParsedFile, expression: Node<'a>) -> Option<Clause> {
         let (root, key) = self.read_root(file, expression)?;
         let local = python_scope(root);
         let scope =
@@ -219,19 +215,6 @@ impl<'a> PythonBindings<'a> {
         expression: Node<'a>,
     ) -> bool {
         self.root_clause(file, expression).is_some()
-    }
-
-    /// True when the root name has a competing binding occurrence (a second binding, a
-    /// redirect or a star that can bind it), so other candidates are known to exist.
-    pub(in crate::framework_entries::routes::receivers) fn competing_root(
-        &self,
-        file: &'a ParsedFile,
-        expression: Node<'a>,
-    ) -> bool {
-        matches!(
-            self.root_clause(file, expression),
-            Some(Clause::Count | Clause::Redirect | Clause::Star)
-        )
     }
 
     fn read_root(&self, file: &ParsedFile, expression: Node<'a>) -> Option<(Node<'a>, String)> {

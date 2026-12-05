@@ -265,11 +265,14 @@ fn escaping_factory_still_withholds_both_mount_roles() {
                 reason: Reason::ReceiverUnproven
             }
         );
-        assert_eq!(
-            mount.child,
-            Receiver::Unproven {
-                reason: Reason::MountChildUnproven
-            }
+        // Option A' (DESIGN 12.9, owner decision 2026-12-05): the child is graded on its own
+        // certificate, so the mount fact identifies `pkg/owner.py:bp`. The parent refusal above
+        // stays: no proved mount, application or copy comes from it.
+        assert!(
+            matches!(&mount.child, Receiver::Router { identity, .. }
+                if identity.file == "pkg/owner.py" && identity.binding == "bp"),
+            "{:?}",
+            mount.child
         );
     });
 }
@@ -289,14 +292,11 @@ fn assert_mount_does_not_erase_rule(source: &str) {
             .as_deref(),
         Some("/")
     );
-    assert_eq!(
-        rule.route.receiver,
-        Receiver::Unproven {
-            reason: Reason::ReceiverUnproven
-        }
-    );
-    assert_metadata_withheld(rule);
+    // Option A': the imported blueprint is proved on its own evidence (owner `pkg/owner.py`,
+    // resolved `view`, locally proved endpoint and methods). The retention above (exactly this
+    // one declaration, written path `/`) and the absence of import refusals below stay.
     assert!(bindings.import_refusals().is_empty());
+    assert_clear_rule(rule);
 }
 
 #[test]
@@ -306,8 +306,47 @@ fn opaque_factory_setup_keeps_the_imported_blueprint_declaration() {
 
 #[test]
 fn escaped_factory_withholds_the_effective_mount_prefix() {
+    // Stays: the effective prefix and the application are unknown. The parent is refused, so no
+    // path is composed through the mount and the declaration keeps only its written leaf path.
+    let files = fixture(&[("app.py", &factory_source("    extension.init_app(app)\n"))]);
+    let table = routes(
+        &files,
+        &CallGraph::empty(),
+        &ManifestSnapshot::default(),
+        None,
+    )
+    .unwrap();
+    let rows: Vec<_> = table
+        .routes()
+        .iter()
+        .filter(|row| row.site.file == "pkg/views.py")
+        .collect();
+    let [row] = rows.as_slice() else {
+        panic!(
+            "expected the single imported declaration, got {}",
+            rows.len()
+        );
+    };
+    assert_eq!(
+        row.declaration.as_ref().unwrap().path.literal.as_deref(),
+        Some("/")
+    );
+    assert!(
+        row.paths.is_empty(),
+        "no path composed through the refused mount: {:?}",
+        row.paths
+    );
+    assert_eq!(row.install_site, None);
     factory_mount("    extension.init_app(app)\n", |mount| {
-        assert!(matches!(mount.prefix, MountPrefix::Unevaluated { .. }));
+        assert_eq!(
+            mount.parent,
+            Receiver::Unproven {
+                reason: Reason::ReceiverUnproven
+            }
+        );
+        // Option A' (DESIGN 12.9, owner decision 2026-12-05): the written prefix slot is `Absent`
+        // (it was omitted); it was `Unevaluated` before the move.
+        assert_eq!(mount.prefix, MountPrefix::Absent);
     });
 }
 

@@ -262,8 +262,9 @@ including `callback_unproven`, `wrapper_call`, `anonymous_unindexed`, `member_ha
 `inner_decorator` or `spread_callback` as applicable.
 
 As with `Exact`, arbitrary post-creation replacement or deletion of router/app methods or attributes is out of
-model. This includes `x.get = ...`, reflective replacement and method or attribute mutation through an untraced
-rebind of a module attribute whose name matches a submodule. A direct store of a traced router such as
+model. This includes `x.get = ...` on an untraced owner, reflective replacement and mutation through an untraced
+rebind of a module attribute whose name matches a submodule. A write to a route method on a traced receiver
+withholds that receiver's own registrations (§12.9). A direct store of a traced router such as
 `pkg.routes = app` escapes the object and defeats its receiver proof.
 
 View mutation is out of model when the argument path is untraced. This includes a subscript, a loop or
@@ -328,11 +329,9 @@ methods available and withholds view-derived metadata.
 **Contract and certificate (PR #928 part 2; owner decision 2026-11-27: "we cover what is, not what
 may be").** A Python route proof is a static-binding proof, in the words CLAUDE.md uses for `Exact`:
 the name the proof relies on resolves, by Python's declaration, scope, import and `global`/`nonlocal`
-syntax as prism models it, to exactly one binding. It does not assert runtime truth. Run-time mutation
-(monkey-patching, reflective writes through `globals()`, `setattr`, `exec` or `sys.modules`, descriptor
-and metaclass behaviour) and changes made through ANOTHER HOLDER of the same object (a view passed to
-a call, an attribute store on a view or router reached under another name, an extension handed the app)
-are outside the claim. The patterns the contract covers are the ones real applications use (the census
+syntax as prism models it, to exactly one binding. It does not assert runtime truth. The certificate cannot predict runtime mutation through monkey-patching, reflective writes
+(`globals()`, `setattr`, `exec` or `sys.modules`), descriptors, metaclasses or another holder of an object.
+A traced handoff to an extension withholds the app's own registrations under §12.9. The patterns the contract covers are the ones real applications use (the census
 in section 10), not every constructed shape.
 
 The decision lives in ONE function, `PythonBindings::certify(file, scope, key) -> Result<(), Clause>`
@@ -443,9 +442,9 @@ checked source module that could supply the member), 6 `submodule_shadow` and 7
 `module_descriptor_name`. Predicates 3 to 5 (`global_write`, `multi_write`, `nested_single`) are now
 the certificate's clauses (a) and (b), applied to the capturing module and to each source module and
 hop package alike.
-`view_metadata_escape` and `no_effect_body`, `escaped_mount_child` and the router-store barrier
-(`router_mutated`, converters, config): holder barriers on objects the proof reads, which the
-certificate does not model. The local flow-sensitive `reaching` for function-local names in a setup
+The certificate proves bindings. Apply §12.9 to the receiver itself and keep the separate checks for
+view metadata (`view_metadata_escape`, `no_effect_body`), converters and config.
+The local flow-sensitive `reaching` for function-local names in a setup
 function or factory (reason above). The price of the round-3 rule that preceded this paragraph is
 recorded in section 10; the census that bounds the contract is its own entry there.
 
@@ -1033,11 +1032,10 @@ The frozen populations, binding floors and ledger dispositions above govern each
     of the certificate refuses every key of a module whose tree holds an error or missing node,
     which closes the hidden competing write; it withheld 0 rows over 1,945 files. Tree-sitter and
     Python's `ast` can still disagree on a file that parses cleanly under one of them.
-  - **Opaque Flask mounts with untraced children.** For an opaque parent, the escape index
-    widens a traced Blueprint child to competing allocations at that binding. When the child
-    is reachable only via an unproved read, such as a sole import inside a `with` block, the
-    mount can hide a child escape. Independently proved source registrations keep their
-    receiver proof. The opaque mount and paths through it earn zero installation or dispatch credit.
+  - **Opaque Flask mounts with untraced children.** An opaque `register_blueprint` can mutate the
+    child it receives. A child reached through an unproved import still lacks mount proof. The child
+    argument leaves independently certified registrations eligible under §12.9. The opaque mount and
+    paths through it earn zero installation or dispatch credit.
 
   **Reason-label note (IMMATERIAL).** When a later assignment hides the import in fk-89 and
   the source also declares `__getattr__`, the scanner reports `multi_write` where the
@@ -1053,7 +1051,7 @@ The frozen populations, binding floors and ledger dispositions above govern each
   `as_pattern` node). Known limit, not folded: `unwritten_alias` compares the alias spelling with its
   mangled key, so the holder barrier for an alias handed on misses a class-private alias (`__a = app`
   then `held = [__a]` stays proved; pinned by `known_limit_mangled_alias_escape_is_not_seen_by_the_holder_barrier`).
-  A holder barrier is outside the contract.
+  This untraced alias use is a limit of the receiver check in §12.9.
 - **Census of real usage and what is out of scope (2026-11-27).** The certificate and its contract
   (5.3) cover the patterns real code uses. Evidence: `~/prism-evidence/routes/census-used/CENSUS.md`
   (sections 1, 2, 4, 5), run against the product at `cffd488d`. Public code only; the Express and Go
@@ -1342,9 +1340,10 @@ and `module_member` to the active binding view. Select the view before `index_py
 mutation state. Preserve the current Flask index path and its exact native set (`flask.Flask`,
 `flask.Blueprint`, `flask.views.View`, `flask.views.MethodView`). The FastAPI view owns its
 captures, mutation classification and refusal sink. Some Flask consumers of `PythonValue::Router`
-accept any kind, so filtering at final projection would be too late. Apply the same
-`PythonBindings::certify` and `value_at` checks at each relied-on use, including NFKC keys,
-scope, reaching writes, import hops and terminal ownership. The file-wide taint detector
+accept any kind, so filtering at final projection would be too late. At each relied-on use,
+`PythonBindings::certify` and `value_at` establish the binding from NFKC keys, scope, reaching
+writes, import hops and terminal ownership. Apply the object-specific escape check in §12.9.
+The file-wide taint detector
 `src/frameworks/python/fastapi.rs::route_receivers` remains on its existing path.
 
 Admit direct assignments of native allocations and use §5.3 for direct imports, import aliases
@@ -1484,9 +1483,10 @@ earlier membership, which is a separate proof.
 creating a route. Carry the affected slot or uncertainty through a later include only where the
 child's contents at that include can contribute it.
 
-Certify the reaching allocation separately from route-list state. Exempt a proved native include
-from child-escape taint. Apply traced state effects at their event to the affected version.
-Prior independent copies survive.
+Certify the reaching allocation separately from route-list state. A recognized include's child
+argument leaves the child's own registration grade intact even when the parent is unproved. A copy
+still requires independent proof of the include. Apply traced state effects at their event to the
+affected version. Prior independent copies survive.
 
 | Evidence | Treatment |
 |---|---|
@@ -1539,7 +1539,7 @@ the attributable source site. Retain role-only reasons on their own slots.
 | D12 nonliteral leaf, M08 variable router prefix, M04 settings prefix (earlier group only, two sites with 22 P-tier sites behind them) | `non_literal_path` or `variable_prefix`. Preserve raw text and independently proved dynamic or suffix evidence. |
 | R03 terminal forward, R02/R04/R06 requiring other roots, unresolved import order on those branches | `terminal_reexport` for the forwarded receiver, `imported_unproven` for missing/ambiguous owners, `setup_order_unproven` for a proved owner with uncertain order. `mount_child_unproven` on an unproved child. No basename guessing. |
 | R09 other child expressions and B06 dynamic discovery | `mount_child_unproven` for the child expression. `runtime_generated_registration` at the attributable discovery/install site. |
-| B04 app/router passed to an extension | `unsupported_registration` on an unproved escape effect. Withhold dependent receiver or route-list proof. A proved independent call leaves its siblings eligible. |
+| B04 app/router passed to an extension | `unsupported_registration` on an unproved escape effect. Grade the escaped object's own registrations `receiver_unproven` and withhold its dependent route-list proof. Grade each other receiver independently (§12.9). |
 | D06/D14/D15 opaque callbacks or wrappers, malformed attributable call | `callback_unproven`, `imported_unproven`, `inner_decorator`, `wrapper_call`, `member_handler` or `anonymous_unindexed` as warranted at the slot. `unsupported_registration` for malformed calls. Preserve independent declaration facts. |
 | D11/D13/M13/M15/B05/B09 and residual D07 compatibility spellings | `unsupported_registration` where withheld, with the 3b claims above. `dispatch_conflict` on affected public competitors, including M19 built-ins. Enabled docs alone emit no diagnostic. |
 | Orphan, material order ambiguity, or exhausted projection | `no_known_mount`, `setup_order_unproven` or `expansion_truncated` respectively. Keep independently proved source and partial path evidence. |
@@ -1643,7 +1643,8 @@ write, mark its §§12.2–12.3 source routes `candidate: true` with route-level
 in `summary.registrations`, once in `summary.candidates` and once in the receiver-proof partition
 (`summary.proven` or `summary.unproven`), and remove exposures through that application from
 `paths` while retaining independently proved exposures elsewhere.
-Those four triggers exhaust application-wide candidacy. StaticFiles remains unmodelled.
+Only those four triggers set application-wide candidacy. A traced escape affects the registration
+receiver grade of the escaped object alone (§12.9). StaticFiles remains unmodelled.
 
 3c-lite retains §12.2 constructor validation. An enabled docs URL must start with `/` and compile.
 If the listing cannot validate the constructor, it withholds `full` and retains the source candidate.
@@ -1657,8 +1658,8 @@ while a receiver-only suffix supplies only partial path evidence.
 Publish diagnostics and `failed_roots` as in §12.4 checkpoint 3c for proved effects and award
 installation credit only, with zero served-operation or handler credit.
 
-Apply the query-scoped `enabled_adapters` activation in §12.4. Flask-only and
-non-Python output stay byte-identical to main.
+Apply the query-scoped `enabled_adapters` activation in §12.4. Use the §12.9 Flask baseline and
+main's non-Python output for the byte comparisons.
 An enabled `fastapi` adapter indicates query activation, and the listing can omit paths the app serves.
 
 **Open for lane 5.** The owner, with lane 5, must decide whether a 3c-lite row may
@@ -1893,3 +1894,106 @@ what is outside the implemented behaviour is its module-ending effect and a reje
 L24). Validation covers only the leading slots that fit the remaining copy and byte budgets: a
 failure in that range gives zero copies, a parent stop and no rejection; the validated slots are
 exactly the copied slots, and the remainder is truncated without being validated. It is not charged to the work bound (L29).
+
+### 12.9 Amendment of 2026-12-05 (receiver escape scoped to the object, option A')
+
+For Flask's public listing and FastAPI's staged facts, prove a registration receiver when the
+certificate and import proofs identify an eligible allocation at the site and it passes its own
+escape check. No row is removed. A row changes only from `receiver_unproven` to proved (with the
+handler fields that follow). A row is ADDED only where a registration on a certified receiver was
+dropped entirely because of a mechanism this change removes; every added row on the census is listed.
+Retain each promoted row's source site, written path and methods. Grade its callback and
+receiver-dependent metadata on their own evidence. An intervening opaque decorator can still
+yield `inner_decorator`.
+
+**Receiver rules.** Each row says whether the use alone withholds `r`'s own registrations.
+Aliases of the same allocation share its verdict. The binding certificate, import proofs,
+activation, view metadata, config and converter checks still apply.
+
+| Use of object `r` | Today | A' |
+|---|---|---|
+| Ordinary call argument, including traced keyword or display element | Yes | Yes |
+| Store into an attribute or subscript, or pass to a container mutator | Yes | Yes |
+| Bare name binding, including a global alias or display assigned only to a name | No escape. Competing writes can fail the certificate | Same |
+| Return or closure capture alone | No. A separate call or store can escape | Same |
+| Route-API member written on `r`, including a traced literal `setattr` | Yes | Yes |
+| Other member written on `r` | Yes, except Flask's recognized setup fields | Same |
+| Route-API member written on an unresolved owner in the same import component | Yes | No |
+| Mountable child in the designated slot on a proved parent with no traced write to the called member | No for a proved child. A refused child read can reach ordinary escape | No escape from this slot. The child read still needs its certificate for mount proof |
+| Mountable child in that slot on an unproved or escaped parent with no traced write to the called member | Yes for traced children, including competing candidates in the opaque-parent case | No escape from this slot. Independently certified child rows are proved. The mount supplies zero copies, no proved edge and no effective prefix or application |
+| Child passed to an explicitly replaced `register_blueprint` or `include_router` traced to the parent | Yes, through parent-to-child taint | Yes, as a direct argument to the replacement. No proved edge or copy |
+| Other argument, or malformed or unpacked mount call | Ordinary escape checks | Same |
+| Used as a mount parent, or bound to a formal, by that use alone | No. A separate handoff can escape | Same |
+| Another result of the same factory when the qualifying census count is above zero | Yes, if both share the construction site and one escaped | No. Key each result by construction site and invocation frames |
+| Another result of the same factory when the qualifying census count is zero | Yes, under the same construction-site key | Same. Record zero qualifying factories and retain the shared-site limitation |
+
+Remove the component-wide route-API belt, the blanket child escape at an opaque mount and the
+transitive taint walk from refused parents through their mounts. Keep the resolved-owner writes,
+converter belt and file reach. Apply the child exemption by position on well-formed
+`P.register_blueprint(child)` and `P.include_router(child)` calls, including on an unproved `P`.
+Only the mountable child in the designated positional or keyword slot receives the exemption.
+Preserve the existing argument-shape, unpacking and FastAPI statement checks. A competing child
+binding remains refused at the mount. Its candidates can still prove their own registrations.
+
+A traced write to the exact called mount member on `P` defeats the positional exemption. In
+`P.include_router = opaque; P.include_router(child)`, the write withholds `P`'s registrations and
+the call hands `child` directly to the replacement. The same rule applies to
+`register_blueprint`. Match the member write to the receiver allocation, including aliases,
+using the existing resolved-write scope. Apply the ordinary argument-escape check to that call.
+This requires recording which mount member was written and matching the direct call before
+exempting its child. A different member write or an ordinary escape of the parent does not
+supply evidence of a mount member replacement.
+
+Accepted limit, a decision and not an oversight: when `P` is unproved and the mount member is not
+traced (an opaque `register_blueprint` or `include_router` on a parent handed to an extension or
+a helper), the exemption still applies, so a mount that mutates the child it receives is not seen.
+Incidence: the 198 Flask rows the analysis counted under this cause (a child that is the argument
+of a mount on a formal or `self.x` parent) trace to the 19 native mount sites that were read, none of which changes a route. In the wider reading of the 55 Flask cause sites no route change was observed; 20 of the 55 are calls into external libraries whose bodies were not available ("library bodies are not in the clones (not verified)"; documented behaviour only). FastAPI child mutation at an opaque mount is UNMEASURED: the
+before and after run counted staged facts and mount grades, not child mutations. The exemption does not give the mount
+any meaning: no copy, no proved mount, no effective prefix or application for the child.
+
+An unproved parent yields no proved mount and zero copies. A retained source mount fact can
+identify a certified child independently. It carries the written prefix, `MountPrefix::Absent`
+when omitted. The mount supplies no effective prefix or application identity to the child's
+rows. The leaf `declaration.path` stays as written. With this mount as the only application
+claim, Flask's source row has empty `paths` and absent `install_site`. Any later suffix
+projection has no `Exposure.root` or `ExposureStatus::Full` through that mount. FastAPI's staged
+declarations keep their leaf paths, and snapshot replay yields zero copies. Pin these fields
+with an explicit nonempty mount prefix and a refused parent, checking the private mount outcome
+as well as the source row. Keep source retention evidence for an independently escaped imported
+child whose row previously survived through mount evidence.
+
+Before building an invocation-aware key, count census factories with at least two evidenced
+invocations where one result escapes and a different result carries registrations. Build the
+key only when this count is above zero. Use allocation file, construction byte and evidenced
+invocation frames on both insertion and lookup, reusing `RouterId.invocations`. For
+`first = make()` and `second = make()`, `extension(first)` withholds only the first result's
+registrations. Evaluate a factory-body handoff in each evidenced owning invocation, including
+nested calls and entry frames. Module allocations have empty frames. At a measured count of
+zero, keep the construction-site key and record the limit below.
+
+A moved Flask row can gain `default_methods`: the field is emitted only on a row that is not a candidate (`default_methods.filter(|_| !candidate)`, `python/flask.rs`), so a row that stops being a candidate shows the application's default methods (46 of the 467 census rows).
+
+**Known limits and census checks**
+
+| Limit | Evidence or measurement |
+|---|---|
+| An opaque helper can remove, replace or redirect a child's routes through the parent it receives. | No route change observed in the wider reading of the 55 Flask cause sites; 20 of the 55 are calls into external libraries whose bodies were not available ("library bodies are not in the clones (not verified)"; documented behaviour only). |
+| A mount-like call on an opaque parent can mutate its child argument, for example by replacing the child's `get` with a no-op, which leaves a proved row for a registration that never occurs. | The 198 Flask rows under this cause trace to 19 native mount sites that were read, none of which changes a route (no route change observed in the wider 55 cause sites; 20 of the 55 are calls into external libraries whose bodies were not available ("library bodies are not in the clones (not verified)"; documented behaviour only)). FastAPI incidence is UNMEASURED. |
+| An untraced owner can mutate a route-API member on the actual receiver. | Five of six Flask belt hits were test mocks and one was a framework field declaration. |
+| A helper or extension can add routes outside the listing (§12.7). | No aggregate count of added paths. |
+| Class-level and module-dictionary patches of a route method are not seen: `Flask.route = patched`, `setattr(Flask, "route", patched)` (the row is proved at the written path while the application serves the patched one), `globals()['app'].get = other.get`, and FastAPI `app.router.routes = [...]` (an owner that is not a traced Router). The removed belt was the only guard for these. Separately, `globals()['app'] = other` (the later `app.get` then names the wrong receiver) is an existing receiver-proof limit: a namespace-subscript assignment goes through the container-store branch, the removed belt gave it no guard, and this PR does not change it. | CONSTRUCTED; these patch shapes are not observed in the Flask analysis of 15 applications: of 6 belt hits, 5 were test mocks and 1 a framework field declaration; no route-API write among 8 resolved-router attribute stores; no route change observed in the wider reading of the 55 cause sites (20 of them external library calls, bodies not available). The FastAPI `app.router.routes` case is UNMEASURED. Sub-rows of the L4 limit. |
+| Retention differs from main in two constructed shapes: an independently escaped imported Blueprint that is also passed to the mount slot of a proved application gains a `receiver_unproven` candidate row where main had none; and a mount written `m.bp` after a competing rebind of an imported `m` can lose a retained row. `retained_mount_children` takes any escaped mount-slot child, not only those under an unproven parent. | CONSTRUCTED; in the before/after run on the 27 applications 0 rows were added or removed. |
+| A callback-only change: with an opaque formal mount of `bp` and stacked `@app.get('/outer')` over `@bp.get('/inner')`, promoting `bp` resolves the callback of the already-proved `/outer` row. | CONSTRUCTED; in the before/after run on the 27 applications no previously proved row changed its callback. |
+| The mount-slot exemption is lexical: it applies to `X.register_blueprint(bp)` / `X.include_router(router)` where `X` is a repository class whose method hands the child onward or a module, not only an opaque parent. | CONSTRUCTED, 0 mutations among the 19 Flask mount sites read; FastAPI incidence UNMEASURED. |
+| The wrapper class (flask-profiler) leaves the listing complete for registration sites but not for runtime dispatch: with the profiler enabled the dispatched handler is a wrapper that decodes the request body as strict UTF-8 before the original view runs, so a non-UTF-8 body can raise before the view (the row's receiver, written path, methods and source callback stay correct), and its 8 dashboard routes are not listed (Flask also generates a static rule for the application, a framework fact and not a measurement; the dispatched callable is the wrapper, while the listed callback is the source function). | OBSERVED: simple-login, 157 moved rows, only when the profiler is configured. Outside the registration-site proof; not reported. |
+| An external extension handed the application may wrap view functions after registration (the listed handler then runs inside a wrapper) and may register routes of its own that the listing omits. The class already applies to rows proved on main. | Observed: flask-profiler in 1 application (simple-login), 157 of the 467 moved rows, active only when its configuration enables it. Read from the library source: `init_app` returns at once unless enabled; when enabled it replaces each `app.view_functions[endpoint]` with a `functools.wraps` wrapper that calls the original view with the same arguments and returns its result (endpoint keys and URL rules unchanged; the outer wrapper decodes the request body as strict UTF-8 before the view runs) and registers 8 dashboard routes of its own under `/flask-profiler` (Flask also generates a static rule (a framework fact, not a measurement); the dispatched callable is the wrapper, while the listed callback is the source function). No listed route is removed, re-pointed or given another handler. |
+| The construction-site key conflates results of different factory invocations if retained. | Measured on the 27 census applications: one factory (`create_app` in a FastAPI application, tests only) has two evidenced invocations with an escaping result and a registering result; its one staged fact is unproved before and after. The key is not built. |
+| A belt-refused imported Flask Blueprint with no local constructor hint or other retention evidence can gain its first row. | Measured on the 27 census applications: 0 rows added, 0 removed. |
+| A legacy FastAPI form on a newly proved receiver can gain a staged `unsupported_registration` fact. | Measured in the before/after run. |
+| An already-proved outer registration can gain callback proof when its inner route decorator becomes transparent. | Measured in the before/after run. Report callback-only changes on already-proved rows against the row-change rule. |
+
+Compare all 27 census applications by source site. Check retention, enumerate each added row
+with its certified receiver and removed mechanism, and compare grades, callbacks and the
+independent source fields. The Flask byte-comparison baseline throughout §12 is the public
+listing with this amendment applied. FastAPI remains staged through 2b.

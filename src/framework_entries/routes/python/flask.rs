@@ -299,36 +299,28 @@ pub(crate) fn flask_facts<'a>(
                     reason: Reason::MountChildUnproven,
                 },
             };
-            let escaped = matches!(child, Receiver::Unproven { .. })
-                && argument.is_some_and(|child| bindings.escaped_mount_child(file, child, context));
             if matches!(parent, Receiver::Unproven { .. })
+                && matches!(child, Receiver::Unproven { .. })
                 && !refused_factory
-                && !escaped
+                && !argument
+                    .is_some_and(|child| bindings.retained_mount_child(file, child, context))
                 && !bindings.router_hint(file, object, context)
             {
                 continue;
             }
-            let written_prefix = prefix(file, &options);
-            let prefix = if escaped && written_prefix == MountPrefix::Absent {
-                MountPrefix::Unevaluated {
-                    text: "unproved blueprint mount".into(),
-                }
-            } else {
-                written_prefix
-            };
             facts.push(FlaskEvent::Mount(FlaskMount {
                 site: site(file, origin),
                 origin,
                 parent,
                 child,
-                prefix,
+                prefix: prefix(file, &options),
                 options,
             }));
         } else {
             let retained_source = match parent {
                 Receiver::Unproven {
                     reason: Reason::ReceiverUnproven,
-                } if method != "endpoint" => bindings.escaped_mount_child(file, object, context),
+                } if method != "endpoint" => bindings.retained_mount_child(file, object, context),
                 Receiver::Unproven {
                     reason: Reason::ImportedUnproven,
                 } if method != "endpoint"

@@ -156,15 +156,38 @@ fn b_escaped_factory_mount_keeps_imported_blueprint_rule() {
     let table = listing(&[("app.py", FACTORY), ("views.py", &views)]);
     let clean = listing(&[("app.py", &clean_factory), ("views.py", &views)]);
     let row = only_row(&table);
+    // Stays: the declaration is retained exactly once, as written, and the escaped factory's
+    // mount completes no path and installs nothing.
     assert_site(row, "views.py", &views, r#"@bp.get(r"/x")"#);
     assert_declaration(row, r#"r"/x""#, "/x", Some("GET"));
-    assert_withheld_receiver(row, Reason::ReceiverUnproven);
-    assert_unresolved(row, "view", Reason::ReceiverUnproven);
+    assert!(row.paths.is_empty(), "{:?}", row.paths);
+    assert_eq!(row.install_site, None);
     let clean = only_row(&clean);
     assert_eq!(clean.site, row.site);
     assert_eq!(clean.declaration, row.declaration);
     assert_blueprint(clean, "views.py");
     assert_resolved_view(clean);
+    // A refused parent with a written `url_prefix`: the leaf path stays as written, no path is
+    // composed, no installation site and no proved mount.
+    let prefixed_factory = FACTORY.replace(
+        "register_blueprint(bp)",
+        "register_blueprint(bp, url_prefix='/api')",
+    );
+    let prefixed = listing(&[("app.py", &prefixed_factory), ("views.py", &views)]);
+    let prefixed_row = only_row(&prefixed);
+    assert_declaration(prefixed_row, r#"r"/x""#, "/x", Some("GET"));
+    assert!(prefixed_row.paths.is_empty(), "{:?}", prefixed_row.paths);
+    assert_eq!(prefixed_row.install_site, None);
+    assert!(prefixed
+        .mounts()
+        .iter()
+        .all(|mount| !matches!(mount.parent, Receiver::Router { .. })));
+    // Option A' (DESIGN 12.9, owner decision 2026-12-05) moves only the grade: the Blueprint is
+    // proved on its own certificate and its callback resolves, in both variants.
+    for variant in [row, prefixed_row] {
+        assert_blueprint(variant, "views.py");
+        assert_resolved_view(variant);
+    }
 }
 
 #[test]
@@ -271,10 +294,14 @@ fn cr1_same_suffix_keeps_distinct_origins_without_prefix_completion() {
         assert!(row.paths.iter().all(|path| {
             path.root.is_none() && !matches!(path.status, ExposureStatus::Full { .. })
         }));
+        // No guessed prefix: neither row completes a path nor gets an installation site.
+        assert!(row.paths.is_empty(), "{file}: {:?}", row.paths);
+        assert_eq!(row.install_site, None, "{file}");
         assert_blueprint(control, file);
     }
     assert_blueprint(orphan, "other.py");
-    assert_withheld_receiver(escaped, Reason::ReceiverUnproven);
+    // Option A' (DESIGN 12.9): only the mounted child's grade moves; its origin stays `views.py`.
+    assert_blueprint(escaped, "views.py");
 }
 
 #[test]
@@ -529,7 +556,8 @@ fn fold1_refused_receiver_cannot_exempt_view_or_mount_child_escapes() {
     assert_eq!(view.default_methods, None);
     assert_site(child, "owner.py", owners, "@child.get('/child')");
     assert_declaration(child, "'/child'", "/child", Some("GET"));
-    assert_withheld_receiver(child, Reason::ReceiverUnproven);
+    assert!(child.paths.is_empty(), "{:?}", child.paths);
+    assert_eq!(child.install_site, None);
     let refused_call = "upstream.add_url_rule('/dropped', view_func=f)";
     // The registration and mount share the import span. Only the registration
     // supplies a view argument for the separate no-effect callee check.
@@ -545,4 +573,15 @@ fn fold1_refused_receiver_cannot_exempt_view_or_mount_child_escapes() {
             import_diagnostic(source, refused_call, refused_call, Reason::GlobalWrite),
         ]
     );
+    // Option A' (DESIGN 12.9): only the child's grade moves. `owner.py:child` is proved on its
+    // own certificate with its local `/child` and resolved callback, still without installation.
+    assert!(
+        matches!(&child.receiver, Receiver::Router { identity, .. }
+            if identity.file == "owner.py" && identity.binding == "child"),
+        "{:?}",
+        child.receiver
+    );
+    assert_ne!(child.candidate, Some(true));
+    assert_eq!(child.reason, None);
+    assert_resolved_view(child);
 }

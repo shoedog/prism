@@ -17,6 +17,7 @@ mod fold1_coverage;
 mod fold2;
 mod import_regressions;
 mod measure;
+mod receiver_escape;
 mod review;
 mod round_one;
 mod round_two;
