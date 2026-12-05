@@ -36,6 +36,8 @@ enum Selection<'a> {
     Member(PythonMember<'a>, String),
     Forwarded(PythonMember<'a>, String),
     Constructor(PythonKind),
+    /// `fastapi.Depends` or `fastapi.Security`: certified for `dependencies=` only.
+    Dependency(&'static str),
     ObjectAttribute(PythonMember<'a>),
 }
 
@@ -317,7 +319,7 @@ impl<'a> PythonBindings<'a> {
                     _ => unknown,
                 }
             }
-            Some(Selection::Forwarded(..)) | None => unknown,
+            Some(Selection::Forwarded(..) | Selection::Dependency(_)) | None => unknown,
         }
     }
 
@@ -405,6 +407,16 @@ impl<'a> PythonBindings<'a> {
             };
             if let Some(kind) = kind {
                 proof.target = Some(Selection::Constructor(kind));
+                proof.established = true;
+                return proof;
+            }
+            if let ("fastapi", Some(member @ ("Depends" | "Security"))) = (
+                module,
+                ["Depends", "Security"]
+                    .into_iter()
+                    .find(|member| name.as_str() == *member),
+            ) {
+                proof.target = Some(Selection::Dependency(member));
                 proof.established = true;
                 return proof;
             }
@@ -532,6 +544,22 @@ impl<'a> PythonBindings<'a> {
             }
             module == child
         })
+    }
+
+    /// Whether `callee` is import-proven `fastapi.Depends` or `fastapi.Security`: the exact
+    /// member of the native module, through one static import binding, never a repository's
+    /// own `fastapi`. Records no import refusal.
+    pub(crate) fn fastapi_dependency(
+        &self,
+        file: &'a ParsedFile,
+        callee: Node<'a>,
+    ) -> Option<&'static str> {
+        let context = SetupContext::default();
+        let path = self.trace_import_root(file, callee, &context, 24, false)?;
+        match self.prove_import(file, &path, 24).selection() {
+            Some(Selection::Dependency(member)) => Some(member),
+            _ => None,
+        }
     }
 
     pub(super) fn direct_callee(
