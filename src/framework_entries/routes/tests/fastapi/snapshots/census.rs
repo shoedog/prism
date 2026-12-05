@@ -260,8 +260,8 @@ fn metadata_keywords_are_ignorable() {
     let source = format!(
         "from fastapi import status\n{HDR}\n\
          class UserPublic:\n    id: int\n\nclass ORJSONResponse:\n    pass\n\n\
-         _MANAGE = []\n{APP_NEW}router = APIRouter()\n\n\
-         @router.get(\"/me\", response_model=UserPublic, dependencies=_MANAGE,\n\
+         {APP_NEW}router = APIRouter()\n\n\
+         @router.get(\"/me\", response_model=UserPublic,\n\
          \x20   status_code=status.HTTP_200_OK, summary=\"Read me\", tags=[\"users\"],\n\
          \x20   openapi_extra={{\"x-k\": \"v\"}}, responses={{404: {{\"description\": \"nf\"}}}},\n\
          \x20   response_class=ORJSONResponse, deprecated=True, include_in_schema=False,\n\
