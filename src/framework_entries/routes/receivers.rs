@@ -785,20 +785,25 @@ impl<'a> PythonBindings<'a> {
                 && node
                     .child_by_field_name("left")
                     .is_some_and(|left| file.node_text(&left) == file.node_text(&object))
-                && node
-                    .child_by_field_name("right")
-                    .filter(|rhs| rhs.kind() == "call")
-                    .is_some_and(|rhs| {
-                        let callee = rhs.child_by_field_name("function");
-                        callee.is_some_and(|callee| {
+                && node.child_by_field_name("right").is_some_and(|right| {
+                    let allocation = ungroup(right);
+                    let proven = right.kind() == "call"
+                        && right.child_by_field_name("function").is_some_and(|callee| {
                             matches!(
                                 self.value_at(&file.path, callee, context),
                                 PythonValue::Constructor(
                                     PythonKind::FlaskApp | PythonKind::Blueprint
                                 )
-                            ) || self.refused_constructor(file, callee, rhs, context)
-                        })
-                    })
+                            )
+                        });
+                    proven
+                        || (allocation.kind() == "call"
+                            && allocation
+                                .child_by_field_name("function")
+                                .is_some_and(|callee| {
+                                    self.refused_constructor(file, callee, allocation, context)
+                                }))
+                })
         })
     }
 

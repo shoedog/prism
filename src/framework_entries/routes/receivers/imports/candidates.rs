@@ -63,7 +63,11 @@ impl<'a> PythonBindings<'a> {
                             file.node_text(&condition).trim(),
                             "TYPE_CHECKING" | "typing.TYPE_CHECKING"
                         )
-                    });
+                    })
+                && node.child_by_field_name("consequence").is_some_and(|arm| {
+                    arm.start_byte() <= path.statement.start_byte()
+                        && path.statement.end_byte() <= arm.end_byte()
+                });
             if guard {
                 return false;
             }
