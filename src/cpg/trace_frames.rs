@@ -3,13 +3,15 @@
 //! `(node, call-frame stack)` keyed with whether the depth is zero (the depth-0 CFG gate), a
 //! revision replaces its key's only for a strictly lower depth, and the revisions the walk keeps
 //! are projected at the end onto the node-keyed `parents`/`frontier`. The walk admits everything
-//! the node-keyed walk admits (a frame never vetoes a hop), so it reaches every line that walk
+//! the node-keyed walk admits (a frame never vetoes a hop), so it visits every node that walk
 //! reaches; stack, depth and key only stop one arrival from hiding another. The projection
 //! claims a visit only through its predecessor node's claimant, so a node reached only through
 //! a revision the claimed chain does not contain (for instance a hop the depth-0 CFG gate
 //! prunes, taken again after a descent and a return) is not projected: it is `dropped`, with the
-//! nodes reachable only through it, and `taint-walk-frames dropped=<n>` counts those
-//! (root, node) pairs on stderr.
+//! nodes reachable only through it, and `taint-walk-frames dropped=<n>` counts those nodes of
+//! the root on stderr. Such a root publishes nothing of this walk (`finish` returns `true`,
+//! stderr adds ` fallback=node-keyed`) and the caller walks it node-keyed, so the arm never
+//! reaches less than main; a root with nothing dropped keeps its framed output.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
@@ -365,8 +367,20 @@ impl WalkState for FramedState {
         trace: &mut Trace,
         root: NodeIndex,
         ledger: Option<CrossingLedger<'_>>,
-    ) {
+    ) -> bool {
         let projection = project(root, &run.visits);
+        let fallback = projection.dropped > 0;
+        // A diagnostic only: it has no bearing on the walk, including when stderr is closed.
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "taint-walk-frames dropped={}{}",
+            projection.dropped,
+            if fallback { " fallback=node-keyed" } else { "" }
+        );
+        if fallback {
+            // Nothing of this walk is published: the caller walks the root node-keyed.
+            return true;
+        }
         trace
             .frontier_by_root
             .entry(root)
@@ -404,11 +418,6 @@ impl WalkState for FramedState {
                 );
             }
         }
-        // A diagnostic only: it has no bearing on the walk, including when stderr is closed.
-        let _ = writeln!(
-            std::io::stderr().lock(),
-            "taint-walk-frames dropped={}",
-            projection.dropped
-        );
+        false
     }
 }

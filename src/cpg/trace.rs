@@ -15,13 +15,13 @@ use super::{CodePropertyGraph, CpgEdge, CpgNode, TaintCrossingPolicy, VarAccess}
 
 pub const MAX_TAINT_DESCENT_DEPTH: usize = 2;
 
-/// Runs the walk loop of the framed or the node-keyed state (`$framed`, chosen once per walk).
+/// Runs the walk loop of the framed or the node-keyed state (`$framed`, chosen once per walk). A
+/// framed root whose projection dropped a node published nothing and is walked node-keyed.
 macro_rules! walk_root {
     ($cpg:expr, $framed:expr, $($arg:expr),+ $(,)?) => {
-        if $framed {
-            $cpg.taint_trace_from_root::<FramedState>($($arg),+)
-        } else {
-            $cpg.taint_trace_from_root::<NodeState>($($arg),+)
+        let fallback = $framed && $cpg.taint_trace_from_root::<FramedState>($($arg),+);
+        if !$framed || fallback {
+            $cpg.taint_trace_from_root::<NodeState>($($arg),+);
         }
     };
 }

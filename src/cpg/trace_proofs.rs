@@ -263,12 +263,13 @@ fn parse_real(value: Option<&str>) -> Result<RealRules, String> {
         .strip_suffix("+unknown")
         .map_or((value, false), |list| (list, true));
     let mut rules = BTreeSet::new();
-    let (mut fence, mut frames) = (false, false);
+    let (mut fence, mut frames, mut tokens) = (false, false, 0);
     for item in list
         .split(',')
         .map(str::trim)
         .filter(|item| !item.is_empty())
     {
+        tokens += 1;
         match item {
             "fence" => fence = true,
             "frames" => frames = true,
@@ -282,8 +283,9 @@ fn parse_real(value: Option<&str>) -> Result<RealRules, String> {
         }
     }
     if frames {
-        // `frames` is no rule: it switches the framed walk state on, with return flow, alone.
-        if rules != BTreeSet::from([Rule::ReturnFlow]) || unknown || fence {
+        // `frames` is no rule: it switches the framed walk state on, with return flow, alone:
+        // exactly the two tokens `return_flow` and `frames`, once each (a repeat is no pair).
+        if rules != BTreeSet::from([Rule::ReturnFlow]) || unknown || fence || tokens != 2 {
             return Err(format!(
                 "{REAL}: `frames` is accepted only as `return_flow,frames` (got `{value}`)"
             ));

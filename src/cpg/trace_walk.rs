@@ -2,7 +2,8 @@
 //! first insertion wins (main's behaviour), and the framed state of `trace_frames` (only under
 //! `PRISM_TAINT_WALK_PROOFS_REAL=return_flow,frames`). Every hook a state may override defaults to
 //! the node-keyed walk's own operation or to a no-op, so [`NodeState`] runs main's operations in
-//! main's order.
+//! main's order. The loop returns whether the root must be walked again node-keyed (`finish`,
+//! constant false for [`NodeState`]).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -73,14 +74,16 @@ pub(super) trait WalkState: Copy {
     }
     /// The expansion of `self` is over; `scratch` holds what it recorded (framed only).
     fn expanded(&self, _run: &mut Self::Run, _scratch: Trace) {}
-    /// The walk of `root` is over.
+    /// The walk of `root` is over. `true`: it published nothing and the node-keyed walk must run
+    /// for this root instead (framed only).
     fn finish(
         _run: Self::Run,
         _cpg: &CodePropertyGraph,
         _trace: &mut Trace,
         _root: NodeIndex,
         _ledger: Option<CrossingLedger<'_>>,
-    ) {
+    ) -> bool {
+        false
     }
 }
 
@@ -134,10 +137,10 @@ impl CodePropertyGraph {
         return_flow_mode: ReturnFlowMode,
         policy: Option<&TaintCrossingPolicy<'_>>,
         ledger: Option<CrossingLedger<'_>>,
-    ) {
+    ) -> bool {
         #[cfg(test)]
         if super::trace_walk_legacy_tests::legacy_walk_on() {
-            return self.taint_trace_from_root_legacy(
+            self.taint_trace_from_root_legacy(
                 trace,
                 root,
                 src_file,
@@ -153,9 +156,10 @@ impl CodePropertyGraph {
                 policy,
                 ledger,
             );
+            return false;
         }
         if !matches!(self.graph[root], CpgNode::Variable { .. }) {
-            return;
+            return false;
         }
         let mut run = S::Run::default();
         let mut seen: BTreeMap<S::Key, S> = BTreeMap::new();
@@ -366,6 +370,6 @@ impl CodePropertyGraph {
             }
             state.expanded(&mut run, scratch);
         }
-        S::finish(run, self, trace, root, ledger);
+        S::finish(run, self, trace, root, ledger)
     }
 }
