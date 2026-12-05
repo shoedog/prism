@@ -12,6 +12,8 @@
 mod observation;
 #[path = "xread_s0b_regressions.rs"]
 mod s0b_regressions;
+#[path = "xread_s1a_test.rs"]
+mod s1a;
 #[path = "xread_s1p_owner_test.rs"]
 mod s1p_owner;
 #[path = "xread_staging.rs"]

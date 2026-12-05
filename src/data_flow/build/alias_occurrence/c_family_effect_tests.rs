@@ -56,17 +56,30 @@ fn c_storage_writes_keep_their_twins() {
 }
 
 #[test]
-fn c_unsupported_forms_keep_their_twin() {
-    // X-READ: a call argument and an initialiser value are reads recorded as lvalue spans.
+fn c_initializer_reads_have_no_occurrence_or_target_twin() {
     let read = "struct S *u = o;\nint r = bar(u);\nuse(o);";
     assert_eq!(lc(read), vec![1]);
     let r = refs("a.c", &csrc(read), Language::C);
     assert!(
-        twins(&r, "u").iter().any(|(p, l)| p == "o" && *l == 5),
+        !twins(&r, "u").iter().any(|(p, l)| p == "o" && *l == 5),
         "{:?}",
         twins(&r, "u")
     );
-    // C-07: a value copy's field write is unsupported without type facts.
+    assert!(r
+        .uses
+        .values()
+        .flatten()
+        .any(|u| u.path.base == "u" && u.line == 5));
+    assert!(r
+        .defs
+        .values()
+        .flatten()
+        .any(|d| d.path.base == "u" && d.line == 4));
+}
+
+#[test]
+fn c_unsupported_forms_keep_their_twin() {
+    // C-07 remains unsupported; real storage contributions still keep twins.
     let value = "struct S v = sv;\nv.f = 3;";
     assert_eq!(lc(value), vec![1]);
 }

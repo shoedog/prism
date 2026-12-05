@@ -124,10 +124,26 @@ fn xread_s1p_all_parser_routes_preserve_legacy_multisets() {
                     };
                     assert!(got.iter().all(|c| c.dispatch == expected_dispatch));
                     let spans: Vec<_> = got.iter().map(|c| c.span.clone()).collect();
+                    let mut reconstructed = spans.clone();
+                    let mut expected =
+                        legacy(&p, owner, &lines, route == AssignmentSpanRoute::Query);
+                    if language == Language::C {
+                        reconstructed = got
+                            .iter()
+                            .filter(|c| c.disposition != "binding-write")
+                            .chain(got.removed.iter())
+                            .map(|c| c.span.clone())
+                            .collect();
+                        reconstructed.sort_by_key(|s| {
+                            (s.line, s.start_byte, s.end_byte, s.path.to_string())
+                        });
+                        expected.sort_by_key(|s| {
+                            (s.line, s.start_byte, s.end_byte, s.path.to_string())
+                        });
+                    }
                     assert_eq!(
-                        spans,
-                        legacy(&p, owner, &lines, route == AssignmentSpanRoute::Query),
-                        "{path:?} {route:?}"
+                        reconstructed, expected,
+                        "{path:?} {route:?}: emitted + removed conserve baseline"
                     );
                     assert_eq!(
                         got.iter()

@@ -87,7 +87,7 @@ def test_n_zero_stratum_uses_passing_family(tmp_path):
     assert not certified(c,empty,lane,cov)['accepted']
 
 
-def test_certify_requires_external_pin_and_rederives_geometry(tmp_path,monkeypatch):
+def test_certify_requires_external_pin_and_rederives_selected_geometry(tmp_path,monkeypatch):
     c,lane,cov,rows,item=inputs(tmp_path)
     lock=c.prepare(rows,[lane],{'test':cov},818)
     with pytest.raises(ValueError,match='lock.*sha256'):
@@ -95,7 +95,8 @@ def test_certify_requires_external_pin_and_rederives_geometry(tmp_path,monkeypat
     with pytest.raises(ValueError,match='lock.*sha256'):
         c.certify(lock,[lane],{'test':cov},lock_sha256='0'*64)
     changed=copy.deepcopy(lock)
-    changed['eligibility'][c.identity(rows[0])]['labellable']=False
+    # A gain is always selected, even when its recorded geometry is ineligible.
+    changed['eligibility'][c.identity(rows[1])]['labellable']=False
     changed=c.select(changed)
     original=c.oracle; modes=[]
     def oracle(rows,lanes,coverage,classify):

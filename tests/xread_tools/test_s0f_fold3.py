@@ -100,6 +100,8 @@ def test_explicit_identity(tmp_path,fault):
 
 def test_runner_defaults_and_identity_command(tmp_path,monkeypatch):
     import run_layers as r
+    monkeypatch.setattr(r, 'verify_observers', lambda binaries: {})  # orchestration double
+    monkeypatch.setattr(r, 'validate_run', lambda *args: None)
     calls=[]
     frame=tmp_path/'frame';r.write_new(frame,dict(lanes=[dict(lane='redis',root=str(tmp_path),forced=False,files=[dict(language='C')]),dict(lane='forced',forced=True,files=[dict(language='Cpp')])]))
     binary=tmp_path/'bin';binary.write_text('same')

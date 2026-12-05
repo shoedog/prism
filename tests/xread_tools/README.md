@@ -143,3 +143,43 @@ Worker receipts and the current handoff are under `fold2` and
 [S0C-HANDOFF.md](S0C-HANDOFF.md). Old clean fractions are compile-entry upper
 bounds; RSS is opt-level-0 only and the grammar field hashes Cargo.lock only.
 The full workspace suite remains pending before merge to main.
+
+S1a fold 1 applies owner decision 18: S1a owns 76 rows; S1m follows with the
+two exact macro rows, and the final denominator stays 249. The historical plan
+hash is retained alongside the recorded allocation amendment. Both Python and
+Rust allocation locks use the amended counts and digest. `expected_changes.json`
+assigns the same two position obligations to S1m; its historical source hashes
+remain historical evidence. S1m is not implemented or completed.
+
+The current corpus adapter uses the public Query observation with the explicit
+repository census. Rebuild base on 878bda79, candidate and the pinned survey arm
+with identical observation sources; `observer_identity.py` and the L2/L3/parity
+runners bind source/build/output identities and the executed observer receipt.
+The arm bridge is scratch-only. `observer_parity.py` compares old/new observation
+code on the exact same S1p library, across 134 L2 fixtures and all 13 corpus/parity
+lanes. It reports every differing artifact and owner file before refusing.
+See [S1A-REPORT.md](S1A-REPORT.md) for the serial controller commands, provenance,
+the seven-row alias migration and guarded completion admission. Controller fold1
+receipts now admit S1a's 76 obligations (S1m's two remain deferred); native L1 and
+consumer passes are inherited evidence, not worker executions.
+
+S1a fold2 adds capture-only base/candidate runs, a separately bound candidate trace
+companion, complete-population certification inputs, and non-control arm replay
+attributions. Historical commands 38–48 in S1A-REPORT.md captured all 13
+corpus lanes and134 fixtures. Remaining gates lock one campaign, record external
+custody, certify, distribute evidence, replay each lane, then run L2 and all eight
+L3 gates. Observer parity shares L3's family/forced/full selection;
+cpython explicitly remains full scope at 14 GB. New tooling tests/campaign remain
+unexecuted in the worker sandbox because memguard cannot read ps. Full suite
+remains pending before merge to main.
+
+S1a fold3 is certification evidence repair round **1 of 2**. Controller fold2
+receipts supply 147 equal trace parities and 1,217,789 population occurrences;
+certification refused 674 selected removals with empty labels (zero errors).
+The locked-TU oracle now supplements variable truth with positive clang token
+and type/function cursor evidence, plus AST-only override/final attributes.
+Unknown tokens and macro expansions earn no credit. Geometry stays unchanged.
+Resume the fold3 report at command49: same population/seed818, NEW external
+custody filename, mandatory exact sample/eligibility comparison against the
+fold2 custody lock, then certify. Lock/refresh/custody/check/certify need14GB;
+the controller must execute all new tests. Full suite remains pending before merge.

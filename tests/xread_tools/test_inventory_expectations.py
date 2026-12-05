@@ -87,7 +87,9 @@ def test_explicit_preservation_and_receipt_boundary():
     assert ('src/cpg/tests.rs', 'load_and_context_build_survive_deep_c_initializer') in controls
     assert all('tests/fixtures/c/cpg_stack_regression/' + name in doc['source_sha256']
                for name in ('tables.c', 'table_enc_12bit.h'))
-    golden = inventory.ROOT / 'tests/fixtures/alias_twin_receipt_diff/diff.jsonl'
+    # Original 112-row artifact remains an immutable historical control. S1a's
+    # current seven-row migration is enumerated in s1a_alias_attribution.json.
+    golden = inventory.ROOT / 'tests/fixtures/alias_twin_receipt_diff/pre-s1a.jsonl'
     assert len(golden.read_text().splitlines()) == 112
     assert hashlib.sha256(golden.read_bytes()).hexdigest() == 'cd04452e74d23f7f53450ad3f29decfbc6cd04f7bd530f191596f5cb6ce4cfde'
     assert doc['receipt_exclusion']['subtree'] == 'tests/fixtures/dfg_xread'

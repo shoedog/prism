@@ -67,7 +67,7 @@ def test_routing_population_and_rejections(tmp_path):
     assert [len(route[k]) for k in ['rows','spans','issues','anchors']] == [335,52,9,41]
     for key in ['rows','spans','issues','anchors','completed']:
         bad = json.loads(json.dumps(route))
-        if key == 'completed': bad[key] = ['S1a']
+        if key == 'completed': bad[key] = ['S7']
         else: bad[key].pop(next(iter(bad[key])))
         p = tmp_path/'bad.json'; p.write_text(json.dumps(bad))
         with pytest.raises(ValueError): load_routing(p)
@@ -79,6 +79,10 @@ def test_two_script_mixed_routing(tmp_path, monkeypatch):
     import verify_anchors as anchors
     import l2_routing
     route = json.loads((HERE/'l2_routes.json').read_text())
+    # This mock supplies main spans and changes exactly one row/issue. Product
+    # manifests may have more completed rows; do not feed those main mock bytes fixed expectations.
+    for key in ('rows', 'spans', 'issues', 'anchors'):
+        route[key] = dict.fromkeys(route[key], 'main')
     rid, aid = 'P06', 'I-C-1'
     route['completed'] = ['S1a']
     original_load = l2_routing.load_lock

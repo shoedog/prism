@@ -1,7 +1,15 @@
 use super::*;
 
 pub(super) fn lock(name: &str) -> Value {
-    let text = std::fs::read_to_string(dir().join("../../xread_tools").join(name)).unwrap();
+    // Controller preview runs the full staged gate before durable admission.
+    // Only the completion manifest is replaceable; all historical locks stay pinned.
+    let path = if name == "completed_slices.json" {
+        std::env::var_os("XREAD_STAGING_COMPLETION").map(std::path::PathBuf::from)
+    } else {
+        None
+    }
+    .unwrap_or_else(|| dir().join("../../xread_tools").join(name));
+    let text = std::fs::read_to_string(path).unwrap();
     validate_lock(name, text.as_bytes()).unwrap()
 }
 
@@ -13,7 +21,8 @@ pub(super) fn validate_allocation(doc: &Value) -> bool {
     doc["plan_sha256"] == "25cf28b5bcee33e4a06a973d9be246ef7f4b9861bcd2c2f466a201d598f7e379"
         && counts
             == [
-                ("S1a", 78),
+                ("S1a", 76),
+                ("S1m", 2),
                 ("S2", 71),
                 ("S3a", 16),
                 ("S3b", 53),
@@ -31,7 +40,8 @@ pub(super) fn validate_lock(name: &str, raw: &[u8]) -> Result<Value, String> {
     use sha2::{Digest, Sha256};
     let digest = match name {
         "slice_allocation.json" => {
-            Some("04305bc9d0554c95846b87083511e8ed6982913a5671f6d01350135ef3c90231")
+            // Decision 18: S1a 76 + S1m 2; original 249 IDs preserved.
+            Some("697b734094126bc7f0b3a03747a1dfe3bcf7f7172e5a46fd94a7e1ca5b783293")
         }
         // S1p fold 2: owner-line observation correction; see baseline provenance.
         "positions_baseline.json" => {

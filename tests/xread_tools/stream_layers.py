@@ -3,6 +3,7 @@
 All graph rows remain on disk. Ordered local digests retain byte/order identity;
 multiset merge walks retain duplicates and compare cross-owner groups separately.
 """
+from collections import defaultdict
 import hashlib
 import itertools
 import json
@@ -83,9 +84,12 @@ def indexed(db,paths,identity,certificates,certs,attributions,out,fixture,sensit
         row=db.execute('SELECT body FROM files WHERE side=? AND path=?',(side,path)).fetchone()
         require(row is not None,'omitted file/census identity');return json.loads(row[0])
     require(all(db.execute('SELECT count(*) FROM files WHERE side=?',(s,)).fetchone()[0]==db.execute('SELECT count(*) FROM files WHERE side=?',(b,)).fetchone()[0] for s in sides),'omitted file/census identity')
+    by_path = defaultdict(list)
+    for receipt in certs.values():
+        by_path[receipt['key']['path']].append(receipt)
     for (path,body) in db.execute('SELECT path,body FROM files WHERE side=? ORDER BY path',(b,)):
         fs=[json.loads(body),file(c,path),file(a,path)]
-        local=[r for r in certs.values() if r['key']['path']==path]
+        local = by_path.get(path, [])
         if certs and not local:bind_base([], [fs[0]] if fs[0]['owners'] is not None else [])
         # Scope/inventory authority was checked above on the complete disk population.
         # This call validates one file's semantic metadata, never observation admission.

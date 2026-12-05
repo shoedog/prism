@@ -73,7 +73,7 @@ def test_fold_baseline_hash(mutation):
 
 
 @pytest.mark.parametrize('key,id', [('rows','P01'),('rows','P01B'),('rows','W054B'),
-                                  ('rows','P06'),('spans','P35S'),('issues','I-JAVA-1')])
+                                  ('rows','P15'),('spans','P35S'),('issues','I-JAVA-1')])
 def test_fold_routing_rejects_unauthorized_fixed(key,id,tmp_path):
     route = json.loads((HERE/'l2_routes.json').read_text())
     route[key][id]='fixed'
@@ -86,6 +86,8 @@ def test_fold_routing_completed_owner_only(tmp_path,monkeypatch):
     original = l2_routing.load_lock
     monkeypatch.setattr(l2_routing,'load_lock',lambda name: {'completed':['S3a']} if name=='completed_slices.json' else original(name))
     route = json.loads((HERE/'l2_routes.json').read_text())
+    for key in ('rows', 'spans', 'issues', 'anchors'):
+        route[key] = dict.fromkeys(route[key], 'main')
     route['completed']=['S3a']; route['rows']['P35']='fixed'
     path=tmp_path/'route.json'; path.write_text(json.dumps(route))
     assert l2_routing.load_routing(path)['rows']['P35']=='fixed'

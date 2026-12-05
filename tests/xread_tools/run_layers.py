@@ -9,6 +9,7 @@ from compare_layers import compare, compare_write, load, read, require, encoded,
 from corpus_manifest import write_new, sha, verify_lane
 from l2_routing import load_routing
 from fixture_root import fixture_root
+from observer_identity import verify_observers, validate_run
 
 HERE=Path(__file__).resolve().parent
 
@@ -93,33 +94,46 @@ def lane_scope(folder,labels=('base','candidate','arm')):
     report the scope. Counts only: foreign edge content is not compared here (other languages are S0g parity)."""
     runs={l:read(folder/l/'run.json') if (folder/l/'run.json').exists() else {} for l in labels}
     observed={l:read(folder/l/'observer-scope.json') if (folder/l/'observer-scope.json').exists() else None for l in labels}
-    require(len({json.dumps(v,sort_keys=True) for v in observed.values()})==1,'foreign-only population differs across base/candidate/arm')
+    # Target DataFlow counts may change under the certified span intervention.
+    # Keep call counts, file admission and every foreign/cross-family count frozen.
+    def frozen(o):
+        return None if o is None else dict(o,dataflow={k:v for k,v in o['dataflow'].items() if k!='target'})
+    require(len({json.dumps(frozen(v),sort_keys=True) for v in observed.values()})==1,'foreign-only population differs across base/candidate/arm')
+    require(all(o is None or all(o[k]['cross_family']==0 for k in ('dataflow','calls','cpg_calls')) for o in observed.values()),'cross-family scope refusal')
     require(len({r.get('scope') for r in runs.values()})==1,'scope differs across base/candidate/arm')
     o=observed['base']
     return dict(scope=runs['base'].get('scope'),foreign=None if o is None else dict(files=o.get('foreign_files'),
         dataflow=o['dataflow']['foreign_only'],calls=o['cpg_calls']['foreign_only']))
 
 
+def observation_mode(lane,fixture=False,full_scope=()):
+    if fixture:return 'fixture-observe'
+    native=not lane.get('forced') and {f['language'] for f in lane.get('files',[])} in ({'C'},{'Cpp'},{'C','Cpp'},{'Java'})
+    return 'family-observe' if native and lane['lane'] not in full_scope else 'whole-observe'
+
+
 def corpus(args):
     frame=read(args.manifest);out=args.out;out.mkdir(parents=True,exist_ok=False)
     env={k:v for k,v in os.environ.items() if not k.startswith('PRISM_XREAD_SURVEY_')};env['PRISM_EDGES_BYTES']='1'
     results={};reused={};scopes={};binaries={k:Path(getattr(args,k)).resolve() for k in ('base','candidate','arm')}
+    observers=verify_observers(binaries)
+    write_new(out/'observers.json',observers)
     executables={k:dict(path=str(v),sha256=sha(v.read_bytes())) for k,v in binaries.items()}
     write_new(out/'executables.json',executables)
     for lane in frame['lanes']:
         name=lane['lane']
         if args.lane and name not in args.lane:continue
         verify_lane(lane);folder=out/name;folder.mkdir(parents=True)
-        native=not lane.get('forced') and {f['language'] for f in lane.get('files',[])} in ({'C'},{'Cpp'},{'C','Cpp'},{'Java'}) and name not in (getattr(args,'full_scope',None) or [])
-        proof=family_authority(args.manifest,name,binaries['base'],folder,env,lane['root']) if native and not getattr(args,'fixture',False) else None
+        mode=observation_mode(lane,getattr(args,'fixture',False),getattr(args,'full_scope',None) or [])
+        proof=family_authority(args.manifest,name,binaries['base'],folder,env,lane['root']) if mode=='family-observe' else None
         def run(which,label,**extra):
             dest=folder/label
-            mode='fixture-observe' if getattr(args,'fixture',False) else 'family-observe' if native else 'whole-observe'
             if proof:
                 from family_scope import verify_sources
                 verify_sources(proof,lane['root'])
             require(sha(binaries[which].read_bytes())==executables[which]['sha256'],'executable changed during run')
             execute([binaries[which],mode,'--manifest',args.manifest,'--lane',name,'--out',dest],dest,dict(env,**extra))
+            validate_run(dest,observers.get(which))
             if proof:write_new(dest/'family-scope.json',proof)
             return load(dest)
         base=run('base','base')
@@ -130,6 +144,11 @@ def corpus(args):
             write_new(folder/'candidate-reuse.json',dict(source='base',reason='identical executable sha256 and invocation inputs'))
             candidate=load(folder/'candidate')
         else:candidate=run('candidate','candidate')
+        if getattr(args,'observe_only',False):
+            require(base['identity']==candidate['identity'],'capture identity mismatch')
+            write_new(folder/'capture.json',dict(acceptance=False,mode=mode,manifest=str(Path(args.manifest).resolve()),lane=name,observers=observers))
+            results[name]=dict(ledger=[],owners=None,exact_call_parity='NOT CHECKED')
+            continue
         disabled=run('arm','disabled',PRISM_XREAD_SURVEY_FILES_DUMP=str((folder/'catalogue.json').resolve()))
         compare_write(base,disabled,disabled,dict(accepted=True,ledger=[]),[],folder/'disabled-ledger.json',fixture=getattr(args,'fixture',False))
         catalogue=read(folder/'catalogue.json')['files']
@@ -143,7 +162,9 @@ def corpus(args):
         result=compare_write(base,candidate,arm,cert,causes,folder/'ledger.json',fixture=getattr(args,'fixture',False));results[name]=result
         if not getattr(args,'fixture',False):scopes[name]=lane_scope(folder)
     require(results and (not args.lane or set(results)==set(args.lane)),'empty/unknown lanes')
-    write_new(out/'summary.json',frame_summary(frame,results,executables,reused,scopes))
+    summary=frame_summary(frame,results,executables,reused,scopes)
+    summary['acceptance']=not getattr(args,'observe_only',False)
+    write_new(out/'summary.json',summary)
 
 
 def l2(args):
@@ -162,7 +183,8 @@ def l2(args):
             lanes.append(freeze_lane(dict(lane=lang+'/'+path.stem,root=str(source.resolve()),scope='.',extensions=[path.suffix]),args.out/'blobs',grammar))
         manifest=args.out/'fixtures.lock.json';write_new(manifest,dict(schema=1,lanes=lanes))
         args.observations=args.out/'observations'
-        corpus(SimpleNamespace(manifest=manifest,base=args.base_driver,candidate=args.candidate_driver,arm=args.arm_driver,out=args.observations,lane=None,evidence=args.evidence,fixture=True))
+        corpus(SimpleNamespace(manifest=manifest,base=args.base_driver,candidate=args.candidate_driver,arm=args.arm_driver,out=args.observations,lane=None,evidence=args.evidence,fixture=True,observe_only=getattr(args,'observe_only',False)))
+    if getattr(args,'observe_only',False):return
     import verify_rows as rows
     import verify_anchors as anchors
     from compare_layers import lines
@@ -333,6 +355,7 @@ def main():
     c=sub.add_parser('corpus')
     for flag in ('manifest','base','candidate','arm','out'):c.add_argument('--'+flag,type=Path,required=True)
     c.add_argument('--lane',action='append');c.add_argument('--evidence',type=Path)
+    c.add_argument('--observe-only',action='store_true',help='base/candidate capture only; grants no acceptance')
     # Owner decision 17: named native lanes run on the whole repository (whole-observe) instead of family scope.
     c.add_argument('--full-scope',action='append',default=[])
     i=sub.add_parser('family-identity')
@@ -345,5 +368,6 @@ def main():
     l.add_argument('--out',type=Path,required=True)
     for flag in ('observations','base-driver','candidate-driver','arm-driver','evidence'):l.add_argument('--'+flag,type=Path)
     l.add_argument('--routing',type=Path,default=HERE/'l2_routes.json')
+    l.add_argument('--observe-only',action='store_true')
     a=p.parse_args();{'corpus':corpus,'family-identity':family_identity,'sensitivity':sensitivity,'l2':l2}[a.mode](a)
 if __name__=='__main__':main()

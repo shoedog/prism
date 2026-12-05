@@ -1,8 +1,10 @@
-//! Def-site dispatch and contribution custody. S1p retains every legacy emission.
+//! Def-site dispatch and contribution custody. Only the C arm settles declarations.
 mod context;
+mod declarations;
 mod legacy;
 #[cfg(test)]
 mod tests;
+mod values;
 
 use super::{ParsedFile, PathSpan};
 use crate::call_graph::c::macro_census::CMacroCensus;
@@ -55,6 +57,28 @@ pub struct AssignmentSpanContribution {
     pub macro_calls: Vec<(String, LegacyMacroStatus)>,
 }
 
+/// Emitted spans iterate as before; removed records retain their original contribution IDs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AssignmentSpanObservation {
+    pub emitted: Vec<AssignmentSpanContribution>,
+    pub removed: Vec<AssignmentSpanContribution>,
+}
+
+impl std::ops::Deref for AssignmentSpanObservation {
+    type Target = [AssignmentSpanContribution];
+    fn deref(&self) -> &Self::Target {
+        &self.emitted
+    }
+}
+
+impl IntoIterator for AssignmentSpanObservation {
+    type Item = AssignmentSpanContribution;
+    type IntoIter = std::vec::IntoIter<Self::Item>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.emitted.into_iter()
+    }
+}
+
 struct Request<'file, 'tree> {
     file: &'file ParsedFile,
     owner: Node<'tree>,
@@ -63,10 +87,7 @@ struct Request<'file, 'tree> {
     census: &'file CMacroCensus,
 }
 
-fn collect(
-    request: Request<'_, '_>,
-    observe: bool,
-) -> (Vec<PathSpan>, Vec<AssignmentSpanContribution>) {
+fn collect(request: Request<'_, '_>, observe: bool) -> (Vec<PathSpan>, AssignmentSpanObservation) {
     // Exhaustive parser-language dispatch. Later slices replace only their own arm.
     let dispatch = match request.file.language {
         Language::C => DefSiteDispatch::C,
@@ -82,7 +103,18 @@ fn collect(
         | Language::Bash
         | Language::Terraform => DefSiteDispatch::Legacy,
     };
-    legacy::collect(&request, dispatch, observe)
+    if dispatch == DefSiteDispatch::C {
+        declarations::collect(&request, observe)
+    } else {
+        let (spans, emitted) = legacy::collect(&request, dispatch, observe);
+        (
+            spans,
+            AssignmentSpanObservation {
+                emitted,
+                removed: Vec::new(),
+            },
+        )
+    }
 }
 
 impl ParsedFile {
@@ -107,7 +139,7 @@ impl ParsedFile {
 
     /// Observe the production collector with explicit parser, owner, route and census inputs.
     /// Root is the file tree node; owner is the actual DFG pass node. Ordering and duplicates
-    /// are preserved. Query/manual are distinct legacy discovery contracts, not normalized.
+    /// are preserved. Removed baseline contributions are available separately from emissions.
     #[doc(hidden)]
     pub fn observe_assignment_lvalue_spans(
         &self,
@@ -115,7 +147,7 @@ impl ParsedFile {
         lines: &BTreeSet<usize>,
         route: AssignmentSpanRoute,
         census: &CMacroCensus,
-    ) -> Vec<AssignmentSpanContribution> {
+    ) -> AssignmentSpanObservation {
         collect(
             Request {
                 file: self,

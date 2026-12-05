@@ -1,6 +1,7 @@
 """Fail-closed G3 multiset ledger. Consume directories from the same corpus_driver source."""
 import argparse
 from collections import Counter
+from functools import lru_cache
 import json
 from pathlib import Path
 from corpus_manifest import KEY, digest, write_new
@@ -85,6 +86,11 @@ def compare_write(base,candidate,arm,certificates,attributions,out,fixture=False
     write_new(out,result);return result
 
 
+@lru_cache(maxsize=1)
+def comparison_authority():
+    return authority()
+
+
 def compare(base,candidate,arm,certificates,attributions,fixture=False,*,sensitivity_control=False):
     require(sensitivity_control or not certificates.get('control_only'),'control-only evidence cannot authorize production acceptance')
     require(base['identity']==candidate['identity']==arm['identity'],'mode/frame/driver/scope mismatch')
@@ -108,7 +114,7 @@ def compare(base,candidate,arm,certificates,attributions,fixture=False,*,sensiti
     certs=unique(certificates['ledger'],lambda r:r['certificate_id'])
     if certs:
         bind_base(list(certs.values()),[f for f in base['files'] if f['owners'] is not None])
-        policy_version=authority();l1=l1_evidence()
+        policy_version=comparison_authority();l1=l1_evidence()
     # Normalize contribution metadata, retaining each duplicate via Counter.
     def span(s): return {k:s[k] for k in ('start','end','line','path')}
     expected={k:multiset(map(span,o['spans'])) for k,o in b.items()}

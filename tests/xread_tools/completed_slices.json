@@ -1,5 +1,24 @@
 {
-  "schema": 1,
-  "completed": [],
-  "description": "No semantic slices completed. S0 tooling does not transition RED rows."
+  "admission": {
+    "receipts": {
+      "affected-lib.stdout": "bdc456d65d3cead46d5a389ab4555a23854be109bf20b376c758fb03f8705bdf",
+      "alias.stdout": "bd61d76fde6a013a88303d8577bb27b4b5285f2641cf851f8b6c606fbcca1344",
+      "ast.stdout": "27fc620b09e3f8942b2cb8898146be9e65aef2caca0f117dee0eac90a5e611bf",
+      "base-red.stderr": "3ad1298e9ec3c1977ceb1af64e91ba51e02cefaf039fb798ab48577f6c2f749f",
+      "base-red.stdout": "1ee11fd5d6a4dd99c943d1917322a09c80c0e633efdd7d711c1c32b5d37e3bf0",
+      "c-prune.stdout": "e5d7f316a3a2dbaf8ed87846a0754b250abb09f3193c5112c392a29ad1c72530",
+      "candidate-completed_slices.json": "0c25ec8625f3ee2ec8e5f0c363af1757764f8b9a3a68909760362162be9812ed",
+      "lib.stdout": "bfdd57d52612673ce8d08a7cd25f481f77dfdae693d641187f493099522bfe75",
+      "owners.stdout": "c6fd0514f7ac2992eaaf7c3e77a2a8e48fb6a0fbe85c13ab5406421a6202d17a",
+      "positions-preview.stdout": "679f5a83768ebe67e43a73f29997999ac6ee8f8f5541d2b28763ac6c12aa3323",
+      "s1p-ast.stdout": "da3a270ffd49421c20e58212243dec1d0258303be6c57366f91acee26bd2fe37",
+      "s1p-lib.stdout": "148dee100e5a33dc40435201c9bc7724eee144ff4aa21b56213ab7bb2bbf0f4f"
+    },
+    "snapshot": "ce61764940ed724544a6e7266f6e8c2ad252841c9bc6fa285af20c69d01388ac"
+  },
+  "completed": [
+    "S1a"
+  ],
+  "description": "76 S1a L1 obligations admitted by native receipts; S1m and product closeout gates remain pending.",
+  "schema": 1
 }

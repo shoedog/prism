@@ -124,6 +124,8 @@ def test_independent_cross_owner_and_locality(tmp_path):
 @pytest.mark.parametrize('subset',[True,False])
 def test_transport_whole_native_forced(tmp_path,monkeypatch,reuse,subset):
     import run_layers as r
+    monkeypatch.setattr(r, 'verify_observers', lambda binaries: {})  # orchestration double
+    monkeypatch.setattr(r, 'validate_run', lambda *args: None)
     from types import SimpleNamespace
     from pathlib import Path
     from test_arm_transport import fixture
@@ -187,7 +189,11 @@ def test_mixed_l2_complete_binding(tmp_path,monkeypatch):
         file.pop('owner')
         return dict(identity=dict(scope='l2-fixture'),files=[file],edges=[],exact_calls='[]')
     monkeypatch.setattr(r,'load',load)
-    args=SimpleNamespace(routing=r.HERE/'l2_routes.json',out=tmp_path/'out',prism='arm',span_probe='probe',observations=obs,evidence=None)
+    # Main golden repeatability is a control, independent of the live product-slice routing.
+    route=json.loads((r.HERE/'l2_routes.json').read_text())
+    for key in ('rows','spans','issues','anchors'):route[key]=dict.fromkeys(route[key],'main')
+    routing=tmp_path/'main-routing.json';routing.write_text(json.dumps(route))
+    args=SimpleNamespace(routing=routing,out=tmp_path/'out',prism='arm',span_probe='probe',observations=obs,evidence=None)
     r.l2(args)
     assert len(r.read(args.out/'ledger.json')['fixtures'])==134
     assert r.read(args.out/'ledger.json')['rows']==335
@@ -223,6 +229,7 @@ def test_cpp_extensions_map_to_cpp_like_prism():
 def test_full_scope_lane_uses_whole_observe(tmp_path, monkeypatch):
     # Decision 17: a lane named by --full-scope runs whole-observe and skips family authority.
     import run_layers
+    monkeypatch.setattr(run_layers, 'verify_observers', lambda binaries: {})  # scope double
     calls = []
     monkeypatch.setattr(run_layers, 'family_authority', lambda *a, **k: calls.append('family') or None)
     seen = []
