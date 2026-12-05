@@ -307,11 +307,6 @@ fn root_visit() -> Visit {
     visit(0, None, DF, 0, 0, 0)
 }
 
-/// The number of (root, node) pairs the projection visited but did not project.
-fn dropped(p: &Projection) -> usize {
-    p.hybrid
-}
-
 fn trace_of(root: NodeIndex, p: &Projection) -> Trace {
     let mut trace = Trace::default();
     for (&child, &parent) in &p.parents {
@@ -365,7 +360,7 @@ fn a_diamond_of_two_stacks_projects_one_parent_per_node() {
     ];
     let p = project(n(0), &v);
     let t = assert_sound(&v, &p);
-    assert_eq!(dropped(&p), 0, "every claim is exact");
+    assert_eq!(p.dropped, 0, "every claim is exact");
     assert_eq!(p.parents.len(), 4, "A, B, X, Y: one parent each");
     assert_eq!(
         p.parents[&n(3)],
@@ -394,7 +389,7 @@ fn claim_prefers_fewest_crossings_then_the_shortest_witness() {
     ];
     let p = project(n(0), &v);
     assert_sound(&v, &p);
-    assert_eq!(dropped(&p), 0);
+    assert_eq!(p.dropped, 0);
     assert_eq!(
         p.parents[&n(3)],
         (n(2), DF),
@@ -420,7 +415,7 @@ fn a_forced_claim_is_dropped_with_everything_reachable_only_through_it() {
     ];
     let p = project(n(0), &v);
     let t = assert_sound(&v, &p);
-    assert_eq!(dropped(&p), 2, "Y would be a forced claim; Z hangs off Y");
+    assert_eq!(p.dropped, 2, "Y would be a forced claim; Z hangs off Y");
     for node in [4, 5] {
         assert!(!p.parents.contains_key(&n(node)), "{node} has no parent");
         assert!(!p.order.contains(&n(node)), "{node} is not in the order");
@@ -456,7 +451,7 @@ fn a_later_arrival_whose_successor_the_depth_zero_gate_pruned_is_not_projected()
         !p.order.contains(&n(5)) && !p.parents.contains_key(&n(5)),
         "C"
     );
-    assert_eq!(dropped(&p), 2, "B, and C reachable only through B");
+    assert_eq!(p.dropped, 2, "B, and C reachable only through B");
     assert_eq!(
         chain_of(&t, n(0), n(1)),
         vec![(n(1), DF)],
@@ -477,7 +472,7 @@ fn claims_that_hang_off_a_non_claimant_visit_are_all_dropped() {
     ];
     let p = project(n(0), &v);
     assert_sound(&v, &p);
-    assert_eq!(dropped(&p), 3);
+    assert_eq!(p.dropped, 3);
     assert_eq!(p.order, vec![n(1)], "only A is projected");
 }
 
@@ -499,7 +494,7 @@ fn a_node_reached_again_through_its_descendant_never_closes_a_cycle() {
     );
     assert_eq!(p.parents[&n(2)], (n(1), DF));
     assert!(!p.parents.contains_key(&n(3)), "D hangs off the second A");
-    assert_eq!(dropped(&p), 1);
+    assert_eq!(p.dropped, 1);
     assert_eq!(chain_of(&t, n(0), n(2)), vec![(n(1), DF), (n(2), DF)]);
 }
 
@@ -515,8 +510,7 @@ fn a_superseded_predecessor_is_not_spliced_into_a_rederived_child() {
     let p = project(n(0), &v);
     let t = assert_sound(&v, &p);
     assert_eq!(
-        dropped(&p),
-        0,
+        p.dropped, 0,
         "the re-derived child claims through its own predecessor"
     );
     assert_eq!(
@@ -529,7 +523,7 @@ fn a_superseded_predecessor_is_not_spliced_into_a_rederived_child() {
     v.pop();
     let p = project(n(0), &v);
     assert_sound(&v, &p);
-    assert_eq!(dropped(&p), 1);
+    assert_eq!(p.dropped, 1);
     assert_eq!(p.parents[&n(1)], (n(0), DF));
     assert!(!p.parents.contains_key(&n(2)));
 }
@@ -544,7 +538,7 @@ fn distinct_occurrences_on_one_line_stay_distinct_nodes() {
     ];
     let p = project(n(0), &v);
     let t = assert_sound(&v, &p);
-    assert_eq!(dropped(&p), 0);
+    assert_eq!(p.dropped, 0);
     assert_eq!(p.parents.len(), 3, "both occurrences are claimed");
     assert_eq!(
         chain_of(&t, n(0), n(3)),
@@ -568,7 +562,7 @@ fn a_node_hanging_off_a_costlier_revision_is_dropped_not_spliced() {
     ];
     let p = project(n(0), &v);
     let t = assert_sound(&v, &p);
-    assert_eq!(dropped(&p), 1);
+    assert_eq!(p.dropped, 1);
     assert!(!p.parents.contains_key(&n(5)), "C is not projected");
     let chain = chain_of(&t, n(0), n(2));
     let crossings = chain.iter().filter(|(_, r)| matches!(*r, CD | RF)).count();

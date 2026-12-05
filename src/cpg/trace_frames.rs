@@ -4,7 +4,12 @@
 //! revision replaces its key's only for a strictly lower depth, and the revisions the walk keeps
 //! are projected at the end onto the node-keyed `parents`/`frontier`. The walk admits everything
 //! the node-keyed walk admits (a frame never vetoes a hop), so it reaches every line that walk
-//! reaches; stack, depth and key only stop one arrival from hiding another.
+//! reaches; stack, depth and key only stop one arrival from hiding another. The projection
+//! claims a visit only through its predecessor node's claimant, so a node reached only through
+//! a revision the claimed chain does not contain (for instance a hop the depth-0 CFG gate
+//! prunes, taken again after a descent and a return) is not projected: it is `dropped`, with the
+//! nodes reachable only through it, and `taint-walk-frames dropped=<n>` counts those
+//! (root, node) pairs on stderr.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
@@ -151,14 +156,17 @@ pub(super) struct Visit {
 pub(super) struct Projection {
     pub parents: BTreeMap<NodeIndex, (NodeIndex, Relation)>,
     pub order: Vec<NodeIndex>, // claim order: a parent precedes its child
-    pub hybrid: usize,
+    pub dropped: usize,
 }
 
 /// Claims one visit per node, `visits[0]` being the root's. A visit is claimed exactly when its
 /// predecessor visit is its predecessor node's claimant (best rank first: fewest crossings, then
-/// the shortest witness, then place, then position), so a chain is the recorded route. When no
-/// exact claim is left, the best remaining visit whose predecessor NODE is claimed joins that
-/// node's claimant chain (`hybrid`); each such chain is acyclic and ends at the root.
+/// the shortest witness, then place, then position), so a chain is the recorded route. A node
+/// whose every visit hangs off a visit that is not its predecessor node's claimant is not
+/// projected (`dropped`, with every node reachable only through it): the hop that reached it
+/// was admitted by a revision the claimed chain does not contain, so the claimed chain plus
+/// that hop is not a route of the walk (for instance a hop the depth-0 CFG gate prunes, taken
+/// again after a descent and a return).
 pub(super) fn project(root: NodeIndex, visits: &[Visit]) -> Projection {
     type Rank<'a> = Reverse<(usize, usize, &'a (String, usize, usize), usize)>;
     fn rank(visits: &[Visit], i: usize) -> Rank<'_> {
@@ -178,17 +186,15 @@ pub(super) fn project(root: NodeIndex, visits: &[Visit]) -> Projection {
         None
     }
     let mut kids: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    let mut by_pred_node: BTreeMap<NodeIndex, Vec<usize>> = BTreeMap::new();
     for (i, v) in visits.iter().enumerate() {
         if let Some(p) = v.pred {
             kids.entry(p).or_default().push(i);
-            by_pred_node.entry(visits[p].node).or_default().push(i);
         }
     }
-    let (mut exact, mut loose) = (BinaryHeap::new(), BinaryHeap::new());
+    let mut heap = BinaryHeap::new();
     let (mut claimed, mut out) = (BTreeSet::new(), Projection::default());
-    let mut next = Some((0, false));
-    while let Some((i, forced)) = next {
+    let mut next = Some(0);
+    while let Some(i) = next {
         let node = visits[i].node;
         claimed.insert(node);
         if let Some(pred) = visits[i].pred {
@@ -196,19 +202,11 @@ pub(super) fn project(root: NodeIndex, visits: &[Visit]) -> Projection {
                 .insert(node, (visits[pred].node, visits[i].relation));
             out.order.push(node);
         }
-        out.hybrid += usize::from(forced);
-        let queue = |ids: Option<&Vec<usize>>| {
-            ids.into_iter()
-                .flatten()
-                .map(|&w| rank(visits, w))
-                .collect::<Vec<_>>()
-        };
-        loose.extend(queue(by_pred_node.get(&node)));
-        exact.extend(queue(kids.get(&i)));
-        next = pop(&mut exact, visits, &claimed)
-            .map(|i| (i, false))
-            .or_else(|| pop(&mut loose, visits, &claimed).map(|i| (i, true)));
+        heap.extend(kids.get(&i).into_iter().flatten().map(|&w| rank(visits, w)));
+        next = pop(&mut heap, visits, &claimed);
     }
+    let visited: BTreeSet<_> = visits.iter().map(|v| v.node).collect();
+    out.dropped = visited.len() - claimed.len();
     debug_assert_eq!(visits[0].node, root);
     out
 }
@@ -409,8 +407,8 @@ impl WalkState for FramedState {
         // A diagnostic only: it has no bearing on the walk, including when stderr is closed.
         let _ = writeln!(
             std::io::stderr().lock(),
-            "taint-walk-frames hybrid={}",
-            projection.hybrid
+            "taint-walk-frames dropped={}",
+            projection.dropped
         );
     }
 }
