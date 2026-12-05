@@ -58,9 +58,9 @@ re-scoped the lane to recall only. The recall audit (C3) then gave:
 
 | Family | Valid | Addressable | L(b) | Projected | Frames | Result |
 |---|---|---|---|---|---:|---|
-| Python | 58 of 58 | 56 | 0.841 | 661 | 787 | admitted |
-| JS/TS/TSX | 57 of 57 | 49 of 60 (needs 50) | 0.701 | 98 (needs 100) | 141 | deferred, one owner short |
-| Go | 53 of 60 (needs 57) | | | | 182 | deferred |
+| Python | 58 of 60 | 56 | 0.841 | 661 | 787 | admitted |
+| JS/TS/TSX | 57 of 60 (needs 57, met exactly) | 49 of 60 (needs 50) | 0.701 | 98 (needs 100) | 141 | deferred, one owner short |
+| Go | 53 of 60 (needs 57) | 47 of 60 | 0.664 | 120 | 182 | deferred, fails validity only |
 
 The admission report for the activation slice (`I2: ADMITTED`):
 
@@ -123,7 +123,7 @@ Measured on head dd7eadd2a against base 3ed4d382a, not on the merged head 901667
   runs had one failure of the known flaky test (#1023; the base fails it in 1 of 5 runs).
 - Red receipt: 103 of 230 matrix rows fail on the parent.
 - Tier-A matrix-only: 178 ok. The `ast` umbrella: 629 passed at 1 and at 4 threads. `element_recall` library: 34.
-- Footprint at dd7eadd2a: 3227.9 / 16.3 / 2001.0 MiB.
+- Footprint at dd7eadd2a (MiB, loaded/unloaded): prime 3227.9/27.4, guarded 2892.3/16.3, control 2986.3/2001.0 (LEDGER, 2026-12-03).
 - Corrections made on the way: DESIGN said cache 189 and CLAUDE.md said v194 (both corrected); the `dfg-stats` key
   order was first sorted in error and fixed in b2af64ea8. File sizes: `build.rs` 1940.5 to 1944.5 weighted lines,
   `reaching.rs` 992.5 to 996.5.
