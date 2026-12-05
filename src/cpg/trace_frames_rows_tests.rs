@@ -1,13 +1,15 @@
 //! The framed walk over every row of the taint parity matrix: it reaches everything the node-keyed
-//! walk reaches except what the frame rule refuses (a root that loses a node holds a
-//! `return_not_entered_site` cut) and every witness chain it publishes is a valid walk path
+//! walk reaches except a line cut by a return to a call site the walk did not enter, directly or
+//! downstream of one (the node-keyed chain to a lost node passes a `return_not_entered_site` cut
+//! of the root), and every witness chain it publishes is a valid walk path
 //! (acyclic, every hop a `taint_neighbors` edge, within the crossing budget, first hop through the
 //! depth-0 CFG gate). The edge oracle is the walk's own neighbour function.
 
 use std::path::Path;
 use std::sync::Arc;
 
-use super::trace_frames_tests::{check_chain, framed_proofs};
+use super::trace_frames::chain_of;
+use super::trace_frames_tests::{check_chain, check_returns_enter_their_site, framed_proofs};
 use super::trace_proofs::with_walk_proofs;
 use super::{CpgNode, ReturnFlowMode, SameLineOrderView, Trace};
 use crate::navigation::{NavigationIndex, NavigationSession};
@@ -62,11 +64,19 @@ fn framed_walk_loses_only_to_frame_cuts_with_valid_chains_on_every_parity_row() 
         for (root, reached) in &base.frontier_by_root {
             let got = &framed.frontier_by_root[root];
             for node in reached {
+                if got.contains(node) {
+                    continue;
+                }
+                // Lost: the node-keyed route to it must pass a cut the frame rule published.
+                let route: Vec<_> = chain_of(&base, *root, *node)
+                    .into_iter()
+                    .map(|(n, _)| n)
+                    .collect();
                 assert!(
-                    got.contains(node)
-                        || framed.cuts.iter().any(|cut| (cut.root, cut.reason)
-                            == (*root, super::LossReason::ReturnNotEnteredSite)),
-                    "{id}: framed walk lost {node:?} from {root:?} with no frame cut"
+                    framed.cuts.iter().any(|cut| cut.root == *root
+                        && cut.reason == super::LossReason::ReturnNotEnteredSite
+                        && route.contains(&cut.to)),
+                    "{id}: framed walk lost {node:?} from {root:?} to no return-site cut on its route"
                 );
             }
         }
@@ -74,6 +84,19 @@ fn framed_walk_loses_only_to_frame_cuts_with_valid_chains_on_every_parity_row() 
             for &node in reached {
                 if let Err(why) = check_chain(cpg, &framed, view, root, node) {
                     panic!("{id}: root {root:?} node {node:?}: {why}");
+                }
+                // A fallback root publishes the node-keyed walk (validated above as a walk path);
+                // every other root's returns go to the call site its descent entered.
+                let fallback = framed
+                    .parents_by_root
+                    .iter()
+                    .filter(|((r, _), _)| *r == root)
+                    .eq(base.parents_by_root.iter().filter(|((r, _), _)| *r == root));
+                if !fallback {
+                    if let Err(why) = check_returns_enter_their_site(cpg, &framed, view, root, node)
+                    {
+                        panic!("{id}: root {root:?} node {node:?}: {why}");
+                    }
                 }
             }
         }

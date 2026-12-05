@@ -14,6 +14,7 @@ use super::trace_frames::{
     chain_of, frame_for_descent, project, Frame, FramedState, Projection, Stacks, Visit,
 };
 use super::trace_proofs::{with_walk_proofs, Rule, WalkProofs};
+use super::walk_proofs::{prove_return_flow, Verdict};
 use super::{
     CodePropertyGraph, CpgNode, FlowConfidence, FlowDoubt, ReturnFlowMode, SameLineOrderView,
     Trace, VarAccess,
@@ -65,6 +66,66 @@ impl Case {
     pub(super) fn use_(&self, source: &str, text: &str, plus: usize) -> NodeIndex {
         occurrence(&self.cpg, source.find(text).unwrap() + plus, VarAccess::Use)
     }
+}
+
+/// The frame rule on a published chain: every return on the chain whose certificate names the
+/// callee of the stack's top frame goes to the call site that frame entered. A descent with no
+/// frame, or a return with no certificate or into another callee, resets the stack (the walk's own
+/// `UNKNOWN` base), after which nothing is checked. Use it on a NON-fallback root; a fallback
+/// root publishes the node-keyed walk and is validated by `check_chain` alone.
+pub(super) fn check_returns_enter_their_site(
+    cpg: &CodePropertyGraph,
+    trace: &Trace,
+    view: Option<&dyn SameLineOrderView>,
+    root: NodeIndex,
+    node: NodeIndex,
+) -> Result<(), String> {
+    type Entered = ((usize, usize), (String, String, usize));
+    let (mut prev, mut stack, mut known): (NodeIndex, Vec<Entered>, bool) = (root, vec![], true);
+    for (cur, rel) in chain_of(trace, root, node) {
+        match rel {
+            CD => {
+                let label = cpg
+                    .taint_neighbors(prev, ReturnFlowMode::On)
+                    .into_iter()
+                    .find(|&(next, r, _, shortcut)| next == cur && !shortcut && r != RF)
+                    .and_then(|(_, _, label, _)| label);
+                match view.and_then(|_| frame_for_descent(cpg, view, (prev, cur, label))) {
+                    Some(frame) if known => stack.push((
+                        (frame.site.start_byte, frame.site.end_byte),
+                        (
+                            frame.callee.file.clone(),
+                            frame.callee.name.clone(),
+                            frame.callee.start_line,
+                        ),
+                    )),
+                    _ => known = false,
+                }
+            }
+            RF if known => {
+                let cert = view.and_then(|v| match prove_return_flow(cpg, v, prev, cur) {
+                    Verdict::Proved(cert) => Some(cert),
+                    _ => None,
+                });
+                match (cert, stack.last()) {
+                    (Some(cert), Some((site, callee))) if *callee == cert.target => {
+                        if *site != cert.site {
+                            return Err(format!(
+                                "{prev:?} -> {cur:?}: returns to {:?}, the descent entered {site:?}",
+                                cert.site
+                            ));
+                        }
+                        stack.pop();
+                    }
+                    (Some(_), None) => {}
+                    _ => known = false,
+                }
+            }
+            _ => {}
+        }
+        prev = cur;
+    }
+    Ok(())
 }
 
 /// Checks the witness chain of `node` under `root` hop by hop against the walk's own neighbour
@@ -783,32 +844,70 @@ fn deeper_first_route_does_not_block_cheaper_route() {
     assert!(framed.frontier_by_root[&t].contains(&sink));
 }
 
-/// Two calls of one callee at equal cost: each result is reachable only through its own call, and
-/// the single-parent projection publishes one of them (the one whose route leads further, here the
-/// second, which feeds the sink). The other is a `frame_lost` node, refused by a published cut,
-/// and the root is not walked node-keyed (a `first`-feeding sink would be lost: open problem).
+/// Two calls of one callee at equal cost, both entered by the walk: no reached line may be lost, so
+/// both results stay reached (the original meaning of this test, f40546a89; the controller ruling).
 #[test]
-fn equal_budget_return_sites_publish_one_route_and_cut_the_other() {
+fn equal_budget_return_sites_both_stay_admitted() {
     let a = include_str!("../../tests/taint_parity/a1-js-equal-budget-return-sites/a.js");
     let case = Case::js(&[("a", a)]);
     let t = case.def(a, "t = acquire()", 0);
-    let framed = case.walk(true, true, &[t]);
-    let order = AstOrderView::new(&case.cpg, &case.files);
-    for &node in &framed.frontier_by_root[&t] {
-        check_chain(&case.cpg, &framed, Some(&order), t, node).unwrap();
+    let (_, framed) = gains_only(&case, t, true);
+    for name in ["first = id(", "second = id("] {
+        let def = case.def(a, name, 0);
+        assert!(
+            framed.frontier_by_root[&t].contains(&def),
+            "{name}: a mismatching return is admitted"
+        );
     }
-    let (first, second) = (
-        case.def(a, "first = id(", 0),
-        case.def(a, "second = id(", 0),
-    );
-    assert!(framed.frontier_by_root[&t].contains(&second));
     assert!(framed.frontier_by_root[&t].contains(&case.use_(a, "exec(second)", 5)));
-    assert!(!framed.frontier_by_root[&t].contains(&first));
-    assert!(framed
-        .cuts
-        .iter()
-        .any(|cut| (cut.root, cut.to, cut.reason)
-            == (t, first, super::LossReason::ReturnNotEnteredSite)));
+}
+
+/// The sink is fed ONLY by the second call's result (the `a1-js-equal-budget-return-sites` fixture):
+/// it stays reached, and so does every line the node-keyed walk reaches (both calls were entered,
+/// so the projection may lose none), with no frame cut at the root.
+#[test]
+fn a_diamond_whose_sink_is_fed_only_by_the_second_call_stays_reached() {
+    let a = include_str!("../../tests/taint_parity/a1-js-equal-budget-return-sites/a.js");
+    let case = Case::js(&[("a", a)]);
+    let t = case.def(a, "t = acquire()", 0);
+    let sink = case.use_(a, "exec(second)", 5);
+    let (base, framed) = gains_only(&case, t, true);
+    assert!(framed.frontier_by_root[&t].contains(&sink));
+    assert_no_reached_line_lost(&base, &framed, t);
+}
+
+/// The mirror: the sink is fed only by the FIRST call's result. The single-parent projection must
+/// not prefer one equal-cost arrival over the other and lose the line it did not prefer.
+#[test]
+fn a_diamond_whose_sink_is_fed_only_by_the_first_call_stays_reached() {
+    let a = include_str!("../../tests/taint_parity/a1-js-equal-budget-return-sites/a.js")
+        .replace("exec(second); // @SINK", "exec(first); // @SINK");
+    let case = Case::js(&[("a", a.as_str())]);
+    let t = case.def(&a, "t = acquire()", 0);
+    let sink = case.use_(&a, "exec(first)", 5);
+    let (base, framed) = gains_only(&case, t, true);
+    assert!(base.frontier_by_root[&t].contains(&sink), "precondition");
+    assert!(framed.frontier_by_root[&t].contains(&sink));
+    assert_no_reached_line_lost(&base, &framed, t);
+}
+
+/// The ruling: every node the node-keyed walk reaches from `root` is published, and no
+/// `return_not_entered_site` cut names a node of the frontier.
+fn assert_no_reached_line_lost(base: &Trace, framed: &Trace, root: NodeIndex) {
+    for node in &base.frontier_by_root[&root] {
+        assert!(
+            framed.frontier_by_root[&root].contains(node),
+            "the framed walk lost {node:?}"
+        );
+    }
+    assert!(
+        !framed
+            .cuts
+            .iter()
+            .any(|cut| cut.root == root && framed.frontier_by_root[&root].contains(&cut.to)),
+        "a cut names a reached node: {:?}",
+        framed.cuts
+    );
 }
 
 #[test]

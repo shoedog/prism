@@ -10,7 +10,7 @@ use petgraph::graph::NodeIndex;
 
 use super::trace::MAX_TAINT_DESCENT_DEPTH;
 use super::trace_frames::FramedState;
-use super::trace_frames_tests::{check_chain, framed_proofs, Case};
+use super::trace_frames_tests::{check_chain, check_returns_enter_their_site, framed_proofs, Case};
 use super::trace_proofs::with_walk_proofs;
 use super::trace_walk::NodeState;
 use super::walk_proofs::ProofCache;
@@ -526,6 +526,67 @@ fn a_fallback_root_prints_it_and_logs_the_node_keyed_ledger() {
     );
     assert!(!plain.is_empty(), "the ledger is on");
     assert_eq!(sorted(framed), sorted(plain), "nothing of the framed walk");
+}
+
+/// The ruling "no reached line may be lost by the projection": the equal-cost diamond (two calls of
+/// one callee, both entered, one result each) is a root whose single-parent projection cannot give
+/// every reached node a witness consistent with its frames. It takes the node-keyed fallback: no
+/// `return_not_entered_site` cut is recorded at it, it publishes exactly the node-keyed output, and
+/// the frames line says `fallback=node-keyed` (the existing line grammar; `frame_lost` is not the
+/// signal, the node-keyed fallback is).
+#[test]
+fn a_root_the_projection_cannot_witness_takes_the_node_keyed_fallback() {
+    let case = Case::js(&[("a", TWO_SITES)]);
+    let t = case.def(TWO_SITES, "t = acquire()", 0);
+    let (base, framed) = (case.walk(false, true, &[t]), case.walk(true, true, &[t]));
+    assert!(
+        !framed
+            .cuts
+            .iter()
+            .any(|cut| cut.root == t && cut.reason == super::LossReason::ReturnNotEnteredSite),
+        "no cut at a fallback root: {:?}",
+        framed.cuts
+    );
+    assert_eq!(
+        published(&framed),
+        published(&base),
+        "a fallback root publishes exactly the node-keyed output"
+    );
+    let (_, diag) = ledger("two_sites", true, true);
+    assert_eq!(diag.len(), 1, "{diag:?}");
+    assert!(
+        diag[0].starts_with("taint-walk-frames dropped=")
+            && diag[0].ends_with(" fallback=node-keyed"),
+        "{diag:?}"
+    );
+}
+
+/// The frame rule's validator on the framed walks of the cases above: a fallback root is validated as
+/// node-keyed (`check_chain`), every other root's returns go to the entered call site.
+#[test]
+fn every_return_on_a_non_fallback_chain_goes_to_its_entered_site() {
+    for (source, root_text, exec) in [
+        (W03, "t=acquire()", Some("exec(e)")),
+        (TWO_SITES, "t = acquire()", Some("exec(second)")),
+        (ID_ONCE, "t = acquire()", Some("exec(r)")),
+        (FALLBACK, "t = acquire()", None),
+    ] {
+        let case = Case::js(&[("a", source)]);
+        let t = case.def(source, root_text, 0);
+        let (base, framed) = (case.walk(false, true, &[t]), case.walk(true, true, &[t]));
+        let view = AstOrderView::new(&case.cpg, &case.files);
+        let fallback = published(&framed) == published(&base);
+        if let Some(exec) = exec {
+            let sink = case.use_(source, exec, 5);
+            assert!(framed.frontier_by_root[&t].contains(&sink), "{exec}");
+        }
+        for &node in &framed.frontier_by_root[&t] {
+            check_chain(&case.cpg, &framed, Some(&view), t, node).unwrap();
+            if !fallback {
+                check_returns_enter_their_site(&case.cpg, &framed, Some(&view), t, node).unwrap();
+            }
+        }
+    }
 }
 
 #[test]
