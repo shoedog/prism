@@ -427,7 +427,7 @@ fn formal_receiver_keeps_the_written_declaration() {
         ),
     ];
     for (tail, site, family, raw, method) in cases {
-        let source = format!("def h(): pass\ndef setup(app):\n{tail}");
+        let source = format!("import fastapi\ndef h(): pass\ndef setup(app):\n{tail}");
         let source = if tail.contains("def h") {
             source.replacen("def h(): pass\n", "", 1)
         } else {
@@ -468,7 +468,7 @@ fn guard_text_keeps_every_condition_of_the_arm() {
     let guards: Vec<_> = got.facts.iter().map(|f| f.setup_guard.as_deref()).collect();
     assert_eq!(
         guards,
-        [Some("a and b"), Some("d"), Some("not (c)"), Some("g")]
+        [Some("(a) and (b)"), Some("d"), Some("not (c)"), Some("g")]
     );
     let last = &got.facts[3];
     assert!(last
@@ -501,4 +501,72 @@ fn empty_methods_with_a_generator_is_retained_not_refused() {
             .contains(&("registration", "unsupported_registration".to_owned()));
         assert_eq!(has, refused, "{source}: unsupported_registration");
     }
+}
+
+const FORMAL: &str = "def test_x(app):\n @app.get('/x')\n def h(): pass\n";
+
+fn assert_formal_fact(label: &str, got: &Collected) {
+    assert_eq!(got.facts.len(), 1, "{label}: one retained fact");
+    let fact = &got.facts[0];
+    for want in [
+        ("receiver", "receiver_unproven"),
+        ("setup", "setup_activation_unproven"),
+    ] {
+        assert!(
+            fact.reasons.iter().any(|r| (r.0, r.1.as_str()) == want),
+            "{label}: {want:?} in {:?}",
+            fact.reasons
+        );
+    }
+}
+
+#[test]
+fn formal_without_fastapi_import_yields_nothing() {
+    let got = run(&[("t.py", FORMAL)]);
+    assert_eq!(got.facts.len(), 0, "pytest-style formal, no import");
+    assert_counts("pytest-style formal", &got, (0, 0, 0));
+}
+
+#[test]
+fn formal_with_each_accepted_fastapi_import_is_kept() {
+    for import in [
+        "import fastapi",
+        "import fastapi.routing",
+        "import fastapi as fa",
+        "from fastapi import FastAPI",
+        "from fastapi.routing import APIRouter",
+    ] {
+        let source = format!("{import}\n{FORMAL}");
+        let got = run(&[("t.py", source.as_str())]);
+        assert_formal_fact(import, &got);
+    }
+}
+
+#[test]
+fn formal_with_non_fastapi_imports_yields_nothing() {
+    for import in [
+        "import fastapi_utils",
+        "from fastapi_utils import x",
+        "from .fastapi import x",
+    ] {
+        let source = format!("{import}\n{FORMAL}");
+        let got = run(&[("t.py", source.as_str())]);
+        assert_eq!(got.facts.len(), 0, "{import}: no fact");
+    }
+}
+
+#[test]
+fn formal_with_a_repository_own_fastapi_module_yields_nothing() {
+    let source = format!("from fastapi import x\n{FORMAL}");
+    let got = run(&[("fastapi.py", "x = 1\n"), ("t.py", source.as_str())]);
+    assert_eq!(got.facts.len(), 0, "own fastapi.py shadows the package");
+}
+
+#[test]
+fn nested_guard_conjuncts_are_parenthesized() {
+    let tail = "if a or b:\n if c:\n  app.add_api_route('/n',h)\n";
+    let source = app(tail);
+    let got = run(&[("app.py", source.as_str())]);
+    let guards: Vec<_> = got.facts.iter().map(|f| f.setup_guard.as_deref()).collect();
+    assert_eq!(guards, [Some("(a or b) and (c)")]);
 }
