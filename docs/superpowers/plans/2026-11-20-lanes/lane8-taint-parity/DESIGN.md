@@ -308,7 +308,7 @@ Core owns `SinkCatalog: Sync`, a batch `sink_decisions(cpg, files, rooted_fans) 
 remaining budget, re-expansion); `src/reasoning/` (catalog mode, knobs, the syntax view beside `order.rs`'s
 `AstOrderView`, matched-hop retention in `shape.rs` (I-1) and option B reachability), `crates/prism-review/src/` (the
 trait's implementation, CLI flags), `crates/prism-mcp/src/` (inputs; the golden transcripts change and are
-re-recorded with the reason in the commit), tests under `tests/` for the matrix. In the I-9 slices (decision
+re-recorded with the reason in the commit), tests under `tests/` for the matrix. The walk loop of `taint_trace_from_root` lives in `src/cpg/trace_walk.rs`, generic over `WalkState`, with one instantiation today (node-keyed). In the I-9 slices (decision
 2, branch A2) the adapter, its `ReviewCatalogConfig` type and the closure it calls move to `crates/prism-taint/src/`, and
 review keeps re-exports so its paths hold.
 
