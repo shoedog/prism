@@ -600,7 +600,7 @@ pub fn routes(
         .collect();
 
     let diagnostics: Vec<Diagnostic> = bindings
-        .import_refusals()
+        .reported_import_refusals()
         .into_iter()
         .map(|refusal| Diagnostic {
             site: Site {

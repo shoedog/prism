@@ -1,7 +1,11 @@
 //! Counted refusals of the Python static import binding rule (DESIGN section 5.3).
 
 use super::{ParsedFile, PythonBindings, Reason};
-use std::{cell::RefCell, collections::BTreeMap, sync::Once};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+    sync::Once,
+};
 use tree_sitter::Node;
 
 #[derive(Clone, Copy)]
@@ -50,7 +54,9 @@ pub(crate) struct ImportRefusal {
 }
 
 type Span = (String, usize, usize);
-pub(super) type ImportRefusals = RefCell<BTreeMap<Span, ImportRefusalReason>>;
+/// What a refusal resolved to: (file path, node id) of each definition or allocation.
+pub(crate) type Subjects = BTreeSet<(String, usize)>;
+pub(super) type ImportRefusals = RefCell<BTreeMap<Span, (ImportRefusalReason, Subjects)>>;
 
 impl PythonBindings<'_> {
     pub(super) fn record_import_refusal(
@@ -58,25 +64,39 @@ impl PythonBindings<'_> {
         file: &ParsedFile,
         span: Node<'_>,
         reason: ImportRefusalReason,
+        subjects: Subjects,
     ) {
-        self.refusals
-            .borrow_mut()
+        let mut refusals = self.refusals.borrow_mut();
+        let entry = refusals
             .entry((file.path.clone(), span.start_byte(), span.end_byte()))
-            .and_modify(|earlier| *earlier = (*earlier).min(reason))
-            .or_insert(reason);
+            .or_insert((reason, Subjects::new()));
+        entry.0 = entry.0.min(reason);
+        entry.1.extend(subjects);
     }
 
     /// After fact extraction, return one refusal per capture or no-effect call span.
     pub(crate) fn import_refusals(&self) -> Vec<ImportRefusal> {
+        self.refusals_where(|_| true)
+    }
+
+    /// The refusals whose subject a candidate registration or mount uses.
+    pub(crate) fn reported_import_refusals(&self) -> Vec<ImportRefusal> {
+        self.refusals_where(|s| !self.candidates.borrow().is_disjoint(s))
+    }
+
+    fn refusals_where(&self, keep: impl Fn(&Subjects) -> bool) -> Vec<ImportRefusal> {
         self.refusals
             .borrow()
             .iter()
-            .map(|((file, start_byte, end_byte), reason)| ImportRefusal {
-                file: file.clone(),
-                start_byte: *start_byte,
-                end_byte: *end_byte,
-                reason: *reason,
-            })
+            .filter(|(_, (_, subjects))| keep(subjects))
+            .map(
+                |((file, start_byte, end_byte), (reason, _))| ImportRefusal {
+                    file: file.clone(),
+                    start_byte: *start_byte,
+                    end_byte: *end_byte,
+                    reason: *reason,
+                },
+            )
             .collect()
     }
 }
