@@ -40,6 +40,63 @@ impl<'a> PythonBindings<'a> {
         recognized
     }
 
+    /// A receiver built by a Flask-native constructor whose import the certificate refuses
+    /// stays a candidate (never proven); the refused import is reported once, keyed to the
+    /// allocation call. An import under `if TYPE_CHECKING` is never bound at run time.
+    pub(in crate::framework_entries::routes::receivers) fn refused_constructor(
+        &self,
+        file: &'a ParsedFile,
+        callee: Node<'a>,
+        call: Node<'a>,
+        context: &SetupContext<'a>,
+    ) -> bool {
+        let Some(path) = self.trace_import_root(file, callee, context, 24, true) else {
+            return false;
+        };
+        let mut ancestor = path.statement.parent();
+        while let Some(node) = ancestor {
+            let guard = node.kind() == "if_statement"
+                && node
+                    .child_by_field_name("condition")
+                    .is_some_and(|condition| {
+                        matches!(
+                            file.node_text(&condition).trim(),
+                            "TYPE_CHECKING" | "typing.TYPE_CHECKING"
+                        )
+                    })
+                && node.child_by_field_name("consequence").is_some_and(|arm| {
+                    arm.start_byte() <= path.statement.start_byte()
+                        && path.statement.end_byte() <= arm.end_byte()
+                });
+            if guard {
+                return false;
+            }
+            ancestor = node.parent();
+        }
+        let proof = self.prove_import(file, &path, 24);
+        let native = matches!(
+            proof.target,
+            Some(Selection::Constructor(
+                PythonKind::FlaskApp | PythonKind::Blueprint
+            ))
+        );
+        let Some(reason) = proof.reason.filter(|_| native) else {
+            return false;
+        };
+        // The diagnostic sits at the imported name, not at the use of `module.Name`.
+        let mut root = ungroup(callee);
+        while let Some((object, _)) = attribute(root) {
+            root = ungroup(object);
+        }
+        let span = self
+            .trace_import_root(file, root, context, 24, true)
+            .map_or(path.span, |root| root.span);
+        let subjects = Subjects::from([(file.path.clone(), call.id())]);
+        self.candidates.borrow_mut().extend(subjects.clone());
+        self.record_import_refusal(file, span, reason, subjects);
+        true
+    }
+
     pub(in crate::framework_entries::routes::receivers) fn subjects_of(
         &self,
         path: &ImportPath<'a>,

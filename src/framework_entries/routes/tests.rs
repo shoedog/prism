@@ -6,6 +6,7 @@ mod diagnostics;
 mod fastapi;
 mod flask;
 mod listing_b;
+mod refused_constructor;
 mod table;
 mod wire;
 
