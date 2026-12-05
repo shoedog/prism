@@ -1695,7 +1695,7 @@ including a router whose mount was refused. Mount outcomes are counted separatel
   unparsed in-repository file, which counts as external for the barrier rule (F1).
   The copy, visit and byte budgets are shared across the files of a repository, so a tail the
   replay skips in one file leaves budget for a later file (row L32 of issue #1056; constructed with
-  a budget of 1; the limit is 65,536 and the census spends 5).
+  a copy budget of 1; the copy limit is 65,536 and the census spends 5 copies).
 - **C2.** 2a treats values reached through names, dotted paths or `*`/`**` splats as built-in data, so
   application-defined attribute access or operator, mapping or iteration protocols that register
   routes are out of model under `Exact`, like runtime mutation. This includes `__or__` or
@@ -1799,8 +1799,11 @@ under F1.
   function or class, or under a loop; the parent's or the child's constructor fails its prefix or
   option check; the parent's or the child's sequence has a stop, or a refused mount into the child
   exists (F4, zero copies, both sequences untouched). A parent that is a proved router but not a
-  local one (allocated elsewhere or reached through an attribute) gets a mount with no reason and no
-  copy, because the copy needs a local parent. Exhausting the copy, byte or visit budget is a
+  local one (allocated elsewhere or reached through an attribute) gets a mount with no copy, because
+  the copy needs a local parent, and a reason only if another refusal check applies: an earlier
+  barrier import counts, measured from the start of the file (so a parent imported from the
+  repository normally gets `setup_order_unproven`), and a child that is not local gets
+  `mount_child_unproven`. Exhausting the copy, byte or visit budget is a
   separate stop, `expansion_truncated`, of the parent's sequence.
 
 **Imports that can affect a site (F1).** An import outside a dormant function or lambda body is a
