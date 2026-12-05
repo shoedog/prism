@@ -560,6 +560,8 @@ pub(crate) fn collect(bindings: &PythonBindings<'_>, work_limit: usize) -> Snaps
     let mut result = Snapshots::default();
     let (mut copies, mut visits, mut bytes) = (work_limit.min(65_536), 131_072, 8_388_608);
     let context = SetupContext::default();
+    // Receivers of refused mounts so far, by identity (DESIGN 12.8, F4).
+    let mut refused_into = BTreeSet::new();
     let witnesses = module_witnesses(bindings);
     for file in bindings.files.values().copied() {
         let barriers = barrier_imports(bindings, file, &witnesses);
@@ -715,6 +717,7 @@ pub(crate) fn collect(bindings: &PythonBindings<'_>, work_limit: usize) -> Snaps
                             child,
                             prefix_result,
                             &mut mount,
+                            &refused_into,
                             index,
                             &mut copies,
                             &mut visits,
@@ -749,6 +752,12 @@ pub(crate) fn collect(bindings: &PythonBindings<'_>, work_limit: usize) -> Snaps
                                 app.get_or_insert_with(|| parent.identity.clone());
                             }
                         }
+                    }
+                }
+                if !mount.reasons.is_empty() {
+                    refused_into.extend(mount.attributed.clone());
+                    if let Receiver::Router { identity, .. } = &mount.parent {
+                        refused_into.insert(identity.clone());
                     }
                 }
                 result.mounts.push(mount);
@@ -817,6 +826,7 @@ impl Snapshots {
         child: &PythonRouter<'a>,
         include: Result<&str, Reason>,
         mount: &mut Mount,
+        refused_into: &BTreeSet<RouterId>,
         index: usize,
         copies: &mut usize,
         visits: &mut usize,
@@ -828,12 +838,7 @@ impl Snapshots {
         let child_seq = self.sequences.get(&child.identity);
         let slots = child_seq.map_or(&[][..], |seq| seq.slots.as_slice());
         // A refused earlier mount into the child may have installed routes the sequence lacks.
-        let refused_into_child = self.mounts.iter().any(|earlier| {
-            !earlier.reasons.is_empty()
-                && (earlier.attributed.as_ref() == Some(&child.identity)
-                    || matches!(&earlier.parent, Receiver::Router { identity, .. }
-                        if *identity == child.identity))
-        });
+        let refused_into_child = refused_into.contains(&child.identity);
         let stop = child_seq
             .and_then(|seq| seq.stop.as_ref().map(|(_, reason)| *reason))
             .or(refused_into_child.then_some(SetupOrderUnproven));
