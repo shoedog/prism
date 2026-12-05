@@ -728,21 +728,49 @@ fn frames_with_anything_else_is_a_misconfiguration_naming_the_variable() {
     }
 }
 
+/// Main's text for a rule list: `frames` is no rule there, so the first token main cannot read.
+fn main_unknown(token: &str) -> String {
+    format!("{REAL}: unknown rule `{token}` (expected i, ii, iii, iv, v, return_flow, return_input, i-v or all, optionally followed by +unknown)")
+}
+
 #[test]
-fn a_repeated_token_is_not_the_return_flow_frames_pair() {
-    for bad in [
-        "return_flow,frames,frames",
-        "frames,frames,return_flow",
-        "return_flow,return_flow,frames",
-        "frames,frames",
+fn a_repeated_token_keeps_mains_diagnostic() {
+    // Pinned by running the main binary on each value (first unknown token, in order).
+    for (bad, token) in [
+        ("return_flow,frames,frames", "frames"),
+        ("frames,frames", "frames"),
+        ("return_flow,return_flow,frames", "frames"),
+        ("frames,return_flow,frames", "frames"),
+        ("frames,frames,return_flow", "frames"),
+        ("return_flow, frames, frames", "frames"),
+        ("return_flow,frames,frames,", "frames"),
+        ("return_flow,,frames,frames", "frames"),
+        ("frames,return_flow,return_flow", "frames"),
+        ("frames,i,frames", "frames"),
+        ("i,frames,frames", "frames"),
+        ("frames,x,frames", "frames"),
+        ("x,frames,frames", "x"),
     ] {
-        let message = parse(bad).expect_err(bad);
-        assert!(message.starts_with(REAL), "`{bad}`: {message}");
-        assert!(
-            !message.contains("unknown rule"),
-            "`{bad}`: `frames` is a known token: {message}"
-        );
+        assert_eq!(parse(bad).unwrap_err(), main_unknown(token), "`{bad}`");
     }
+}
+
+#[test]
+fn the_non_repeated_frames_inputs_keep_their_diagnostics() {
+    assert_eq!(
+        parse("frames").unwrap_err(),
+        format!("{REAL}: `frames` is accepted only as `return_flow,frames` (got `frames`)")
+    );
+    assert_eq!(
+        parse("return_flow,return_flow").unwrap_err(),
+        format!("{REAL}: rule `return_flow` is not implemented in this binary")
+    );
+    assert_eq!(
+        parse("return_flow,frames,x").unwrap_err(),
+        main_unknown("x")
+    );
+    assert!(parse("return_flow,frames").unwrap().unwrap().real.frames);
+    assert!(parse("frames,return_flow").unwrap().unwrap().real.frames);
 }
 
 const COMPARE: &str = "PRISM_TAINT_WALK_PROOFS_COMPARE";
