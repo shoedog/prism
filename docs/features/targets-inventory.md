@@ -24,11 +24,12 @@ cargo build --release
 
 Options (checked against `prism targets --help` and `crates/prism-review/src/cli.rs`, `TargetsArgs`):
 
-- `--inventory python-deps` turns the inventory on; it is the only value. `--diff` is not needed when it is given;
-  with both, findings from the diff are projected as usual and the inventory rows are merged in.
+- `--inventory python-deps` turns the inventory on; it is the only value. `--diff` is not needed when it is given
+  (and then an explicit `--algorithm`, `--scoped-cpg`, `--old-repo`, `--compile-commands`, `--cache-dir`, `--no-cache` or
+  taint-context flag is an error, `--X requires --diff`); with both, findings from the diff are projected as usual and the inventory rows are merged in.
 - `--inventory-kinds http,filesystem,parse,config` narrows the families (default: all four). It requires
   `--inventory`; an unsupported name is an error listing the supported ones.
-- `--files a.py,b.py` narrows the inventoried files (repository-relative paths).
+- `--files a.py,b.py` narrows the inventoried files (repository-relative paths); with `--diff` it also filters the diff's files.
 - `--min-confidence exact` drops the `nameonly` rows; `--min-tier asserted` drops every `candidate` row;
   `--min-severity` above `info` removes every inventory row (a warning counts them).
 - `--out <file>` writes the document to a file; `--strict` exits 3 when the document has errors (the inventory writes
@@ -76,7 +77,7 @@ or (standard library only) an initializer field, with no constructor proof. `--m
   file, line, symbol, callee and reason are one row ending `; <n> calls`.
 - Identity unproven: one warning per file, `inventory: identity unproven: <file>: <n> (<cause>: <k>, ...)`, with causes
   `star_import`, `shadowed_root`, `not_imported`, `repository_local_module`, `binding_unavailable`, `member_rebound`,
-  `receiver_not_unique`, `annotation_conflict`, `helper_unannotated`, `helper_not_admissible`,
+  `receiver_not_unique`, `receiver_is_none`, `annotation_conflict`, `helper_unannotated`, `helper_not_admissible`,
   `receiver_value_unproven`. A call with no explicit tie to a listed callee is simply not counted.
 - Warnings for each file the loader skipped and for the excluded directories.
 
