@@ -126,17 +126,138 @@ impl Snapshots {
     }
 }
 
-/// The collector. On the cp1 base: facts only, mount, copy, stop and rejection collections empty.
-/// `work_limit` bounds the copied slots (test-only parameter of the future producer).
-pub(super) fn collect_snapshots_limited(files: &Files, _work_limit: usize) -> Snapshots {
-    let collected = collect(files);
+pub(super) fn collect_snapshots_limited(files: &Files, work_limit: usize) -> Snapshots {
+    let bindings = index_python_view(files, true);
+    let product::Snapshots {
+        facts,
+        mounts,
+        sequences,
+        rejections,
+    } = product::collect(&bindings, work_limit);
+    let import_refusals = bindings
+        .import_refusals()
+        .into_iter()
+        .map(|refusal| Refusal {
+            kind: "import",
+            file: refusal.file,
+            start_byte: refusal.start_byte,
+            end_byte: refusal.end_byte,
+            reason: wire(refusal.reason.into()),
+        })
+        .collect();
+    let mut facts: Vec<_> = facts.into_iter().map(fact_of).collect();
+    let mounts: Vec<_> = mounts.into_iter().map(adapt_mount).collect();
+    let mut stops = Vec::new();
+    let sequences = sequences
+        .into_iter()
+        .map(|(owner, sequence)| {
+            if let Some((site, reason)) = sequence.stop {
+                stops.push(Stop {
+                    owner: owner.clone(),
+                    index: sequence.slots.len(),
+                    site,
+                    reason: wire(reason),
+                });
+            }
+            let slots = sequence
+                .slots
+                .into_iter()
+                .enumerate()
+                .map(|(index, slot)| adapt_slot(&owner, index, slot, &facts, &mounts))
+                .collect();
+            (owner, slots)
+        })
+        .collect();
+    facts.sort_by(|a, b| a.position.cmp(&b.position));
     Snapshots {
-        facts: collected.facts,
-        import_refusals: collected.refusals,
-        mounts: vec![],
-        sequences: BTreeMap::new(),
-        stops: vec![],
-        rejections: vec![],
+        facts,
+        import_refusals,
+        mounts,
+        sequences,
+        stops,
+        rejections: rejections
+            .into_iter()
+            .map(|(site, app)| Rejection {
+                site,
+                app,
+                reason: wire(Reason::UnsupportedRegistration),
+            })
+            .collect(),
+    }
+}
+
+use super::super::super::python::fastapi::snapshots as product;
+
+fn receiver_id(receiver: Receiver) -> Option<RouterId> {
+    match receiver {
+        Receiver::Router { identity, .. } => Some(identity),
+        Receiver::Unproven { .. } => None,
+    }
+}
+
+fn adapt_mount(mount: product::Mount) -> Mount {
+    let parent = receiver_id(mount.parent);
+    let child = receiver_id(mount.child);
+    let version = mount.version.map(|version| Version {
+        allocation: child.clone().expect("a version has a certified child"),
+        len: version.len,
+        complete: version.stop.is_none(),
+        stop: version.stop.map(wire),
+    });
+    let position = (mount.site.file.clone(), mount.statement, 0);
+    Mount {
+        site: mount.site,
+        position,
+        parent,
+        child,
+        prefix: match mount.prefix {
+            MountPrefix::Absent => Prefix::Absent,
+            MountPrefix::Literal { value } => Prefix::Literal(value),
+            MountPrefix::Unevaluated { text } => Prefix::Unevaluated(text),
+        },
+        guard: mount.guard,
+        version,
+        reasons: mount
+            .reasons
+            .into_iter()
+            .map(|(role, reason)| (role, wire(reason)))
+            .collect(),
+    }
+}
+
+fn adapt_slot(
+    owner: &RouterId,
+    index: usize,
+    slot: product::Slot,
+    facts: &[FastApiFact],
+    mounts: &[Mount],
+) -> Slot {
+    let fact = &facts[slot.origin];
+    let (position, copy_ordinal, via) = match slot.via {
+        Some((mount_index, ordinal)) => {
+            let mount = &mounts[mount_index];
+            let via = Via {
+                site: mount.site.clone(),
+                child_ordinal: ordinal,
+                child_owner: mount.child.clone().expect("a copy has a certified child"),
+                child_index: ordinal,
+            };
+            (&mount.position, Some(ordinal), Some(via))
+        }
+        None => (&fact.position, None, None),
+    };
+    Slot {
+        owner: owner.clone(),
+        index,
+        origin: fact.site.clone(),
+        family: fact.family,
+        protocol: fact.protocol,
+        methods: fact.methods.clone(),
+        default_methods: fact.default_methods.clone(),
+        callback: fact.callback.clone(),
+        stored_path: slot.path,
+        position: (position.0.clone(), position.1, position.2, copy_ordinal),
+        via,
     }
 }
 
