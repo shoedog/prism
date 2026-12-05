@@ -402,20 +402,8 @@ fn barrier_imports(
         root.is_ascii() && !root.is_empty() && !witnesses.contains(root)
     };
     let counted = |node: &Node| {
-        std::iter::successors(node.parent(), |parent| parent.parent()).all(|parent| {
-            matches!(
-                parent.kind(),
-                "module"
-                    | "block"
-                    | "if_statement"
-                    | "elif_clause"
-                    | "else_clause"
-                    | "try_statement"
-                    | "except_clause"
-                    | "finally_clause"
-                    | "with_statement"
-            )
-        })
+        !std::iter::successors(node.parent(), |parent| parent.parent())
+            .any(|parent| matches!(parent.kind(), "function_definition" | "lambda"))
     };
     let transparent = |node: &Node| match node.kind() {
         "import_from_statement" => node
