@@ -1,6 +1,10 @@
 //! Private replay of native API installations in a single module body.
 use super::*;
-use crate::framework_entries::routes::{receivers::PythonRouter, MountPrefix, Reason::*};
+use crate::framework_entries::routes::{
+    receivers::{python_scope, PythonRouter},
+    MountPrefix,
+    Reason::*,
+};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -136,6 +140,52 @@ fn local(file: &ParsedFile, object: Node, router: &PythonRouter) -> bool {
         && router.identity.invocations.is_empty()
         && allocation_target(router.allocation.node)
             .is_some_and(|target| normalized(file.node_text(&target)) == router.identity.binding)
+}
+
+fn duplicate_child<'a>(
+    bindings: &PythonBindings<'a>,
+    file: &'a ParsedFile,
+    args: &PythonArgs<'a>,
+    read: Node<'a>,
+    context: &SetupContext<'a>,
+) -> Option<Receiver> {
+    let nodes = args.nodes();
+    let (&positional, keywords) = nodes.split_first()?;
+    let name = normalized(file.node_text(&read));
+    let same_name =
+        |node: Node| node.kind() == "identifier" && normalized(file.node_text(&node)) == name;
+    let root = file.tree.root_node();
+    if positional == read
+        || !same_name(positional)
+        || !same_name(read)
+        || python_scope(read) != root
+        || !keywords.iter().all(|arg| {
+            arg.kind() == "keyword_argument"
+                && arg.child_by_field_name("name").is_some_and(|key| {
+                    normalized(file.node_text(&key)) != "router"
+                        || arg.child_by_field_name("value").is_some_and(same_name)
+                })
+        })
+        || !bindings.certified_module_name(file, &name)
+    {
+        return None;
+    }
+    let assignment = bindings.reaching(file, root, &name, positional.start_byte())?;
+    let allocation = ungroup(assignment.child_by_field_name("right")?);
+    let constructor = allocation.child_by_field_name("function")?;
+    matches!(
+        bindings.capture_value(&file.path, constructor, context),
+        PythonValue::Constructor(PythonKind::Blueprint)
+    )
+    .then(|| Receiver::Router {
+        identity: RouterId {
+            file: file.path.clone(),
+            binding: name.into_owned(),
+            construction_byte: allocation.start_byte(),
+            invocations: vec![],
+        },
+        proof: None,
+    })
 }
 
 fn constructor_prefix(file: &ParsedFile, node: Node, kind: PythonKind) -> Result<String, Reason> {
@@ -290,12 +340,19 @@ pub(crate) fn collect(bindings: &PythonBindings<'_>, work_limit: usize) -> Snaps
                         .written()
                         .map(|node| file.node_text(&node).into())
                 };
+                // A duplicate argument can identify a child even when the call cannot copy it.
+                let child_receiver = match child_value {
+                    PythonValue::Unknown(ReceiverUnproven) if !shape => read
+                        .and_then(|read| duplicate_child(bindings, file, &args, read, &context))
+                        .unwrap_or_else(|| receiver(child_value)),
+                    _ => receiver(child_value),
+                };
                 let mut mount = Mount {
                     site: site(file, call),
                     statement: call.parent().unwrap().start_byte(),
                     parent: parent_receiver,
                     attributed,
-                    child: receiver(child_value),
+                    child: child_receiver,
                     guard: guard_text(file, call, &ancestors),
                     prefix: prefix.clone(),
                     version: None,
@@ -303,8 +360,9 @@ pub(crate) fn collect(bindings: &PythonBindings<'_>, work_limit: usize) -> Snaps
                     tags: metadata("tags"),
                     dependencies: metadata("dependencies"),
                 };
-                let mut stop = mount.reasons.first().map(|(_, reason)| *reason);
-                if let (Some(parent), Some(child), None) = (parent, child.as_ref(), stop) {
+                if let (Some(parent), Some(child), true) =
+                    (parent, child.as_ref(), mount.reasons.is_empty())
+                {
                     if !failed {
                         let app = (parent.kind == PythonKind::FastApiApp)
                             .then(|| parent.identity.clone());
@@ -325,15 +383,19 @@ pub(crate) fn collect(bindings: &PythonBindings<'_>, work_limit: usize) -> Snaps
                                     mount.reasons.push(("registration", reason));
                                 }
                             }
-                            Err((reason, None)) => {
-                                stop = Some(reason);
-                                match reason {
-                                    ExpansionTruncated => (),
-                                    SetupOrderUnproven => mount.reasons.push(("setup", reason)),
-                                    VariablePrefix => mount.reasons.push(("prefix", reason)),
-                                    _ => mount.reasons.push(("registration", reason)),
-                                }
+                            Err((ExpansionTruncated, None)) => {
+                                let seq =
+                                    result.sequences.entry(parent.identity.clone()).or_default();
+                                seq.stop = Some((mount.site.clone(), ExpansionTruncated));
                             }
+                            Err((reason, None)) => mount.reasons.push((
+                                match reason {
+                                    SetupOrderUnproven => "setup",
+                                    VariablePrefix => "prefix",
+                                    _ => "registration",
+                                },
+                                reason,
+                            )),
                         }
                     } else if rejection.is_none() && parent.kind == PythonKind::FastApiApp {
                         if let Some((site, app)) = &mut constructor_failure {
@@ -344,14 +406,6 @@ pub(crate) fn collect(bindings: &PythonBindings<'_>, work_limit: usize) -> Snaps
                             }
                         }
                     }
-                }
-                if let (Some(parent), Some(reason), false) = (parent, stop, failed) {
-                    result
-                        .sequences
-                        .entry(parent.identity.clone())
-                        .or_default()
-                        .stop
-                        .get_or_insert((mount.site.clone(), reason));
                 }
                 result.mounts.push(mount);
             } else if let Some(fact) = fact(bindings, file, origin, ordinal, &context) {
