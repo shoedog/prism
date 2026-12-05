@@ -2,6 +2,7 @@
 use super::{schedule, *};
 
 mod projection;
+mod writes;
 use crate::framework_entries::routes::{
     receivers::{python_scope, PythonRouter},
     MountPrefix,
@@ -11,6 +12,7 @@ use crate::framework_entries::routes::{
 pub(crate) use projection::collect;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use writes::RefusedWrites;
 
 #[derive(Default)]
 pub(crate) struct Snapshots {
@@ -517,7 +519,7 @@ impl ModuleReplay {
 
 pub(super) struct Replay {
     pub(super) result: Snapshots,
-    refused_into: BTreeSet<RouterId>,
+    refused_into: RefusedWrites,
     reached: BTreeSet<RouterId>,
     budget: CopyBudget,
     copy_links: Vec<CopyLink>,
@@ -534,7 +536,7 @@ impl Replay {
     pub(super) fn new(work_limit: usize) -> Self {
         Self {
             result: Snapshots::default(),
-            refused_into: BTreeSet::new(),
+            refused_into: RefusedWrites::default(),
             reached: BTreeSet::new(),
             copy_links: Vec::new(),
             budget: CopyBudget {
@@ -744,15 +746,21 @@ impl Replay {
                             .child_by_field_name("name")
                             .is_some_and(|key| normalized(file.node_text(&key)) == "router")
                 };
-                if nodes.first().is_some_and(|first| {
+                if let Some(positional) = nodes.first().filter(|first| {
                     !matches!(
                         first.kind(),
                         "keyword_argument" | "list_splat" | "dictionary_splat"
-                    )
-                }) && nodes.iter().any(router_keyword)
-                {
+                    ) && nodes.iter().any(router_keyword)
+                }) {
                     state.cutoff = true;
-                    if state.barred_since(parent.identity.construction_byte) {
+                    if state.barred_since(parent.identity.construction_byte)
+                        || self.refused_into.blocks_rejection(
+                            bindings,
+                            file,
+                            &parent.identity,
+                            [Some(*positional), read],
+                        )
+                    {
                         let seq = result.sequences.entry(parent.identity.clone()).or_default();
                         seq.stop
                             .get_or_insert((mount.site.clone(), SetupOrderUnproven));
@@ -814,19 +822,20 @@ impl Replay {
                 }
             }
             if !failed && !mount.reasons.is_empty() {
-                self.refused_into.extend(
+                let module_write = schedule::executes_in_module(call);
+                self.withhold_targets(
+                    file,
                     mount
                         .attributed
                         .iter()
-                        .filter(|id| id.file == file.path || schedule::executes_in_module(call))
+                        .filter(|id| id.file == file.path || module_write)
                         .cloned(),
                 );
-                if schedule::executes_in_module(call) {
-                    self.refused_into
-                        .extend(bindings.fastapi_write_targets(file, object));
+                if module_write {
+                    self.withhold_write(bindings, file, object);
                 }
             }
-            result.mounts.push(mount);
+            self.result.mounts.push(mount);
         } else if let Some(fact) = fact(bindings, file, origin, ordinal, &context) {
             if let Some(parent) = parent.filter(|_| !failed) {
                 let seq = result.sequences.entry(parent.identity.clone()).or_default();
@@ -871,24 +880,14 @@ impl Replay {
                 }
             }
             if parent.is_none() && !failed && schedule::executes_in_module(call) {
-                self.refused_into
-                    .extend(bindings.fastapi_write_targets(file, object));
+                self.withhold_write(bindings, file, object);
             }
-            result.facts.push(fact);
+            self.result.facts.push(fact);
         } else if !failed && schedule::executes_in_module(call) {
             if let Some(owner) = route_list_mutation(file, object, method) {
                 self.withhold_write(bindings, file, owner);
             }
         }
-    }
-    pub(super) fn withhold_write<'a>(
-        &mut self,
-        bindings: &PythonBindings<'a>,
-        file: &'a ParsedFile,
-        owner: Node<'a>,
-    ) {
-        self.refused_into
-            .extend(bindings.fastapi_write_targets(file, owner));
     }
 }
 
@@ -942,7 +941,7 @@ impl Snapshots {
         child: &PythonRouter<'a>,
         include: Result<&str, Reason>,
         mount: &mut Mount,
-        refused_into: &BTreeSet<RouterId>,
+        refused_into: &RefusedWrites,
         reached: &BTreeSet<RouterId>,
         index: usize,
         budget: &mut CopyBudget,

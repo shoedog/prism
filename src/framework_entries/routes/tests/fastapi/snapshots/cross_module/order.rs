@@ -379,3 +379,140 @@ fn child_module_cutoff_reaches_the_waiting_importer() {
         "no app includes it in its own module"
     );
 }
+
+const REGISTER_ON_SHARED: &str =
+    "from owner import router\n@router.get('/extra')\ndef extra(): pass\n";
+const MOUNT_ON_SHARED: &str =
+    "from owner import router\nfrom leaf import router as leaf\nrouter.include_router(leaf)\n";
+const IMPORT_PLUGIN: &str = "import plugin";
+const LATER_MOUNT: &str = "app.include_router(router, prefix=\"/after\")";
+
+fn mounts_around_import() -> String {
+    format!(
+        "from fastapi import FastAPI\nfrom owner import router\n{APP_NEW}\
+         app.include_router(router, prefix=\"/before\")\n{IMPORT_PLUGIN}\n{LATER_MOUNT}\n"
+    )
+}
+
+#[test]
+fn replayed_import_with_a_shared_router_write_stops_at_the_import() {
+    let app = mounts_around_import();
+    for (plugin, extra) in [
+        (REGISTER_ON_SHARED, "pass\n"),
+        ("import extra\n", REGISTER_ON_SHARED),
+        (MOUNT_ON_SHARED, "pass\n"),
+        (
+            "from owner import router\nrouter.routes.clear()\n",
+            "pass\n",
+        ),
+    ] {
+        let sources = [
+            ("owner.py", CHILD),
+            ("app.py", app.as_str()),
+            ("plugin.py", plugin),
+            ("extra.py", extra),
+            ("leaf.py", CHILD),
+        ];
+        let snap = run_snapshots(&sources);
+        let child = child_in(&sources, "owner.py");
+        assert_eq!(paths(&snap, &child), strs(&["/x"]), "proved prefix");
+        assert_eq!(
+            paths(&snap, &app_in(&sources, "app.py")),
+            strs(&["/before/x"])
+        );
+        assert_refused(
+            "mount after the import",
+            &sources,
+            &snap,
+            ("app.py", LATER_MOUNT),
+            Some(child.clone()),
+            &[SETUP],
+        );
+        let stops: Vec<_> = snap
+            .stops
+            .iter()
+            .filter(|stop| stop.owner == child)
+            .collect();
+        assert_eq!(stops.len(), 1, "{plugin:?}: one stop on the shared router");
+        assert_eq!(stops[0].index, 1, "stop follows the proved prefix");
+        assert_eq!(
+            stops[0].site,
+            site_of(&sources, "app.py", (IMPORT_PLUGIN, 0))
+        );
+        assert_eq!(stops[0].reason, SETUP.1);
+    }
+}
+
+#[test]
+fn replayed_import_without_a_shared_router_write_keeps_both_slots() {
+    let app = mounts_around_import();
+    let sources = [
+        ("owner.py", CHILD),
+        ("app.py", app.as_str()),
+        ("plugin.py", "from owner import router\n"),
+    ];
+    let snap = run_snapshots(&sources);
+    assert_eq!(
+        paths(&snap, &app_in(&sources, "app.py")),
+        strs(&["/before/x", "/after/x"])
+    );
+    assert!(snap.stops.is_empty(), "{:?}", snap.stops);
+}
+
+#[test]
+fn n1_after_an_import_requires_proved_replay_without_shared_router_writes() {
+    const INCLUDE: &str = "app.include_router(router, router=router)";
+    let app = format!(
+        "from fastapi import FastAPI\nfrom owner import router\n{APP_NEW}\
+         {IMPORT_PLUGIN}\n{INCLUDE}\n@app.get('/later')\ndef later(): pass\n"
+    );
+    let guarded = "if enabled:\n    import extra\n";
+    let partial = format!("{REGISTER_ON_SHARED}{guarded}");
+    let unrelated = REGISTER_ON_SHARED.replace("from owner", "from leaf");
+    for (label, plugin, rejected, shared_stop) in [
+        ("clean replay", "from owner import router\n", true, false),
+        ("unrelated write", unrelated.as_str(), true, false),
+        ("guarded dependency", guarded, false, false),
+        (
+            "incomplete replay after a write",
+            partial.as_str(),
+            false,
+            false,
+        ),
+        ("shared router write", REGISTER_ON_SHARED, false, true),
+        ("transitive write", "import extra\n", false, true),
+    ] {
+        let sources = [
+            ("owner.py", CHILD),
+            ("app.py", app.as_str()),
+            ("plugin.py", plugin),
+            ("extra.py", REGISTER_ON_SHARED),
+            ("leaf.py", CHILD),
+        ];
+        let snap = run_snapshots(&sources);
+        let app = app_in(&sources, "app.py");
+        let include = site_of(&sources, "app.py", (INCLUDE, 0));
+        assert!(paths(&snap, &app).is_empty(), "{label}: no later slot");
+        let shared = child_in(&sources, "owner.py");
+        assert_eq!(
+            snap.stops.iter().any(|stop| stop.owner == shared),
+            shared_stop,
+            "{label}: shared router stop"
+        );
+        assert_eq!(
+            snap.rejections.len(),
+            usize::from(rejected),
+            "{label}: {:?}",
+            snap.rejections
+        );
+        if rejected {
+            assert_eq!(snap.rejections[0].site, include);
+            assert_eq!(snap.rejections[0].app, Some(app));
+        } else {
+            let stops: Vec<_> = snap.stops.iter().filter(|stop| stop.owner == app).collect();
+            assert_eq!(stops.len(), 1, "{label}: one stop on the parent");
+            assert_eq!(stops[0].site, include);
+            assert_eq!(stops[0].reason, SETUP.1);
+        }
+    }
+}

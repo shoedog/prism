@@ -175,7 +175,12 @@ impl<'a> Schedule<'a, '_> {
             }
             match self.plan.events[path][index] {
                 Event::Import(node) if !state.ended() => {
-                    match self.import(file, node, state.can_import()) {
+                    let outermost = self.replay.begin_import();
+                    let outcome = self.import(file, node, state.can_import());
+                    if outermost {
+                        self.replay.finish_import(file, node, outcome == Complete);
+                    }
+                    match outcome {
                         Complete => {}
                         Uncertain => state.import_failed(node.start_byte(), false),
                         Cutoff => state.import_failed(node.start_byte(), true),

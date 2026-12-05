@@ -1807,16 +1807,14 @@ under F1.
   `mount_child_unproven`. Exhausting the copy, byte or visit budget is a
   separate stop, `expansion_truncated`, of the parent's sequence.
 
-**Imports that can affect a site (F1).** An import outside a dormant function or lambda body is a
-barrier, including under a module-level `for`, `while`, `class` or `match`. An import is exempt when
-(a) it precedes the allocation in question, or (b) it is absolute and every named module has an ASCII
-first segment `X` with no file `X.py` and no directory `X` at any depth of the repository's file index,
-under C4. A barrier between the receiver's or child's allocation and the registration or include
-gives `setup_order_unproven`. A constructor rejection (N2)
-requires that no barrier import precede the constructor in its module; with one, the replay still
-ends there and nothing is recorded. The old census rule stopped
-170 of 170 routers by this barrier. Of 733 mounts, 9 have an import before the allocation. The
-remaining in-repo barrier covers 11 registrations on 1 router.
+**Imports that can affect a site (F1).** A C4 external is transparent. A repository import is
+transparent for a router only after replay of the body and its dependencies accounts for its writes.
+O-A stops the affected router at the import with `setup_order_unproven` on a foreign write and
+retains barriers for imports it cannot replay. The same check applies to N1. N2 ends replay without
+recording a rejection when any barrier precedes the constructor in its module.
+
+The old census rule stopped 170 of 170 routers by this barrier. Of 733 mounts, 9 have an import
+before the allocation. The remaining in-repo barrier covers 11 registrations on 1 router.
 
 **Non-installing keywords (F2).** The per-callable metadata allowlists are selected subsets of the
 native signatures and cover registrations, constructors (including `FastAPI(...)`) and includes.
