@@ -270,8 +270,8 @@ fn metadata_keywords_are_ignorable() {
          def post_item(): pass\n\n\
          @router.api_route(\"/any\", methods=[\"GET\"], tags=[\"t\"], dependencies=[])\n\
          def any_route(): pass\n\n\
-         router.add_api_route(\"/added\", h, response_model=UserPublic, summary=\"s\")\n\
          def h(): pass\n\
+         router.add_api_route(\"/added\", h, response_model=UserPublic, summary=\"s\")\n\
          app.include_router(router)\n"
     );
     let sources = [other(), ("app.py", source.as_str())];
