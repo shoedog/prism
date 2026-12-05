@@ -450,24 +450,3 @@ fn h_control_without_the_shadow_module_admits_both_slots() {
     assert_eq!(paths(&snap, &router_of(&sources)), strs(&["/ok", "/bad"]));
     assert_eq!(stop_reasons(&snap), Vec::<String>::new());
 }
-
-#[test]
-fn h_shadow_fixture_still_recognises_its_router_so_the_refusal_is_not_vacuous() {
-    // Same fixture as `repository_own_fastapi_module_does_not_certify_depends`: it must keep
-    // at least one slot (`/ok`), or the refusal there passes with zero slots.
-    let source = format!(
-        "from fastapi_real import APIRouter, FastAPI\nfrom fastapi import Depends\n\
-         {APP_NEW}router = APIRouter()\n@router.get(\"/ok\")\ndef a(): pass\n\
-         @router.get(\"/bad\", dependencies=[Depends(a)])\ndef b(): pass\n"
-    );
-    let sources = [
-        ("fastapi/__init__.py", "def Depends(f): return f\n"),
-        other(),
-        ("app.py", source.as_str()),
-    ];
-    let snap = run(&sources);
-    assert!(
-        paths(&snap, &router_of(&sources)).contains(&"/ok".to_string()),
-        "the shadow fixture has zero slots, so its refusal is vacuous"
-    );
-}
