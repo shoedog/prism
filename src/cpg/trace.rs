@@ -737,7 +737,7 @@ impl CodePropertyGraph {
         out
     }
 
-    fn cfg_scope_for_seed(
+    pub(super) fn cfg_scope_for_seed(
         &self,
         file: &str,
         line: usize,

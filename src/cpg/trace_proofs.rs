@@ -243,14 +243,15 @@ impl RuleSet {
 #[derive(Debug)]
 pub(super) struct WalkProofs {
     rules: Vec<RuleSet>,
-    real: RealRules,
+    pub(super) real: RealRules,
     compare: bool,
 }
 
 /// The rules whose proof the walk computes, and whether an undecided proof also refuses.
 #[derive(Debug, Default)]
-struct RealRules {
-    rules: BTreeSet<Rule>,
+pub(super) struct RealRules {
+    pub(super) rules: BTreeSet<Rule>,
+    pub(super) frames: bool,
     unknown: bool,
     fence: bool,
 }
@@ -296,6 +297,7 @@ fn parse_real(value: Option<&str>) -> Result<RealRules, String> {
     Ok(RealRules {
         unknown,
         rules,
+        frames: false,
         fence,
     })
 }

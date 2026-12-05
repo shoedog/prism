@@ -1,0 +1,855 @@
+//! RED tests of the framed walk state (lane 8 I-walk PR 5b): the stack interner, `better`, the
+//! projection back to node-keyed parents, frame evidence, the switch, and walks over the budget
+//! shapes. The node-keyed instance is pinned by `trace_walk_tests` and is not touched here.
+
+use std::collections::BTreeSet;
+
+use petgraph::graph::NodeIndex;
+
+use super::object_literal_arg_tests::parse_files;
+use super::trace::MAX_TAINT_DESCENT_DEPTH;
+use super::trace_cuts::CrossingSite;
+use super::trace_descent_tests::occurrence;
+use super::trace_frames::{
+    chain_of, frame_for_descent, project, Frame, FramedState, Projection, Stacks, Visit,
+};
+use super::trace_proofs::{with_walk_proofs, Rule, WalkProofs};
+use super::{
+    CodePropertyGraph, CpgNode, FlowConfidence, FlowDoubt, ReturnFlowMode, SameLineOrderView,
+    Trace, VarAccess,
+};
+use crate::ast::ParsedFile;
+use crate::call_graph::FunctionId;
+use crate::languages::Language;
+use crate::reasoning::order::AstOrderView;
+
+const REAL: &str = "PRISM_TAINT_WALK_PROOFS_REAL";
+pub(super) const FRAMED: &str = "return_flow,frames";
+const RF: super::Relation = super::Relation::ReturnFlow;
+const CD: super::Relation = super::Relation::CallDescent;
+const DF: super::Relation = super::Relation::DataFlow;
+
+pub(super) fn framed_proofs() -> WalkProofs {
+    WalkProofs::from_parts_real(None, None, Some(FRAMED), false)
+        .unwrap_or_else(|e| panic!("`{FRAMED}` does not parse: {e}"))
+        .expect("framed proofs are on")
+}
+
+/// A built single-language case with its parsed files (for the order view).
+pub(super) struct Case {
+    pub files: std::collections::BTreeMap<String, ParsedFile>,
+    pub cpg: CodePropertyGraph,
+}
+
+impl Case {
+    pub(super) fn js(files: &[(&str, &str)]) -> Self {
+        let files = parse_files(Language::JavaScript, files, "js");
+        let cpg = CodePropertyGraph::build(&files);
+        Self { files, cpg }
+    }
+
+    /// A return-flow walk from `roots`: the node-keyed walk (`framed == false`, no switch, main's
+    /// behaviour) or the framed one, with or without the parsed-file view.
+    pub(super) fn walk(&self, framed: bool, view: bool, roots: &[NodeIndex]) -> Trace {
+        let order = AstOrderView::new(&self.cpg, &self.files);
+        let order = view.then_some(&order as &dyn SameLineOrderView);
+        with_walk_proofs(framed.then(framed_proofs), || {
+            self.cpg
+                .taint_trace_nodes_with_mode(roots, order, ReturnFlowMode::On)
+        })
+    }
+
+    pub(super) fn def(&self, source: &str, text: &str, plus: usize) -> NodeIndex {
+        occurrence(&self.cpg, source.find(text).unwrap() + plus, VarAccess::Def)
+    }
+    pub(super) fn use_(&self, source: &str, text: &str, plus: usize) -> NodeIndex {
+        occurrence(&self.cpg, source.find(text).unwrap() + plus, VarAccess::Use)
+    }
+}
+
+/// Checks the witness chain of `node` under `root` hop by hop against the walk's own neighbour
+/// function (an edge the walk invented cannot pass): acyclic (`chain_of` panics otherwise), every
+/// hop a `taint_neighbors` edge of its admitted relation, at most `MAX_TAINT_DESCENT_DEPTH`
+/// crossings over the whole chain, and, when the first hop is not a crossing (the chain starts at
+/// depth 0), that hop satisfies the depth-0 `cfg_valid` gate.
+pub(super) fn check_chain(
+    cpg: &CodePropertyGraph,
+    trace: &Trace,
+    view: Option<&dyn SameLineOrderView>,
+    root: NodeIndex,
+    node: NodeIndex,
+) -> Result<(), String> {
+    let chain = chain_of(trace, root, node);
+    let (mut prev, mut crossings) = (root, 0);
+    for &(cur, rel) in &chain {
+        let admitted = cpg
+            .taint_neighbors(prev, ReturnFlowMode::On)
+            .into_iter()
+            .any(|(next, r, _, shortcut)| {
+                next == cur && !shortcut && (r == rel || (rel == CD && r != RF))
+            });
+        if !admitted {
+            return Err(format!("{prev:?} -> {cur:?} ({rel:?}) is no walk hop"));
+        }
+        crossings += usize::from(matches!(rel, CD | RF));
+        prev = cur;
+    }
+    if crossings > MAX_TAINT_DESCENT_DEPTH {
+        return Err(format!("{crossings} crossings on the chain to {node:?}"));
+    }
+    let (Some(&(first, rel)), CpgNode::Variable { file, line, .. }) =
+        (chain.first(), cpg.node(root))
+    else {
+        return Ok(());
+    };
+    if matches!(rel, CD | RF) {
+        return Ok(());
+    }
+    let has_cfg = cpg.has_cfg_edges();
+    let roots: Vec<_> = cpg
+        .nodes_at(file, *line)
+        .into_iter()
+        .filter(|&n| matches!(cpg.node(n), CpgNode::Variable { .. }))
+        .collect();
+    let functions: BTreeSet<_> = roots
+        .iter()
+        .filter_map(|&n| match cpg.node(n) {
+            CpgNode::Variable {
+                function,
+                function_start_line,
+                ..
+            } => Some((function.clone(), *function_start_line)),
+            _ => None,
+        })
+        .collect();
+    let scope = if has_cfg && (functions.len() > 1 || cpg.function_starts_at(file, *line)) {
+        None
+    } else {
+        cpg.cfg_scope_for_seed(file, *line, has_cfg, &mut Trace::default())
+    };
+    if cpg.cfg_valid(file, *line, scope.as_ref(), has_cfg, first, view) {
+        Ok(())
+    } else {
+        Err(format!("first hop to {first:?} fails the depth-0 cfg gate"))
+    }
+}
+
+// ---- the stack interner ----------------------------------------------------------------------
+
+fn fid(name: &str) -> FunctionId {
+    FunctionId {
+        file: "a.js".into(),
+        name: name.into(),
+        start_line: 1,
+        end_line: 2,
+    }
+}
+
+fn frame(caller: &str, callee: &str, start: usize, slot: usize) -> Frame {
+    Frame {
+        caller: fid(caller),
+        site: CrossingSite {
+            start_byte: start,
+            end_byte: start + 5,
+            slot: Some(slot),
+        },
+        callee: fid(callee),
+    }
+}
+
+#[test]
+fn equal_stacks_intern_to_one_id() {
+    let mut s = Stacks::default();
+    let (f1, f2) = (frame("e", "f", 10, 0), frame("f", "g", 40, 0));
+    let a = s.push(Stacks::ROOT, f1.clone());
+    assert_ne!(a, Stacks::ROOT, "a pushed frame is a new stack");
+    assert_eq!(a, s.push(Stacks::ROOT, f1.clone()), "same stack, same id");
+    let ab = s.push(a, f2.clone());
+    let again = s.push(Stacks::ROOT, f1.clone());
+    assert_eq!(ab, s.push(again, f2.clone()), "same two-frame stack");
+    assert_ne!(ab, a, "different length");
+    let b = s.push(Stacks::ROOT, f2);
+    let ba = s.push(b, f1);
+    assert_ne!(ba, ab, "different order");
+    assert_ne!(b, a, "different frame");
+}
+
+#[test]
+fn the_unknown_base_is_not_the_empty_root() {
+    let mut s = Stacks::default();
+    let f1 = frame("e", "f", 10, 0);
+    assert_ne!(Stacks::UNKNOWN, Stacks::ROOT);
+    let known = s.push(Stacks::ROOT, f1.clone());
+    let unknown = s.push(Stacks::UNKNOWN, f1.clone());
+    assert_ne!(
+        known, unknown,
+        "an exact descent above Unknown is its own stack"
+    );
+    assert_eq!(unknown, s.push(Stacks::UNKNOWN, f1));
+}
+
+#[test]
+fn a_return_pops_a_matching_top_frame_and_ignores_the_slot() {
+    let mut s = Stacks::default();
+    let (f1, f2) = (frame("e", "f", 10, 0), frame("f", "g", 40, 0));
+    let a = s.push(Stacks::ROOT, f1.clone());
+    let ab = s.push(a, f2.clone());
+    assert_ne!(a, Stacks::ROOT);
+    assert_ne!(ab, a);
+    assert_eq!(s.pop_matching(ab, &f2), a, "pop lands on the canonical id");
+    assert_eq!(s.pop_matching(a, &f1), Stacks::ROOT);
+    let other_slot = frame("e", "f", 10, 3);
+    assert_eq!(s.pop_matching(a, &other_slot), Stacks::ROOT, "slot ignored");
+}
+
+#[test]
+fn a_mismatching_return_leaves_the_stack() {
+    let mut s = Stacks::default();
+    let (f1, f2) = (frame("e", "f", 10, 0), frame("f", "g", 40, 0));
+    let a = s.push(Stacks::ROOT, f1.clone());
+    let ab = s.push(a, f2);
+    for other in [
+        frame("e", "f", 11, 0),
+        frame("x", "f", 10, 0),
+        frame("e", "y", 10, 0),
+    ] {
+        assert_eq!(s.pop_matching(a, &other), a, "{other:?}");
+    }
+    assert_eq!(s.pop_matching(ab, &f1), ab, "only the top frame can pop");
+    assert_eq!(s.pop_matching(Stacks::ROOT, &f1), Stacks::ROOT);
+    assert_eq!(s.pop_matching(Stacks::UNKNOWN, &f1), Stacks::UNKNOWN);
+    assert_ne!(s.push(Stacks::ROOT, f1.clone()), Stacks::ROOT);
+}
+
+// ---- keys and `better` -----------------------------------------------------------------------
+
+fn state(node: usize, depth: usize, stack: u32) -> FramedState {
+    FramedState {
+        node: NodeIndex::new(node),
+        depth,
+        stack,
+    }
+}
+
+#[test]
+fn the_key_is_node_stack_and_whether_the_depth_is_zero() {
+    let mut s = Stacks::default();
+    let st = s.push(Stacks::ROOT, frame("e", "f", 10, 0));
+    assert_eq!(
+        state(3, 1, st).key(),
+        state(3, 2, st).key(),
+        "depth 1 and 2 join"
+    );
+    assert_ne!(
+        state(3, 0, st).key(),
+        state(3, 1, st).key(),
+        "initial_cfg splits"
+    );
+    assert_ne!(
+        state(3, 1, st).key(),
+        state(3, 1, Stacks::ROOT).key(),
+        "stack splits"
+    );
+    assert_ne!(state(3, 1, st).key(), state(4, 1, st).key(), "node splits");
+}
+
+#[test]
+fn better_is_strictly_lower_depth_for_one_key_and_nothing_else() {
+    let mut s = Stacks::default();
+    let st = s.push(Stacks::ROOT, frame("e", "f", 10, 0));
+    let (old, cheaper, same, dearer) = (
+        state(3, 2, st),
+        state(3, 1, st),
+        state(3, 2, st),
+        state(3, 2, st),
+    );
+    assert_eq!(old.key(), cheaper.key());
+    assert!(cheaper.better(&old), "greater remaining budget wins");
+    assert!(!same.better(&old), "equal depth: first stays");
+    assert!(!dearer.better(&cheaper), "less budget never wins");
+    assert!(!old.better(&old), "irreflexive: replacement terminates");
+    assert!(
+        !state(3, 0, st).better(&state(3, 0, st)),
+        "equal depth zero"
+    );
+    // Different stacks are different keys: `better` is never asked across them.
+    assert_ne!(state(3, 1, st).key(), state(3, 2, Stacks::ROOT).key());
+}
+
+// ---- projection ------------------------------------------------------------------------------
+
+fn n(i: usize) -> NodeIndex {
+    NodeIndex::new(i)
+}
+
+fn visit(
+    node: usize,
+    pred: Option<usize>,
+    relation: super::Relation,
+    c: usize,
+    len: usize,
+    at: usize,
+) -> Visit {
+    Visit {
+        node: n(node),
+        pred,
+        relation,
+        crossings: c,
+        path_len: len,
+        place: ("a.js".into(), at, at + 1),
+    }
+}
+
+fn root_visit() -> Visit {
+    visit(0, None, DF, 0, 0, 0)
+}
+
+fn trace_of(root: NodeIndex, p: &Projection) -> Trace {
+    let mut trace = Trace::default();
+    for (&child, &parent) in &p.parents {
+        trace.parents_by_root.insert((root, child), parent);
+    }
+    trace
+}
+
+/// Soundness of any projection: one parent per claimed node, a parent precedes its child in claim
+/// order, every parent link is a hop some visit recorded, every chain is acyclic and reaches the
+/// root. Returns the trace for further chain assertions.
+fn assert_sound(visits: &[Visit], p: &Projection) -> Trace {
+    let root = visits[0].node;
+    assert!(!p.parents.contains_key(&root), "the root has no parent");
+    let position = |node| p.order.iter().position(|&o| o == node);
+    for (&child, &(parent, relation)) in &p.parents {
+        assert!(
+            visits.iter().any(|v| v.node == child
+                && v.relation == relation
+                && v.pred.is_some_and(|i| visits[i].node == parent)),
+            "{parent:?} -> {child:?} ({relation:?}) is no recorded hop"
+        );
+        let at = position(child).expect("a parent entry is a claimed node");
+        assert!(
+            parent == root || position(parent).is_some_and(|q| q < at),
+            "parent claimed first"
+        );
+    }
+    assert_eq!(
+        p.order.iter().copied().collect::<BTreeSet<_>>().len(),
+        p.order.len(),
+        "each node is claimed once"
+    );
+    let trace = trace_of(root, p);
+    for &node in &p.order {
+        chain_of(&trace, root, node); // panics on a cycle or a dead end
+    }
+    trace
+}
+
+#[test]
+fn a_diamond_of_two_stacks_projects_one_parent_per_node() {
+    let v = vec![
+        root_visit(),
+        visit(1, Some(0), DF, 0, 1, 10), // A
+        visit(2, Some(0), CD, 1, 1, 20), // B (a crossing)
+        visit(3, Some(1), DF, 0, 2, 30), // X by A
+        visit(3, Some(2), DF, 1, 2, 30), // X by B, another stack
+        visit(4, Some(3), DF, 0, 3, 40), // Y after X by A
+        visit(4, Some(4), DF, 1, 3, 40), // Y after X by B
+    ];
+    let p = project(n(0), &v);
+    let t = assert_sound(&v, &p);
+    assert_eq!(p.hybrid, 0, "every claim is exact");
+    assert_eq!(p.parents.len(), 4, "A, B, X, Y: one parent each");
+    assert_eq!(
+        p.parents[&n(3)],
+        (n(1), DF),
+        "X keeps its cheapest revision"
+    );
+    assert_eq!(
+        chain_of(&t, n(0), n(4)),
+        vec![(n(1), DF), (n(3), DF), (n(4), DF)],
+        "one route, no splice"
+    );
+    assert_eq!(chain_of(&t, n(0), n(2)), vec![(n(2), CD)]);
+}
+
+#[test]
+fn claim_prefers_fewest_crossings_then_the_shortest_witness() {
+    let v = vec![
+        root_visit(),
+        visit(1, Some(0), DF, 0, 1, 10), // A
+        visit(2, Some(0), DF, 0, 1, 20), // B
+        visit(3, Some(1), CD, 1, 2, 30), // X by A: a crossing
+        visit(3, Some(2), DF, 0, 2, 30), // X by B: none, same length
+        visit(4, Some(2), DF, 0, 2, 40), // Z by B, short
+        visit(5, Some(4), DF, 0, 3, 50), // W
+        visit(4, Some(6), DF, 0, 4, 40), // Z long, same crossings
+    ];
+    let p = project(n(0), &v);
+    assert_sound(&v, &p);
+    assert_eq!(p.hybrid, 0);
+    assert_eq!(
+        p.parents[&n(3)],
+        (n(2), DF),
+        "fewer crossings beats first insertion"
+    );
+    assert_eq!(
+        p.parents[&n(4)],
+        (n(2), DF),
+        "equal crossings: the shorter witness"
+    );
+}
+
+#[test]
+fn a_forced_claim_is_counted_once_and_its_chain_is_still_a_walk_path() {
+    let v = vec![
+        root_visit(),
+        visit(1, Some(0), DF, 0, 1, 10), // A
+        visit(2, Some(0), CD, 1, 1, 20), // B
+        visit(3, Some(1), DF, 0, 2, 30), // X, claimant (by A)
+        visit(3, Some(2), DF, 1, 2, 30), // X by B
+        visit(4, Some(4), DF, 1, 3, 40), // Y only through the superseded stack
+        visit(5, Some(5), DF, 1, 4, 50), // Z after Y: exact once Y is claimed
+    ];
+    let p = project(n(0), &v);
+    let t = assert_sound(&v, &p);
+    assert_eq!(
+        p.hybrid, 1,
+        "Y is forced; Z inherits the prefix and is exact"
+    );
+    assert_eq!(p.parents[&n(4)], (n(3), DF));
+    assert_eq!(
+        chain_of(&t, n(0), n(5)),
+        vec![(n(1), DF), (n(3), DF), (n(4), DF), (n(5), DF)]
+    );
+}
+
+#[test]
+fn forced_claims_go_in_rank_order() {
+    let v = vec![
+        root_visit(),
+        visit(1, Some(0), DF, 0, 1, 10), // A, claimant
+        visit(1, Some(0), CD, 1, 1, 10), // A, another revision (not the claimant)
+        visit(2, Some(2), DF, 1, 2, 90), // Y: one crossing, late place
+        visit(3, Some(2), CD, 2, 2, 50), // Z: two crossings
+        visit(4, Some(2), DF, 1, 2, 30), // W: one crossing, early place
+    ];
+    let p = project(n(0), &v);
+    assert_sound(&v, &p);
+    assert_eq!(p.hybrid, 3);
+    assert_eq!(
+        p.order,
+        vec![n(1), n(4), n(2), n(3)],
+        "crossings, then place"
+    );
+}
+
+#[test]
+fn a_node_reached_again_through_its_descendant_never_closes_a_cycle() {
+    let v = vec![
+        root_visit(),
+        visit(1, Some(0), DF, 0, 1, 10), // A
+        visit(2, Some(1), DF, 0, 2, 20), // B
+        visit(1, Some(2), DF, 1, 3, 10), // A again, through B, another stack
+        visit(3, Some(3), DF, 1, 4, 30), // D after that second A
+    ];
+    let p = project(n(0), &v);
+    let t = assert_sound(&v, &p);
+    assert_eq!(
+        p.parents[&n(1)],
+        (n(0), DF),
+        "A keeps its cheapest, acyclic route"
+    );
+    assert_eq!(p.parents[&n(2)], (n(1), DF));
+    assert_eq!(p.parents[&n(3)], (n(1), DF), "D joins the claimed A");
+    assert_eq!(p.hybrid, 1);
+    assert_eq!(chain_of(&t, n(0), n(3)), vec![(n(1), DF), (n(3), DF)]);
+}
+
+#[test]
+fn a_superseded_predecessor_is_not_spliced_into_a_rederived_child() {
+    let mut v = vec![
+        root_visit(),
+        visit(1, Some(0), CD, 1, 1, 10), // A, first revision
+        visit(1, Some(0), DF, 0, 1, 10), // A, improved
+        visit(2, Some(1), DF, 1, 2, 20), // C from the first revision
+        visit(2, Some(2), DF, 0, 2, 20), // C re-derived from the improvement
+    ];
+    let p = project(n(0), &v);
+    let t = assert_sound(&v, &p);
+    assert_eq!(
+        p.hybrid, 0,
+        "the re-derived child claims through its own predecessor"
+    );
+    assert_eq!(
+        p.parents[&n(1)],
+        (n(0), DF),
+        "A's parent is the improvement's, not CallDescent"
+    );
+    assert_eq!(chain_of(&t, n(0), n(2)), vec![(n(1), DF), (n(2), DF)]);
+    // Without the re-derivation the child is a forced claim, and is counted.
+    v.pop();
+    let p = project(n(0), &v);
+    assert_sound(&v, &p);
+    assert_eq!(p.hybrid, 1);
+    assert_eq!(p.parents[&n(1)], (n(0), DF));
+    assert_eq!(p.parents[&n(2)], (n(1), DF));
+}
+
+#[test]
+fn distinct_occurrences_on_one_line_stay_distinct_nodes() {
+    let v = vec![
+        root_visit(),
+        visit(1, Some(0), DF, 0, 1, 10), // N1 and N2: one file, one span start
+        visit(2, Some(0), DF, 0, 1, 10),
+        visit(3, Some(2), DF, 0, 2, 30), // M after N2
+    ];
+    let p = project(n(0), &v);
+    let t = assert_sound(&v, &p);
+    assert_eq!(p.hybrid, 0);
+    assert_eq!(p.parents.len(), 3, "both occurrences are claimed");
+    assert_eq!(
+        chain_of(&t, n(0), n(3)),
+        vec![(n(2), DF), (n(3), DF)],
+        "through N2, not N1"
+    );
+}
+
+#[test]
+fn a_hybrid_chain_as_a_whole_stays_within_the_crossing_budget() {
+    // A has a first-inserted revision with two crossings and a later one with none. C hangs off
+    // the first; the claimant of A is the fewest-crossings one, so the spliced chain is local.
+    let v = vec![
+        root_visit(),
+        visit(1, Some(0), CD, 1, 1, 10), // X, a crossing
+        visit(2, Some(1), CD, 2, 2, 20), // A, first revision: two crossings
+        visit(3, Some(0), DF, 0, 1, 30), // L1
+        visit(4, Some(3), DF, 0, 2, 40), // L2
+        visit(2, Some(4), DF, 0, 3, 20), // A, later revision: none, longer
+        visit(5, Some(2), DF, 2, 3, 50), // C from the first A
+    ];
+    let p = project(n(0), &v);
+    let t = assert_sound(&v, &p);
+    assert_eq!(p.hybrid, 1);
+    let chain = chain_of(&t, n(0), n(5));
+    let crossings = chain.iter().filter(|(_, r)| matches!(*r, CD | RF)).count();
+    assert!(crossings <= MAX_TAINT_DESCENT_DEPTH, "{chain:?}");
+    assert_eq!(
+        crossings, 0,
+        "the claimant of A is its fewest-crossings revision: {chain:?}"
+    );
+    assert_eq!(chain.first().map(|c| c.1), Some(DF), "starts at depth 0");
+}
+
+// ---- frame evidence --------------------------------------------------------------------------
+
+const ID_ONCE: &str = "function id(v) { return v; }
+function entry() {
+  const t = acquire();
+  const r = id(t);
+  exec(r);
+}
+";
+
+#[test]
+fn a_singleton_exact_descent_with_a_recorded_site_pushes_a_frame() {
+    let case = Case::js(&[("a", ID_ONCE)]);
+    let from = case.use_(ID_ONCE, "id(t)", 3);
+    let to = case.def(ID_ONCE, "id(v)", 3);
+    assert!(
+        case.cpg
+            .taint_neighbors(from, ReturnFlowMode::On)
+            .iter()
+            .any(|e| e.0 == to),
+        "precondition: the argument binding edge exists"
+    );
+    let view = AstOrderView::new(&case.cpg, &case.files);
+    // No ledger parameter exists: a frame never depends on the crossing ledger being on.
+    let got = frame_for_descent(
+        &case.cpg,
+        Some(&view),
+        (from, to, Some(FlowConfidence::Exact)),
+    )
+    .expect("a framed descent");
+    let call = ID_ONCE.find("id(t)").unwrap();
+    assert_eq!(
+        (got.caller.name.as_str(), got.callee.name.as_str()),
+        ("entry", "id")
+    );
+    assert_eq!((got.site.start_byte, got.site.end_byte), (call, call + 5));
+    assert_eq!(got.site.slot, Some(0));
+}
+
+#[test]
+fn a_descent_with_no_parsed_view_is_unframed() {
+    let case = Case::js(&[("a", ID_ONCE)]);
+    let from = case.use_(ID_ONCE, "id(t)", 3);
+    let to = case.def(ID_ONCE, "id(v)", 3);
+    let exact = Some(FlowConfidence::Exact);
+    assert!(frame_for_descent(&case.cpg, None, (from, to, exact)).is_none());
+}
+
+#[test]
+fn a_nameonly_edge_is_unframed_even_when_its_site_resolves_exactly() {
+    let case = Case::js(&[("a", ID_ONCE)]);
+    let from = case.use_(ID_ONCE, "id(t)", 3);
+    let to = case.def(ID_ONCE, "id(v)", 3);
+    let view = AstOrderView::new(&case.cpg, &case.files);
+    let exact = Some(FlowConfidence::Exact);
+    assert!(
+        frame_for_descent(&case.cpg, Some(&view), (from, to, exact)).is_some(),
+        "control"
+    );
+    let nameonly = Some(FlowConfidence::NameOnly(FlowDoubt::CallNameOnly));
+    assert!(frame_for_descent(&case.cpg, Some(&view), (from, to, nameonly)).is_none());
+}
+
+#[test]
+fn a_multi_target_site_is_unframed() {
+    let case = Case::js(&[
+        (
+            "a",
+            "function entry() {\n  const t = acquire();\n  dup(t);\n}\n",
+        ),
+        ("b", "function dup(p) { exec(p); }\n"),
+        ("c", "function dup(q) { exec(q); }\n"),
+    ]);
+    let a = "function entry() {\n  const t = acquire();\n  dup(t);\n}\n";
+    let from = case.use_(a, "dup(t)", 4);
+    let candidates: Vec<_> = case
+        .cpg
+        .taint_neighbors(from, ReturnFlowMode::On)
+        .into_iter()
+        .filter(|e| {
+            e.1 == DF
+                && matches!(case.cpg.node(e.0), CpgNode::Variable { file, .. } if file != "a.js")
+        })
+        .collect();
+    assert_eq!(
+        candidates.len(),
+        2,
+        "precondition: both dup formals are bound"
+    );
+    let view = AstOrderView::new(&case.cpg, &case.files);
+    for (to, ..) in candidates {
+        // Labelled Exact on purpose: the pool, not the label, makes it unframed.
+        let got = frame_for_descent(
+            &case.cpg,
+            Some(&view),
+            (from, to, Some(FlowConfidence::Exact)),
+        );
+        assert!(got.is_none(), "{to:?}");
+    }
+}
+
+// ---- the switch ------------------------------------------------------------------------------
+
+fn parse(real: &str) -> Result<Option<WalkProofs>, String> {
+    WalkProofs::from_parts_real(None, None, Some(real), false)
+}
+
+#[test]
+fn return_flow_alone_keeps_its_not_implemented_error() {
+    assert_eq!(
+        parse("return_flow").unwrap_err(),
+        format!("{REAL}: rule `return_flow` is not implemented in this binary")
+    );
+}
+
+#[test]
+fn return_flow_with_frames_parses_in_either_order() {
+    for spelling in [
+        "return_flow,frames",
+        "frames,return_flow",
+        " return_flow , frames ",
+    ] {
+        let on = parse(spelling)
+            .unwrap_or_else(|e| panic!("`{spelling}`: {e}"))
+            .unwrap_or_else(|| panic!("`{spelling}`: off"));
+        assert!(on.real.frames, "`{spelling}`");
+        assert!(
+            on.real.rules.is_empty(),
+            "`{spelling}`: frames is no rule, so `verdicts` cannot cut"
+        );
+    }
+}
+
+#[test]
+fn frames_with_anything_else_is_a_misconfiguration_naming_the_variable() {
+    for bad in [
+        "frames",
+        "return_flow,frames+unknown",
+        "return_flow,frames,i",
+        "return_flow,frames,return_input",
+        "return_flow,frames,i-v",
+        "return_flow,frames,all",
+        "return_flow,frames,fence",
+        "frames,iv,fence",
+    ] {
+        let message = parse(bad).expect_err(bad);
+        assert!(message.starts_with(REAL), "`{bad}`: {message}");
+        assert!(
+            !message.contains("unknown rule"),
+            "`{bad}`: `frames` is a known token: {message}"
+        );
+    }
+}
+
+#[test]
+fn frames_does_not_turn_the_rule_machinery_on() {
+    let case = Case::js(&[("a", ID_ONCE)]);
+    let (from, to) = (
+        case.use_(ID_ONCE, "id(t)", 3),
+        case.def(ID_ONCE, "id(v)", 3),
+    );
+    let off = with_walk_proofs(Some(framed_proofs()), || {
+        (
+            case.cpg.walk_proof_self_binding(from, to, DF),
+            case.cpg.walk_proof_maps_return_values(),
+        )
+    });
+    assert_eq!(
+        off,
+        (None, false),
+        "no self-binding fence, no return-value mapping"
+    );
+    assert!(!framed_proofs().real.rules.contains(&Rule::ReturnFlow));
+}
+
+#[test]
+fn frames_still_collides_with_a_filed_return_flow() {
+    let file = r#"{"version":1,"rules":{"return_flow":[]}}"#;
+    let message = WalkProofs::from_parts_real(Some(file), Some("return_flow"), Some(FRAMED), false)
+        .expect_err("both variables name return_flow");
+    assert!(
+        message.contains("both switch rule `return_flow` on"),
+        "{message}"
+    );
+}
+
+// ---- walks over the budget shapes ------------------------------------------------------------
+
+/// The framed walk reaches every node the node-keyed walk reaches and every witness chain it
+/// publishes is valid; returns both traces.
+fn gains_only(case: &Case, root: NodeIndex, view: bool) -> (Trace, Trace) {
+    let base = case.walk(false, view, &[root]);
+    let framed = case.walk(true, view, &[root]);
+    let order = AstOrderView::new(&case.cpg, &case.files);
+    let order = view.then_some(&order as &dyn SameLineOrderView);
+    for node in &base.frontier_by_root[&root] {
+        assert!(
+            framed.frontier_by_root[&root].contains(node),
+            "lost {node:?}"
+        );
+    }
+    for &node in &framed.frontier_by_root[&root] {
+        check_chain(&case.cpg, &framed, order, root, node).unwrap();
+    }
+    (base, framed)
+}
+
+#[test]
+fn a_cheaper_route_blocked_by_first_insert_is_reached_w03() {
+    let a = include_str!("../../tests/taint_parity/w03/a.js");
+    let case = Case::js(&[("a", a)]);
+    let (t, sink) = (case.def(a, "t=acquire()", 0), case.use_(a, "exec(e)", 5));
+    let (base, framed) = gains_only(&case, t, true);
+    assert!(
+        !base.frontier_by_root[&t].contains(&sink),
+        "precondition: first insert at `j` (depth 2) blocks the depth-1 route"
+    );
+    assert!(framed.frontier_by_root[&t].contains(&sink), "gain");
+}
+
+#[test]
+fn deeper_first_route_does_not_block_cheaper_route() {
+    let a = include_str!("../../tests/taint_parity/s2-js-competing-return-budget/a.js");
+    let case = Case::js(&[("a", a)]);
+    let (t, sink) = (case.def(a, "t = acquire()", 0), case.use_(a, "exec(x)", 5));
+    let (_, framed) = gains_only(&case, t, true);
+    assert!(framed.frontier_by_root[&t].contains(&sink));
+}
+
+#[test]
+fn equal_budget_return_sites_both_stay_admitted() {
+    let a = include_str!("../../tests/taint_parity/a1-js-equal-budget-return-sites/a.js");
+    let case = Case::js(&[("a", a)]);
+    let t = case.def(a, "t = acquire()", 0);
+    let (_, framed) = gains_only(&case, t, true);
+    for name in ["first = id(", "second = id("] {
+        let def = case.def(a, name, 0);
+        assert!(
+            framed.frontier_by_root[&t].contains(&def),
+            "{name}: a mismatching return is admitted"
+        );
+    }
+    assert!(framed.frontier_by_root[&t].contains(&case.use_(a, "exec(second)", 5)));
+}
+
+#[test]
+fn a_return_after_a_descent_with_no_recorded_site_is_still_admitted() {
+    let case = Case::js(&[("a", ID_ONCE)]);
+    let (t, r) = (
+        case.def(ID_ONCE, "t = acquire()", 0),
+        case.def(ID_ONCE, "r = id(", 0),
+    );
+    // No parsed view: the descent records no site, so it is unframed, and the return is admitted.
+    let (base, framed) = gains_only(&case, t, false);
+    assert!(
+        base.frontier_by_root[&t].contains(&r),
+        "control: main admits it"
+    );
+    assert!(framed.frontier_by_root[&t].contains(&r));
+    let (_, framed) = gains_only(&case, t, true);
+    assert!(
+        framed.frontier_by_root[&t].contains(&r),
+        "framed descent, matching return"
+    );
+}
+
+#[test]
+fn the_framed_walk_terminates_on_mutual_recursion() {
+    let a = "function f(x) { return g(x); }
+function g(y) { return f(y); }
+function entry() {
+  const t = acquire();
+  const r = f(t);
+  exec(r);
+}
+";
+    let case = Case::js(&[("a", a)]);
+    let t = case.def(a, "t = acquire()", 0);
+    for view in [false, true] {
+        gains_only(&case, t, view);
+    }
+}
+
+#[test]
+fn a_depth_zero_arrival_and_a_post_crossing_arrival_at_one_node_lose_nothing() {
+    // The read of `u` is reached after a descent and a return (depth 2, no budget left, found
+    // first: three hops) and through the local chain (depth 0, two crossings left: five hops).
+    // The two arrivals differ by `initial_cfg`, so the node-keyed first insert must not hide the
+    // depth-0 one: only it can still cross into `chain` and `inner`.
+    let a = "function id(v) { return v; }
+function inner(q) { exec(q); }
+function chain(p) { inner(p); }
+function entry(c) {
+  const t = acquire();
+  let u;
+  if (c) { u = id(t); } else { const a = t; const b = a; const d = b; u = d; }
+  chain(u);
+}
+";
+    let case = Case::js(&[("a", a)]);
+    let (t, sink) = (case.def(a, "t = acquire()", 0), case.use_(a, "exec(q)", 5));
+    for view in [false, true] {
+        let (base, framed) = gains_only(&case, t, view);
+        assert!(
+            !base.frontier_by_root[&t].contains(&sink),
+            "precondition: first insert at depth 2 hides the depth-0 arrival"
+        );
+        assert!(
+            framed.frontier_by_root[&t].contains(&sink),
+            "gain, view {view}"
+        );
+    }
+}
