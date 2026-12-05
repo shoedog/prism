@@ -581,20 +581,25 @@ pub(super) fn statements(block: Node) -> Vec<Node> {
 
 /// Routes of every admitted pair of an owner scan, in `OwnerScan::pairs` order.
 pub(crate) fn routes(parsed: &ParsedFile, scan: &OwnerScan) -> Vec<((usize, usize), Route)> {
-    let body = parsed.all_functions().into_iter().find_map(|f| {
+    let owner = parsed
+        .all_functions()
+        .into_iter()
+        .find(|f| span(*f).start == scan.span.start && span(*f).end == scan.span.end);
+    let body = owner.and_then(|f| {
         let def = kids(f)
             .into_iter()
             .find(|c| c.kind() == "function_definition");
-        let same = span(f).start == scan.span.start && span(f).end == scan.span.end;
-        same.then(|| def.unwrap_or(f).child_by_field_name("body"))
-            .flatten()
+        def.unwrap_or(f).child_by_field_name("body")
     });
     let mut out: Vec<_> = scan
         .pairs()
         .into_iter()
         .map(|p| (p, Route::Refused(refused(Why::Syntax))))
         .collect();
-    let Some(body) = body else { return out };
+    let (Some(owner), Some(body)) = (owner, body) else {
+        return out;
+    };
+    let may_suspend = may_suspend(owner);
     let mut writes: Vec<usize> = out.iter().map(|(p, _)| p.0).collect();
     writes.dedup();
     for w in writes {
@@ -608,11 +613,11 @@ pub(crate) fn routes(parsed: &ParsedFile, scan: &OwnerScan) -> Vec<((usize, usiz
             .map(|k| scan.operands[out[*k].0 .1].outer)
             .collect();
         let results = route_one(parsed, body, wstmt, write, &spans);
-        for ((k, read), route) in slots.into_iter().zip(spans).zip(results) {
+        for (k, route) in slots.into_iter().zip(results) {
             let entry = matches!(&route, Route::Reached(steps) if steps.iter().any(|step| {
                 matches!(step.phase, Phase::TryEntry | Phase::WithContext | Phase::WithEntry)
             }));
-            out[k].1 = if entry && has_suspension(body, wstmt.end_byte(), read.start) {
+            out[k].1 = if entry && may_suspend {
                 Route::Refused(refused(Why::NoRoute))
             } else {
                 route
@@ -622,20 +627,21 @@ pub(crate) fn routes(parsed: &ParsedFile, scan: &OwnerScan) -> Vec<((usize, usiz
     out
 }
 
-/// The independent checker treats suspension between the store and read as unproven.
-fn has_suspension(body: Node, start: usize, end: usize) -> bool {
-    let mut pending = vec![body];
+/// An entry route is published only in an owner that cannot suspend between the store and the
+/// read. The owner is scanned whole, nested callables and their defaults included: an `await`,
+/// `yield` or `yield from`, an `async for` or `async with`, or an async comprehension.
+fn may_suspend(owner: Node) -> bool {
+    let mut pending = vec![owner];
     while let Some(node) = pending.pop() {
-        if node.end_byte() <= start || node.start_byte() >= end {
-            continue;
+        if matches!(node.kind(), "await" | "yield")
+            || (matches!(
+                node.kind(),
+                "for_statement" | "with_statement" | "for_in_clause"
+            ) && kids(node).iter().any(|c| c.kind() == "async"))
+        {
+            return true;
         }
-        match node.kind() {
-            "function_definition" | "lambda" => {}
-            "await" | "yield" if start <= node.start_byte() && node.end_byte() <= end => {
-                return true;
-            }
-            _ => pending.extend(node.named_children(&mut node.walk())),
-        }
+        pending.extend(kids(node));
     }
     false
 }

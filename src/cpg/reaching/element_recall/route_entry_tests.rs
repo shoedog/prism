@@ -12,7 +12,7 @@ const ARG: &str = "sink(d)";
 const HEADER: &str = "patch(d)";
 
 fn program(body: &str) -> String {
-    format!("def case(t, k, manager, patch):\n    d = {{}}\n{body}")
+    format!("def case(t, k, manager, patch, ready):\n    d = {{}}\n{body}")
 }
 
 fn async_program(body: &str) -> String {
@@ -176,16 +176,24 @@ fn entry_refuses_suspension_before_read() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// Asserts the entry route of `read` is refused with `suspended` and reached with `plain`.
+fn refused_with_matched_control(suspended: &str, plain: &str, read: &str) {
+    assert!(
+        marked_route(plain, read, Role::Argument).is_reached(),
+        "control without suspension should reach the read: {plain}"
+    );
+    let route = marked_route(suspended, read, Role::Argument);
+    assert!(
+        matches!(&route, Route::Refused(r) if r.why == Why::NoRoute),
+        "expected NoRoute refusal, got {route:?}:\n{suspended}"
+    );
+}
+
 #[test]
-fn suspension_outside_entry_route_keeps_the_read_reachable() {
+fn suspension_outside_a_non_entry_route_keeps_the_read_reachable() {
     for body in [
         format!("{STORE}    await ctx.debug(1)\n    {ARG}\n"),
-        format!("    d[k] = t or await ctx.debug(1)\n{WITH}        {ARG}\n"),
-        format!("{STORE}{TRY}        {ARG}\n        await ctx.debug(1)\n{FINALLY}"),
-        format!(
-            "{STORE}    async def nested():\n        await ctx.debug(1)\n{WITH}        {ARG}\n"
-        ),
-        format!("{STORE}    nested = lambda: (yield t)\n{WITH}        {ARG}\n"),
+        format!("    d[k] = t or await ctx.debug(1)\n    {ARG}\n"),
     ] {
         let source = async_program(&body);
         assert!(
@@ -193,6 +201,109 @@ fn suspension_outside_entry_route_keeps_the_read_reachable() {
             "{source}"
         );
     }
+    let generator = program(&format!("{STORE}    yield t\n    {ARG}\n"));
+    assert!(marked_route(&generator, ARG, Role::Argument).is_reached());
+}
+
+#[test]
+fn entry_refuses_suspension_anywhere_in_the_owner() {
+    // Owner-level certificate: a suspension before, after or beside the route refuses it.
+    for body in [
+        format!("{STORE}    await ctx.debug(1)\n{WITH}        {ARG}\n"),
+        format!("    d[k] = t or await ctx.debug(1)\n{WITH}        {ARG}\n"),
+        format!("{STORE}{TRY}        {ARG}\n        await ctx.debug(1)\n{FINALLY}"),
+        format!("{STORE}{WITH}        {ARG}\n    await ctx.debug(1)\n"),
+        format!(
+            "{STORE}    async def nested():\n        await ctx.debug(1)\n{WITH}        {ARG}\n"
+        ),
+        format!(
+            "{STORE}{WITH}        {ARG}\n    async def nested():\n        await ctx.debug(1)\n"
+        ),
+    ] {
+        let source = async_program(&body);
+        let route = marked_route(&source, ARG, Role::Argument);
+        assert!(matches!(route, Route::Refused(_)), "{route:?}: {source}");
+    }
+}
+
+#[test]
+fn entry_refuses_an_await_in_a_nested_def_body_as_the_owner_level_cost() {
+    // The rule is owner-level, so a suspension inside a nested def that never runs
+    // between the store and the read still refuses; that cost is accepted.
+    let suspended = program(&format!(
+        "{STORE}    async def nested():\n        await ready()\n{WITH}        {ARG}\n"
+    ));
+    let plain = program(&format!(
+        "{STORE}    def nested():\n        ready()\n{WITH}        {ARG}\n"
+    ));
+    refused_with_matched_control(&suspended, &plain, ARG);
+}
+
+#[test]
+fn entry_refuses_conditional_await_in_a_with_item_or_try_body() {
+    let with_item = |test| {
+        async_program(&format!(
+            "{STORE}    with patch(d) if {test} else manager():\n        pass\n"
+        ))
+    };
+    refused_with_matched_control(&with_item("await ready()"), &with_item("ready()"), HEADER);
+    let try_body = |test| {
+        async_program(&format!(
+            "{STORE}{TRY}        sink(d) if {test} else None\n{FINALLY}"
+        ))
+    };
+    refused_with_matched_control(&try_body("await ready()"), &try_body("ready()"), ARG);
+}
+
+#[test]
+fn entry_refuses_a_while_await_retest() {
+    let looped = |test| {
+        async_program(&format!(
+            "    while {test}:\n        d[k] = t\n{TRY}        {ARG}\n{FINALLY}"
+        ))
+    };
+    refused_with_matched_control(&looped("await ready()"), &looped("ready()"), ARG);
+}
+
+#[test]
+fn entry_refuses_an_eager_default_await_in_a_nested_def() {
+    let nested = |default| {
+        async_program(&format!(
+            "{STORE}    def nested(x={default}):\n        pass\n{TRY}        {ARG}\n{FINALLY}"
+        ))
+    };
+    refused_with_matched_control(&nested("await ready()"), &nested("ready()"), ARG);
+}
+
+#[test]
+fn entry_reaches_in_an_async_owner_that_cannot_suspend() {
+    let source = async_program(&format!("{STORE}{WITH}        {ARG}\n"));
+    assert!(source.starts_with("async def"));
+    assert!(marked_route(&source, ARG, Role::Argument).is_reached());
+}
+
+#[test]
+fn entry_refuses_generators_wherever_the_yield_sits() {
+    for (suspension, plain) in [
+        ("yield t", "ctx.debug(t)"),
+        ("yield from t", "ctx.debug(t)"),
+    ] {
+        let before = |s: &str| program(&format!("    {s}\n{STORE}{WITH}        {ARG}\n"));
+        let after = |s: &str| program(&format!("{STORE}{WITH}        {ARG}\n    {s}\n"));
+        refused_with_matched_control(&before(suspension), &before(plain), ARG);
+        refused_with_matched_control(&after(suspension), &after(plain), ARG);
+    }
+}
+
+#[test]
+fn entry_refuses_async_with_for_and_comprehensions() {
+    let after = |stmt: &str| async_program(&format!("{STORE}{WITH}        {ARG}\n    {stmt}\n"));
+    let with = |header: &str| after(&format!("{header}:\n        pass"));
+    refused_with_matched_control(&with("async with manager()"), &with("with manager()"), ARG);
+    let looped = |header: &str| after(&format!("{header}:\n        pass"));
+    refused_with_matched_control(&looped("async for _ in t"), &looped("for _ in t"), ARG);
+    let comp = |header: &str| after(&format!("r = [1 {header} t]"));
+    refused_with_matched_control(&comp("async for _ in"), &comp("for _ in"), ARG);
 }
 
 #[test]
