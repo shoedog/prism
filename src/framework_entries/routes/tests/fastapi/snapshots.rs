@@ -1753,3 +1753,4 @@ fn bounded_expansion_truncates_the_second_mount() {
 }
 
 mod census;
+mod cross_module;
