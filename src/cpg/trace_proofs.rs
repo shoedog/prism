@@ -264,6 +264,26 @@ fn parse_real(value: Option<&str>) -> Result<RealRules, String> {
     let (list, unknown) = value
         .strip_suffix("+unknown")
         .map_or((value, false), |list| (list, true));
+    // A `frames` list that repeats any token is no pair: it keeps main's text, where `frames` is no
+    // rule, so the first token main cannot read (in order) is the unknown rule.
+    let items: Vec<&str> = list
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .collect();
+    let repeats = items
+        .iter()
+        .enumerate()
+        .any(|(at, item)| items[..at].contains(item));
+    if repeats && items.contains(&"frames") {
+        let unknown = items.iter().find(|item| {
+            **item == "frames"
+                || !matches!(**item, "fence" | "all" | "i-v") && Rule::parse(item).is_none()
+        });
+        if let Some(item) = unknown {
+            return Err(format!("{REAL}: unknown rule `{item}` (expected i, ii, iii, iv, v, return_flow, return_input, i-v or all, optionally followed by +unknown)"));
+        }
+    }
     let mut rules = BTreeSet::new();
     let (mut fence, mut frames, mut tokens) = (false, false, 0);
     for item in list
