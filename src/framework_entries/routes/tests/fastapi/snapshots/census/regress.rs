@@ -1,6 +1,9 @@
 //! cp2a closing-round regressions (DESIGN 12.8, F1, F2, F5): a native failure that ends a module's
-//! replay must withhold every later slot, as the previous head did. Each failure row is RED on the
-//! closing round that tightened the barrier and inert rules; each control stays green.
+//! replay must withhold every later slot, as the previous head did. RED on 531b2c54d (the round that
+//! tightened the barrier and inert rules; by the reviewers' reading of its code): the r1 barrier row,
+//! r2a, r2c, r2d and the r2b `True | False` row. GUARDS, green there and here: the r2b
+//! `include_in_schema=True` and `=False` rows (a bare `true`/`false` was already inert) and every
+//! control.
 use super::*;
 
 const MODELS: (&str, &str) = ("core/models.py", "User = 1\n");
@@ -123,6 +126,16 @@ fn r2b_invalid_prefix_with_include_in_schema_true_withholds_later() {
 #[test]
 fn r2b_invalid_prefix_with_include_in_schema_false_withholds_later() {
     let snap = r2_failure("false", "", "prefix=\"bad\", include_in_schema=False");
+    assert_eq!(snap.rejections.len(), 1, "{:?}", snap.rejections);
+}
+
+#[test]
+fn r2b_invalid_prefix_with_include_in_schema_binary_operator_withholds_later() {
+    let snap = r2_failure(
+        "binary",
+        "",
+        "prefix=\"bad\", include_in_schema=True | False",
+    );
     assert_eq!(snap.rejections.len(), 1, "{:?}", snap.rejections);
 }
 
