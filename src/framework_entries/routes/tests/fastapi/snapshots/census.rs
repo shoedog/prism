@@ -313,16 +313,12 @@ fn constructor_metadata() {
 
 #[test]
 fn non_inert_or_unlisted_metadata_stays_refused() {
-    // K5 plus the Depends(...) override: calls in `dependencies=` stay refused in this fold.
+    // K5: uncertified calls in `dependencies=` stay refused (certified Depends/Security: F2b below).
     let cases = [
         ("call value", "summary=_(\"x\")"),
         (
             "uncertified call in dependencies",
             "dependencies=[MyDepends(x)]",
-        ),
-        (
-            "Depends call (override: refused)",
-            "dependencies=[Depends(dep)]",
         ),
         ("unique id callback", "generate_unique_id_function=make_id"),
         ("route_class_override", "route_class_override=Timed"),
@@ -511,4 +507,167 @@ fn real_file_shape_combines_the_folds() {
         strs(&["/api/items/{item_id}", "/api/items/{item_id}"])
     );
     assert_eq!(stop_reasons(&snap), Vec::<String>::new());
+}
+
+// ---- F2b: `dependencies=` of import-proven Depends/Security (DESIGN 12.8, FIX-LIST 11) ---------------
+
+fn dep_fixture(imports: &str, dep: &str, site: &str) -> String {
+    let head = format!(
+        "import logging\nfrom typing import Any\n{imports}\n{APP_NEW}router = APIRouter()\n\
+         def get_user(): pass\n\n@router.get(\"/ok\")\ndef a(): pass\n"
+    );
+    let bad = match site {
+        "decorator" => format!(
+            "@router.get(\"/bad\", dependencies={dep}, response_model=list[int])\ndef b(): pass\n"
+        ),
+        "api_route" => format!(
+            "@router.api_route(\"/bad\", methods=[\"GET\"], dependencies={dep})\ndef b(): pass\n"
+        ),
+        _ => format!("router.add_api_route(\"/bad\", a, dependencies={dep})\n"),
+    };
+    format!("{head}{bad}@router.get(\"/after\")\ndef c(): pass\n")
+}
+
+#[test]
+fn certified_dependencies_are_transparent() {
+    let std = "from fastapi import APIRouter, Depends, FastAPI, Security\n\
+               from core import deps\n";
+    let alias = "from fastapi import APIRouter, FastAPI\nfrom fastapi import Depends as D\n";
+    let modalias = "import fastapi as fa\nfrom fastapi import APIRouter, FastAPI\n";
+    let cases = [
+        ("list", std, "[Depends(get_user)]"),
+        ("tuple", std, "(Depends(get_user),)"),
+        ("empty list", std, "[]"),
+        ("Security", std, "[Security(get_user)]"),
+        (
+            "Security scopes literal",
+            std,
+            "[Security(get_user, scopes=[\"a\"])]",
+        ),
+        ("dotted path", std, "[Depends(deps.get_user)]"),
+        ("several", std, "[Depends(get_user), Security(deps.other)]"),
+        ("alias D", alias, "[D(get_user)]"),
+        ("module alias fa", modalias, "[fa.Depends(get_user)]"),
+    ];
+    for site in ["decorator", "api_route", "add_api_route"] {
+        for (label, imports, dep) in cases {
+            let source = dep_fixture(imports, dep, site);
+            let sources = [
+                ("core/__init__.py", ""),
+                ("core/deps.py", "def get_user(): pass\ndef other(): pass\n"),
+                other(),
+                ("app.py", source.as_str()),
+            ];
+            let snap = collect_snapshots(&parsed(&sources));
+            let router = owner(&sources, "app.py", "router", "APIRouter()", 0);
+            assert_eq!(
+                paths(&snap, &router),
+                strs(&["/ok", "/bad", "/after"]),
+                "{site} {label}: all slots"
+            );
+            assert_eq!(
+                stop_reasons(&snap),
+                Vec::<String>::new(),
+                "{site} {label}: no stop"
+            );
+        }
+    }
+}
+
+#[test]
+fn uncertified_dependencies_stay_refused() {
+    let std = "from fastapi import APIRouter, Depends, FastAPI\n";
+    let cases: [(&str, &str, &str); 8] = [
+        ("name bound elsewhere", std, "_MANAGE"),
+        ("nested call", std, "[Depends(make())]"),
+        ("splat", std, "[*deps]"),
+        ("comprehension", std, "[Depends(f) for f in fs]"),
+        ("uncertified callee", std, "[MyDepends(get_user)]"),
+        (
+            "Depends from an in-repo module",
+            "from fastapi import APIRouter, FastAPI\nfrom core.mine import Depends\n",
+            "[Depends(get_user)]",
+        ),
+        (
+            "Depends shadowed by a local def",
+            "from fastapi import APIRouter, Depends, FastAPI\n\
+             def Depends(f):\n    return f\n",
+            "[Depends(get_user)]",
+        ),
+        (
+            "nested call in keyword",
+            std,
+            "[Depends(get_user, use_cache=flag())]",
+        ),
+    ];
+    for site in ["decorator", "api_route", "add_api_route"] {
+        for (label, imports, dep) in cases {
+            let source = dep_fixture(imports, dep, site);
+            let sources = [
+                ("core/__init__.py", ""),
+                ("core/mine.py", "def Depends(f): return f\n"),
+                other(),
+                ("app.py", source.as_str()),
+            ];
+            let snap = collect_snapshots(&parsed(&sources));
+            let router = owner(&sources, "app.py", "router", "APIRouter()", 0);
+            let got = paths(&snap, &router);
+            assert!(
+                !got.contains(&"/bad".to_string()) && !got.contains(&"/after".to_string()),
+                "{site} {label}: refused at /bad and nothing after it, got {got:?}"
+            );
+            assert!(!stop_reasons(&snap).is_empty(), "{site} {label}: a stop");
+        }
+    }
+}
+
+#[test]
+fn repository_own_fastapi_module_does_not_certify_depends() {
+    // The repository's own `fastapi` package supplies Depends; the router comes from the real
+    // library through a differently named import so the router itself stays recognised.
+    let source = format!(
+        "from fastapi_real import APIRouter, FastAPI\nfrom fastapi import Depends\n\
+         {APP_NEW}router = APIRouter()\n@router.get(\"/ok\")\ndef a(): pass\n\
+         @router.get(\"/bad\", dependencies=[Depends(a)])\ndef b(): pass\n"
+    );
+    let sources = [
+        ("fastapi/__init__.py", "def Depends(f): return f\n"),
+        other(),
+        ("app.py", source.as_str()),
+    ];
+    let snap = collect_snapshots(&parsed(&sources));
+    let router = owner(&sources, "app.py", "router", "APIRouter()", 0);
+    // Never certified: no slot for /bad whatever the router's own recognition does.
+    assert!(
+        !paths(&snap, &router).contains(&"/bad".to_string()),
+        "/bad must not be admitted through a repository-owned Depends"
+    );
+}
+
+#[test]
+fn dependencies_stay_refused_on_constructors_and_includes() {
+    // DESIGN 12.8 lists `dependencies` for registrations only.
+    let ctor = format!(
+        "from fastapi import APIRouter, Depends, FastAPI\n{APP_NEW}\
+         router = APIRouter(dependencies=[Depends(get_user)])\n\
+         @router.get(\"/ok\")\ndef a(): pass\n"
+    );
+    let sources = [other(), ("app.py", ctor.as_str())];
+    let snap = collect_snapshots(&parsed(&sources));
+    let router = owner(&sources, "app.py", "router", "APIRouter(dependencies", 0);
+    assert_eq!(paths(&snap, &router), Vec::<String>::new(), "constructor");
+
+    let inc = format!(
+        "from fastapi import APIRouter, Depends, FastAPI\n{APP_NEW}router = APIRouter()\n\
+         @router.get(\"/ok\")\ndef a(): pass\n\
+         app.include_router(router, dependencies=[Depends(get_user)])\n"
+    );
+    let sources = [other(), ("app.py", inc.as_str())];
+    let snap = collect_snapshots(&parsed(&sources));
+    assert_eq!(
+        paths(&snap, &app_of(&sources)),
+        Vec::<String>::new(),
+        "include_router: no copy"
+    );
+    assert_eq!(snap.copies().len(), 0, "include_router: no copies");
 }
