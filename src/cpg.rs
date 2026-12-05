@@ -154,6 +154,11 @@ mod trace_proofs;
 mod trace_proofs_tests;
 #[cfg(test)]
 mod trace_proofs_walk_tests;
+mod trace_walk;
+#[cfg(test)]
+mod trace_walk_legacy_tests;
+#[cfg(test)]
+mod trace_walk_tests;
 mod types;
 pub(crate) mod var_index;
 mod walk_proofs;
