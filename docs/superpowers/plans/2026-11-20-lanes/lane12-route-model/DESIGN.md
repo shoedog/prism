@@ -1678,26 +1678,32 @@ router statically; runtime mutation of module objects is out of model under the 
 contract. Census: the old rule stopped 170 of 170 routers, all by this barrier; 9 of 733 mounts have an
 import before the allocation; the in-repo barrier that stays covers 11 registrations on 1 router.
 
-**Metadata keywords (F2).** Per family the following keywords are transparent; any other keyword, a
-`*`/`**` splat, or a value outside the inert grammar keeps `unsupported_registration`.
+**Non-installing keywords (F2; unified 2026-12-05 later).** A keyword on the closed non-installing list
+(the metadata keywords below and `dependencies`) cannot add, remove or re-path a route whatever value it
+receives, on a registration, on a constructor and on `include_router(...)` alike (`FastAPI(...)` is not
+covered: zero incidence). Per family the list is below; any other keyword, or a value that is not inert,
+keeps `unsupported_registration`.
 - Verb decorators, `api_route`, `add_api_route`: response_model, summary, openapi_extra, status_code,
-  dependencies (rule below), tags, response_model_exclude_none, responses, response_class, deprecated,
+  dependencies, tags, response_model_exclude_none, responses, response_class, deprecated,
   include_in_schema (census 389, 152, 131, 63, 39, 18, 10, 8, 7, 4, 2 registrations).
-- `APIRouter(...)`: responses, include_in_schema (29, 12); `FastAPI(...)`: those two, plus title and
-  version as nonempty string literals only (3, 2). `websocket`, `add_api_websocket_route`, `include_router`: none.
-Inert values run no user code: str, number, bool and None literals, an identifier, an attribute chain
-on one, subscripts and `|` of inert parts, and list, tuple, set and dict displays of inert parts
-without `**`; `responses` also needs a dict display whose values are dict displays. Reason: §12.2
-"Metadata alone supplies no installation or dispatch proof", and a keyword that cannot change path,
-methods, route class or unique ID leaves the slot unchanged. `lifespan` (1 site), constructor
-`route_class` and `route_class_override` (2) and `generate_unique_id_function` stay refusals.
-
-**`dependencies=` (controller ruling 1).** Transparent only when the value is a list or tuple display
-whose every element is a call of import-proven `fastapi.Depends` or `fastapi.Security` (exact member,
-alias allowed; a repository's own `fastapi` module refuses) whose arguments are names, dotted paths or
-literals (no nested call, splat or comprehension). Anything else refuses. Reason: a dependency runs per
-request and cannot add, remove or re-path a route; the constructor call only wraps a callable. Census:
-it admits 6 of 39 registrations (8 routers, 1 application); 33 pass a name (`_MANAGE`) and stay refused.
+- `APIRouter(...)`: responses, include_in_schema, dependencies (29, 12; 11 `dependencies`); `FastAPI(...)`:
+  responses, include_in_schema, plus title and version as nonempty string literals only (3, 2).
+  `websocket`, `add_api_websocket_route`: none. `include_router`: dependencies and the metadata keywords above.
+Such a keyword is transparent when its value is an INERT expression, one whose evaluation runs no call: a
+literal, a bare name, a dotted path, or a list, tuple, dict or set display of inert expressions, including
+`*name` and `**name` splats of names or dotted paths; subscripts and `|` of inert parts stay inert. For
+`dependencies` only, a call of import-proven `fastapi.Depends` or `fastapi.Security` (exact member, alias
+allowed; a repository's own `fastapi` module refuses) whose arguments are inert is also inert. Anything
+containing another call, a comprehension, a lambda, an await or a walrus stays refused; `responses` also
+needs a dict display whose values are dict displays. A dotted path is an attribute read: properties and
+`__getattr__` side effects, and a failing evaluation (NameError etc.), are out of model as everywhere else
+(the module-level L11 contract). Name-valued `dependencies=_MANAGE` is therefore admitted; the earlier
+sentence that names stay refused is withdrawn. Reason: §12.2 "Metadata alone supplies no installation or
+dispatch proof"; a dependency runs per request. `lifespan` (1 site), constructor `route_class` and
+`route_class_override` (2) and `generate_unique_id_function` stay refusals. Census: `dependencies`
+admitted 6 of 39 registrations before this rule, 33 passing a name; after-run (AFTER.md) 23 of 171
+routers were stopped by exactly these shapes (11 constructor `dependencies`, 11 `openapi_extra` dict
+splat, 1 `responses=<name>`).
 
 **Path parameters (F3).** A stored or composed path compiles only when every `{` and `}` belongs to a
 match of `{([a-zA-Z_][a-zA-Z0-9_]*)(:(str|path|int|float|uuid))?}` and no parameter name repeats (a
