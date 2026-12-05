@@ -15,6 +15,35 @@ Paste regressions/flip-candidates into the PR description rather than re-baselin
 Full multi-corpus runs (`uv run tier-a --corpus all`) are human-triggered; see
 `eval/README.md`. The committed baseline lives in `docs/eval/tier-a/`.
 
+## Measurement kit
+
+`scripts/measure/` is a tested, standard-library Python kit (plus a Node oracle on a pinned
+TypeScript) for measuring a prism change on pinned corpora. Run its commands from `scripts/` as
+`python3 -m measure ...`; the full interface, formats and known limits are in
+`scripts/measure/README.md`.
+
+- `run`: run a prism binary on a pinned corpus and keep a receipt (inputs, version, command, output
+  digests); `corpora list` and `corpora verify` show and check the pinned corpora.
+- `diff-edges` and `diff-stats`: compare two runs' data-flow and call edges and their statistics
+  counters; you supply only a classifier file (see `scripts/measure/examples/classify_783_4b.py`).
+- `oracle ts-edges` and `oracle ts-calls`: grade JS/TS edges with the TypeScript compiler. PROVISIONAL, as
+  the README marks it: it decides a stated judged scope and answers UNDECIDED outside it.
+- `review-diff`: compare the review findings of two binaries over the pinned population of 120 real
+  diffs (`scripts/measure/populations/602-m2-120.json`).
+- `gate`: run a pass/fail gate written before measuring (prediction, binaries, ordered steps);
+  see `scripts/measure/examples/gate_783_4b.json`.
+
+Use the kit before writing a comparator, grader or run driver of your own for a lane or a PR; write only a
+classifier, an oracle question or a gate file. Its limits are the "Known limits" and "Known limit"
+paragraphs of the README (rows in `docs/superpowers/plans/2026-11-20-lanes/lane11-measurement-kit/FORMATS-OPEN-ROWS.md`).
+Not built (unscheduled): finding-level scoring and verified negatives for `eval/secbench` (issue #1049).
+
+Host rule: run any corpus-scale measurement through the memory guard,
+`scripts/memguard/memguard.sh 8 <command>` (`run` and the oracle already do), and if the guard
+exits 75 a measurement holds the host-quiet marker: `python3 scripts/hostquiet/host_quiet.py wait`
+and retry, never bypass it. Run the kit's tests with
+`python3 -m unittest discover -s scripts/measure -t scripts -p 'test_*.py'`.
+
 ## File size
 
 Size is measured in weighted lines: code 1, comment-only 0.5, blank 0, via
