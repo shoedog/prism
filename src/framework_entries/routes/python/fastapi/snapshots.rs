@@ -803,6 +803,12 @@ pub(crate) fn collect(bindings: &PythonBindings<'_>, work_limit: usize) -> Snaps
     result
 }
 
+fn slots_of<'s>(sequences: &'s BTreeMap<RouterId, Sequence>, id: &RouterId) -> &'s [Slot] {
+    sequences
+        .get(id)
+        .map_or(&[][..], |seq| seq.slots.as_slice())
+}
+
 impl Snapshots {
     fn copy<'a>(
         &mut self,
@@ -847,19 +853,37 @@ impl Snapshots {
                 return Err((UnsupportedRegistration, Some(mount.site.clone())));
             }
         }
+        // Validate every composed path before pushing any copy (DESIGN 12.8): a failure pushes
+        // none and stops the parent's sequence at this include.
+        let (mut room, mut budget) = (*copies, *bytes);
+        for child_slot in slots_of(&self.sequences, &child.identity) {
+            let size = parent_prefix.len() + prefix.len() + child_slot.path.len();
+            if room == 0 || size > budget {
+                break;
+            }
+            room -= 1;
+            budget -= size;
+            if !installed(
+                &format!("{parent_prefix}{prefix}{}", child_slot.path),
+                parent.kind,
+            ) {
+                self.sequences
+                    .entry(parent.identity.clone())
+                    .or_default()
+                    .stop
+                    .get_or_insert((mount.site.clone(), UnsupportedRegistration));
+                return Err((UnsupportedRegistration, None));
+            }
+        }
         for ordinal in 0..len {
             let child_slot = &self.sequences[&child.identity].slots[ordinal];
             let size = parent_prefix.len() + prefix.len() + child_slot.path.len();
             if *copies == 0 || size > *bytes {
                 return Err((ExpansionTruncated, None));
             }
-            let path = format!("{parent_prefix}{prefix}{}", child_slot.path);
-            if !installed(&path, parent.kind) {
-                return Err((UnsupportedRegistration, None));
-            }
             let slot = Slot {
                 origin: child_slot.origin,
-                path,
+                path: format!("{parent_prefix}{prefix}{}", child_slot.path),
                 via: Some((index, ordinal)),
             };
             self.sequences
