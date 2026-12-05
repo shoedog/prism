@@ -692,9 +692,15 @@ pub(crate) fn collect(bindings: &PythonBindings<'_>, work_limit: usize) -> Snaps
                         )
                     }) && nodes.iter().any(router_keyword)
                     {
-                        let app = (parent.kind == PythonKind::FastApiApp)
-                            .then(|| parent.identity.clone());
-                        rejection = Some((mount.site.clone(), app));
+                        if barrier_between(parent.identity.construction_byte, origin.start_byte()) {
+                            let seq = result.sequences.entry(parent.identity.clone()).or_default();
+                            seq.stop
+                                .get_or_insert((mount.site.clone(), SetupOrderUnproven));
+                        } else {
+                            let app = (parent.kind == PythonKind::FastApiApp)
+                                .then(|| parent.identity.clone());
+                            rejection = Some((mount.site.clone(), app));
+                        }
                     }
                 }
                 if let (Some(parent), Some(child), true) =
