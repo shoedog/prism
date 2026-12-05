@@ -1658,3 +1658,63 @@ qualify for binding while dispatch remains unknown.
 
 Process order of the controller, 2026-12-04 (not part of the owner's decision): this section merges before the listing checkpoint starts.
 Checkpoints 1, 2a and 2b may proceed while this decision is awaiting merge.
+
+### 12.8 Amendment of 2026-12-05 (2a census)
+
+Counts are from the 2a census (27 applications, 1,365 registrations on 170 routers, 733 mounts; RESULT
+and FIX-LIST §§2-6, 11). Each rule is a positive certificate; any other shape keeps its earlier refusal.
+
+**Imports that can affect a site (F1).** A registration or include S on router R (and child C) is
+unscheduled only when a barrier import executes after the allocation of R (or C) and before S. Counted
+imports are `import` and `from .. import` statements whose statement ancestors are only module, `if`,
+`try`, `with` and `else` blocks. An import is transparent, and so no barrier, when (a) it precedes the
+allocation it is compared with, or (b) it is absolute and the first segment of every module it names has
+no file `X.py` and no directory `X` at any depth of the repository's file index. `import fastapi` and
+`import fastapi as fa` pass (b). Every other import between allocation and site is a barrier and gives
+`setup_order_unproven`. A constructor rejection is recorded only when no barrier import precedes the
+constructor in its module. This applies §12.3 "Refuse materially uncertain import/capture order ...
+while retaining independently established facts": an external module body cannot name this module's
+router statically; runtime mutation of module objects is out of model under the CLAUDE.md `Exact`
+contract. Census: the old rule stopped 170 of 170 routers, all by this barrier; 9 of 733 mounts have an
+import before the allocation; the in-repo barrier that stays covers 11 registrations on 1 router.
+
+**Metadata keywords (F2).** Per family the following keywords are transparent; any other keyword, a
+`*`/`**` splat, or a value outside the inert grammar keeps `unsupported_registration`.
+- Verb decorators, `api_route`, `add_api_route`: response_model, summary, openapi_extra, status_code,
+  dependencies (rule below), tags, response_model_exclude_none, responses, response_class, deprecated,
+  include_in_schema (census 389, 152, 131, 63, 39, 18, 10, 8, 7, 4, 2 registrations).
+- `APIRouter(...)`: responses, include_in_schema (29, 12); `FastAPI(...)`: those two, plus title and
+  version as nonempty string literals only (3, 2). `websocket`, `add_api_websocket_route`, `include_router`: none.
+Inert values run no user code: str, number, bool and None literals, an identifier, an attribute chain
+on one, subscripts and `|` of inert parts, and list, tuple, set and dict displays of inert parts
+without `**`; `responses` also needs a dict display whose values are dict displays. Reason: §12.2
+"Metadata alone supplies no installation or dispatch proof", and a keyword that cannot change path,
+methods, route class or unique ID leaves the slot unchanged. `lifespan` (1 site), constructor
+`route_class` and `route_class_override` (2) and `generate_unique_id_function` stay refusals.
+
+**`dependencies=` (controller ruling 1).** Transparent only when the value is a list or tuple display
+whose every element is a call of import-proven `fastapi.Depends` or `fastapi.Security` (exact member,
+alias allowed; a repository's own `fastapi` module refuses) whose arguments are names, dotted paths or
+literals (no nested call, splat or comprehension). Anything else refuses. Reason: a dependency runs per
+request and cannot add, remove or re-path a route; the constructor call only wraps a callable. Census:
+it admits 6 of 39 registrations (8 routers, 1 application); 33 pass a name (`_MANAGE`) and stay refused.
+
+**Path parameters (F3).** A stored or composed path compiles only when every `{` and `}` belongs to a
+match of `{([a-zA-Z_][a-zA-Z0-9_]*)(:(str|path|int|float|uuid))?}` and no parameter name repeats (a
+prefix `/{org}` over a leaf `/{org}` refuses the copy); an unknown converter or stray brace refuses.
+Census: 572 registrations on 60 routers; 19 `{x:session}` parameters (1 application) stay refused.
+
+**Incomplete versions (F4).** The version captured at include I of child C is complete only when C's
+sequence has no stop and every mount record pushed before I whose parent is C has no reasons.
+Otherwise it carries `setup_order_unproven` and I is mount-only with zero copies, per §12.3 "Use
+`setup_order_unproven` for a known child whose snapshot is uncertain". Nothing is written on any
+sequence. Census: 0 in one file today; reachable once 2b passes children, e.g. a guarded include in
+full-stack-fastapi `api/main.py:14` under a later app include.
+
+**Duplicate child argument (F5).** `include_router(r, router=r)` on a proved local parent, as an
+unguarded module-body statement with no earlier failure and an explicit positional first argument,
+is a proved native rejection (the call raises `TypeError` while binding arguments): record
+`unsupported_registration` at the include and a `FailedRoot` for the parent's app. §12.2 "Reject
+missing, invalid or duplicate arguments" and §12.3 "On any proved native rejection record
+`unsupported_registration` at its site and the affected `FailedRoot`, and deny served credit on that
+root." Census incidence is 0; it is built because the design requires it.
