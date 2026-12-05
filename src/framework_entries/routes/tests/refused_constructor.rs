@@ -240,3 +240,37 @@ fn r16_registration_inside_a_function_stays_omitted() {
     );
     assert_nothing(&[("main.py", &source)], "main.py");
 }
+
+const ROUTE_X: &str = "@app.route('/x')\ndef x(): pass\n";
+
+#[test]
+fn r17a_parenthesised_allocation_with_try_import() {
+    let source = format!("{TRY_FLASK}app = (Flask(__name__))\n{ROUTE_X}");
+    assert_candidates(&source, 1, vec![(2, "nested_single", "Flask")]);
+}
+
+#[test]
+fn r17b_parenthesised_allocation_with_top_level_import_stays_proven() {
+    let source = format!("from flask import Flask\napp = (Flask(__name__))\n{ROUTE_X}");
+    let table = listing(&[("main.py", &source)]);
+    assert_eq!(table.routes().len(), 1);
+    assert_eq!(rows(&table), vec![(None, "router".to_owned(), None)]);
+    assert_eq!(table.summary().proven, 1);
+    assert_eq!(diagnostics(&table, &source), vec![]);
+}
+
+#[test]
+fn r18a_type_checking_else_arm_is_a_run_time_import() {
+    let source = format!(
+        "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    pass\nelse:\n    from flask import Flask\napp = Flask(__name__)\n{ROUTE_X}"
+    );
+    assert_candidates(&source, 1, vec![(5, "nested_single", "Flask")]);
+}
+
+#[test]
+fn r18b_type_checking_consequence_with_an_else_importing_something_else() {
+    let source = format!(
+        "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from flask import Flask\nelse:\n    from other import thing\napp = Flask(__name__)\n{ROUTE_X}"
+    );
+    assert_nothing(&[("main.py", &source)], "main.py");
+}
