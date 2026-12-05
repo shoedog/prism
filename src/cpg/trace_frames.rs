@@ -18,9 +18,10 @@
 //! stderr adds ` fallback=node-keyed`) and the caller walks it node-keyed, so the arm never
 //! reaches less than main; a root with nothing dropped keeps its framed output. A second line,
 //! `taint-walk-frames-descents framed=<n> unframed=<m> frame_lost=<k>`, counts the distinct
-//! descents the walk took with and without a frame, and the visited nodes the single-parent
-//! projection cannot publish because the frame rule refuses their only routes (`frame_lost`: no
-//! fallback, see `frame_lost`); per root, framed state only.
+//! descents the walk took with and without a frame, and `frame_lost`: the dropped nodes of a root
+//! that fell back (above) while the frame rule had cut a return in its walk, so a root that falls
+//! back for a frame reason (an equal-cost diamond: no reached node may be lost) is told apart
+//! from one whose claim was dropped for another reason (0 there); per root, framed state only.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
@@ -225,44 +226,19 @@ pub(super) struct Projection {
 /// was admitted by a revision the claimed chain does not contain, so the claimed chain plus
 /// that hop is not a route of the walk (for instance a hop the depth-0 CFG gate prunes, taken
 /// again after a descent and a return). Revisions of one node that tie on crossings and witness
-/// length (two stacks arriving at equal cost) are claimed by the one whose subtree of visits is
-/// larger, then by position: the loser's exclusive successors cannot be published, so the claim
-/// goes to the arrival that leads further.
+/// length (two stacks arriving at equal cost) are claimed by position alone: there is no
+/// tie-break by what leads further, because the loser's exclusive successors are then `dropped`
+/// and the root falls back to the node-keyed walk, so no reached node is ever lost.
 pub(super) fn project(root: NodeIndex, visits: &[Visit]) -> Projection {
-    type Rank<'a> = Reverse<(
-        usize,
-        usize,
-        &'a (String, usize, usize),
-        Reverse<usize>,
-        usize,
-    )>;
+    type Rank<'a> = Reverse<(usize, usize, &'a (String, usize, usize), usize)>;
+    fn rank(visits: &[Visit], i: usize) -> Rank<'_> {
+        Reverse((visits[i].crossings, visits[i].path_len, &visits[i].place, i))
+    }
     let mut kids: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (i, v) in visits.iter().enumerate() {
         if let Some(p) = v.pred {
             kids.entry(p).or_default().push(i);
         }
-    }
-    // Visits in each visit's subtree (itself included): a preorder, accumulated backwards.
-    let mut size = vec![1usize; visits.len()];
-    let mut preorder = Vec::new();
-    let mut pending = vec![0usize];
-    while let Some(i) = pending.pop() {
-        preorder.push(i);
-        pending.extend(kids.get(&i).into_iter().flatten().copied());
-    }
-    for &i in preorder.iter().rev() {
-        if let Some(pred) = visits[i].pred {
-            size[pred] += size[i];
-        }
-    }
-    fn rank<'a>(visits: &'a [Visit], size: &[usize], i: usize) -> Rank<'a> {
-        Reverse((
-            visits[i].crossings,
-            visits[i].path_len,
-            &visits[i].place,
-            Reverse(size[i]),
-            i,
-        ))
     }
     // The best queued visit of a node nobody has claimed yet.
     fn pop(
@@ -289,12 +265,7 @@ pub(super) fn project(root: NodeIndex, visits: &[Visit]) -> Projection {
                 .insert(node, (visits[pred].node, visits[i].relation));
             out.order.push(node);
         }
-        heap.extend(
-            kids.get(&i)
-                .into_iter()
-                .flatten()
-                .map(|&w| rank(visits, &size, w)),
-        );
+        heap.extend(kids.get(&i).into_iter().flatten().map(|&w| rank(visits, w)));
         next = pop(&mut heap, visits, &claimed);
     }
     let visited: BTreeSet<_> = visits.iter().map(|v| v.node).collect();
@@ -315,52 +286,6 @@ pub(super) fn chain_of(t: &Trace, root: NodeIndex, node: NodeIndex) -> Vec<(Node
     }
     out.reverse();
     out
-}
-
-/// The nodes the framed walk visited but the projection cannot publish because the frame rule
-/// refuses the hop into them from the route the projection did claim: every visit of such a node
-/// hangs off a revision that lost its node's claim, and the claimed revision of that predecessor
-/// holds a `return_not_entered_site` cut to it (or the predecessor is itself such a node). Their
-/// route exists only under another stack (the equal-cost diamond: two calls of one callee, each
-/// result reachable only through its own call), so they are no reason to walk the root
-/// node-keyed. A node lost for any other reason (a hop the depth-0 CFG gate prunes taken again
-/// after a descent) is not in the set.
-fn frame_lost(run: &FramedRun, projection: &Projection) -> BTreeSet<NodeIndex> {
-    let mut visits_of: BTreeMap<NodeIndex, Vec<&Visit>> = BTreeMap::new();
-    for visit in &run.visits {
-        if !projection.claimed.contains_key(&visit.node) {
-            visits_of.entry(visit.node).or_default().push(visit);
-        }
-    }
-    let refused = |from: NodeIndex, to: NodeIndex| {
-        projection
-            .claimed
-            .get(&from)
-            .and_then(|id| run.buffers.get(id))
-            .is_some_and(|buffer| {
-                buffer.cuts.iter().any(|cut| {
-                    (cut.from, cut.to, cut.reason) == (from, to, LossReason::ReturnNotEnteredSite)
-                })
-            })
-    };
-    let mut lost = BTreeSet::new();
-    loop {
-        let before = lost.len();
-        for (&node, visits) in &visits_of {
-            let explained = visits.iter().all(|visit| {
-                visit.pred.is_some_and(|pred| {
-                    let from = run.visits[pred].node;
-                    lost.contains(&from) || refused(from, node)
-                })
-            });
-            if explained {
-                lost.insert(node);
-            }
-        }
-        if lost.len() == before {
-            return lost;
-        }
-    }
 }
 
 /// A crossing-ledger line buffered by the expansion that logged it.
@@ -524,8 +449,20 @@ impl WalkState for FramedState {
         ledger: Option<CrossingLedger<'_>>,
     ) -> bool {
         let projection = project(root, &run.visits);
-        let lost = frame_lost(&run, &projection);
-        let fallback = projection.dropped > lost.len();
+        let fallback = projection.dropped > 0;
+        // A fallback root where the frame rule cut a return somewhere in the walk: the dropped
+        // nodes are counted as `frame_lost` (a root's other dropped claims, 5b's, are not).
+        let frame_lost = if fallback
+            && run.buffers.values().any(|buffer| {
+                buffer
+                    .cuts
+                    .iter()
+                    .any(|cut| cut.reason == LossReason::ReturnNotEnteredSite)
+            }) {
+            projection.dropped
+        } else {
+            0
+        };
         // A diagnostic only: it has no bearing on the walk, including when stderr is closed.
         let _ = writeln!(
             std::io::stderr().lock(),
@@ -538,7 +475,7 @@ impl WalkState for FramedState {
             std::io::stderr().lock(),
             "taint-walk-frames-descents framed={framed} unframed={} frame_lost={}",
             run.descents.len() - framed,
-            lost.len()
+            frame_lost
         );
         if fallback {
             // Nothing of this walk is published: the caller walks the root node-keyed.
