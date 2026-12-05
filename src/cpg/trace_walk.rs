@@ -59,8 +59,9 @@ pub(super) struct Hop<'a> {
     pub relation: Relation,
     pub label: Option<FlowConfidence>,
     pub crossed: bool,
-    /// The frame rule's answer for an admitted return crossing (`None` elsewhere).
-    pub ret: Option<ReturnStep>,
+    /// The stack after an admitted return crossing, as the frame rule answers (`None` elsewhere,
+    /// and for the node-keyed walk, which has no rule).
+    pub ret: Option<StackId>,
 }
 
 /// What the walk loop needs of a state.
@@ -262,10 +263,13 @@ impl CodePropertyGraph {
                         // The frame rule (framed state only), before the cap: a certified return
                         // into a call the stack did not enter is a cut, so a capped one is too.
                         // `self_return` (another kind) keeps its priority.
-                        ret = run.return_step(&state.key(), self, proof_view, (node, next));
-                        if ret == Some(ReturnStep::Mismatch) {
-                            record_cut(out, &mut run, LossReason::ReturnNotEnteredSite);
-                            continue;
+                        match run.return_step(&state.key(), self, proof_view, (node, next)) {
+                            Some(ReturnStep::Mismatch) => {
+                                record_cut(out, &mut run, LossReason::ReturnNotEnteredSite);
+                                continue;
+                            }
+                            Some(ReturnStep::Next(stack)) => ret = Some(stack),
+                            None => {}
                         }
                     }
                     let gate = self.crossing_gate(

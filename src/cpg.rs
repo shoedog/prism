@@ -188,6 +188,8 @@ mod walk_proofs_golden_tests;
 #[cfg(test)]
 mod walk_proofs_limits_tests;
 #[cfg(test)]
+mod walk_proofs_return_flow_tests;
+#[cfg(test)]
 mod walk_proofs_return_input_leftovers_tests;
 #[cfg(test)]
 mod walk_proofs_return_input_r2_tests;

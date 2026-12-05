@@ -153,7 +153,7 @@ pub(super) fn frame_for_descent(
 
 /// The frame a return `from -> to` leaves: the one call whose result `to` receives, certified by
 /// `prove_return_flow`; `None` when the evidence does not decide (no view, no site, several).
-fn frame_for_return(
+pub(super) fn frame_for_return(
     cpg: &CodePropertyGraph,
     view: Option<&dyn SameLineOrderView>,
     (from, to): (NodeIndex, NodeIndex),
@@ -376,11 +376,9 @@ impl WalkState for FramedState {
     fn advance(&self, run: &mut FramedRun, hop: &Hop<'_>) -> Self {
         let stack = match (hop.crossed, hop.relation) {
             (false, _) => self.stack,
-            (true, Relation::ReturnFlow) => match hop.ret {
-                Some(ReturnStep::Next(stack)) => stack,
-                // An admitted return the rule never judged, or a mismatch (cut before here).
-                _ => Stacks::UNKNOWN,
-            },
+            // An admitted crossing return always carries the rule's stack: the walk loop cuts a
+            // mismatch before here and only a cross-function return reaches the rule's gate.
+            (true, Relation::ReturnFlow) => hop.ret.unwrap_or(Stacks::UNKNOWN),
             (true, _) => {
                 let frame = frame_for_descent(hop.cpg, hop.view, (hop.from, hop.to, hop.label));
                 run.descents.insert((hop.from, hop.to), frame.is_some());
