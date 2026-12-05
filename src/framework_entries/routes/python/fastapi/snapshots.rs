@@ -142,15 +142,9 @@ fn inert<'a>(
         "integer" | "float" | "true" | "false" | "none" | "identifier" => true,
         "string" | "concatenated_string" => literal_string(file, node).is_some(),
         "attribute" => chain(node),
-        "subscript" | "list" | "tuple" | "set" | "dictionary" | "list_splat"
-        | "dictionary_splat" => all(node),
+        "list" | "tuple" | "set" | "dictionary" | "list_splat" | "dictionary_splat" => all(node),
         "pair" => field("key") && field("value"),
         "keyword_argument" => field("value"),
-        "binary_operator" => {
-            node.child_by_field_name("operator")
-                .is_some_and(|op| file.node_text(&op) == "|")
-                && all(node)
-        }
         "call" => {
             dependencies
                 && node
@@ -160,6 +154,46 @@ fn inert<'a>(
                     .nodes()
                     .into_iter()
                     .all(|arg| inert(bindings, file, arg, dependencies))
+        }
+        _ => false,
+    }
+}
+
+/// A type expression (DESIGN 12.8, F2), the only non-literal shape inert in a type position:
+/// a name, dotted path, `None`, string literal, a subscript of a type expression whose arguments
+/// are type expressions, constants or tuples or lists of them, or `|` between type expressions.
+fn type_expression(file: &ParsedFile, node: Node) -> bool {
+    let node = ungroup(node);
+    match node.kind() {
+        "identifier" | "none" => true,
+        "attribute" => chain(node),
+        "string" | "concatenated_string" => literal_string(file, node).is_some(),
+        "subscript" => {
+            let Some(base) = node.child_by_field_name("value") else {
+                return false;
+            };
+            let argument = |arg: Node| {
+                let arg = ungroup(arg);
+                let item = |item: Node| {
+                    type_expression(file, item)
+                        || matches!(ungroup(item).kind(), "integer" | "float" | "true" | "false")
+                };
+                match arg.kind() {
+                    "tuple" | "list" => children(arg).into_iter().all(item),
+                    _ => item(arg),
+                }
+            };
+            type_expression(file, base)
+                && children(node).into_iter().filter(|n| *n != base).all(argument)
+                && children(node).len() > 1
+        }
+        "binary_operator" => {
+            node.child_by_field_name("operator")
+                .is_some_and(|op| file.node_text(&op) == "|")
+                && node
+                    .child_by_field_name("left")
+                    .zip(node.child_by_field_name("right"))
+                    .is_some_and(|(l, r)| type_expression(file, l) && type_expression(file, r))
         }
         _ => false,
     }
@@ -182,7 +216,11 @@ fn ignorable_value<'a>(
     value: Node<'a>,
 ) -> bool {
     match key {
-        "title" | "version" => literal_string(file, value).is_some_and(|text| !text.is_empty()),
+        "title" | "version" => {
+            matches!(value.kind(), "string" | "concatenated_string")
+                && literal_string(file, value).is_some_and(|text| !text.is_empty())
+        }
+        "response_model" => type_expression(file, value),
         "responses" if value.kind() == "dictionary" => {
             children(value).into_iter().all(|entry| {
                 entry.kind() == "dictionary_splat"
