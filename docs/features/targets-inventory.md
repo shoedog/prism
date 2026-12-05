@@ -61,7 +61,7 @@ An injectable site is a row of kind `external_call` with category `dependency_ca
 
 Families: `http` (a closed list for `requests`, `httpx`, `urllib.request`, `urllib3`, `aiohttp` and their client
 classes), and `filesystem`, `parse`, `config`, which are exactly the harness's standard-library fault-callee table
-(`py_tables.rs` equals DESIGN 5.3's list, entry for entry; a callee outside the table is not listed).
+(`py_tables.rs` follows DESIGN 5.3's list, spot-checked in review; a callee outside the table is not listed).
 
 Grades. `confidence: exact` (tier `asserted` when the file parses cleanly, else `candidate`): the callee is proven by
 an import, or a constructor call or a single binding that takes the constructor's result. `confidence: nameonly`
