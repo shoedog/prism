@@ -770,8 +770,10 @@ fn the_non_repeated_frames_inputs_keep_their_diagnostics() {
 }
 
 /// KNOWN LIMIT (notice 33.1, issue #851; the `frames` token is removed in PR 5c). A rejected value that
-/// contains `frames` without repeating a token is exit 101 on main and here, but the message names a
-/// different token than main's (`unknown rule frames`). The message text is outside the identity contract
+/// contains `frames` without repeating a token is exit 101 on main and here, but for the three spellings
+/// below the message differs from main's `unknown rule frames`: it names the first other unknown token
+/// (`x`) or is the pair-specific text. Not every such value differs (`x,frames` prints `unknown rule x`
+/// on both). The message text is outside the identity contract
 /// (DESIGN, "Known limit of the framed switch's rejected spellings"). Control: the accepted pair selects the
 /// framed walk, and a repeated token keeps main's text (`a_repeated_token_keeps_mains_diagnostic`). A fix
 /// turns this pin red on purpose.

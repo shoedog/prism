@@ -312,7 +312,7 @@ re-recorded with the reason in the commit), tests under `tests/` for the matrix.
 2, branch A2) the adapter, its `ReviewCatalogConfig` type and the closure it calls move to `crates/prism-taint/src/`, and
 review keeps re-exports so its paths hold.
 
-**Known limit of the framed switch's rejected spellings (I-walk PR 5b, notice 33.1, issue #851).** The byte-identity contract covers every command with the switch unset or set without the token `frames`. For a rejected value that contains the token `frames` the exit status equals main's (101); the message text is not part of the identity contract: a repeated token prints main's text, while `return_flow,frames,x`, `i,frames` and `return_flow,frames+unknown` print `unknown rule x`, or the pair-specific message, where main names `frames`. Pinned by `a_known_limit_*` rows in `src/cpg/trace_frames_tests.rs`; the token is removed in PR 5c.
+**Known limit of the framed switch's rejected spellings (I-walk PR 5b, notice 33.1, issue #851).** The byte-identity contract covers every command with the switch unset or set without the token `frames`. For a rejected value that contains the token `frames` the exit status equals main's (101); the message text is not part of the identity contract: a repeated token prints main's text, while `return_flow,frames,x` prints `unknown rule x`, and `i,frames` and `return_flow,frames+unknown` print the pair-specific message (which still names `frames`), where main prints `unknown rule frames`; other non-repeated values can equal main's text (`x,frames`). Pinned by `a_known_limit_*` rows in `src/cpg/trace_frames_tests.rs`; the token is removed in PR 5c.
 
 ## 6. Measurement
 
