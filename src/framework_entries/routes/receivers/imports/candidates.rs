@@ -84,7 +84,14 @@ impl<'a> PythonBindings<'a> {
         expr: Node<'a>,
         cx: &SetupContext<'a>,
     ) {
-        let subjects = self.subjects_at(file, expr, cx);
+        let mut subjects = self.subjects_at(file, expr, cx);
+        let call = ungroup(expr);
+        if call.kind() == "call" {
+            if let Some(callee) = call.child_by_field_name("function") {
+                subjects.extend(self.subjects_at(file, callee, cx));
+            }
+            subjects.extend(self.handed_over(file, call, cx));
+        }
         self.candidates.borrow_mut().extend(subjects);
     }
 

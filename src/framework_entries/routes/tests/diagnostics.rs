@@ -119,3 +119,54 @@ fn the_same_refusal_is_dropped_when_no_registration_uses_the_view() {
     ]);
     assert_eq!(diagnostics(&table, &app), vec![]);
 }
+
+const FACTORY: &str =
+    "from flask import Flask\ndef make():\n    app = Flask(__name__)\n    return app\n";
+
+#[test]
+fn a_refused_factory_receiver_of_a_registration_reports() {
+    let main =
+        "from pkg import make\nfrom pkg import make\nmake().add_url_rule('/x', endpoint='x')\n";
+    let table = listing(&[("main.py", main), ("pkg.py", FACTORY)]);
+    assert_eq!(
+        diagnostics(&table, main),
+        vec![(3, "multi_write".to_owned(), "make()")]
+    );
+}
+
+#[test]
+fn a_refused_class_behind_as_view_reports() {
+    let app = format!(
+        "{APP}from views import V\nfrom views import V\napp.add_url_rule('/x', view_func=V.as_view('x'))\n"
+    );
+    let views = "class V:\n    pass\n";
+    let table = listing(&[("app.py", &app), ("views.py", views)]);
+    assert_eq!(
+        diagnostics(&table, &app),
+        vec![(4, "multi_write".to_owned(), "V")]
+    );
+}
+
+#[test]
+fn a_refused_wrapper_call_callback_reports_for_its_argument() {
+    let app = format!(
+        "{APP}from util import wrap\nfrom util import wrap\nfrom views import v\nv = v\napp.add_url_rule('/x', view_func=wrap(v))\n"
+    );
+    let util = "def wrap(f): return f\n";
+    let table = listing(&[
+        ("app.py", &app),
+        ("util.py", util),
+        ("views.py", "def v(): pass\n"),
+    ]);
+    assert_eq!(
+        diagnostics(&table, &app),
+        vec![(5, "multi_write".to_owned(), "v")]
+    );
+}
+
+#[test]
+fn a_refused_import_of_no_candidate_call_value_stays_dropped() {
+    let main = "from pkg import make\nfrom pkg import make\nmake()\n";
+    let table = listing(&[("main.py", main), ("pkg.py", FACTORY)]);
+    assert_eq!(diagnostics(&table, main), vec![]);
+}
