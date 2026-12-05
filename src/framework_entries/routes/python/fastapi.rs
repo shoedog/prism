@@ -203,7 +203,27 @@ fn guard_text(file: &ParsedFile, origin: Node, ancestors: &[Node]) -> Option<Str
         }
     }
     found.reverse();
+    if found.len() > 1 {
+        for c in &mut found {
+            *c = format!("({c})");
+        }
+    }
     (!found.is_empty()).then(|| found.join(" and "))
+}
+
+/// A non-relative `fastapi` import anywhere in the file, with no in-repo `fastapi` module.
+fn imports_fastapi(bindings: &PythonBindings, file: &ParsedFile) -> bool {
+    let root = |n: Node| file.node_text(&n).split(['.', ' ']).next() == Some("fastapi");
+    let mut stack = vec![file.tree.root_node()];
+    let hit =
+        std::iter::from_fn(|| stack.pop().inspect(|n| stack.extend(children(*n)))).any(|n| match n
+            .kind()
+        {
+            "import_statement" => children(n).into_iter().any(root),
+            "import_from_statement" => n.child_by_field_name("module_name").is_some_and(root),
+            _ => false,
+        });
+    hit && !bindings.source_module("fastapi")
 }
 
 fn fact<'a>(
@@ -250,7 +270,7 @@ fn fact<'a>(
         attributed = bindings.fastapi_attribution(file, object, context);
         if attributed.is_none()
             && *reason != Reason::TerminalReexport
-            && !formal(file, object, &ancestors)
+            && !(formal(file, object, &ancestors) && imports_fastapi(bindings, file))
         {
             return None;
         }

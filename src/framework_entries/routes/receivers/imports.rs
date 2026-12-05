@@ -144,7 +144,7 @@ impl<'a> PythonBindings<'a> {
         })
     }
 
-    pub(super) fn source_module(&self, module: &str) -> bool {
+    pub(crate) fn source_module(&self, module: &str) -> bool {
         if self.module_file(module).is_some() {
             return true;
         }
