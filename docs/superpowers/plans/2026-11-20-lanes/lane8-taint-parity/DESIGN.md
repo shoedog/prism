@@ -312,6 +312,8 @@ re-recorded with the reason in the commit), tests under `tests/` for the matrix.
 2, branch A2) the adapter, its `ReviewCatalogConfig` type and the closure it calls move to `crates/prism-taint/src/`, and
 review keeps re-exports so its paths hold.
 
+**Known limit of the framed switch's rejected spellings (I-walk PR 5b, notice 33.1, issue #851).** The byte-identity contract covers every command with the switch unset or set without the token `frames`. For a rejected value that contains the token `frames` the exit status equals main's (101); the message text is not part of the identity contract: a repeated token prints main's text, while `return_flow,frames,x`, `i,frames` and `return_flow,frames+unknown` print `unknown rule x`, or the pair-specific message, where main names `frames`. Pinned by `a_known_limit_*` rows in `src/cpg/trace_frames_tests.rs`; the token is removed in PR 5c.
+
 ## 6. Measurement
 
 **Stage D change log — measured overrides (2026-11-24).** The original #602 list was unavailable. M selected 20 qualifying diffs in each of six repositories. On 120 paired diffs there are 56 default and 68 trace sink lines, 53 survivors (53/56), three losses and 15 gains. Two Directus Redis lines (140, 159) returned under `not_exact`; Superset helpers.py:4635 required `not_exact+depth`. Under the default Exact/2 knobs none is a measured binding, same-line or spelling recovery.

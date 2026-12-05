@@ -765,12 +765,38 @@ fn the_non_repeated_frames_inputs_keep_their_diagnostics() {
         parse("return_flow,return_flow").unwrap_err(),
         format!("{REAL}: rule `return_flow` is not implemented in this binary")
     );
+    assert!(parse("return_flow,frames").unwrap().unwrap().real.frames);
+    assert!(parse("frames,return_flow").unwrap().unwrap().real.frames);
+}
+
+/// KNOWN LIMIT (notice 33.1, issue #851; the `frames` token is removed in PR 5c). A rejected value that
+/// contains `frames` without repeating a token is exit 101 on main and here, but the message names a
+/// different token than main's (`unknown rule frames`). The message text is outside the identity contract
+/// (DESIGN, "Known limit of the framed switch's rejected spellings"). Control: the accepted pair selects the
+/// framed walk, and a repeated token keeps main's text (`a_repeated_token_keeps_mains_diagnostic`). A fix
+/// turns this pin red on purpose.
+#[test]
+fn a_known_limit_non_repeated_rejected_frames_lists_differ_from_mains_text() {
     assert_eq!(
         parse("return_flow,frames,x").unwrap_err(),
         main_unknown("x")
     );
+    assert_eq!(
+        parse("i,frames").unwrap_err(),
+        format!("{REAL}: `frames` is accepted only as `return_flow,frames` (got `i,frames`)")
+    );
+    assert_eq!(
+        parse("return_flow,frames+unknown").unwrap_err(),
+        format!(
+            "{REAL}: `frames` is accepted only as `return_flow,frames` (got `return_flow,frames+unknown`)"
+        )
+    );
+    // Control, same file: the accepted pair is the framed walk, and a repeat still prints main's text.
     assert!(parse("return_flow,frames").unwrap().unwrap().real.frames);
-    assert!(parse("frames,return_flow").unwrap().unwrap().real.frames);
+    assert_eq!(
+        parse("return_flow,frames,frames").unwrap_err(),
+        main_unknown("frames")
+    );
 }
 
 const COMPARE: &str = "PRISM_TAINT_WALK_PROOFS_COMPARE";
