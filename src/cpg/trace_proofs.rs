@@ -39,6 +39,8 @@
 //! named in both this variable and `PRISM_TAINT_WALK_PROOFS` is a misconfiguration. With a real
 //! rule on, a crossing whose endpoint files the walk's view does not hold (a graph-only entry)
 //! is refused `no_matching_site`; local flow is untouched.
+//! `PRISM_TAINT_WALK_PROOFS_REAL=return_flow,frames` together with compare mode is a parse error:
+//! the framed arm has no compare mode.
 //! `PRISM_TAINT_WALK_PROOFS_COMPARE=1` is observational: it never changes the walk, and prints
 //! for every crossing the base gate admitted one stderr line per compared rule (rules `i` to `v`;
 //! `return_input` has no compare mode, so with the real switch unset the lines are main's),
@@ -243,14 +245,15 @@ impl RuleSet {
 #[derive(Debug)]
 pub(super) struct WalkProofs {
     rules: Vec<RuleSet>,
-    real: RealRules,
+    pub(super) real: RealRules,
     compare: bool,
 }
 
 /// The rules whose proof the walk computes, and whether an undecided proof also refuses.
 #[derive(Debug, Default)]
-struct RealRules {
-    rules: BTreeSet<Rule>,
+pub(super) struct RealRules {
+    pub(super) rules: BTreeSet<Rule>,
+    pub(super) frames: bool,
     unknown: bool,
     fence: bool,
 }
@@ -261,15 +264,37 @@ fn parse_real(value: Option<&str>) -> Result<RealRules, String> {
     let (list, unknown) = value
         .strip_suffix("+unknown")
         .map_or((value, false), |list| (list, true));
+    // A `frames` list that repeats any token is no pair: it keeps main's text, where `frames` is no
+    // rule, so the first token main cannot read (in order) is the unknown rule.
+    let items: Vec<&str> = list
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .collect();
+    let repeats = items
+        .iter()
+        .enumerate()
+        .any(|(at, item)| items[..at].contains(item));
+    if repeats && items.contains(&"frames") {
+        let unknown = items.iter().find(|item| {
+            **item == "frames"
+                || !matches!(**item, "fence" | "all" | "i-v") && Rule::parse(item).is_none()
+        });
+        if let Some(item) = unknown {
+            return Err(format!("{REAL}: unknown rule `{item}` (expected i, ii, iii, iv, v, return_flow, return_input, i-v or all, optionally followed by +unknown)"));
+        }
+    }
     let mut rules = BTreeSet::new();
-    let mut fence = false;
+    let (mut fence, mut frames, mut tokens) = (false, false, 0);
     for item in list
         .split(',')
         .map(str::trim)
         .filter(|item| !item.is_empty())
     {
+        tokens += 1;
         match item {
             "fence" => fence = true,
+            "frames" => frames = true,
             "all" => rules.extend(Rule::ALL),
             "i-v" => rules.extend(&Rule::ALL[..5]),
             _ => {
@@ -278,6 +303,19 @@ fn parse_real(value: Option<&str>) -> Result<RealRules, String> {
                 })?);
             }
         }
+    }
+    if frames {
+        // `frames` is no rule: it switches the framed walk state on, with return flow, alone:
+        // exactly the two tokens `return_flow` and `frames`, once each (a repeat is no pair).
+        if rules != BTreeSet::from([Rule::ReturnFlow]) || unknown || fence || tokens != 2 {
+            return Err(format!(
+                "{REAL}: `frames` is accepted only as `return_flow,frames` (got `{value}`)"
+            ));
+        }
+        return Ok(RealRules {
+            frames,
+            ..RealRules::default()
+        });
     }
     if let Some(rule) = rules.iter().find(|rule| !rule.implemented()) {
         return Err(format!(
@@ -296,6 +334,7 @@ fn parse_real(value: Option<&str>) -> Result<RealRules, String> {
     Ok(RealRules {
         unknown,
         rules,
+        frames,
         fence,
     })
 }
@@ -348,13 +387,20 @@ impl WalkProofs {
     ) -> Result<Option<Self>, String> {
         let on = parse_switches(switches)?;
         let real = parse_real(real)?;
-        if let Some(rule) = on.intersection(&real.rules).next() {
+        if real.frames && compare {
+            return Err(format!(
+                "{COMPARE} with {REAL}=return_flow,frames: the framed arm has no compare mode in this PR; unset one of them"
+            ));
+        }
+        let framed = real.frames.then_some(Rule::ReturnFlow);
+        let clash = on.intersection(&real.rules).next().copied();
+        if let Some(rule) = clash.or(framed.filter(|rule| on.contains(rule))) {
             return Err(format!(
                 "{REAL} and {SWITCHES} both switch rule `{}` on",
                 rule.name()
             ));
         }
-        if on.is_empty() && real.rules.is_empty() && !compare {
+        if on.is_empty() && real.rules.is_empty() && !real.frames && !compare {
             return Ok(None);
         }
         if on.is_empty() {
@@ -462,8 +508,9 @@ impl WalkProofs {
                 )
             })
             .collect();
-        if !self.real.rules.is_empty() || self.compare {
-            let rules: Vec<_> = self.real.rules.iter().map(|rule| rule.name()).collect();
+        if !self.real.rules.is_empty() || self.real.frames || self.compare {
+            let mut rules: Vec<_> = self.real.rules.iter().map(|rule| rule.name()).collect();
+            rules.extend(self.real.frames.then_some("return_flow,frames"));
             lines.push_str(&format!(
                 "{SUMMARY}real={} unknown={} compare={}{}\n",
                 rules.join(","),
@@ -671,6 +718,12 @@ impl CodePropertyGraph {
             self.is_recursive_use_binding(from, to, relation)
                 .then_some(super::BoundaryKind::SelfFunctionParam)
         })
+    }
+
+    /// Whether the walk uses the framed state: `return_flow,frames` real with return flow on.
+    pub(super) fn walk_proof_frames(mode: super::ReturnFlowMode) -> bool {
+        mode == super::ReturnFlowMode::On
+            && with_proofs(|proofs| proofs.is_some_and(|proofs| proofs.real.frames))
     }
 
     /// Whether the depth-zero CFG test maps a `ReturnValue` target to its return line: only

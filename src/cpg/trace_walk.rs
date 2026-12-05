@@ -1,27 +1,90 @@
-//! The walk loop of `taint_trace_from_root`, generic over its state. One instantiation today:
-//! [`NodeState`], keyed by node, first insertion wins (main's behaviour).
+//! The walk loop of `taint_trace_from_root`, generic over its state: [`NodeState`], keyed by node,
+//! first insertion wins (main's behaviour), and the framed state of `trace_frames` (only under
+//! `PRISM_TAINT_WALK_PROOFS_REAL=return_flow,frames`). Every hook a state may override defaults to
+//! the node-keyed walk's own operation or to a no-op, so [`NodeState`] runs main's operations in
+//! main's order. The loop returns whether the root must be walked again node-keyed (`finish`,
+//! constant false for [`NodeState`]).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use petgraph::graph::NodeIndex;
 
 use super::trace::{ReturnFlowMode, SameLineOrderView, Trace};
-use super::trace_cuts::{BoundaryEdge, CrossingLedger, TraceCut};
+use super::trace_cuts::{BoundaryEdge, CrossingLedger, SiteEvidence, TraceCut};
 use super::trace_descent::{DescentGateKey, LossReason};
 use super::walk_proofs::{ProofCache, ProofCtx};
-use super::{CodePropertyGraph, CpgNode, Relation, TaintCrossingPolicy};
+use super::{CodePropertyGraph, CpgNode, FlowConfidence, Relation, TaintCrossingPolicy};
+
+/// An accepted hop, as `advance` and `record` see it; `relation` is the admitted one.
+pub(super) struct Hop<'a> {
+    pub cpg: &'a CodePropertyGraph,
+    pub view: Option<&'a dyn SameLineOrderView>,
+    pub from: NodeIndex,
+    pub to: NodeIndex,
+    pub relation: Relation,
+    pub label: Option<FlowConfidence>,
+    pub crossed: bool,
+}
 
 /// What the walk loop needs of a state.
 pub(super) trait WalkState: Copy {
     type Key: Ord + Copy;
+    /// Per-root storage (`()` for the node-keyed state).
+    type Run: Default;
+    /// Diagnostics are buffered per expanded revision and published at the end (framed only).
+    const FRAMED: bool = false;
     fn root(node: NodeIndex) -> Self;
     fn key(&self) -> Self::Key;
     fn node(&self) -> NodeIndex;
     fn depth(&self) -> usize;
-    /// The state after one hop to `next`; `crossed` when the hop was admitted as a crossing.
-    fn advance(&self, next: NodeIndex, crossed: bool) -> Self;
+    /// The state after the accepted `hop`.
+    fn advance(&self, run: &mut Self::Run, hop: &Hop<'_>) -> Self;
     /// Whether `self` replaces the `old` state seen under the same key.
     fn better(&self, old: &Self) -> bool;
+    /// The root state was inserted.
+    fn open(&self, _run: &mut Self::Run, _cpg: &CodePropertyGraph) {}
+    /// A queued revision a better one has replaced since.
+    fn stale(&self, _run: &Self::Run) -> bool {
+        false
+    }
+    /// The walk's entry into this state's node (the parent a proof reads).
+    fn parent(
+        &self,
+        _run: &Self::Run,
+        trace: &Trace,
+        root: NodeIndex,
+    ) -> Option<(NodeIndex, Relation)> {
+        trace.parents_by_root.get(&(root, self.node())).copied()
+    }
+    /// `self` reached `next` by `hop` and `next` was inserted.
+    fn record(&self, _run: &mut Self::Run, _next: &Self, _hop: &Hop<'_>) {}
+    /// One crossing-ledger line (buffered by the framed state).
+    #[allow(clippy::too_many_arguments)]
+    fn log(
+        _run: &mut Self::Run,
+        cpg: &CodePropertyGraph,
+        ledger: CrossingLedger<'_>,
+        root: NodeIndex,
+        (from, to, relation): (NodeIndex, NodeIndex, Relation),
+        site: Option<&SiteEvidence>,
+        label: Option<FlowConfidence>,
+        (depth, reason): (usize, Option<LossReason>),
+    ) {
+        cpg.log_trace_attempt(ledger, root, from, to, relation, site, label, depth, reason);
+    }
+    /// The expansion of `self` is over; `scratch` holds what it recorded (framed only).
+    fn expanded(&self, _run: &mut Self::Run, _scratch: Trace) {}
+    /// The walk of `root` is over. `true`: it published nothing and the node-keyed walk must run
+    /// for this root instead (framed only).
+    fn finish(
+        _run: Self::Run,
+        _cpg: &CodePropertyGraph,
+        _trace: &mut Trace,
+        _root: NodeIndex,
+        _ledger: Option<CrossingLedger<'_>>,
+    ) -> bool {
+        false
+    }
 }
 
 /// Today's state: the node and the crossing depth; the first insertion of a node stays.
@@ -33,6 +96,7 @@ pub(super) struct NodeState {
 
 impl WalkState for NodeState {
     type Key = NodeIndex;
+    type Run = ();
     fn root(node: NodeIndex) -> Self {
         Self { node, depth: 0 }
     }
@@ -45,10 +109,10 @@ impl WalkState for NodeState {
     fn depth(&self) -> usize {
         self.depth
     }
-    fn advance(&self, next: NodeIndex, crossed: bool) -> Self {
+    fn advance(&self, _run: &mut (), hop: &Hop<'_>) -> Self {
         Self {
-            node: next,
-            depth: self.depth + usize::from(crossed),
+            node: hop.to,
+            depth: self.depth + usize::from(hop.crossed),
         }
     }
     fn better(&self, _old: &Self) -> bool {
@@ -73,10 +137,10 @@ impl CodePropertyGraph {
         return_flow_mode: ReturnFlowMode,
         policy: Option<&TaintCrossingPolicy<'_>>,
         ledger: Option<CrossingLedger<'_>>,
-    ) {
+    ) -> bool {
         #[cfg(test)]
         if super::trace_walk_legacy_tests::legacy_walk_on() {
-            return self.taint_trace_from_root_legacy(
+            self.taint_trace_from_root_legacy(
                 trace,
                 root,
                 src_file,
@@ -92,27 +156,40 @@ impl CodePropertyGraph {
                 policy,
                 ledger,
             );
+            return false;
         }
         if !matches!(self.graph[root], CpgNode::Variable { .. }) {
-            return;
+            return false;
         }
+        let mut run = S::Run::default();
         let mut seen: BTreeMap<S::Key, S> = BTreeMap::new();
         let mut queue: VecDeque<S> = VecDeque::new();
         let root_state = S::root(root);
         if seen.insert(root_state.key(), root_state).is_none() {
-            trace.frontier_by_root.entry(root).or_default().insert(root);
+            root_state.open(&mut run, self);
+            if !S::FRAMED {
+                trace.frontier_by_root.entry(root).or_default().insert(root);
+            }
             queue.push_back(root_state);
         }
 
         let mut logged_crossings = BTreeSet::new();
         let site_for = |from, to, relation| self.ledger_site(from, to, relation, ledger?.site_view);
         while let Some(state) = queue.pop_front() {
+            if state.stale(&run) {
+                continue;
+            }
+            if S::FRAMED {
+                logged_crossings.clear();
+            }
+            let mut scratch = Trace::default();
+            let out = if S::FRAMED { &mut scratch } else { &mut *trace };
             let (node, depth) = (state.node(), state.depth());
             for (next, rel, label, shortcut) in self.taint_neighbors(node, return_flow_mode) {
                 if excluded_hops.contains(&(node, next)) {
                     continue;
                 }
-                let record_cut = |trace: &mut Trace, reason| {
+                let record_cut = |trace: &mut Trace, run: &mut S::Run, reason| {
                     let site = site_for(node, next, rel);
                     let first = trace.cuts.insert(TraceCut {
                         root,
@@ -124,24 +201,23 @@ impl CodePropertyGraph {
                         depth,
                     });
                     if let (true, Some(ledger)) = (first, ledger) {
-                        self.log_trace_attempt(
+                        S::log(
+                            run,
+                            self,
                             ledger,
                             root,
-                            node,
-                            next,
-                            rel,
+                            (node, next, rel),
                             site.as_ref(),
                             label,
-                            depth,
-                            Some(reason),
+                            (depth, Some(reason)),
                         );
                     }
                 };
                 if shortcut {
-                    record_cut(trace, LossReason::ShortcutSuppressed);
+                    record_cut(out, &mut run, LossReason::ShortcutSuppressed);
                     continue;
                 }
-                if !self.ordering_admits(node, next, rel, order, trace)
+                if !self.ordering_admits(node, next, rel, order, out)
                     || !matches!(
                         self.node(next),
                         CpgNode::Variable { .. } | CpgNode::ReturnValue { .. }
@@ -179,7 +255,7 @@ impl CodePropertyGraph {
                     let mut proofs = ProofCtx {
                         view: proof_view,
                         label,
-                        parent: trace.parents_by_root.get(&(root, node)).copied(),
+                        parent: state.parent(&run, out, root),
                         cache: &mut *proof_cache,
                     };
                     let gate = match gate {
@@ -191,7 +267,7 @@ impl CodePropertyGraph {
                     let site = site_for(node, next, relation);
                     let location = site.as_ref().map(|site| site.location);
                     if let Err(reason) = gate {
-                        let first = trace.boundary.insert(BoundaryEdge {
+                        let first = out.boundary.insert(BoundaryEdge {
                             root,
                             from: node,
                             to: next,
@@ -202,16 +278,15 @@ impl CodePropertyGraph {
                             depth,
                         });
                         if let (true, Some(ledger)) = (first, ledger) {
-                            self.log_trace_attempt(
+                            S::log(
+                                &mut run,
+                                self,
                                 ledger,
                                 root,
-                                node,
-                                next,
-                                relation,
+                                (node, next, relation),
                                 site.as_ref(),
                                 label,
-                                depth,
-                                Some(reason),
+                                (depth, Some(reason)),
                             );
                         }
                         continue;
@@ -219,30 +294,29 @@ impl CodePropertyGraph {
                     if let Some(ledger) =
                         ledger.filter(|_| logged_crossings.insert((node, next, relation, location)))
                     {
-                        self.log_trace_attempt(
+                        S::log(
+                            &mut run,
+                            self,
                             ledger,
                             root,
-                            node,
-                            next,
-                            relation,
+                            (node, next, relation),
                             site.as_ref(),
                             label,
-                            depth,
-                            None,
+                            (depth, None),
                         );
                     }
                     crossed = true;
                 } else if depth == 0
                     && !self.cfg_valid(src_file, src_line, cfg_scope, has_cfg, next, proof_view)
                 {
-                    record_cut(trace, LossReason::CfgPruned);
+                    record_cut(out, &mut run, LossReason::CfgPruned);
                     continue;
                 } else if let Some(reason) = (rel == Relation::ReturnInput)
                     .then(|| {
                         let mut proofs = ProofCtx {
                             view: proof_view,
                             label,
-                            parent: trace.parents_by_root.get(&(root, node)).copied(),
+                            parent: state.parent(&run, out, root),
                             cache: &mut *proof_cache,
                         };
                         self.walk_proof_verdicts(&mut proofs, rel, node, next, root)
@@ -250,43 +324,54 @@ impl CodePropertyGraph {
                     .flatten()
                 {
                     // Only a ReturnInput edge that survived the CFG cut above can be refused.
-                    record_cut(trace, reason);
+                    record_cut(out, &mut run, reason);
                     continue;
                 } else if let Some(reason) = self.walk_proof_element_fence(
                     proof_view,
-                    trace.parents_by_root.get(&(root, node)).copied(),
+                    state.parent(&run, out, root),
                     (node, next),
                 ) {
                     // Rule (iv)'s element fence: a local cut, only with `iv,fence`.
-                    record_cut(trace, reason);
+                    record_cut(out, &mut run, reason);
                     continue;
                 }
 
-                let next_state = state.advance(next, crossed);
+                let hop = Hop {
+                    cpg: self,
+                    view: proof_view,
+                    from: node,
+                    to: next,
+                    relation,
+                    label,
+                    crossed,
+                };
+                let next_state = state.advance(&mut run, &hop);
                 let first = match seen.get(&next_state.key()) {
                     None => true,
                     Some(old) => next_state.better(old),
                 };
                 if first {
                     seen.insert(next_state.key(), next_state);
-                    trace.frontier_by_root.entry(root).or_default().insert(next);
-                    trace.parents_by_root.insert((root, next), (node, relation));
+                    state.record(&mut run, &next_state, &hop);
+                    out.frontier_by_root.entry(root).or_default().insert(next);
+                    out.parents_by_root.insert((root, next), (node, relation));
                     queue.push_back(next_state);
                     if let (Relation::ReturnInput, Some(ledger)) = (rel, ledger) {
-                        self.log_trace_attempt(
+                        S::log(
+                            &mut run,
+                            self,
                             ledger,
                             root,
-                            node,
-                            next,
-                            rel,
+                            (node, next, rel),
                             site_for(node, next, rel).as_ref(),
                             label,
-                            depth,
-                            None,
+                            (depth, None),
                         );
                     }
                 }
             }
+            state.expanded(&mut run, scratch);
         }
+        S::finish(run, self, trace, root, ledger)
     }
 }

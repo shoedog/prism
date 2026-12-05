@@ -8,11 +8,23 @@ use petgraph::graph::NodeIndex;
 use petgraph::visit::EdgeRef;
 
 use super::trace_cuts::{BoundaryEdge, CrossingLedger, TraceCut};
+use super::trace_frames::FramedState;
 use super::trace_walk::NodeState;
 use super::walk_proofs::ProofCache;
 use super::{CodePropertyGraph, CpgEdge, CpgNode, TaintCrossingPolicy, VarAccess};
 
 pub const MAX_TAINT_DESCENT_DEPTH: usize = 2;
+
+/// Runs the walk loop of the framed or the node-keyed state (`$framed`, chosen once per walk). A
+/// framed root whose projection dropped a node published nothing and is walked node-keyed.
+macro_rules! walk_root {
+    ($cpg:expr, $framed:expr, $($arg:expr),+ $(,)?) => {
+        let fallback = $framed && $cpg.taint_trace_from_root::<FramedState>($($arg),+);
+        if !$framed || fallback {
+            $cpg.taint_trace_from_root::<NodeState>($($arg),+);
+        }
+    };
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReturnFlowMode {
@@ -211,6 +223,7 @@ impl CodePropertyGraph {
         site_view: Option<&dyn SameLineOrderView>,
     ) -> Trace {
         super::trace_proofs::check_walk_proofs();
+        let framed = Self::walk_proof_frames(return_flow_mode);
         let has_cfg = self.has_cfg_edges();
         let ledger = CrossingLedger::start("primary", site_view, false);
         let mut trace = Trace::default();
@@ -277,7 +290,9 @@ impl CodePropertyGraph {
             };
             let no_exclusions = BTreeSet::new();
             for root in roots {
-                self.taint_trace_from_root::<NodeState>(
+                walk_root!(
+                    self,
+                    framed,
                     &mut trace,
                     root,
                     file,
@@ -356,6 +371,7 @@ impl CodePropertyGraph {
         walk: &'static str,
     ) -> Trace {
         super::trace_proofs::check_walk_proofs();
+        let framed = Self::walk_proof_frames(return_flow_mode);
         let has_cfg = self.has_cfg_edges();
         let ledger = CrossingLedger::start(walk, order, true);
         let mut trace = Trace::default();
@@ -410,7 +426,9 @@ impl CodePropertyGraph {
             };
 
             for root in selected_roots {
-                self.taint_trace_from_root::<NodeState>(
+                walk_root!(
+                    self,
+                    framed,
                     &mut trace,
                     root,
                     &file,
@@ -737,7 +755,7 @@ impl CodePropertyGraph {
         out
     }
 
-    fn cfg_scope_for_seed(
+    pub(super) fn cfg_scope_for_seed(
         &self,
         file: &str,
         line: usize,

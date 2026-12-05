@@ -149,6 +149,13 @@ mod trace_cuts;
 mod trace_descent;
 #[cfg(test)]
 mod trace_descent_tests;
+mod trace_frames;
+#[cfg(test)]
+mod trace_frames_cov_tests;
+#[cfg(test)]
+mod trace_frames_rows_tests;
+#[cfg(test)]
+mod trace_frames_tests;
 mod trace_proofs;
 #[cfg(test)]
 mod trace_proofs_tests;
