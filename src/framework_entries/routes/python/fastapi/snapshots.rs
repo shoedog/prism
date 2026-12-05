@@ -75,7 +75,100 @@ fn prefix_text(prefix: &MountPrefix) -> Result<&str, Reason> {
     }
 }
 
-fn options(file: &ParsedFile, call: Node, positions: &[&str], keys: &[&str]) -> bool {
+/// Keywords of a registration that only feed OpenAPI, serialization or per-request execution
+/// (DESIGN 12.8, F2): they cannot add, remove or re-path a route.
+const ROUTE_METADATA: &[&str] = &[
+    "response_model",
+    "summary",
+    "openapi_extra",
+    "status_code",
+    "dependencies",
+    "tags",
+    "response_model_exclude_none",
+    "responses",
+    "response_class",
+    "deprecated",
+    "include_in_schema",
+];
+
+/// The (handled, ignorable) keywords of one registration family.
+fn family_keys(family: &str) -> (&'static [&'static str], &'static [&'static str]) {
+    match family {
+        "verb" => (&["path", "name", "operation_id"], ROUTE_METADATA),
+        "api_route" => (&["path", "methods", "name", "operation_id"], ROUTE_METADATA),
+        "add_api_route" => (
+            &["path", "endpoint", "methods", "name", "operation_id"],
+            ROUTE_METADATA,
+        ),
+        "websocket" => (&["path", "name"], &[]),
+        "add_api_websocket_route" => (&["path", "endpoint", "name"], &[]),
+        _ => (&[], &[]),
+    }
+}
+
+const ROUTER_KEYS: (&[&str], &[&str]) = (
+    &["prefix", "tags", "dependencies"],
+    &["responses", "include_in_schema"],
+);
+
+/// A value whose evaluation runs no user code.
+fn inert(file: &ParsedFile, node: Node) -> bool {
+    let node = ungroup(node);
+    let all = |node: Node| children(node).into_iter().all(|item| inert(file, item));
+    match node.kind() {
+        "integer" | "float" | "true" | "false" | "none" | "identifier" => true,
+        "string" | "concatenated_string" => literal_string(file, node).is_some(),
+        "attribute" => chain(node),
+        "subscript" | "list" | "tuple" | "set" => all(node),
+        "binary_operator" => {
+            node.child_by_field_name("operator")
+                .is_some_and(|op| file.node_text(&op) == "|")
+                && all(node)
+        }
+        "dictionary" => children(node).into_iter().all(|pair| {
+            pair.kind() == "pair"
+                && ["key", "value"].iter().all(|field| {
+                    pair.child_by_field_name(field)
+                        .is_some_and(|part| inert(file, part))
+                })
+        }),
+        _ => false,
+    }
+}
+
+fn chain(node: Node) -> bool {
+    match node.kind() {
+        "identifier" => true,
+        "attribute" => node.child_by_field_name("object").is_some_and(chain),
+        _ => false,
+    }
+}
+
+/// An ignorable keyword's value: native asserts each response is a dict, and `FastAPI.setup`
+/// asserts a truthy title and version.
+fn ignorable_value(file: &ParsedFile, key: &str, value: Node) -> bool {
+    match key {
+        "dependencies" => matches!(value.kind(), "list" | "tuple") && children(value).is_empty(),
+        "responses" => {
+            value.kind() == "dictionary"
+                && children(value).into_iter().all(|pair| {
+                    pair.child_by_field_name("value")
+                        .map(ungroup)
+                        .is_some_and(|response| response.kind() == "dictionary")
+                })
+                && inert(file, value)
+        }
+        "title" | "version" => literal_string(file, value).is_some_and(|text| !text.is_empty()),
+        _ => inert(file, value),
+    }
+}
+
+fn options(
+    file: &ParsedFile,
+    call: Node,
+    positions: &[&str],
+    (handled, ignorable): (&[&str], &[&str]),
+) -> bool {
     let args = arguments(call);
     args.accepts(file, positions, true)
         && !args.unpacked()
@@ -91,21 +184,23 @@ fn options(file: &ParsedFile, call: Node, positions: &[&str], keys: &[&str]) -> 
                     return false;
                 };
                 let key = normalized(file.node_text(&name));
-                keys.contains(&key.as_ref())
-                    && match key.as_ref() {
-                        "tags" => {
-                            value.kind() == "list"
-                                && children(value)
-                                    .into_iter()
-                                    .all(|item| literal_string(file, item).is_some())
-                        }
-                        "dependencies" => value.kind() == "list" && children(value).is_empty(),
-                        "docs_url" | "redoc_url" | "openapi_url" => value.kind() == "none",
-                        "name" | "operation_id" => {
-                            value.kind() == "none" || literal_string(file, value).is_some()
-                        }
-                        _ => true,
+                if !handled.contains(&key.as_ref()) {
+                    return ignorable.contains(&key.as_ref()) && ignorable_value(file, &key, value);
+                }
+                match key.as_ref() {
+                    "tags" => {
+                        value.kind() == "list"
+                            && children(value)
+                                .into_iter()
+                                .all(|item| literal_string(file, item).is_some())
                     }
+                    "dependencies" => value.kind() == "list" && children(value).is_empty(),
+                    "docs_url" | "redoc_url" | "openapi_url" => value.kind() == "none",
+                    "name" | "operation_id" => {
+                        value.kind() == "none" || literal_string(file, value).is_some()
+                    }
+                    _ => true,
+                }
             })
 }
 
@@ -190,11 +285,15 @@ fn duplicate_child<'a>(
 
 fn constructor_prefix(file: &ParsedFile, node: Node, kind: PythonKind) -> Result<String, Reason> {
     if kind == PythonKind::FastApiApp {
-        return options(file, node, &[], &["docs_url", "redoc_url", "openapi_url"])
+        let keys = (
+            &["docs_url", "redoc_url", "openapi_url"][..],
+            &["responses", "include_in_schema", "title", "version"][..],
+        );
+        return options(file, node, &[], keys)
             .then(String::new)
             .ok_or(UnsupportedRegistration);
     }
-    if !options(file, node, &[], &["prefix", "tags", "dependencies"]) {
+    if !options(file, node, &[], ROUTER_KEYS) {
         return Err(UnsupportedRegistration);
     }
     let prefix = prefix(file, arguments(node).keyword(file, "prefix"));
@@ -222,7 +321,7 @@ fn rejected_constructor<'a>(
         let written = prefix(file, arguments(call).keyword(file, "prefix"));
         let callee = call.child_by_field_name("function")?;
         (matches!(prefix_text(&written), Err(UnsupportedRegistration))
-            && options(file, call, &[], &["prefix", "tags", "dependencies"])
+            && options(file, call, &[], ROUTER_KEYS)
             && matches!(
                 bindings.capture_value(&file.path, callee, context),
                 PythonValue::Constructor(PythonKind::Blueprint)
@@ -395,7 +494,7 @@ pub(crate) fn collect(bindings: &PythonBindings<'_>, work_limit: usize) -> Snaps
                     file,
                     call,
                     &["router"],
-                    &["router", "prefix", "tags", "dependencies"],
+                    (&["router", "prefix", "tags", "dependencies"], &[]),
                 );
                 let attributed = bindings.fastapi_attribution(file, object, &context);
                 if !matches!(&value, PythonValue::Router(_))
@@ -524,7 +623,7 @@ pub(crate) fn collect(bindings: &PythonBindings<'_>, work_limit: usize) -> Snaps
                                 file,
                                 call,
                                 &["path", "endpoint", "name"],
-                                &["path", "endpoint", "methods", "name", "operation_id"],
+                                family_keys(fact.family),
                             )
                             && matches!(
                                 fact.callback.as_ref().map(|cb| &cb.status),
