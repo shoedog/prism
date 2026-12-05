@@ -868,3 +868,23 @@ fn non_inert_values_stay_refused() {
         assert_eq!(stop_reasons(&snap).len(), 1, "{label}: one stop");
     }
 }
+
+#[test]
+fn constructor_without_prefix_gives_the_bare_leaf() {
+    // The other side of the prefixed-constructor row: no `prefix=` leaves the leaf as written.
+    let source = format!(
+        "from fastapi import APIRouter, Depends, FastAPI\n\
+         {APP_NEW}def guard(): pass\n\
+         router = APIRouter(dependencies=[Depends(guard)])\n\
+         @router.get(\"/ok\")\ndef a(): pass\napp.include_router(router)\n"
+    );
+    let sources = [other(), ("app.py", source.as_str())];
+    let snap = collect_snapshots(&parsed(&sources));
+    let router = owner(&sources, "app.py", "router", "APIRouter(dependencies", 0);
+    assert_eq!(
+        paths(&snap, &router),
+        strs(&["/ok"]),
+        "bare leaf without a constructor prefix"
+    );
+    assert_eq!(stop_reasons(&snap), Vec::<String>::new(), "no stop");
+}
