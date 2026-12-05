@@ -2,6 +2,35 @@
 
 ## Change log
 
+**2026-12-04 · #998 entry-only first step.** A value stored before a `try` or `with`
+reaches a whole-container read on normal entry where the independent checker predicts
+that route. The only new edges end at those reads. Routes that depend on an exception
+leaving a `try`, a `finally`, or the behavior of `__exit__` are excluded. Existing
+edges retain their endpoints and labels.
+
+W is outside S. R is in S's `try` body, the first synchronous `with` item's context
+expression, or S's synchronous `with` body. The set of enclosing `try`/`with`
+statements for R minus that for W must be exactly `{S}`. Every `try`/`with` enclosing
+W must also enclose R. The change is in `src/cpg/reaching/element_recall/route.rs`.
+`exec_inner` currently dispatches S to `Unsupported::Try` or `Unsupported::With`
+without visiting its entry. Visit the try body, or evaluate with items and bind
+their targets in order on successful entry to the body. Use the existing ordered
+expression and block transfers, including the body's own kills. Keep S's completion
+unsupported and charge it to `completion_unproven`.
+
+The entry boundary is closed to these cases.
+
+- An `except` read needs exceptional transfer. An `else` read needs normal try-body completion. A `finally` read needs the cleanup transfer.
+- R after S when W is inside S requires completing S. More generally, any `try` or `with` enclosing W alone requires an unsupported exit, including `__exit__` or suppression.
+- A read in the second or later with item follows an earlier `__enter__` that may act on the container. In item 0, a call receiving or closing over the container does not by itself disqualify a read within that context expression. Evaluation reaches the operand before `__enter__`, and ordinary expression ordering and kills still apply.
+- `async with` requires awaiting entry before reaching the body. The async statement stays unsupported in this step.
+- Entering two or more enclosing try/with blocks that do not enclose W (3 in-frame owners, 5 pair rows) would require composing multiple new entries. This step certifies one.
+- W in a with item expression is outside the admitted store form. Context expressions cannot directly assign to a subscript, and a subscript bound by `as` is a binding target.
+- `match` requires unsupported case selection and completion. Loop entry, exit and re-entry follow the existing loop rules.
+
+The independent checker (`scripts/subscript_recall/flow.py`, lowered by `python_frontend.py`) already predicts normal try-body and synchronous with-entry routes when no ordered kill intervenes.
+It marks handler, cleanup and statement exits unproven, but can also predict try `else`, later with items or multiple entries. This slice uses the subset defined above and needs no checker change.
+
 **2026-11-24.** The owner chose recall only. The old gate required 150 functions per language with a literal-key write and a later read of that key. Validation found 47 such owners in Python, zero in JS/TS and two in Go. The same census found 787, 142 and 182 owners respectively where a subscript write could contribute to a later **whole-container** read. This revision replaces the keyed-path design, the spelling oracle and the seven keyed implementation steps with one kind of graph addition. It retains the old S6 question, the executed matrix, byte-bound route checks and corpus controls.
 
 **2026-11-24 · r1.** Folded the first review of r0 (`150e16e01`). The amendment measures review output, admits normal loop exits, checks storage identity through the store, and ties admission, precision and benefit to individual witnesses.
@@ -73,15 +102,15 @@ Apply a kill only at an ordered event on that same route. Short-circuit operands
 
 **Loops.** Treat initializer, test or iterator advance, target binding only on successful entry, body, update and exit as distinct phases. Normal body completion and a resolved `continue` execute the language's next update/test or advance. The three-clause initializer runs once. A resolved `break` skips update and test. On Python exhaustion or a false test, complete the entire loop `else`, if present, before continuing. A break skips it. A conditionless or literal-true loop has no test-false exit. Keep the loop identities enclosing W at commit and refuse every subsequent body entry into one of them, including entry through an outer loop. Re-entry would require proving the next iteration's effects on the carried storage. This rule deliberately loses some values that survive until a later break. A route through the final test to an exit remains eligible. Q06 pairs each completion with killed and surviving controls. M and I1 charge necessary re-entry and unsupported completions (§6).
 
-**Compound completion (Q06).** Only the supported exits below can carry W. Charge a required unsupported exit, phase or unlisted compound completion to `completion_unproven` (§6). Apply the loop re-entry limit above to every supported transfer.
+**Compound completion (Q06).** Only the supported phases below can carry W. Charge a required unsupported exit, phase or unlisted compound completion to `completion_unproven` (§6). Apply the loop re-entry limit above to every supported transfer.
 
 | Language | Construct | Status and phases through the normal exit |
 |---|---|---|
 | Python | `if/elif/else` | Supported. Test in order until the first true arm, complete only its suite, then join. All false takes the else suite or the empty exit. |
 | Python | `for…else`, `while…else` | Supported. Evaluate the iterable once and advance before binding the target, or test the while condition before entry. Body completion returns to advance/test. Exhaustion or false completes the entire else suite before joining. |
 | Python | Loop `break`, loop `continue` | Supported. Break exits the resolved loop directly, skipping else. Continue skips the body suffix and resumes advance/test, including else on exhaustion. |
-| Python | `try/except/else/finally` | Unsupported. Normal try completion runs else if present. A handled exception exits via its handler. Both must complete any finally before joining. |
-| Python | `with`, `async with` | Unsupported. Enter and bind managers left to right, execute the suite, then exit in reverse order. The async form awaits entry and exit. |
+| Python | `try/except/else/finally` | Entry into the try body from a store outside it: Supported (entry-only, #998). Every completion of the statement: Unsupported. |
+| Python | `with`, `async with` | Entry into the synchronous with body or first with item's context expression from a store outside it: Supported (entry-only, #998). Every completion of the statement: Unsupported. `async with` entry: Unsupported. |
 | Python | `match` | Unsupported. Evaluate the subject, try cases in order with captures and guards, then complete the selected suite or leave unmatched. |
 | JS/TS/TSX | `if`, block | Supported. Evaluate the test then complete the chosen statement or empty else. A block continues only after its statement list completes normally. |
 | JS/TS/TSX | Three-clause `for`, `while`, `do…while` | Supported. For runs init once, then test/body/update. While tests before the body, do-while after it. False or resolved break exits. Continue goes to update in for and to test in the other two. |

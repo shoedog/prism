@@ -132,7 +132,7 @@ Measured on head dd7eadd2a against base 3ed4d382a, not on the merged head 901667
 
 - Issue #1027: an unused-formal certificate for the argument-to-result shortcut, about 150 to 200 lines in
   `step5c.rs`; about 12,900 existing call sites would change.
-- Issue #998: try/with owners (34 of 787), with a cheaper entry-only first step.
+- Issue #998: the entry-only step for try/with owners (34 of 787) is in progress (PR to follow). Exceptional exits and `with` suppression remain follow-ups.
 - Issue #1028: the constructed route shapes; two have no note.
 - JS/TS/TSX (49 of 60 addressable, 98 projected) and Go (53 of 60 valid): deferred.
 - The keyed list of DESIGN section 8 (eligible literals: 473 in JS/TS, 20 in Python, 0 in Go).

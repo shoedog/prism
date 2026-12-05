@@ -58,6 +58,13 @@ def completion_cases(add):
     loop_cases(add)
     compound_cases(add)
 
+    setup = 'd = {}\nk = "a"'
+    store = "«w:d[k]» = t"
+    finally_pass = "finally:\n    pass"
+    add("Q06.try-entry", "\n".join((setup, store, suite("try:", (SINK,)), finally_pass)))
+    add("Q06.try-store-exit", "\n".join((setup, suite("try:", (store,)), finally_pass, SINK)),
+        group="boundary", loss="completion_unproven")
+
     simple("unsupported-finally", "try:\n    flag = True\nfinally:\n    flag = False",
            group="boundary", loss="completion_unproven")
     simple("unsupported-alternate", "if flag:\n    pass\nelse:\n    try:\n        pass\n    finally:\n        pass",

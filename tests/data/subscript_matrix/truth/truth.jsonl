@@ -180,8 +180,10 @@
 {"id": "Q06.root-replace.py", "truth": "not", "case_sha256": "2a13461f78929f292d5bc92f36ba899e595ee46bb24df760b0e1fe7b561a6bbc"}
 {"id": "Q06.try-else-finally.py", "truth": "reaches", "case_sha256": "6e4b04a2667594a2fc00d19cfcefcf79da901da36715e2b2cd28c112ba5bed4d"}
 {"id": "Q06.try-else.py", "truth": "reaches", "case_sha256": "b9cba417d33d7a89df510ca6802ce3a193894b9fcdf5b0c488344350fbf181ca"}
+{"id": "Q06.try-entry.py", "truth": "reaches", "case_sha256": "3d89e0bc4ba1a8c2437e3f227badfe3bd5fe10a782a5722383b584c9af6f0c2d"}
 {"id": "Q06.try-handled-finally.py", "truth": "reaches", "case_sha256": "5c012e663d52fd15bd20c7d686b19130931b23aec978d7910e5f0dc326038588"}
 {"id": "Q06.try-handled.py", "truth": "reaches", "case_sha256": "227a5eae940fd2ad48a1841e305daa9358c94bd1a52621b4c556ac4bbc640b85"}
+{"id": "Q06.try-store-exit.py", "truth": "reaches", "case_sha256": "2e37ceff9f1dc69cf5aff70fa46a96282c500b6d4f668d02983870a744726d3e"}
 {"id": "Q06.unrelated-compound.py", "truth": "reaches", "case_sha256": "cb7daf9d5446bdc03234cda7d74d54b26f5075392765e9152eed0fdbc125b661"}
 {"id": "Q06.unsupported-alternate.py", "truth": "reaches", "case_sha256": "ca554b82c573b061ff9ba49f61da9ed83ce27b71d9d2a3783da8c5a750932e7c"}
 {"id": "Q06.unsupported-finally.py", "truth": "reaches", "case_sha256": "0e468e1aa387503cac529b573bcc16709942ad01b05830504d4a8a0cdfa7846e"}
