@@ -39,6 +39,8 @@
 //! named in both this variable and `PRISM_TAINT_WALK_PROOFS` is a misconfiguration. With a real
 //! rule on, a crossing whose endpoint files the walk's view does not hold (a graph-only entry)
 //! is refused `no_matching_site`; local flow is untouched.
+//! `PRISM_TAINT_WALK_PROOFS_REAL=return_flow,frames` together with compare mode is a parse error:
+//! the framed arm has no compare mode.
 //! `PRISM_TAINT_WALK_PROOFS_COMPARE=1` is observational: it never changes the walk, and prints
 //! for every crossing the base gate admitted one stderr line per compared rule (rules `i` to `v`;
 //! `return_input` has no compare mode, so with the real switch unset the lines are main's),
@@ -365,6 +367,11 @@ impl WalkProofs {
     ) -> Result<Option<Self>, String> {
         let on = parse_switches(switches)?;
         let real = parse_real(real)?;
+        if real.frames && compare {
+            return Err(format!(
+                "{COMPARE} with {REAL}=return_flow,frames: the framed arm has no compare mode in this PR; unset one of them"
+            ));
+        }
         let framed = real.frames.then_some(Rule::ReturnFlow);
         let clash = on.intersection(&real.rules).next().copied();
         if let Some(rule) = clash.or(framed.filter(|rule| on.contains(rule))) {

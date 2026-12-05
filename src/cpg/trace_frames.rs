@@ -381,11 +381,9 @@ impl WalkState for FramedState {
             // Nothing of this walk is published: the caller walks the root node-keyed.
             return true;
         }
-        trace
-            .frontier_by_root
-            .entry(root)
-            .or_default()
-            .extend(projection.order.iter().copied());
+        let frontier = trace.frontier_by_root.entry(root).or_default();
+        frontier.insert(root);
+        frontier.extend(projection.order.iter().copied());
         for (&child, &parent) in &projection.parents {
             trace.parents_by_root.insert((root, child), parent);
         }

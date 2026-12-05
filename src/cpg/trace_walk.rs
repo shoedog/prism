@@ -167,7 +167,9 @@ impl CodePropertyGraph {
         let root_state = S::root(root);
         if seen.insert(root_state.key(), root_state).is_none() {
             root_state.open(&mut run, self);
-            trace.frontier_by_root.entry(root).or_default().insert(root);
+            if !S::FRAMED {
+                trace.frontier_by_root.entry(root).or_default().insert(root);
+            }
             queue.push_back(root_state);
         }
 
