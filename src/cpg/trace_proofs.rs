@@ -263,7 +263,7 @@ fn parse_real(value: Option<&str>) -> Result<RealRules, String> {
         .strip_suffix("+unknown")
         .map_or((value, false), |list| (list, true));
     let mut rules = BTreeSet::new();
-    let mut fence = false;
+    let (mut fence, mut frames) = (false, false);
     for item in list
         .split(',')
         .map(str::trim)
@@ -271,6 +271,7 @@ fn parse_real(value: Option<&str>) -> Result<RealRules, String> {
     {
         match item {
             "fence" => fence = true,
+            "frames" => frames = true,
             "all" => rules.extend(Rule::ALL),
             "i-v" => rules.extend(&Rule::ALL[..5]),
             _ => {
@@ -279,6 +280,18 @@ fn parse_real(value: Option<&str>) -> Result<RealRules, String> {
                 })?);
             }
         }
+    }
+    if frames {
+        // `frames` is no rule: it switches the framed walk state on, with return flow, alone.
+        if rules != BTreeSet::from([Rule::ReturnFlow]) || unknown || fence {
+            return Err(format!(
+                "{REAL}: `frames` is accepted only as `return_flow,frames` (got `{value}`)"
+            ));
+        }
+        return Ok(RealRules {
+            frames,
+            ..RealRules::default()
+        });
     }
     if let Some(rule) = rules.iter().find(|rule| !rule.implemented()) {
         return Err(format!(
@@ -297,7 +310,7 @@ fn parse_real(value: Option<&str>) -> Result<RealRules, String> {
     Ok(RealRules {
         unknown,
         rules,
-        frames: false,
+        frames,
         fence,
     })
 }
@@ -350,13 +363,15 @@ impl WalkProofs {
     ) -> Result<Option<Self>, String> {
         let on = parse_switches(switches)?;
         let real = parse_real(real)?;
-        if let Some(rule) = on.intersection(&real.rules).next() {
+        let framed = real.frames.then_some(Rule::ReturnFlow);
+        let clash = on.intersection(&real.rules).next().copied();
+        if let Some(rule) = clash.or(framed.filter(|rule| on.contains(rule))) {
             return Err(format!(
                 "{REAL} and {SWITCHES} both switch rule `{}` on",
                 rule.name()
             ));
         }
-        if on.is_empty() && real.rules.is_empty() && !compare {
+        if on.is_empty() && real.rules.is_empty() && !real.frames && !compare {
             return Ok(None);
         }
         if on.is_empty() {
@@ -464,8 +479,9 @@ impl WalkProofs {
                 )
             })
             .collect();
-        if !self.real.rules.is_empty() || self.compare {
-            let rules: Vec<_> = self.real.rules.iter().map(|rule| rule.name()).collect();
+        if !self.real.rules.is_empty() || self.real.frames || self.compare {
+            let mut rules: Vec<_> = self.real.rules.iter().map(|rule| rule.name()).collect();
+            rules.extend(self.real.frames.then_some("return_flow,frames"));
             lines.push_str(&format!(
                 "{SUMMARY}real={} unknown={} compare={}{}\n",
                 rules.join(","),
@@ -673,6 +689,12 @@ impl CodePropertyGraph {
             self.is_recursive_use_binding(from, to, relation)
                 .then_some(super::BoundaryKind::SelfFunctionParam)
         })
+    }
+
+    /// Whether the walk uses the framed state: `return_flow,frames` real with return flow on.
+    pub(super) fn walk_proof_frames(mode: super::ReturnFlowMode) -> bool {
+        mode == super::ReturnFlowMode::On
+            && with_proofs(|proofs| proofs.is_some_and(|proofs| proofs.real.frames))
     }
 
     /// Whether the depth-zero CFG test maps a `ReturnValue` target to its return line: only

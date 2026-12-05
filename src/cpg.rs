@@ -149,7 +149,6 @@ mod trace_cuts;
 mod trace_descent;
 #[cfg(test)]
 mod trace_descent_tests;
-#[allow(dead_code)] // RED stubs until PR 5b lands
 mod trace_frames;
 #[cfg(test)]
 mod trace_frames_rows_tests;
