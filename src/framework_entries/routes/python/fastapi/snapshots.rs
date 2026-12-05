@@ -1,0 +1,394 @@
+//! Private replay of native API installations in a single module body.
+use super::*;
+use crate::framework_entries::routes::{receivers::PythonRouter, MountPrefix, Reason::*};
+use std::collections::BTreeMap;
+
+#[derive(Default)]
+pub(crate) struct Snapshots {
+    pub facts: Vec<FastApiFact>,
+    pub mounts: Vec<Mount>,
+    pub sequences: BTreeMap<RouterId, Sequence>,
+    pub rejections: Vec<(Site, Option<RouterId>)>,
+}
+
+pub(crate) struct Mount {
+    pub site: Site,
+    pub statement: usize,
+    pub parent: Receiver,
+    pub attributed: Option<RouterId>,
+    pub child: Receiver,
+    pub prefix: MountPrefix,
+    pub guard: Option<String>,
+    pub version: Option<Version>,
+    pub reasons: Vec<(&'static str, Reason)>,
+    pub tags: Option<String>,
+    pub dependencies: Option<String>,
+}
+
+pub(crate) struct Version {
+    pub len: usize,
+    pub stop: Option<Reason>,
+}
+
+#[derive(Default)]
+pub(crate) struct Sequence {
+    pub slots: Vec<Slot>,
+    pub stop: Option<(Site, Reason)>,
+}
+
+pub(crate) struct Slot {
+    pub origin: usize,
+    pub path: String,
+    // (source mount index, child slot index). The mount carries the child allocation.
+    pub via: Option<(usize, usize)>,
+}
+
+fn prefix(file: &ParsedFile, arg: PythonArg<'_>) -> MountPrefix {
+    match arg {
+        PythonArg::Absent => MountPrefix::Absent,
+        PythonArg::Written(node) => literal_string(file, node).map_or_else(
+            || MountPrefix::Unevaluated {
+                text: file.node_text(&node).into(),
+            },
+            |value| MountPrefix::Literal { value },
+        ),
+        PythonArg::Unknown(node) => MountPrefix::Unevaluated {
+            text: file.node_text(&node).into(),
+        },
+    }
+}
+
+fn prefix_text(prefix: &MountPrefix) -> Result<&str, Reason> {
+    match prefix {
+        MountPrefix::Absent => Ok(""),
+        MountPrefix::Literal { value }
+            if value.is_empty() || (value.starts_with('/') && !value.ends_with('/')) =>
+        {
+            Ok(value)
+        }
+        MountPrefix::Literal { .. } => Err(UnsupportedRegistration),
+        MountPrefix::Unevaluated { .. } => Err(VariablePrefix),
+    }
+}
+
+fn options(file: &ParsedFile, call: Node, positions: &[&str], keys: &[&str]) -> bool {
+    let args = arguments(call);
+    args.accepts(file, positions, true)
+        && !args.unpacked()
+        && args
+            .nodes()
+            .into_iter()
+            .skip_while(|node| node.kind() != "keyword_argument")
+            .all(|node| {
+                let Some(name) = node.child_by_field_name("name") else {
+                    return false;
+                };
+                let Some(value) = node.child_by_field_name("value").map(ungroup) else {
+                    return false;
+                };
+                let key = normalized(file.node_text(&name));
+                keys.contains(&key.as_ref())
+                    && match key.as_ref() {
+                        "tags" => {
+                            value.kind() == "list"
+                                && children(value)
+                                    .into_iter()
+                                    .all(|item| literal_string(file, item).is_some())
+                        }
+                        "dependencies" => value.kind() == "list" && children(value).is_empty(),
+                        "docs_url" | "redoc_url" | "openapi_url" => value.kind() == "none",
+                        "name" | "operation_id" => {
+                            value.kind() == "none" || literal_string(file, value).is_some()
+                        }
+                        _ => true,
+                    }
+            })
+}
+
+fn local(file: &ParsedFile, object: Node, router: &PythonRouter) -> bool {
+    router.identity.file == file.path
+        && object.kind() == "identifier"
+        && normalized(file.node_text(&object)) == router.identity.binding
+        && router.identity.invocations.is_empty()
+}
+
+fn router_prefix(router: &PythonRouter) -> Result<String, (Reason, Option<Site>)> {
+    let PythonMember { file, node } = router.allocation;
+    let keys: &[_] = match router.kind {
+        PythonKind::FastApiApp => &["docs_url", "redoc_url", "openapi_url"],
+        _ => &["prefix", "tags", "dependencies"],
+    };
+    if !options(file, node, &[], keys) {
+        return Err((UnsupportedRegistration, None));
+    }
+    let prefix = prefix(file, arguments(node).keyword(file, "prefix"));
+    prefix_text(&prefix).map(str::to_owned).map_err(|reason| {
+        (
+            reason,
+            (reason == UnsupportedRegistration).then(|| site(file, node)),
+        )
+    })
+}
+
+fn installed(path: &str, kind: PythonKind) -> bool {
+    !path.contains(['{', '}']) && (kind != PythonKind::FastApiApp || path.starts_with('/'))
+}
+
+pub(crate) fn collect(bindings: &PythonBindings<'_>, work_limit: usize) -> Snapshots {
+    let mut result = Snapshots::default();
+    let (mut copies, mut visits, mut bytes) = (work_limit.min(65_536), 131_072, 8_388_608);
+    let context = SetupContext::default();
+    for file in bindings.files.values().copied() {
+        let mut failed = false;
+        let mut import_before = usize::MAX;
+        if bindings.files.len() > 1 {
+            import_before = bindings
+                .nodes(&file.path)
+                .iter()
+                .filter(|node| {
+                    matches!(node.kind(), "import_statement" | "import_from_statement")
+                        && node
+                            .parent()
+                            .is_some_and(|parent| parent.kind() == "module")
+                        && !file.node_text(node).starts_with("from fastapi import ")
+                })
+                .map(Node::start_byte)
+                .min()
+                .unwrap_or(usize::MAX);
+        }
+        for (origin, ordinal) in sites(bindings, file) {
+            let call = if origin.kind() == "decorator" {
+                origin.named_child(0).unwrap()
+            } else {
+                origin
+            };
+            let Some((object, method)) = call.child_by_field_name("function").and_then(attribute)
+            else {
+                continue;
+            };
+            let capture = |read| bindings.capture_value(&file.path, read, &context);
+            let value = capture(object);
+            let parent = match &value {
+                PythonValue::Router(router) if local(file, object, router) => Some(router),
+                _ => None,
+            };
+            let unscheduled = import_before < origin.start_byte();
+            if origin == call && normalized(file.node_text(&method)) == "include_router" {
+                let args = arguments(call);
+                let read = args.get(file, "router", 0).written();
+                let child_value = read
+                    .map(&capture)
+                    .unwrap_or(PythonValue::Unknown(MountChildUnproven));
+                let child = match (&child_value, read) {
+                    (PythonValue::Router(router), Some(read)) if local(file, read, router) => {
+                        Some(router.clone())
+                    }
+                    _ => None,
+                };
+                let ancestors: Vec<_> =
+                    std::iter::successors(call.parent(), |node| node.parent()).collect();
+                let mut reasons = setup_reasons(&ancestors);
+                let prefix = prefix(file, args.keyword(file, "prefix"));
+                let prefix_result = prefix_text(&prefix);
+                let shape = options(
+                    file,
+                    call,
+                    &["router"],
+                    &["router", "prefix", "tags", "dependencies"],
+                );
+                let attributed = bindings.fastapi_attribution(file, object, &context);
+                if !matches!(&value, PythonValue::Router(_))
+                    && attributed.is_none()
+                    && !formal(file, object, &ancestors)
+                {
+                    continue;
+                }
+                let parent_receiver = receiver(capture(object));
+                if let Receiver::Unproven { reason } = &parent_receiver {
+                    reasons.push(("receiver", *reason));
+                }
+                if let Err(VariablePrefix) = prefix_result {
+                    reasons.push(("prefix", VariablePrefix));
+                }
+                match &child_value {
+                    PythonValue::Router(router)
+                        if router.kind != PythonKind::Blueprint
+                            || parent.is_some_and(|p| p.identity == router.identity) =>
+                    {
+                        reasons.push(("registration", UnsupportedRegistration))
+                    }
+                    PythonValue::Router(router) if router.identity.file != file.path => {
+                        reasons.push(("setup", SetupOrderUnproven))
+                    }
+                    _ if !shape => reasons.push(("registration", UnsupportedRegistration)),
+                    _ if child.is_none() => reasons.push(("child", MountChildUnproven)),
+                    _ if unscheduled => reasons.push(("setup", SetupOrderUnproven)),
+                    _ => (),
+                }
+                let index = result.mounts.len();
+                let metadata = |key| {
+                    args.keyword(file, key)
+                        .written()
+                        .map(|node| file.node_text(&node).into())
+                };
+                let mut mount = Mount {
+                    site: site(file, call),
+                    statement: call.parent().unwrap().start_byte(),
+                    parent: parent_receiver,
+                    attributed,
+                    child: receiver(child_value),
+                    guard: guard_text(file, call, &ancestors),
+                    prefix: prefix.clone(),
+                    version: None,
+                    reasons,
+                    tags: metadata("tags"),
+                    dependencies: metadata("dependencies"),
+                };
+                if let (Some(parent), Some(child)) = (parent, child.as_ref()) {
+                    if mount.reasons.is_empty() && !failed {
+                        let app = (parent.kind == PythonKind::FastApiApp)
+                            .then(|| parent.identity.clone());
+                        match result.copy(
+                            parent,
+                            child,
+                            prefix_result,
+                            &mut mount,
+                            index,
+                            &mut copies,
+                            &mut visits,
+                            &mut bytes,
+                        ) {
+                            Ok(()) => (),
+                            Err((reason, Some(site))) => {
+                                result.rejections.push((site, app));
+                                failed = true;
+                                if mount.version.is_some() {
+                                    mount.reasons.push(("registration", reason));
+                                }
+                            }
+                            Err((reason, None)) => mount.reasons.push(("setup", reason)),
+                        }
+                    }
+                }
+                if let (Some(parent), Some((_, reason))) = (parent, mount.reasons.first()) {
+                    result
+                        .sequences
+                        .entry(parent.identity.clone())
+                        .or_default()
+                        .stop
+                        .get_or_insert((mount.site.clone(), *reason));
+                }
+                result.mounts.push(mount);
+            } else if let Some(fact) = fact(bindings, file, origin, ordinal, &context) {
+                if let Some(parent) = parent.filter(|_| !failed) {
+                    let seq = result.sequences.entry(parent.identity.clone()).or_default();
+                    if seq.stop.is_none() {
+                        let reasons = fact.reasons.first().map(|&(_, reason)| reason);
+                        let leaf = fact.path.as_ref().and_then(|path| path.literal.as_deref());
+                        let path = router_prefix(parent);
+                        match path {
+                            Err((_, Some(site))) => {
+                                result.rejections.push((site, None));
+                                failed = true;
+                            }
+                            path => {
+                                let admitted = fact.family != "legacy"
+                                    && !unscheduled
+                                    && options(
+                                        file,
+                                        call,
+                                        &["path", "endpoint", "name"],
+                                        &["path", "endpoint", "methods", "name", "operation_id"],
+                                    )
+                                    && matches!(
+                                        fact.callback.as_ref().map(|cb| &cb.status),
+                                        Some(CallbackStatus::Resolved { .. })
+                                    );
+                                let path = path.ok().zip(leaf).map(|(prefix, leaf)| prefix + leaf);
+                                if let Some(path) = path.filter(|p| {
+                                    admitted && reasons.is_none() && installed(p, parent.kind)
+                                }) {
+                                    seq.slots.push(Slot {
+                                        origin: result.facts.len(),
+                                        path,
+                                        via: None,
+                                    });
+                                } else {
+                                    let reason = if unscheduled {
+                                        SetupOrderUnproven
+                                    } else {
+                                        reasons.unwrap_or(UnsupportedRegistration)
+                                    };
+                                    seq.stop = Some((fact.site.clone(), reason));
+                                }
+                            }
+                        }
+                    }
+                }
+                result.facts.push(fact);
+            }
+        }
+    }
+    result
+}
+
+impl Snapshots {
+    fn copy(
+        &mut self,
+        parent: &PythonRouter,
+        child: &PythonRouter,
+        include: Result<&str, Reason>,
+        mount: &mut Mount,
+        index: usize,
+        copies: &mut usize,
+        visits: &mut usize,
+        bytes: &mut usize,
+    ) -> Result<(), (Reason, Option<Site>)> {
+        let parent_prefix = router_prefix(parent)?;
+        router_prefix(child)?;
+        let prefix = include.map_err(|reason| (reason, Some(mount.site.clone())))?;
+        let child_seq = self.sequences.get(&child.identity);
+        let slots = child_seq.map_or(&[][..], |seq| seq.slots.as_slice());
+        let stop = child_seq.and_then(|seq| seq.stop.as_ref().map(|(_, reason)| *reason));
+        let len = slots.len();
+        mount.version = Some(Version { len, stop });
+        if stop.is_some()
+            || self
+                .sequences
+                .get(&parent.identity)
+                .is_some_and(|seq| seq.stop.is_some())
+        {
+            return Err((SetupOrderUnproven, None));
+        }
+        if prefix.is_empty() {
+            *visits = visits.checked_sub(len).ok_or((ExpansionTruncated, None))?;
+            if slots.iter().any(|slot| slot.path.is_empty()) {
+                return Err((UnsupportedRegistration, Some(mount.site.clone())));
+            }
+        }
+        for ordinal in 0..len {
+            let child_slot = &self.sequences[&child.identity].slots[ordinal];
+            let size = parent_prefix.len() + prefix.len() + child_slot.path.len();
+            if *copies == 0 || size > *bytes {
+                return Err((ExpansionTruncated, None));
+            }
+            let path = format!("{parent_prefix}{prefix}{}", child_slot.path);
+            if !installed(&path, parent.kind) {
+                return Err((UnsupportedRegistration, None));
+            }
+            let slot = Slot {
+                origin: child_slot.origin,
+                path,
+                via: Some((index, ordinal)),
+            };
+            self.sequences
+                .entry(parent.identity.clone())
+                .or_default()
+                .slots
+                .push(slot);
+            *copies -= 1;
+            *bytes -= size;
+        }
+        Ok(())
+    }
+}
