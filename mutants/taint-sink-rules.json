@@ -180,8 +180,8 @@
   ],
   "SR30-py-file-object-write-is-sink": [
    "crates/prism-review/src/algorithms/taint_sinks/python.rs",
-   "let file = c.receiver.is_some_and(|r| is_file_like(p, r));",
-   "let file = false;",
+   ".is_some_and(|r| is_file_like(p, facts, r, text == \"write\"));",
+   ".is_some_and(|_r| false);",
    "algorithms::taint_sinks::tests::hybrid_policy_python_and_go"
   ],
   "SR31-go-shadowed-const-still-constant": [
@@ -651,6 +651,30 @@
    "\"class_static_block\" => hoisted(p, scope, name, out),",
    "\"class_static_block\" => {}",
    "algorithms::taint_sinks::tests_js_resolver_refusals::static_block_var_stays_in_the_block"
+  ],
+  "SR110-py-file-proof-accepts-multi-binding": [
+   "crates/prism-review/src/algorithms/taint_sinks/python.rs",
+   "Local::One(Bound::Assign(v)) => v,",
+   "Local::One(Bound::Assign(v)) => v, Local::Multi => return true,",
+   "algorithms::taint_sinks::tests_py_file_scope::a_name_bound_twice_in_its_scope_keeps_firing"
+  ],
+  "SR111-py-file-proof-any-loop-target": [
+   "crates/prism-review/src/algorithms/taint_sinks/python.rs",
+   "Local::One(Bound::Loop(Some(v))) if is_with_target(p, v, name) => v,",
+   "Local::One(Bound::Loop(Some(v))) => v,",
+   "algorithms::taint_sinks::tests_py_file_scope::only_a_with_target_or_assignment_of_a_maker_call_counts"
+  ],
+  "SR112-py-file-proof-zipfile-for-send": [
+   "crates/prism-review/src/algorithms/taint_sinks/python.rs",
+   "|| (write && super::py_modules::is_zipfile_call(p, facts, v))",
+   "|| super::py_modules::is_zipfile_call(p, facts, v)",
+   "algorithms::taint_sinks::tests_py_file_scope::an_import_proven_zipfile_is_a_file_object_for_write_only"
+  ],
+  "SR113-py-zipfile-identity-by-name": [
+   "crates/prism-review/src/algorithms/taint_sinks/py_modules.rs",
+   ".is_some_and(|path| path == \"zipfile.ZipFile\")",
+   ".is_some()",
+   "algorithms::taint_sinks::tests_py_file_scope::an_import_proven_zipfile_is_a_file_object_for_write_only"
   ]
  }
 }
