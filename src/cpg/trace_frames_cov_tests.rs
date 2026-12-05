@@ -506,3 +506,36 @@ fn a_root_without_a_dropped_claim_keeps_its_framed_gains() {
     let (_, framed_diag) = ledger("w03", true, true);
     assert_eq!(framed_diag, ["taint-walk-frames dropped=0"]);
 }
+
+#[test]
+fn a_discarded_framed_pass_leaves_the_shared_frontier_untouched() {
+    let case = Case::js(&[("a", FALLBACK)]);
+    let t = case.def(FALLBACK, "t = acquire()", 0);
+    let mut trace = Trace::default();
+    let view = AstOrderView::new(&case.cpg, &case.files);
+    let has_cfg = case.cpg.has_cfg_edges();
+    let scope = case.cpg.cfg_scope_for_seed("a.js", 3, has_cfg, &mut trace);
+    let fallback = with_walk_proofs(Some(framed_proofs()), || {
+        case.cpg.taint_trace_from_root::<FramedState>(
+            &mut trace,
+            t,
+            "a.js",
+            3,
+            scope.as_ref(),
+            has_cfg,
+            Some(&view),
+            (Some(&view), &mut ProofCache::default()),
+            &mut BTreeMap::new(),
+            &BTreeSet::new(),
+            ReturnFlowMode::On,
+            None,
+            None,
+        )
+    });
+    assert!(fallback, "precondition: the projection dropped a claim");
+    assert!(
+        trace.frontier_by_root.is_empty(),
+        "a discarded pass published a frontier: {:?}",
+        trace.frontier_by_root
+    );
+}

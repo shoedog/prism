@@ -745,6 +745,45 @@ fn a_repeated_token_is_not_the_return_flow_frames_pair() {
     }
 }
 
+const COMPARE: &str = "PRISM_TAINT_WALK_PROOFS_COMPARE";
+
+#[test]
+fn frames_with_compare_mode_is_a_parse_error_naming_both_variables() {
+    for spelling in [
+        "return_flow,frames",
+        "return_flow, frames",
+        "frames,return_flow",
+    ] {
+        let message =
+            WalkProofs::from_parts_real(None, None, Some(spelling), true).expect_err(spelling);
+        assert!(message.contains(REAL), "`{spelling}`: {message}");
+        assert!(message.contains(COMPARE), "`{spelling}`: {message}");
+        assert!(
+            !message.contains("unknown rule"),
+            "`{spelling}`: not an unknown rule: {message}"
+        );
+    }
+}
+
+#[test]
+fn compare_mode_without_the_framed_pair_is_still_accepted() {
+    let framed = WalkProofs::from_parts_real(None, None, Some("return_flow,frames"), false)
+        .expect("frames without compare parses")
+        .expect("and is on");
+    assert!(framed.real.frames);
+    for real in [Some("return_flow"), None, Some("i")] {
+        let result = WalkProofs::from_parts_real(None, None, real, true);
+        match real {
+            // `return_flow` alone keeps its own not-implemented error, compare or not.
+            Some("return_flow") => assert_eq!(
+                result.unwrap_err(),
+                format!("{REAL}: rule `return_flow` is not implemented in this binary")
+            ),
+            _ => assert!(result.expect("parses").is_some(), "{real:?}"),
+        }
+    }
+}
+
 #[test]
 fn frames_does_not_turn_the_rule_machinery_on() {
     let case = Case::js(&[("a", ID_ONCE)]);
