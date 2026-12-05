@@ -189,7 +189,7 @@ fn ignorable_value<'a>(
                     || entry
                         .child_by_field_name("value")
                         .map(ungroup)
-                        .is_some_and(|response| response.kind() == "dictionary")
+                        .is_some_and(|response| response.kind() == "dictionary" || chain(response))
             }) && inert(bindings, file, value, false)
         }
         _ => inert(bindings, file, value, key == "dependencies"),
