@@ -1681,14 +1681,18 @@ import before the allocation; the in-repo barrier that stays covers 11 registrat
 **Non-installing keywords (F2; unified 2026-12-05 later).** A keyword on the closed non-installing list
 (the metadata keywords below and `dependencies`) cannot add, remove or re-path a route whatever value it
 receives, on a registration, on a constructor and on `include_router(...)` alike (`FastAPI(...)` is not
-covered: zero incidence). Per family the list is below; any other keyword, or a value that is not inert,
-keeps `unsupported_registration`.
+covered: zero incidence). The closed list is per callable (registration, constructor, include): each list
+is the keywords the native signature accepts and that cannot install or re-path a route, and a keyword
+the native callable rejects is not admitted. Any other keyword, or a value that is not inert, keeps
+`unsupported_registration`.
 - Verb decorators, `api_route`, `add_api_route`: response_model, summary, openapi_extra, status_code,
   dependencies, tags, response_model_exclude_none, responses, response_class, deprecated,
   include_in_schema (census 389, 152, 131, 63, 39, 18, 10, 8, 7, 4, 2 registrations).
 - `APIRouter(...)`: responses, include_in_schema, dependencies (29, 12; 11 `dependencies`); `FastAPI(...)`:
   responses, include_in_schema, plus title and version as nonempty string literals only (3, 2).
-  `websocket`, `add_api_websocket_route`: none. `include_router`: dependencies and the metadata keywords above.
+  `websocket`, `add_api_websocket_route`: none. `include_router`: dependencies, responses, deprecated and include_in_schema (the four its native
+  signature accepts and that cannot re-path a route; `response_model`, `summary` and the other registration
+  keywords raise `TypeError` there and are not admitted).
 Such a keyword is transparent when its value is an INERT expression, one whose evaluation runs no call: a
 literal, a bare name, a dotted path, or a list, tuple, dict or set display of inert expressions, including
 `*name` and `**name` splats of names or dotted paths; subscripts and `|` of inert parts stay inert. For
