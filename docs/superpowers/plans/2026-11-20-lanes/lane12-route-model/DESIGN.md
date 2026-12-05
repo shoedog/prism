@@ -1944,6 +1944,15 @@ This requires recording which mount member was written and matching the direct c
 exempting its child. A different member write or an ordinary escape of the parent does not
 supply evidence of a mount member replacement.
 
+Accepted limit, a decision and not an oversight: when `P` is unproved and the mount member is not
+traced (an opaque `register_blueprint` or `include_router` on a parent handed to an extension or
+a helper), the exemption still applies, so a mount that mutates the child it receives is not seen.
+Incidence: the 198 Flask rows the analysis counted under this cause (a child that is the argument
+of a mount on a formal or `self.x` parent) came from read cause sites of which 0 mutate the child;
+the 19 opaque-parent mount sites among the 55 read were registrations. FastAPI incidence is
+measured in the before and after run of the pull request. The exemption does not give the mount
+any meaning: no copy, no proved mount, no effective prefix or application for the child.
+
 An unproved parent yields no proved mount and zero copies. A retained source mount fact can
 identify a certified child independently. It carries the written prefix, `MountPrefix::Absent`
 when omitted. The mount supplies no effective prefix or application identity to the child's
