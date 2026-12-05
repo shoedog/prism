@@ -149,7 +149,8 @@ fn inert<'a>(
             dependencies
                 && node
                     .child_by_field_name("function")
-                    .is_some_and(|callee| bindings.fastapi_dependency(file, callee))
+                    .and_then(|callee| bindings.fastapi_dependency(file, callee))
+                    .is_some_and(|member| binds_dependency(file, node, member))
                 && arguments(node)
                     .nodes()
                     .into_iter()
@@ -197,6 +198,36 @@ fn type_expression(file: &ParsedFile, node: Node) -> bool {
         }
         _ => false,
     }
+}
+
+/// The call binds the native signature (FastAPI 0.115.12) and passes a dependency:
+/// `Depends(dependency=None, *, use_cache=True)`, `Security(dependency=None, *, scopes=None,
+/// use_cache=True)`. Exactly one of the first positional argument and `dependency=`.
+fn binds_dependency(file: &ParsedFile, call: Node, member: &str) -> bool {
+    let args = arguments(call);
+    if args.unpacked() || args.0.is_none_or(|node| node.has_error()) {
+        return false;
+    }
+    let allowed: &[&str] = match member {
+        "Depends" => &["dependency", "use_cache"],
+        _ => &["dependency", "scopes", "use_cache"],
+    };
+    let (mut positional, mut seen) = (0, BTreeSet::new());
+    for arg in args.nodes() {
+        if arg.kind() == "keyword_argument" {
+            let Some(key) = arg.child_by_field_name("name") else {
+                return false;
+            };
+            let key = normalized(file.node_text(&key));
+            if !allowed.contains(&key.as_ref()) || !seen.insert(key) {
+                return false;
+            }
+        } else {
+            positional += 1;
+        }
+    }
+    positional <= 1 && (positional == 1) != seen.contains("dependency")
+        && (positional == 0 || args.nodes().first().is_some_and(|n| n.kind() != "keyword_argument"))
 }
 
 fn chain(node: Node) -> bool {

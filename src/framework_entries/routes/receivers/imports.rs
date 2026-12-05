@@ -37,7 +37,7 @@ enum Selection<'a> {
     Forwarded(PythonMember<'a>, String),
     Constructor(PythonKind),
     /// `fastapi.Depends` or `fastapi.Security`: certified for `dependencies=` only.
-    Dependency,
+    Dependency(&'static str),
     ObjectAttribute(PythonMember<'a>),
 }
 
@@ -319,7 +319,7 @@ impl<'a> PythonBindings<'a> {
                     _ => unknown,
                 }
             }
-            Some(Selection::Forwarded(..) | Selection::Dependency) | None => unknown,
+            Some(Selection::Forwarded(..) | Selection::Dependency(_)) | None => unknown,
         }
     }
 
@@ -410,8 +410,13 @@ impl<'a> PythonBindings<'a> {
                 proof.established = true;
                 return proof;
             }
-            if matches!((module, name.as_str()), ("fastapi", "Depends" | "Security")) {
-                proof.target = Some(Selection::Dependency);
+            if let ("fastapi", Some(member @ ("Depends" | "Security"))) = (
+                module,
+                ["Depends", "Security"]
+                    .into_iter()
+                    .find(|member| name.as_str() == *member),
+            ) {
+                proof.target = Some(Selection::Dependency(member));
                 proof.established = true;
                 return proof;
             }
@@ -544,15 +549,17 @@ impl<'a> PythonBindings<'a> {
     /// Whether `callee` is import-proven `fastapi.Depends` or `fastapi.Security`: the exact
     /// member of the native module, through one static import binding, never a repository's
     /// own `fastapi`. Records no import refusal.
-    pub(crate) fn fastapi_dependency(&self, file: &'a ParsedFile, callee: Node<'a>) -> bool {
+    pub(crate) fn fastapi_dependency(
+        &self,
+        file: &'a ParsedFile,
+        callee: Node<'a>,
+    ) -> Option<&'static str> {
         let context = SetupContext::default();
-        self.trace_import_root(file, callee, &context, 24, false)
-            .is_some_and(|path| {
-                matches!(
-                    self.prove_import(file, &path, 24).selection(),
-                    Some(Selection::Dependency)
-                )
-            })
+        let path = self.trace_import_root(file, callee, &context, 24, false)?;
+        match self.prove_import(file, &path, 24).selection() {
+            Some(Selection::Dependency(member)) => Some(member),
+            _ => None,
+        }
     }
 
     pub(super) fn direct_callee(
