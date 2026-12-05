@@ -64,7 +64,7 @@ fn run(
 #[test]
 fn generic_walk_equals_the_legacy_walk_on_every_parity_row() {
     let rows = rows();
-    assert_eq!(rows.len(), 503, "parity row count");
+    assert_eq!(rows.len(), 506, "parity row count");
     let arms: [(Option<&str>, bool); 3] = [
         (None, false),
         (Some("return_input+unknown"), false),

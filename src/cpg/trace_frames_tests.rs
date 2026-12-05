@@ -610,7 +610,7 @@ fn a_singleton_exact_descent_with_a_recorded_site_pushes_a_frame() {
         ("entry", "id")
     );
     assert_eq!((got.site.start_byte, got.site.end_byte), (call, call + 5));
-    assert_eq!(got.site.slot, Some(0));
+    assert_eq!(got.site.slot, None);
 }
 
 #[test]

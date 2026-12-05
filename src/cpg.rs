@@ -153,6 +153,8 @@ mod trace_frames;
 #[cfg(test)]
 mod trace_frames_cov_tests;
 #[cfg(test)]
+mod trace_frames_o1_tests;
+#[cfg(test)]
 mod trace_frames_rows_tests;
 #[cfg(test)]
 mod trace_frames_tests;

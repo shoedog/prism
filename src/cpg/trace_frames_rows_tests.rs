@@ -35,7 +35,7 @@ fn rows() -> Vec<serde_json::Value> {
 #[test]
 fn framed_walk_gains_only_with_valid_chains_on_every_parity_row() {
     let rows = rows();
-    assert_eq!(rows.len(), 503, "parity row count");
+    assert_eq!(rows.len(), 506, "parity row count");
     for row in &rows {
         let id = row["id"].as_str().unwrap();
         let fixture = row["fixture"].as_str().unwrap();
