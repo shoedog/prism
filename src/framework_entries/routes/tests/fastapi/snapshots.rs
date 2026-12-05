@@ -1751,3 +1751,5 @@ fn bounded_expansion_truncates_the_second_mount() {
     };
     assert_snapshots("fa08 limit 1", &sources, &snap, &want);
 }
+
+mod census;
