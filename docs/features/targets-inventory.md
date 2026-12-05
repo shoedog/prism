@@ -97,11 +97,11 @@ miss needs a source witness from a closed list, and every extra prism row is con
 Measured on merged main (`56863b045`, documents regenerated 2026-12-05): httpie 26 of 26, black 21 of 21,
 superset 103 of 103, and saleor **47 of 51 raw, 47 of 47 under the amended rule**. The four saleor keys are all
 `json.loads` calls inside lambdas in one file; the scanner attributes each to the enclosing `def` and prism reports
-them as `lambda_frame` rows without bounds. PR #1050 amends the gate's wording so that a lambda-frame call is frame
+them as `lambda_frame` rows without bounds. PR #1050 amended the gate's wording so that a lambda-frame call is frame
 scope, not a miss, under three stated conditions (a `lambda_frame` row on the same key, a single lambda-shaped census
-record there, and bounds and enclosing function agreeing with the census). That PR is open at the time of writing; the
-amended figure stands only if it merges, and both figures are stated here for that reason. Input contract and known
-limits of the amended rule are in its DESIGN text (a call line inside two same-named definitions, and inputs whose
+record there, and bounds and enclosing function agreeing with the census). That PR has merged (86436bf37); both figures
+are stated because the raw one is what the scanner's key count gives. Input contract and known limits of the amended
+rule are in the DESIGN text (section 7) (a call line inside two same-named definitions, and inputs whose
 source differs between the three readers: both constructed, zero of the four candidates).
 
 ## Known limits
