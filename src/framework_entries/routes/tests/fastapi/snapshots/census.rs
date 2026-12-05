@@ -578,9 +578,9 @@ fn certified_dependencies_are_transparent() {
 fn uncertified_dependencies_stay_refused() {
     let std = "from fastapi import APIRouter, Depends, FastAPI\n";
     let cases: [(&str, &str, &str); 8] = [
-        ("name bound elsewhere", std, "_MANAGE"),
+        ("call in value", std, "make_deps()"),
         ("nested call", std, "[Depends(make())]"),
-        ("splat", std, "[*deps]"),
+        ("lambda", std, "[lambda: 1]"),
         ("comprehension", std, "[Depends(f) for f in fs]"),
         ("uncertified callee", std, "[MyDepends(get_user)]"),
         (
@@ -644,30 +644,223 @@ fn repository_own_fastapi_module_does_not_certify_depends() {
     );
 }
 
-#[test]
-fn dependencies_stay_refused_on_constructors_and_includes() {
-    // DESIGN 12.8 lists `dependencies` for registrations only.
-    let ctor = format!(
-        "from fastapi import APIRouter, Depends, FastAPI\n{APP_NEW}\
-         router = APIRouter(dependencies=[Depends(get_user)])\n\
-         @router.get(\"/ok\")\ndef a(): pass\n"
-    );
-    let sources = [other(), ("app.py", ctor.as_str())];
-    let snap = collect_snapshots(&parsed(&sources));
-    let router = owner(&sources, "app.py", "router", "APIRouter(dependencies", 0);
-    assert_eq!(paths(&snap, &router), Vec::<String>::new(), "constructor");
+// Replaces `dependencies_stay_refused_on_constructors_and_includes` (my own earlier test, superseded
+// by the controller's unified rule: the keyword is transparent on constructors and includes too).
+const PUBLIC_ERRORS_DEF: &str = "PUBLIC_ERRORS = {404: {\"description\": \"nf\"}}\n";
 
-    let inc = format!(
-        "from fastapi import APIRouter, Depends, FastAPI\n{APP_NEW}router = APIRouter()\n\
-         @router.get(\"/ok\")\ndef a(): pass\n\
-         app.include_router(router, dependencies=[Depends(get_user)])\n"
+#[test]
+fn dependencies_are_transparent_on_constructors() {
+    let heads = [
+        ("prefix tags deps", "APIRouter(prefix=\"/agent\", tags=[\"agent\"], dependencies=[Depends(require_product_user)])", "APIRouter(prefix"),
+        ("deps only", "APIRouter(dependencies=[Depends(_principal_writes)])", "APIRouter(dependencies"),
+        ("deps and responses name", "APIRouter(dependencies=[Depends(_principal_writes)], responses=PUBLIC_ERRORS)", "APIRouter(dependencies"),
+        ("name valued", "APIRouter(dependencies=_MANAGE)", "APIRouter(dependencies"),
+    ];
+    for (label, ctor, key) in heads {
+        let source = format!(
+            "import logging\nfrom typing import Any\nfrom fastapi import APIRouter, Depends, FastAPI\n\
+             {APP_NEW}{PUBLIC_ERRORS_DEF}def require_product_user(): pass\n\
+             def _principal_writes(): pass\n_MANAGE = [Depends(_principal_writes)]\n\
+             router = {ctor}\n@router.get(\"/ok\")\ndef a(): pass\napp.include_router(router)\n"
+        );
+        let sources = [other(), ("app.py", source.as_str())];
+        let snap = collect_snapshots(&parsed(&sources));
+        let router = owner(&sources, "app.py", "router", key, 0);
+        assert_eq!(
+            paths(&snap, &router),
+            strs(&["/ok"]),
+            "{label}: constructor slot"
+        );
+        assert_eq!(
+            stop_reasons(&snap),
+            Vec::<String>::new(),
+            "{label}: no stop"
+        );
+        assert_eq!(
+            paths(&snap, &app_of(&sources)).len(),
+            1,
+            "{label}: app copy"
+        );
+    }
+}
+
+#[test]
+fn dependencies_are_transparent_on_include_router() {
+    for (label, dep) in [
+        ("depends", "[Depends(get_user)]"),
+        ("name", "_MANAGE"),
+        ("tuple", "(Depends(get_user),)"),
+    ] {
+        let source = format!(
+            "import logging\nfrom fastapi import APIRouter, Depends, FastAPI\n{APP_NEW}\
+             def get_user(): pass\n_MANAGE = [Depends(get_user)]\nrouter = APIRouter()\n\
+             @router.get(\"/ok\")\ndef a(): pass\n\
+             app.include_router(router, prefix=\"/v1\", dependencies={dep})\n"
+        );
+        let sources = [other(), ("app.py", source.as_str())];
+        let snap = collect_snapshots(&parsed(&sources));
+        assert_eq!(
+            paths(&snap, &app_of(&sources)),
+            strs(&["/v1/ok"]),
+            "{label}: include copy"
+        );
+        assert_eq!(
+            stop_reasons(&snap),
+            Vec::<String>::new(),
+            "{label}: no stop"
+        );
+    }
+}
+
+#[test]
+fn name_valued_dependencies_on_registrations_are_transparent() {
+    // tick-stock shape: `_MANAGE = [Depends(x)]` above, `dependencies=_MANAGE` on registrations.
+    for site in ["decorator", "api_route", "add_api_route"] {
+        let std = "from fastapi import APIRouter, Depends, FastAPI\n_MANAGE = [Depends(print)]\n";
+        let source = dep_fixture(std, "_MANAGE", site);
+        let sources = [other(), ("app.py", source.as_str())];
+        let snap = collect_snapshots(&parsed(&sources));
+        let router = owner(&sources, "app.py", "router", "APIRouter()", 0);
+        assert_eq!(
+            paths(&snap, &router),
+            strs(&["/ok", "/bad", "/after"]),
+            "{site}: all slots"
+        );
+        assert_eq!(stop_reasons(&snap), Vec::<String>::new(), "{site}: no stop");
+    }
+}
+
+#[test]
+fn dependencies_with_inert_splats_are_transparent() {
+    let source = dep_fixture(
+        "from fastapi import APIRouter, Depends, FastAPI\nimport core.deps as cd\n",
+        "[*BASE, *cd.EXTRA, Depends(get_user)]",
+        "decorator",
     );
-    let sources = [other(), ("app.py", inc.as_str())];
+    let sources = [
+        ("core/__init__.py", ""),
+        ("core/deps.py", "EXTRA = []\n"),
+        other(),
+        ("app.py", source.as_str()),
+    ];
     let snap = collect_snapshots(&parsed(&sources));
-    assert_eq!(
-        paths(&snap, &app_of(&sources)),
-        Vec::<String>::new(),
-        "include_router: no copy"
+    let router = owner(&sources, "app.py", "router", "APIRouter()", 0);
+    assert_eq!(paths(&snap, &router), strs(&["/ok", "/bad", "/after"]));
+}
+
+#[test]
+fn dependencies_still_refused_on_constructors_and_includes_when_not_inert() {
+    let cases = [
+        ("call in value", "make_deps()"),
+        ("nested call", "[Depends(make())]"),
+        ("comprehension", "[Depends(f) for f in fs]"),
+        ("lambda", "[lambda: 1]"),
+        ("uncertified callee", "[MyDepends(f)]"),
+    ];
+    for (label, dep) in cases {
+        let ctor = format!(
+            "from fastapi import APIRouter, Depends, FastAPI\n{APP_NEW}\
+             router = APIRouter(dependencies={dep})\n@router.get(\"/ok\")\ndef a(): pass\n"
+        );
+        let sources = [other(), ("app.py", ctor.as_str())];
+        let snap = collect_snapshots(&parsed(&sources));
+        let router = owner(&sources, "app.py", "router", "APIRouter(dependencies", 0);
+        assert_eq!(
+            paths(&snap, &router),
+            Vec::<String>::new(),
+            "{label}: constructor"
+        );
+        let inc = format!(
+            "from fastapi import APIRouter, Depends, FastAPI\n{APP_NEW}router = APIRouter()\n\
+             @router.get(\"/ok\")\ndef a(): pass\n\
+             app.include_router(router, dependencies={dep})\n"
+        );
+        let sources = [other(), ("app.py", inc.as_str())];
+        let snap = collect_snapshots(&parsed(&sources));
+        assert_eq!(snap.copies().len(), 0, "{label}: include_router: no copies");
+    }
+    // FastAPI(...) keeps refusing (zero incidence).
+    let app2 = format!(
+        "from fastapi import APIRouter, Depends, FastAPI\n{APP_NEW}\
+         app2 = FastAPI(dependencies=[Depends(get_user)])\n@app2.get(\"/ok\")\ndef a(): pass\n"
     );
-    assert_eq!(snap.copies().len(), 0, "include_router: no copies");
+    let sources = [other(), ("app.py", app2.as_str())];
+    let snap = collect_snapshots(&parsed(&sources));
+    let n = snap
+        .sequences
+        .iter()
+        .find(|(id, _)| id.binding == "app2")
+        .map_or(0, |(_, s)| s.len());
+    assert_eq!(n, 0, "FastAPI(dependencies=..) stays refused");
+}
+
+// ---- B: inert value grammar -----------------------------------------------------------------------
+
+#[test]
+fn bare_name_and_dotted_values_are_inert() {
+    let source = format!(
+        "import logging\nfrom fastapi import APIRouter, FastAPI\nfrom core import deps\n\
+         {APP_NEW}{PUBLIC_ERRORS_DEF}router = APIRouter(responses=PUBLIC_ERRORS)\n\n\
+         @router.get(\"/a\", responses=deps.COMMON_ERRORS, summary=\"A\")\ndef a(): pass\n\
+         @router.get(\"/b\", responses=PUBLIC_ERRORS)\ndef b(): pass\n\
+         app.include_router(router)\n"
+    );
+    let sources = [
+        ("core/__init__.py", ""),
+        ("core/deps.py", "COMMON_ERRORS = {}\n"),
+        other(),
+        ("app.py", source.as_str()),
+    ];
+    let snap = collect_snapshots(&parsed(&sources));
+    let router = owner(&sources, "app.py", "router", "APIRouter(responses", 0);
+    assert_eq!(paths(&snap, &router), strs(&["/a", "/b"]));
+    assert_eq!(stop_reasons(&snap), Vec::<String>::new());
+}
+
+#[test]
+fn dict_splats_and_name_keys_are_inert() {
+    let source = format!(
+        "import logging\nfrom fastapi import APIRouter, FastAPI\nfrom core import consts\n\
+         {APP_NEW}I18N_KEY = \"x-i18n\"\nCREATED_RESPONSES = {{}}\nrouter = APIRouter()\n\n\
+         @router.post(\"\", summary=\"Create an API key\",\n\
+         \x20   openapi_extra={{I18N_KEY: \"api_keys_create\", **CREATED_RESPONSES}})\ndef c(): pass\n\
+         @router.post(\"/d\", openapi_extra={{consts.KEY: 1, **consts.EXTRA}})\ndef d(): pass\n\
+         app.include_router(router, prefix=\"/keys\")\n"
+    );
+    let sources = [
+        ("core/__init__.py", ""),
+        ("core/consts.py", "KEY = 'k'\nEXTRA = {}\n"),
+        other(),
+        ("app.py", source.as_str()),
+    ];
+    let snap = collect_snapshots(&parsed(&sources));
+    let router = owner(&sources, "app.py", "router", "APIRouter()", 0);
+    assert_eq!(paths(&snap, &router), strs(&["", "/d"]));
+    assert_eq!(stop_reasons(&snap), Vec::<String>::new());
+}
+
+#[test]
+fn non_inert_values_stay_refused() {
+    let cases = [
+        ("call", "openapi_extra=build()"),
+        ("splat of call", "openapi_extra={**make()}"),
+        ("splat of expression", "openapi_extra={**(a or b)}"),
+        ("comprehension", "openapi_extra={k: 1 for k in ks}"),
+        ("lambda", "summary=lambda: 1"),
+        ("f-string with call", "summary=f\"{make()}\""),
+        ("call in dict value", "openapi_extra={\"k\": make()}"),
+    ];
+    for (label, keyword) in cases {
+        let source = format!(
+            "from fastapi import APIRouter, FastAPI\n{APP_NEW}router = APIRouter()\n\
+             @router.get(\"/ok\")\ndef a(): pass\n\
+             router.add_api_route(\"/bad\", a, {keyword})\n\
+             @router.get(\"/after\")\ndef b(): pass\n"
+        );
+        let sources = [other(), ("app.py", source.as_str())];
+        let snap = collect_snapshots(&parsed(&sources));
+        let router = owner(&sources, "app.py", "router", "APIRouter()", 0);
+        assert_eq!(paths(&snap, &router), strs(&["/ok"]), "{label}: cut");
+        assert_eq!(stop_reasons(&snap).len(), 1, "{label}: one stop");
+    }
 }
