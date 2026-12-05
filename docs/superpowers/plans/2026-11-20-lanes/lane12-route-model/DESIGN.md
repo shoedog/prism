@@ -1432,7 +1432,9 @@ native rejection record `unsupported_registration` at its site and the affected 
 and deny served credit on that root. For 2a, a proved native rejection is one of N1 to N4 of §12.8
 C1 (without a barrier), the only failures the replay records as a rejection. Conditions at which
 the replay only stops a sequence or refuses a mount (S1, S2 and the refusal checks) claim no
-native failure, and every other import-time failure is not detected (C1, kinds ii and iii).
+native failure, and every other import-time failure is not detected (C1, kind iii). In kind ii, S1 and the S2
+`methods=[]` stop still write the reason NAME `unsupported_registration` while claiming no native
+failure.
 
 2b schedules each evidenced or selected app from its uniquely resolved module, over the direct
 statements relevant to setup and the established source import edges. At a proved import, process
@@ -1691,6 +1693,9 @@ including a router whose mount was refused. Mount outcomes are counted separatel
   also lists three bounds that are not import-time failures (L28 to L30): copy-budget order with
   a slashless sibling; the validation pass of a copy, which is not charged to the work bound; an
   unparsed in-repository file, which counts as external for the barrier rule (F1).
+  The copy, visit and byte budgets are shared across the files of a repository, so a tail the
+  replay skips in one file leaves budget for a later file (row L32 of issue #1056; constructed with
+  a budget of 1; the limit is 65,536 and the census spends 5).
 - **C2.** 2a treats values reached through names, dotted paths or `*`/`**` splats as built-in data, so
   application-defined attribute access or operator, mapping or iteration protocols that register
   routes are out of model under `Exact`, like runtime mutation. This includes `__or__` or
@@ -1716,8 +1721,9 @@ receivers' sequences. A failure either RECORDS a rejection
 (`unsupported_registration` at its site, plus the `FailedRoot` named below, or the site alone) or
 WITHHOLDS (a stop, a refused mount or the ended replay, with no claim). Among the failures that
 end a module's replay, the first in source order wins, and a module records at most one rejection;
-this applies to module cutoffs only: an earlier S1 or S2 stop does not prevent a later N1 to N4
-failure, and an N1 rejection can follow an S2 stop on the same parent. A barrier is an import
+this applies to module cutoffs only: an earlier S1 or S2 stop does not prevent a later N1 to N3
+failure, and an N1 rejection can follow an S2 stop on the same parent. A stop on the parent or the
+child does prevent N4 (the include returns `setup_order_unproven` before the empty-path check). A barrier is an import
 under F1.
 
 - **N1. Duplicate child argument (F5).** An unguarded module-body `include_router` on a proved local
@@ -1755,7 +1761,7 @@ under F1.
   N3, with `prefix=` absent or `""`, stop-free parent and child sequences, no refused mount into the
   child (F4), enough remaining visit budget to scan the child's slots (otherwise the include
   stops the parent with `expansion_truncated` and the empty path goes unchecked), and a child slot
-  whose stored path is `""`. It ENDS the replay and RECORDS as N3 (the app as `FailedRoot`). Unlike
+  whose stored path is `""`. It ENDS the replay and RECORDS as N3 (with the app as `FailedRoot` when the parent is an app). Unlike
   N3 it has captured the child's version by then and adds a `registration` mount reason, so the
   mount counts as refused. A barrier acts as in N3.
 - **S1. Failing composed path of a copy (fold f).** Every composed path of an include is validated
@@ -1763,8 +1769,9 @@ under F1.
   child slots that fit the remaining copy and byte budgets. If one of those fails, the include
   pushes zero copies, its mount is refused with `unsupported_registration` and the PARENT's
   sequence STOPS at the include (the first stop only). It WITHHOLDS: no rejection, and the module's
-  replay goes on for every other receiver. Beyond the validated range the fitting copies are
-  emitted and the rest is truncated (`expansion_truncated`, a parent stop). A copy that fails
+  replay goes on for every other receiver. The validation and the copy loop use the same budget
+  test, so the validated slots are exactly the copied slots; the remainder is truncated without
+  being validated (`expansion_truncated`, a parent stop). A copy that fails
   natively is therefore a parent stop under S1 when it lies in the validated range; its
   module-ending effect and a rejection record are not implemented (L17, L24).
 - **S2. Registration-level failures.** A registration on a proved local receiver STOPS that
@@ -1783,7 +1790,7 @@ under F1.
   with a truthy `openapi_url`). A barrier between the receiver's allocation and the registration
   stops it with `setup_order_unproven` instead.
 - **Refusal checks (kind ii, beside S1 and S2).** An `include_router` that reaches the replay on a
-  local or attributed receiver is REFUSED, with the reason on the mount, no copies, no stop on
+  receiver whose value is a router, an attributed receiver or a formal is REFUSED, with the reason on the mount, no copies, no stop on
   either sequence, and the replay going on, when: the parent receiver is unproven; the prefix is not
   evaluable (`variable_prefix`); the child is not an `APIRouter` or is the parent itself; the child
   is allocated in another file (`setup_order_unproven`); the call shape or an option is unsupported
@@ -1791,7 +1798,9 @@ under F1.
   a barrier lies between either allocation and the include; the include is guarded, inside a
   function or class, or under a loop; the parent's or the child's constructor fails its prefix or
   option check; the parent's or the child's sequence has a stop, or a refused mount into the child
-  exists (F4, zero copies, both sequences untouched). Exhausting the copy, byte or visit budget is a
+  exists (F4, zero copies, both sequences untouched). A parent that is a proved router but not a
+  local one (allocated elsewhere or reached through an attribute) gets a mount with no reason and no
+  copy, because the copy needs a local parent. Exhausting the copy, byte or visit budget is a
   separate stop, `expansion_truncated`, of the parent's sequence.
 
 **Imports that can affect a site (F1).** An import outside a dormant function or lambda body is a
@@ -1879,5 +1888,5 @@ failure of a copy (for example an app path without its leading `/`, or a compose
 a parameter name) is therefore a parent stop under S1 when it lies within the validated range;
 what is outside the implemented behaviour is its module-ending effect and a rejection record (L17,
 L24). Validation covers only the leading slots that fit the remaining copy and byte budgets: a
-failure in that range gives zero copies, a parent stop and no rejection; beyond it the fitting
-copies are emitted and the rest truncated. It is not charged to the work bound (L29).
+failure in that range gives zero copies, a parent stop and no rejection; the validated slots are
+exactly the copied slots, and the remainder is truncated without being validated. It is not charged to the work bound (L29).
