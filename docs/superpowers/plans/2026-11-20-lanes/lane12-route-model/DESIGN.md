@@ -1426,7 +1426,8 @@ the result is `/api/mid/v1/items`. A `"/"` leaf retains the final slash. Concate
 including interior double slashes. A nonempty native prefix begins with `/` and has no trailing
 `/`. An empty include prefix with an empty stored child path is a setup rejection. On any proved
 native rejection record `unsupported_registration` at its site and the affected `FailedRoot`,
-and deny served credit on that root.
+and deny served credit on that root. For 2a, a proved native rejection is a failure on the closed
+list of §12.8 C1 that records a rejection; other import-time failures are not detected.
 
 2b schedules each evidenced or selected app from its uniquely resolved module, over the direct
 statements relevant to setup and the established source import edges. At a proved import, process
@@ -1667,8 +1668,17 @@ including a router whose mount was refused. Mount outcomes are counted separatel
 
 #### Input contract of the 2a replay
 
-- **C1.** 2a replays module bodies in source order and proves the native rejections it lists, leaving
-  the absence of other import-time exceptions unproved.
+- **C1.** 2a replays an application that starts: each replayed module body is assumed to run to
+  completion at import, in source order. The only exceptions are the native failures on the closed
+  list below (N1 to N4, S1, S2). Where 12.2 and 12.3 say "proved native rejection", for 2a they mean
+  a failure on this list that records a rejection (N1 to N4 without a barrier). Any other import-time
+  failure is not detected: the replay goes on past it as if it had not raised, and the slots after
+  it are outside the contract. Issue #1056 lists the known cases (L24 to L30): a later copy that fails
+  natively; `add_api_route(..., methods=[])` under the default id generator; `Depends` of a
+  non-callable literal; a literal non-dict `responses` entry on a reached construction, which is a
+  router stop and not a module end; copy-budget order with a slashless sibling; the validation pass
+  of a copy, which is not charged to the work bound; an unparsed in-repository file, which counts
+  as external for the barrier rule (F1).
 - **C2.** 2a treats values reached through names, dotted paths or `*`/`**` splats as built-in data, so
   application-defined attribute access or operator, mapping or iteration protocols that register
   routes are out of model under `Exact`, like runtime mutation. This includes `__or__` or
@@ -1684,13 +1694,62 @@ including a router whose mount was refused. Mount outcomes are counted separatel
   2b's root schedule, since file traversal can see a refused mount before an include that executes
   earlier and thereby contaminate the version captured by that include.
 
+**Native failures 2a detects (closed list, C1).** A failure either ENDS the module's replay or
+STOPS one router's sequence. When the replay ends, no receiver of that module gets a slot or copy
+from that statement on, and no later N1 to N4 check runs. Later mounts and registration facts are
+still recorded, with no copies, and no stop is written on the other receivers' sequences. A failure
+either RECORDS a rejection (`unsupported_registration` at its site, plus the `FailedRoot` named
+below, or the site alone) or WITHHOLDS (a stop or the ended replay, with no claim). The first
+failure in a module wins. A barrier is an import under F1.
+
+- **N1. Duplicate child argument (F5).** An unguarded module-body `include_router` on a proved local
+  parent, with a positional first argument and a `router=` keyword (`include_router(r, router=r)`),
+  and no earlier failure in the module. It always ENDS the replay. It RECORDS at the include, with
+  the parent as `FailedRoot` when it is a `FastAPI` app (the site alone for an `APIRouter` parent),
+  when no barrier lies between the parent's allocation and the include. With such a barrier it
+  WITHHOLDS: the parent's sequence stops with `setup_order_unproven` and no rejection is recorded.
+- **N2. Invalid constructor prefix.** The first module-level statement `name = APIRouter(...)` (a
+  direct assignment to a name, callee proved `APIRouter`) whose `prefix=` literal is nonempty and
+  lacks a leading `/` or has a trailing `/`, whatever its other arguments. It ENDS the replay at
+  that statement. It RECORDS at the constructor when no barrier precedes the constructor anywhere
+  in its module. The `FailedRoot` is a `FastAPI` app allocated earlier in the module when a later
+  include on that app, with no other refusal reason, names this router as its child; otherwise the
+  site alone is recorded. With a preceding barrier it WITHHOLDS (the replay still ends).
+- **N3. Invalid include prefix.** An otherwise copyable include (unguarded, proved local parent, a
+  distinct local `APIRouter` child of the same module, admitted keywords, both constructors passing
+  their prefix and option checks, no earlier failure) whose `prefix=` literal is nonempty and lacks
+  a leading `/` or has a trailing `/`. It ENDS the replay and RECORDS at the include, with the parent
+  as `FailedRoot` when it is an app. It is checked before the parent's and the child's stops, so it
+  records when either sequence has a stop too. A barrier between either allocation and the include refuses the mount with
+  `setup_order_unproven` before the check: nothing is recorded, the replay does not end, and the
+  refused mount is indexed under F4.
+- **N4. Empty include prefix with an empty stored child path.** An otherwise copyable include as in
+  N3, with `prefix=` absent or `""`, stop-free parent and child sequences, and a child slot whose
+  stored path is `""`. It ENDS the replay and RECORDS as N3. A barrier acts as in N3.
+- **S1. Failing composed path of a copy (fold f).** Every composed path of an include is validated
+  (F3, and the leading `/` an app requires) before any copy is pushed. If one fails, the include
+  pushes zero copies, its mount is refused with `unsupported_registration` and the PARENT's
+  sequence STOPS at the include. It WITHHOLDS: no rejection, and the module's replay goes on for
+  every other receiver. A copy that fails natively is therefore not a module end on this list
+  (L17, L24).
+- **S2. Registration-level failures.** A registration on a proved local receiver STOPS that
+  receiver's sequence and WITHHOLDS, and the module's replay goes on, when its arguments do not
+  bind the pinned signature (a missing path or endpoint, a duplicate argument, `methods=` on a verb
+  decorator), it carries an unlisted metadata keyword or a non-inert value (F2, including a literal
+  non-dict `responses` entry, L27), its stored path fails F3 or an app path lacks its leading `/`,
+  its method collection is known empty with no `operation_id` or generator (12.2; no `FailedRoot`
+  in 2a, L25), it is a legacy form (C5), or its receiver's constructor fails its option check
+  (including an empty `FastAPI` `title` or `version`, which raises natively). A barrier between the
+  receiver's allocation and the registration stops it with `setup_order_unproven` instead.
+
 **Imports that can affect a site (F1).** An import outside a dormant function or lambda body is a
 barrier, including under a module-level `for`, `while`, `class` or `match`. An import is exempt when
 (a) it precedes the allocation in question, or (b) it is absolute and every named module has an ASCII
 first segment `X` with no file `X.py` and no directory `X` at any depth of the repository's file index,
 under C4. A barrier between the receiver's or child's allocation and the registration or include
-gives `setup_order_unproven`. A constructor rejection
-requires that no barrier import precede the constructor in its module. The old census rule stopped
+gives `setup_order_unproven`. A constructor rejection (N2)
+requires that no barrier import precede the constructor in its module; with one, the replay still
+ends there and nothing is recorded. The old census rule stopped
 170 of 170 routers by this barrier. Of 733 mounts, 9 have an import before the allocation. The
 remaining in-repo barrier covers 11 registrations on 1 router.
 
@@ -1732,8 +1791,9 @@ A name such as `dependencies=_MANAGE` passes under C2.
 
 For `responses=`, the top-level value must be a dict display, a name or a dotted path. Any other
 literal, a literal non-dict entry or a dict display with a repeated literal key is non-inert. The
-registration is withheld and the sequence stops. A native rejection requires an invalid entry in
-the effective merged mapping at a reached route construction. `lifespan` (1 site), constructor
+registration is withheld and the sequence stops. An invalid entry in the effective merged mapping
+raises natively at a reached route construction, but 2a does not detect that failure: it is a
+router stop (S2), not a module end, and no rejection is recorded (L27). `lifespan` (1 site), constructor
 `route_class`, `route_class_override` (2) and `generate_unique_id_function` remain refusals.
 Before the F2 admissions, 6 of 39 registrations with `dependencies` were admitted and 33 passed a
 name. In AFTER.md, 23 of 171 routers stopped on constructor `dependencies` (11), an `openapi_extra`
@@ -1751,13 +1811,18 @@ has a stop, the captured version retains its reason. If the index shows a refuse
 child whose sequence has no stop, the version carries `setup_order_unproven`. In either case the
 include records `setup_order_unproven` with zero copies and leaves both sequences as they were.
 
-**Duplicate child argument (F5).** An unguarded module-body `include_router(r, router=r)` on a
-proved local parent with no earlier failure and an explicit positional first argument raises
-`TypeError` at binding. Record `unsupported_registration` at the include and `FailedRoot` for an
-app parent only when no barrier import lies between the parent's allocation and the include. With
-such a barrier, stop the parent's sequence with `setup_order_unproven` and record no rejection.
-Census incidence is 0.
+**Duplicate child argument (F5).** An unguarded module-body `include_router` on a proved local
+parent with no earlier failure, an explicit positional first argument and a `router=` keyword
+(`include_router(r, router=r)`; the keyword's value does not matter) raises `TypeError` at binding.
+The module's replay ends there in every case (N1). Record `unsupported_registration` at the include,
+and `FailedRoot` for an app parent, only when no barrier import lies between the parent's
+allocation and the include. With such a barrier, stop the parent's sequence with
+`setup_order_unproven` and record no rejection. Census incidence is 0.
 
 **Copies.** Validate every composed child path before pushing any copy, including the leading `/`
-required for an app. If any path fails, refuse the mount, push zero copies and stop the parent's
-sequence at that include. Later parent slots are ineligible.
+required for an app (S1). If any path fails, refuse the mount, push zero copies and stop the
+parent's sequence at that include; later parent slots are ineligible. This is a stop on the parent
+only: no rejection is recorded and the replay of the module's other receivers goes on. A native
+failure of a copy (for example an app path without its leading `/`, or a composed path that repeats
+a parameter name) is therefore not on the closed list of C1 (L17, L24). Validation covers the
+slots that fit the remaining copy and byte budget; it is not charged to the work bound (L29).
