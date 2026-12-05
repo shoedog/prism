@@ -70,7 +70,7 @@ def test_staged_cli_emits_effects_and_preserves_published_bytes():
 def isolated(tmp_path, monkeypatch):
     for name in ('rows.jsonl', 'span_rows.jsonl', 'anchors.json', 'anchors_issue.jsonl',
                  's1a_l2_decision19.v1.json', 'c', 'cpp',
-                 's4a_l2_decision28.v1.json', 's4a_l2_w032.v1.json'):
+                 's4a_l2_decision28.v1.json', 's4a_l2_w032.v1.json', 's4b_l2_s073b.v1.json'):
         (tmp_path / name).symlink_to(ROOT / name)
     (tmp_path / 'java').mkdir()
     (tmp_path / JAVA).write_bytes((ROOT / JAVA).read_bytes())
@@ -123,16 +123,16 @@ def test_decision_binding_only_at_s3b(isolated, fault, monkeypatch):
 
 
 def test_staged_and_admitted_routing_is_limited_to_two_pin_exceptions():
-    # S3b is admitted (and S4a after it, so the committed routes are S4a's staging);
+    # S3b is admitted (and S4a, S4b after it, so the committed routes are S4b's staging);
     # S3b's prior state is S3a's historical staging.
     prior = staging('S3a')
     route = staging('S3b')
     assert {k: load_lock('l2_routes.json')[k] for k in ('rows', 'spans', 'issues', 'anchors')} == \
-        {k: staging('S4a')[k] for k in ('rows', 'spans', 'issues', 'anchors')}
+        {k: staging('S4b')[k] for k in ('rows', 'spans', 'issues', 'anchors')}
     pins = {r['id'] for r in records(ROOT / 'rows.jsonl') if r['tag'] == 'PIN'}
     assert {rid for rid in pins if prior['rows'][rid] != route['rows'][rid]} == PAIRS.keys()
     assert all(prior['rows'][rid] == 'main' and route['rows'][rid] == 'fixed' for rid in PAIRS)
-    for completed in (list(STAGED), [*STAGED, 'S4a']):
+    for completed in (list(STAGED), [*STAGED, 'S4a'], [*STAGED, 'S4a', 'S4b']):
         admitted = staging(completed[-1])
         validate_routing(admitted, completed)
         for rid in PAIRS:

@@ -76,13 +76,17 @@ def test_fold_baseline_hash(mutation):
                                   ('rows','P11'),('spans','P14S'),('issues','I-JAVA-1')])
 def test_fold_routing_rejects_unauthorized_fixed(key,id,tmp_path,monkeypatch):
     route = json.loads((HERE/'l2_routes.json').read_text())
-    if key == 'issues':
-        # S3b's admission fixed every issue; check the rejection against the
-        # historical S3a routing, with S3b not yet completed.
+    # Slices admitted after the case was written own these keys now (S3b fixed every
+    # issue; S4b fixed P11 and P14S): check the rejection against the historical
+    # routing, with the owning slice not yet completed.
+    historical = {'issues': ('S3a', ['S1a', 'S1m', 'S2', 'S3a']),
+                  'rows': ('S4a', ['S1a', 'S1m', 'S2', 'S3a', 'S3b', 'S4a']),
+                  'spans': ('S4a', ['S1a', 'S1m', 'S2', 'S3a', 'S3b', 'S4a'])}
+    if key == 'issues' or id in ('P11', 'P14S'):
         from s2_controls import staging
-        route = staging('S3a')
+        stage, completed = historical[key]
+        route = staging(stage)
         original = l2_routing.load_lock
-        completed = ['S1a', 'S1m', 'S2', 'S3a']
         monkeypatch.setattr(l2_routing, 'load_lock', lambda name: dict(original(name), completed=completed)
                             if name == 'completed_slices.json' else original(name))
         route['completed'] = completed
