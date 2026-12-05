@@ -2,7 +2,9 @@
 //! call site from the parsed files the walk's view hands out, and answers `Proved`, `Refused`
 //! (with the walk's own reason) or `Unknown`. It holds rule (i), the occurrence proof, rule (ii),
 //! the emission proof, rule (iii), the dispatch proof, rule (iv), the slot proof (with its
-//! element fence), rule (v), the value version proof, and the per-walk cache; the other rules panic by name when asked for (`trace_proofs.rs`).
+//! element fence), rule (v), the value version proof, the return-flow certificate (which one
+//! assigned call a return hop returns into; it feeds the framed walk, not `prove_rule`), and the
+//! per-walk cache; the other rules panic by name when asked for (`trace_proofs.rs`).
 //!
 //! Nothing here runs unless a real rule or compare mode is switched on.
 
@@ -13,6 +15,7 @@ mod fence;
 mod formals;
 mod occurrence;
 mod python_binding;
+mod return_flow;
 mod returns;
 mod slot;
 mod spread;
@@ -27,6 +30,7 @@ pub(super) use dispatch::prove_pool;
 pub(super) use fence::element_fence;
 #[cfg(test)]
 pub(super) use fence::read_only;
+pub(super) use return_flow::prove_return_flow;
 pub(super) use returns::return_statement_line;
 pub(super) use slot::prove_slot;
 pub(super) use value_role::prove_return_input;

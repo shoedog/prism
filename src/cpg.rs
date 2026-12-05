@@ -153,7 +153,11 @@ mod trace_frames;
 #[cfg(test)]
 mod trace_frames_cov_tests;
 #[cfg(test)]
+mod trace_frames_o1_tests;
+#[cfg(test)]
 mod trace_frames_rows_tests;
+#[cfg(test)]
+mod trace_frames_rule_tests;
 #[cfg(test)]
 mod trace_frames_tests;
 mod trace_proofs;
@@ -162,10 +166,6 @@ mod trace_proofs_tests;
 #[cfg(test)]
 mod trace_proofs_walk_tests;
 mod trace_walk;
-#[cfg(test)]
-mod trace_walk_legacy_tests;
-#[cfg(test)]
-mod trace_walk_tests;
 mod types;
 pub(crate) mod var_index;
 mod walk_proofs;
@@ -187,6 +187,8 @@ mod walk_proofs_fold2_tests;
 mod walk_proofs_golden_tests;
 #[cfg(test)]
 mod walk_proofs_limits_tests;
+#[cfg(test)]
+mod walk_proofs_return_flow_tests;
 #[cfg(test)]
 mod walk_proofs_return_input_leftovers_tests;
 #[cfg(test)]
