@@ -126,4 +126,6 @@ mod tests_js_resolver_refusals;
 #[cfg(test)]
 mod tests_js_supertest;
 #[cfg(test)]
+mod tests_py_file_scope;
+#[cfg(test)]
 mod tests_py_modules;
