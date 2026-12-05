@@ -42,6 +42,21 @@ function entry() {
 }
 ";
 
+/// A line the node-keyed walk reaches through a post-crossing first insert of the join `u`, whose
+/// only onward hop (into the closure body, outside the seed's CFG set) the depth-0 gate prunes on
+/// the depth-0 visit the framed projection claims: the framed projection drops it (`dropped=1`).
+const FALLBACK: &str = "function id(v) { return v; }
+function entry(c) {
+  const t = acquire();
+  let u;
+  if (c) { u = id(t); } else { const a = t; const b = a; const d = b; u = d; }
+  const h = () => {
+    exec(u);
+  };
+  h();
+}
+";
+
 /// The case's source and the text that starts its root `t`.
 fn case_source(name: &str) -> (&'static str, &'static str) {
     match name {
@@ -49,6 +64,7 @@ fn case_source(name: &str) -> (&'static str, &'static str) {
         "two_sites" => (TWO_SITES, "t = acquire()"),
         "id_once" => (ID_ONCE, "t = acquire()"),
         "cap3" => (CAP3, "t = acquire()"),
+        "fallback" => (FALLBACK, "t = acquire()"),
         other => panic!("no case {other}"),
     }
 }
@@ -425,4 +441,68 @@ fn the_line_walk_with_the_framed_switch_gains_only_with_and_without_a_view() {
         framed_edges.len() > base_edges.len(),
         "and gains the w03 route"
     );
+}
+
+// ---- a root with a dropped claim falls back to the node-keyed walk ---------------------------
+
+/// Everything a walk publishes for a root, as text (the order warnings have no `Ord`).
+fn published(t: &Trace) -> String {
+    format!(
+        "{:?}\n{:?}\n{:?}\n{:?}\n{:?}",
+        t.frontier_by_root, t.parents_by_root, t.cuts, t.boundary, t.ordering_warnings
+    )
+}
+
+#[test]
+fn a_root_with_a_dropped_claim_publishes_the_node_keyed_output() {
+    let case = Case::js(&[("a", FALLBACK)]);
+    let t = case.def(FALLBACK, "t = acquire()", 0);
+    let base = case.walk(false, true, &[t]);
+    let framed = case.walk(true, true, &[t]);
+    // The read of `u` the walk reaches on the closure's line is the enclosing function's zero-width
+    // occurrence, not the closure's own node.
+    let on_line_7 = |trace: &Trace| {
+        trace.frontier_by_root[&t]
+            .iter()
+            .any(|&n| matches!(case.cpg.node(n), CpgNode::Variable { line: 7, .. }))
+    };
+    assert!(
+        on_line_7(&base),
+        "precondition: the node-keyed walk reaches the closure's line"
+    );
+    assert!(on_line_7(&framed), "the framed walk lost line 7");
+    for node in &base.frontier_by_root[&t] {
+        assert!(framed.frontier_by_root[&t].contains(node), "lost {node:?}");
+    }
+    assert_eq!(
+        published(&framed),
+        published(&base),
+        "a fallback root publishes exactly the node-keyed output"
+    );
+}
+
+#[test]
+fn a_fallback_root_prints_it_and_logs_the_node_keyed_ledger() {
+    let (plain, plain_diag) = ledger("fallback", false, true);
+    let (framed, framed_diag) = ledger("fallback", true, true);
+    assert!(plain_diag.is_empty());
+    assert_eq!(
+        framed_diag,
+        ["taint-walk-frames dropped=1 fallback=node-keyed"]
+    );
+    assert!(!plain.is_empty(), "the ledger is on");
+    assert_eq!(sorted(framed), sorted(plain), "nothing of the framed walk");
+}
+
+#[test]
+fn a_root_without_a_dropped_claim_keeps_its_framed_gains() {
+    let case = Case::js(&[("a", W03)]);
+    let sink = case.use_(W03, "exec(e)", 5);
+    let t = case.def(W03, "t=acquire()", 0);
+    let (base, framed) = (case.walk(false, true, &[t]), case.walk(true, true, &[t]));
+    assert!(!base.frontier_by_root[&t].contains(&sink));
+    assert!(framed.frontier_by_root[&t].contains(&sink), "the w03 gain");
+    assert_ne!(published(&framed), published(&base));
+    let (_, framed_diag) = ledger("w03", true, true);
+    assert_eq!(framed_diag, ["taint-walk-frames dropped=0"]);
 }

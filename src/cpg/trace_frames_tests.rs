@@ -729,6 +729,23 @@ fn frames_with_anything_else_is_a_misconfiguration_naming_the_variable() {
 }
 
 #[test]
+fn a_repeated_token_is_not_the_return_flow_frames_pair() {
+    for bad in [
+        "return_flow,frames,frames",
+        "frames,frames,return_flow",
+        "return_flow,return_flow,frames",
+        "frames,frames",
+    ] {
+        let message = parse(bad).expect_err(bad);
+        assert!(message.starts_with(REAL), "`{bad}`: {message}");
+        assert!(
+            !message.contains("unknown rule"),
+            "`{bad}`: `frames` is a known token: {message}"
+        );
+    }
+}
+
+#[test]
 fn frames_does_not_turn_the_rule_machinery_on() {
     let case = Case::js(&[("a", ID_ONCE)]);
     let (from, to) = (
