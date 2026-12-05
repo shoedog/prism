@@ -378,3 +378,127 @@ fn include_escape_is_scoped() {
         ],
     );
 }
+
+#[test]
+fn formal_receiver_keeps_the_written_declaration() {
+    // (source tail inside `def setup(app):`, site, family, path raw, methods)
+    let cases: [(&str, &str, &str, &str, &str); 6] = [
+        (
+            " @app.get('/v')\n def h(): pass\n",
+            "@app.get('/v')",
+            "verb",
+            "'/v'",
+            "GET",
+        ),
+        (
+            " @app.api_route('/a', methods=['PUT'])\n def h(): pass\n",
+            "@app.api_route('/a', methods=['PUT'])",
+            "api_route",
+            "'/a'",
+            "PUT",
+        ),
+        (
+            " app.add_api_route('/r', h)\n",
+            "app.add_api_route('/r', h)",
+            "add_api_route",
+            "'/r'",
+            "",
+        ),
+        (
+            " @app.websocket('/w')\n def h(): pass\n",
+            "@app.websocket('/w')",
+            "websocket",
+            "'/w'",
+            "",
+        ),
+        (
+            " app.add_api_websocket_route('/s', h)\n",
+            "app.add_api_websocket_route('/s', h)",
+            "add_api_websocket_route",
+            "'/s'",
+            "",
+        ),
+        (
+            " @app.post('/p')\n async def h(): pass\n",
+            "@app.post('/p')",
+            "verb",
+            "'/p'",
+            "POST",
+        ),
+    ];
+    for (tail, site, family, raw, method) in cases {
+        let source = format!("def h(): pass\ndef setup(app):\n{tail}");
+        let source = if tail.contains("def h") {
+            source.replacen("def h(): pass\n", "", 1)
+        } else {
+            source
+        };
+        let files = [("app.py", source.as_str())];
+        let got = run(&files);
+        assert_eq!(got.facts.len(), 1, "{site}: one retained fact");
+        let fact = &got.facts[0];
+        assert_eq!(fact.family, Some(family), "{site}: family");
+        assert_eq!(
+            fact.path.as_ref().map(|p| p.raw.as_str()),
+            Some(raw),
+            "{site}: path"
+        );
+        assert_eq!(fact.receiver, None, "{site}: receiver unproven");
+        for want in [
+            ("receiver", "receiver_unproven"),
+            ("setup", "setup_activation_unproven"),
+        ] {
+            assert!(
+                fact.reasons.iter().any(|r| (r.0, r.1.as_str()) == want),
+                "{site}: {want:?} in {:?}",
+                fact.reasons
+            );
+        }
+        let _ = method;
+    }
+}
+
+#[test]
+fn guard_text_keeps_every_condition_of_the_arm() {
+    let tail = "if a:\n if b:\n  app.add_api_route('/n',h)\nif c:\n pass\nelif d:\n app.add_api_route('/e',h)\nelse:\n app.add_api_route('/o',h)\n\
+                def inst():\n if g:\n  app.add_api_route('/f',h)\n";
+    let source = app(tail);
+    let files = [("app.py", source.as_str())];
+    let got = run(&files);
+    let guards: Vec<_> = got.facts.iter().map(|f| f.setup_guard.as_deref()).collect();
+    assert_eq!(
+        guards,
+        [Some("a and b"), Some("d"), Some("not (c)"), Some("g")]
+    );
+    let last = &got.facts[3];
+    assert!(last
+        .reasons
+        .contains(&("setup", "setup_activation_unproven".to_owned())));
+}
+
+#[test]
+fn empty_methods_with_a_generator_is_retained_not_refused() {
+    let gen = "generate_unique_id_function=lambda r: 'x'";
+    let cases = [
+        (format!("{A}{H}app.add_api_route('/x',h,methods=[],{gen})\n"), false),
+        (format!("{A}@app.api_route('/x',methods=[],{gen})\n{H}"), false),
+        (format!("from fastapi import FastAPI as App\napp=App({gen})\n{H}app.add_api_route('/x',h,methods=[])\n"), false),
+        (format!("from fastapi import APIRouter as R\napp=R({gen})\n{H}app.add_api_route('/x',h,methods=[])\n"), false),
+        (format!("{A}{H}app.add_api_route('/x',h,methods=[])\n"), true),
+        (format!("{A}{H}app.add_api_route('/x',h,methods=[],operation_id='')\n"), true),
+    ];
+    for (source, refused) in cases {
+        let files = [("app.py", source.as_str())];
+        let got = run(&files);
+        assert_eq!(got.facts.len(), 1, "{source}");
+        let fact = &got.facts[0];
+        assert!(
+            matches!(&fact.methods, Some(MethodSet::Known { known }) if known.is_empty()),
+            "{source}: empty set retained"
+        );
+        let has = fact
+            .reasons
+            .contains(&("registration", "unsupported_registration".to_owned()));
+        assert_eq!(has, refused, "{source}: unsupported_registration");
+    }
+}

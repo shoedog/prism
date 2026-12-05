@@ -168,6 +168,44 @@ pub(in crate::framework_entries::routes) fn fastapi_facts<'a>(
         .collect()
 }
 
+fn formal(file: &ParsedFile, object: Node, ancestors: &[Node]) -> bool {
+    let is = |id: Node| id.kind() == "identifier" && file.node_text(&id) == file.node_text(&object);
+    (ancestors
+        .iter()
+        .filter(|n| n.kind() == "function_definition"))
+    .filter_map(|f| f.child_by_field_name("parameters"))
+    .flat_map(children)
+    .any(|p| {
+        is(p)
+            || p.child_by_field_name("name")
+                .or(p.named_child(0))
+                .is_some_and(is)
+    })
+}
+
+/// Conditions holding at the site, outermost first: an elif its own, an else the negated `if`.
+fn guard_text(file: &ParsedFile, origin: Node, ancestors: &[Node]) -> Option<String> {
+    let cond = |n: &Node| {
+        Some(
+            file.node_text(&n.child_by_field_name("condition")?)
+                .to_owned(),
+        )
+    };
+    let mut found = vec![];
+    for (child, parent) in std::iter::once(&origin).chain(ancestors).zip(ancestors) {
+        match (parent.kind(), child.kind()) {
+            ("if_statement", "elif_clause") => {}
+            ("if_statement", "else_clause") => {
+                found.extend(cond(parent).map(|c| format!("not ({c})")))
+            }
+            ("if_statement" | "elif_clause", _) => found.extend(cond(parent)),
+            _ => {}
+        }
+    }
+    found.reverse();
+    (!found.is_empty()).then(|| found.join(" and "))
+}
+
 fn fact<'a>(
     bindings: &PythonBindings<'a>,
     file: &'a ParsedFile,
@@ -191,8 +229,15 @@ fn fact<'a>(
         PythonValue::Router(router) => Some(router.kind),
         _ => None,
     };
+    let generator = |file: &ParsedFile, call| {
+        let key = arguments(call).keyword(file, "generate_unique_id_function");
+        !matches!(key.none_as_absent(), PythonArg::Absent)
+    };
+    let ctor_generator =
+        matches!(&value, PythonValue::Router(r) if generator(r.allocation.file, r.allocation.node));
     let mut receiver = receiver(value);
     let mut attributed = None;
+    let ancestors: Vec<_> = std::iter::successors(origin.parent(), |node| node.parent()).collect();
     if let Receiver::Unproven { reason } = &mut receiver {
         if form == "legacy" {
             return None;
@@ -203,12 +248,14 @@ fn fact<'a>(
             *reason = Reason::TerminalReexport;
         }
         attributed = bindings.fastapi_attribution(file, object, context);
-        if attributed.is_none() && *reason != Reason::TerminalReexport {
+        if attributed.is_none()
+            && *reason != Reason::TerminalReexport
+            && !formal(file, object, &ancestors)
+        {
             return None;
         }
     }
     let mut reasons = Vec::new();
-    let ancestors: Vec<_> = std::iter::successors(origin.parent(), |node| node.parent()).collect();
     let has = |kinds: &str| {
         ancestors
             .iter()
@@ -217,9 +264,6 @@ fn fact<'a>(
     if has("for_statement while_statement") {
         reasons.push(("registration", Reason::RuntimeGeneratedRegistration));
     }
-    let guard = (ancestors.iter().find(|n| n.kind() == "if_statement"))
-        .and_then(|node| node.child_by_field_name("condition"))
-        .map(|condition| file.node_text(&condition).to_owned());
     if has("function_definition lambda class_definition") {
         reasons.push(("setup", Reason::SetupActivationUnproven));
     } else if has("if_statement try_statement with_statement match_statement") {
@@ -245,9 +289,10 @@ fn fact<'a>(
     };
     reasons.extend(reason.map(|reason| ("methods", reason)));
     // Known-empty methods leave default operation-id generation nothing to derive from.
-    let empty_id = written(bound.operation_id.none_as_absent())
-        .is_none_or(|node| literal_string(file, node).is_some_and(|id| id.is_empty()));
-    if empty_id && matches!(&methods, Some(MethodSet::Known { known }) if known.is_empty()) {
+    let no_id = written(bound.operation_id.none_as_absent())
+        .is_none_or(|node| literal_string(file, node).is_some_and(|id| id.is_empty()))
+        && !(ctor_generator || generator(file, call));
+    if no_id && matches!(&methods, Some(MethodSet::Known { known }) if known.is_empty()) {
         reasons.push(("registration", Reason::UnsupportedRegistration));
     }
     let mut callback = match (def, written(bound.endpoint)) {
@@ -296,7 +341,7 @@ fn fact<'a>(
             .map(|node| file.node_text(&node).into()),
         default_methods,
         callback,
-        setup_guard: guard.filter(|_| reasons.contains(&("setup", Reason::SetupGuardUnproven))),
+        setup_guard: guard_text(file, origin, &ancestors),
         reasons,
     })
 }
