@@ -844,6 +844,51 @@ fn dict_splats_and_name_keys_are_inert() {
 }
 
 #[test]
+fn responses_entry_values_that_are_names_are_inert() {
+    // Yuxi events.py shape: an entry value that is a name or dotted path (its shape is out of
+    // model), on a registration and on a constructor.
+    let source = format!(
+        "import logging\nfrom fastapi import APIRouter, FastAPI\nfrom core import deps\n\
+         {APP_NEW}{PUBLIC_ERRORS_DEF}SSE_RESPONSE = {{\"description\": \"stream\"}}\n\
+         router = APIRouter(responses={{200: SSE_RESPONSE}})\n\n\
+         @router.get(\"/events\", responses={{200: SSE_RESPONSE}})\ndef events(): pass\n\
+         @router.get(\"/more\", responses={{200: deps.SSE, 404: PUBLIC_ERRORS}})\ndef more(): pass\n\
+         app.include_router(router)\n"
+    );
+    let sources = [
+        ("core/__init__.py", ""),
+        ("core/deps.py", "SSE = {}\n"),
+        other(),
+        ("app.py", source.as_str()),
+    ];
+    let snap = collect_snapshots(&parsed(&sources));
+    let router = owner(&sources, "app.py", "router", "APIRouter(responses", 0);
+    assert_eq!(paths(&snap, &router), strs(&["/events", "/more"]));
+    assert_eq!(stop_reasons(&snap), Vec::<String>::new());
+}
+
+#[test]
+fn responses_entry_values_that_are_literal_non_dicts_stay_refused() {
+    for (label, entry) in [
+        ("number", "{200: 5}"),
+        ("list display", "{200: [1]}"),
+        ("string", "{200: \"x\"}"),
+    ] {
+        let source = format!(
+            "from fastapi import APIRouter, FastAPI\n{APP_NEW}router = APIRouter()\n\
+             @router.get(\"/ok\")\ndef a(): pass\n\
+             router.add_api_route(\"/bad\", a, responses={entry})\n\
+             @router.get(\"/after\")\ndef b(): pass\n"
+        );
+        let sources = [other(), ("app.py", source.as_str())];
+        let snap = collect_snapshots(&parsed(&sources));
+        let router = owner(&sources, "app.py", "router", "APIRouter()", 0);
+        assert_eq!(paths(&snap, &router), strs(&["/ok"]), "{label}: cut");
+        assert_eq!(stop_reasons(&snap).len(), 1, "{label}: one stop");
+    }
+}
+
+#[test]
 fn non_inert_values_stay_refused() {
     let cases = [
         ("call", "openapi_extra=build()"),
