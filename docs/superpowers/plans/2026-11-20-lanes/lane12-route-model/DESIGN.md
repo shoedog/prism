@@ -1661,72 +1661,103 @@ Checkpoints 1, 2a and 2b may proceed while this decision is awaiting merge.
 
 ### 12.8 Amendment of 2026-12-05 (2a census)
 
-Counts are from the 2a census (27 applications, 1,365 registrations on 170 routers, 733 mounts; RESULT
-and FIX-LIST §§2-6, 11). Each rule is a positive certificate; any other shape keeps its earlier refusal.
+The initial 2a census covered 27 applications, 1,365 registrations on 170 routers and 733 mounts
+(RESULT and FIX-LIST §§2–6, 11). In AFTER3, 163 of 171 routers have a sequence without a stop,
+including a router whose mount was refused. Mount outcomes are counted separately.
 
-**Imports that can affect a site (F1).** A registration or include S on router R (and child C) is
-unscheduled only when a barrier import executes after the allocation of R (or C) and before S. Counted
-imports are `import` and `from .. import` statements whose statement ancestors are only module, `if`,
-`try`, `with` and `else` blocks. An import is transparent, and so no barrier, when (a) it precedes the
-allocation it is compared with, or (b) it is absolute and the first segment of every module it names has
-no file `X.py` and no directory `X` at any depth of the repository's file index. `import fastapi` and
-`import fastapi as fa` pass (b). Every other import between allocation and site is a barrier and gives
-`setup_order_unproven`. A constructor rejection is recorded only when no barrier import precedes the
-constructor in its module. This applies §12.3 "Refuse materially uncertain import/capture order ...
-while retaining independently established facts": an external module body cannot name this module's
-router statically; runtime mutation of module objects is out of model under the CLAUDE.md `Exact`
-contract. Census: the old rule stopped 170 of 170 routers, all by this barrier; 9 of 733 mounts have an
-import before the allocation; the in-repo barrier that stays covers 11 registrations on 1 router.
+#### Input contract of the 2a replay
 
-**Non-installing keywords (F2; unified 2026-12-05 later).** A keyword on the closed non-installing list
-(the metadata keywords below and `dependencies`) cannot add, remove or re-path a route whatever value it
-receives, on a registration, on a constructor and on `include_router(...)` alike (`FastAPI(...)` is not
-covered: zero incidence). The closed list is per callable (registration, constructor, include): each list
-is the keywords the native signature accepts and that cannot install or re-path a route, and a keyword
-the native callable rejects is not admitted. Any other keyword, or a value that is not inert, keeps
-`unsupported_registration`.
-- Verb decorators, `api_route`, `add_api_route`: response_model, summary, openapi_extra, status_code,
-  dependencies, tags, response_model_exclude_none, responses, response_class, deprecated,
-  include_in_schema (census 389, 152, 131, 63, 39, 18, 10, 8, 7, 4, 2 registrations).
-- `APIRouter(...)`: responses, include_in_schema, dependencies (29, 12; 11 `dependencies`); `FastAPI(...)`:
-  responses, include_in_schema, plus title and version as nonempty string literals only (3, 2).
-  `websocket`, `add_api_websocket_route`: none. `include_router`: dependencies, responses, deprecated and include_in_schema (the four its native
-  signature accepts and that cannot re-path a route; `response_model`, `summary` and the other registration
-  keywords raise `TypeError` there and are not admitted).
-Such a keyword is transparent when its value is an INERT expression, one whose evaluation runs no call: a
-literal, a bare name, a dotted path, or a list, tuple, dict or set display of inert expressions, including
-`*name` and `**name` splats of names or dotted paths; subscripts and `|` of inert parts stay inert. For
-`dependencies` only, a call of import-proven `fastapi.Depends` or `fastapi.Security` (exact member, alias
-allowed; a repository's own `fastapi` module refuses) whose arguments are inert is also inert. Anything
-containing another call, a comprehension, a lambda, an await or a walrus stays refused; where a native
-assertion on the shape of a metadata value is provable from a literal (a `responses` entry that is a number,
-string or list display) it is a proved rejection; where the value is a name or dotted path its shape is out
-of model. A dotted path is an attribute read: properties and
-`__getattr__` side effects, and a failing evaluation (NameError etc.), are out of model as everywhere else
-(the module-level L11 contract). Name-valued `dependencies=_MANAGE` is therefore admitted; the earlier
-sentence that names stay refused is withdrawn. Reason: §12.2 "Metadata alone supplies no installation or
-dispatch proof"; a dependency runs per request. `lifespan` (1 site), constructor `route_class` and
-`route_class_override` (2) and `generate_unique_id_function` stay refusals. Census: `dependencies`
-admitted 6 of 39 registrations before this rule, 33 passing a name; after-run (AFTER.md) 23 of 171
-routers were stopped by exactly these shapes (11 constructor `dependencies`, 11 `openapi_extra` dict
-splat, 1 `responses=<name>`).
+- **C1.** 2a replays module bodies in source order and proves the native rejections it lists, leaving
+  the absence of other import-time exceptions unproved.
+- **C2.** 2a treats values reached through names, dotted paths or `*`/`**` splats as built-in data, so
+  application-defined attribute access or operator, mapping or iteration protocols that register
+  routes are out of model under `Exact`, like runtime mutation. This includes `__or__` or
+  `__class_getitem__` defined by an application metaclass with a side effect that registers routes.
+- **C3.** `fastapi` names the installed library unless the repository root holds its own `fastapi`
+  module, and import roots below the repository root belong to 2b's root schedule.
+- **C4.** A module with no file in the repository does not import application names.
+- **C5.** A sequence lists API route and API WebSocket slots and omits `Mount` and `Host` entries
+  (`routes=` constructor seeds stop admission), ignores `app.mount(...)`, `.routes.append(...)` and
+  direct writes through `.router.routes`, and stops at a legacy `route` decorator, `add_route(...)`
+  or `add_websocket_route(...)` on a proved local receiver.
+- **C6.** 2a decides order within one module and leaves cross-module mount history to be keyed by
+  2b's root schedule, since file traversal can see a refused mount before an include that executes
+  earlier and thereby contaminate the version captured by that include.
 
-**Path parameters (F3).** A stored or composed path compiles only when every `{` and `}` belongs to a
-match of `{([a-zA-Z_][a-zA-Z0-9_]*)(:(str|path|int|float|uuid))?}` and no parameter name repeats (a
-prefix `/{org}` over a leaf `/{org}` refuses the copy); an unknown converter or stray brace refuses.
+**Imports that can affect a site (F1).** An import outside a dormant function or lambda body is a
+barrier, including under a module-level `for`, `while`, `class` or `match`. An import is exempt when
+(a) it precedes the allocation in question, or (b) it is absolute and every named module has an ASCII
+first segment `X` with no file `X.py` and no directory `X` at any depth of the repository's file index,
+under C4. A barrier between the receiver's or child's allocation and the registration or include
+gives `setup_order_unproven`. A constructor rejection
+requires that no barrier import precede the constructor in its module. The old census rule stopped
+170 of 170 routers by this barrier. Of 733 mounts, 9 have an import before the allocation. The
+remaining in-repo barrier covers 11 registrations on 1 router.
+
+**Non-installing keywords (F2).** The per-callable metadata allowlists are selected subsets of the
+native signatures and cover registrations, constructors (including `FastAPI(...)`) and includes.
+An unlisted metadata keyword or a non-inert value gives `unsupported_registration`.
+
+- Verb decorators, `api_route` and `add_api_route` admit `response_model`, `summary`, `openapi_extra`,
+  `status_code`, `dependencies`, `tags`, `response_model_exclude_none`, `responses`, `response_class`,
+  `deprecated` and `include_in_schema` (census 389, 152, 131, 63, 39, 18, 10, 8, 7, 4, 2 registrations).
+- `APIRouter(...)` admits `responses`, `include_in_schema` and `dependencies` (29, 12, 11).
+  `FastAPI(...)` admits `responses` and `include_in_schema`, plus `title` and `version` as nonempty
+  string literals (3, 2).
+- `include_router` admits `dependencies`, `responses`, `deprecated` and `include_in_schema`.
+  `websocket` and `add_api_websocket_route` admit no metadata keywords, including native `dependencies`.
+
+An inert expression is a literal, a name, a dotted path, or a list, tuple, dict or set display
+of inert expressions, including `*` and `**` splats of names or dotted paths. Binary operators and
+subscripts stop admission outside a type position. A type position is a keyword whose native
+parameter is a type. In 2a, only `response_model` is a type position. Name-valued keywords such as
+`response_class` follow the ordinary inert-expression rule.
+
+In a type position, only a type expression is inert. A type expression is a name, a dotted path,
+`None`, a string literal, a subscript whose base is a type expression and whose arguments are type
+expressions, constants, or tuples or lists of them, or `|` between two type expressions. Examples
+include `List[X]`, `Dict[str, Any]`, `Optional[X]`, `Literal["a"]` and `X | None`. Calls,
+comprehensions and all other operators are excluded. The previous head admitted these expressions
+and broader shapes. This rule retains only the type-position subset for binary operators and
+subscripts. In CLOSING-INCIDENCE, 57 of 59 keyword values containing a binary operator or subscript
+were `response_model` values of the forms `List[X]`, `Optional[X]` or `X | None` across 13 stop-free
+routers. The other two were `title` and `version`, which require nonempty string literals.
+
+For `dependencies=` only, an import-proven call to `fastapi.Depends` or `fastapi.Security` with
+inert arguments is also inert if it binds the pinned FastAPI 0.115.12
+signature and explicitly supplies `dependency` as the first positional argument or by keyword.
+The signatures are `Depends(dependency=None, *, use_cache=True)` and
+`Security(dependency=None, *, scopes=None, use_cache=True)`. Other call shapes stop admission.
+A name such as `dependencies=_MANAGE` passes under C2.
+
+For `responses=`, the top-level value must be a dict display, a name or a dotted path. Any other
+literal, a literal non-dict entry or a dict display with a repeated literal key is non-inert. The
+registration is withheld and the sequence stops. A native rejection requires an invalid entry in
+the effective merged mapping at a reached route construction. `lifespan` (1 site), constructor
+`route_class`, `route_class_override` (2) and `generate_unique_id_function` remain refusals.
+Before the F2 admissions, 6 of 39 registrations with `dependencies` were admitted and 33 passed a
+name. In AFTER.md, 23 of 171 routers stopped on constructor `dependencies` (11), an `openapi_extra`
+dict splat (11) or `responses=<name>` (1).
+
+**Path parameters (F3).** A sufficient certificate for a stored or composed path requires every
+`{` and `}` to belong to a match of `{([a-zA-Z_][a-zA-Z0-9_]*)(:(str|path|int|float|uuid))?}` and
+each parameter name to occur once. Starlette treats unmatched braces as literal text, where the
+replay stops. An unknown converter or a repeated name also stops admission.
 Census: 572 registrations on 60 routers; 19 `{x:session}` parameters (1 application) stay refused.
 
-**Incomplete versions (F4).** The version captured at include I of child C is complete only when C's
-sequence has no stop and every mount record pushed before I whose parent is C has no reasons.
-Otherwise it carries `setup_order_unproven` and I is mount-only with zero copies, per §12.3 "Use
-`setup_order_unproven` for a known child whose snapshot is uncertain". Nothing is written on any
-sequence. Census: 0 in one file today; reachable once 2b passes children, e.g. a guarded include in
-full-stack-fastapi `api/main.py:14` under a later app include.
+**Incomplete versions (F4).** As replay advances, index refused mounts by the receiving router's
+proved or attributed identity, so an include can look up its child directly. If the child's sequence
+has a stop, the captured version retains its reason. If the index shows a refused mount into a
+child whose sequence has no stop, the version carries `setup_order_unproven`. In either case the
+include records `setup_order_unproven` with zero copies and leaves both sequences as they were.
 
-**Duplicate child argument (F5).** `include_router(r, router=r)` on a proved local parent, as an
-unguarded module-body statement with no earlier failure and an explicit positional first argument,
-is a proved native rejection (the call raises `TypeError` while binding arguments): record
-`unsupported_registration` at the include and a `FailedRoot` for the parent's app. §12.2 "Reject
-missing, invalid or duplicate arguments" and §12.3 "On any proved native rejection record
-`unsupported_registration` at its site and the affected `FailedRoot`, and deny served credit on that
-root." Census incidence is 0; it is built because the design requires it.
+**Duplicate child argument (F5).** An unguarded module-body `include_router(r, router=r)` on a
+proved local parent with no earlier failure and an explicit positional first argument raises
+`TypeError` at binding. Record `unsupported_registration` at the include and `FailedRoot` for an
+app parent only when no barrier import lies between the parent's allocation and the include. With
+such a barrier, stop the parent's sequence with `setup_order_unproven` and record no rejection.
+Census incidence is 0.
+
+**Copies.** Validate every composed child path before pushing any copy, including the leading `/`
+required for an app. If any path fails, refuse the mount, push zero copies and stop the parent's
+sequence at that include. Later parent slots are ineligible.
