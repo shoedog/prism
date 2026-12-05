@@ -1299,7 +1299,7 @@ The design baseline is local `origin/main` at `ea56829084a3`.
 
 ### 12.1 Delivery and staging
 
-The delivery order and the number of checkpoints are subject to the owner's funding decision of record; this section fixes the technical design.
+The delivery order and the number of checkpoints are subject to the owner's funding decision of record; this section fixes the technical design. The owner's decision of record is in 12.7.
 
 | Order | Product files relative to `src/framework_entries/routes/`, except where qualified | Added product line budget |
 |---|---|---:|
@@ -1310,7 +1310,8 @@ The delivery order and the number of checkpoints are subject to the owner's fund
 | 3b Internal claims and refusals | New `python/fastapi/claims.rs` and its scheduling hook for timed opaque effects | 450 |
 | 3c Public listing | `../routes.rs`, using `table.rs` and the existing `src/navigation/routes.rs` render path | 250 |
 
-Land in that order. Each checkpoint has a hard ceiling of 450 gross added product lines, including
+Land in that order, with §12.7 superseding this staging for 3c-lite publication ahead of 3a and 3b.
+Each checkpoint has a hard ceiling of 450 gross added product lines, including
 shared edits and excluding tests and fixtures. Split snapshots from import order before implementation.
 Split native dispatch from claims and publication because copied slot order and opaque setup each need
 their own proof. Keep the literal snapshot and byte-identity gates inside the budget. Use uncertain
@@ -1571,6 +1572,7 @@ executed claim only with its own receipt. Assert static reasons separately from 
 | 1 | `fa01`, `fa04–fa06`, `es2-10/11`, `es3-10`, D03 imported receiver, stacks and wrapper reversal. Spoof, shadow, use-before-import, competing writes and guarded/body negatives. Count the `fastapi.routing.APIRouter` spelling. Test all four new wire spellings through serialization and the closed-enum validators. | Per-ID declaration/receiver/callback counts and reasons, methods split by explicit/default/empty/unknown/WS. Exact new wire spellings and unchanged existing ones. Zero public delta. |
 | 2a | `fa08/09`, `et6-01`, `es1-18`, `es2-12`, `es7-08`; reverse order, repeat same prefix, depths 2 and 3, empty leaf and slash, invalid prefix and empty include. | Exact mount and copy multiplicities by origin, removed late-child copies, paths and parent order. Zero public delta. |
 | 2b | `fa02/03/07/10/11/13/14`; direct, alias and established module child, importer appends after import, repeated import, orphan, unproved child, terminal forward, uncertain order and expansion truncation. | Counts by full/suffix/dynamic/refused, exact roots and cutoffs, independent mount totals including zero-descendant sites. Zero public delta. |
+| 3c-lite | 3c query and render controls, overlapping routes, rooted full versus orphan suffix, a final path missing `/`, historical installs on a failed root, each of the four candidate triggers, a shared route on an unaffected root, and docs URLs and StaticFiles controls, including `FastAPI(docs_url="docs")` plus `GET /x`. | Exact candidate flags, reasons, retained exposures and receiver-based counts. No rooted `full` row for the invalid docs URL control. `shadowed: null` and `binding_blocked: "any"` on every FastAPI exposure, omitted dispatch cuts, exact diagnostics and failed roots, zero served-operation and handler credit, and byte-identical Flask-only and non-Python output. |
 | 3a | `d2-15`'s PARTIAL/FULL and reversed literal/parameter cases, `es7-08` copied/direct order, `es3-10` with a later GET and an ASGI request for another verb. Empty set with an explicit generator or with neither ID option. Installed path missing `/`. Disjoint protocol, method and root. | Both competing routes install. The earlier empty set wins at its path for every HTTP method and contributes zero schema operations. The default generator rejects the empty set without an ID option and fails setup. The slashless install gets `unsupported_registration` and no `full` row. Exact contested methods/sites. Zero public delta. |
 | 3b | `d3-03`, `fa12`, `es3-08` hand case, `es4-07` refusal, custom class, prefixed-parent compatibility copy and app-state insertion. Writes before/after copy. Docs disabled/relocated/invalid, mount order and HTTP/WS controls at `/s`, `/s/`, `/s/x` and `/sibling`. | Per-site diagnostic, affected root/version, failed-root and blocked-method totals, zero synthetic public registrations. Zero public delta. |
 | 3c | Inferred and explicit roots, router-only and empty-app inference, refused roots/selectors, `flask_only_with_fastapi_import` fixture repo, client lookalike, mixed shared-span diagnostics and both render formats with/without mounts. | Exact per-query registrations/proven/unproven/candidates, mount and refusal counts, enabled array and error bytes. Zero Flask rows on an explicit FastAPI root. Separate installed, served-operation and handler totals. Zero Flask-only and non-Python byte diffs. |
@@ -1593,4 +1595,66 @@ reason. Forwarding and arbitrary setup execution stay outside the slice budget.
 Ordered snapshots can grow rapidly under repeated includes. The budget and opaque remainder
 protect dispatch proof as well as output size. The rollout funds native module-level declarations
 and literal includes first, with query-scoped enablement only after all internal claims are in
-place. Future factory/helper activation belongs in a shared Python setup design with Flask.
+place except where §12.7 supersedes that requirement for 3c-lite. Future factory/helper activation
+belongs in a shared Python setup design with Flask.
+
+### 12.7 Delivery decision of 2026-12-04
+
+The owner chose delivery option B. The funded order is 1, 2a, 2b, then 3c-lite.
+3c-lite is the public listing without ordered dispatch or internal claims. This decision
+governs staging and sets the conditions for publishing before those proofs are available.
+Through 2b the public listing has zero FastAPI routes, mounts and diagnostics.
+
+| Checkpoint | Funded scope | Allocation in gross added product lines |
+|---|---|---:|
+| 1 | Registration facts and binding | 400 |
+| 2a | Local snapshots | 300 |
+| 2b | Import order and roots | 400 |
+| 3c-lite | Public listing without ordered dispatch or claims | 250 |
+
+The allocations sum to 1,350 gross added product lines, the overall ceiling, and the owner
+estimates about 1,050 gross added product lines.
+Budgets exclude tests. The §12.1 hard ceiling of 450 gross added product lines per
+checkpoint still applies.
+
+3a (ordered dispatch) and 3b (internal claims and refusals) are unfunded. Decide whether
+to fund them after measuring the yield of 3c-lite and counting overlapping route pairs
+on the census applications. §12.4 remains the design for both checkpoints if funded.
+After 2b and 3c-lite, expect public rows for 600 to 816 census sites. Refusal rates
+are unmeasured, so this range is a prediction and carries no gate.
+
+**3c-lite listing contract.** Report every dispatch-dependent field as unknown.
+Emit `shadowed: null` on every FastAPI exposure, using §5.4's explicit value for unknown priority.
+Emit `binding_blocked: "any"` on every 3c-lite FastAPI exposure, using §5.4's all-method block
+while dispatch is unknown and preserving the block for failed roots.
+Omit `conflicts` and `superseded_keys` because contests and supersession are uncomputed.
+
+For each application with an unresolved mount, a `Route` object, a `route_class` or a route-list
+write, mark its §§12.2–12.3 source routes `candidate: true` with route-level
+`reason: "unsupported_registration"` for any of those four triggers, count each flagged row once
+in `summary.registrations`, once in `summary.candidates` and once in the receiver-proof partition
+(`summary.proven` or `summary.unproven`), and remove exposures through that application from
+`paths` while retaining independently proved exposures elsewhere.
+Those four triggers exhaust application-wide candidacy. StaticFiles remains unmodelled.
+
+3c-lite retains §12.2 constructor validation. An enabled docs URL must start with `/` and compile.
+If the listing cannot validate the constructor, it withholds `full` and retains the source candidate.
+Docs dispatch claims are deferred.
+
+Report path, methods, callback identity and mount prefix chain to the extent proved by §§12.2–12.3.
+In funded installation validation across checkpoints 1–2b for 3c-lite, check the final path at
+each install and emit `unsupported_registration` and withhold `full` if it lacks a leading `/`.
+A rooted `full` exposure certifies installation under §§5.2–5.3, historical only on a failed root,
+while a receiver-only suffix supplies only partial path evidence.
+Publish diagnostics and `failed_roots` as in §12.4 checkpoint 3c for proved effects and award
+installation credit only, with zero served-operation or handler credit.
+
+Apply the query-scoped `enabled_adapters` activation in §12.4. Flask-only and
+non-Python output stay byte-identical to main.
+An enabled `fastapi` adapter indicates query activation, and the listing can omit paths the app serves.
+
+**Open for lane 5.** The owner, with lane 5, must decide whether a 3c-lite row may
+qualify for binding while dispatch remains unknown.
+
+Process order of the controller, 2026-12-04 (not part of the owner's decision): this section merges before the listing checkpoint starts.
+Checkpoints 1, 2a and 2b may proceed while this decision is awaiting merge.
