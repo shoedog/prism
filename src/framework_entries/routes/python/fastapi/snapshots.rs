@@ -533,6 +533,7 @@ pub(crate) fn collect(bindings: &PythonBindings<'_>, work_limit: usize) -> Snaps
                 let ancestors: Vec<_> =
                     std::iter::successors(call.parent(), |node| node.parent()).collect();
                 let mut reasons = setup_reasons(&ancestors);
+                let unguarded = reasons.is_empty();
                 let prefix = prefix(file, args.keyword(file, "prefix"));
                 let prefix_result = prefix_text(&prefix);
                 let shape = options(
@@ -607,6 +608,28 @@ pub(crate) fn collect(bindings: &PythonBindings<'_>, work_limit: usize) -> Snaps
                     tags: metadata("tags"),
                     dependencies: metadata("dependencies"),
                 };
+                // `router=` after an explicit positional child raises TypeError at the call
+                // (DESIGN 12.8, F5): a proved native rejection of the local parent.
+                if let (Some(parent), true, false) = (parent, unguarded, failed) {
+                    let nodes = args.nodes();
+                    let router_keyword = |node: &Node| {
+                        node.kind() == "keyword_argument"
+                            && node
+                                .child_by_field_name("name")
+                                .is_some_and(|key| normalized(file.node_text(&key)) == "router")
+                    };
+                    if nodes.first().is_some_and(|first| {
+                        !matches!(
+                            first.kind(),
+                            "keyword_argument" | "list_splat" | "dictionary_splat"
+                        )
+                    }) && nodes.iter().any(router_keyword)
+                    {
+                        let app = (parent.kind == PythonKind::FastApiApp)
+                            .then(|| parent.identity.clone());
+                        rejection = Some((mount.site.clone(), app));
+                    }
+                }
                 if let (Some(parent), Some(child), true) =
                     (parent, child.as_ref(), mount.reasons.is_empty())
                 {
