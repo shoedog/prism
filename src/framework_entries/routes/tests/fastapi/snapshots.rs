@@ -1677,8 +1677,20 @@ fn guard_and_argument_refusals() {
         )
         .reason(role, reason);
         mount.guard = guard.map(Into::into);
+        // DESIGN 12.2/12.3: `router=` duplicates the first positional, a proved native
+        // TypeError at the include site, so the local app is a FailedRoot.
+        let rejections = if label == "duplicate child" {
+            vec![Wr {
+                site: (include.into(), 0),
+                app: Some(app_id()),
+                reason: "unsupported_registration".into(),
+            }]
+        } else {
+            vec![]
+        };
         let want = Want {
             mounts: vec![mount],
+            rejections,
             counts: Some((1, 0, 0)),
             ..Want::default()
         };
