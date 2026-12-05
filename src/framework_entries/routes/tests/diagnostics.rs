@@ -170,3 +170,22 @@ fn a_refused_import_of_no_candidate_call_value_stays_dropped() {
     let table = listing(&[("main.py", main), ("pkg.py", FACTORY)]);
     assert_eq!(diagnostics(&table, main), vec![]);
 }
+
+const DEFERRED: &str = "def view(): pass\n@bp.record_once\ndef defer(state):\n    state.add_url_rule('/x', view_func=view)\n";
+
+#[test]
+fn a_refused_record_once_owner_of_a_registration_reports() {
+    let main = format!("from pkg import bp\nfrom pkg import bp\n{DEFERRED}");
+    let table = listing(&[("main.py", &main), ("pkg.py", PKG)]);
+    assert_eq!(
+        diagnostics(&table, &main),
+        vec![(2, "multi_write".to_owned(), "bp")]
+    );
+}
+
+#[test]
+fn a_single_binding_record_once_owner_reports_nothing() {
+    let main = format!("from pkg import bp\n{DEFERRED}");
+    let table = listing(&[("main.py", &main), ("pkg.py", PKG)]);
+    assert_eq!(diagnostics(&table, &main), vec![]);
+}

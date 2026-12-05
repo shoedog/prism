@@ -256,10 +256,14 @@ pub(crate) fn flask_facts<'a>(
         });
         let deferred = if method == "add_url_rule" {
             record_once_owner(bindings, file, scope, object)
-                .filter(|owner| active(python_scope(*owner)))
         } else {
             None
         };
+        if let Some(owner) = deferred {
+            // The decorator's receiver is a subject too, whether or not its scope is active.
+            bindings.note_candidate(file, owner, context);
+        }
+        let deferred = deferred.filter(|owner| active(python_scope(*owner)));
         if !active(scope) && invocation.is_none() && deferred.is_none() {
             if context.factory.is_none() {
                 // Source captures can be diagnosed without activating a lexical scope.
