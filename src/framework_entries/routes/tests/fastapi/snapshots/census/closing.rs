@@ -322,32 +322,23 @@ fn f5_duplicate_child_argument_without_a_barrier_is_a_rejection() {
 }
 
 #[test]
-fn f5_duplicate_child_argument_after_a_barrier_import_is_a_stop() {
+fn f5_duplicate_child_argument_after_a_transparent_import_is_a_rejection() {
+    // DESIGN 12.8 F1 (amended): a replayed in-repo import that writes nothing on the router is
+    // transparent, so N1 records the rejection with the app as FailedRoot.
     let include = "app.include_router(r, router=r)";
     let source =
         format!("{E_HEAD}r.add_api_route(\"/x\", h)\nfrom core.models import User\n{include}\n");
     let sources = [MODELS, other(), ("app.py", source.as_str())];
     let snap = run(&sources);
     let app = app_of(&sources);
+    assert_eq!(snap.rejections.len(), 1, "{:?}", snap.rejections);
+    assert_eq!(snap.rejections[0].app, Some(app));
     assert_eq!(
-        snap.rejections.len(),
-        0,
-        "no rejection, no FailedRoot: {:?}",
-        snap.rejections
-    );
-    let stops: Vec<_> = snap.stops.iter().filter(|s| s.owner == app).collect();
-    assert_eq!(
-        stops.len(),
-        1,
-        "one stop on the parent app: {:?}",
-        snap.stops
-    );
-    assert_eq!(stops[0].reason, "setup_order_unproven");
-    assert_eq!(
-        stops[0].site,
+        snap.rejections[0].site,
         site_of(&sources, "app.py", (include, 0)),
-        "stop at the include"
+        "rejection at the include"
     );
+    assert!(snap.stops.is_empty(), "no stop: {:?}", snap.stops);
 }
 
 // ---- f. copies: composed path validation before any push ---------------------------------------------
