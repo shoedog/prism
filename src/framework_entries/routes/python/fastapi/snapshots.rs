@@ -185,7 +185,10 @@ fn type_expression(file: &ParsedFile, node: Node) -> bool {
                 }
             };
             type_expression(file, base)
-                && children(node).into_iter().filter(|n| *n != base).all(argument)
+                && children(node)
+                    .into_iter()
+                    .filter(|n| *n != base)
+                    .all(argument)
                 && children(node).len() > 1
         }
         "binary_operator" => {
@@ -226,8 +229,13 @@ fn binds_dependency(file: &ParsedFile, call: Node, member: &str) -> bool {
             positional += 1;
         }
     }
-    positional <= 1 && (positional == 1) != seen.contains("dependency")
-        && (positional == 0 || args.nodes().first().is_some_and(|n| n.kind() != "keyword_argument"))
+    positional <= 1
+        && (positional == 1) != seen.contains("dependency")
+        && (positional == 0
+            || args
+                .nodes()
+                .first()
+                .is_some_and(|n| n.kind() != "keyword_argument"))
 }
 
 fn chain(node: Node) -> bool {
@@ -253,14 +261,25 @@ fn ignorable_value<'a>(
         }
         "response_model" => type_expression(file, value),
         "responses" if value.kind() == "dictionary" => {
+            let mut literal_keys = BTreeSet::new();
             children(value).into_iter().all(|entry| {
-                entry.kind() == "dictionary_splat"
-                    || entry
-                        .child_by_field_name("value")
-                        .map(ungroup)
-                        .is_some_and(|response| response.kind() == "dictionary" || chain(response))
+                let literal = entry
+                    .child_by_field_name("key")
+                    .map(ungroup)
+                    .filter(|key| {
+                        matches!(key.kind(), "integer" | "string" | "concatenated_string")
+                    })
+                    .map(|key| {
+                        literal_string(file, key).unwrap_or_else(|| file.node_text(&key).into())
+                    });
+                literal.is_none_or(|key| literal_keys.insert(key))
+                    && (entry.kind() == "dictionary_splat"
+                        || entry.child_by_field_name("value").map(ungroup).is_some_and(
+                            |response| response.kind() == "dictionary" || chain(response),
+                        ))
             }) && inert(bindings, file, value, false)
         }
+        "responses" => chain(value),
         _ => inert(bindings, file, value, key == "dependencies"),
     }
 }
