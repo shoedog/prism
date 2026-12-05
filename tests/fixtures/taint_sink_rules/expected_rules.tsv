@@ -542,3 +542,4 @@ taint_sink_rules_hybrid_other_test	probe: bash uci	legacy	=	legacy	x is the valu
 taint_sink_rules_hybrid_py_test	b: two functions each with open as f write	-	=	negative	
 taint_sink_rules_hybrid_py_test	b: nonlocal rebinding keeps the file write a sink	taint-write-data	py-output@CWE-79	flat	The rebound name may hold any writer; HTML interpretation is unspecified.
 taint_sink_rules_hybrid_py_test	b: import-proven zipfile member write	-	=	negative	
+taint_sink_rules_hybrid_py_test	b: two with-open blocks on one name in one function	-	=	negative	

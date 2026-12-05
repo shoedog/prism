@@ -7,7 +7,7 @@
 //! with no argument such as `model.eval()` / `platform.system()`).
 
 use super::callee::{args, callee_of, chain_names, literal_string, walk, Callee, Src};
-use super::py_scope::{is_rebound, local_binding, resolve, Bound, Local, PyBind, Sites};
+use super::py_scope::{is_rebound, resolve, scope_bindings, Bound, PyBind, Scoped, Sites};
 use super::sqla;
 use super::SinkHit;
 use std::collections::BTreeMap;
@@ -260,17 +260,27 @@ fn last_segment(text: &str) -> &str {
     text.rsplit('.').next().unwrap_or(text)
 }
 
-/// A receiver bound exactly once in its owning scope (per scope, not per file) to a file object.
+/// A receiver whose every binding in its owning scope (per scope, not per file) is a file-object
+/// maker; one other binding (parameter, import, unpacking, plain `for` target, non-maker value)
+/// or a `global`/`nonlocal` naming the spelling refuses.
 fn is_file_like(p: Src<'_>, facts: &Facts, r: Node<'_>, write: bool) -> bool {
     let name = p.node_text(&r);
     if r.kind() != "identifier" {
         return false;
     }
-    let v = match local_binding(p, &facts.sites, r, name) {
-        Local::One(Bound::Assign(v)) => v,
-        Local::One(Bound::Loop(Some(v))) if is_with_target(p, v, name) => v,
-        _ => return false,
+    let Scoped::Found(_, bound) = scope_bindings(p, &facts.sites, r, name) else {
+        return false;
     };
+    !bound.is_empty()
+        && bound.iter().all(|b| match b {
+            Bound::Assign(v) => is_maker(p, facts, *v, write),
+            Bound::Loop(Some(v)) => is_with_target(p, *v, name) && is_maker(p, facts, *v, write),
+            _ => false,
+        })
+}
+
+/// `v` is a call to a file-object constructor (or, for `write`, a zipfile call).
+fn is_maker(p: Src<'_>, facts: &Facts, v: Node<'_>, write: bool) -> bool {
     (v.kind() == "call"
         && v.child_by_field_name("function")
             .is_some_and(|f| FILE_MAKERS.contains(&last_segment(p.node_text(&f)))))

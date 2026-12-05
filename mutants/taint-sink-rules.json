@@ -654,14 +654,14 @@
   ],
   "SR110-py-file-proof-accepts-multi-binding": [
    "crates/prism-review/src/algorithms/taint_sinks/python.rs",
-   "Local::One(Bound::Assign(v)) => v,",
-   "Local::One(Bound::Assign(v)) => v, Local::Multi => return true,",
-   "algorithms::taint_sinks::tests_py_file_scope::a_name_bound_twice_in_its_scope_keeps_firing"
+   "bound.iter().all(|b| match b {",
+   "bound.iter().any(|b| match b {",
+   "algorithms::taint_sinks::tests_py_file_scope::one_non_maker_binding_in_the_scope_keeps_firing"
   ],
   "SR111-py-file-proof-any-loop-target": [
    "crates/prism-review/src/algorithms/taint_sinks/python.rs",
-   "Local::One(Bound::Loop(Some(v))) if is_with_target(p, v, name) => v,",
-   "Local::One(Bound::Loop(Some(v))) => v,",
+   "Bound::Loop(Some(v)) => is_with_target(p, *v, name) && is_maker(p, facts, *v, write),",
+   "Bound::Loop(Some(v)) => is_maker(p, facts, *v, write),",
    "algorithms::taint_sinks::tests_py_file_scope::only_a_with_target_or_assignment_of_a_maker_call_counts"
   ],
   "SR112-py-file-proof-zipfile-for-send": [
