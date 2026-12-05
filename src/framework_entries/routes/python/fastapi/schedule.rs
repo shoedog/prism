@@ -1,0 +1,338 @@
+//! Follow only module-body imports from a FastAPI entry.
+use super::{
+    sites,
+    snapshots::{allocation_target, route_list_owner, ModuleReplay, Replay, Snapshots},
+    ParsedFile, PythonBindings,
+};
+use crate::framework_entries::routes::receivers::{
+    import_items, source_path, write_targets, ModuleLocation,
+};
+use std::collections::{BTreeMap, BTreeSet};
+use tree_sitter::Node;
+
+const MAX_IMPORT_DEPTH: usize = 64;
+const MAX_REPLAY_STEPS: usize = 262_144;
+
+#[derive(Clone, Copy)]
+enum Event<'a> {
+    Import(Node<'a>),
+    Allocate(Node<'a>),
+    RouteListWrite(Node<'a>),
+    Site(Node<'a>, usize),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Outcome {
+    Complete,
+    Uncertain,
+    Cutoff,
+}
+
+pub(super) struct Plan<'a> {
+    events: BTreeMap<&'a str, Vec<Event<'a>>>,
+    witnesses: BTreeSet<&'a str>,
+    remaining: usize,
+}
+
+impl<'a> Plan<'a> {
+    pub(super) fn new(bindings: &'a PythonBindings<'a>) -> Self {
+        let witnesses = bindings
+            .python_paths()
+            .flat_map(|path| path.strip_suffix(".py").unwrap_or(path).split('/'))
+            .collect();
+        let events =
+            bindings
+                .files
+                .iter()
+                .map(|(&path, &file)| {
+                    let mut events: Vec<_> = sites(bindings, file)
+                        .map(|(node, ordinal)| Event::Site(node, ordinal))
+                        .collect();
+                    events.extend(bindings.nodes(path).iter().filter_map(
+                        |&node| match node.kind() {
+                            "import_statement" | "import_from_statement"
+                                if executes_in_module(node) =>
+                            {
+                                Some(Event::Import(node))
+                            }
+                            "call" if allocation_target(node).is_some() => {
+                                Some(Event::Allocate(node))
+                            }
+                            _ => None,
+                        },
+                    ));
+                    events.extend(
+                        bindings
+                            .nodes(path)
+                            .iter()
+                            .filter(|node| {
+                                matches!(
+                                    node.kind(),
+                                    "assignment" | "augmented_assignment" | "delete_statement"
+                                ) && executes_in_module(**node)
+                            })
+                            .flat_map(|&node| write_targets(node))
+                            .filter_map(|target| {
+                                let target = if target.kind() == "subscript" {
+                                    target.child_by_field_name("value")?
+                                } else {
+                                    target
+                                };
+                                route_list_owner(file, target).map(Event::RouteListWrite)
+                            }),
+                    );
+                    events.sort_by_key(|event| match *event {
+                        Event::Site(node, ordinal) if node.kind() == "decorator" => {
+                            (node.parent().unwrap_or(node).start_byte(), ordinal)
+                        }
+                        Event::Site(node, _)
+                        | Event::Allocate(node)
+                        | Event::RouteListWrite(node)
+                        | Event::Import(node) => (node.start_byte(), 0),
+                    });
+                    (path, events)
+                })
+                .collect();
+        Self {
+            events,
+            witnesses,
+            remaining: MAX_REPLAY_STEPS,
+        }
+    }
+
+    pub(super) fn replay_entry(
+        &mut self,
+        bindings: &PythonBindings<'a>,
+        file: &'a ParsedFile,
+        work_limit: usize,
+        scheduled: bool,
+    ) -> (Snapshots, BTreeMap<&'a str, Outcome>) {
+        let mut run = Schedule {
+            bindings,
+            plan: self,
+            replay: Replay::new(work_limit),
+            active: BTreeSet::new(),
+            outcomes: BTreeMap::new(),
+            completed: BTreeSet::new(),
+            scheduled,
+        };
+        let mut initial = Outcome::Complete;
+        if scheduled {
+            if let Some(name) = bindings.qualified_module(file) {
+                initial = run.load_prefixes(file, &name);
+            }
+        }
+        if !run.outcomes.contains_key(file.path.as_str()) {
+            run.replay_module(file, initial);
+        }
+        (run.replay.into_snapshots(), run.outcomes)
+    }
+}
+
+pub(super) fn executes_in_module(node: Node<'_>) -> bool {
+    !std::iter::successors(node.parent(), |parent| parent.parent())
+        .any(|parent| matches!(parent.kind(), "function_definition" | "lambda"))
+}
+
+struct Schedule<'a, 'p> {
+    bindings: &'p PythonBindings<'a>,
+    plan: &'p mut Plan<'a>,
+    replay: Replay,
+    active: BTreeSet<&'a str>,
+    outcomes: BTreeMap<&'a str, Outcome>,
+    completed: BTreeSet<&'a str>,
+    scheduled: bool,
+}
+
+impl<'a> Schedule<'a, '_> {
+    fn spend(&mut self) -> bool {
+        if !self.scheduled {
+            return true;
+        }
+        let Some(remaining) = self.plan.remaining.checked_sub(1) else {
+            return false;
+        };
+        self.plan.remaining = remaining;
+        true
+    }
+
+    fn replay_module(&mut self, file: &'a ParsedFile, initial: Outcome) -> Outcome {
+        use Outcome::*;
+        let path = file.path.as_str();
+        if let Some(&outcome) = self.outcomes.get(path) {
+            return outcome;
+        }
+        if self.active.len() == MAX_IMPORT_DEPTH || !self.active.insert(path) {
+            return Uncertain;
+        }
+        let mut state = ModuleReplay::default();
+        if initial != Complete || file.tree.root_node().has_error() || !self.spend() {
+            state.import_failed(0, true);
+        }
+        for index in 0..self.plan.events[path].len() {
+            if !self.spend() {
+                state.import_failed(0, true);
+            }
+            match self.plan.events[path][index] {
+                Event::Import(node) if !state.ended() => {
+                    match self.import(file, node, state.can_import()) {
+                        Complete => {}
+                        Uncertain => state.import_failed(node.start_byte(), false),
+                        Cutoff => state.import_failed(node.start_byte(), true),
+                    }
+                }
+                Event::Allocate(call) => {
+                    self.replay.allocate(self.bindings, file, call, &mut state)
+                }
+                Event::Site(origin, ordinal) => self.replay.visit(
+                    self.bindings,
+                    file,
+                    origin,
+                    ordinal,
+                    &self.completed,
+                    &mut state,
+                ),
+                Event::RouteListWrite(owner) if !state.ended() => {
+                    self.replay.withhold_write(self.bindings, file, owner);
+                }
+                Event::Import(_) | Event::RouteListWrite(_) => {}
+            }
+        }
+        self.active.remove(path);
+        let outcome = if state.ended() {
+            Cutoff
+        } else if state.can_import() {
+            self.completed.insert(path);
+            Complete
+        } else {
+            Uncertain
+        };
+        self.replay.finish(state);
+        self.outcomes.insert(path, outcome);
+        outcome
+    }
+
+    fn external(&self, name: &str) -> bool {
+        name.split('.').next().is_some_and(|root| {
+            !root.is_empty() && root.is_ascii() && !self.plan.witnesses.contains(root)
+        })
+    }
+
+    fn import(&mut self, file: &'a ParsedFile, node: Node<'a>, can_replay: bool) -> Outcome {
+        use Outcome::*;
+        let repository = can_replay
+            && !node.has_error()
+            && self.scheduled
+            && node.parent() == Some(file.tree.root_node());
+        if let Some(from) = node.child_by_field_name("module_name") {
+            if self.external(&source_path(file, from)) {
+                return Complete;
+            }
+            if !repository {
+                return Uncertain;
+            }
+            let Some(module) = self.bindings.import_module(file, from) else {
+                return Uncertain;
+            };
+            let owner = self.bindings.module_file(Some(file), &module);
+            let current_package = owner.is_some_and(|owner| owner.path == file.path)
+                && file.path.ends_with("/__init__.py");
+            if !current_package {
+                let outcome = self.load(file, &module);
+                if outcome != Complete {
+                    return outcome;
+                }
+            }
+            let mut members = import_items(node).peekable();
+            if members.peek().is_none() {
+                return Uncertain; // A repository wildcard can execute additional modules.
+            }
+            for (name, _) in members {
+                if !self.spend() {
+                    return Cutoff;
+                }
+                let name = source_path(file, name);
+                if let Some(owner) = owner {
+                    let before = if current_package {
+                        node.start_byte()
+                    } else {
+                        owner.tree.root_node().end_byte()
+                    };
+                    match self.bindings.scheduled_member(owner, &name, before) {
+                        Ok(true) => continue,
+                        Ok(false) => {}
+                        Err(()) => return Uncertain,
+                    }
+                }
+                let outcome = self.load(file, &format!("{module}.{name}"));
+                if outcome != Complete {
+                    return outcome;
+                }
+            }
+            return Complete;
+        }
+
+        let mut items = import_items(node).peekable();
+        if items.peek().is_none() {
+            return Uncertain;
+        }
+        for (name, _) in items {
+            let name = source_path(file, name);
+            if self.external(&name) {
+                continue;
+            }
+            if !repository {
+                return Uncertain;
+            }
+            let outcome = self.load(file, &name);
+            if outcome != Complete {
+                return outcome;
+            }
+        }
+        Complete
+    }
+
+    fn load_prefixes(&mut self, file: &'a ParsedFile, module: &str) -> Outcome {
+        for (end, _) in module.match_indices('.') {
+            let outcome = self.load_one(file, &module[..end], true);
+            if outcome != Outcome::Complete {
+                return outcome;
+            }
+        }
+        Outcome::Complete
+    }
+
+    fn load(&mut self, file: &'a ParsedFile, module: &str) -> Outcome {
+        match self.load_prefixes(file, module) {
+            Outcome::Complete => self.load_one(file, module, false),
+            blocked => blocked,
+        }
+    }
+
+    fn load_one(&mut self, file: &'a ParsedFile, module: &str, prefix: bool) -> Outcome {
+        use ModuleLocation::*;
+        use Outcome::*;
+        if !self.spend() {
+            return Cutoff;
+        }
+        match self.bindings.module_location(Some(file), module) {
+            Namespace => Complete,
+            File(path) if !prefix || path.ends_with("/__init__.py") => {
+                let Some(&target) = self.bindings.files.get(path) else {
+                    return Uncertain;
+                };
+                if target.tree.root_node().has_error()
+                    || self.bindings.qualified_module(target).as_deref() != Some(module)
+                {
+                    return Uncertain;
+                }
+                if prefix && self.active.contains(path) {
+                    Complete // Importing a submodule does not re-enter its active package.
+                } else {
+                    self.replay_module(target, Complete)
+                }
+            }
+            _ => Uncertain,
+        }
+    }
+}

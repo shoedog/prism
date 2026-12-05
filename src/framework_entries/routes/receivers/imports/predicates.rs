@@ -69,7 +69,7 @@ impl<'a> PythonBindings<'a> {
         star: Node<'_>,
     ) -> Option<&'a ParsedFile> {
         let module = self.import_module(origin, star.child_by_field_name("module_name")?)?;
-        self.module_file(&module)
+        self.module_file(Some(origin), &module)
     }
 
     fn exports_name(
@@ -112,10 +112,12 @@ impl<'a> PythonBindings<'a> {
     /// binds the submodule on the package, so a default star import copies it. The export set
     /// of such a package is not determined by its own bindings, so the star may bind `name`.
     fn initializer_installs(&self, source: &'a ParsedFile, name: &str) -> bool {
-        let Some(package) = source.path.strip_suffix("/__init__.py") else {
+        if !source.path.ends_with("/__init__.py") {
             return false;
         };
-        let package = package.replace('/', ".");
+        let Some(package) = self.qualified_module(source) else {
+            return false;
+        };
         let child = format!("{package}.{name}");
         let walk = |star_all| {
             self.executed_imports_name(source, &child, &mut vec![source.path.as_str()], 0, star_all)
@@ -146,7 +148,7 @@ impl<'a> PythonBindings<'a> {
         star_all: bool,
     ) -> bool {
         if depth >= INSTALL_DEPTH {
-            return self.source_module(child);
+            return self.source_module(Some(file), child);
         }
         let below = format!("{child}.");
         let root = file.tree.root_node();
@@ -160,7 +162,7 @@ impl<'a> PythonBindings<'a> {
                         if module == child || module.starts_with(&below) {
                             return true;
                         }
-                        match self.module_file(&module) {
+                        match self.module_file(Some(file), &module) {
                             Some(next) if !visited.contains(&next.path.as_str()) => {
                                 visited.push(&next.path);
                                 self.executed_imports_name(
@@ -190,7 +192,7 @@ impl<'a> PythonBindings<'a> {
                             .map(|(path, _)| format!("{module}.{}", source_path(file, path))),
                     );
                     if star_all {
-                        written.extend(self.star_all_submodules(import, &module));
+                        written.extend(self.star_all_submodules(file, import, &module));
                     }
                     written.push(module);
                 }
@@ -214,14 +216,19 @@ impl PythonBindings<'_> {
     /// The source submodules `from module import *` loads because the package's literal
     /// `__all__` names them (nothing for a non-wildcard import, a plain module, a missing or
     /// non-literal `__all__`, or an entry that is no source module).
-    fn star_all_submodules(&self, import: Node<'_>, module: &str) -> Vec<String> {
+    fn star_all_submodules(
+        &self,
+        origin: &ParsedFile,
+        import: Node<'_>,
+        module: &str,
+    ) -> Vec<String> {
         if !children(import)
             .iter()
             .any(|child| child.kind() == "wildcard_import")
         {
             return Vec::new();
         }
-        let Some(file) = self.module_file(module) else {
+        let Some(file) = self.module_file(Some(origin), module) else {
             return Vec::new();
         };
         let root = file.tree.root_node();
@@ -235,7 +242,7 @@ impl PythonBindings<'_> {
             .unwrap_or_default()
             .into_iter()
             .map(|export| format!("{module}.{export}"))
-            .filter(|submodule| self.source_module(submodule))
+            .filter(|submodule| self.source_module(Some(file), submodule))
             .collect()
     }
 }

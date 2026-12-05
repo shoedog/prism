@@ -487,3 +487,21 @@ impl<'a> PythonBindings<'a> {
         })
     }
 }
+
+impl<'a> PythonBindings<'a> {
+    /// The candidate walk is attribution only. Include every plausible target of a refused
+    /// write, while leaving the ordinary receiver certificate unchanged.
+    pub(crate) fn fastapi_write_targets(
+        &self,
+        file: &'a ParsedFile,
+        object: Node<'a>,
+    ) -> impl Iterator<Item = super::RouterId> + use<'a> {
+        let held = self.attributing.replace(true);
+        let values = values::mutation_candidates(self, file, object, true);
+        self.attributing.set(held);
+        values.into_iter().filter_map(|value| match value {
+            PythonValue::Router(router) => Some(router.identity),
+            _ => None,
+        })
+    }
+}
