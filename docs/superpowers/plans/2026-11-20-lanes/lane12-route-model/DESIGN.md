@@ -1973,6 +1973,8 @@ registrations. Evaluate a factory-body handoff in each evidenced owning invocati
 nested calls and entry frames. Module allocations have empty frames. At a measured count of
 zero, keep the construction-site key and record the limit below.
 
+A moved Flask row can gain `default_methods`: the field is emitted only on a row that is not a candidate (`default_methods.filter(|_| !candidate)`, `python/flask.rs`), so a row that stops being a candidate shows the application's default methods (46 of the 467 census rows).
+
 **Known limits and census checks**
 
 | Limit | Evidence or measurement |
@@ -1981,7 +1983,8 @@ zero, keep the construction-site key and record the limit below.
 | A mount-like call on an opaque parent can mutate its child argument. | The 19 opaque-parent mount sites among the 55 were registrations. FastAPI incidence is unmeasured. |
 | An untraced owner can mutate a route-API member on the actual receiver. | Five of six Flask belt hits were test mocks and one was a framework field declaration. |
 | A helper or extension can add routes outside the listing (§12.7). | No aggregate count of added paths. |
-| The construction-site key conflates results of different factory invocations if retained. | Record zero qualifying factories when the census gate is zero. The count is pending. |
+| An external extension handed the application may wrap view functions after registration (the listed handler then runs inside a wrapper) and may register routes of its own that the listing omits. The class already applies to rows proved on main. | Observed: flask-profiler in 1 application (simple-login), 157 of the 467 moved rows, active only when its configuration enables it. Read from the library source: `init_app` returns at once unless enabled; when enabled it replaces each `app.view_functions[endpoint]` with a `functools.wraps` wrapper that calls the original view with the same arguments and returns its result (endpoint keys and URL rules unchanged; the outer wrapper decodes the request body as strict UTF-8 before the view runs) and registers 8 dashboard routes of its own under `/flask-profiler`. No listed route is removed, re-pointed or given another handler. |
+| The construction-site key conflates results of different factory invocations if retained. | Measured on the 27 census applications: one factory (`create_app` in a FastAPI application, tests only) has two evidenced invocations with an escaping result and a registering result; its one staged fact is unproved before and after. The key is not built. |
 | A belt-refused imported Flask Blueprint with no local constructor hint or other retention evidence can gain its first row. | No additions or losses in the 15-application Flask mask. Measure and enumerate added sites in the census comparison. |
 | A legacy FastAPI form on a newly proved receiver can gain a staged `unsupported_registration` fact. | Measured in the before/after run. |
 | An already-proved outer registration can gain callback proof when its inner route decorator becomes transparent. | Measured in the before/after run. Report callback-only changes on already-proved rows against the row-change rule. |
