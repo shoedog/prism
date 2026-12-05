@@ -317,47 +317,6 @@ fn ascent_and_descent_share_the_budget() {
     assert_eq!(crossings, [Relation::ReturnFlow, Relation::CallDescent]);
 }
 
-/// Check the actual entered call on the projected sink witness. Equal-budget
-/// arrivals must not splice the first call's descent to the second call's return.
-#[test]
-fn equal_budget_return_sites_use_the_matching_witness() {
-    let src = include_str!("../../tests/taint_parity/a1-js-equal-budget-return-sites/a.js");
-    let case = Case::js(&[("a", src)]);
-    let root = case.def(src, "t = acquire()", 0);
-    let sink = case.use_(src, "exec(second)", 5);
-    let second = case.def(src, "second = id", 0);
-    let trace = rule_walk(&case, &[root]);
-    let view = AstOrderView::new(&case.cpg, &case.files);
-    check_chain(&case.cpg, &trace, Some(&view), root, sink).unwrap();
-    let mut from = root;
-    let crossings: Vec<_> = chain_of(&trace, root, sink)
-        .into_iter()
-        .filter_map(|(to, relation)| {
-            let hop = (from, to, relation);
-            from = to;
-            matches!(relation, Relation::CallDescent | Relation::ReturnFlow).then_some(hop)
-        })
-        .collect();
-    let [(actual, formal, Relation::CallDescent), (_, receiver, Relation::ReturnFlow)] =
-        crossings.as_slice()
-    else {
-        panic!("expected one descent and one return: {crossings:?}")
-    };
-    assert_eq!(*receiver, second);
-    let frame = frame_for_descent(
-        &case.cpg,
-        Some(&view),
-        (*actual, *formal, Some(super::FlowConfidence::Exact)),
-    )
-    .expect("the witness descent is certified");
-    let expected = src.find("id(\n    t\n  );\n  exec").unwrap();
-    assert_eq!(
-        frame.site.start_byte, expected,
-        "second result witness must enter at the second call"
-    );
-    assert_eq!(frame.site.end_byte, expected + "id(\n    t\n  )".len());
-}
-
 const ROW_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/taint_parity");
 const EXPECTATIONS: &str = include_str!("../../tests/taint_parity/frames-rule-rows.jsonl");
 const PARITY: [&str; 4] = [
