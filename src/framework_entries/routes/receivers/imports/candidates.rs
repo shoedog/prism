@@ -1,3 +1,4 @@
+use super::super::refusals::Subjects;
 use super::{super::certificate::Clause, *};
 use std::collections::{BTreeSet, VecDeque};
 
@@ -34,9 +35,64 @@ impl<'a> PythonBindings<'a> {
                 _ => false,
             });
         if let (true, Some(reason)) = (recognized, reason) {
-            self.record_import_refusal(file, call, reason);
+            self.record_import_refusal(file, call, reason, self.subjects_of(&path));
         }
         recognized
+    }
+
+    pub(in crate::framework_entries::routes::receivers) fn subjects_of(
+        &self,
+        path: &ImportPath<'a>,
+    ) -> Subjects {
+        let members = self.possible_members(path);
+        let id =
+            |(member, _): &(PythonMember<'a>, String)| (member.file.path.clone(), member.node.id());
+        members.iter().map(id).collect()
+    }
+    pub(in crate::framework_entries::routes::receivers) fn subjects_at(
+        &self,
+        file: &'a ParsedFile,
+        expression: Node<'a>,
+        context: &SetupContext<'a>,
+    ) -> Subjects {
+        let root = self.trace_import_root(file, expression, context, 24, true);
+        let paths = root
+            .into_iter()
+            .chain(self.import_candidates(file, expression, context));
+        paths.flat_map(|path| self.subjects_of(&path)).collect()
+    }
+    /// Subjects handed to an opaque callee: its receiver and every argument value.
+    pub(in crate::framework_entries::routes::receivers) fn handed_over(
+        &self,
+        file: &'a ParsedFile,
+        call: Node<'a>,
+        context: &SetupContext<'a>,
+    ) -> Subjects {
+        let receiver = call.child_by_field_name("function").and_then(attribute);
+        let values = children(call.child_by_field_name("arguments").unwrap_or(call))
+            .into_iter()
+            .map(|arg| arg.child_by_field_name("value").unwrap_or(arg));
+        let nodes = receiver.map(|(object, _)| object).into_iter().chain(values);
+        nodes
+            .flat_map(|node| self.subjects_at(file, node, context))
+            .collect()
+    }
+    /// Note that a candidate registration or mount uses what `expression` names.
+    pub(crate) fn note_candidate(
+        &self,
+        file: &'a ParsedFile,
+        expr: Node<'a>,
+        cx: &SetupContext<'a>,
+    ) {
+        let mut subjects = self.subjects_at(file, expr, cx);
+        let call = ungroup(expr);
+        if call.kind() == "call" {
+            if let Some(callee) = call.child_by_field_name("function") {
+                subjects.extend(self.subjects_at(file, callee, cx));
+            }
+            subjects.extend(self.handed_over(file, call, cx));
+        }
+        self.candidates.borrow_mut().extend(subjects);
     }
 
     pub(in crate::framework_entries::routes::receivers) fn possible_imported_values(
@@ -172,7 +228,10 @@ impl<'a> PythonBindings<'a> {
 
     // Keep candidate definitions and allocations for metadata checks even through a
     // refused hop or a re-export.
-    fn possible_members(&self, path: &ImportPath<'a>) -> Vec<(PythonMember<'a>, String)> {
+    pub(super) fn possible_members(
+        &self,
+        path: &ImportPath<'a>,
+    ) -> Vec<(PythonMember<'a>, String)> {
         let mut modules = BTreeSet::from([path.module.clone()]);
         let mut members = Vec::new();
         for (index, step) in path.steps.iter().enumerate() {

@@ -266,7 +266,11 @@ impl<'a> PythonBindings<'a> {
             Capture::Callee(call) => Some(call),
         };
         if let (Some(span), Some(reason)) = (span, proof.reason) {
-            self.record_import_refusal(file, span, reason);
+            let mut subjects = self.subjects_of(&path);
+            if let Capture::Callee(call) = capture {
+                subjects.extend(self.handed_over(file, call, context));
+            }
+            self.record_import_refusal(file, span, reason, subjects);
         }
         let selection = proof.selection().filter(|selection| {
             !matches!(capture, Capture::Callee(_)) || (!path.alias && matches!(

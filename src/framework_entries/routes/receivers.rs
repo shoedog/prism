@@ -271,6 +271,7 @@ pub(crate) struct PythonBindings<'a> {
     writes: BTreeMap<&'a str, LexicalWrites<'a>>,
     mutations: Option<AttributeWrites<'a>>,
     refusals: ImportRefusals,
+    candidates: RefCell<refusals::Subjects>,
     star_all: StarAll,
     certificates: RefCell<BTreeMap<(String, usize, String), Result<(), certificate::Clause>>>,
 }
@@ -295,6 +296,7 @@ pub(crate) fn index_python(files: &BTreeMap<String, ParsedFile>) -> PythonBindin
         writes,
         mutations: None,
         refusals: ImportRefusals::default(),
+        candidates: RefCell::default(),
         star_all: StarAll::default(),
         certificates: RefCell::default(),
     };
