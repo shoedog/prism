@@ -36,6 +36,8 @@ enum Selection<'a> {
     Member(PythonMember<'a>, String),
     Forwarded(PythonMember<'a>, String),
     Constructor(PythonKind),
+    /// `fastapi.Depends` or `fastapi.Security`: certified for `dependencies=` only.
+    Dependency,
     ObjectAttribute(PythonMember<'a>),
 }
 
@@ -317,7 +319,7 @@ impl<'a> PythonBindings<'a> {
                     _ => unknown,
                 }
             }
-            Some(Selection::Forwarded(..)) | None => unknown,
+            Some(Selection::Forwarded(..) | Selection::Dependency) | None => unknown,
         }
     }
 
@@ -405,6 +407,11 @@ impl<'a> PythonBindings<'a> {
             };
             if let Some(kind) = kind {
                 proof.target = Some(Selection::Constructor(kind));
+                proof.established = true;
+                return proof;
+            }
+            if matches!((module, name.as_str()), ("fastapi", "Depends" | "Security")) {
+                proof.target = Some(Selection::Dependency);
                 proof.established = true;
                 return proof;
             }
@@ -532,6 +539,20 @@ impl<'a> PythonBindings<'a> {
             }
             module == child
         })
+    }
+
+    /// Whether `callee` is import-proven `fastapi.Depends` or `fastapi.Security`: the exact
+    /// member of the native module, through one static import binding, never a repository's
+    /// own `fastapi`. Records no import refusal.
+    pub(crate) fn fastapi_dependency(&self, file: &'a ParsedFile, callee: Node<'a>) -> bool {
+        let context = SetupContext::default();
+        self.trace_import_root(file, callee, &context, 24, false)
+            .is_some_and(|path| {
+                matches!(
+                    self.prove_import(file, &path, 24).selection(),
+                    Some(Selection::Dependency)
+                )
+            })
     }
 
     pub(super) fn direct_callee(
