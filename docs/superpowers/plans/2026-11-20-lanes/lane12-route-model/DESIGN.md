@@ -1698,8 +1698,10 @@ literal, a bare name, a dotted path, or a list, tuple, dict or set display of in
 `*name` and `**name` splats of names or dotted paths; subscripts and `|` of inert parts stay inert. For
 `dependencies` only, a call of import-proven `fastapi.Depends` or `fastapi.Security` (exact member, alias
 allowed; a repository's own `fastapi` module refuses) whose arguments are inert is also inert. Anything
-containing another call, a comprehension, a lambda, an await or a walrus stays refused; `responses` also
-needs a dict display whose values are dict displays. A dotted path is an attribute read: properties and
+containing another call, a comprehension, a lambda, an await or a walrus stays refused; where a native
+assertion on the shape of a metadata value is provable from a literal (a `responses` entry that is a number,
+string or list display) it is a proved rejection; where the value is a name or dotted path its shape is out
+of model. A dotted path is an attribute read: properties and
 `__getattr__` side effects, and a failing evaluation (NameError etc.), are out of model as everywhere else
 (the module-level L11 contract). Name-valued `dependencies=_MANAGE` is therefore admitted; the earlier
 sentence that names stay refused is withdrawn. Reason: §12.2 "Metadata alone supplies no installation or
