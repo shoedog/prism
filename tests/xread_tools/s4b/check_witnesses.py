@@ -27,83 +27,87 @@ def selections(raw, scope):
         if key in result:
             raise ValueError(f'duplicate {scope} {key}')
         spans = json.loads(payload)
-        if scope == 'selection' and any(len(span) != 8 for span in spans):
+        if any(len(span) != 8 for span in spans):
             raise ValueError(f'incomplete contribution identity {key}')
         result[key] = sorted(spans)
     return result
+
+
+def baseline_digest(fixture, selected):
+    payload = [[*key, spans] for key, spans in sorted(selected.items()) if key[0].split('@')[0] == fixture]
+    return hashlib.sha256(json.dumps(payload, separators=(',', ':')).encode()).hexdigest()
+
+
+def check_arm(raw, witnessed, inside, outside, regions):
+    counts = witness_counts(raw)
+    external = witness_counts(raw, 'outside')
+    assert counts.keys() == inside and external.keys() == outside, 'witness owner coverage'
+    counts.update(external)
+    selected = selections(raw, 'selection')
+    bundles = selections(raw, 'bundle')
+    assert selected.keys() == counts.keys(), 'selection owner coverage'
+    assert bundles.keys() == {k for k in counts if k[0] in regions}, 'bundle owner coverage'
+    for key, spans in selected.items():
+        ident = key[0]
+        start = int(ident.split('@')[1])
+        token = witnessed[ident][0]
+        end = start + len(token.encode())
+        assert all(a < end and start < b for a, b, *_ in spans), key
+        exact = sum(s[:3] == [start, end, token] for s in spans)
+        cover = sum(a <= start and end <= b for a, b, *_ in spans)
+        assert counts[key] == (exact, cover), (key, counts[key], exact, cover)
+        if key in bundles:
+            lo, hi = regions[ident]
+            assert lo <= start < end <= hi, key
+            assert all(a < hi and lo < b for a, b, *_ in bundles[key]), key
+            assert spans == [s for s in bundles[key] if s[0] < end and start < s[1]], key
+    return counts, selected, bundles
 
 
 def check(root, candidate=False):
     assigned = {i for i,s in json.loads((T/'slice_allocation.json').read_text())['allocations'].items() if s=='S4b'}
     additions = json.loads((T/'s4b/additions.json').read_text())
     controls = json.loads((T/'s4b/controls.json').read_text())
-    assert len(assigned)==11 and len(set(assigned)|set(additions)|set(controls))==11+len(additions)+len(controls)
+    witnessed = {**additions, **controls}
+    assert len(assigned)==11 and len(assigned | witnessed.keys())==11+len(additions)+len(controls)
+    frames = json.loads((T/'s4b/witness-owners.json').read_text())
+    assert frames.keys() == {i.split('@')[0] for i in witnessed}
+    for fixture, frame in frames.items():
+        lang, stem = fixture.split('/')
+        src = (T/'s4b'/f'{stem}.{lang}').read_bytes()
+        assert hashlib.sha256(src).hexdigest() == frame['sha256'], fixture
+    inside, outside = set(), set()
+    for ident, row in witnessed.items():
+        fixture, byte = ident.split('@')
+        for owner in frames[fixture]['owners']:
+            lo, hi = map(int, owner.split('..'))
+            group = inside if lo <= int(byte) and int(byte) + len(row[0].encode()) <= hi else outside
+            group.update((ident, route, owner) for route in ('Manual', 'Query'))
+    regions = json.loads((T/'s4b/retain-regions.json').read_text())
     base = (root/'base-red.txt').read_text()
     assert '0 passed; 2 failed' in base
-    failures = re.findall(r'^((?:cpp|c)/\S+) (Manual|Query) \d+\.\.\d+$',base,re.M)
-    counts = witness_counts(base)
+    counts, before, bundles = check_arm(base, witnessed, inside, outside, regions)
+    for fixture, frame in frames.items():
+        assert baseline_digest(fixture, before) == frame['base_selections_sha256'], fixture
+    failures = set(re.findall(r'^((?:cpp|c)/\S+) (Manual|Query) (\d+\.\.\d+)$', base, re.M))
     carriers = {i: row[3] for i, row in controls.items() if row[1] == 'remove-type-carrier'}
-    # A zero exact count alone cannot distinguish a fabricated descriptor
-    # from a real write at wider geometry. Bind every historical selection.
-    seen = set()
-    for ident, route, owner, payload in re.findall(
-            r'\bselection (\S+) (Manual|Query) (\d+\.\.\d+) (\[.*\])$', base, re.M):
-        key = (ident, route, owner)
-        if ident in carriers and key in counts:
-            assert key not in seen, key
-            seen.add(key)
-            assert [span[:3] for span in json.loads(payload)] == [carriers[ident]], key
-            assert counts[key] == (0, 1), key
-    assert seen == {key for key in counts if key[0] in carriers}
-    for (ident, route, owner), (exact_count, _) in counts.items():
-        if ident in controls and controls[ident][1] == 'present':
-            assert exact_count > 0, (ident, route, owner, 'missing historical write')
-    for route in ('Manual','Query'):
-        expected = assigned|set(additions)|carriers.keys()
-        found = {i for i,r in failures if r==route}
-        assert found==expected, (route,'missing/extra base failures',sorted(expected^found))
-        exact = {i for (i,r,owner),v in counts.items() if r==route and owner.startswith('0..') and v[0]>0}
-        assert set(additions)<=exact,(route,'missing exact base contributions',sorted(set(additions)-exact))
-        assert {i for i,r,_ in counts if r==route}==set(additions)|set(controls)
+    removed = additions.keys() | carriers.keys()
+    assert {k for k in failures if k[0] not in assigned} == {k for k in inside if k[0] in removed}
+    for route in ('Manual', 'Query'):
+        assert {i for i,r,_ in failures if r == route} == assigned | removed
+    for key in inside:
+        ident = key[0]
+        if ident in carriers:
+            assert [span[:3] for span in before[key]] == [carriers[ident]] and counts[key] == (0, 1), key
+        elif ident in additions or witnessed[ident][1] == 'present':
+            assert counts[key][0] > 0, key
     if candidate:
         raw = (root/'candidate-witnesses.txt').read_text()
         assert '2 passed; 0 failed' in raw
-        outside = witness_counts(base, "outside")
-        observed = witness_counts(raw, "outside")
-        assert outside.keys() == observed.keys(), 'out-of-owner inventory changed'
-        for key, value in observed.items():
-            assert value == ((0, 0) if key[0] in additions else outside[key]), key
-        after = witness_counts(raw)
-        assert after.keys()==counts.keys(), 'owner membership changed'
-        assert counts.keys().isdisjoint(outside), 'owner counted both inside and outside'
-        keys = counts.keys() | outside.keys()
-        frames = json.loads((T/'s4b/witness-owners.json').read_text())
-        witnessed = {**additions, **controls}
-        assert frames.keys() == {ident.split('@')[0] for ident in witnessed}
-        for fixture, frame in frames.items():
-            lang, stem = fixture.split('/')
-            src = (T/'s4b'/f'{stem}.{lang}').read_bytes()
-            assert hashlib.sha256(src).hexdigest() == frame['sha256'], fixture
-        for ident, row in witnessed.items():
-            fixture, byte = ident.split('@')
-            for route in ('Manual', 'Query'):
-                for owner in frames[fixture]['owners']:
-                    lo, hi = map(int, owner.split('..'))
-                    inside = lo <= int(byte) and int(byte) + len(row[0].encode()) <= hi
-                    assert (ident, route, owner) in (counts if inside else outside), (ident, route, owner)
-        assert len(keys) == sum(2 * len(frames[i.split('@')[0]]['owners']) for i in witnessed)
-        regions = json.loads((T/'s4b/retain-regions.json').read_text())
-        for scope, expected in [('selection', keys), ('bundle', {k for k in keys if k[0] in regions})]:
-            before, current = selections(base, scope), selections(raw, scope)
-            assert before.keys() == current.keys() == expected, f'{scope} owner coverage changed'
-            for key, spans in before.items():
-                removed = scope == 'selection' and (key[0] in additions or key[0] in carriers)
-                assert current[key] == ([] if removed else spans), (scope, key)
-        for (ident,route,owner),v in after.items():
-            if ident in additions or ident in carriers:
-                assert v==(0,0),(ident,route,owner,v)
-            else:
-                assert v==counts[ident,route,owner],(ident,route,owner,'control multiplicity changed')
+        _, current, current_bundles = check_arm(raw, witnessed, inside, outside, regions)
+        assert current_bundles == bundles, 'retained region changed'
+        for key, spans in before.items():
+            assert current[key] == ([] if key[0] in removed else spans), key
     print(f'{len(assigned)} frozen and {len(additions)} additional real-def failures per route; {len(controls)} controls')
 
 

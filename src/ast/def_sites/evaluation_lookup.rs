@@ -158,8 +158,10 @@ impl Lookup<'_, '_, '_> {
                 Err(())
             };
         }
-        if k == "field_declaration_list" && self.r.file.language == Language::Cpp {
-            return Ok(None); // nested class names belong to the completed class
+        if k == "field_declaration_list"
+            && guards::member_scope(n, self.r.file.language == Language::Cpp)?
+        {
+            return Ok(None);
         }
         if matches!(k, "comment" | "string_literal" | "char_literal") {
             return Ok(None);
@@ -206,7 +208,7 @@ impl Lookup<'_, '_, '_> {
             if !self.tag
                 && declaration_shaped(n)
                 && self.mentions(n)?
-                && self.visible_token(n, depth)?
+                && self.visible_token(n, n.end_byte(), depth)?
             {
                 return Err(());
             }
@@ -253,7 +255,11 @@ impl Lookup<'_, '_, '_> {
         // A prototype's parameter scope and an earlier function body are
         // complete. A return type can still introduce a tag in the outer scope.
         if k == "parameter_list" {
-            return Ok(None);
+            return if guards::prototype(n) {
+                Ok(None)
+            } else {
+                Err(())
+            };
         }
         let parent = n.parent().ok_or(())?;
         let declarator = match parent.kind() {
@@ -280,22 +286,27 @@ impl Lookup<'_, '_, '_> {
         Ok(None)
     }
 
-    fn visible_token(&mut self, n: Node<'_>, depth: usize) -> Result<bool, ()> {
+    fn visible_token(&mut self, n: Node<'_>, end: usize, depth: usize) -> Result<bool, ()> {
         self.spend()?;
         if depth > 64 {
             return Err(());
         }
-        if matches!(
-            n.kind(),
-            "compound_statement" | "comment" | "string_literal" | "char_literal"
-        ) {
+        if n.start_byte() >= end
+            || matches!(
+                n.kind(),
+                "compound_statement" | "comment" | "string_literal" | "char_literal"
+            )
+        {
             return Ok(false);
         }
         if n.child_count() == 0 {
             return Ok(self.r.file.node_text(&n) == self.name);
         }
         for child in n.children(&mut n.walk()) {
-            if self.visible_token(child, depth + 1)? {
+            if child.start_byte() >= end {
+                break;
+            }
+            if self.visible_token(child, end, depth + 1)? {
                 return Ok(true);
             }
         }
@@ -443,6 +454,13 @@ fn declaration_shaped(stmt: Node<'_>) -> bool {
     }
 }
 
+fn statement_spine(n: Node<'_>) -> bool {
+    matches!(
+        n.kind(),
+        "comma_expression" | "assignment_expression" | "binary_expression"
+    )
+}
+
 pub(super) fn visible<'t>(
     r: &Request<'_, '_>,
     at: Node<'t>,
@@ -458,9 +476,36 @@ pub(super) fn visible<'t>(
         tag,
         left: 2048,
     };
+    // A raw spelling prefilter may have skipped the true binder. Validate the
+    // entire search interval before returning *any* candidate, including tags.
+    let checked = |found: Binding<'t>| {
+        let (ty, spine) = found;
+        let first = if ty == spine { ty } else { ty.parent()? };
+        guards::binding_clean(
+            r.file,
+            first.start_byte(),
+            at.end_byte().max(spine.end_byte()).max(ty.end_byte()),
+        )
+        .then_some(found)
+    };
     let mut child = at;
     while let Some(scope) = child.parent() {
         search.spend().ok()?;
+        // Check the whole statement before searching earlier operands of its
+        // comma/assignment/binary spine. Look ahead once per contiguous spine.
+        if child == at || !statement_spine(child) {
+            let mut stmt = scope;
+            while statement_spine(stmt) {
+                search.spend().ok()?;
+                stmt = stmt.parent()?;
+            }
+            if stmt.kind() == "expression_statement"
+                && declaration_shaped(stmt)
+                && search.visible_token(stmt, at.start_byte(), 0).ok()?
+            {
+                return None;
+            }
+        }
         match scope.kind() {
             "function_declarator"
             | "parameter_list"
@@ -497,14 +542,14 @@ pub(super) fn visible<'t>(
                     prev = p.prev_named_sibling();
                 }
                 if let Some(found) = search.parameters(f).ok()? {
-                    return Some(found);
+                    return checked(found);
                 }
             }
             _ => {
                 let mut prior = child.prev_sibling();
                 while let Some(n) = prior {
                     if let Some(found) = search.scan(n, 0).ok()? {
-                        return Some(found);
+                        return checked(found);
                     }
                     prior = n.prev_sibling();
                 }

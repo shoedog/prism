@@ -220,3 +220,6 @@ fn xread_s4a_context_keyword_shadow_and_default_grammar() {
 
 #[path = "evaluation_type_tests.rs"]
 mod s4b;
+
+#[path = "evaluation_lookup_tests.rs"]
+mod lookup_tests;

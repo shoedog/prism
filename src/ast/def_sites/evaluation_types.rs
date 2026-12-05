@@ -55,6 +55,8 @@ fn declared(mut d: Node<'_>, mut ty: Type, spelling: &str, r: &Request<'_, '_>) 
     }
 }
 
+#[path = "evaluation_lookup_guards.rs"]
+mod guards;
 #[path = "evaluation_lookup.rs"]
 mod lookup;
 use lookup::visible;
@@ -343,7 +345,11 @@ pub(super) fn proof(r: &Request<'_, '_>, n: Node<'_>, leaf: Node<'_>) -> Option<
 }
 
 fn suppress(r: &Request<'_, '_>, n: Node<'_>, leaf: Node<'_>) -> bool {
-    if n.has_error() || r.census.incomplete() || boundaries::macro_geometry(r, n, None) {
+    if n.has_error()
+        || r.census.incomplete()
+        || !guards::phase_clean(r.file, n.start_byte(), n.end_byte())
+        || boundaries::macro_geometry(r, n, None)
+    {
         return false;
     }
     match n.kind() {

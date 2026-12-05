@@ -11,7 +11,7 @@ import pytest
 from s4b.check_witnesses import check
 from test_s4b import T
 
-CAMPAIGN=Path(os.environ.get('XREAD_S4B_REPLAY','/private/tmp/xread-s4b/attempt-02'))
+CAMPAIGN=Path(os.environ.get('XREAD_S4B_REPLAY','/private/tmp/xread-s4b/attempt-03'))
 
 
 @pytest.mark.parametrize('fault',['emitter','cover','omit','duplicate','both-missing','whole-owner','intact'])
@@ -26,16 +26,18 @@ def test_retained_selections(tmp_path, monkeypatch, fault):
     (manifest/'controls.json').write_text('{"c/operands@228":["p","present","vm"]}')
     source=b' '*300
     (manifest/'operands.c').write_bytes(source)
-    (manifest/'witness-owners.json').write_text(json.dumps({'c/operands':{
-        'sha256':hashlib.sha256(source).hexdigest(), 'owners':['0..300','12..280']}}))
     rows=[]
     for route in ('Manual','Query'):
         prefix=f'c/operands@228 {route} 0..300'
         selection='[[228,229,"p",1,"update",[228,231],0,1],[220,231,"d[]",1,"decl",[218,232],0,0]]'
         rows += [f'witness {prefix} exact=1 covering=2',f'selection {prefix} {selection}',
-                 f'bundle {prefix} [[228,229,"p",1],[220,231,"d[]",1]]']
+                 f'bundle {prefix} {selection}']
     lines='\n'.join(rows)
     if fault!='whole-owner': lines+='\n'+lines.replace('0..300','12..280')
+    baseline=verifier.selections(lines, 'selection')
+    (manifest/'witness-owners.json').write_text(json.dumps({'c/operands':{
+        'sha256':hashlib.sha256(source).hexdigest(), 'owners':['0..300','12..280'],
+        'base_selections_sha256':verifier.baseline_digest('c/operands', baseline)}}))
     candidate=lines
     selected=rows[1]
     if fault=='emitter': candidate=candidate.replace('"update"','"other"')

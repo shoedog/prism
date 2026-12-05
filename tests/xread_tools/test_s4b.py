@@ -157,10 +157,21 @@ def test_vla_base_carrier_and_executed_write_receipt(tmp_path, monkeypatch):
         lines.extend([
             f'selection {carrier} {route} 0..1455 [[520,528,"int[]",16,"test",[500,530],1,0]]',
             f"witness {carrier} {route} 0..1455 exact=0 covering=1",
+            f'selection {bound} {route} 0..800 [[175,179,"size",7,"test",[175,181],1,0]]',
             f"witness {bound} {route} 0..800 exact=1 covering=1",
         ])
     base = tmp_path / "base-red.txt"
     log = "\n".join([*lines, "0 passed; 2 failed"])
+    frames = {}
+    selected = verifier.selections(log, 'selection')
+    for fixture, owner in [('c/operands', '0..1455'), ('c/vla_bounds', '0..800')]:
+        filename = fixture.split('/')[1] + '.c'
+        source = (T/'s4b'/filename).read_bytes()
+        (tmp_path/'s4b'/filename).write_bytes(source)
+        frames[fixture] = dict(owners=[owner], sha256=hashlib.sha256(source).hexdigest(),
+                               base_selections_sha256=verifier.baseline_digest(fixture, selected))
+    (tmp_path/'s4b/witness-owners.json').write_text(json.dumps(frames))
+    (tmp_path/'s4b/retain-regions.json').write_text('{}')
     base.write_text(log)
     verifier.check(tmp_path)
     # A real target masquerading as the discarded carrier must block the fold.

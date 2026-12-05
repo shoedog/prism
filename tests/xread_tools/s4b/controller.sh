@@ -125,7 +125,7 @@ red)
     redtree="$R/red-base"
     mkdir "$redtree"
     git -C "$B" archive "$revision" | tar -x -C "$redtree"
-    overlay=(src/ast/def_sites/{evaluation_tests,evaluation_type_tests}.rs
+    overlay=(src/ast/def_sites/{evaluation_tests,evaluation_type_tests,evaluation_lookup_tests}.rs
         tests/ast/xread_positions_test.rs tests/ast/xread_s4b_test.rs
         tests/fixtures/dfg_xread/policy.json "$T"/s4b/{additions.json,controls.json,retain-regions.json,policy-witnesses.json,lookup_scope.c,operands.c,operands.cpp,spellings.c,vla_bounds.c})
     shasum -a 256 "${overlay[@]}" > "$R/test-overlay.sha256"
@@ -161,6 +161,7 @@ drivers)
 adapter)
     run cargo test "${testargs[@]}" --lib xread_s4a_context -- --test-threads=1
     run cargo test "${testargs[@]}" --lib xread_s4b_r1_ -- --test-threads=1
+    run cargo test "${testargs[@]}" --lib xread_s4b_r2_ -- --test-threads=1
     run cargo test "${testargs[@]}" --lib xread_s4b_context -- --test-threads=1
     run cargo test "${testargs[@]}" --lib xread_s4b_vla_ -- --test-threads=1
     run cargo test "${testargs[@]}" --test ast xread_s4b -- --nocapture --test-threads=1 > "$R/candidate-witnesses.txt" 2>&1

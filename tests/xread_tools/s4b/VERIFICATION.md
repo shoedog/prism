@@ -1,4 +1,8 @@
-# Prism 818 S4b review-round-one fold
+# Prism #818 S4b verification
+
+The round-two fold on `41c9917ab` uses CPG v198. The full Python selection produced 2,280 passes, 30 skips and five same-sandbox parent failures. All 93 focused tests passed. Intact L2 reproduced 187 fixed with W023/W024 provisional, and both corrupt replays failed their intended obligations. The 168-edge recall check and 34 fixture removals are source-level projections. The controller’s first folded library run passed 4,056 with four missing-origin test failures and 19 ignored. The revised collector-aware projection matches 574/574 route observations. Native verification of the revised overlay and the full pre-merge suite are pending. [Current root verification](../../../VERIFICATION.md) · [Durable report and controller commands](/Users/wesleyjinks/prism-evidence/x-read-818/s4b-reviews/fold-r2/report.md#continuation)
+
+## Historical round-one fold
 
 Scope: slice
 Full suite: pending before merge to main

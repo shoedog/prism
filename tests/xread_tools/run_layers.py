@@ -317,6 +317,10 @@ def l2(args):
             else:
                 # S4a changed this fixture. Check its admitted edge obligations on
                 # the actual S4a base before evaluating any S4b transition.
+                expected_file = rel.name.removesuffix('.edges.jsonl') + '.' + rows.EXT[rel.parts[0]]
+                if any(edge[side].get('file') != expected_file
+                       for edge in base_edges for side in ('from', 'to')):
+                    errors.append([case, 'immediate-base endpoint outside fixture ' + expected_file])
                 for row in prior_rows:
                     if row['lang']+'/'+row['case'] != case:
                         continue
