@@ -13,6 +13,7 @@ use super::*;
 
 mod forms;
 mod limits;
+mod oa_ruling;
 mod order;
 
 const HDR: &str = "from fastapi import APIRouter, FastAPI\n";
