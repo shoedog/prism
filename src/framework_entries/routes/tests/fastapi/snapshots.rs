@@ -128,12 +128,19 @@ impl Snapshots {
 
 pub(super) fn collect_snapshots_limited(files: &Files, work_limit: usize) -> Snapshots {
     let bindings = index_python_view(files, true);
+    collect_bound_snapshots(&bindings, work_limit)
+}
+
+fn collect_bound_snapshots<'a>(
+    bindings: &'a super::super::super::receivers::PythonBindings<'a>,
+    work_limit: usize,
+) -> Snapshots {
     let product::Snapshots {
         facts,
         mounts,
         sequences,
         rejections,
-    } = product::collect(&bindings, work_limit);
+    } = product::collect(bindings, work_limit);
     let import_refusals = bindings
         .import_refusals()
         .into_iter()

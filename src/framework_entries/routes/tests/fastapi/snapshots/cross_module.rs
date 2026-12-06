@@ -11,6 +11,7 @@
 //! `limits` (L16, the constructor gap, controls that stay refused).
 use super::*;
 
+mod coverage;
 mod forms;
 mod limits;
 mod oa_ruling;
