@@ -1440,11 +1440,20 @@ at that point, once per root schedule, then resume the importer. A refused forei
 withholds later snapshots of the affected router at its scheduled position. `module_file` and the
 existing certificate supply the owner for R01/R02/R04/R06, including an initializer that allocates
 the object. File-index presence supplies no activation. For inferred entries, O-A derives the base
-from indexed package initializers or uses the repository root. A competing repository-root owner
+from indexed package initializers or uses the repository root. Replay carries the entry's proved
+base through import lookup and qualification. A namespace directory without `__init__.py` keeps
+that base even when a sibling package has an initializer. A competing repository-root owner
 makes a nested-base resolution ambiguous. O-A admits one certified explicit `from`-import hop
 through a package initializer for the mount child. Refuse uncertain import and capture order,
 including unresolved cycles and guarded imports, while retaining independent facts. Use
 `setup_order_unproven` when the child binding is proved and the snapshot is uncertain.
+
+Under #1059's rule that “an object's escape refuses only that object's own registrations,” a
+certified module-level native application allocation is evidence that its module body runs as an
+entry even if the application escapes. Its own registrations remain refused, every mount with
+that application as parent keeps `ReceiverUnproven`, and replay leaves its sequence unexposed and
+uncompleted. O-A copies zero slots onto an escaped application. Whether to admit such copies
+remains an open owner decision.
 
 Use FastAPI-local ordered slot sequences with references to earlier versions, the contract of
 `mounts::MountEpoch::Snapshot`. The existing `mounts::compose` calls `events::replay` then
@@ -1601,6 +1610,12 @@ handler bindings. A hand pin and a byte-identity control earn only their respect
 Package roots, import order and opaque state can reduce the A/E yield. Measure those losses by
 reason. O-A admits a single certified package-initializer forward for a module-level child.
 Factory and helper activation is deferred.
+
+The original O-A forecast of 61 resolved mounts and about 267 full-path routes was wrong. It
+counted every module-level mount in the forecast as resolvable and ignored where replay could
+start. In the 27-application forced-input census, resolved mounts rose from 1 to 5 (four added in
+full-stack) and copied slots rose from 5 to 27. See §12.10 for the remaining gates.
+
 Ordered snapshots can grow rapidly under repeated includes. The budget and opaque remainder
 protect dispatch proof as well as output size. The rollout funds native module-level declarations
 and literal includes first, with query-scoped enablement only after all internal claims are in
@@ -1796,11 +1811,11 @@ under F1.
 - **Refusal checks (kind ii, beside S1 and S2).** Replay retains the mount and withholds copies
   when the parent receiver is unproved, the prefix is unevaluable (`variable_prefix`), the child
   is the parent or a non-`APIRouter`, or the call shape or options are unsupported (F2). A proved
-  foreign child with unproved history gets `setup_order_unproven`. An admitted call shape with an
-  unknown child identity gets `mount_child_unproven` and preserves the import refusal when one was
-  recorded. Copies also require an unguarded module-body call, valid constructor prefixes and
-  options, a reached child allocation, sufficient order proof (N3), and complete parent and
-  child sequences (F4). A proved nonlocal parent remains mount-only and receives
+  child allocated in another file whose replay has yet to complete gets `setup_order_unproven`.
+  An admitted call shape with an unknown child identity gets `mount_child_unproven` and preserves
+  any recorded import refusal. Copies also require an unguarded module-body call, valid
+  constructor prefixes and options, a reached child allocation, sufficient order proof (N3), and
+  complete parent and child sequences (F4). A proved nonlocal parent remains mount-only and receives
   `setup_order_unproven` when the setup check is reached. An attributable refused mount may
   withhold later captures of its target. Budget exhaustion instead stops the parent with
   `expansion_truncated` and cuts off dependent replay.
@@ -2015,3 +2030,19 @@ call shape.
 slashless continuation and charging (L7, L18, L28), and the remaining unsupported forms and
 native failures. Factory and helper activation, dispatch and internal claims remain deferred.
 Public listing waits on the ledger and the separate publication checkpoint.
+
+**O-A limits for #1056 (not built).**
+
+| Gate | Census mounts |
+|---|---|
+| Factory-only entry | 19 (realworld 8, Douyin 11) |
+| `lifespan=` constructor option behind an escaped application | 31 (workbuddy 24, FileCodeBox 7) |
+| C4 barrier at `import logging` against a same-named file in a namespace directory (`app/core/logging.py` layout) | 36 (Yuxi) |
+| Import cycle | 6 (RVG) |
+| Second source root under `packages/<p>/src` | 43 (tick) |
+| Mounts inside functions (O-B/O-C unfunded) | 584 |
+| Copies onto an escaped application (owner decision open) | In b1 and b2, 80 application-parent sites keep `ReceiverUnproven`. These include the 31 constructor, 6 cycle and 43 second-root sites |
+
+The entry-free certificate is a measured option. Of 149 module-level mounts, 46 pass the child
+screen and five of those have a proved parent. The C4 positive-external certificate is a measured
+option that releases zero census mounts (`b2 - b1 = 0`).
