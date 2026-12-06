@@ -28,15 +28,18 @@ impl<'a> ModuleIndex<'a> {
         let mut bases = BTreeSet::new();
         if fastapi {
             for &path in &paths {
-                let Some(mut package) = path.strip_suffix("/__init__.py") else {
+                let Some(package) = path.strip_suffix("/__init__.py") else {
                     continue;
                 };
-                while let Some((dir, _)) = package.rsplit_once('/') {
-                    if !paths.contains(format!("{dir}/__init__.py").as_str()) {
-                        bases.insert(dir);
-                        break;
-                    }
-                    package = dir;
+                // An initializer below a namespace directory can still belong to an
+                // enclosing package. A gap in the initializer chain is not a new base.
+                let outer_package = package
+                    .match_indices('/')
+                    .map(|(end, _)| &package[..end])
+                    .find(|dir| paths.contains(format!("{dir}/__init__.py").as_str()))
+                    .unwrap_or(package);
+                if let Some((base, _)) = outer_package.rsplit_once('/') {
+                    bases.insert(base);
                 }
             }
         }
@@ -71,7 +74,7 @@ impl<'a> ModuleIndex<'a> {
         }
     }
 
-    fn base(&self, path: &str) -> &str {
+    fn base(&self, path: &str) -> &'a str {
         if let Some((_, base, _)) = self.explicit {
             if base.is_empty()
                 || path
@@ -86,15 +89,6 @@ impl<'a> ModuleIndex<'a> {
             .map(|(end, _)| &path[..end])
             .find_map(|dir| self.bases.get(dir).copied())
             .unwrap_or("")
-    }
-
-    fn qualified_path<'p>(&self, path: &'p str) -> &'p str {
-        let base = self.base(path);
-        if base.is_empty() {
-            path
-        } else {
-            &path[base.len() + 1..]
-        }
     }
 
     fn locate(&self, path: &str) -> ModuleLocation<'a> {
@@ -127,6 +121,14 @@ impl<'a> ModuleIndex<'a> {
     }
 }
 
+fn path_at_base<'p>(path: &'p str, base: &str) -> Option<&'p str> {
+    if base.is_empty() {
+        Some(path)
+    } else {
+        path.strip_prefix(base)?.strip_prefix('/')
+    }
+}
+
 fn module_stem(path: &str) -> Option<&str> {
     let stem = path.strip_suffix(".py")?;
     Some(stem.strip_suffix("/__init__").unwrap_or(stem))
@@ -137,13 +139,29 @@ impl<'a> PythonBindings<'a> {
         self.modules.paths.iter().copied()
     }
 
+    pub(crate) fn module_base(&self, file: &ParsedFile) -> &'a str {
+        self.modules.base(&file.path)
+    }
+
     pub(crate) fn import_module(&self, file: &ParsedFile, node: Node<'_>) -> Option<String> {
-        let module = source_path(file, node);
-        absolute_module(self.modules.qualified_path(&file.path), module)
+        self.import_module_in_base(file, node, self.module_base(file))
+    }
+
+    pub(crate) fn import_module_in_base(
+        &self,
+        file: &ParsedFile,
+        node: Node<'_>,
+        base: &str,
+    ) -> Option<String> {
+        absolute_module(path_at_base(&file.path, base)?, source_path(file, node))
     }
 
     pub(crate) fn qualified_module(&self, file: &ParsedFile) -> Option<String> {
-        Some(module_stem(self.modules.qualified_path(&file.path))?.replace('/', "."))
+        self.qualified_module_in_base(file, self.module_base(file))
+    }
+
+    pub(crate) fn qualified_module_in_base(&self, file: &ParsedFile, base: &str) -> Option<String> {
+        Some(module_stem(path_at_base(&file.path, base)?)?.replace('/', "."))
     }
 
     pub(crate) fn module_location(
@@ -151,9 +169,12 @@ impl<'a> PythonBindings<'a> {
         from: Option<&ParsedFile>,
         module: &str,
     ) -> ModuleLocation<'a> {
+        self.module_location_in_base(module, from.map_or("", |file| self.module_base(file)))
+    }
+
+    pub(crate) fn module_location_in_base(&self, module: &str, base: &str) -> ModuleLocation<'a> {
         use ModuleLocation::*;
         let path = module.replace('.', "/");
-        let base = from.map_or("", |file| self.modules.base(&file.path));
         if base.is_empty() {
             return self.modules.locate(&path);
         }
@@ -177,7 +198,11 @@ impl<'a> PythonBindings<'a> {
         from: Option<&ParsedFile>,
         module: &str,
     ) -> Option<&'a ParsedFile> {
-        let ModuleLocation::File(path) = self.module_location(from, module) else {
+        self.module_file_in_base(module, from.map_or("", |file| self.module_base(file)))
+    }
+
+    pub(crate) fn module_file_in_base(&self, module: &str, base: &str) -> Option<&'a ParsedFile> {
+        let ModuleLocation::File(path) = self.module_location_in_base(module, base) else {
             return None;
         };
         self.files.get(path).copied()
@@ -236,7 +261,7 @@ impl<'a> PythonBindings<'a> {
     }
 
     /// A direct, certified module binding to an app can seed a replay even when its
-    /// constructor options withhold route installation.
+    /// constructor options or escape withhold route installation on that app.
     pub(crate) fn fastapi_entry(&self, file: &'a ParsedFile) -> bool {
         let module = file.tree.root_node();
         if module.has_error()
@@ -264,13 +289,14 @@ impl<'a> PythonBindings<'a> {
 
     fn fastapi_app_binding(&self, file: &'a ParsedFile, name: &str) -> bool {
         let module = file.tree.root_node();
+        // #1059: "an object's escape refuses only that object's own registrations".
+        // The allocation seeds module replay so imports can establish other objects' history.
         self.reaching(file, module, name, module.end_byte()).is_some_and(|node| {
             matches!(self.bound(PythonMember { file, node }, name, &SetupContext::default(), 24),
                 PythonValue::Router(router) if node.kind() == "assignment"
                     && node.child_by_field_name("right").map(ungroup) == Some(router.allocation.node)
                     && router.kind == PythonKind::FastApiApp
-                    && router.identity.file == file.path && router.identity.binding == name
-                    && !self.router_mutated(&router))
+                    && router.identity.file == file.path && router.identity.binding == name)
         })
     }
 }

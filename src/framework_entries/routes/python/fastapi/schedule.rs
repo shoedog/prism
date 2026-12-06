@@ -114,12 +114,13 @@ impl<'a> Plan<'a> {
             active: BTreeSet::new(),
             outcomes: BTreeMap::new(),
             completed: BTreeSet::new(),
+            base: bindings.module_base(file),
             scheduled,
         };
         let mut initial = Outcome::Complete;
         if scheduled {
-            if let Some(name) = bindings.qualified_module(file) {
-                initial = run.load_prefixes(file, &name);
+            if let Some(name) = bindings.qualified_module_in_base(file, run.base) {
+                initial = run.load_prefixes(&name);
             }
         }
         if !run.outcomes.contains_key(file.path.as_str()) {
@@ -141,6 +142,7 @@ struct Schedule<'a, 'p> {
     active: BTreeSet<&'a str>,
     outcomes: BTreeMap<&'a str, Outcome>,
     completed: BTreeSet<&'a str>,
+    base: &'a str,
     scheduled: bool,
 }
 
@@ -236,14 +238,14 @@ impl<'a> Schedule<'a, '_> {
             if !repository {
                 return Uncertain;
             }
-            let Some(module) = self.bindings.import_module(file, from) else {
+            let Some(module) = self.bindings.import_module_in_base(file, from, self.base) else {
                 return Uncertain;
             };
-            let owner = self.bindings.module_file(Some(file), &module);
+            let owner = self.bindings.module_file_in_base(&module, self.base);
             let current_package = owner.is_some_and(|owner| owner.path == file.path)
                 && file.path.ends_with("/__init__.py");
             if !current_package {
-                let outcome = self.load(file, &module);
+                let outcome = self.load(&module);
                 if outcome != Complete {
                     return outcome;
                 }
@@ -269,7 +271,7 @@ impl<'a> Schedule<'a, '_> {
                         Err(()) => return Uncertain,
                     }
                 }
-                let outcome = self.load(file, &format!("{module}.{name}"));
+                let outcome = self.load(&format!("{module}.{name}"));
                 if outcome != Complete {
                     return outcome;
                 }
@@ -289,7 +291,7 @@ impl<'a> Schedule<'a, '_> {
             if !repository {
                 return Uncertain;
             }
-            let outcome = self.load(file, &name);
+            let outcome = self.load(&name);
             if outcome != Complete {
                 return outcome;
             }
@@ -297,9 +299,9 @@ impl<'a> Schedule<'a, '_> {
         Complete
     }
 
-    fn load_prefixes(&mut self, file: &'a ParsedFile, module: &str) -> Outcome {
+    fn load_prefixes(&mut self, module: &str) -> Outcome {
         for (end, _) in module.match_indices('.') {
-            let outcome = self.load_one(file, &module[..end], true);
+            let outcome = self.load_one(&module[..end], true);
             if outcome != Outcome::Complete {
                 return outcome;
             }
@@ -307,27 +309,33 @@ impl<'a> Schedule<'a, '_> {
         Outcome::Complete
     }
 
-    fn load(&mut self, file: &'a ParsedFile, module: &str) -> Outcome {
-        match self.load_prefixes(file, module) {
-            Outcome::Complete => self.load_one(file, module, false),
+    fn load(&mut self, module: &str) -> Outcome {
+        match self.load_prefixes(module) {
+            Outcome::Complete => self.load_one(module, false),
             blocked => blocked,
         }
     }
 
-    fn load_one(&mut self, file: &'a ParsedFile, module: &str, prefix: bool) -> Outcome {
+    fn load_one(&mut self, module: &str, prefix: bool) -> Outcome {
         use ModuleLocation::*;
         use Outcome::*;
         if !self.spend() {
             return Cutoff;
         }
-        match self.bindings.module_location(Some(file), module) {
+        match self.bindings.module_location_in_base(module, self.base) {
             Namespace => Complete,
             File(path) if !prefix || path.ends_with("/__init__.py") => {
                 let Some(&target) = self.bindings.files.get(path) else {
                     return Uncertain;
                 };
+                // Receiver and escape evidence also has to resolve the module from this base.
                 if target.tree.root_node().has_error()
-                    || self.bindings.qualified_module(target).as_deref() != Some(module)
+                    || self.bindings.module_base(target) != self.base
+                    || self
+                        .bindings
+                        .qualified_module_in_base(target, self.base)
+                        .as_deref()
+                        != Some(module)
                 {
                     return Uncertain;
                 }

@@ -578,6 +578,11 @@ impl Replay {
         else {
             return;
         };
+        // Replaying its module can establish other routers' history. An escaped app's
+        // allocation cannot supply an application sequence, even through a foreign write.
+        if kind == PythonKind::FastApiApp && bindings.router_allocation_mutated(file, call) {
+            return;
+        }
         let written = prefix(file, arguments(call).keyword(file, "prefix"));
         if kind == PythonKind::Blueprint
             && matches!(prefix_text(&written), Err(UnsupportedRegistration))
