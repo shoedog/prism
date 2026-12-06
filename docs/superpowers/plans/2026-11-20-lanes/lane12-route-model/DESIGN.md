@@ -1428,23 +1428,32 @@ the result is `/api/mid/v1/items`. A `"/"` leaf retains the final slash. Concate
 including interior double slashes. A nonempty native prefix begins with `/` and has no trailing
 `/`. An empty include prefix with an empty stored child path is a setup rejection. On any proved
 native rejection record `unsupported_registration` at its site and the affected `FailedRoot`,
-and deny served credit on that root. For 2a, a proved native rejection is one of N1 to N4 of §12.8
-C1 (without a barrier), the only failures the replay records as a rejection. Conditions at which
-the replay only stops a sequence or refuses a mount (S1, S2 and the refusal checks) claim no
-native failure, and every other import-time failure is not detected (C1, kind iii). In kind ii, S1 and the S2
-`methods=[]` stop still write the reason NAME `unsupported_registration` while claiming no native
-failure.
+and deny served credit on that root. The staged replay records native rejections only for N1 to N4
+under their respective barrier rules in §12.8. A sequence stop or mount refusal (S1, S2 and the
+refusal checks) withholds proof. Other import-time failures are outside the detected set (C1,
+kind iii). S1 and the S2 `methods=[]` stop use the reason `unsupported_registration`.
 
-2b schedules each evidenced or selected app from its uniquely resolved module, over the direct
-statements relevant to setup and the established source import edges. At a proved import, process
-eligible package initializers and the dependency at that point, once per root schedule, then
-resume the importer. A later registration on an imported router executes at the registration
-statement's position in the importing module. `module_file` and the existing certificate supply
-the owner for R01/R02/R04/R06, including an initializer that allocates the object. File-index
-presence supplies no activation. Terminal forwards and layouts needing additional package roots
-use the ledger. Refuse materially uncertain import/capture order (including unresolved cycles
-and guarded imports) while retaining independently established facts. Use `setup_order_unproven`
-for a known child whose snapshot is uncertain, even when the child binding itself is proved.
+O-A schedules each uniquely resolved module with a certified module-level app binding. The private
+index also accepts an explicit nonfactory entry if it identifies one indexed module and the
+binding is certified. At a proved import, process eligible package initializers and the dependency
+at that point, once per root schedule, then resume the importer. A refused foreign registration
+withholds later snapshots of the affected router at its scheduled position. `module_file` and the
+existing certificate supply the owner for R01/R02/R04/R06, including an initializer that allocates
+the object. File-index presence supplies no activation. For inferred entries, O-A derives the base
+from indexed package initializers or uses the repository root. Replay carries the entry's proved
+base through import lookup and qualification. A namespace directory without `__init__.py` keeps
+that base even when a sibling package has an initializer. A competing repository-root owner
+makes a nested-base resolution ambiguous. O-A admits one certified explicit `from`-import hop
+through a package initializer for the mount child. Refuse uncertain import and capture order,
+including unresolved cycles and guarded imports, while retaining independent facts. Use
+`setup_order_unproven` when the child binding is proved and the snapshot is uncertain.
+
+Under #1059's rule that “an object's escape refuses only that object's own registrations,” a
+certified module-level native application allocation is evidence that its module body runs as an
+entry even if the application escapes. Its own registrations remain refused, every mount with
+that application as parent keeps `ReceiverUnproven`, and replay leaves its sequence unexposed and
+uncompleted. O-A copies zero slots onto an escaped application. Whether to admit such copies
+remains an open owner decision.
 
 Use FastAPI-local ordered slot sequences with references to earlier versions, the contract of
 `mounts::MountEpoch::Snapshot`. The existing `mounts::compose` calls `events::replay` then
@@ -1599,7 +1608,14 @@ Run the full suite before merging to main. Require zero false full paths, roots,
 handler bindings. A hand pin and a byte-identity control earn only their respective credit.
 
 Package roots, import order and opaque state can reduce the A/E yield. Measure those losses by
-reason. Forwarding and arbitrary setup execution stay outside the slice budget.
+reason. O-A admits a single certified package-initializer forward for a module-level child.
+Factory and helper activation is deferred.
+
+The original O-A forecast of 61 resolved mounts and about 267 full-path routes was wrong. It
+counted every module-level mount in the forecast as resolvable and ignored where replay could
+start. In the 27-application forced-input census, resolved mounts rose from 1 to 5 (four added in
+full-stack) and copied slots rose from 5 to 27. See §12.10 for the remaining gates.
+
 Ordered snapshots can grow rapidly under repeated includes. The budget and opaque remainder
 protect dispatch proof as well as output size. The rollout funds native module-level declarations
 and literal includes first, with query-scoped enablement only after all internal claims are in
@@ -1674,12 +1690,11 @@ The initial 2a census covered 27 applications, 1,365 registrations on 170 router
 (RESULT and FIX-LIST §§2–6, 11). In AFTER3, 163 of 171 routers have a sequence without a stop,
 including a router whose mount was refused. Mount outcomes are counted separately.
 
-#### Input contract of the 2a replay
+#### Input contract of the staged replay
 
-- **C1.** 2a replays an application that starts: each replayed module body is assumed to run to
-  completion at import, in source order, except where one of N1 to N4 below ends the replay. Where
-  12.2 and 12.3 say "proved native rejection", for 2a they mean N1 to N4 without a barrier. The
-  replay meets three kinds of condition, and they must not be conflated:
+- **C1.** Replay assumes an application that starts and module bodies that run to completion in
+  source order. Where §§12.2–12.3 say "proved native rejection", they mean N1 to N4 under their
+  respective barrier rules. The replay distinguishes three conditions:
   (i) failures it RECORDS as a rejection: N1 to N4, each with its barrier rule;
   (ii) conditions at which it only STOPS one router's sequence or REFUSES a mount, without
   claiming a native failure: S1, S2 and the refusal checks listed after S2 (the module's replay
@@ -1690,33 +1705,35 @@ including a router whose mount was refused. Mount outcomes are counted separatel
   when the failure is in the validated range, but the module does not end and no rejection is
   recorded); `add_api_route(..., methods=[])` under the default id generator (S2 stops that router,
   no rejection); `Depends` of a non-callable literal (not detected); a literal non-dict `responses`
-  entry on a reached construction (S2: a router stop, not a module end, no rejection). Issue #1056
-  also lists three bounds that are not import-time failures (L28 to L30): copy-budget order with
-  a slashless sibling; the validation pass of a copy, which is not charged to the work bound; an
-  unparsed in-repository file, which counts as external for the barrier rule (F1).
-  The copy, visit and byte budgets are shared across the files of a repository, so a tail the
-  replay skips in one file leaves budget for a later file (row L32 of issue #1056; constructed with
-  a copy budget of 1; the copy limit is 65,536 and the census spends 5 copies).
+  entry on a reached construction (S2: a router stop, not a module end, no rejection). Slashless
+  copy ordering remains a limit (L7, L18, L28). O-A charges validation visits and bytes (L10, L29)
+  and treats indexed unparsed repository modules as import barriers (L30, F1).
+  Each entry has fresh copy, visit, copy-byte and validation-byte budgets, spent in scheduled order
+  across its modules (L32). A separate traversal allowance is shared across scheduled entries and
+  import depth is bounded. A copy or work-budget cutoff withholds the dependent replay tail.
 - **C2.** 2a treats values reached through names, dotted paths or `*`/`**` splats as built-in data, so
   application-defined attribute access or operator, mapping or iteration protocols that register
   routes are out of model under `Exact`, like runtime mutation. This includes `__or__` or
   `__class_getitem__` defined by an application metaclass with a side effect that registers routes.
-- **C3.** `fastapi` names the installed library unless the repository root holds its own `fastapi`
-  module, and import roots below the repository root belong to 2b's root schedule.
-- **C4.** A module with no file in the repository does not import application names.
+- **C3.** Native `fastapi` proof requires the name to be absent at the repository root and at the
+  importing file's applicable base. An indexed module, package, namespace or ambiguity at either
+  location blocks that proof.
+- **C4.** Replay treats an absolute import as external when its first component is ASCII and has
+  no matching file stem or directory component in the indexed Python paths. This assumes the
+  external module does not import application names.
 - **C5.** A sequence lists API route and API WebSocket slots and omits `Mount` and `Host` entries
-  (`routes=` constructor seeds stop admission), ignores `app.mount(...)`, `.routes.append(...)` and
-  direct writes through `.router.routes`, and stops at a legacy `route` decorator, `add_route(...)`
-  or `add_websocket_route(...)` on a proved local receiver.
-- **C6.** 2a decides order within one module and leaves cross-module mount history to be keyed by
-  2b's root schedule, since file traversal can see a refused mount before an include that executes
-  earlier and thereby contaminate the version captured by that include.
+  (`routes=` constructor seeds stop admission), and stops at a legacy `route` decorator,
+  `add_route(...)` or `add_websocket_route(...)` on a proved local receiver. `app.mount(...)` is
+  outside slot replay. Traced route-list writes such as `.routes.append(...)` can withhold
+  snapshots under F1 and F4.
+- **C6.** O-A keeps versions and refusals per entry in scheduled module execution order. A refused
+  write affects later captures of its target and leaves earlier versions intact. Files outside the
+  entry replays retain standalone 2a evidence.
 
-**Failures and refusals of the 2a replay (C1).** N1 to N4 ENDS the module's replay. S1, S2 and the
+**Failures and refusals of the staged replay (C1).** N1 to N4 can END the module's replay. S1, S2 and the
 refusal checks STOP one router's sequence or REFUSE one mount. When the replay ends, no receiver of
-that module gets a slot or copy from that statement on, and no later N1, N3 or N4 check runs. (N2 is
-the exception in time, not in effect: its prepass over the module's constructors runs before any
-include is replayed, and its cutoff applies to the statements after the constructor.) Later mounts
+that module gets a slot or copy from that statement on, and no later N1 to N4 check runs. A cutoff
+in an imported module also ends dependent replay in waiting importers. Later mounts
 and registration facts are still recorded, with no copies, and no stop is written on the other
 receivers' sequences. A failure either RECORDS a rejection
 (`unsupported_registration` at its site, plus the `FailedRoot` named below, or the site alone) or
@@ -1731,15 +1748,15 @@ under F1.
   parent, with a positional first argument and a `router=` keyword (`include_router(r, router=r)`),
   and no earlier failure in the module. It always ENDS the replay. It RECORDS at the include, with
   the parent as `FailedRoot` when it is a `FastAPI` app (the site alone for an `APIRouter` parent),
-  when no barrier lies between the parent's allocation and the include. With such a barrier it
-  WITHHOLDS: the parent's sequence stops with `setup_order_unproven` (only when it has no stop
-  already) and no rejection is recorded.
-- **N2. Invalid constructor prefix.** Found by a prepass over the module's constructors, before any
-  include is replayed: the first module-level statement `name = APIRouter(...)` in source order (a
-  direct assignment to a name, callee proved `APIRouter`) whose `prefix=` is a string constant the
-  decoder can decode (`"b" + "ad"` included), nonempty, and lacks a leading `/` or has a trailing
-  `/`, whatever its other arguments: without a barrier N2 records the rejection beside options that
-  are not inert, a positional argument or a splat. A prefix the decoder cannot decode (a `\N{...}`
+  when no unresolved import barrier lies between the parent's allocation and the include and no
+  import-tracked write affects the parent or a plausible target of either child argument (F5).
+  With such a barrier or write, withhold the rejection and stop the parent's sequence with
+  `setup_order_unproven` if it has no earlier stop.
+- **N2. Invalid constructor prefix.** Checked at a reached module-level allocation in source
+  order (`name = APIRouter(...)`, a direct assignment to a name with callee proved `APIRouter`).
+  The rejected `prefix=` is a decodable, nonempty string constant (`"b" + "ad"` included) that
+  lacks a leading `/` or has a trailing `/`. N2 applies even with non-inert options, a positional
+  argument or a splat. A prefix the decoder cannot decode (a `\N{...}`
   escape, a variable, any non-constant) is not checked: no N2 cutoff, and the constructor's prefix
   check yields `variable_prefix`. N2 ENDS the replay at that statement. It RECORDS at the
   constructor only when no barrier precedes the constructor anywhere in its module. The
@@ -1747,21 +1764,22 @@ under F1.
   `FastAPI` app allocated before the constructor, has no refusal reason and names this router as its
   child; if there is none, the rejection is site-only. With a preceding barrier it WITHHOLDS (the
   replay still ends, no record, no root).
-- **N3. Invalid include prefix.** An otherwise copyable include (unguarded, proved local parent, a
-  distinct local `APIRouter` child of the same module, admitted keywords, both constructors passing
-  their prefix and option checks, no earlier failure) whose `prefix=` is a decodable string constant,
-  nonempty, lacking a leading `/` or with a trailing `/`. An undecodable include prefix gets
+- **N3. Invalid include prefix.** An otherwise copyable include (unguarded, proved local parent,
+  distinct certified `APIRouter` child with a reached allocation, admitted keywords, both
+  constructors passing their prefix and option checks, no earlier cutoff) whose `prefix=` is a
+  decodable, nonempty string constant lacking a leading `/` or with a trailing `/`. An undecodable include prefix gets
   `variable_prefix`, the mount is refused and no N3 rejection is recorded. N3 ENDS the replay and
   RECORDS at the include, with the parent as `FailedRoot` when it is an app. It is checked after
   the constructors' checks and before either sequence's stop, so it records when either sequence has
-  a stop too. N3 rejects before a version or a mount reason is written. A barrier between EITHER
-  allocation (parent or child) and the include refuses the mount with `setup_order_unproven` before
-  the check: nothing is recorded, the replay does not end, the otherwise eligible include is indexed
-  as a refused mount (F4) and the replay continues.
+  a stop too. N3 rejects before a version or a mount reason is written. A foreign child must come
+  from a completed scheduled module and the importer must be free of unresolved import barriers.
+  For a local child, an unresolved import barrier after either allocation likewise refuses the
+  mount with `setup_order_unproven` before the check. These refusals leave replay running and are
+  indexed for F4.
 - **N4. Empty include prefix with an empty stored child path.** An otherwise copyable include as in
-  N3, with `prefix=` absent or `""`, stop-free parent and child sequences, no refused mount into the
-  child (F4), enough remaining visit budget to scan the child's slots (otherwise the include
-  stops the parent with `expansion_truncated` and the empty path goes unchecked), and a child slot
+  N3, with `prefix=` absent or `""`, stop-free parent and child sequences, no refused write into the
+  child (F4), enough remaining visit budget to scan the child's slots (exhaustion cuts the replay
+  off with `expansion_truncated` on the parent), and a child slot
   whose stored path is `""`. It ENDS the replay and RECORDS as N3 (with the app as `FailedRoot` when the parent is an app). Unlike
   N3 it has captured the child's version by then and adds a `registration` mount reason, so the
   mount counts as refused. A barrier acts as in N3.
@@ -1770,11 +1788,11 @@ under F1.
   child slots that fit the remaining copy and byte budgets. If one of those fails, the include
   pushes zero copies, its mount is refused with `unsupported_registration` and the PARENT's
   sequence STOPS at the include (the first stop only). It WITHHOLDS: no rejection, and the module's
-  replay goes on for every other receiver. The validation and the copy loop use the same budget
-  test, so the validated slots are exactly the copied slots; the remainder is truncated without
-  being validated (`expansion_truncated`, a parent stop). A copy that fails
-  natively is therefore a parent stop under S1 when it lies in the validated range; its
-  module-ending effect and a rejection record are not implemented (L17, L24).
+  replay goes on for every other receiver. When validation succeeds, copy the validated prefix.
+  A copy or byte limit truncates the remainder with `expansion_truncated` and cuts off dependent
+  replay. Validation-work exhaustion cuts off replay before any copies from that include. For a
+  native copy failure in the validated range, S1 withholds the mount. The native module cutoff and
+  rejection record remain gated (L17, L24).
 - **S2. Registration-level failures.** A registration on a proved local receiver STOPS that
   receiver's sequence and WITHHOLDS, and the module's replay goes on. Only the first stop on an
   eligible local sequence is written. The stop is written when its arguments do not bind the pinned
@@ -1790,33 +1808,31 @@ under F1.
   `version`, which the constructor check refuses whatever `openapi_url` is; natively it raises only
   with a truthy `openapi_url`). A barrier between the receiver's allocation and the registration
   stops it with `setup_order_unproven` instead.
-- **Refusal checks (kind ii, beside S1 and S2).** An `include_router` that reaches the replay on a
-  receiver whose value is a router, an attributed receiver or a formal is REFUSED, with the reason on the mount, no copies, no stop on
-  either sequence, and the replay going on, when: the parent receiver is unproven; the prefix is not
-  evaluable (`variable_prefix`); the child is not an `APIRouter` or is the parent itself; the child
-  is allocated in another file (`setup_order_unproven`); the call shape or an option is unsupported
-  (F2); the child is missing or unproved (`mount_child_unproven`, for example `app.include_router()`);
-  a barrier lies between either allocation and the include; the include is guarded, inside a
-  function or class, or under a loop; the parent's or the child's constructor fails its prefix or
-  option check; the parent's or the child's sequence has a stop, or a refused mount into the child
-  exists (F4, zero copies, both sequences untouched). A parent that is a proved router but not a
-  local one (allocated elsewhere or reached through an attribute) gets a mount with no copy, because
-  the copy needs a local parent, and a reason only if another refusal check applies: an earlier
-  barrier import counts, measured from the start of the file (so a parent imported from the
-  repository normally gets `setup_order_unproven`), and a child that is not local gets
-  `mount_child_unproven`. Exhausting the copy, byte or visit budget is a
-  separate stop, `expansion_truncated`, of the parent's sequence.
+- **Refusal checks (kind ii, beside S1 and S2).** Replay retains the mount and withholds copies
+  when the parent receiver is unproved, the prefix is unevaluable (`variable_prefix`), the child
+  is the parent or a non-`APIRouter`, or the call shape or options are unsupported (F2). A proved
+  child allocated in another file whose replay has yet to complete gets `setup_order_unproven`.
+  An admitted call shape with an unknown child identity gets `mount_child_unproven` and preserves
+  any recorded import refusal. Copies also require an unguarded module-body call, valid
+  constructor prefixes and options, a reached child allocation, sufficient order proof (N3), and
+  complete parent and child sequences (F4). A proved nonlocal parent remains mount-only and receives
+  `setup_order_unproven` when the setup check is reached. An attributable refused mount may
+  withhold later captures of its target. Budget exhaustion instead stops the parent with
+  `expansion_truncated` and cuts off dependent replay.
 
-**Imports that can affect a site (F1).** An import outside a dormant function or lambda body is a
-barrier, including under a module-level `for`, `while`, `class` or `match`. An import is exempt when
-(a) it precedes the allocation in question, or (b) it is absolute and every named module has an ASCII
-first segment `X` with no file `X.py` and no directory `X` at any depth of the repository's file index,
-under C4. A barrier between the receiver's or child's allocation and the registration or include
-gives `setup_order_unproven`. A constructor rejection (N2)
-requires that no barrier import precede the constructor in its module; with one, the replay still
-ends there and nothing is recorded. The old census rule stopped
-170 of 170 routers by this barrier. Of 733 mounts, 9 have an import before the allocation. The
-remaining in-repo barrier covers 11 registrations on 1 router.
+**Imports that can affect a site (F1).** A C4 external is transparent. A repository import is
+transparent for a router only after replay of the body and its dependencies accounts for its writes.
+O-A stops the affected router at the import with `setup_order_unproven` on a foreign write and
+retains barriers for imports it cannot replay. The same check applies to N1. N2 ends replay without
+recording a rejection when any barrier precedes the constructor in its module.
+
+An unresolved repository import withholds dependent order, including a path listed in the Python
+inventory with no parsed module or with a syntax-error tree. Replay follows direct module-body
+repository imports. Repository imports under guards, loops or class bodies can be barriers.
+Imports inside functions and lambdas do not enter the module schedule.
+
+The old census rule stopped 170 of 170 routers by this barrier. Of 733 mounts, 9 have an import
+before the allocation. The remaining in-repo barrier covers 11 registrations on 1 router.
 
 **Non-installing keywords (F2).** The per-callable metadata allowlists are selected subsets of the
 native signatures and cover registrations, constructors (including `FastAPI(...)`) and includes.
@@ -1870,30 +1886,32 @@ each parameter name to occur once. Starlette treats unmatched braces as literal 
 replay stops. An unknown converter or a repeated name also stops admission.
 Census: 572 registrations on 60 routers; 19 `{x:session}` parameters (1 application) stay refused.
 
-**Incomplete versions (F4).** As replay advances, index refused mounts by the receiving router's
-proved or attributed identity, so an include can look up its child directly. If the child's sequence
-has a stop, the captured version retains its reason. If the index shows a refused mount into a
-child whose sequence has no stop, the version carries `setup_order_unproven`. In either case the
-include records `setup_order_unproven` with zero copies and leaves both sequences as they were.
+**Incomplete versions (F4).** As replay advances, index attributable refused writes, including
+refused mounts, by the affected router. If the child's sequence has a stop, the captured version
+retains its reason. If the index shows a refused write into a child whose sequence has no stop,
+the version carries `setup_order_unproven`. In either case the include records
+`setup_order_unproven` with zero copies.
 
 **Duplicate child argument (F5).** An unguarded module-body `include_router` on a proved local
 parent with no earlier failure, an explicit positional first argument and a `router=` keyword
 (`include_router(r, router=r)`; the keyword's value does not matter) raises `TypeError` at binding.
 The module's replay ends there in every case (N1). Record `unsupported_registration` at the include,
-and `FailedRoot` for an app parent, only when no barrier import lies between the parent's
-allocation and the include. With such a barrier, stop the parent's sequence with
-`setup_order_unproven` and record no rejection. Census incidence is 0.
+and `FailedRoot` for an app parent, under N1's barrier rule. The rejection is withheld when an
+unresolved import barrier follows the parent's allocation or an import-tracked write affects the
+parent or a plausible target of either child argument. This includes writes pending in the
+current import. In that case the parent's first stop is `setup_order_unproven` if it had no
+earlier stop. Census incidence is 0.
 
-**Copies.** Validate every composed child path before pushing any copy, including the leading `/`
-required for an app (S1). If any path fails, refuse the mount, push zero copies and stop the
-parent's sequence at that include; later parent slots are ineligible. This is a stop on the parent
-only: no rejection is recorded and the replay of the module's other receivers goes on. A native
-failure of a copy (for example an app path without its leading `/`, or a composed path that repeats
-a parameter name) is therefore a parent stop under S1 when it lies within the validated range;
-what is outside the implemented behaviour is its module-ending effect and a rejection record (L17,
-L24). Validation covers only the leading slots that fit the remaining copy and byte budgets: a
-failure in that range gives zero copies, a parent stop and no rejection; the validated slots are
-exactly the copied slots, and the remainder is truncated without being validated. It is not charged to the work bound (L29).
+**Copies.** Before appending copies, validate the composed paths for the leading slots that fit the
+remaining copy and byte budgets, including the leading `/` required for an app (S1). A failed path
+check in that range refuses the mount, appends zero copies and stops only the parent. Partial
+installation before a failing copy, a rejection record and the native module cutoff remain gated
+(L17, L24). Charge the empty-prefix preflight for the child's full slot count, each slot visited
+by the validation loop, and the bytes of each path validated, including work on a refused copy
+(L10, L29). The first slot beyond the copy or byte budget costs a visit and receives no path
+validation. Copy or byte truncation appends the validated prefix and cuts off dependent replay.
+Validation-visit or validation-byte exhaustion cuts off dependent replay before any copies from
+that include.
 
 ### 12.9 Amendment of 2026-12-05 (receiver escape scoped to the object, option A')
 
@@ -1928,8 +1946,9 @@ activation, view metadata, config and converter checks still apply.
 | Another result of the same factory when the qualifying census count is zero | Yes, under the same construction-site key | Same. Record zero qualifying factories and retain the shared-site limitation |
 
 Remove the component-wide route-API belt, the blanket child escape at an opaque mount and the
-transitive taint walk from refused parents through their mounts. Keep the resolved-owner writes,
-converter belt and file reach. Apply the child exemption by position on well-formed
+transitive taint walk from refused parents through their mounts. Keep the converter belt and file
+reach. FastAPI bindings and escape indexing use the same module-base resolution, with resolved
+escape effects keyed to the affected allocation. Apply the child exemption by position on well-formed
 `P.register_blueprint(child)` and `P.include_router(child)` calls, including on an unproved `P`.
 Only the mountable child in the designated positional or keyword slot receives the exemption.
 Preserve the existing argument-shape, unpacking and FastAPI statement checks. A competing child
@@ -1997,3 +2016,33 @@ Compare all 27 census applications by source site. Check retention, enumerate ea
 with its certified receiver and removed mechanism, and compare grades, callbacks and the
 independent source fields. The Flask byte-comparison baseline throughout §12 is the public
 listing with this amendment applied. FastAPI remains staged through 2b.
+
+### 12.10 Amendment (FastAPI checkpoint 2b, O-A)
+
+O-A stages entry-local import replay, module-level FastAPI registrations and literal router
+snapshots, including certified foreign children. `routes()` remains Flask-only. Replay assumes
+an application that starts. N1 to N4 in §12.8 are the closed list of detected native rejections,
+subject to their proof and barrier rules. A proved foreign child with unproved history gets
+`setup_order_unproven`. An unproved child identity gets `mount_child_unproven` on an admitted
+call shape.
+
+#1056 retains the gates for partial installation and a native failure certificate (L17, L24),
+slashless continuation and charging (L7, L18, L28), and the remaining unsupported forms and
+native failures. Factory and helper activation, dispatch and internal claims remain deferred.
+Public listing waits on the ledger and the separate publication checkpoint.
+
+**O-A limits for #1056 (not built).**
+
+| Gate | Census mounts |
+|---|---|
+| Factory-only entry | 19 (realworld 8, Douyin 11) |
+| `lifespan=` constructor option behind an escaped application | 31 (workbuddy 24, FileCodeBox 7) |
+| C4 barrier at `import logging` against a same-named file in a namespace directory (`app/core/logging.py` layout) | 36 (Yuxi) |
+| Import cycle | 6 (RVG) |
+| Second source root under `packages/<p>/src` | 43 (tick) |
+| Mounts inside functions (O-B/O-C unfunded) | 584 |
+| Copies onto an escaped application (owner decision open) | In b1 and b2, 80 application-parent sites keep `ReceiverUnproven`. These include the 31 constructor, 6 cycle and 43 second-root sites |
+
+The entry-free certificate is a measured option. Of 149 module-level mounts, 46 pass the child
+screen and five of those have a proved parent. The C4 positive-external certificate is a measured
+option that releases zero census mounts (`b2 - b1 = 0`).

@@ -89,7 +89,7 @@ fn external_import_between_allocation_and_site_is_transparent() {
 
 #[test]
 fn in_repo_import_between_allocation_and_site_still_stops() {
-    // K1: the imported body may hold static setup on the router (2b schedules it).
+    // K1: only an import whose body is not replayed stays a barrier (see F1 amended below).
     let cases: [(&str, &str, Vec<(&str, &str)>); 3] = [
         (
             "sibling module",
@@ -115,22 +115,37 @@ fn in_repo_import_between_allocation_and_site_still_stops() {
         extra.push(("app.py", source.as_str()));
         let snap = collect_snapshots(&parsed(&extra));
         let router = owner(&extra, "app.py", "router", "APIRouter()", 0);
-        assert_eq!(
-            paths(&snap, &router),
-            Vec::<String>::new(),
-            "{label}: no slot"
-        );
-        assert_eq!(
-            stop_reasons(&snap),
-            strs(&["setup_order_unproven"]),
-            "{label}: one setup-order stop"
-        );
+        // DESIGN 12.8 F1 (amended): a replayed in-repo import that writes nothing on the router is
+        // transparent; only the unresolved import (backend/app/models.py) stays a barrier.
+        if label.starts_with("package root") {
+            assert_eq!(
+                paths(&snap, &router),
+                Vec::<String>::new(),
+                "{label}: no slot"
+            );
+            assert_eq!(
+                stop_reasons(&snap),
+                strs(&["setup_order_unproven"]),
+                "{label}: one setup-order stop"
+            );
+        } else {
+            assert_eq!(
+                paths(&snap, &router),
+                strs(&["/items"]),
+                "{label}: slot kept"
+            );
+            assert_eq!(
+                stop_reasons(&snap),
+                Vec::<String>::new(),
+                "{label}: no stop"
+            );
+        }
     }
 }
 
 #[test]
-fn in_repo_import_after_the_allocation_only_blocks_later_sites() {
-    // Control: the registration before the import keeps its slot (K1 is positional).
+fn in_repo_import_after_the_allocation_keeps_both_sites() {
+    // The registrations before and after the transparent import both keep their slots.
     let source = format!(
         "{HDR}{APP_NEW}router = APIRouter()\n@router.get(\"/before\")\ndef h(): pass\n\
          from core.models import User\n@router.get(\"/after\")\ndef g(): pass\n"
@@ -142,8 +157,9 @@ fn in_repo_import_after_the_allocation_only_blocks_later_sites() {
     ];
     let snap = collect_snapshots(&parsed(&sources));
     let router = owner(&sources, "app.py", "router", "APIRouter()", 0);
-    assert_eq!(paths(&snap, &router), strs(&["/before"]));
-    assert_eq!(stop_reasons(&snap), strs(&["setup_order_unproven"]));
+    // DESIGN 12.8 F1 (amended): a replayed in-repo import that writes nothing on the router is transparent.
+    assert_eq!(paths(&snap, &router), strs(&["/before", "/after"]));
+    assert_eq!(stop_reasons(&snap), Vec::<String>::new());
 }
 
 #[test]
@@ -169,8 +185,8 @@ fn external_import_before_a_constructor_rejection_does_not_hide_it() {
 }
 
 #[test]
-fn in_repo_import_before_a_constructor_still_hides_the_rejection() {
-    // K1 for rejections: an earlier in-repo import could raise or abort first.
+fn in_repo_import_before_a_constructor_no_longer_hides_the_rejection() {
+    // DESIGN 12.8 F1 (amended): a replayed in-repo import that writes nothing on the router is transparent.
     let source = format!(
         "from core.models import User\n{}",
         ES2_12.replace("prefix=\"/feed\"", "prefix=\"/feed/\"")
@@ -181,7 +197,12 @@ fn in_repo_import_before_a_constructor_still_hides_the_rejection() {
         ("app.py", source.as_str()),
     ];
     let snap = collect_snapshots(&parsed(&sources));
-    assert_eq!(snap.rejections.len(), 0, "{:?}", snap.rejections);
+    assert_eq!(snap.rejections.len(), 1, "{:?}", snap.rejections);
+    assert_eq!(
+        snap.rejections[0].site,
+        site_of(&sources, "app.py", ("APIRouter(prefix=\"/feed/\")", 0)),
+        "rejection points at the constructor"
+    );
 }
 
 // ---- F3: path parameters ------------------------------------------------------------------------
@@ -443,9 +464,9 @@ fn unguarded_child_mount_keeps_a_complete_version() {
 }
 
 #[test]
-fn cross_module_child_stays_mount_only_and_the_parent_version_incomplete() {
-    // K6: full-stack api/main.py shape. The child lives in another module (import order is 2b);
-    // the parent that includes it and is itself included never reads complete.
+fn cross_module_child_is_copied_and_the_parent_version_complete() {
+    // K6: full-stack api/main.py shape. DESIGN 12.8 F1 (amended): a replayed in-repo import that
+    // writes nothing on the router is transparent, so the child is copied through both parents.
     let child = "from fastapi import APIRouter\nrouter = APIRouter()\n\n@router.get(\"/x\")\ndef x(): pass\n";
     let source = format!(
         "from routes.private import router as private_router\n{HDR}{APP_NEW}\
@@ -460,17 +481,19 @@ fn cross_module_child_stays_mount_only_and_the_parent_version_incomplete() {
     let snap = collect_snapshots(&parsed(&sources));
     assert_eq!(snap.mounts.len(), 2);
     assert!(
-        !snap.mounts[0].reasons.is_empty(),
-        "cross-module child mount is refused"
+        snap.mounts[0].reasons.is_empty(),
+        "cross-module child mount is admitted: {:?}",
+        snap.mounts[0].reasons
     );
-    assert_eq!(
-        snap.mounts[0].version.as_ref().is_some_and(|v| v.complete),
-        false
-    );
-    assert_eq!(snap.copies().len(), 0, "no copies of an unproven child");
+    assert!(snap.mounts[0].version.as_ref().is_some_and(|v| v.complete));
+    assert_eq!(snap.copies().len(), 2, "one copy per parent");
+    assert_eq!(paths(&snap, &app_of(&sources)), strs(&["/v1/x"]));
     assert!(
-        snap.mounts[1].version.as_ref().is_none_or(|v| !v.complete),
-        "outer version incomplete: {:?}",
+        snap.mounts[1]
+            .version
+            .as_ref()
+            .is_some_and(|v| v.complete && v.len == 1),
+        "outer version complete: {:?}",
         snap.mounts[1].version
     );
 }

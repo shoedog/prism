@@ -452,11 +452,16 @@ impl<'a> PythonBindings<'a> {
     }
 
     pub(super) fn router_mutated(&self, router: &PythonRouter<'a>) -> bool {
+        self.router_allocation_mutated(router.allocation.file, router.allocation.node)
+    }
+
+    pub(crate) fn router_allocation_mutated(&self, file: &ParsedFile, call: Node<'_>) -> bool {
+        let allocation = (file.path.as_str(), call.start_byte());
         !self.attributing.get()
             && self
                 .mutations
                 .as_ref()
-                .is_some_and(|writes| writes.routers.contains(&allocation(router)))
+                .is_some_and(|writes| writes.routers.contains(&allocation))
     }
 
     pub(super) fn checked_router(&self, value: PythonValue<'a>) -> PythonValue<'a> {
@@ -484,6 +489,24 @@ impl<'a> PythonBindings<'a> {
             writes
                 .replaced_configs
                 .contains(&(identity.file.as_str(), identity.construction_byte))
+        })
+    }
+}
+
+impl<'a> PythonBindings<'a> {
+    /// The candidate walk is attribution only. Include every plausible target of a refused
+    /// write, while leaving the ordinary receiver certificate unchanged.
+    pub(crate) fn fastapi_write_targets(
+        &self,
+        file: &'a ParsedFile,
+        object: Node<'a>,
+    ) -> impl Iterator<Item = super::RouterId> + use<'a> {
+        let held = self.attributing.replace(true);
+        let values = values::mutation_candidates(self, file, object, true);
+        self.attributing.set(held);
+        values.into_iter().filter_map(|value| match value {
+            PythonValue::Router(router) => Some(router.identity),
+            _ => None,
         })
     }
 }
