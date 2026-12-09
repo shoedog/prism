@@ -125,6 +125,10 @@ struct TriggerCase {
     evidence: &'static str,
     /// Whether the staged replay gave the affected app slots to withhold.
     withheld: bool,
+    /// Whether the trigger is a refused write into the application, so that the direct
+    /// registration after it (`/b`) takes the `setup_order_unproven` stop and has no slot
+    /// (the merged fold of #1064, which moved this pin).
+    stops_after: bool,
 }
 
 /// An application `app` with `/a` before and `/b` after the trigger, an untouched `other`
@@ -152,6 +156,7 @@ fn trigger_cases() -> Vec<TriggerCase> {
                 "registry.include_router(mystery)\n",
             ),
             withheld: true,
+            stops_after: true,
         },
         TriggerCase {
             kind: Trigger::RouteObject,
@@ -163,6 +168,7 @@ fn trigger_cases() -> Vec<TriggerCase> {
                 "decoy = StarRoute(\"/z\", ep)\nunused = [StarRoute(\"/y\", ep)]\n",
             ),
             withheld: false,
+            stops_after: false,
         },
         TriggerCase {
             kind: Trigger::RouteClass,
@@ -174,6 +180,7 @@ fn trigger_cases() -> Vec<TriggerCase> {
                 "registry.router.route_class = object\n",
             ),
             withheld: true,
+            stops_after: false,
         },
         TriggerCase {
             kind: Trigger::RouteListWrite,
@@ -185,6 +192,7 @@ fn trigger_cases() -> Vec<TriggerCase> {
                 "registry.routes.append(object())\nregistry.router.routes.append(object())\n",
             ),
             withheld: true,
+            stops_after: true,
         },
     ]
 }
@@ -241,12 +249,18 @@ fn check_trigger(case: &TriggerCase) {
             "{at}: no exposure through the affected application survives: {:?}",
             record.retained
         );
-        if case.withheld {
+        let has_slot = !(case.stops_after && text.contains("/b"));
+        if case.withheld && has_slot {
             let withheld = owned_by(&record.withheld, &app);
             assert_eq!(withheld.len(), 1, "{at}: the app exposure is withheld");
             assert_eq!(
                 withheld[0].withheld_reason,
                 Some(Reason::UnsupportedRegistration)
+            );
+        } else if !has_slot {
+            assert!(
+                owned_by(&record.withheld, &app).is_empty(),
+                "{at}: stopped by setup_order_unproven, no slot to withhold"
             );
         }
     }
@@ -259,7 +273,11 @@ fn check_trigger(case: &TriggerCase) {
     );
     assert!(record.withheld.is_empty());
     assert_dispatch_unknown(&label, &record.retained[0]);
-    let withheld = if case.withheld { 2 } else { 0 };
+    let withheld = match (case.withheld, case.stops_after) {
+        (false, _) => 0,
+        (true, false) => 2,
+        (true, true) => 1,
+    };
     assert_eq!(
         (
             p.counts.public,
