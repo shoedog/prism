@@ -15,6 +15,7 @@ use crate::{ast::ParsedFile, languages::Language};
 mod binding;
 mod debug;
 mod matrix;
+mod public;
 mod publication;
 mod receiver_escape;
 mod registration;

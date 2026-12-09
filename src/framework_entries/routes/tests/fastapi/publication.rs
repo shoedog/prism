@@ -1404,3 +1404,33 @@ fn budget_cutoff_reports_withheld_tail() {
         reason: Reason::ExpansionTruncated
     }));
 }
+
+/// S1 (PR A review): an unresolved include into a router whose application was never replayed
+/// flags the router's own source routes, exactly as it does when the application is replayed.
+#[test]
+fn unresolved_include_into_a_router_flags_its_own_routes_without_an_application() {
+    let flagged = format!(
+        "{HD}from mystery import child as mystery\nrouter = APIRouter()\n\
+         @router.get(\"/x\")\ndef x(): pass\nrouter.include_router(mystery)\n"
+    );
+    let sources = [("r.py", flagged.as_str())];
+    let p = publish(&sources);
+    let router = router_n(&sources, "r.py", "router", 0);
+    let record = rec(&p, &sources, "r.py", "@router.get(\"/x\")");
+    assert_eq!(record.disposition, Disposition::Public);
+    assert!(record.candidate, "the router's own source is incomplete");
+    assert_eq!(record.reason, Some(Reason::UnsupportedRegistration));
+    assert_eq!(record.triggers.keys().collect::<Vec<_>>(), [&router]);
+    assert_eq!(record.triggers[&router][0].kind, Trigger::UnresolvedMount);
+
+    // Control: a resolved include on the same router flags nothing.
+    let resolved = format!(
+        "{HD}router = APIRouter()\nchild = APIRouter()\n\
+         @router.get(\"/x\")\ndef x(): pass\nrouter.include_router(child)\n"
+    );
+    let sources = [("r.py", resolved.as_str())];
+    let p = publish(&sources);
+    let record = rec(&p, &sources, "r.py", "@router.get(\"/x\")");
+    assert!(!record.candidate);
+    assert!(record.triggers.is_empty());
+}

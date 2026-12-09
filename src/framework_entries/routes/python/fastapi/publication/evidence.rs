@@ -307,10 +307,14 @@ impl ReplayEvidence {
                         | VariablePrefix
                 )
             })
-            && owner.is_some_and(|owner| self.applications.contains(owner))
+            && owner.is_some_and(|owner| {
+                // A proved router parent carries its own flag: the router's source is incomplete
+                // whether or not an entry replayed the application that includes it.
+                self.applications.contains(owner) || matches!(mount.parent, Receiver::Router { .. })
+            })
         {
             self.trigger(
-                owner.expect("checked application"),
+                owner.expect("checked owner"),
                 Trigger::UnresolvedMount,
                 mount.site.clone(),
             );

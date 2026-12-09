@@ -53,6 +53,19 @@ impl<'a> PythonBindings<'a> {
         let Some(path) = self.trace_import_root(file, callee, context, 24, true) else {
             return false;
         };
+        // Refusal tracing can intentionally look past competing writes to an import.
+        // A direct local definition reaching the call has its own constructor provenance.
+        if self.fastapi
+            && self.read_root(file, callee).is_some_and(|(root, name)| {
+                self.import_binding(file, root, &name, context, false)
+                    .is_some_and(|binding| {
+                        matches!(binding.kind(), "class_definition" | "function_definition")
+                            && direct(binding, python_scope(binding))
+                    })
+            })
+        {
+            return false;
+        }
         let mut ancestor = path.statement.parent();
         while let Some(node) = ancestor {
             let guard = node.kind() == "if_statement"

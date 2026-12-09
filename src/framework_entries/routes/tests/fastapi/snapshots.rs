@@ -1003,16 +1003,41 @@ fn cp1_control_registration_facts_of_the_controls() {
 }
 
 #[test]
-fn public_delta_is_zero_for_the_six_fixtures() {
-    // routes() on cp2a equals cp1: Flask adapter only, no FastAPI rows, mounts or failed roots.
-    for (label, source) in [
-        ("fa08", FA08),
-        ("fa09", FA09),
-        ("et6-01", ET6_01),
-        ("es1-18", ES1_18),
-        ("es2-12", ES2_12),
-        ("es7-08", ES7_08),
-        ("es2-10", ES2_10),
+fn snapshot_fixtures_publish_origins_and_rooted_copies() {
+    for (label, source, origins, mounts, full) in [
+        ("fa08", FA08, 1, 2, &["/v1/items", "/v2/items"][..]),
+        ("fa09", FA09, 1, 2, &["/admin/reports/summary"][..]),
+        ("et6-01", ET6_01, 1, 2, &["/v2/items"][..]),
+        (
+            "es1-18",
+            ES1_18,
+            2,
+            3,
+            &[
+                "/api/items",
+                "/api/mirror/first/items",
+                "/api/mirror/health",
+            ][..],
+        ),
+        ("es2-12", ES2_12, 1, 1, &["/v2/feed"][..]),
+        (
+            "es7-08",
+            ES7_08,
+            2,
+            2,
+            &[
+                "/first/reports/daily",
+                "/second/reports/daily",
+                "/second/reports/daily",
+            ][..],
+        ),
+        (
+            "es2-10",
+            ES2_10,
+            2,
+            1,
+            &["/v2/feed/status", "/v2/feed/status"][..],
+        ),
     ] {
         let files = parsed(&[("app.py", source)]);
         let table = routes(
@@ -1022,22 +1047,30 @@ fn public_delta_is_zero_for_the_six_fixtures() {
             None,
         )
         .unwrap();
-        assert!(
-            table
-                .routes()
-                .iter()
-                .all(|row| row.framework != Framework::FastApi),
-            "{label}: no FastAPI rows"
-        );
-        let summary = serde_json::to_value(table.summary()).unwrap();
         assert_eq!(
-            summary["enabled_adapters"],
-            json!(["flask"]),
-            "{label}: enabled adapters"
+            table.routes().len(),
+            origins,
+            "{label}: FastAPI source rows"
         );
-        assert_eq!(summary["mounts"], json!(0), "{label}: mounts");
-        assert_eq!(summary["failed_roots"], json!([]), "{label}: failed roots");
-        assert_eq!(summary["diagnostics"], json!([]), "{label}: diagnostics");
+        let mut paths = Vec::new();
+        for row in table.routes() {
+            assert_eq!(row.framework, Framework::FastApi, "{label}");
+            for exposure in &row.paths {
+                if let ExposureStatus::Full { value } = &exposure.status {
+                    assert_eq!(exposure.root.as_ref().unwrap().binding, "app", "{label}");
+                    paths.push(value.as_str());
+                }
+            }
+        }
+        paths.sort_unstable();
+        assert_eq!(paths, full, "{label}: rooted copies");
+        assert_eq!(
+            serde_json::to_value(table.summary()).unwrap(),
+            json!({"enabled_adapters": ["fastapi", "flask"], "registrations": origins,
+                "proven": origins, "unproven": 0, "candidates": 0, "mounts": mounts,
+                "failed_roots": [], "diagnostics": []}),
+            "{label}: summary"
+        );
     }
 }
 

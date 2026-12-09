@@ -184,6 +184,10 @@ impl RootSelector {
         })
     }
 
+    pub(super) fn kind(&self) -> &EntryKind {
+        &self.kind
+    }
+
     pub fn resolve<'a>(&self, roots: &'a [RootEvidence]) -> Result<&'a RouterId, EntryError> {
         let mut matches = roots
             .iter()

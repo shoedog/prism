@@ -1517,13 +1517,12 @@ method/key after dispatch, and handler credit also needs proved callback identit
 Flask orphan declarations. Inference uses independent certified apps and retains independently
 known orphan declarations under the existing listing rule.
 
-**Owner decision on `enabled_adapters`.** §5.4 describes a build-wide inventory. `routes()` on
-main consumes only `python::flask::flask_facts` and passes `[Framework::Flask]` to `RouteTable::new`
-on every successful query. For FastAPI only, replace build-wide advertisement with query-scoped
+**Owner decision on `enabled_adapters`.** §5.4 describes a build-wide inventory. `routes()`
+includes Flask on every successful query. For FastAPI only, use query-scoped
 activation. Include `fastapi` on inference if the query has a certified native app or router
 (including an empty app), or a refused setup/registration candidate traceable to such native
 constructor provenance. For an explicit query activate only after unique FastAPI root selection.
-An unused import, shadowed module, client `.get` or generic Python refusal supplies no activation.
+An unused import, shadowed module or constructor, client `.get` or generic Python refusal supplies no activation.
 An activated query reports `["fastapi","flask"]`. Every other successful query reports `["flask"]`.
 Preserve main's explicit-entry error for every selector outside the admitted FastAPI roots.
 
@@ -1645,13 +1644,14 @@ checkpoint still applies.
 to fund them after measuring the yield of 3c-lite and counting overlapping route pairs
 on the census applications. §12.4 remains the design for both checkpoints if funded.
 
-The measured PR A forecast is a private projection and replaces the earlier estimate. The
-public listing has yet to publish FastAPI rows. Of the 27 census applications, 12 have FastAPI
-registrations. The projection would publish 2,509 registration origins, with 2,244 proved
-receivers and 265 unproved receivers. All 265 unproved origins are candidates.
-There are 1,299 distinct candidate origins. Of these, 200 are ordinary candidates only,
-862 are candidates only through an unresolved mount, and 237 are on one application with an
-unresolved mount, a `route_class` and a route-list write. The inclusive counts by application
+The PR A projection supplies the census totals for 3c-lite. Of the 27 census applications,
+12 have FastAPI registrations. The projection yields 2,509 public registration origins, with
+2,244 proved receivers and 265 unproved receivers. All 265 unproved origins are candidates.
+There are 1,299 distinct candidate origins. Of these, 200 have none of the four application-wide
+triggers. That group includes 51 proved-receiver candidates with unvalidated constructors,
+meaning a router whose constructor has a call dependency. Another 862 are candidates only
+through an unresolved mount, and 237 are on one application with an unresolved mount, a
+`route_class` and a route-list write. The inclusive counts by application
 trigger are 1,099 origins for unresolved mounts, 0 for `Route` objects, 237 for `route_class`
 and 237 for route-list writes.
 
@@ -2036,8 +2036,8 @@ listing with this amendment applied. FastAPI remains staged through 2b.
 ### 12.10 Amendment (FastAPI checkpoint 2b, O-A)
 
 O-A stages entry-local import replay, module-level FastAPI registrations and literal router
-snapshots, including certified foreign children. `routes()` remains Flask-only. Replay assumes
-an application that starts. N1 to N4 in §12.8 are the closed list of detected native rejections,
+snapshots, including certified foreign children. The 3c-lite listing publishes that evidence as
+specified in §12.7. Replay assumes an application that starts. N1 to N4 in §12.8 are the closed list of detected native rejections,
 subject to their proof and barrier rules. A proved foreign child with unproved history gets
 `setup_order_unproven`. An unproved child identity gets `mount_child_unproven` on an admitted
 call shape.
@@ -2045,7 +2045,7 @@ call shape.
 #1056 retains the gates for partial installation and a native failure certificate (L17, L24),
 slashless continuation and charging (L7, L18, L28), and the remaining unsupported forms and
 native failures. Factory and helper activation, dispatch and internal claims remain deferred.
-Public listing waits on the ledger and the separate publication checkpoint.
+The publication dispositions below govern those limits in 3c-lite.
 
 **O-A limits for #1056 (not built).**
 
