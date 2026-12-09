@@ -95,9 +95,11 @@
 //! and type names, and import and export specifier names. Residuals: a call that mutates the alias (`Object.assign(u, ..)`, `u.m()`)
 //! is out of model as for `Exact`; the twin's accidental doubt of those edges is gone.
 //!
-//! Specification: the Java rows `J-01..J-06`, Go rows `G-01..G-04`, Rust rows `R-01..R-05` and
-//! Python rows `Y-01..Y-03`, C/C++ rows `C-01..C-10` and JS/TS rows `S-01..S-05`, `A-01` of the slice-0 classifier table (`CLASSIFIER.md`); `*_tests.rs` pin them,
-//! including parity with the slice-0 oracle's pinned cases. Go `G-03`/`G-04` and Rust `R-04` are
+//! The Java rows are `J-01..J-07`. #818 S5-A0 added J-07 (update operands) outside the slice-0
+//! classifier table (`CLASSIFIER.md`). That table specifies J-01..J-06, Go rows `G-01..G-04`,
+//! Rust rows `R-01..R-05`, Python rows `Y-01..Y-03`, C/C++ rows `C-01..C-10` and JS/TS rows
+//! `S-01..S-05`, `A-01`. The `*_tests.rs` files pin these rows and parity with the slice-0 oracle's
+//! pinned cases. Go `G-03`/`G-04` and Rust `R-04` are
 //! `Unsupported` (the oracle's `storage-write` when pointer or reference evidence exists keeps the
 //! twin the same way) and Rust `R-02` is always `Unsupported` (more conservative than the oracle).
 use crate::access_path::AccessPath;

@@ -1,10 +1,11 @@
-//! Java rows `J-01..J-06` of the alias-twin occurrence table: parity with the slice-0 oracle's pinned
-//! cases (the `EXPECT base:disposition:rule` tokens of `tests/fixtures/alias_twin_java/*.java` are
-//! the oracle's own answers, re-checked against `classify.py` through the survey diagnostic), the
-//! scoping and negative rows, and the producer effect (no target def or edge at a binding write;
-//! storage writes and unsupported forms keep theirs).
+//! The slice-0 oracle covers Java rows `J-01..J-06`. The `EXPECT base:disposition:rule` tokens in
+//! `tests/fixtures/alias_twin_java/*.java` pin its answers, re-checked against `classify.py`
+//! through the survey diagnostic. J-07 (#818 S5-A0) has no oracle row. The tests here pin its
+//! update-operand dispositions and check which defs the producer emits at a binding write.
 use super::{Disposition, TwinPolicy};
-use crate::ast::ParsedFile;
+use crate::access_path::AccessPath;
+use crate::ast::{ParsedFile, PathSpan};
+use crate::cpg::FlowConfidence;
 use crate::data_flow::build::{FileRefs, Producer};
 use crate::data_flow::VarAccessKind;
 use crate::languages::Language;
@@ -116,6 +117,64 @@ fn unit_declaration_after_the_use_is_unsupported() {
 
 // ---- scoping and negatives (stricter than, never looser than, the oracle) ----
 
+// Standalone updates need not emit an lvalue span. Exercise the classifier at the
+// operand's bytes independently of extraction, which the producer test covers below.
+fn assert_update_span(src: &str, spelling: &str, disposition: Disposition, rule: &str) {
+    let parsed = parse(src);
+    assert_eq!(parsed.parse_error_count, 0, "{src}");
+    let start_byte = src.rfind(spelling).unwrap();
+    let span = PathSpan {
+        path: AccessPath::from_expr(spelling),
+        line: parsed.line_for_byte(start_byte),
+        start_byte,
+        end_byte: start_byte + spelling.len(),
+    };
+    let got = super::java::classify(&parsed, &span);
+    assert_eq!((got.disposition, got.rule), (disposition, rule), "{src}");
+}
+
+#[test]
+fn local_update_operands_are_binding_writes() {
+    for update in ["u++", "++u", "u--", "--u"] {
+        let src = format!("class A {{ void f(int o) {{ int u = o; {update}; }} }}");
+        assert_update_span(&src, "u", Disposition::BindingWrite, "J-07");
+    }
+}
+
+#[test]
+fn a_parameter_update_is_a_binding_write() {
+    let src = "class A { void f(int u, int o) { u = o; u++; } }";
+    assert_update_span(src, "u", Disposition::BindingWrite, "J-07");
+}
+
+#[test]
+fn an_implicit_field_update_has_no_visible_binding() {
+    let src = "class A { int u; void f(int o) { { int u = o; } u = o; u++; } }";
+    assert_update_span(src, "u", Disposition::Unsupported, "J-07");
+}
+
+#[test]
+fn a_parenthesized_update_operand_stays_unsupported() {
+    let src = "class A { void f(int o) { int u = o; (u)++; } }";
+    assert_update_span(src, "(u)", Disposition::Unsupported, "X-UNRECOGNISED");
+    assert_update_span(src, "u", Disposition::Unsupported, "X-READ");
+}
+
+#[test]
+fn field_and_array_update_operands_stay_unsupported() {
+    for (operand, inner_rule) in [
+        ("this.u", "X-UNRECOGNISED"),
+        ("o.u", "X-UNRECOGNISED"),
+        ("a[u]", "X-READ"),
+    ] {
+        let src = format!(
+            "class A {{ int u; void f(A o, int off, int[] a) {{ int u = off; {operand}++; }} }}"
+        );
+        assert_update_span(&src, operand, Disposition::Unsupported, "X-UNRECOGNISED");
+        assert_update_span(&src, "u", Disposition::Unsupported, inner_rule);
+    }
+}
+
 #[test]
 fn implicit_field_and_static_field_assignment_are_unsupported() {
     let src = "class A { S fld; static S sfld; void t(S o) {\n fld = o;\n sfld = o;\n} }\n";
@@ -158,10 +217,20 @@ fn an_anonymous_class_field_shadows_the_enclosing_local() {
 }
 
 #[test]
-fn inferred_lambda_parameters_carry_no_declaration_evidence() {
-    let src = "class A { void t(S o) {\n Consumer<S> c = p -> { p = o; };\n Consumer<S> d = (S q) -> { q = o; };\n} }\n";
-    assert!(dispositions(src, 2).contains("p:unsupported:J-01"));
-    assert!(dispositions(src, 3).contains("q:binding-write:J-01"));
+fn lambda_parameter_syntax_determines_declaration_evidence() {
+    let src = "class A { void t(S o) {
+  Consumer<S> a = p -> { p = o; };
+  Consumer<S> b = (S q) -> { q = o; };
+  Consumer<S> c = (var r) -> { r = o; };
+  BiConsumer<S, S> d = (p, q) -> { p = o; };
+  Consumer<S> e = (p) -> { p = o; };
+} }";
+    let rows = classified(&parse(src));
+    assert!(rows[&2].contains("p:unsupported:J-01"));
+    assert!(rows[&3].contains("q:binding-write:J-01"));
+    assert!(rows[&4].contains("r:binding-write:J-01"));
+    assert!(rows[&5].contains("p:unsupported:J-01"));
+    assert!(rows[&6].contains("p:unsupported:J-01"));
 }
 
 #[test]
@@ -276,6 +345,148 @@ fn twins(r: &FileRefs, alias: &str) -> Vec<(String, usize)> {
 }
 
 #[test]
+fn a_first_declarator_update_mints_no_target_def() {
+    // The target is a local with a real def: Java formals carry no def -> use edges in this
+    // producer, so a parameter target would have nothing to observe.
+    let src =
+        "class A {\n void f() {\n int off = seed();\n int i = off;\n int n = i++;\n use(off);\n }\n}";
+    let r = refs(src);
+    let update = src.find("i++").unwrap();
+    let mut defs = r.defs.values().flatten();
+    assert!(
+        defs.clone()
+            .any(|d| d.path.base == "i" && d.start_byte == update && d.end_byte == update + 1),
+        "{:?}",
+        r.defs
+    );
+    // Base mints a twin def of `off` at the update's bytes (line 5) with edges into every read of off.
+    assert!(
+        !defs.any(|d| d.path.base == "off" && d.line == 5),
+        "{:?}",
+        r.defs
+    );
+    assert!(
+        !r.edges
+            .iter()
+            .any(|e| e.from.path.base == "off" && e.from.line == 5),
+        "{:?}",
+        r.edges
+    );
+    let edge = r
+        .edges
+        .iter()
+        .find(|e| {
+            e.from.path.base == "off"
+                && e.from.line == 3
+                && e.to.path.base == "off"
+                && e.to.line == 6
+        })
+        .expect("the declaration of off must reach use(off)");
+    assert_eq!(
+        r.labels.get(&(edge.from.clone(), edge.to.clone())),
+        Some(&FlowConfidence::Exact)
+    );
+}
+
+fn refs_with_suppressed_u_twin(src: &str, operand: usize) -> FileRefs {
+    let parsed = parse(src);
+    let r = Producer::file_refs(&"A.java".to_string(), &parsed);
+    let names: BTreeSet<_> = r
+        .defs
+        .values()
+        .flatten()
+        .filter(|d| d.start_byte == operand && d.end_byte == operand + 1)
+        .map(|d| d.path.base.as_str())
+        .collect();
+    assert_eq!(names, BTreeSet::from(["u"]), "defs at the update operand");
+    assert!(
+        policy_bytes(&parsed).contains(&operand),
+        "missing binding-write policy at update operand byte {operand}"
+    );
+    r
+}
+
+fn assert_exact_declaration_edge_to_id_argument(expression: &str) {
+    let src = format!(
+        "class A {{
+  static int id(int x) {{ return x; }}
+  static int f() {{
+    int o = 1;
+    int u = o;
+    int n = {expression};
+    return n;
+  }}
+}}"
+    );
+    let r = refs_with_suppressed_u_twin(&src, src.find("u++").unwrap());
+
+    let declaration = src.find("o = 1").unwrap();
+    let argument = src.find("id(o)").unwrap() + "id(".len();
+    let edge = r
+        .edges
+        .iter()
+        .find(|e| {
+            e.from.path.base == "o"
+                && e.from.line == 4
+                && e.from.start_byte == declaration
+                && e.from.end_byte == declaration + 1
+                && e.to.path.base == "o"
+                && e.to.line == 6
+                && e.to.start_byte == argument
+                && e.to.end_byte == argument + 1
+        })
+        .expect("edge from the declaration of o to the argument of id(o)");
+    assert_eq!(
+        r.labels.get(&(edge.from.clone(), edge.to.clone())),
+        Some(&FlowConfidence::Exact)
+    );
+}
+
+#[test]
+fn known_residual_1063_overwritten_declaration_has_an_exact_edge() {
+    // Main's Java RD has no same-statement order check (#1063). The removed twin used to
+    // doubt this edge by accident. The edge is wrong because id(o) reads 7.
+    // When #1063 is fixed, flip the assertion to require that this edge is no longer Exact.
+    assert_exact_declaration_edge_to_id_argument("(o = 7) + u++ + id(o)");
+}
+
+#[test]
+fn read_before_overwrite_correctly_has_an_exact_declaration_edge() {
+    // id(o) reads the declared value 1 before the assignment to o.
+    assert_exact_declaration_edge_to_id_argument("id(o) + u++ + (o = 7)");
+}
+
+#[test]
+fn a_boxed_enhanced_for_decrement_mints_no_target_def() {
+    let src = "class A {
+  static void use(int n) {}
+  static int f(java.util.List<Integer> xs, Integer o) {
+    for (Integer u : xs) {
+      u = o;
+      int n = --u;
+      use(n);
+    }
+    return 0;
+  }
+}";
+    refs_with_suppressed_u_twin(src, src.find("--u").unwrap() + "--".len());
+}
+
+#[test]
+fn a_var_lambda_parameter_update_mints_no_target_def() {
+    let src = "class A {
+  static java.util.function.IntUnaryOperator f(int o) {
+    return (var u) -> {
+      u = o;
+      int n = u++;
+      return n;
+    };
+  }
+}";
+    refs_with_suppressed_u_twin(src, src.find("u++").unwrap());
+}
+
+#[test]
 fn a_binding_write_mints_no_target_def_or_edge_but_keeps_the_alias_defs() {
     let src = "class A { void t(S o, S q) {\n S u = o;\n u = q;\n use(o);\n use(u);\n} }\n";
     let r = refs(src);
@@ -336,6 +547,12 @@ fn suppressed_lines(src: &str) -> Vec<usize> {
         .into_iter()
         .map(|b| parsed.line_for_byte(b))
         .collect()
+}
+
+#[test]
+fn a_method_named_like_the_target_keeps_the_update_twin() {
+    let src = "class A { void f(int off, R r) {\n int i = off;\n int n = i++;\n r.off();\n} }";
+    assert!(twins(&refs(src), "i").contains(&("off".to_string(), 3)));
 }
 
 #[test]
