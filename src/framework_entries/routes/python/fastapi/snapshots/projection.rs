@@ -5,26 +5,50 @@ use schedule::{Outcome, Plan};
 /// preferring the file's own entry or a complete import over a withheld import.
 /// Replay never reads this projection back as another entry's history.
 pub(crate) fn collect<'a>(bindings: &'a PythonBindings<'a>, work_limit: usize) -> Snapshots {
-    let mut plan = Plan::new(bindings);
+    collect_entries(bindings, work_limit, false, |_, _, _| {})
+}
+
+pub(in super::super) fn collect_for_publication<'a>(
+    bindings: &'a PythonBindings<'a>,
+    work_limit: usize,
+    observe: impl FnMut(&str, &Snapshots, &ReplayEvidence),
+) -> Snapshots {
+    collect_entries(bindings, work_limit, true, observe)
+}
+
+fn collect_entries<'a>(
+    bindings: &'a PythonBindings<'a>,
+    work_limit: usize,
+    publication: bool,
+    mut observe: impl FnMut(&str, &Snapshots, &ReplayEvidence),
+) -> Snapshots {
+    let mut plan = Plan::new(bindings, publication);
     let mut projection = Projection::default();
     for file in bindings.files.values().copied() {
         if bindings.fastapi_entry(file) {
-            let (snapshots, outcomes, uncertain_initializer) =
+            let (snapshots, evidence, outcomes, uncertain_initializer) =
                 plan.replay_entry(bindings, file, work_limit, true);
             if uncertain_initializer {
-                // Keep complete file-local evidence when the schedule never reached the entry.
-                let (standalone, outcomes, _) =
+                // Recover file-local census rows when the schedule never reached the entry.
+                let (standalone, _, outcomes, _) =
                     plan.replay_entry(bindings, file, work_limit, false);
                 if outcomes.get(file.path.as_str()) == Some(&Outcome::Complete) {
                     projection.record(standalone, outcomes, Some(&file.path));
                 }
+            }
+            if let Some(evidence) = &evidence {
+                observe(&file.path, &snapshots, evidence);
             }
             projection.record(snapshots, outcomes, Some(&file.path));
         }
     }
     for file in bindings.files.values().copied() {
         if !projection.priority.contains_key(file.path.as_str()) {
-            let (snapshots, outcomes, _) = plan.replay_entry(bindings, file, work_limit, false);
+            let (snapshots, evidence, outcomes, _) =
+                plan.replay_entry(bindings, file, work_limit, false);
+            if let Some(evidence) = &evidence {
+                observe(&file.path, &snapshots, evidence);
+            }
             projection.record(snapshots, outcomes, None);
         }
     }

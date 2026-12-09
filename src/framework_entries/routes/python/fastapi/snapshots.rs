@@ -1,5 +1,8 @@
 //! Private replay of native API installations in scheduled Python module bodies.
-use super::{schedule, *};
+use super::{
+    publication::evidence::{installed, route_list_mutation, router_prefix, ReplayEvidence},
+    schedule, *,
+};
 
 mod projection;
 mod writes;
@@ -10,6 +13,7 @@ use crate::framework_entries::routes::{
 };
 #[allow(unused_imports)] // Staged producer.
 pub(crate) use projection::collect;
+pub(super) use projection::collect_for_publication;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use writes::RefusedWrites;
@@ -63,7 +67,7 @@ pub(crate) struct CopyLink {
     pub child_link: Option<usize>,
 }
 
-fn prefix(file: &ParsedFile, arg: PythonArg<'_>) -> MountPrefix {
+pub(super) fn prefix(file: &ParsedFile, arg: PythonArg<'_>) -> MountPrefix {
     match arg {
         PythonArg::Absent => MountPrefix::Absent,
         PythonArg::Written(node) => literal_string(file, node).map_or_else(
@@ -78,7 +82,7 @@ fn prefix(file: &ParsedFile, arg: PythonArg<'_>) -> MountPrefix {
     }
 }
 
-fn prefix_text(prefix: &MountPrefix) -> Result<&str, Reason> {
+pub(super) fn prefix_text(prefix: &MountPrefix) -> Result<&str, Reason> {
     match prefix {
         MountPrefix::Absent => Ok(""),
         MountPrefix::Literal { value }
@@ -122,7 +126,7 @@ fn family_keys(family: &str) -> (&'static [&'static str], &'static [&'static str
     }
 }
 
-const ROUTER_KEYS: (&[&str], &[&str]) = (
+pub(super) const ROUTER_KEYS: (&[&str], &[&str]) = (
     &["prefix", "tags"],
     &["responses", "include_in_schema", "dependencies"],
 );
@@ -300,7 +304,7 @@ fn ignorable_value<'a>(
     }
 }
 
-fn options<'a>(
+pub(super) fn options<'a>(
     bindings: &PythonBindings<'a>,
     file: &'a ParsedFile,
     call: Node<'a>,
@@ -333,7 +337,6 @@ fn options<'a>(
                                 .into_iter()
                                 .all(|item| literal_string(file, item).is_some())
                     }
-                    "docs_url" | "redoc_url" | "openapi_url" => value.kind() == "none",
                     "name" | "operation_id" => {
                         value.kind() == "none" || literal_string(file, value).is_some()
                     }
@@ -421,72 +424,6 @@ fn duplicate_child<'a>(
     })
 }
 
-fn constructor_prefix<'a>(
-    bindings: &PythonBindings<'a>,
-    file: &'a ParsedFile,
-    node: Node<'a>,
-    kind: PythonKind,
-) -> Result<String, Reason> {
-    if kind == PythonKind::FastApiApp {
-        let keys = (
-            &["docs_url", "redoc_url", "openapi_url"][..],
-            &["responses", "include_in_schema", "title", "version"][..],
-        );
-        return options(bindings, file, node, &[], keys)
-            .then(String::new)
-            .ok_or(UnsupportedRegistration);
-    }
-    if !options(bindings, file, node, &[], ROUTER_KEYS) {
-        return Err(UnsupportedRegistration);
-    }
-    let prefix = prefix(file, arguments(node).keyword(file, "prefix"));
-    prefix_text(&prefix).map(str::to_owned)
-}
-
-fn router_prefix<'a>(
-    bindings: &PythonBindings<'a>,
-    router: &PythonRouter<'a>,
-) -> Result<String, Reason> {
-    let PythonMember { file, node } = router.allocation;
-    constructor_prefix(bindings, file, node, router.kind)
-}
-
-/// Starlette's `compile_path` accepts the path (DESIGN 12.8, F3): every brace belongs to
-/// `{name}` or `{name:converter}` of a built-in converter, and no name repeats.
-fn compiles(path: &str) -> bool {
-    let name = |text: &str| {
-        let mut chars = text.chars();
-        chars
-            .next()
-            .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
-            && chars.all(|next| next.is_ascii_alphanumeric() || next == '_')
-    };
-    let mut seen = BTreeSet::new();
-    let mut rest = path;
-    while let Some(open) = rest.find(['{', '}']) {
-        let Some((param, after)) = rest[open..]
-            .strip_prefix('{')
-            .and_then(|inner| inner.split_once('}'))
-        else {
-            return false;
-        };
-        let (key, converter) = param.split_once(':').unzip();
-        let key = key.unwrap_or(param);
-        if !name(key)
-            || converter.is_some_and(|c| !matches!(c, "str" | "path" | "int" | "float" | "uuid"))
-            || !seen.insert(key)
-        {
-            return false;
-        }
-        rest = after;
-    }
-    true
-}
-
-fn installed(path: &str, kind: PythonKind) -> bool {
-    compiles(path) && (kind != PythonKind::FastApiApp || path.starts_with('/'))
-}
-
 #[derive(Default)]
 pub(super) struct ModuleReplay {
     barrier: Option<usize>,
@@ -519,6 +456,7 @@ impl ModuleReplay {
 
 pub(super) struct Replay {
     pub(super) result: Snapshots,
+    pub(super) evidence: Option<ReplayEvidence>,
     refused_into: RefusedWrites,
     reached: BTreeSet<RouterId>,
     budget: CopyBudget,
@@ -533,9 +471,10 @@ struct CopyBudget {
 }
 
 impl Replay {
-    pub(super) fn new(work_limit: usize) -> Self {
+    pub(super) fn new(work_limit: usize, publication: bool) -> Self {
         Self {
             result: Snapshots::default(),
+            evidence: publication.then(ReplayEvidence::default),
             refused_into: RefusedWrites::default(),
             reached: BTreeSet::new(),
             copy_links: Vec::new(),
@@ -548,14 +487,14 @@ impl Replay {
         }
     }
 
-    pub(super) fn into_snapshots(mut self) -> Snapshots {
+    pub(super) fn into_snapshots(mut self) -> (Snapshots, Option<ReplayEvidence>) {
         let copy_links: Arc<[CopyLink]> = self.copy_links.into();
         for sequence in self.result.sequences.values_mut() {
             if sequence.slots.iter().any(|slot| slot.copy_link.is_some()) {
                 sequence.copy_links = Arc::clone(&copy_links);
             }
         }
-        self.result
+        (self.result, self.evidence)
     }
 
     pub(super) fn allocate<'a>(
@@ -578,9 +517,18 @@ impl Replay {
         else {
             return;
         };
-        // Replaying its module can establish other routers' history. An escaped app's
-        // allocation cannot supply an application sequence, even through a foreign write.
-        if kind == PythonKind::FastApiApp && bindings.router_allocation_mutated(file, call) {
+        let owner = RouterId {
+            file: file.path.clone(),
+            binding: normalized(file.node_text(&target)).into_owned(),
+            construction_byte: call.start_byte(),
+            invocations: vec![],
+        };
+        let escaped = bindings.router_allocation_mutated(file, call);
+        if let Some(evidence) = &mut self.evidence {
+            evidence.observe_allocation(bindings, file, call, kind, &owner, escaped);
+        }
+        // An escaped app can seed the entry but cannot supply its own sequence.
+        if kind == PythonKind::FastApiApp && escaped {
             return;
         }
         let written = prefix(file, arguments(call).keyword(file, "prefix"));
@@ -591,12 +539,7 @@ impl Replay {
             state.constructor_barred = state.barrier.is_some();
             return;
         }
-        self.reached.insert(RouterId {
-            file: file.path.clone(),
-            binding: normalized(file.node_text(&target)).into_owned(),
-            construction_byte: call.start_byte(),
-            invocations: vec![],
-        });
+        self.reached.insert(owner);
     }
 
     pub(super) fn finish(&mut self, state: ModuleReplay) {
@@ -793,6 +736,7 @@ impl Replay {
                         index,
                         &mut self.budget,
                         &mut self.copy_links,
+                        self.evidence.as_mut(),
                     ) {
                         Ok(()) => (),
                         Err((reason, Some(site))) => {
@@ -806,6 +750,9 @@ impl Replay {
                             seq.stop = Some((mount.site.clone(), ExpansionTruncated));
                             state.cutoff = true;
                             state.unknown_tail = true;
+                            if let Some(evidence) = &mut self.evidence {
+                                evidence.cutoff(mount.site.clone(), Some(parent.identity.clone()));
+                            }
                         }
                         Err((reason, None)) => mount.reasons.push((
                             match reason {
@@ -826,6 +773,13 @@ impl Replay {
                     }
                 }
             }
+            if let Some(evidence) = &mut self.evidence {
+                let reachable = !failed && !state.ended();
+                if reachable && shape && unguarded {
+                    evidence.observe_source_include(bindings, file, object, &mount);
+                }
+                evidence.observe_mount(bindings, file, object, read, &mount, reachable);
+            }
             if !failed && !mount.reasons.is_empty() {
                 let module_write = schedule::executes_in_module(call);
                 self.withhold_targets(
@@ -842,6 +796,14 @@ impl Replay {
             }
             self.result.mounts.push(mount);
         } else if let Some(fact) = fact(bindings, file, origin, ordinal, &context) {
+            let publication = self.evidence.is_some();
+            if let Some(evidence) = &mut self.evidence {
+                evidence.trace(
+                    bindings,
+                    fact.attributed.as_ref(),
+                    fact.constructor_hint.as_ref(),
+                );
+            }
             if let Some(parent) = parent.filter(|_| !failed) {
                 result.stop_after_refused_write(&self.refused_into, &parent.identity, &fact.site);
                 let seq = result.sequences.entry(parent.identity.clone()).or_default();
@@ -862,10 +824,19 @@ impl Replay {
                             fact.callback.as_ref().map(|cb| &cb.status),
                             Some(CallbackStatus::Resolved { .. })
                         );
-                    let path = router_prefix(bindings, parent)
+                    let path = router_prefix(bindings, parent, publication)
                         .ok()
                         .zip(leaf)
                         .map(|(prefix, leaf)| prefix + leaf);
+                    if let Some(evidence) = &mut self.evidence {
+                        if parent.kind == PythonKind::FastApiApp
+                            && admitted
+                            && reasons.is_none()
+                            && path.as_ref().is_some_and(|path| !path.starts_with('/'))
+                        {
+                            evidence.unsupported.insert(fact.site.clone());
+                        }
+                    }
                     if let Some(path) =
                         path.filter(|p| admitted && reasons.is_none() && installed(p, parent.kind))
                     {
@@ -891,46 +862,19 @@ impl Replay {
             self.result.facts.push(fact);
         } else if !failed && schedule::executes_in_module(call) {
             if let Some(owner) = route_list_mutation(file, object, method) {
+                self.observe_write(
+                    bindings,
+                    file,
+                    owner,
+                    call,
+                    super::publication::Trigger::RouteListWrite,
+                );
                 self.withhold_write(bindings, file, owner);
+            } else if let Some(evidence) = &mut self.evidence {
+                evidence.observe_other_call(bindings, file, call, object, method);
             }
         }
     }
-}
-
-pub(super) fn route_list_owner<'a>(file: &ParsedFile, target: Node<'a>) -> Option<Node<'a>> {
-    let (owner, field) = attribute(target)?;
-    if normalized(file.node_text(&field)) != "routes" {
-        return None;
-    }
-    Some(
-        attribute(owner)
-            .filter(|(_, name)| normalized(file.node_text(name)) == "router")
-            .map_or(owner, |(app, _)| app),
-    )
-}
-
-fn route_list_mutation<'a>(
-    file: &ParsedFile,
-    object: Node<'a>,
-    method: Node<'_>,
-) -> Option<Node<'a>> {
-    matches!(
-        normalized(file.node_text(&method)).as_ref(),
-        "append"
-            | "extend"
-            | "insert"
-            | "clear"
-            | "pop"
-            | "remove"
-            | "reverse"
-            | "sort"
-            | "__setitem__"
-            | "__delitem__"
-            | "__iadd__"
-            | "__imul__"
-    )
-    .then(|| route_list_owner(file, object))
-    .flatten()
 }
 
 fn slots_of<'s>(sequences: &'s BTreeMap<RouterId, Sequence>, id: &RouterId) -> &'s [Slot] {
@@ -952,9 +896,12 @@ impl Snapshots {
         index: usize,
         budget: &mut CopyBudget,
         copy_links: &mut Vec<CopyLink>,
+        evidence: Option<&mut ReplayEvidence>,
     ) -> Result<(), (Reason, Option<Site>)> {
-        let parent_prefix = router_prefix(bindings, parent).map_err(|reason| (reason, None))?;
-        router_prefix(bindings, child).map_err(|reason| (reason, None))?;
+        let publication = evidence.is_some();
+        let parent_prefix =
+            router_prefix(bindings, parent, publication).map_err(|reason| (reason, None))?;
+        router_prefix(bindings, child, publication).map_err(|reason| (reason, None))?;
         if !reached.contains(&child.identity) {
             return Err((SetupOrderUnproven, None));
         }
@@ -997,10 +944,15 @@ impl Snapshots {
             bytes -= size;
             budget.visit(0, size)?;
             validated += 1;
-            if !installed(
-                &format!("{parent_prefix}{prefix}{}", child_slot.path),
-                parent.kind,
-            ) {
+            let path = format!("{parent_prefix}{prefix}{}", child_slot.path);
+            if !installed(&path, parent.kind) {
+                if parent.kind == PythonKind::FastApiApp && !path.starts_with('/') {
+                    if let Some(evidence) = evidence {
+                        evidence
+                            .unsupported
+                            .insert(self.facts[child_slot.origin].site.clone());
+                    }
+                }
                 self.sequences
                     .entry(parent.identity.clone())
                     .or_default()

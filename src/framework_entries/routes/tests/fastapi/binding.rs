@@ -239,7 +239,7 @@ fn competing_writes_and_member_replacement() {
     );
 }
 
-fn mixed() -> String {
+pub(super) fn mixed() -> String {
     format!(
         "{A}from flask import Flask\nfl=Flask(__name__)\n@fl.get('/flask')\ndef f(): pass\n\
          from owner import router as r\n@r.get('/held')\ndef h(): pass\nr=object()\n\

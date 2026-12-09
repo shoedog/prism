@@ -134,6 +134,18 @@ impl<'a> PythonBindings<'a> {
             .flat_map(|node| self.subjects_at(file, node, context))
             .collect()
     }
+    pub(crate) fn fastapi_route_object(&self, file: &'a ParsedFile, callee: Node<'a>) -> bool {
+        self.fastapi
+            && self
+                .trace_import(file, callee, &SetupContext::default(), 24)
+                .is_some_and(|path| {
+                    matches!(
+                        self.prove_import(file, &path, 24).selection(),
+                        Some(Selection::RouteObject)
+                    )
+                })
+    }
+
     /// Note that a candidate registration or mount uses what `expression` names.
     pub(crate) fn note_candidate(
         &self,
@@ -141,6 +153,14 @@ impl<'a> PythonBindings<'a> {
         expr: Node<'a>,
         cx: &SetupContext<'a>,
     ) {
+        if self.fastapi {
+            if let Some(path) = self.trace_import_root(file, expr, cx, 24, true) {
+                self.candidates
+                    .borrow_mut()
+                    .insert((file.path.clone(), path.span.id()));
+            }
+            return;
+        }
         let mut subjects = self.subjects_at(file, expr, cx);
         let call = ungroup(expr);
         if call.kind() == "call" {

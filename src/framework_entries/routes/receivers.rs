@@ -807,32 +807,37 @@ impl<'a> PythonBindings<'a> {
         object: Node<'a>,
         context: &SetupContext<'a>,
     ) -> bool {
-        self.nodes(&file.path).iter().any(|node| {
-            node.kind() == "assignment"
-                && node.start_byte() < object.start_byte()
-                && node
+        self.router_hint_node(file, object, context).is_some()
+    }
+
+    pub(crate) fn router_hint_node(
+        &self,
+        file: &'a ParsedFile,
+        object: Node<'a>,
+        context: &SetupContext<'a>,
+    ) -> Option<Node<'a>> {
+        self.nodes(&file.path).iter().find_map(|node| {
+            if node.kind() != "assignment"
+                || node.start_byte() >= object.start_byte()
+                || node
                     .child_by_field_name("left")
-                    .is_some_and(|left| file.node_text(&left) == file.node_text(&object))
-                && node.child_by_field_name("right").is_some_and(|right| {
-                    let allocation = ungroup(right);
-                    let proven = !self.fastapi
-                        && right.kind() == "call"
-                        && right.child_by_field_name("function").is_some_and(|callee| {
-                            matches!(
-                                self.value_at(&file.path, callee, context),
-                                PythonValue::Constructor(
-                                    PythonKind::FlaskApp | PythonKind::Blueprint
-                                )
-                            )
-                        });
-                    proven
-                        || (allocation.kind() == "call"
-                            && allocation
-                                .child_by_field_name("function")
-                                .is_some_and(|callee| {
-                                    self.refused_constructor(file, callee, allocation, context)
-                                }))
-                })
+                    .is_none_or(|left| file.node_text(&left) != file.node_text(&object))
+            {
+                return None;
+            }
+            let right = node.child_by_field_name("right")?;
+            let allocation = ungroup(right);
+            let callee = allocation.child_by_field_name("function")?;
+            let proven = !self.fastapi
+                && right.kind() == "call"
+                && matches!(
+                    self.value_at(&file.path, callee, context),
+                    PythonValue::Constructor(PythonKind::FlaskApp | PythonKind::Blueprint)
+                );
+            (proven
+                || (allocation.kind() == "call"
+                    && self.refused_constructor(file, callee, allocation, context)))
+            .then_some(allocation)
         })
     }
 

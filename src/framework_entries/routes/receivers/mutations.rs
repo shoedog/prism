@@ -494,6 +494,22 @@ impl<'a> PythonBindings<'a> {
 }
 
 impl<'a> PythonBindings<'a> {
+    /// Trace the application at the write site, including an escaped allocation. The
+    /// position-free mutation walk can include an earlier binding the write cannot reach.
+    pub(in crate::framework_entries::routes) fn fastapi_write_app(
+        &self,
+        file: &'a ParsedFile,
+        object: Node<'a>,
+    ) -> Option<PythonRouter<'a>> {
+        let held = self.attributing.replace(true);
+        let value = self.value_at(&file.path, object, &SetupContext::default());
+        self.attributing.set(held);
+        match value {
+            PythonValue::Router(router) if router.kind == PythonKind::FastApiApp => Some(router),
+            _ => None,
+        }
+    }
+
     /// The candidate walk is attribution only. Include every plausible target of a refused
     /// write, while leaving the ordinary receiver certificate unchanged.
     pub(crate) fn fastapi_write_targets(

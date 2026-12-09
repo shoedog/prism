@@ -42,6 +42,7 @@ enum Selection<'a> {
     Constructor(PythonKind),
     /// `fastapi.Depends` or `fastapi.Security`: certified for `dependencies=` only.
     Dependency(&'static str),
+    RouteObject,
     ObjectAttribute(PythonMember<'a>),
 }
 
@@ -227,7 +228,11 @@ impl<'a> PythonBindings<'a> {
         };
         if let (Some(span), Some(reason)) = (span, proof.reason) {
             let mut subjects = self.subjects_of(&path);
-            if let Capture::Callee(call) = capture {
+            if self.fastapi {
+                // Two aliases of one terminal can have independent use-site dispositions.
+                subjects.clear();
+                subjects.insert((file.path.clone(), path.span.id()));
+            } else if let Capture::Callee(call) = capture {
                 subjects.extend(self.handed_over(file, call, context));
             }
             self.record_import_refusal(file, span, reason, subjects);
@@ -273,7 +278,8 @@ impl<'a> PythonBindings<'a> {
                     _ => unknown,
                 }
             }
-            Some(Selection::Forwarded(..) | Selection::Dependency(_)) | None => unknown,
+            Some(Selection::Forwarded(..) | Selection::Dependency(_) | Selection::RouteObject)
+            | None => unknown,
         }
     }
 
@@ -351,6 +357,14 @@ impl<'a> PythonBindings<'a> {
         };
 
         if native {
+            if matches!(
+                (module, name.as_str()),
+                ("starlette.routing", "Route") | ("fastapi.routing", "APIRoute")
+            ) {
+                proof.target = Some(Selection::RouteObject);
+                proof.established = true;
+                return proof;
+            }
             let kind = match (module, name.as_str()) {
                 ("flask", "Flask") => Some(PythonKind::FlaskApp),
                 ("flask", "Blueprint") => Some(PythonKind::Blueprint),

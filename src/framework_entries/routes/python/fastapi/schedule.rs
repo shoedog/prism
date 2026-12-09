@@ -1,7 +1,12 @@
 //! Follow only module-body imports from a FastAPI entry.
 use super::{
-    normalized, sites,
-    snapshots::{allocation_target, route_list_owner, ModuleReplay, Replay, Snapshots},
+    normalized,
+    publication::{
+        evidence::{write_owner, ReplayEvidence},
+        Trigger,
+    },
+    site, sites,
+    snapshots::{allocation_target, ModuleReplay, Replay, Snapshots},
     ParsedFile, PythonBindings,
 };
 use crate::framework_entries::routes::receivers::{
@@ -17,8 +22,23 @@ const MAX_REPLAY_STEPS: usize = 262_144;
 enum Event<'a> {
     Import(Node<'a>),
     Allocate(Node<'a>),
-    RouteListWrite(Node<'a>),
+    Write {
+        owner: Node<'a>,
+        node: Node<'a>,
+        kind: Trigger,
+    },
     Site(Node<'a>, usize),
+}
+
+impl<'a> Event<'a> {
+    fn node(self) -> Node<'a> {
+        match self {
+            Self::Import(node)
+            | Self::Allocate(node)
+            | Self::Site(node, _)
+            | Self::Write { node, .. } => node,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -29,6 +49,7 @@ pub(super) enum Outcome {
 }
 
 pub(super) struct Plan<'a> {
+    publication: bool,
     events: BTreeMap<&'a str, Vec<Event<'a>>>,
     package_path_writes: BTreeSet<&'a str>,
     witnesses: BTreeSet<&'a str>,
@@ -36,7 +57,7 @@ pub(super) struct Plan<'a> {
 }
 
 impl<'a> Plan<'a> {
-    pub(super) fn new(bindings: &'a PythonBindings<'a>) -> Self {
+    pub(super) fn new(bindings: &'a PythonBindings<'a>, publication: bool) -> Self {
         let witnesses = bindings
             .python_paths()
             .flat_map(|path| path.strip_suffix(".py").unwrap_or(path).split('/'))
@@ -73,8 +94,12 @@ impl<'a> Plan<'a> {
                                     "assignment" | "augmented_assignment" | "delete_statement"
                                 ) && executes_in_module(**node)
                             })
-                            .flat_map(|&node| write_targets(node))
-                            .filter_map(|target| {
+                            .flat_map(|&node| {
+                                write_targets(node)
+                                    .into_iter()
+                                    .map(move |target| (node, target))
+                            })
+                            .filter_map(|(node, target)| {
                                 let target = if target.kind() == "subscript" {
                                     target.child_by_field_name("value")?
                                 } else {
@@ -86,7 +111,8 @@ impl<'a> Plan<'a> {
                                 {
                                     package_path_writes.insert(path);
                                 }
-                                route_list_owner(file, target).map(Event::RouteListWrite)
+                                write_owner(file, target, publication)
+                                    .map(|(owner, kind)| Event::Write { owner, node, kind })
                             }),
                     );
                     events.sort_by_key(|event| match *event {
@@ -95,13 +121,14 @@ impl<'a> Plan<'a> {
                         }
                         Event::Site(node, _)
                         | Event::Allocate(node)
-                        | Event::RouteListWrite(node)
+                        | Event::Write { owner: node, .. }
                         | Event::Import(node) => (node.start_byte(), 0),
                     });
                     (path, events)
                 })
                 .collect();
         Self {
+            publication,
             events,
             package_path_writes,
             witnesses,
@@ -115,11 +142,17 @@ impl<'a> Plan<'a> {
         file: &'a ParsedFile,
         work_limit: usize,
         scheduled: bool,
-    ) -> (Snapshots, BTreeMap<&'a str, Outcome>, bool) {
+    ) -> (
+        Snapshots,
+        Option<ReplayEvidence>,
+        BTreeMap<&'a str, Outcome>,
+        bool,
+    ) {
+        let replay = Replay::new(work_limit, self.publication);
         let mut run = Schedule {
             bindings,
             plan: self,
-            replay: Replay::new(work_limit),
+            replay,
             active: BTreeSet::new(),
             outcomes: BTreeMap::new(),
             completed: BTreeSet::new(),
@@ -129,7 +162,7 @@ impl<'a> Plan<'a> {
         let mut initial = Outcome::Complete;
         if scheduled {
             if let Some(name) = bindings.qualified_module_in_base(file, run.base) {
-                initial = run.load_prefixes(&name);
+                initial = run.load_prefixes(&name, (file, file.tree.root_node()));
             }
         }
         let entry_pending = !run.outcomes.contains_key(file.path.as_str());
@@ -142,11 +175,8 @@ impl<'a> Plan<'a> {
         if entry_pending {
             run.replay_module(file, initial);
         }
-        (
-            run.replay.into_snapshots(),
-            run.outcomes,
-            uncertain_initializer,
-        )
+        let (snapshots, evidence) = run.replay.into_snapshots();
+        (snapshots, evidence, run.outcomes, uncertain_initializer)
     }
 }
 
@@ -188,14 +218,27 @@ impl<'a> Schedule<'a, '_> {
             return Uncertain;
         }
         let mut state = ModuleReplay::default();
-        if initial != Complete || file.tree.root_node().has_error() || !self.spend() {
+        let can_start = initial == Complete && !file.tree.root_node().has_error();
+        let exhausted = can_start && !self.spend();
+        if exhausted {
+            self.entry_cutoff(
+                file,
+                self.plan.events[path]
+                    .first()
+                    .map(|event| event.node())
+                    .unwrap_or_else(|| file.tree.root_node()),
+            );
+        }
+        if !can_start || exhausted {
             state.import_failed(0, true);
         }
         for index in 0..self.plan.events[path].len() {
+            let event = self.plan.events[path][index];
             if !self.spend() {
+                self.entry_cutoff(file, event.node());
                 state.import_failed(0, true);
             }
-            match self.plan.events[path][index] {
+            match event {
                 Event::Import(node) if !state.ended() => {
                     let outermost = self.replay.begin_import();
                     let outcome = self.import(file, node, state.can_import());
@@ -219,10 +262,14 @@ impl<'a> Schedule<'a, '_> {
                     &self.completed,
                     &mut state,
                 ),
-                Event::RouteListWrite(owner) if !state.ended() => {
-                    self.replay.withhold_write(self.bindings, file, owner);
+                Event::Write { owner, node, kind } if !state.ended() => {
+                    self.replay
+                        .observe_write(self.bindings, file, owner, node, kind);
+                    if kind == Trigger::RouteListWrite {
+                        self.replay.withhold_write(self.bindings, file, owner);
+                    }
                 }
-                Event::Import(_) | Event::RouteListWrite(_) => {}
+                Event::Import(_) | Event::Write { .. } => {}
             }
         }
         self.active.remove(path);
@@ -237,6 +284,12 @@ impl<'a> Schedule<'a, '_> {
         self.replay.finish(state);
         self.outcomes.insert(path, outcome);
         outcome
+    }
+
+    fn entry_cutoff(&mut self, file: &ParsedFile, node: Node<'_>) {
+        if let Some(evidence) = &mut self.replay.evidence {
+            evidence.cutoff(site(file, node), None);
+        }
     }
 
     fn external(&self, name: &str) -> bool {
@@ -265,7 +318,7 @@ impl<'a> Schedule<'a, '_> {
             let current_package = owner.is_some_and(|owner| owner.path == file.path)
                 && file.path.ends_with("/__init__.py");
             if !current_package {
-                let outcome = self.load(&module);
+                let outcome = self.load(&module, (file, node));
                 if outcome != Complete {
                     return outcome;
                 }
@@ -276,6 +329,7 @@ impl<'a> Schedule<'a, '_> {
             }
             for (name, _) in members {
                 if !self.spend() {
+                    self.entry_cutoff(file, node);
                     return Cutoff;
                 }
                 let name = source_path(file, name);
@@ -291,7 +345,7 @@ impl<'a> Schedule<'a, '_> {
                         Err(()) => return Uncertain,
                     }
                 }
-                let outcome = self.load(&format!("{module}.{name}"));
+                let outcome = self.load(&format!("{module}.{name}"), (file, node));
                 if outcome != Complete {
                     return outcome;
                 }
@@ -311,7 +365,7 @@ impl<'a> Schedule<'a, '_> {
             if !repository {
                 return Uncertain;
             }
-            let outcome = self.load(&name);
+            let outcome = self.load(&name, (file, node));
             if outcome != Complete {
                 return outcome;
             }
@@ -319,9 +373,9 @@ impl<'a> Schedule<'a, '_> {
         Complete
     }
 
-    fn load_prefixes(&mut self, module: &str) -> Outcome {
+    fn load_prefixes(&mut self, module: &str, source: (&ParsedFile, Node<'_>)) -> Outcome {
         for (end, _) in module.match_indices('.') {
-            let outcome = self.load_one(&module[..end], true);
+            let outcome = self.load_one(&module[..end], true, source);
             if outcome != Outcome::Complete {
                 return outcome;
             }
@@ -329,17 +383,18 @@ impl<'a> Schedule<'a, '_> {
         Outcome::Complete
     }
 
-    fn load(&mut self, module: &str) -> Outcome {
-        match self.load_prefixes(module) {
-            Outcome::Complete => self.load_one(module, false),
+    fn load(&mut self, module: &str, source: (&ParsedFile, Node<'_>)) -> Outcome {
+        match self.load_prefixes(module, source) {
+            Outcome::Complete => self.load_one(module, false, source),
             blocked => blocked,
         }
     }
 
-    fn load_one(&mut self, module: &str, prefix: bool) -> Outcome {
+    fn load_one(&mut self, module: &str, prefix: bool, source: (&ParsedFile, Node<'_>)) -> Outcome {
         use ModuleLocation::*;
         use Outcome::*;
         if !self.spend() {
+            self.entry_cutoff(source.0, source.1);
             return Cutoff;
         }
         match self.bindings.module_location_in_base(module, self.base) {
