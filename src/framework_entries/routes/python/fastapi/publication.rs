@@ -1,4 +1,4 @@
-//! Private 3c-lite publication projection of the staged FastAPI replay.
+//! 3c-lite publication projection of the FastAPI replay.
 use self::scope::SourceScope;
 use super::{snapshots, FastApiFact};
 use crate::framework_entries::routes::{
@@ -12,7 +12,9 @@ use crate::repo_loader::{LoadedRepo, SkipReason};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) mod evidence;
+mod listing;
 mod scope;
+pub(in crate::framework_entries::routes) use listing::list_fastapi;
 
 /// The production replay copy budget per scheduled entry.
 pub(in crate::framework_entries::routes) const COPY_LIMIT: usize = 65_536;
@@ -144,6 +146,7 @@ pub(in crate::framework_entries::routes) struct Counts {
 #[derive(Clone, Debug, Default)]
 pub(in crate::framework_entries::routes) struct Publication {
     pub activation: Vec<ActivationWitness>,
+    applications: BTreeSet<RouterId>,
     pub origins: BTreeMap<Origin, OriginRecord>,
     pub application_triggers: BTreeMap<RouterId, Vec<TriggerEvidence>>,
     pub mounts: Vec<Mount>,
@@ -158,13 +161,18 @@ pub(in crate::framework_entries::routes) fn project_loaded(
     repo: &str,
     loaded: &LoadedRepo,
 ) -> Publication {
-    let unparsed = loaded.skipped.iter().filter_map(|skip| {
+    let bindings = index_fastapi(&loaded.files, parse_failed_python(loaded), None);
+    project(repo, &bindings, COPY_LIMIT)
+}
+
+pub(in crate::framework_entries::routes) fn parse_failed_python(
+    loaded: &LoadedRepo,
+) -> impl Iterator<Item = &str> {
+    loaded.skipped.iter().filter_map(|skip| {
         (skip.reason == SkipReason::ParseFailed
             && Language::from_path(&skip.path) == Some(Language::Python))
         .then_some(skip.path.as_str())
-    });
-    let bindings = index_fastapi(&loaded.files, unparsed, None);
-    project(repo, &bindings, COPY_LIMIT)
+    })
 }
 
 /// The fixture seam: one bound index and an explicit copy limit.
@@ -184,6 +192,7 @@ pub(in crate::framework_entries::routes) fn project<'a>(
 #[derive(Default)]
 struct Entries {
     activation: BTreeMap<(Site, Option<RouterId>), Provenance>,
+    applications: BTreeSet<RouterId>,
     triggers: BTreeMap<RouterId, BTreeSet<TriggerEvidence>>,
     source_scope: SourceScope,
     unsupported: BTreeSet<Site>,
@@ -208,6 +217,8 @@ impl Entries {
                 .and_modify(|kind| *kind = (*kind).min(witness.kind))
                 .or_insert(witness.kind);
         }
+        self.applications
+            .extend(evidence.applications.iter().cloned());
         self.unsupported
             .extend(evidence.unsupported.iter().cloned());
         self.unvalidated
@@ -460,6 +471,7 @@ impl Entries {
         }
         Publication {
             activation,
+            applications: self.applications,
             origins,
             application_triggers,
             counts,

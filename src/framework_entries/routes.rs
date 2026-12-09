@@ -16,6 +16,8 @@ pub use table::RouteTable;
 use crate::ast::ParsedFile;
 use crate::call_graph::CallGraph;
 use crate::manifest_snapshot::ManifestSnapshot;
+use crate::repo_loader::LoadedRepo;
+use python::fastapi::publication::{list_fastapi, parse_failed_python};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -587,10 +589,60 @@ pub fn routes(
     _manifests: &ManifestSnapshot,
     entry: Option<RootSelector>,
 ) -> Result<RouteTable, EntryError> {
-    if let Some(entry) = entry {
-        entry.resolve(&[])?;
-    }
+    list_routes(files, [], entry)
+}
 
+/// Compute a listing with the loader's inventory of Python modules that failed to parse.
+pub(crate) fn routes_loaded(
+    repo: &LoadedRepo,
+    entry: Option<RootSelector>,
+) -> Result<RouteTable, EntryError> {
+    list_routes(&repo.files, parse_failed_python(repo), entry)
+}
+
+fn list_routes<'a>(
+    files: &'a BTreeMap<String, ParsedFile>,
+    unparsed: impl IntoIterator<Item = &'a str>,
+    entry: Option<RootSelector>,
+) -> Result<RouteTable, EntryError> {
+    let fastapi = list_fastapi(files, unparsed, entry.as_ref())?;
+    let (mut registrations, mut diagnostics) = if entry.is_none() {
+        flask_listing(files)
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    let mut adapters = vec![Framework::Flask];
+    let (mounts, failed_roots) = if let Some(fastapi) = fastapi {
+        adapters.push(Framework::FastApi);
+        registrations.extend(fastapi.routes);
+        // Flask owns diagnostics at spans claimed by both adapters.
+        let flask_spans: BTreeSet<_> = diagnostics.iter().map(Diagnostic::span).collect();
+        let additions: Vec<_> = fastapi
+            .diagnostics
+            .into_iter()
+            .filter(|diagnostic| !flask_spans.contains(&diagnostic.span()))
+            .collect();
+        diagnostics.extend(additions);
+        (fastapi.mounts, fastapi.failed_roots)
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    Ok(RouteTable::new(
+        registrations,
+        mounts,
+        diagnostics,
+        failed_roots,
+        adapters,
+    ))
+}
+
+impl Diagnostic {
+    fn span(&self) -> (&str, usize, usize) {
+        (&self.site.file, self.site.start_byte, self.site.end_byte)
+    }
+}
+
+fn flask_listing(files: &BTreeMap<String, ParsedFile>) -> (Vec<Route>, Vec<Diagnostic>) {
     let bindings = receivers::index_python(files);
     let context = receivers::SetupContext::default();
     let registrations = bindings
@@ -628,11 +680,5 @@ pub fn routes(
         }
     }
 
-    Ok(RouteTable::new(
-        registrations,
-        vec![],
-        diagnostics,
-        vec![],
-        [Framework::Flask],
-    ))
+    (registrations, diagnostics)
 }

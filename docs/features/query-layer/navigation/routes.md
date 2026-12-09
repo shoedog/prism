@@ -4,21 +4,17 @@
 prism nav routes --repo <dir> [--entry <selector>] [--mounts] [--format json|text]
 ```
 
-S1b provides the listing and composition core with `enabled_adapters: []`. With no
-`--entry`, the query infers from the available adapter evidence and emits the
-empty summary in this build. An empty listing carries no evidence of route
-absence. Explicit selection requires one grounded app, factory result, URLconf,
-or serialized root identity. The query refuses missing, ambiguous and invalid
-selections with one `entry_unproven` error line and exit status 2. Use the
-equals form for selectors that start with a hyphen, for example
-`--entry=-app.js`. A missing argument produces a CLI usage error.
+With no `--entry`, the listing reports `enabled_adapters: ["flask"]` and
+adds `fastapi` when it finds a certified native application or router, including
+an empty application, or a refusal traced to a native constructor. An empty
+listing carries no evidence of route absence.
 
-Selectors include Python `module:app`, `module:create_app()` and
-`project.urls:urlpatterns`, JavaScript or TypeScript `src/app.ts` for the
-default/app export, `src/app.ts#namedApp` for a named export, and a JSON object
-with `file`, `binding`, `construction_byte` and `invocations`. Factory setup
-uses an initial `{"entry":"module:create_app()"}` frame. Source call frames
-contain the file and half-open byte span, in outermost-first order.
+`--entry` accepts Python `module:app` or a serialized router identity with
+`file`, `binding`, `construction_byte` and `invocations`. Either form must
+identify one evidenced FastAPI application. Selection limits rooted paths to
+that application and excludes Flask rows and mounts. Missing, ambiguous and
+unsupported selectors produce one `entry_unproven` line and exit status 2.
+A missing argument produces a CLI usage error.
 
 JSON output uses one unwrapped route per line, then wrapped mount lines when
 requested, then one wrapped summary. Text output uses the record kind followed
@@ -60,7 +56,34 @@ one-based lines and zero-based, half-open UTF-8 byte spans.
   source site and reason. A failed root records the rejecting event and blocks
   binding on every exposure for that root.
 
-## How mount and setup events affect exposures
+## What FastAPI proves
+
+The listing describes the application as it would be if its module bodies ran
+to completion at import. Each row represents a source decorator or registration
+call. An `include_router` copies the routes recorded on the child at the time
+of the call. Copies supply additional paths on the same source row. The mount
+listing retains refused includes and includes that copied zero routes.
+
+A `candidate` row retains a source registration whose receiver or installation
+could not be fully proved. Four application-wide triggers can flag source rows
+even when their receivers are proved: an unresolved mount, a `Route` object,
+a `route_class`, or a write to the route list. The listing withholds paths
+through the affected application and keeps independently proved paths elsewhere.
+Of the census candidates without any of these triggers, 51 have proved receivers
+and unvalidated constructors, meaning the router constructor has a call dependency.
+
+A missing full path means “not proved”. The listing cannot infer whether the
+application serves that path. On today's census, only 2 of 2,509 public origins
+have a rooted full path. Nearly all rows give source-level, router-relative
+path evidence. The constructor and escaped-application rules needed to prove
+more rooted paths are deferred. [Issue #1062](https://github.com/shoedog/prism/issues/1062)
+
+A full path on a failed root records an installation before the proved failure.
+Every FastAPI exposure carries `shadowed: null` and `binding_blocked: "any"`.
+The listing gives no served-operation or handler-binding credit. Docs URLs
+and StaticFiles add no synthetic rows or mount edges.
+
+## How mount and setup events affect exposures in the shared model
 
 Live mounts see registrations installed later. Snapshots read the source at
 the copy event, including nested copies. Deferred events contribute at a
@@ -84,8 +107,8 @@ these cuts. An impossible chain or a `build_only` declaration has no
 exposure through that chain or declaration.
 
 The route, mount and callback examples below use synthetic identities to
-illustrate the wire contract. The final two lines illustrate the outputs
-available in the S1b build.
+illustrate the shared wire contract. The final two lines show an inactive
+FastAPI query and a refused entry.
 
 ```jsonl
 {"framework":"express","protocol":"http","site":{"file":"app.js","line":4,"start_byte":50,"end_byte":75},"receiver":{"status":"router","file":"app.js","binding":"app","construction_byte":12,"invocations":[]},"methods":{"known":["GET"]},"path":{"raw":"'/items/:id'","literal":"/items/:id"},"paths":[{"root":{"file":"app.js","binding":"app","construction_byte":12,"invocations":[]},"status":"full","value":"/items/:id","path_tokens":[["literal","/items/"],["parameter"]],"normalized":"/items/{}","host_kind":"unconstrained","hosts":[],"method_guard":"any","version":null}],"callbacks":[{"position":0,"status":"resolved","file":"app.js","name":"show","start_line":2,"end_line":2,"start_byte":22,"end_byte":47,"delegate":null}]}
@@ -95,7 +118,7 @@ available in the S1b build.
 {"mount":{"parent":{"status":"router","file":"app.js","binding":"app","construction_byte":12,"invocations":[]},"child":{"status":"router","file":"app.js","binding":"child","construction_byte":0,"invocations":[]},"site":{"file":"app.js","line":7,"start_byte":151,"end_byte":174},"prefix":{"status":"literal","value":"/api"},"alternative_ordinal":0,"child_ordinal":0}}
 {"mount":{"parent":{"status":"router","file":"app.js","binding":"app","construction_byte":12,"invocations":[]},"child":{"status":"unproven","reason":"mount_child_unproven"},"site":{"file":"app.js","line":8,"start_byte":175,"end_byte":193},"prefix":{"status":"absent"},"alternative_ordinal":0,"child_ordinal":0}}
 {"mount":{"parent":{"status":"router","file":"app.js","binding":"app","construction_byte":12,"invocations":[]},"child":{"status":"router","file":"app.js","binding":"child","construction_byte":0,"invocations":[]},"site":{"file":"app.js","line":9,"start_byte":194,"end_byte":222},"prefix":{"status":"unevaluated","text":"config.prefix"},"alternative_ordinal":0,"child_ordinal":0}}
-{"summary":{"enabled_adapters":[],"registrations":0,"proven":0,"unproven":0,"candidates":0,"mounts":0,"diagnostics":[],"failed_roots":[]}}
+{"summary":{"enabled_adapters":["flask"],"registrations":0,"proven":0,"unproven":0,"candidates":0,"mounts":0,"diagnostics":[],"failed_roots":[]}}
 {"error":{"reason":"entry_unproven","entry":"app.py#missing"}}
 ```
 

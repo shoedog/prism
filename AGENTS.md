@@ -1,3 +1,7 @@
+## Route listing
+
+`prism nav routes` lists Flask source registrations and activates FastAPI when the query has native constructor evidence. FastAPI source rows, snapshot mounts and proved installation paths come from the loaded Python inventory. Every FastAPI exposure blocks handler binding while dispatch is unknown. See [the routes wire contract](docs/features/query-layer/navigation/routes.md).
+
 ## Accuracy Harness (Tier-A)
 
 When a change touches call resolution, navigation queries, or CPG construction

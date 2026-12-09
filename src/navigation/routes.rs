@@ -1,6 +1,6 @@
 //! Navigation entry point and renderers for the route listing.
 use super::NavigationSession;
-use crate::framework_entries::routes::{routes, EntryError, RootSelector, RouteTable};
+use crate::framework_entries::routes::{routes_loaded, EntryError, RootSelector, RouteTable};
 use serde::Serialize;
 use serde_json::Value;
 use std::fmt::Write;
@@ -31,12 +31,7 @@ fn list_selected(
     session: &NavigationSession,
     entry: Option<RootSelector>,
 ) -> Result<RouteTable, EntryError> {
-    routes(
-        &session.repo.files,
-        session.index.call_graph(),
-        &session.repo.manifest_snapshot,
-        entry,
-    )
+    routes_loaded(&session.repo, entry)
 }
 
 impl RouteFormat {
