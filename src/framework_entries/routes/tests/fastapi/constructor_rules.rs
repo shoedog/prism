@@ -24,10 +24,14 @@ pub(super) fn query(
 
 pub(super) fn site(file: &str, source: &str, anchor: &str, span: &str) -> Site {
     let start_byte = source.find(anchor).unwrap() + anchor.find(span).unwrap();
+    site_at(file, source, start_byte, span.len())
+}
+
+fn site_at(file: &str, source: &str, start_byte: usize, len: usize) -> Site {
     Site {
         file: file.into(),
         start_byte,
-        end_byte: start_byte + span.len(),
+        end_byte: start_byte + len,
         line: source[..start_byte].bytes().filter(|&b| b == b'\n').count() + 1,
     }
 }
@@ -395,15 +399,17 @@ fn lifespan_case(
     other_files: &[(&str, &str)],
     certified: bool,
 ) -> Option<String> {
-    let args = format!("lifespan={value}");
+    const KEYWORD: &str = "lifespan=";
+    let args = format!("{KEYWORD}{value}");
     let source = Constructor::App.source(prelude, &args);
     let mut sources = vec![("app.py", source.as_str())];
     sources.extend_from_slice(other_files);
     let (table, root, actual, expected) = admitted(&args, &sources, "/child/x");
     let want = (!certified).then(|| {
+        let start = source.find(&args).unwrap() + KEYWORD.len();
         json!([record(
             &root,
-            site("app.py", &source, &args, value),
+            site_at("app.py", &source, start, value.len()),
             "uncertified_lifespan",
         )])
     });
@@ -470,7 +476,10 @@ fn lifespan_forbids_route_sites_even_on_another_receiver() {
 
 #[test]
 fn unproved_empty_router_lifespan_marks_both_destinations_once() {
-    let source = format!("{IMPORTS}app = FastAPI()\nother = FastAPI()\nr = APIRouter(lifespan=missing)\n        app.include_router(r)\napp.include_router(r)\nother.include_router(r)\n");
+    let source = format!(
+        "{IMPORTS}app = FastAPI()\nother = FastAPI()\nr = APIRouter(lifespan=missing)\n\
+         app.include_router(r)\napp.include_router(r)\nother.include_router(r)\n"
+    );
     let table = query(&[("app.py", &source)], None).unwrap();
     let app = app_id("app.py", &source, "app");
     let other = app_id("app.py", &source, "other");

@@ -1,57 +1,24 @@
 //! Evidence captured before entry-local replay is reduced to the source census.
 use super::super::{
-    snapshots::{allocation_target, options, prefix, prefix_text, Mount, ROUTER_KEYS},
+    constructor::{self as constructors, constructor_prefix, Constructor},
+    snapshots::{allocation_target, Mount},
     *,
 };
 use super::{ActivationWitness, Diagnostic, Provenance, Trigger, TriggerEvidence};
 use crate::framework_entries::routes::{receivers::PythonRouter, Reason::*};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(in super::super) fn constructor_prefix<'a>(
-    bindings: &PythonBindings<'a>,
-    file: &'a ParsedFile,
-    node: Node<'a>,
-    kind: PythonKind,
-    publication: bool,
-) -> Result<String, Reason> {
-    if kind == PythonKind::FastApiApp {
-        let handled = if publication {
-            &[
-                "docs_url",
-                "redoc_url",
-                "openapi_url",
-                "swagger_ui_oauth2_redirect_url",
-            ][..]
-        } else {
-            &["docs_url", "redoc_url", "openapi_url"][..]
-        };
-        let metadata = &["responses", "include_in_schema", "title", "version"][..];
-        let args = arguments(node);
-        let docs_valid = if publication {
-            docs_valid(file, &args)
-        } else {
-            handled
-                .iter()
-                .all(|key| matches!(args.keyword(file, key).none_as_absent(), PythonArg::Absent))
-        };
-        return (docs_valid && options(bindings, file, node, &[], (handled, metadata)))
-            .then(String::new)
-            .ok_or(UnsupportedRegistration);
-    }
-    if !options(bindings, file, node, &[], ROUTER_KEYS) {
-        return Err(UnsupportedRegistration);
-    }
-    let prefix = prefix(file, arguments(node).keyword(file, "prefix"));
-    prefix_text(&prefix).map(str::to_owned)
-}
-
 pub(in super::super) fn router_prefix<'a>(
     bindings: &PythonBindings<'a>,
     router: &PythonRouter<'a>,
-    publication: bool,
+    evidence: Option<&ReplayEvidence>,
 ) -> Result<String, Reason> {
+    if let Some(options) = evidence.and_then(|evidence| evidence.constructors.get(&router.identity))
+    {
+        return options.prefix.clone();
+    }
     let PythonMember { file, node } = router.allocation;
-    constructor_prefix(bindings, file, node, router.kind, publication)
+    constructor_prefix(bindings, file, node, router.kind, evidence.is_some())
 }
 
 /// Starlette's `compile_path` accepts the path (DESIGN 12.8, F3): every brace belongs to
@@ -90,33 +57,6 @@ pub(in super::super) fn installed(path: &str, kind: PythonKind) -> bool {
     compiles(path) && (kind != PythonKind::FastApiApp || path.starts_with('/'))
 }
 
-fn docs_valid(file: &ParsedFile, args: &PythonArgs<'_>) -> bool {
-    let enabled = |key| match args.keyword(file, key) {
-        PythonArg::Absent => Some(true), // The native default is enabled and valid.
-        PythonArg::Written(node) if ungroup(node).kind() == "none" => Some(false),
-        PythonArg::Written(node) => literal_string(file, node).and_then(|path| {
-            if path.is_empty() {
-                Some(false)
-            } else {
-                installed(&path, PythonKind::FastApiApp).then_some(true)
-            }
-        }),
-        PythonArg::Unknown(_) => None,
-    };
-    match enabled("openapi_url") {
-        Some(false) => true,
-        Some(true) => {
-            enabled("redoc_url").is_some()
-                && match enabled("docs_url") {
-                    Some(false) => true,
-                    Some(true) => enabled("swagger_ui_oauth2_redirect_url").is_some(),
-                    None => false,
-                }
-        }
-        None => false,
-    }
-}
-
 #[derive(Default)]
 pub(in super::super) struct ReplayEvidence {
     pub activation: Vec<ActivationWitness>,
@@ -127,6 +67,9 @@ pub(in super::super) struct ReplayEvidence {
     pub unsupported: BTreeSet<Site>,
     pub diagnostics: BTreeSet<Diagnostic>,
     pub unvalidated: BTreeSet<RouterId>,
+    constructors: BTreeMap<RouterId, Constructor>,
+    lifespans: BTreeMap<RouterId, BTreeSet<Site>>,
+    pub handoffs: BTreeMap<RouterId, BTreeSet<Site>>,
     pub cutoff: Option<(Site, Option<RouterId>)>,
 }
 
@@ -162,8 +105,18 @@ impl ReplayEvidence {
             identity: Some(owner.clone()),
             kind: provenance,
         });
-        if constructor_prefix(bindings, file, call, kind, true).is_err() {
+        let options = self
+            .constructors
+            .entry(owner.clone())
+            .or_insert_with(|| constructors::validate(bindings, file, call, kind));
+        if options.prefix.is_err() {
             self.unvalidated.insert(owner.clone());
+        }
+        if let Some(site) = &options.uncertified_lifespan {
+            self.lifespans
+                .entry(owner.clone())
+                .or_default()
+                .insert(site.clone());
         }
         if kind != PythonKind::FastApiApp {
             if let Some(class) = arguments(call).keyword(file, "route_class").written() {
@@ -193,6 +146,24 @@ impl ReplayEvidence {
                 }
             }
         }
+    }
+
+    /// Merge the child's evidence at this include, even when its admitted version is empty.
+    pub(in super::super) fn include_lifespans(&mut self, parent: &RouterId, child: &RouterId) {
+        if let Some(sites) = self.lifespans.get(child).cloned() {
+            self.lifespans
+                .entry(parent.clone())
+                .or_default()
+                .extend(sites);
+        }
+    }
+
+    pub(super) fn application_lifespans(
+        &self,
+    ) -> impl Iterator<Item = (&RouterId, &BTreeSet<Site>)> {
+        self.lifespans
+            .iter()
+            .filter(|(owner, _)| self.applications.contains(owner))
     }
 
     pub(in super::super) fn trace<'a>(
@@ -407,7 +378,7 @@ pub(in super::super) fn route_list_owner<'a>(
     )
 }
 
-pub(in super::super) fn route_list_mutation<'a>(
+pub(in crate::framework_entries::routes) fn route_list_mutation<'a>(
     file: &ParsedFile,
     object: Node<'a>,
     method: Node<'_>,
@@ -432,7 +403,7 @@ pub(in super::super) fn route_list_mutation<'a>(
 }
 
 /// A route-class replacement or a route-list store/update/delete.
-pub(in super::super) fn write_owner<'a>(
+pub(in crate::framework_entries::routes) fn write_owner<'a>(
     file: &ParsedFile,
     target: Node<'a>,
     publication: bool,

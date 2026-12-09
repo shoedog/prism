@@ -296,7 +296,10 @@ fn control_copy_does_not_extend_to_other_receiver_shapes() {
 
 #[test]
 fn incomplete_escape_keeps_same_file_snapshot_cutoff_and_clean_sibling() {
-    let source = format!("{IMPORTS}app = FastAPI()\nother = FastAPI()\n{CHILD}opaque(app)\n{INCLUDE}\n        @r.get('/late')\ndef late(): pass\nother.include_router(r, prefix='/other')\n");
+    let source = format!(
+        "{IMPORTS}app = FastAPI()\nother = FastAPI()\n{CHILD}opaque(app)\n{INCLUDE}\n\
+         @r.get('/late')\ndef late(): pass\nother.include_router(r, prefix='/other')\n"
+    );
     let table = query(&[("app.py", &source)], None).unwrap();
     let app = app_id("app.py", &source, "app");
     let other = app_id("app.py", &source, "other");
@@ -365,7 +368,11 @@ fn an_imported_child_and_two_causes_keep_one_installation() {
 
 #[test]
 fn explicit_selection_filters_incomplete_records_and_keeps_zero_slot_roots() {
-    let source = format!("{IMPORTS}z = FastAPI(lifespan=bad_z)\napp = FastAPI(lifespan=bad_app)\n        empty = FastAPI(lifespan=bad_empty)\nclean = FastAPI()\n{CHILD}{INCLUDE}\n        @z.get('/z')\ndef show_z(): pass\n@clean.get('/clean')\ndef show_clean(): pass\n");
+    let source = format!(
+        "{IMPORTS}z = FastAPI(lifespan=bad_z)\napp = FastAPI(lifespan=bad_app)\n\
+         empty = FastAPI(lifespan=bad_empty)\nclean = FastAPI()\n{CHILD}{INCLUDE}\n\
+         @z.get('/z')\ndef show_z(): pass\n@clean.get('/clean')\ndef show_clean(): pass\n"
+    );
     let sources = [("entry.py", source.as_str())];
     let expected = |binding: &str, value: &str| {
         record(
@@ -479,8 +486,11 @@ fn incomplete_applications_keep_each_withholding_trigger_and_overlaps() {
             String::new()
         };
         let source = format!(
-            "{IMPORTS}from starlette.routing import Route as StarRoute\nfrom mystery import router as mystery\n             def endpoint(request): pass\napp = FastAPI(lifespan=missing{seeds})\nother = FastAPI()\n{CHILD}             @app.get('/affected')\ndef affected(): pass\n{INCLUDE}\nother.include_router(r, prefix='/other')\n{}\n",
-            events.join("\n"));
+            "{IMPORTS}from starlette.routing import Route as StarRoute\nfrom mystery import router as mystery\n\
+             def endpoint(request): pass\napp = FastAPI(lifespan=missing{seeds})\nother = FastAPI()\n{CHILD}\
+             @app.get('/affected')\ndef affected(): pass\n{INCLUDE}\nother.include_router(r, prefix='/other')\n{}\n",
+            events.join("\n")
+        );
         let table = query(&[("app.py", &source)], None).unwrap();
         let app = app_id("app.py", &source, "app");
         let other = app_id("app.py", &source, "other");
@@ -548,7 +558,10 @@ fn control_proved_router_with_unknown_child_keeps_its_trigger() {
 #[test]
 fn escaped_application_cannot_copy_after_a_refused_write() {
     let refused = "app.include_router(r, prefix=prefix)";
-    let source = format!("{IMPORTS}app = FastAPI()\n{CHILD}opaque(app)\n        prefix = '/first'\n{refused}\n{INCLUDE}\n{DIRECT}");
+    let source = format!(
+        "{IMPORTS}app = FastAPI()\n{CHILD}opaque(app)\n\
+         prefix = '/first'\n{refused}\n{INCLUDE}\n{DIRECT}"
+    );
     let sources = [("app.py", source.as_str())];
     let table = query(&sources, None).unwrap();
     let app = app_id("app.py", &source, "app");
@@ -574,9 +587,11 @@ fn escaped_application_cannot_copy_after_a_refused_write() {
         row_result(row(&table, "/x")),
         json!([true, "unsupported_registration", [suffix("/child/x")]])
     );
+    let direct = row(&table, "/direct");
+    assert_eq!(direct.receiver, unproven(Reason::ReceiverUnproven));
     assert_eq!(
-        row_result(row(&table, "/direct")),
-        json!([true, "receiver_unproven", []])
+        row_result(direct),
+        json!([true, "unsupported_registration", []])
     );
 }
 

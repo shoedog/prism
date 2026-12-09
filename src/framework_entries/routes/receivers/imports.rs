@@ -10,6 +10,7 @@ use crate::framework_entries::routes::python::ungroup;
 use tree_sitter::Node;
 
 mod candidates;
+mod fastapi_native;
 mod lookup;
 mod modules;
 pub(super) use modules::ModuleIndex;
@@ -314,6 +315,14 @@ impl<'a> PythonBindings<'a> {
             established &= hop.established;
             current = hop.target;
         }
+        self.certify_import(file, path, &mut proof);
+        proof.target = current;
+        proof.established =
+            depth > 0 && established && direct(path.statement, python_scope(path.statement));
+        proof
+    }
+
+    fn certify_import(&self, file: &'a ParsedFile, path: &ImportPath<'a>, proof: &mut Proof<'a>) {
         // The name this statement binds must be one static binding at its binding scope.
         match self.writes[file.path.as_str()].binding_scope_of_write(path.statement, &path.key) {
             Some(scope) => {
@@ -330,9 +339,6 @@ impl<'a> PythonBindings<'a> {
         if scope.kind() == "class_definition" {
             proof.apply(Some(ImportRefusalReason::ClassBodyImport));
         }
-        proof.target = current;
-        proof.established = depth > 0 && established && direct(path.statement, scope);
-        proof
     }
 
     fn module_member(

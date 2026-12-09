@@ -4,14 +4,14 @@ use super::{snapshots, FastApiFact};
 use crate::framework_entries::routes::{
     receivers::{index_fastapi, PythonBindings},
     Callback, Declaration, Diagnostic, Exposure, ExposureStatus, FailedRoot, HostConstraint,
-    HostKind, MethodSet, Mount, MountChild, MountPrefix, Protocol, Reason, Receiver, RouterId,
-    Site,
+    HostKind, IncompleteApplication, IncompleteApplicationCause, MethodSet, Mount, MountChild,
+    MountPrefix, Protocol, Reason, Receiver, RouterId, Site,
 };
 use crate::languages::Language;
 use crate::repo_loader::{LoadedRepo, SkipReason};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) mod evidence;
+pub(in crate::framework_entries::routes) mod evidence;
 mod listing;
 mod scope;
 pub(in crate::framework_entries::routes) use listing::list_fastapi;
@@ -152,6 +152,7 @@ pub(in crate::framework_entries::routes) struct Publication {
     pub mounts: Vec<Mount>,
     pub diagnostics: Vec<Diagnostic>,
     pub failed_roots: Vec<FailedRoot>,
+    pub incomplete_applications: Vec<IncompleteApplication>,
     pub cutoffs: Vec<Cutoff>,
     pub counts: Counts,
 }
@@ -200,6 +201,7 @@ struct Entries {
     paths: BTreeMap<Site, Vec<PathEvidence>>,
     diagnostics: BTreeSet<Diagnostic>,
     failed_roots: BTreeSet<FailedRoot>,
+    incomplete_applications: BTreeSet<IncompleteApplication>,
     cutoffs: Vec<Cutoff>,
 }
 
@@ -219,6 +221,21 @@ impl Entries {
         }
         self.applications
             .extend(evidence.applications.iter().cloned());
+        let handoffs = evidence
+            .handoffs
+            .iter()
+            .map(|(root, sites)| (root, sites, IncompleteApplicationCause::EscapedApplication));
+        let lifespans = evidence
+            .application_lifespans()
+            .map(|(root, sites)| (root, sites, IncompleteApplicationCause::UncertifiedLifespan));
+        self.incomplete_applications
+            .extend(handoffs.chain(lifespans).flat_map(|(root, sites, cause)| {
+                sites.iter().map(move |site| IncompleteApplication {
+                    root: root.clone(),
+                    site: site.clone(),
+                    cause,
+                })
+            }));
         self.unsupported
             .extend(evidence.unsupported.iter().cloned());
         self.unvalidated
@@ -482,6 +499,7 @@ impl Entries {
             },
             diagnostics: self.diagnostics.into_iter().collect(),
             failed_roots: self.failed_roots.into_iter().collect(),
+            incomplete_applications: self.incomplete_applications.into_iter().collect(),
             cutoffs: self.cutoffs,
         }
     }

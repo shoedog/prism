@@ -3,7 +3,8 @@ use serde_json::json;
 use std::path::Path;
 
 const FIELD: &str = "incomplete_applications";
-const SOURCE: &str = "from fastapi import FastAPI, APIRouter\napp = FastAPI(lifespan=missing)\n                     router = APIRouter()\napp.include_router(router)\n";
+const SOURCE: &str = "from fastapi import FastAPI, APIRouter\napp = FastAPI(lifespan=missing)\n\
+                      router = APIRouter()\napp.include_router(router)\n";
 
 fn output(repo: &Path, mounts: bool, format: &str) -> String {
     let (ok, stdout, stderr) = routes_output(repo, mounts, None, format);

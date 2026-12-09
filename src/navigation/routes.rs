@@ -261,6 +261,7 @@ mod tests {
                 mounts: 0,
                 diagnostics: vec![],
                 failed_roots: vec![],
+                incomplete_applications: vec![],
             }
         );
     }

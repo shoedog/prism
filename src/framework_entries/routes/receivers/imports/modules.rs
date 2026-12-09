@@ -222,9 +222,12 @@ impl<'a> PythonBindings<'a> {
             true if matches!(module, "starlette" | "starlette.routing") => ("starlette", true),
             true => ("fastapi", matches!(module, "fastapi" | "fastapi.routing")),
         };
-        native
-            && self.modules.locate(root) == ModuleLocation::Missing
-            && self.module_location(Some(from), root) == ModuleLocation::Missing
+        native && self.unshadowed_external(from, root)
+    }
+
+    pub(super) fn unshadowed_external(&self, from: &ParsedFile, module: &str) -> bool {
+        self.modules.locate(&module.replace('.', "/")) == ModuleLocation::Missing
+            && self.module_location(Some(from), module) == ModuleLocation::Missing
     }
 
     pub(crate) fn scheduled_member(

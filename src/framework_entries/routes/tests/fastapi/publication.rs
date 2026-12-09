@@ -404,7 +404,7 @@ def after(): pass
     assert_eq!(before.triggers.get(&app), Some(evidence));
     assert_eq!(before.reason, Some(Reason::UnsupportedRegistration));
     assert!(rooted_full(&before.retained).is_empty());
-    assert_eq!(rooted_full(&before.withheld), [(&app, "/api/before")]);
+    assert!(before.withheld.is_empty());
     assert_quiet(
         "registered after the include",
         rec(&p, &sources, file, "@router.get(\"/after\")"),

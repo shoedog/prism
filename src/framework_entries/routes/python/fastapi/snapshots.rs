@@ -126,10 +126,6 @@ fn family_keys(family: &str) -> (&'static [&'static str], &'static [&'static str
     }
 }
 
-pub(super) const ROUTER_KEYS: (&[&str], &[&str]) = (
-    &["prefix", "tags"],
-    &["responses", "include_in_schema", "dependencies"],
-);
 const INCLUDE_KEYS: (&[&str], &[&str]) = (
     &["router", "prefix", "tags"],
     &[
@@ -266,19 +262,14 @@ fn chain(node: Node) -> bool {
     }
 }
 
-/// A non-installing keyword's value: native asserts each response is a dict, and
-/// `FastAPI.setup` asserts a truthy title and version.
-fn ignorable_value<'a>(
+/// A non-installing keyword's value. Native FastAPI asserts each response is a dict.
+pub(super) fn ignorable_value<'a>(
     bindings: &PythonBindings<'a>,
     file: &'a ParsedFile,
     key: &str,
     value: Node<'a>,
 ) -> bool {
     match key {
-        "title" | "version" => {
-            matches!(value.kind(), "string" | "concatenated_string")
-                && literal_string(file, value).is_some_and(|text| !text.is_empty())
-        }
         "response_model" => type_expression(file, value),
         "responses" if value.kind() == "dictionary" => {
             let mut literal_keys = BTreeSet::new();
@@ -524,11 +515,19 @@ impl Replay {
             invocations: vec![],
         };
         let escaped = bindings.router_allocation_mutated(file, call);
+        let handoffs = (escaped
+            && kind == PythonKind::FastApiApp
+            && bindings.certified_module_name(file, &owner.binding))
+        .then(|| bindings.fastapi_app_handoffs(file, call))
+        .flatten();
         if let Some(evidence) = &mut self.evidence {
             evidence.observe_allocation(bindings, file, call, kind, &owner, escaped);
+            if let Some(sites) = handoffs {
+                evidence.handoffs.insert(owner.clone(), sites.clone());
+            }
         }
-        // An escaped app can seed the entry but cannot supply its own sequence.
-        if kind == PythonKind::FastApiApp && escaped {
+        // A handoff-only app can receive copies. Ordinary registration proof still refuses it.
+        if kind == PythonKind::FastApiApp && escaped && handoffs.is_none() {
             return;
         }
         let written = prefix(file, arguments(call).keyword(file, "prefix"));
@@ -580,6 +579,12 @@ impl Replay {
         };
         let failed = state.ended();
         if origin == call && normalized(file.node_text(&method)) == "include_router" {
+            let handoff_parent = bindings
+                .fastapi_handoff_parent(file, object, &value)
+                .filter(|router| {
+                    local(file, object, router) && self.reached.contains(&router.identity)
+                });
+            let parent = parent.or(handoff_parent.as_ref());
             let args = arguments(call);
             let read = args.get(file, "router", 0).written();
             let child_value = read.map_or(PythonValue::Unknown(MountChildUnproven), |read| {
@@ -620,7 +625,10 @@ impl Replay {
             {
                 return;
             }
-            let parent_receiver = receiver(capture(object));
+            let parent_receiver = handoff_parent.as_ref().map_or_else(
+                || receiver(capture(object)),
+                |router| receiver(PythonValue::Router(router.clone())),
+            );
             if let Receiver::Unproven { reason } = &parent_receiver {
                 reasons.push(("receiver", *reason));
             }
@@ -796,7 +804,6 @@ impl Replay {
             }
             self.result.mounts.push(mount);
         } else if let Some(fact) = fact(bindings, file, origin, ordinal, &context) {
-            let publication = self.evidence.is_some();
             if let Some(evidence) = &mut self.evidence {
                 evidence.trace(
                     bindings,
@@ -824,7 +831,7 @@ impl Replay {
                             fact.callback.as_ref().map(|cb| &cb.status),
                             Some(CallbackStatus::Resolved { .. })
                         );
-                    let path = router_prefix(bindings, parent, publication)
+                    let path = router_prefix(bindings, parent, self.evidence.as_ref())
                         .ok()
                         .zip(leaf)
                         .map(|(prefix, leaf)| prefix + leaf);
@@ -898,10 +905,9 @@ impl Snapshots {
         copy_links: &mut Vec<CopyLink>,
         evidence: Option<&mut ReplayEvidence>,
     ) -> Result<(), (Reason, Option<Site>)> {
-        let publication = evidence.is_some();
-        let parent_prefix =
-            router_prefix(bindings, parent, publication).map_err(|reason| (reason, None))?;
-        router_prefix(bindings, child, publication).map_err(|reason| (reason, None))?;
+        let parent_prefix = router_prefix(bindings, parent, evidence.as_deref())
+            .map_err(|reason| (reason, None))?;
+        router_prefix(bindings, child, evidence.as_deref()).map_err(|reason| (reason, None))?;
         if !reached.contains(&child.identity) {
             return Err((SetupOrderUnproven, None));
         }
@@ -982,6 +988,11 @@ impl Snapshots {
                 .push(slot);
             budget.copies -= 1;
             budget.bytes -= size;
+        }
+        if validated != 0 || len == 0 {
+            if let Some(evidence) = evidence {
+                evidence.include_lifespans(&parent.identity, &child.identity);
+            }
         }
         if validated == len {
             Ok(())
