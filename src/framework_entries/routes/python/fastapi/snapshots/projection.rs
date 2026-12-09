@@ -9,13 +9,22 @@ pub(crate) fn collect<'a>(bindings: &'a PythonBindings<'a>, work_limit: usize) -
     let mut projection = Projection::default();
     for file in bindings.files.values().copied() {
         if bindings.fastapi_entry(file) {
-            let (snapshots, outcomes) = plan.replay_entry(bindings, file, work_limit, true);
+            let (snapshots, outcomes, uncertain_initializer) =
+                plan.replay_entry(bindings, file, work_limit, true);
+            if uncertain_initializer {
+                // Keep complete file-local evidence when the schedule never reached the entry.
+                let (standalone, outcomes, _) =
+                    plan.replay_entry(bindings, file, work_limit, false);
+                if outcomes.get(file.path.as_str()) == Some(&Outcome::Complete) {
+                    projection.record(standalone, outcomes, Some(&file.path));
+                }
+            }
             projection.record(snapshots, outcomes, Some(&file.path));
         }
     }
     for file in bindings.files.values().copied() {
         if !projection.priority.contains_key(file.path.as_str()) {
-            let (snapshots, outcomes) = plan.replay_entry(bindings, file, work_limit, false);
+            let (snapshots, outcomes, _) = plan.replay_entry(bindings, file, work_limit, false);
             projection.record(snapshots, outcomes, None);
         }
     }

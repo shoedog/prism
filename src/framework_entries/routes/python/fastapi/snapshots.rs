@@ -958,6 +958,7 @@ impl Snapshots {
             return Err((SetupOrderUnproven, None));
         }
         let prefix = include.map_err(|reason| (reason, Some(mount.site.clone())))?;
+        self.stop_after_refused_write(refused_into, &parent.identity, &mount.site);
         let child_seq = self.sequences.get(&child.identity);
         let slots = child_seq.map_or(&[][..], |seq| seq.slots.as_slice());
         // A refused earlier mount into the child may have installed routes the sequence lacks.

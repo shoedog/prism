@@ -1,11 +1,11 @@
 //! Follow only module-body imports from a FastAPI entry.
 use super::{
-    sites,
+    normalized, sites,
     snapshots::{allocation_target, route_list_owner, ModuleReplay, Replay, Snapshots},
     ParsedFile, PythonBindings,
 };
 use crate::framework_entries::routes::receivers::{
-    import_items, source_path, write_targets, ModuleLocation,
+    import_items, python_scope, source_path, write_targets, ModuleLocation,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
@@ -30,6 +30,7 @@ pub(super) enum Outcome {
 
 pub(super) struct Plan<'a> {
     events: BTreeMap<&'a str, Vec<Event<'a>>>,
+    package_path_writes: BTreeSet<&'a str>,
     witnesses: BTreeSet<&'a str>,
     remaining: usize,
 }
@@ -40,6 +41,7 @@ impl<'a> Plan<'a> {
             .python_paths()
             .flat_map(|path| path.strip_suffix(".py").unwrap_or(path).split('/'))
             .collect();
+        let mut package_path_writes = BTreeSet::new();
         let events =
             bindings
                 .files
@@ -78,6 +80,12 @@ impl<'a> Plan<'a> {
                                 } else {
                                     target
                                 };
+                                if path.ends_with("/__init__.py")
+                                    && normalized(file.node_text(&target)) == "__path__"
+                                    && python_scope(target) == file.tree.root_node()
+                                {
+                                    package_path_writes.insert(path);
+                                }
                                 route_list_owner(file, target).map(Event::RouteListWrite)
                             }),
                     );
@@ -95,6 +103,7 @@ impl<'a> Plan<'a> {
                 .collect();
         Self {
             events,
+            package_path_writes,
             witnesses,
             remaining: MAX_REPLAY_STEPS,
         }
@@ -106,7 +115,7 @@ impl<'a> Plan<'a> {
         file: &'a ParsedFile,
         work_limit: usize,
         scheduled: bool,
-    ) -> (Snapshots, BTreeMap<&'a str, Outcome>) {
+    ) -> (Snapshots, BTreeMap<&'a str, Outcome>, bool) {
         let mut run = Schedule {
             bindings,
             plan: self,
@@ -123,10 +132,21 @@ impl<'a> Plan<'a> {
                 initial = run.load_prefixes(&name);
             }
         }
-        if !run.outcomes.contains_key(file.path.as_str()) {
+        let entry_pending = !run.outcomes.contains_key(file.path.as_str());
+        let uncertain_initializer = entry_pending
+            && initial == Outcome::Uncertain
+            && run
+                .outcomes
+                .values()
+                .any(|&outcome| outcome == Outcome::Uncertain);
+        if entry_pending {
             run.replay_module(file, initial);
         }
-        (run.replay.into_snapshots(), run.outcomes)
+        (
+            run.replay.into_snapshots(),
+            run.outcomes,
+            uncertain_initializer,
+        )
     }
 }
 
@@ -325,6 +345,9 @@ impl<'a> Schedule<'a, '_> {
         match self.bindings.module_location_in_base(module, self.base) {
             Namespace => Complete,
             File(path) if !prefix || path.ends_with("/__init__.py") => {
+                if prefix && self.plan.package_path_writes.contains(path) {
+                    return Uncertain;
+                }
                 let Some(&target) = self.bindings.files.get(path) else {
                     return Uncertain;
                 };

@@ -41,6 +41,23 @@ impl RefusedWrites {
     }
 }
 
+impl Snapshots {
+    pub(super) fn stop_after_refused_write(
+        &mut self,
+        writes: &RefusedWrites,
+        owner: &RouterId,
+        at: &Site,
+    ) {
+        if writes.contains(owner) {
+            self.sequences
+                .entry(owner.clone())
+                .or_default()
+                .stop
+                .get_or_insert_with(|| (at.clone(), SetupOrderUnproven));
+        }
+    }
+}
+
 impl Replay {
     /// Collect transitive effects at the outermost import. Publish its stops only on completion.
     pub(in super::super) fn begin_import(&mut self) -> bool {
