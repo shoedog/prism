@@ -348,7 +348,8 @@ mod stream;
 /// - v197: retain C/C++ evaluation origins across unresolved bindings and ambiguous type spellings (#818).
 /// - v198: retain C/C++ evaluation origins when physical source or declaration scope invalidates lookup (#818).
 /// - v199: retain C/C++ evaluation origins in an owner whose text holds a trigraph, a backslash before a line end or a lone CR (#818 S4b owner-level phase belt).
-const CACHE_VERSION: u32 = 199;
+/// - v200: Java update operands of an alias name with a visible local or parameter declaration are binding writes (alias row J-07, #818 S5-A0).
+const CACHE_VERSION: u32 = 200;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -881,7 +882,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 199);
+        assert_eq!(super::CACHE_VERSION, 200);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

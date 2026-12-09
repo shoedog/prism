@@ -1,10 +1,12 @@
-//! Java rows `J-01..J-06` of the alias-twin occurrence table: parity with the slice-0 oracle's pinned
+//! Java rows `J-01..J-07` of the alias-twin occurrence table: parity with the slice-0 oracle's pinned
 //! cases (the `EXPECT base:disposition:rule` tokens of `tests/fixtures/alias_twin_java/*.java` are
 //! the oracle's own answers, re-checked against `classify.py` through the survey diagnostic), the
 //! scoping and negative rows, and the producer effect (no target def or edge at a binding write;
 //! storage writes and unsupported forms keep theirs).
 use super::{Disposition, TwinPolicy};
-use crate::ast::ParsedFile;
+use crate::access_path::AccessPath;
+use crate::ast::{ParsedFile, PathSpan};
+use crate::cpg::FlowConfidence;
 use crate::data_flow::build::{FileRefs, Producer};
 use crate::data_flow::VarAccessKind;
 use crate::languages::Language;
@@ -115,6 +117,64 @@ fn unit_declaration_after_the_use_is_unsupported() {
 }
 
 // ---- scoping and negatives (stricter than, never looser than, the oracle) ----
+
+// Standalone updates need not emit an lvalue span. Exercise the classifier at the
+// operand's bytes independently of extraction, which the producer test covers below.
+fn assert_update_span(src: &str, spelling: &str, disposition: Disposition, rule: &str) {
+    let parsed = parse(src);
+    assert_eq!(parsed.parse_error_count, 0, "{src}");
+    let start_byte = src.rfind(spelling).unwrap();
+    let span = PathSpan {
+        path: AccessPath::from_expr(spelling),
+        line: parsed.line_for_byte(start_byte),
+        start_byte,
+        end_byte: start_byte + spelling.len(),
+    };
+    let got = super::java::classify(&parsed, &span);
+    assert_eq!((got.disposition, got.rule), (disposition, rule), "{src}");
+}
+
+#[test]
+fn local_update_operands_are_binding_writes() {
+    for update in ["u++", "++u", "u--", "--u"] {
+        let src = format!("class A {{ void f(int o) {{ int u = o; {update}; }} }}");
+        assert_update_span(&src, "u", Disposition::BindingWrite, "J-07");
+    }
+}
+
+#[test]
+fn a_parameter_update_is_a_binding_write() {
+    let src = "class A { void f(int u, int o) { u = o; u++; } }";
+    assert_update_span(src, "u", Disposition::BindingWrite, "J-07");
+}
+
+#[test]
+fn an_implicit_field_update_has_no_visible_binding() {
+    let src = "class A { int u; void f(int o) { { int u = o; } u = o; u++; } }";
+    assert_update_span(src, "u", Disposition::Unsupported, "J-07");
+}
+
+#[test]
+fn a_parenthesized_update_operand_stays_unsupported() {
+    let src = "class A { void f(int o) { int u = o; (u)++; } }";
+    assert_update_span(src, "(u)", Disposition::Unsupported, "X-UNRECOGNISED");
+    assert_update_span(src, "u", Disposition::Unsupported, "X-READ");
+}
+
+#[test]
+fn field_and_array_update_operands_stay_unsupported() {
+    for (operand, inner_rule) in [
+        ("this.u", "X-UNRECOGNISED"),
+        ("o.u", "X-UNRECOGNISED"),
+        ("a[u]", "X-READ"),
+    ] {
+        let src = format!(
+            "class A {{ int u; void f(A o, int off, int[] a) {{ int u = off; {operand}++; }} }}"
+        );
+        assert_update_span(&src, operand, Disposition::Unsupported, "X-UNRECOGNISED");
+        assert_update_span(&src, "u", Disposition::Unsupported, inner_rule);
+    }
+}
 
 #[test]
 fn implicit_field_and_static_field_assignment_are_unsupported() {
@@ -276,6 +336,50 @@ fn twins(r: &FileRefs, alias: &str) -> Vec<(String, usize)> {
 }
 
 #[test]
+fn a_first_declarator_update_mints_no_target_def() {
+    // The target is a local with a real def: Java formals carry no def -> use edges in this
+    // producer, so a parameter target would have nothing to observe.
+    let src =
+        "class A {\n void f() {\n int off = seed();\n int i = off;\n int n = i++;\n use(off);\n }\n}";
+    let r = refs(src);
+    let update = src.find("i++").unwrap();
+    let mut defs = r.defs.values().flatten();
+    assert!(
+        defs.clone()
+            .any(|d| d.path.base == "i" && d.start_byte == update && d.end_byte == update + 1),
+        "{:?}",
+        r.defs
+    );
+    // Base mints a twin def of `off` at the update's bytes (line 5) with edges into every read of off.
+    assert!(
+        !defs.any(|d| d.path.base == "off" && d.line == 5),
+        "{:?}",
+        r.defs
+    );
+    assert!(
+        !r.edges
+            .iter()
+            .any(|e| e.from.path.base == "off" && e.from.line == 5),
+        "{:?}",
+        r.edges
+    );
+    let edge = r
+        .edges
+        .iter()
+        .find(|e| {
+            e.from.path.base == "off"
+                && e.from.line == 3
+                && e.to.path.base == "off"
+                && e.to.line == 6
+        })
+        .expect("the declaration of off must reach use(off)");
+    assert_eq!(
+        r.labels.get(&(edge.from.clone(), edge.to.clone())),
+        Some(&FlowConfidence::Exact)
+    );
+}
+
+#[test]
 fn a_binding_write_mints_no_target_def_or_edge_but_keeps_the_alias_defs() {
     let src = "class A { void t(S o, S q) {\n S u = o;\n u = q;\n use(o);\n use(u);\n} }\n";
     let r = refs(src);
@@ -336,6 +440,12 @@ fn suppressed_lines(src: &str) -> Vec<usize> {
         .into_iter()
         .map(|b| parsed.line_for_byte(b))
         .collect()
+}
+
+#[test]
+fn a_method_named_like_the_target_keeps_the_update_twin() {
+    let src = "class A { void f(int off, R r) {\n int i = off;\n int n = i++;\n r.off();\n} }";
+    assert!(twins(&refs(src), "i").contains(&("off".to_string(), 3)));
 }
 
 #[test]

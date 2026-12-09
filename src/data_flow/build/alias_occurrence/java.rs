@@ -1,4 +1,4 @@
-//! Java occurrence rows `J-01..J-06` (alias-twin lane, slice 1).
+//! Java occurrence rows `J-01..J-07` (alias-twin lane).
 //!
 //! Clean initializer reads no longer reach this classifier. X-READ still covers unsupported spans.
 //! The classifier never reads a type name: a Java local of any type is a reference or value
@@ -90,17 +90,24 @@ pub(super) fn classify(parsed: &ParsedFile, span: &PathSpan) -> Classified {
     let assignment_left = parent.kind() == "assignment_expression" && field == "left";
     let base = span.path.base.as_str();
     let visible = || visible_declaration(parsed, node, base, span.start_byte);
-
-    if is_name && assignment_left {
-        // J-01: a plain or compound assignment to a name with a visible local or parameter.
-        return done(
+    let binding_write = |rule| {
+        done(
             if visible() {
                 Disposition::BindingWrite
             } else {
                 Disposition::Unsupported
             },
-            "J-01",
-        );
+            rule,
+        )
+    };
+
+    if is_name && assignment_left {
+        // J-01: a plain or compound assignment to a name with a visible local or parameter.
+        return binding_write("J-01");
+    }
+    // Java's update_expression has one unfielded operand, before or after the operator.
+    if kind == "identifier" && parent.kind() == "update_expression" {
+        return binding_write("J-07");
     }
     if is_name && kind == "identifier" && parent.kind() == "variable_declarator" && field == "name"
     {
