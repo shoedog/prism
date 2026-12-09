@@ -1655,8 +1655,10 @@ unresolved mount, a `route_class` and a route-list write. The inclusive counts b
 trigger are 1,099 origins for unresolved mounts, 0 for `Route` objects, 237 for `route_class`
 and 237 for route-list writes.
 
-Two origins have a rooted full path. The projection retains 2,091 exposures and withholds 0
-through trigger filtering. Two slots sit directly on an application and the rest sit on routers.
+Two origins have a rooted full path. The projection retains 2,082 exposures and withholds 0
+through trigger filtering (against the first measurement, taken before the merged
+`setup_order_unproven` stop for a direct registration after a refused include on the same router,
+the only difference is nine Yuxi slots in one file that now have no retained exposure). Two slots sit directly on an application and the rest sit on routers.
 There are 0 copy or work budget cutoffs and 0 failed roots. The receipt lives outside the
 repository at `cp3c/FORECAST.md` in the lane's evidence directory. PR B must reproduce it by
 origin through the real CLI.
