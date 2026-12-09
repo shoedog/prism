@@ -336,7 +336,7 @@ fn l04_compare_reports_ii_ambiguity_without_changing_the_walk() {
 #[test]
 fn unsupported_and_overlapping_real_rules_panic_by_name() {
     for (list, rule) in [
-        ("return_flow", "return_flow"),
+        // Bare `return_flow` is no longer unsupported: it selects the framed walk (PR 5c).
         ("all", "return_flow"),
         ("all+unknown", "return_flow"),
     ] {

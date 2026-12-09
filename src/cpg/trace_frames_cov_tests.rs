@@ -10,7 +10,7 @@ use petgraph::graph::NodeIndex;
 
 use super::trace::MAX_TAINT_DESCENT_DEPTH;
 use super::trace_frames::FramedState;
-use super::trace_frames_tests::{check_chain, framed_proofs, Case};
+use super::trace_frames_tests::{check_chain, check_returns_enter_their_site, framed_proofs, Case};
 use super::trace_proofs::with_walk_proofs;
 use super::trace_walk::NodeState;
 use super::walk_proofs::ProofCache;
@@ -86,8 +86,8 @@ fn ledger_child() {
     assert!(trace.frontier_by_root.contains_key(&root));
 }
 
-/// The ledger of one walk: `(lines with the walk id removed, the frames diagnostic lines)`.
-fn ledger(case: &str, framed: bool, view: bool) -> (Vec<String>, Vec<String>) {
+/// The stderr of one walk run in a child process with the crossing ledger on.
+fn child_stderr(case: &str, framed: bool, view: bool) -> String {
     let spec = format!(
         "{case}:{}:{}",
         if framed { "framed" } else { "plain" },
@@ -111,9 +111,17 @@ fn ledger(case: &str, framed: bool, view: bool) -> (Vec<String>, Vec<String>) {
         "{spec}: {}\n{stderr}",
         String::from_utf8_lossy(&child.stdout)
     );
+    stderr
+}
+
+/// The ledger of one walk: `(lines with the walk id removed, the frames diagnostic lines)`. The
+/// framed descents counter has its own test (`the_framed_run_counts_its_descents`).
+fn ledger(case: &str, framed: bool, view: bool) -> (Vec<String>, Vec<String>) {
     let (mut lines, mut diagnostics) = (Vec::new(), Vec::new());
-    for line in stderr.lines() {
-        if line.starts_with("taint-walk-frames") {
+    for line in child_stderr(case, framed, view).lines() {
+        if line.starts_with("taint-walk-frames-descents") {
+            continue;
+        } else if line.starts_with("taint-walk-frames") {
             diagnostics.push(line.to_owned());
         } else if line.starts_with("taint-") {
             let line = line
@@ -481,6 +489,32 @@ fn a_root_with_a_dropped_claim_publishes_the_node_keyed_output() {
     );
 }
 
+/// One `taint-walk-frames-descents` line per framed root, only under the switch: a descent with a
+/// recorded call site has a frame, one with no view has none; the node-keyed walk prints nothing.
+#[test]
+fn the_framed_run_counts_its_descents() {
+    let line = |case, framed, view| -> Vec<String> {
+        child_stderr(case, framed, view)
+            .lines()
+            .filter(|line| line.starts_with("taint-walk-frames-descents"))
+            .map(str::to_owned)
+            .collect()
+    };
+    assert_eq!(
+        line("id_once", true, true),
+        ["taint-walk-frames-descents framed=1 unframed=0 frame_lost=0"]
+    );
+    assert_eq!(
+        line("id_once", true, false),
+        ["taint-walk-frames-descents framed=0 unframed=1 frame_lost=0"]
+    );
+    assert_eq!(
+        line("cap3", true, true),
+        ["taint-walk-frames-descents framed=2 unframed=0 frame_lost=0"]
+    );
+    assert!(line("id_once", false, true).is_empty());
+}
+
 #[test]
 fn a_fallback_root_prints_it_and_logs_the_node_keyed_ledger() {
     let (plain, plain_diag) = ledger("fallback", false, true);
@@ -492,6 +526,133 @@ fn a_fallback_root_prints_it_and_logs_the_node_keyed_ledger() {
     );
     assert!(!plain.is_empty(), "the ledger is on");
     assert_eq!(sorted(framed), sorted(plain), "nothing of the framed walk");
+}
+
+/// The ruling "no reached line may be lost by the projection": the equal-cost diamond (two calls of
+/// one callee, both entered, one result each) is a root whose single-parent projection cannot give
+/// every reached node a witness consistent with its frames. It takes the node-keyed fallback: no
+/// `return_not_entered_site` cut is recorded at it, it publishes exactly the node-keyed output, and
+/// the frames line says `fallback=node-keyed` (the existing line grammar; `frame_lost` is not the
+/// signal, the node-keyed fallback is).
+#[test]
+fn a_root_the_projection_cannot_witness_takes_the_node_keyed_fallback() {
+    let case = Case::js(&[("a", TWO_SITES)]);
+    let t = case.def(TWO_SITES, "t = acquire()", 0);
+    let (base, framed) = (case.walk(false, true, &[t]), case.walk(true, true, &[t]));
+    assert!(
+        !framed
+            .cuts
+            .iter()
+            .any(|cut| cut.root == t && cut.reason == super::LossReason::ReturnNotEnteredSite),
+        "no cut at a fallback root: {:?}",
+        framed.cuts
+    );
+    assert_eq!(
+        published(&framed),
+        published(&base),
+        "a fallback root publishes exactly the node-keyed output"
+    );
+    let (_, diag) = ledger("two_sites", true, true);
+    assert_eq!(diag.len(), 1, "{diag:?}");
+    assert!(
+        diag[0].starts_with("taint-walk-frames dropped=")
+            && diag[0].ends_with(" fallback=node-keyed"),
+        "{diag:?}"
+    );
+}
+
+/// KNOWN LIMIT (replaces `equal_budget_return_sites_use_the_matching_witness`). On a root where two
+/// entered calls of one callee both deliver a result, a frame-consistent witness for both results
+/// needs per-state parents: the callee's own nodes are shared by both calls, so a chain from the
+/// second result walks back through the callee to ONE call site whatever is claimed, and the
+/// published one-parent-per-node structure cannot hold both. The root falls back to the node-keyed
+/// walk; reach is kept (controller ruling of 2026-12-05: no reached line is lost by the projection;
+/// reach before witness). This pins the fallback exactly, not "anything goes".
+#[test]
+fn equal_budget_return_sites_fall_back_to_the_node_keyed_witness() {
+    let case = Case::js(&[("a", TWO_SITES)]);
+    let t = case.def(TWO_SITES, "t = acquire()", 0);
+    let (base, framed) = (case.walk(false, true, &[t]), case.walk(true, true, &[t]));
+    // (a) both results are Reached.
+    for name in ["first = id(", "second = id("] {
+        let def = case.def(TWO_SITES, name, 0);
+        assert!(framed.frontier_by_root[&t].contains(&def), "{name}");
+    }
+    assert!(framed.frontier_by_root[&t].contains(&case.use_(TWO_SITES, "exec(second)", 5)));
+    // (b) the published result is exactly the node-keyed walk's.
+    assert_eq!(published(&framed), published(&base));
+    // (c) no `return_not_entered_site` cut at the root.
+    assert!(!framed
+        .cuts
+        .iter()
+        .any(|cut| cut.root == t && cut.reason == super::LossReason::ReturnNotEnteredSite));
+    // (d) the stderr reports the fallback and counts frame-lost nodes.
+    let stderr = child_stderr("two_sites", true, true);
+    assert!(
+        stderr
+            .lines()
+            .any(|l| l.starts_with("taint-walk-frames dropped=")
+                && l.ends_with(" fallback=node-keyed")),
+        "{stderr}"
+    );
+    let descents = stderr
+        .lines()
+        .find(|l| l.starts_with("taint-walk-frames-descents"))
+        .expect("descents line");
+    assert!(
+        field(descents, "frame_lost=").parse::<usize>().unwrap() > 0,
+        "{descents}"
+    );
+}
+
+/// The control: one entered call, no fallback; the witness enters at its call.
+#[test]
+fn a_single_entered_call_keeps_a_frame_consistent_witness() {
+    let case = Case::js(&[("a", ID_ONCE)]);
+    let t = case.def(ID_ONCE, "t = acquire()", 0);
+    let sink = case.use_(ID_ONCE, "exec(r)", 5);
+    let (base, framed) = (case.walk(false, true, &[t]), case.walk(true, true, &[t]));
+    assert!(framed.frontier_by_root[&t].contains(&sink));
+    let view = AstOrderView::new(&case.cpg, &case.files);
+    check_chain(&case.cpg, &framed, Some(&view), t, sink).unwrap();
+    check_returns_enter_their_site(&case.cpg, &framed, Some(&view), t, sink).unwrap();
+    let rels: Vec<_> = super::trace_frames::chain_of(&framed, t, sink)
+        .into_iter()
+        .map(|(_, r)| r)
+        .filter(|r| matches!(*r, CD | RF))
+        .collect();
+    assert_eq!(rels, [CD, RF]);
+    assert_eq!(base.frontier_by_root[&t], framed.frontier_by_root[&t]);
+    let stderr = child_stderr("id_once", true, true);
+    assert!(!stderr.contains("fallback=node-keyed"), "{stderr}");
+}
+
+/// The frame rule's validator on the framed walks of the cases above: a fallback root is validated as
+/// node-keyed (`check_chain`), every other root's returns go to the entered call site.
+#[test]
+fn every_return_on_a_non_fallback_chain_goes_to_its_entered_site() {
+    for (source, root_text, exec) in [
+        (W03, "t=acquire()", Some("exec(e)")),
+        (TWO_SITES, "t = acquire()", Some("exec(second)")),
+        (ID_ONCE, "t = acquire()", Some("exec(r)")),
+        (FALLBACK, "t = acquire()", None),
+    ] {
+        let case = Case::js(&[("a", source)]);
+        let t = case.def(source, root_text, 0);
+        let (base, framed) = (case.walk(false, true, &[t]), case.walk(true, true, &[t]));
+        let view = AstOrderView::new(&case.cpg, &case.files);
+        let fallback = published(&framed) == published(&base);
+        if let Some(exec) = exec {
+            let sink = case.use_(source, exec, 5);
+            assert!(framed.frontier_by_root[&t].contains(&sink), "{exec}");
+        }
+        for &node in &framed.frontier_by_root[&t] {
+            check_chain(&case.cpg, &framed, Some(&view), t, node).unwrap();
+            if !fallback {
+                check_returns_enter_their_site(&case.cpg, &framed, Some(&view), t, node).unwrap();
+            }
+        }
+    }
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! The walk loop of `taint_trace_from_root`, generic over its state: [`NodeState`], keyed by node,
 //! first insertion wins (main's behaviour), and the framed state of `trace_frames` (only under
-//! `PRISM_TAINT_WALK_PROOFS_REAL=return_flow,frames`). Every hook a state may override defaults to
+//! `PRISM_TAINT_WALK_PROOFS_REAL=return_flow`). Every hook a state may override defaults to
 //! the node-keyed walk's own operation or to a no-op, so [`NodeState`] runs main's operations in
 //! main's order. The loop returns whether the root must be walked again node-keyed (`finish`,
 //! constant false for [`NodeState`]).
@@ -12,8 +12,43 @@ use petgraph::graph::NodeIndex;
 use super::trace::{ReturnFlowMode, SameLineOrderView, Trace};
 use super::trace_cuts::{BoundaryEdge, CrossingLedger, SiteEvidence, TraceCut};
 use super::trace_descent::{DescentGateKey, LossReason};
+use super::trace_frames::StackId;
 use super::walk_proofs::{ProofCache, ProofCtx};
-use super::{CodePropertyGraph, CpgNode, FlowConfidence, Relation, TaintCrossingPolicy};
+use super::{
+    BoundaryKind, CodePropertyGraph, CpgNode, FlowConfidence, Relation, TaintCrossingPolicy,
+};
+
+/// What the frame rule decides for a return crossing (framed state only).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ReturnStep {
+    /// A certified return into a call other than the one the stack's top frame entered: no
+    /// successor, a `return_not_entered_site` cut.
+    Mismatch,
+    /// The stack after an admitted return.
+    Next(StackId),
+}
+
+/// The per-root storage of a walk; it also answers the frame rule, which the node-keyed walk has
+/// none of.
+pub(super) trait WalkRun: Default {
+    /// The state key the rule reads its stack from.
+    type Key;
+    /// The rule's answer for the return crossing `from -> to` out of the state `key`; `None`
+    /// (no rule) for the node-keyed walk.
+    fn return_step(
+        &mut self,
+        _key: &Self::Key,
+        _cpg: &CodePropertyGraph,
+        _view: Option<&dyn SameLineOrderView>,
+        _hop: (NodeIndex, NodeIndex),
+    ) -> Option<ReturnStep> {
+        None
+    }
+}
+
+impl WalkRun for () {
+    type Key = NodeIndex;
+}
 
 /// An accepted hop, as `advance` and `record` see it; `relation` is the admitted one.
 pub(super) struct Hop<'a> {
@@ -24,13 +59,16 @@ pub(super) struct Hop<'a> {
     pub relation: Relation,
     pub label: Option<FlowConfidence>,
     pub crossed: bool,
+    /// The stack after an admitted return crossing, as the frame rule answers (`None` elsewhere,
+    /// and for the node-keyed walk, which has no rule).
+    pub ret: Option<StackId>,
 }
 
 /// What the walk loop needs of a state.
 pub(super) trait WalkState: Copy {
     type Key: Ord + Copy;
     /// Per-root storage (`()` for the node-keyed state).
-    type Run: Default;
+    type Run: WalkRun<Key = Self::Key>;
     /// Diagnostics are buffered per expanded revision and published at the end (framed only).
     const FRAMED: bool = false;
     fn root(node: NodeIndex) -> Self;
@@ -138,26 +176,6 @@ impl CodePropertyGraph {
         policy: Option<&TaintCrossingPolicy<'_>>,
         ledger: Option<CrossingLedger<'_>>,
     ) -> bool {
-        #[cfg(test)]
-        if super::trace_walk_legacy_tests::legacy_walk_on() {
-            self.taint_trace_from_root_legacy(
-                trace,
-                root,
-                src_file,
-                src_line,
-                cfg_scope,
-                has_cfg,
-                order,
-                (proof_view, proof_cache),
-                descent_gate_cache,
-                &mut BTreeMap::new(),
-                excluded_hops,
-                return_flow_mode,
-                policy,
-                ledger,
-            );
-            return false;
-        }
         if !matches!(self.graph[root], CpgNode::Variable { .. }) {
             return false;
         }
@@ -237,9 +255,22 @@ impl CodePropertyGraph {
                                 .cfg_valid(src_file, src_line, cfg_scope, has_cfg, next, proof_view)
                     })
                 });
+                let mut ret = None;
                 if let Some(kind) = kind {
                     if rel != Relation::ReturnFlow {
                         relation = Relation::CallDescent;
+                    } else if kind == BoundaryKind::CrossFunction {
+                        // The frame rule (framed state only), before the cap: a certified return
+                        // into a call the stack did not enter is a cut, so a capped one is too.
+                        // `self_return` (another kind) keeps its priority.
+                        match run.return_step(&state.key(), self, proof_view, (node, next)) {
+                            Some(ReturnStep::Mismatch) => {
+                                record_cut(out, &mut run, LossReason::ReturnNotEnteredSite);
+                                continue;
+                            }
+                            Some(ReturnStep::Next(stack)) => ret = Some(stack),
+                            None => {}
+                        }
                     }
                     let gate = self.crossing_gate(
                         kind,
@@ -344,6 +375,7 @@ impl CodePropertyGraph {
                     relation,
                     label,
                     crossed,
+                    ret,
                 };
                 let next_state = state.advance(&mut run, &hop);
                 let first = match seen.get(&next_state.key()) {

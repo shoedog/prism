@@ -14,6 +14,7 @@ use super::trace_frames::{
     chain_of, frame_for_descent, project, Frame, FramedState, Projection, Stacks, Visit,
 };
 use super::trace_proofs::{with_walk_proofs, Rule, WalkProofs};
+use super::walk_proofs::{prove_return_flow, Verdict};
 use super::{
     CodePropertyGraph, CpgNode, FlowConfidence, FlowDoubt, ReturnFlowMode, SameLineOrderView,
     Trace, VarAccess,
@@ -24,7 +25,7 @@ use crate::languages::Language;
 use crate::reasoning::order::AstOrderView;
 
 const REAL: &str = "PRISM_TAINT_WALK_PROOFS_REAL";
-pub(super) const FRAMED: &str = "return_flow,frames";
+pub(super) const FRAMED: &str = "return_flow";
 const RF: super::Relation = super::Relation::ReturnFlow;
 const CD: super::Relation = super::Relation::CallDescent;
 const DF: super::Relation = super::Relation::DataFlow;
@@ -65,6 +66,66 @@ impl Case {
     pub(super) fn use_(&self, source: &str, text: &str, plus: usize) -> NodeIndex {
         occurrence(&self.cpg, source.find(text).unwrap() + plus, VarAccess::Use)
     }
+}
+
+/// The frame rule on a published chain: every return on the chain whose certificate names the
+/// callee of the stack's top frame goes to the call site that frame entered. A descent with no
+/// frame, or a return with no certificate or into another callee, resets the stack (the walk's own
+/// `UNKNOWN` base), after which nothing is checked. Use it on a NON-fallback root; a fallback
+/// root publishes the node-keyed walk and is validated by `check_chain` alone.
+pub(super) fn check_returns_enter_their_site(
+    cpg: &CodePropertyGraph,
+    trace: &Trace,
+    view: Option<&dyn SameLineOrderView>,
+    root: NodeIndex,
+    node: NodeIndex,
+) -> Result<(), String> {
+    type Entered = ((usize, usize), (String, String, usize));
+    let (mut prev, mut stack, mut known): (NodeIndex, Vec<Entered>, bool) = (root, vec![], true);
+    for (cur, rel) in chain_of(trace, root, node) {
+        match rel {
+            CD => {
+                let label = cpg
+                    .taint_neighbors(prev, ReturnFlowMode::On)
+                    .into_iter()
+                    .find(|&(next, r, _, shortcut)| next == cur && !shortcut && r != RF)
+                    .and_then(|(_, _, label, _)| label);
+                match view.and_then(|_| frame_for_descent(cpg, view, (prev, cur, label))) {
+                    Some(frame) if known => stack.push((
+                        (frame.site.start_byte, frame.site.end_byte),
+                        (
+                            frame.callee.file.clone(),
+                            frame.callee.name.clone(),
+                            frame.callee.start_line,
+                        ),
+                    )),
+                    _ => known = false,
+                }
+            }
+            RF if known => {
+                let cert = view.and_then(|v| match prove_return_flow(cpg, v, prev, cur) {
+                    Verdict::Proved(cert) => Some(cert),
+                    _ => None,
+                });
+                match (cert, stack.last()) {
+                    (Some(cert), Some((site, callee))) if *callee == cert.target => {
+                        if *site != cert.site {
+                            return Err(format!(
+                                "{prev:?} -> {cur:?}: returns to {:?}, the descent entered {site:?}",
+                                cert.site
+                            ));
+                        }
+                        stack.pop();
+                    }
+                    (Some(_), None) => {}
+                    _ => known = false,
+                }
+            }
+            _ => {}
+        }
+        prev = cur;
+    }
+    Ok(())
 }
 
 /// Checks the witness chain of `node` under `root` hop by hop against the walk's own neighbour
@@ -610,7 +671,7 @@ fn a_singleton_exact_descent_with_a_recorded_site_pushes_a_frame() {
         ("entry", "id")
     );
     assert_eq!((got.site.start_byte, got.site.end_byte), (call, call + 5));
-    assert_eq!(got.site.slot, Some(0));
+    assert_eq!(got.site.slot, None);
 }
 
 #[test]
@@ -681,53 +742,6 @@ fn parse(real: &str) -> Result<Option<WalkProofs>, String> {
     WalkProofs::from_parts_real(None, None, Some(real), false)
 }
 
-#[test]
-fn return_flow_alone_keeps_its_not_implemented_error() {
-    assert_eq!(
-        parse("return_flow").unwrap_err(),
-        format!("{REAL}: rule `return_flow` is not implemented in this binary")
-    );
-}
-
-#[test]
-fn return_flow_with_frames_parses_in_either_order() {
-    for spelling in [
-        "return_flow,frames",
-        "frames,return_flow",
-        " return_flow , frames ",
-    ] {
-        let on = parse(spelling)
-            .unwrap_or_else(|e| panic!("`{spelling}`: {e}"))
-            .unwrap_or_else(|| panic!("`{spelling}`: off"));
-        assert!(on.real.frames, "`{spelling}`");
-        assert!(
-            on.real.rules.is_empty(),
-            "`{spelling}`: frames is no rule, so `verdicts` cannot cut"
-        );
-    }
-}
-
-#[test]
-fn frames_with_anything_else_is_a_misconfiguration_naming_the_variable() {
-    for bad in [
-        "frames",
-        "return_flow,frames+unknown",
-        "return_flow,frames,i",
-        "return_flow,frames,return_input",
-        "return_flow,frames,i-v",
-        "return_flow,frames,all",
-        "return_flow,frames,fence",
-        "frames,iv,fence",
-    ] {
-        let message = parse(bad).expect_err(bad);
-        assert!(message.starts_with(REAL), "`{bad}`: {message}");
-        assert!(
-            !message.contains("unknown rule"),
-            "`{bad}`: `frames` is a known token: {message}"
-        );
-    }
-}
-
 /// Main's text for a rule list: `frames` is no rule there, so the first token main cannot read.
 fn main_unknown(token: &str) -> String {
     format!("{REAL}: unknown rule `{token}` (expected i, ii, iii, iv, v, return_flow, return_input, i-v or all, optionally followed by +unknown)")
@@ -752,91 +766,6 @@ fn a_repeated_token_keeps_mains_diagnostic() {
         ("x,frames,frames", "x"),
     ] {
         assert_eq!(parse(bad).unwrap_err(), main_unknown(token), "`{bad}`");
-    }
-}
-
-#[test]
-fn the_non_repeated_frames_inputs_keep_their_diagnostics() {
-    assert_eq!(
-        parse("frames").unwrap_err(),
-        format!("{REAL}: `frames` is accepted only as `return_flow,frames` (got `frames`)")
-    );
-    assert_eq!(
-        parse("return_flow,return_flow").unwrap_err(),
-        format!("{REAL}: rule `return_flow` is not implemented in this binary")
-    );
-    assert!(parse("return_flow,frames").unwrap().unwrap().real.frames);
-    assert!(parse("frames,return_flow").unwrap().unwrap().real.frames);
-}
-
-/// KNOWN LIMIT (notice 33.1, issue #851; the `frames` token is removed in PR 5c). A rejected value that
-/// contains `frames` without repeating a token is exit 101 on main and here, but for the three spellings
-/// below the message differs from main's `unknown rule frames`: it names the first other unknown token
-/// (`x`) or is the pair-specific text. Not every such value differs (`x,frames` prints `unknown rule x`
-/// on both). The message text is outside the identity contract
-/// (DESIGN, "Known limit of the framed switch's rejected spellings"). Control: the accepted pair selects the
-/// framed walk, and a repeated token keeps main's text (`a_repeated_token_keeps_mains_diagnostic`). A fix
-/// turns this pin red on purpose.
-#[test]
-fn a_known_limit_non_repeated_rejected_frames_lists_differ_from_mains_text() {
-    assert_eq!(
-        parse("return_flow,frames,x").unwrap_err(),
-        main_unknown("x")
-    );
-    assert_eq!(
-        parse("i,frames").unwrap_err(),
-        format!("{REAL}: `frames` is accepted only as `return_flow,frames` (got `i,frames`)")
-    );
-    assert_eq!(
-        parse("return_flow,frames+unknown").unwrap_err(),
-        format!(
-            "{REAL}: `frames` is accepted only as `return_flow,frames` (got `return_flow,frames+unknown`)"
-        )
-    );
-    // Control, same file: the accepted pair is the framed walk, and a repeat still prints main's text.
-    assert!(parse("return_flow,frames").unwrap().unwrap().real.frames);
-    assert_eq!(
-        parse("return_flow,frames,frames").unwrap_err(),
-        main_unknown("frames")
-    );
-}
-
-const COMPARE: &str = "PRISM_TAINT_WALK_PROOFS_COMPARE";
-
-#[test]
-fn frames_with_compare_mode_is_a_parse_error_naming_both_variables() {
-    for spelling in [
-        "return_flow,frames",
-        "return_flow, frames",
-        "frames,return_flow",
-    ] {
-        let message =
-            WalkProofs::from_parts_real(None, None, Some(spelling), true).expect_err(spelling);
-        assert!(message.contains(REAL), "`{spelling}`: {message}");
-        assert!(message.contains(COMPARE), "`{spelling}`: {message}");
-        assert!(
-            !message.contains("unknown rule"),
-            "`{spelling}`: not an unknown rule: {message}"
-        );
-    }
-}
-
-#[test]
-fn compare_mode_without_the_framed_pair_is_still_accepted() {
-    let framed = WalkProofs::from_parts_real(None, None, Some("return_flow,frames"), false)
-        .expect("frames without compare parses")
-        .expect("and is on");
-    assert!(framed.real.frames);
-    for real in [Some("return_flow"), None, Some("i")] {
-        let result = WalkProofs::from_parts_real(None, None, real, true);
-        match real {
-            // `return_flow` alone keeps its own not-implemented error, compare or not.
-            Some("return_flow") => assert_eq!(
-                result.unwrap_err(),
-                format!("{REAL}: rule `return_flow` is not implemented in this binary")
-            ),
-            _ => assert!(result.expect("parses").is_some(), "{real:?}"),
-        }
     }
 }
 
@@ -915,6 +844,8 @@ fn deeper_first_route_does_not_block_cheaper_route() {
     assert!(framed.frontier_by_root[&t].contains(&sink));
 }
 
+/// Two calls of one callee at equal cost, both entered by the walk: no reached line may be lost, so
+/// both results stay reached (the original meaning of this test, f40546a89; the controller ruling).
 #[test]
 fn equal_budget_return_sites_both_stay_admitted() {
     let a = include_str!("../../tests/taint_parity/a1-js-equal-budget-return-sites/a.js");
@@ -929,6 +860,54 @@ fn equal_budget_return_sites_both_stay_admitted() {
         );
     }
     assert!(framed.frontier_by_root[&t].contains(&case.use_(a, "exec(second)", 5)));
+}
+
+/// The sink is fed ONLY by the second call's result (the `a1-js-equal-budget-return-sites` fixture):
+/// it stays reached, and so does every line the node-keyed walk reaches (both calls were entered,
+/// so the projection may lose none), with no frame cut at the root.
+#[test]
+fn a_diamond_whose_sink_is_fed_only_by_the_second_call_stays_reached() {
+    let a = include_str!("../../tests/taint_parity/a1-js-equal-budget-return-sites/a.js");
+    let case = Case::js(&[("a", a)]);
+    let t = case.def(a, "t = acquire()", 0);
+    let sink = case.use_(a, "exec(second)", 5);
+    let (base, framed) = gains_only(&case, t, true);
+    assert!(framed.frontier_by_root[&t].contains(&sink));
+    assert_no_reached_line_lost(&base, &framed, t);
+}
+
+/// The mirror: the sink is fed only by the FIRST call's result. The single-parent projection must
+/// not prefer one equal-cost arrival over the other and lose the line it did not prefer.
+#[test]
+fn a_diamond_whose_sink_is_fed_only_by_the_first_call_stays_reached() {
+    let a = include_str!("../../tests/taint_parity/a1-js-equal-budget-return-sites/a.js")
+        .replace("exec(second); // @SINK", "exec(first); // @SINK");
+    let case = Case::js(&[("a", a.as_str())]);
+    let t = case.def(&a, "t = acquire()", 0);
+    let sink = case.use_(&a, "exec(first)", 5);
+    let (base, framed) = gains_only(&case, t, true);
+    assert!(base.frontier_by_root[&t].contains(&sink), "precondition");
+    assert!(framed.frontier_by_root[&t].contains(&sink));
+    assert_no_reached_line_lost(&base, &framed, t);
+}
+
+/// The ruling: every node the node-keyed walk reaches from `root` is published, and no
+/// `return_not_entered_site` cut names a node of the frontier.
+fn assert_no_reached_line_lost(base: &Trace, framed: &Trace, root: NodeIndex) {
+    for node in &base.frontier_by_root[&root] {
+        assert!(
+            framed.frontier_by_root[&root].contains(node),
+            "the framed walk lost {node:?}"
+        );
+    }
+    assert!(
+        !framed
+            .cuts
+            .iter()
+            .any(|cut| cut.root == root && framed.frontier_by_root[&root].contains(&cut.to)),
+        "a cut names a reached node: {:?}",
+        framed.cuts
+    );
 }
 
 #[test]
