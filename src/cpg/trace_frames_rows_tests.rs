@@ -68,14 +68,14 @@ fn framed_walk_loses_only_to_frame_cuts_with_valid_chains_on_every_parity_row() 
                     continue;
                 }
                 // Lost: the node-keyed route to it must pass a cut the frame rule published.
-                let route: Vec<_> = chain_of(&base, *root, *node)
-                    .into_iter()
-                    .map(|(n, _)| n)
+                let route: Vec<_> = std::iter::once(*root)
+                    .chain(chain_of(&base, *root, *node).into_iter().map(|(n, _)| n))
                     .collect();
+                // The cut's whole edge (predecessor and target) lies on the route, not only its target.
                 assert!(
                     framed.cuts.iter().any(|cut| cut.root == *root
                         && cut.reason == super::LossReason::ReturnNotEnteredSite
-                        && route.contains(&cut.to)),
+                        && route.windows(2).any(|w| w[0] == cut.from && w[1] == cut.to)),
                     "{id}: framed walk lost {node:?} from {root:?} to no return-site cut on its route"
                 );
             }
