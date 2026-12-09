@@ -263,8 +263,9 @@ fn local_declaration_declares(
     declared
 }
 
-/// Formal parameters (explicitly typed for lambdas: inferred lambda parameters carry no
-/// declaration evidence and stay unsupported).
+/// Formal parameters, for lambdas those declared with a type or `var`: lambda parameters written
+/// as bare names (`p ->`, `(p, q) ->`, an `inferred_parameters` list) carry no declaration evidence
+/// and stay unsupported.
 fn parameters_declare(parsed: &ParsedFile, callable: Node<'_>, name: &str) -> bool {
     let Some(params) = callable.child_by_field_name("parameters") else {
         return false;

@@ -1,8 +1,7 @@
-//! Java rows `J-01..J-07` of the alias-twin occurrence table: parity with the slice-0 oracle's pinned
-//! cases (the `EXPECT base:disposition:rule` tokens of `tests/fixtures/alias_twin_java/*.java` are
-//! the oracle's own answers, re-checked against `classify.py` through the survey diagnostic), the
-//! scoping and negative rows, and the producer effect (no target def or edge at a binding write;
-//! storage writes and unsupported forms keep theirs).
+//! The slice-0 oracle covers Java rows `J-01..J-06`. The `EXPECT base:disposition:rule` tokens in
+//! `tests/fixtures/alias_twin_java/*.java` pin its answers, re-checked against `classify.py`
+//! through the survey diagnostic. J-07 (#818 S5-A0) has no oracle row. The tests here pin its
+//! update-operand dispositions and check which defs the producer emits at a binding write.
 use super::{Disposition, TwinPolicy};
 use crate::access_path::AccessPath;
 use crate::ast::{ParsedFile, PathSpan};
@@ -218,10 +217,20 @@ fn an_anonymous_class_field_shadows_the_enclosing_local() {
 }
 
 #[test]
-fn inferred_lambda_parameters_carry_no_declaration_evidence() {
-    let src = "class A { void t(S o) {\n Consumer<S> c = p -> { p = o; };\n Consumer<S> d = (S q) -> { q = o; };\n} }\n";
-    assert!(dispositions(src, 2).contains("p:unsupported:J-01"));
-    assert!(dispositions(src, 3).contains("q:binding-write:J-01"));
+fn lambda_parameter_syntax_determines_declaration_evidence() {
+    let src = "class A { void t(S o) {
+  Consumer<S> a = p -> { p = o; };
+  Consumer<S> b = (S q) -> { q = o; };
+  Consumer<S> c = (var r) -> { r = o; };
+  BiConsumer<S, S> d = (p, q) -> { p = o; };
+  Consumer<S> e = (p) -> { p = o; };
+} }";
+    let rows = classified(&parse(src));
+    assert!(rows[&2].contains("p:unsupported:J-01"));
+    assert!(rows[&3].contains("q:binding-write:J-01"));
+    assert!(rows[&4].contains("r:binding-write:J-01"));
+    assert!(rows[&5].contains("p:unsupported:J-01"));
+    assert!(rows[&6].contains("p:unsupported:J-01"));
 }
 
 #[test]
@@ -379,7 +388,9 @@ fn a_first_declarator_update_mints_no_target_def() {
     );
 }
 
-fn assert_only_u_is_defined_at(r: &FileRefs, operand: usize) {
+fn refs_with_suppressed_u_twin(src: &str, operand: usize) -> FileRefs {
+    let parsed = parse(src);
+    let r = Producer::file_refs(&"A.java".to_string(), &parsed);
     let names: BTreeSet<_> = r
         .defs
         .values()
@@ -388,6 +399,11 @@ fn assert_only_u_is_defined_at(r: &FileRefs, operand: usize) {
         .map(|d| d.path.base.as_str())
         .collect();
     assert_eq!(names, BTreeSet::from(["u"]), "defs at the update operand");
+    assert!(
+        policy_bytes(&parsed).contains(&operand),
+        "missing binding-write policy at update operand byte {operand}"
+    );
+    r
 }
 
 fn assert_exact_declaration_edge_to_id_argument(expression: &str) {
@@ -402,8 +418,7 @@ fn assert_exact_declaration_edge_to_id_argument(expression: &str) {
   }}
 }}"
     );
-    let r = refs(&src);
-    assert_only_u_is_defined_at(&r, src.find("u++").unwrap());
+    let r = refs_with_suppressed_u_twin(&src, src.find("u++").unwrap());
 
     let declaration = src.find("o = 1").unwrap();
     let argument = src.find("id(o)").unwrap() + "id(".len();
@@ -431,6 +446,7 @@ fn assert_exact_declaration_edge_to_id_argument(expression: &str) {
 fn known_residual_1063_overwritten_declaration_has_an_exact_edge() {
     // Main's Java RD has no same-statement order check (#1063). The removed twin used to
     // doubt this edge by accident. The edge is wrong because id(o) reads 7.
+    // When #1063 is fixed, flip the assertion to require that this edge is no longer Exact.
     assert_exact_declaration_edge_to_id_argument("(o = 7) + u++ + id(o)");
 }
 
@@ -453,8 +469,21 @@ fn a_boxed_enhanced_for_decrement_mints_no_target_def() {
     return 0;
   }
 }";
-    let r = refs(src);
-    assert_only_u_is_defined_at(&r, src.find("--u").unwrap() + "--".len());
+    refs_with_suppressed_u_twin(src, src.find("--u").unwrap() + "--".len());
+}
+
+#[test]
+fn a_var_lambda_parameter_update_mints_no_target_def() {
+    let src = "class A {
+  static java.util.function.IntUnaryOperator f(int o) {
+    return (var u) -> {
+      u = o;
+      int n = u++;
+      return n;
+    };
+  }
+}";
+    refs_with_suppressed_u_twin(src, src.find("u++").unwrap());
 }
 
 #[test]
