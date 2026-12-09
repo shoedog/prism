@@ -7,10 +7,11 @@ use crate::ast::ParsedFile;
 use crate::framework_entries::routes::{
     handler::{has_opaque_decorator, python_callback, python_decorated_callback, PythonUse},
     receivers::{PythonBindings, PythonKind, PythonMember, PythonValue, SetupContext},
-    Callback, CallbackStatus, DeclaredPath, MethodSet, Reason, Receiver, RouterId, Site,
+    Callback, CallbackStatus, DeclaredPath, MethodSet, Protocol, Reason, Receiver, RouterId, Site,
 };
 use tree_sitter::Node;
 
+pub(in crate::framework_entries::routes) mod publication;
 mod schedule;
 pub(in crate::framework_entries::routes) mod snapshots;
 
@@ -21,6 +22,8 @@ pub(crate) struct FastApiFact {
     pub attributed: Option<RouterId>,
     pub kind: Option<PythonKind>,
     pub family: &'static str,
+    pub protocol: Protocol,
+    constructor_hint: Option<Site>,
     pub path: Option<DeclaredPath>,
     pub methods: Option<MethodSet>,
     pub methods_text: Option<String>,
@@ -283,6 +286,7 @@ fn fact<'a>(
         matches!(&value, PythonValue::Router(r) if generator(r.allocation.file, r.allocation.node));
     let mut receiver = receiver(value);
     let mut attributed = None;
+    let mut constructor_hint = None;
     let ancestors: Vec<_> = std::iter::successors(origin.parent(), |node| node.parent()).collect();
     if let Receiver::Unproven { reason } = &mut receiver {
         if form == "legacy" {
@@ -297,9 +301,11 @@ fn fact<'a>(
         if attributed.is_none()
             && *reason != Reason::TerminalReexport
             && !(formal(file, object, &ancestors) && imports_fastapi(bindings, file))
-            && !bindings.router_hint(file, object, context)
         {
-            return None;
+            constructor_hint = Some(site(
+                file,
+                bindings.router_hint_node(file, object, context)?,
+            ));
         }
     }
     let mut reasons = setup_reasons(&ancestors);
@@ -308,6 +314,10 @@ fn fact<'a>(
         PythonArg::Written(node) | PythonArg::Unknown(node) => Some(node),
         PythonArg::Absent => None,
     };
+    bindings.note_candidate(file, object, context);
+    if let Some(endpoint) = written(bound.endpoint) {
+        bindings.note_candidate(file, endpoint, context);
+    }
     let path = written(bound.path).map(|node| DeclaredPath {
         raw: file.node_text(&node).into(),
         literal: literal_string(file, node).filter(|_| matches!(bound.path, PythonArg::Written(_))),
@@ -368,6 +378,12 @@ fn fact<'a>(
         attributed,
         kind,
         family: form,
+        protocol: if method.contains("websocket") {
+            Protocol::Websocket
+        } else {
+            Protocol::Http
+        },
+        constructor_hint,
         path,
         methods,
         methods_text: written(bound.methods)

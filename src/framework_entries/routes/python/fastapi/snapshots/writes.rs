@@ -93,6 +93,19 @@ impl Replay {
         }
     }
 
+    pub(in super::super) fn observe_write<'a>(
+        &mut self,
+        bindings: &PythonBindings<'a>,
+        file: &'a ParsedFile,
+        owner: Node<'a>,
+        event: Node<'a>,
+        kind: super::super::publication::Trigger,
+    ) {
+        if let Some(evidence) = &mut self.evidence {
+            evidence.observe_write(bindings, file, owner, event, kind);
+        }
+    }
+
     pub(in super::super) fn withhold_write<'a>(
         &mut self,
         bindings: &PythonBindings<'a>,

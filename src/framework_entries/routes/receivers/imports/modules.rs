@@ -219,7 +219,8 @@ impl<'a> PythonBindings<'a> {
     pub(crate) fn native_module(&self, from: &ParsedFile, module: &str) -> bool {
         let (root, native) = match self.fastapi {
             false => ("flask", matches!(module, "flask" | "flask.views")),
-            true => ("fastapi", module == "fastapi"),
+            true if matches!(module, "starlette" | "starlette.routing") => ("starlette", true),
+            true => ("fastapi", matches!(module, "fastapi" | "fastapi.routing")),
         };
         native
             && self.modules.locate(root) == ModuleLocation::Missing
