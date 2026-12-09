@@ -11,6 +11,7 @@ use crate::framework_entries::routes::{
 };
 use tree_sitter::Node;
 
+mod schedule;
 pub(in crate::framework_entries::routes) mod snapshots;
 
 pub(crate) struct FastApiFact {
@@ -230,7 +231,7 @@ fn imports_fastapi(bindings: &PythonBindings, file: &ParsedFile) -> bool {
             "import_from_statement" => n.child_by_field_name("module_name").is_some_and(root),
             _ => false,
         });
-    hit && !bindings.source_module("fastapi")
+    hit && bindings.native_module(file, "fastapi")
 }
 
 fn setup_reasons(ancestors: &[Node]) -> Vec<(&'static str, Reason)> {
@@ -296,6 +297,7 @@ fn fact<'a>(
         if attributed.is_none()
             && *reason != Reason::TerminalReexport
             && !(formal(file, object, &ancestors) && imports_fastapi(bindings, file))
+            && !bindings.router_hint(file, object, context)
         {
             return None;
         }

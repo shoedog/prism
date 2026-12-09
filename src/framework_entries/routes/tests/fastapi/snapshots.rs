@@ -128,12 +128,19 @@ impl Snapshots {
 
 pub(super) fn collect_snapshots_limited(files: &Files, work_limit: usize) -> Snapshots {
     let bindings = index_python_view(files, true);
+    collect_bound_snapshots(&bindings, work_limit)
+}
+
+fn collect_bound_snapshots<'a>(
+    bindings: &'a super::super::super::receivers::PythonBindings<'a>,
+    work_limit: usize,
+) -> Snapshots {
     let product::Snapshots {
         facts,
         mounts,
         sequences,
         rejections,
-    } = product::collect(&bindings, work_limit);
+    } = product::collect(bindings, work_limit);
     let import_refusals = bindings
         .import_refusals()
         .into_iter()
@@ -287,6 +294,7 @@ fn rid(sources: &[(&str, &str)], want: &Id) -> RouterId {
 struct Wc {
     path: String,
     origin: (String, usize),
+    origin_file: String,
     chain: String,
 }
 
@@ -294,11 +302,16 @@ fn wc(path: &str, origin: &str, chain: &str) -> Wc {
     Wc {
         path: path.into(),
         origin: (origin.into(), 0),
+        origin_file: "app.py".into(),
         chain: chain.into(),
     }
 }
 
 impl Wc {
+    fn in_file(mut self, file: &str) -> Self {
+        self.origin_file = file.into();
+        self
+    }
     fn nth(mut self, nth: usize) -> Self {
         self.origin.1 = nth;
         self
@@ -488,7 +501,7 @@ fn assert_snapshots(label: &str, sources: &[(&str, &str)], snap: &Snapshots, wan
             assert_eq!(slot.stored_path, c.path, "{at}: installed path");
             assert_eq!(
                 slot.origin,
-                site_of(sources, "app.py", (&c.origin.0, c.origin.1)),
+                site_of(sources, &c.origin_file, (&c.origin.0, c.origin.1)),
                 "{at}: origin registration site"
             );
             assert_eq!(snap.chain(slot), c.chain, "{at}: chain, origin outward");
@@ -1593,7 +1606,7 @@ fn withheld_children_keep_a_mount_and_no_copies() {
         )
         .reason("prefix", "variable_prefix"),
     );
-    // Cross-file: owner.py defines the child; the import order is unproven.
+    // Cross-file: owner.py defines the child; the replayed import writes nothing on it (F1 amended).
     let owner = "from fastapi import APIRouter\nr = APIRouter()\n@r.get('/x')\ndef h(): pass\n";
     for (import, include) in [
         ("from owner import r", "app.include_router(r)"),
@@ -1607,13 +1620,13 @@ fn withheld_children_keep_a_mount_and_no_copies() {
             app_id(),
             child,
             Prefix::Absent,
-            Ver::NotComplete,
-            vec![],
-        )
-        .reason("setup", "setup_order_unproven");
+            Ver::Complete(1),
+            vec![wc("/x", "@r.get('/x')", "4.0").in_file("owner.py")],
+        );
+        // DESIGN 12.8 F1 (amended): a replayed in-repo import that writes nothing on the router is transparent.
         let want = Want {
             mounts: vec![mount],
-            counts: Some((1, 0, 0)),
+            counts: Some((1, 1, 1)),
             ..Want::default()
         };
         let snap = collect_snapshots(&parsed(&sources));
@@ -1753,3 +1766,4 @@ fn bounded_expansion_truncates_the_second_mount() {
 }
 
 mod census;
+mod cross_module;

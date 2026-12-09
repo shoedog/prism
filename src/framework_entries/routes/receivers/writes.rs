@@ -443,7 +443,7 @@ pub(super) fn targets(node: Node<'_>) -> Vec<Node<'_>> {
     }
 }
 
-pub(super) fn write_targets(node: Node<'_>) -> Vec<Node<'_>> {
+pub(in crate::framework_entries::routes) fn write_targets(node: Node<'_>) -> Vec<Node<'_>> {
     match node.kind() {
         "assignment" | "augmented_assignment" | "for_statement" | "for_in_clause" => node
             .child_by_field_name("left")

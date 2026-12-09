@@ -25,7 +25,7 @@ impl<'a> FileReach<'a> {
                 if direct(node, file.tree.root_node()) {
                     if let Some(source) = module
                         .as_deref()
-                        .and_then(|name| bindings.module_file(name))
+                        .and_then(|name| bindings.module_file(Some(file), name))
                     {
                         reach
                             .direct_from
@@ -43,7 +43,9 @@ impl<'a> FileReach<'a> {
                 for name in module.iter().cloned().chain(members) {
                     let prefixes = name.match_indices('.').map(|(end, _)| &name[..end]);
                     for imported in prefixes.chain([name.as_str()]).filter_map(|module| {
-                        bindings.module_file(module).map(|file| file.path.as_str())
+                        bindings
+                            .module_file(Some(file), module)
+                            .map(|file| file.path.as_str())
                     }) {
                         neighbors.entry(path).or_default().insert(imported);
                         neighbors.entry(imported).or_default().insert(path);

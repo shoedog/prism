@@ -572,12 +572,17 @@ fn refused_import_snapshot_dump_is_exact_and_order_independent() {
     let child = |status| g.id("owner.py", "r", "APIRouter()", status);
     let (dbyte, origin) = g.site("owner.py", "@r.get('/x')", 0);
     let def_line = line_at(&files, "owner.py", dbyte);
+    // DESIGN 12.8 F1 (amended): a replayed in-repo import that writes nothing on the router is
+    // transparent: the mount has a complete version and the app holds a copy of /x.
     let golden = format!(
-        "{{\"kind\":\"mount\",\"site\":{site},\"position\":[\"app.py\",{byte},0],\"parent\":{},\"child\":{},\"prefix\":{{\"status\":\"absent\"}},\"guard\":null,\"version\":null}}\n\
-         {{\"kind\":\"slot\",\"owner\":{},\"index\":0,\"origin\":{origin},\"family\":\"verb\",\"protocol\":\"http\",\"methods\":{{\"known\":[\"GET\"]}},\"default_methods\":null,\"callback\":{{\"file\":\"owner.py\",\"name\":\"h\",\"start_byte\":{dbyte},\"start_line\":{def_line},\"status\":\"resolved\"}},\"stored_path\":\"/x\",\"position\":[\"owner.py\",{dbyte},0,null],\"via\":null}}\n\
-         {{\"kind\":\"mount_refusal\",\"site\":{site},\"role\":\"setup\",\"reason\":\"setup_order_unproven\"}}\n",
+        "{{\"kind\":\"mount\",\"site\":{site},\"position\":[\"app.py\",{byte},0],\"parent\":{},\"child\":{},\"prefix\":{{\"status\":\"absent\"}},\"guard\":null,\"version\":{{\"allocation\":{},\"complete\":true,\"len\":1,\"stop\":null}}}}\n\
+         {{\"kind\":\"slot\",\"owner\":{},\"index\":0,\"origin\":{origin},\"family\":\"verb\",\"protocol\":\"http\",\"methods\":{{\"known\":[\"GET\"]}},\"default_methods\":null,\"callback\":{{\"file\":\"owner.py\",\"name\":\"h\",\"start_byte\":{dbyte},\"start_line\":{def_line},\"status\":\"resolved\"}},\"stored_path\":\"/x\",\"position\":[\"app.py\",{byte},0,0],\"via\":{{\"site\":{site},\"child_ordinal\":0,\"child_owner\":{},\"child_index\":0}}}}\n\
+         {{\"kind\":\"slot\",\"owner\":{},\"index\":0,\"origin\":{origin},\"family\":\"verb\",\"protocol\":\"http\",\"methods\":{{\"known\":[\"GET\"]}},\"default_methods\":null,\"callback\":{{\"file\":\"owner.py\",\"name\":\"h\",\"start_byte\":{dbyte},\"start_line\":{def_line},\"status\":\"resolved\"}},\"stored_path\":\"/x\",\"position\":[\"owner.py\",{dbyte},0,null],\"via\":null}}\n",
         g.id("app.py", "app", "FastAPI(docs_url", true),
         child(true),
+        child(false),
+        g.id("app.py", "app", "FastAPI(docs_url", false),
+        child(false),
         child(false),
     );
     let got = regenerate_snapshots(&files, false);

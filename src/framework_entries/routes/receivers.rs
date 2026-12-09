@@ -225,8 +225,11 @@ mod imports;
 mod mutations;
 pub(crate) mod refusals;
 mod writes;
+use imports::ModuleIndex;
+pub(crate) use imports::{import_items, source_path, ModuleLocation};
 use mutations::AttributeWrites;
 use refusals::{Capture, ImportRefusals, StarAll};
+pub(in crate::framework_entries::routes) use writes::write_targets;
 use writes::LexicalWrites;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -269,6 +272,7 @@ pub(crate) struct SetupContext<'a> {
 
 pub(crate) struct PythonBindings<'a> {
     pub files: BTreeMap<&'a str, &'a ParsedFile>,
+    modules: ModuleIndex<'a>,
     nodes: BTreeMap<&'a str, Vec<Node<'a>>>,
     writes: BTreeMap<&'a str, LexicalWrites<'a>>,
     mutations: Option<AttributeWrites<'a>>,
@@ -288,6 +292,24 @@ pub(crate) fn index_python_view(
     files: &BTreeMap<String, ParsedFile>,
     fastapi: bool,
 ) -> PythonBindings<'_> {
+    index_python_inventory(files, fastapi, [], None)
+}
+
+/// The staged producer takes indexed Python paths even when no parsed tree was produced.
+pub(crate) fn index_fastapi<'a>(
+    files: &'a BTreeMap<String, ParsedFile>,
+    indexed_python_paths: impl IntoIterator<Item = &'a str>,
+    entry: Option<&EntryKind>,
+) -> PythonBindings<'a> {
+    index_python_inventory(files, true, indexed_python_paths, entry)
+}
+
+fn index_python_inventory<'a>(
+    files: &'a BTreeMap<String, ParsedFile>,
+    fastapi: bool,
+    indexed_python_paths: impl IntoIterator<Item = &'a str>,
+    entry: Option<&EntryKind>,
+) -> PythonBindings<'a> {
     let files: BTreeMap<_, _> = files
         .iter()
         .filter(|(_, file)| file.language == Language::Python)
@@ -301,8 +323,14 @@ pub(crate) fn index_python_view(
         .iter()
         .map(|(&path, file)| (path, LexicalWrites::index(file, &nodes[path])))
         .collect();
+    let modules = ModuleIndex::new(
+        files.keys().copied().chain(indexed_python_paths),
+        fastapi,
+        entry,
+    );
     let mut bindings = PythonBindings {
         files,
+        modules,
         nodes,
         writes,
         mutations: None,
@@ -628,7 +656,7 @@ impl<'a> PythonBindings<'a> {
         if let Some(captured) = self.imported(source, value, context, 24, Capture::Value) {
             return self.checked_router(captured);
         }
-        if self.refused_factory(source, ungroup(value), context) {
+        if !self.fastapi && self.refused_factory(source, ungroup(value), context) {
             return PythonValue::Unknown(Reason::ImportedUnproven);
         }
         self.value_at(file, value, context)
@@ -775,7 +803,7 @@ impl<'a> PythonBindings<'a> {
 
     pub(crate) fn router_hint(
         &self,
-        file: &ParsedFile,
+        file: &'a ParsedFile,
         object: Node<'a>,
         context: &SetupContext<'a>,
     ) -> bool {
@@ -787,7 +815,8 @@ impl<'a> PythonBindings<'a> {
                     .is_some_and(|left| file.node_text(&left) == file.node_text(&object))
                 && node.child_by_field_name("right").is_some_and(|right| {
                     let allocation = ungroup(right);
-                    let proven = right.kind() == "call"
+                    let proven = !self.fastapi
+                        && right.kind() == "call"
                         && right.child_by_field_name("function").is_some_and(|callee| {
                             matches!(
                                 self.value_at(&file.path, callee, context),
@@ -844,7 +873,7 @@ impl<'a> PythonBindings<'a> {
                 .trim_end_matches("/__init__")
                 .replace('/', ".");
             if self
-                .module_file(&module)
+                .module_file(None, &module)
                 .is_none_or(|owner| owner.path != path)
             {
                 continue;
