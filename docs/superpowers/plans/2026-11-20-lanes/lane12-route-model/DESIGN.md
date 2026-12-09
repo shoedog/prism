@@ -1644,8 +1644,22 @@ checkpoint still applies.
 3a (ordered dispatch) and 3b (internal claims and refusals) are unfunded. Decide whether
 to fund them after measuring the yield of 3c-lite and counting overlapping route pairs
 on the census applications. §12.4 remains the design for both checkpoints if funded.
-After 2b and 3c-lite, expect public rows for 600 to 816 census sites. Refusal rates
-are unmeasured, so this range is a prediction and carries no gate.
+
+The measured PR A forecast is a private projection and replaces the earlier estimate. The
+public listing has yet to publish FastAPI rows. Of the 27 census applications, 12 have FastAPI
+registrations. The projection would publish 2,509 registration origins, with 2,244 proved
+receivers and 265 unproved receivers. All 265 unproved origins are candidates.
+There are 1,299 distinct candidate origins. Of these, 200 are ordinary candidates only,
+862 are candidates only through an unresolved mount, and 237 are on one application with an
+unresolved mount, a `route_class` and a route-list write. The inclusive counts by application
+trigger are 1,099 origins for unresolved mounts, 0 for `Route` objects, 237 for `route_class`
+and 237 for route-list writes.
+
+Two origins have a rooted full path. The projection retains 2,091 exposures and withholds 0
+through trigger filtering. Two slots sit directly on an application and the rest sit on routers.
+There are 0 copy or work budget cutoffs and 0 failed roots. The receipt lives outside the
+repository at `cp3c/FORECAST.md` in the lane's evidence directory. PR B must reproduce it by
+origin through the real CLI.
 
 **3c-lite listing contract.** Report every dispatch-dependent field as unknown.
 Emit `shadowed: null` on every FastAPI exposure, using §5.4's explicit value for unknown priority.
@@ -2046,3 +2060,23 @@ Public listing waits on the ledger and the separate publication checkpoint.
 The entry-free certificate is a measured option. Of 149 module-level mounts, 46 pass the child
 screen and five of those have a proved parent. The C4 positive-external certificate is a measured
 option that releases zero census mounts (`b2 - b1 = 0`).
+
+#### 3c-lite PR A dispositions of the #1056 blocking rows (owner rulings of 2026-12-08)
+
+| Row | Disposition | Census incidence |
+|---|---|---:|
+| L17/L24 (a failing copy loses earlier copies and later receivers are still admitted) | Known limit pinned by `known_limit_l17_*` and `known_limit_l24_*`. It requires an application that raises at import. | 0 |
+| L25 (`methods=[]` with the default ID function stops one receiver) | Known limit pinned by `known_limit_l25_*`. | 0 |
+| L26 (admission of a non-callable dependency) | Known limit pinned by `known_limit_l26_*`. | 0 |
+| L27 (malformed `responses` stops one router) | Known limit pinned by `known_limit_l27_*`. | 0 |
+| L31 (an undecoded named escape in a constructor prefix) | Known limit pinned by `known_limit_l31_*`. Since the #1061 review fold, replay withholds the sibling slot after the refused include. | 0 |
+| L2/L6 (WebSocket `methods=` and opaque preflight) | Known limits pinned by `known_limit_l2_*` and `known_limit_l6_*`. | 0 |
+| L7/L18/L28 (slashless continuation and copy-budget order) | Known limits pinned by `known_limit_l7_*`, `known_limit_l18_*` and `known_limit_l28_*`. | 0 |
+| Slashless final install | The contract's refusal applies. The tested result is `unsupported_registration` with no rooted `full`. | — |
+| Invalid enabled docs URL | The tested result retains the source candidate with no `full`. | — |
+| Work or copy budget cutoff | A cutoff that withholds a tail leaves a `Cutoff` entry and an `expansion_truncated` diagnostic, so a truncated listing is never silent. | 0 |
+
+Contract C1 describes replay for an application whose module bodies run to completion. These
+rows leave native partial-copy and rejection semantics outside PR A. Tests pin each disposition
+so a later change is visible. PR B's user documentation states that the listing describes the
+application as it would be if its module bodies run to completion at import.
