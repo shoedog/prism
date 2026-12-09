@@ -396,7 +396,12 @@ fn core_routes_text_json_and_explicit_refusals() {
 
 const CP1_FASTAPI_IDS: [&str; 7] = ["fa01", "fa04", "fa05", "fa06", "es2-10", "es2-11", "es3-10"];
 
-fn routes_json(dir: &Path, mounts: bool, entry: Option<&str>) -> (bool, String, String) {
+fn routes_output(
+    dir: &Path,
+    mounts: bool,
+    entry: Option<&str>,
+    format: &str,
+) -> (bool, String, String) {
     let mut command = crate::prism_std();
     command
         .args(["nav", "--no-cache", "routes", "--repo"])
@@ -404,7 +409,7 @@ fn routes_json(dir: &Path, mounts: bool, entry: Option<&str>) -> (bool, String, 
     if mounts {
         command.arg("--mounts");
     }
-    command.args(["--format", "json"]);
+    command.args(["--format", format]);
     if let Some(entry) = entry {
         command.args(["--entry", entry]);
     }
@@ -421,42 +426,108 @@ fn baseline_summary() -> Value {
         "unproven": 0, "candidates": 0, "mounts": 0, "diagnostics": [], "failed_roots": []}})
 }
 
-/// Checkpoint 1 keeps FastAPI private: FastAPI fixtures, an empty control and a mixed Flask plus
-/// FastAPI source list exactly what main lists (no FastAPI rows, mounts, diagnostics or failed
-/// roots; Flask alone is enabled), and explicit entries fail as they did.
 #[test]
-fn fastapi_cp1_public_output_stays_staged() {
+fn fastapi_public_output_matches_registration_matrix() {
     let root = fixture_root();
-    let empty = tempfile::tempdir().unwrap();
-    let mut dirs: Vec<(String, PathBuf)> = CP1_FASTAPI_IDS
-        .iter()
-        .map(|id| (id.to_string(), root.join(id)))
-        .collect();
-    dirs.push(("empty".into(), empty.path().to_path_buf()));
-    for (id, dir) in &dirs {
+    let mut differences = Vec::new();
+    for (id, expected, mount_count) in [
+        ("fa01", &[("/items/{id}", "http")][..], 0),
+        ("fa04", &[("/items", "http")][..], 0),
+        ("fa05", &[("/x", "http")][..], 0),
+        ("fa06", &[("/ws", "websocket")][..], 0),
+        (
+            "es2-10",
+            &[("/status", "http"), ("/status", "websocket")][..],
+            1,
+        ),
+        ("es2-11", &[("/queue", "http")][..], 0),
+        (
+            "es3-10",
+            &[("/ready", "http"), ("/reserved", "http")][..],
+            0,
+        ),
+    ] {
+        let dir = root.join(id);
         for mounts in [false, true] {
-            let (ok, stdout, stderr) = routes_json(dir, mounts, None);
+            let (ok, stdout, stderr) = routes_output(&dir, mounts, None, "json");
             assert!(ok, "{id}: {stderr}");
-            assert_eq!(stdout.lines().count(), 1, "{id}: only a summary line");
-            assert_eq!(
-                serde_json::from_str::<Value>(&stdout).unwrap(),
-                baseline_summary(),
-                "{id} mounts={mounts}"
-            );
             assert_eq!(stderr, "", "{id}: no stderr hook");
-        }
-        for entry in ["app:app", "app:factory()", "app.js#default"] {
-            let (ok, stdout, _) = routes_json(dir, false, Some(entry));
-            assert!(!ok, "{id} {entry:?}");
-            assert_eq!(
-                serde_json::from_str::<Value>(&stdout).unwrap(),
-                json!({"error": {"entry": entry, "reason": "entry_unproven"}}),
-                "{id} {entry:?}"
-            );
+            let listing = read_listing(&stdout).unwrap();
+            let mut declared: Vec<_> = listing
+                .routes
+                .iter()
+                .map(|row| {
+                    assert_eq!(row["framework"], "fastapi", "{id}");
+                    if id == "es2-11" {
+                        assert_eq!(
+                            row["methods"],
+                            json!({"status": "unknown", "text": "[\"GET\", EXTRA_METHOD]"})
+                        );
+                    }
+                    for path in row["paths"].as_array().unwrap() {
+                        assert_eq!(path.get("shadowed"), Some(&Value::Null), "{id}");
+                        assert_eq!(path["binding_blocked"], "any", "{id}");
+                    }
+                    (
+                        row["path"]["literal"].as_str().unwrap(),
+                        row["protocol"].as_str().unwrap(),
+                    )
+                })
+                .collect();
+            declared.sort_unstable();
+            let summary = &listing.summary;
+            if declared != expected
+                || summary["enabled_adapters"] != json!(["fastapi", "flask"])
+                || summary["registrations"] != expected.len()
+                || summary["proven"] != expected.len()
+                || summary["unproven"] != 0
+                || summary["mounts"] != mount_count
+                || listing.mounts.len() != if mounts { mount_count } else { 0 }
+            {
+                differences.push(format!(
+                    "{id} mounts={mounts}: expected FastAPI rows {expected:?} and {mount_count} mounts, got {stdout}"
+                ));
+            }
         }
     }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
 
-    // Mixed control: Flask rows stay raw Flask rows; FastAPI-looking syntax adds nothing.
+#[test]
+fn fastapi_matrix_keeps_empty_and_unsupported_entry_controls() {
+    let root = fixture_root();
+    let empty = tempfile::tempdir().unwrap();
+    for mounts in [false, true] {
+        let (ok, stdout, stderr) = routes_output(empty.path(), mounts, None, "json");
+        assert!(ok, "{stderr}");
+        assert_eq!(stdout.lines().count(), 1);
+        assert_eq!(
+            serde_json::from_str::<Value>(&stdout).unwrap(),
+            baseline_summary()
+        );
+        assert_eq!(stderr, "");
+    }
+    let check_refusal = |dir: &Path, entry: &str| {
+        let (ok, stdout, _) = routes_output(dir, false, Some(entry), "json");
+        assert!(!ok, "{} {entry:?}", dir.display());
+        assert_eq!(stdout.lines().count(), 1);
+        assert_eq!(
+            serde_json::from_str::<Value>(&stdout).unwrap(),
+            json!({"error": {"entry": entry, "reason": "entry_unproven"}})
+        );
+    };
+    for id in CP1_FASTAPI_IDS {
+        for entry in ["app:factory()", "app.js#default"] {
+            check_refusal(&root.join(id), entry);
+        }
+    }
+    for entry in ["app:app", "app:factory()", "app.js#default"] {
+        check_refusal(empty.path(), entry);
+    }
+}
+
+#[test]
+fn fastapi_mixed_matrix_adds_rows_and_preserves_flask_output() {
     let mixed = tempfile::tempdir().unwrap();
     std::fs::write(
         mixed.path().join("owner.py"),
@@ -471,22 +542,44 @@ fn fastapi_cp1_public_output_stays_staged() {
          @app.get('/fastapi')\ndef read(): pass\n",
     )
     .unwrap();
-    let (ok, stdout, stderr) = routes_json(mixed.path(), true, None);
+    let (ok, stdout, stderr) = routes_output(mixed.path(), true, None, "json");
     assert!(ok, "{stderr}");
     let listing = read_listing(&stdout).unwrap();
-    assert!(
-        listing
-            .routes
-            .iter()
-            .all(|route| route["framework"] == "flask"),
-        "no FastAPI row: {stdout}"
+    let flask_lines: Vec<_> = stdout
+        .lines()
+        .filter(|line| line.starts_with(r#"{"framework":"flask","#))
+        .collect();
+    assert_eq!(
+        flask_lines,
+        [concat!(
+            r#"{"framework":"flask","protocol":"http","site":{"file":"app.py","start_byte":88,"end_byte":105,"line":5},"#,
+            r#""receiver":{"status":"router","file":"app.py","binding":"fl","construction_byte":72,"invocations":[]},"#,
+            r#""methods":{"known":["GET"]},"path":{"raw":"'/flask'","literal":"/flask"},"paths":[],"#,
+            r#""callbacks":[{"position":0,"status":"resolved","file":"app.py","name":"f","start_line":5,"end_line":6,"start_byte":88,"end_byte":119,"delegate":null}]}"#,
+        )],
+        "baseline Flask JSON line"
+    );
+    let fastapi_paths: Vec<_> = listing
+        .routes
+        .iter()
+        .filter(|row| row["framework"] == "fastapi")
+        .map(|row| row["path"]["literal"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        fastapi_paths,
+        ["/fastapi", "/held"],
+        "missing FastAPI rows: {stdout}"
     );
     assert_eq!(listing.mounts.len(), 0, "no added mounts: {stdout}");
-    assert_eq!(listing.summary["enabled_adapters"], json!(["flask"]));
+    assert_eq!(
+        listing.summary["enabled_adapters"],
+        json!(["fastapi", "flask"])
+    );
     assert_eq!(listing.summary["failed_roots"], json!([]));
     let flask_paths: Vec<_> = listing
         .routes
         .iter()
+        .filter(|row| row["framework"] == "flask")
         .filter_map(|route| route["path"]["literal"].as_str())
         .collect();
     assert_eq!(flask_paths, ["/flask"], "baseline Flask rows: {stdout}");
@@ -498,6 +591,96 @@ fn fastapi_cp1_public_output_stays_staged() {
         "baseline diagnostics: {stdout}"
     );
     assert_eq!(stderr, "");
+}
+
+#[test]
+fn fastapi_cli_formats_keep_mount_counts_when_mount_lines_are_hidden() {
+    let dir = fixture_root().join("es2-10");
+    let mut differences = Vec::new();
+    for format in ["json", "text"] {
+        let (ok, shown, stderr) = routes_output(&dir, true, None, format);
+        assert!(ok && stderr.is_empty(), "{format}: {stderr}");
+        let (ok, hidden, stderr) = routes_output(&dir, false, None, format);
+        assert!(ok && stderr.is_empty(), "{format}: {stderr}");
+        let lines: Vec<_> = shown.lines().collect();
+        if lines.len() != 4 {
+            differences.push(format!(
+                "{format}: expected two FastAPI rows, a mount and a summary:\n{shown}"
+            ));
+            continue;
+        }
+        if format == "json" {
+            let listing = read_listing(&shown).unwrap();
+            assert_eq!(
+                listing.mounts[0]["prefix"],
+                json!({"status": "literal", "value": "/v2"})
+            );
+            assert_eq!(listing.summary["mounts"], 1);
+        } else {
+            for route in &lines[..2] {
+                assert!(
+                    route.starts_with("route ") && route.contains("framework=\"fastapi\""),
+                    "{route}"
+                );
+                assert!(
+                    route.contains("\"binding_blocked\":\"any\"")
+                        && route.contains("\"shadowed\":null"),
+                    "{route}"
+                );
+            }
+            assert!(
+                lines[2].starts_with("mount ")
+                    && lines[2].contains("prefix={\"status\":\"literal\",\"value\":\"/v2\"}")
+            );
+            assert!(lines[3].starts_with("summary ") && lines[3].contains("mounts=1"));
+        }
+        assert_eq!(
+            hidden,
+            [lines[0], lines[1], lines[3], ""].join("\n"),
+            "{format}"
+        );
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+#[test]
+fn fastapi_cli_module_and_identity_selection() {
+    let dir = fixture_root().join("fa01");
+    let source = std::fs::read_to_string(dir.join("app.py")).unwrap();
+    let root = json!({"file": "app.py", "binding": "app",
+        "construction_byte": source.find("FastAPI(").unwrap(), "invocations": []});
+    let mut failures = Vec::new();
+    for entry in ["app:app".to_owned(), root.to_string()] {
+        let (ok, stdout, stderr) = routes_output(&dir, false, Some(&entry), "json");
+        if !ok {
+            failures.push(format!(
+                "{entry}: missing public FastAPI application: {stdout}{stderr}"
+            ));
+            continue;
+        }
+        assert_eq!(stderr, "");
+        let listing = read_listing(&stdout).unwrap();
+        assert_eq!(
+            listing.summary["enabled_adapters"],
+            json!(["fastapi", "flask"])
+        );
+        assert_eq!(listing.routes.len(), 1);
+        let row = &listing.routes[0];
+        assert_eq!(row["framework"], "fastapi");
+        assert_eq!(row["paths"][0]["root"], root);
+        assert_eq!(row["paths"][0]["status"], "full");
+        assert_eq!(row["paths"][0]["value"], "/items/{id}");
+        let mut bindings = Vec::new();
+        binding::check_bindings(
+            &json!({"expect_bindings": [{"method": "GET", "value": "/items/{id}", "endpoint": null}]}),
+            &dir,
+            Some(&root),
+            &listing.routes,
+            &mut bindings,
+        );
+        assert!(bindings.is_empty(), "{}", bindings.join("\n"));
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 fn listing_example() -> Value {
