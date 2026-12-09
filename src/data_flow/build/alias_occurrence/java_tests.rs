@@ -379,6 +379,84 @@ fn a_first_declarator_update_mints_no_target_def() {
     );
 }
 
+fn assert_only_u_is_defined_at(r: &FileRefs, operand: usize) {
+    let names: BTreeSet<_> = r
+        .defs
+        .values()
+        .flatten()
+        .filter(|d| d.start_byte == operand && d.end_byte == operand + 1)
+        .map(|d| d.path.base.as_str())
+        .collect();
+    assert_eq!(names, BTreeSet::from(["u"]), "defs at the update operand");
+}
+
+fn assert_exact_declaration_edge_to_id_argument(expression: &str) {
+    let src = format!(
+        "class A {{
+  static int id(int x) {{ return x; }}
+  static int f() {{
+    int o = 1;
+    int u = o;
+    int n = {expression};
+    return n;
+  }}
+}}"
+    );
+    let r = refs(&src);
+    assert_only_u_is_defined_at(&r, src.find("u++").unwrap());
+
+    let declaration = src.find("o = 1").unwrap();
+    let argument = src.find("id(o)").unwrap() + "id(".len();
+    let edge = r
+        .edges
+        .iter()
+        .find(|e| {
+            e.from.path.base == "o"
+                && e.from.line == 4
+                && e.from.start_byte == declaration
+                && e.from.end_byte == declaration + 1
+                && e.to.path.base == "o"
+                && e.to.line == 6
+                && e.to.start_byte == argument
+                && e.to.end_byte == argument + 1
+        })
+        .expect("edge from the declaration of o to the argument of id(o)");
+    assert_eq!(
+        r.labels.get(&(edge.from.clone(), edge.to.clone())),
+        Some(&FlowConfidence::Exact)
+    );
+}
+
+#[test]
+fn known_residual_1063_overwritten_declaration_has_an_exact_edge() {
+    // Main's Java RD has no same-statement order check (#1063). The removed twin used to
+    // doubt this edge by accident. The edge is wrong because id(o) reads 7.
+    assert_exact_declaration_edge_to_id_argument("(o = 7) + u++ + id(o)");
+}
+
+#[test]
+fn read_before_overwrite_correctly_has_an_exact_declaration_edge() {
+    // id(o) reads the declared value 1 before the assignment to o.
+    assert_exact_declaration_edge_to_id_argument("id(o) + u++ + (o = 7)");
+}
+
+#[test]
+fn a_boxed_enhanced_for_decrement_mints_no_target_def() {
+    let src = "class A {
+  static void use(int n) {}
+  static int f(java.util.List<Integer> xs, Integer o) {
+    for (Integer u : xs) {
+      u = o;
+      int n = --u;
+      use(n);
+    }
+    return 0;
+  }
+}";
+    let r = refs(src);
+    assert_only_u_is_defined_at(&r, src.find("--u").unwrap() + "--".len());
+}
+
 #[test]
 fn a_binding_write_mints_no_target_def_or_edge_but_keeps_the_alias_defs() {
     let src = "class A { void t(S o, S q) {\n S u = o;\n u = q;\n use(o);\n use(u);\n} }\n";
