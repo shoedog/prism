@@ -1,6 +1,7 @@
 ## Route listing
 
-`prism nav routes` lists Flask source registrations and activates FastAPI when the query has native constructor evidence. FastAPI source rows, snapshot mounts and proved installation paths come from the loaded Python inventory. Every FastAPI exposure blocks handler binding while dispatch is unknown. See [the routes wire contract](docs/features/query-layer/navigation/routes.md).
+`prism nav routes` lists Flask source registrations and activates FastAPI when the query has native constructor evidence. FastAPI source rows, snapshot mounts and proved installation paths come from the loaded Python inventory. An empty listing carries no evidence of route absence. The listing describes the application as it would be if its module bodies ran to completion at import. A `candidate` row retains a source registration whose receiver or installation could not be fully proved; four application-wide triggers (an unresolved mount, a `Route` object, a `route_class`, a write to the route list) flag rows even when their receivers are proved and withhold paths through the affected application. A missing full path means "not proved", never "not served"; only 2 of 2,509 public origins on the census have a rooted full path (the constructor and escaped-application rules are deferred, issue #1062).
+Explicit entries require one evidenced FastAPI application and exclude Flask rows and mounts. Every FastAPI exposure blocks handler binding while dispatch is unknown. A Flask import refusal reports a definition or allocation used by a candidate registration or mount; adapters keep attributable refusals with `note_candidate`. See [the routes wire contract](docs/features/query-layer/navigation/routes.md).
 
 ## Accuracy Harness (Tier-A)
 

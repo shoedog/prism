@@ -70,10 +70,10 @@ even when their receivers are proved: an unresolved mount, a `Route` object,
 a `route_class`, or a write to the route list. The listing withholds paths
 through the affected application and keeps independently proved paths elsewhere.
 Of the census candidates without any of these triggers, 51 have proved receivers
-and unvalidated constructors, meaning the router constructor has a call dependency.
+and unvalidated constructors (the router's constructor call has arguments the listing does not validate).
 
-A missing full path means “not proved”. The listing cannot infer whether the
-application serves that path. On today's census, only 2 of 2,509 public origins
+A missing full path means “not proved”, never “not served”. The listing cannot infer whether the
+application serves that path. On the census (27 applications, 12 with FastAPI), only 2 of 2,509 public origins
 have a rooted full path. Nearly all rows give source-level, router-relative
 path evidence. The constructor and escaped-application rules needed to prove
 more rooted paths are deferred. [Issue #1062](https://github.com/shoedog/prism/issues/1062)
