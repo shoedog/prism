@@ -11,6 +11,8 @@ use crate::framework_entries::routes::{
 };
 use tree_sitter::Node;
 
+mod constructor;
+mod lifespan;
 pub(in crate::framework_entries::routes) mod publication;
 mod schedule;
 pub(in crate::framework_entries::routes) mod snapshots;

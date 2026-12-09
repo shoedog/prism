@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
 mod escapes;
+mod fastapi_app;
 mod metadata;
 mod reach;
 mod values;
@@ -29,6 +30,7 @@ enum MountArgument {
 #[derive(Default)]
 pub(super) struct AttributeWrites<'a> {
     routers: BTreeSet<Allocation<'a>>,
+    apps: fastapi_app::AppHandoffs<'a>,
     retained_mount_children: BTreeSet<Allocation<'a>>,
     replaced_mounts: BTreeSet<Allocation<'a>>,
     converters: BTreeSet<Allocation<'a>>,
@@ -66,6 +68,9 @@ impl<'a> AttributeWrites<'a> {
             for &node in bindings.nodes(path) {
                 let mut stored = false;
                 for target in write_targets(node) {
+                    if bindings.fastapi {
+                        writes.apps.observe_target(bindings, file, target);
+                    }
                     if let Some((object, field)) = attribute(target) {
                         let value = (node.kind() == "assignment"
                             && node.child_by_field_name("left") == Some(target))
@@ -90,6 +95,11 @@ impl<'a> AttributeWrites<'a> {
                 if stored {
                     if let Some(value) = node.child_by_field_name("right") {
                         writes.escape(bindings, file, value, None, None);
+                    }
+                }
+                if bindings.fastapi && node.kind() == "return_statement" {
+                    for value in children(node) {
+                        writes.app_value(bindings, file, value);
                     }
                 }
                 if node.kind() == "call" {
@@ -134,6 +144,9 @@ impl<'a> AttributeWrites<'a> {
                 }
                 if !setup_field(bindings.fastapi, field) {
                     self.routers.insert(owner);
+                    if bindings.fastapi && router.kind == PythonKind::FastApiApp {
+                        self.apps.blocked.insert(owner);
+                    }
                 }
                 if field == mount_signature(bindings.fastapi).0 {
                     self.replaced_mounts.insert(owner);
@@ -209,6 +222,9 @@ impl<'a> AttributeWrites<'a> {
         let args = arguments(call);
         let mut mount_child = None;
         if let Some((object, method)) = attribute(callee) {
+            if bindings.fastapi {
+                self.apps.observe_call(bindings, file, object, method);
+            }
             let method = normalized(file.node_text(&method));
             let (mount, slot) = mount_signature(bindings.fastapi);
             if method == mount
@@ -300,6 +316,14 @@ impl<'a> AttributeWrites<'a> {
                                     continue;
                                 }
                             }
+                            if bindings.fastapi
+                                && router.kind == PythonKind::FastApiApp
+                                && self
+                                    .apps
+                                    .observe_use(bindings, file, expression, call, &router)
+                            {
+                                continue;
+                            }
                             self.routers.insert(owner);
                         }
                         PythonValue::Definition(member)
@@ -338,6 +362,7 @@ impl<'a> AttributeWrites<'a> {
                     }
                 }
             }
+            "expression_list" if bindings.fastapi => self.app_value(bindings, file, expression),
             _ => {}
         }
     }

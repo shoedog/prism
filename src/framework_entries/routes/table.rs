@@ -79,12 +79,21 @@ impl RouteTable {
             mounts: mounts.len(),
             diagnostics,
             failed_roots,
+            incomplete_applications: Vec::new(),
         };
         Self {
             routes,
             mounts,
             summary,
         }
+    }
+
+    pub(super) fn with_incomplete_applications(
+        mut self,
+        records: Vec<IncompleteApplication>,
+    ) -> Self {
+        self.summary.incomplete_applications = records;
+        self
     }
 
     pub fn routes(&self) -> &[Route] {

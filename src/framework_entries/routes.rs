@@ -570,6 +570,20 @@ pub struct FailedRoot {
     pub reason: Reason,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IncompleteApplicationCause {
+    EscapedApplication,
+    UncertifiedLifespan,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct IncompleteApplication {
+    pub root: RouterId,
+    pub site: Site,
+    pub cause: IncompleteApplicationCause,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Summary {
     pub enabled_adapters: BTreeSet<Framework>,
@@ -580,6 +594,8 @@ pub struct Summary {
     pub mounts: usize,
     pub diagnostics: Vec<Diagnostic>,
     pub failed_roots: Vec<FailedRoot>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub incomplete_applications: Vec<IncompleteApplication>,
 }
 
 /// Compute a listing from the current parsed sources and immutable repository facts.
@@ -612,7 +628,7 @@ fn list_routes<'a>(
         (Vec::new(), Vec::new())
     };
     let mut adapters = vec![Framework::Flask];
-    let (mounts, failed_roots) = if let Some(fastapi) = fastapi {
+    let (mounts, failed_roots, incomplete) = if let Some(fastapi) = fastapi {
         adapters.push(Framework::FastApi);
         registrations.extend(fastapi.routes);
         // Flask owns diagnostics at spans claimed by both adapters.
@@ -623,17 +639,18 @@ fn list_routes<'a>(
             .filter(|diagnostic| !flask_spans.contains(&diagnostic.span()))
             .collect();
         diagnostics.extend(additions);
-        (fastapi.mounts, fastapi.failed_roots)
+        (
+            fastapi.mounts,
+            fastapi.failed_roots,
+            fastapi.incomplete_applications,
+        )
     } else {
-        (Vec::new(), Vec::new())
+        (Vec::new(), Vec::new(), Vec::new())
     };
-    Ok(RouteTable::new(
-        registrations,
-        mounts,
-        diagnostics,
-        failed_roots,
-        adapters,
-    ))
+    Ok(
+        RouteTable::new(registrations, mounts, diagnostics, failed_roots, adapters)
+            .with_incomplete_applications(incomplete),
+    )
 }
 
 impl Diagnostic {

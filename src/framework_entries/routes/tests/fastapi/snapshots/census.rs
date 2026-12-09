@@ -372,14 +372,13 @@ fn non_inert_or_unlisted_metadata_stays_refused() {
 
 #[test]
 fn constructor_keywords_that_stay_refused() {
-    // K3 route_class, K4 lifespan, and an empty title (FastAPI.setup asserts a truthy title).
+    // K3 route_class and an empty title (FastAPI.setup asserts a truthy title).
     let cases = [
         (
             "route_class",
             "router = APIRouter(route_class=Timed)\n",
             "router",
         ),
-        ("lifespan", "app2 = FastAPI(lifespan=lifespan)\n", "app2"),
         (
             "empty title",
             "app2 = FastAPI(title=\"\", version=\"1\")\n",

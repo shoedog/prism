@@ -1,8 +1,8 @@
 use super::{index_fastapi, project, Disposition, OriginRecord, Provenance, COPY_LIMIT};
 use crate::ast::ParsedFile;
 use crate::framework_entries::routes::{
-    Diagnostic, EntryError, EntryKind, FailedRoot, Framework, Mount, Receiver, RootEvidence,
-    RootSelector, Route, RouterId,
+    Diagnostic, EntryError, EntryKind, FailedRoot, Framework, IncompleteApplication, Mount,
+    Receiver, RootEvidence, RootSelector, Route, RouterId,
 };
 use std::collections::BTreeMap;
 
@@ -11,6 +11,7 @@ pub(in crate::framework_entries::routes) struct FastApiListing {
     pub mounts: Vec<Mount>,
     pub diagnostics: Vec<Diagnostic>,
     pub failed_roots: Vec<FailedRoot>,
+    pub incomplete_applications: Vec<IncompleteApplication>,
 }
 
 pub(in crate::framework_entries::routes) fn list_fastapi<'a>(
@@ -84,11 +85,17 @@ pub(in crate::framework_entries::routes) fn list_fastapi<'a>(
         .into_iter()
         .filter(|failed| selected.as_ref().is_none_or(|root| &failed.root == root))
         .collect();
+    let incomplete_applications = projected
+        .incomplete_applications
+        .into_iter()
+        .filter(|record| selected.as_ref().is_none_or(|root| &record.root == root))
+        .collect();
     Ok(Some(FastApiListing {
         routes,
         mounts,
         diagnostics: projected.diagnostics,
         failed_roots,
+        incomplete_applications,
     }))
 }
 
