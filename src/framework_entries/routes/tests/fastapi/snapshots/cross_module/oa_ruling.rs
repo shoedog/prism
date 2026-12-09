@@ -169,28 +169,23 @@ fn escaped_module_app_still_seeds_router_to_router_mounts() {
             Prefix::Literal("/c".into()),
             &[copy("/c/x", "leaf.py", GET_X, format!("{line}.0"))],
         );
-        // The mount onto the escaped application itself stays refused and copies nothing.
-        let on_app = mount_of(&snap, &sources, "main.py", APP_MOUNT);
-        assert_eq!(
-            mount_copies(&snap, on_app).len(),
-            0,
-            "{escape}: app mount copies nothing"
-        );
-        assert!(
-            on_app.reasons.iter().any(|(_, w)| w == "receiver_unproven"),
-            "{escape}: the app mount keeps ReceiverUnproven: {:?}",
-            on_app.reasons
-        );
-        // No application sequence is claimed for the escaped app.
-        let app_id = app_in(&sources, "main.py");
-        assert_eq!(
-            paths(&snap, &app_id),
-            Vec::<String>::new(),
-            "{escape}: no app sequence"
-        );
-        assert!(
-            !snap.sequences.contains_key(&app_id),
-            "{escape}: the app's sequence is not exposed"
+        let app_line = line_of(&sources, "main.py", APP_MOUNT);
+        assert_copied(
+            escape,
+            &sources,
+            &snap,
+            ("main.py", APP_MOUNT),
+            (
+                app_in(&sources, "main.py"),
+                owner_in(&sources, "nested.py", "parent", "APIRouter()", 0),
+            ),
+            Prefix::Literal("/v1".into()),
+            &[copy(
+                "/v1/c/x",
+                "leaf.py",
+                GET_X,
+                format!("{line}.0->{app_line}.0"),
+            )],
         );
     }
 }

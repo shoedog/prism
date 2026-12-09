@@ -167,6 +167,39 @@ mod tests {
     }
 
     #[test]
+    fn incomplete_application_summary_round_trips_in_rendered_json() {
+        let repo = tempfile::tempdir().unwrap();
+        let source = "from fastapi import FastAPI\napp = FastAPI(lifespan=missing)\n";
+        std::fs::write(repo.path().join("app.py"), source).unwrap();
+        let session = nav_session(
+            repo.path(),
+            &NavOptions {
+                no_cache: true,
+                ..NavOptions::default()
+            },
+        )
+        .unwrap();
+        let output = RouteFormat::Json.render(list(&session, None), false);
+        let summary = json!({
+            "enabled_adapters": ["fastapi", "flask"], "registrations": 0, "proven": 0,
+            "unproven": 0, "candidates": 0, "mounts": 0, "diagnostics": [], "failed_roots": [],
+            "incomplete_applications": [{
+                "root": {"file": "app.py", "binding": "app", "construction_byte": 34, "invocations": []},
+                "site": {"file": "app.py", "start_byte": 51, "end_byte": 58, "line": 2},
+                "cause": "uncertified_lifespan"
+            }]
+        });
+        let rendered: Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(
+            rendered,
+            json!({"summary": summary}),
+            "missing incomplete summary record for the zero-route application"
+        );
+        let decoded: Summary = serde_json::from_value(rendered["summary"].clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), summary);
+    }
+
+    #[test]
     fn malformed_entry_skips_opening_and_renders_only_the_error() {
         let entry = "app:factory(\"args\")";
         let refused = list_with_session(Some(entry), || -> Result<_, ()> {
