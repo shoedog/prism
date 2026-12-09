@@ -843,6 +843,7 @@ impl Replay {
             self.result.mounts.push(mount);
         } else if let Some(fact) = fact(bindings, file, origin, ordinal, &context) {
             if let Some(parent) = parent.filter(|_| !failed) {
+                result.stop_after_refused_write(&self.refused_into, &parent.identity, &fact.site);
                 let seq = result.sequences.entry(parent.identity.clone()).or_default();
                 if seq.stop.is_none() {
                     let reasons = fact.reasons.first().map(|&(_, reason)| reason);
@@ -958,6 +959,7 @@ impl Snapshots {
             return Err((SetupOrderUnproven, None));
         }
         let prefix = include.map_err(|reason| (reason, Some(mount.site.clone())))?;
+        self.stop_after_refused_write(refused_into, &parent.identity, &mount.site);
         let child_seq = self.sequences.get(&child.identity);
         let slots = child_seq.map_or(&[][..], |seq| seq.slots.as_slice());
         // A refused earlier mount into the child may have installed routes the sequence lacks.

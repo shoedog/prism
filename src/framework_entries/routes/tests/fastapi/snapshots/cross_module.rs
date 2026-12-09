@@ -12,6 +12,9 @@
 use super::*;
 
 mod coverage;
+mod fold_initializer;
+mod fold_path;
+mod fold_positions;
 mod forms;
 mod limits;
 mod oa_ruling;
