@@ -3,14 +3,17 @@ use super::{
     arguments, attribute, children, direct, import_parts, normalized, python_scope,
     refusals::{Capture, ImportRefusalReason},
     writes::{effective_name, private_name},
-    ParsedFile, PythonBindings, PythonKind, PythonMember, PythonValue, Reason, SetupContext,
+    ParsedFile, PythonBindings, PythonKind, PythonMember, PythonRouter, PythonValue, Reason,
+    SetupContext,
 };
 use crate::framework_entries::routes::python::ungroup;
-use std::ops::Bound::{Included, Unbounded};
 use tree_sitter::Node;
 
 mod candidates;
 mod lookup;
+mod modules;
+pub(super) use modules::ModuleIndex;
+pub(crate) use modules::ModuleLocation;
 mod predicates;
 mod reexports;
 
@@ -22,6 +25,7 @@ struct Step<'a> {
 
 struct ImportPath<'a> {
     module: String,
+    origin: &'a ParsedFile,
     steps: Vec<Step<'a>>,
     statement: Node<'a>,
     span: Node<'a>,
@@ -36,6 +40,8 @@ enum Selection<'a> {
     Member(PythonMember<'a>, String),
     Forwarded(PythonMember<'a>, String),
     Constructor(PythonKind),
+    /// `fastapi.Depends` or `fastapi.Security`: certified for `dependencies=` only.
+    Dependency(&'static str),
     ObjectAttribute(PythonMember<'a>),
 }
 
@@ -59,7 +65,7 @@ impl<'a> Proof<'a> {
     }
 }
 
-pub(super) fn import_items(node: Node<'_>) -> impl Iterator<Item = (Node<'_>, Option<Node<'_>>)> {
+pub(crate) fn import_items(node: Node<'_>) -> impl Iterator<Item = (Node<'_>, Option<Node<'_>>)> {
     let from = node.child_by_field_name("module_name");
     children(node)
         .into_iter()
@@ -76,7 +82,7 @@ pub(super) fn imported_as<'a>(
     file.node_text(&local)
 }
 
-pub(super) fn source_path(file: &ParsedFile, node: Node<'_>) -> String {
+pub(crate) fn source_path(file: &ParsedFile, node: Node<'_>) -> String {
     match node.kind() {
         "dotted_name" => children(node)
             .into_iter()
@@ -119,56 +125,6 @@ fn absolute_module(origin: &str, module: String) -> Option<String> {
 }
 
 impl<'a> PythonBindings<'a> {
-    pub(super) fn import_module(&self, file: &ParsedFile, node: Node<'_>) -> Option<String> {
-        absolute_module(&file.path, source_path(file, node))
-    }
-
-    pub(super) fn module_file(&self, module: &str) -> Option<&'a ParsedFile> {
-        let path = module.replace('.', "/");
-        if !self.source_prefixes(&path) {
-            return None;
-        }
-        let module = self.files.get(format!("{path}.py").as_str());
-        let package = self.files.get(format!("{path}/__init__.py").as_str());
-        match (module, package) {
-            (Some(file), None) | (None, Some(file)) => Some(file),
-            _ => None,
-        }
-    }
-
-    fn source_prefixes(&self, path: &str) -> bool {
-        path.match_indices('/').all(|(end, _)| {
-            !self
-                .files
-                .contains_key(format!("{}.py", &path[..end]).as_str())
-        })
-    }
-
-    pub(crate) fn source_module(&self, module: &str) -> bool {
-        if self.module_file(module).is_some() {
-            return true;
-        }
-        let path = module.replace('.', "/");
-        if !self.source_prefixes(&path) || self.files.contains_key(format!("{path}.py").as_str()) {
-            return false;
-        }
-        let prefix = format!("{path}/");
-        self.files
-            .range::<str, _>((Included(prefix.as_str()), Unbounded))
-            .next()
-            .is_some_and(|(path, _)| path.starts_with(&prefix))
-    }
-
-    fn native_module(&self, module: &str) -> bool {
-        let (root, native) = match self.fastapi {
-            false => ("flask", matches!(module, "flask" | "flask.views")),
-            true => ("fastapi", module == "fastapi"),
-        };
-        native
-            && !self.source_module(root)
-            && !self.files.contains_key(format!("{root}.py").as_str())
-    }
-
     fn import_path(
         &self,
         file: &'a ParsedFile,
@@ -209,9 +165,8 @@ impl<'a> PythonBindings<'a> {
         let written = source_path(file, path);
         let from = statement.child_by_field_name("module_name");
         let (module, steps, span, private) = if let Some(from) = from {
-            let from = source_path(file, from);
-            let private = module_spelling(&from);
-            let module = absolute_module(&file.path, from)?;
+            let private = module_spelling(&source_path(file, from));
+            let module = self.import_module(file, from)?;
             let steps = vec![Step {
                 name: written.to_string(),
                 read: None,
@@ -239,6 +194,7 @@ impl<'a> PythonBindings<'a> {
         );
         Some(ImportPath {
             module,
+            origin: file,
             steps,
             statement,
             span,
@@ -317,7 +273,7 @@ impl<'a> PythonBindings<'a> {
                     _ => unknown,
                 }
             }
-            Some(Selection::Forwarded(..)) | None => unknown,
+            Some(Selection::Forwarded(..) | Selection::Dependency(_)) | None => unknown,
         }
     }
 
@@ -382,9 +338,10 @@ impl<'a> PythonBindings<'a> {
     ) -> Proof<'a> {
         let name = &step.name;
         let child = format!("{module}.{name}");
-        let native = self.native_module(module);
-        let child_exists = self.source_module(&child) || self.native_module(&child);
-        let owner = self.module_file(module);
+        let native = self.native_module(file, module);
+        let child_exists =
+            self.source_module(Some(file), &child) || self.native_module(file, &child);
+        let owner = self.module_file(Some(file), module);
         let sites = owner.map_or(&[][..], |owner| {
             self.writes[owner.path.as_str()].module_sites(name)
         });
@@ -405,6 +362,16 @@ impl<'a> PythonBindings<'a> {
             };
             if let Some(kind) = kind {
                 proof.target = Some(Selection::Constructor(kind));
+                proof.established = true;
+                return proof;
+            }
+            if let ("fastapi", Some(member @ ("Depends" | "Security"))) = (
+                module,
+                ["Depends", "Security"]
+                    .into_iter()
+                    .find(|member| name.as_str() == *member),
+            ) {
+                proof.target = Some(Selection::Dependency(member));
                 proof.established = true;
                 return proof;
             }
@@ -461,7 +428,9 @@ impl<'a> PythonBindings<'a> {
         if depth == 0 || !owner.path.ends_with("/__init__.py") {
             return None;
         }
-        if self.same_child_import(owner, node, name, child) && self.source_module(child) {
+        if self.same_child_import(owner, node, name, child)
+            && self.source_module(Some(owner), child)
+        {
             return Some(Proof {
                 target: Some(Selection::Module(child.to_owned())),
                 established: true,
@@ -481,7 +450,7 @@ impl<'a> PythonBindings<'a> {
         let result = self.prove_import(owner, &path, depth - 1);
         // A terminal re-export has only the caller's role-specific refusal.
         matches!(&result.target, Some(Selection::Module(module))
-            if self.source_module(module) || self.native_module(module))
+            if self.source_module(Some(owner), module) || self.native_module(owner, module))
         .then_some(result)
     }
 
@@ -532,6 +501,22 @@ impl<'a> PythonBindings<'a> {
             }
             module == child
         })
+    }
+
+    /// Whether `callee` is import-proven `fastapi.Depends` or `fastapi.Security`: the exact
+    /// member of the native module, through one static import binding, never a repository's
+    /// own `fastapi`. Records no import refusal.
+    pub(crate) fn fastapi_dependency(
+        &self,
+        file: &'a ParsedFile,
+        callee: Node<'a>,
+    ) -> Option<&'static str> {
+        let context = SetupContext::default();
+        let path = self.trace_import_root(file, callee, &context, 24, false)?;
+        match self.prove_import(file, &path, 24).selection() {
+            Some(Selection::Dependency(member)) => Some(member),
+            _ => None,
+        }
     }
 
     pub(super) fn direct_callee(

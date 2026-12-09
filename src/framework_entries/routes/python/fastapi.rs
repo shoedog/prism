@@ -11,6 +11,9 @@ use crate::framework_entries::routes::{
 };
 use tree_sitter::Node;
 
+mod schedule;
+pub(in crate::framework_entries::routes) mod snapshots;
+
 pub(crate) struct FastApiFact {
     pub site: Site,
     pub position: (String, usize, usize),
@@ -143,29 +146,34 @@ pub(in crate::framework_entries::routes) fn fastapi_facts<'a>(
     file: &'a ParsedFile,
 ) -> Vec<FastApiFact> {
     let context = SetupContext::default();
-    let sites = bindings
-        .nodes(&file.path)
-        .iter()
-        .flat_map(|&node| -> Vec<(Node, usize)> {
-            match node.kind() {
-                "decorated_definition" => (children(node).into_iter())
-                    .filter(|n| n.kind() == "decorator")
-                    .rev()
-                    .zip(0..)
-                    .collect(),
-                "call"
-                    if node
-                        .parent()
-                        .is_some_and(|p| p.kind() == "expression_statement") =>
-                {
-                    vec![(node, 0)]
-                }
-                _ => vec![],
-            }
-        });
-    sites
+    sites(bindings, file)
         .filter_map(|(origin, ordinal)| fact(bindings, file, origin, ordinal, &context))
         .collect()
+}
+
+fn sites<'a>(
+    bindings: &'a PythonBindings<'a>,
+    file: &ParsedFile,
+) -> impl Iterator<Item = (Node<'a>, usize)> + 'a {
+    bindings
+        .nodes(&file.path)
+        .iter()
+        .flat_map(|&node| match node.kind() {
+            "decorated_definition" => children(node)
+                .into_iter()
+                .filter(|n| n.kind() == "decorator")
+                .rev()
+                .zip(0..)
+                .collect(),
+            "call"
+                if node
+                    .parent()
+                    .is_some_and(|p| p.kind() == "expression_statement") =>
+            {
+                vec![(node, 0)]
+            }
+            _ => vec![],
+        })
 }
 
 fn formal(file: &ParsedFile, object: Node, ancestors: &[Node]) -> bool {
@@ -223,7 +231,25 @@ fn imports_fastapi(bindings: &PythonBindings, file: &ParsedFile) -> bool {
             "import_from_statement" => n.child_by_field_name("module_name").is_some_and(root),
             _ => false,
         });
-    hit && !bindings.source_module("fastapi")
+    hit && bindings.native_module(file, "fastapi")
+}
+
+fn setup_reasons(ancestors: &[Node]) -> Vec<(&'static str, Reason)> {
+    let mut reasons = vec![];
+    let has = |kinds: &str| {
+        ancestors
+            .iter()
+            .any(|n| kinds.split(' ').any(|k| k == n.kind()))
+    };
+    if has("for_statement while_statement") {
+        reasons.push(("registration", Reason::RuntimeGeneratedRegistration));
+    }
+    if has("function_definition lambda class_definition") {
+        reasons.push(("setup", Reason::SetupActivationUnproven));
+    } else if has("if_statement try_statement with_statement match_statement") {
+        reasons.push(("setup", Reason::SetupGuardUnproven));
+    }
+    reasons
 }
 
 fn fact<'a>(
@@ -271,24 +297,12 @@ fn fact<'a>(
         if attributed.is_none()
             && *reason != Reason::TerminalReexport
             && !(formal(file, object, &ancestors) && imports_fastapi(bindings, file))
+            && !bindings.router_hint(file, object, context)
         {
             return None;
         }
     }
-    let mut reasons = Vec::new();
-    let has = |kinds: &str| {
-        ancestors
-            .iter()
-            .any(|n| kinds.split(' ').any(|k| k == n.kind()))
-    };
-    if has("for_statement while_statement") {
-        reasons.push(("registration", Reason::RuntimeGeneratedRegistration));
-    }
-    if has("function_definition lambda class_definition") {
-        reasons.push(("setup", Reason::SetupActivationUnproven));
-    } else if has("if_statement try_statement with_statement match_statement") {
-        reasons.push(("setup", Reason::SetupGuardUnproven));
-    }
+    let mut reasons = setup_reasons(&ancestors);
     let bound = bind_arguments(file, &arguments(call), form);
     let written = |arg| match arg {
         PythonArg::Written(node) | PythonArg::Unknown(node) => Some(node),

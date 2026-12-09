@@ -15,7 +15,9 @@ use crate::{ast::ParsedFile, languages::Language};
 mod binding;
 mod debug;
 mod matrix;
+mod receiver_escape;
 mod registration;
+mod snapshots;
 
 pub(super) type Files = BTreeMap<String, ParsedFile>;
 

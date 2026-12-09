@@ -40,7 +40,7 @@ impl<'a> PythonBindings<'a> {
         recognized
     }
 
-    /// A receiver built by a Flask-native constructor whose import the certificate refuses
+    /// A receiver built by a native constructor whose import the certificate refuses
     /// stays a candidate (never proven); the refused import is reported once, keyed to the
     /// allocation call. An import under `if TYPE_CHECKING` is never bound at run time.
     pub(in crate::framework_entries::routes::receivers) fn refused_constructor(
@@ -68,7 +68,7 @@ impl<'a> PythonBindings<'a> {
                     arm.start_byte() <= path.statement.start_byte()
                         && path.statement.end_byte() <= arm.end_byte()
                 });
-            if guard {
+            if guard || (self.fastapi && node.kind() == "if_statement") {
                 return false;
             }
             ancestor = node.parent();
@@ -77,7 +77,7 @@ impl<'a> PythonBindings<'a> {
         let native = matches!(
             proof.target,
             Some(Selection::Constructor(
-                PythonKind::FlaskApp | PythonKind::Blueprint
+                PythonKind::FlaskApp | PythonKind::Blueprint | PythonKind::FastApiApp
             ))
         );
         let Some(reason) = proof.reason.filter(|_| native) else {
@@ -199,11 +199,7 @@ impl<'a> PythonBindings<'a> {
     }
 
     /// The clause that refuses the root name of `expression`, if the certificate does.
-    pub(in crate::framework_entries::routes::receivers) fn root_clause(
-        &self,
-        file: &'a ParsedFile,
-        expression: Node<'a>,
-    ) -> Option<Clause> {
+    fn root_clause(&self, file: &'a ParsedFile, expression: Node<'a>) -> Option<Clause> {
         let (root, key) = self.read_root(file, expression)?;
         let local = python_scope(root);
         let scope =
@@ -219,19 +215,6 @@ impl<'a> PythonBindings<'a> {
         expression: Node<'a>,
     ) -> bool {
         self.root_clause(file, expression).is_some()
-    }
-
-    /// True when the root name has a competing binding occurrence (a second binding, a
-    /// redirect or a star that can bind it), so other candidates are known to exist.
-    pub(in crate::framework_entries::routes::receivers) fn competing_root(
-        &self,
-        file: &'a ParsedFile,
-        expression: Node<'a>,
-    ) -> bool {
-        matches!(
-            self.root_clause(file, expression),
-            Some(Clause::Count | Clause::Redirect | Clause::Star)
-        )
     }
 
     fn read_root(&self, file: &ParsedFile, expression: Node<'a>) -> Option<(Node<'a>, String)> {
@@ -296,10 +279,10 @@ impl<'a> PythonBindings<'a> {
             let mut children = BTreeSet::new();
             for module in modules {
                 let child = format!("{module}.{}", step.name);
-                if !terminal && self.source_module(&child) {
+                if !terminal && self.source_module(Some(path.origin), &child) {
                     children.insert(child.clone());
                 }
-                if let Some(owner) = self.module_file(&module) {
+                if let Some(owner) = self.module_file(Some(path.origin), &module) {
                     for member in self.possible_writes(owner, &step.name) {
                         if terminal {
                             members.push((member, step.name.clone()));
