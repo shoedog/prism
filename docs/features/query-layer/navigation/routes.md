@@ -69,16 +69,25 @@ could not be fully proved. Four application-wide triggers can flag source rows
 even when their receivers are proved: an unresolved mount, a `Route` object,
 a `route_class`, or a write to the route list. The listing withholds paths
 through the affected application and keeps independently proved paths elsewhere.
-Of the census candidates without any of these triggers, 51 have proved receivers
-and unvalidated constructors (the router's constructor call has arguments the listing does not validate).
 
-A missing full path means “not proved”, never “not served”. The listing cannot infer whether the
-application serves that path. On the census (27 applications, 12 with FastAPI), only 2 of 2,509 public origins
-have a rooted full path. Nearly all rows give source-level, router-relative
-path evidence. The constructor and escaped-application rules needed to prove
-more rooted paths are deferred. [Issue #1062](https://github.com/shoedog/prism/issues/1062)
+`summary.incomplete_applications` lists `{root, site, cause}` records for
+applications whose route-list membership is uncertain, including roots with no
+route rows. `escaped_application` points to the handed-off app expression and
+`uncertified_lifespan` to the lifespan value on the app or an included router.
+With `--entry`, only records for the selected root appear. The field appears in
+text and JSON with or without `--mounts` and is omitted when empty. An absent
+field gives no completeness guarantee. Incompleteness alone changes neither
+candidacy nor paths and never clears a withholding trigger.
 
-A full path on a failed root records an installation before the proved failure.
+A rooted full path records installation at its registration or `include_router`
+statement, before any proved failure on the root. Later removal, re-pathing and
+dispatch order remain unknown. Middleware, `root_path` and proxy prefixes are
+outside the listing, which shows the installed route path.
+
+A missing full path means “not proved”, never “not served”. With the constructor
+and escaped-application rules, 217 of 2,509 public census origins have a rooted
+full path, up from 2. Steps 3–5 remain held. [Issue #1062](https://github.com/shoedog/prism/issues/1062)
+
 Every FastAPI exposure carries `shadowed: null` and `binding_blocked: "any"`.
 The listing gives no served-operation or handler-binding credit. Docs URLs
 and StaticFiles add no synthetic rows or mount edges.

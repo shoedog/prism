@@ -758,6 +758,7 @@ A method set is `{"known":[strings]}` (sorted, unique), `"any"` or `{"status":"u
 | summary.enabled_adapters | sorted unique array of adapter names available in this build | required, [] at S1a and S1b | all |
 | summary.registrations, proven, unproven, candidates, mounts | uint counts. registrations = proven + unproven = route lines. candidates is the candidate:true subset, mounts counts edges regardless of display. | required, zero allowed | all |
 | summary.diagnostics, failed_roots | arrays of {site,reason} and {root,site,reason}. Each failed entry identifies a proved native rejection at its event on that router instance. | required, [] when clear | all |
+| `summary.incomplete_applications` | array of `{root, site, cause}` records for uncertain FastAPI route-list membership (§12.7) | omit when empty | FastAPI |
 | error.reason, error.entry | entry_unproven, original selector | required on query error only | CLI/API |
 
 Methods on the route are declarations. Compute a GET default only on a defaulting API when view metadata allows it. For Flask inspect literal methods, required_methods and automatic-options settings. Native fallback affects selection even where it creates no schema operation. Count only independently declared/default operations. Section 11.5 specifies downstream use of weak evidence.
@@ -1370,9 +1371,22 @@ and withhold the dependent claim when an opaque spread hides an installation-aff
 
 | Native call | Installation proof required for `full` |
 |---|---|
-| `FastAPI(...)`, `APIRouter(...)` | Prove native constructor options that affect setup, including router prefix and the class and position of relevant seeds. Enabled docs URL literals must start with `/` and compile. Apply §12.4 claims for opaque seeds or docs. |
+| `FastAPI(...)`, `APIRouter(...)` | Prove the closed constructor options below. Opaque seeds and custom route classes remain outside this proof. |
 | API HTTP and WebSocket decorators or `add_*` calls | Bind `path` and, for direct calls, `endpoint` at their supported positions or keywords. Prove path compilation on the stored path and validate options affecting installation, including method/ID handling and the effective native route class. Metadata alone supplies no installation or dispatch proof. |
 | `include_router(...)` | Bind `router` and `prefix`, prove native prefix/preflight and compile the destination path. An `APIRoute` copy preserves the source route class. Check class origin through constructor `route_class`, per-call overrides, seeds and traced writes. Withhold `full` for affected custom or unproved classes. |
+
+Constructors accept only the keywords below, without positional, duplicate or unpacked arguments.
+
+| Constructor | Keywords and value proof |
+|---|---|
+| Both | `include_in_schema` takes call-free data. `responses` keeps the F2 mapping, entry and duplicate-key checks. `lifespan` uses the separate certificate below. |
+| `FastAPI` | `title`, `version`, `description`, `openapi_tags`, `swagger_ui_parameters` take call-free data. `title` and `version` still refuse provably empty values. `exception_handlers` takes a call-free dict display, name or attribute read. |
+| `FastAPI` docs | `openapi_url`, `docs_url`, `redoc_url`, `swagger_ui_oauth2_redirect_url` take call-free data even when disabled. Each possibly enabled conditional arm must be `None` or `""` (disabled), or a slash-leading literal that compiles. Disabled OpenAPI disables the other docs endpoints, and disabled Swagger UI disables its redirect. |
+| `APIRouter` | `prefix` is a decoded literal that is empty or starts with `/` and has no trailing `/`. `tags` is a literal list of strings. `dependencies` keeps the F2 value and signature proof, including import-proven `Depends` and `Security`. |
+
+Call-free data admits constants (including signed numbers), names, attribute reads, grouping, built-in container displays and their unpacking, subscripts and slices, string concatenation and interpolation, and conditional expressions. Their children must also fit the grammar. Calls, comprehensions and other expression shapes fail. Named values and data protocols remain subject to §12.8 C1–C2.
+
+The lifespan certificate requires a name or qualified read resolving to one reaching repository `def` or `async def`, undecorated or wrapped only by import-proven `contextlib.asynccontextmanager`. The first positional formal must be unwritten and every lexically bound use must be the receiver of `.state`. An unused formal passes, as do reads, writes and passing values through `.state`. The body must parse and contain no nested function, class or lambda, recognized route registration, include, submount or route-list access or mutation, including on other receivers. The check reads the callable's syntax. A lifespan that reaches the application through a module global, for example through a zero-argument helper, is outside the certificate's contract even if the check passes. Census incidence: 0 of the 9 certificate-passing lifespans (a static reading of each body and the helpers it calls) reaches an application route list through a module global; the 4 failing certificates were read separately and none removes or re-paths a route.
 
 | Registration | Declared and default methods | Dispatch input |
 |---|---|---|
@@ -1450,10 +1464,16 @@ including unresolved cycles and guarded imports, while retaining independent fac
 
 Under #1059's rule that “an object's escape refuses only that object's own registrations,” a
 certified module-level native application allocation is evidence that its module body runs as an
-entry even if the application escapes. Its own registrations remain refused, every mount with
-that application as parent keeps `ReceiverUnproven`, and replay leaves its sequence unexposed and
-uncompleted. O-A copies zero slots onto an escaped application. Whether to admit such copies
-remains an open owner decision.
+entry even if the application escapes. A module-level `include_router` can copy onto a reached,
+uniquely bound, same-module direct `FastAPI` allocation through its original binding when the sole
+receiver impediment is an attributable handoff (argument, store or return). Its own registrations
+remain `receiver_unproven`. A traced member or route-list write defeats the exception. Child proof,
+setup-order stops and the four withholding triggers still apply. An eligible handoff records
+`escaped_application` (§12.7), even with zero rows.
+
+The rule proves only that the mount statement installed the child's routes at that path. Treating
+the path as served is wrong if receiving code removes or re-paths an installed route before serving.
+The census source review (`ce/truth-b.md`) found neither effect at the receiving-code sites it read.
 
 Use FastAPI-local ordered slot sequences with references to earlier versions, the contract of
 `mounts::MountEpoch::Snapshot`. The existing `mounts::compose` calls `events::replay` then
@@ -1547,7 +1567,8 @@ the attributable source site. Retain role-only reasons on their own slots.
 | D12 nonliteral leaf, M08 variable router prefix, M04 settings prefix (earlier group only, two sites with 22 P-tier sites behind them) | `non_literal_path` or `variable_prefix`. Preserve raw text and independently proved dynamic or suffix evidence. |
 | R03 terminal forward, R02/R04/R06 requiring other roots, unresolved import order on those branches | `terminal_reexport` for the forwarded receiver, `imported_unproven` for missing/ambiguous owners, `setup_order_unproven` for a proved owner with uncertain order. `mount_child_unproven` on an unproved child. No basename guessing. |
 | R09 other child expressions and B06 dynamic discovery | `mount_child_unproven` for the child expression. `runtime_generated_registration` at the attributable discovery/install site. |
-| B04 app/router passed to an extension | `unsupported_registration` on an unproved escape effect. Grade the escaped object's own registrations `receiver_unproven` and withhold its dependent route-list proof. Grade each other receiver independently (§12.9). |
+| B04 app/router passed to an extension | Direct registrations on the escaped object remain `receiver_unproven`. A qualifying application handoff permits independently proved copies under §12.3 and records `escaped_application`. Other escape effects still withhold dependent route-list proof. Grade each receiver independently (§12.9). |
+| C06 lifespan | An uncertified lifespan records `uncertified_lifespan` on the application or on each application that receives it through an admitted router include, including an empty copy. Failure of the certificate alone leaves constructor admission, candidacy and installed paths unchanged. |
 | D06/D14/D15 opaque callbacks or wrappers, malformed attributable call | `callback_unproven`, `imported_unproven`, `inner_decorator`, `wrapper_call`, `member_handler` or `anonymous_unindexed` as warranted at the slot. `unsupported_registration` for malformed calls. Preserve independent declaration facts. |
 | D11/D13/M13/M15/B05/B09 and residual D07 compatibility spellings | `unsupported_registration` where withheld, with the 3b claims above. `dispatch_conflict` on affected public competitors, including M19 built-ins. Enabled docs alone emit no diagnostic. |
 | Orphan, material order ambiguity, or exhausted projection | `no_known_mount`, `setup_order_unproven` or `expansion_truncated` respectively. Keep independently proved source and partial path evidence. |
@@ -1560,7 +1581,7 @@ wire spellings are `NonLiteralMethods` → `non_literal_methods`, `SetupGuardUnp
 **Out of scope, unobserved in the ten applications.** D09 attribute decorator receiver, D10
 class views, D16 non-name add endpoint, D17 rebound receiver, D18 call-result receiver and D19
 built-in `app.router` decorators. M03/M05/M06 dynamic include prefixes (constant, f-string or call),
-M18 `root_path`, C06 lifespan and C08 class-body setup.
+M18 `root_path` and C08 class-body setup.
 R05 star child, R07 rebound child, R08 formal/loop child, R10 library child and R11 function-local
 construct-and-mount. B01 rebinding, B02 globals, B03 mounting-module star, B07 initializer import,
 B08 assignment alias and B10 container-held router. Existing §5.3 controls still apply.
@@ -1644,8 +1665,9 @@ checkpoint still applies.
 to fund them after measuring the yield of 3c-lite and counting overlapping route pairs
 on the census applications. §12.4 remains the design for both checkpoints if funded.
 
-The PR A projection supplies the census totals for 3c-lite. Of the 27 census applications,
-12 have FastAPI registrations. The projection yields 2,509 public registration origins, with
+The PR A projection supplies the historical 3c-lite baseline before the constructor and
+escaped-application rules (§12.10). Of the 27 census applications, 12 have FastAPI registrations.
+The projection yields 2,509 public registration origins, with
 2,244 proved receivers and 265 unproved receivers. All 265 unproved origins are candidates.
 There are 1,299 distinct candidate origins. Of these, 200 have none of the four application-wide
 triggers. That group includes 51 proved-receiver candidates with unvalidated constructors,
@@ -1678,6 +1700,8 @@ in `summary.registrations`, once in `summary.candidates` and once in the receive
 Only those four triggers set application-wide candidacy. A traced escape affects the registration
 receiver grade of the escaped object alone (§12.9). StaticFiles remains unmodelled.
 
+`summary.incomplete_applications` carries sorted, deduplicated `{root, site, cause}` records, including zero-row roots. `escaped_application` points to the handed-off expression and `uncertified_lifespan` to the lifespan value. Each distinct root and site has one record per cause, and both causes can be reported for a root. An explicit entry selects only its root's records. The field appears in text and JSON with or without `--mounts` and is omitted when empty. An absent field gives no completeness guarantee. Incompleteness alone changes neither candidacy nor paths and never clears any of the four triggers.
+
 3c-lite retains §12.2 constructor validation. An enabled docs URL must start with `/` and compile.
 If the listing cannot validate the constructor, it withholds `full` and retains the source candidate.
 Docs dispatch claims are deferred.
@@ -1685,8 +1709,7 @@ Docs dispatch claims are deferred.
 Report path, methods, callback identity and mount prefix chain to the extent proved by §§12.2–12.3.
 In funded installation validation across checkpoints 1–2b for 3c-lite, check the final path at
 each install and emit `unsupported_registration` and withhold `full` if it lacks a leading `/`.
-A rooted `full` exposure certifies installation under §§5.2–5.3, historical only on a failed root,
-while a receiver-only suffix supplies only partial path evidence.
+A rooted `full` exposure certifies installation under §§5.2–5.3 at the source registration or, for a copy, at its `include_router` statement. Later removal, re-pathing and dispatch order remain unknown. On a failed root the path records installation before the proved failure. A receiver-only suffix supplies partial path evidence.
 Publish diagnostics and `failed_roots` as in §12.4 checkpoint 3c for proved effects and award
 installation credit only, with zero served-operation or handler credit.
 
@@ -1851,15 +1874,12 @@ The old census rule stopped 170 of 170 routers by this barrier. Of 733 mounts, 9
 before the allocation. The remaining in-repo barrier covers 11 registrations on 1 router.
 
 **Non-installing keywords (F2).** The per-callable metadata allowlists are selected subsets of the
-native signatures and cover registrations, constructors (including `FastAPI(...)`) and includes.
-An unlisted metadata keyword or a non-inert value gives `unsupported_registration`.
+native signatures for registrations and includes. An unlisted metadata keyword or a non-inert
+value gives `unsupported_registration`. Constructors use §12.2's closed keyword and value rules.
 
 - Verb decorators, `api_route` and `add_api_route` admit `response_model`, `summary`, `openapi_extra`,
   `status_code`, `dependencies`, `tags`, `response_model_exclude_none`, `responses`, `response_class`,
   `deprecated` and `include_in_schema` (census 389, 152, 131, 63, 39, 18, 10, 8, 7, 4, 2 registrations).
-- `APIRouter(...)` admits `responses`, `include_in_schema` and `dependencies` (29, 12, 11).
-  `FastAPI(...)` admits `responses` and `include_in_schema`, plus `title` and `version` as nonempty
-  string literals (3, 2).
 - `include_router` admits `dependencies`, `responses`, `deprecated` and `include_in_schema`.
   `websocket` and `add_api_websocket_route` admit no metadata keywords, including native `dependencies`.
 
@@ -1877,7 +1897,7 @@ comprehensions and all other operators are excluded. The previous head admitted 
 and broader shapes. This rule retains only the type-position subset for binary operators and
 subscripts. In CLOSING-INCIDENCE, 57 of 59 keyword values containing a binary operator or subscript
 were `response_model` values of the forms `List[X]`, `Optional[X]` or `X | None` across 13 stop-free
-routers. The other two were `title` and `version`, which require nonempty string literals.
+routers. The other two were constructor `title` and `version`, which now use §12.2's grammar.
 
 For `dependencies=` only, an import-proven call to `fastapi.Depends` or `fastapi.Security` with
 inert arguments is also inert if it binds the pinned FastAPI 0.115.12
@@ -1890,8 +1910,8 @@ For `responses=`, the top-level value must be a dict display, a name or a dotted
 literal, a literal non-dict entry or a dict display with a repeated literal key is non-inert. The
 registration is withheld and the sequence stops. An invalid entry in the effective merged mapping
 raises natively at a reached route construction, but 2a does not detect that failure: it is a
-router stop (S2), not a module end, and no rejection is recorded (L27). `lifespan` (1 site), constructor
-`route_class`, `route_class_override` (2) and `generate_unique_id_function` remain refusals.
+router stop (S2), not a module end, and no rejection is recorded (L27). Constructor `route_class`,
+`route_class_override` and `generate_unique_id_function` remain outside the admitted options.
 Before the F2 admissions, 6 of 39 registrations with `dependencies` were admitted and 33 passed a
 name. In AFTER.md, 23 of 171 routers stopped on constructor `dependencies` (11), an `openapi_extra`
 dict splat (11) or `responses=<name>` (1).
@@ -1954,7 +1974,7 @@ activation, view metadata, config and converter checks still apply.
 | Other member written on `r` | Yes, except Flask's recognized setup fields | Same |
 | Route-API member written on an unresolved owner in the same import component | Yes | No |
 | Mountable child in the designated slot on a proved parent with no traced write to the called member | No for a proved child. A refused child read can reach ordinary escape | No escape from this slot. The child read still needs its certificate for mount proof |
-| Mountable child in that slot on an unproved or escaped parent with no traced write to the called member | Yes for traced children, including competing candidates in the opaque-parent case | No escape from this slot. Independently certified child rows are proved. The mount supplies zero copies, no proved edge and no effective prefix or application |
+| Mountable child in that slot on an unproved or escaped parent with no traced write to the called member | Yes for traced children, including competing candidates in the opaque-parent case | No escape from this slot. Independently certified child rows are proved. The opaque mount supplies zero copies and no proved edge, effective prefix or application. §12.3 can separately prove an escaped FastAPI parent for this mount. |
 | Child passed to an explicitly replaced `register_blueprint` or `include_router` traced to the parent | Yes, through parent-to-child taint | Yes, as a direct argument to the replacement. No proved edge or copy |
 | Other argument, or malformed or unpacked mount call | Ordinary escape checks | Same |
 | Used as a mount parent, or bound to a formal, by that use alone | No. A separate handoff can escape | Same |
@@ -1969,6 +1989,10 @@ escape effects keyed to the affected allocation. Apply the child exemption by po
 Only the mountable child in the designated positional or keyword slot receives the exemption.
 Preserve the existing argument-shape, unpacking and FastAPI statement checks. A competing child
 binding remains refused at the mount. Its candidates can still prove their own registrations.
+
+Exempt a uniquely bound FastAPI application handoff at its use site in a test file, including a stored RHS. For Python, test files match case-insensitive `test`, `tests`, `__tests__` or `testdata` path components, `test_*.py` or `*_test.py` basenames, or `.test.` or `.spec.` basename infixes. `fixtures/`, `spec/` and a function named `test_x` alone are insufficient. Explicit member and route-list writes still apply.
+
+Exempt the direct application value in the first positional slot or `app=` of `uvicorn.run`, `uvicorn.Config`, `fastapi.testclient.TestClient`, `starlette.testclient.TestClient` or `httpx.ASGITransport`, with no duplicate or unpacked arguments. Require a single reaching, certified import chain (aliases allowed) and no repository shadow of the terminal module or its top-level package. Nested uses and other argument slots keep the ordinary handoff checks.
 
 A traced write to the exact called mount member on `P` defeats the positional exemption. In
 `P.include_router = opaque; P.include_router(child)`, the write withholds `P`'s registrations and
@@ -1987,8 +2011,8 @@ of a mount on a formal or `self.x` parent) trace to the 19 native mount sites th
 before and after run counted staged facts and mount grades, not child mutations. The exemption does not give the mount
 any meaning: no copy, no proved mount, no effective prefix or application for the child.
 
-An unproved parent yields no proved mount and zero copies. A retained source mount fact can
-identify a certified child independently. It carries the written prefix, `MountPrefix::Absent`
+A parent that remains unproved after §12.3 yields no proved mount and zero copies. A retained source
+mount fact can identify a certified child independently. It carries the written prefix, `MountPrefix::Absent`
 when omitted. The mount supplies no effective prefix or application identity to the child's
 rows. The leaf `declaration.path` stays as written. With this mount as the only application
 claim, Flask's source row has empty `paths` and absent `install_site`. Any later suffix
@@ -2047,7 +2071,7 @@ slashless continuation and charging (L7, L18, L28), and the remaining unsupporte
 native failures. Factory and helper activation, dispatch and internal claims remain deferred.
 The publication dispositions below govern those limits in 3c-lite.
 
-**O-A limits for #1056 (not built).**
+**Historical checkpoint 2b census gates for #1056, before the constructor and escaped-application rules.**
 
 | Gate | Census mounts |
 |---|---|
@@ -2057,11 +2081,17 @@ The publication dispositions below govern those limits in 3c-lite.
 | Import cycle | 6 (RVG) |
 | Second source root under `packages/<p>/src` | 43 (tick) |
 | Mounts inside functions (O-B/O-C unfunded) | 584 |
-| Copies onto an escaped application (owner decision open) | In b1 and b2, 80 application-parent sites keep `ReceiverUnproven`. These include the 31 constructor, 6 cycle and 43 second-root sites |
+| Copies onto an escaped application | In b1 and b2, 80 application-parent sites kept `ReceiverUnproven`, including the 31 constructor, 6 cycle and 43 second-root sites. |
 
 The entry-free certificate is a measured option. Of 149 module-level mounts, 46 pass the child
 screen and five of those have a proved parent. The C4 positive-external certificate is a measured
 option that releases zero census mounts (`b2 - b1 = 0`).
+
+**Controller ruling, 2026-12-09.** Option A is built. Publish the incomplete state in the summary while retaining independently proved paths (§12.7). The constructor and escaped-application rules are ladder steps 1–2. Steps 3–5 (import rules, holes and factory following) remain held (#1062).
+
+The release CLI census (`MEASURED.md`) went from 2 to 217 of 2,509 origins with a rooted `full` path, a gain of 215. Mount records with proved parent and child went from 68 to 149. Total `summary.mounts` stayed at 733. Candidates went from 1,299 to 1,026 and proved receivers from 2,244 to 2,341. The release matched the combined forecast for all 2,509 origins and no origin lost a path or proved receiver grade. The summary carried 7 incomplete records across 4 repositories (4 `uncertified_lifespan`, 3 `escaped_application`).
+
+The next gate for mounts with an unproved parent or child is `setup_activation_unproven` at 579 sites and `runtime_generated_registration` at 5. The observed `uncertified_lifespan` case in tick-stock-panel adds extension routes during lifespan and reorders them ahead of the SPA catch-all, so installation order differs from source order.
 
 #### 3c-lite PR A dispositions of the #1056 blocking rows (owner rulings of 2026-12-08)
 
