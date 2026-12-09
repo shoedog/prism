@@ -5,8 +5,15 @@
 //! Reference run on main (this checkout, 2026-12-08): the SAME input with the application NOT
 //! escaped gives the SAME outcome (a copy `/second/x` at slot 0, no stop, no rejection), for a
 //! local `APIRouter` parent and for the app itself as parent. So the defect is not specific to an
-//! escaped entry: the parity rows below are GREEN and pin that; the `*_claim_*` rows state the
-//! native FastAPI order from the review finding and are RED on main.
+//! escaped entry. The parity rows pin the POST-FIX outcome (a stop on the local router, no
+//! unmarked slot 0) as their hard-coded reference: they are not green on main (main gives the
+//! unfixed outcome above) and pass once the copy-path fix (`stop_after_refused_write`) is in, as
+//! at head 0bc500ec8. The `*_does_not_claim_position_zero` rows state the native FastAPI order
+//! from the review finding. The no-refused-include controls are GREEN everywhere.
+//!
+//! Second finding: the same shift applies to a later DIRECT registration on the router
+//! (`@local.get("/y")`), pushed by the direct-registration branch of the replay rather than the
+//! copy path. The `direct_registration_*` rows pin that branch.
 use super::*;
 
 const LOCAL: &str = "local = APIRouter()\n";
@@ -171,6 +178,78 @@ fn without_a_refused_include_the_copy_keeps_position_zero() {
         assert!(
             claims_position_zero(&snap, &sources),
             "{label}: slot 0, no stop"
+        );
+    }
+}
+
+// ---- Direct registrations after a refused include (reviewer finding) ----
+
+const DIRECT: &str = "@local.get(\"/y\")\ndef y(): pass";
+
+/// The entry: a local router receives `refused` (when not empty), then a direct registration.
+fn direct_entry(escape: &str, refused: &str) -> String {
+    format!("{HDR}from leaf import router\n{APP_NEW}{escape}{LOCAL}{refused}{DIRECT}\n")
+}
+
+/// True when `/y` is the parent's first slot with nothing marking the sequence unproven: the
+/// claim native FastAPI contradicts once an earlier include is refused (`/first/x` is at 0).
+fn direct_claims_position_zero(snap: &Snapshots, sources: &[(&str, &str)]) -> bool {
+    let local = local_in(sources);
+    snap.seq(&local)
+        .first()
+        .is_some_and(|slot| slot.stored_path == "/y")
+        && !snap.stops.iter().any(|stop| stop.owner == local)
+}
+
+fn direct_slots(snap: &Snapshots, sources: &[(&str, &str)]) -> Vec<(String, String)> {
+    snap.seq(&local_in(sources))
+        .iter()
+        .map(|s| (s.stored_path.clone(), format!("{:?}", s.position)))
+        .collect()
+}
+
+/// Row (a): a variable-prefix refused include, then a direct registration on the same router. The
+/// registration must not be an unmarked slot 0. RED on main/head (reviewer finding).
+#[test]
+fn direct_registration_after_variable_prefix_refused_include_does_not_claim_position_zero() {
+    for (label, escape) in [("escaped", ESCAPED), ("unescaped reference", NOT_ESCAPED)] {
+        let main = direct_entry(escape, VARIABLE_PREFIX);
+        let sources = [("leaf.py", CHILD), ("main.py", main.as_str())];
+        let snap = run_snapshots(&sources);
+        assert!(
+            !direct_claims_position_zero(&snap, &sources),
+            "{label}: `/y` is exposed as slot 0 with no stop after a refused include: {:?}",
+            direct_slots(&snap, &sources)
+        );
+    }
+}
+
+/// Row (b): same with a guard-refused include. RED on main/head (reviewer finding).
+#[test]
+fn direct_registration_after_guard_refused_include_does_not_claim_position_zero() {
+    for (label, escape) in [("escaped", ESCAPED), ("unescaped reference", NOT_ESCAPED)] {
+        let main = direct_entry(escape, GUARDED);
+        let sources = [("leaf.py", CHILD), ("main.py", main.as_str())];
+        let snap = run_snapshots(&sources);
+        assert!(
+            !direct_claims_position_zero(&snap, &sources),
+            "{label}: `/y` is exposed as slot 0 with no stop after a guard-refused include: {:?}",
+            direct_slots(&snap, &sources)
+        );
+    }
+}
+
+/// Row (c), control: no refused include, so a direct registration keeps slot 0. GREEN on main.
+#[test]
+fn direct_registration_without_a_refused_include_keeps_position_zero() {
+    for (label, escape) in [("escaped", ESCAPED), ("unescaped", NOT_ESCAPED)] {
+        let main = direct_entry(escape, "");
+        let sources = [("leaf.py", CHILD), ("main.py", main.as_str())];
+        let snap = run_snapshots(&sources);
+        assert!(
+            direct_claims_position_zero(&snap, &sources),
+            "{label}: `/y` should be slot 0 with no stop: {:?}",
+            direct_slots(&snap, &sources)
         );
     }
 }

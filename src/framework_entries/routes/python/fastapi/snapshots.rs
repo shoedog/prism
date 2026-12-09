@@ -843,6 +843,7 @@ impl Replay {
             self.result.mounts.push(mount);
         } else if let Some(fact) = fact(bindings, file, origin, ordinal, &context) {
             if let Some(parent) = parent.filter(|_| !failed) {
+                result.stop_after_refused_write(&self.refused_into, &parent.identity, &fact.site);
                 let seq = result.sequences.entry(parent.identity.clone()).or_default();
                 if seq.stop.is_none() {
                     let reasons = fact.reasons.first().map(|&(_, reason)| reason);
