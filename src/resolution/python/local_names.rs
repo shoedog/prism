@@ -40,24 +40,6 @@ pub struct PyLocalNames {
     /// The function sits in a class: a private (`__x`) name is mangled there.
     #[serde(default)]
     pub in_class: bool,
-    /// Names whose nearest binding is only a nested `def` or `class`.
-    #[serde(default)]
-    pub nested: BTreeMap<String, Nested>,
-}
-
-/// A name bound only by a nested definition of the caller chain.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum Nested {
-    /// A nested `def`; the binding function's `(start_line, end_line)`.
-    Def(usize, usize),
-    /// A nested `class`: the call builds the class, no repository function is called.
-    Class,
-}
-
-/// What the caller's own scopes make of a bare callee name at `site`.
-pub(crate) enum Verdict<'a> {
-    Local,
-    Nested(&'a Nested),
 }
 
 /// `__x` but not `__x__`: Python rewrites it inside a class body.
@@ -65,50 +47,24 @@ fn is_mangled(name: &str) -> bool {
     name.starts_with("__") && !name.ends_with("__")
 }
 
-/// The caller's binding of `name` at `site`, when the certificate holds there.
-pub(crate) fn verdict<'a>(
-    graph: &'a CallGraph,
+/// Is the callee name of `site` bound by the caller's own scopes?
+pub(crate) fn caller_local(
+    graph: &CallGraph,
     caller: &FunctionId,
     name: &str,
     site: &CallSite,
-) -> Option<Verdict<'a>> {
-    let l = graph.python_local_names.get(caller)?;
-    let inside = |(start, end): (usize, usize)| start <= site.start_byte && site.end_byte <= end;
-    if !inside(l.body) || l.holes.iter().any(|h| inside(*h)) || (l.in_class && is_mangled(name)) {
-        return None;
-    }
-    if l.names.contains(name)
-        || l.scoped
-            .iter()
-            .any(|(start, end, names)| inside((*start, *end)) && names.contains(name))
-    {
-        return Some(Verdict::Local);
-    }
-    l.nested.get(name).map(Verdict::Nested)
-}
-
-/// Keep only the targets a nested `def` of the name can be: a target of a nested `class`
-/// or outside the binding function is not what the name means at the call.
-pub(crate) fn retain_nested<'a>(
-    outcome: crate::resolution::ResolutionOutcome<'a>,
-    nested: &Nested,
-    caller_file: &str,
-) -> crate::resolution::ResolutionOutcome<'a> {
-    let mut outcome = outcome;
-    if !outcome.resolved.is_empty() {
-        outcome.resolved.retain(|r| match nested {
-            Nested::Class => false,
-            Nested::Def(start, end) => {
-                r.target.file == caller_file
-                    && r.target.start_line > *start
-                    && r.target.end_line <= *end
-            }
-        });
-        if outcome.resolved.is_empty() {
-            outcome.drop = Some(crate::resolution::DropReason::UnknownName);
-        }
-    }
-    outcome
+) -> bool {
+    graph.python_local_names.get(caller).is_some_and(|l| {
+        let inside =
+            |(start, end): (usize, usize)| start <= site.start_byte && site.end_byte <= end;
+        inside(l.body)
+            && !l.holes.iter().any(|h| inside(*h))
+            && !(l.in_class && is_mangled(name))
+            && (l.names.contains(name)
+                || l.scoped
+                    .iter()
+                    .any(|(start, end, names)| inside((*start, *end)) && names.contains(name)))
+    })
 }
 
 /// Facts for every Python function of `files`; other languages contribute nothing.
@@ -130,9 +86,7 @@ struct Scope {
     /// Parameters, assignment-like targets: the name is the scope's own value.
     strong: BTreeSet<String>,
     /// Imports, nested `def`/`class`: the name may be a repository function.
-    defs: BTreeSet<String>,
-    classes: BTreeSet<String>,
-    imports: BTreeSet<String>,
+    weak: BTreeSet<String>,
     globals: BTreeSet<String>,
     nonlocals: BTreeSet<String>,
     /// Lambda and comprehension scopes inside this one.
@@ -181,24 +135,10 @@ fn extract_file(path: &str, parsed: &ParsedFile) -> Vec<(FunctionId, PyLocalName
                 .or_insert_with(|| function_scope(f, src));
         }
         let mut names = BTreeSet::new();
-        let mut nested = BTreeMap::new();
         for f in &chain {
-            let sc = &scopes[&f.start_byte()];
-            for candidate in sc.strong.iter().chain(&sc.defs).chain(&sc.classes) {
-                if names.contains(candidate) || nested.contains_key(candidate) {
-                    continue;
-                }
-                match binding(&chain, &scopes, candidate) {
-                    Binding::Local => {
-                        names.insert(candidate.clone());
-                    }
-                    Binding::Def(a, b) => {
-                        nested.insert(candidate.clone(), Nested::Def(a, b));
-                    }
-                    Binding::Class => {
-                        nested.insert(candidate.clone(), Nested::Class);
-                    }
-                    Binding::Keep => {}
+            for candidate in &scopes[&f.start_byte()].strong {
+                if !names.contains(candidate) && is_local(&chain, &scopes, candidate) {
+                    names.insert(candidate.clone());
                 }
             }
         }
@@ -210,7 +150,7 @@ fn extract_file(path: &str, parsed: &ParsedFile) -> Vec<(FunctionId, PyLocalName
             class_bodies(b, &mut holes);
         }
         let in_class = chain_has_class(&node);
-        if !names.is_empty() || !scoped.is_empty() || !nested.is_empty() {
+        if !names.is_empty() || !scoped.is_empty() {
             let body = body.map_or((0, 0), |b| (b.start_byte(), b.end_byte()));
             out.push((
                 id,
@@ -220,7 +160,6 @@ fn extract_file(path: &str, parsed: &ParsedFile) -> Vec<(FunctionId, PyLocalName
                     body,
                     holes,
                     in_class,
-                    nested,
                 },
             ));
         }
@@ -263,45 +202,26 @@ fn chain_has_class(node: &Node<'_>) -> bool {
     false
 }
 
-/// What the nearest scope that mentions `name` makes of it.
-enum Binding {
-    /// Parameter or assignment-like target: the caller's own value.
-    Local,
-    /// Only a nested `def` of the name (the binding function's `(start_line, end_line)`).
-    Def(usize, usize),
-    /// Only a nested `class` of the name.
-    Class,
-    /// Anything else (import, a mix, `global`, no binding): today's route.
-    Keep,
-}
-
-fn binding(chain: &[Node<'_>], scopes: &HashMap<usize, Scope>, name: &String) -> Binding {
+/// The nearest scope that mentions `name` decides.
+fn is_local(chain: &[Node<'_>], scopes: &HashMap<usize, Scope>, name: &String) -> bool {
     for f in chain {
         let s = &scopes[&f.start_byte()];
         if s.globals.contains(name) {
-            return Binding::Keep;
+            return false;
         }
         if s.nonlocals.contains(name) {
             continue;
         }
-        let (strong, def, class, import) = (
-            s.strong.contains(name),
-            s.defs.contains(name),
-            s.classes.contains(name),
-            s.imports.contains(name),
-        );
-        return match (strong, def, class, import) {
-            (false, false, false, false) => continue,
-            (true, false, false, false) => Binding::Local,
-            (false, true, false, false) => {
-                Binding::Def(f.start_position().row + 1, f.end_position().row + 1)
-            }
-            (false, false, true, false) => Binding::Class,
-            // A nested def/class/import beside another binding, or an import: keep.
-            _ => Binding::Keep,
-        };
+        if s.weak.contains(name) {
+            // A nested def/class/import of the name, even beside an assignment: the name may
+            // be the repository function, keep today's route.
+            return false;
+        }
+        if s.strong.contains(name) {
+            return true;
+        }
     }
-    Binding::Keep
+    false
 }
 
 fn function_scope(func: &Node<'_>, src: &[u8]) -> Scope {
@@ -331,12 +251,7 @@ fn visit(n: &Node<'_>, src: &[u8], scope: &mut Scope) {
         // A nested scope contributes only its own name to this one.
         "function_definition" | "class_definition" => {
             if let Some(name) = n.child_by_field_name("name") {
-                let set = if n.kind() == "class_definition" {
-                    &mut scope.classes
-                } else {
-                    &mut scope.defs
-                };
-                set.insert(text(&name, src));
+                scope.weak.insert(text(&name, src));
             }
         }
         "lambda" => {
@@ -348,7 +263,7 @@ fn visit(n: &Node<'_>, src: &[u8], scope: &mut Scope) {
                 visit(&body, src, &mut own);
             }
             let mut names = own.strong;
-            names.extend(own.imports);
+            names.extend(own.weak);
             scope.subs.extend(own.subs);
             // Defaults are evaluated in the enclosing scope: only the body sees the names.
             if let Some(body) = n.child_by_field_name("body") {
@@ -421,7 +336,7 @@ fn visit(n: &Node<'_>, src: &[u8], scope: &mut Scope) {
                 }
             }
         }
-        "import_statement" | "import_from_statement" => imports(n, src, &mut scope.imports),
+        "import_statement" | "import_from_statement" => imports(n, src, &mut scope.weak),
         _ => walk(n, src, scope),
     }
 }
