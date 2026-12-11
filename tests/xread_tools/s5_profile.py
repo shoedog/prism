@@ -181,8 +181,8 @@ def trace_counts(stderr, lane, gain_sites):
                 phase.add((row['path'], *row['owner']))
             elif line.rstrip() == f'#S5-MACRO-CENSUS {lane}':
                 measured = True
-            elif '#S5-MACRO-SHAPE ' in line:
-                row = json.loads(line.split('#S5-MACRO-SHAPE ', 1)[1])
+            elif '#1071 ' in line:
+                row = json.loads(line.split('#1071 ', 1)[1])
                 flagged.add((row['path'], row['start'], row['end'], row['name']))
     return sorted(phase), len(flagged & gain_sites) if measured else None
 

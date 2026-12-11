@@ -128,18 +128,21 @@ fn unevaluated_builtin(name: &str) -> bool {
 // S4 lookup can decline authority. These calls then retain their existing spans,
 // but cannot authorize a new write. choose_expr can still prove a selected arm.
 fn builtin_gain_host(file: &ParsedFile, node: Node<'_>) -> bool {
-    node.kind() == "call_expression"
-        && node
+    let callee = match node.kind() {
+        "call_expression" => node
             .child_by_field_name("function")
-            .and_then(boundaries::callee_name)
-            .is_some_and(|callee| {
-                let name = file.node_text(&callee);
-                unevaluated_builtin(name)
-                    || matches!(
-                        name,
-                        "__builtin_dynamic_object_size" | "__builtin_choose_expr"
-                    )
-            })
+            .and_then(boundaries::callee_name),
+        "cast_expression" if file.language == Language::Cpp => boundaries::cast_callee_name(node),
+        _ => None,
+    };
+    callee.is_some_and(|callee| {
+        let name = file.node_text(&callee);
+        unevaluated_builtin(name)
+            || matches!(
+                name,
+                "__builtin_dynamic_object_size" | "__builtin_choose_expr"
+            )
+    })
 }
 
 fn call(

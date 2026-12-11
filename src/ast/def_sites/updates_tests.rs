@@ -289,10 +289,15 @@ fn xread_s5_builtin_gain_refusals() {
                 &format!("{header}int g(char *);int f(char *p){{int a=0,b=g(@p++);}}"),
             );
         }
-        check(
-            Cpp,
-            &format!("{header}int f(char *p){{int a=0,b=(::__builtin_object_size)(p++,0);}}"),
-        );
+        for expr in [
+            "(::__builtin_object_size)(p++,0)",
+            "((::__builtin_object_size))(p++,0)",
+            "ns::__builtin_object_size(@p++,0)",
+            "(::ns::__builtin_object_size)(@p++,0)",
+            "(const ::__builtin_object_size *)(@p++,0)",
+        ] {
+            check(Cpp, &format!("{header}int f(char *p){{int a=0,b={expr};}}"));
+        }
         check(Cpp, &format!("{header}int f(char *p){{int a=0,b=__builtin_object_size([&](){{return p++;}}(),0);}}"));
         check(C, &format!("{header}int f(char *p){{int a=0,b=__builtin_types_compatible_p(__typeof__(p++), char *);}}"));
     }

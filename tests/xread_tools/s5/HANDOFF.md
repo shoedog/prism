@@ -20,7 +20,7 @@
 ## 1. Resume order
 
 1. From `~/code/prism-818-s5`, run the isolated `bbb888b33` RED overlay commands in the fold report. Check the named failures independently of the original pre-S5 campaign RED. [Controller commands](../S5-REPORT.md#controller-commands-for-the-fold)
-2. File the deferred macro-shape issue and substitute its number for `#S5-MACRO-SHAPE` consistently in implementation, readers, tests and documentation.
+2. The deferred macro-shape issue is #1071. The emitter, readers and tests use that trace tag.
 3. Run `bash tests/xread_tools/s5/campaign.sh attempt-04`. Its `macro-counts` stage reports the eight lane counts and their sum. Run `S5_ATTEMPT=attempt-04 bash tests/xread_tools/s5/controller.sh tier-quick` before review.
 
 **STOP conditions:** Any unexplained pair, a missing measurement in the fresh macro summary, a changed frozen obligation, unexpected native RED members or a failing candidate gate. Preserve the failing inputs and stage log.

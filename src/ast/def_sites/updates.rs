@@ -141,7 +141,7 @@ fn trace_macro_shape(request: &Request<'_, '_>, id: Node<'_>) {
             && request.census.get(request.file.node_text(&n)).is_some()
         {
             eprintln!(
-                "#S5-MACRO-SHAPE {}",
+                "#1071 {}",
                 serde_json::json!({
                     "path": request.file.path, "start": id.start_byte(), "end": id.end_byte(),
                     "name": request.file.node_text(&id), "macro": request.file.node_text(&n)

@@ -12,15 +12,34 @@ pub(super) fn unparenthesized(mut n: Node<'_>) -> Option<Node<'_>> {
     Some(n)
 }
 
-pub(super) fn callee_name(n: Node<'_>) -> Option<Node<'_>> {
-    let mut n = unparenthesized(n)?;
+fn global_name(n: Node<'_>) -> Option<Node<'_>> {
     if n.kind() == "qualified_identifier"
         && n.child_by_field_name("scope").is_none()
         && n.child(0).is_some_and(|c| c.kind() == "::")
     {
-        n = n.child_by_field_name("name")?;
+        n.child_by_field_name("name")
+    } else {
+        None
     }
+}
+
+pub(super) fn callee_name(n: Node<'_>) -> Option<Node<'_>> {
+    let n = unparenthesized(n)?;
+    let n = global_name(n).unwrap_or(n);
     (n.kind() == "identifier").then_some(n)
+}
+
+// The C++ grammar can parse (::f)(args) as a cast. Only a bare global
+// name followed by a parenthesized value can also spell this call.
+pub(super) fn cast_callee_name(cast: Node<'_>) -> Option<Node<'_>> {
+    if cast.child_by_field_name("value")?.kind() != "parenthesized_expression" {
+        return None;
+    }
+    let parts = operands(cast.child_by_field_name("type")?);
+    let [qualified] = parts.as_slice() else {
+        return None;
+    };
+    global_name(*qualified).filter(|n| n.kind() == "type_identifier")
 }
 
 // A reserved spelling alone does not establish lookup. Veto any other use

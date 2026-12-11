@@ -364,7 +364,7 @@ def test_s5_profile_reconciles_all_four_outputs(tmp_path,monkeypatch,refused_sha
     # The whole-repository navigation build can also trace a file outside the lane.
     events = [event, event, dict(event, path='foreign/file.c')]
     stderr.write_text(f'#S5-MACRO-CENSUS {lane}\n' + ''.join(
-        '#S5-MACRO-SHAPE '+json.dumps(row)+'\n' for row in events))
+        '#1071 '+json.dumps(row)+'\n' for row in events))
     report = p.profile(tmp_path,lane)
     assert report['macro_shape_count'] == 1
     assert (report['distinct_sites'],report['owner_contributions']) == (1,2)

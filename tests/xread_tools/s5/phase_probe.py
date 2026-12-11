@@ -46,8 +46,8 @@ def check(prism, root):
         traces = set()
         flagged = set()
         for line in proc.stderr.decode().splitlines():
-            if "#S5-MACRO-SHAPE " in line:
-                record = json.loads(line.split("#S5-MACRO-SHAPE ", 1)[1])
+            if "#1071 " in line:
+                record = json.loads(line.split("#1071 ", 1)[1])
                 flagged.add((Path(record["path"]).name, record["start"], record["end"],
                              record["name"], record["macro"]))
             if "#1057 " in line:
