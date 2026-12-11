@@ -44,8 +44,8 @@ def test_routes_only_three_new_effects():
     assert all(route['rows'][rid] == 'fixed' for rid in PAIRS)
     # S1a's 62/18/3/11, plus S2's admission (60 rows, 7 spans, 3 issues, 9 anchors)
     # S3a's (16 rows, 2 anchors), S3b's (35 rows, 15 spans, 3 issues, 8 anchors)
-    # S4a's (6 rows, 8 spans) and S4b's (8 rows, 3 spans).
-    assert [list(route[k].values()).count('fixed') for k in ('rows', 'spans', 'issues', 'anchors')] == [187, 51, 9, 30]
+    # S4a's (6 rows, 8 spans), S4b's (8 rows, 3 spans) and S5's (6 rows: S025, T017, T048, T064, T091, W038).
+    assert [list(route[k].values()).count('fixed') for k in ('rows', 'spans', 'issues', 'anchors')] == [193, 51, 9, 30]
     assert PAIRS.keys().isdisjoint(route['anchors'])
     assert len(l2_routing.load_lock('slice_allocation.json')['allocations']) == 249
 
@@ -76,12 +76,12 @@ def isolated_data(tmp_path, monkeypatch):
     (root / 'c').mkdir(parents=True)
     (root / 'java').mkdir()
     (root / 'cpp').mkdir()
-    # S3b, S4a and S4b are admitted: routing also validates decisions 25 and 28 (and W032's file).
+    # S3b, S4a, S4b and S5 are admitted: routing also validates decisions 25, 28 and 32 (and W032's file).
     for file in [DECISION, 'anchors.json', 'anchors_issue.jsonl', 'rows.jsonl', 'span_rows.jsonl',
                  'c/s04_forms.c', 'c/w15_read_before_standalone_update.c',
                  's3b_l2_decision25.v1.json', 'java/s03_nested.java',
-                 's4a_l2_decision28.v1.json', 's4a_l2_w032.v1.json', 'cpp/w32_noexcept_update.cpp',
-                 's4b_l2_s073b.v1.json']:
+                 's4a_l2_decision28.v1.json', 's4a_l2_w032.v1.json', 'cpp/w32_noexcept_update.cpp', 'c/t07_forms.c',
+                 's4b_l2_s073b.v1.json', 's5_l2_t064.v1.json']:
         shutil.copyfile(ROOT / file, root / file)
     monkeypatch.setenv('XREAD_FIXTURE_ROOT', str(root))
     return root
@@ -143,15 +143,18 @@ def test_admission_and_routing_require_exact_decision(isolated_data, monkeypatch
         current['completed'].remove('S3b')
         current['completed'].remove('S4a')
         current['completed'].remove('S4b')
+        current['completed'].remove('S5')
         current['rows']['T071'] = current['spans']['S065span_macro'] = 'main'
         # Keys whose owners include S2, S3a, S3b, S4a or S4b were routed by their later
         # admissions, as were S3b's two decision-25 rows, S4a's S071/W032 and S4b's S073B.
         from s1a_l2_effects import S3B_IDS, S4A_IDS, S4B_IDS
-        current['rows'].update(dict.fromkeys(S3B_IDS | S4A_IDS | S4B_IDS, 'main'))
+        # S5's six moved rows (S025, T017, T048, T064, T091, W038) were routed by S5's admission.
+        S5_ROWS = {'S025', 'T017', 'T048', 'T064', 'T091', 'W038'}
+        current['rows'].update(dict.fromkeys(S3B_IDS | S4A_IDS | S4B_IDS | S5_ROWS, 'main'))
         owners, allocation = load_lock('l2_allocation.json'), load_lock('slice_allocation.json')['allocations']
         for kind in ('rows', 'spans', 'issues'):
             for key, ids in owners[kind].items():
-                if any(allocation[i] in ('S2', 'S3a', 'S3b', 'S4a', 'S4b') for i in ids):
+                if any(allocation[i] in ('S2', 'S3a', 'S3b', 'S4a', 'S4b', 'S5') for i in ids):
                     current[kind][key] = 'main'
         current['anchors'] = {k: (current['rows'] | current['issues'])[k] for k in current['anchors']}
         assert historical == current
