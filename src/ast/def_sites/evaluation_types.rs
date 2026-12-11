@@ -56,7 +56,7 @@ fn declared(mut d: Node<'_>, mut ty: Type, spelling: &str, r: &Request<'_, '_>) 
 }
 
 #[path = "evaluation_lookup_guards.rs"]
-mod guards;
+pub(super) mod guards;
 #[path = "evaluation_lookup.rs"]
 mod lookup;
 use lookup::visible;
@@ -325,17 +325,54 @@ pub(super) fn bound_host(n: Node<'_>, child: Node<'_>) -> Option<usize> {
     if n.kind() != "abstract_array_declarator" || n.child_by_field_name("size") != Some(child) {
         return None;
     }
-    let descriptor = std::iter::successors(n.parent(), |p| p.parent()).find(|p| {
+    let descriptor = array_descriptor(n)?;
+    let host = descriptor.parent()?;
+    (host.kind() == "sizeof_expression" && host.child_by_field_name("type") == Some(descriptor))
+        .then_some(host.id())
+}
+
+fn array_descriptor(n: Node<'_>) -> Option<Node<'_>> {
+    std::iter::successors(n.parent(), |p| p.parent()).find(|p| {
         !matches!(
             p.kind(),
             "abstract_array_declarator"
                 | "abstract_pointer_declarator"
                 | "abstract_parenthesized_declarator"
         )
-    })?;
+    })
+}
+
+// Decision 32 releases the dimensions evaluated by this particular operator.
+pub(super) fn evaluated_bound_host(r: &Request<'_, '_>, array: Node<'_>) -> Option<usize> {
+    let descriptor = array_descriptor(array)?;
     let host = descriptor.parent()?;
-    (host.kind() == "sizeof_expression" && host.child_by_field_name("type") == Some(descriptor))
-        .then_some(host.id())
+    if descriptor.kind() != "type_descriptor"
+        || host.child_by_field_name("type") != Some(descriptor)
+        || !matches!(host.kind(), "sizeof_expression" | "macro_type_specifier")
+        || !operator(r, host)
+        || host.has_error()
+        || r.census.incomplete()
+        || boundaries::macro_geometry(r, host, None)
+    {
+        return None;
+    }
+    // An inner pointer makes this dimension irrelevant to sizeof. GNU typeof
+    // evaluates a variably modified type name, including a pointer to a VLA.
+    let mut evaluated = false;
+    let mut spine = descriptor.child_by_field_name("declarator");
+    while let Some(d) = spine {
+        match d.kind() {
+            "abstract_array_declarator" => evaluated |= d == array,
+            "abstract_pointer_declarator" => evaluated &= host.kind() != "sizeof_expression",
+            "abstract_parenthesized_declarator" => {
+                spine = Some(only(d)?);
+                continue;
+            }
+            _ => return None,
+        }
+        spine = d.child_by_field_name("declarator");
+    }
+    evaluated.then_some(host.id())
 }
 
 // None means the spelling lacks operator authority. A retained operand of an

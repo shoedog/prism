@@ -6,7 +6,7 @@ from compare_layers import comparison_authority
 from corpus_manifest import sha
 from ledger_reference import LEDGERS, OBSERVATION_FILES, SIDES, hash_pair, mismatches
 from ledger_writer import sidecar
-from reader_custody import S4A_CONTRACT, check_inventory
+from reader_custody import ALL_CHANGES_CONTRACTS, check_inventory
 from s3a.oracle_refused_gains import check_header, has_reader_header, read_metadata, verify_reuse
 from stream_layers import file_hash, rows
 
@@ -92,7 +92,7 @@ def reusable_comparison(folder, reference, replay, checks, manifest, identity, l
             header = read_metadata(path, skip=('edge_owner_table','certificate_table','ledger'))
         except ValueError:
             return None
-        disabled_control = prefix and active_sample is not None and replay.get('contract') == S4A_CONTRACT
+        disabled_control = prefix and active_sample is not None and replay.get('contract') in ALL_CHANGES_CONTRACTS
         if (header.get('control_only') and not disabled_control or header.get('ledger_format') != 3 or header.get('owner_ledger') != sidecar(path).name
                 or header.get('owner_ledger_sha256') != owner_hash or header.get('exact_call_parity') != 'pass'
                 or type(header.get('owners')) is not int or type(header.get('changes')) is not int
@@ -110,13 +110,11 @@ def reusable_comparison(folder, reference, replay, checks, manifest, identity, l
                         check_inventory(rows(folder/side/'owners.jsonl'), lane, active_sample)
                 if certificates is None or file_hash(certificates) != replay.get('certificates_sha256'):
                     return None
-                verify_reuse(certificates, lane, active_sample)
+                disclosed = verify_reuse(certificates, lane, active_sample)
+                if header.get('disclosed') != disclosed:
+                    return None
             except ValueError:
                 return None
-            if 'disclosed' in header:
-                from s3a.oracle_refused_gains import DEFAULT
-                if header['disclosed'].get('allowance_sha256') != file_hash(DEFAULT):
-                    return None
             summary = dict(header, ledger_sha256=ledger_hash)
     receipt = dict(reason='Fresh observations, evidence, comparator and replay artifacts match',
                    identity=binding, checks=checks, ledgers=ledgers)

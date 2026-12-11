@@ -68,7 +68,12 @@ enum Region {
 
 // Prove the controlling type only for a small decimal int literal and a
 // closed set of primitive associations. No lookup, promotions or alias guesses.
-fn generic(request: &Request<'_, '_>, node: Node<'_>, child: Node<'_>) -> Option<Region> {
+fn generic(
+    request: &Request<'_, '_>,
+    node: Node<'_>,
+    child: Node<'_>,
+    gain: bool,
+) -> Option<Region> {
     let file = request.file;
     let args = operands(node);
     let (control, arms) = args.split_first()?;
@@ -95,7 +100,9 @@ fn generic(request: &Request<'_, '_>, node: Node<'_>, child: Node<'_>) -> Option
         }
     }
     if arms.chunks_exact(2).any(|pair| pair[1] == child) {
-        if proved && selected.or(fallback).is_some_and(|n| n != child) {
+        if gain && !proved {
+            Some(Region::Retain)
+        } else if proved && selected.or(fallback).is_some_and(|n| n != child) {
             Some(Region::Never)
         } else {
             // The expression may be selected. Only independently proved value
@@ -105,6 +112,61 @@ fn generic(request: &Request<'_, '_>, node: Node<'_>, child: Node<'_>) -> Option
     } else {
         None
     }
+}
+
+fn unevaluated_builtin(name: &str) -> bool {
+    matches!(
+        name,
+        "__builtin_constant_p"
+            | "__builtin_object_size"
+            | "__builtin_classify_type"
+            | "__builtin_types_compatible_p"
+            | "__builtin_assume"
+    )
+}
+
+pub(super) fn cast_macro_callee<'tree>(
+    request: &Request<'_, '_>,
+    node: Node<'tree>,
+) -> Option<Node<'tree>> {
+    if node.kind() != "cast_expression" || request.file.language != Language::Cpp {
+        return None;
+    }
+    boundaries::cast_callee_name(node)
+        .filter(|name| request.census.get(request.file.node_text(name)).is_some())
+}
+
+// Decision 34 applies only to new definitions below the argument edge.
+fn refused_gain_argument(
+    request: &Request<'_, '_>,
+    node: Node<'_>,
+    child: Node<'_>,
+    selected_arm: impl FnOnce() -> bool,
+) -> bool {
+    let callee = match node.kind() {
+        "call_expression" if node.child_by_field_name("arguments") == Some(child) => node
+            .child_by_field_name("function")
+            .and_then(boundaries::gain_callee_name),
+        "cast_expression"
+            if request.file.language == Language::Cpp
+                && node.child_by_field_name("value") == Some(child) =>
+        {
+            boundaries::cast_callee_name(node)
+        }
+        _ => None,
+    };
+    callee.is_some_and(|callee| {
+        let name = request.file.node_text(&callee);
+        match name {
+            "__builtin_expect" | "__builtin_expect_with_probability" => {
+                request.census.get(name).is_some()
+            }
+            // Only S4 can prove the selected arm. A header, for example, can
+            // prevent that proof, as can a callee shape S4 does not recognize.
+            "__builtin_choose_expr" => !selected_arm(),
+            _ => name.starts_with("__"),
+        }
+    })
 }
 
 fn call(
@@ -133,11 +195,7 @@ fn call(
         {
             Some(Region::Never)
         }
-        "__builtin_constant_p"
-        | "__builtin_object_size"
-        | "__builtin_classify_type"
-        | "__builtin_types_compatible_p"
-        | "__builtin_assume" => (*builtins
+        name_text if unevaluated_builtin(name_text) => (*builtins
             .entry(spelling.to_owned())
             .or_insert_with(|| boundaries::builtin(request, name)))
         .then_some(Region::Never),
@@ -334,7 +392,28 @@ fn rule(
     span: &PathSpan,
     builtins: &mut BTreeMap<String, bool>,
 ) -> Option<&'static str> {
-    assess(request, span, builtins, &mut false)
+    assess(request, span, builtins, &mut false, None)
+}
+
+pub(super) fn trace_prefix(request: &Request<'_, '_>) {
+    let prefix = 0..request.owner.start_byte();
+    if std::env::var_os("PRISM_XREAD_PHASE_TRACE").as_deref() == Some(std::ffi::OsStr::new("1"))
+        && !types::guards::phase_range_clean(request.file.source.as_bytes(), prefix)
+    {
+        eprintln!(
+            "#1057 {}",
+            serde_json::json!({"path":request.file.path, "owner":[request.owner.start_byte(), request.owner.end_byte()]})
+        );
+    }
+}
+
+pub(super) fn evaluated(
+    request: &Request<'_, '_>,
+    span: &PathSpan,
+    builtins: &mut BTreeMap<String, bool>,
+) -> bool {
+    let mut eligible = false;
+    assess(request, span, builtins, &mut false, Some(&mut eligible)).is_none() && eligible
 }
 
 fn assess(
@@ -342,12 +421,17 @@ fn assess(
     span: &PathSpan,
     builtins: &mut BTreeMap<String, bool>,
     unresolved: &mut bool,
+    mut eligible: Option<&mut bool>,
 ) -> Option<&'static str> {
     let leaf = request
         .file
         .tree
         .root_node()
         .descendant_for_byte_range(span.start_byte, span.end_byte)?;
+    if let Some(ok) = eligible.as_deref_mut() {
+        *ok = types::guards::owner_phase_clean(request.file, leaf);
+    }
+    let mut evaluated_bound = None;
     let mut child = leaf;
     let mut never = None;
     let mut inherit = true;
@@ -359,10 +443,20 @@ fn assess(
     let mut ordinary_regions = Vec::new();
     for n in std::iter::successors(Some(leaf), |n| n.parent()) {
         if request.file.language == Language::Cpp && boundaries::deferred(request.file, n, child) {
-            // No outer evaluation decision crosses this body. The S4b bundle,
-            // however, owns every enclosed span, even beyond another body.
+            // The body has its own evaluation context. Outer argument edges still
+            // gate S5 gains, and the S4b bundle still owns every enclosed span.
             let mut body = n;
             while let Some(parent) = body.parent() {
+                if let Some(ok) = eligible.as_deref_mut() {
+                    *ok &= !cpp::deferred(request, parent)
+                        && cast_macro_callee(request, parent).is_none()
+                        && !refused_gain_argument(request, parent, body, || {
+                            !parent.has_error()
+                                && call(request, parent, body, leaf, builtins)
+                                    == Some(Region::Value)
+                        })
+                        && !pinned_operand(request, parent, body, None);
+                }
                 if pinned_operand(request, parent, body, None) {
                     let proof = types::proof(request, parent, leaf);
                     if proof != Some(true) {
@@ -375,7 +469,13 @@ fn assess(
             }
             break;
         }
-        if boundaries::constant_context(request, n, child) {
+        if eligible.is_some()
+            && n.kind() == "abstract_array_declarator"
+            && n.child_by_field_name("size") == Some(child)
+        {
+            evaluated_bound = types::evaluated_bound_host(request, n);
+        }
+        if eligible.is_none() && boundaries::constant_context(request, n, child) {
             bound_host = inherit.then(|| types::bound_host(n, child)).flatten();
             inherit = false;
         }
@@ -408,7 +508,7 @@ fn assess(
                 Some(Region::Retain)
             }
             "generic_expression" if request.census.get("_Generic").is_none() => {
-                generic(request, n, child)
+                generic(request, n, child, eligible.is_some())
             }
             "conditional_expression" => n
                 .child_by_field_name("condition")
@@ -428,6 +528,14 @@ fn assess(
             } else {
                 syntax
             };
+        if let Some(ok) = eligible.as_deref_mut() {
+            *ok &= !matches!(syntax, Some(Region::Retain | Region::Never))
+                && cast_macro_callee(request, n).is_none()
+                && !refused_gain_argument(request, n, child, || syntax == Some(Region::Value));
+            if syntax.is_none() && !operand {
+                *ok &= !cpp::deferred(request, n) && n.kind() != "macro_type_specifier";
+            }
+        }
         match syntax {
             Some(Region::Retain) => {
                 never = None;
@@ -454,8 +562,7 @@ fn assess(
         let pinned = operand && !fixed;
         retained_operand |= pinned;
         *unresolved |= pinned && proof.is_some();
-        if pinned
-            || values::opaque_invocation(request, n)
+        let opaque = values::opaque_invocation(request, n)
             || matches!(
                 n.kind(),
                 "decltype"
@@ -466,8 +573,12 @@ fn assess(
                     | "generic_expression"
             ) && n
                 .child(0)
-                .is_some_and(|token| request.census.get(request.file.node_text(&token)).is_some())
-        {
+                .is_some_and(|token| request.census.get(request.file.node_text(&token)).is_some());
+        if let Some(ok) = eligible.as_deref_mut() {
+            *ok &=
+                !opaque && (!pinned || (proof == Some(false) && evaluated_bound == Some(n.id())));
+        }
+        if pinned || opaque {
             never = None;
             direct = None;
             ordinary_regions.clear();
@@ -532,7 +643,7 @@ pub(super) fn finish(
     let mut builtins = BTreeMap::new();
     spans.retain(|s| {
         let mut unresolved = false;
-        let suppression = assess(request, s, &mut builtins, &mut unresolved);
+        let suppression = assess(request, s, &mut builtins, &mut unresolved, None);
         if observe {
             let mut record = records.next().expect("one observation per emitted span");
             debug_assert_eq!(record.span, *s);

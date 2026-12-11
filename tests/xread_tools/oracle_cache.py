@@ -120,7 +120,7 @@ def run_report(stage, pin, oracle_identity, cache):
 
 def request(lane, file, coverage, classify, row):
     language = file.get('labeller_language')
-    fields = ('path', 'sha256', 'config', 'labeller_language', 'frozen_l1_fixture')
+    fields = ('path', 'sha256', 'config', 'labeller_language', 'frozen_l1_fixture', 's5_fixture_update')
     return dict(lane={k: lane[k] for k in ('lane', 'root') if k in lane},
                 file={k: file[k] for k in fields if k in file}, classify=classify, coverage_row=row,
                 coverage={k: coverage[k] for k in ('compiler',) if k in coverage and language in ('C', 'Cpp')})

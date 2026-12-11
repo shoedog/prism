@@ -10,6 +10,7 @@ S3B_IDS = frozenset({'S178', 'S179'})
 S4A_IDS = frozenset({'S071', 'W032'})
 S4B_IDS = frozenset({'S073B'})
 STAGED_EFFECT_SLICE = {
+    'T064': 'S5',
     **dict.fromkeys(S3B_IDS, 'S3b'),
     **dict.fromkeys(S4A_IDS, 'S4a'),
     **dict.fromkeys(S4B_IDS, 'S4b'),
@@ -17,6 +18,8 @@ STAGED_EFFECT_SLICE = {
 
 
 def decision_number(rid):
+    if rid == 'T064':
+        return 32
     if rid in ('S071', 'S073B'):
         return 28
     if rid == 'W032':
@@ -51,12 +54,20 @@ def load_effects(root, *, completed=(), subset_ids=None):
         entries.update(load_decision(root, '11.3', 's4a_l2_w032.v1.json', {'W032'}, subset_ids))
     if 'S4b' in completed:
         entries.update(load_decision(root, 28, 's4b_l2_s073b.v1.json', S4B_IDS, subset_ids))
+    if 'S5' in completed:
+        entries.update(load_decision(root, 32, 's5_l2_t064.v1.json', {'T064'}, subset_ids))
     return entries
 
 
 def fixed_row(entry):
     row = entry['annotation']
     historical = dict(label=row['expect_provisional'], kill_line=row['kill_line'])
+    if row['id'] == 'T064':
+        parameter = entry['historical_control']
+        historical.update(parameter, def_line=row['def']['line'])
+        fixed = entry['fixed']
+        return dict(row, tag='EFFECT', kind='control', historical_control=historical,
+                    **(fixed | {'def': {'line': parameter['kill_line'], 'start_byte': fixed['endpoint_bytes']['from'][0]}}))
     if 'def' in entry['fixed']:
         historical['def'] = row['def']
     return dict(row, tag='EFFECT', kind='control', historical_control=historical, **entry['fixed'])
@@ -107,6 +118,12 @@ def check_removals(entry, base, candidate, *, already_fixed=False):
     after_owner, after = spans(candidate)
     dropped = before - after
     name = row['path']
+    if number == 32:
+        gain = Counter((b, b + len(name.encode()), name, entry['historical_control']['kill_line'], name)
+                       for b in entry['gain_bytes'])
+        if owner != after_owner or dropped or after - before != gain:
+            raise ValueError(f"{row['id']}: decision 32 owner gain mismatch")
+        return
     if number == 25 and not already_fixed:
         # These methods also lose unrelated S3b spans (e.g. src on line 8).
         # Check the full owner delta before checking the decision's RHS multiplicity.

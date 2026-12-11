@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "decision": 32,
+  "slice": "S5",
+  "rows": {
+    "T064": {
+      "annotation": {
+        "lang": "c",
+        "case": "t07_forms",
+        "id": "T064",
+        "tag": "PIN",
+        "kind": "pin",
+        "path": "o",
+        "def": {"line": 9, "start_byte": null},
+        "use_line": 11,
+        "kill_line": null,
+        "xread": [],
+        "reads": [],
+        "owner": "t064",
+        "why": "vla_update",
+        "expect_provisional": "exact"
+      },
+      "source_sha256": "bf5e93def3f7b3068b9f582ceff1733e542d7f24d118df69cd3754e5b9d826da",
+      "gain_bytes": [282],
+      "gain_text": "o++",
+      "historical_control": {
+        "endpoint_bytes": {"from": [241, 242], "to": [299, 300]},
+        "main": "exact",
+        "after": "killed",
+        "kill_line": 10
+      },
+      "fixed": {
+        "endpoint_bytes": {"from": [282, 283], "to": [299, 300]},
+        "expect_provisional": "exact",
+        "kill_line": null,
+        "why": "evaluated_vla_bound_update_is_a_declaration_contained_gain"
+      }
+    }
+  }
+}

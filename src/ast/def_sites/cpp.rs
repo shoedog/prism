@@ -21,7 +21,7 @@ struct Binding<'a> {
     attributed_name: bool,
 }
 
-fn declarator_child(node: Node<'_>) -> Option<Node<'_>> {
+pub(super) fn declarator_child(node: Node<'_>) -> Option<Node<'_>> {
     match node.kind() {
         "attributed_declarator" | "parenthesized_declarator" | "reference_declarator" => {
             single_operand(node)
@@ -180,7 +180,11 @@ fn parameter_action<'a>(request: &Request<'_, '_>, decl: Node<'a>, leaf: Node<'a
     }
 }
 
-fn deferred(request: &Request<'_, '_>, n: Node<'_>) -> bool {
+pub(super) fn plain_update_carrier(target: Node<'_>) -> bool {
+    binding(target).is_some_and(|b| b.name.kind() != "structured_binding_declarator")
+}
+
+pub(super) fn deferred(request: &Request<'_, '_>, n: Node<'_>) -> bool {
     if values::evaluation(request, n) || values::names_macro(request, n) {
         return true;
     }

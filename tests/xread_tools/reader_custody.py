@@ -12,9 +12,11 @@ from sample_lock_guard import check_digest, spooled_lock
 
 
 S4A_CONTRACT = 's4a-all-changes-v1'
+S5_CONTRACT = 'decision-33'
+ALL_CHANGES_CONTRACTS = (S4A_CONTRACT, S5_CONTRACT)
 
 
-def s4a_custody_supplied():
+def all_changes_custody_supplied():
     for source, digest_var in [('XREAD_READER_INDEX', 'XREAD_READER_SHA256'),
                                ('XREAD_STRICT_PROOFS', 'XREAD_STRICT_PROOFS_SHA256')]:
         path, pin = os.environ.get(source), os.environ.get(digest_var)
@@ -23,7 +25,7 @@ def s4a_custody_supplied():
         if not path or not pin:
             raise ValueError('incomplete certificate reader custody')
         contract = checked(Path(path), pin)['contract']
-        if contract == S4A_CONTRACT:
+        if contract in ALL_CHANGES_CONTRACTS:
             return True
         if contract not in ('strict-only', 'decision-22'):
             raise ValueError('unknown held certificate contract')
@@ -32,9 +34,9 @@ def s4a_custody_supplied():
 
 def disabled_arm_certificate():
     # The observer equality control has no issued changes. Mark it explicitly
-    # under S4a so standalone production readers always require custody.
+    # under all-change contracts so production readers always require custody.
     cert = dict(accepted=True, ledger=[])
-    if s4a_custody_supplied():
+    if all_changes_custody_supplied():
         cert['control_only'] = True
     return cert
 
@@ -134,7 +136,7 @@ def publish(lock, folder, contract=None, *, baseline=None, frame=None):
 
 
 def proof_digest(row, contract=None):
-    if contract == S4A_CONTRACT or row['disposition'] == 'rule-certified, fixture':
+    if contract in ALL_CHANGES_CONTRACTS or row['disposition'] == 'rule-certified, fixture':
         return dict(disposition=row['disposition'], sha256=digest(row))
     return digest([row['disposition'], row['oracle']])
 
@@ -204,7 +206,7 @@ class LaneProjection:
                 self.remaining.pop(ident, None) != membership(row, row['labellability'])):
             raise ValueError('duplicate or mismatched occurrence in active lock: '+ident)
         if row['before'] != row['after']:
-            required = (self.contract == S4A_CONTRACT or row['key']['language'] == 'Java'
+            required = (self.contract in ALL_CHANGES_CONTRACTS or row['key']['language'] == 'Java'
                         or row['disposition'] == 'rule-certified, fixture')
             if required or self.population_bound or os.environ.get('XREAD_STRICT_PROOFS'):
                 check_proof(row,self.sample,self.contract,required=required)
@@ -219,7 +221,7 @@ if __name__ == '__main__':
     parser.add_argument('lock', type=Path)
     parser.add_argument('sample')
     parser.add_argument('folder', type=Path)
-    parser.add_argument('contract', choices=['strict-only','decision-22', S4A_CONTRACT])
+    parser.add_argument('contract', choices=['strict-only','decision-22', S4A_CONTRACT, S5_CONTRACT])
     parser.add_argument('--frame', type=Path, help='locked frame, required to project lanes with zero rows')
     parser.add_argument('--base', required=True, type=Path, help='baseline JSONL verified against the sample lock')
     args = parser.parse_args()

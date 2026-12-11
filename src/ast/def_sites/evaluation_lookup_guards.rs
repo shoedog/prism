@@ -142,7 +142,7 @@ pub(super) fn binding_clean(file: &ParsedFile, first: usize, end: usize) -> bool
 // the top-level item. The class is the same as `c_prune::phase_divergence`
 // (#630 slice 6d-2s), which the data-flow layer owns. Residual: a hazard
 // before the owner whose effect reaches into it (disclosed).
-pub(super) fn owner_phase_clean(file: &ParsedFile, n: Node<'_>) -> bool {
+pub(in crate::ast::def_sites) fn owner_phase_clean(file: &ParsedFile, n: Node<'_>) -> bool {
     let mut owner = n;
     let mut function = None;
     for a in std::iter::successors(Some(n), |a| a.parent()) {
@@ -155,8 +155,14 @@ pub(super) fn owner_phase_clean(file: &ParsedFile, n: Node<'_>) -> bool {
     }
     let owner = function.unwrap_or(owner);
     let src = file.source.as_bytes();
-    let end = owner.end_byte().min(src.len());
-    for i in owner.start_byte()..end {
+    phase_range_clean(src, owner.start_byte()..owner.end_byte().min(src.len()))
+}
+
+pub(in crate::ast::def_sites) fn phase_range_clean(
+    src: &[u8],
+    range: std::ops::Range<usize>,
+) -> bool {
+    for i in range {
         match src[i] {
             b'?' if src.get(i + 1) == Some(&b'?')
                 && src.get(i + 2).is_some_and(|b| b"=/'()!<>-".contains(b)) =>

@@ -4,7 +4,10 @@ use super::*;
 #[test]
 fn xread_positions_s1p_all_frozen_owner_observations_match_production() {
     let baseline = staging::lock("positions_baseline.json");
-    let java_gains = staging::lock("s3a/java-fixture-gains.json");
+    let java_gains = [
+        staging::lock("s3a/java-fixture-gains.json"),
+        staging::lock("s5/java-fixture-gains.json"),
+    ];
     let java_removed = staging::lock("s3b/java-fixture-removals.json");
     let mut owners = 0;
     let mut roots = 0;
@@ -23,7 +26,11 @@ fn xread_positions_s1p_all_frozen_owner_observations_match_production() {
         let snapshot = observation::observe(&path);
         if language == Language::Java {
             let mut expected = frozen["observations"].clone();
-            for gain in java_gains[fixture].as_array().into_iter().flatten() {
+            for gain in java_gains
+                .iter()
+                .filter_map(|slice| slice[fixture].as_array())
+                .flatten()
+            {
                 let spans = expected[s(&gain[0])]["spans"].as_array_mut().unwrap();
                 spans.push(gain[1].clone());
                 spans.sort_by_key(Value::to_string);

@@ -10,6 +10,7 @@ mod java_tests;
 mod legacy;
 #[cfg(test)]
 mod tests;
+mod updates;
 mod values;
 
 use super::{ParsedFile, PathSpan};
@@ -94,6 +95,57 @@ struct Request<'file, 'tree> {
     census: &'file CMacroCensus,
 }
 
+impl Request<'_, '_> {
+    fn missing_binding(&self, name: Node<'_>, sorted: &[PathSpan]) -> Option<PathSpan> {
+        let spelling = self.file.node_text(&name);
+        let range = (
+            name.start_position().row + 1,
+            name.start_byte(),
+            name.end_byte(),
+        );
+        let order = |s: &PathSpan| (s.line, s.start_byte, s.end_byte);
+        let first = sorted.partition_point(|s| order(s) < range);
+        if sorted[first..]
+            .iter()
+            .take_while(|s| order(s) == range)
+            .any(|s| s.path.is_simple() && s.path.base == spelling)
+        {
+            return None;
+        }
+        Some(PathSpan {
+            path: crate::access_path::AccessPath::simple(spelling),
+            line: range.0,
+            start_byte: range.1,
+            end_byte: range.2,
+        })
+    }
+
+    fn binding_write(
+        &self,
+        span: &PathSpan,
+        capture: Node<'_>,
+        dispatch: DefSiteDispatch,
+        emitter: &'static str,
+        rule_id: &'static str,
+    ) -> AssignmentSpanContribution {
+        AssignmentSpanContribution {
+            span: span.clone(),
+            dispatch,
+            rule_id,
+            rule_version: 1,
+            disposition: "binding-write",
+            macro_calls: Vec::new(),
+            baseline_id: LegacyContributionId {
+                owner: (self.owner.start_byte(), self.owner.end_byte()),
+                emitter,
+                capture: (capture.start_byte(), capture.end_byte()),
+                discovery: 0,
+                emission: 0,
+            },
+        }
+    }
+}
+
 fn collect(request: Request<'_, '_>, observe: bool) -> (Vec<PathSpan>, AssignmentSpanObservation) {
     // Exhaustive parser-language dispatch. Later slices replace only their own arm.
     let dispatch = match request.file.language {
@@ -110,7 +162,7 @@ fn collect(request: Request<'_, '_>, observe: bool) -> (Vec<PathSpan>, Assignmen
         | Language::Bash
         | Language::Terraform => DefSiteDispatch::Legacy,
     };
-    if dispatch == DefSiteDispatch::C {
+    let settled = if dispatch == DefSiteDispatch::C {
         evaluation::finish(&request, declarations::collect(&request, observe), observe)
     } else if dispatch == DefSiteDispatch::Cpp {
         evaluation::finish(&request, cpp::collect(&request, observe), observe)
@@ -118,14 +170,15 @@ fn collect(request: Request<'_, '_>, observe: bool) -> (Vec<PathSpan>, Assignmen
         java::collect(&request, observe)
     } else {
         let (spans, emitted) = legacy::collect(&request, dispatch, observe);
-        (
+        return (
             spans,
             AssignmentSpanObservation {
                 emitted,
                 removed: Vec::new(),
             },
-        )
-    }
+        );
+    };
+    updates::collect(&request, dispatch, observe, settled)
 }
 
 impl ParsedFile {

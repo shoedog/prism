@@ -167,9 +167,8 @@ fn xread_s4b_additions() {
                 );
                 let ok = match s(&row[1]) {
                     "absent" | "control-absent" => cover == 0,
-                    // This postfix has no historical exact origin. S4b owns
-                    // the fabricated descriptor. Restoration of the missing
-                    // declaration-contained update belongs to S5.
+                    // S4b removed the int[] descriptor. S5 decision 32
+                    // restores the exact postfix operand in its containing owners.
                     "remove-type-carrier" => {
                         let removed: Vec<_> = observation
                             .removed
@@ -186,12 +185,13 @@ fn xread_s4b_additions() {
                                 )
                             })
                             .collect();
-                        cover == 0
-                            && if inside {
-                                removed == [(row[3].clone(), "fixed-evaluation")]
-                            } else {
-                                removed.is_empty()
-                            }
+                        if inside {
+                            exact == 1
+                                && cover == 1
+                                && removed == [(row[3].clone(), "fixed-evaluation")]
+                        } else {
+                            cover == 0 && removed.is_empty()
+                        }
                     }
                     "present" => !inside || exact > 0,
                     "either" => true,

@@ -45,14 +45,14 @@ def normalize(key, span, census, campaign):
     return carried_key(key,span,campaign,census,'merged')
 
 
-def historical_members(lane, campaign, census):
+def historical_members(lane, campaign, census, rules=('evaluation-value','never-evaluated')):
     # Restore S4a deletions only to check the archived pre-S4a member digest.
     # Its rules are disjoint from S4b's fixed-evaluation trace.
     result = defaultdict(list)
     counts = Counter()
     traces = {}
     for trace in rows(campaign/'traces'/lane/'contributions.jsonl'):
-        lost = [r for r in trace['removed'] if r['rule'] in ('evaluation-value','never-evaluated')]
+        lost = [r for r in trace['removed'] if r['rule'] in rules]
         if lost:
             k = (trace['path'],encoded(trace['owner']))
             require(k not in traces,'duplicate owner trace')

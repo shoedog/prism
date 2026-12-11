@@ -1,8 +1,8 @@
 """Frozen independent L1 token labels for the separate L2 fixture population.
 
-No product trace or EXPECT marker is truth. Geometry absent from the frozen token
-inventory stays outside N, including wide spans. Decision 15.1 handles that
-residual only after the campaign's same-family evidence passes.
+The frozen index supplies historical token labels. S5 can additionally bind
+three unmarked updates to direct libclang observations on the original files.
+Wide spans and unlisted geometry remain outside the labellable population.
 """
 import json
 from collections import defaultdict
@@ -40,6 +40,16 @@ def inspect(lane,file,classify=False,*,index=None):
         if r['truth']=='UNEVAL':
             label['uneval'],_,label['inner']=(sub or '').partition(':')
         labels.append(label)
-    return dict(status='valid',mapped=[(r['start'],r['end']) for r in tokens],
+    mapped = [(r['start'],r['end']) for r in tokens]
+    if file.get('s5_fixture_update'):
+        from s5_fixture_oracle import inspect as update
+        extra = update(original[0], case)
+        geometry = extra['start'], extra['end']
+        if geometry in mapped:
+            raise ValueError('supplement overlaps frozen L1 token')
+        mapped.append(geometry)
+        if classify:
+            labels.append(extra)
+    return dict(status='valid',mapped=mapped,
                 labels=labels if classify else [],oracle_binary=binary,
                 reason='frozen independent L1 token mapping; wide/unlisted geometry excluded')

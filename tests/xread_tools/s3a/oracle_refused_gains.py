@@ -44,6 +44,14 @@ def entry(row, receipt, ident):
 
 class Allowance:
     """Match each refused occurrence once. Retain the observed subset for reporting."""
+    contract = 'decision-22'
+
+    def claims(self, row):
+        return row['certificate_id'] in self.entries
+
+    def complete(self):
+        return self.seen == self.entries.keys()
+
     def __init__(self, path, oracle):
         raw = path.read_bytes()
         if path != DEFAULT and raw != DEFAULT.read_bytes():
@@ -114,14 +122,23 @@ class Allowance:
 def certified_gain(row):
     span = row['after']
     receipt, proof = row['labellability'], row.get('oracle') or {}
-    return (row['key']['language'] == 'Java' and row['family'] == 'declaration'
-            and row['emitter'] == 'java.declared-name' and row['product'] == 'Resolved'
+    labels = proof.get('labels', [])
+    if len(labels) != 1 or not span:
+        return False
+    label = labels[0]
+    if (row['family'], row['emitter']) == ('plain-update', 'java.update-operand'):
+        write = (label.get('label') == 'WRITE' and label.get('role') == 'update-nested-init'
+                 and label.get('basis') == 'java-rule:update-operand' and label.get('text') == span['path']
+                 and all(label.get(k) == span[k] for k in ('start','end','line')))
+    else:
+        write = (row['family'] == 'declaration' and row['emitter'] == 'java.declared-name'
+                 and strict_java_write(span, label))
+    return (write and row['key']['language'] == 'Java' and row['product'] == 'Resolved'
             and span and span['duplicate'] == 0 and row['certificate_id'] == identity(row)
             and row['disposition'] == 'certified' and receipt['labellable'] is True
             and receipt['oracle_binary'] == JAVA_HELPER and proof.get('oracle_binary') == JAVA_HELPER
             and proof.get('status') == 'valid' and proof.get('valid') is True and proof.get('ok') is True
-            and consistent(row,receipt,proof,JAVA_HELPER) and len(proof.get('labels',[])) == 1
-            and strict_java_write(span, proof['labels'][0]))
+            and consistent(row,receipt,proof,JAVA_HELPER))
 
 
 def validate_sample(active):
@@ -141,11 +158,20 @@ def check_sample(observed, active):
         raise ValueError('certificate does not match active sample digest')
 
 
+def reader_allowance(contract, oracle=None):
+    if contract == 'decision-22':
+        return Allowance(DEFAULT, pinned_oracle() if oracle is None else oracle)
+    if contract == reader_custody.S5_CONTRACT:
+        from s5_frame_allowance import FrameAllowance
+        return FrameAllowance()
+
+
 def admitted_row(allowance, row):
-    ident = row['certificate_id']
-    if row['disposition'] in REFUSED or ident in allowance.entries:
+    if row['disposition'] in REFUSED or allowance.claims(row):
         return allowance.certificate(row)
     if row['before'] is None:
+        if allowance.contract == reader_custody.S5_CONTRACT and row['key']['language'] != 'Java':
+            return row['disposition'] == 'certified'
         return certified_gain(row)
     return row['disposition'] != 'rule-certified, unsampled' or row['after'] is None
 
@@ -175,7 +201,8 @@ def check_certificate_row(allowance, row, projection):
         else:
             admitted = row['disposition']=='rule-certified, unsampled' and proof is None
     if not admitted:
-        raise ValueError('unverified change outside decision 22: ' + row['certificate_id'])
+        contract = 'decision 33' if projection.contract == reader_custody.S5_CONTRACT else 'decision 22'
+        raise ValueError(f'unverified change outside {contract}: ' + row['certificate_id'])
 
 
 HEADER_TYPES = dict(sample_id=str, contract=str, oracle_identity=str, accepted=bool,
@@ -197,10 +224,11 @@ def check_header(cert, active_sample):
     if cert.get('accepted') is not True or 'oracle_identity' not in cert or cert.get('control_only'):
         raise ValueError('invalid or control-only production certificate header')
     contract = cert.get('contract')
-    if (contract not in ('strict-only','decision-22',reader_custody.S4A_CONTRACT) or reader_custody.index(active_sample)[1]['contract'] != contract
-            or ('disclosed' in cert) != (contract == 'decision-22')):
+    if (contract not in ('strict-only','decision-22',reader_custody.S4A_CONTRACT,reader_custody.S5_CONTRACT)
+            or reader_custody.index(active_sample)[1]['contract'] != contract
+            or ('disclosed' in cert) != (contract in ('decision-22',reader_custody.S5_CONTRACT))):
         raise ValueError('wrong certificate reader contract')
-    if contract == reader_custody.S4A_CONTRACT or reader_custody.s4a_custody_supplied():
+    if contract in reader_custody.ALL_CHANGES_CONTRACTS or reader_custody.all_changes_custody_supplied():
         reader_custody.held_proofs(active_sample, contract)
 
 
@@ -218,7 +246,7 @@ def verified_lane(cert, lane, active_sample=None, *, sensitivity_control=False):
         # The disabled-arm equality check has a caller-created empty ledger.
         # A production reader with custody must check its independently held contract.
         equality_control = sensitivity_control and cert == dict(accepted=True, ledger=[], control_only=True)
-        if reader_custody.s4a_custody_supplied() and not equality_control:
+        if reader_custody.all_changes_custody_supplied() and not equality_control:
             raise ValueError('missing certificate reader contract for supplied custody')
         if active_sample is not None or has_reader_header(cert) or any(
                 row['disposition'] in REFUSED or java_change(row) for row in cert['ledger']):
@@ -230,7 +258,7 @@ def verified_lane(cert, lane, active_sample=None, *, sensitivity_control=False):
         return set()
     check_header(cert, active_sample)
     projection = LaneProjection(lane, active_sample)
-    allowance = Allowance(DEFAULT, cert['oracle_identity']) if contract=='decision-22' else None
+    allowance = reader_allowance(contract, cert['oracle_identity'])
     if not isinstance(cert.get('ledger'), list):
         raise ValueError('missing certificate ledger array')
     for row in cert['ledger']:
@@ -290,13 +318,14 @@ def verify_reuse(path, lane, active_sample):
         verified_lane(dict(header, ledger=[]), lane)
         return
     projection = LaneProjection(lane, active_sample)
-    allowance = Allowance(DEFAULT,pinned_oracle()) if projection.contract=='decision-22' else None
+    allowance = reader_allowance(projection.contract)
     for row in certificate_rows(path, header):
         check_certificate_row(allowance,row,projection)
     projection.finish()
     check_header(header,active_sample)
     if allowance:
         allowance.verify_summary(header,lane)
+        return header['disclosed']
 
 
 def lock_entries(path):
