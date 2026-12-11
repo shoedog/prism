@@ -16,9 +16,10 @@ pub(super) fn file(path: &str, parsed: &ParsedFile) -> Option<FileScopes> {
         parsed,
         src,
         facts: FileScopes::default(),
+        class_nonlocals: Vec::new(),
     };
     walk.visit(root, Context::default());
-    withdraw_written_definitions(&mut walk.facts);
+    withdraw_written_definitions(&mut walk.facts, &walk.class_nonlocals);
     (!walk.facts.scopes.is_empty()).then_some(walk.facts)
 }
 
@@ -37,6 +38,8 @@ struct Walk<'a> {
     parsed: &'a ParsedFile,
     src: &'a [u8],
     facts: FileScopes,
+    // `nonlocal` names declared directly in a class suite, with the function around the class.
+    class_nonlocals: Vec<(Option<ScopeId>, String)>,
 }
 
 impl Walk<'_> {
@@ -92,6 +95,15 @@ impl Walk<'_> {
             _ => {
                 if let Some(scope) = ctx.scope {
                     self.record_statement(node, scope, ctx.walrus);
+                } else if ctx.in_class && node.kind() == "nonlocal_statement" {
+                    let mut cursor = node.walk();
+                    for name in node
+                        .named_children(&mut cursor)
+                        .filter(|n| n.kind() == "identifier")
+                    {
+                        self.class_nonlocals
+                            .push((ctx.function, text(&name, self.src)));
+                    }
                 }
                 self.walk(node, ctx);
             }
@@ -313,33 +325,47 @@ impl Scope {
     }
 }
 
-/// A `nonlocal n` in a descendant can store into the enclosing function's `n`, so that scope's
-/// single `def` or `class` of `n` no longer proves what a call of `n` means: it keeps the route.
-fn withdraw_written_definitions(facts: &mut FileScopes) {
+/// A `nonlocal n` in a descendant (a function, or a class suite inside a function) can store into
+/// the enclosing function's `n`, so that scope's single `def` or `class` of `n` no longer proves
+/// what a call of `n` means: it keeps the route.
+fn withdraw_written_definitions(
+    facts: &mut FileScopes,
+    class_nonlocals: &[(Option<ScopeId>, String)],
+) {
     let mut withdraw = Vec::new();
     for scope in &facts.scopes {
         for (name, binding) in &scope.bindings {
-            if !matches!(binding, Binding::NonlocalWrite | Binding::NonlocalKeep) {
-                continue;
-            }
-            let mut up = scope.parent;
-            while let Some(parent) = up {
-                match facts.scopes[parent].bindings.get(name) {
-                    Some(Binding::Nonlocal | Binding::NonlocalWrite) => {
-                        up = facts.scopes[parent].parent
-                    }
-                    Some(Binding::Def(_) | Binding::Class) => {
-                        withdraw.push((parent, name.clone()));
-                        break;
-                    }
-                    Some(_) => break,
-                    None => up = facts.scopes[parent].parent,
-                }
+            if matches!(binding, Binding::NonlocalWrite | Binding::NonlocalKeep) {
+                find_cell(facts, scope.parent, name, &mut withdraw);
             }
         }
     }
+    for (function, name) in class_nonlocals {
+        find_cell(facts, *function, name, &mut withdraw);
+    }
     for (scope, name) in withdraw {
         facts.scopes[scope].bindings.insert(name, Binding::Keep);
+    }
+}
+
+/// The scope owning the cell of `name`, looked up from `start` outwards: a def or class there is
+/// queued for withdrawal.
+fn find_cell(
+    facts: &FileScopes,
+    start: Option<ScopeId>,
+    name: &str,
+    out: &mut Vec<(ScopeId, String)>,
+) {
+    let mut up = start;
+    while let Some(id) = up {
+        match facts.scopes[id].bindings.get(name) {
+            Some(Binding::Nonlocal | Binding::NonlocalWrite) | None => up = facts.scopes[id].parent,
+            Some(Binding::Def(_) | Binding::Class) => {
+                out.push((id, name.to_string()));
+                return;
+            }
+            Some(_) => return,
+        }
     }
 }
 
@@ -484,20 +510,11 @@ fn imports(n: &Node<'_>, src: &[u8], out: &mut impl FnMut(String)) {
     }
 }
 
-/// A class statement without decorators and without keyword arguments in its header.
+/// A class statement without decorators, bases or keyword arguments: only then is the standard
+/// class builder certain (a base can carry a metaclass, `*bases`/`**kw` can supply one).
 fn plain_class(node: Node<'_>) -> bool {
-    if node
+    !node
         .parent()
         .is_some_and(|p| p.kind() == "decorated_definition")
-    {
-        return false;
-    }
-    let Some(supers) = node.child_by_field_name("superclasses") else {
-        return true;
-    };
-    let mut cursor = supers.walk();
-    let keyword = supers
-        .named_children(&mut cursor)
-        .any(|c| c.kind() == "keyword_argument");
-    !keyword
+        && node.child_by_field_name("superclasses").is_none()
 }

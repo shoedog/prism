@@ -295,6 +295,7 @@ def outer(cb, rebound):
     class Decorated: pass
     class Based(Base, metaclass=make): pass
     class BasedOnly(Base): pass
+    class Splat(**opts): pass
     return marker()
 ";
     let facts = facts(src);
@@ -314,8 +315,7 @@ def outer(cb, rebound):
         assert_eq!(facts.verdict(at, name), None, "{name}");
     }
     assert_eq!(facts.verdict(at, "Unique"), Some(Verdict::Class));
-    assert_eq!(facts.verdict(at, "BasedOnly"), Some(Verdict::Class));
-    for name in ["Meta", "Decorated", "Based"] {
+    for name in ["Meta", "Decorated", "Based", "BasedOnly", "Splat"] {
         assert_eq!(facts.verdict(at, name), None, "{name}");
     }
     assert_eq!(facts.verdict(at, "cb"), Some(Verdict::Local));
@@ -492,4 +492,25 @@ def outer(cb):
         facts.verdict(src.find("g = other").unwrap(), "n"),
         Some(Verdict::Local)
     );
+}
+
+#[test]
+fn a_nonlocal_in_a_class_suite_withdraws_the_enclosing_definition() {
+    let src = "\
+def outer():
+    def f(): pass
+    def g(): pass
+    class Writer:
+        nonlocal f
+        f = lookup()
+    class Reader:
+        nonlocal g
+        value = g
+    return marker()
+";
+    let facts = facts(src);
+    let at = src.find("marker()").unwrap();
+    // Any class-suite `nonlocal` can store into the cell: keep the route for both names.
+    assert_eq!(facts.verdict(at, "f"), None);
+    assert_eq!(facts.verdict(at, "g"), None);
 }
