@@ -52,6 +52,7 @@ mod js_wrapped_export;
 mod shadow_walk;
 mod singleton_rvalue_spans;
 mod statement_traversal;
+pub(crate) use call_args::PythonArgument;
 pub(crate) use statement_traversal::is_c_cpp_statement_kind;
 mod tree_access;
 pub mod tree_helpers;

@@ -1,7 +1,8 @@
 //! Runtime positional offsets for Step 5b argument binding.
 
-use crate::ast::ParsedFile;
+use crate::ast::{ParsedFile, PythonArgument};
 use crate::call_graph::CallSite;
+use crate::languages::Language;
 use std::ops::Range;
 
 pub(super) type Argument = (String, Range<usize>);
@@ -25,6 +26,9 @@ pub(super) fn for_call(caller: &ParsedFile, site: &CallSite) -> (Vec<Argument>, 
 }
 
 pub(super) fn offsets(caller: &ParsedFile, args: &[Argument]) -> Offsets {
+    if caller.language == Language::Python {
+        return python_offsets(caller, args);
+    }
     if !caller.language.is_js_family() {
         return Offsets {
             slot: (0..args.len()).map(Some).collect(),
@@ -49,6 +53,33 @@ pub(super) fn offsets(caller: &ParsedFile, args: &[Argument]) -> Offsets {
         } else {
             result.slot.push(exact.then_some(least));
             least += 1;
+        }
+    }
+    result
+}
+
+/// Python (C2): an argument binds by position only when it is an expression argument and no
+/// `*x` precedes it; its slot is the number of expression arguments before it. Comments, keywords
+/// and `**x` take no slot, and `*x` (whose length is unknown) ends positional binding.
+fn python_offsets(caller: &ParsedFile, args: &[Argument]) -> Offsets {
+    let mut result = Offsets {
+        slot: Vec::with_capacity(args.len()),
+        least: Vec::with_capacity(args.len()),
+    };
+    let mut count = 0;
+    let mut after_star = false;
+    for (_, span) in args {
+        result.least.push(count);
+        match caller.python_argument_class(span) {
+            PythonArgument::Expression => {
+                result.slot.push((!after_star).then_some(count));
+                count += 1;
+            }
+            PythonArgument::Star => {
+                after_star = true;
+                result.slot.push(None);
+            }
+            PythonArgument::NoSlot => result.slot.push(None),
         }
     }
     result
@@ -150,12 +181,62 @@ mod tests {
 
     #[test]
     fn other_languages_keep_positional_slots() {
-        let source = "f(a, *rest, b)";
-        let caller = ParsedFile::parse("fixture", source, Language::Python).unwrap();
+        let source = "f(a, rest, b)";
+        let caller = ParsedFile::parse("fixture", source, Language::Go).unwrap();
         let args = caller.call_argument_texts_and_spans_at(0, "f");
         assert_eq!(args.len(), 3, "{args:?}");
         let actual = offsets(&caller, &args);
         assert_eq!(actual.slot, [Some(0), Some(1), Some(2)]);
         assert_eq!(actual.least, [0, 1, 2]);
+    }
+
+    fn python_slots(source: &str) -> (Vec<Option<usize>>, Vec<usize>) {
+        let caller = ParsedFile::parse("fixture", source, Language::Python).unwrap();
+        assert_eq!(caller.parse_error_count, 0, "{source}");
+        let args = caller.call_argument_texts_and_spans_at(0, "f");
+        let actual = offsets(&caller, &args);
+        assert_eq!(actual.slot.len(), args.len(), "{source}");
+        (actual.slot, actual.least)
+    }
+
+    #[test]
+    fn python_slots_count_expression_arguments_only() {
+        // Comments, keywords and `**x` take no slot; an expression keeps its own.
+        assert_eq!(
+            python_slots("f(a,  # note\n  b, c=1, **kw)").0,
+            [Some(0), None, Some(1), None, None]
+        );
+        assert_eq!(
+            python_slots("f(  # first\n  a, b)").0,
+            [None, Some(0), Some(1)]
+        );
+        assert_eq!(
+            python_slots("f(a == b, (c), g(d), lambda q: q, e if x else y)").0,
+            [Some(0), Some(1), Some(2), Some(3), Some(4)]
+        );
+    }
+
+    #[test]
+    fn python_star_ends_positional_binding() {
+        assert_eq!(
+            python_slots("f(a, *rest, b, c=1, d)").0,
+            [Some(0), None, None, None, None]
+        );
+        assert_eq!(python_slots("f(*rest)").0, [None]);
+        // A keyword before the star takes no slot; the star still ends binding.
+        assert_eq!(python_slots("f(c=1, *rest, b)").0, [None, None, None]);
+        assert_eq!(python_slots("f(a, **kw)").1, [0, 1]);
+    }
+
+    #[test]
+    fn python_argument_with_a_parse_error_stops_binding() {
+        let source = "f(a, b +, c)";
+        let caller = ParsedFile::parse("fixture", source, Language::Python).unwrap();
+        let args = caller.call_argument_texts_and_spans_at(0, "f");
+        let actual = offsets(&caller, &args);
+        // Error recovery shape is the grammar's; what binding relies on: nothing at or after
+        // the broken argument binds, so the last argument has no slot.
+        assert_eq!(actual.slot.first(), Some(&Some(0)), "{:?}", actual.slot);
+        assert_eq!(actual.slot.last(), Some(&None), "{:?}", actual.slot);
     }
 }
