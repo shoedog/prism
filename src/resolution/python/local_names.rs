@@ -74,16 +74,22 @@ fn extract_file(path: &str, parsed: &ParsedFile) -> Vec<(FunctionId, PyLocalName
     let mut scopes: HashMap<usize, Scope> = HashMap::new();
     let mut out = Vec::new();
     for owner in parsed.all_functions() {
-        // A decorated function is owned by its `decorated_definition`.
-        let node = match owner.kind() {
-            "decorated_definition" => owner.child_by_field_name("definition"),
-            "function_definition" => Some(owner),
-            _ => None,
+        // A decorated function is owned by its `decorated_definition`. The inventory of a
+        // Python file holds only these two kinds with a name, so the `else` is defensive.
+        let node = if owner.kind() == "decorated_definition" {
+            owner.child_by_field_name("definition")
+        } else {
+            Some(owner)
         };
-        let Some(node) = node.filter(|n| n.kind() == "function_definition") else {
-            continue;
-        };
-        let Some(id) = crate::anon_owner::emitted_identity(parsed, &owner, path) else {
+        let Some((node, id)) = node
+            .filter(|n| n.kind() == "function_definition")
+            .and_then(|n| {
+                Some((
+                    n,
+                    crate::anon_owner::emitted_identity(parsed, &owner, path)?,
+                ))
+            })
+        else {
             continue;
         };
         let mut chain = vec![node];

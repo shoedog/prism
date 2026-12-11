@@ -151,3 +151,44 @@ fn a_decorated_function_has_facts() {
     let nested = "def g():\n    @deco\n    def f(webhook): pass\n";
     assert!(facts(nested).contains_key("f"));
 }
+
+#[test]
+fn attribute_and_subscript_targets_bind_no_name() {
+    let src = "\
+def f(obj):
+    obj.a = 1
+    table[0] = 2
+    for self.x in z: pass
+    helper = 3
+";
+    assert_eq!(names(src, "f"), sorted("helper obj"));
+}
+
+#[test]
+fn parenthesized_and_unpacked_targets_bind_their_names() {
+    let src = "\
+def f():
+    (a) = 1
+    for (b) in z: pass
+    for c, in z: pass
+    [d, e] = z
+    for (f2, g), h in z: pass
+";
+    assert_eq!(names(src, "f"), sorted("a b c d e f2 g h"));
+}
+
+#[test]
+fn lambda_owners_and_module_level_code_have_no_function_facts() {
+    let src = "\
+handler = lambda cb: cb(1)
+class K:
+    method = lambda self, cb: cb(2)
+def g(): pass
+";
+    let all = facts(src);
+    assert!(
+        all.keys().all(|k| k != "handler" && k != "method"),
+        "{all:?}"
+    );
+    assert!(!all.contains_key("g"));
+}
