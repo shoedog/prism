@@ -54,18 +54,22 @@ pub(super) fn names_macro(request: &Request<'_, '_>, node: Node<'_>) -> bool {
     invoked_name(node).is_some_and(|n| request.census.get(request.file.node_text(&n)).is_some())
 }
 
-pub(super) fn opaque_invocation(request: &Request<'_, '_>, node: Node<'_>) -> bool {
+pub(super) fn macro_callee<'tree>(
+    request: &Request<'_, '_>,
+    node: Node<'tree>,
+) -> Option<Node<'tree>> {
     if node.kind() != "call_expression" {
-        return false;
+        return None;
     }
-    names_macro(request, node)
-        || node
-            .child_by_field_name("function")
-            .and_then(|n| {
-                n.child_by_field_name("name")
-                    .or_else(|| n.child_by_field_name("field"))
-            })
-            .is_some_and(|name| request.census.get(request.file.node_text(&name)).is_some())
+    let fun = node.child_by_field_name("function")?;
+    callee(fun)
+        .or_else(|| fun.child_by_field_name("name"))
+        .or_else(|| fun.child_by_field_name("field"))
+        .filter(|name| request.census.get(request.file.node_text(name)).is_some())
+}
+
+pub(super) fn opaque_invocation(request: &Request<'_, '_>, node: Node<'_>) -> bool {
+    macro_callee(request, node).is_some()
 }
 
 pub(super) fn evaluation(request: &Request<'_, '_>, node: Node<'_>) -> bool {

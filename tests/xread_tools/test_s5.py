@@ -20,7 +20,8 @@ def test_s5_manifests_cover_the_amended_dispatch():
     assert len(states) == 97
     assert states["cpp/updates@1009"] == states["cpp/updates@2222"] == "unchanged"
     assert states["c/updates@3424"] == states["c/updates@3545"] == "gain"
-    assert Counter(states.values()) == {"present":10,"absent":38,"unchanged":3,"gain":44,"grammar":2}
+    assert states["java/Paren@64"] == "absent" and states["c/paren@35"] == "grammar"
+    assert Counter(states.values()) == {"present":10,"absent":39,"unchanged":3,"gain":44,"grammar":1}
     for k in keys:
         assert (k[0], "Manual" if k[1] == "Query" else "Query", k[2]) in keys
 
@@ -196,41 +197,58 @@ def test_s5_signed_edge_profile(fault):
         assert reconcile_edges(lambda: iter(signed), sites) == dict(exact_to_killed=1,new_edges_out_of_gain=1)
 
 
-@pytest.mark.parametrize('gain_name,new_label,accepted', [
-    ('i', 'SameLine', True),
-    ('j', 'SameLine', False),
-    ('i', 'CfgIncomplete', False),
-])
-def test_s5_use_line_gain_relabel(gain_name, new_label, accepted):
+@pytest.mark.parametrize('fault', ['S027 use', 'single origin', 'moved Killed(999)'])
+def test_s5_spurious_relabels(fault):
     from s5_profile import reconcile_edges
 
-    file = 'android/guava/src/com/google/common/io/BaseEncoding.java'
-    owner = ('method_declaration', 35049, 35753, 'encodeTo')
-    key = dict(path=file, owner=list(owner))
-    variable = dict(file=file, function='encodeTo', function_start_line=1010,
-                    path=dict(base='i', fields=[]))
-    before = dict(
-        owners=[key, key], label='Exact',
-        from_node=dict(Variable=dict(variable, access='Def', line=1014, start_byte=35245, end_byte=35246)),
-        to_node=dict(Variable=dict(variable, access='Use', line=1016, start_byte=35320, end_byte=35320)),
-    )
-    after = dict(before, label={'NameOnly': new_label})
+    file = 's03_writes.c'
+    key = dict(path=file, owner=['function_definition', 369, 592, 's027'])
+    def var(access, line, start, end):
+        return dict(Variable=dict(file=file, function='s027', function_start_line=14,
+                                  path=dict(base='p', fields=[]), access=access, line=line,
+                                  start_byte=start, end_byte=end))
+    before = dict(owners=[key, key], from_node=var('Def', 15, 431, 432),
+                  to_node=var('Use', 16, 457, 457), label='Exact')
+    after = dict(before, label={'NameOnly': 'SameLine'})
+    start, line = 477, 16
+    if fault == 'single origin':
+        start, line = 431, 15
+    if fault == 'moved Killed(999)':
+        start, line = 434, 15
+        after.update(from_node=var('Def', line, start, start+1),
+                     label={'NameOnly': {'Killed': {'kill_line': 999}}})
+    sites = {(file, tuple(key['owner']), start, start+1, 'p'): line}
     signed = [dict(before=before, after=None), dict(before=None, after=after)]
-    sites = {(file, owner, start, start + 1, gain_name): 1016 for start in (35347, 35375, 35402)}
-    if accepted:
-        assert reconcile_edges(lambda: iter(signed), sites) == {
-            'exact_to_killed': 0, 'new_edges_out_of_gain': 0, 'use_line_gain_relabel': 1,
-        }
-    else:
-        with pytest.raises(ValueError, match='unexplained graph relabel'):
-            reconcile_edges(lambda: iter(signed), sites)
+    with pytest.raises(ValueError, match='unexplained graph relabel'):
+        reconcile_edges(lambda: iter(signed), sites)
+
+
+@pytest.mark.parametrize('enabled,expected', [(True, 0), (False, None)])
+def test_macro_counts_distinguish_empty_from_archived_capture(tmp_path, monkeypatch, enabled, expected):
+    import s5_profile as p
+    lane, _, _, _ = profile_capture(tmp_path, monkeypatch)
+    if enabled:
+        (tmp_path/'captures'/lane/lane/'candidate.stderr').write_text(f'#S5-MACRO-CENSUS {lane}\n')
+    assert p.profile(tmp_path, lane)['macro_shape_count'] == expected
+
+
+def test_s5_campaign_macro_counts(tmp_path, capsys):
+    import s5_profile as p
+    for i, lane in enumerate(p.LANES):
+        (tmp_path/f'profile-{lane}.json').write_text(json.dumps(dict(lane=lane, macro_shape_count=i)))
+    p.main([str(tmp_path), 'macro-counts'])
+    report = json.loads(capsys.readouterr().out)
+    assert report == dict(by_lane={lane: i for i, lane in enumerate(p.LANES)}, total_lane_sites=28)
+    (tmp_path/'profile-guava.json').write_text(json.dumps(dict(lane='guava', macro_shape_count=None)))
+    with pytest.raises(ValueError, match='guava'):
+        p.main([str(tmp_path), 'macro-counts'])
 
 
 def test_s5_phase_counts_and_capacity(tmp_path):
-    from s5_profile import capacity, phase_owners
+    from s5_profile import capacity, trace_counts
     path = tmp_path/'candidate.stderr'
     path.write_text('unrelated\n#1057 {"path":"f","owner":[5,9]}\n'*2)
-    assert phase_owners(path) == [('f',5,9)]
+    assert trace_counts(path, 'redis', set()) == ([('f',5,9)], None)
     owner = ('function_definition',5,9,'f')
     rd = dict(without_cfg_function_keys=[['f',1]],fallback_capped_function_counts=[[['f',1,5],7]])
     assert capacity(rd,owner,1) == dict(rd='without CFG',dfg_fallback_functions_capped=1,
@@ -297,6 +315,40 @@ def profile_capture(tmp_path,monkeypatch,refused_shape=None,observed='later decl
     return lane, file, owner, run
 
 
+@pytest.mark.parametrize('case', ['origin collapse', 'moved collapse', 'duplicate byte', 'wrong config'])
+def test_s5_recorded_origin_collapse(tmp_path, monkeypatch, case):
+    import s5_profile as p
+    lane, file, owner, run = profile_capture(tmp_path, monkeypatch)
+    key = dict(path=file, owner=owner, lane=lane, sha256='sha', config='cfg')
+    (run/'candidate/owner-table.jsonl').write_text(json.dumps(dict(id=0, key=key))+'\n')
+    prior = 22 if case == 'duplicate byte' else 12
+    for side in ('base', 'candidate', 'arm'):
+        capture = run/side/'s5-profile.jsonl'
+        doc = json.loads(capture.read_bytes())
+        doc['defs'].append(['f', 1, 3, prior, prior+1, 'u'])
+        capture.write_text(json.dumps(doc)+'\n')
+    signed_key = dict(key, config='other') if case == 'wrong config' else key
+    var = dict(file=file, function='f', function_start_line=1, path=dict(base='u', fields=[]))
+    def origin(byte):
+        return dict(Variable=dict(var, access='Def', line=3, start_byte=byte, end_byte=byte+1))
+    edge = dict(owners=[signed_key, signed_key], to_node=dict(Variable=dict(
+        var, access='Use', line=5, start_byte=57, end_byte=57)))
+    before = dict(edge, from_node=origin(prior), label='Exact')
+    after = dict(edge, from_node=origin(22 if case == 'moved collapse' else prior),
+                 label={'NameOnly': 'SameLine'})
+    evidence = tmp_path/'evidence'/lane
+    changes = evidence/'attributions.json'
+    changes.write_text(json.dumps([dict(before=before, after=None), dict(before=None, after=after)]))
+    replay = evidence/'replay.json'
+    replay.write_text(json.dumps(dict(json.loads(replay.read_bytes()), attributions_sha256=p.file_hash(changes))))
+    if case in ('duplicate byte', 'wrong config'):
+        with pytest.raises(ValueError, match='unexplained graph relabel'):
+            p.profile(tmp_path, lane)
+    else:
+        category = 'same_line_gain_definition' if case == 'moved collapse' else 'same_line_relabel'
+        assert p.profile(tmp_path, lane)['edges'][category] == 1
+
+
 @pytest.mark.parametrize('refused_shape,observed', [
     (None, 'later declarator'), ('masked-first-declarator', 'masked first declarator'),
     ('r5-lambda-for-update', 'nested body'), ('r5-lambda-for-update', 'later declarator')])
@@ -307,7 +359,14 @@ def test_s5_profile_reconciles_all_four_outputs(tmp_path,monkeypatch,refused_sha
         with pytest.raises(ValueError,match='profile shape'):
             p.profile(tmp_path,lane)
         return
+    stderr = tmp_path/'captures'/lane/lane/'candidate.stderr'
+    event = dict(path=file, start=22, end=23, name='u', macro='SIZE')
+    # The whole-repository navigation build can also trace a file outside the lane.
+    events = [event, event, dict(event, path='foreign/file.c')]
+    stderr.write_text(f'#S5-MACRO-CENSUS {lane}\n' + ''.join(
+        '#S5-MACRO-SHAPE '+json.dumps(row)+'\n' for row in events))
     report = p.profile(tmp_path,lane)
+    assert report['macro_shape_count'] == 1
     assert (report['distinct_sites'],report['owner_contributions']) == (1,2)
     assert report['certified_sites'] == int(refused_shape is None)
     assert report['added_by_shape'] == ({} if refused_shape else {observed:2})

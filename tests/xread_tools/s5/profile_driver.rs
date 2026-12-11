@@ -66,6 +66,9 @@ fn s5_profile(
     ) {
         return;
     }
+    if std::env::var_os("PRISM_XREAD_PHASE_TRACE").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        eprintln!("#S5-MACRO-CENSUS {lane}");
+    }
     let dfg = &index.cpg().dfg;
     let mut dest = std::io::BufWriter::new(fs::File::create(out.join("s5-profile.jsonl")).unwrap());
     let mut defs = dfg.defs().peekable();

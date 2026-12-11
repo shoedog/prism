@@ -1,72 +1,68 @@
-# Handoff — #818 S5 CPython profile restart
+# Handoff — #818 S5 review round 1 fold
 
-**Written:** 2026-12-10 · **By:** Codex · **Provider:** codex
+**Written** 2026-12-10 · Codex
 
-**Workspace:** `~/code/prism-818-s5` · `fix/818-x-read-s5` · **Measured state:** `[MEASURED]` HEAD `7c5ee203b87b5a157b3ead743a18b5316cffa3ff`, dirty, from `git rev-parse HEAD` and `git status --short --branch`.
+**Workspace** `~/code/prism-818-s5` · `fix/818-x-read-s5` · `bbb888b338b422caa3b23603515fb45a3b13cf39` plus uncommitted fold
 
-**Predecessor:** attempt-03 offline enumeration, followed by controller approval in `~/prism-evidence/x-read-818/s5-plan/PROFILE-INSTALL-BRIEF.md`.
+**Predecessor** `~/prism-evidence/x-read-818/s5-reviews/r1/FOLD-BRIEF.md`
 
 **Truth ordering:** measured live state > explicit owner/contract authority within its scope > this handoff for current operational state > earlier handoffs and non-authoritative summaries.
 
-**Provenance:** this installation reran the strict CPython profile before and after the change and exercised the regression cases. The eight-lane enumeration and single-file sensitivity results come from [UNEXPLAINED.md](UNEXPLAINED.md).
+**Provenance:** Written by the fold implementer. The verification receipt identifies the freshly executed checks, archived observations and controller-only gates.
 
 ## 0. Gating facts — settle these before starting anything below
 
-- **Lane ownership** · RESOLVED. `[INHERITED]` The installation brief assigns the campaign restart to the controller.
-- **Custody exposure** · OPEN. `[MEASURED]` The changes are uncommitted. The original attempt and its inputs are in `/private/tmp/xread-s5/attempt-03/`. The decision-33 source snapshot is `/private/tmp/xread-d33.OxVSPthc/d33-worktree.tar.gz`, with `d33-inputs.sha256` and `d33-archive.sha256` alongside it. Scratch is subject to purge.
-- **In flight** · OPEN. `[INHERITED]` All 13 L3 lanes passed. `[MEASURED]` The strict offline CPython profile reconciled 28 removals and 131 additions. The official CPython receipt and later stages belong to the controller. [Verification receipt](VERIFICATION.md)
-- **Authorization granted** · “The controller resumes with `bash tests/xread_tools/s5/campaign.sh attempt-03 'profile cpython'`.”
+- **Lane ownership · RESOLVED.** [INHERITED] The fold brief assigns attempt-04 and the single deferred macro issue to the controller.
+- **Custody exposure · OPEN.** [MEASURED] The fold is uncommitted. The source snapshot and its checksum are in `/private/tmp/xread-s5-r1.IaHM8Sau/`. Scratch is subject to purge.
+- **In flight · RESOLVED.** [MEASURED] The eight local collector invocations finished with empty unexplained files. The final affected Python selection passed 265 tests.
+- **Authorization granted.** “Then the controller runs a fresh campaign `attempt-04`.”
 
 ## 1. Resume order
 
-1. From `~/code/prism-818-s5`, run `bash tests/xread_tools/s5/campaign.sh attempt-03 'profile cpython'`.
-2. Check the CPython receipt for 22 witnessed loop kills, 6 direct kill relabels and 103 new edges from gains. The campaign proceeds to `wrong-designs`, `python` and `tier`.
+1. From `~/code/prism-818-s5`, run the isolated `bbb888b33` RED overlay commands in the fold report. Check the named failures independently of the original pre-S5 campaign RED. [Controller commands](../S5-REPORT.md#controller-commands-for-the-fold)
+2. File the deferred macro-shape issue and substitute its number for `#S5-MACRO-SHAPE` consistently in implementation, readers, tests and documentation.
+3. Run `bash tests/xread_tools/s5/campaign.sh attempt-04`. Its `macro-counts` stage reports the eight lane counts and their sum. Run `S5_ATTEMPT=attempt-04 bash tests/xread_tools/s5/controller.sh tier-quick` before review.
 
-**STOP conditions:** Any unmatched or missing owner, stale authority, unexpected certified row at an allowed gain, shape disagreement, unreconciled edge or failed subsequent gate. Preserve the stage output.
+**STOP conditions:** Any unexplained pair, a missing measurement in the fresh macro summary, a changed frozen obligation, unexpected native RED members or a failing candidate gate. Preserve the failing inputs and stage log.
 
 ## 2. State ledger
 
 | Item | State | Evidence |
 |---|---|---|
-| Original attempt through transition | Done | `[INHERITED]` D33 brief and archived stage logs |
-| Allowance and tooling | Done | `[INHERITED]` [Allowance](../s5_c_frame_allowance.v1.json) and [decision-33 verification](VERIFICATION.md) |
-| Historical decision-33 ledger check | Done | `[INHERITED]` `/private/tmp/xread-d33.OxVSPthc/ledger.log` and `offline-summary.json` |
-| Offline profile enumeration | Done | `[INHERITED]` [Population, attribution and checks](UNEXPLAINED.md) |
-| Witness installation and strict offline CPython profile | Done | `[MEASURED]` [Verification and regression results](VERIFICATION.md) |
-| Official CPython profile and later gates | Next | `[INHERITED]` Controller restart in the installation brief |
+| Seven assigned fold items and four disclosures | Done | [Fold report](../S5-REPORT.md#review-round-1-fold) |
+| Matched Python control and candidate | Done | [Verification](VERIFICATION.md#review-round-1-fold) |
+| Eight archived lane profiles | Done | [Collected outputs](/private/tmp/xread-s5-r1.IaHM8Sau/final-replay) |
+| Native candidate, fresh profiles and macro corpus measurement | Next | Controller attempt-04 |
+| Product treatment of non-call macro shapes | Parked | One controller issue, trace-only in this fold |
 
 ## 3. Corrections to standing documents and memory
 
-The Guava restart and enumeration proposal are historical. The implementation report records the installed CPython rule and the controller restart.
+The attempt-03 CPython restart is historical. The report and verification now point to the round-1 fold and fresh attempt-04. The Java parenthesized witness is absent. Archive inputs and the pre-S5 control remain available at their pinned revisions.
 
 ## 4. Open work
 
-| Work | State | Owner and next action |
-|---|---|---|
-| Official CPython profile and remaining campaign stages | Next | Controller runs the command in §1 |
-| Python process-sampling tests and merge gate | Pending | Controller runs the host Python stage and the full workspace suite before merge |
+The controller owns fold-base native RED, candidate native verification, issue filing, both Tier-A modes and fresh campaign measurements. The full workspace suite is pending before merge to main.
 
 ## 5. Invariants and traps — do not do these
 
-- Stream the aggregate ledger. It is 2.1 GB.
-- Preserve the rejected strict certificate, frozen frame, lock and original proof index. The controller publishes the new index and proofs alongside all lane receipts under `evidence/`.
-- Keep both owner rows per site and their original `invalid-oracle` disposition. The R5 label records an executing update inside a deferred lambda under a declaration initializer.
+- The fresh fold base and the original pre-S5 campaign control have different RED populations. Use separate source and target directories.
+- Attempt-03 has no macro census trace marker. Its macro count is unknown. An enabled fresh capture can establish zero.
+- Keep the historical run directory intact. Collect mode publishes to a new diagnostic path.
+- The closed fold adds 72 weighted product lines. The initial S5 budget was 300 and the updated total growth is 371.5. [File sizes](VERIFICATION.md#review-round-1-fold)
 
 ## 6. Identifiers
 
 | Item | Value |
 |---|---|
-| Held sample | `77963f7f9818eca31696a0808a65516cca0e8b40e33cdf6f2e4c5d210462c166` |
-| Versioned allowance SHA-256 | `3fc28969dacb66a5e6ec536c59afcaa4b17b5d6bbcd336078a7bc6dfe2102c2b` |
-| Issued contract | `decision-33` |
-| Local receipt root | `/private/tmp/xread-d33.OxVSPthc/` |
-| Profile-fix snapshot | `/private/tmp/xread-s5-profile-fix.i1VzYjGI/profile-fix.tar.gz` |
-| Enumeration receipts and snapshot | `/private/tmp/xread-s5-enum.0XDmXQYQ/` · `enumeration.tar.gz` |
-| Loop-kill witness SHA-256 | `48bf9192d021315f038705104dc7514fe495878ef4b3ad6efdf33117f23e8a6d` |
-| Installation receipts and snapshot | `/private/tmp/xread-s5-install.VRihrqvN/` · `profile-install.tar.gz` |
+| Original pre-S5 control | `7c5ee203b87b5a157b3ead743a18b5316cffa3ff` |
+| Fold base | `bbb888b338b422caa3b23603515fb45a3b13cf39` |
+| Attempt-03 input | `/private/tmp/xread-s5/attempt-03` |
+| Local receipts and snapshot | `/private/tmp/xread-s5-r1.IaHM8Sau/` |
+| Frozen Guava witness SHA-256 | `65345bffac7c947a15d9dfeab76cb5b47e756da3c478b93ba4a43df811e30b03` |
+| Fresh campaign | `attempt-04` |
 
 ## 7. Refutation verdict and owner questions
 
-**§2c verdict:** SURVIVED · claim “the strict profile admits all 22 archived pairs and rejects the specified mutations” · SELF-PASS (NOT INDEPENDENT) · TEST-BACKED · [replay and regression receipt](VERIFICATION.md).
+**§2c verdict:** SURVIVED · the folded Python checks reject the specified additive edges and fabricated relabels while reproducing all eight archived profiles · SELF-PASS (NOT INDEPENDENT) · TEST-BACKED. [Receipt](VERIFICATION.md#review-round-1-fold)
 
 **Questions the owner owes an answer to:** None.

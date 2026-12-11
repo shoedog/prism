@@ -44,7 +44,7 @@ def test_amendment_binds_frozen_source_annotation_and_decision_bytes():
 @pytest.mark.parametrize("side", ["historical", "bound", "parameter"])
 @pytest.mark.parametrize("fault", [None, "missing", "confidence", "doubt", "kill_line",
                                    "from.file", "to.file", "from.start_byte", "from.end_byte",
-                                   "to.start_byte", "to.end_byte", "duplicate"])
+                                   "to.start_byte", "to.end_byte", "duplicate", "extra"])
 def test_t064_exact_endpoints_and_killer(side, fault):
     record = entry()
     row, = check_rows([PIN], {"T064": record}, published=True)
@@ -62,6 +62,12 @@ def test_t064_exact_endpoints_and_killer(side, fault):
         edges.remove(selected)
     elif fault == "duplicate":
         edges.append(deepcopy(selected))
+    elif fault == "extra":
+        extra = deepcopy(bound if side == "historical" else selected)
+        if side != "historical":
+            extra["to"]["start_byte"] += 1
+            extra["to"]["end_byte"] += 1
+        edges.append(extra)
     elif fault == "doubt":
         selected["doubt"] = "sameline"
     elif fault == "kill_line":

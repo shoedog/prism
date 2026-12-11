@@ -114,6 +114,34 @@ fn generic(
     }
 }
 
+fn unevaluated_builtin(name: &str) -> bool {
+    matches!(
+        name,
+        "__builtin_constant_p"
+            | "__builtin_object_size"
+            | "__builtin_classify_type"
+            | "__builtin_types_compatible_p"
+            | "__builtin_assume"
+    )
+}
+
+// S4 lookup can decline authority. These calls then retain their existing spans,
+// but cannot authorize a new write. choose_expr can still prove a selected arm.
+fn builtin_gain_host(file: &ParsedFile, node: Node<'_>) -> bool {
+    node.kind() == "call_expression"
+        && node
+            .child_by_field_name("function")
+            .and_then(boundaries::callee_name)
+            .is_some_and(|callee| {
+                let name = file.node_text(&callee);
+                unevaluated_builtin(name)
+                    || matches!(
+                        name,
+                        "__builtin_dynamic_object_size" | "__builtin_choose_expr"
+                    )
+            })
+}
+
 fn call(
     request: &Request<'_, '_>,
     node: Node<'_>,
@@ -140,11 +168,7 @@ fn call(
         {
             Some(Region::Never)
         }
-        "__builtin_constant_p"
-        | "__builtin_object_size"
-        | "__builtin_classify_type"
-        | "__builtin_types_compatible_p"
-        | "__builtin_assume" => (*builtins
+        name_text if unevaluated_builtin(name_text) => (*builtins
             .entry(spelling.to_owned())
             .or_insert_with(|| boundaries::builtin(request, name)))
         .then_some(Region::Never),
@@ -398,6 +422,7 @@ fn assess(
             while let Some(parent) = body.parent() {
                 if let Some(ok) = eligible.as_deref_mut() {
                     *ok &= !cpp::deferred(request, parent)
+                        && !builtin_gain_host(request.file, parent)
                         && !pinned_operand(request, parent, body, None);
                 }
                 if pinned_operand(request, parent, body, None) {
@@ -476,7 +501,9 @@ fn assess(
             // Failed builtin/type authority can preserve an old span, but it
             // cannot establish a new write. A selected generic/choose arm can.
             if syntax.is_none() && !operand {
-                *ok &= !cpp::deferred(request, n) && n.kind() != "macro_type_specifier";
+                *ok &= !cpp::deferred(request, n)
+                    && !builtin_gain_host(request.file, n)
+                    && n.kind() != "macro_type_specifier";
             }
         }
         match syntax {

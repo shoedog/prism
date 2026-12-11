@@ -6,6 +6,8 @@ from pathlib import Path
 
 PLAN_SHA256 = '25cf28b5bcee33e4a06a973d9be246ef7f4b9861bcd2c2f466a201d598f7e379'
 HASHES = {
+    # S5 round 1 binds both Guava use-line collapses and their three gains.
+    'use_line_witnesses.v1.json': '65345bffac7c947a15d9dfeab76cb5b47e756da3c478b93ba4a43df811e30b03',
     # S5 profile installation binds the 22 CPython loop-kill witnesses in s5/UNEXPLAINED.md.
     'loop_kill_witnesses.v1.json': '48bf9192d021315f038705104dc7514fe495878ef4b3ad6efdf33117f23e8a6d',
     # Decision 33 binds 18 C-family source occurrences and both owners of each.

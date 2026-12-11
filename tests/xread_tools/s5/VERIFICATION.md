@@ -3,6 +3,83 @@
 Scope: slice
 Full suite: pending before merge to main
 
+## Review round 1 fold
+
+**Checkout and custody.** `git rev-parse HEAD` returned `bbb888b338b422caa3b23603515fb45a3b13cf39` on `fix/818-x-read-s5`. The starting worktree was clean. Final source snapshot and SHA-256 are `/private/tmp/xread-s5-r1.IaHM8Sau/fold.tar.gz` and `fold.sha256`. The snapshot includes every modified and untracked deliverable. The controller owns Git writes and attempt-04.
+
+**Test-first control.** With the checkout’s Python production modules still at the fold base, the first two regression runs returned 10 failed / 37 passed and 11 failed / 2 passed. After adding the origin-line and measurement controls, a clean archive of the fold base received only the three Python test modules and the proposed Guava witness data. The matched 71-case selection returned **26 failed / 45 passed** there and **71 passed** on the final modules. The base failures include false graph admissions, the old manifest state, an unpinned witness digest and missing diagnostic output. A missing output field or CLI mode establishes only the absence of that interface. Logs are `python-red.txt`, `guava-red.txt`, `final-red.txt` and `final-green.txt` in the receipt directory. The final nine-module selection returned **265 passed, 0 skipped** in `close.txt`. Selections overlap.
+
+| Hypothesis and discriminating observation | Result |
+|---|---|
+| If Java grouping bypasses J-07 at the new gain, the alias and target should originate at the same identifier bytes. A mere local update would show only the binding. | Cold archived DFG queries showed `u` and `o` at all four grouped operands on the fold base. Neither appeared there on pre-S5. The new DFG test inspects all definitions at those bytes. |
+| If include-triggered lookup refusal loses the non-evaluating host, the same builtin should differ with the include, while an ordinary call should gain on both inputs. A blanket include refusal would suppress the ordinary call. | Object size, classify type and assume gained only with the include. Dynamic object size gained even in clean input. `g(p++)` gained in both cases. The S4 name inventory has seven `__builtin_*` spellings. Both eligibility paths now share the builtin host check for unresolved calls. |
+| If the initialized declarator blocks binding discovery, the same typeof bound should lose its def only when the binding is initialized. If pointer-to-VLA proof always failed, even the uninitialized control would lose it. | A visible def appeared for the uninitialized typeof declaration only. Both initialized alternatives lacked that def. The two sizeof controls distinguished pointer-to-array from array-of-pointers. |
+| If the old profile tested gain-line coincidence, it would accept one gain or wrong owner metadata. Genuine collapse should survive the exact joins and the two-definition threshold. | The base accepted the S027, duplicate-byte, wrong-configuration and fabricated killer examples. All eight archived lane profiles then reproduced under the folded checks. The Redis case has starts 1639 and 1662 on line 48. The two Guava files each have starts 35347, 35375 and 35402 on line 1016. |
+| If T064 filtered bytes before checking cardinality, an extra nearby edge could pass alongside the required edge, even though replacing that edge would fail. | The old verifier accepted all three additive variants. The new verifier rejected them. A direct archived check also accepted each of the four real captures. A preliminary standalone invocation requested unrelated decision-19 rows and stopped before verification. Only the corrected T064-only invocation supplies this result. |
+| If the template stop is exercised, the later operand must have a clean template-argument ancestor. A legacy first-declarator contribution can produce a DFG edge without any S5 gain. | The cached C++ grammar parsed both forms with an intact `template_argument_list`. The cold first-declarator DFG had the edge on both old binaries. The regression checks the S5 contribution separately, and pins the later tree. |
+| If the macro diagnostic is new, the old native binary should emit no macro events for the three named shapes with tracing enabled. A disabled trace alone cannot establish this. | The enabled cold probe saw an empty set on the fold-base binary. The fresh candidate must emit all three exact sites, preserve the #1057 controls and produce equal trace-on/off DFG bytes. |
+
+The 23 cold source probes used the archived `base-target` (pre-S5) and `candidate-target` (fold-base product) binaries with `PRISM_EDGES_BYTES=1` and `nav --no-cache dfg-stats --edges`. All 12 archived `src/*.rs` entries, including subdirectories, matched the fold-base Git blobs. These are edge-visible observations from archived binaries. Candidate compilation and the new Rust tests remain controller work. [Probe script](/private/tmp/xread-s5-r1.IaHM8Sau/dfg-base.py) · [Output](/private/tmp/xread-s5-r1.IaHM8Sau/dfg-base.txt)
+
+**Executed commands.** Both checkouts used the same `python3` and distinct pytest temporary directories. These commands are from the fold worktree in zsh. The three tests copied onto the control are `test_s5.py`, `test_s5_decision32.py` and `test_s5_use_line.py`. The witness file was copied as test data. Its digest was absent from the base production lock registry.
+
+```bash
+r=/private/tmp/xread-s5-r1.IaHM8Sau
+t=tests/xread_tools
+export PYTHONDONTWRITEBYTECODE=1
+focus=("$t"/{test_s5.py::test_s5_spurious_relabels,test_s5.py::test_s5_manifests_cover_the_amended_dispatch,test_s5.py::test_s5_profile_reconciles_all_four_outputs,test_s5.py::test_s5_recorded_origin_collapse,test_s5.py::test_macro_counts_distinguish_empty_from_archived_capture,test_s5.py::test_s5_campaign_macro_counts,test_s5_decision32.py::test_t064_exact_endpoints_and_killer,test_s5_use_line.py})
+(cd "$r/control" && python3 -m pytest -q --tb=line -p no:cacheprovider --basetemp="$r/final-red" "${focus[@]}")
+python3 -m pytest -q --tb=line -p no:cacheprovider --basetemp="$r/final-green" "${focus[@]}"
+source /private/tmp/xread-s5-enum.0XDmXQYQ/env.sh
+export XREAD_SPAN_PROBE=/tmp/xread-labeller/span_probe
+export XREAD_S3B_PROFILE_DRIVER="$R/candidate-driver/xread_corpus_driver"
+python3 -m pytest -q -rs --tb=short -p no:cacheprovider --basetemp="$r/close" "$t"/{test_s5,test_s5_loop_kill,test_s5_use_line,test_s5_decision32,test_s5_decision33,test_verify_rows,test_s0b_fold,test_s4a_decision28,test_s4b_decision28}.py
+python3 "$r/dfg-base.py"
+python3 "$t/s5/phase_probe.py" --prism "$R/candidate-target/release/prism"
+rustfmt --edition 2021 --config skip_children=true --check src/ast/def_sites/{evaluation,updates,updates_tests,values}.rs "$t/s5/profile_driver.rs"
+bash -n "$t/s5/controller.sh" && bash -n "$t/s5/campaign.sh"
+git diff --check
+```
+
+**Archived collection.** The environment file binds attempt-03’s reader index and strict proofs. The final collector ran on all eight original lanes and wrote new diagnostic files outside the campaign directory. Each JSONL had zero bytes. After removing the new `macro_shape_count` field, the full parsed output of each lane equalled its archived profile. All eight new fields were `null`. A fresh, enabled capture supplies the per-lane marker that allows a numeric zero. The campaign aggregates one count per distinct lane/file/byte interval/spelling. Whole-repository navigation can also trace files outside a lane. The profile joins trace sites to that lane’s gain inventory. The synthetic foreign-file regression failed three cases before this join and passed afterward. [Lane totals](../S5-REPORT.md#review-round-1-fold)
+
+```bash
+source /private/tmp/xread-s5-enum.0XDmXQYQ/env.sh
+r=/private/tmp/xread-s5-r1.IaHM8Sau
+# final-replay was a fresh directory. Use a new output directory for another run.
+for lane in guava redis cpython leveldb leveldb_hpp_only googletest vitess_java cockroach_java; do
+  python3 tests/xread_tools/s5_profile.py "$R" "$lane" --collect-unexplained "$r/final-replay/$lane.jsonl" > "$r/final-replay/$lane.json"
+done
+```
+
+**Weighted file sizes.** `scripts/file_size.py` measured all changed code, fixtures and manifests. The same `weigh` function measured fold-base Git blobs. The product delta is +72 for the named A1/A2/A3/A5 changes, bringing S5 to +371.5 relative to its pre-S5 base. The original dispatch budget was 300. The report records the increase for the controller.
+
+| File | Fold base | Candidate |
+|---|---:|---:|
+| `src/ast/def_sites/evaluation.rs` | 573 | 597 |
+| `src/ast/def_sites/updates.rs` | 178.5 | 223.5 |
+| `src/ast/def_sites/updates_tests.rs` | 521.5 | 589.5 |
+| `src/ast/def_sites/values.rs` | 135.5 | 138.5 |
+| `tests/xread_tools/s0b_locks.py` | 60 | 62 |
+| `tests/xread_tools/s5/Paren.java` | 6 | 6 |
+| `tests/xread_tools/s5/campaign.sh` | 73 | 73 |
+| `tests/xread_tools/s5/check_witnesses.py` | 118 | 118 |
+| `tests/xread_tools/s5/controller.sh` | 220 | 221 |
+| `tests/xread_tools/s5/grammar.json` | 10 | 10 |
+| `tests/xread_tools/s5/loop_kill.py` | 82 | 85 |
+| `tests/xread_tools/s5/phase_probe.py` | 41 | 62 |
+| `tests/xread_tools/s5/profile_driver.rs` | 137.5 | 140.5 |
+| `tests/xread_tools/s5/same_line.py` | 0 | 43 |
+| `tests/xread_tools/s5/use_line_witnesses.v1.json` | 0 | 166 |
+| `tests/xread_tools/s5/witness-owners.json` | 123 | 123 |
+| `tests/xread_tools/s5_profile.py` | 300 | 331 |
+| `tests/xread_tools/test_s5.py` | 364 | 417 |
+| `tests/xread_tools/test_s5_decision32.py` | 88 | 94 |
+| `tests/xread_tools/test_s5_use_line.py` | 0 | 69 |
+| `tests/xread_tools/verify_rows.py` | 206 | 215 |
+
+**Controller exclusions.** The fold brief assigns Cargo, memguard builds and fresh attempt-04 to the host. This receipt covers the affected Python selection, archived inputs, Rust formatting and shell syntax. Fold-base and candidate Cargo tests, the broader Rust targets, the host Python gate, Tier-A matrix and quick, fresh L2/L3, and the corpus macro count remain pending. The full workspace suite remains pending before merge to main. [Exact controller commands and expected RED sets](../S5-REPORT.md#controller-commands-for-the-fold)
+
 ## CPython loop-kill witness installation, 2026-12-10
 
 The pre-change strict profile on the archived attempt reached `binary_reader_replay` and rejected the pair from line 1155 to 1139. This distinguishes an unexplained relabel from an earlier reader or certificate failure. On the same dirty checkout and interpreter, the initial regression selection returned **4 failed, 13 passed**. The three positive cases failed at reconciliation. The fourth failure demonstrated that the witness digest had yet to be registered. The pre-change profiler is preserved in the receipt directory as `base-s5_profile.py`.

@@ -209,6 +209,7 @@ certify)
     ;;
 l2) run python3 "$T/run_layers.py" l2 --lock-sha256 "$(cat "$R/lock.sha256")" --product-slice S5 --observations "$R/replays" --evidence "$R/evidence" --out "${2:-$R/l2}" ;;
 profile) run python3 "$T/s5_profile.py" "$R" "${2:?supply one of the eight target lanes}" ;;
+macro-counts) run python3 "$T/s5_profile.py" "$R" macro-counts ;;
 wrong-designs) run python3 "$T/wrong_designs.py" --matrix "$T/wrong_designs.json" --arm-driver "$AD" --out "$R/wrong-designs.json" ;;
 python) run env TMPDIR=/tmp PYTHONDONTWRITEBYTECODE=1 XREAD_S3B_PROFILE_DRIVER="$CD" XREAD_TRUTH_JAVA="$XREAD_TRUTH_JAVA" XREAD_SPAN_PROBE="$XREAD_SPAN_PROBE" python3 -m pytest -q --tb=short tests/xread_tools tests/fixtures/dfg_xread --basetemp="$R/pytest" -o cache_dir="$R/pytest-cache" ;;
 tier|tier-quick)

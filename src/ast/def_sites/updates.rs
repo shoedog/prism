@@ -8,7 +8,7 @@ fn operand(node: Node<'_>, java: bool) -> Option<Node<'_>> {
     } else {
         node.child_by_field_name("argument")?
     };
-    while arg.kind() == "parenthesized_expression" {
+    while !java && arg.kind() == "parenthesized_expression" {
         let mut cursor = arg.walk();
         let mut children = arg.named_children(&mut cursor).filter(|n| !n.is_extra());
         arg = children.next()?;
@@ -57,12 +57,19 @@ fn carrier(request: &Request<'_, '_>, update: Node<'_>, spelling_end: usize) -> 
                 else {
                     return false;
                 };
-                if field("value")
-                    || (field("type")
-                        && child.kind() == "macro_type_specifier"
-                        && block_declaration(decl))
-                {
+                if field("value") {
                     node.child_by_field_name("declarator")
+                } else if field("type")
+                    && child.kind() == "macro_type_specifier"
+                    && block_declaration(decl)
+                {
+                    node.child_by_field_name("declarator").and_then(|d| {
+                        if d.kind() == "init_declarator" && lang == Language::C {
+                            d.child_by_field_name("declarator")
+                        } else {
+                            Some(d)
+                        }
+                    })
                 } else if let Some(array) = bound {
                     let spine = std::iter::successors(Some(child), |n| cpp::declarator_child(*n));
                     (block_declaration(decl)
@@ -107,6 +114,43 @@ fn carrier(request: &Request<'_, '_>, update: Node<'_>, spelling_end: usize) -> 
             });
     }
     false
+}
+
+// Diagnostic only. Q4 already sees call callees, including wrapped and qualified names.
+// Other identifiers in the same carrier can expand outside the update's ancestor chain.
+fn trace_macro_shape(request: &Request<'_, '_>, id: Node<'_>) {
+    if request.census.is_empty()
+        || std::env::var_os("PRISM_XREAD_PHASE_TRACE").as_deref() != Some(std::ffi::OsStr::new("1"))
+    {
+        return;
+    }
+    let Some(decl) =
+        std::iter::successors(id.parent(), |n| n.parent()).find(|n| n.kind() == "declaration")
+    else {
+        return;
+    };
+    let mut pending = vec![decl];
+    let mut callees = BTreeSet::new();
+    while let Some(n) = pending.pop() {
+        if let Some(name) = values::macro_callee(request, n) {
+            callees.insert(name.id());
+        }
+        if n.child_count() == 0
+            && (n.kind() == "identifier" || n.kind().ends_with("_identifier"))
+            && !callees.contains(&n.id())
+            && request.census.get(request.file.node_text(&n)).is_some()
+        {
+            eprintln!(
+                "#S5-MACRO-SHAPE {}",
+                serde_json::json!({
+                    "path": request.file.path, "start": id.start_byte(), "end": id.end_byte(),
+                    "name": request.file.node_text(&id), "macro": request.file.node_text(&n)
+                })
+            );
+            return;
+        }
+        pending.extend(n.named_children(&mut n.walk()));
+    }
 }
 
 pub(super) fn collect(
@@ -155,8 +199,11 @@ pub(super) fn collect(
         let Some(span) = request.missing_binding(id, &spans[..original]) else {
             continue;
         };
-        if !java && !evaluation::evaluated(request, &span, &mut builtins) {
-            continue;
+        if !java {
+            if !evaluation::evaluated(request, &span, &mut builtins) {
+                continue;
+            }
+            trace_macro_shape(request, id);
         }
         if observe {
             let emitter = match dispatch {

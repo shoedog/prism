@@ -163,6 +163,8 @@ fn xread_s5_evaluated_bounds_define() {
     check(C, "void f(int o){int a=0,b=sizeof(int (*)[o++]);}");
     check(C, "void f(int o){int a=0,b=sizeof(int *[@o++]);}");
     check(C, "void f(int o){__typeof__(int (*)[@o++]) p;}");
+    check(C, "void f(int o){__typeof__(int (*)[@o++]) p = 0;}");
+    check(C, "void f(int o){__typeof__(int (*)[@o++]) p = 0, q = 0;}");
     check(
         Cpp,
         "int f(int o){int v[@o++]; int *q=nullptr,*p=new int[@o++]; const int a=0,b=@o++;}",
@@ -242,6 +244,17 @@ fn xread_s5_evaluation_gate() {
     check(C,"int f(int o,int n,int (*vp)[n]){int a=0,b=sizeof(o++),c=sizeof(*vp++),d=_Generic(o++,int:1,default:0);int e=sizeof(o++);int g=sizeof(*vp++);}");
     check(Cpp,"struct P{virtual ~P();};void f(int o,P *pb){int a=0,b=sizeof(o++),c=noexcept(o++);auto *p=&typeid(o++),*q=&typeid(*pb++);auto *t=&typeid(*pb++);int d=sizeof([](){int v=0,w=o++;});}");
     check(C,"int f(int o){int a=0,b=sizeof(int (*)[o++]),c=_Alignof(int[o++]),d=sizeof(sizeof(int[o++]));}");
+    check(
+        C,
+        "int f(int k,int o){int a=0,b=_Generic(k,int:1,default:o++);}",
+    );
+    check(C, "int f(int o){int a=0,b=_Generic(1,int:@o++,default:1);}");
+    check(C, "int f(int o){int a=0,b=_Generic(1,int:1,default:o++);}");
+    check(Cpp, "void h(int o){int b=f<(o++>0)>();}");
+    let later = "void h(int o){int a=0,b=f<(o++>0)>();}";
+    let parsed = parse(Cpp, later);
+    assert!(!at(&parsed, "o++", "template_argument_list").has_error());
+    check(Cpp, later);
 }
 
 #[test]
@@ -252,6 +265,63 @@ fn xread_s5_macro_invocations_gain_nothing() {
 #[test]
 fn xread_s5_unknown_callee_argument_defines() {
     check(C, "int g(int);int f(int o){int a=0,b=g(@o++);}");
+}
+
+#[test]
+fn xread_s5_builtin_gain_refusals() {
+    for header in ["", "#include <stddef.h>\n"] {
+        for lang in [C, Cpp] {
+            for expr in [
+                "__builtin_object_size(p++,0)",
+                "__builtin_dynamic_object_size(p++,0)",
+                "__builtin_classify_type(p++)",
+                "(__builtin_assume(p++ != 0),1)",
+                "__builtin_constant_p(p++)",
+                "(__builtin_object_size)(p++,0)",
+            ] {
+                check(
+                    lang,
+                    &format!("{header}int f(char *p){{int a=0,b={expr};return b;}}"),
+                );
+            }
+            check(
+                lang,
+                &format!("{header}int g(char *);int f(char *p){{int a=0,b=g(@p++);}}"),
+            );
+        }
+        check(
+            Cpp,
+            &format!("{header}int f(char *p){{int a=0,b=(::__builtin_object_size)(p++,0);}}"),
+        );
+        check(Cpp, &format!("{header}int f(char *p){{int a=0,b=__builtin_object_size([&](){{return p++;}}(),0);}}"));
+        check(C, &format!("{header}int f(char *p){{int a=0,b=__builtin_types_compatible_p(__typeof__(p++), char *);}}"));
+    }
+}
+
+#[test]
+fn xread_s5_parenthesized_java_alias() {
+    for expr in ["(u)++", "((u))++", "++(u)", "arr[(u)++]"] {
+        let src = format!("class T{{int f(int o,int[] arr){{\nint u = o;\nint a = 0, b = {expr};\nreturn o;\n}}}}");
+        let byte = src.find(expr).unwrap() + expr.find('u').unwrap();
+        let graph = DataFlowGraph::build(&BTreeMap::from([(
+            filename(Java).into(),
+            parse(Java, &src),
+        )]));
+        let defs: Vec<_> = graph
+            .defs()
+            .flat_map(|(_, locs)| locs.iter())
+            .filter(|d| d.start_byte == byte && d.end_byte == byte + 1)
+            .map(|d| d.var_name())
+            .collect();
+        assert!(
+            !defs.contains(&"u") && !defs.contains(&"o"),
+            "{expr}: {defs:?}"
+        );
+        check(Java, &src);
+    }
+    for lang in [C, Cpp] {
+        check(lang, "int f(int u){int a=0,b=((@u))++;}");
+    }
 }
 
 #[test]

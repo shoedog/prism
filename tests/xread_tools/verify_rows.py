@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from fixture_root import fixture_root
@@ -81,19 +81,31 @@ def verify(row, edges, source, main):
             if not check_set(matches(edges, row, read['line']), label, row['kill_line']): errors.append(f"read guard at line {read['line']}")
     if row.get('id') == 'T064' and row.get('tag') == 'EFFECT':
         control = row['historical_control']
-        def endpoint(bounds, line, label, kill):
-            filename = row['case'] + '.' + EXT[row['lang']]
-            candidates = matches(edges, row | {'def': {'line': line, 'start_byte': bounds['from'][0]}}, row['use_line'])
-            hits = [e for e in candidates if all(e[side].get('file') == filename and
-                    [e[side].get('start_byte'), e[side].get('end_byte')] == span for side, span in bounds.items())]
-            return (len(hits) == 1 and label_matches(hits[0], label, kill)
-                    and hits[0].get('kill_line') == kill
-                    and hits[0].get('confidence') == ('exact' if label == 'exact' else 'nameonly'))
-        if not endpoint(control['endpoint_bytes'], control['def_line'], control['main'] if main else control['after'],
-                        None if main else control['kill_line']):
-            errors.append('decision 32 parameter edge mismatch')
-        if not main and not endpoint(row['endpoint_bytes'], row['def']['line'], row['expect_provisional'], row['kill_line']):
-            errors.append('decision 32 bound edge mismatch')
+        # This single-source fixture identifies t064 by its source lines.
+        # Select the entire population before testing bytes, labels or multiplicity.
+        filename = row['case'] + '.' + EXT[row['lang']]
+        origin_lines = (control['def_line'], row['def']['line'])
+        def geometry(node):
+            return (node.get('file'), node['line'], node.get('start_byte'), node.get('end_byte'))
+
+        population = Counter((geometry(e['from']), geometry(e['to']), e.get('confidence'),
+                              e.get('doubt'), e.get('kill_line')) for e in edges
+                             if e['from']['line'] in origin_lines
+                             and e['to']['line'] == row['use_line'] and e['to'].get('access') == 'use'
+                             and all(e[s]['path'] == {'base': row['path'], 'fields': []} for s in ('from', 'to')))
+
+        def expected_edge(bounds, line, label, kill):
+            return ((filename, line, *bounds['from']), (filename, row['use_line'], *bounds['to']),
+                    'exact' if label == 'exact' else 'nameonly', None if label == 'exact' else label, kill)
+
+        expected = Counter([expected_edge(control['endpoint_bytes'], control['def_line'],
+                                          control['main'] if main else control['after'],
+                                          None if main else control['kill_line'])])
+        if not main:
+            expected[expected_edge(row['endpoint_bytes'], row['def']['line'],
+                                   row['expect_provisional'], row['kill_line'])] += 1
+        if population != expected:
+            errors.append(f'decision 32 edge population: missing {expected-population}, extra {population-expected}')
         return errors
     target = matches(edges, row, row['use_line'])
     endpoint_row = row

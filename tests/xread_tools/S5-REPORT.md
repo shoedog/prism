@@ -1,10 +1,65 @@
 # S5 implementation report
 
-**The S5 candidate implements declaration-contained updates and decision 32 on base `7c5ee203b87b5a157b3ead743a18b5316cffa3ff`.** The worktree contains the uncommitted implementation, CPG cache v201, new regression coverage and staged L2 and corpus verification.
+The round-1 fold is uncommitted on `bbb888b338b422caa3b23603515fb45a3b13cf39`. Attempt-03 supplied the archived inputs. Its eight profiles reproduced with zero unexplained pairs under the folded rules. The controller owns the fresh native build and attempt-04.
 
-**Current attempt-03 status.** The strict offline CPython profile counted all 22 frozen pairs as `loop_kill_witnessed`. The controller resumes with `bash tests/xread_tools/s5/campaign.sh attempt-03 'profile cpython'`. [Witnesses](s5/loop_kill_witnesses.v1.json) · [Verification](s5/VERIFICATION.md)
+## Review round 1 fold
 
-## Decision 33 and the attempt-03 restart
+The fold base is `bbb888b33`. The campaign also uses the original pre-S5 control `7c5ee203b`. Native fold-candidate results below are expectations until the controller runs them. The base DFG observations came from cold calls to the archived release binary. All 12 archived Rust source files matched the fold base. DFG probes count definitions visible through edges. The Rust regressions also inspect the assignment-span observations and the DFG definition inventory directly.
+
+| Review item | Test and fold-base result | Folded expectation or measured result |
+|---|---|---|
+| A1 / F1 · Java operand and alias | `xread_s5_parenthesized_java_alias` covers `(u)++`, `((u))++`, `++(u)` and `arr[(u)++]`. On the archived binary, all four produced both `Def(u)` and `Def(o)` at the identifier bytes. | The DFG test requires both definitions absent at those bytes. Both AST routes require zero gains. The C and C++ grouped controls still gain. `java/Paren@64` moves from **one gain to absent** in both containing owners. The fixture annotation and digest changed at equal length. `c/paren@35` retains its grammar-dependent gain. Java twins on other gain spans are still possible where J-07 keeps them, including R1 method/field-name collisions and J-01 evidence limits. |
+| A2 · Refused builtin lookup | `xread_s5_builtin_gain_refusals` exercises C and C++ with and without `<stddef.h>`. The archived C binary gained at all four included builtin operands. On clean input only `__builtin_dynamic_object_size` gained among those four. Ordinary `g(p++)` gained in both files. | No gain for `__builtin_object_size`, `__builtin_dynamic_object_size`, `__builtin_classify_type` or `__builtin_assume` on either path. Wrapped and global-qualified callees use the S4 name extractor. Controls cover `__builtin_constant_p`, `__builtin_types_compatible_p`, a C++ lambda body and the ordinary call. The inventory of seven named S4 builtins also includes `__builtin_choose_expr`, whose proved selected arm remains eligible. |
+| A5 · Initialized GNU typeof | `xread_s5_evaluated_bounds_define` pairs `__typeof__(int (*)[o++]) p;` with `p = 0;` and `p = 0, q = 0;`. Only the uninitialized declarator had a visible update def on the fold base. | All three gain. The C type-slot carrier unwraps the initialized declarator before binding validation. `sizeof(int (*)[o++])` stays pinned and `sizeof(int *[o++])` gains, as observed on the fold base. |
+| A6 · Profile explanations | `test_s5_spurious_relabels`, `test_s5_recorded_origin_collapse` and `test_s5_use_line.py` exercise S027’s single `p` gain at byte 477, a fabricated `Killed(999)`, duplicate definition bytes, the two Guava pairs and altered evidence. The fold base accepted the spurious relabels, including wrong owner configuration and duplicate pair multiplicity. | The general use-line predicate is gone. Each Guava witness binds the full owner key, endpoints, labels and multiplicity across four captures and all three certified gains on line 1016. Origin-line SameLine requires a newly collapsed group with at least two distinct definition starts. Moving the representative to a gain requires the old label to survive or an evidenced Exact → SameLine transition. The Python negatives and both archived Guava positives passed. |
+| A7 · T064 edge population | `test_t064_exact_endpoints_and_killer[extra-*]` adds a shifted use beside the correct fixed edges or the future bound edge beside the historical edge. All three additive variants passed the old verifier incorrectly. | The verifier compares the multiset of `o` Def→Use edges from lines 9/10 to 11 within the single T064 fixture, including each endpoint’s file, line and bytes, confidence, doubt and killer. All mutations were rejected. The real base and disabled captures had one exact edge. Candidate and arm had the parameter killed at 10 and an exact bound edge to bytes 299–300. |
+| F2 / F6 · Evaluation controls | `xread_s5_evaluation_gate` adds an unproved integer-parameter controller, a literal-selected arm, a literal-unselected arm and the template argument in both first and later declarators. The archived C results were zero, one and zero. Both C++ spellings have a clean template-argument ancestor. | Both fold revisions should retain these outcomes. The later-declarator template row avoids the existing first-declarator contribution. Removing the template stop would admit its update. The unproved generic row exercises the gain-only refusal. |
+| A3 · Deferred macro issue | `s5/phase_probe.py` exercises direct initialization under `#define v`, `new Box(o++)` under `#define Box`, and the object-like spelling `SIZE *p++`. The fold-base binary produced zero macro events with tracing enabled. | Exactly three distinct flagged operands with tracing on, none with it off, byte-identical DFG output in both runs. Controls exercise a plain direct initializer, a separate recognized callee in the same declaration and an update inside a guarded argument. Each profile joins the trace to its lane’s gain sites and deduplicates by file, start, end and spelling. The campaign’s `macro-counts` stage prints each lane count and their sum. Attempt-03 lacks this instrumentation. The controller files the one deferred issue and substitutes its number for `#S5-MACRO-SHAPE`. |
+| A4 / F3 · Evaluation limits | Disclosure only. The controller’s main probe reported writes in `0 && (o = 1)` and `if (0) { o = 2; }`. Sonnet reported first-declarator parity for a non-invoked lambda under a constant conditional arm. | Prism is path-insensitive except where S4 models evaluation. Constant-dead short-circuit operands and Java constant conditional arms can gain. C++ non-invoked lambda bodies under a constant conditional arm follow S4b retention. Both fold revisions have these limits. |
+| F4 / F5 · Evidence and diagnostics | Disclosure only. The C-family certificate reader relies on `evidence_population.py` for family/emitter/capture geometry and `s5_profile.profile_gains` for the write role, basis and operand bytes. The existing #1057 probe uses owners with no update tokens. | Both revisions retain those checks. #1057 runs before the token early exit to count every owner with a pre-owner hazard. The new macro trace runs only after a C-family gain passes evaluation. |
+
+**Archived collect replay.** Every pre-existing profile field matched the corresponding attempt-03 JSON. The new macro count is `null` for these pre-instrumentation captures. The fresh campaign distinguishes an observed zero from a missing measurement.
+
+| Lane | Exact → killed | New edges from gains | Other relabels | Unexplained |
+|---|---:|---:|---|---:|
+| redis | 37 | 1,466 | 1 origin-line collapse | 0 |
+| cpython | 6 | 103 | 22 witnessed loop kills | 0 |
+| guava | 20 | 86 | 2 frozen use-line witnesses | 0 |
+| leveldb | 2 | 3 | 0 | 0 |
+| leveldb_hpp_only | 0 | 0 | 0 | 0 |
+| googletest | 0 | 0 | 0 | 0 |
+| vitess_java | 0 | 0 | 0 | 0 |
+| cockroach_java | 0 | 0 | 0 | 0 |
+
+**Verification.** The identical 71-case Python selection returned **26 failed, 45 passed** on the test overlay of the fold base and **71 passed** on the candidate. The nine-module affected selection passed **265 tests**. The native Rust tests, Tier-A and the fresh campaign belong to the controller. The full workspace suite remains pending before merge to main. [Commands, exclusions and custody](s5/VERIFICATION.md)
+
+**File sizes.** Weighted product sizes at fold base → candidate are `updates.rs` 178.5 → 223.5, `evaluation.rs` 573 → 597 and `values.rs` 135.5 → 138.5. The fold adds 72 weighted product lines. Total S5 growth from the pre-S5 control is 371.5 against the original 300-line budget. The Rust test module is 589.5. [All changed code and fixture sizes](s5/VERIFICATION.md)
+
+### Controller commands for the fold
+
+Use a fresh scratch directory for the fold-base test overlay. The two expected RED invocations are independent. Inspect both summaries. On `bbb888b33` the three lib failures should be `evaluated_bounds_define`, `builtin_gain_refusals` and `parenthesized_java_alias` (22 pass). The AST failure should be `parenthesized_witnesses` (three pass). The candidate should pass all 25 lib tests and all four AST tests. The campaign separately verifies the original pre-S5 control, where 14 lib tests should fail and 11 should pass.
+
+```bash
+cd ~/code/prism-818-s5
+fold_red=$(mktemp -d /private/tmp/xread-s5-r1-red.XXXXXXXX)
+mkdir "$fold_red/source"
+git archive bbb888b338b422caa3b23603515fb45a3b13cf39 | tar -xf - -C "$fold_red/source"
+cp src/ast/def_sites/updates_tests.rs "$fold_red/source/src/ast/def_sites/"
+cp tests/xread_tools/s5/{Paren.java,grammar.json,witness-owners.json} "$fold_red/source/tests/xread_tools/s5/"
+(cd "$fold_red/source" && CARGO_TARGET_DIR="$fold_red/target" "$HOME/prism-evidence/tools/memguard.sh" 8 cargo test -p prism --release --config 'profile.release.build-override.opt-level=3' --locked --offline --lib xread_s5 -- --nocapture --test-threads=1) > "$fold_red/lib.log" 2>&1
+(cd "$fold_red/source" && CARGO_TARGET_DIR="$fold_red/target" "$HOME/prism-evidence/tools/memguard.sh" 8 cargo test -p prism --release --config 'profile.release.build-override.opt-level=3' --locked --offline --test ast xread_s5 -- --nocapture --test-threads=1) > "$fold_red/ast.log" 2>&1
+rg 'FAILED|test result:' "$fold_red"/{lib,ast}.log
+```
+
+After substituting the assigned macro issue number throughout the candidate, start the fresh campaign. Its adapter stage runs both candidate test selections and the cold trace probe. Its final Tier-A matrix and the separate pre-review quick run each rebuild the same worktree first.
+
+```bash
+cd ~/code/prism-818-s5
+bash tests/xread_tools/s5/campaign.sh attempt-04
+S5_ATTEMPT=attempt-04 bash tests/xread_tools/s5/controller.sh tier-quick
+```
+
+## Historical decision 33 and attempt-03 restart
 
 Attempt-03 passed through `transition`. Its frozen sample is `77963f7f9818eca31696a0808a65516cca0e8b40e33cdf6f2e4c5d210462c166`. The original certifier returned `accepted: false`. The only rejections were 18 C-family source occurrences outside the frozen clang frame. Each gained operand contributes once to the translation-unit inventory and once to its containing function. Those owners have distinct certificate IDs, and both must match the same allowance entry. Counting the 36 owner rows as separate sites would double the result.
 
@@ -70,7 +125,7 @@ The CPG cache version, history, four assertions and CLAUDE.md now use v201. S5 i
 
 Three unmarked C fixture operands require independent evidence beyond the frozen 608-position index. The fixture-only supplement inspects the original translation units using libclang, validates the file digest and exact unary-operator and parameter-reference extents, and records the containing declaration. This ran for `c/s03_writes@477`, `c/t06_span@199` and `c/t07_forms@282`. The corpus uses its existing rule-family and certifier. A newly refused Java update is disclosed in the gain inventory and blocks strict certification pending an explicit disposition. Decision 22’s historical declared-name allowance is occurrence-bound.
 
-## Weighted product size
+## Weighted product size before the round-1 fold
 
 | File | Base | Candidate | Delta |
 |---|---:|---:|---:|
@@ -86,7 +141,7 @@ Three unmarked C fixture operands require independent evidence beyond the frozen
 
 Measured with `scripts/file_size.py`. The three codec assertions have zero weighted growth. The 44.5 lines above §10’s upper estimate cover the direct-array versus pointer-to-array proof, the separate gain eligibility state alongside the original suppression result, and the diagnostic. The existing cache file exceeds 1,000 weighted lines. Its change is the version bump and the adjacent history entry. Test and observer code are outside the product total.
 
-## Controller commands
+## Historical attempt-03 controller commands
 
 The combined local Python selection returned **546 passed, 3 skipped**, including all 121 focused tests. The same 37 regression cases returned **31 failed, 6 passed** against the pre-change tooling and **37 passed** on the candidate. Five cases exercise Java runtime availability and rejection by each available compiler. The manifest regression names byte 2222 explicitly. The 15 inherited modules returned 452 passed and the same three skips on both the pinned base and the candidate. Two skips require the native G27 span probe and one requires the S3b Java profile driver. The C and C++ compilers accepted all five witness files.
 
@@ -97,7 +152,7 @@ cd ~/code/prism-818-s5
 bash tests/xread_tools/s5/campaign.sh "${S5_ATTEMPT:?set a fresh attempt name}"
 ```
 
-The corrected base expectation is **2 passed / 2 failed** for the AST tests and **12 passed / 11 failed** for the lib tests. Both routes must see all 44 missing gain IDs in their containing owners. All 51 controls and both grammar witnesses must pass. The candidate target is **4/4 AST and 23/23 lib**. The 2 parenthesized rows also require gains when the corrected base confirms the clean trees observed in initial-red-01. The checker compares 396 route/owner observations, including the complete previous and removed records.
+The corrected base expectation is **2 passed / 2 failed** for the AST tests and **12 passed / 11 failed** for the lib tests. Both routes must see all 44 missing gain IDs in their containing owners. All 51 controls and both grammar witnesses must pass. The candidate target is **4/4 AST and 23/23 lib**. In attempt-03 both parenthesized rows required gains when the corrected base confirms the clean trees observed in initial-red-01. The checker compares 396 route/owner observations, including the complete previous and removed records.
 
 | Controller stages | Acceptance evidence |
 |---|---|
@@ -246,7 +301,7 @@ The Base column reports exact definitions per containing owner and route from th
 | ID | Token | Line | Expected | Base | Candidate |
 |---|---|---:|---|---|---|
 | `c/paren@35` | `o` | 2 | grammar | 0 exact, parenthesized tree | 1 exact |
-| `java/Paren@64` | `o` | 3 | grammar | 0 exact, parenthesized tree | 1 exact |
+| `java/Paren@64` | `o` | 3 | absent after fold | 0 exact, parenthesized tree | 0 exact (attempt-03 had 1) |
 
 ## Alias witness decisions
 
@@ -269,7 +324,7 @@ The Java DFG test requires the new def of `u` at exactly its identifier byte. J-
 
 The gain gate reuses `evaluation::{assess,finish,pinned_operand}`, the S4b operator and type proof in `evaluation_types`, `evaluation_lookup_guards::owner_phase_clean`, `evaluation_boundaries::{deferred,constant_context,macro_geometry}`, `cpp::deferred` and `values::opaque_invocation`. Carrier validation uses the adapters’ existing binding and Java grammar helpers. The S4b reference is bound to attempt-05 lock `85d9e0dd556818a34388fc21975f1f02bfa7a2829a894879a9a37beed64321a1` and its 681 historical removals across 12 lanes.
 
-The attempt-03 candidate stderr captures give these expected #1057 counts after deduplicating by path and owner. Redis recorded 5,839, cpython 27,138, leveldb 30, leveldb_hpp_only 5, googletest 802, guava 0, vitess_java 0 and cockroach_java 0. The eight profile receipts are pending. Each target capture enables `PRISM_XREAD_PHASE_TRACE=1`. The phase probe checks three hazard kinds, a CRLF control and identical trace-on/off DFG output. After the campaign, this command prints the measured distinct owner counts, including measured zeroes.
+The attempt-03 candidate stderr captures give these expected #1057 counts after deduplicating by path and owner. Redis recorded 5,839, cpython 27,138, leveldb 30, leveldb_hpp_only 5, googletest 802, guava 0, vitess_java 0 and cockroach_java 0. All eight attempt-03 receipts were available for the round-1 replay. Each target capture enables `PRISM_XREAD_PHASE_TRACE=1`. The phase probe checks three hazard kinds, a CRLF control and identical trace-on/off DFG output. After the campaign, this command prints the measured distinct owner counts, including measured zeroes.
 
 ```bash
 R=/private/tmp/xread-s5/${S5_ATTEMPT:?set the campaign attempt}

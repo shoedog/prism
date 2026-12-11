@@ -17,7 +17,7 @@ for lane in "${lanes[@]}"; do stages+=("capture $lane"); done
 stages+=(trace population lock check-samples transition certify replay l2)
 for lane in "${lanes[@]}"; do stages+=("l3 $lane"); done
 for lane in "${targets[@]}"; do stages+=("profile $lane"); done
-stages+=(wrong-designs python tier)
+stages+=(macro-counts wrong-designs python tier)
 archive_receipts() {
     local f lane
     for f in "$R"/{candidate-files.tar,tracked.patch,*.sha256,*.txt,*.tsv,*prune*.json,alias-*.jsonl,red-failures.json,changed-gains.jsonl,profile-*.json,transition.json,sample-equality.json,labellability.json,wrong-designs.json}; do

@@ -11,6 +11,7 @@ from corpus_manifest import write_new
 from s3a import oracle_refused_gains as decision
 from s3a.edge_transitions import edge_transitions
 from s5.loop_kill import load_witnesses, witnessed_pairs
+from s5.same_line import guava_pairs, new_collapses, use_line_witnesses
 from s5_frame_allowance import CONTRACT, FrameAllowance, LABEL
 from stream_json import array_items
 from stream_layers import file_hash, rows, same_bytes
@@ -117,7 +118,8 @@ def unexplained_record(lane, pair, by_owner):
                 new_label=new['label'], count=pair['count'], gain_sites=gains)
 
 
-def reconcile_edges(read, sites, changed_capacity=(), on_unexplained=None, *, loop_kill_pairs=()):
+def reconcile_edges(read, sites, changed_capacity=(), on_unexplained=None, *,
+                    loop_kill_pairs=(), use_line_pairs=(), collapsed=()):
     """Refuse unpaired deletions. A cap transition can explain a CFG-incomplete relabel."""
     transitions = edge_transitions(read)
     gain_lines = {(f,o,n,line) for (f,o,a,b,n), line in sites.items()}
@@ -127,26 +129,21 @@ def reconcile_edges(read, sites, changed_capacity=(), on_unexplained=None, *, lo
         owners = {(k['path'],tuple(k['owner'])) for k in edge['owners']}
         return len(owners) == 1 and owners.pop() in changed_capacity
 
-    def gain_on_use_line(edge):
-        use = edge['to_node'].get('Variable')
-        if not use or use['access'] != 'Use':
-            return False
-        file, owner, _, _, name = endpoint(edge, 1)
-        return (file, owner, name, use['line']) in gain_lines
-
     for p in transitions['pairs']:
         old, new, count = p['before'], p['after'], p['count']
         a, b = endpoint(old,0), endpoint(new,0)
         doubt = new['label'].get('NameOnly') if isinstance(new['label'],dict) else None
         kill = doubt['Killed']['kill_line'] if isinstance(doubt,dict) and 'Killed' in doubt else None
+        collapsed_origin = (b and old['label'] == 'Exact' and doubt == 'SameLine'
+                            and new['owners'][0] == new['owners'][1]
+                            and (encoded(new['owners'][0]), new['from_node']['Variable']['line'], b[4]) in collapsed)
         if a and a == b and old['label'] == 'Exact' and (a[0],a[1],a[4],kill) in gain_lines:
             category = 'exact_to_killed'
-        elif b in sites and (a != b or doubt == 'SameLine'):
+        elif b in sites and a != b and (old['label'] == new['label'] or collapsed_origin):
             category = 'same_line_gain_definition'
-        elif b and doubt == 'SameLine' and (b[0],b[1],b[4],new['from_node']['Variable']['line']) in gain_lines:
+        elif a == b and collapsed_origin:
             category = 'same_line_relabel'
-        elif (a and a == b and old['label'] == 'Exact'
-              and new['label'] == {'NameOnly': 'SameLine'} and gain_on_use_line(new)):
+        elif use_line_pairs and encoded(p) in use_line_pairs:
             category = 'use_line_gain_relabel'
         elif a and a == b and affected(new) and {'NameOnly':'CfgIncomplete'} in (old['label'],new['label']):
             category = 'cap_or_rd_relabel'
@@ -174,14 +171,31 @@ def reconcile_edges(read, sites, changed_capacity=(), on_unexplained=None, *, lo
     return counts
 
 
-def phase_owners(stderr):
-    result = set()
+def trace_counts(stderr, lane, gain_sites):
+    phase, flagged = set(), set()
+    measured = False
     with stderr.open() as stream:
         for line in stream:
             if '#1057 ' in line:
-                r = json.loads(line.split('#1057 ',1)[1])
-                result.add((r['path'],*r['owner']))
-    return sorted(result)
+                row = json.loads(line.split('#1057 ', 1)[1])
+                phase.add((row['path'], *row['owner']))
+            elif line.rstrip() == f'#S5-MACRO-CENSUS {lane}':
+                measured = True
+            elif '#S5-MACRO-SHAPE ' in line:
+                row = json.loads(line.split('#S5-MACRO-SHAPE ', 1)[1])
+                flagged.add((row['path'], row['start'], row['end'], row['name']))
+    return sorted(phase), len(flagged & gain_sites) if measured else None
+
+
+def macro_summary(campaign):
+    counts = {}
+    for lane in LANES:
+        doc = json.loads((campaign / f'profile-{lane}.json').read_bytes())
+        count = doc.get('macro_shape_count')
+        require(doc['lane'] == lane and type(count) is int and count >= 0,
+                f'missing macro trace count for {lane}')
+        counts[lane] = count
+    return dict(by_lane=counts, total_lane_sites=sum(counts.values()))
 
 
 def profile(campaign, lane, collect_stream=None):
@@ -206,6 +220,9 @@ def profile(campaign, lane, collect_stream=None):
     refused = {}
     loop_kill = load_witnesses() if lane == 'cpython' else None
     loop_kill_pairs = set()
+    guava = use_line_witnesses() if lane == 'guava' else {}
+    use_line_pairs = set()
+    collapsed_by_owner = {}
     expected = {f['path']:(f['sha256'],[o['owner'] for o in f['owners']])
                 for f in rows(folder/'base/owners.jsonl') if f['owners'] is not None and
                 f['language'] in (('Java',) if lane in ('guava','vitess_java','cockroach_java') else ('C','Cpp'))}
@@ -274,14 +291,25 @@ def profile(campaign, lane, collect_stream=None):
         retired = Counter((d[:3],d[-1]) for d in missing.elements())
         require(not retired-replacements, 'unexplained graph definition removal: '+f)
         graph_defs.update(added=sum(extra.values()), same_line_replaced=sum(missing.values()))
+        if extra:
+            for owner, groups in new_collapses(new['owners'], base_defs, new_defs, extra).items():
+                collapsed_by_owner[f,owner] = groups
+        if f in guava:
+            use_line_pairs.update(guava_pairs(folder, guava[f], by_owner, new))
         if loop_kill and f == loop_kill['owner_key']['path']:
             loop_kill_pairs = witnessed_pairs(loop_kill, folder, old, new, arm, by_owner)
     require(not expected and seen == set(gains),'incomplete file or gain population')
     def collect(pair):
         collect_stream.write(encoded(unexplained_record(lane, pair, by_owner))+'\n')
 
+    collapsed = set()
+    if collapsed_by_owner:
+        for record in rows(folder/'candidate/owner-table.jsonl'):
+            key = record['key']
+            for line, name in collapsed_by_owner.get((key['path'], tuple(key['owner'])), ()):
+                collapsed.add((encoded(key), line, name))
     edges = reconcile_edges(lambda: array_items(causes),sites,changes,
-                            loop_kill_pairs=loop_kill_pairs,
+                            loop_kill_pairs=loop_kill_pairs, use_line_pairs=use_line_pairs, collapsed=collapsed,
                             on_unexplained=collect if collect_stream is not None else None)
     targets = {(d['file'],d['owner'],d['start'],d['end'],d['target']):d for d in aliases}
     for d in aliases:
@@ -298,24 +326,28 @@ def profile(campaign, lane, collect_stream=None):
                     if d is not None:
                         require(d['twin'], 'forbidden target edge at gain')
                         d['target_edges_at_span'] += 1
-    phase = phase_owners(campaign/'captures'/lane/lane/'candidate.stderr')
-    distinct = len({(f,a,b,n) for f,o,a,b,n in gains})
+    distinct = {(f,a,b,n) for f,o,a,b,n in gains}
+    phase, macro_count = trace_counts(campaign/'captures'/lane/lane/'candidate.stderr', lane, distinct)
     return dict(lane=lane,sample=sample,certificates_sha256=file_hash(cert),attributions_sha256=file_hash(causes),
                 added_by_shape=shapes,added_by_oracle_role=roles,owner_contributions=len(gains),
-                distinct_sites=distinct, certified_sites=distinct-len(refused), oracle_refused=list(refused.values()),
+                distinct_sites=len(distinct), certified_sites=len(distinct)-len(refused), oracle_refused=list(refused.values()),
                 graph_definitions=graph_defs,
                 edges=edges,alias_decisions=aliases,gaining_owner_capacity=caps,phase_1057_count=len(phase),
-                phase_1057_owners=phase)
+                phase_1057_owners=phase, macro_shape_count=macro_count)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('campaign',type=Path)
-    parser.add_argument('lane',choices=LANES)
+    parser.add_argument('lane', choices=(*LANES, 'macro-counts'))
     parser.add_argument('--collect-unexplained', type=Path, metavar='OUT.jsonl',
                         help='write unresolved pairs to a new JSONL file and print the diagnostic profile')
     args = parser.parse_args(argv)
-    if args.collect_unexplained is None:
+    if args.lane == 'macro-counts':
+        if args.collect_unexplained is not None:
+            parser.error('--collect-unexplained requires a lane')
+        print(json.dumps(macro_summary(args.campaign), sort_keys=True))
+    elif args.collect_unexplained is None:
         write_new(args.campaign/('profile-'+args.lane+'.json'),profile(args.campaign,args.lane))
     else:
         with new_certificate(args.collect_unexplained) as stream:

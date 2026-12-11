@@ -80,7 +80,12 @@ def witnessed_pairs(spec, folder, old, new, arm, by_owner):
     if decisions('candidate') != decisions('base') + twins:
         return set()
 
-    observed = {side: capture_labels(folder / side, spec) for side in captures}
+    return captured_pairs(folder, spec)
+
+
+def captured_pairs(folder, spec):
+    key = spec['owner_key']
+    observed = {side: capture_labels(folder / side, spec) for side in ('base', 'disabled', 'candidate', 'arm')}
     admitted = set()
     for pair in spec['pairs']:
         target, count = pair['to_node'], pair['count']

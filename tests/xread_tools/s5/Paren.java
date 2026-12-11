@@ -1,6 +1,6 @@
 class Paren {
     static int f(int o) {
-        int a = 0, b = (o)++; /*@G01 o#1 grammar parenthesized operand: gain when the tree has no ERROR and the operand strips to an identifier */
+        int a = 0, b = (o)++; /*@G01 o#1 absent: Java admits a direct identifier operand only. Grouping around the operand prevents an S5 gain. */
         return a + b + o;
     }
 }

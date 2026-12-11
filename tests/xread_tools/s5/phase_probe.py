@@ -1,4 +1,4 @@
-"""Probe the #1057 pre-owner diagnostic on cold native DFG queries."""
+"""Compare cold DFG output and both S5 diagnostics with tracing off and on."""
 import argparse
 import json
 import os
@@ -17,6 +17,21 @@ def check(prism, root):
         path.write_bytes(prefix + owner + b"\n")
         expected.add((path.name, len(prefix), len(prefix) + len(owner)))
     (root / "clean.c").write_bytes(b"int clean(int x) { return x; }\r\n")
+    macros = set()
+    cases = [
+        ("direct.cpp", "#define v(...) v(0)\nint f(int o){int a=0,v(1+o++);return o;}", "o++", "v"),
+        ("box.cpp", "struct Box{Box(int);};\n#define Box(...) Box(0)\n"
+         "int f(int o){Box *a=nullptr,*b=new Box(o++);return o;}", "o++", "Box"),
+        ("size.c", "#define SIZE sizeof\nint f(int *p){int a=0,b=SIZE *p++;return *p;}", "p++", "SIZE"),
+        ("clean.cpp", "int f(int o){int a=0,w(1+o++);return o;}", "o++", None),
+        ("callee.c", "#define ID(x) (x)\nint f(int o){int a=ID(1),b=o++;return o;}", "o++", None),
+        ("argument.c", "#define ID(x) (x)\nint f(int o){int a=0,b=ID(o++);return o;}", "o++", None),
+    ]
+    for filename, source, operand, macro in cases:
+        (root / filename).write_text(source + "\n")
+        if macro:
+            start = source.index(operand)
+            macros.add((filename, start, start + 1, operand[0], macro))
     outputs = []
     for enabled in (False, True):
         env = dict(os.environ, PRISM_EDGES_BYTES="1")
@@ -29,10 +44,16 @@ def check(prism, root):
         assert rows, "no DFG edges"
         outputs.append(proc.stdout)
         traces = set()
+        flagged = set()
         for line in proc.stderr.decode().splitlines():
+            if "#S5-MACRO-SHAPE " in line:
+                record = json.loads(line.split("#S5-MACRO-SHAPE ", 1)[1])
+                flagged.add((Path(record["path"]).name, record["start"], record["end"],
+                             record["name"], record["macro"]))
             if "#1057 " in line:
                 record = json.loads(line.split("#1057 ", 1)[1])
                 traces.add((Path(record["path"]).name, *record["owner"]))
+        assert flagged == (macros if enabled else set()), (enabled, flagged, macros)
         assert traces == (expected if enabled else set()), (enabled, traces, expected)
     assert outputs[0] == outputs[1], "pre-owner diagnostic changed the DFG"
 
