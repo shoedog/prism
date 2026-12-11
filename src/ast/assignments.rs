@@ -237,6 +237,17 @@ impl ParsedFile {
     /// True when a byte-bearing DFG Use is a semantic value/receiver use, not
     /// a call's callee label or a Python keyword-argument label.
     pub fn is_semantic_value_use(&self, start_byte: usize, end_byte: usize) -> bool {
+        self.semantic_value_use(start_byte, end_byte, false)
+    }
+
+    /// Like `is_semantic_value_use`, but a read inside an invoked function literal or an
+    /// index callee counts (C3): used only to decide whether a return-flow certificate holds
+    /// over every read of the call, never to select graph inputs.
+    pub fn is_certificate_value_use(&self, start_byte: usize, end_byte: usize) -> bool {
+        self.semantic_value_use(start_byte, end_byte, true)
+    }
+
+    fn semantic_value_use(&self, start_byte: usize, end_byte: usize, certificate: bool) -> bool {
         let Some(leaf) = self
             .tree
             .root_node()
@@ -260,7 +271,7 @@ impl ParsedFile {
                 if self.call_function_name(&node).is_some_and(|name| {
                     name.start_byte() <= start_byte
                         && end_byte <= name.end_byte()
-                        && !self.callee_is_literal_or_index(name)
+                        && !(certificate && self.callee_is_literal_or_index(name))
                 }) {
                     return false;
                 }
@@ -272,12 +283,19 @@ impl ParsedFile {
 
     /// True when the callee expression is a function literal (Go `func`, JS/TS function or
     /// arrow expression, a lambda or closure) or an index expression, possibly wrapped in
-    /// parentheses, a unary operator or `await`. Its reads are values, not a callee label.
+    /// parentheses, a unary operator, `await`, or a TS `as`/`satisfies`/`!` wrapper. Its reads are values, not a callee label.
     fn callee_is_literal_or_index(&self, name: Node<'_>) -> bool {
         let mut node = name;
         while matches!(
             node.kind(),
-            "parenthesized_expression" | "unary_expression" | "await_expression"
+            "parenthesized_expression"
+                | "unary_expression"
+                | "await_expression"
+                | "unary_operator"
+                | "await"
+                | "as_expression"
+                | "satisfies_expression"
+                | "non_null_expression"
         ) {
             let mut cursor = node.walk();
             let inner = node
@@ -626,7 +644,7 @@ fn only_literal_or_index_callees_have_value_reads() {
                         continue;
                     }
                     assert_eq!(
-                        parsed.is_semantic_value_use(start, start + text.len()),
+                        parsed.is_certificate_value_use(start, start + text.len()),
                         expected,
                         "{path}: {token} at {start}"
                     );
@@ -634,4 +652,20 @@ fn only_literal_or_index_callees_have_value_reads() {
             }
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn literal_and_index_callee_reads_are_certificate_reads_only() {
+    // The graph-input and proof consumers keep the callee-label rule (no new ReturnInput edge).
+    let source = "def f(table, key):\n    return table[key]()\n";
+    let parsed = ParsedFile::parse("m.py", source, Language::Python).unwrap();
+    let at = source.find("key]").unwrap();
+    assert!(!parsed.is_semantic_value_use(at, at + 3));
+    assert!(parsed.is_certificate_value_use(at, at + 3));
+    let source = "(function(){ sink(read); })();";
+    let parsed = ParsedFile::parse("m.js", source, Language::JavaScript).unwrap();
+    let at = source.find("read").unwrap();
+    assert!(!parsed.is_semantic_value_use(at, at + 4));
+    assert!(parsed.is_certificate_value_use(at, at + 4));
 }

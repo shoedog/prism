@@ -78,7 +78,12 @@ pub(super) fn collect<'a>(
                                     .iter()
                                     .all(|lhs| lhs.path.fields.is_empty())
                             {
-                                uses.within(caller, site.start_byte, site.end_byte, parsed)
+                                uses.within_certificate(
+                                    caller,
+                                    site.start_byte,
+                                    site.end_byte,
+                                    parsed,
+                                )
                             } else {
                                 Vec::new()
                             };
