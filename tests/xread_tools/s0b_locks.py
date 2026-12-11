@@ -6,6 +6,11 @@ from pathlib import Path
 
 PLAN_SHA256 = '25cf28b5bcee33e4a06a973d9be246ef7f4b9861bcd2c2f466a201d598f7e379'
 HASHES = {
+    # S5 profile installation binds the 22 CPython loop-kill witnesses in s5/UNEXPLAINED.md.
+    'loop_kill_witnesses.v1.json': '48bf9192d021315f038705104dc7514fe495878ef4b3ad6efdf33117f23e8a6d',
+    # Decision 33 binds 18 C-family source occurrences and both owners of each.
+    's5_c_frame_allowance.v1.json': '3fc28969dacb66a5e6ec536c59afcaa4b17b5d6bbcd336078a7bc6dfe2102c2b',
+    's5_l2_t064.v1.json': 'b23e61debf0d9db2a03ddd96013039c12fda5cac9bd3644090da48786b8197f6',
     # Decision 28 preserves S071's main edge and binds the replacement parameter edge.
     's4a_l2_decision28.v1.json': '958b666240706bfeaeb4766299adc68027e7b2539284c57005b34388bf7a5125',
     's4a_l2_w032.v1.json': '5a439167161c08640e4dc7d294d4bd2a7bf208e621b9c4735badbc0efdc55b50',

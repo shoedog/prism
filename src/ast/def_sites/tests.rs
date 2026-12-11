@@ -1,6 +1,8 @@
 use super::*;
 use std::{collections::BTreeMap, sync::Arc};
 
+#[path = "updates_tests.rs"]
+mod updates;
 #[path = "vla_bound_tests.rs"]
 mod vla;
 
@@ -46,6 +48,12 @@ fn xread_s1a_evaluation_and_array_bundles_keep_exact_geometry() {
                 .map(|c| c.span.clone()),
         );
         historical.sort_by_key(|s| (s.line, s.start_byte, s.end_byte));
+        let type_bound_update = PathSpan {
+            path: crate::access_path::AccessPath::simple("o"),
+            line: 3,
+            start_byte: 62,
+            end_byte: 63,
+        };
         let mut nodes = vec![p.tree.root_node()];
         while let Some(node) = nodes.pop() {
             nodes.extend(node.named_children(&mut node.walk()));
@@ -58,17 +66,21 @@ fn xread_s1a_evaluation_and_array_bundles_keep_exact_geometry() {
                 let select = |s: &&PathSpan| {
                     node.start_byte() <= s.start_byte && s.end_byte <= node.end_byte()
                 };
+                let mut expected: Vec<_> = old.iter().filter(select).collect();
+                if p.node_text(&node) == "sizeof(int[o++])" {
+                    expected.push(&type_bound_update);
+                }
                 assert_eq!(
-                    old.iter().filter(select).collect::<Vec<_>>(),
+                    expected,
                     control.iter().filter(select).collect::<Vec<_>>(),
                     "{}",
                     p.node_text(&node)
                 );
             }
         }
-        // Only the plain assignment has an independent LHS capture. The
-        // postfix in int[o++] was masked by the int[] span even before S1a.
-        for (text, had_exact) in [("o = 1", true), ("o++", false)] {
+        // The assignment is unevaluated. Decision 32 restores the postfix
+        // in the evaluated VLA bound that the legacy int[] span masked.
+        for (text, had_exact, live_count) in [("o = 1", true, 0), ("o++", false, 1)] {
             let start = source.find(text).unwrap();
             let origins = |spans: &[PathSpan]| {
                 spans
@@ -77,7 +89,7 @@ fn xread_s1a_evaluation_and_array_bundles_keep_exact_geometry() {
                     .count()
             };
             assert_eq!(origins(&old) > 0, had_exact, "{text} {route:?}");
-            assert_eq!(origins(&new), 0, "{text} {route:?}");
+            assert_eq!(origins(&new), live_count, "{text} {route:?}");
         }
         let wide = source.find("int[o++]").unwrap();
         assert!(old.iter().any(|s| s.start_byte == wide

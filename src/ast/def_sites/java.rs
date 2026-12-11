@@ -4,14 +4,14 @@ use crate::access_path::AccessPath;
 
 pub(super) use super::java_spelling::spelling_limit;
 
-fn declaration(kind: &str) -> bool {
+pub(super) fn declaration(kind: &str) -> bool {
     matches!(
         kind,
         "local_variable_declaration" | "field_declaration" | "constant_declaration"
     )
 }
 
-fn blocks_recovery(node: Node<'_>) -> bool {
+pub(super) fn blocks_recovery(node: Node<'_>) -> bool {
     node.is_error()
         || (node.has_error() && (declaration(node.kind()) || node.kind() == "variable_declarator"))
 }
@@ -53,40 +53,17 @@ pub(super) fn collect(
         if !request.lines.contains(&line) {
             continue;
         }
-        let spelling = request.file.node_text(&name);
-        let range = (line, name.start_byte(), name.end_byte());
-        let order = |s: &PathSpan| (s.line, s.start_byte, s.end_byte);
-        let original = &spans[..original_len];
-        let index = original.partition_point(|s| order(s) < range);
-        if original[index..]
-            .iter()
-            .take_while(|s| order(s) == range)
-            .any(|s| s.path.is_simple() && s.path.base == spelling)
-        {
+        let Some(span) = request.missing_binding(name, &spans[..original_len]) else {
             continue;
-        }
-        let span = PathSpan {
-            path: AccessPath::simple(spelling),
-            line,
-            start_byte: name.start_byte(),
-            end_byte: name.end_byte(),
         };
         if observe {
-            emitted.push(AssignmentSpanContribution {
-                span: span.clone(),
-                baseline_id: LegacyContributionId {
-                    owner: (request.owner.start_byte(), request.owner.end_byte()),
-                    emitter: "java.declared-name",
-                    capture: (node.start_byte(), node.end_byte()),
-                    discovery: 0,
-                    emission: 0,
-                },
-                dispatch: DefSiteDispatch::Java,
-                rule_id: "declaration",
-                rule_version: 1,
-                disposition: "binding-write",
-                macro_calls: Vec::new(),
-            });
+            emitted.push(request.binding_write(
+                &span,
+                node,
+                DefSiteDispatch::Java,
+                "java.declared-name",
+                "declaration",
+            ));
         }
         spans.push(span);
     }
@@ -242,7 +219,7 @@ fn encloses_write(file: &ParsedFile, root: Node<'_>, span: &PathSpan) -> bool {
     false
 }
 
-fn first_syntax_child(node: Node<'_>) -> Option<Node<'_>> {
+pub(super) fn first_syntax_child(node: Node<'_>) -> Option<Node<'_>> {
     node.named_children(&mut node.walk())
         .find(|n| !n.is_extra())
 }

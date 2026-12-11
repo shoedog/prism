@@ -1,0 +1,206 @@
+{
+  "c/alias@419": [
+    "u",
+    "present"
+  ],
+  "c/updates@1034": [
+    "i",
+    "absent"
+  ],
+  "c/updates@1346": [
+    "o",
+    "present"
+  ],
+  "c/updates@1524": [
+    "z",
+    "absent"
+  ],
+  "c/updates@1677": [
+    "arr",
+    "absent"
+  ],
+  "c/updates@1820": [
+    "arr",
+    "absent"
+  ],
+  "c/updates@1824": [
+    "i",
+    "absent"
+  ],
+  "c/updates@1944": [
+    "arr",
+    "unchanged"
+  ],
+  "c/updates@2137": [
+    "o",
+    "absent"
+  ],
+  "c/updates@2194": [
+    "arr",
+    "absent"
+  ],
+  "c/updates@2260": [
+    "i",
+    "absent"
+  ],
+  "c/updates@2334": [
+    "i",
+    "absent"
+  ],
+  "c/updates@2479": [
+    "o",
+    "absent"
+  ],
+  "c/updates@2573": [
+    "vp",
+    "absent"
+  ],
+  "c/updates@2678": [
+    "o",
+    "absent"
+  ],
+  "c/updates@2760": [
+    "vp",
+    "present"
+  ],
+  "c/updates@2872": [
+    "o",
+    "absent"
+  ],
+  "c/updates@3054": [
+    "p",
+    "present"
+  ],
+  "c/updates@3172": [
+    "p",
+    "absent"
+  ],
+  "c/updates@3265": [
+    "o",
+    "absent"
+  ],
+  "c/updates@775": [
+    "o",
+    "present"
+  ],
+  "c/updates@850": [
+    "arr",
+    "present"
+  ],
+  "cpp/updates@1009": [
+    "o",
+    "unchanged"
+  ],
+  "cpp/updates@1112": [
+    "k",
+    "present"
+  ],
+  "cpp/updates@1217": [
+    "o",
+    "absent"
+  ],
+  "cpp/updates@1436": [
+    "n",
+    "absent"
+  ],
+  "cpp/updates@1777": [
+    "o",
+    "absent"
+  ],
+  "cpp/updates@1898": [
+    "o",
+    "absent"
+  ],
+  "cpp/updates@2029": [
+    "pb",
+    "absent"
+  ],
+  "cpp/updates@2153": [
+    "o",
+    "absent"
+  ],
+  "cpp/updates@2222": [
+    "o",
+    "unchanged"
+  ],
+  "cpp/updates@2306": [
+    "o",
+    "absent"
+  ],
+  "cpp/updates@2627": [
+    "m",
+    "absent"
+  ],
+  "cpp/updates@2785": [
+    "o",
+    "absent"
+  ],
+  "cpp/updates@2842": [
+    "arr",
+    "absent"
+  ],
+  "cpp/updates@2908": [
+    "i",
+    "absent"
+  ],
+  "cpp/updates@2991": [
+    "arr",
+    "absent"
+  ],
+  "cpp/updates@2999": [
+    "z",
+    "absent"
+  ],
+  "cpp/updates@309": [
+    "i",
+    "absent"
+  ],
+  "java/Alias@308": [
+    "u",
+    "present"
+  ],
+  "java/Updates@1379": [
+    "field",
+    "absent"
+  ],
+  "java/Updates@2051": [
+    "v",
+    "absent"
+  ],
+  "java/Updates@2403": [
+    "o",
+    "absent"
+  ],
+  "java/Updates@2464": [
+    "arr",
+    "absent"
+  ],
+  "java/Updates@2532": [
+    "i",
+    "absent"
+  ],
+  "java/Updates@2619": [
+    "arr",
+    "absent"
+  ],
+  "java/Updates@2713": [
+    "o",
+    "present"
+  ],
+  "java/Updates@2718": [
+    "z",
+    "absent"
+  ],
+  "java/Updates@2873": [
+    "y",
+    "absent"
+  ],
+  "java/Updates@564": [
+    "o",
+    "present"
+  ],
+  "java/Updates@755": [
+    "i",
+    "absent"
+  ]
+}

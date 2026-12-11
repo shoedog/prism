@@ -15,7 +15,7 @@ from fixture_root import fixture_root
 import frame_labeller
 import oracle_pool
 import oracle_cache
-from reader_custody import S4A_CONTRACT
+from reader_custody import ALL_CHANGES_CONTRACTS, S4A_CONTRACT
 from sample_lock_guard import check_digest, spooled_lock, streamed_digest
 from stream_json import array_items
 from occurrence_store import Occurrences, spool_rows, wire_lock
@@ -24,13 +24,14 @@ RULES=json.loads(Path(__file__).with_name('rule_families.json').read_text())
 FIXTURE_DISPOSITION = 'rule-certified, fixture'
 S4A_ATTEMPT_02_LOCK = '12e0f05eb0b7f09a6233ae90c89512bf02bf40f027ee84f0f6b3107c6ebb9b89'
 PRE_DECISION_29_CERTIFIER = 'bcaf96bad3cab54ae80820390ccbfa7d8cdfa70cdd21e05dfc1484a2ab59118b'
+S5_ATTEMPT_03_LOCK = '77963f7f9818eca31696a0808a65516cca0e8b40e33cdf6f2e4c5d210462c166'
 
 
 def identity(row):
     return digest({k:row[k] for k in ('key','before','after')})
 
 
-def authority(*, attempt_02=False):
+def authority(*, attempt_02=False, s5_attempt_03=False):
     from truth_cindex import library_identity
     paths=[fixture_root()/n for n in ('positions.jsonl','span_rows.jsonl','policy.json')]
     paths+=list(Path(__file__).parent.glob('truth*'))+[Path(__file__),Path(__file__).with_name('policy_context.py'),Path(frame_labeller.__file__),Path(__file__).with_name('fixture_oracle.py')]
@@ -44,6 +45,15 @@ def authority(*, attempt_02=False):
     disclosure = Path(__file__).parent/'s3a/oracle_refused_gains.py'
     bindings[str(disclosure)] = ('fdf9aa15b0ffd1c9bfcf422f7be32e6d8c7bb61420facecefce923509a6c22c2'
                                  if attempt_02 else sha(disclosure.read_bytes()))
+    if s5_attempt_03:
+        # Only these three authority components changed for decision 33.
+        bindings[str(Path(__file__))] = 'c2cc45ccacba1bd67dbd574e2a944ec413ea3fade4e596a69b20e0489c56d0b6'
+        bindings[str(disclosure)] = '016dd3836a83a0d33fa73f4f596a01fb4d462733e3d61f9c3c0177aef9ee3c17'
+        bindings[str(Path(__file__).with_name('reader_custody.py'))] = '332b7458d691dcc915ef3e84c6dbadf8867f370215415d225832b4df5466fd23'
+    elif not attempt_02:
+        for name in ('s5_frame_allowance.py','s5_c_frame_allowance.v1.json','s0b_locks.py'):
+            path = Path(__file__).with_name(name)
+            bindings[str(path)] = sha(path.read_bytes())
     bindings['libclang-runtime']=library_identity()
     bindings['oracle-identity']=oracle_cache.identity(bindings['libclang-runtime'])
     return digest(bindings)
@@ -415,7 +425,7 @@ def fixture_proof_ids(sample):
             if isinstance(proof, dict) and proof.get('disposition') == FIXTURE_DISPOSITION}
 
 
-def certify(lock, lanes, coverage, lock_sha256=None, *, stream=None, jobs=1, cache=None, fresh_sample=oracle_cache.DEFAULT_FRESH_SAMPLE, disclosed_gains=None, proof_index=None, active_sample=None, population=None, attempt_02=False):
+def certify(lock, lanes, coverage, lock_sha256=None, *, stream=None, jobs=1, cache=None, fresh_sample=oracle_cache.DEFAULT_FRESH_SAMPLE, disclosed_gains=None, s5_frame_allowance=None, proof_index=None, active_sample=None, population=None, attempt_02=False):
     check_digest(lock, lock_sha256)
     population_pin = sha(population_bytes(population)) if population is not None else None
     if isinstance(population, bytes):
@@ -426,6 +436,12 @@ def certify(lock, lanes, coverage, lock_sha256=None, *, stream=None, jobs=1, cac
     if disclosed_gains is not None:
         from s3a.oracle_refused_gains import Allowance
         allowance = Allowance(disclosed_gains, lock.get('oracle_identity'))
+    if s5_frame_allowance is not None:
+        from s5_frame_allowance import FrameAllowance
+        if (allowance or attempt_02 or not population or population.get('product_slice') != 'S5'
+                or population_pin != lock.get('population_sha256') or proof_index is None):
+            raise ValueError('decision 33 requires a locked S5 population and held proof index')
+        allowance = FrameAllowance(s5_frame_allowance)
     fields = {'schema','rows','eligibility','seed','full','escalation_of','algorithm','authority',
               'rules','frame','coverage','M','alpha','max_error','groups','sha256'}
     if lock.keys() - {'baseline_binding','oracle_identity','population_sha256','reader_contract'} != fields:
@@ -439,6 +455,9 @@ def certify(lock, lanes, coverage, lock_sha256=None, *, stream=None, jobs=1, cac
         if not (lock_sha256 == S4A_ATTEMPT_02_LOCK and population and population.get('product_slice') == 'S4a'
                 and lock['authority'] == authority(attempt_02=True)):
             raise ValueError('wrong S4a attempt-02 diagnostic lock or authority')
+    elif s5_frame_allowance is not None and lock_sha256 == S5_ATTEMPT_03_LOCK:
+        if lock['authority'] != authority(s5_attempt_03=True):
+            raise ValueError('changed S5 attempt-03 truth/policy authority')
     elif lock['authority'] != policy_version:
         raise ValueError('changed truth/policy authority')
     if lock['schema']!=2 or lock['algorithm']!='sha256-counter-rank-v1' or lock['full']!=sorted(set(lock['full'])):
@@ -506,7 +525,7 @@ def emit_certificate(groups, rows, stream, *, oracle_identity=None, allowance=No
     from s3a.oracle_refused_gains import admitted_row, certified_gain, java_change, validate_sample
     if allowance is not None or active_sample is not None or proof_index is not None:
         validate_sample(active_sample)
-    contract = 'decision-22' if allowance is not None else (
+    contract = allowance.contract if allowance is not None else (
         S4A_CONTRACT if s4a else 'strict-only' if active_sample is not None else None)
     proofs = {}
     accepted = True
@@ -516,7 +535,7 @@ def emit_certificate(groups, rows, stream, *, oracle_identity=None, allowance=No
     else:
         stream.write('{"ledger":[')
     for index, row in enumerate(rows):
-        if proof_index is not None and (s4a and row['before'] != row['after'] or java_change(row)
+        if proof_index is not None and (contract in ALL_CHANGES_CONTRACTS and row['before'] != row['after'] or java_change(row)
                                         or row['disposition'] == FIXTURE_DISPOSITION):
             from reader_custody import proof_digest
             proofs[row['certificate_id']] = proof_digest(row, contract)
@@ -541,7 +560,7 @@ def emit_certificate(groups, rows, stream, *, oracle_identity=None, allowance=No
     if control_only:
         result['control_only'] = True
     if allowance is not None:
-        result['accepted'] = accepted and allowance.seen == allowance.entries.keys()
+        result['accepted'] = accepted and allowance.complete()
         result['disclosed'] = allowance.summary()
         result['sample_id'] = active_sample
     if proof_index is not None:
@@ -600,7 +619,10 @@ def main():
     p.add_argument('--population-sha256', help='held sibling file digest for the historical attempt-02 diagnostic')
     p.add_argument('--s4a-attempt-02', action='store_true', help='diagnose the pinned pre-decision-29 lock')
     p.add_argument('--disclosed-gains', type=Path, help='pinned S3a decision 22 allowance')
+    p.add_argument('--s5-frame-allowance', type=Path, help='pinned S5 decision 33 allowance')
     a=p.parse_args()
+    if a.s5_frame_allowance and (a.command != 'certify' or a.disclosed_gains or a.s4a_attempt_02):
+        p.error('--s5-frame-allowance applies only to S5 certification')
     if a.s4a_attempt_02 and a.command != 'certify':
         p.error('--s4a-attempt-02 applies only to certify')
     if a.proof_index and a.command != 'certify':
@@ -681,7 +703,8 @@ def main():
             with new_certificate(a.out) as stream:
                 try:
                     result=certify(lock,lanes,coverage,a.lock_sha256,stream=stream,jobs=jobs,cache=cache,population=raw_population,attempt_02=a.s4a_attempt_02,
-                                   disclosed_gains=a.disclosed_gains, proof_index=a.proof_index or a.out.with_suffix('.proofs.json'),
+                                   disclosed_gains=a.disclosed_gains, s5_frame_allowance=a.s5_frame_allowance,
+                                   proof_index=a.proof_index or a.out.with_suffix('.proofs.json'),
                                    fresh_sample=oracle_cache.DEFAULT_FRESH_SAMPLE if a.fresh_sample is None else a.fresh_sample)
                 except oracle_cache.CacheError:
                     print(json.dumps(oracle_cache.run_report(a.command, a.lock_sha256, oracle_identity, cache),

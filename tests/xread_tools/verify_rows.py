@@ -79,6 +79,22 @@ def verify(row, edges, source, main):
             # Two-state guard (contract section 9): the edge must exist in both states, with the label of the state under test.
             label = (read['guard_main'] if main else read['guard_fixed']) if 'guard_main' in read else read.get('guard', 'exact')
             if not check_set(matches(edges, row, read['line']), label, row['kill_line']): errors.append(f"read guard at line {read['line']}")
+    if row.get('id') == 'T064' and row.get('tag') == 'EFFECT':
+        control = row['historical_control']
+        def endpoint(bounds, line, label, kill):
+            filename = row['case'] + '.' + EXT[row['lang']]
+            candidates = matches(edges, row | {'def': {'line': line, 'start_byte': bounds['from'][0]}}, row['use_line'])
+            hits = [e for e in candidates if all(e[side].get('file') == filename and
+                    [e[side].get('start_byte'), e[side].get('end_byte')] == span for side, span in bounds.items())]
+            return (len(hits) == 1 and label_matches(hits[0], label, kill)
+                    and hits[0].get('kill_line') == kill
+                    and hits[0].get('confidence') == ('exact' if label == 'exact' else 'nameonly'))
+        if not endpoint(control['endpoint_bytes'], control['def_line'], control['main'] if main else control['after'],
+                        None if main else control['kill_line']):
+            errors.append('decision 32 parameter edge mismatch')
+        if not main and not endpoint(row['endpoint_bytes'], row['def']['line'], row['expect_provisional'], row['kill_line']):
+            errors.append('decision 32 bound edge mismatch')
+        return errors
     target = matches(edges, row, row['use_line'])
     endpoint_row = row
     endpoint_bytes = row.get('endpoint_bytes')

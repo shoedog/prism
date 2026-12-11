@@ -32,11 +32,12 @@ rows = json.loads(dump.read_text())['files']
 identity = a.out.resolve()/'identity.json'
 identity.write_text(json.dumps(build(rows, rows, [])))
 assert run(a.arm, 'identity', PRISM_XREAD_SURVEY_FILES=str(identity)) == base, 'replacement identity'
+# S0f (6ab882395) reports a missing mode as 'missing top-level field'; S0d said 'files must be explicit'.
 for label,body in [('invalid-utf8',b'\xff'),('missing-mode',b'{}')]:
     policy = a.out.resolve()/(label+'.policy.json'); policy.write_bytes(body)
     r = subprocess.run([str(a.arm.resolve()),str(a.repo.resolve())],env=dict(env,PRISM_XREAD_SURVEY_FILES=str(policy)),capture_output=True)
     (a.out/(label+'.stderr')).write_bytes(r.stderr)
-    assert r.returncode and not r.stdout and any(m in r.stderr for m in (b'survey JSON/UTF8',b'files must be explicit')), 'invalid bytes/schema accepted'
+    assert r.returncode and not r.stdout and any(m in r.stderr for m in (b'survey JSON/UTF8',b'files must be explicit',b'missing top-level field')), 'invalid bytes/schema accepted'
 if not a.identity_only:
     assert any(r['owners']==[] for r in rows), 'zero-owner coverage'
     assert any(e['from']['file']=='a.c' and e['from']['line']==2 for e in base['edges']), 'empty-file RED premise'

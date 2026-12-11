@@ -89,20 +89,39 @@ fn xread_s3a_later_call_has_no_return_destination() {
 fn xread_s3b_reconciles_all_legacy_records_in_each_owner_and_route() {
     let fixtures =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/dfg_xread/java");
+    let s5_gains: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../../tests/xread_tools/s5/java-fixture-gains.json"
+    ))
+    .unwrap();
     let mut files = BTreeSet::new();
     for entry in fixtures.read_dir().unwrap() {
         let path = entry.unwrap().path();
         if path.extension().and_then(|x| x.to_str()) != Some("java") {
             continue;
         }
-        files.insert(format!(
-            "java/{}",
-            path.file_stem().unwrap().to_str().unwrap()
-        ));
+        let fixture = format!("java/{}", path.file_stem().unwrap().to_str().unwrap());
+        files.insert(fixture.clone());
         let source = std::fs::read_to_string(&path).unwrap();
         let p = ParsedFile::parse(path.to_str().unwrap(), &source, Language::Java).unwrap();
         let census = CMacroCensus::of_file(&p);
         for owner in std::iter::once(p.tree.root_node()).chain(p.all_functions()) {
+            let owner_id = if owner == p.tree.root_node() {
+                "root".to_owned()
+            } else {
+                format!(
+                    "{}:{}:{}",
+                    owner.kind(),
+                    owner.start_byte(),
+                    owner.end_byte()
+                )
+            };
+            let expected_updates: Vec<_> = s5_gains[&fixture]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|gain| gain[0] == owner_id.as_str())
+                .map(|gain| gain[1].clone())
+                .collect();
             let (a, b) = p.node_line_range(&owner);
             let lines = (a..=b).collect();
             for route in [AssignmentSpanRoute::Query, AssignmentSpanRoute::Manual] {
@@ -116,18 +135,37 @@ fn xread_s3b_reconciles_all_legacy_records_in_each_owner_and_route() {
                 let (_, old) = legacy::collect(&request, DefSiteDispatch::Java, true);
                 let (spans, new) = collect(request, true);
                 assert_conservation(&new, &old);
+                let mut updates = Vec::new();
                 for gain in new.iter().filter(|c| c.rule_id != "legacy") {
                     let s = &gain.span;
                     assert_eq!(spans.iter().filter(|other| *other == s).count(), 1);
                     let name = owner
                         .descendant_for_byte_range(s.start_byte, s.end_byte)
                         .unwrap();
-                    let decl = name.parent().unwrap();
+                    let parent = name.parent().unwrap();
                     assert_eq!(name.kind(), "identifier");
-                    assert_eq!(decl.kind(), "variable_declarator");
-                    assert_eq!(decl.child_by_field_name("name"), Some(name));
-                    assert!(decl.child_by_field_name("value").is_some());
+                    if gain.rule_id == "plain-update" {
+                        assert_eq!(gain.baseline_id.emitter, "java.update-operand");
+                        assert_eq!(parent.kind(), "update_expression");
+                        assert_eq!(
+                            gain.baseline_id.capture,
+                            (parent.start_byte(), parent.end_byte())
+                        );
+                        updates.push(serde_json::json!([
+                            s.start_byte,
+                            s.end_byte,
+                            s.path.to_string(),
+                            s.line,
+                            p.node_text(&name)
+                        ]));
+                    } else {
+                        assert_eq!(gain.rule_id, "declaration");
+                        assert_eq!(parent.kind(), "variable_declarator");
+                        assert_eq!(parent.child_by_field_name("name"), Some(name));
+                        assert!(parent.child_by_field_name("value").is_some());
+                    }
                 }
+                assert_eq!(updates, expected_updates, "{fixture} {owner_id} {route:?}");
             }
         }
     }
