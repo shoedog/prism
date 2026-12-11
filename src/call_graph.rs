@@ -649,6 +649,10 @@ pub struct CallGraph {
     /// JS/TS R4c: caller function -> conservative parameter/local binding names.
     #[serde(default)]
     pub js_ts_function_locals: BTreeMap<FunctionId, BTreeSet<String>>,
+    /// Python: names a caller's own scopes bind, so a bare call of one is no repository function.
+    #[serde(default)]
+    pub(crate) python_local_names:
+        BTreeMap<FunctionId, crate::resolution::python::local_names::PyLocalNames>,
     /// Source-backed anonymous proof evidence; partial builds refresh it from all current files.
     #[serde(default)]
     pub(crate) js_anonymous: crate::resolution::js_ts::anonymous::ProofIndex,
@@ -973,6 +977,7 @@ impl CallGraph {
             js_export_chain_unresolved: 0,
             js_export_barrel_conflicts: 0,
             js_ts_function_locals: BTreeMap::new(),
+            python_local_names: BTreeMap::new(),
             js_anonymous: Default::default(),
             js_ts_return_facts: BTreeMap::new(),
             go_package_basenames: BTreeMap::new(),
@@ -1263,6 +1268,7 @@ impl CallGraph {
             js_export_chain_unresolved: 0,
             js_export_barrel_conflicts: 0,
             js_ts_function_locals: BTreeMap::new(),
+            python_local_names: BTreeMap::new(),
             js_anonymous: crate::resolution::js_ts::anonymous::ProofIndex::build(files),
             js_ts_return_facts: BTreeMap::new(),
             go_package_basenames: BTreeMap::new(),
@@ -1708,6 +1714,7 @@ impl CallGraph {
             js_export_chain_unresolved: 0,
             js_export_barrel_conflicts: 0,
             js_ts_function_locals,
+            python_local_names: crate::resolution::python::local_names::extract(files.iter()),
             js_anonymous: initial.proofs,
             js_ts_return_facts,
             go_package_basenames: BTreeMap::new(),
@@ -2150,6 +2157,8 @@ impl CallGraph {
         self.js_ts_exports.retain(|f, _| !exclude.contains(f));
         self.js_ts_function_locals
             .retain(|fid, _| !exclude.contains(&fid.file));
+        self.python_local_names
+            .retain(|fid, _| !exclude.contains(&fid.file));
         self.js_ts_return_facts
             .retain(|fid, _| !exclude.contains(&fid.file));
         // indexed_files tracks the file set; removed files are no longer indexed.
@@ -2294,6 +2303,7 @@ impl CallGraph {
         self.js_ts_exports.extend(other.js_ts_exports);
         self.js_ts_function_locals
             .extend(other.js_ts_function_locals);
+        self.python_local_names.extend(other.python_local_names);
         self.js_anonymous.merge(other.js_anonymous);
         self.js_ts_return_facts.extend(other.js_ts_return_facts);
         // P8: per-file macro-arg facts extend directly -- `other` only ever
@@ -4694,6 +4704,9 @@ impl CallGraph {
             js_export_chain_unresolved: 0,
             js_export_barrel_conflicts: 0,
             js_ts_function_locals,
+            python_local_names: crate::resolution::python::local_names::extract(
+                subset_files.iter().map(|(fp, parsed)| (fp, *parsed)),
+            ),
             js_anonymous: crate::resolution::js_ts::anonymous::ProofIndex::build(files),
             js_ts_return_facts,
             // P5: whole-program Go func-value state — left empty here, exactly
