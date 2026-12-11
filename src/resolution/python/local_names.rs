@@ -20,12 +20,31 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tree_sitter::Node;
 
 /// Names a function's own calls cannot mean a repository function by.
+///
+/// Positive certificate: the facts apply only to a call inside the function's BODY and outside
+/// every `hole`. A call in a header region (parameter defaults, decorators, annotations) is
+/// evaluated in the enclosing scope, and a call in a nested class body sees class-body lookup,
+/// not function-scope lookup: both keep today's route.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PyLocalNames {
-    /// Bound in the function or an enclosing function: applies to every call in it.
+    /// Bound in the function or an enclosing function: applies to every call in the body.
     pub names: BTreeSet<String>,
     /// Bound by a lambda or comprehension: applies to the calls inside `(start, end)`.
     pub scoped: Vec<(usize, usize, BTreeSet<String>)>,
+    /// Byte span of the function body.
+    #[serde(default)]
+    pub body: (usize, usize),
+    /// Nested class bodies inside the function body.
+    #[serde(default)]
+    pub holes: Vec<(usize, usize)>,
+    /// The function sits in a class: a private (`__x`) name is mangled there.
+    #[serde(default)]
+    pub in_class: bool,
+}
+
+/// `__x` but not `__x__`: Python rewrites it inside a class body.
+fn is_mangled(name: &str) -> bool {
+    name.starts_with("__") && !name.ends_with("__")
 }
 
 /// Is the callee name of `site` bound by the caller's own scopes?
@@ -36,10 +55,15 @@ pub(crate) fn caller_local(
     site: &CallSite,
 ) -> bool {
     graph.python_local_names.get(caller).is_some_and(|l| {
-        l.names.contains(name)
-            || l.scoped.iter().any(|(start, end, names)| {
-                *start <= site.start_byte && site.end_byte <= *end && names.contains(name)
-            })
+        let inside =
+            |(start, end): (usize, usize)| start <= site.start_byte && site.end_byte <= end;
+        inside(l.body)
+            && !l.holes.iter().any(|h| inside(*h))
+            && !(l.in_class && is_mangled(name))
+            && (l.names.contains(name)
+                || l.scoped
+                    .iter()
+                    .any(|(start, end, names)| inside((*start, *end)) && names.contains(name)))
     })
 }
 
@@ -71,6 +95,11 @@ struct Scope {
 
 fn extract_file(path: &str, parsed: &ParsedFile) -> Vec<(FunctionId, PyLocalNames)> {
     let src = parsed.source.as_bytes();
+    // Python NFKC-normalizes identifiers; prism compares raw spelling, so a file with a
+    // non-ASCII identifier keeps today's route.
+    if !src.is_ascii() && has_non_ascii_identifier(&parsed.tree.root_node(), src) {
+        return Vec::new();
+    }
     let mut scopes: HashMap<usize, Scope> = HashMap::new();
     let mut out = Vec::new();
     for owner in parsed.all_functions() {
@@ -114,11 +143,62 @@ fn extract_file(path: &str, parsed: &ParsedFile) -> Vec<(FunctionId, PyLocalName
             }
         }
         let scoped = scopes[&node.start_byte()].subs.clone();
+        let Some(body) = node.child_by_field_name("body") else {
+            continue;
+        };
+        let mut holes = Vec::new();
+        class_bodies(&body, &mut holes);
+        let in_class = chain_has_class(&node);
         if !names.is_empty() || !scoped.is_empty() {
-            out.push((id, PyLocalNames { names, scoped }));
+            let body = (body.start_byte(), body.end_byte());
+            out.push((
+                id,
+                PyLocalNames {
+                    names,
+                    scoped,
+                    body,
+                    holes,
+                    in_class,
+                },
+            ));
         }
     }
     out
+}
+
+fn has_non_ascii_identifier(n: &Node<'_>, src: &[u8]) -> bool {
+    if n.kind() == "identifier" && !n.utf8_text(src).unwrap_or_default().is_ascii() {
+        return true;
+    }
+    let mut cursor = n.walk();
+    let found = n
+        .children(&mut cursor)
+        .any(|c| has_non_ascii_identifier(&c, src));
+    found
+}
+
+/// Bodies of every class defined at any depth inside `n`.
+fn class_bodies(n: &Node<'_>, out: &mut Vec<(usize, usize)>) {
+    let mut cursor = n.walk();
+    for c in n.children(&mut cursor) {
+        if c.kind() == "class_definition" {
+            if let Some(b) = c.child_by_field_name("body") {
+                out.push((b.start_byte(), b.end_byte()));
+            }
+        }
+        class_bodies(&c, out);
+    }
+}
+
+fn chain_has_class(node: &Node<'_>) -> bool {
+    let mut up = node.parent();
+    while let Some(p) = up {
+        if p.kind() == "class_definition" {
+            return true;
+        }
+        up = p.parent();
+    }
+    false
 }
 
 /// The nearest scope that mentions `name` decides.
@@ -131,11 +211,13 @@ fn is_local(chain: &[Node<'_>], scopes: &HashMap<usize, Scope>, name: &String) -
         if s.nonlocals.contains(name) {
             continue;
         }
+        if s.weak.contains(name) {
+            // A nested def/class/import of the name, even beside an assignment: the name may
+            // be the repository function, keep today's route.
+            return false;
+        }
         if s.strong.contains(name) {
             return true;
-        }
-        if s.weak.contains(name) {
-            return false;
         }
     }
     false
@@ -182,22 +264,38 @@ fn visit(n: &Node<'_>, src: &[u8], scope: &mut Scope) {
             let mut names = own.strong;
             names.extend(own.weak);
             scope.subs.extend(own.subs);
-            scope.subs.push((n.start_byte(), n.end_byte(), names));
+            // Defaults are evaluated in the enclosing scope: only the body sees the names.
+            if let Some(body) = n.child_by_field_name("body") {
+                scope.subs.push((body.start_byte(), body.end_byte(), names));
+            }
         }
         "list_comprehension"
         | "set_comprehension"
         | "dictionary_comprehension"
         | "generator_expression" => {
             let mut names = BTreeSet::new();
+            let mut first_iterable = None;
             let mut cursor = n.walk();
             for clause in n.children(&mut cursor) {
                 if clause.kind() == "for_in_clause" {
                     if let Some(left) = clause.child_by_field_name("left") {
                         targets(&left, src, &mut names);
                     }
+                    if first_iterable.is_none() {
+                        first_iterable = clause.child_by_field_name("right");
+                    }
                 }
             }
-            scope.subs.push((n.start_byte(), n.end_byte(), names));
+            // The first iterable is evaluated in the enclosing scope: leave it out.
+            match first_iterable {
+                Some(it) => {
+                    scope
+                        .subs
+                        .push((n.start_byte(), it.start_byte(), names.clone()));
+                    scope.subs.push((it.end_byte(), n.end_byte(), names));
+                }
+                None => scope.subs.push((n.start_byte(), n.end_byte(), names)),
+            }
             walk(n, src, scope);
         }
         "assignment" | "augmented_assignment" | "for_statement" => {
@@ -259,6 +357,9 @@ fn targets(n: &Node<'_>, src: &[u8], out: &mut BTreeSet<String>) {
         | "splat_pattern"
         | "dictionary_splat_pattern"
         | "as_pattern_target"
+        | "tuple"
+        | "list"
+        | "list_splat"
         | "expression_list"
         | "parenthesized_expression" => {
             let mut cursor = n.walk();

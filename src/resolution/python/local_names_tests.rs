@@ -127,13 +127,15 @@ fn lambda_and_comprehension_variables_are_scoped_to_their_expression() {
     let src = "def f(fns):\n    g = lambda w: w()\n    return [h() for h in fns]\n";
     let l = &facts(src)["f"];
     assert!(!l.names.contains("w") && !l.names.contains("h"));
-    assert_eq!(l.scoped.len(), 2);
+    assert_eq!(l.scoped.len(), 3);
     let lambda = &l.scoped[0];
-    assert_eq!(&src[lambda.0..lambda.1], "lambda w: w()");
+    assert_eq!(&src[lambda.0..lambda.1], "w()");
     assert!(lambda.2.contains("w"));
-    let comp = &l.scoped[1];
-    assert!(src[comp.0..comp.1].starts_with("[h()"));
-    assert!(comp.2.contains("h"));
+    // The comprehension is split around its first iterable, which the enclosing scope evaluates.
+    let (head, tail) = (&l.scoped[1], &l.scoped[2]);
+    assert!(src[head.0..head.1].starts_with("[h() for h in "));
+    assert_eq!(&src[tail.0..tail.1], "]");
+    assert!(head.2.contains("h") && tail.2.contains("h"));
 }
 
 #[test]
@@ -191,4 +193,44 @@ def g(): pass
         "{all:?}"
     );
     assert!(!all.contains_key("g"));
+}
+
+#[test]
+fn with_unpacking_targets_bind_their_names() {
+    let src = "\
+def f():
+    with open_pair() as (a, b): pass
+    with open_pair() as [c, *d]: pass
+";
+    assert_eq!(names(src, "f"), sorted("a b c d"));
+}
+
+#[test]
+fn a_name_that_is_also_a_nested_def_keeps_the_route() {
+    let src = "\
+def f():
+    def inner(): pass
+    inner = wrap(inner)
+    helper = 1
+";
+    assert_eq!(names(src, "f"), ["helper"]);
+}
+
+fn covered(source: &str, function: &str, needle: &str) -> Vec<bool> {
+    let at = source.find(needle).unwrap();
+    facts(source)[function]
+        .scoped
+        .iter()
+        .map(|(s, e, _)| *s <= at && at < *e)
+        .collect()
+}
+
+#[test]
+fn the_first_comprehension_iterable_and_lambda_defaults_are_outside_the_local_scope() {
+    let comp = "def f():\n    return [x for x in items() if keep(x)]\n";
+    assert!(!covered(comp, "f", "items()").iter().any(|b| *b));
+    assert!(covered(comp, "f", "keep(x)").iter().any(|b| *b));
+    let lam = "def f():\n    return lambda h=helper(): h(1)\n";
+    assert!(!covered(lam, "f", "helper()").iter().any(|b| *b));
+    assert!(covered(lam, "f", "h(1)").iter().any(|b| *b));
 }
