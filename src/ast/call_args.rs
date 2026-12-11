@@ -215,6 +215,10 @@ impl ParsedFile {
         if node.byte_range() != *span || node.has_error() {
             return PythonArgument::Star;
         }
+        if node.is_extra() {
+            // Trivia the grammar lets appear anywhere (a comment, a backslash line continuation).
+            return PythonArgument::NoSlot;
+        }
         match node.kind() {
             "list_splat" | "parenthesized_list_splat" => PythonArgument::Star,
             "keyword_argument" | "dictionary_splat" | "comment" => PythonArgument::NoSlot,

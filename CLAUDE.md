@@ -733,7 +733,7 @@ through parentheses and runtime-transparent TypeScript wrappers. A hole, a sprea
 array, or a non-literal spread operand makes later positions unknown. A spread operand and its
 elements supply no fixed-slot bindings. Object-literal field flow retains its spread-argument exclusion.
 
-Python positional bindings (C2, #1069, `cpg/spread_args.rs` `python_offsets`, `ParsedFile::python_argument_class`) count expression arguments only: a comment, a keyword argument and `**x` take no slot and bind nothing, and `*x` (its length is unknown) and every argument after it bind nothing, so `f(x, # note\n y)` binds `y` to the second formal and `f(*xs, y)` binds neither. An argument whose node has a parse error is treated like a star. Keyword arguments bind to no formal (unchanged; keyword binding is not modelled). Other languages keep the index-based slot.
+Python positional bindings (C2, #1069, `cpg/spread_args.rs` `python_offsets`, `ParsedFile::python_argument_class`) count expression arguments only: a comment, a backslash line continuation (any grammar extra), a keyword argument and `**x` take no slot and bind nothing, and `*x` (its length is unknown) and every argument after it bind nothing, so `f(x, # note\n y)` binds `y` to the second formal and `f(*xs, y)` binds neither. An argument whose node has a parse error is treated like a star. Keyword arguments bind to no formal (unchanged; keyword binding is not modelled). Other languages keep the index-based slot.
 
 JS/TS/TSX identifier rest formals (lane 9, slice B) receive ordinary Uses and dense spread-element
 Uses whose minimum runtime offset reaches the rest slot. The slot counts defaults and unsupported
