@@ -348,7 +348,7 @@ mod stream;
 /// - v197: Persist the whole-graph JS-family argument-follow facts with the proof index (admitted by the lane 9 accept-list).
 /// - v198: JS-family calls through a parameter resolve as NameOnly `argument_follow` (new `ResolutionKind::ArgumentFollow` and `DropReason::ArgFanout`), changing call edges, DataFlow payload edges and the call statistics.
 /// - v199: Python element recall (lane 10, I2): `Def(d[k]) -> Use(d)` DataFlow edges labelled `nameonly/cfg_incomplete`, and the per-file `RdFileStats.element_recall` ledger (nine counters) in the persisted statistics.
-const CACHE_VERSION: u32 = 203;
+const CACHE_VERSION: u32 = 204;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -881,7 +881,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 203);
+        assert_eq!(super::CACHE_VERSION, 204);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
