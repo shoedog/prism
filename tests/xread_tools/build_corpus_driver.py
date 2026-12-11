@@ -9,7 +9,7 @@ import re
 import subprocess
 
 from corpus_manifest import REPO, HERE, sha, tomllib, write_new
-from observer_overlay import arm_foundation, git_bytes, s2_arm, S1P, S2_BASE, S3A_BASE, S3B_BASE, S4A_BASE, S4B_BASE, S5_BASE
+from observer_overlay import arm_foundation, git_bytes, s2_arm, S1P, S2_BASE, S3A_BASE, S3B_BASE, S4A_BASE, S4B_BASE, S5_BASE, S6_BASE
 
 
 RELEASE_PROFILE = dict(name='release', opt_level='3', debug_assertions=False, overflow_checks=False, test=False)
@@ -85,8 +85,8 @@ def select_libraries(metadata, root_id, artifacts):
 
 
 def build(cargo_json, out, repo=None, *, arm_bridge=False, legacy_observer=False, s1m=False, s1m_arm=False,
-          s2_bridge=False, s3a_bridge=False, s3b_bridge=False, s4a_bridge=False, s4b_bridge=False, s5_bridge=False, java_profile=False, s5_profile=False):
-    if sum(map(bool, (arm_bridge, legacy_observer, s1m, s1m_arm, s2_bridge, s3a_bridge, s3b_bridge, s4a_bridge, s4b_bridge, s5_bridge))) > 1:
+          s2_bridge=False, s3a_bridge=False, s3b_bridge=False, s4a_bridge=False, s4b_bridge=False, s5_bridge=False, java_profile=False, s5_profile=False, s6_bridge=False, s6_profile=False):
+    if sum(map(bool, (arm_bridge, legacy_observer, s1m, s1m_arm, s2_bridge, s3a_bridge, s3b_bridge, s4a_bridge, s4b_bridge, s5_bridge, s6_bridge))) > 1:
         raise ValueError('select one observer overlay')
     repo = Path(repo or REPO).resolve()
     out.mkdir(parents=True, exist_ok=False)
@@ -111,8 +111,8 @@ def build(cargo_json, out, repo=None, *, arm_bridge=False, legacy_observer=False
         schema_paths = s1m_observer.sources(repo, overlay, s1m_arm)
         if s1m_arm:
             bridge = dict(kind='S1m incremental arm', revision=s1m_observer.BASE, paths=schema_paths)
-    if s2_bridge or s3a_bridge or s3b_bridge or s4a_bridge or s4b_bridge or s5_bridge:
-        bridge = s2_arm(repo, overlay, revision=S5_BASE if s5_bridge else S4B_BASE if s4b_bridge else S4A_BASE if s4a_bridge else S3B_BASE if s3b_bridge else S3A_BASE if s3a_bridge else S2_BASE)
+    if s2_bridge or s3a_bridge or s3b_bridge or s4a_bridge or s4b_bridge or s5_bridge or s6_bridge:
+        bridge = s2_arm(repo, overlay, revision=S6_BASE if s6_bridge else S5_BASE if s5_bridge else S4B_BASE if s4b_bridge else S4A_BASE if s4a_bridge else S3B_BASE if s3b_bridge else S3A_BASE if s3a_bridge else S2_BASE)
     if java_profile or s5_profile:
         from observer_overlay import put
         module = 'src/data_flow/build/alias_occurrence/mod.rs'
@@ -137,6 +137,11 @@ def build(cargo_json, out, repo=None, *, arm_bridge=False, legacy_observer=False
             anchor = b'        timing("navigation");'
             raw = replace_once(raw, anchor, anchor + b'\n        s5_profile(&index, &repo.files, out, &census, &name, &family);')
             raw += b'\n' + (HERE/'s5/profile_driver.rs').read_bytes()
+        if s6_profile and name == 'corpus_driver.rs':
+            from observer_overlay import replace_once
+            anchor = b'        timing("navigation");'
+            raw = replace_once(raw, anchor, anchor + b'\n        s6_profile(&index, &repo.files, out, &census, &name);')
+            raw += b'\n' + (HERE/'s6/profile_driver.rs').read_bytes()
         if java_profile and name == 'corpus_driver.rs':
             from observer_overlay import replace_once
             anchor = b'        timing("navigation");'
@@ -213,6 +218,8 @@ if __name__ == '__main__':
     source.add_argument('--test-binary',type=Path,help='build-inputs.json receipt to relink with --test')
     parser.add_argument('--repo',type=Path,default=REPO)
     parser.add_argument('--java-profile',action='store_true',help='capture every Java declarator, alias decision and cap record in the Java corpus lanes')
+    parser.add_argument('--s6-arm', action='store_true', help='install the intervention on the pinned S6 base')
+    parser.add_argument('--s6-profile', action='store_true', help='capture builtin recovery sites and graph twins')
     parser.add_argument('--s5-arm', action='store_true', help='install the survey intervention on the exact S5 base')
     parser.add_argument('--s5-profile', action='store_true', help='capture update, alias and RD evidence on S5 lanes')
     parser.add_argument('--s4b-arm',action='store_true',help='install the survey intervention on the exact S4b base')
@@ -228,4 +235,4 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if args.test_binary:test_binary(args.test_binary,args.out)
     else:build(args.cargo_json,args.out,args.repo,arm_bridge=args.arm_foundation,legacy_observer=args.legacy_observer,
-               s1m=args.s1m,s1m_arm=args.s1m_arm,s2_bridge=args.s2_arm,s3a_bridge=args.s3a_arm,s3b_bridge=args.s3b_arm,s4a_bridge=args.s4a_arm,s4b_bridge=args.s4b_arm,java_profile=args.java_profile,s5_bridge=args.s5_arm,s5_profile=args.s5_profile)
+               s1m=args.s1m,s1m_arm=args.s1m_arm,s2_bridge=args.s2_arm,s3a_bridge=args.s3a_arm,s3b_bridge=args.s3b_arm,s4a_bridge=args.s4a_arm,s4b_bridge=args.s4b_arm,java_profile=args.java_profile,s5_bridge=args.s5_arm,s5_profile=args.s5_profile,s6_bridge=args.s6_arm,s6_profile=args.s6_profile)

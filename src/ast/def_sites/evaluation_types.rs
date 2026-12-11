@@ -61,6 +61,14 @@ pub(super) mod guards;
 mod lookup;
 use lookup::visible;
 
+pub(in crate::ast::def_sites) fn visible_value(
+    request: &Request<'_, '_>,
+    at: Node<'_>,
+    name: &str,
+) -> bool {
+    visible(request, at, name, false).is_some()
+}
+
 fn tag_kind(n: Node<'_>) -> bool {
     matches!(
         n.kind(),

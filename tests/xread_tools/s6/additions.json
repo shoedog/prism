@@ -1,0 +1,138 @@
+{
+  "cpp/builtin@1145": [
+    "n",
+    "gain"
+  ],
+  "cpp/builtin@124": [
+    "r",
+    "gain"
+  ],
+  "cpp/builtin@1366": [
+    "n",
+    "gain"
+  ],
+  "cpp/builtin@1502": [
+    "k",
+    "gain"
+  ],
+  "cpp/builtin@1632": [
+    "cp",
+    "gain"
+  ],
+  "cpp/builtin@1688": [
+    "bp",
+    "gain"
+  ],
+  "cpp/builtin@1745": [
+    "d",
+    "gain"
+  ],
+  "cpp/builtin@1821": [
+    "fp",
+    "gain"
+  ],
+  "cpp/builtin@1877": [
+    "p2",
+    "gain"
+  ],
+  "cpp/builtin@1942": [
+    "pp",
+    "gain"
+  ],
+  "cpp/builtin@2124": [
+    "n",
+    "gain"
+  ],
+  "cpp/builtin@2132": [
+    "m",
+    "gain"
+  ],
+  "cpp/builtin@2317": [
+    "b",
+    "gain"
+  ],
+  "cpp/builtin@2325": [
+    "c",
+    "gain"
+  ],
+  "cpp/builtin@2771": [
+    "v",
+    "gain"
+  ],
+  "cpp/builtin@3013": [
+    "i",
+    "gain"
+  ],
+  "cpp/builtin@3115": [
+    "p",
+    "gain"
+  ],
+  "cpp/builtin@3364": [
+    "p",
+    "gain"
+  ],
+  "cpp/builtin@339": [
+    "pa",
+    "gain"
+  ],
+  "cpp/builtin@3541": [
+    "pa",
+    "gain"
+  ],
+  "cpp/builtin@3735": [
+    "q",
+    "gain"
+  ],
+  "cpp/builtin@3969": [
+    "r",
+    "gain"
+  ],
+  "cpp/builtin@4202": [
+    "n",
+    "gain"
+  ],
+  "cpp/builtin@4412": [
+    "pm",
+    "gain"
+  ],
+  "cpp/builtin@520": [
+    "pv",
+    "gain"
+  ],
+  "cpp/builtin@714": [
+    "pb",
+    "gain"
+  ],
+  "cpp/builtin@911": [
+    "ra",
+    "gain"
+  ],
+  "cpp/imports@1710": [
+    "n",
+    "gain"
+  ],
+  "cpp/imports@1956": [
+    "n",
+    "gain"
+  ],
+  "cpp/imports@2214": [
+    "n",
+    "gain"
+  ],
+  "cpp/imports@2444": [
+    "n",
+    "gain"
+  ],
+  "cpp/imports@2672": [
+    "n",
+    "gain"
+  ],
+  "cpp/imports@83": [
+    "pa",
+    "gain"
+  ],
+  "cpp/imports@831": [
+    "pa",
+    "gain"
+  ]
+}

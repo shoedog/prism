@@ -1,4 +1,5 @@
 //! Def-site dispatch and contribution custody. Parser-specific arms settle declaration contributions.
+mod builtin_declarators;
 mod context;
 mod cpp;
 mod declarations;
@@ -178,7 +179,12 @@ fn collect(request: Request<'_, '_>, observe: bool) -> (Vec<PathSpan>, Assignmen
             },
         );
     };
-    updates::collect(&request, dispatch, observe, settled)
+    let settled = updates::collect(&request, dispatch, observe, settled);
+    if dispatch == DefSiteDispatch::Cpp {
+        builtin_declarators::collect(&request, observe, settled)
+    } else {
+        settled
+    }
 }
 
 impl ParsedFile {

@@ -28,13 +28,15 @@ def span(s):return {k:s[k] for k in ('start','end','line','path')}
 def occurrences(before,after,trace,product_slice=None,*,slice_name=None):
     """Reconcile trace output against the actual pre-slice producer (S1a, S1m: C; S2: C++)."""
     slice_name = slice_name or product_slice or "S1a"
-    language = {"S1a": "C", "S1m": "C", "S2": "Cpp", "S3a": "Java", "S3b": "Java", "S4a": before["language"], "S4b": before["language"], "S5": before["language"]}[slice_name]
+    language = {"S1a": "C", "S1m": "C", "S2": "Cpp", "S3a": "Java", "S3b": "Java", "S4a": before["language"], "S4b": before["language"], "S5": before["language"], "S6": before["language"]}[slice_name]
     if slice_name in ('S3a','S3b') and before['language'] != 'Java':
         require(before == after, 'S3a foreign owner or contribution changed')
     if slice_name in ('S4a','S4b') and language not in ('C', 'Cpp'):
         require(before == after, 'S4a foreign owner or contribution changed')
     if slice_name == 'S5' and language not in ('C', 'Cpp', 'Java'):
         require(before == after, 'S5 foreign owner or contribution changed')
+    if slice_name == 'S6' and language != 'Cpp':
+        require(before == after, 'S6 foreign contribution changed')
     b,c=owners(dict(files=[before])),owners(dict(files=[after]))
     require(b.keys()==c.keys(),'trace owner/census drift')
     indexed={}
@@ -54,10 +56,11 @@ def occurrences(before,after,trace,product_slice=None,*,slice_name=None):
             rules = ('fixed-evaluation',) if slice_name == 'S4b' else ('never-evaluated','evaluation-value')
             removed = [r for r in removed if r['rule'] in rules]
             require(not removed or language in ('C','Cpp'), 'foreign S4a trace removal')
-        if slice_name == 'S5':
-            require(all(r['rule'] != 'plain-update' for r in removed), 'S5 removed an update')
-            retained = [r for r in emitted if r['rule'] != 'plain-update']
-            gains = [r for r in emitted if r['rule'] == 'plain-update']
+        if slice_name in ('S5','S6'):
+            rule = 'plain-update' if slice_name == 'S5' else 'builtin-recovery'
+            require(all(r['rule'] != rule for r in removed), slice_name + ' removed a gain')
+            retained = [r for r in emitted if r['rule'] != rule]
+            gains = [r for r in emitted if r['rule'] == rule]
             removed = []  # The base already incorporated all previous adapter removals.
         if slice_name == 'S3a':
             if o['key']['language'] == 'Java':
@@ -98,18 +101,20 @@ def occurrences(before,after,trace,product_slice=None,*,slice_name=None):
                     require(o['key']['language']==language,slice_name+' changed a foreign parser')
                     if slice_name in ('S4a','S4b'):
                         removal_rule = r['rule']
-                    gain_rule = 'plain-update' if slice_name == 'S5' else 'declaration'
+                    gain_rule = {'S5':'plain-update','S6':'builtin-recovery'}.get(slice_name, 'declaration')
                     require((r['rule'],r['version'])==(removal_rule if kind=='removal' else gain_rule,1),'unsupported trace rule')
                     require(r['disposition']==('read-or-nonvariable' if kind=='removal' else 'binding-write'),'unresolved/PIN change')
                 family=r['rule'] if kind!='frozen' else {'Cpp':'cpp-value','Java':'java-value'}.get(o['key']['language'],'c-value')
                 if family == 'evaluation-value':
                     family = {'C':'c-value','Cpp':'cpp-value'}[language]
                 s=span(r['span']);sig=encoded(s);counter=gain_duplicates if kind=='gain' else duplicates
-                if slice_name == 'S5' and kind == 'gain':
+                if slice_name in ('S5','S6') and kind == 'gain':
                     bid = r['baseline_id']
                     lo, hi = bid['capture']
                     owner = o['key']['owner'][1:3]
-                    require(bid['emitter'] == language.lower()+'.update-operand' and bid['owner'] == owner
+                    emitter = language.lower()+'.update-operand' if slice_name == 'S5' else 'cpp.builtin-declarator'
+                    require(slice_name != 'S6' or language == 'Cpp', 'foreign builtin recovery gain')
+                    require(bid['emitter'] == emitter and bid['owner'] == owner
                             and owner[0] <= lo <= s['start'] < s['end'] <= hi <= owner[1]
                             and bid['emission'] == bid['discovery'] == counter[sig] == 0,
                             'invalid update emitter, geometry or multiplicity')
@@ -189,14 +194,16 @@ def s3a_capture_parity(capture, files, slice_name='S3a'):
     changed = ('C','Cpp') if slice_name in ('S4a','S4b') else ('Java',)
     if slice_name == 'S5':
         changed = ('C','Cpp','Java')
+    if slice_name == 'S6':
+        changed = ('Cpp',)
     if all(f['language'] not in changed for f in files):
         names.extend(('owners.jsonl', 'owner-table.jsonl', 'flow.jsonl', 'edges.jsonl',
                       'scope-edges.jsonl', 'call-stats.json'))
-    elif slice_name in ('S3b','S4a','S4b','S5') and any(f['language'] not in changed for f in files):
+    elif slice_name in ('S3b','S4a','S4b','S5','S6') and any(f['language'] not in changed for f in files):
         languages = {f['path']: f['language'] for f in files}
         sides = (mixed_foreign_edges(s/'edges.jsonl',languages,changed) for s in (base,candidate))
         require(all(a==b for a,b in zip_longest(*sides)), 'mixed capture foreign edge bytes changed')
-        if slice_name in ('S4a','S4b','S5'):
+        if slice_name in ('S4a','S4b','S5','S6'):
             names.extend(('owner-table.jsonl','scope-edges.jsonl','call-stats.json'))
             for name in ('owners.jsonl','flow.jsonl'):
                 sides = (mixed_foreign_rows(side,name,changed) for side in (base,candidate))
@@ -229,7 +236,7 @@ def prepare(manifest,coverage_root,captures,traces,fixtures,out,slice_name="S1a"
             require(trace_bundle(binary)==inputs,'trace executable binding')
             require(read(traces/name/'parity.json')['equal'],'trace semantic parity required')
             before=list(rows(capture/'base'/'owners.jsonl'));after=list(rows(capture/'candidate'/'owners.jsonl'))
-            if slice_name in ('S3a','S3b','S4a','S4b','S5'):
+            if slice_name in ('S3a','S3b','S4a','S4b','S5','S6'):
                 s3a_capture_parity(capture, before, slice_name)
             require(len(before)==len(after) and [f['path'] for f in before]==[f['path'] for f in after],'capture file drift')
             require(read(capture/'base'/'run.json')==read(capture/'candidate'/'run.json'),'capture identity drift')
@@ -243,8 +250,8 @@ def prepare(manifest,coverage_root,captures,traces,fixtures,out,slice_name="S1a"
                 all_rows.extend(occurrences(b,c,by_file.get(b['path'],[]),slice_name=slice_name))
                 baseline.write(encoded(b)+'\n')
             # Java certification needs all declared names, including unmarked fixture tokens.
-            frozen = fixture and not (slice_name in ('S3a','S3b','S4a','S4b','S5') and name.startswith('java/'))
-            expanded,cov=expanded_lane(lane,before,cov,frozen,s5=slice_name=='S5')
+            frozen = fixture and not (slice_name in ('S3a','S3b','S4a','S4b','S5','S6') and name.startswith('java/'))
+            expanded,cov=expanded_lane(lane,before,cov,frozen,s5=slice_name in ('S5','S6'))
             lanes.append(expanded);write_new(out/'coverage'/(name+'.json'),cov)
             bindings[name]=dict(capture=str(capture.resolve()),trace_sha256=file_hash(traces/name/'contributions.jsonl'),
                 base_owners_sha256=file_hash(capture/'base'/'owners.jsonl'),candidate_owners_sha256=file_hash(capture/'candidate'/'owners.jsonl'),
@@ -261,7 +268,7 @@ def distribute(population,certificate,out,active_sample=None):
     population_pin = sha(raw_population)
     population_doc = json.loads(raw_population)
     names = population_doc['lanes']
-    bound = population_doc.get('product_slice') in ('S3a','S3b','S4a','S4b','S5') or active_sample is not None or decision.reader_custody.all_changes_custody_supplied()
+    bound = population_doc.get('product_slice') in ('S3a','S3b','S4a','S4b','S5','S6') or active_sample is not None or decision.reader_custody.all_changes_custody_supplied()
     projections = {}
     allowance = None
     if bound:
@@ -342,7 +349,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);s=p.add_subparsers(dest='mode',required=True)
     a=s.add_parser('prepare')
     for flag in ('manifest','coverage','captures','traces','fixtures','out'):a.add_argument('--'+flag,type=Path,required=True)
-    a.add_argument('--slice','--product-slice',dest='slice',choices=['S1a','S1m','S2','S3a','S3b','S4a','S4b','S5'],default='S1a')
+    a.add_argument('--slice','--product-slice',dest='slice',choices=['S1a','S1m','S2','S3a','S3b','S4a','S4b','S5','S6'],default='S1a')
     b=s.add_parser('distribute')
     for flag in ('population','certificates','out'):b.add_argument('--'+flag,type=Path,required=True)
     b.add_argument('--lock-sha256')

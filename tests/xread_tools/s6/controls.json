@@ -1,0 +1,334 @@
+{
+  "c/builtin@190": [
+    "n",
+    "present"
+  ],
+  "c/builtin@278": [
+    "u",
+    "unchanged"
+  ],
+  "c/builtin@375": [
+    "i",
+    "present"
+  ],
+  "c/builtin@63": [
+    "pa",
+    "unchanged"
+  ],
+  "cpp/builtin@1148": [
+    "x",
+    "absent"
+  ],
+  "cpp/builtin@132": [
+    "a",
+    "absent"
+  ],
+  "cpp/builtin@2309": [
+    "a",
+    "present"
+  ],
+  "cpp/builtin@2337": [
+    "d",
+    "unchanged"
+  ],
+  "cpp/builtin@2345": [
+    "e",
+    "absent"
+  ],
+  "cpp/builtin@2765": [
+    "u",
+    "absent"
+  ],
+  "cpp/builtin@3214": [
+    "j",
+    "present"
+  ],
+  "cpp/builtin@350": [
+    "arr",
+    "absent"
+  ],
+  "cpp/builtin@4593": [
+    "int",
+    "unchanged"
+  ],
+  "cpp/builtin@4598": [
+    "n1",
+    "present"
+  ],
+  "cpp/builtin@4765": [
+    "p1",
+    "unchanged"
+  ],
+  "cpp/builtin@4860": [
+    "r1",
+    "present"
+  ],
+  "cpp/builtin@4927": [
+    "r2",
+    "present"
+  ],
+  "cpp/builtin@5036": [
+    "dd",
+    "present"
+  ],
+  "cpp/builtin@5104": [
+    "cm",
+    "present"
+  ],
+  "cpp/builtin@524": [
+    "o",
+    "absent"
+  ],
+  "cpp/builtin@5254": [
+    "na",
+    "unchanged"
+  ],
+  "cpp/builtin@5368": [
+    "nb",
+    "absent"
+  ],
+  "cpp/builtin@5482": [
+    "ap",
+    "unchanged"
+  ],
+  "cpp/builtin@5638": [
+    "u1",
+    "absent"
+  ],
+  "cpp/builtin@5708": [
+    "u2",
+    "absent"
+  ],
+  "cpp/builtin@5778": [
+    "u3",
+    "absent"
+  ],
+  "cpp/builtin@5784": [
+    "u4",
+    "absent"
+  ],
+  "cpp/builtin@5882": [
+    "u5",
+    "absent"
+  ],
+  "cpp/builtin@5888": [
+    "u6",
+    "present"
+  ],
+  "cpp/builtin@6135": [
+    "c",
+    "present"
+  ],
+  "cpp/builtin@6262": [
+    "w",
+    "absent"
+  ],
+  "cpp/builtin@6477": [
+    "q",
+    "absent"
+  ],
+  "cpp/builtin@6601": [
+    "h",
+    "absent"
+  ],
+  "cpp/builtin@6799": [
+    "n",
+    "absent"
+  ],
+  "cpp/builtin@6981": [
+    "i",
+    "absent"
+  ],
+  "cpp/builtin@7107": [
+    "m",
+    "absent"
+  ],
+  "cpp/builtin@7266": [
+    "n",
+    "absent"
+  ],
+  "cpp/builtin@7396": [
+    "m",
+    "absent"
+  ],
+  "cpp/builtin@7584": [
+    "MKNAME",
+    "absent"
+  ],
+  "cpp/builtin@7691": [
+    "z",
+    "absent"
+  ],
+  "cpp/builtin@919": [
+    "arr",
+    "absent"
+  ],
+  "cpp/imports@102": [
+    "n",
+    "unchanged"
+  ],
+  "cpp/imports@1168": [
+    "n",
+    "absent"
+  ],
+  "cpp/imports@1176": [
+    "m",
+    "absent"
+  ],
+  "cpp/imports@1437": [
+    "n",
+    "absent"
+  ],
+  "cpp/imports@1442": [
+    "m",
+    "absent"
+  ],
+  "cpp/imports@2874": [
+    "n",
+    "absent"
+  ],
+  "cpp/imports@2883": [
+    "m",
+    "absent"
+  ],
+  "cpp/imports@3111": [
+    "nested",
+    "unchanged"
+  ],
+  "cpp/imports@3293": [
+    "nested",
+    "present"
+  ],
+  "cpp/imports@376": [
+    "pa",
+    "absent"
+  ],
+  "cpp/imports@576": [
+    "pa",
+    "absent"
+  ],
+  "cpp/imports@595": [
+    "n",
+    "absent"
+  ],
+  "cpp/imports@850": [
+    "n",
+    "absent"
+  ],
+  "cpp/negatives@1075": [
+    "p",
+    "unchanged"
+  ],
+  "cpp/negatives@1152": [
+    "o",
+    "unchanged"
+  ],
+  "cpp/negatives@1229": [
+    "a",
+    "unchanged"
+  ],
+  "cpp/negatives@1231": [
+    "x",
+    "unchanged"
+  ],
+  "cpp/negatives@1366": [
+    "a",
+    "unchanged"
+  ],
+  "cpp/negatives@1529": [
+    "g",
+    "absent"
+  ],
+  "cpp/negatives@1623": [
+    "x",
+    "absent"
+  ],
+  "cpp/negatives@1693": [
+    "o",
+    "absent"
+  ],
+  "cpp/negatives@175": [
+    "t1",
+    "unchanged"
+  ],
+  "cpp/negatives@1873": [
+    "g",
+    "unchanged"
+  ],
+  "cpp/negatives@1990": [
+    "c",
+    "unchanged"
+  ],
+  "cpp/negatives@2153": [
+    "f1",
+    "absent"
+  ],
+  "cpp/negatives@2270": [
+    "f2",
+    "absent"
+  ],
+  "cpp/negatives@2351": [
+    "f3",
+    "unchanged"
+  ],
+  "cpp/negatives@2359": [
+    "v",
+    "unchanged"
+  ],
+  "cpp/negatives@250": [
+    "t2",
+    "unchanged"
+  ],
+  "cpp/negatives@2535": [
+    "f4",
+    "unchanged"
+  ],
+  "cpp/negatives@2645": [
+    "f5",
+    "absent"
+  ],
+  "cpp/negatives@2834": [
+    "h1",
+    "absent"
+  ],
+  "cpp/negatives@3006": [
+    "h2",
+    "absent"
+  ],
+  "cpp/negatives@324": [
+    "s1",
+    "unchanged"
+  ],
+  "cpp/negatives@3243": [
+    "v",
+    "unchanged"
+  ],
+  "cpp/negatives@3366": [
+    "e",
+    "unchanged"
+  ],
+  "cpp/negatives@419": [
+    "t3",
+    "absent"
+  ],
+  "cpp/negatives@533": [
+    "t4",
+    "absent"
+  ],
+  "cpp/negatives@653": [
+    "t5",
+    "absent"
+  ],
+  "cpp/negatives@879": [
+    "g",
+    "absent"
+  ],
+  "cpp/negatives@881": [
+    "x",
+    "absent"
+  ],
+  "cpp/negatives@989": [
+    "x",
+    "unchanged"
+  ]
+}
