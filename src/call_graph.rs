@@ -649,10 +649,10 @@ pub struct CallGraph {
     /// JS/TS R4c: caller function -> conservative parameter/local binding names.
     #[serde(default)]
     pub js_ts_function_locals: BTreeMap<FunctionId, BTreeSet<String>>,
-    /// Python: names a caller's own scopes bind, so a bare call of one is no repository function.
+    /// Python lexical scope and binding facts at source byte positions, keyed by file.
     #[serde(default)]
     pub(crate) python_local_names:
-        BTreeMap<FunctionId, crate::resolution::python::local_names::PyLocalNames>,
+        BTreeMap<String, crate::resolution::python::local_names::FileScopes>,
     /// Source-backed anonymous proof evidence; partial builds refresh it from all current files.
     #[serde(default)]
     pub(crate) js_anonymous: crate::resolution::js_ts::anonymous::ProofIndex,
@@ -2157,8 +2157,7 @@ impl CallGraph {
         self.js_ts_exports.retain(|f, _| !exclude.contains(f));
         self.js_ts_function_locals
             .retain(|fid, _| !exclude.contains(&fid.file));
-        self.python_local_names
-            .retain(|fid, _| !exclude.contains(&fid.file));
+        self.python_local_names.retain(|f, _| !exclude.contains(f));
         self.js_ts_return_facts
             .retain(|fid, _| !exclude.contains(&fid.file));
         // indexed_files tracks the file set; removed files are no longer indexed.
