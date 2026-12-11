@@ -1998,7 +1998,7 @@ impl CallGraph {
         self.resolve_call_site_candidates_with_go_memo(site, None)
     }
 
-    pub(crate) fn resolve_call_site_candidates_unfiltered<'a>(
+    pub(crate) fn resolve_call_site_candidates_route<'a>(
         &'a self,
         site: &CallSite,
         memo: Option<&GoSatisfierMemo<'a>>,
@@ -3025,10 +3025,6 @@ impl CallGraph {
             }
             None => {
                 use crate::call_graph::JsLocalBinding;
-                // A Python name the caller binds (parameter, assignment, ..) is no repository function.
-                if python::local_names::caller_local(self, caller, name, site) {
-                    return ResolutionOutcome::dropped(DropReason::UnknownName);
-                }
                 // S1b-3b (SPEC §3.6): a JS/TS name whose binding holds one callable binds it,
                 // by registered name and span, before any import or same-name lookup.
                 if let JsLocalBinding::Callable(t) = &site.local_binding {

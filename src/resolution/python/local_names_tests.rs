@@ -1,32 +1,34 @@
-use super::local_names::{extract, PyLocalNames};
+use super::local_names::{extract, FileScopes, Verdict};
 use crate::ast::ParsedFile;
+use crate::call_graph::{CallGraph, CallSite};
 use crate::languages::Language;
-use std::collections::BTreeMap;
+use crate::resolution::{DropReason, GoSatisfierMemo};
+use std::collections::{BTreeMap, BTreeSet};
 
-fn facts(source: &str) -> BTreeMap<String, PyLocalNames> {
-    let path = "m.py".to_string();
-    let parsed = ParsedFile::parse(&path, source, Language::Python).unwrap();
-    extract([(&path, &parsed)])
-        .into_iter()
-        .map(|(id, names)| (id.name, names))
-        .collect()
+const PATH: &str = "m.py";
+
+fn parsed(path: &str, source: &str) -> ParsedFile {
+    ParsedFile::parse(path, source, Language::from_path(path).unwrap()).unwrap()
 }
 
-fn sorted(words: &str) -> Vec<String> {
-    let mut v: Vec<String> = words.split(' ').map(String::from).collect();
-    v.sort();
-    v
+fn files(source: &str) -> BTreeMap<String, ParsedFile> {
+    BTreeMap::from([(PATH.to_string(), parsed(PATH, source))])
 }
 
-fn names(source: &str, function: &str) -> Vec<String> {
-    facts(source)
-        .get(function)
-        .map(|l| l.names.iter().cloned().collect())
-        .unwrap_or_default()
+fn facts(source: &str) -> FileScopes {
+    extract(&files(source)).remove(PATH).unwrap()
+}
+
+fn check(source: &str, probes: &[(&str, &str, Option<Verdict<'_>>)]) {
+    let facts = facts(source);
+    for (anchor, name, expected) in probes {
+        let at = source.find(anchor).unwrap_or_else(|| panic!("{anchor}"));
+        assert_eq!(facts.verdict(at, name), *expected, "{name} at {anchor}");
+    }
 }
 
 #[test]
-fn every_binding_form_of_the_function_scope_counts() {
+fn every_strong_binding_form_of_the_function_scope_counts() {
     let src = "\
 def f(a, b=1, *c, d, e: int = 2, f2: str = 'x', **g):
     h = 1
@@ -34,203 +36,415 @@ def f(a, b=1, *c, d, e: int = 2, f2: str = 'x', **g):
     j: int
     k += 1
     for l, (m, *n) in z: pass
-    with ctx() as o: pass
+    with ctx() as o, open_pair() as (u, v): pass
     try: pass
     except E as p: pass
+    try: pass
+    except* Group as seen: pass
+    try: pass
+    except* NoAlias: pass
     if (q := 1): pass
-    case_ = 0
+    (r) = 1
+    [s, t] = z
+    obj.a = 1
+    table[0] = 2
+    for self.x in z: pass
+    return marker()
 ";
-    assert_eq!(
-        names(src, "f"),
-        sorted("a b c d e f2 g h i j k l m n o p q case_")
-    );
-}
-
-#[test]
-fn typed_parameter_annotation_is_not_a_binding() {
-    assert_eq!(names("def f(a: Callable): pass\n", "f"), ["a"]);
+    let facts = facts(src);
+    let at = src.find("marker()").unwrap();
+    for name in "a b c d e f2 g h i j k l m n o p q r s t u v seen".split(' ') {
+        assert_eq!(facts.verdict(at, name), Some(Verdict::Local), "{name}");
+    }
+    for name in [
+        "int", "str", "z", "obj", "table", "self", "x", "Group", "NoAlias",
+    ] {
+        assert_eq!(facts.verdict(at, name), None, "{name}");
+    }
 }
 
 #[test]
 fn match_captures_are_bound_and_classes_and_values_are_not() {
     let src = "\
-def f(v):
-    match v:
+def f(value):
+    match value:
         case Point(x=a, y=[b, *rest]) as whole: pass
         case {'k': c, **others}: pass
         case Color.RED | other: pass
         case d: pass
+    return marker()
 ";
-    assert_eq!(names(src, "f"), sorted("a b c d other others rest v whole"));
+    let facts = facts(src);
+    let at = src.find("marker()").unwrap();
+    for name in ["a", "b", "rest", "whole", "c", "others", "other", "d"] {
+        assert_eq!(facts.verdict(at, name), Some(Verdict::Local), "{name}");
+    }
+    for name in ["Point", "Color", "RED", "x", "y", "k"] {
+        assert_eq!(facts.verdict(at, name), None, "{name}");
+    }
 }
 
 #[test]
-fn imports_defs_and_classes_keep_the_route() {
-    let src = "\
-def f():
-    import a.b
-    import c as d
-    from m import e, g as h
-    from n import *
-    def i(): pass
-    class J: pass
-";
-    assert!(names(src, "f").is_empty());
-}
-
-#[test]
-fn global_keeps_and_nonlocal_defers_outward() {
-    let src = "\
-def f(x):
-    global x2
-    x2 = 1
-    def g():
+fn declarations_imports_and_empty_functions_control_outward_lookup() {
+    check(
+        "\
+def outer(x, y, a, b, c, d):
+    def empty():
+        return empty_marker()
+    def mixed():
         nonlocal x
-        x = 2
-    def h():
-        nonlocal y
-        y = 1
-    return g
-";
-    assert_eq!(names(src, "f"), ["x"]);
-    assert_eq!(names(src, "g"), ["x"]);
-    // `y` is nonlocal and no enclosing function binds it; `x` is the closure's.
-    assert_eq!(names(src, "h"), ["x"]);
-}
-
-#[test]
-fn an_inner_import_hides_an_outer_parameter() {
-    let src = "\
-def f(x):
-    def g():
-        from m import x
-        x()
-";
-    assert_eq!(names(src, "f"), ["x"]);
-    assert!(names(src, "g").is_empty());
-}
-
-#[test]
-fn class_scope_is_not_visible_to_a_nested_function() {
-    let src = "\
-def f():
-    class K:
-        helper = 1
-        def m(self):
-            helper()
-";
-    assert!(names(src, "m").len() == 1 && names(src, "m")[0] == "self");
-}
-
-#[test]
-fn lambda_and_comprehension_variables_are_scoped_to_their_expression() {
-    let src = "def f(fns):\n    g = lambda w: w()\n    return [h() for h in fns]\n";
-    let l = &facts(src)["f"];
-    assert!(!l.names.contains("w") && !l.names.contains("h"));
-    assert_eq!(l.scoped.len(), 3);
-    let lambda = &l.scoped[0];
-    assert_eq!(&src[lambda.0..lambda.1], "w()");
-    assert!(lambda.2.contains("w"));
-    // The comprehension is split around its first iterable, which the enclosing scope evaluates.
-    let (head, tail) = (&l.scoped[1], &l.scoped[2]);
-    assert!(src[head.0..head.1].starts_with("[h() for h in "));
-    assert_eq!(&src[tail.0..tail.1], "]");
-    assert!(head.2.contains("h") && tail.2.contains("h"));
-}
-
-#[test]
-fn other_languages_contribute_nothing() {
-    let path = "m.js".to_string();
-    let parsed = ParsedFile::parse(&path, "function f(a) { a(); }", Language::JavaScript).unwrap();
-    assert!(extract([(&path, &parsed)]).is_empty());
-}
-
-#[test]
-fn a_decorated_function_has_facts() {
-    let src = "@deco(1)\ndef f(webhook):\n    webhook()\n";
-    let all = facts(src);
-    assert_eq!(all["f"].names.iter().collect::<Vec<_>>(), ["webhook"]);
-    let nested = "def g():\n    @deco\n    def f(webhook): pass\n";
-    assert!(facts(nested).contains_key("f"));
-}
-
-#[test]
-fn attribute_and_subscript_targets_bind_no_name() {
-    let src = "\
-def f(obj):
-    obj.a = 1
-    table[0] = 2
-    for self.x in z: pass
-    helper = 3
-";
-    assert_eq!(names(src, "f"), sorted("helper obj"));
-}
-
-#[test]
-fn parenthesized_and_unpacked_targets_bind_their_names() {
-    let src = "\
-def f():
-    (a) = 1
-    for (b) in z: pass
-    for c, in z: pass
-    [d, e] = z
-    for (f2, g), h in z: pass
-";
-    assert_eq!(names(src, "f"), sorted("a b c d e f2 g h"));
-}
-
-#[test]
-fn lambda_owners_and_module_level_code_have_no_function_facts() {
-    let src = "\
-handler = lambda cb: cb(1)
-class K:
-    method = lambda self, cb: cb(2)
-def g(): pass
-";
-    let all = facts(src);
-    assert!(
-        all.keys().all(|k| k != "handler" && k != "method"),
-        "{all:?}"
+        x = 1
+        global y
+        y = 2
+        import a.mod
+        import lib as b
+        from lib import c, name as d
+        from lib import plain as renamed
+        return mixed_marker()
+    return outer_marker()
+",
+        &[
+            ("empty_marker", "x", Some(Verdict::Local)),
+            ("empty_marker", "missing", None),
+            ("mixed_marker", "x", Some(Verdict::Local)),
+            ("mixed_marker", "y", None),
+            ("mixed_marker", "a", None),
+            ("mixed_marker", "b", None),
+            ("mixed_marker", "c", None),
+            ("mixed_marker", "d", None),
+            ("mixed_marker", "renamed", None),
+            ("outer_marker", "y", Some(Verdict::Local)),
+        ],
     );
-    assert!(!all.contains_key("g"));
 }
 
 #[test]
-fn with_unpacking_targets_bind_their_names() {
+fn function_headers_use_the_enclosing_scope() {
+    check(
+        "\
+@top_deco(cb())
+def outer(cb, v=cb()):
+    @deco(cb(1), missing(1))
+    def inner(missing: cb(2) = cb(3)) -> cb(4):
+        return cb(5), missing(5)
+    return cb(6)
+",
+        &[
+            ("cb()", "cb", None),
+            ("v=cb()", "cb", None),
+            ("cb(1)", "cb", Some(Verdict::Local)),
+            ("missing(1)", "missing", None),
+            ("cb(2)", "cb", Some(Verdict::Local)),
+            ("cb(3)", "cb", Some(Verdict::Local)),
+            ("cb(4)", "cb", Some(Verdict::Local)),
+            ("cb(5)", "cb", Some(Verdict::Local)),
+            ("missing(5)", "missing", Some(Verdict::Local)),
+            ("cb(6)", "missing", None),
+        ],
+    );
+}
+
+#[test]
+fn nested_class_headers_methods_and_private_names() {
+    check(
+        "\
+def outer(cb, __private, __dunder__):
+    @deco(cb(1))
+    class C(cb(2), metaclass=cb(3)):
+        cb(4)
+        __private(4)
+        attr = 4
+        def method(self, v=cb(5)):
+            return cb(6), attr(6), __private(6), __dunder__(6)
+    return cb(7), __private(7)
+",
+        &[
+            ("cb(1)", "cb", Some(Verdict::Local)),
+            ("cb(2)", "cb", Some(Verdict::Local)),
+            ("cb(3)", "cb", Some(Verdict::Local)),
+            ("cb(4)", "cb", None),
+            ("__private(4)", "__private", None),
+            ("cb(5)", "cb", None),
+            ("cb(6)", "cb", Some(Verdict::Local)),
+            ("attr(6)", "attr", None),
+            ("__private(6)", "__private", None),
+            ("__dunder__(6)", "__dunder__", Some(Verdict::Local)),
+            ("cb(7)", "cb", Some(Verdict::Local)),
+            ("__private(7)", "__private", Some(Verdict::Local)),
+        ],
+    );
+}
+
+#[test]
+fn scopes_in_headers_include_lambdas_comprehensions_and_walruses() {
+    check(
+        "\
+def outer(items, parent):
+    @deco(lambda d, v=d(1): d(2))
+    def inner(v: [t(3) for t in items] = (cb := parent)) -> (lambda r: r(4)):
+        return d(5), t(5), r(5), cb(5)
+    class C(make(lambda base: base(6)), metaclass=meta({key(7) for key in items})):
+        pass
+    return cb(8), base(8), key(8)
+",
+        &[
+            ("d(1)", "d", None),
+            ("d(2)", "d", Some(Verdict::Local)),
+            ("t(3)", "t", Some(Verdict::Local)),
+            ("r(4)", "r", Some(Verdict::Local)),
+            ("d(5)", "d", None),
+            ("t(5)", "t", None),
+            ("r(5)", "r", None),
+            ("cb(5)", "cb", Some(Verdict::Local)),
+            ("base(6)", "base", Some(Verdict::Local)),
+            ("key(7)", "key", Some(Verdict::Local)),
+            ("cb(8)", "cb", Some(Verdict::Local)),
+            ("base(8)", "base", None),
+            ("key(8)", "key", None),
+        ],
+    );
+}
+
+#[test]
+fn comprehensions_and_lambdas_follow_evaluation_regions() {
+    check(
+        "\
+def outer(items, cb):
+    a = [x(1) for x in x(2) for y in x(3) if x(4)]
+    b = [[z(5) for z in x(6)] for x in cb(7)]
+    c = [x(8) for x in (lambda y: y(9))(items)]
+    d = {x(10): (bound := x) for x in items}
+    e = lambda v=cb(11): ((owned := v), [owned(12) for z in items])
+    return bound(13), owned(14), x(15)
+",
+        &[
+            ("x(1)", "x", Some(Verdict::Local)),
+            ("x(2)", "x", None),
+            ("x(3)", "x", Some(Verdict::Local)),
+            ("x(4)", "x", Some(Verdict::Local)),
+            ("z(5)", "z", Some(Verdict::Local)),
+            ("x(6)", "x", Some(Verdict::Local)),
+            ("cb(7)", "cb", Some(Verdict::Local)),
+            ("x(8)", "x", Some(Verdict::Local)),
+            ("y(9)", "y", Some(Verdict::Local)),
+            ("y(9)", "x", None),
+            ("x(10)", "x", Some(Verdict::Local)),
+            ("cb(11)", "cb", Some(Verdict::Local)),
+            ("owned(12)", "owned", Some(Verdict::Local)),
+            ("bound(13)", "bound", Some(Verdict::Local)),
+            ("owned(14)", "owned", None),
+            ("x(15)", "x", None),
+        ],
+    );
+}
+
+#[test]
+fn languages_and_identifier_normalization_bound_the_facts() {
+    let sources = BTreeMap::from([
+        ("m.js".into(), parsed("m.js", "function f(a) { a(); }")),
+        ("m.py".into(), parsed("m.py", "def f(a): return a() # café")),
+        (
+            "unicode.py".into(),
+            parsed("unicode.py", "def f(a): return a() + K"),
+        ),
+        (
+            "module.py".into(),
+            parsed("module.py", "mod = lambda cb: cb()"),
+        ),
+    ]);
+    let all = extract(&sources);
+    assert_eq!(all.keys().map(String::as_str).collect::<Vec<_>>(), [PATH]);
+    assert_eq!(all[PATH].verdict(0, "a"), None);
+    assert_eq!(all[PATH].verdict(sources[PATH].source.len(), "a"), None);
+    assert_eq!(
+        all[PATH].verdict(sources[PATH].source.find("a()").unwrap(), "a"),
+        Some(Verdict::Local)
+    );
+}
+
+#[test]
+fn only_single_unmixed_definitions_certify_a_target() {
     let src = "\
-def f():
-    with open_pair() as (a, b): pass
-    with open_pair() as [c, *d]: pass
+def outer(cb, rebound):
+    def rebound(): pass
+    def imported(): pass
+    from lib import imported
+    class Twice: pass
+    class Twice: pass
+    class Replaced: pass
+    Replaced = 42
+    def Other(): pass
+    class Other: pass
+    def deleted(): pass
+    def plain(): pass
+    def generic(): pass
+    del deleted, obj.cb
+    type plain = str
+    type generic[T] = list[T]
+    def global_name(): pass
+    def middle():
+        global global_name
+        return global_name()
+    def helper(): pass
+    def nested():
+        nonlocal helper
+        return helper()
+    class Unique: pass
+    return marker()
 ";
-    assert_eq!(names(src, "f"), sorted("a b c d"));
+    let facts = facts(src);
+    let at = src.find("marker()").unwrap();
+    for name in [
+        "rebound",
+        "imported",
+        "Twice",
+        "Replaced",
+        "Other",
+        "deleted",
+        "plain",
+        "generic",
+        "T",
+        "cb_missing",
+    ] {
+        assert_eq!(facts.verdict(at, name), None, "{name}");
+    }
+    assert_eq!(facts.verdict(at, "Unique"), Some(Verdict::Class));
+    assert_eq!(facts.verdict(at, "cb"), Some(Verdict::Local));
+    assert!(matches!(
+        facts.verdict(at, "global_name"),
+        Some(Verdict::Def(_))
+    ));
+    assert_eq!(
+        facts.verdict(src.find("return global_name()").unwrap(), "global_name"),
+        None
+    );
+    assert!(matches!(
+        facts.verdict(src.find("return helper()").unwrap(), "helper"),
+        Some(Verdict::Def(_))
+    ));
+}
+
+fn sites<'a>(graph: &'a CallGraph, source: &str, call: &str) -> Vec<&'a CallSite> {
+    let start = source.find(call).unwrap();
+    let rows: Vec<_> = graph
+        .calls
+        .values()
+        .flatten()
+        .filter(|s| s.caller.file == PATH && s.start_byte == start)
+        .collect();
+    assert!(!rows.is_empty(), "missing {call}");
+    rows
 }
 
 #[test]
-fn a_name_that_is_also_a_nested_def_keeps_the_route() {
-    let src = "\
-def f():
-    def inner(): pass
-    inner = wrap(inner)
-    helper = 1
+fn a_decorated_def_survives_the_filter_for_each_owner() {
+    let source = "\
+def helper(x): return x
+def outer():
+    @deco
+    def helper(x): return x
+    def reader():
+        return helper(1)
+    return reader()
 ";
-    assert_eq!(names(src, "f"), ["helper"]);
-}
-
-fn covered(source: &str, function: &str, needle: &str) -> Vec<bool> {
-    let at = source.find(needle).unwrap();
-    facts(source)[function]
-        .scoped
-        .iter()
-        .map(|(s, e, _)| *s <= at && at < *e)
-        .collect()
+    let graph = CallGraph::build(&files(source));
+    let calls = sites(&graph, source, "helper(1)");
+    assert_eq!(
+        calls
+            .iter()
+            .map(|s| s.caller.name.as_str())
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from(["outer", "reader"])
+    );
+    let memo = GoSatisfierMemo::new(&graph);
+    for site in calls {
+        let result = graph.resolve_call_site_full(site);
+        assert_eq!(result, memo.resolve_call_site_full(site));
+        assert_eq!(result.resolved.len(), 1);
+        assert_eq!(result.resolved[0].target.start_line, 3);
+        assert_eq!(
+            result.resolved[0].kind,
+            crate::resolution::ResolutionKind::LocalDef
+        );
+        assert_eq!(result.drop, None);
+    }
 }
 
 #[test]
-fn the_first_comprehension_iterable_and_lambda_defaults_are_outside_the_local_scope() {
-    let comp = "def f():\n    return [x for x in items() if keep(x)]\n";
-    assert!(!covered(comp, "f", "items()").iter().any(|b| *b));
-    assert!(covered(comp, "f", "keep(x)").iter().any(|b| *b));
-    let lam = "def f():\n    return lambda h=helper(): h(1)\n";
-    assert!(!covered(lam, "f", "helper()").iter().any(|b| *b));
-    assert!(covered(lam, "f", "h(1)").iter().any(|b| *b));
+fn removal_only_filter_handles_missing_wrong_and_qualified_candidates() {
+    let source = "\
+from library import target
+class C:
+    def target(self): pass
+    def outer(self):
+        def target(x): pass
+        target(1)
+        return self.target()
+";
+    let mut sources = files(source);
+    sources.insert(
+        "library.py".into(),
+        parsed("library.py", "def target(x): return x"),
+    );
+    let mut graph = CallGraph::build(&sources);
+    let site = sites(&graph, source, "target(1)")[0].clone();
+    let qualified = graph
+        .calls
+        .values()
+        .flatten()
+        .find(|s| s.callee_name == "target" && s.qualifier.is_some())
+        .unwrap();
+    let qualified_route = graph.resolve_call_site_candidates_route(qualified, None);
+    assert_eq!(qualified_route.resolved.len(), 1);
+    assert_eq!(qualified_route.resolved[0].target.start_line, 3);
+    assert_eq!(graph.resolve_call_site_full(qualified), qualified_route);
+    let route = graph.resolve_call_site_candidates_route(&site, None);
+    assert_eq!(route.resolved.len(), 1, "{route:?}");
+    assert_eq!(route.resolved[0].target.file, "library.py");
+    assert_eq!(
+        graph.resolve_call_site_full(&site).drop,
+        Some(DropReason::UnknownName)
+    );
+    let mut unpositioned = site.clone();
+    unpositioned.end_byte = unpositioned.start_byte;
+    assert_eq!(graph.resolve_call_site_full(&unpositioned), route);
+
+    graph.functions.remove("target");
+    let result = graph.resolve_call_site_full(&site);
+    assert!(result.resolved.is_empty());
+    assert_eq!(result.drop, Some(DropReason::UnknownName));
+}
+
+#[test]
+fn call_graph_roundtrip_removal_and_subset_merge_update_per_file_facts() {
+    let old = "def target(x): return x\ndef caller(target): return target(1)\n";
+    let new = "def target(x): return x\ndef caller(value): return target(1)\n";
+    let mut sources = files(old);
+    sources.insert(
+        "stay.py".into(),
+        parsed("stay.py", "def keep(cb): return cb()\n"),
+    );
+    let full = CallGraph::build(&sources);
+    let bytes = bincode::serialize(&full).unwrap();
+    let mut restored: CallGraph = bincode::deserialize(&bytes).unwrap();
+    assert_eq!(restored.python_local_names, full.python_local_names);
+    let site = sites(&restored, old, "target(1)")[0];
+    assert_eq!(
+        restored.resolve_call_site_full(site).drop,
+        Some(DropReason::UnknownName)
+    );
+
+    let changed = BTreeSet::from([PATH.to_string()]);
+    restored.remove_files(&changed);
+    assert!(!restored.python_local_names.contains_key(PATH));
+    assert_eq!(
+        restored.python_local_names["stay.py"],
+        full.python_local_names["stay.py"]
+    );
+    sources.insert(PATH.into(), parsed(PATH, new));
+    restored.merge(CallGraph::build_direct_subset(&sources, &changed));
+    let rebuilt = CallGraph::build(&sources);
+    assert_eq!(restored.python_local_names, rebuilt.python_local_names);
+    let site = sites(&restored, new, "target(1)")[0];
+    assert_eq!(restored.resolve_call_site_full(site).resolved.len(), 1);
 }
