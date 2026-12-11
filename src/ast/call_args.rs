@@ -195,6 +195,37 @@ impl ParsedFile {
             .collect()
     }
 
+    /// How a Python argument-list child takes part in positional binding. The span is one
+    /// `call_argument_texts_and_spans_*` entry. Anything not proven to be a plain expression
+    /// argument takes the conservative class: a node with a parse error stops binding like a star.
+    pub(crate) fn python_argument_class(&self, span: &Range<usize>) -> PythonArgument {
+        let Some(mut node) = self
+            .tree
+            .root_node()
+            .descendant_for_byte_range(span.start, span.end)
+        else {
+            return PythonArgument::Star;
+        };
+        while let Some(parent) = node.parent() {
+            if parent.kind() == "argument_list" || parent.byte_range() != *span {
+                break;
+            }
+            node = parent;
+        }
+        if node.byte_range() != *span || node.has_error() {
+            return PythonArgument::Star;
+        }
+        if node.is_extra() {
+            // Trivia the grammar lets appear anywhere (a comment, a backslash line continuation).
+            return PythonArgument::NoSlot;
+        }
+        match node.kind() {
+            "list_splat" | "parenthesized_list_splat" => PythonArgument::Star,
+            "keyword_argument" | "dictionary_splat" | "comment" => PythonArgument::NoSlot,
+            _ => PythonArgument::Expression,
+        }
+    }
+
     /// The operand of a JS-family spread argument, after peeling runtime-transparent wrappers.
     pub(crate) fn spread_argument_operand(&self, span: &Range<usize>) -> Option<Node<'_>> {
         let node = self
@@ -325,4 +356,15 @@ impl ParsedFile {
         }
         false
     }
+}
+
+/// Positional-binding class of one Python call argument (C2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PythonArgument {
+    /// An expression argument: it takes the next positional slot.
+    Expression,
+    /// `*x`: its runtime length is unknown, so it and every later argument bind by no slot.
+    Star,
+    /// A keyword, `**x` or a comment: it takes no positional slot and binds none.
+    NoSlot,
 }
