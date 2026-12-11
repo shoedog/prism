@@ -95,19 +95,18 @@ pub(crate) fn retain_nested<'a>(
     caller_file: &str,
 ) -> crate::resolution::ResolutionOutcome<'a> {
     let mut outcome = outcome;
-    if outcome.resolved.is_empty() {
-        return outcome;
-    }
-    outcome.resolved.retain(|r| match nested {
-        Nested::Class => false,
-        Nested::Def(start, end) => {
-            r.target.file == caller_file
-                && r.target.start_line > *start
-                && r.target.end_line <= *end
+    if !outcome.resolved.is_empty() {
+        outcome.resolved.retain(|r| match nested {
+            Nested::Class => false,
+            Nested::Def(start, end) => {
+                r.target.file == caller_file
+                    && r.target.start_line > *start
+                    && r.target.end_line <= *end
+            }
+        });
+        if outcome.resolved.is_empty() {
+            outcome.drop = Some(crate::resolution::DropReason::UnknownName);
         }
-    });
-    if outcome.resolved.is_empty() {
-        outcome.drop = Some(crate::resolution::DropReason::UnknownName);
     }
     outcome
 }
@@ -204,14 +203,15 @@ fn extract_file(path: &str, parsed: &ParsedFile) -> Vec<(FunctionId, PyLocalName
             }
         }
         let scoped = scopes[&node.start_byte()].subs.clone();
-        let Some(body) = node.child_by_field_name("body") else {
-            continue;
-        };
+        // A function without a body (a parse error) gets an empty span: nothing is suppressed.
+        let body = node.child_by_field_name("body");
         let mut holes = Vec::new();
-        class_bodies(&body, &mut holes);
+        if let Some(b) = &body {
+            class_bodies(b, &mut holes);
+        }
         let in_class = chain_has_class(&node);
         if !names.is_empty() || !scoped.is_empty() || !nested.is_empty() {
-            let body = (body.start_byte(), body.end_byte());
+            let body = body.map_or((0, 0), |b| (b.start_byte(), b.end_byte()));
             out.push((
                 id,
                 PyLocalNames {
@@ -373,15 +373,11 @@ fn visit(n: &Node<'_>, src: &[u8], scope: &mut Scope) {
                 }
             }
             // The first iterable is evaluated in the enclosing scope: leave it out.
-            match first_iterable {
-                Some(it) => {
-                    scope
-                        .subs
-                        .push((n.start_byte(), it.start_byte(), names.clone()));
-                    scope.subs.push((it.end_byte(), n.end_byte(), names));
-                }
-                None => scope.subs.push((n.start_byte(), n.end_byte(), names)),
-            }
+            let (cut_start, cut_end) = first_iterable
+                .map(|it| (it.start_byte(), it.end_byte()))
+                .unwrap_or((n.end_byte(), n.end_byte()));
+            scope.subs.push((n.start_byte(), cut_start, names.clone()));
+            scope.subs.push((cut_end, n.end_byte(), names));
             walk(n, src, scope);
         }
         "assignment" | "augmented_assignment" | "for_statement" => {
