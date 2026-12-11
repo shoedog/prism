@@ -141,7 +141,7 @@ fn refused_gain_argument(
     request: &Request<'_, '_>,
     node: Node<'_>,
     child: Node<'_>,
-    region: Option<Region>,
+    selected_arm: impl FnOnce() -> bool,
 ) -> bool {
     let callee = match node.kind() {
         "call_expression" if node.child_by_field_name("arguments") == Some(child) => node
@@ -163,7 +163,7 @@ fn refused_gain_argument(
             }
             // Only S4 can prove the selected arm. A header, for example, can
             // prevent that proof, as can a callee shape S4 does not recognize.
-            "__builtin_choose_expr" => region != Some(Region::Value),
+            "__builtin_choose_expr" => !selected_arm(),
             _ => name.starts_with("__"),
         }
     })
@@ -443,13 +443,18 @@ fn assess(
     let mut ordinary_regions = Vec::new();
     for n in std::iter::successors(Some(leaf), |n| n.parent()) {
         if request.file.language == Language::Cpp && boundaries::deferred(request.file, n, child) {
-            // No outer evaluation decision crosses this body. The S4b bundle,
-            // however, owns every enclosed span, even beyond another body.
+            // The body has its own evaluation context. Outer argument edges still
+            // gate S5 gains, and the S4b bundle still owns every enclosed span.
             let mut body = n;
             while let Some(parent) = body.parent() {
                 if let Some(ok) = eligible.as_deref_mut() {
                     *ok &= !cpp::deferred(request, parent)
                         && cast_macro_callee(request, parent).is_none()
+                        && !refused_gain_argument(request, parent, body, || {
+                            !parent.has_error()
+                                && call(request, parent, body, leaf, builtins)
+                                    == Some(Region::Value)
+                        })
                         && !pinned_operand(request, parent, body, None);
                 }
                 if pinned_operand(request, parent, body, None) {
@@ -526,7 +531,7 @@ fn assess(
         if let Some(ok) = eligible.as_deref_mut() {
             *ok &= !matches!(syntax, Some(Region::Retain | Region::Never))
                 && cast_macro_callee(request, n).is_none()
-                && !refused_gain_argument(request, n, child, syntax);
+                && !refused_gain_argument(request, n, child, || syntax == Some(Region::Value));
             if syntax.is_none() && !operand {
                 *ok &= !cpp::deferred(request, n) && n.kind() != "macro_type_specifier";
             }

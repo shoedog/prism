@@ -297,15 +297,42 @@ fn xread_s5_unknown_callee_argument_defines() {
         ] {
             check(Cpp, &format!("{header}int f(int p){{int a=0,b={expr};}}"));
         }
-        // The new argument rule stops at a deferred body. An invoked lambda is evaluated here.
         check(
             Cpp,
-            &format!("{header}int f(int p){{int a=0,b=__reserved([&](){{return @p++;}});}}"),
+            &format!("{header}int f(int p){{int a=0,b=__reserved([&](){{return p++;}});}}"),
         );
         check(
             Cpp,
             &format!("{header}int f(int p){{int a=0,b=__reserved([&](){{return p++;}}());}}"),
         );
+    }
+}
+
+#[test]
+fn xread_s5_deferred_lambda_arguments() {
+    for header in ["", "#include <stddef.h>\n"] {
+        let selected = if header.is_empty() { "@p++" } else { "p++" };
+        for expr in [
+            "__builtin_object_size([&](){return p++;},0)",
+            "__builtin_dynamic_object_size([&](){return p++;},0)",
+            "(::__builtin_object_size)([&](){return p++;},0)",
+            "__builtin_classify_type([&](){return p++;})",
+            "__builtin_object_size(([&]{int q=0,r=p++;return r;}),0)",
+            "__my_func([&]{return p++;},0)",
+            "g([&]{return @p++;})",
+            "__builtin_expect([&]{return @p++;}(),0)",
+            "__builtin_expect([&]{return @p++;},0)",
+            "__builtin_expect_with_probability([&]{for(;p<5;@p++){}return p;},0,0.5)",
+            // The plain choose call is already a deferred host. On the global
+            // spelling, decision 34 needs S4's proof for the particular arm.
+            "__builtin_choose_expr(1,[&]{return p++;},0)",
+            &format!("::__builtin_choose_expr(1,[&]{{return {selected};}},[&]{{return p++;}})"),
+        ] {
+            check(
+                Cpp,
+                &format!("{header}long f(long p){{int a=0,\n b={expr};\n return p;}}"),
+            );
+        }
     }
 }
 

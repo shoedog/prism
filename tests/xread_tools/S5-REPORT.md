@@ -1,5 +1,7 @@
 # S5 implementation report
 
+**Decision 34b follow-up (VERIFY-D34 F1).** The verification of `8d9bf9d78` found five C++ cases where the deferred-body walk added a definition of `p` inside a lambda passed to a reserved builtin. The walk now applies the main walk’s argument rule. With or without `<stddef.h>`, `xread_s5_deferred_lambda_arguments` expects zero gains for all five cases and for `__my_func([&]{return p++;},0)`. In `xread_s5_unknown_callee_argument_defines`, only the uninvoked `__reserved` lambda changes, from one definition to zero. Ordinary `g` and both expect builtins keep R5’s initializer-body behavior. In particular, `__builtin_expect([&]{return p++;},0)` still gains a definition of `p` because R5 records the update in the lambda body even when the call only receives the closure. The immediately invoked form also gains. A `__builtin_choose_expr` arm requires S4’s selection proof and must still pass the existing deferred-body checks. The controller owns the build and test run.
+
 ## Review round 2 fold
 
 The fold starts at `f639368010154d65c3bf25109c47dee3a62daec2`. Round 2 reached the review cap. Decision 34 settles the reserved-name policy. The controller owns targeted verification and the fresh campaign. The results below are expectations for that verification. The two reviews supply the observations on the fold base.
