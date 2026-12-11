@@ -2003,6 +2003,20 @@ impl CallGraph {
         site: &CallSite,
         memo: Option<&GoSatisfierMemo<'a>>,
     ) -> ResolutionOutcome<'a> {
+        let out = self.resolve_call_site_candidates_route(site, memo);
+        match python::local_names::verdict(self, &site.caller, &site.callee_name, site) {
+            Some(python::local_names::Verdict::Nested(n)) if site.qualifier.is_none() => {
+                python::local_names::retain_nested(out, n, &site.caller.file)
+            }
+            _ => out,
+        }
+    }
+
+    fn resolve_call_site_candidates_route<'a>(
+        &'a self,
+        site: &CallSite,
+        memo: Option<&GoSatisfierMemo<'a>>,
+    ) -> ResolutionOutcome<'a> {
         // S1b §3.5: a plain JSX tag spelled lowercase, dashed or namespaced is an intrinsic
         // element (TypeScript `isIntrinsicJsxName`, Babel `isCompatTag`). It references no
         // binding, so no rung may bind it. Member, `_x` and `$x` tags are not intrinsic.
@@ -3026,7 +3040,9 @@ impl CallGraph {
             None => {
                 use crate::call_graph::JsLocalBinding;
                 // A Python name the caller binds (parameter, assignment, ..) is no repository function.
-                if python::local_names::caller_local(self, caller, name, site) {
+                if let Some(python::local_names::Verdict::Local) =
+                    python::local_names::verdict(self, caller, name, site)
+                {
                     return ResolutionOutcome::dropped(DropReason::UnknownName);
                 }
                 // S1b-3b (SPEC §3.6): a JS/TS name whose binding holds one callable binds it,
