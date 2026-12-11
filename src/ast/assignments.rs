@@ -257,15 +257,46 @@ impl ParsedFile {
                 }
             }
             if self.language.is_call_node(node.kind()) {
-                if self.call_function_name(&node).is_some_and(|name| {
-                    name.start_byte() <= start_byte && end_byte <= name.end_byte()
-                }) {
+                if self
+                    .call_function_name(&node)
+                    .and_then(|name| self.callee_name_token(name))
+                    .is_some_and(|name| {
+                        name.start_byte() <= start_byte && end_byte <= name.end_byte()
+                    })
+                {
                     return false;
                 }
             }
             current = node.parent();
         }
         true
+    }
+
+    fn callee_name_token<'t>(&self, mut name: Node<'t>) -> Option<Node<'t>> {
+        loop {
+            let kind = name.kind();
+            if name.child_count() == 0
+                && (self.language.is_identifier_node(kind) || kind == "private_property_identifier")
+            {
+                return Some(name);
+            }
+            // Follow only grammar nodes that explicitly wrap a callee name.
+            name = match kind {
+                "qualified_identifier"
+                | "scoped_identifier"
+                | "template_function"
+                | "template_method" => name.child_by_field_name("name")?,
+                "generic_function" => name.child_by_field_name("function")?,
+                "field_expression" => name.child_by_field_name("field")?,
+                "command_name" | "dependent_name" | "destructor_name" | "jsx_namespace_name" => {
+                    let mut cursor = name.walk();
+                    name.named_children(&mut cursor)
+                        .filter(|child| !child.is_extra())
+                        .last()?
+                }
+                _ => return None,
+            };
+        }
     }
 
     /// Extract L-value AccessPaths from a matched assignment/declaration node.
@@ -562,4 +593,42 @@ fn extract_lvalue_names(lhs_text: &str) -> Vec<String> {
     }
 
     vec![]
+}
+
+#[cfg(test)]
+#[test]
+fn only_name_tokens_are_callee_labels() {
+    let cases = [
+        (
+            "m.js",
+            "plain(arg); receiver.#method(arg); (wrapped)(); funcs[key](); 7(); !function(){ sink(read); }();",
+            "plain #method sink",
+            "arg receiver wrapped funcs key 7 read",
+        ),
+        (
+            "m.cpp",
+            "void f() { ns::inner::target<2>(); obj.~ /* note */ Box(); obj.template /* note */ dependent<3>(); }",
+            "target Box dependent",
+            "ns inner 2 3 obj",
+        ),
+        ("m.rs", "fn f() { ns::target::<T>(); obj.method::<T>(); }", "target method", "ns T obj"),
+        ("m.tsx", "const x = <ns:Tag value={read}/>;", "Tag", "ns read"),
+        ("m.sh", "plain arg\n\"$cmd\" arg\n", "plain", "cmd arg"),
+    ];
+    for (path, source, labels, values) in cases {
+        let parsed = ParsedFile::parse(path, source, Language::from_path(path).unwrap()).unwrap();
+        assert!(!parsed.tree.root_node().has_error(), "{path}: {source}");
+        for (tokens, expected) in [(labels, false), (values, true)] {
+            for token in tokens.split_whitespace() {
+                for (start, text) in source.match_indices(token) {
+                    assert_eq!(
+                        parsed.is_semantic_value_use(start, start + text.len()),
+                        expected,
+                        "{path}: {token} at {start}"
+                    );
+                }
+                assert!(source.contains(token), "missing test token {token}");
+            }
+        }
+    }
 }
