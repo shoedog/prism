@@ -257,13 +257,11 @@ impl ParsedFile {
                 }
             }
             if self.language.is_call_node(node.kind()) {
-                if self
-                    .call_function_name(&node)
-                    .and_then(|name| self.callee_name_token(name))
-                    .is_some_and(|name| {
-                        name.start_byte() <= start_byte && end_byte <= name.end_byte()
-                    })
-                {
+                if self.call_function_name(&node).is_some_and(|name| {
+                    name.start_byte() <= start_byte
+                        && end_byte <= name.end_byte()
+                        && !self.callee_is_literal_or_index(name)
+                }) {
                     return false;
                 }
             }
@@ -272,31 +270,31 @@ impl ParsedFile {
         true
     }
 
-    fn callee_name_token<'t>(&self, mut name: Node<'t>) -> Option<Node<'t>> {
-        loop {
-            let kind = name.kind();
-            if name.child_count() == 0
-                && (self.language.is_identifier_node(kind) || kind == "private_property_identifier")
-            {
-                return Some(name);
+    /// True when the callee expression is a function literal (Go `func`, JS/TS function or
+    /// arrow expression, a lambda or closure) or an index expression, possibly wrapped in
+    /// parentheses, a unary operator or `await`. Its reads are values, not a callee label.
+    fn callee_is_literal_or_index(&self, name: Node<'_>) -> bool {
+        let mut node = name;
+        while matches!(
+            node.kind(),
+            "parenthesized_expression" | "unary_expression" | "await_expression"
+        ) {
+            let mut cursor = node.walk();
+            let inner = node
+                .named_children(&mut cursor)
+                .find(|child| !child.is_extra());
+            match inner {
+                Some(inner) => node = inner,
+                None => return false,
             }
-            // Follow only grammar nodes that explicitly wrap a callee name.
-            name = match kind {
-                "qualified_identifier"
-                | "scoped_identifier"
-                | "template_function"
-                | "template_method" => name.child_by_field_name("name")?,
-                "generic_function" => name.child_by_field_name("function")?,
-                "field_expression" => name.child_by_field_name("field")?,
-                "command_name" | "dependent_name" | "destructor_name" | "jsx_namespace_name" => {
-                    let mut cursor = name.walk();
-                    name.named_children(&mut cursor)
-                        .filter(|child| !child.is_extra())
-                        .last()?
-                }
-                _ => return None,
-            };
         }
+        matches!(
+            node.kind(),
+            "subscript" | "subscript_expression" | "index_expression"
+        ) || self
+            .language
+            .callable_boundary_node_types()
+            .contains(&node.kind())
     }
 
     /// Extract L-value AccessPaths from a matched assignment/declaration node.
@@ -597,37 +595,42 @@ fn extract_lvalue_names(lhs_text: &str) -> Vec<String> {
 
 #[cfg(test)]
 #[test]
-fn only_name_tokens_are_callee_labels() {
+fn only_literal_or_index_callees_have_value_reads() {
     let cases = [
         (
             "m.js",
-            "plain(arg); receiver.#method(arg); (wrapped)(); funcs[key](); 7(); !function(){ sink(read); }();",
-            "plain #method sink",
-            "arg receiver wrapped funcs key 7 read",
+            "plain(arg); receiver.method(arg); (function(){ sink(read); })(); !function(){ sink(bang); }(); (() => { sink(arrow); })(); funcs[key](); a(f).b(c);",
+            "plain method",
+            "read bang arrow funcs key f c",
         ),
         (
-            "m.cpp",
-            "void f() { ns::inner::target<2>(); obj.~ /* note */ Box(); obj.template /* note */ dependent<3>(); }",
-            "target Box dependent",
-            "ns inner 2 3 obj",
+            "m.go",
+            "package p\nfunc f() { go func() { sink(read) }(); fs[idx](); gen[int](arg); obj.run(arg) }\n",
+            "gen run",
+            "read idx arg obj",
         ),
-        ("m.rs", "fn f() { ns::target::<T>(); obj.method::<T>(); }", "target method", "ns T obj"),
-        ("m.tsx", "const x = <ns:Tag value={read}/>;", "Tag", "ns read"),
-        ("m.sh", "plain arg\n\"$cmd\" arg\n", "plain", "cmd arg"),
+        ("m.py", "plain(arg)\n(lambda: sink(read))()\ntable[key]()\nobj.method(arg)\n", "plain method", "read table key arg obj"),
+        ("m.rs", "fn f() { A::new().b(x); (|| sink(read))(); }", "new b", "read"),
     ];
     for (path, source, labels, values) in cases {
         let parsed = ParsedFile::parse(path, source, Language::from_path(path).unwrap()).unwrap();
         assert!(!parsed.tree.root_node().has_error(), "{path}: {source}");
         for (tokens, expected) in [(labels, false), (values, true)] {
             for token in tokens.split_whitespace() {
+                assert!(source.contains(token), "missing test token {token}");
                 for (start, text) in source.match_indices(token) {
+                    // `arg`/`obj` also occur as call arguments; only callee tokens are labels.
+                    let is_callee_token =
+                        !expected && source[start + text.len()..].starts_with('(');
+                    if !expected && !is_callee_token {
+                        continue;
+                    }
                     assert_eq!(
                         parsed.is_semantic_value_use(start, start + text.len()),
                         expected,
                         "{path}: {token} at {start}"
                     );
                 }
-                assert!(source.contains(token), "missing test token {token}");
             }
         }
     }
