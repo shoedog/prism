@@ -290,7 +290,7 @@ impl CodePropertyGraph {
                                 && *function_start_line == caller_id.start_line
                                 && site.start_byte <= *start_byte
                                 && *end_byte <= site.end_byte
-                                && caller_parsed.is_semantic_value_use(*start_byte, *end_byte)
+                                && caller_parsed.is_certificate_value_use(*start_byte, *end_byte)
                         )
                     })
                     .collect();

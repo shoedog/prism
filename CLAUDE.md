@@ -635,7 +635,7 @@ findings. Its default, `nameonly`, retains all three confidence values, includin
 findings. The filter is supported only by finding-bearing `json`, `review`, `sarif`, and `targets`;
 the CLI rejects it for `text`, `paper`, `mermaid`, and `callers`.
 
-CPG cache (currently v203) persists DataFlow labels and per-file RD statistics across cold, full-hit, and
+CPG cache (currently v204) persists DataFlow labels and per-file RD statistics across cold, full-hit, and
 partial-hit builds. The B8 rule that capture reads in deferred or nested callables become
 `NameOnly(CfgIncomplete)` is **PROVISIONAL** pending callable-timing work.
 
@@ -734,6 +734,7 @@ array, or a non-literal spread operand makes later positions unknown. A spread o
 elements supply no fixed-slot bindings. Object-literal field flow retains its spread-argument exclusion.
 
 Python positional bindings (C2, #1069, `cpg/spread_args.rs` `python_offsets`, `ParsedFile::python_argument_class`) count expression arguments only: a comment, a backslash line continuation (any grammar extra), a keyword argument and `**x` take no slot and bind nothing, and `*x` (its length is unknown) and every argument after it bind nothing, so `f(x, # note\n y)` binds `y` to the second formal and `f(*xs, y)` binds neither. An argument whose node has a parse error is treated like a star. Keyword arguments bind to no formal (unchanged; keyword binding is not modelled). Other languages keep the index-based slot.
+A read inside a call's callee expression is skipped as a callee label (`ParsedFile::is_semantic_value_use`). For the return-flow CERTIFICATE only (`ParsedFile::is_certificate_value_use`, read by the caller-side read set of Step 5b/5c; graph inputs such as return inputs, the walk proofs and review occurrences keep the label rule, so no edge or input is added), a read counts when the callee expression is a function literal (Go `func`, JS/TS function or arrow expression, a Python lambda, a closure) or an index expression (Python `t[k]()`, JS `t[k]()`, Go `table[i]()` when it does not read as a generic instantiation), possibly in parentheses or under a unary operator, `await`, or a TS `as`/`satisfies`/`!` wrapper: a call-site certificate then no longer holds over reads that were never checked and turns void (C3, #1069). A Go index callee that reads as a generic instantiation (`f[x](..)`) keeps the label rule. Known limits, on #1069: a literal under a sequence expression, ternary, logical operand or a type-assertion `<T>f`, a curried callee `f(r)(y)`, Lua `t[k]()`, Rust receiver chains and every other callee shape keep the label rule.
 
 JS/TS/TSX identifier rest formals (lane 9, slice B) receive ordinary Uses and dense spread-element
 Uses whose minimum runtime offset reaches the rest slot. The slot counts defaults and unsupported
