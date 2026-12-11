@@ -120,8 +120,35 @@ fn xread_s6_pointer_and_reference_to_array_define() {
     }
 }
 
+// Each prefix declares x as a type. Removing typedef gives its value twin.
+const TYPEDEF_PREFIXES: &[&str] = &[
+    "long typedef",
+    "unsigned typedef",
+    "long long typedef",
+    "short typedef",
+    "signed typedef",
+    "unsigned long typedef",
+    "int typedef",
+    "char typedef",
+    "double typedef",
+    "const typedef int",
+    "typedef long",
+    "long typedef int",
+];
+
 #[test]
 fn xread_s6_direct_init_defines() {
+    for prefix in TYPEDEF_PREFIXES {
+        let ty = prefix.replace("typedef", "");
+        check(Cpp, &format!("void f(){{{ty} x=1; int (@h)(x);}}"));
+    }
+    check(
+        Cpp,
+        "void f(){static long /* typedef */ int x=1; int (@h)(x);}",
+    );
+    check(Cpp, "void f(){auto x=1; int (@h)(x);}");
+    check(Cpp, "void f(){long (a), x=1; int (@h)(x);}");
+    check(Cpp, "void f(){int a[2], x=1; int (@h)(x);}");
     for decl in [
         "int (*@pb)[2](0)",
         "int (&@ra)[16](arr)",
@@ -143,6 +170,36 @@ fn xread_s6_direct_init_defines() {
 
 #[test]
 fn xread_s6_later_declarators_define() {
+    use crate::data_flow::{
+        VarAccessKind::{Def, Use},
+        VarLocation,
+    };
+
+    let src = "int f(int (*pa)[2]){\nint two[2];\n{int (pad)=0, (*pa)[2]=&two;\nif(pa==0)return 1;}\nreturn pa==0;\n}";
+    let g = graph(src);
+    // The outer parameter supplies this line-start Use even before S6 (#1076).
+    // VarLocation equality omits bytes, so compare the actual occurrences.
+    let occurrence = |v: &VarLocation| (v.path.clone(), v.kind, v.line, v.start_byte, v.end_byte);
+    let pa = crate::access_path::AccessPath::simple("pa");
+    let anchor = (pa.clone(), Use, 3, 33, 33);
+    let uses: Vec<_> = g
+        .uses()
+        .flat_map(|(_, sites)| sites.iter())
+        .filter(|u| u.path == pa && u.line == 3)
+        .map(occurrence)
+        .collect();
+    assert_eq!(uses, [anchor.clone()]);
+    let incident: Vec<_> = g
+        .edges()
+        .iter()
+        .map(|e| (occurrence(e.from), occurrence(e.to), g.label(e.from, e.to)))
+        .filter(|(from, to, _)| from == &anchor || to == &anchor)
+        .collect();
+    assert_eq!(
+        incident,
+        [((pa, Def, 1, 12, 14), anchor, Some(FlowConfidence::Exact))]
+    );
+
     body("int (@n)(x), (@m)(x);");
     body("int (a)=1, @b(x), (*@c)[2]=0;");
     body("int (u), (*@v)[2]=0;");
@@ -211,23 +268,61 @@ fn xread_s6_gain_reaches_use() {
 
 #[test]
 fn xread_s6_parity_with_parsed_twin() {
+    use crate::cpg::{
+        FlowConfidence::{Exact, NameOnly},
+        FlowDoubt::{CfgIncomplete, Killed},
+    };
+    use crate::data_flow::VarAccessKind::{Def, Use};
+
+    let killed = NameOnly(Killed { kill_line: 3 });
     let layouts = [
-        "int f(){\nTYPE two[2];\nTYPE (*pa)[2]=&two;\nreturn pa==0;\n}",
-        "int f(TYPE (*pa)[2]){\nTYPE two[2];\n{TYPE (*pa)[2]=&two;\nif(pa==0)return 1;}\nreturn pa==0;\n}",
+        (
+            "int f(){\nTYPE two[2];\nTYPE (*pa)[2]=&two;\nreturn pa==0;\n}",
+            &[(3, 4, Exact)][..],
+            &[][..],
+        ),
+        (
+            "int f(TYPE (*pa)[2]){\nTYPE two[2];\n{TYPE (*pa)[2]=&two;\nif(pa==0)return 1;}\nreturn pa==0;\n}",
+            &[(1, 5, killed), (3, 1, NameOnly(CfgIncomplete)), (3, 4, Exact), (3, 5, Exact)],
+            // #1076 owns removal of the declarator read and outer-parameter edges.
+            // Both edges were Exact before S6. The inner def now kills 1 -> 4.
+            &[(1, 3, Exact), (1, 4, killed)],
+        ),
     ];
-    for src in layouts {
-        let edges = |ty| {
-            let graph = graph(&src.replace("TYPE", ty));
-            let edges = graph
-                .labels()
-                .filter(|(e, _)| e.from.var_name() == "pa" && e.to.var_name() == "pa")
-                .map(|(e, label)| (e.from.line, e.to.line, format!("{label:?}")))
-                .collect::<BTreeSet<_>>();
-            edges
-        };
-        let parsed = edges("long");
-        assert!(parsed.contains(&(3, 4, "Exact".into())), "{parsed:?}");
-        assert_eq!(edges("int"), parsed);
+    let pa = crate::access_path::AccessPath::simple("pa");
+    for (layout, common, residual) in layouts {
+        for ty in ["long", "int"] {
+            let src = layout.replace("TYPE", ty);
+            let name = src.rfind("(*pa)").unwrap() + 2;
+            let g = graph(&src);
+            let mut actual = Vec::new();
+            for e in g.edges().iter() {
+                let label = g.label(e.from, e.to).expect("unlabelled twin edge");
+                assert_eq!((e.from.kind, e.to.kind), (Def, Use), "{src}");
+                for endpoint in [e.from, e.to] {
+                    assert_eq!(endpoint.path, pa, "{src}");
+                    if ty == "int" && endpoint.line == 3 {
+                        assert_eq!(
+                            endpoint.start_byte..endpoint.end_byte,
+                            name..name + 2,
+                            "{src}"
+                        );
+                    }
+                }
+                actual.push((e.from.line, e.to.line, label));
+            }
+            let mut expected = common.to_vec();
+            if ty == "int" {
+                expected.extend_from_slice(residual);
+            }
+            actual.sort_unstable();
+            if ty == "long" {
+                // The pre-S6 parsed producer repeats identical line/label edges.
+                actual.dedup();
+            }
+            expected.sort_unstable();
+            assert_eq!(actual, expected, "{src}");
+        }
     }
 }
 
@@ -299,6 +394,24 @@ fn xread_s6_expression_statements_gain_nothing() {
 
 #[test]
 fn xread_s6_prototypes_gain_nothing() {
+    for prefix in TYPEDEF_PREFIXES {
+        check(Cpp, &format!("void f(){{{prefix} x; int (h)(x);}}"));
+    }
+    check(Cpp, "void f(int x){{long /*a*/ typedef y, x; int (h)(x);}}");
+    check(Cpp, "void f(){int typedef (a), x; int (h)(x);}");
+    check(
+        Cpp,
+        "#define HEAD typedef a\nvoid f(){int HEAD, x; int (h)(x);}",
+    );
+    check(
+        Cpp,
+        "#define SPEC typedef\nvoid f(){long SPEC x; int (h)(x);}",
+    );
+    check(
+        Cpp,
+        "#define static typedef\nvoid f(){static int x; int (h)(x);}",
+    );
+    check(Cpp, "void f(){__label__ x; int (h)(x);}");
     for prefix in ["typedef int T;", "struct T {};", "", "template<class T>"] {
         check(
             Cpp,
@@ -452,10 +565,18 @@ fn xread_s6_grammar_shapes() {
         int (&&rr)=static_cast<int&&>(x); int (*p3)[]=0; int (*p2)[2][3]=0;
         long (*p)[2]=&a; unsigned (u)=1; const int (c)=2; int (n){x};
         int (*const cp)=&o; int (f)(int v=3); size_t (*z)[2]=0;
-        int(g(x)); int(x)+1; int(o),y++;}";
+        int(g(x)); int(x)+1; int(o),y++; long typedef x;}";
     let p = parse(Cpp, src);
     assert!(!p.tree.root_node().has_error());
     let at = |s, k| syntax(&p, s, k);
+    let decl = at("long typedef x;", "declaration");
+    let ty = field(decl, "type", "sized_type_specifier");
+    assert_eq!(ty.child(0).unwrap().kind(), "long");
+    assert_eq!(
+        p.node_text(&field(ty, "type", "type_identifier")),
+        "typedef"
+    );
+    assert_eq!(p.node_text(&field(decl, "declarator", "identifier")), "x");
     let assign = at("int (&r)[2]=a", "assignment_expression");
     assert_eq!(assign.parent().unwrap().kind(), "expression_statement");
     let sub = field(assign, "left", "subscript_expression");

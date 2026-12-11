@@ -120,7 +120,7 @@ adapter)
     cat "$R/candidate-lib.txt"
     run cargo test "${testargs[@]}" --test ast xread_s6 -- --nocapture --test-threads=1 > "$R/candidate-witnesses.txt" 2>&1 || failed=1
     run python3 "$S/check_witnesses.py" "$R" --candidate || failed=1
-    rg -F '31 passed; 0 failed' "$R/candidate-lib.txt" >/dev/null || failed=1
+    grep -qF '31 passed; 0 failed' "$R/candidate-lib.txt" || failed=1
     (( failed == 0 ))
     ;;
 positions) run cargo test "${testargs[@]}" --test ast xread_positions_test -- --test-threads=1 ;;

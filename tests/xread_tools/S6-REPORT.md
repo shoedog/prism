@@ -1,6 +1,43 @@
 # S6 implementation report
 
-**Ready for controller verification.** The candidate implements decision 35 on `fix/818-x-read-s6` at base `32984cc96ceb45dd10798f78bd28978803770d4c`. The assigned definition is `r`, bytes `[43,44)` on line 3 of `cpp/w31_reference_to_array`. The supplied P3 measured no definition there and agreed with all 118 base-state predictions. Candidate behavior, RED overlay results, the alias outcome and all campaign counts below await execution by the controller under brief §10. [P3 receipt](/Users/wesleyjinks/prism-evidence/x-read-818/s6-plan/P3-base-state.txt) · [Verification](s6/VERIFICATION.md)
+**Decision 36 keeps S6 gains-only.** The three D1 findings are folded in the uncommitted tree on `a78dcd109`. Before D1, the controller measured 30/31 S6 lib, 3/3 S6 AST and 58 positions passes, one failure and three ignored. On a fresh D1 build, expect 31/31 S6 lib, 3/3 S6 AST and 59 positions passes with three ignored. The controller owns that run. [Verification](s6/VERIFICATION.md)
+
+## D1 findings
+
+### 1. WRONG · S6 accepts a typedef as evidence for direct initialization
+
+The pinned C++ tree for `long typedef x;` is a clean `declaration`. Its type is a `sized_type_specifier` with anonymous child `long` and field `type: type_identifier("typedef")`. Its declarator is `identifier("x")`. The spelling veto searches for a type named **x**. Clang gives the subsequent `int (h)(x);` a FunctionDecl, while the draft emits a definition at the exact bytes of `h` on both routes and both owners.
+
+The S6 wrapper now checks the complete specifier sequence and its boundary at the first declarator. It descends through sized types, qualifiers and storage specifiers, accepts known tokens and comments, and checks the macro census. The boundary matters independently of the type field. In `int typedef (a), x;` the parser sees an ordinary `int` followed by a function named `typedef`. An ambiguous first declarator cannot certify the later `x`. The conservative cost is refusal where the wrapper cannot prove the binder, including user-named or aggregate type specifiers and an identifier-led function declarator before the candidate. This affects the identifier-argument proof only.
+
+Tests extend `xread_s6_direct_init_defines`, `xread_s6_prototypes_gain_nothing` and `xread_s6_grammar_shapes`. Clang checked each of the 12 typedef spellings and its value twin separately. The additional valid cases exercise comments, storage, auto, earlier declarators, shadowing and macro-produced storage. Of 33 valid fixtures, the draft gained at all 16 VarDecls and **11 of 17 FunctionDecls**. Six false gains are the reported sized forms. Five more cover a later alias, a false first declarator and three macro placements. Each false gain was seen in four observations. The pre-S6 archive gained at none of the 33. On D1 all 17 prototypes must refuse and all 16 variables must gain. The separate invalid GNU-label case expects refusal and carries no compiler-positive credit. The tree pin and six historically refused prototypes are controls. [Case ledger](/private/tmp/xread-s6/fold-d1-1zawkX/matrix.txt)
+
+**S4b impact.** The two value callers, `expression` and `suppress`, validate the returned type with `base_type`. The third caller in `base_type` looks up tags. For `int k=sizeof(x);`, each of the six sized typedefs yielded an emitted `unresolved-evaluation` record, as the non-primitive type spelling predicts. Two related shapes *do* reach S4b with an apparently plain `int`. Both `int typedef (a), x;` and a `static int x;` whose `static` macro means `typedef` produced a removed `fixed-evaluation` record. Canonical `typedef int a,x;` retained it as unresolved. Clang accepted every input. Both archives agreed on all four route/owner observations per input. This is a pre-existing difference in proof and contribution disposition. D1 edits only the S6 wrapper. [S4b controls](/private/tmp/xread-s6/fold-d1-1zawkX/s4-confirmed.txt)
+
+### 2. WRONG · parsed-twin parity crosses the gains-only boundary
+
+On layout 2 the recovered declaration's `pa` at line 3, bytes `[40,42)`, is an argument of the apparent call `int(*pa)`. The call-argument walk in `ast/rvalues.rs` emits a raw read. The DFG stores it as a Use on both the pre-S6 base and the draft. The parsed `long` twin has no line-3 Use. The scoped reference search independently admits lines 3 and 4 for the outer parameter on the recovered twin. Its line sets are `{1,3,4,5}` for `int` and `{1,5}` for `long`. The block shadow check sees the parsed declaration, while the recovered tree presents an expression statement.
+
+| Draft edge from parameter | Recovered | Parsed | Explanation |
+|---|---|---|---|
+| 1 → 3 | Exact, target `[40,42)` | absent | The outer reference search reaches the misread declarator and the stored Use supplies the target. |
+| 1 → 4 | Killed at line 3, target `[53,53)` | absent | The outer search reaches the inner condition. The gained def changes the reaching-definition label. The base already had this edge as Exact. |
+
+The base also had 1 → 3 Exact. U, D, scope-pruning and order-pruning counters are all zero on both twins. Disabling C++ U/D by introducing a block using-directive produced the same line/label differences and traced `off:UsingDirective`. [Base graph](/private/tmp/xread-s6/fold-d1-1zawkX/dfg-base.txt) · [Draft graph](/private/tmp/xread-s6/fold-d1-1zawkX/dfg-draft.txt)
+
+Removing only the raw read would still let the outer reference create a line-start Use. Conversely, filtering only the two edges could satisfy the draft's equality assertion while leaving the false Use available to graph consumers and deleting two pre-S6 edges. There is also a valid later-declarator witness, `int (pad)=0, (*pa)[2]=&two;`, where the outer parameter is the sole source of the declaration-line anchor `[33,33)`. Applying the parsed shadow rule there would remove an existing Use even without changing the raw-read collector. Across the 35 S6 gain sites, 32 already have a stored Use at the exact name bytes on both revisions, including the frozen `r`. The three without are `cpp/builtin@2132`, `@2325` and `@2771`. This is the measured fixture scope. The corpus impact is unmeasured. [Later-declarator control](/private/tmp/xread-s6/fold-d1-1zawkX/later-draft.txt) · [35-site inventory](/private/tmp/xread-s6/fold-d1-1zawkX/matrix.txt)
+
+**Decision 36 assigns removal of the declarator read and the outer-parameter edges to #1076.** Finding 2 changes two existing lib tests. In `xread_s6_parity_with_parsed_twin`, layout 1 requires exactly 3 → 4 Exact on both twins. Layout 2 requires the same inner-definition edges on both twins (3 → 1 CfgIncomplete, 3 → 4 Exact, 3 → 5 Exact) and the same parameter edge 1 → 5 Killed{3}. Only the recovered graph also has the two edges in the table. The test walks every edge, checks both paths, roles and labels, and binds recovered line-3 endpoints to the declared name bytes. The parsed producer already repeats identical inner-definition edges on the pre-S6 base. The comparison folds those copies on the parsed side and checks recovered multiplicity. [Owner brief](/Users/wesleyjinks/prism-evidence/x-read-818/s6-reviews/fold-d1/PARITY-BRIEF.md) · [Test diff from the incoming D1 tree](/private/tmp/xread-s6/parity-d36-4fSjNi/test.diff)
+
+`xread_s6_later_declarators_define` now also requires exactly one line-3 `pa` Use at `[33,33)`. Its entire incident edge set is one Exact edge from the outer parameter at `[12,14)`. The standalone parity assertion and the new anchor block both passed against the archived draft library. Against the pre-S6 library, the anchor block and the historical parameter-edge check passed, while parity failed on the missing 3 → 4 Exact. Four scratch trials against the draft rejected an extra edge, a dropped definition edge, a changed common label and a changed residual label. The finding required only test and documentation edits. [Base results](/private/tmp/xread-s6/parity-d36-4fSjNi/assertions-base.txt) · [Draft results](/private/tmp/xread-s6/parity-d36-4fSjNi/assertions-draft.txt)
+
+### 3. WRONG · S2 compared the S6 gain to its historical empty selection
+
+The allocation has one S6 ID, `cpp/w31_reference_to_array@43`. The S2 control now excludes only `builtin-recovery` when reconstructing the historical selection for S6 rows. It separately requires exactly `[43,44,"r",3]` live on Manual and Query for each containing owner. On the draft the old assertion failed on Manual. The controller's S6 observation log confirms the gain on both routes for the root `0..87` and the function `0..86`. All four pre-S6 observations were empty. [Positions failure](/Users/wesleyjinks/prism-evidence/x-read-818/s6-reviews/fold-d1/positions.out)
+
+No other active position test needs an expectation edit. S2 assigned selects its own 67 rows. S5 assigned selects five, and its additions (39), controls (51) and grammar (2) have zero ID overlap with S6. All five tests passed on the draft. Staged positions and all three S6 position tests passed. The two explicitly ignored historical-main checks still expect the old state at this row when applied to main. The third ignored check is the final all-fixed gate, with S7 outstanding.
+
+D1 whole-file weighted sizes are **517.5** for `src/ast/def_sites/evaluation_types.rs`, **679.5** for `src/ast/def_sites/builtin_declarators_tests.rs` and **189.5** for `tests/ast/xread_s2_test.rs`. The controller's `grep -qF` edit to `s6/controller.sh` (221.0) is preserved. The size receipt includes this report, the lane handoff and both verification receipts. The original dispatch inventory below describes the draft. [D1 sizes](/private/tmp/xread-s6/parity-d36-4fSjNi/weighted-sizes.txt)
 
 ## Implementation and boundaries
 
@@ -32,12 +69,12 @@ CPG cache v202 carries the new graph semantics. The cache guard uses a v201 prod
 | Conditions, loop updates, file/namespace/class-scope expressions | Q4 limits the host. A block body under a label, case, local class or lambda is still eligible. A parsed condition or class member stays with its current producer. |
 | Unevaluated operands, macro names, updates nested in a recovered declaration | `evaluated` governs the name. S5 recognizes updates through its parsed declaration carrier. Q5 leaves a new update carrier open. A bound macro or initializer macro alone does not suppress the outer name. |
 | Selected choose/generic arm inside a parsed declaration's initializer | The existing value classifier can refuse a recovered direct-initialized name there. This is a documented limit with no assigned row. |
-| Recovered name used as an alias key | Q6 retains the conservative twin. The lib witness compares graph definitions at the exact `p` byte after adding `p=q` elsewhere in the owner. Expected names are `p` and `q` (C++ occurrence `X-READ`, unsupported, twin retained). The actual decision awaits the adapter log. |
+| Recovered name used as an alias key | The draft adapter recorded both `p` and `q` at byte 35 of the Q6 witness. |
 | Other F3 imports | H20/H21 exercise reference/pointer to array, H66–H68 the array-suffix ground, H69/H70 pointer direct initialization with zero. H21's unevaluated variants stay absent. |
 
 ## Row ledger
 
-P3 is a supplied observation on the pinned base. The next two columns are the expected overlay result on that base and the required candidate state. All candidate entries are **unverified**. “Gain” requires exactly one new binding record per route and containing owner. “Present” requires a pre-existing exact name, “absent” requires no exact name, and “unchanged” retains the prior records including wide spans. The overlay also compares the old emitted and removed records. The independent static join found 35 gain IDs and 83 controls, giving 71 expected RED and 166 passing owner/row observations **per route**.
+P3 is a supplied observation on the pinned base. The controller's draft-01 logs confirmed the following base and candidate states for all 118 IDs. D1 awaits its own run. “Gain” requires exactly one new binding record per route and containing owner. “Present” requires a pre-existing exact name, “absent” requires no exact name, and “unchanged” retains prior records including wide spans. There are 71 gain and 166 control owner/row observations per route.
 
 | Tag | ID | Token | P3 base | Base overlay expected | Candidate required |
 |---|---|---|---|---|---|
@@ -162,7 +199,7 @@ P3 is a supplied observation on the pinned base. The next two columns are the ex
 
 ### FIXTURES §6 first-run decisions
 
-The first native adapter run is pending for every group. P3 establishes the base only. No state amendment has been made.
+The draft-01 AST selection passed all groups below. D1 retains the recorded row expectations.
 
 | Rows | Candidate prediction and deciding evidence |
 |---|---|
@@ -185,7 +222,7 @@ Both route and owner checks apply to the AST rows. The lib helpers that exercise
 | ast `additions` | RED | All 34 additional witness positions lack the required binding record. |
 | lib `pointer_and_reference_to_array_define` | RED | Reference, pointer, double-pointer, empty-bound and multidimensional declarators lack a name span. Includes comments and multiline spelling. |
 | lib `direct_init_defines` | RED | Array-suffixed calls, literal arguments and proven parameter/local arguments lack a binding. |
-| lib `later_declarators_define` | RED | Later direct and array-pointer initializers are missing, including after an uninitialized first item. |
+| lib `later_declarators_define` | RED | The outer parameter still reaches the later declarator's line-start anchor on the base. The subsequent initialized-name gain checks fail there. |
 | lib `for_init_and_init_statement_define` | RED | Missing definitions in a loop initializer and a C++17 if init-statement. |
 | lib `statement_hosts_define` | RED | Missing definitions inside a lambda, statement expression, method, label, case and unbraced arm. |
 | lib `keywords_define` | RED | Missing array-pointer definitions under each of the other four admitted keywords. |
@@ -194,7 +231,7 @@ Both route and owner checks apply to the AST rows. The lib helpers that exercise
 | lib `evaluated_contexts_define` | RED | Invoked lambdas in casts, cast-type bounds and selected choose arms require definitions. |
 | lib `routes_and_owners_agree` | RED | Root, enclosing function and nested method must each emit once on each route. |
 | lib `gain_reaches_use` | RED | The missing def prevents an exact edge from the declaration line to the bare read. |
-| lib `parity_with_parsed_twin` | RED | The recovered and parsed spellings must agree on def line, use line and edge label, including under shadowing. |
+| lib `parity_with_parsed_twin` | RED | Both twins require the same inner-definition edges. Decision 36 pins the two additional parameter edges in the recovered shadowing layout. |
 | lib `alias_witness` | RED | At the gain byte the graph must contain the declared p and retained alias target q. |
 | lib `grammar_shapes` | pass | Pin G-1 through G-15 against actual C++ and C trees. |
 | ast `controls` | pass | Inspect all 83 control rows on both routes and every containing owner. |
@@ -223,7 +260,7 @@ Manual wrong-design trials executed here: **0 of 8**. The control mappings are: 
 
 ## Controller commands
 
-Run from this worktree on the host. The scripts apply the memory guards internally. Each run needs a fresh attempt directory. Save the implementation snapshot and the host copy of the campaign script before the first native run.
+These are the original controller commands. For D1, the controller runs the guarded draft checks in a fresh attempt directory with the revised test overlay before resuming the campaign.
 
 ```bash
 cd "$HOME/code/prism-818-s6"

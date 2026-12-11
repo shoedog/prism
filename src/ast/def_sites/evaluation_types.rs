@@ -61,12 +61,72 @@ pub(super) mod guards;
 mod lookup;
 use lookup::visible;
 
+// S6 needs evidence that the declaration introduces a value. The grammar can
+// hide a storage specifier inside the type (long typedef x). Check the whole
+// specifier sequence, including anonymous tokens and comments between them.
+fn value_specifier(r: &Request<'_, '_>, n: Node<'_>) -> bool {
+    match n.kind() {
+        "comment" => true,
+        "sized_type_specifier"
+        | "placeholder_type_specifier"
+        | "type_qualifier"
+        | "storage_class_specifier" => {
+            n.child_count() > 0
+                && n.children(&mut n.walk())
+                    .all(|part| value_specifier(r, part))
+        }
+        "primitive_type" => {
+            primitive(r, n) || r.file.node_text(&n) == "void" && r.census.get("void").is_none()
+        }
+        "short" | "long" | "signed" | "unsigned" | "auto" | "const" | "volatile" | "constexpr"
+        | "constinit" | "static" | "extern" | "register" | "thread_local" => {
+            r.file.node_text(&n) == n.kind() && r.census.get(n.kind()).is_none()
+        }
+        _ => false,
+    }
+}
+
+// The first declarator must also establish where the specifiers end. In
+// "int typedef (a), x" the apparent first declarator is a function named
+// "typedef", and the apparent type of x is just "int".
+fn value_declarator_start(r: &Request<'_, '_>, mut first: Node<'_>) -> bool {
+    while matches!(first.kind(), "init_declarator" | "array_declarator") {
+        let Some(inner) = first.child_by_field_name("declarator") else {
+            return false;
+        };
+        first = inner;
+    }
+    if first.kind() == "identifier" {
+        let name = r.file.node_text(&first);
+        return name != "typedef" && r.census.get(name).is_none();
+    }
+    first
+        .child(0)
+        .is_some_and(|n| matches!(n.kind(), "(" | "*" | "&" | "&&"))
+}
+
 pub(in crate::ast::def_sites) fn visible_value(
     request: &Request<'_, '_>,
     at: Node<'_>,
     name: &str,
 ) -> bool {
-    visible(request, at, name, false).is_some()
+    let Some((ty, _)) = visible(request, at, name, false) else {
+        return false;
+    };
+    let Some(decl) = ty.parent() else {
+        return false;
+    };
+    let Some(first) = decl.child_by_field_name("declarator") else {
+        return false;
+    };
+    matches!(decl.kind(), "declaration" | "parameter_declaration")
+        && !decl.has_error()
+        && ty.end_byte() <= first.start_byte()
+        && value_declarator_start(request, first)
+        && decl
+            .children(&mut decl.walk())
+            .take_while(|child| *child != first)
+            .all(|child| value_specifier(request, child))
 }
 
 fn tag_kind(n: Node<'_>) -> bool {

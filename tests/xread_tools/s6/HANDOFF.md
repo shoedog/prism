@@ -1,66 +1,59 @@
-# Handoff — Prism #818 S6 controller verification
+# Handoff — Prism #818 S6 fold D1
 
-**Written:** 2026-12-11 · **By:** implementation session · **Provider:** codex
-**Workspace:** `/Users/wesleyjinks/code/prism-818-s6` · `fix/818-x-read-s6` · **Measured state:** `[MEASURED]` HEAD `32984cc96ceb45dd10798f78bd28978803770d4c` · Tree DIRTY · Probe `git status --porcelain --untracked-files=all` and `git rev-parse HEAD` · Output in scratch custody.
-**Predecessor:** S5 attempt-08 and the S6 dispatch controller.
+**Written:** 2026-12-11 · **By:** D1 implementer · **Provider:** codex
+**Workspace:** `/Users/wesleyjinks/code/prism-818-s6` · `fix/818-x-read-s6` · **Measured state:** `[MEASURED]` HEAD `a78dcd1093f87f93209347fad109402afa9c04ba` · Tree DIRTY · [Worktree status](/private/tmp/xread-s6/parity-d36-4fSjNi/worktree.txt)
+**Predecessor:** S6 draft-01 and the D1 typedef and positions folds. [Decision 36](/Users/wesleyjinks/prism-evidence/x-read-818/s6-reviews/fold-d1/PARITY-BRIEF.md)
 **Truth ordering:** measured live state > explicit owner/contract authority within its scope > this handoff for current operational state > earlier handoffs and non-authoritative summaries. A conflict between tiers stays OPEN in §0 — never resolved by document class alone.
-**Provenance:** written live by the worker. `[MEASURED]` claims were probed by this writer; `[INHERITED]` claims were not.
+**Provenance:** written live by the worker. `[MEASURED]` claims were probed by this writer. `[INHERITED]` claims come from the named controller receipt.
 
 ## 0. Gating facts — settle these before starting anything below
 
-- **(a) Lane ownership** — `[INHERITED]` brief §10 assigns host execution to the controller. **RESOLVED** for this dispatch.
-- **(b) Custody exposure** — `[MEASURED]` the source tree and checksummed scratch archive hold the uncommitted files. **OPEN** for the durable host copy under `s6-reviews/impl/`.
-- **(c) In flight / irreversible** — `[MEASURED]` this session launched no campaign, review or native test. `[UNKNOWN]` independent host activity is outside the implementation session. Use a fresh attempt.
-- **(d) Authorization granted but not exercised** — “the controller runs every test and campaign stage and returns results. Do not commit or push.”
+- **(a) Lane ownership** — `[INHERITED]` decision 36 keeps S6 gains-only and assigns removal of the declarator read and outer-parameter edges to #1076. The controller owns the D1 build and tests.
+- **(b) Custody exposure** — `[MEASURED]` D1 is uncommitted, with a second copy of its diff and probe evidence in scratch. **OPEN** for durable host custody.
+- **(c) In flight / irreversible** — `[MEASURED]` the diagnostic commands exited. This session launched no campaign or review. `[UNKNOWN]` independent host activity.
+- **(d) Authorization** — the owner authorized a test fold on the existing D1 tree. Commit and push are outside this dispatch.
 
 ## 1. Resume order
 
-1. From the worktree, run the first Bash block of [the report](../S6-REPORT.md#controller-commands). Its first commands save the snapshot and script on the host (seconds). The rest launches the draft fmt/compiler/RED/build/adapter/positions sequence. A cold build determines duration.
-2. Read both tool outputs and the generated base inventory. Compare every failed ID, route and owner and record outcomes for the FIXTURES §6 rows.
-3. If the draft gates pass, use the second block for a fresh, guarded G0–G4 campaign. Collect all failures in original suites before editing any expectation.
+1. Run `cd /private/tmp/xread-s6/parity-d36-4fSjNi && shasum -a 256 -c custody.sha256`. Preserve the D1 patch and the separate decision-36 test diff with the host evidence.
+2. In a fresh D1 attempt run the guarded custody, fmt, compiler, red, build, adapter and positions stages. Expect 18 passes and 13 failures in the pre-S6 lib overlay, then 31/31 S6 lib, 3/3 S6 AST and 59 positions passes with three ignored on D1. [Controller commands](../S6-REPORT.md#controller-commands)
+3. Record the D1 logs separately from draft-01. Continue the campaign under the existing dispatch gates after those results agree.
 
-**STOP conditions:** Apply all §4/§7 stops, including any corpus gain, prior-contribution drift, an out-of-policy twin, lost bytes, changed PIN or exact-call records, a second proof class and more than one unexpected gain-direction change in the uncertain row set. Review cap two rounds.
+**STOP conditions:** An additional residual, missing definition edge, changed label or changed later-declarator anchor fails the revised assertions. The S6 scope and two-round review cap in the dispatch remain in force.
 
 ## 2. State ledger
 
 | Item | State | Evidence |
 |---|---|---|
-| Pinned base state | done | `[INHERITED]` supplied P3, 118 rows / 0 disagreements. |
-| Test overlay, recognizer, cache bump, S6 staging | done | `[MEASURED]` changed-file snapshot and source checks. |
-| Base RED and candidate adapter | next | `[ASSUMPTION]` 35 RED IDs and 83 passing controls per route, subject to the native runs. |
-| Campaign, reviews, admission | pending | `[UNKNOWN]` requires controller receipts and the subsequent owner workflow. |
+| Historical base and draft gates | done | `[INHERITED]` controller draft-01, 35 RED IDs on the base, 3/3 AST and 30/31 lib on the draft. |
+| Typedef and S2 position fixes | pending | `[MEASURED]` applied on the existing draft. Native post-edit GREEN requires controller execution. |
+| Shadowing parity and later anchor | folded | `[MEASURED]` both assertion blocks passed against the draft archive. Pre-S6 retained the anchor and lacked the recovered definition's 3 → 4 edge. [Probe results](/private/tmp/xread-s6/parity-d36-4fSjNi/assertions-draft.txt) |
+| Campaign and admission | pending | Controller verification on the D1 tree. |
 
 ## 3. Corrections to standing documents and memory
 
-None. The prospective stage `required_before_admission` is S6. The current admitted list ends at S5.
+The S6 report and verification receipts distinguish the controller's draft-01 results from the D1 edits. The currently admitted slice remains S5.
 
 ## 4. Open work
 
-| # | Work | State | Exact next action | Blocked by | Identifiers |
-|---:|---|---|---|---|---|
-| 1 | Host custody and draft | next | Run first report block | Host access | `s6/VERIFICATION.md` |
-| 2 | Native/graph/trace results | pending | Run full campaign on a fresh attempt after the draft | Draft outcomes | `s6/campaign.sh` |
-| 3 | Follow-up open forms | parked | Keep decision-35 scope throughout review | Separate design | #1075, #833 |
+- **#1076** — removal of pre-S6 declaration-name reads and their outer-parameter edges.
+- **Controller** — verify all three folds on a fresh D1 build. Verify the full workspace suite before merge to main.
+- **S4b** — review the pre-existing fixed-evaluation result for a grouped typedef or a macro in a storage slot separately. This fold edits only the S6 consumer.
 
 ## 5. Invariants and traps — do not do these
 
-- Treat an overlay compile or selection failure as inadmissible; verify both logs and the full ID population.
-- Preserve both the clean base worktree and the dirty candidate. Use the copy made by `red` for its overlay.
-- Preserve the 18 historical decision-33 sites as carried population. New changes use strict-only custody.
-- Use the source line and exact name range to attribute each gain. S-4 stops on the first lane with gains after listing every site in that lane.
+Preserve the pre-S6 and draft-01 receipts and the controller's `grep -qF` change. The raw declaration-name Use and the later declarator's zero-width anchor have different origins. Both have a pinned parameter edge.
 
 ## 6. Identifiers
 
-| Item | Verbatim |
+| Item | Identifier |
 |---|---|
-| Base worktree | `/private/tmp/xread-s6/base` |
-| Implementation snapshot | `/private/tmp/xread-s6/impl-Qkqfex5f/candidate-files.tar` |
-| Native run root | `/private/tmp/xread-s6/$S6_ATTEMPT` |
-| S5 lock | `4adbdbf7d8e324146c8fc2935cd3432e8fae03d8d2050bda21019df88c59f425` |
-| Assigned row | `cpp/w31_reference_to_array@43` |
+| Pre-S6 base | `32984cc96ceb45dd10798f78bd28978803770d4c` |
+| Frozen position | `cpp/w31_reference_to_array@43` |
+| Full uncommitted D1 patch and decision-36 test diff | [Fold snapshot](/private/tmp/xread-s6/parity-d36-4fSjNi) |
+| Pre-decision D1 patch and diagnostic sources | [Earlier snapshot](/private/tmp/xread-s6/fold-d1-1zawkX) |
+| Host evidence | [Controller fold brief](/Users/wesleyjinks/prism-evidence/x-read-818/s6-reviews/fold-d1/BRIEF.md) |
 
 ## 7. Refutation verdict and owner questions
 
-**§2c verdict:** NOT RUN — §10 reserves native probes for the controller · claim: “the candidate recovers the exact assigned binding and preserves prior contributions” · pass: SELF-PASS (NOT INDEPENDENT) · evidence tier: STATIC-ONLY · record: `s6/VERIFICATION.md`
-
-**Questions the owner owes an answer to:** None at dispatch. Decisions 35 and #1075 resolve the pre-dispatch questions.
+**§2c verdict:** The draft failed the original whole-graph equality check. Decision 36 pins the two residual parameter edges. The updated assertions passed against the draft archive. Integrated D1 verification is pending. [Verification](VERIFICATION.md)
