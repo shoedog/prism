@@ -32,6 +32,10 @@ enum Binding {
     // A global, import or mixed binding stops lookup without certifying a target.
     Keep,
     Nonlocal,
+    // `nonlocal n` followed by a plain write: lookup defers, and the cell is stored to.
+    NonlocalWrite,
+    // `nonlocal n` followed by a def, class, import or del of `n`: stops lookup, cell is stored to.
+    NonlocalKeep,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -54,8 +58,10 @@ impl FileScopes {
                 Some(Binding::Local) => return Some(Verdict::Local),
                 Some(Binding::Def(id)) => return Some(Verdict::Def(id)),
                 Some(Binding::Class) => return Some(Verdict::Class),
-                Some(Binding::Keep) => return None,
-                Some(Binding::Nonlocal) | None => scope = &self.scopes[scope.parent?],
+                Some(Binding::Keep | Binding::NonlocalKeep) => return None,
+                Some(Binding::Nonlocal | Binding::NonlocalWrite) | None => {
+                    scope = &self.scopes[scope.parent?]
+                }
             }
         }
     }
@@ -88,7 +94,7 @@ impl CallGraph {
             return ResolutionOutcome::dropped(DropReason::UnknownName);
         }
         let mut outcome = self.resolve_call_site_candidates_route(site, memo);
-        if let Some(Verdict::Def(def)) = binding {
+        if let Some(Verdict::Def(def)) = binding.filter(|_| !outcome.resolved.is_empty()) {
             outcome.resolved.retain(|candidate| candidate.target == def);
             if outcome.resolved.is_empty() {
                 return ResolutionOutcome::dropped_with_telemetry(

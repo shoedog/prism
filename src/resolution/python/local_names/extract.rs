@@ -18,6 +18,7 @@ pub(super) fn file(path: &str, parsed: &ParsedFile) -> Option<FileScopes> {
         facts: FileScopes::default(),
     };
     walk.visit(root, Context::default());
+    withdraw_written_definitions(&mut walk.facts);
     (!walk.facts.scopes.is_empty()).then_some(walk.facts)
 }
 
@@ -102,7 +103,13 @@ impl Walk<'_> {
         if let Some(scope) = ctx.scope {
             if let Some(name) = node.child_by_field_name("name") {
                 let binding = if is_class {
-                    Binding::Class
+                    // A decorator or a class keyword (`metaclass=`) can make the statement bind
+                    // anything, a function included: only a plain class certifies "builds a class".
+                    if plain_class(node) {
+                        Binding::Class
+                    } else {
+                        Binding::Keep
+                    }
                 } else {
                     let owner = node
                         .parent()
@@ -289,13 +296,50 @@ impl Scope {
             Entry::Vacant(entry) => {
                 entry.insert(binding);
             }
-            Entry::Occupied(mut entry) => match (entry.get(), &binding) {
-                (Binding::Keep | Binding::Nonlocal, _) | (Binding::Local, Binding::Local) => {}
-                _ => {
-                    entry.insert(Binding::Keep);
-                }
-            },
+            Entry::Occupied(mut entry) => {
+                let next = match (entry.get(), &binding) {
+                    (Binding::Keep | Binding::NonlocalKeep, _)
+                    | (Binding::Local, Binding::Local)
+                    | (Binding::NonlocalWrite, Binding::Local) => return,
+                    // `nonlocal n` then a plain write defers, and marks the cell as stored to.
+                    (Binding::Nonlocal, Binding::Local) => Binding::NonlocalWrite,
+                    // A def, class, import or del under `nonlocal` rebinds the enclosing cell.
+                    (Binding::Nonlocal | Binding::NonlocalWrite, _) => Binding::NonlocalKeep,
+                    _ => Binding::Keep,
+                };
+                entry.insert(next);
+            }
         }
+    }
+}
+
+/// A `nonlocal n` in a descendant can store into the enclosing function's `n`, so that scope's
+/// single `def` or `class` of `n` no longer proves what a call of `n` means: it keeps the route.
+fn withdraw_written_definitions(facts: &mut FileScopes) {
+    let mut withdraw = Vec::new();
+    for scope in &facts.scopes {
+        for (name, binding) in &scope.bindings {
+            if !matches!(binding, Binding::NonlocalWrite | Binding::NonlocalKeep) {
+                continue;
+            }
+            let mut up = scope.parent;
+            while let Some(parent) = up {
+                match facts.scopes[parent].bindings.get(name) {
+                    Some(Binding::Nonlocal | Binding::NonlocalWrite) => {
+                        up = facts.scopes[parent].parent
+                    }
+                    Some(Binding::Def(_) | Binding::Class) => {
+                        withdraw.push((parent, name.clone()));
+                        break;
+                    }
+                    Some(_) => break,
+                    None => up = facts.scopes[parent].parent,
+                }
+            }
+        }
+    }
+    for (scope, name) in withdraw {
+        facts.scopes[scope].bindings.insert(name, Binding::Keep);
     }
 }
 
@@ -438,4 +482,22 @@ fn imports(n: &Node<'_>, src: &[u8], out: &mut impl FnMut(String)) {
             }
         }
     }
+}
+
+/// A class statement without decorators and without keyword arguments in its header.
+fn plain_class(node: Node<'_>) -> bool {
+    if node
+        .parent()
+        .is_some_and(|p| p.kind() == "decorated_definition")
+    {
+        return false;
+    }
+    let Some(supers) = node.child_by_field_name("superclasses") else {
+        return true;
+    };
+    let mut cursor = supers.walk();
+    let keyword = supers
+        .named_children(&mut cursor)
+        .any(|c| c.kind() == "keyword_argument");
+    !keyword
 }

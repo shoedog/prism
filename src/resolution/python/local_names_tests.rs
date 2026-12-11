@@ -290,6 +290,11 @@ def outer(cb, rebound):
         nonlocal helper
         return helper()
     class Unique: pass
+    class Meta(metaclass=make): pass
+    @deco
+    class Decorated: pass
+    class Based(Base, metaclass=make): pass
+    class BasedOnly(Base): pass
     return marker()
 ";
     let facts = facts(src);
@@ -309,6 +314,10 @@ def outer(cb, rebound):
         assert_eq!(facts.verdict(at, name), None, "{name}");
     }
     assert_eq!(facts.verdict(at, "Unique"), Some(Verdict::Class));
+    assert_eq!(facts.verdict(at, "BasedOnly"), Some(Verdict::Class));
+    for name in ["Meta", "Decorated", "Based"] {
+        assert_eq!(facts.verdict(at, name), None, "{name}");
+    }
     assert_eq!(facts.verdict(at, "cb"), Some(Verdict::Local));
     assert!(matches!(
         facts.verdict(at, "global_name"),
@@ -447,4 +456,40 @@ fn call_graph_roundtrip_removal_and_subset_merge_update_per_file_facts() {
     assert_eq!(restored.python_local_names, rebuilt.python_local_names);
     let site = sites(&restored, new, "target(1)")[0];
     assert_eq!(restored.resolve_call_site_full(site).resolved.len(), 1);
+}
+
+#[test]
+fn a_nonlocal_rebinding_withdraws_the_enclosing_definition_and_the_deferral() {
+    let src = "\
+def outer(cb):
+    def f(): pass
+    def g(): pass
+    class K: pass
+    n = None
+    def install():
+        nonlocal f, n, K
+        def f(): pass
+        def n(): pass
+        class K: pass
+        return n()
+    def writer():
+        nonlocal g
+        g = other
+    def reader():
+        return f() + g() + K() + marker()
+    return reader
+";
+    let facts = facts(src);
+    let at = src.find("marker()").unwrap();
+    // The enclosing `def f`/`def g`/`class K` can be replaced by a descendant's store.
+    for name in ["f", "g", "K"] {
+        assert_eq!(facts.verdict(at, name), None, "{name} at the reader");
+    }
+    // `nonlocal n` followed by `def n` binds the cell to a function: no local certificate.
+    assert_eq!(facts.verdict(src.find("return n()").unwrap(), "n"), None);
+    // A plain assignment under `nonlocal` still defers to the enclosing local.
+    assert_eq!(
+        facts.verdict(src.find("g = other").unwrap(), "n"),
+        Some(Verdict::Local)
+    );
 }
