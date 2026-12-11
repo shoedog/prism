@@ -76,7 +76,7 @@ fn check_lines(lang: Language, marked: &str, selected: Option<usize>) -> usize {
             assert_eq!(
                 actual,
                 wanted,
-                "{lang:?} {route:?} {:?}",
+                "{lang:?} {route:?} {:?}\n{src}",
                 owner.byte_range()
             );
             let retained: Vec<_> = observed
@@ -265,6 +265,126 @@ fn xread_s5_macro_invocations_gain_nothing() {
 #[test]
 fn xread_s5_unknown_callee_argument_defines() {
     check(C, "int g(int);int f(int o){int a=0,b=g(@o++);}");
+    for header in ["", "#include <stddef.h>\n"] {
+        for lang in [C, Cpp] {
+            for expr in [
+                "__builtin_expect(@p++,0)",
+                "__builtin_expect(0,@p++)",
+                "__builtin_expect_with_probability(@p++,0,0.5)",
+                "__builtin_expect_with_probability(0,@p++,0.5)",
+                "__builtin_expect_with_probability(0,0,@p++)",
+                "((__extension__ g))(@p++)",
+                "_g(@p++)",
+                "(__extension__ __builtin_expect)(@p++,0)",
+            ] {
+                check(lang, &format!("{header}int f(long p){{int a=0,b={expr};}}"));
+            }
+            let selected = if header.is_empty() { "@p++" } else { "p++" };
+            for expr in [
+                format!("__builtin_choose_expr(1,{selected},0)"),
+                format!("__builtin_choose_expr(1,{selected},p++)"),
+                format!("__builtin_choose_expr(0,p++,{selected})"),
+                "__builtin_choose_expr(p++,p++,p++)".into(),
+                "(__extension__ __builtin_choose_expr)(1,p++,0)".into(),
+            ] {
+                check(lang, &format!("{header}int f(int p){{int a=0,b={expr};}}"));
+            }
+        }
+        for expr in [
+            "ns::g(@p++)",
+            "(::__builtin_expect)(@p++,0)",
+            "(::__builtin_choose_expr)(1,p++,0)",
+        ] {
+            check(Cpp, &format!("{header}int f(int p){{int a=0,b={expr};}}"));
+        }
+        // The new argument rule stops at a deferred body. An invoked lambda is evaluated here.
+        check(
+            Cpp,
+            &format!("{header}int f(int p){{int a=0,b=__reserved([&](){{return @p++;}});}}"),
+        );
+        check(
+            Cpp,
+            &format!("{header}int f(int p){{int a=0,b=__reserved([&](){{return p++;}}());}}"),
+        );
+    }
+}
+
+#[test]
+fn xread_s5_reserved_call_arguments() {
+    for header in ["", "#include <stddef.h>\n"] {
+        for lang in [C, Cpp] {
+            for expr in [
+                "(__extension__ __builtin_object_size)(p++,0)",
+                "((__extension__ (__builtin_dynamic_object_size)))(p++,0)",
+                "(__extension__ __builtin_classify_type)(p++)",
+                "(__extension__ __builtin_constant_p)(p++)",
+                "((__extension__ __builtin_assume)(p++ != 0),0)",
+                "__atomic_always_lock_free(4,p++)",
+                "__builtin_os_log_format_buffer_size(\"%p\",p++)",
+                "__builtin_has_attribute(*p++,aligned)",
+                "(__assume(p++ != 0),0)",
+                "__reserved(g(__builtin_expect(*p++,0)))",
+            ] {
+                check(
+                    lang,
+                    &format!("{header}int f(char *p){{int a=0,b={expr};}}"),
+                );
+            }
+            check(lang, &format!("{header}typedef int vec __attribute__((vector_size(16)));\nint f(vec *p){{int a=0,b=__builtin_vectorelements(*(p++));}}"));
+        }
+        check(Cpp, &format!("{header}int f(char *p){{int a=0,b=((__extension__ ::__builtin_object_size))(p++,0);}}"));
+    }
+}
+
+#[test]
+fn xread_s5_reserved_calls_in_initialized_typeof() {
+    for header in ["", "#include <stddef.h>\n"] {
+        for lang in [C, Cpp] {
+            for expr in [
+                "((__extension__ __builtin_constant_p)(p++))",
+                "__atomic_always_lock_free(4,p++)",
+                "__builtin_os_log_format_buffer_size(\"%p\",p++)",
+                "__builtin_vectorelements(*(p++))",
+            ] {
+                let (ty, decl) = if expr.contains("vectorelements") {
+                    ("vec", "typedef int vec __attribute__((vector_size(16)));\n")
+                } else {
+                    ("char", "")
+                };
+                check(lang, &format!("{header}{decl}int f({ty} *p,int n) {{\n {ty} *start=p;\n __typeof__(int (*)[1 + {expr}]) q=0;\n return p-start;\n}}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn xread_s5_cast_macro_gain_refusal() {
+    for header in ["", "#include <stddef.h>\n"] {
+        check(Cpp, &format!("{header}#define OBJSZ __builtin_object_size\nint f(char *p){{int a=0,b=(::OBJSZ)(p++,0);return b+*p;}}"));
+        check(
+            Cpp,
+            &format!(
+                "{header}#define DROP g\nint f(int p){{int a=0,b=(::DROP)([&](){{return p++;}});}}"
+            ),
+        );
+        for lang in [C, Cpp] {
+            check(lang, &format!("{header}#define __builtin_expect __builtin_object_size\nint f(char *p){{int a=0,b=(__extension__ __builtin_expect)(p++,0);}}"));
+        }
+    }
+}
+
+#[test]
+fn xread_s5_decision34_known_limits() {
+    for header in ["", "#include <stddef.h>\n"] {
+        // known-limit (decision 34): forming the variably modified type can increment n.
+        for lang in [C, Cpp] {
+            check(lang, &format!("{header}int f(char *p,int n){{int a=0,b=__builtin_dynamic_object_size((char (*)[n++])p,0);return n;}}"));
+        }
+        // known-limit (decision 34): unqualified lookup can call a namespace or class function.
+        for decl in ["namespace N", "struct N"] {
+            check(Cpp, &format!("{header}{decl} {{int __builtin_object_size(char *,int);int f(char *p){{char *start=p; int a=0,b=__builtin_object_size(p++,0);return p-start;}}}};"));
+        }
+    }
 }
 
 #[test]

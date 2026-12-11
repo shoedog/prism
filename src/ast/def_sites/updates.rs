@@ -132,7 +132,9 @@ fn trace_macro_shape(request: &Request<'_, '_>, id: Node<'_>) {
     let mut pending = vec![decl];
     let mut callees = BTreeSet::new();
     while let Some(n) = pending.pop() {
-        if let Some(name) = values::macro_callee(request, n) {
+        if let Some(name) =
+            values::macro_callee(request, n).or_else(|| evaluation::cast_macro_callee(request, n))
+        {
             callees.insert(name.id());
         }
         if n.child_count() == 0

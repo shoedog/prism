@@ -3,6 +3,21 @@
 Scope: slice
 Full suite: pending before merge to main
 
+## Review round 2 fold
+
+**Checkout.** `git status --short --branch` and `git rev-parse HEAD` identified a clean `fix/818-x-read-s5` at `f639368010154d65c3bf25109c47dee3a62daec2` before editing. The candidate is the uncommitted worktree. The [fold brief](/Users/wesleyjinks/prism-evidence/x-read-818/s5-reviews/r2/FOLD-BRIEF.md) assigns builds and runs to the controller.
+
+| Check executed here | Result |
+|---|---|
+| Rust formatting and parsing of the four changed Rust files | `rustfmt --edition 2021 --config skip_children=true --check src/ast/def_sites/{evaluation,evaluation_boundaries,updates,updates_tests}.rs` passed. |
+| Python syntax, test inventory, reported sizes and controller command syntax | `python3 -B /private/tmp/xread-s5-r2.DMWtzwgi/source_checks.py` parsed six Python files, counted 29 Rust tests and 36 selected Python cases, compared all ten code-file sizes with the report, and parsed both controller command blocks with `bash -n`. [Output](/private/tmp/xread-s5-r2.DMWtzwgi/source-checks.txt) |
+| Witness populations and reviewed Redis edge | The same script compared both frozen JSON files byte-for-byte with the Git blobs. Guava contains one pair per path, CPython contains 22. The archived signed occurrences at Redis bytes 1639 → 1312 had identical endpoints and an `Exact → SameLine` label change. The attempt-05 profiles record 1, 2 and 22 in the respective Redis, Guava and CPython categories. These are archived observations. |
+| Patch and snapshot | `git diff --check` passed. The fourteen changed files are in `/private/tmp/xread-s5-r2.DMWtzwgi/fold.tar.gz`. The adjacent manifest and `fold.sha256` bind the member bytes and archive. |
+
+**Evidence for the regression design.** The round-2 reviewers distinguished a missing callee wrapper from an unlisted intrinsic by exercising both GNU-wrapped and direct calls. In the initialized C example, removing only the GNU wrapper restored the refusal. Astra held the Redis gain and definitions fixed while moving the origin and retaining `Exact`. The original pair remained explainable. In Guava the three gains survived while all four labels stayed `Exact` and the signed delta became empty. Those supplied controls distinguish a missing obligation from a missing gain. The new regressions vary the same inputs and also remove one signed CPython transition from otherwise complete four-way captures. [Astra review](/Users/wesleyjinks/prism-evidence/x-read-818/s5-reviews/r2/REVIEW-ASTRA-R2.md) · [Sonnet review](/Users/wesleyjinks/prism-evidence/x-read-818/s5-reviews/r2/REVIEW-SONNET-R2.md)
+
+**Controller verification pending.** Zero behavioral tests ran in this fold session. Matched fold-base RED, candidate Rust and pytest results, the cold trace, release builds, Tier-A matrix and quick, fresh L2/L3, corpus profiles and the full suite require controller receipts. The full suite remains pending before merge to main. The report gives the exact new selections, expected outcomes, fresh campaign entry point and measured sizes. [Controller commands](../S5-REPORT.md#controller-verification-for-round-2)
+
 ## Review round 1 fold
 
 **Checkout and custody.** `git rev-parse HEAD` returned `bbb888b338b422caa3b23603515fb45a3b13cf39` on `fix/818-x-read-s5`. The starting worktree was clean. Final source snapshot and SHA-256 are `/private/tmp/xread-s5-r1.IaHM8Sau/fold.tar.gz` and `fold.sha256`. The snapshot includes every modified and untracked deliverable. The controller owns Git writes and attempt-04.

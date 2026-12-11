@@ -29,6 +29,21 @@ pub(super) fn callee_name(n: Node<'_>) -> Option<Node<'_>> {
     (n.kind() == "identifier").then_some(n)
 }
 
+// S5 also recognizes GNU-wrapped spellings. S4 lookup keeps its own syntax.
+pub(super) fn gain_callee_name(mut n: Node<'_>) -> Option<Node<'_>> {
+    loop {
+        n = unparenthesized(n)?;
+        if n.kind() != "extension_expression" {
+            return callee_name(n);
+        }
+        let children = operands(n);
+        let [inner] = children.as_slice() else {
+            return None;
+        };
+        n = *inner;
+    }
+}
+
 // The C++ grammar can parse (::f)(args) as a cast. Only a bare global
 // name followed by a parenthesized value can also spell this call.
 pub(super) fn cast_callee_name(cast: Node<'_>) -> Option<Node<'_>> {

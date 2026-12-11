@@ -37,8 +37,11 @@ def write_rows(path, rows):
 
 
 def make_replay(tmp_path, monkeypatch, use_line, fault):
-    row = next(r for r in INVENTORY if r['to']['Variable']['line'] == use_line)
+    selected = [r for r in INVENTORY if use_line is None or r['to']['Variable']['line'] == use_line]
+    row = selected[0]
     key = json.loads(LOCK.read_bytes())['owner_key']
+    if fault == 'other snapshot':
+        key = dict(key, sha256='b'*64)
     owner, file, lane = row['owner'], row['file'], row['lane']
     gains, decisions, added, trace = {}, [], [], []
     for g in row['gain_sites']:
@@ -58,13 +61,19 @@ def make_replay(tmp_path, monkeypatch, use_line, fault):
     monkeypatch.setattr(s5_profile, 'profile_gains', lambda *args: gains)
     monkeypatch.setattr(s5_profile.decision, 'check_header', lambda *args: None)
 
-    to = deepcopy(row['to'])
+    edges = [dict(owners=[key, key], from_node=r['from_before'], to_node=deepcopy(r['to']))
+             for r in selected]
     if fault == 'moved use':
-        to['Variable']['start_byte'] += 1
-        to['Variable']['end_byte'] += 1
-    edge = dict(owners=[key, key], from_node=row['from_before'], to_node=to)
-    signed = [dict(before=dict(edge, label=row['old_label']), after=None),
-              dict(before=None, after=dict(edge, label=row['new_label']))]
+        edges[0]['to_node']['Variable']['start_byte'] += 1
+        edges[0]['to_node']['Variable']['end_byte'] += 1
+    signed = []
+    for edge in edges:
+        signed.extend([dict(before=dict(edge, label=row['old_label']), after=None),
+                       dict(before=None, after=dict(edge, label=row['new_label']))])
+    if fault == 'one unsigned':
+        del signed[-2:]
+    if fault == 'other snapshot':
+        signed.clear()
     ev = tmp_path / 'evidence' / lane
     ev.mkdir(parents=True)
     (ev / 'attributions.json').write_text(json.dumps(signed * (2 if fault == 'duplicate signed' else 1)))
@@ -94,13 +103,13 @@ def make_replay(tmp_path, monkeypatch, use_line, fault):
         write_rows(path / 's5-profile.jsonl', [obs])
         write_rows(path / 'owners.jsonl', [obs])
         write_rows(path / 'owner-table.jsonl', [dict(id=ref, key=key)])
-        label = row['new_label'] if changed else row['old_label']
+        label = row['new_label'] if changed and fault != 'other snapshot' else row['old_label']
         if side == 'arm' and fault == 'arm label':
             label = row['old_label']
         if side == 'disabled' and fault == 'disabled label':
             label = row['new_label']
         refs = [ref, ref + 1] if fault == 'wrong capture owner' and side == 'disabled' else [ref, ref]
-        write_rows(path / 'flow.jsonl', [dict(edge, label=label, owners=refs)] *
+        write_rows(path / 'flow.jsonl', [dict(edge, label=label, owners=refs) for edge in edges] *
                    (2 if fault == 'duplicate capture' and side == 'base' else 1))
         for name in ('exact-calls.json', 'family-exact-calls.json'):
             (path / name).touch()
@@ -110,11 +119,16 @@ def make_replay(tmp_path, monkeypatch, use_line, fault):
     return lane
 
 
-@pytest.mark.parametrize('use_line', [1139, 1172, 1292])
-def test_witnessed_loop_and_forward_uses(tmp_path, monkeypatch, use_line):
-    lane = make_replay(tmp_path, monkeypatch, use_line, None)
-    assert s5_profile.profile(tmp_path, lane)['edges'] == {
-        'exact_to_killed': 0, 'new_edges_out_of_gain': 0, 'loop_kill_witnessed': 1}
+@pytest.mark.parametrize('fault', [None, 'one unsigned', 'one use only', 'other snapshot'])
+def test_witnessed_loop_and_forward_uses(tmp_path, monkeypatch, fault):
+    lane = make_replay(tmp_path, monkeypatch, 1139 if fault == 'one use only' else None, fault)
+    if fault in ('one unsigned', 'one use only'):
+        with pytest.raises(ValueError, match='frozen witness multiset'):
+            s5_profile.profile(tmp_path, lane)
+    else:
+        edges = s5_profile.profile(tmp_path, lane)['edges']
+        assert edges.get('loop_kill_witnessed', 0) == (0 if fault == 'other snapshot' else 22)
+        assert sum(edges.values()) == edges.get('loop_kill_witnessed', 0)
 
 
 @pytest.mark.parametrize('fault', [
@@ -127,6 +141,11 @@ def test_unwitnessed_loop_kill_refused(tmp_path, monkeypatch, fault):
     with pytest.raises(ValueError, match='unexplained graph relabel'):
         s5_profile.profile(tmp_path, lane)
     stream = io.StringIO()
-    edges = s5_profile.profile(tmp_path, lane, stream)['edges']
-    assert edges.get('loop_kill_witnessed', 0) == 0
-    assert edges['unexplained'] == json.loads(stream.getvalue())['count'] == (2 if fault == 'duplicate signed' else 1)
+    if fault == 'source digest':
+        edges = s5_profile.profile(tmp_path, lane, stream)['edges']
+        assert edges.get('loop_kill_witnessed', 0) == 0
+        assert edges['unexplained'] == 1
+    else:
+        with pytest.raises(ValueError, match='frozen witness multiset'):
+            s5_profile.profile(tmp_path, lane, stream)
+    assert json.loads(stream.getvalue())['count'] == (2 if fault == 'duplicate signed' else 1)

@@ -10,7 +10,7 @@ from compare_layers import encoded, require
 from corpus_manifest import write_new
 from s3a import oracle_refused_gains as decision
 from s3a.edge_transitions import edge_transitions
-from s5.loop_kill import load_witnesses, witnessed_pairs
+from s5.loop_kill import expected_witnesses, load_witnesses, witnessed_pairs
 from s5.same_line import guava_pairs, new_collapses, use_line_witnesses
 from s5_frame_allowance import CONTRACT, FrameAllowance, LABEL
 from stream_json import array_items
@@ -119,36 +119,47 @@ def unexplained_record(lane, pair, by_owner):
 
 
 def reconcile_edges(read, sites, changed_capacity=(), on_unexplained=None, *,
-                    loop_kill_pairs=(), use_line_pairs=(), collapsed=()):
+                    loop_kill_pairs=(), use_line_pairs=(), collapsed=(), required_witnesses=None):
     """Refuse unpaired deletions. A cap transition can explain a CFG-incomplete relabel."""
     transitions = edge_transitions(read)
     gain_lines = {(f,o,n,line) for (f,o,a,b,n), line in sites.items()}
     counts = Counter(exact_to_killed=0,new_edges_out_of_gain=0)
     paired = (Counter(), Counter())
+    consumed = Counter()
     def affected(edge):
         owners = {(k['path'],tuple(k['owner'])) for k in edge['owners']}
         return len(owners) == 1 and owners.pop() in changed_capacity
+
+    def endpoint_collapsed(edge, field):
+        if not collapsed or edge['owners'][0] != edge['owners'][1]:
+            return False
+        var = edge[field].get('Variable')
+        return var is not None and (encoded(edge['owners'][0]), var['line'], path_name(var['path'])) in collapsed
 
     for p in transitions['pairs']:
         old, new, count = p['before'], p['after'], p['count']
         a, b = endpoint(old,0), endpoint(new,0)
         doubt = new['label'].get('NameOnly') if isinstance(new['label'],dict) else None
         kill = doubt['Killed']['kill_line'] if isinstance(doubt,dict) and 'Killed' in doubt else None
-        collapsed_origin = (b and old['label'] == 'Exact' and doubt == 'SameLine'
-                            and new['owners'][0] == new['owners'][1]
-                            and (encoded(new['owners'][0]), new['from_node']['Variable']['line'], b[4]) in collapsed)
+        collapsed_origin = b is not None and endpoint_collapsed(new, 'from_node')
+        relabel = collapsed_origin and old['label'] == 'Exact' and doubt == 'SameLine'
+        # RD can return CfgIncomplete before reaching its SameLine check.
+        preserved = old['label'] == new['label'] and (
+            doubt in ('CfgIncomplete', 'SameLine') or not (collapsed_origin or endpoint_collapsed(new, 'to_node')))
         if a and a == b and old['label'] == 'Exact' and (a[0],a[1],a[4],kill) in gain_lines:
             category = 'exact_to_killed'
-        elif b in sites and a != b and (old['label'] == new['label'] or collapsed_origin):
+        elif b in sites and a != b and (preserved or relabel):
             category = 'same_line_gain_definition'
-        elif a == b and collapsed_origin:
+        elif a == b and relabel:
             category = 'same_line_relabel'
         elif use_line_pairs and encoded(p) in use_line_pairs:
             category = 'use_line_gain_relabel'
+            consumed[encoded(p)] += count
         elif a and a == b and affected(new) and {'NameOnly':'CfgIncomplete'} in (old['label'],new['label']):
             category = 'cap_or_rd_relabel'
         elif loop_kill_pairs and encoded(p) in loop_kill_pairs:
             category = 'loop_kill_witnessed'
+            consumed[encoded(p)] += count
         else:
             if on_unexplained is None:
                 raise ValueError('unexplained graph relabel: '+repr(p))
@@ -168,6 +179,10 @@ def reconcile_edges(read, sites, changed_capacity=(), on_unexplained=None, *,
                 counts['new_edges_out_of_gain'] += 1
             else:
                 raise ValueError('unexplained signed edge: '+raw)
+    if required_witnesses is not None and required_witnesses != consumed:
+        missing = required_witnesses - consumed
+        extra = consumed - required_witnesses
+        raise ValueError(f'frozen witness multiset mismatch: missing {sum(missing.values())}, extra {sum(extra.values())}')
     return counts
 
 
@@ -222,6 +237,7 @@ def profile(campaign, lane, collect_stream=None):
     loop_kill_pairs = set()
     guava = use_line_witnesses() if lane == 'guava' else {}
     use_line_pairs = set()
+    required_witnesses = Counter()
     collapsed_by_owner = {}
     expected = {f['path']:(f['sha256'],[o['owner'] for o in f['owners']])
                 for f in rows(folder/'base/owners.jsonl') if f['owners'] is not None and
@@ -295,8 +311,10 @@ def profile(campaign, lane, collect_stream=None):
             for owner, groups in new_collapses(new['owners'], base_defs, new_defs, extra).items():
                 collapsed_by_owner[f,owner] = groups
         if f in guava:
+            required_witnesses.update(expected_witnesses(guava[f], old))
             use_line_pairs.update(guava_pairs(folder, guava[f], by_owner, new))
         if loop_kill and f == loop_kill['owner_key']['path']:
+            required_witnesses.update(expected_witnesses(loop_kill, old))
             loop_kill_pairs = witnessed_pairs(loop_kill, folder, old, new, arm, by_owner)
     require(not expected and seen == set(gains),'incomplete file or gain population')
     def collect(pair):
@@ -310,6 +328,7 @@ def profile(campaign, lane, collect_stream=None):
                 collapsed.add((encoded(key), line, name))
     edges = reconcile_edges(lambda: array_items(causes),sites,changes,
                             loop_kill_pairs=loop_kill_pairs, use_line_pairs=use_line_pairs, collapsed=collapsed,
+                            required_witnesses=required_witnesses,
                             on_unexplained=collect if collect_stream is not None else None)
     targets = {(d['file'],d['owner'],d['start'],d['end'],d['target']):d for d in aliases}
     for d in aliases:

@@ -125,23 +125,47 @@ fn unevaluated_builtin(name: &str) -> bool {
     )
 }
 
-// S4 lookup can decline authority. These calls then retain their existing spans,
-// but cannot authorize a new write. choose_expr can still prove a selected arm.
-fn builtin_gain_host(file: &ParsedFile, node: Node<'_>) -> bool {
+pub(super) fn cast_macro_callee<'tree>(
+    request: &Request<'_, '_>,
+    node: Node<'tree>,
+) -> Option<Node<'tree>> {
+    if node.kind() != "cast_expression" || request.file.language != Language::Cpp {
+        return None;
+    }
+    boundaries::cast_callee_name(node)
+        .filter(|name| request.census.get(request.file.node_text(name)).is_some())
+}
+
+// Decision 34 applies only to new definitions below the argument edge.
+fn refused_gain_argument(
+    request: &Request<'_, '_>,
+    node: Node<'_>,
+    child: Node<'_>,
+    region: Option<Region>,
+) -> bool {
     let callee = match node.kind() {
-        "call_expression" => node
+        "call_expression" if node.child_by_field_name("arguments") == Some(child) => node
             .child_by_field_name("function")
-            .and_then(boundaries::callee_name),
-        "cast_expression" if file.language == Language::Cpp => boundaries::cast_callee_name(node),
+            .and_then(boundaries::gain_callee_name),
+        "cast_expression"
+            if request.file.language == Language::Cpp
+                && node.child_by_field_name("value") == Some(child) =>
+        {
+            boundaries::cast_callee_name(node)
+        }
         _ => None,
     };
     callee.is_some_and(|callee| {
-        let name = file.node_text(&callee);
-        unevaluated_builtin(name)
-            || matches!(
-                name,
-                "__builtin_dynamic_object_size" | "__builtin_choose_expr"
-            )
+        let name = request.file.node_text(&callee);
+        match name {
+            "__builtin_expect" | "__builtin_expect_with_probability" => {
+                request.census.get(name).is_some()
+            }
+            // Only S4 can prove the selected arm. A header, for example, can
+            // prevent that proof, as can a callee shape S4 does not recognize.
+            "__builtin_choose_expr" => region != Some(Region::Value),
+            _ => name.starts_with("__"),
+        }
     })
 }
 
@@ -425,7 +449,7 @@ fn assess(
             while let Some(parent) = body.parent() {
                 if let Some(ok) = eligible.as_deref_mut() {
                     *ok &= !cpp::deferred(request, parent)
-                        && !builtin_gain_host(request.file, parent)
+                        && cast_macro_callee(request, parent).is_none()
                         && !pinned_operand(request, parent, body, None);
                 }
                 if pinned_operand(request, parent, body, None) {
@@ -500,13 +524,11 @@ fn assess(
                 syntax
             };
         if let Some(ok) = eligible.as_deref_mut() {
-            *ok &= !matches!(syntax, Some(Region::Retain | Region::Never));
-            // Failed builtin/type authority can preserve an old span, but it
-            // cannot establish a new write. A selected generic/choose arm can.
+            *ok &= !matches!(syntax, Some(Region::Retain | Region::Never))
+                && cast_macro_callee(request, n).is_none()
+                && !refused_gain_argument(request, n, child, syntax);
             if syntax.is_none() && !operand {
-                *ok &= !cpp::deferred(request, n)
-                    && !builtin_gain_host(request.file, n)
-                    && n.kind() != "macro_type_specifier";
+                *ok &= !cpp::deferred(request, n) && n.kind() != "macro_type_specifier";
             }
         }
         match syntax {

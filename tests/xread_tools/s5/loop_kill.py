@@ -83,18 +83,32 @@ def witnessed_pairs(spec, folder, old, new, arm, by_owner):
     return captured_pairs(folder, spec)
 
 
-def captured_pairs(folder, spec):
+def frozen_pairs(spec):
     key = spec['owner_key']
-    observed = {side: capture_labels(folder / side, spec) for side in ('base', 'disabled', 'candidate', 'arm')}
-    admitted = set()
     for pair in spec['pairs']:
-        target, count = pair['to_node'], pair['count']
-        edge = dict(owners=[key, key], from_node=spec['from_node'], to_node=target)
-        before = dict(edge, label=spec['old_label'])
-        after = dict(edge, label=spec['new_label'])
-        for side, expected in [('base', before), ('disabled', before), ('candidate', after), ('arm', after)]:
-            if observed[side][encoded(target)] != {encoded(expected['label']): count}:
-                break
-        else:
-            admitted.add(encoded(dict(before=before, after=after, count=count)))
+        edge = dict(owners=[key, key], from_node=spec['from_node'], to_node=pair['to_node'])
+        yield dict(before=dict(edge, label=spec['old_label']),
+                   after=dict(edge, label=spec['new_label']), count=pair['count'])
+
+
+def expected_witnesses(spec, capture):
+    """The source and owner trigger the obligation even if the signed delta is empty."""
+    key = spec['owner_key']
+    expected = Counter()
+    if (all(capture[k] == key[k] for k in ('path', 'sha256', 'language'))
+            and any(o['owner'] == key['owner'] for o in capture['owners'])):
+        for pair in frozen_pairs(spec):
+            expected[encoded(pair)] += pair['count']
+    return expected
+
+
+def captured_pairs(folder, spec):
+    sides = dict(base='before', disabled='before', candidate='after', arm='after')
+    observed = {side: capture_labels(folder / side, spec) for side in sides}
+    admitted = set()
+    for pair in frozen_pairs(spec):
+        target = encoded(pair['before']['to_node'])
+        if all(observed[side][target] == {encoded(pair[state]['label']): pair['count']}
+               for side, state in sides.items()):
+            admitted.add(encoded(pair))
     return admitted

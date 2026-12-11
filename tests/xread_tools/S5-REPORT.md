@@ -1,5 +1,74 @@
 # S5 implementation report
 
+## Review round 2 fold
+
+The fold starts at `f639368010154d65c3bf25109c47dee3a62daec2`. Round 2 reached the review cap. Decision 34 settles the reserved-name policy. The controller owns targeted verification and the fresh campaign. The results below are expectations for that verification. The two reviews supply the observations on the fold base.
+
+| Review item and test | Expected on the fold base | Expected on the candidate |
+|---|---|---|
+| Astra 2, Sonnet F2 · `xread_s5_reserved_call_arguments` | A GNU wrapper hides object size, dynamic object size, classify type, constant-p and assume. Direct `__atomic_always_lock_free`, `__builtin_os_log_format_buffer_size`, `__builtin_vectorelements`, `__builtin_has_attribute` and `__assume` can gain. | Zero S5 definitions at each update. The gate checks enclosing argument edges through nested calls, grouping, GNU extensions and bare global qualification. |
+| Astra 2 · `xread_s5_reserved_calls_in_initialized_typeof` | The reviewed C example gains `p` at bytes [101,102). The three direct intrinsics in the initialized VLA bound also gain. | Zero at the reviewed operand and each direct intrinsic operand. The existing `xread_s5_evaluated_bounds_define` control still gains for the evaluated `o++` bound. The C++ type-slot carrier retains its existing limits. |
+| Decision 34, Sonnet F3 · `xread_s5_unknown_callee_argument_defines` and `xread_s5_builtin_gain_refusals` | Ordinary calls and the expect builtins gain. S4 proves the plain choose call with a literal condition on clean input. The old S5 gate misses GNU-wrapped choose and a nested update under an unlisted reserved name. | `__builtin_expect` and `__builtin_expect_with_probability` permit gains in any argument. `__builtin_choose_expr` permits only the arm S4 proves selected. An include, unknown condition, GNU-hidden callee or C++ cast-parsed choose call supplies no such proof. Ordinary `g`, `ns::g` and `ns::__builtin_object_size` gain. A reserved call containing an immediately invoked lambda blocks its update. An outer reserved spelling supplies no evaluation decision across a deferred body. |
+| Sonnet F1 · `xread_s5_cast_macro_gain_refusal` and `s5/phase_probe.py` | `(::OBJSZ)(p++,0)` gains under the object-like definition of `OBJSZ`. A recognized cast-shaped macro in a sibling initializer can trigger #1071. | The cast-shaped macro is opaque, including through the existing deferred-body macro guard. Its name is excluded from the #1071 trace for a sibling gain. The three existing diagnostic sites remain expected. |
+| Astra 1 and 3 · `xread_s5_decision34_known_limits` | The two classes already lose real writes. | **known-limit (decision 34)** · An evaluated VLA cast bound in `__builtin_dynamic_object_size((char (*)[n++])p,0)` gains nothing. **known-limit (decision 34)** · An unqualified call to a namespace or class function named `__builtin_object_size` gains nothing. Explicit namespace qualification remains eligible. |
+| Astra 4 and 6 · `test_s5_redis_test_threads_pair` | The real `i` origin [1639,1640) on line 48 relabels from `Exact` to `SameLine` at the use [1312,1312) on line 40. Moving the origin to [1662,1663) and retaining `Exact` also passes. | The real pair passes. The moved `Exact` is unexplained when either endpoint group has observed collapse. A gain can replace an uncollapsed representative with its label preserved. The frozen profile stays strict for a correct origin-line `Killed → SameLine` outside the witnesses and reports it as unexplained. |
+| Astra 5 · `test_guava_use_line_profile` and `test_witnessed_loop_and_forward_uses` | All four Guava captures can stay `Exact` with the three gains present and an empty, digest-matched signed delta. A CPython subset of 1 or 21 can pass. | The expected and consumed multisets must match by full pair and multiplicity. Each profiled Guava `encodeTo` copy requires its one transition. The frozen CPython `binary_reader_replay` requires all 22. Four matching capture labels without a signed transition also fail. Other lanes, sources and owners acquire no obligation. |
+
+The Rust cases cover both header states (`#include <stddef.h>` and no include), C and C++ where applicable, both assignment-span routes and each containing owner. The new rule runs in S5 gain eligibility. S4 still uses its original callee extractor and its five-name unevaluated-builtin predicate. The tests compare existing emitted and removed records on each route.
+
+**Weighted sizes.** The base column uses the Git blobs at the reviewed revision. Both columns use `scripts/file_size.py`.
+
+| File | Base | Candidate |
+|---|---:|---:|
+| `src/ast/def_sites/evaluation.rs` | 600 | 621.5 |
+| `src/ast/def_sites/evaluation_boundaries.rs` | 366.5 | 380 |
+| `src/ast/def_sites/updates.rs` | 223.5 | 225.5 |
+| `src/ast/def_sites/updates_tests.rs` | 594.5 | 709 |
+| `tests/xread_tools/s5_profile.py` | 331 | 349 |
+| `tests/xread_tools/s5/loop_kill.py` | 85 | 95 |
+| `tests/xread_tools/s5/phase_probe.py` | 62 | 64 |
+| `tests/xread_tools/test_s5.py` | 417 | 462 |
+| `tests/xread_tools/test_s5_loop_kill.py` | 117 | 136 |
+| `tests/xread_tools/test_s5_use_line.py` | 69 | 86 |
+
+This fold adds 37 weighted Rust product lines. Across the product files under `src/`, S5 growth from `7c5ee203b` is 427.5 weighted lines against the original budget of 300.
+
+### Controller verification for round 2
+
+Run the following in Bash from the fold worktree. The overlay copies only tests onto the exact fold base. The control and candidate use separate targets, pytest temporary directories and logs. The Rust selection has 29 tests. Expected fold-base failures are `unknown_callee_argument_defines`, `reserved_call_arguments`, `reserved_calls_in_initialized_typeof` and `cast_macro_gain_refusal` (25 pass). The candidate should pass all 29. The focused Python selection has 36 cases. Expected fold-base failures are the moved Redis `Exact`, the use-only collapse control, both all-`Exact` Guava paths, both unsigned Guava paths, and the two truncated CPython populations (8 fail, 28 pass). The candidate should pass all 36.
+
+```bash
+cd ~/code/prism-818-s5
+candidate=$PWD
+fold=$(mktemp -d /private/tmp/xread-s5-r2-verify.XXXXXXXX)
+mkdir "$fold/base"
+git archive f639368010154d65c3bf25109c47dee3a62daec2 | tar -xf - -C "$fold/base"
+cp src/ast/def_sites/updates_tests.rs "$fold/base/src/ast/def_sites/"
+cp tests/xread_tools/test_s5{,_use_line,_loop_kill}.py "$fold/base/tests/xread_tools/"
+for side in base candidate; do
+    checkout=$candidate
+    if [[ $side == base ]]; then checkout=$fold/base; fi
+    (cd "$checkout" && CARGO_TARGET_DIR="$fold/$side-target" "$HOME/prism-evidence/tools/memguard.sh" 8 \
+        cargo test -p prism --locked --offline --release --config 'profile.release.build-override.opt-level=3' \
+        --lib xread_s5 -- --nocapture --test-threads=1) > "$fold/$side-rust.log" 2>&1 || echo "$side Rust status $?"
+    (cd "$checkout" && PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q --tb=short \
+        --basetemp="$fold/pytest-$side" -p no:cacheprovider \
+        tests/xread_tools/test_s5.py::test_s5_redis_test_threads_pair \
+        tests/xread_tools/test_s5_use_line.py::test_guava_use_line_profile \
+        tests/xread_tools/test_s5_loop_kill.py::test_witnessed_loop_and_forward_uses) > "$fold/$side-python.log" 2>&1 || echo "$side Python status $?"
+done
+rg 'FAILED|test result:|[0-9]+ passed' "$fold"/*.log
+```
+
+After matching both selections, run the fresh campaign with a new attempt ID. Its original pre-S5 control has a separate expected lib result of 14 failures and 15 passes. Compare the fresh profiles with attempt-05, including one Redis origin-line relabel, two Guava use-line witnesses and 22 CPython loop-kill witnesses. The full workspace suite remains pending before merge to main. [Local verification and custody](s5/VERIFICATION.md#review-round-2-fold)
+
+```bash
+bash tests/xread_tools/s5/campaign.sh "${S5_ATTEMPT:?set a fresh attempt ID}"
+S5_ATTEMPT="$S5_ATTEMPT" bash tests/xread_tools/s5/controller.sh tier-quick
+```
+
+## Historical fold 1b
+
 **Fold 1b on `9d417f9e1`.** The C++ grammar parses `(::__builtin_object_size)(p++,0)` as a cast. The base incorrectly gained `p` at bytes 51–52 on the header-free input. The same spelling failed all eight combinations of header, owner and route. The other 160 observations matched. S5 now recognizes the bare global name when the cast value is parenthesized. The doubly wrapped spelling uses the shared call extractor, and namespace-qualified functions still gain. The cast check belongs only in S5 because S4 retains the existing assignment span for `p=q` in `(::__builtin_object_size)((p=q),0)` on both routes. All 18 standalone Rust predicate cases passed. The emitter and readers now use #1071. The old reader missed the new tag in three test cases, and all 174 S5 Python tests passed after the rename. The integrated Rust regression, cold trace probe and Tier-A await the controller. The full suite remains pending before merge to main.
 
 ## Review round 1 fold

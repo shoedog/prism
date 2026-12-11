@@ -223,6 +223,54 @@ def test_s5_spurious_relabels(fault):
         reconcile_edges(lambda: iter(signed), sites)
 
 
+@pytest.mark.parametrize('case', ['real pair', 'moved Exact', 'collapsed use', 'uncollapsed move',
+                                  'moved CfgIncomplete', 'Killed to SameLine'])
+def test_s5_redis_test_threads_pair(case):
+    from s5_profile import encoded, new_collapses, reconcile_edges
+
+    file = 'deps/jemalloc/msvc/test_threads/test_threads.cpp'
+    owner = ['function_definition', 368, 3205, 'test_threads']
+    key = dict(path=file, owner=owner, lane='redis', language='Cpp',
+               sha256='32cb44dfdc9bf8758a11f4c52e9f421e82ed5094956af399983b61a9c1bf5790',
+               config='422f3613a75c0142bb0809f81be0f9db95e82564da84727f5c1819e0d684621f',
+               grammar='cefa4f1b0a99569e397aa93d0e764a20c7a43bd6f7ee88b000d33b3d5e90a410',
+               census_scope='production-full-repository',
+               census_digest=['bf69cb019f06065c550100b07c2295d82b6684f947b80765f3bfce72b33628cd',
+                              '9c5610db7da0e8b218ce1b8de140b07ad17e583b9643b6896bc0df120358a182'])
+    def var(access, line, start, end):
+        return dict(Variable=dict(file=file, function=owner[3], function_start_line=20,
+                                  path=dict(base='i', fields=[]), access=access, line=line,
+                                  start_byte=start, end_byte=end))
+    old_def = (owner[3], 20, 48, 1639, 1640, 'i')
+    gain = (owner[3], 20, 48, 1662, 1663, 'i')
+    old_defs, new_defs, gains = [old_def], [old_def, gain], [gain]
+    if case in ('uncollapsed move', 'collapsed use'):
+        new_defs.remove(old_def)
+    if case == 'collapsed use':
+        old_defs.append((owner[3], 20, 40, 1300, 1301, 'i'))
+        gains.append((owner[3], 20, 40, 1305, 1306, 'i'))
+        new_defs.extend([old_defs[-1], gains[-1]])
+    groups = new_collapses([dict(owner=owner, line=20)], old_defs, new_defs, gains)
+    collapsed = {(encoded(key), line, name) for line, name in groups[tuple(owner)]}
+    before = dict(owners=[key, key], from_node=var('Def', 48, 1639, 1640),
+                  to_node=var('Use', 40, 1312, 1312), label='Exact')
+    after = dict(before, label={'NameOnly': 'SameLine'})
+    if case in ('moved Exact', 'collapsed use', 'uncollapsed move', 'moved CfgIncomplete'):
+        after.update(from_node=var('Def', 48, 1662, 1663), label='Exact')
+    if case == 'moved CfgIncomplete':
+        before['label'] = after['label'] = {'NameOnly': 'CfgIncomplete'}
+    if case == 'Killed to SameLine':
+        before['label'] = {'NameOnly': {'Killed': {'kill_line': 49}}}
+    signed = [dict(before=before, after=None), dict(before=None, after=after)]
+    sites = {(file, tuple(owner), a, b, n): line for _, _, line, a, b, n in gains}
+    if case in ('moved Exact', 'collapsed use', 'Killed to SameLine'):
+        with pytest.raises(ValueError, match='unexplained graph relabel'):
+            reconcile_edges(lambda: iter(signed), sites, collapsed=collapsed)
+    else:
+        category = 'same_line_relabel' if case == 'real pair' else 'same_line_gain_definition'
+        assert reconcile_edges(lambda: iter(signed), sites, collapsed=collapsed)[category] == 1
+
+
 @pytest.mark.parametrize('enabled,expected', [(True, 0), (False, None)])
 def test_macro_counts_distinguish_empty_from_archived_capture(tmp_path, monkeypatch, enabled, expected):
     import s5_profile as p

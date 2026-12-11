@@ -25,6 +25,8 @@ def check(prism, root):
         ("size.c", "#define SIZE sizeof\nint f(int *p){int a=0,b=SIZE *p++;return *p;}", "p++", "SIZE"),
         ("clean.cpp", "int f(int o){int a=0,w(1+o++);return o;}", "o++", None),
         ("callee.c", "#define ID(x) (x)\nint f(int o){int a=ID(1),b=o++;return o;}", "o++", None),
+        ("cast-callee.cpp", "#define OBJSZ __builtin_object_size\n"
+         "int f(char *p,int o){int a=(::OBJSZ)(p,0),b=o++;return o;}", "o++", None),
         ("argument.c", "#define ID(x) (x)\nint f(int o){int a=0,b=ID(o++);return o;}", "o++", None),
     ]
     for filename, source, operand, macro in cases:
