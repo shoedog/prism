@@ -13,6 +13,7 @@ RED_LIB = {
     "initializer_bodies_define", "inner_carrier_inside_method_defines", "bare_member_defines",
     "evaluated_bounds_define", "unknown_callee_argument_defines", "routes_and_owners_agree",
     "gain_kills_stale_edge", "alias_witnesses", "evaluation_gate", "builtin_gain_refusals", "parenthesized_java_alias",
+    "deferred_lambda_arguments",
 }
 
 
