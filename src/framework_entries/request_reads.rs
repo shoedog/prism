@@ -19,6 +19,8 @@ pub use inventory::{Inventory, InventorySkip, ModuleLookup, Withheld};
 pub use module::{Binding, ImportKind, ImportName, ModuleCensus, StatementKind};
 
 #[cfg(test)]
+mod inventory_matrix_tests;
+#[cfg(test)]
 mod inventory_tests;
 #[cfg(test)]
 mod module_tests;

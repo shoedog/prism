@@ -5,8 +5,11 @@
 //!
 //! Positions are byte offsets of the binding statement as Python's `ast` places it (a decorated
 //! definition starts at its `def`/`class`, not at its first decorator). A file whose tree holds an
-//! ERROR or MISSING node, or a form Python 3.13 rejects (`rejects::python_rejects`), has no census
-//! (the script's `SyntaxError`).
+//! ERROR or MISSING node, or a form Python 3.13 rejects, has no census (the script's
+//! `SyntaxError`); see `rejects.rs` for the closed list of such forms and its limit.
+//!
+//! Declared deviation (stricter than the script): a `setattr` name whose literal cannot be carried
+//! as text (`\N{name}`, a lone surrogate such as `\ud800`) records a write of the whole receiver.
 use super::rejects::python_rejects;
 use super::syntax::{
     as_target, bind_names, children, dotted, except_alias, field, identifier, is_store, preorder,
@@ -74,13 +77,19 @@ pub struct ModuleCensus {
     writes: BTreeSet<String>,
 }
 
+/// Whether `file` has a census: no ERROR or MISSING node and no form Python rejects.
+pub(crate) fn censusable(file: &ParsedFile) -> bool {
+    let root = file.tree.root_node();
+    !root.has_error() && !python_rejects(file, root)
+}
+
 impl ModuleCensus {
     /// The census of one Python file, or `None` when its tree has an ERROR or MISSING node.
     pub fn build(file: &ParsedFile) -> Option<Self> {
-        let root = file.tree.root_node();
-        if root.has_error() || python_rejects(file, root) {
+        if !censusable(file) {
             return None;
         }
+        let root = file.tree.root_node();
         let mut census = Self::default();
         let statements = children(root);
         for &statement in &statements {

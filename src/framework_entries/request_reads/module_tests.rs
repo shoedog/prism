@@ -893,3 +893,12 @@ fn a_named_unicode_escape_in_a_setattr_name_writes_the_receiver_itself() {
     assert_eq!(module.writes().iter().collect::<Vec<_>>(), ["s", "t.aA"]);
     assert!(module.changed("s.other", None, false));
 }
+
+#[test]
+fn a_lone_surrogate_in_a_setattr_name_writes_the_receiver_itself() {
+    // Declared deviation, stricter than the script: Python 3.13 accepts `'\ud800'` and the script
+    // records `t.\ud800`, so `changed("t.Annotated", ..)` is false there and true here.
+    let module = census("import typing as t\nsetattr(t, '\\ud800', 1)\n");
+    assert!(module.writes().contains("t"));
+    assert!(module.changed("t.Annotated", Some("typing.Annotated"), true));
+}

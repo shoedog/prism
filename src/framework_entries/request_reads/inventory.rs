@@ -4,6 +4,7 @@
 //! module withholds the answer, so a skipped module is unavailable, never absent. A loaded source
 //! whose census is `None` (a parse error node or a form Python rejects) is likewise unavailable to
 //! a proof, not absent: it exists and its bindings are unknown.
+use super::module::censusable;
 use crate::ast::ParsedFile;
 use crate::languages::Language;
 use crate::repo_loader::{load_source_inventory, SkipReason, SkippedFile};
@@ -49,9 +50,15 @@ pub enum Withheld {
     /// A package on the way to the module is a module file (`a.py` for `a.b`), so the import
     /// cannot be answered from the inventory.
     NotPackage { path: String },
-    /// The query names no module of the repository: a relative import above the root, or an
-    /// absolute import of nothing. Not a proof of absence.
+    /// The query names no module of the repository: a relative import above the root, the
+    /// root itself, or an absolute import of nothing. Not a proof of absence.
     Unresolvable,
+    /// A loaded source on the way, or the module itself, has no census (a parse error node or a
+    /// form Python rejects): the script cannot load it either.
+    NoCensus { path: String },
+    /// A directory without `__init__.py` named like a native root (`fastapi`, `typing`, ...) at the
+    /// repository root: a namespace portion that could shadow it (the script's own rule).
+    NativeNamespace { path: String },
     /// A candidate is on disk but neither loaded nor skipped.
     NotInventoried { path: String },
     /// A directory that could hold a shadow could not be listed.
@@ -59,6 +66,19 @@ pub enum Withheld {
 }
 
 const NON_SOURCE: &[&str] = &[".so", ".pyd", ".pyc"];
+/// The script inventory's `NATIVE_ROOTS`.
+const NATIVE_ROOTS: &[&str] = &[
+    "datetime",
+    "decimal",
+    "enum",
+    "fastapi",
+    "flask",
+    "pydantic",
+    "starlette",
+    "typing",
+    "typing_extensions",
+    "uuid",
+];
 
 impl Inventory {
     /// Walk `root` once and parse every Python file, keeping every skip record.
@@ -91,9 +111,18 @@ impl Inventory {
         &self.skipped
     }
 
-    /// Whether `path` (repository-relative) exists on disk, a symlink counting as existing.
+    /// Whether `path` (repository-relative) exists on disk, a symlink counting as existing, with
+    /// every segment spelled exactly as listed (a case-insensitive file system is not a match).
     pub fn on_disk(&self, path: &str) -> bool {
-        self.root.join(path).symlink_metadata().is_ok()
+        let mut directory = self.root.clone();
+        for segment in path.split('/') {
+            let listed = list(&directory).is_ok_and(|names| names.iter().any(|n| n == segment));
+            if !listed {
+                return false;
+            }
+            directory.push(segment);
+        }
+        true
     }
 
     /// The script's `SourceInventory(module, level, importing)` with the withholding rule:
@@ -114,24 +143,45 @@ impl Inventory {
             base.truncate(base.len() - (level - 1));
             base.extend(parts);
             parts = base;
-        } else if parts.is_empty() {
+        }
+        if parts.is_empty() {
             return ModuleLookup::Unavailable(Withheld::Unresolvable);
         }
+        if parts.contains(&"") {
+            // `a..b`, `.a`, `a.`: no module is spelled so (the script's inventory finds none).
+            return ModuleLookup::Absent;
+        }
         for hop in 1..parts.len() {
-            match self.lookup(&parts[..hop].join("/"), true) {
+            match self.lookup(&parts[..hop].join("/"), true, hop == 1) {
                 ModuleLookup::Unavailable(withheld) => return ModuleLookup::Unavailable(withheld),
-                ModuleLookup::Source(path) if !path.ends_with("__init__.py") => {
+                ModuleLookup::Source(path)
+                    if path != "__init__.py" && !path.ends_with("/__init__.py") =>
+                {
                     return ModuleLookup::Unavailable(Withheld::NotPackage { path })
+                }
+                ModuleLookup::Source(path) if !self.has_census(&path) => {
+                    return ModuleLookup::Unavailable(Withheld::NoCensus { path })
                 }
                 _ => {}
             }
         }
-        self.lookup(&parts.join("/"), !module.is_empty())
+        let absolute = level == 0 && parts.len() == 1;
+        match self.lookup(&parts.join("/"), !module.is_empty(), absolute) {
+            ModuleLookup::Source(path) if !self.has_census(&path) => {
+                ModuleLookup::Unavailable(Withheld::NoCensus { path })
+            }
+            answer => answer,
+        }
+    }
+
+    fn has_census(&self, path: &str) -> bool {
+        self.files.get(path).is_some_and(censusable)
     }
 
     /// One level: module at repository path `path` (`D/N`), its packages unchecked;
-    /// `module_file` admits `D/N.py` as a candidate.
-    fn lookup(&self, path: &str, module_file: bool) -> ModuleLookup {
+    /// `module_file` admits `D/N.py` as a candidate; `top` applies the native-root namespace rule
+    /// (an absolute probe of a first segment).
+    fn lookup(&self, path: &str, module_file: bool, top: bool) -> ModuleLookup {
         let init = join(path, "__init__.py");
         let candidates: Vec<String> = match module_file {
             true => vec![format!("{path}.py"), init],
@@ -163,12 +213,16 @@ impl Inventory {
             1 => return ModuleLookup::Source(loaded.remove(0)),
             _ => return ModuleLookup::Unavailable(Withheld::Ambiguous),
         }
-        match self.root.join(path).symlink_metadata() {
-            Ok(meta) if meta.is_dir() => ModuleLookup::Namespace(path.to_owned()),
-            Ok(_) if !path.is_empty() => ModuleLookup::Unavailable(Withheld::NonSource {
-                path: path.to_owned(),
-            }),
-            _ => ModuleLookup::Absent,
+        if !self.on_disk(path) {
+            return ModuleLookup::Absent;
+        }
+        let path = path.to_owned();
+        match self.root.join(&path).symlink_metadata() {
+            Ok(meta) if meta.is_dir() && top && NATIVE_ROOTS.contains(&path.as_str()) => {
+                ModuleLookup::Unavailable(Withheld::NativeNamespace { path })
+            }
+            Ok(meta) if meta.is_dir() => ModuleLookup::Namespace(path),
+            _ => ModuleLookup::Unavailable(Withheld::NonSource { path }),
         }
     }
 

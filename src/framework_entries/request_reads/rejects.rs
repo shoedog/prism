@@ -3,8 +3,9 @@
 //!
 //! Input contract: a census exists only for sources tree-sitter-python accepts. This rejects list
 //! is closed and not complete: it names the forms observed on the oracle corpus or reviewed as
-//! Python 2 or parser-level Python 3 errors detectable by node kind and token. A source with any
-//! other form Python rejects can still get a census here (a declared known limit).
+//! Python 2 or parser-level Python 3 errors detectable by node kind and token, not every Python 2
+//! form (a backtick repr, for one, is missed) nor every Python 3 parser error (`f'{a!z}'`). A
+//! source with any other form Python rejects can still get a census here (a declared known limit).
 use super::syntax::{children, except_alias, field, has_token, preorder};
 use crate::ast::ParsedFile;
 use tree_sitter::Node;
