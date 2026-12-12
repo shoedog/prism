@@ -4,8 +4,9 @@
 //! parsed once, every skip record of the walk) and writes JSONL: a `meta` row, one
 //! `inventory_file` row per loaded file, one `inventory_skip` row per skip record, the module
 //! census of every loaded file (`census_module`, `census_name`), one `registration` row per
-//! certified registration (admitted or not, with its admission and its option-ruling flag) and a
-//! terminal `summary`, whose `flagged_by_option_ruling` counts the admitted rows the option
+//! certified registration (admitted or not, with its admission and its option-ruling flag), one
+//! `read` row per read of a builtin-scalar path or query parameter in a certified handler (S2:
+//! whole value, by byte span, at an admitted registration) and a terminal `summary`, whose `flagged_by_option_ruling` counts the admitted rows the option
 //! ruling flags, by keyword. The same count is printed to stderr on every run, as one line
 //! `request_reads: option_ruling: flagged N admitted registrations[: keyword=count ...]`. Paths
 //! are repository-relative; the output carries no path of the repository root.
@@ -17,10 +18,13 @@
 //! `absent` or `withheld:<why>`), the inventory loaded once per run of consecutive queries on the
 //! same repository.
 use anyhow::{bail, Context, Result};
+use prism::framework_entries::request_reads::read_rows::read_row;
 use prism::framework_entries::request_reads::rows::{
     census_rows, flagged_by_keyword, flagged_line, registration_row,
 };
-use prism::framework_entries::request_reads::{registrations, Admission, Inventory, ModuleLookup};
+use prism::framework_entries::request_reads::{
+    reads, registrations, Admission, Inventory, ModuleLookup,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
@@ -55,6 +59,7 @@ struct Summary {
     files: usize,
     flagged_by_option_ruling: BTreeMap<String, usize>,
     kind: &'static str,
+    reads: usize,
     registrations: usize,
     skipped: usize,
     syntax_errors: usize,
@@ -113,6 +118,10 @@ fn write_rows(inventory: &Inventory, out: &mut impl Write) -> Result<()> {
     for registration in &registrations {
         line(out, &registration_row(registration))?;
     }
+    let reads = reads(inventory, &registrations);
+    for read in &reads {
+        line(out, &read_row(read))?;
+    }
     let flagged = flagged_by_keyword(&registrations);
     eprintln!("request_reads: {}", flagged_line(&flagged));
     line(
@@ -123,6 +132,7 @@ fn write_rows(inventory: &Inventory, out: &mut impl Write) -> Result<()> {
             files: inventory.files().len(),
             flagged_by_option_ruling: flagged,
             kind: "summary",
+            reads: reads.len(),
             registrations: registrations.len(),
             skipped: inventory.skipped().len(),
             syntax_errors,

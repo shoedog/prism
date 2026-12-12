@@ -11,16 +11,29 @@
 //! - [`registrations`] (S1b): the certified registrations of module-level FastAPI handlers, each
 //!   with its admission by the native listing and, as a flag that does not veto, the native
 //!   per-site option ruling.
+//! - [`reads`] (S2): the reads of builtin-scalar path and query parameters (whole value, by byte
+//!   span) in certified handlers, cited to the first exact registration and printed when the
+//!   listing admits it. Interim rule, fail closed: a handler with a formal S2 cannot classify
+//!   that could make the full script refuse it (a captured name that is not a proved builtin
+//!   scalar, a default that is not absent, `None` or a literal, an `Annotated` annotation)
+//!   yields no read; S4a and S4b lift it.
+mod field;
+mod formal;
 pub mod inventory;
 pub mod module;
+mod projection;
+pub mod read_rows;
+pub mod reads;
 pub mod registration;
 mod rejects;
 pub mod rows;
 mod syntax;
 mod template;
+mod uses;
 
 pub use inventory::{Inventory, InventorySkip, ModuleLookup, Withheld};
 pub use module::{Binding, ImportKind, ImportName, ModuleCensus, StatementKind};
+pub use reads::{reads, Read};
 pub use registration::{Admission, Handler, OptionRuling, Registration};
 
 use crate::framework_entries::routes::{routes_ruled, EntryError};
@@ -48,6 +61,14 @@ mod inventory_matrix_tests;
 mod inventory_tests;
 #[cfg(test)]
 mod module_tests;
+#[cfg(test)]
+mod read_fixtures;
+#[cfg(test)]
+mod read_fixtures_more;
+#[cfg(test)]
+mod read_tests;
+#[cfg(test)]
+mod reads_tests;
 #[cfg(test)]
 mod registration_admission_tests;
 #[cfg(test)]
