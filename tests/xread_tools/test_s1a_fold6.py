@@ -144,17 +144,19 @@ def test_admission_and_routing_require_exact_decision(isolated_data, monkeypatch
         current['completed'].remove('S4a')
         current['completed'].remove('S4b')
         current['completed'].remove('S5')
+        current['completed'].remove('S6')
         current['rows']['T071'] = current['spans']['S065span_macro'] = 'main'
         # Keys whose owners include S2, S3a, S3b, S4a or S4b were routed by their later
         # admissions, as were S3b's two decision-25 rows, S4a's S071/W032 and S4b's S073B.
         from s1a_l2_effects import S3B_IDS, S4A_IDS, S4B_IDS
-        # S5's six moved rows (S025, T017, T048, T064, T091, W038) were routed by S5's admission.
+        # S5's six moved rows (S025, T017, T048, T064, T091, W038) were routed by S5's admission;
+        # S6's admission moved no L2 row.
         S5_ROWS = {'S025', 'T017', 'T048', 'T064', 'T091', 'W038'}
         current['rows'].update(dict.fromkeys(S3B_IDS | S4A_IDS | S4B_IDS | S5_ROWS, 'main'))
         owners, allocation = load_lock('l2_allocation.json'), load_lock('slice_allocation.json')['allocations']
         for kind in ('rows', 'spans', 'issues'):
             for key, ids in owners[kind].items():
-                if any(allocation[i] in ('S2', 'S3a', 'S3b', 'S4a', 'S4b', 'S5') for i in ids):
+                if any(allocation[i] in ('S2', 'S3a', 'S3b', 'S4a', 'S4b', 'S5', 'S6') for i in ids):
                     current[kind][key] = 'main'
         current['anchors'] = {k: (current['rows'] | current['issues'])[k] for k in current['anchors']}
         assert historical == current

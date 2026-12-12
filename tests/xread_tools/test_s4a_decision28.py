@@ -145,10 +145,10 @@ def test_binding_at_stage_and_admission(tmp_path, monkeypatch, fault):
     if fault == 'fixture':
         with pytest.raises(ValueError, match='S071: decision 28 fixture bytes changed'):
             load_effects(tmp_path, completed=('S4a',), subset_ids={'S071'})
-    # S4a is admitted (S4b and S5 after it): every staging, theirs included, validates decision 28.
+    # S4a is admitted (S4b, S5 and S6 after it): every staging, theirs included, validates decision 28.
     completed = load_lock('completed_slices.json')['completed']
-    assert completed[completed.index('S4a'):] == ['S4a', 'S4b', 'S5']
-    for stage in (*STAGES, 'S4a', 'S4b', 'S5'):
+    assert completed[completed.index('S4a'):] == ['S4a', 'S4b', 'S5', 'S6']
+    for stage in (*STAGES, 'S4a', 'S4b', 'S5', 'S6'):
         with pytest.raises(ValueError, match=error):
             staging(stage)
     admit(monkeypatch, future)

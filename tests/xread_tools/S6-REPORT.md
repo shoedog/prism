@@ -2,7 +2,7 @@
 
 ## Review round 2 fold
 
-**Uncommitted on `a16b434563f1dc1b7fb9c0bc5bfa39ebfde1a916`.** [Decision 38 and fold brief](/Users/wesleyjinks/prism-evidence/x-read-818/s6-reviews/r2/FOLD-BRIEF.md) limit the work to the reported cases. **The macro class remains open beyond these cases.** Rule 2(a′) still permits macros in the final declarator's spine bounds and copy value after `=`. Unbalanced brackets or a top-level comma or semicolon in those expansions remain a residual risk. Directives and the identifier proof have no last-item exception. S4b lookup, evaluation, previously represented writes and the #1076 read boundary remain unchanged.
+**Committed as `188a6cf50` on `a16b434563f1dc1b7fb9c0bc5bfa39ebfde1a916`.** [Decision 38 and fold brief](/Users/wesleyjinks/prism-evidence/x-read-818/s6-reviews/r2/FOLD-BRIEF.md) limit the work to the reported cases. **The macro class remains open beyond these cases.** Rule 2(a′) still permits macros in the final declarator's spine bounds and copy value after `=`. Unbalanced brackets or a top-level comma or semicolon in those expansions remain a residual risk. Directives and the identifier proof have no last-item exception. S4b lookup, evaluation, previously represented writes and the #1076 read boundary remain unchanged.
 
 ### Product rows and RED on a16b43456
 
