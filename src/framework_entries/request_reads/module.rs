@@ -8,8 +8,8 @@
 //! ERROR or MISSING node, or a form Python 3.13 rejects (`syntax::python_rejects`), has no census
 //! (the script's `SyntaxError`).
 use super::syntax::{
-    as_target, bind_names, children, dotted, field, identifier, is_store, preorder, python_rejects,
-    str_constant, ungroup, StrConstant,
+    as_target, bind_names, children, dotted, except_alias, field, identifier, is_store, preorder,
+    python_rejects, str_constant, ungroup, StrConstant,
 };
 use crate::ast::ParsedFile;
 use std::collections::{BTreeMap, BTreeSet};
@@ -250,10 +250,7 @@ impl ModuleCensus {
     /// `module_info`: the names one top-level statement binds.
     fn bind_statement(&mut self, file: &ParsedFile, statement: Node<'_>) {
         let statement = match statement.kind() {
-            "decorated_definition" => match field(statement, "definition") {
-                Some(definition) => definition,
-                None => return,
-            },
+            "decorated_definition" => field(statement, "definition").unwrap_or(statement),
             _ => statement,
         };
         let base = |kind, import, assigned| Binding {
@@ -400,8 +397,8 @@ fn import_names(file: &ParsedFile, statement: Node<'_>) -> Vec<(String, ImportNa
                 let name = parts.iter().find(|p| p.kind() == "dotted_name");
                 (name.map(|name| dotted_text(file, *name)), level)
             }
-            Some(module) => (Some(dotted_text(file, module)), 0),
-            None => (None, 0),
+            // The grammar requires `module_name`; a missing one reads as `from . import`.
+            module => (module.map(|module| dotted_text(file, module)), 0),
         },
         _ => (None, 0),
     };
@@ -409,12 +406,10 @@ fn import_names(file: &ParsedFile, statement: Node<'_>) -> Vec<(String, ImportNa
     for child in children(statement) {
         let (name, asname) = match child.kind() {
             "wildcard_import" => ("*".to_owned(), None),
-            "aliased_import" => match (field(child, "name"), field(child, "alias")) {
-                (Some(name), Some(alias)) => {
-                    (dotted_text(file, name), Some(identifier(file, alias)))
-                }
-                _ => continue,
-            },
+            "aliased_import" => (
+                field(child, "name").map_or_else(String::new, |name| dotted_text(file, name)),
+                field(child, "alias").map(|alias| identifier(file, alias)),
+            ),
             "dotted_name"
                 if field(statement, "module_name").is_none_or(|m| m.id() != child.id()) =>
             {
@@ -471,18 +466,9 @@ fn nested_node_names(file: &ParsedFile, node: Node<'_>, out: &mut Vec<String>) {
                 out.push(identifier(file, name));
             }
         }
-        "except_clause" => {
-            if let Some(name) = field(node, "value").and_then(as_target) {
-                if name.kind() == "identifier" {
-                    out.push(identifier(file, name));
-                }
-            }
-        }
-        "except_group_clause" => {
-            let alias = children(node).first().copied().and_then(as_target);
-            if let Some(name) = alias.filter(|name| name.kind() == "identifier") {
-                out.push(identifier(file, name));
-            }
+        // `python_rejects` refused a handler whose name is not an identifier.
+        "except_clause" | "except_group_clause" => {
+            out.extend(except_alias(node).map(|name| identifier(file, name)));
         }
         "global_statement" | "nonlocal_statement" => {
             out.extend(
@@ -519,16 +505,13 @@ fn assigned_value(file: &ParsedFile, statement: Node<'_>) -> Option<String> {
     dotted(file, value)
 }
 
+/// `T` of `type T = ..` and of `type T[U] = ..`.
 fn alias_name(left: Node<'_>) -> Option<Node<'_>> {
-    let name = *children(left).first()?;
-    match name.kind() {
-        "identifier" => Some(name),
-        "generic_type" => children(name)
-            .first()
-            .copied()
-            .filter(|n| n.kind() == "identifier"),
-        _ => None,
+    let mut name = *children(left).first()?;
+    if name.kind() == "generic_type" {
+        name = *children(name).first()?;
     }
+    (name.kind() == "identifier").then_some(name)
 }
 
 /// `_hp_member_path`: subscripts stripped, a dotted root, everything from `.__dict__` dropped.
@@ -577,50 +560,42 @@ const MUTATORS: &[&str] = &[
 
 /// `_HPModule._record_member_operation`.
 fn member_operation(file: &ParsedFile, call: Node<'_>, writes: &mut BTreeSet<String>) {
-    let Some(function) = field(call, "function").map(ungroup) else {
-        return;
-    };
-    let Some(callee) = dotted(file, function) else {
+    let function = field(call, "function").map(ungroup);
+    let callee = function.and_then(|function| dotted(file, function));
+    let Some((function, callee)) = function.zip(callee) else {
         return;
     };
     let arguments = positional_arguments(call);
-    if SETATTR.contains(&callee.as_str()) && arguments.len() >= 2 {
-        if let Some(root) = dotted(file, arguments[0]) {
-            writes.insert(match str_constant(file, arguments[1]) {
-                StrConstant::Value(name) => format!("{root}.{name}"),
-                // An undecoded constant writes the root: stricter than the script's `root.name`.
-                StrConstant::Unproven | StrConstant::NotStr => root,
-            });
-        }
-    }
-    if function.kind() != "attribute" {
-        return;
+    let root = arguments.first().and_then(|first| dotted(file, *first));
+    if let (true, Some(root), Some(name)) =
+        (SETATTR.contains(&callee.as_str()), root, arguments.get(1))
+    {
+        writes.insert(match str_constant(file, *name) {
+            StrConstant::Value(name) => format!("{root}.{name}"),
+            // An undecoded constant writes the root: stricter than the script's `root.name`.
+            StrConstant::Unproven | StrConstant::NotStr => root,
+        });
     }
     let last = callee.rsplit('.').next().unwrap_or(&callee);
-    let object = field(function, "object");
+    let object = field(function, "object").filter(|_| function.kind() == "attribute");
     let receiver = object.and_then(|object| dotted(file, object));
     if RECEIVER_WRITERS.contains(&last) {
         writes.extend(receiver.clone());
     }
-    let Some(receiver) = receiver else {
-        return;
-    };
-    let table = receiver.rsplit('.').next().unwrap_or(&receiver);
-    if TABLES.contains(&table) && MUTATORS.contains(&last) {
+    let table = receiver.as_deref().and_then(|r| r.rsplit('.').next());
+    if table.is_some_and(|table| TABLES.contains(&table)) && MUTATORS.contains(&last) {
         writes.extend(object.and_then(|object| member_path(file, object)));
     }
 }
 
-/// `call.args`: positional and starred arguments, a lone generator argument included.
+/// `call.args`: positional and starred arguments, a lone generator argument included (the
+/// grammar always gives a call its `arguments`).
 fn positional_arguments(call: Node<'_>) -> Vec<Node<'_>> {
-    let Some(arguments) = field(call, "arguments") else {
-        return Vec::new();
-    };
-    if arguments.kind() != "argument_list" {
-        return vec![arguments];
+    match field(call, "arguments") {
+        Some(list) if list.kind() == "argument_list" => children(list)
+            .into_iter()
+            .filter(|a| !matches!(a.kind(), "keyword_argument" | "dictionary_splat"))
+            .collect(),
+        generator => generator.into_iter().collect(),
     }
-    children(arguments)
-        .into_iter()
-        .filter(|a| !matches!(a.kind(), "keyword_argument" | "dictionary_splat"))
-        .collect()
 }

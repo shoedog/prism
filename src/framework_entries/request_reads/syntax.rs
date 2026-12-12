@@ -120,6 +120,7 @@ pub(super) fn is_store(node: Node<'_>) -> bool {
             _ => return false,
         }
     }
+    // Unreachable: every attribute and subscript has a `module` ancestor, which returns above.
     false
 }
 
@@ -141,32 +142,10 @@ pub(super) fn str_constant(file: &ParsedFile, node: Node<'_>) -> StrConstant {
     let mut value = String::new();
     let mut proven = true;
     for part in parts {
-        if part.kind() != "string" || children(part).iter().any(|c| c.kind() == "interpolation") {
-            return StrConstant::NotStr;
-        }
-        let text = file.node_text(&part);
-        let Some(quote) = text.find(['\'', '"']) else {
+        let Some((raw, body)) = str_body(file, part) else {
             return StrConstant::NotStr;
         };
-        let prefix = text[..quote].to_ascii_lowercase();
-        if prefix.contains('b') || prefix.contains('f') || prefix.contains('t') {
-            return StrConstant::NotStr;
-        }
-        let rest = &text[quote..];
-        let delimiter = if rest.starts_with("'''") || rest.starts_with("\"\"\"") {
-            &rest[..3]
-        } else {
-            &rest[..1]
-        };
-        let Some(body) = rest
-            .strip_prefix(delimiter)
-            .and_then(|body| body.strip_suffix(delimiter))
-        else {
-            return StrConstant::NotStr;
-        };
-        if body.contains('\\') && !prefix.contains('r') {
-            proven = false;
-        }
+        proven &= raw || !body.contains('\\');
         value.push_str(&body.replace("\r\n", "\n").replace('\r', "\n"));
     }
     if proven {
@@ -176,16 +155,45 @@ pub(super) fn str_constant(file: &ParsedFile, node: Node<'_>) -> StrConstant {
     }
 }
 
+/// `(raw, body)` of one `str` literal: not bytes, not an f-string (an f-string is no constant
+/// even without a replacement field), and a quoted body the grammar guarantees.
+fn str_body<'a>(file: &'a ParsedFile, part: Node<'_>) -> Option<(bool, &'a str)> {
+    let text = file.node_text(&part);
+    let quote = text.find(['\'', '"']).filter(|_| part.kind() == "string")?;
+    let prefix = text[..quote].to_ascii_lowercase();
+    if prefix.contains(['b', 'f', 't']) {
+        return None;
+    }
+    let rest = &text[quote..];
+    let triple = rest.starts_with("'''") || rest.starts_with("\"\"\"");
+    let delimiter = &rest[..if triple { 3 } else { 1 }];
+    let body = rest.strip_prefix(delimiter)?.strip_suffix(delimiter)?;
+    Some((prefix.contains('r'), body))
+}
+
+/// The name of `except E as name` / `except* E as name`.
+pub(super) fn except_alias(handler: Node<'_>) -> Option<Node<'_>> {
+    let value = match handler.kind() {
+        "except_clause" => field(handler, "value"),
+        _ => children(handler).first().copied(),
+    };
+    value.and_then(as_target)
+}
+
 /// Forms tree-sitter-python accepts without an ERROR node that Python 3.13's parser rejects (the
 /// script's `SyntaxError`), as observed on the oracle corpus: an unparenthesized `except A, B:`
 /// (Python 2's `except E, e`, PEP 758 in 3.14), a block without a statement, and a statement
-/// that starts a line at another indentation than its block's (`unexpected indent`).
+/// that starts a line at another indentation than its block's (`unexpected indent`); and an
+/// `except E as a.b:` target that is not a name.
 pub(super) fn python_rejects(file: &ParsedFile, root: Node<'_>) -> bool {
     let mut rejected = false;
     preorder(root, |node| {
         if !rejected {
             rejected = match node.kind() {
-                "except_clause" | "except_group_clause" => has_token(node, ","),
+                "except_clause" | "except_group_clause" => {
+                    has_token(node, ",")
+                        || except_alias(node).is_some_and(|alias| alias.kind() != "identifier")
+                }
                 "block" => children(node).is_empty() || misindented(file, node, None),
                 "module" => misindented(file, node, Some(0)),
                 _ => false,

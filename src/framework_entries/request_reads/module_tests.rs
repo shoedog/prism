@@ -76,6 +76,18 @@ const EMPTY_BLOCK: &str = "items = [1]\nfor item in items:\nprint(item)\n";
 /// an indented module-level statement is rejected by Python: no census.
 const UNEXPECTED_INDENT: &str = "message = 'hi'\n    print(message)\n";
 
+/// writes through an unaliased module import are not followed further.
+const MODULE_IMPORTS: &str = "import os\nos.a = 1\nimport a.b\na.x = 2\n";
+
+/// bare and `except*` handlers, `with` without a target, module `global`, a tuple statement.
+const EXCEPT_FORMS: &str = "try:\n    pass\nexcept E:\n    pass\ntry:\n    pass\nexcept* F as eg:\n    pass\ntry:\n    pass\nexcept* G:\n    pass\nwith lock:\n    pass\nglobal gx\n(w := 1), 2\n";
+
+/// an attribute as an `except` name is rejected by Python: no census.
+const EXCEPT_ATTRIBUTE: &str = "try:\n    pass\nexcept E as a.b:\n    pass\n";
+
+/// calls that write nothing, f-string, bytes, raw, triple-quoted and concatenated names.
+const CALL_FORMS: &str = "get()(x)\nsetattr(f(), 'x', 1)\nget().update(x)\nsetattr(s1, f'{x}', 1)\nsetattr(s2, '''tq''', 1)\nsetattr(s3, b'x', 1)\nsetattr(s4)\nsetattr(s5, r'a\\b', 1)\nfoo.__setattr__('x', 1)\nsetattr(s6, ('p' 'q'), 1)\nsetattr(s7, 'p' f'q', 1)\n";
+
 /// one-line blocks, `;`, parenthesized except tuples and comment indentation are valid.
 const VALID_LAYOUT: &str = "if c: pass\nx = 1; y = 2\nclass A:\n    def f(self):\n        try:\n            pass\n        except (A, B) as e:\n            pass\n    # comment\n  # odd comment\n    z = 3\n";
 
@@ -372,6 +384,60 @@ fn census_unexpected_indent_rows_equal_the_script() {
 }
 
 #[test]
+fn census_module_imports_rows_equal_the_script() {
+    let expected: &[&str] = &[
+        r##"{"file":"module_imports.py","kind":"census_module","poison":[],"star":false,"syntax_error":false,"writes":["a.x","os.a"]}"##,
+        r##"{"binding":19,"bindings":[{"asname":null,"assigned":null,"byte":19,"column":0,"import_name":"a.b","level":null,"line":3,"module":null,"statement":"import"}],"file":"module_imports.py","kind":"census_name","name":"a","single_def":null,"single_import":["mod",19]}"##,
+        r##"{"binding":0,"bindings":[{"asname":null,"assigned":null,"byte":0,"column":0,"import_name":"os","level":null,"line":1,"module":null,"statement":"import"}],"file":"module_imports.py","kind":"census_name","name":"os","single_def":null,"single_import":["mod",0]}"##,
+    ];
+    assert_rows("module_imports.py", MODULE_IMPORTS, expected);
+}
+
+#[test]
+fn census_module_imports_queries_equal_the_script() {
+    let census = census(MODULE_IMPORTS);
+    assert_eq!(census.spellings("os.a"), ["os.a"]);
+    assert_eq!(census.spellings("a.x"), ["a.x"]);
+}
+
+#[test]
+fn census_except_forms_rows_equal_the_script() {
+    let expected: &[&str] = &[
+        r##"{"file":"except_forms.py","kind":"census_module","poison":["gx","w"],"star":false,"syntax_error":false,"writes":[]}"##,
+        r##"{"binding":33,"bindings":[{"asname":null,"assigned":null,"byte":33,"column":0,"import_name":null,"level":null,"line":5,"module":null,"statement":"other"}],"file":"except_forms.py","kind":"census_name","name":"eg","single_def":null,"single_import":null}"##,
+        r##"{"binding":null,"bindings":[{"asname":null,"assigned":null,"byte":127,"column":0,"import_name":null,"level":null,"line":15,"module":null,"statement":"other"}],"file":"except_forms.py","kind":"census_name","name":"gx","single_def":null,"single_import":null}"##,
+        r##"{"binding":null,"bindings":[{"asname":null,"assigned":null,"byte":137,"column":0,"import_name":null,"level":null,"line":16,"module":null,"statement":"other"}],"file":"except_forms.py","kind":"census_name","name":"w","single_def":null,"single_import":null}"##,
+    ];
+    assert_rows("except_forms.py", EXCEPT_FORMS, expected);
+}
+
+#[test]
+fn census_except_attribute_rows_equal_the_script() {
+    let expected: &[&str] = &[
+        r##"{"file":"except_attribute.py","kind":"census_module","poison":[],"star":false,"syntax_error":true,"writes":[]}"##,
+    ];
+    assert_rows("except_attribute.py", EXCEPT_ATTRIBUTE, expected);
+}
+
+#[test]
+fn census_call_forms_rows_equal_the_script() {
+    let expected: &[&str] = &[
+        r##"{"file":"call_forms.py","kind":"census_module","poison":[],"star":false,"syntax_error":false,"writes":["foo","s1","s2.tq","s3","s5.a\\b","s6.pq","s7"]}"##,
+    ];
+    assert_rows("call_forms.py", CALL_FORMS, expected);
+}
+
+#[test]
+fn census_call_forms_queries_equal_the_script() {
+    let census = census(CALL_FORMS);
+    assert!(!census.changed("s5", None, false));
+    assert!(census.changed("s5.a\\b", None, false));
+    assert!(census.changed("s1", None, false));
+    assert!(census.changed("foo", None, false));
+    assert!(!census.changed("get", None, true));
+}
+
+#[test]
 fn census_valid_layout_rows_equal_the_script() {
     let expected: &[&str] = &[
         r##"{"file":"valid_layout.py","kind":"census_module","poison":[],"star":false,"syntax_error":false,"writes":[]}"##,
@@ -430,4 +496,16 @@ fn a_lone_carriage_return_is_a_parse_error_node_so_no_census() {
     // file parses with an ERROR node here and the port claims nothing in it.
     assert!(ModuleCensus::build(&parse("x = 1\ry = 2\n")).is_none());
     assert!(ModuleCensus::build(&parse("x = 1\r\ny = 2\n")).is_some());
+}
+
+#[test]
+fn an_escaped_setattr_name_writes_the_receiver_itself() {
+    // Declared deviation, stricter than the script: the script records `s.aA` for this name; the
+    // census does not decode escape sequences, so it records a write of `s` itself.
+    let module = census("setattr(s, 'a\\x41', 1)\nsetattr(t, r'a\\x41', 1)\n");
+    assert_eq!(
+        module.writes().iter().collect::<Vec<_>>(),
+        ["s", "t.a\\x41"]
+    );
+    assert!(module.changed("s.other", None, false));
 }

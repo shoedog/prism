@@ -75,10 +75,6 @@ impl Inventory {
         })
     }
 
-    pub fn root(&self) -> &Path {
-        &self.root
-    }
-
     pub fn files(&self) -> &BTreeMap<String, ParsedFile> {
         &self.files
     }
@@ -168,8 +164,8 @@ impl Inventory {
             probes.push((directory, name));
         }
         for (directory, stem) in probes {
-            let entries = match std::fs::read_dir(self.root.join(directory)) {
-                Ok(entries) => entries,
+            let names = match list(&self.root.join(directory)) {
+                Ok(names) => names,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(error) if error.kind() == std::io::ErrorKind::NotADirectory => continue,
                 Err(_) => {
@@ -178,13 +174,7 @@ impl Inventory {
                     })
                 }
             };
-            for entry in entries {
-                let Ok(entry) = entry else {
-                    return Some(Withheld::Unlisted {
-                        path: directory.to_owned(),
-                    });
-                };
-                let file_name = entry.file_name().to_string_lossy().into_owned();
+            for file_name in names {
                 let leading = file_name.split('.').next().unwrap_or("");
                 if leading == stem && NON_SOURCE.iter().any(|ext| file_name.ends_with(ext)) {
                     return Some(Withheld::NonSource {
@@ -195,6 +185,13 @@ impl Inventory {
         }
         None
     }
+}
+
+/// The entry names of a directory; any listing error, mid-listing ones included, is the error.
+fn list(directory: &Path) -> std::io::Result<Vec<String>> {
+    std::fs::read_dir(directory)?
+        .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
+        .collect()
 }
 
 fn join(directory: &str, name: &str) -> String {
