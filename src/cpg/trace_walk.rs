@@ -1,8 +1,9 @@
-//! The walk loop of `taint_trace_from_root`, generic over its state: [`NodeState`], keyed by node,
-//! first insertion wins (main's behaviour), and the framed state of `trace_frames` (only under
-//! `PRISM_TAINT_WALK_PROOFS_REAL=return_flow`). Every hook a state may override defaults to
-//! the node-keyed walk's own operation or to a no-op, so [`NodeState`] runs main's operations in
-//! main's order. The loop returns whether the root must be walked again node-keyed (`finish`,
+//! The loop of `taint_trace_from_root` supports [`NodeState`], where the first insertion of a
+//! node wins, and the framed state of `trace_frames`. When return flow is enabled, the framed
+//! state runs by default or with explicit `PRISM_TAINT_WALK_PROOFS_REAL=return_flow`. Explicit
+//! REAL `off` or an empty value selects [`NodeState`]. The unset default yields to compare
+//! mode or an active filed `return_flow` rule. Each hook defaults to the node-keyed operation
+//! or to a no-op. The loop returns whether the root must be walked again node-keyed (`finish`,
 //! constant false for [`NodeState`]).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};

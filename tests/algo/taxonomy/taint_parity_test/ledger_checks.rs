@@ -31,6 +31,10 @@ fn ledger_raw(test: &str, id: &str, run: impl FnOnce(&Row, &Fixture)) -> Option<
         ])
         .env(CHILD, "1")
         .env("PRISM_TAINT_CROSSING_TRACE", "1")
+        .env_remove("PRISM_TAINT_WALK_PROOFS_REAL")
+        .env_remove("PRISM_TAINT_WALK_PROOFS")
+        .env_remove("PRISM_TAINT_WALK_PROOFS_FILE")
+        .env_remove("PRISM_TAINT_WALK_PROOFS_COMPARE")
         .output()
         .unwrap();
     let stdout = String::from_utf8(child.stdout).unwrap();
@@ -212,9 +216,9 @@ fn discarded_call_cannot_lend_its_site_to_the_receiving_assignment() {
     assert_return_sites(
         "discarded_call_cannot_lend_its_site_to_the_receiving_assignment",
         "tr2-js-discard",
-        Verdict::Reached,
-        Finding::Unlabeled,
-        None,
+        Verdict::NotReached,
+        Finding::None,
+        Some("return_not_entered_site"),
         &[("y", "137..148")],
     );
 }

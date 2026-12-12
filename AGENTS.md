@@ -4,6 +4,22 @@
 A rooted FastAPI path records installation at its source statement. `summary.incomplete_applications` identifies applications whose lifespan or escape leaves route-list membership uncertain; an absent field is no completeness guarantee. The four withholding triggers still apply. Dispatch priority is unknown and every method remains blocked for handler binding.
 Explicit entries require one evidenced FastAPI application and exclude Flask rows and mounts. A Flask import refusal reports a definition or allocation used by a candidate registration or mount; adapters keep attributable refusals with `note_candidate`. See [the routes wire contract](docs/features/query-layer/navigation/routes.md).
 
+## Taint walk
+
+Navigation and review with `--taint-return-flow` use a framed walk by default. It cuts a certified
+return into another call of the callee the walk entered. Set `PRISM_TAINT_WALK_PROOFS_REAL=off`
+or set that variable to an empty value for the node-keyed walk with all real rules disabled.
+Explicit real rules take precedence. The unset default yields to compare mode or an active filed
+`return_flow` rule with one stderr line. Default diff review uses the legacy flat walk.
+The framed-walk summary and diagnostic counters are printed only when
+`PRISM_TAINT_WALK_PROOFS_REAL` explicitly selects `return_flow`.
+
+The walk cannot follow a value that leaves in a response and comes back in a later request
+(#1065). One of 226 examined removals was such a flow. The frame rule leaves uncertain or mixed
+stacks, name-only or multiple-target entry sites, recursion across a frame, and returns without
+a certificate to the ordinary walk gates. There are no dedicated counters for those cases or for
+stacks above two frames, which the crossing cap prevents.
+
 ## Accuracy Harness (Tier-A)
 
 When a change touches call resolution, navigation queries, or CPG construction

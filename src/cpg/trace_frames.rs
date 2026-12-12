@@ -1,11 +1,20 @@
-//! The framed walk state and the frame rule (lane 8 I-walk PR 5b and 5c), chosen only under
-//! `PRISM_TAINT_WALK_PROOFS_REAL=return_flow` (alone, or with `return_input`) with return flow on.
+//! The framed walk state and frame rule (lane 8 I-walk PR 5b and 5c). With return flow on,
+//! the framed walk is the default and is also selected by explicit
+//! `PRISM_TAINT_WALK_PROOFS_REAL=return_flow` (alone or with `return_input`).
+//! The diagnostic counters are printed only when REAL explicitly selects `return_flow`.
+//! Set REAL to `off` or the empty string to disable real rules and use the node-keyed walk.
+//! The unset default yields to compare mode or an active filed `return_flow` rule.
 //! A state is
 //! `(node, call-frame stack)` keyed with whether the depth is zero (the depth-0 CFG gate), a
 //! revision replaces its key's only for a strictly lower depth, and the revisions the walk keeps
 //! are projected at the end onto the node-keyed `parents`/`frontier`. The one hop a frame vetoes
 //! is a certified return into a call other than the one the stack's top frame entered (the frame
 //! rule, `return_step`): a `return_not_entered_site` cut, with no successor, before the depth cap.
+//! Values that leave in a response and come back in a later request are beyond this walk
+//! (#1065). One of 226 examined removals was such a flow. The rule leaves uncertain or mixed
+//! stacks, name-only or multiple-target entry sites, recursion across a frame, and returns
+//! without a certificate to the ordinary gates. There are no dedicated counters for these cases
+//! or for stacks above two frames, which the two-crossing cap prevents.
 //! Everything else the node-keyed walk admits is admitted, so stack, depth and key otherwise only
 //! stop one arrival from hiding another. A cut or boundary buffered by an expansion is published
 //! only when its target is not in the root's projected frontier (an arrival by another stack
@@ -448,33 +457,34 @@ impl WalkState for FramedState {
     ) -> bool {
         let projection = project(root, &run.visits);
         let fallback = projection.dropped > 0;
-        // A fallback root where the frame rule cut a return somewhere in the walk: the dropped
-        // nodes are counted as `frame_lost` (a root's other dropped claims, 5b's, are not).
-        let frame_lost = if fallback
-            && run.buffers.values().any(|buffer| {
-                buffer
-                    .cuts
-                    .iter()
-                    .any(|cut| cut.reason == LossReason::ReturnNotEnteredSite)
-            }) {
-            projection.dropped
-        } else {
-            0
-        };
-        // A diagnostic only: it has no bearing on the walk, including when stderr is closed.
-        let _ = writeln!(
-            std::io::stderr().lock(),
-            "taint-walk-frames dropped={}{}",
-            projection.dropped,
-            if fallback { " fallback=node-keyed" } else { "" }
-        );
-        let framed = run.descents.values().filter(|&&framed| framed).count();
-        let _ = writeln!(
-            std::io::stderr().lock(),
-            "taint-walk-frames-descents framed={framed} unframed={} frame_lost={}",
-            run.descents.len() - framed,
-            frame_lost
-        );
+        if CodePropertyGraph::walk_proof_frame_diagnostics() {
+            // Count frame losses when the root falls back and the frame rule cut a return.
+            let frame_lost = if fallback
+                && run.buffers.values().any(|buffer| {
+                    buffer
+                        .cuts
+                        .iter()
+                        .any(|cut| cut.reason == LossReason::ReturnNotEnteredSite)
+                }) {
+                projection.dropped
+            } else {
+                0
+            };
+            // A diagnostic only: it has no bearing on the walk, including when stderr is closed.
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "taint-walk-frames dropped={}{}",
+                projection.dropped,
+                if fallback { " fallback=node-keyed" } else { "" }
+            );
+            let framed = run.descents.values().filter(|&&framed| framed).count();
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "taint-walk-frames-descents framed={framed} unframed={} frame_lost={}",
+                run.descents.len() - framed,
+                frame_lost
+            );
+        }
         if fallback {
             // Nothing of this walk is published: the caller walks the root node-keyed.
             return true;

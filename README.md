@@ -158,6 +158,16 @@ Thirteen subcommands in total: `nodes-at`, `symbol-spans`, `callers`, `callees`,
 `taint-reaches`. `--no-cache`/`--cache-dir` on `nav` gate the whole-repo navigation cache — a separate
 cache from the diff-review CPG cache (see [CPG Caching](#cpg-caching)).
 
+`prism nav taint-reaches` uses a framed walk by default. It cuts a certified return into a
+different call of the callee the walk entered. Set `PRISM_TAINT_WALK_PROOFS_REAL=off` or an empty
+value to use the node-keyed walk with all real rules disabled. When the variable is unset,
+compare mode or an active filed `return_flow` rule takes precedence and emits one stderr line.
+The walk cannot follow a value that leaves in a response and comes back in a later request
+(#1065). One of 226 examined removals was such a flow. The rule leaves uncertain or mixed stacks,
+name-only or multiple-target entry sites, recursion across a frame, and uncertified returns to
+the ordinary gates. There are no dedicated counters for these cases or for stacks above two
+frames, which the crossing cap prevents.
+
 `onboard` packages one cached navigation build into a bounded project-orientation report: inventory,
 language counts, module connectivity, call-resolution totals, warnings, and suggested follow-up queries.
 Markdown is the default and JSON is available with `--format json`. It writes to stdout unless `--out`
@@ -526,7 +536,7 @@ git show abc123 --format="" > changes.patch
 | `--chop-source file:line` | chop | Source location |
 | `--chop-sink file:line` | chop | Sink location |
 | `--taint-source file:line` | taint | Explicit taint source (repeatable) |
-| `--taint-return-flow` | taint | Follow singleton-Exact callee return values to caller LHSs |
+| `--taint-return-flow` | taint | Follow singleton-Exact callee return values to caller LHSs using the same framed default and REAL opt-out as `nav taint-reaches` |
 | `--taint-context MODE` | taint | `off` (default) or `imports` |
 | `--taint-context-edges LEVEL` | taint | Weakest edge allowed when crossing into a context file. `exact` requires an Exact edge. `nameonly` (default) also accepts NameOnly. |
 | `--taint-context-depth N` | taint | Maximum import depth, 1 through 4 inclusive (default 2) |
