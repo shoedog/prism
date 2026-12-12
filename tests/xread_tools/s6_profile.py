@@ -118,6 +118,12 @@ def trace_counts(campaign):
                 if line.rstrip() == '#S6-TRACE '+lane:
                     measured = True
                 for tag, sites in reports.items():
+                    # The S6 profile hook prints the marker and then re-observes every C++ owner, which
+                    # reaches S5's #1057/#1071 tripwires in owners the pipeline never asks about
+                    # (googletest: 298 extra #1057 owners). Those two are the pipeline's counts, so only
+                    # lines before the marker count; #1075 counts everywhere (stricter).
+                    if tag != '#1075' and measured:
+                        continue
                     if tag+' ' in line:
                         data = json.loads(line.split(tag+' ', 1)[1])
                         suffix = tuple(data['owner']) if tag == '#1057' else (data['start'], data['end'])
