@@ -7,6 +7,11 @@ use serde_json::json;
 fn additions() -> BTreeMap<String, (String, String)> {
     let mut rows = manifest("s6/additions.json");
     rows.extend(manifest("s6/unmarked.json"));
+    rows.extend(
+        manifest("s6w/additions.json")
+            .into_iter()
+            .filter(|(id, _)| id.starts_with("cpp/builtin@") || id.starts_with("cpp/imports@")),
+    );
     rows
 }
 
@@ -230,5 +235,8 @@ fn xread_s6_additions() {
 
 #[test]
 fn xread_s6_controls() {
-    check(&manifest("s6/controls.json"), "controls");
+    let mut rows = manifest("s6/controls.json");
+    let moved = manifest("s6w/additions.json");
+    rows.retain(|id, _| !moved.contains_key(id));
+    check(&rows, "controls");
 }

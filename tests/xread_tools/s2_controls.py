@@ -14,6 +14,11 @@ def staging(product_slice="S2"):
     completed = load_lock('completed_slices.json')['completed']
     route = load_lock('l2_routes.json')
     validate_routing(route, completed)
+    if product_slice == 'S6w':
+        if 'S6' not in completed:
+            raise ValueError('S6w requires admitted S6')
+        # Decision 37 has no allocation. Replay exactly the S6 route snapshot.
+        product_slice = 'S6'
     if product_slice not in ('S2', 'S3a', 'S3b', 'S4a','S4b','S5','S6'):
         raise ValueError('unknown staged product slice')
     if product_slice in completed:

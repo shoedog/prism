@@ -26,6 +26,65 @@ fn at(language: Language, source: &str, marker: &str) -> Option<&'static str> {
 }
 
 #[test]
+fn xread_s6w_lookup_isolation() {
+    let fixed = Some("fixed-evaluation");
+    // The pointer is local to the lambda. Only the tag would need to cross.
+    for (body, marker) in [
+        ("return sizeof(x++);", "x++"),
+        ("struct S *p; return sizeof(*p++);", "p++"),
+    ] {
+        let prefix = "struct S{int v;}; int f(int x)";
+        let outside = format!("{prefix}{{ {body} }}");
+        let inside = format!("{prefix}{{ return [&]{{ {body} }}(); }}");
+        assert_eq!(at(Language::Cpp, &outside, marker), fixed, "{outside}");
+        assert_eq!(at(Language::Cpp, &inside, marker), None, "{inside}");
+    }
+    // Only the C grammar emits macro_type_specifier. Exercise suppress's
+    // type_identifier lookup with and without an intervening if.
+    for (body, expected) in [
+        ("__typeof__(x) y;", fixed),
+        ("if (1) { __typeof__(x) y; }", None),
+    ] {
+        let src = format!("void f(int x){{ {body} }}");
+        let p = ParsedFile::parse("probe.c", &src, Language::C).unwrap();
+        let pos = src.find("x) y").unwrap();
+        let t = p
+            .tree
+            .root_node()
+            .descendant_for_byte_range(pos, pos + 1)
+            .unwrap();
+        assert_eq!(t.kind(), "type_identifier");
+        assert_eq!(
+            t.parent().unwrap().parent().unwrap().kind(),
+            "macro_type_specifier"
+        );
+        assert_eq!(at(Language::C, &src, "x) y"), expected, "{src}");
+    }
+    // Ask both lookups about the very same x. Only the S6 proof can cross
+    // an empty header, and neither can cross the variadic one.
+    for (params, crosses) in [("()", true), ("(...)", false)] {
+        let src = format!("int f(int x){{return [&]{params}{{return sizeof(x++);}}();}}");
+        assert_eq!(at(Language::Cpp, &src, "x++"), None);
+        let file = ParsedFile::parse("probe.cpp", &src, Language::Cpp).unwrap();
+        let pos = src.find("x++").unwrap();
+        let owner = file.tree.root_node();
+        let x = owner.descendant_for_byte_range(pos, pos + 1).unwrap();
+        let request = Request {
+            file: &file,
+            owner,
+            lines: &BTreeSet::from([1]),
+            route: AssignmentSpanRoute::Query,
+            census: &CMacroCensus::of_file(&file),
+        };
+        assert_eq!(
+            visible_value(&request, x, "x").into_iter().next().is_some(),
+            crosses,
+            "{src}"
+        );
+    }
+}
+
+#[test]
 fn xread_s4a_context_unproved_choose_and_ordinary_calls_keep_writes() {
     for condition in ["0U", "01", "32768", "(1 + 1)", "a", "(2 < a)"] {
         let source =

@@ -11,6 +11,7 @@ import tempfile
 parser = argparse.ArgumentParser()
 parser.add_argument('--prism', required=True)
 parser.add_argument('--s6-base-prism', help='v201 producer for the S6 stale-cache control')
+parser.add_argument('--s6w-base-prism', help='v202 producer for the S6w stale-cache control')
 args = parser.parse_args()
 from fixture_root import fixture_root
 
@@ -65,11 +66,16 @@ with tempfile.TemporaryDirectory(prefix='xread-cache-') as tmp:
     assert 'cache hit' not in update_err.replace('partial CPG cache hit', ''), 'W054 edited file was served from a full hit'
 print('PASS W054: edited source version rebuilt, equal to a fresh build, and different from the old version')
 
-if args.s6_base_prism:
+if args.s6_base_prism or args.s6w_base_prism:
     with tempfile.TemporaryDirectory(prefix='xread-cache-') as tmp:
         repo = Path(tmp)/'repo'
         repo.mkdir()
-        (repo/'gain.cpp').write_text('int f(){int two[2];\nint (*p)[2]=&two;\nreturn p==0;\n}\n')
+        if args.s6w_base_prism:
+            version, name = 202, 'n'
+            (repo/'gain.cpp').write_text('int w06(int x) { return [x] {\nint (n)(x);\nreturn n;\n}(); }\n')
+        else:
+            version, name = 201, 'p'
+            (repo/'gain.cpp').write_text('int f(){int two[2];\nint (*p)[2]=&two;\nreturn p==0;\n}\n')
         cache = str(Path(tmp)/'cache')
 
         def observe(binary, flags):
@@ -78,14 +84,14 @@ if args.s6_base_prism:
                                   env=dict(os.environ, PRISM_EDGES_BYTES='1'))
             return [json.loads(line) for line in proc.stdout.splitlines()], proc.stderr
 
-        old, _ = observe(args.s6_base_prism, ['--cache-dir',cache])
+        old, _ = observe(args.s6w_base_prism or args.s6_base_prism, ['--cache-dir',cache])
         rebuilt, log = observe(args.prism, ['--cache-dir',cache])
         fresh, _ = observe(args.prism, ['--no-cache'])
-        assert 'Cache version mismatch (cached: 201, current: 202)' in log, log
+        assert f'Cache version mismatch (cached: {version}, current: {version+1})' in log, log
         assert rebuilt == fresh, 'stale-cache rebuild differs from fresh S6 graph'
         def reaches_use(edges):
             return any(e['from']['line']==2 and e['to']['line']==3 and
                        e['from']['access']=='def' and e['to']['access']=='use' and
-                       e['from']['path']==e['to']['path']==dict(base='p',fields=[]) for e in edges)
+                       e['from']['path']==e['to']['path']==dict(base=name,fields=[]) for e in edges)
         assert reaches_use(fresh) and not reaches_use(old), 'missing discriminating S6 edge'
-    print('PASS S6: rejected v201 cache and rebuilt the exact recovered-name graph')
+    print(f'PASS rejected v{version} cache and rebuilt the exact recovered-name graph')

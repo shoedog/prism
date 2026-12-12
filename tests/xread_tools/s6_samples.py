@@ -69,7 +69,7 @@ def reference(history):
                 declarations=transition['gains_carried'], java_survivors=transition['java_survivors'])
 
 
-def transition(lock, campaign, disclosure):
+def transition(lock, campaign, disclosure, *, s6w=False):
     ref = read(REFERENCE)
     require(ref['lock'] == PIN and lock['seed'] == 818 and lock['algorithm'] == 'sha256-counter-rank-v1'
             and lock['oracle_identity'] == oracle_identity() and
@@ -78,12 +78,20 @@ def transition(lock, campaign, disclosure):
     inv, members = Inventory(), []
     updates, declarations, java = defaultdict(Counter), defaultdict(Counter), defaultdict(Counter)
     gains = []
+    if s6w:
+        from s6w.carried import check_sample, is_builtin, member
+        carried = []
     allowance = Allowance(DEFAULT, pinned_oracle())
     for row in lock['rows']:
         key, before, after = row['key'], row['before'], row['after']
         lane, lang = key['lane'], key['language']
         receipt = lock['eligibility'][identity(row)]
         status = 'eligible' if receipt['labellable'] else receipt['reason']
+        if s6w:
+            require(before is not None and before == after, 'S6w requires zero changes')
+            if is_builtin(row):
+                carried.append(dict(member(row), eligibility=receipt))
+                continue
         if before is None:
             require(lane == 'cpp/w31_reference_to_array' and lang == 'Cpp' and
                     after == dict(start=43,end=44,line=3,path='r',duplicate=0)
@@ -112,10 +120,14 @@ def transition(lock, campaign, disclosure):
             'pre-S5 inventory or decision-22 membership changed')
     require(updates == ref['updates'] and digest(sorted(members)) == ref['update_members'],
             'S5 update population, geometry or eligibility changed')
-    frame = read(REFERENCE.with_name('witness-owners.json'))['cpp/w31_reference_to_array']
-    require(sorted(f'{a}..{b}' for _,a,b,_ in gains) == sorted(frame['owners']), 'assigned owner drift')
-    return dict(accepted=True, previous=PIN, current=lock['sha256'], groups=ref['groups'],
-                gains={'cpp/w31_reference_to_array':sorted(gains)}, updates_carried=updates,
+    if s6w:
+        lineage = check_sample(carried, campaign)
+    else:
+        frame = read(REFERENCE.with_name('witness-owners.json'))['cpp/w31_reference_to_array']
+        require(sorted(f'{a}..{b}' for _,a,b,_ in gains) == sorted(frame['owners']), 'assigned owner drift')
+        lineage = dict(previous=PIN, gains={'cpp/w31_reference_to_array':sorted(gains)})
+    return dict(accepted=True, current=lock['sha256'], groups=ref['groups'], **lineage,
+                updates_carried=updates,
                 update_members=ref['update_members'], declarations_carried=declarations, java_survivors=java)
 
 
@@ -125,6 +137,7 @@ if __name__ == '__main__':
     p.add_argument('directory', type=Path)
     p.add_argument('out', type=Path)
     p.add_argument('--disclosure', type=Path)
+    p.add_argument('--s6w', action='store_true', help='require the retained S6 population')
     args = p.parse_args()
     if args.mode == 'reference':
         # One row per stratum, in the same reviewable layout as the S5 reference.
@@ -141,4 +154,4 @@ if __name__ == '__main__':
         with (args.directory/'sample-lock.json').open() as stream, spooled_lock(stream) as lock:
             check_digest(lock, (args.directory/'lock.sha256').read_text().strip())
             with (args.disclosure.open('x') if args.disclosure else nullcontext()) as disclosure:
-                write_new(args.out, transition(lock,args.directory,disclosure))
+                write_new(args.out, transition(lock,args.directory,disclosure,s6w=args.s6w))

@@ -60,6 +60,7 @@ pub(super) mod guards;
 #[path = "evaluation_lookup.rs"]
 mod lookup;
 use lookup::visible;
+pub(in crate::ast::def_sites) use lookup::visible_value;
 
 // S6 needs evidence that the declaration introduces a value. The grammar can
 // hide a storage specifier inside the type (long typedef x). Check the whole
@@ -103,26 +104,6 @@ fn value_declarator_start(r: &Request<'_, '_>, mut first: Node<'_>) -> bool {
     first
         .child(0)
         .is_some_and(|n| matches!(n.kind(), "(" | "*" | "&" | "&&"))
-}
-
-// Return the full declaration so S6 can certify a binder outside the function too.
-pub(in crate::ast::def_sites) fn visible_value<'t>(
-    request: &Request<'_, '_>,
-    at: Node<'t>,
-    name: &str,
-) -> Option<Node<'t>> {
-    let (ty, _) = visible(request, at, name, false)?;
-    let decl = ty.parent()?;
-    let first = decl.child_by_field_name("declarator")?;
-    let valid = matches!(decl.kind(), "declaration" | "parameter_declaration")
-        && !decl.has_error()
-        && ty.end_byte() <= first.start_byte()
-        && value_declarator_start(request, first)
-        && decl
-            .children(&mut decl.walk())
-            .take_while(|child| *child != first)
-            .all(|child| value_specifier(request, child));
-    valid.then_some(decl)
 }
 
 fn tag_kind(n: Node<'_>) -> bool {
