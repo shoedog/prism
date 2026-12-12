@@ -1,10 +1,71 @@
 # S6w · C++ direct initialization across a lambda · #818
 
-**Ready for controller verification. No admission.** The candidate on `fix/818-x-read-s6w` and the clean detached control at `/private/tmp/xread-s6w/base` are both at `6a80d1666b773bc471060f5a4359aca5f1f3ee53`. All changes remain local and uncommitted. [Verification](s6w/VERIFICATION.md) records the commands, results and exclusions.
+**Pending controller verification and admission.** The current instructions are in the [round 2 runbook](#controller-commands-for-attempt-03). Earlier drafts, campaigns and commands below are historical.
+
+## Review round 2 fold
+
+**Round 2 of 2, at the cap.** The [controller's classification](file:///Users/wesleyjinks/prism-evidence/x-read-818/s6w-reviews/r2/FOLD-BRIEF.md) is that the product converged. No new binder class surfaced. The remaining changes concern evidence custody in the tooling. Product code, native tests, decision 37, option A and the admitted S6 control stay unchanged. No further review round. The detached fold starts at `574a29f35c0866634b0b08c7cdfd98af01d77850`. Preserve attempt-02 and wait for it to end before transferring the diff.
+
+### Findings and evidence
+
+**Python RED and GREEN.** Tests came first. With the final test overlay on the reviewed tooling, 18 failed and 54 passed. The folded tooling passed **72/72 S6w** and **88/88 S6 and S6w** with no skips. Both logs matched the 72 pinned S6w IDs. The real success hook and receipt CLI ran against synthetic files. All 158 end-to-end mutations were rejected. The synthetic positive bound 78 logs and 3,085 results, including 15 conditional files. An independent digest pass and `shasum -c` agreed on all 3,163 entries. The host's conditional file count can differ.
+
+1. **Astra 1 · WRONG · receipt omitted detailed results.** In the reviewed tooling, a successful synthetic campaign bound 78 logs and only six result files. `test_reviewed_result_files` obtained 158 incorrect acceptances by substituting and deleting each of 79 independently named results while preserving the logs and digest list. `test_detailed_result_drift` specifically changes the Manual controls capture for imports@1168 from `1163..1173` to `1080..1340`, W31 fixture changes to 1, L2 errors to a nonempty list, or Black changes to 1. It also covers replay, profile, wrong designs, equality and comparison reuse. The paired witness checker independently refuses that capture.
+
+   [receipt.py](s6w/receipt.py) supplies the single stage inventory for the shell success hook and final verification. Each fresh stage hashes its log and results before writing OK. Finalization reconstructs the ordered paths, checks the exact SHA-256 lines and writes the verified hashes into `admission_s6w.receipts` and `admission_s6w.outputs`. The inventory covers custody, compiler and probe output, adapter records, test selections, alias and prune results, consumers, parity, interventions, capture, trace, population, sample and certificate evidence, all 147 replay pairs with owner files, L2 and its fixture ledgers, 13 L3 summaries, eight profiles, wrong designs and Python output. The fmt, trace-counts and tier results are in their logs.
+
+   `conditional_outputs` records the optional first lib failure, the files present in completed result directories beyond their required sets, and each L3 choice. A reused comparison requires `comparison-skipped.json`. A fresh comparison requires both ordinary and disabled equality reports. Conflicting or incomplete sets fail. A capture-site failure report excludes success. `test_incomplete_stage`, `test_first_lib_log` and `test_output_inventory_drift` exercise these branches, including late files and digest list truncation, duplication and reordering. `test_bound_results` checks the positive receipt and substitutes and deletes every result against its original line through the finalizer's file check. Keep the scratch results for rechecking. The exit trap archives a subset and the complete digest list. A digest covers bytes through finalization under the controller's custody of that list.
+
+2. **Astra 2 · WRONG · G4 authority.** Only the paired `adapter` stage supplies G4 evidence. It checks additions and controls together. The later native `prior`, `positions` and `ast` runs are execution smoke tests with **no G4 authority**. They check status and selection only. A changed capture at 1168 or dispatch at 850 confined to those later observations can pass. The controller chose the reviewer's scope alternative. No native predicate changed and no native RED is claimed. `test_controls_gain_record` still rejects both variants on the adapter's second pass. `test_bound_results` pins the receipt's `g4` declaration, absent on the reviewed tree.
+
+3. **Astra 3 · SMELL · W31 semantic coverage.** `test_w31_before_hashing` puts the same duplicate root pair in both comparison files before generating their digests. Independent cases change eligibility, a single attempt-specific include configuration or the previous draw. Both verified digests agree in every case. The existing semantic checks reject all four and `test_final_receipt[valid]` accepts the original pair. These were already green on the reviewed tooling. A separate in-memory control accepted each variant after removing only its corresponding guard. The older post-hash duplicate still exercises digest rejection.
+
+**Sonnet · five immaterial SMELLs.** These are documentation clarifications or disclosures with no new behavioral RED.
+
+- **F1.** The C `__typeof__` suppress pair tests the shared `if` barrier. Only the C++ scalar and tag pairs discriminate between reach modes.
+- **F2, disclosed.** A lambda-hosted refusal may say `direct-init-unproved:macro` without crossing. Only `:other` has a direct suffix pin. No trace changes here.
+- **F3.** The controller comment and `movement.py --help` mark the movement stage and `--apply` as historical. Their original failure counts and replacement anchors require the pre-fold tree. Keep the inspection tests.
+- **F4, disclosed.** Native unfiltered execution checks a whole-log positive total. `test_native_execution` allows empty auxiliary binaries alongside executed tests. There is no per-binary floor for prism-review or prism-mcp.
+- **F5.** The template ancestor already refuses the capture-pack case. That negative alone cannot isolate the capture allowlist.
+
+### Controller commands for attempt-03
+
+After attempt-02 ends and the controller applies the detached diff, run these Bash commands on the host. Stop on unexpected failures, omissions, skips or custody drift. The focused selection requires 72 passing IDs and the broader run adds 16 S6 cases. [Verification](s6w/VERIFICATION.md) records the local controls.
+
+```bash
+set -euo pipefail
+cd /Users/wesleyjinks/code/prism-818-s6w
+T=tests/xread_tools
+D=$(mktemp -d /private/tmp/xread-s6w/r2-python.XXXXXX)
+G="$HOME/prism-evidence/tools/memguard.sh"
+checks=(python3 -B -m pytest -v --color=no -o console_output_style=classic --tb=short -p no:cacheprovider)
+PYTHONDONTWRITEBYTECODE=1 TMPDIR="$D" "$G" 8 "${checks[@]}" "$T/test_s6w.py" "$T/test_s6w_r1.py" --basetemp="$D/focused" | tee "$D/focused.txt"
+python3 -B "$T/s6w/check_selection.py" "$D/focused.txt" python
+PYTHONDONTWRITEBYTECODE=1 TMPDIR="$D" "$G" 8 "${checks[@]}" "$T"/test_s6*.py --basetemp="$D/s6-all" | tee "$D/s6-all.txt"
+python3 -B "$T/s6w/check_selection.py" "$D/s6-all.txt" python
+```
+
+Use a fresh attempt without a resume argument. The campaign allows one automatic lib retry and retains both logs. Inspect any failure against the same-environment base. The matrix and quick checks each rebuild immediately before Tier-A. Preserve regressions and flips without rebaselining.
+
+```bash
+set -euo pipefail
+cd /Users/wesleyjinks/code/prism-818-s6w
+export S6W_ATTEMPT=attempt-03
+bash tests/xread_tools/s6w/campaign.sh "$S6W_ATTEMPT"
+bash tests/xread_tools/s6w/controller.sh tier-quick
+bash tests/xread_tools/s6w/controller.sh verify-inputs
+R="/private/tmp/xread-s6w/$S6W_ATTEMPT"
+cat "$R-stages/stages.ok"
+shasum -a 256 -c "$R-stages/stages.sha256"
+python3 -B tests/xread_tools/s6w/check_selection.py "$R/pytest.txt" python
+cat "$R/admission_s6w.json"
+```
+
+The controller owns the fresh campaign and any durable admission. The full suite remains pending before merge to main.
 
 ## Review round 1 fold
 
-The [fold brief](file:///Users/wesleyjinks/prism-evidence/x-read-818/s6w-reviews/r1/FOLD-BRIEF.md) covers the incoming tree after D1 and the §8.6 expectation changes. The controller stopped `attempt-01` at isolation. Preserve that evidence and both earlier drafts. Use **draft-03** followed by a fresh **attempt-02**. The movement changes are already applied. Decision 37 and option A stand. Round 2 of 2 is the final review.
+**Historical.** The [round 1 brief](file:///Users/wesleyjinks/prism-evidence/x-read-818/s6w-reviews/r1/FOLD-BRIEF.md) covered the incoming tree after D1 and the §8.6 expectation changes. The controller stopped `attempt-01` at isolation. The round 1 runbook below applied to draft-03 and attempt-02 only.
 
 ### Product RED on the incoming tree
 
@@ -44,7 +105,7 @@ The archived draft-02 candidate probe emitted `n` at bytes 40 and 52 for the ell
 | `evaluation_types.rs` | 513.0 | 515.0 | 495.5 | −17.5 |
 | `src/cpg_cache.rs` | 1550.5 | 1551.0 | 1551.0 | +0.5 |
 
-### Controller commands after the fold
+### Historical commands for draft-03 and attempt-02
 
 Run this first block in Bash on the host. The diagnostic draft uses new directories and finishes with the folded S6 suites and a custody check.
 
@@ -80,7 +141,7 @@ The wrapper archives logs under `$HOME/prism-evidence/x-read-818/s6w-reviews/imp
 
 ## Historical pre-fold runbook
 
-**Archived through draft-02.** The following D1 and movement instructions have already served their purpose. The old campaign was stopped. Use [the post-fold commands](#controller-commands-after-the-fold) above.
+**Archived through draft-02.** The following D1 and movement instructions have already served their purpose. The old campaign was stopped. Use [the round 2 commands](#controller-commands-for-attempt-03) above.
 
 <details>
 <summary>Earlier draft, movement fold and attempt-01 instructions</summary>

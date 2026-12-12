@@ -2,13 +2,62 @@
 
 Scope: slice
 Full suite: pending before merge to main
+Commands: `python3 -B -m pytest -v --color=no -o console_output_style=classic --tb=short -p no:cacheprovider tests/xread_tools/test_s6*.py --basetemp=target/s6w-local/r2/s6-all-tmp` and the checks below.
+Coverage: 88 passed, 0 failed, 0 skipped. The run includes 16 S6 cases, 20 original S6w cases, 30 round 1 cases and 22 round 2 cases. The S6w-only run passed 72/72.
+Excluded: The round 2 dispatch prohibits Cargo and memguard. Native binaries, Clang, the full Python campaign, Tier-A, host custody, live consumers, profiles, L2/L3 and the full suite remain with the controller. No admission, fetch, integration, commit or push.
+
+## Review round 2 fold
+
+The detached checkout at `/private/tmp/xread-s6w/fold-r2` started clean at `574a29f35c0866634b0b08c7cdfd98af01d77850`. All changes are local to this fold. See [the current controller runbook](../S6W-REPORT.md#controller-commands-for-attempt-03) for the transfer boundary and fresh campaign. The older verification records below are historical.
+
+### Same-environment controls
+
+Python 3.9.6 and pytest 8.4.2 ran the real campaign success function without its host setup, native runners or archive trap. The initial tests-only run failed 16 of 70 cases. Adding the late observation check before editing the tooling gave 17 failures and 54 passes. After the first green run I extended the independent result sweep and the receipt metadata assertions. The final tests on a local archive of the reviewed tools gave **18 failures and 54 passes**. I compared the archived receipt, campaign and controller bytes with Git. The only overlays were the test module and result IDs.
+
+```bash
+D=target/s6w-local/r2
+export TMPDIR="$PWD/$D" PYTHONDONTWRITEBYTECODE=1
+python3 -B -m pytest -v --color=no -o console_output_style=classic --tb=short -p no:cacheprovider tests/xread_tools/test_s6w.py tests/xread_tools/test_s6w_r1.py --basetemp="$D/red-tmp" > "$D/red.txt" 2>&1
+python3 -B -m pytest -v --color=no -o console_output_style=classic --tb=short -p no:cacheprovider tests/xread_tools/test_s6w.py tests/xread_tools/test_s6w_r1.py --basetemp="$D/red-final-tmp" > "$D/red-final.txt" 2>&1
+mkdir "$D/reviewed"
+git archive HEAD tests/xread_tools tests/fixtures/dfg_xread Cargo.lock | tar -xf - -C "$D/reviewed"
+cp tests/xread_tools/test_s6w_r1.py "$D/reviewed/tests/xread_tools/"
+cp tests/xread_tools/s6w/python-ids.txt "$D/reviewed/tests/xread_tools/s6w/"
+for f in receipt.py campaign.sh controller.sh; do git show "HEAD:tests/xread_tools/s6w/$f" | cmp - "$D/reviewed/tests/xread_tools/s6w/$f" || exit 1; done
+(cd "$D/reviewed" && python3 -B -m pytest -v --color=no -o console_output_style=classic --tb=short -p no:cacheprovider tests/xread_tools/test_s6w.py tests/xread_tools/test_s6w_r1.py --basetemp="$TMPDIR/reviewed-tmp") > "$D/reviewed.txt" 2>&1
+```
+
+- The positive and all four W31 semantic cases passed on the reviewed code. The earlier scratch control `PYTHONPATH=tests/xread_tools python3 -B "$D/controls.py" > "$D/controls.txt"` checked 78 individual deletions against the original receipt bytes. It then removed each relevant guard in memory after validating both W31 comparison digests. Every corresponding mutation became admissible. This probe used the original tests and tooling before the added conditional observation.
+- The final overlay added a reduced-scope result to the independent set. The old receipt admitted all 79 substitutions and all 79 deletions. The failure log also covers the nine targeted result changes, five incomplete or contradictory stages, late observation, missing result hashes and missing conditional metadata. An intermediate `-k test_bound_results` check exposed the two missing G4 descriptions before they were added.
+
+### Folded results
+
+```bash
+D=target/s6w-local/r2
+export TMPDIR="$PWD/$D" PYTHONDONTWRITEBYTECODE=1
+python3 -B -m pytest -v --color=no -o console_output_style=classic --tb=short -p no:cacheprovider tests/xread_tools/test_s6w.py tests/xread_tools/test_s6w_r1.py --basetemp="$D/focused-tmp" > "$D/focused.txt" 2>&1
+python3 -B tests/xread_tools/s6w/check_selection.py "$D/focused.txt" python
+python3 -B -m pytest -v --color=no -o console_output_style=classic --tb=short -p no:cacheprovider tests/xread_tools/test_s6*.py --basetemp="$D/s6-all-tmp" > "$D/s6-all.txt" 2>&1
+python3 -B tests/xread_tools/s6w/check_selection.py "$D/s6-all.txt" python
+R="$PWD/$D/focused-tmp/receipt0/synthetic"
+shasum -a 256 -c "$R-stages/stages.sha256" > "$D/final-shasum.txt"
+python3 -B tests/xread_tools/s6w/receipt.py "$R"
+python3 -B tests/xread_tools/s6w/movement.py --help
+for f in tests/xread_tools/s6w/{campaign,controller,verify}.sh; do bash -n "$f" || exit 1; done
+PYTHONPATH=tests/xread_tools python3 -B "$D/audit.py" | tee "$D/audit.txt"
+git diff --check
+git diff --name-only -z HEAD | xargs -0 python3 -B scripts/file_size.py
+```
+
+Both logs matched the complete ordered 72-ID set. Full synthetic finalization rejected all 158 individual file mutations. The shared file verifier also rejected substitution and deletion for each of the 3,085 results in this synthetic run. The positive exercised 3,070 fixed paths, 14 L3 reports across both comparison branches, one conditional observation and 78 logs. The retry test separately used the real success hook for the additional first lib log. The CLI entry and every digest matched independent recomputation and `shasum` for 3,163 files. Fixture names matched all 55 C, 46 C++ and 33 Java sources. The controller's two Bash blocks parsed without execution. Local snapshots, logs, hypothesis notes and audit helpers are under `target/s6w-local/r2/`. Live output sizes, actual conditional file sets and hashing cost remain unmeasured.
+
+## Review round 1 fold
+
 Commands: `python3 -B -m pytest -v --color=no -o console_output_style=classic --tb=short -p no:cacheprovider tests/xread_tools/test_s6*.py --basetemp=target/s6w-local/r1/s6-all` plus the focused checks below.
 Coverage: 66 passed, 0 failed. The run includes the 20 original S6w cases, all 30 round-one cases and 16 S6 cases. There were no skips. Standalone lookup probes and Clang results are separate.
 Excluded: The fold brief prohibits Cargo and memguard. The controller owns the rebuilt lib and AST tests, both live routes, S4b isolation, full Python campaign, consumers, cache, corpus, L2/L3, Tier-A matrix and quick checks, and admission. No full-suite claim.
 
-## Review round 1 fold
-
-The candidate and detached S6 control were both at `6a80d1666b773bc471060f5a4359aca5f1f3ee53`. The control was clean. The candidate remains uncommitted in `/Users/wesleyjinks/code/prism-818-s6w`. The D1 and §8.6 movement folds are already in this tree. The pre-fold runbook below is historical. The controller stopped `attempt-01` at isolation. It provides no admission evidence. Follow [the post-fold commands](../S6W-REPORT.md#review-round-1-fold) for diagnostic `draft-03` and fresh `attempt-02`. Review round 2 is the last round.
+At round 1 the candidate and detached S6 control were both at `6a80d1666b773bc471060f5a4359aca5f1f3ee53`. The control was clean. The D1 and §8.6 movement folds had been applied. The controller stopped `attempt-01` at isolation. The [round 1 commands](../S6W-REPORT.md#review-round-1-fold) applied to `draft-03` and `attempt-02` only.
 
 ### Executed checks
 

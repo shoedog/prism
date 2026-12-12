@@ -168,11 +168,13 @@ isolation)
     done
     ;;
 prior)
+    # For G4, prior, positions and ast are execution smoke tests only.
+    # Their statuses and selections give no authority over repeated gain records.
     filtered prior-lib 42 0 "${testargs[@]}" --lib xread_s6_ -- --test-threads=1
     filtered prior-ast 3 0 "${testargs[@]}" --test ast xread_s6_ -- --test-threads=1
     ;;
 movement)
-    # Only the pre-fold controller run enters here. Collect both suites before validating either.
+    # Historical only. These failure counts and movement.py --apply require the pre-fold tree.
     lib_status=0
     ast_status=0
     run cargo test "${testargs[@]}" --lib xread_s6_ -- --nocapture --test-threads=1 > "$R/prior-lib.txt" 2>&1 || lib_status=$?
@@ -198,6 +200,7 @@ drivers)
     shasum -a 256 "$bin" "$R/base-target/release/prism" "$BD" "$CD" "$AD" > "$R/executables.sha256"
     ;;
 adapter)
+    # Sole G4 authority. Check the paired additions and controls observations together.
     shasum -a 256 -c "$R/test-overlay.sha256"
     failed=0
     run cargo test "${testargs[@]}" --lib xread_s6w_ -- --nocapture --test-threads=1 > "$R/candidate-lib.txt" 2>&1 || failed=1

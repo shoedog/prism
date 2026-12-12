@@ -105,7 +105,7 @@ def fold(run):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('run', type=Path)
-    parser.add_argument('--apply', action='store_true')
+    parser.add_argument('--apply', action='store_true', help='Historical only. Requires the pre-fold S6 tree.')
     args = parser.parse_args()
     inspect(args.run)
     if args.apply:

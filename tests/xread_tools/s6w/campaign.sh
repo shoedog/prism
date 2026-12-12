@@ -50,15 +50,7 @@ trap archive_receipts EXIT
 passed() {
     # Bind each finished log and its evidence before advancing the campaign.
     if [[ -z "$resume" ]]; then
-        local files=("$logs/$name.out")
-        case "$stage" in
-            lib) if [[ -e "$logs/lib.flake1.out" ]]; then files+=("$logs/lib.flake1.out"); fi ;;
-            population) files+=("$R/population/population.json") ;;
-            lock) files+=("$R/lock.sha256" "$R/sample-lock.json") ;;
-            check-samples) files+=("$R/sample-equality.json" "$R/changed-gains.jsonl") ;;
-            transition) files+=("$R/transition.json") ;;
-        esac
-        shasum -a 256 "${files[@]}" >> "$logs/stages.sha256"
+        python3 -B "$T/receipt.py" "$R" --record "$stage" >> "$logs/stages.sha256" || return 1
     fi
     printf 'OK\t%s\n' "$stage" | tee -a "$receipt"
 }
