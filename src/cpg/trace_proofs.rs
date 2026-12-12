@@ -3,10 +3,11 @@
 //! return rules), so the sink-level recall cost of each rule, alone and combined, can be read off
 //! the real trace-review sink lines.
 //!
-//! OFF by default; with every switch off nothing is read, parsed or recorded and the walk's
-//! output, ledger and stdout are exactly the walk's without this module (the cache file embeds
-//! build provenance, a git SHA and a binary fingerprint, that differs between commits and is not
-//! part of that guarantee).
+//! With return flow enabled, an unset `PRISM_TAINT_WALK_PROOFS_REAL` selects the framed walk,
+//! the same as bare `return_flow`. Explicit values take precedence. Set it to `off` or the
+//! empty string for the node-keyed walk with no real rules. `off` must stand alone.
+//! With all switches off, walk output and the ledger match the old node-keyed default.
+//! The build provenance embedded in the CPG cache can differ between builds.
 //!
 //! - `PRISM_TAINT_WALK_PROOFS_FILE=<path>`: JSON
 //!   `{"version":1,"rules":{"<rule>":[{"relation":"CallDescent|ReturnFlow|ReturnInput",
@@ -15,7 +16,7 @@
 //!   identity with `{:?}`) and its `#<digits>` node index dropped (`CodePropertyGraph::trace_key`);
 //!   an absent `root` means the exclusion applies under every root.
 //! - `PRISM_TAINT_WALK_PROOFS=<comma list>`: the rules switched ON, from `i,ii,iii,iv,v,
-//!   return_flow,return_input` or `all`; unset or empty is every switch off.
+//!   return_flow,return_input` or `all`; unset or empty enables no filed rules.
 //!
 //! A switched-on rule refuses a filed hop exactly as a refused gate would (boundary record, ledger
 //! line) with the reason of that rule: i NoMatchingSite, ii AmbiguousSite, iii NotExact,
@@ -35,7 +36,7 @@
 //! walk's own proof of each listed rule instead of a filed exclusion. Spellings mirror the offline
 //! replay's arms: a comma list of `i`, `ii`, ..., `i-v` (i to v) or `all`; a trailing `+unknown`
 //! also refuses a crossing the proof cannot decide (fail closed), otherwise only a proved
-//! refusal refuses; the element fence (a local cut) runs only with `iv,fence`. Only rules `i` to `v` are implemented; another panics naming it. A rule
+//! refusal refuses. The element fence (a local cut) runs only with `iv,fence`. A rule
 //! named in both this variable and `PRISM_TAINT_WALK_PROOFS` is a misconfiguration. With a real
 //! rule on, a crossing whose endpoint files the walk's view does not hold (a graph-only entry)
 //! is refused `no_matching_site`; local flow is untouched.
@@ -44,10 +45,13 @@
 //! stack of descents entered (`trace_frames.rs`). It is no rule of the list (it refuses nothing
 //! through the verdict hook and fences no self-call); every other combination with `return_flow`
 //! (`i`..`v`, `i-v`, `fence`, `all`, `+unknown`, a repeat) keeps the not-implemented error. With
-//! compare mode it is a parse error: the framed walk has no compare mode.
-//! `PRISM_TAINT_WALK_PROOFS_COMPARE=1` is observational: it never changes the walk, and prints
+//! compare mode or an active filed `return_flow` rule it is a configuration error. When REAL is
+//! unset, either conflict keeps the node-keyed walk and prints one stderr line with the reasons.
+//! Other compatible filed rules still run. Rules i to v, `return_input`, `fence`, `+unknown`,
+//! filed proofs and compare mode all require explicit switches.
+//! `PRISM_TAINT_WALK_PROOFS_COMPARE=1` prints
 //! for every crossing the base gate admitted one stderr line per compared rule (rules `i` to `v`;
-//! `return_input` has no compare mode, so with the real switch unset the lines are main's),
+//! `return_input` has no compare mode),
 //! `taint-walk-proof-compare rule=<r> relation=<R> from=<key> to=<key> root=<key>
 //! verdict=proved|refused|unknown|unsupported reason=<r> family=<f>` (keys as the crossing
 //! ledger prints them). A ReturnFlow crossing prints `relation=ReturnFlow verdict=unsupported
@@ -275,6 +279,13 @@ fn parse_real(value: Option<&str>) -> Result<RealRules, String> {
         .map(str::trim)
         .filter(|item| !item.is_empty())
         .collect();
+    match items.as_slice() {
+        ["off"] if !unknown => return Ok(RealRules::default()),
+        items if items.contains(&"off") => {
+            return Err(format!("{REAL}: `off` must be used alone"));
+        }
+        _ => {}
+    }
     let mut rules = BTreeSet::new();
     let mut fence = false;
     for &item in &items {
@@ -352,16 +363,15 @@ fn parse_switches(switches: Option<&str>) -> Result<BTreeSet<Rule>, String> {
 }
 
 impl WalkProofs {
-    /// `Ok(None)` when no switch is on (the file is then not even read). Errors name the variable.
+    /// Configuration for filed proofs alone. Errors name the variable.
     pub(super) fn from_parts(
         file_text: Option<&str>,
         switches: Option<&str>,
     ) -> Result<Option<Self>, String> {
-        Self::from_parts_real(file_text, switches, None, false)
+        Self::from_parts_real(file_text, switches, Some("off"), false)
     }
 
-    /// [`Self::from_parts`] with the real-proof list and compare mode. File rules need their
-    /// file; real rules and compare mode need none.
+    /// Parse the filed and real rules and apply the return-flow default when compatible.
     pub(super) fn from_parts_real(
         file_text: Option<&str>,
         switches: Option<&str>,
@@ -369,6 +379,9 @@ impl WalkProofs {
         compare: bool,
     ) -> Result<Option<Self>, String> {
         let on = parse_switches(switches)?;
+        let real = real.or_else(|| {
+            (!compare && !on.contains(&Rule::ReturnFlow)).then_some(Rule::ReturnFlow.name())
+        });
         let real = parse_real(real)?;
         if real.frames && compare {
             return Err(format!(
@@ -438,17 +451,16 @@ impl WalkProofs {
         }))
     }
 
-    /// The proofs the two variables describe. `Ok(None)` when no rule is on (the file is then not
-    /// read); a value that is not UTF-8, an unreadable file or any other misconfiguration is an
-    /// `Err` naming the variable.
+    /// Load filed proofs alone from the given environment values.
     pub(super) fn from_env_values(
         file: Option<OsString>,
         switches: Option<OsString>,
     ) -> Result<Option<Self>, String> {
-        Self::from_env(file, switches, None, None)
+        Self::from_env(file, switches, Some("off".into()), None)
     }
 
-    /// [`Self::from_env_values`] with the real-proof list and compare mode.
+    /// Load proofs from the environment. The file is read only when a filed rule is active.
+    /// A misconfiguration returns an error naming the variable.
     pub(super) fn from_env(
         file: Option<OsString>,
         switches: Option<OsString>,
@@ -505,26 +517,39 @@ impl WalkProofs {
         lines
     }
 
-    /// Loads the proofs from the given environment values and prints their summary to stderr;
-    /// panics on a misconfiguration (loud on purpose).
+    /// Load filed proofs alone and print their summary to stderr.
     pub(super) fn load(file: Option<OsString>, switches: Option<OsString>) -> Option<Self> {
-        Self::load_env(file, switches, None, None)
+        Self::load_env(file, switches, Some("off".into()), None)
     }
 
-    /// [`Self::load`] with the real-proof list and compare mode.
+    /// Load the configuration and print its diagnostics. Panics on a misconfiguration.
     pub(super) fn load_env(
         file: Option<OsString>,
         switches: Option<OsString>,
         real: Option<OsString>,
         compare: Option<OsString>,
     ) -> Option<Self> {
+        let use_default = real.is_none();
         let proofs = Self::from_env(file, switches, real, compare)
             .unwrap_or_else(|message| panic!("{message}"));
         if let Some(proofs) = &proofs {
             // A diagnostic only: it has no bearing on the walk.
-            let _ = std::io::stderr()
-                .lock()
-                .write_all(proofs.summary().as_bytes());
+            let mut stderr = std::io::stderr().lock();
+            if use_default && !proofs.real.frames {
+                let mut reasons = Vec::new();
+                if proofs.compare {
+                    reasons.push(format!("{COMPARE}=1"));
+                }
+                if proofs.rules.iter().any(|set| set.rule == Rule::ReturnFlow) {
+                    reasons.push(format!("{SWITCHES} enables filed `return_flow`"));
+                }
+                let _ = writeln!(
+                    stderr,
+                    "{SUMMARY}default return_flow not applied: {}",
+                    reasons.join(" and ")
+                );
+            }
+            let _ = stderr.write_all(proofs.summary().as_bytes());
         }
         proofs
     }

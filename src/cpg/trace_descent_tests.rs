@@ -486,7 +486,12 @@ fn crossing_trace_lists_accepted_and_refused_hops() {
             String::from_utf8_lossy(&child.stderr)
         );
         let stderr = String::from_utf8(child.stderr).unwrap();
-        let lines: Vec<_> = stderr.lines().collect();
+        let lines: Vec<_> = stderr
+            .lines()
+            .filter(|line| {
+                line.starts_with("taint-crossing ") || line.starts_with("taint-refusal ")
+            })
+            .collect();
         assert_eq!(lines.len(), if on { 2 } else { 0 }, "{stderr}");
         if on {
             for line in &lines {

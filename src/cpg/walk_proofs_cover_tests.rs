@@ -995,12 +995,12 @@ fn a_compare_value_other_than_one_or_zero_is_a_configuration_error() {
             format!("PRISM_TAINT_WALK_PROOFS_COMPARE: expected 1 or 0, got `{bad}`")
         );
     }
-    // Control: `1` turns compare on, `0`, blank and unset leave everything off.
+    // The off spellings leave everything off when REAL independently opts out.
     assert!(WalkProofs::from_env(None, None, None, os("1"))
         .unwrap()
         .is_some());
     for off in [os("0"), os(""), os("  "), None] {
-        assert!(WalkProofs::from_env(None, None, None, off)
+        assert!(WalkProofs::from_env(None, None, os("off"), off)
             .unwrap()
             .is_none());
     }

@@ -212,9 +212,9 @@ fn discarded_call_cannot_lend_its_site_to_the_receiving_assignment() {
     assert_return_sites(
         "discarded_call_cannot_lend_its_site_to_the_receiving_assignment",
         "tr2-js-discard",
-        Verdict::Reached,
-        Finding::Unlabeled,
-        None,
+        Verdict::NotReached,
+        Finding::None,
+        Some("return_not_entered_site"),
         &[("y", "137..148")],
     );
 }
@@ -649,7 +649,11 @@ fn review_ledger_drops_site_slot_and_grades_but_keeps_reasons() {
     };
     let lines: Vec<_> = stderr
         .lines()
-        .filter(|line| line.starts_with("taint-"))
+        .filter(|line| {
+            line.starts_with("taint-crossing ")
+                || line.starts_with("taint-refusal ")
+                || line.starts_with("taint-return-input ")
+        })
         .collect();
     assert!(!lines.is_empty(), "{stderr}");
     assert!(

@@ -558,3 +558,183 @@ framed_rows! {
     row_s3_js_wrong_return_distal_competitor => "s3-js-wrong-return-distal-competitor",
     row_a1_py_packed_result => "a1-py-packed-result",
 }
+
+const FILE: &str = "PRISM_TAINT_WALK_PROOFS_FILE";
+const SWITCHES: &str = "PRISM_TAINT_WALK_PROOFS";
+const DEFAULT_CHILD: &str = "PRISM_RETURN_FLOW_DEFAULT_TEST_CHILD";
+const DEFAULT_NOTICE: &str = "taint-walk-proofs default return_flow not applied:";
+
+#[test]
+fn return_flow_default_child() {
+    if std::env::var_os(DEFAULT_CHILD).is_none() {
+        return;
+    }
+    let src = include_str!("../../tests/taint_parity/w01/a.js");
+    let case = Case::js(&[("a", src)]);
+    let root = case.def(src, "t = acquire()", 0);
+    let sink = case.use_(src, "observe(safe)", "observe(".len());
+    let view = AstOrderView::new(&case.cpg, &case.files);
+    // Walk twice so the test checks that a yield notice is printed once per process.
+    for _ in 0..2 {
+        let trace = case
+            .cpg
+            .taint_trace_nodes_with_mode(&[root], Some(&view), ReturnFlowMode::On);
+        let verdict = reachability_for_node_from_ordered(
+            &case.cpg,
+            &trace,
+            root,
+            sink,
+            Some(&view),
+            &mut Vec::new(),
+        );
+        println!("W01 {verdict:?} {trace:?}");
+    }
+}
+
+fn default_child(env: &[(&str, &str)]) -> std::process::Output {
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command.args([
+        "--exact",
+        "cpg::trace_frames_rule_tests::return_flow_default_child",
+        "--nocapture",
+    ]);
+    for variable in [FILE, SWITCHES, REAL, COMPARE] {
+        command.env_remove(variable);
+    }
+    command
+        .env(DEFAULT_CHILD, "1")
+        .env("PRISM_TAINT_CROSSING_TRACE", "1")
+        .envs(env.iter().copied())
+        .output()
+        .unwrap()
+}
+
+fn observed_default(env: &[(&str, &str)]) -> (Vec<String>, String) {
+    let output = default_child(env);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{stdout}\n{stderr}");
+    let walks: Vec<_> = stdout
+        .lines()
+        .filter(|line| line.starts_with("W01 "))
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(walks.len(), 2, "{stdout}");
+    (walks, stderr)
+}
+
+#[test]
+fn unset_real_selects_exactly_bare_return_flow() {
+    let explicit = observed_default(&[(REAL, SWITCH)]);
+    assert!(explicit.0[0].starts_with("W01 NotReached "));
+    assert!(explicit.1.contains("reason=return_not_entered_site"));
+    assert_eq!(observed_default(&[]), explicit);
+}
+
+#[test]
+fn empty_real_keeps_the_unframed_output() {
+    let empty = observed_default(&[(REAL, "")]);
+    assert!(empty.0[0].starts_with("W01 Reached "));
+    assert!(empty.1.contains("relation=ReturnFlow"));
+    assert!(!empty.1.contains("reason=return_not_entered_site"));
+    assert_eq!(observed_default(&[(REAL, " , , ")]), empty);
+}
+
+#[test]
+fn explicit_off_matches_empty_real() {
+    assert_eq!(
+        observed_default(&[(REAL, "off")]),
+        observed_default(&[(REAL, "")])
+    );
+}
+
+#[test]
+fn real_off_cannot_be_combined() {
+    for value in [
+        "off,i",
+        "return_flow,off",
+        "off,fence",
+        "off,off",
+        "off+unknown",
+    ] {
+        let error = parse(value).unwrap_err();
+        assert!(
+            error.starts_with(REAL) && error.contains("must be used alone"),
+            "{value}: {error}"
+        );
+    }
+}
+
+#[test]
+fn unset_real_composes_with_other_filed_rules_and_ignores_stray_files() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(
+        file.path(),
+        r#"{"version":1,"rules":{"i":[],"return_flow":[]}}"#,
+    )
+    .unwrap();
+    let path = file.path().to_str().unwrap();
+    let explicit = observed_default(&[(FILE, path), (SWITCHES, "i"), (REAL, SWITCH)]);
+    assert_eq!(observed_default(&[(FILE, path), (SWITCHES, "i")]), explicit);
+
+    let bare = observed_default(&[(REAL, SWITCH)]);
+    assert_eq!(
+        observed_default(&[
+            (FILE, "/nonexistent/walk-proofs.json"),
+            (SWITCHES, ",  ,"),
+            (COMPARE, "0")
+        ]),
+        bare
+    );
+}
+
+fn assert_default_yields(env: &[(&str, &str)], reasons: &[&str]) {
+    let (walks, stderr) = observed_default(env);
+    let mut control = env.to_vec();
+    control.push((REAL, ""));
+    let (control_walks, control_stderr) = observed_default(&control);
+    assert_eq!(walks, control_walks);
+    let mut notices = stderr
+        .lines()
+        .filter(|line| line.starts_with(DEFAULT_NOTICE));
+    let notice = notices
+        .next()
+        .unwrap_or_else(|| panic!("missing default-yield notice in {stderr}"));
+    assert!(notices.next().is_none(), "{stderr}");
+    for reason in reasons {
+        assert!(notice.contains(reason), "{notice}");
+    }
+    assert_eq!(stderr.replace(&format!("{notice}\n"), ""), control_stderr);
+}
+
+#[test]
+fn unset_real_yields_to_compare() {
+    assert_default_yields(&[(COMPARE, "1")], &[COMPARE]);
+
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), r#"{"version":1,"rules":{"i":[]}}"#).unwrap();
+    let path = file.path().to_str().unwrap();
+    assert_default_yields(&[(FILE, path), (SWITCHES, "i"), (COMPARE, "1")], &[COMPARE]);
+}
+
+#[test]
+fn unset_real_yields_to_filed_return_flow() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), r#"{"version":1,"rules":{"return_flow":[]}}"#).unwrap();
+    let path = file.path().to_str().unwrap();
+    assert_default_yields(&[(FILE, path), (SWITCHES, SWITCH)], &[SWITCHES]);
+}
+
+#[test]
+fn unset_real_reports_both_conflicts_in_one_notice() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(
+        file.path(),
+        r#"{"version":1,"rules":{"i":[],"ii":[],"iii":[],"iv":[],"v":[],"return_flow":[],"return_input":[]}}"#,
+    ).unwrap();
+    let path = file.path().to_str().unwrap();
+    assert_default_yields(
+        &[(FILE, path), (SWITCHES, "all"), (COMPARE, "1")],
+        &[SWITCHES, COMPARE],
+    );
+}

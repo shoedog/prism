@@ -166,7 +166,7 @@ state (not the repo) and returns a refresh summary.
 | `nav_callees` | What does this symbol / location call? (*what X depends on*) | symbol or location |
 | `nav_ego_graph` | The local call/dependency graph around a seed. | symbol or location |
 | `nav_module_deps` | Outbound module dependencies for one file. | `{file}` |
-| `taint_reaches` | Forward taint reachability from a seed. (read-only, returns `Evidence`) | `sources[]`: symbol or location; optional `sinks[]`: symbol or location |
+| `taint_reaches` | Forward taint reachability from a seed (read-only, returns `Evidence`). The default walk cuts certified returns into another call of the callee it entered. Set REAL to `off` or empty in the server or daemon process environment to opt out (see the environment table). | `sources[]`: symbol or location, optional `sinks[]`: symbol or location |
 | `refresh_index` | Re-indexes the repo snapshot for this server session. (local state change, not read-only; returns a refresh summary) | *(none)* |
 
 **Seeding.** Most tools accept either `{kind: "symbol", name: "X"}` (optionally `{file}` to disambiguate)
@@ -245,6 +245,7 @@ while `name_span` and `body_span` point to the inner grammar nodes. `body_span` 
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `PRISM_TAINT_WALK_PROOFS_REAL` | Unset selects `return_flow` | The standalone server or shared daemon process environment decides at the first taint walk. `off` or an empty string selects the node-keyed walk with all real rules disabled. An unset value yields to compare mode or an active filed `return_flow` rule with one stderr line. |
 | `PRISM_MCP_MALLOC_SPACE_EFFICIENT` | `1` on macOS | On macOS, when `MallocSpaceEfficient` is absent, this variable being unset, empty or `1` re-execs `prism-mcp` with `MallocSpaceEfficient=1` before subcommand dispatch or threads start. `0` opts out; any other value warns once and keeps the default allocator settings. A caller's `MallocSpaceEfficient` always wins, even when empty. No allocator policy change on other operating systems. |
 | `PRISM_MCP_INDEX_IDLE_SECS` | `600` | Tool-idle seconds before unloading; the next tool call reloads the index. `0` keeps it resident. `--index-idle-secs` overrides this value. Ignored in Eager/owner modes. |
 | `PRISM_MCP_MAX_RESULT_CHARS` | `80000` | Wire byte cap per tool result (floor `12000`). |

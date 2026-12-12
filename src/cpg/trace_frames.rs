@@ -1,11 +1,19 @@
-//! The framed walk state and the frame rule (lane 8 I-walk PR 5b and 5c), chosen only under
-//! `PRISM_TAINT_WALK_PROOFS_REAL=return_flow` (alone, or with `return_input`) with return flow on.
+//! The framed walk state and frame rule (lane 8 I-walk PR 5b and 5c). With return flow on,
+//! the framed walk is the default and is also selected by explicit
+//! `PRISM_TAINT_WALK_PROOFS_REAL=return_flow` (alone or with `return_input`).
+//! Set REAL to `off` or the empty string to disable real rules and use the node-keyed walk.
+//! The unset default yields to compare mode or an active filed `return_flow` rule.
 //! A state is
 //! `(node, call-frame stack)` keyed with whether the depth is zero (the depth-0 CFG gate), a
 //! revision replaces its key's only for a strictly lower depth, and the revisions the walk keeps
 //! are projected at the end onto the node-keyed `parents`/`frontier`. The one hop a frame vetoes
 //! is a certified return into a call other than the one the stack's top frame entered (the frame
 //! rule, `return_step`): a `return_not_entered_site` cut, with no successor, before the depth cap.
+//! Values that leave in a response and come back in a later request are beyond this walk
+//! (#1065). One of 226 examined removals was such a flow. The rule leaves uncertain or mixed
+//! stacks, name-only or multiple-target entry sites, recursion across a frame, and returns
+//! without a certificate to the ordinary gates. There are no dedicated counters for these cases
+//! or for stacks above two frames, which the two-crossing cap prevents.
 //! Everything else the node-keyed walk admits is admitted, so stack, depth and key otherwise only
 //! stop one arrival from hiding another. A cut or boundary buffered by an expansion is published
 //! only when its target is not in the root's projected frontier (an arrival by another stack

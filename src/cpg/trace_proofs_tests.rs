@@ -368,6 +368,8 @@ fn run(case: &str, file: Option<&Value>, switches: Option<&str>, ledger: bool) -
             "--nocapture",
         ])
         .env(CASE, case)
+        .env("PRISM_TAINT_WALK_PROOFS_REAL", "off")
+        .env_remove("PRISM_TAINT_WALK_PROOFS_COMPARE")
         .env_remove(SWITCHES)
         .env_remove(FILE)
         .env_remove("PRISM_TAINT_CROSSING_TRACE");
