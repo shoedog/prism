@@ -525,7 +525,7 @@ fn alias_name(left: Node<'_>) -> Option<Node<'_>> {
 }
 
 /// `_hp_member_path`: subscripts stripped, a dotted root, everything from `.__dict__` dropped.
-fn member_path(file: &ParsedFile, node: Node<'_>) -> Option<String> {
+pub(super) fn member_path(file: &ParsedFile, node: Node<'_>) -> Option<String> {
     let mut node = ungroup(node);
     while node.kind() == "subscript" {
         node = ungroup(field(node, "value")?);
@@ -600,7 +600,7 @@ fn member_operation(file: &ParsedFile, call: Node<'_>, writes: &mut BTreeSet<Str
 
 /// `call.args`: positional and starred arguments, a lone generator argument included (the
 /// grammar always gives a call its `arguments`).
-fn positional_arguments(call: Node<'_>) -> Vec<Node<'_>> {
+pub(super) fn positional_arguments(call: Node<'_>) -> Vec<Node<'_>> {
     match field(call, "arguments") {
         Some(list) if list.kind() == "argument_list" => children(list)
             .into_iter()

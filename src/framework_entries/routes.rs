@@ -616,6 +616,18 @@ pub(crate) fn routes_loaded(
     list_routes(&repo.files, parse_failed_python(repo), entry)
 }
 
+/// The listing the request-reads producer certifies against (lane 6 port, Refs #845): the
+/// listing of `routes_loaded` over a Python file map and the Python paths its loader could not
+/// parse, with the sites whose options the native per-site ruling admits.
+pub(crate) fn routes_ruled<'a>(
+    files: &'a BTreeMap<String, ParsedFile>,
+    unparsed: &[&'a str],
+) -> Result<(RouteTable, BTreeSet<Site>), EntryError> {
+    let table = list_routes(files, unparsed.iter().copied(), None)?;
+    let ruling = python::fastapi::site_ruling::admitted_sites(files, unparsed.iter().copied());
+    Ok((table, ruling))
+}
+
 fn list_routes<'a>(
     files: &'a BTreeMap<String, ParsedFile>,
     unparsed: impl IntoIterator<Item = &'a str>,

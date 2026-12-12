@@ -15,6 +15,7 @@ mod constructor;
 mod lifespan;
 pub(in crate::framework_entries::routes) mod publication;
 mod schedule;
+pub(in crate::framework_entries::routes) mod site_ruling;
 pub(in crate::framework_entries::routes) mod snapshots;
 
 pub(crate) struct FastApiFact {
