@@ -5,6 +5,9 @@ use crate::data_flow::DataFlowGraph;
 use std::collections::BTreeMap;
 use Language::{Cpp, C};
 
+#[path = "builtin_r1_tests.rs"]
+mod r1;
+
 fn filename(lang: Language) -> &'static str {
     match lang {
         C => "x.c",
@@ -20,6 +23,15 @@ fn parse(lang: Language, src: &str) -> ParsedFile {
 // '@' marks each expected new identifier. Compare all old observations,
 // including wide proxies, duplicate ordinals and previously removed records.
 fn check_lines(lang: Language, marked: &str, selected: Option<usize>) -> usize {
+    check_source(lang, marked, selected, None)
+}
+
+fn check_source(
+    lang: Language,
+    marked: &str,
+    selected: Option<usize>,
+    header: Option<&str>,
+) -> usize {
     let mut pieces = marked.split(if lang == C { '\0' } else { '@' });
     let mut src = pieces.next().unwrap().to_owned();
     let mut expected = Vec::new();
@@ -32,8 +44,19 @@ fn check_lines(lang: Language, marked: &str, selected: Option<usize>) -> usize {
         expected.push((src.len(), src.len() + name.len(), name));
         src.push_str(part);
     }
-    let file = parse(lang, &src);
-    let census = CMacroCensus::of_file(&file);
+    let mut files = BTreeMap::from([(filename(lang).to_owned(), parse(lang, &src))]);
+    if let Some(text) = header {
+        files.insert(
+            "h.h".to_owned(),
+            ParsedFile::parse("h.h", text, Cpp).unwrap(),
+        );
+    }
+    let file = &files[filename(lang)];
+    let census = if header.is_some() {
+        CMacroCensus::from_files(&files)
+    } else {
+        CMacroCensus::of_file(file)
+    };
     let mut containing = 0;
     for owner in std::iter::once(file.tree.root_node()).chain(file.all_functions()) {
         let (a, b) = file.node_line_range(&owner);
@@ -54,7 +77,7 @@ fn check_lines(lang: Language, marked: &str, selected: Option<usize>) -> usize {
         }
         for route in [AssignmentSpanRoute::Query, AssignmentSpanRoute::Manual] {
             let req = Request {
-                file: &file,
+                file,
                 owner,
                 lines: &lines,
                 route,
@@ -331,14 +354,22 @@ fn xread_s6_alias_witness() {
     let src = "int f(int (*q)[2]){int a[2];\nint (*p)[2]=&a;\np=q;\nreturn p==0;}";
     let start = src.find("(*p)").unwrap() + 2;
     let g = graph(src);
-    let names: BTreeSet<_> = g
+    let mut sites: Vec<_> = g
         .defs()
         .flat_map(|(_, ds)| ds.iter())
         .filter(|d| d.start_byte == start && d.end_byte == start + 1)
-        .map(|d| d.var_name())
+        .map(|d| {
+            (
+                d.file.as_str(),
+                d.function.as_str(),
+                d.function_start_line,
+                d.var_name(),
+            )
+        })
         .collect();
-    println!("alias p -> q at {start}, definitions {names:?}");
-    assert_eq!(names, BTreeSet::from(["p", "q"]));
+    sites.sort_unstable();
+    println!("alias p -> q at {start}, definitions {sites:?}");
+    assert_eq!(sites, [("x.cpp", "f", 1, "p"), ("x.cpp", "f", 1, "q")]);
 }
 
 #[test]

@@ -18,7 +18,17 @@ PIN = '4adbdbf7d8e324146c8fc2935cd3432e8fae03d8d2050bda21019df88c59f425'
 REFERENCE = Path(__file__).parent / 's6/s5-transition.json'
 
 
-def update_member(key, span, capture, receipt, campaign):
+def update_member(key, span, trace, receipt, campaign):
+    # The S5 disclosure stores the contribution ID. The remaining fields are
+    # constant on that pinned producer (32984cc96, updates::collect and
+    # Request::binding_write), so check them before comparing the historical ID.
+    require(trace.get('rule') == 'plain-update' and type(trace.get('version')) is int
+            and trace['version'] == 1 and trace.get('disposition') == 'binding-write'
+            and trace.get('macro_calls') == [], 'carried update trace drift')
+    return member_digest(key, span, trace['baseline_id'], receipt, campaign)
+
+
+def member_digest(key, span, capture, receipt, campaign):
     """A member's identity, free of the campaign directory: a fixture lane's configuration digest
     and the strict oracle's inspection receipt (its configuration and source path) name the
     campaign's own copy of the fixture, so both are replaced by campaign-independent spellings."""
@@ -49,7 +59,7 @@ def reference(history):
         require(row['lock'] == PIN, 'S5 gain from another draw')
         key, receipt = row['key'], row['eligibility']
         counts[key['lane']]['eligible' if receipt['labellable'] else receipt['reason']] += 1
-        members.append(update_member(key, row['after'], row['contribution'], receipt,
+        members.append(member_digest(key, row['after'], row['contribution'], receipt,
                                      Path('/private/tmp/xread-s5/attempt-08')))
     require(counts == transition['gains'] and len(members) == len(set(members)),
             'incomplete S5 gain disclosure')
@@ -86,8 +96,7 @@ def transition(lock, campaign, disclosure):
             continue
         require(before == after, 'S6 removed or replaced a contribution')
         if row['emitter'] == lang.lower()+'.update-operand':
-            require(row['candidate_trace']['rule'] == 'plain-update', 'carried update rule drift')
-            members.append(update_member(key, before, row['candidate_trace']['baseline_id'], receipt, campaign))
+            members.append(update_member(key, before, row['candidate_trace'], receipt, campaign))
             updates[lane][status] += 1
         elif lang == 'Java' and row['emitter'] == 'java.declared-name':
             declarations[lane][status] += 1

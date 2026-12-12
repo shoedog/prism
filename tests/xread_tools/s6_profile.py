@@ -106,29 +106,37 @@ def profile(campaign, lane):
     write_new(campaign/('profile-'+lane+'.json'), report)
 
 
+def trace_sites(path, lane):
+    # S5 totals measure the pipeline. The hook then re-observes every C++ owner,
+    # including owners outside that population. Keep those site identities apart.
+    pipeline = {'#1057': set(), '#1071': set(), '#1075': set()}
+    hook = {'#1057': set(), '#1071': set()}
+    marked = False
+    with path.open() as stream:
+        for line in stream:
+            if line.rstrip() == '#S6-TRACE '+lane:
+                require(not marked, 'duplicate trace instrument: '+str(path))
+                marked = True
+            for tag in pipeline:
+                if tag+' ' in line:
+                    data = json.loads(line.split(tag+' ', 1)[1])
+                    suffix = tuple(data['owner']) if tag == '#1057' else (data['start'], data['end'])
+                    sites = hook if marked and tag in hook else pipeline
+                    sites[tag].add((data['path'], *suffix))
+    require(marked, 'missing trace instrument: '+str(path))
+    return pipeline, hook
+
+
 def trace_counts(campaign):
     phase = dict(redis=5839, cpython=27138, googletest=802, leveldb=30, leveldb_hpp_only=5)
     macro = dict(redis=3, cpython=1)
     totals = {}
     for lane in sorted(LANES):
-        reports = {'#1057': set(), '#1071': set(), '#1075': set()}
-        measured = False
-        with (campaign/'captures'/lane/lane/'candidate.stderr').open() as stream:
-            for line in stream:
-                if line.rstrip() == '#S6-TRACE '+lane:
-                    measured = True
-                for tag, sites in reports.items():
-                    # The S6 profile hook prints the marker and then re-observes every C++ owner, which
-                    # reaches S5's #1057/#1071 tripwires in owners the pipeline never asks about
-                    # (googletest: 298 extra #1057 owners). Those two are the pipeline's counts, so only
-                    # lines before the marker count; #1075 counts everywhere (stricter).
-                    if tag != '#1075' and measured:
-                        continue
-                    if tag+' ' in line:
-                        data = json.loads(line.split(tag+' ', 1)[1])
-                        suffix = tuple(data['owner']) if tag == '#1057' else (data['start'], data['end'])
-                        sites.add((data['path'], *suffix))
-        require(measured, 'missing trace instrument: '+lane)
+        folder = campaign/'captures'/lane/lane
+        _, base = trace_sites(folder/'base.stderr', lane)
+        reports, current = trace_sites(folder/'candidate.stderr', lane)
+        for tag in base:
+            require(base[tag] == current[tag], f'post-marker {tag} sites differ: {lane}')
         totals[lane] = {tag:len(v) for tag,v in reports.items()}
     print(json.dumps(totals, sort_keys=True), flush=True)
     require(all(row == {'#1057':phase.get(lane,0), '#1071':macro.get(lane,0), '#1075':0}

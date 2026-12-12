@@ -5,10 +5,22 @@ cd "$HOME/code/prism-818-s6"
 export S6_ATTEMPT=${1:?fresh attempt}
 [[ "$S6_ATTEMPT" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ && "$S6_ATTEMPT" != base ]]
 from=${2:-}
+resume=$from
 R="/private/tmp/xread-s6/$S6_ATTEMPT"
 logs="$R-stages"
 durable="$HOME/prism-evidence/x-read-818/s6-reviews/impl/$S6_ATTEMPT"
-mkdir -p "$logs" "$durable"
+if [[ -n "$resume" ]]; then
+    mkdir -p "$logs" "$durable"
+    echo "DIAGNOSTIC resume at $resume" | tee -a "$durable/DIAGNOSTIC" "$logs/DIAGNOSTIC"
+    receipt="$logs/diagnostic.ok"
+else
+    # A fresh attempt must own new scratch, log and durable directories.
+    [[ ! -e "$R" ]] || { echo "attempt already exists: $R" >&2; exit 2; }
+    mkdir -p "$(dirname "$durable")"
+    mkdir "$logs" "$durable"
+    receipt="$logs/stages.ok"
+fi
+: > "$receipt"
 T=tests/xread_tools/s6
 targets=(redis leveldb leveldb_hpp_only googletest guava vitess_java cockroach_java cpython)
 lanes=(redis leveldb leveldb_hpp_only googletest guava vitess_java cockroach_java excalidraw-ts excalidraw-js ripgrep caddy black cpython)
@@ -35,6 +47,7 @@ archive_receipts() {
     done
 }
 trap archive_receipts EXIT
+passed() { printf 'OK\t%s\n' "$stage" | tee -a "$receipt"; }
 original_failures=()
 for stage in "${stages[@]}"; do
     if [[ -n "$from" ]]; then [[ "$stage" == "$from" ]] || continue; from=; fi
@@ -48,12 +61,16 @@ for stage in "${stages[@]}"; do
     done
     read -r -a args <<< "$stage"
     echo "$stage"
-    if bash "$T/controller.sh" "${args[@]}" > "$logs/$name.out" 2>&1; then continue; fi
+    if bash "$T/controller.sh" "${args[@]}" > "$logs/$name.out" 2>&1; then
+        passed
+        continue
+    fi
     if [[ "$stage" == lib ]]; then
         echo "One lib retry is permitted. Both logs are retained."
         mv "$logs/lib.out" "$logs/lib.flake1.out"
         if bash "$T/controller.sh" lib > "$logs/lib.out" 2>&1; then
             echo "lib passed on rerun; attribute against the same-environment base"
+            passed
             continue
         fi
     fi
@@ -66,3 +83,10 @@ for stage in "${stages[@]}"; do
     esac
 done
 [[ -z "$from" ]] || { echo "unknown resume stage: $from" >&2; exit 2; }
+if [[ -z "$resume" ]]; then
+    if [[ -e "$durable/DIAGNOSTIC" ]] || ! printf 'OK\t%s\n' "${stages[@]}" | cmp - "$receipt"; then
+        echo "incomplete fresh stage/lane inventory" >&2
+        exit 1
+    fi
+    echo "ADMISSION complete fresh inventory (${#stages[@]} stages)"
+fi

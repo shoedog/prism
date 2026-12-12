@@ -51,6 +51,8 @@ def test_s6_update_member_is_free_of_the_campaign_directory():
     from s6_samples import update_member
     from s3a_samples import fixture_config
     lane = "java/t03_declarations"
+    trace = dict(rule="plain-update", version=1, disposition="binding-write",
+                 macro_calls=[], baseline_id="c")
     def member(campaign):
         campaign = Path(campaign)
         config = fixture_config(lane, campaign, "Java")
@@ -58,10 +60,10 @@ def test_s6_update_member_is_free_of_the_campaign_directory():
         receipt = dict(labellable=True, inspection=dict(
             configuration=config, mode="--geometry", source_sha256="b07",
             source_path=str(campaign / "captures/l2/sources" / lane / "t03_declarations.java")))
-        return update_member(key, dict(start=469, end=470), "c", receipt, campaign)
+        return update_member(key, dict(start=469, end=470), trace, receipt, campaign)
     assert member("/private/tmp/xread-s5/attempt-08") == member("/private/tmp/xread-s6/attempt-01")
     with pytest.raises(ValueError):
         campaign = Path("/a")
         config = fixture_config(lane, campaign, "Java")
-        update_member(dict(lane=lane, language="Java", config=config), {}, "c",
+        update_member(dict(lane=lane, language="Java", config=config), {}, trace,
                       dict(inspection=dict(configuration=config, source_path="/elsewhere/x.java")), campaign)

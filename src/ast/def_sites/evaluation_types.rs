@@ -105,28 +105,24 @@ fn value_declarator_start(r: &Request<'_, '_>, mut first: Node<'_>) -> bool {
         .is_some_and(|n| matches!(n.kind(), "(" | "*" | "&" | "&&"))
 }
 
-pub(in crate::ast::def_sites) fn visible_value(
+// Return the full declaration so S6 can certify a binder outside the function too.
+pub(in crate::ast::def_sites) fn visible_value<'t>(
     request: &Request<'_, '_>,
-    at: Node<'_>,
+    at: Node<'t>,
     name: &str,
-) -> bool {
-    let Some((ty, _)) = visible(request, at, name, false) else {
-        return false;
-    };
-    let Some(decl) = ty.parent() else {
-        return false;
-    };
-    let Some(first) = decl.child_by_field_name("declarator") else {
-        return false;
-    };
-    matches!(decl.kind(), "declaration" | "parameter_declaration")
+) -> Option<Node<'t>> {
+    let (ty, _) = visible(request, at, name, false)?;
+    let decl = ty.parent()?;
+    let first = decl.child_by_field_name("declarator")?;
+    let valid = matches!(decl.kind(), "declaration" | "parameter_declaration")
         && !decl.has_error()
         && ty.end_byte() <= first.start_byte()
         && value_declarator_start(request, first)
         && decl
             .children(&mut decl.walk())
             .take_while(|child| *child != first)
-            .all(|child| value_specifier(request, child))
+            .all(|child| value_specifier(request, child));
+    valid.then_some(decl)
 }
 
 fn tag_kind(n: Node<'_>) -> bool {

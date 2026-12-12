@@ -1,7 +1,29 @@
-# Prism #818 S6 fold D1 verification
+# Prism #818 S6 review round 1 verification
 
 Scope: slice
 Full suite: pending before merge to main
+
+**Worktree** `fix/818-x-read-s6` at `3f490d0788e9dfd069951bb88b04f7ea2e8d0dde`, uncommitted. The [fold report](../S6-REPORT.md#review-round-1-fold) supersedes D1 counts for this worktree. D1 and the original dispatch below are historical receipts. The controller reported draft-02 passed 31 lib, 3 AST and 59 positions with three ignored before R1.
+
+Commands: Run from `~/code/prism-818-s6`. The scratch directory is `D=/private/tmp/xread-s6/fold-r1-bymjZI`.
+
+| Executed | Result and coverage |
+|---|---|
+| `python3 -B -m pytest -q --tb=short -p no:cacheprovider tests/xread_tools/test_s6_r1.py` before product/tooling fixes | [Seven failures](/private/tmp/xread-s6/fold-r1-bymjZI/red.txt) reproduced the missing diagnostic marker, empty selection, two witness gaps, S5 field drift and post-marker drift for both tags. |
+| `bash "$D/differential.sh"` ran `python3 -B -m pytest -q --tb=short -p no:cacheprovider tests/xread_tools/test_s6.py tests/xread_tools/test_s6_r1.py` on each arm | An exact 3f490d078 source archive with only the final R1 Python test file added had [7 failed and 4 passed](/private/tmp/xread-s6/fold-r1-bymjZI/control.txt). The [worktree passed 11/11](/private/tmp/xread-s6/fold-r1-bymjZI/worktree.txt). Imported module paths were checked per arm. Stage simulations used substitute commands and disposable directories. |
+| `python3 -B "$D/check-plan.py"` and `PYTHONPATH=tests/xread_tools python3 -B "$D/check.py"` | [Archived checks](/private/tmp/xread-s6/fold-r1-bymjZI/check.txt) confirmed all 117 plan markers and the assigned row, 474 original keys plus 32 supplemental keys, 14 historical test summaries and the actual paired LevelDB record. The three mutations to version, disposition and macro calls were all rejected. These checks use archived records and source pins. |
+| `python3 -B tests/xread_tools/s6_profile.py /private/tmp/xread-s6/attempt-01 trace-counts` | [13 lane pairs](/private/tmp/xread-s6/fold-r1-bymjZI/trace-counts.txt) had equal #1057/#1071 post-marker sets, expected pipeline totals and zero #1075. Attempt-01 was resumed and cannot establish fresh admission. |
+| `python3 -B tests/xread_tools/s6_samples.py reference "$HOME/prism-evidence/x-read-818/s5-reviews/impl/attempt-08" "$D/s5-transition.json"` and `shasum -a 256 "$D/s5-transition.json" tests/xread_tools/s6/s5-transition.json` | Both files have SHA-256 `2e2a201ec89898e55a5fa4b138b1eeda58737c5baffd3d7494015b9a2deb431f`. |
+| `rustfmt --edition 2021 --config skip_children=true --check src/ast/def_sites/{builtin_declarators,builtin_declarators_tests,builtin_r1_tests,evaluation_types}.rs tests/ast/xread_s6_test.rs` and `rustfmt --edition 2021 --check src/ast/def_sites/builtin_declarators_tests.rs` | All five files formatted, including the child test module. |
+| `for f in tests/xread_tools/s6/{campaign,controller,verify-r1}.sh; do bash -n "$f"; done`, `git diff --check`, `python3 scripts/file_size.py $(git diff --name-only) $(git ls-files -o --exclude-standard) VERIFICATION.md` | Three shell scripts parsed. Whitespace and [weighted sizes](/private/tmp/xread-s6/fold-r1-bymjZI/weighted-sizes.txt) checked. |
+
+Coverage: Directive and census guards, mixed-list positions, exact literal spellings, both routes, selected lines, alias multiplicity and eight trace reasons have native regressions ready for the controller. The Python selection exercised all three requested A5 mutations, paired record loss/duplication, filter counts, resume and fresh inventory rules, carried update identity and post-marker parity.
+
+Excluded: The fold brief assigns guarded native builds, all Rust tests, Clang and span re-probes, campaign attempt-02, corpus and consumer gates, full Python selection and Tier-A matrix and quick to the controller. No native result for R1 is claimed. Main integration belongs to slice closeout. Full workspace tests remain pending before merge to main.
+
+[Exact controller commands](../S6-REPORT.md#controller-commands-for-r1) · [Hypotheses and outcomes](/private/tmp/xread-s6/fold-r1-bymjZI/probes.txt)
+
+## Historical D1 verification
 
 Commands: `PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q -p no:cacheprovider tests/xread_tools/test_s2.py::test_s2_routes_only_allocated_rows_and_preserves_closed_c tests/xread_tools/test_s6.py::test_s6_staging tests/xread_tools/test_s6.py::test_s6_manifests`, `rustfmt --edition 2021 --config skip_children=true --check src/ast/def_sites/evaluation_types.rs src/ast/def_sites/builtin_declarators_tests.rs tests/ast/xread_s2_test.rs`, `git diff --check`, `bash -n tests/xread_tools/s6/controller.sh`, `python3 -B /private/tmp/xread-s6/fold-d1-1zawkX/matrix.py`, `sh /private/tmp/xread-s6/fold-d1-1zawkX/run_dfg.sh`, `sh /private/tmp/xread-s6/fold-d1-1zawkX/run_s4.sh`, `/private/tmp/xread-s6/fold-d1-1zawkX/later-base`, `/private/tmp/xread-s6/fold-d1-1zawkX/later-draft`.
 

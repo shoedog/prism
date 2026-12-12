@@ -35,6 +35,20 @@ testargs=(-p prism "${release[@]}")
 baseargs=(--manifest-path "$B/Cargo.toml" --target-dir "$R/base-target" "${testargs[@]}")
 run() { "$G" 8 "$@"; }
 large() { "$G" 14 "$@"; }
+selection() {
+    local file=$1 passed=$2 failed=$3 ignored=$4 status=ok
+    if (( failed )); then status=FAILED; fi
+    (( passed > 0 )) && awk -v prefix="test result: $status. $passed passed; $failed failed; $ignored ignored;" '
+        /^test result: / { summaries++; if (index($0, prefix) == 1) matches++ }
+        END { exit !(summaries == 1 && matches == 1) }' "$file" ||
+        { echo "unexpected test selection in $file (expected $passed/$failed/$ignored)" >&2; return 1; }
+}
+filtered() {
+    local log="$R/filter-$1.txt" passed=$2 ignored=$3
+    shift 3
+    run cargo test "$@" 2>&1 | tee "$log"
+    selection "$log" "$passed" 0 "$ignored"
+}
 unset XREAD_READER_INDEX XREAD_READER_SHA256 XREAD_STRICT_PROOFS XREAD_STRICT_PROOFS_SHA256
 D="$R"
 proofs() {
@@ -86,8 +100,8 @@ red)
     # The supplied base is sparse. Copy only its clean checked-out files.
     (cd "$B" && git ls-files -t -z | perl -0ne 'print substr($_,2) if /^H /' |
         tar -cf - --null -T -) | tar -xf - -C "$redtree"
-    overlay=(src/ast/def_sites/{tests,builtin_declarators_tests}.rs tests/ast/{xread_positions_test,xread_s6_test}.rs
-        "$S"/{additions,controls,witness-owners}.json "$S"/check_witnesses.py "$S"/*.{c,cpp})
+    overlay=(src/ast/def_sites/{tests,builtin_declarators_tests,builtin_r1_tests}.rs tests/ast/{xread_positions_test,xread_s6_test}.rs
+        "$S"/{additions,controls,unmarked,witness-owners}.json "$S"/check_witnesses.py "$S"/*.{c,cpp})
     shasum -a 256 "${overlay[@]}" > "$R/test-overlay.sha256"
     tar -cf - "${overlay[@]}" | tar -xf - -C "$redtree"
     (cd "$redtree" && shasum -a 256 -c "$R/test-overlay.sha256")
@@ -100,6 +114,8 @@ red)
     printf 'ast=%d lib=%d\n' "$ast_status" "$lib_status" > "$R/red-status.txt"
     run python3 "$redtree/$S/check_witnesses.py" "$R" | tee "$R/red-failures.json"
     [[ "$ast_status" == 101 && "$lib_status" == 101 ]]
+    selection "$R/base-red.txt" 1 2 0
+    selection "$R/base-lib-red.txt" 18 18 0
     shasum -a 256 "$R"/{base-red.txt,base-lib-red.txt,red-failures.json,red-status.txt,test-overlay.sha256,base-witness-owners.json} > "$R/red-receipt.sha256"
     ;;
 build-base) run cargo build --manifest-path "$B/Cargo.toml" --target-dir "$R/base-target" "${release[@]}" --message-format=json > "$R/base-cargo.jsonl" ;;
@@ -120,28 +136,32 @@ adapter)
     cat "$R/candidate-lib.txt"
     run cargo test "${testargs[@]}" --test ast xread_s6 -- --nocapture --test-threads=1 > "$R/candidate-witnesses.txt" 2>&1 || failed=1
     run python3 "$S/check_witnesses.py" "$R" --candidate || failed=1
-    grep -qF '31 passed; 0 failed' "$R/candidate-lib.txt" || failed=1
+    selection "$R/candidate-lib.txt" 36 0 0 || failed=1
+    selection "$R/candidate-witnesses.txt" 3 0 0 || failed=1
     (( failed == 0 ))
     ;;
-positions) run cargo test "${testargs[@]}" --test ast xread_positions_test -- --test-threads=1 ;;
+positions) filtered positions 59 3 "${testargs[@]}" --test ast xread_positions_test -- --test-threads=1 ;;
 alias-base|alias-candidate)
     side=${1#alias-}; flags=("${testargs[@]}")
     if [[ "$side" == base ]]; then flags=("${baseargs[@]}"); fi
     export PRISM_ALIAS_TWIN_DIFF_CAPTURE="$R/alias-$side.jsonl"
-    run cargo test "${flags[@]}" --lib the_alias_twin_receipt_diff_over_the_fixture_tree_matches_the_golden -- --test-threads=1
+    filtered "$1" 1 0 "${flags[@]}" --lib the_alias_twin_receipt_diff_over_the_fixture_tree_matches_the_golden -- --test-threads=1
     cmp tests/fixtures/alias_twin_receipt_diff/diff.jsonl "$R/alias-$side.jsonl"
     ;;
-alias) run cargo test "${testargs[@]}" --lib alias_occurrence -- --test-threads=1 ;;
+alias) filtered alias 177 0 "${testargs[@]}" --lib alias_occurrence -- --test-threads=1 ;;
 prune-inventory)
     mkdir "$R/prune-base" "$R/prune-candidate"
-    PRISM_XREAD_S4A_PRUNE="$R/prune-base" run cargo test "${baseargs[@]}" --lib xread_s4a_prune_inventory -- --ignored --test-threads=1
-    PRISM_XREAD_S4A_PRUNE="$R/prune-candidate" run cargo test "${testargs[@]}" --lib xread_s4a_prune_inventory -- --ignored --test-threads=1
+    PRISM_XREAD_S4A_PRUNE="$R/prune-base" filtered prune-inventory-base 2 0 "${baseargs[@]}" --lib xread_s4a_prune_inventory -- --ignored --test-threads=1
+    PRISM_XREAD_S4A_PRUNE="$R/prune-candidate" filtered prune-inventory-candidate 2 0 "${testargs[@]}" --lib xread_s4a_prune_inventory -- --ignored --test-threads=1
     run python3 "$T/s4b/prune.py" "$R"
     ;;
-prune) for suite in c_prune cpp_prune; do run cargo test "${testargs[@]}" --lib "$suite" -- --test-threads=1; done ;;
+prune)
+    filtered c-prune 286 2 "${testargs[@]}" --lib c_prune -- --test-threads=1
+    filtered cpp-prune 7 1 "${testargs[@]}" --lib cpp_prune -- --test-threads=1
+    ;;
 hybrid-base|hybrid-candidate)
     flags=("${testargs[@]}"); if [[ "$1" == hybrid-base ]]; then flags=("${baseargs[@]}"); fi
-    run cargo test "${flags[@]}" --test algo_taxonomy hybrid_other_matrix -- --test-threads=1
+    filtered "$1" 1 0 "${flags[@]}" --test algo_taxonomy hybrid_other_matrix -- --test-threads=1
     ;;
 lib) run cargo test "${testargs[@]}" --lib ;;
 ast|lang_java|lang_cpp|lang_c|navigation|integration) run cargo test "${testargs[@]}" --test "$1" ;;

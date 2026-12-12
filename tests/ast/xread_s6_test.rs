@@ -4,7 +4,17 @@ use prism::ast::AssignmentSpanRoute as Route;
 use prism::call_graph::c::macro_census::CMacroCensus;
 use serde_json::json;
 
-fn check(rows: &BTreeMap<String, (String, String)>) {
+fn additions() -> BTreeMap<String, (String, String)> {
+    let mut rows = manifest("s6/additions.json");
+    rows.extend(manifest("s6/unmarked.json"));
+    rows
+}
+
+fn check(rows: &BTreeMap<String, (String, String)>, group: &str) {
+    // builtin.cpp and imports.cpp occur in both tests. Check every actual gain
+    // against the same allowlist even during the controls-only observation.
+    let mut allowed = additions();
+    allowed.extend(rows.clone());
     let mut fixtures = BTreeMap::new();
     for (id, (token, state)) in rows {
         let (fixture, start) = id.split_once('@').unwrap();
@@ -50,6 +60,38 @@ fn check(rows: &BTreeMap<String, (String, String)>) {
                 let (lo, hi) = p.node_line_range(&owner);
                 let result =
                     p.observe_assignment_lvalue_spans(&owner, &(lo..=hi).collect(), route, &census);
+                let mut retained = Vec::new();
+                let mut added = Vec::new();
+                for record in &result.emitted {
+                    if record.rule_id != "builtin-recovery" {
+                        retained.push(format!("{record:?}"));
+                        continue;
+                    }
+                    let span = &record.span;
+                    let id = format!("{fixture}@{}", span.start_byte);
+                    let b = &record.baseline_id;
+                    if !allowed.get(&id).is_some_and(|(name, state)| {
+                        state == "gain"
+                            && span.path.is_simple()
+                            && span.path.base == *name
+                            && span.end_byte == span.start_byte + name.len()
+                            && b.owner == (owner.start_byte(), owner.end_byte())
+                            && b.owner.0 <= b.capture.0
+                            && b.capture.0 <= span.start_byte
+                            && span.end_byte <= b.capture.1
+                            && b.capture.1 <= b.owner.1
+                    }) {
+                        failures.push(format!("unexpected {id} {route:?} {record:?}"));
+                    }
+                    added.push(id);
+                }
+                let all_removed: Vec<_> = result.removed.iter().map(|r| format!("{r:?}")).collect();
+                println!(
+                    "S6FULL {}",
+                    json!({"group":group, "fixture":fixture, "route":format!("{route:?}"),
+                    "owner":format!("{}..{}",owner.start_byte(),owner.end_byte()),
+                    "retained":retained, "removed":all_removed, "gains":added})
+                );
                 for &(id, start, token, state) in &cases {
                     let end = start + token.len();
                     assert_eq!(&source[start..end], token);
@@ -97,6 +139,7 @@ fn check(rows: &BTreeMap<String, (String, String)>) {
                                 && r.span.path.is_simple()
                                 && r.rule_version == 1
                                 && r.disposition == "binding-write"
+                                && r.macro_calls.is_empty()
                                 && b.emitter == "cpp.builtin-declarator"
                                 && b.discovery == 0
                                 && b.emission == 0
@@ -162,15 +205,15 @@ fn xread_s6_all_assigned_rows() {
         })
         .collect();
     assert_eq!(rows.len(), 1);
-    check(&rows);
+    check(&rows, "gains");
 }
 
 #[test]
 fn xread_s6_additions() {
-    check(&manifest("s6/additions.json"));
+    check(&additions(), "gains");
 }
 
 #[test]
 fn xread_s6_controls() {
-    check(&manifest("s6/controls.json"));
+    check(&manifest("s6/controls.json"), "controls");
 }

@@ -1,6 +1,82 @@
 # S6 implementation report
 
-**Decision 36 keeps S6 gains-only.** The three D1 findings are folded in the uncommitted tree on `a78dcd109`. Before D1, the controller measured 30/31 S6 lib, 3/3 S6 AST and 58 positions passes, one failure and three ignored. On a fresh D1 build, expect 31/31 S6 lib, 3/3 S6 AST and 59 positions passes with three ignored. The controller owns that run. [Verification](s6/VERIFICATION.md)
+## Review round 1 fold
+
+**Uncommitted on `3f490d0788e9dfd069951bb88b04f7ea2e8d0dde`.** The controller confirmed A1–A3 on the unchanged `e239b3061` product. Its draft-02 ran 31/31 S6 lib, 3/3 AST and 59 positions with three ignored. Attempt-01 resumed twice and supplies historical controls only. R1 has passed the targeted Python checks. Native execution, re-probes and fresh admission remain with the controller. [Brief and addendum](/Users/wesleyjinks/prism-evidence/x-read-818/s6-reviews/r1/FOLD-BRIEF.md) · [Verification](s6/VERIFICATION.md)
+
+### Product and native RED on 3f490d078
+
+The new tests and class enumeration preceded the fixes. These are **reasoned native failures**, using the controller's examples where indicated. The Clang classifications in the test rows are GNU++20 expectations. Each `@` marks a required gain. Unmarked names must keep their prior observations on Query and Manual, at the root and in every function.
+
+| Review | New lib test | Why the pre-fold product fails and what must hold now |
+|---|---|---|
+| A1 · WRONG | `xread_s6_literal_spellings` | The old kind-only check writes the controller's prototype `h(TRUE)` and treats uninitialized function pointer `p` as initialized. The test crosses TRUE/FALSE/NULL with alias/define and scalar/pointer/mixed lists. The whole mixed list refuses. Only exact lowercase `true`, `false` and `nullptr` without census entries qualify in these grammar kinds. Lowercase substitutions refuse. Numbers, chars, strings and array-suffix witnesses remain positive. |
+| A2 · WRONG | `xread_s6_macro_interval` | The old lookup reaches the raw parameter despite `INSTALL()` hiding it behind a type. Both macro forms introduce using, typedef or struct types in the same block, enclosing block and function header. Header replacement, chains, token pasting, parameter and binder macros, a directive and an unrelated nested block also refuse. An earlier ordinary bound or initializer **inside** the interval blocks an identifier proof. A prior unrelated global bound, a later initializer, comment and string text do not. |
+| A3 · WRONG | `xread_s6_macro_list` | The original uninitialized head `int(VALUE)` lets the call of `g` at [51,52) gain. First, middle and final macro names, parenthesized spines, callees, arguments, concatenated strings, skipped and off-line items must refuse the entire statement. Macro-free A19 still gains. |
+| A2/A3 addendum · WRONG | `xread_s6_macro_value_positions` | Previously the first pointer's macro bound or copy value allowed a later pointer to gain. Both first-item placements and a middle placement now refuse. Corresponding last-item placements gain, as do A27 `cpp/builtin@4412` and `xread_s6_macro_values_define`. An identifier proof or a directive still vetoes the exception. Earlier unrelated statements do not block literal or array-suffix proofs. |
+| A8 · SMELL | `xread_s6_refusal_trace` | The old collector omits the required macro events. Isolated child runs set tracing to 0 and 1 and compare all emitted and removed observations. Tracing off must be silent for #1075. Tracing on must match each fixture's exact path, byte interval and reason for `unsupported-form`, `direct-init-unproved`, `array-object`, `not-block-scope`, `not-a-host`, `macro-statement`, `macro-interval` and `preprocessor-directive`. |
+
+**Macro boundary.** S6 uses the C census's `spelled_identifiers` and `normalized_texts`. D2 models external macros as functions. It validates the statement before filtering by line, representation, initialization or object kind. Only bounds on the final declarator spine and its copy value after `=` can contain a census name. The residual is an in-repo macro there whose replacement has unbalanced brackets or a top-level comma or semicolon. The last-item exception never applies to an identifier proof. That interval starts at the enclosing function's declarator, includes the name, parameters, all intervening scopes and the whole statement, and separately covers any binder outside that range. Directives refuse even in exempt values. An unreadable token scan fails closed. Only the S6 wrapper returns the binder. Decisions 35–37 preserve S4b lookup, the evaluation gate, read extraction and the lambda boundary.
+
+**Controls and disclosures.** F1 was refuted. `xread_s6_macro_interval` pins the header-defined class and namespace types plus the qualified B2 member, all without gains. F2's `y` expanding to parameter `z` remains a recall loss. A7 (WRONG, immaterial) still affects the corpus diagnostic because twin target sets union owners and discard multiplicity. A corpus gain always stops capture. The existing `xread_s6_alias_witness` now requires exactly one `p` and one `q` in `x.cpp`, function `f` starting at line 1, at [35,36). No shared alias policy changed. F4's stable re-sort retains the existing order. F5's keyword span on array objects and the declarator read remain under #1076. S6w owns lambda widening.
+
+### Tooling and executed RED on 3f490d078
+
+With the final Python overlay on an exact archive of `3f490d078`, all seven new cases failed and four existing controls passed. The same command on this worktree passed **11/11**. The tests use synthetic receipts and stand-ins for host commands. [RED](/private/tmp/xread-s6/fold-r1-bymjZI/control.txt) · [GREEN](/private/tmp/xread-s6/fold-r1-bymjZI/worktree.txt)
+
+| Review | Python test in `test_s6_r1.py` | Discriminator |
+|---|---|---|
+| A4 · WRONG | `test_s6_resume_and_missing_lane` | Previously a suffix from tier could skip a failed trace stage without a label. Every resume now names the stage in the log and durable `DIAGNOSTIC`, including legitimate retries. Only fresh attempts with the complete ordered 75 OK records qualify. Tests cover skipped failures, retry, original suite failure, dropped capture lane, fresh success and reuse. |
+| A4 · WRONG | `test_s6_cargo_filter_selection` | The old positions filter accepted zero. Pin positions 59/3 ignored, alias base and candidate 1 each, alias 177, prune inventory 2 per arm, C prune 286/2 ignored, C++ prune 7/1 ignored and hybrid 1 per arm. RED and adapter also check both summaries. Missing, zero, extra and wrong-count selections fail. |
+| A5 · WRONG | `test_s6_plan_marker_substitution` | Previously the manifest could exchange N20 `cpp/negatives@2153` for `@2157` with `T` absent. The SHA-256 of the sorted JSON mapping from 117 reviewed plan markers plus the assigned row is `a5480290b5953e200a0c5a50b88f6781a0568b1ccaf9be8b00385743093d9d05`. The original fixture bytes and manifests are unchanged. |
+| A5 · WRONG | `test_s6_complete_owner_multisets` | The old projection missed a disjoint A25 `r` in 4144..4345. Full owner records also reject a gain on N20's `T` at [2157,2158), duplicate gains, a lost prior duplicate, changed removals and missing or empty summaries. Rust validates every gain's exact simple token, owner and enclosing capture. Python pairs all retained and removed records as multisets and checks exact gain IDs with multiplicity, including owners with no marked tokens. |
+| A6 · WRONG | `test_s6_carried_trace_identity` | The old member comparison omitted version, disposition and macro evidence. The pinned S5 `updates::collect` and `Request::binding_write` emit `plain-update`, integer version 1, `binding-write` and an empty macro list. Require these before digesting the contribution ID. The archived LevelDB member at [16182,16183) matched and all three field mutations failed. The regenerated 164-member S5 disclosure reference was byte-identical. |
+| F3 · SMELL | `test_s6_post_marker_site_identity[#1057]` and `[#1071]` | A moved site with the same count previously passed after the marker. Compare each lane's two post-marker site sets by path and owner or byte interval. Test duplicate events, changed paths, pre-marker totals, missing marker and #1075. The checker also passed the 13 archived pairs from attempt-01. |
+
+**Additional L1 expectations.** `s6/unmarked.json` separately pins eight `pa` gains in `cpp/imports` at 1149, 1418, 1690, 1936, 2194, 2424, 2652 and 2854. These are the evaluated declarations beside I08, I10, I12, I13, I14, I15, I16 and I17. This is a source inventory pending native confirmation. The 118 original IDs retain all 474 route/owner keys. With the extra eight there are 43 gain IDs and 83 controls, 87 gain observations and 166 controls per route, 506 in total. Expect 202 full observations per arm counting both passes over shared fixtures.
+
+### Controller commands for R1
+
+Run in order. Stop on any changed witness or control, unexpected gain, failed comparison or missing receipt. Preserve the logs and report the discrepancy without changing a pin.
+
+```bash
+(
+  set -eo pipefail
+  cd "$HOME/code/prism-818-s6"
+  bash tests/xread_tools/s6/verify-r1.sh
+  export S6_ATTEMPT=attempt-02
+  bash tests/xread_tools/s6/campaign.sh "$S6_ATTEMPT" 2>&1 | tee -a "$HOME/prism-evidence/x-read-818/s6-reviews/impl/attempt-02.campaign.log"
+  bash tests/xread_tools/s6/controller.sh tier-quick
+)
+```
+
+[Draft verification](s6/verify-r1.sh) runs guarded custody, fmt, compiler, RED, build, adapter, positions and targeted Python checks. It builds a new candidate probe from the draft release target and compares the seven controller cases with the supplied pre-S6 probe at function and root scope, retaining Clang dumps. The historical `32984cc96` overlay expects 18 lib passes and 18 failures (original 13 plus all five new tests, each with a positive gain or trace absent on pre-S6), AST 1 pass and 2 failures. Candidate expects 36/36 lib, 3/3 AST, 59 positions passes with three ignored, 11 Python passes and 14 equal probe pairs. A fresh [campaign](s6/campaign.sh) includes the Tier-A matrix. The quick gate rebuilds again. Full workspace verification remains pending before merge to main.
+
+### R1 weighted sizes
+
+Whole-file measurements from `python3 scripts/file_size.py` on all changed and new files, including the local root receipt. The R1 production delta is +73.5 weighted lines over D1 for the literal spelling and interval checks, last-spine walk and binder return.
+
+| File | Weighted lines |
+|---|---:|
+| `CLAUDE.md` | 883.0 |
+| `VERIFICATION.md` | 39.0 |
+| `src/ast/def_sites/builtin_declarators.rs` | 395.0 |
+| `src/ast/def_sites/builtin_declarators_tests.rs` | 708.5 |
+| `src/ast/def_sites/builtin_r1_tests.rs` | 245.5 |
+| `src/ast/def_sites/evaluation_types.rs` | 513.0 |
+| `tests/ast/xread_s6_test.rs` | 211.5 |
+| `tests/xread_tools/S6-REPORT.md` | 386.0 |
+| `tests/xread_tools/s6/HANDOFF.md` | 40.0 |
+| `tests/xread_tools/s6/VERIFICATION.md` | 51.0 |
+| `tests/xread_tools/s6/campaign.sh` | 92.0 |
+| `tests/xread_tools/s6/check_witnesses.py` | 193.0 |
+| `tests/xread_tools/s6/controller.sh` | 241.0 |
+| `tests/xread_tools/s6/unmarked.json` | 10.0 |
+| `tests/xread_tools/s6/verify-r1.sh` | 46.0 |
+| `tests/xread_tools/s6_profile.py` | 137.0 |
+| `tests/xread_tools/s6_samples.py` | 132.0 |
+| `tests/xread_tools/test_s6.py` | 59.0 |
+| `tests/xread_tools/test_s6_r1.py` | 200.0 |
 
 ## D1 findings
 
@@ -41,7 +117,7 @@ D1 whole-file weighted sizes are **517.5** for `src/ast/def_sites/evaluation_typ
 
 ## Implementation and boundaries
 
-The manifests, lib regressions and AST overlay were written before the recognizer. After S5 settles the spans, the C++ collector recognizes an entire block-scope expression statement or a `for` initializer. It walks original tree nodes, unwraps declarators and classifies the entity from the constructor nearest its name. Copy initialization requires an ordinary equals sign. Direct initialization requires nonempty arguments and either an array-suffixed declarator or positive proof for every operand. Literal nodes qualify directly. An identifier needs S4b value lookup from the statement root and must have no same-spelled type identifier in the file. A bad item refuses the whole statement.
+The manifests, lib regressions and AST overlay were written before the recognizer. After S5 settles the spans, the C++ collector recognizes an entire block-scope expression statement or a `for` initializer. It walks original tree nodes, unwraps declarators and classifies the entity from the constructor nearest its name. Copy initialization requires an ordinary equals sign. Direct initialization requires nonempty arguments and either an array-suffixed declarator or positive proof for every operand. Boolean and null pointer literals also need the exact spelling and census checks above. An identifier needs S4b value lookup from the statement root and must have no same-spelled type identifier in the file. A bad item refuses the whole statement.
 
 A qualified name gains only on a selected line, after the same-base containing-span check and S5's evaluation gate. Both routes use `Cpp / cpp.builtin-declarator / builtin-recovery / 1 / binding-write`, with the item's capture, the owner's byte range and the exact identifier span. A cheap owner-text check allows whitespace and intervening comments. The optional `#1075` trace reports source ranges for unsupported and unproved hosts, file-scope expressions, condition values and previously unrepresented initialized array objects.
 
@@ -67,14 +143,14 @@ CPG cache v202 carries the new graph semantics. The cache guard uses a v201 prod
 | Typedef/class-led forms, typedef-like primitive nodes, `void`, macro keywords | Only `int char bool float double` qualify and the keyword must be absent from the census. H62/H65 remain under #833. Parsed declarations such as `long` use the existing route. |
 | Expressions, compound assignments, damaged hosts, indexed lists with multiple bounds | The closed grammar or host integrity test refuses the statement. Call-target, catch and range-for PINs retain their existing treatment. |
 | Conditions, loop updates, file/namespace/class-scope expressions | Q4 limits the host. A block body under a label, case, local class or lambda is still eligible. A parsed condition or class member stays with its current producer. |
-| Unevaluated operands, macro names, updates nested in a recovered declaration | `evaluated` governs the name. S5 recognizes updates through its parsed declaration carrier. Q5 leaves a new update carrier open. A bound macro or initializer macro alone does not suppress the outer name. |
+| Unevaluated operands, macro names, updates nested in a recovered declaration | `evaluated` governs the name. S5 recognizes updates through its parsed declaration carrier. Q5 leaves a new update carrier open. Only the final bound or copy value can use the exception above. |
 | Selected choose/generic arm inside a parsed declaration's initializer | The existing value classifier can refuse a recovered direct-initialized name there. This is a documented limit with no assigned row. |
 | Recovered name used as an alias key | The draft adapter recorded both `p` and `q` at byte 35 of the Q6 witness. |
 | Other F3 imports | H20/H21 exercise reference/pointer to array, H66–H68 the array-suffix ground, H69/H70 pointer direct initialization with zero. H21's unevaluated variants stay absent. |
 
 ## Row ledger
 
-P3 is a supplied observation on the pinned base. The controller's draft-01 logs confirmed the following base and candidate states for all 118 IDs. D1 awaits its own run. “Gain” requires exactly one new binding record per route and containing owner. “Present” requires a pre-existing exact name, “absent” requires no exact name, and “unchanged” retains prior records including wide spans. There are 71 gain and 166 control owner/row observations per route.
+P3 is a supplied observation on the pinned base. The controller's draft-01 logs confirmed the following base and candidate states for all 118 IDs. The controller also confirmed these positions on draft-02. “Gain” requires exactly one new binding record per route and containing owner. “Present” requires a pre-existing exact name, “absent” requires no exact name, and “unchanged” retains prior records including wide spans. There are 71 gain and 166 control owner/row observations per route.
 
 | Tag | ID | Token | P3 base | Base overlay expected | Candidate required |
 |---|---|---|---|---|---|
@@ -212,7 +288,7 @@ The draft-01 AST selection passed all groups below. D1 retains the recorded row 
 | A23, A24, A25, I01, I12, I16 | Gain in the evaluated body. |
 | C36 | No gain for the macro name. C37 separately refuses a macro invocation in the declarator grammar. |
 
-## Test inventory
+## Original test inventory
 
 Both route and owner checks apply to the AST rows. The lib helpers that exercise the collector also compare the full pre-S6 observation. Every native name below has the prefix `xread_s6_`. Candidate expectation is pass for each. The Python tests are staging checks outside the native overlay.
 
@@ -260,7 +336,7 @@ Manual wrong-design trials executed here: **0 of 8**. The control mappings are: 
 
 ## Controller commands
 
-These are the original controller commands. For D1, the controller runs the guarded draft checks in a fresh attempt directory with the revised test overlay before resuming the campaign.
+Historical draft commands and estimates follow. Use the [R1 commands](#controller-commands-for-r1) for this fold. A resume is diagnostic only.
 
 ```bash
 cd "$HOME/code/prism-818-s6"
@@ -308,7 +384,7 @@ The exact Python selection is `$G 8 env TMPDIR=/tmp PYTHONDONTWRITEBYTECODE=1 XR
 
 ### Corpus gains and trace counts
 
-These are distinct-site expectations from the brief and S5 close. **Measured S6 counts are pending in every lane.** The planning census covered 171 C++-parsed files. Each capture must produce its trace marker before zero is admissible.
+These are distinct-site expectations from the brief and S5 close. Attempt-01 matched these expectations. Fresh R1 counts are pending in every lane. The planning census covered 171 C++-parsed files. Each capture must produce its trace marker before zero is admissible.
 
 | Lane | New gains | #1075 | #1057 | #1071 |
 |---|---:|---:|---:|---:|
@@ -332,7 +408,7 @@ Stop and retain the partial recognizer on a lost byte identity, a removal or cha
 
 Draft owner ranges come from the frozen tree dumps and fixture bytes. The RED overlay writes the actual base root plus `all_functions()` census and compares it with those pins. Only that native comparison authenticates the owner inventory. The regenerated S5 reference binds attempt-08 lock `4adbdbf7d8e324146c8fc2935cd3432e8fae03d8d2050bda21019df88c59f425` and the four archived input hashes. Original test expectations and admission receipts are available on the pinned base. The dispatch includes no admission or Git operation. The durable evidence directory is outside the writable roots; the first controller command copies the checksum-bound scratch snapshot there.
 
-## Changed files and weighted sizes
+## Original draft files and weighted sizes
 
 The five production files grew by **331.5 weighted lines**: 317.0 for the recognizer, 7.0 for the lookup wrapper, 1.0 for the re-export, 6.0 for dispatch and 0.5 for cache history. The 26.5 lines above the upper estimate pay for explicit named-field validation, whole-statement refusal and source-range trace handling. The existing cache module exceeds 1,000; its change is limited to the history, version and mandated pin. Sizes below are whole-file measurements from `python3 scripts/file_size.py`.
 

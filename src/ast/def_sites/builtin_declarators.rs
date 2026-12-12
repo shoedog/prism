@@ -1,5 +1,6 @@
 //! Recover a closed set of block-scope builtin declarations parsed as expressions by C++.
 use super::*;
+use crate::call_graph::c::macro_census::{normalized_texts, spelled_identifiers};
 use std::collections::BTreeMap;
 
 const KEYWORDS: [&str; 5] = ["int", "char", "bool", "float", "double"];
@@ -83,31 +84,79 @@ fn declarator<'t>(r: &Request<'_, '_>, mut node: Node<'t>, first: bool) -> Optio
     }
 }
 
-fn value_operand(r: &Request<'_, '_>, root: Node<'_>, arg: Node<'_>) -> bool {
-    match arg.kind() {
+// Read preprocessing tokens, including anonymous keywords and tokens inside
+// otherwise opaque syntax. An incomplete token walk cannot certify a range.
+fn macro_free(r: &Request<'_, '_>, text: &str, reason: &'static str) -> Result<(), &'static str> {
+    if r.census.is_empty() || text.is_empty() {
+        return Ok(());
+    }
+    let names = spelled_identifiers(text).ok_or(reason)?;
+    if names.iter().any(|name| r.census.get(name).is_some()) {
+        return Err(reason);
+    }
+    Ok(())
+}
+
+fn directive_free(text: &str) -> Result<(), &'static str> {
+    if normalized_texts(text).iter().any(|t| {
+        t.lines().any(|line| {
+            let line = line.trim_start();
+            line.starts_with('#') || line.starts_with("%:")
+        })
+    }) {
+        return Err("preprocessor-directive");
+    }
+    Ok(())
+}
+
+fn value_operand(r: &Request<'_, '_>, root: Node<'_>, arg: Node<'_>) -> Result<(), &'static str> {
+    let unproved = "direct-init-unproved";
+    let valid = match arg.kind() {
         "number_literal"
         | "char_literal"
         | "string_literal"
         | "concatenated_string"
-        | "raw_string_literal"
-        | "true"
-        | "false"
-        | "null" => true,
+        | "raw_string_literal" => true,
+        "true" | "false" | "null" | "nullptr" => {
+            let text = r.file.node_text(&arg);
+            matches!(
+                (arg.kind(), text),
+                ("true", "true") | ("false", "false") | ("null" | "nullptr", "nullptr")
+            ) && r.census.get(text).is_none()
+        }
         "identifier" => {
+            // This proof depends on the raw binder remaining visible. Include
+            // the function name, all nested scopes, and even the last item's
+            // bounds and copy value. The request owner may be the entire file.
+            let header = std::iter::successors(root.parent(), |n| n.parent())
+                .find(|n| n.kind() == "function_definition")
+                .and_then(|f| f.child_by_field_name("declarator"))
+                .ok_or(unproved)?;
+            let interval = r
+                .file
+                .source
+                .get(header.start_byte()..root.end_byte())
+                .ok_or(unproved)?;
+            directive_free(interval)?;
+            macro_free(r, interval, "macro-interval")?;
             let name = r.file.node_text(&arg);
+            let binder = evaluation::visible_value(r, root, name).ok_or(unproved)?;
+            if binder.start_byte() < header.start_byte() || binder.end_byte() > root.end_byte() {
+                let text = r.file.node_text(&binder);
+                directive_free(text)?;
+                macro_free(r, text, "macro-interval")?;
+            }
             let file = r.file.tree.root_node();
-            evaluation::visible_value(r, root, name)
-                && r.file.source.match_indices(name).all(|(start, _)| {
-                    let end = start + name.len();
-                    !file.descendant_for_byte_range(start, end).is_some_and(|n| {
-                        n.kind() == "type_identifier"
-                            && n.start_byte() == start
-                            && n.end_byte() == end
-                    })
+            r.file.source.match_indices(name).all(|(start, _)| {
+                let end = start + name.len();
+                !file.descendant_for_byte_range(start, end).is_some_and(|n| {
+                    n.kind() == "type_identifier" && n.start_byte() == start && n.end_byte() == end
                 })
+            })
         }
         _ => false,
-    }
+    };
+    valid.then_some(()).ok_or(unproved)
 }
 
 struct Item<'t> {
@@ -144,11 +193,13 @@ fn item<'t>(
                     .named_children(&mut cursor)
                     .filter(|n| n.kind() != "comment")
                     .peekable();
-                if operands.peek().is_none()
-                    || (callee.kind() != "subscript_expression"
-                        && !operands.all(|arg| value_operand(r, root, arg)))
-                {
+                if operands.peek().is_none() {
                     return Err("direct-init-unproved");
+                }
+                if callee.kind() != "subscript_expression" {
+                    for arg in operands {
+                        value_operand(r, root, arg)?;
+                    }
                 }
                 (binding, true)
             } else {
@@ -164,7 +215,39 @@ fn item<'t>(
     })
 }
 
+// Walk outward along the validated last spine. Its subscript lists and
+// optional '=' value occur in source order. Skip only those ranges, never
+// direct arguments or any part of a preceding item, even one with no gain.
+fn statement_macros(
+    r: &Request<'_, '_>,
+    root: Node<'_>,
+    last: &Item<'_>,
+) -> Result<(), &'static str> {
+    let mut start = root.start_byte();
+    let mut node = last.binding.name;
+    loop {
+        let value = match node.kind() {
+            "subscript_expression" => node.child_by_field_name("indices"),
+            "assignment_expression" => node.child_by_field_name("right"),
+            _ => None,
+        };
+        if let Some(value) = value {
+            macro_free(
+                r,
+                &r.file.source[start..value.start_byte()],
+                "macro-statement",
+            )?;
+            start = value.end_byte();
+        }
+        if node == last.capture {
+            return macro_free(r, &r.file.source[start..root.end_byte()], "macro-statement");
+        }
+        node = node.parent().ok_or("unsupported-form")?;
+    }
+}
+
 fn statement<'t>(r: &Request<'_, '_>, root: Node<'t>) -> Result<Vec<Item<'t>>, &'static str> {
+    directive_free(r.file.node_text(&root))?;
     let mut items = Vec::new();
     let mut rest = root;
     while rest.kind() == "comma_expression" {
@@ -174,7 +257,9 @@ fn statement<'t>(r: &Request<'_, '_>, root: Node<'t>) -> Result<Vec<Item<'t>>, &
             .child_by_field_name("right")
             .ok_or("unsupported-form")?;
     }
-    items.push(item(r, root, rest, items.is_empty())?);
+    let last = item(r, root, rest, items.is_empty())?;
+    statement_macros(r, root, &last)?;
+    items.push(last);
     Ok(items)
 }
 
