@@ -216,9 +216,12 @@ fn extension_modules_bare_files_and_two_candidates_withhold() {
         inventory.resolve("fastapi", 0, "app.py"),
         non_source("fastapi.cpython-312-darwin.so")
     );
+    // `pkg/__init__.cpython-312.pyc` keys `pkg/__init__`: the script's shadow test refuses `pkg`.
     assert_eq!(
         inventory.resolve("pkg", 0, "app.py"),
-        non_source("pkg/__init__.cpython-312.pyc")
+        ModuleLookup::Unavailable(Withheld::NativeShadow {
+            path: "pkg/__init__.cpython-312.pyc".into()
+        })
     );
     assert_eq!(
         inventory.resolve("pydantic", 0, "app.py"),
@@ -427,4 +430,130 @@ fn a_namespace_hop_is_certified_only_without_any_init_entry_and_not_as_a_native_
     });
     assert_eq!(inventory.resolve("fastapi.routing", 0, "app.py"), native);
     assert_eq!(inventory.resolve("routing", 1, "fastapi/z.py"), native);
+}
+
+/// The script's native-shadow key of a tracked `.so`, `.pyd` or `.pyc` entry is its directory
+/// joined with its name up to the first dot, empty parts dropped: `p/.x.so` names `p` itself, and
+/// the script refuses every module whose way crosses `p` (or `p/__init__`).
+#[test]
+fn a_leading_dot_native_entry_shadows_the_directory_that_holds_it() {
+    let shadowed = [
+        ("p/.shadow.so", true, "p"),
+        ("p/.shadow.pyd", false, "p"),
+        ("q/p/.shadow.pyc", true, "q/p"),
+        ("q/.a.b.so", true, "q/p"),
+        ("p/..pyc", true, "p"),
+    ];
+    let mut granted = Vec::new();
+    for (shadow, init, base) in shadowed {
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        write(root, shadow, b"\0");
+        write(root, &format!("{base}/child.py"), b"x = 1\n");
+        write(root, &format!("{base}/app.py"), b"x = 1\n");
+        if init {
+            write(root, &format!("{base}/__init__.py"), b"x = 1\n");
+        }
+        if base == "q/p" {
+            write(root, "q/__init__.py", b"x = 1\n");
+        }
+        let inventory = Inventory::load(root).unwrap();
+        let dotted = base.replace('/', ".");
+        let from_package = format!("{base}/app.py");
+        let queries = [
+            (format!("{dotted}.child"), 0, "app.py"),
+            ("child".to_owned(), 1, from_package.as_str()),
+            (dotted.clone(), 0, "app.py"),
+            (String::new(), 1, from_package.as_str()),
+        ];
+        for (module, level, importing) in queries {
+            let answer = inventory.resolve(&module, level, importing);
+            if matches!(answer, ModuleLookup::Source(_)) {
+                granted.push(format!(
+                    "{shadow}: {module:?} level {level} from {importing}: {answer:?}"
+                ));
+            }
+        }
+    }
+    assert!(
+        granted.is_empty(),
+        "{} granted:\n{}",
+        granted.len(),
+        granted.join("\n")
+    );
+}
+
+/// Entries whose script key names another path do not shadow: a non-native suffix, a suffix in
+/// another case, a native file inside a hidden subdirectory (key `p/.hidden/x`) and a leading-dot
+/// native file at the repository root (key ``, which names no module).
+#[test]
+fn native_entries_keyed_elsewhere_do_not_shadow_the_package() {
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    write(root, ".root.so", b"\0");
+    write(root, "p/__init__.py", b"x = 1\n");
+    write(root, "p/child.py", b"x = 1\n");
+    write(root, "p/.shadow.py", b"x = 1\n");
+    write(root, "p/.upper.SO", b"\0");
+    write(root, "p/.hidden/x.so", b"\0");
+    let inventory = Inventory::load(root).unwrap();
+    assert_eq!(
+        inventory.resolve("p.child", 0, "app.py"),
+        ModuleLookup::Source("p/child.py".into())
+    );
+    assert_eq!(
+        inventory.resolve("p", 0, "app.py"),
+        ModuleLookup::Source("p/__init__.py".into())
+    );
+}
+
+#[test]
+fn a_native_shadow_names_the_entry_that_keys_the_directory() {
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    write(root, "p/__init__.py", b"x = 1\n");
+    write(root, "p/child.py", b"x = 1\n");
+    write(root, "p/.shadow.so", b"\0");
+    let inventory = Inventory::load(root).unwrap();
+    assert_eq!(
+        inventory.resolve("p.child", 0, "app.py"),
+        ModuleLookup::Unavailable(Withheld::NativeShadow {
+            path: "p/.shadow.so".into()
+        })
+    );
+}
+
+/// A checked-out submodule is one tracked gitlink for the script (no candidate under it, so every
+/// probe of its path refuses); on disk it is a directory holding `.git` (a gitfile or a
+/// directory), which is never certified as a package or a namespace hop.
+#[test]
+fn a_directory_holding_git_is_a_submodule_and_never_certified() {
+    let mut granted = Vec::new();
+    for (git, base) in [("p/.git", "p"), ("q/p/.git/HEAD", "q/p"), ("p/.git", "p/s")] {
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        write(root, git, b"gitdir: ../.git/modules/p\n");
+        write(root, "q/__init__.py", b"x = 1\n");
+        write(root, &format!("{base}/__init__.py"), b"x = 1\n");
+        write(root, &format!("{base}/child.py"), b"x = 1\n");
+        let inventory = Inventory::load(root).unwrap();
+        let dotted = base.replace('/', ".");
+        let from_package = format!("{base}/app.py");
+        for (module, level, importing) in [
+            (format!("{dotted}.child"), 0, "app.py"),
+            ("child".to_owned(), 1, from_package.as_str()),
+            (dotted.clone(), 0, "app.py"),
+        ] {
+            let answer = inventory.resolve(&module, level, importing);
+            if matches!(answer, ModuleLookup::Source(_)) {
+                granted.push(format!("{git}: {module:?} level {level}: {answer:?}"));
+            }
+        }
+    }
+    assert!(
+        granted.is_empty(),
+        "{} granted:\n{}",
+        granted.len(),
+        granted.join("\n")
+    );
 }

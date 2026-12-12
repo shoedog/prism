@@ -49,6 +49,13 @@ pub enum Withheld {
     NonSource { path: String },
     /// Both `D/N.py` and the directory `D/N` exist.
     Ambiguous,
+    /// An entry of the package directory whose script shadow key (`shadow_key`) names the package
+    /// or its initializer: `p/.x.so` keys `p`, so the script refuses every module through `p`.
+    NativeShadow { path: String },
+    /// The directory `D/N` holds an entry `.git` (a checked-out submodule's gitfile or an
+    /// embedded repository): git tracks it as one gitlink with nothing under it, so the script
+    /// refuses every module through it.
+    Submodule { path: String },
     /// A package on the way (or the package of a relative import) is neither a package with
     /// its own `__init__.py` nor a certified namespace directory: a module file (`a.py` for
     /// `a.b`) or a directory with an `__init__` entry that is not a loaded `__init__.py`.
@@ -87,6 +94,9 @@ const NATIVE_ROOTS: &[&str] = &[
     "typing_extensions",
     "uuid",
 ];
+
+/// The suffixes of the script inventory's non-source entries (`fresh5.SourceInventory`).
+const NATIVE_SUFFIXES: &[&str] = &[".so", ".pyd", ".pyc"];
 
 /// The one entry of a directory named like a module: the file `N.py` or the directory `N`.
 enum Entry {
@@ -228,7 +238,7 @@ impl Inventory {
     /// The one entry of `directory` whose stem (its name up to the first dot) is `stem`, as listed
     /// on disk with exact spelling: `None` when there is none, an error when the walk skipped one
     /// (or a directory above), when the directory cannot be listed, or when the entries are not
-    /// exactly one regular, loaded `stem.py` or one real directory `stem`.
+    /// exactly one regular, loaded `stem.py` or one real directory `stem` (`directory`).
     fn entry(&self, directory: &str, stem: &str) -> Result<Option<Entry>, Withheld> {
         let path = join(directory, stem);
         let stem_of = |name: &str| name.split('.').next() == Some(stem);
@@ -261,7 +271,7 @@ impl Inventory {
         let entry = join(directory, name);
         let meta = std::fs::symlink_metadata(self.root.join(&entry)).ok();
         match (name == stem, meta) {
-            (true, Some(meta)) if meta.is_dir() => Ok(Some(Entry::Directory(entry))),
+            (true, Some(meta)) if meta.is_dir() => self.directory(entry),
             (false, Some(meta)) if meta.is_file() && self.files.contains_key(&entry) => {
                 Ok(Some(Entry::File(entry)))
             }
@@ -269,6 +279,47 @@ impl Inventory {
             _ => Err(Withheld::NonSource { path: entry }),
         }
     }
+
+    /// A real directory named like a hop or the leaf, certified only when it holds no `.git` (a
+    /// submodule) and no entry whose script shadow key (`shadow_key`) is the directory or its
+    /// `__init__`. Every package and namespace directory on a module's way, the kept directories of
+    /// a relative import included, and every package leaf passes here, so this is the script's
+    /// shadow test (`D` or `D/__init__` is a key) over the keys of the directory's own entries;
+    /// keys of the parent's entries that name `D` are entries of its stem (`entry`), and keys
+    /// under a directory `D/__init__` make `D` no package (`NotPackage`).
+    fn directory(&self, path: String) -> Result<Option<Entry>, Withheld> {
+        let names =
+            list(&self.root.join(&path)).map_err(|_| Withheld::Unlisted { path: path.clone() })?;
+        if names.iter().any(|name| name == ".git") {
+            return Err(Withheld::Submodule { path });
+        }
+        let init = join(&path, "__init__");
+        let shadow = names
+            .iter()
+            .find(|name| shadow_key(&path, name).is_some_and(|key| key == path || key == init));
+        match shadow {
+            Some(name) => Err(Withheld::NativeShadow {
+                path: join(&path, name),
+            }),
+            None => Ok(Some(Entry::Directory(path))),
+        }
+    }
+}
+
+/// The script inventory's shadow key of entry `name` of `directory` (`fresh5.SourceInventory`):
+/// for a name ending `.so`, `.pyd` or `.pyc`, the directory joined with the name up to its first
+/// dot, empty parts dropped (`p/m.cpython-313.so` keys `p/m`, `p/.x.so` keys `p`, a root `.x.so`
+/// keys the empty path); `None` for every other name.
+fn shadow_key(directory: &str, name: &str) -> Option<String> {
+    if !NATIVE_SUFFIXES.iter().any(|suffix| name.ends_with(suffix)) {
+        return None;
+    }
+    let stem = name.split('.').next().unwrap_or_default();
+    let parts: Vec<&str> = [directory, stem]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect();
+    Some(parts.join("/"))
 }
 
 /// A plain segment: non-empty ASCII letters, digits and `_` (a leading digit is a directory
