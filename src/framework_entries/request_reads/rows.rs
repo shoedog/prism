@@ -4,6 +4,7 @@
 use super::module::{Binding, ImportKind, ModuleCensus, StatementKind};
 use super::registration::{Admission, Registration};
 use crate::ast::ParsedFile;
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct CensusModuleRow {
@@ -145,7 +146,9 @@ impl PythonLines {
 }
 
 /// One certified registration as the reader prints it (`kind: registration`); every field but
-/// `admission` and `candidate` is what the oracle copy prints for the same registration.
+/// `admission`, `candidate`, `option_keyword` and `option_ruling` is what the oracle copy prints
+/// for the same registration. `option_ruling` is `ok` or `refused`; `option_keyword`, present
+/// only when refused, names the keyword (or cause) that refuses the site's options.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct RegistrationRow {
     pub admission: Admission,
@@ -159,6 +162,9 @@ pub struct RegistrationRow {
     pub kind: &'static str,
     pub line: usize,
     pub method: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub option_keyword: Option<String>,
+    pub option_ruling: &'static str,
     pub order: usize,
     pub prefix: String,
     pub receiver: String,
@@ -196,6 +202,11 @@ pub fn registration_row(registration: &Registration) -> RegistrationRow {
         kind: "registration",
         line: registration.line,
         method: registration.method.clone(),
+        option_keyword: registration.option_ruling.keyword().map(str::to_owned),
+        option_ruling: match registration.option_ruling.keyword() {
+            None => "ok",
+            Some(_) => "refused",
+        },
         order: registration.order,
         prefix: registration.prefix.clone(),
         receiver: registration.receiver.clone(),
@@ -205,4 +216,31 @@ pub fn registration_row(registration: &Registration) -> RegistrationRow {
         },
         websocket: registration.websocket,
     }
+}
+
+/// The admitted registrations the option ruling flags, counted by refusing keyword: the
+/// tripwire for a real unknown option, printed by the reader on every run.
+pub fn flagged_by_keyword(registrations: &[Registration]) -> BTreeMap<String, usize> {
+    let mut counts = BTreeMap::new();
+    for registration in registrations {
+        if registration.admission != Admission::Admitted {
+            continue;
+        }
+        if let Some(keyword) = registration.option_ruling.keyword() {
+            *counts.entry(keyword.to_owned()).or_default() += 1;
+        }
+    }
+    counts
+}
+
+/// The reader's one-line account of `flagged_by_keyword`, keywords in sorted order:
+/// `option_ruling: flagged N admitted registrations[: keyword=count ...]`.
+pub fn flagged_line(counts: &BTreeMap<String, usize>) -> String {
+    let total: usize = counts.values().sum();
+    let mut line = format!("option_ruling: flagged {total} admitted registrations");
+    for (index, (keyword, count)) in counts.iter().enumerate() {
+        line.push_str(if index == 0 { ": " } else { " " });
+        line.push_str(&format!("{keyword}={count}"));
+    }
+    line
 }

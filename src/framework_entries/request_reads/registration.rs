@@ -22,7 +22,7 @@ use super::syntax::{children, dotted, field, identifier, is_store, preorder, ung
 use super::template::{methods_ok, py_string, template};
 use crate::ast::ParsedFile;
 use crate::framework_entries::routes::{
-    CallbackStatus, Framework, Reason, Receiver, Route, RouteTable, RouterId, Site,
+    CallbackStatus, Framework, Reason, Receiver, Route, RouteTable, RouterId, Site, SiteRulings,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
@@ -51,6 +51,9 @@ pub struct Registration {
     /// Rank among the handler's registrations by script site position.
     pub order: usize,
     pub admission: Admission,
+    /// The native per-site option ruling of the site, which does not veto admission (controller
+    /// ruling R1): a consumer reads `admission`, and a flagged admitted row is counted by keyword.
+    pub option_ruling: OptionRuling,
     /// The listing row's `candidate`, which does not veto admission.
     pub candidate: bool,
 }
@@ -72,19 +75,39 @@ pub enum Admission {
     CallbackUnresolved,
     /// The listing reports `unsupported_registration` at the site.
     UnsupportedRegistration,
-    /// The native per-site option ruling refuses the site.
-    OptionRuling,
+}
+
+/// The native per-site option ruling of a registration's site (`site_ruling.rs`): a flag beside
+/// the admission, never a veto.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OptionRuling {
+    /// The native rule admits the site's options.
+    Ok,
+    /// The native rule refuses the site's options; `keyword` is the (NFKC-normalized) keyword that
+    /// refuses them, or a parenthesized cause that is no keyword (`(unpacked)`, `(arguments)`, ..;
+    /// `(unruled)` when the ruling has no verdict for the site).
+    Refused { keyword: String },
+}
+
+impl OptionRuling {
+    /// The refusing keyword, `None` when the ruling admits the site.
+    pub fn keyword(&self) -> Option<&str> {
+        match self {
+            Self::Ok => None,
+            Self::Refused { keyword } => Some(keyword),
+        }
+    }
 }
 
 const VERBS: &[&str] = &["get", "post", "put", "delete", "patch"];
 const SETATTR: &[&str] = &["setattr", "delattr", "builtins.setattr", "builtins.delattr"];
 
 /// The certified registrations of every loaded file, against the listing `table` computed over
-/// the inventory's Python files and the per-site `ruling` (the sites whose options it admits).
-pub fn certify(
+/// the inventory's Python files and the per-site option `rulings` of the same index.
+pub(crate) fn certify(
     inventory: &Inventory,
     table: &RouteTable,
-    ruling: &BTreeSet<Site>,
+    rulings: &SiteRulings,
 ) -> Vec<Registration> {
     let mut listed: BTreeMap<&str, Vec<&Route>> = BTreeMap::new();
     for route in table.routes() {
@@ -118,7 +141,7 @@ pub fn certify(
             lines: PythonLines::new(&file.source),
         };
         for (site, handler) in module.registrations() {
-            out.push(admit(&file.source, site, handler, &unsupported, ruling));
+            out.push(admit(&file.source, site, handler, &unsupported, rulings));
         }
     }
     out
@@ -143,7 +166,7 @@ fn admit<'t>(
     site: Certified<'t, '_>,
     handler: Handler,
     unsupported: &BTreeSet<(&str, usize, usize)>,
-    ruling: &BTreeSet<Site>,
+    rulings: &SiteRulings,
 ) -> Registration {
     let route = site.route;
     Registration {
@@ -158,7 +181,8 @@ fn admit<'t>(
         prefix: site.prefix,
         captures: site.captures,
         exact: site.exact,
-        admission: admission(source, route, &handler, unsupported, ruling),
+        admission: admission(source, route, &handler, unsupported),
+        option_ruling: option_ruling(route, rulings),
         callback: handler,
         order: site.order,
         candidate: route.candidate == Some(true),
@@ -167,13 +191,12 @@ fn admit<'t>(
 
 /// The study's listing predicate (a resolved callback spanning the certified handler, no
 /// `unsupported_registration` at the site; the row is a FastAPI router row by construction and
-/// `candidate` does not veto), then the native per-site option ruling.
+/// neither `candidate` nor the option ruling vetoes).
 pub(super) fn admission(
     source: &str,
     route: &Route,
     handler: &Handler,
     unsupported: &BTreeSet<(&str, usize, usize)>,
-    ruling: &BTreeSet<Site>,
 ) -> Admission {
     let resolved = route.callbacks.iter().any(|callback| {
         matches!(&callback.status, CallbackStatus::Resolved { identity, .. }
@@ -185,10 +208,22 @@ pub(super) fn admission(
         Admission::CallbackUnresolved
     } else if unsupported.contains(&span_key(&route.site)) {
         Admission::UnsupportedRegistration
-    } else if !ruling.contains(&route.site) {
-        Admission::OptionRuling
     } else {
         Admission::Admitted
+    }
+}
+
+/// The option ruling of the listing row's site; a site the ruling has no verdict for (no
+/// registration call by the ruling's reading) is refused as `(unruled)`, failing closed.
+pub(super) fn option_ruling(route: &Route, rulings: &SiteRulings) -> OptionRuling {
+    match rulings.get(&route.site) {
+        Some(None) => OptionRuling::Ok,
+        Some(Some(keyword)) => OptionRuling::Refused {
+            keyword: keyword.clone(),
+        },
+        None => OptionRuling::Refused {
+            keyword: "(unruled)".to_owned(),
+        },
     }
 }
 

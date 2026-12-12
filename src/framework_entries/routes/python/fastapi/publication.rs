@@ -14,7 +14,9 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(in crate::framework_entries::routes) mod evidence;
 mod listing;
 mod scope;
-pub(in crate::framework_entries::routes) use listing::list_fastapi;
+pub(in crate::framework_entries::routes) use listing::{
+    list_fastapi, list_fastapi_indexed, FastApiListing,
+};
 
 /// The production replay copy budget per scheduled entry.
 pub(in crate::framework_entries::routes) const COPY_LIMIT: usize = 65_536;

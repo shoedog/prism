@@ -4,13 +4,15 @@
 //! switch has no counterpart in prism (the admission file, GATE-strict, a decoded text) the test
 //! pins prism's own rule for the same source and says so. Fixtures are the generated file's.
 use super::module::ModuleCensus;
-use super::registration::{admission, span_key, Admission, Handler, Registration};
+use super::registration::{
+    admission, option_ruling, span_key, Admission, Handler, OptionRuling, Registration,
+};
 use super::registration_fixtures::*;
 use super::registration_tests::produce;
 use crate::ast::ParsedFile;
 use crate::call_graph::CallGraph;
 use crate::framework_entries::routes::{
-    routes, routes_ruled, CallbackStatus, Diagnostic, Reason, Route, RouteTable, Site,
+    routes, routes_ruled, CallbackStatus, Diagnostic, Reason, Route, RouteTable, SiteRulings,
 };
 use crate::languages::Language;
 use crate::manifest_snapshot::ManifestSnapshot;
@@ -39,7 +41,16 @@ fn admissions(registrations: &[Registration]) -> Vec<(usize, Admission)> {
         .collect()
 }
 
-fn listing(source: &str) -> (BTreeMap<String, ParsedFile>, RouteTable, BTreeSet<Site>) {
+/// Each row's order, admission and option-ruling keyword (controller ruling R1: the ruling flags
+/// a row beside its admission and never vetoes it).
+fn ruled(registrations: &[Registration]) -> Vec<(usize, Admission, Option<&str>)> {
+    registrations
+        .iter()
+        .map(|r| (r.order, r.admission, r.option_ruling.keyword()))
+        .collect()
+}
+
+fn listing(source: &str) -> (BTreeMap<String, ParsedFile>, RouteTable, SiteRulings) {
     let parsed = ParsedFile::parse("x.py", source, Language::Python).unwrap();
     let files = BTreeMap::from([("x.py".to_owned(), parsed)]);
     let (table, ruling) = routes_ruled(&files, &[]).unwrap();
@@ -72,9 +83,10 @@ fn candidate_is_exposed_from_the_cited_row() {
     let handler = handler_of(&route);
     let source = &files["x.py"].source;
     assert_eq!(
-        admission(source, &route, &handler, &BTreeSet::new(), &ruling),
+        admission(source, &route, &handler, &BTreeSet::new()),
         Admission::Admitted
     );
+    assert_eq!(option_ruling(&route, &ruling), OptionRuling::Ok);
     let [row] = &one(GATE_DOCS_URL_CONSTRUCTOR)[..] else {
         panic!()
     };
@@ -84,11 +96,11 @@ fn candidate_is_exposed_from_the_cited_row() {
 
 #[test]
 fn not_admitted_gives_no_handler_rows() {
-    // A certified site the ruling refuses stays a row, never admitted; a site the listing does not
-    // prove is no row at all.
+    // A certified site the ruling refuses stays a row, admitted and flagged (R1); a site the
+    // listing does not prove is no row at all.
     assert_eq!(
-        admissions(&one(GATE_MYSTERY)),
-        [(0, Admission::OptionRuling)]
+        ruled(&one(GATE_MYSTERY)),
+        [(0, Admission::Admitted, Some("mystery"))]
     );
     assert_eq!(one(NATIVE_UNRESOLVED_RECEIVER), []);
 }
@@ -112,33 +124,39 @@ fn admission_needs_equal_site_and_callback_and_file() {
     let handler = handler_of(&route);
     let none = BTreeSet::new();
     assert_eq!(
-        admission(source, &route, &handler, &none, &ruling),
+        admission(source, &route, &handler, &none),
         Admission::Admitted
     );
     for (start, end) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
         let mut moved = handler.clone();
         moved.start_byte = moved.start_byte.checked_add_signed(start).unwrap();
         moved.end_byte = moved.end_byte.checked_add_signed(end).unwrap();
-        let got = admission(source, &route, &moved, &none, &ruling);
+        let got = admission(source, &route, &moved, &none);
         assert_eq!(got, Admission::CallbackUnresolved, "{start} {end}");
     }
     let mut other_file = route.clone();
     other_file.site.file = "y.py".into();
-    let got = admission(source, &other_file, &handler, &none, &ruling);
+    let got = admission(source, &other_file, &handler, &none);
     assert_eq!(got, Admission::CallbackUnresolved);
     for (start, end) in [(1, 0), (0, -1)] {
         let mut moved = route.clone();
         moved.site.start_byte = moved.site.start_byte.checked_add_signed(start).unwrap();
         moved.site.end_byte = moved.site.end_byte.checked_add_signed(end).unwrap();
-        let got = admission(source, &moved, &handler, &none, &ruling);
-        assert_eq!(got, Admission::OptionRuling, "{start} {end}");
+        // The listing predicate does not read the ruling; a site the ruling has no verdict for
+        // is flagged, failing closed.
+        let got = admission(source, &moved, &handler, &none);
+        assert_eq!(got, Admission::Admitted, "{start} {end}");
+        let unruled = OptionRuling::Refused {
+            keyword: "(unruled)".into(),
+        };
+        assert_eq!(option_ruling(&moved, &ruling), unruled, "{start} {end}");
     }
     let diagnostic = Diagnostic {
         site: route.site.clone(),
         reason: Reason::UnsupportedRegistration,
     };
     let unsupported = BTreeSet::from([span_key(&diagnostic.site)]);
-    let got = admission(source, &route, &handler, &unsupported, &ruling);
+    let got = admission(source, &route, &handler, &unsupported);
     assert_eq!(got, Admission::UnsupportedRegistration);
 }
 
@@ -164,8 +182,11 @@ fn no_fall_through_to_a_second_registration() {
     // earliest site and finds it refused does not fall through to the second.
     let rows = one(NATIVE_FIRST_MYSTERY);
     assert_eq!(
-        admissions(&rows),
-        [(0, Admission::OptionRuling), (1, Admission::Admitted)]
+        ruled(&rows),
+        [
+            (0, Admission::Admitted, Some("mystery")),
+            (1, Admission::Admitted, None)
+        ]
     );
     assert_eq!(
         text(NATIVE_FIRST_MYSTERY.as_bytes(), rows[0].site),
@@ -186,8 +207,11 @@ fn no_fall_through_to_a_second_registration() {
 fn selected_registration_is_checked_even_where_pilot_options_pass() {
     let rows = one(NATIVE_SECOND_UNLISTED);
     assert_eq!(
-        admissions(&rows),
-        [(0, Admission::Admitted), (1, Admission::OptionRuling)]
+        ruled(&rows),
+        [
+            (0, Admission::Admitted, None),
+            (1, Admission::Admitted, Some("unlisted"))
+        ]
     );
 }
 
@@ -215,8 +239,8 @@ fn listed_constructor_option_with_non_literal_value() {
 #[test]
 fn unlisted_registration_option() {
     assert_eq!(
-        admissions(&one(NATIVE_REG_UNLISTED)),
-        [(0, Admission::OptionRuling)]
+        ruled(&one(NATIVE_REG_UNLISTED)),
+        [(0, Admission::Admitted, Some("unlisted_option"))]
     );
 }
 
@@ -351,23 +375,26 @@ fn other_decorators_between_stack_are_inside_the_callback_span() {
 #[test]
 fn pilot_refuses_each_case() {
     // GATE certifies every option case (the copy's rows, frozen in the generated tests); prism
-    // rules each one natively, at the listing or at the site.
+    // refuses at the listing (constructor) or flags at the site (registration keyword).
+    let unsupported = Admission::UnsupportedRegistration;
     let cases = [
-        (GATE_ROUTE_CLASS_CUSTOM, Admission::UnsupportedRegistration),
+        (GATE_ROUTE_CLASS_CUSTOM, unsupported, None),
+        (GATE_REDIRECT_SLASHES_NON_BOOL, unsupported, None),
         (
-            GATE_REDIRECT_SLASHES_NON_BOOL,
-            Admission::UnsupportedRegistration,
+            GATE_ROUTE_CLASS_OVERRIDE_CUSTOM,
+            Admission::Admitted,
+            Some("route_class_override"),
         ),
-        (GATE_ROUTE_CLASS_OVERRIDE_CUSTOM, Admission::OptionRuling),
-        (GATE_UNKNOWN_REGISTRATION_KEYWORD, Admission::OptionRuling),
         (
-            GATE_UNKNOWN_CONSTRUCTOR_KEYWORD,
-            Admission::UnsupportedRegistration,
+            GATE_UNKNOWN_REGISTRATION_KEYWORD,
+            Admission::Admitted,
+            Some("bogus"),
         ),
-        (GATE_STATUS_CODE_OUT_OF_RANGE, Admission::Admitted),
+        (GATE_UNKNOWN_CONSTRUCTOR_KEYWORD, unsupported, None),
+        (GATE_STATUS_CODE_OUT_OF_RANGE, Admission::Admitted, None),
     ];
-    for (source, expected) in cases {
-        assert_eq!(admissions(&one(source)), [(0, expected)], "{source}");
+    for (source, expected, flag) in cases {
+        assert_eq!(ruled(&one(source)), [(0, expected, flag)], "{source}");
     }
 }
 
@@ -379,20 +406,21 @@ fn option_refused_by_pilot_is_credited_when_admitted() {
 
 #[test]
 fn same_site_not_admitted_is_a_miss() {
-    // `mystery=1`: GATE admitted it (the listing predicate alone), the native ruling refuses it.
+    // `mystery=1`: GATE admitted it (the listing predicate alone); prism admits it too and the
+    // native ruling flags it (R1).
     assert_eq!(
-        admissions(&one(GATE_MYSTERY)),
-        [(0, Admission::OptionRuling)]
+        ruled(&one(GATE_MYSTERY)),
+        [(0, Admission::Admitted, Some("mystery"))]
     );
 }
 
 #[test]
 fn gate_strict_keeps_the_pilot_option_refusals() {
-    // `docs_url="/{item:bogus}"`: no registration keyword at the site (the ruling refuses it), and
-    // an invalid docs path on the application (the listing refuses it at the site).
+    // `docs_url="/{item:bogus}"`: no registration keyword at the site (admitted, the ruling flags
+    // it), and an invalid docs path on the application (the listing refuses it at the site).
     assert_eq!(
-        admissions(&one(GATE_DOCS_URL_REGISTRATION)),
-        [(0, Admission::OptionRuling)]
+        ruled(&one(GATE_DOCS_URL_REGISTRATION)),
+        [(0, Admission::Admitted, Some("docs_url"))]
     );
     let constructor = one(GATE_DOCS_URL_CONSTRUCTOR);
     assert_eq!(
@@ -411,7 +439,7 @@ fn keep_option_refusals_needs_the_admission_switch() {
     // No switch in prism: the ruling is per site and needs no replay (it rules a site whose
     // receiver the replay never reaches, an `add_api_route` keyword included).
     let rows = one(CONTROL_METHODS_ON_VERB);
-    assert_eq!(admissions(&rows), [(0, Admission::OptionRuling)]);
+    assert_eq!(ruled(&rows), [(0, Admission::Admitted, Some("methods"))]);
 }
 
 #[test]

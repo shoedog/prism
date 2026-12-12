@@ -1,8 +1,8 @@
 use super::{index_fastapi, project, Disposition, OriginRecord, Provenance, COPY_LIMIT};
 use crate::ast::ParsedFile;
 use crate::framework_entries::routes::{
-    Diagnostic, EntryError, EntryKind, FailedRoot, Framework, IncompleteApplication, Mount,
-    Receiver, RootEvidence, RootSelector, Route, RouterId,
+    receivers::PythonBindings, Diagnostic, EntryError, EntryKind, FailedRoot, Framework,
+    IncompleteApplication, Mount, Receiver, RootEvidence, RootSelector, Route, RouterId,
 };
 use std::collections::BTreeMap;
 
@@ -25,8 +25,25 @@ pub(in crate::framework_entries::routes) fn list_fastapi<'a>(
         Some(_) => return entry.unwrap().resolve(&[]).map(|_| None),
     };
     let bindings = index_fastapi(files, unparsed, module_selector);
+    list_indexed(&bindings, entry, module_selector)
+}
+
+/// The listing with no entry selector over an index the caller built with
+/// `index_fastapi(files, unparsed, None)`, so another reader of the same index (the request-reads
+/// producer's option ruling) need not build it again.
+pub(in crate::framework_entries::routes) fn list_fastapi_indexed(
+    bindings: &PythonBindings<'_>,
+) -> Result<Option<FastApiListing>, EntryError> {
+    list_indexed(bindings, None, None)
+}
+
+fn list_indexed(
+    bindings: &PythonBindings<'_>,
+    entry: Option<&RootSelector>,
+    module_selector: Option<&EntryKind>,
+) -> Result<Option<FastApiListing>, EntryError> {
     // Each listing uses a single repository, so the origin's repository key is constant.
-    let projected = project("", &bindings, COPY_LIMIT);
+    let projected = project("", bindings, COPY_LIMIT);
     let selected = if let Some(entry) = entry {
         let roots: Vec<_> = projected
             .activation
