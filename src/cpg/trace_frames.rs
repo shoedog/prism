@@ -1,6 +1,7 @@
 //! The framed walk state and frame rule (lane 8 I-walk PR 5b and 5c). With return flow on,
 //! the framed walk is the default and is also selected by explicit
 //! `PRISM_TAINT_WALK_PROOFS_REAL=return_flow` (alone or with `return_input`).
+//! The diagnostic counters are printed only when REAL explicitly selects `return_flow`.
 //! Set REAL to `off` or the empty string to disable real rules and use the node-keyed walk.
 //! The unset default yields to compare mode or an active filed `return_flow` rule.
 //! A state is
@@ -456,33 +457,34 @@ impl WalkState for FramedState {
     ) -> bool {
         let projection = project(root, &run.visits);
         let fallback = projection.dropped > 0;
-        // A fallback root where the frame rule cut a return somewhere in the walk: the dropped
-        // nodes are counted as `frame_lost` (a root's other dropped claims, 5b's, are not).
-        let frame_lost = if fallback
-            && run.buffers.values().any(|buffer| {
-                buffer
-                    .cuts
-                    .iter()
-                    .any(|cut| cut.reason == LossReason::ReturnNotEnteredSite)
-            }) {
-            projection.dropped
-        } else {
-            0
-        };
-        // A diagnostic only: it has no bearing on the walk, including when stderr is closed.
-        let _ = writeln!(
-            std::io::stderr().lock(),
-            "taint-walk-frames dropped={}{}",
-            projection.dropped,
-            if fallback { " fallback=node-keyed" } else { "" }
-        );
-        let framed = run.descents.values().filter(|&&framed| framed).count();
-        let _ = writeln!(
-            std::io::stderr().lock(),
-            "taint-walk-frames-descents framed={framed} unframed={} frame_lost={}",
-            run.descents.len() - framed,
-            frame_lost
-        );
+        if CodePropertyGraph::walk_proof_frame_diagnostics() {
+            // Count frame losses when the root falls back and the frame rule cut a return.
+            let frame_lost = if fallback
+                && run.buffers.values().any(|buffer| {
+                    buffer
+                        .cuts
+                        .iter()
+                        .any(|cut| cut.reason == LossReason::ReturnNotEnteredSite)
+                }) {
+                projection.dropped
+            } else {
+                0
+            };
+            // A diagnostic only: it has no bearing on the walk, including when stderr is closed.
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "taint-walk-frames dropped={}{}",
+                projection.dropped,
+                if fallback { " fallback=node-keyed" } else { "" }
+            );
+            let framed = run.descents.values().filter(|&&framed| framed).count();
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "taint-walk-frames-descents framed={framed} unframed={} frame_lost={}",
+                run.descents.len() - framed,
+                frame_lost
+            );
+        }
         if fallback {
             // Nothing of this walk is published: the caller walks the root node-keyed.
             return true;

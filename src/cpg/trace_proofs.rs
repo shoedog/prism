@@ -3,9 +3,10 @@
 //! return rules), so the sink-level recall cost of each rule, alone and combined, can be read off
 //! the real trace-review sink lines.
 //!
-//! With return flow enabled, an unset `PRISM_TAINT_WALK_PROOFS_REAL` selects the framed walk,
-//! the same as bare `return_flow`. Explicit values take precedence. Set it to `off` or the
-//! empty string for the node-keyed walk with no real rules. `off` must stand alone.
+//! With return flow enabled, an unset `PRISM_TAINT_WALK_PROOFS_REAL` selects the framed walk.
+//! The framed-walk summary and diagnostic counters are printed only when this variable explicitly
+//! selects `return_flow`. Explicit values take precedence. Set it to `off` or the empty string for
+//! the node-keyed walk with no real rules. `off` must stand alone.
 //! With all switches off, walk output and the ledger match the old node-keyed default.
 //! The build provenance embedded in the CPG cache can differ between builds.
 //!
@@ -261,10 +262,16 @@ pub(super) struct WalkProofs {
 #[derive(Debug, Default)]
 pub(super) struct RealRules {
     pub(super) rules: BTreeSet<Rule>,
-    /// `return_flow`: the framed walk with the frame rule. It is no member of `rules`.
-    pub(super) frames: bool,
+    /// `return_flow` selects the framed walk separately from `rules`.
+    frames: Option<FrameSelection>,
     unknown: bool,
     fence: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum FrameSelection {
+    Default,
+    Explicit,
 }
 
 /// `<rules>[,fence][+unknown]` of `PRISM_TAINT_WALK_PROOFS_REAL`; every rule must be implemented,
@@ -328,7 +335,7 @@ fn parse_real(value: Option<&str>) -> Result<RealRules, String> {
     Ok(RealRules {
         unknown,
         rules,
-        frames,
+        frames: frames.then_some(FrameSelection::Explicit),
         fence,
     })
 }
@@ -379,16 +386,18 @@ impl WalkProofs {
         compare: bool,
     ) -> Result<Option<Self>, String> {
         let on = parse_switches(switches)?;
-        let real = real.or_else(|| {
-            (!compare && !on.contains(&Rule::ReturnFlow)).then_some(Rule::ReturnFlow.name())
-        });
-        let real = parse_real(real)?;
-        if real.frames && compare {
+        let use_default = real.is_none() && !compare && !on.contains(&Rule::ReturnFlow);
+        let mut real = parse_real(real)?;
+        if use_default {
+            real.frames = Some(FrameSelection::Default);
+        }
+        let frames = real.frames.is_some();
+        if frames && compare {
             return Err(format!(
                 "{COMPARE} with {REAL} naming `return_flow`: the framed walk has no compare mode; unset one of them"
             ));
         }
-        let framed = real.frames.then_some(Rule::ReturnFlow);
+        let framed = frames.then_some(Rule::ReturnFlow);
         let clash = on.intersection(&real.rules).next().copied();
         if let Some(rule) = clash.or(framed.filter(|rule| on.contains(rule))) {
             return Err(format!(
@@ -396,7 +405,7 @@ impl WalkProofs {
                 rule.name()
             ));
         }
-        if on.is_empty() && real.rules.is_empty() && !real.frames && !compare {
+        if on.is_empty() && real.rules.is_empty() && !frames && !compare {
             return Ok(None);
         }
         if on.is_empty() {
@@ -503,9 +512,10 @@ impl WalkProofs {
                 )
             })
             .collect();
-        if !self.real.rules.is_empty() || self.real.frames || self.compare {
+        let explicit_frames = self.real.frames == Some(FrameSelection::Explicit);
+        if !self.real.rules.is_empty() || explicit_frames || self.compare {
             let mut rules: Vec<_> = self.real.rules.iter().map(|rule| rule.name()).collect();
-            rules.extend(self.real.frames.then_some("return_flow"));
+            rules.extend(explicit_frames.then_some("return_flow"));
             lines.push_str(&format!(
                 "{SUMMARY}real={} unknown={} compare={}{}\n",
                 rules.join(","),
@@ -535,7 +545,7 @@ impl WalkProofs {
         if let Some(proofs) = &proofs {
             // A diagnostic only: it has no bearing on the walk.
             let mut stderr = std::io::stderr().lock();
-            if use_default && !proofs.real.frames {
+            if use_default && proofs.real.frames.is_none() {
                 let mut reasons = Vec::new();
                 if proofs.compare {
                     reasons.push(format!("{COMPARE}=1"));
@@ -731,7 +741,14 @@ impl CodePropertyGraph {
     /// Whether the walk uses the framed state: `return_flow` real with return flow on.
     pub(super) fn walk_proof_frames(mode: super::ReturnFlowMode) -> bool {
         mode == super::ReturnFlowMode::On
-            && with_proofs(|proofs| proofs.is_some_and(|proofs| proofs.real.frames))
+            && with_proofs(|proofs| proofs.is_some_and(|proofs| proofs.real.frames.is_some()))
+    }
+
+    /// Whether `return_flow` was explicitly selected and emits per-root diagnostics.
+    pub(super) fn walk_proof_frame_diagnostics() -> bool {
+        with_proofs(|proofs| {
+            proofs.is_some_and(|proofs| proofs.real.frames == Some(FrameSelection::Explicit))
+        })
     }
 
     /// Whether the depth-zero CFG test maps a `ReturnValue` target to its return line: only

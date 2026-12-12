@@ -623,12 +623,55 @@ fn observed_default(env: &[(&str, &str)]) -> (Vec<String>, String) {
     (walks, stderr)
 }
 
+fn is_frame_diagnostic(line: &str) -> bool {
+    line.starts_with("taint-walk-frames") || line.starts_with("taint-walk-proofs real=")
+}
+
 #[test]
-fn unset_real_selects_exactly_bare_return_flow() {
-    let explicit = observed_default(&[(REAL, SWITCH)]);
-    assert!(explicit.0[0].starts_with("W01 NotReached "));
-    assert!(explicit.1.contains("reason=return_not_entered_site"));
-    assert_eq!(observed_default(&[]), explicit);
+fn explicit_return_flow_keeps_the_diagnostic_lines() {
+    for (value, rules) in [
+        (SWITCH, "return_flow"),
+        ("return_flow,return_input", "return_input,return_flow"),
+        ("return_input,return_flow", "return_input,return_flow"),
+    ] {
+        let (_, stderr) = observed_default(&[(REAL, value)]);
+        let summary = format!("taint-walk-proofs real={rules} unknown=false compare=false");
+        let dropped = "taint-walk-frames dropped=0";
+        let descents = "taint-walk-frames-descents framed=1 unframed=0 frame_lost=0";
+        assert_eq!(
+            stderr
+                .lines()
+                .filter(|line| is_frame_diagnostic(line))
+                .collect::<Vec<_>>(),
+            [summary.as_str(), dropped, descents, dropped, descents],
+            "{value}: {stderr}"
+        );
+    }
+}
+
+fn assert_quiet_default_matches_explicit(env: &[(&str, &str)]) {
+    let mut explicit_env = env.to_vec();
+    explicit_env.push((REAL, SWITCH));
+    let (explicit_walks, explicit_stderr) = observed_default(&explicit_env);
+    let (walks, stderr) = observed_default(env);
+    assert!(walks[0].starts_with("W01 NotReached "));
+    assert!(stderr.contains("reason=return_not_entered_site"));
+    assert_eq!(walks, explicit_walks);
+    let diagnostics: Vec<_> = stderr
+        .lines()
+        .filter(|line| is_frame_diagnostic(line))
+        .collect();
+    assert!(diagnostics.is_empty(), "unset real emitted {diagnostics:?}");
+    let explicit_ledger = explicit_stderr
+        .split_inclusive('\n')
+        .filter(|line| !is_frame_diagnostic(line))
+        .collect::<String>();
+    assert_eq!(stderr, explicit_ledger);
+}
+
+#[test]
+fn unset_real_selects_quiet_return_flow() {
+    assert_quiet_default_matches_explicit(&[]);
 }
 
 #[test]
@@ -637,6 +680,7 @@ fn empty_real_keeps_the_unframed_output() {
     assert!(empty.0[0].starts_with("W01 Reached "));
     assert!(empty.1.contains("relation=ReturnFlow"));
     assert!(!empty.1.contains("reason=return_not_entered_site"));
+    assert!(!empty.1.lines().any(is_frame_diagnostic));
     assert_eq!(observed_default(&[(REAL, " , , ")]), empty);
 }
 
@@ -674,10 +718,13 @@ fn unset_real_composes_with_other_filed_rules_and_ignores_stray_files() {
     )
     .unwrap();
     let path = file.path().to_str().unwrap();
-    let explicit = observed_default(&[(FILE, path), (SWITCHES, "i"), (REAL, SWITCH)]);
-    assert_eq!(observed_default(&[(FILE, path), (SWITCHES, "i")]), explicit);
+    let filed = [(FILE, path), (SWITCHES, "i")];
+    assert_quiet_default_matches_explicit(&filed);
+    assert!(observed_default(&filed)
+        .1
+        .contains("taint-walk-proofs rule=i kept=0 dropped_relation_mismatch=0\n"));
 
-    let bare = observed_default(&[(REAL, SWITCH)]);
+    let bare = observed_default(&[]);
     assert_eq!(
         observed_default(&[
             (FILE, "/nonexistent/walk-proofs.json"),

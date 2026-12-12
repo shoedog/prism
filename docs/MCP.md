@@ -245,7 +245,7 @@ while `name_span` and `body_span` point to the inner grammar nodes. `body_span` 
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PRISM_TAINT_WALK_PROOFS_REAL` | Unset selects `return_flow` | The standalone server or shared daemon process environment decides at the first taint walk. `off` or an empty string selects the node-keyed walk with all real rules disabled. An unset value yields to compare mode or an active filed `return_flow` rule with one stderr line. |
+| `PRISM_TAINT_WALK_PROOFS_REAL` | Unset selects `return_flow` | The standalone server or shared daemon process environment decides at the first taint walk. The framed-walk summary and diagnostic counters are printed only when this variable explicitly selects `return_flow`. `off` or an empty string selects the node-keyed walk with all real rules disabled. An unset value yields to compare mode or an active filed `return_flow` rule with one stderr line. |
 | `PRISM_MCP_MALLOC_SPACE_EFFICIENT` | `1` on macOS | On macOS, when `MallocSpaceEfficient` is absent, this variable being unset, empty or `1` re-execs `prism-mcp` with `MallocSpaceEfficient=1` before subcommand dispatch or threads start. `0` opts out; any other value warns once and keeps the default allocator settings. A caller's `MallocSpaceEfficient` always wins, even when empty. No allocator policy change on other operating systems. |
 | `PRISM_MCP_INDEX_IDLE_SECS` | `600` | Tool-idle seconds before unloading; the next tool call reloads the index. `0` keeps it resident. `--index-idle-secs` overrides this value. Ignored in Eager/owner modes. |
 | `PRISM_MCP_MAX_RESULT_CHARS` | `80000` | Wire byte cap per tool result (floor `12000`). |

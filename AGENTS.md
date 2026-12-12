@@ -11,6 +11,8 @@ return into another call of the callee the walk entered. Set `PRISM_TAINT_WALK_P
 or set that variable to an empty value for the node-keyed walk with all real rules disabled.
 Explicit real rules take precedence. The unset default yields to compare mode or an active filed
 `return_flow` rule with one stderr line. Default diff review uses the legacy flat walk.
+The framed-walk summary and diagnostic counters are printed only when
+`PRISM_TAINT_WALK_PROOFS_REAL` explicitly selects `return_flow`.
 
 The walk cannot follow a value that leaves in a response and comes back in a later request
 (#1065). One of 226 examined removals was such a flow. The frame rule leaves uncertain or mixed

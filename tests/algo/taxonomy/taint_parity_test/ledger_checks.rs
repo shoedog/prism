@@ -31,6 +31,10 @@ fn ledger_raw(test: &str, id: &str, run: impl FnOnce(&Row, &Fixture)) -> Option<
         ])
         .env(CHILD, "1")
         .env("PRISM_TAINT_CROSSING_TRACE", "1")
+        .env_remove("PRISM_TAINT_WALK_PROOFS_REAL")
+        .env_remove("PRISM_TAINT_WALK_PROOFS")
+        .env_remove("PRISM_TAINT_WALK_PROOFS_FILE")
+        .env_remove("PRISM_TAINT_WALK_PROOFS_COMPARE")
         .output()
         .unwrap();
     let stdout = String::from_utf8(child.stdout).unwrap();
@@ -649,11 +653,7 @@ fn review_ledger_drops_site_slot_and_grades_but_keeps_reasons() {
     };
     let lines: Vec<_> = stderr
         .lines()
-        .filter(|line| {
-            line.starts_with("taint-crossing ")
-                || line.starts_with("taint-refusal ")
-                || line.starts_with("taint-return-input ")
-        })
+        .filter(|line| line.starts_with("taint-"))
         .collect();
     assert!(!lines.is_empty(), "{stderr}");
     assert!(
