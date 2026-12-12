@@ -1,0 +1,278 @@
+//! The shared inventory: every skip record kept, and module lookups that fail closed.
+use super::inventory::{Inventory, InventorySkip, ModuleLookup, Withheld};
+use crate::repo_loader::{load_ast_sources, SkipReason};
+use std::fs;
+use std::path::Path;
+
+fn write(root: &Path, path: &str, source: &[u8]) {
+    let path = root.join(path);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, source).unwrap();
+}
+
+fn skip(path: &str, reason: SkipReason, selected: bool) -> InventorySkip {
+    InventorySkip {
+        path: path.into(),
+        reason,
+        selected,
+    }
+}
+
+fn skipped(path: &str, reason: SkipReason) -> ModuleLookup {
+    ModuleLookup::Unavailable(Withheld::Skipped {
+        path: path.into(),
+        reason,
+    })
+}
+
+fn is_python(path: &str) -> bool {
+    path.ends_with(".py")
+}
+
+#[test]
+fn the_inventory_keeps_every_skip_record_and_the_old_entry_does_not_change() {
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    write(root, "pkg/mod.py", b"x = 1\n");
+    write(root, ".hidden/z.py", b"pass\n");
+    write(root, "node_modules/a.py", b"pass\n");
+    write(root, "build/b.py", b"pass\n");
+    write(root, "latin.py", b"x = '\xe9'\n");
+    write(root, "broken.py", b"x = $\n");
+    write(root, "README.md", b"# not a source\n");
+    let big = vec![b'#'; 2 * 1024 * 1024 + 1];
+    write(root, "big.py", &big);
+
+    let inventory = Inventory::load(root).unwrap();
+    assert_eq!(inventory.files().keys().collect::<Vec<_>>(), ["pkg/mod.py"]);
+    assert_eq!(
+        inventory.skipped(),
+        [
+            skip(".hidden/", SkipReason::Hidden, false),
+            skip("big.py", SkipReason::TooLarge { bytes: 2097153 }, true),
+            skip("broken.py", SkipReason::ParseFailed, true),
+            skip("build/", SkipReason::Ignored, false),
+            skip("latin.py", SkipReason::NotUtf8, true),
+            skip("node_modules/", SkipReason::Ignored, false),
+        ]
+    );
+
+    let (files, old) = load_ast_sources(root, &is_python, &[], |p| p.error_rate()).unwrap();
+    assert_eq!(files.keys().collect::<Vec<_>>(), ["pkg/mod.py"]);
+    let mut old: Vec<_> = old.into_iter().map(|s| s.path).collect();
+    old.sort();
+    assert_eq!(
+        old,
+        ["big.py", "broken.py", "latin.py"],
+        "no unselected record"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unselected_symlink_is_kept_and_withholds_the_module_it_could_be() {
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    write(root, "real/fastapi/__init__.py", b"pass\n");
+    std::os::unix::fs::symlink(root.join("real/fastapi"), root.join("fastapi")).unwrap();
+    let inventory = Inventory::load(root).unwrap();
+    assert!(inventory
+        .skipped()
+        .contains(&skip("fastapi", SkipReason::Symlink, false)));
+    assert_eq!(
+        inventory.resolve("fastapi.routing", 0, "app.py"),
+        skipped("fastapi", SkipReason::Symlink)
+    );
+    let (_, old) = load_ast_sources(root, &is_python, &[], |p| p.error_rate()).unwrap();
+    assert!(old.is_empty(), "load_ast_sources still drops it");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_fastapi_directory_withholds_instead_of_certifying_absence() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    write(root, "app.py", b"from fastapi import APIRouter\n");
+    write(root, "fastapi/__init__.py", b"pass\n");
+    let locked = root.join("fastapi");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    let refused = fs::read_dir(&locked).is_err();
+    let inventory = Inventory::load(root);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+    if !refused {
+        eprintln!("permission refusal requires a user subject to fixture mode bits");
+        return;
+    }
+    let inventory = inventory.unwrap();
+    assert!(inventory
+        .skipped()
+        .contains(&skip("fastapi/", SkipReason::Unreadable, false)));
+    let unavailable = skipped("fastapi/", SkipReason::Unreadable);
+    assert_eq!(inventory.resolve("fastapi", 0, "app.py"), unavailable);
+    assert_eq!(
+        inventory.resolve("fastapi.routing", 0, "app.py"),
+        unavailable
+    );
+    assert_eq!(
+        inventory.resolve("starlette", 0, "app.py"),
+        ModuleLookup::Absent
+    );
+}
+
+#[test]
+fn an_oversized_fastapi_module_is_unavailable_not_absent() {
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    write(root, "app.py", b"import fastapi\n");
+    write(root, "fastapi.py", &vec![b'#'; 2 * 1024 * 1024 + 1]);
+    write(root, "pkg/broken.py", b"x = $\n");
+    write(root, "pkg/latin.py", b"x = '\xe9'\n");
+    let inventory = Inventory::load(root).unwrap();
+    let too_large = SkipReason::TooLarge { bytes: 2097153 };
+    assert_eq!(
+        inventory.resolve("fastapi", 0, "app.py"),
+        skipped("fastapi.py", too_large)
+    );
+    assert_eq!(
+        inventory.resolve("broken", 1, "pkg/app.py"),
+        skipped("pkg/broken.py", SkipReason::ParseFailed)
+    );
+    assert_eq!(
+        inventory.resolve("pkg.latin", 0, "app.py"),
+        skipped("pkg/latin.py", SkipReason::NotUtf8)
+    );
+    assert_eq!(
+        inventory.resolve("pydantic", 0, "app.py"),
+        ModuleLookup::Absent
+    );
+}
+
+#[test]
+fn ignored_directories_withhold_and_hidden_directories_are_no_candidates() {
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    write(root, "vendor/lib/__init__.py", b"pass\n");
+    write(root, ".venv/fastapi/__init__.py", b"pass\n");
+    let inventory = Inventory::load(root).unwrap();
+    assert_eq!(
+        inventory.resolve("vendor.lib", 0, "app.py"),
+        skipped("vendor/", SkipReason::Ignored)
+    );
+    assert_eq!(
+        inventory.resolve("fastapi", 0, "app.py"),
+        ModuleLookup::Absent
+    );
+}
+
+#[test]
+fn sources_packages_namespaces_and_relative_levels_resolve_like_the_script() {
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    write(root, "pkg/__init__.py", b"pass\n");
+    write(root, "pkg/a.py", b"pass\n");
+    write(root, "pkg/sub/b.py", b"pass\n");
+    let inventory = Inventory::load(root).unwrap();
+    let source = |path: &str| ModuleLookup::Source(path.into());
+    assert_eq!(
+        inventory.resolve("pkg", 0, "main.py"),
+        source("pkg/__init__.py")
+    );
+    assert_eq!(inventory.resolve("pkg.a", 0, "main.py"), source("pkg/a.py"));
+    assert_eq!(
+        inventory.resolve("", 1, "pkg/a.py"),
+        source("pkg/__init__.py")
+    );
+    assert_eq!(
+        inventory.resolve("a", 1, "pkg/sub/b.py"),
+        ModuleLookup::Absent
+    );
+    assert_eq!(
+        inventory.resolve("a", 2, "pkg/sub/b.py"),
+        source("pkg/a.py")
+    );
+    assert_eq!(
+        inventory.resolve("x", 4, "pkg/sub/b.py"),
+        ModuleLookup::Absent
+    );
+    assert_eq!(inventory.resolve("", 0, "main.py"), ModuleLookup::Absent);
+    assert_eq!(
+        inventory.resolve("pkg.sub", 0, "main.py"),
+        ModuleLookup::Namespace("pkg/sub".into())
+    );
+}
+
+#[test]
+fn extension_modules_bare_files_and_two_candidates_withhold() {
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    write(root, "fastapi.cpython-312-darwin.so", b"\0");
+    write(root, "pkg/__init__.py", b"pass\n");
+    write(root, "pkg/__init__.cpython-312.pyc", b"\0");
+    write(root, "pydantic", b"not a module\n");
+    write(root, "m.py", b"pass\n");
+    write(root, "m/__init__.py", b"pass\n");
+    let inventory = Inventory::load(root).unwrap();
+    let non_source =
+        |path: &str| ModuleLookup::Unavailable(Withheld::NonSource { path: path.into() });
+    assert_eq!(
+        inventory.resolve("fastapi", 0, "app.py"),
+        non_source("fastapi.cpython-312-darwin.so")
+    );
+    assert_eq!(
+        inventory.resolve("pkg", 0, "app.py"),
+        non_source("pkg/__init__.cpython-312.pyc")
+    );
+    assert_eq!(
+        inventory.resolve("pydantic", 0, "app.py"),
+        non_source("pydantic")
+    );
+    assert_eq!(
+        inventory.resolve("m", 0, "app.py"),
+        ModuleLookup::Unavailable(Withheld::Ambiguous)
+    );
+}
+
+#[test]
+fn a_candidate_written_after_the_walk_is_not_inventoried() {
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    write(root, "app.py", b"pass\n");
+    let inventory = Inventory::load(root).unwrap();
+    assert_eq!(inventory.resolve("late", 0, "app.py"), ModuleLookup::Absent);
+    write(root, "late.py", b"pass\n");
+    assert!(inventory.on_disk("late.py"));
+    assert_eq!(
+        inventory.resolve("late", 0, "app.py"),
+        ModuleLookup::Unavailable(Withheld::NotInventoried {
+            path: "late.py".into()
+        })
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_directory_that_cannot_be_listed_withholds() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    write(root, "pkg/a.py", b"pass\n");
+    let inventory = Inventory::load(root).unwrap();
+    let locked = root.join("pkg");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    let refused = fs::read_dir(&locked).is_err();
+    let lookup = inventory.resolve("pkg.a", 0, "app.py");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+    if !refused {
+        eprintln!("permission refusal requires a user subject to fixture mode bits");
+        return;
+    }
+    assert_eq!(
+        lookup,
+        ModuleLookup::Unavailable(Withheld::Unlisted {
+            path: "pkg/a".into()
+        })
+    );
+}

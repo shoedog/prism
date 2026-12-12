@@ -30,6 +30,17 @@ pub(super) struct Selection<'a> {
     pub excluded_directories: &'a [&'a str],
 }
 
+/// A selected-source load that also keeps every skip record of the walk.
+pub struct SourceInventory {
+    pub files: BTreeMap<String, ParsedFile>,
+    /// Skip records whose path the selection includes (what `load_ast_sources` returns).
+    pub skipped: Vec<SkippedFile>,
+    /// Every other skip record of the walk: skipped directories (hidden, ignored, unreadable,
+    /// `dir/` paths), unreadable entries and unselected symlinks. Excluded directories are
+    /// still pruned without a record.
+    pub unselected: Vec<SkippedFile>,
+}
+
 /// Load selected parsed sources without building repository topology.
 /// `error_rate` can grade a normalized view while retaining the original
 /// bytes and parse in the returned files.
@@ -39,6 +50,17 @@ pub fn load_ast_sources(
     excluded_directories: &[&str],
     error_rate: impl Fn(&ParsedFile) -> f64 + Send,
 ) -> Result<(BTreeMap<String, ParsedFile>, Vec<SkippedFile>)> {
+    let inventory = load_source_inventory(root, includes, excluded_directories, error_rate)?;
+    Ok((inventory.files, inventory.skipped))
+}
+
+/// `load_ast_sources` that keeps the skip records outside the selection too.
+pub fn load_source_inventory(
+    root: &Path,
+    includes: &(dyn Fn(&str) -> bool + Sync),
+    excluded_directories: &[&str],
+    error_rate: impl Fn(&ParsedFile) -> f64 + Send,
+) -> Result<SourceInventory> {
     let (items, candidates, _) = collect_walk_items(
         root,
         Some(Selection {
@@ -50,10 +72,11 @@ pub fn load_ast_sources(
     crate::build_pool::install(move || {
         let mut files = BTreeMap::new();
         let mut skipped = Vec::new();
+        let mut unselected = Vec::new();
         for item in items {
             match item {
                 MergeItem::Skip(skip) if includes(&skip.path) => skipped.push(skip),
-                MergeItem::Skip(_) => {}
+                MergeItem::Skip(skip) => unselected.push(skip),
                 MergeItem::Candidate { rel } => {
                     let outcome = outcomes.next().expect("one parse outcome per source");
                     debug_assert_eq!(outcome.rel, rel);
@@ -70,6 +93,10 @@ pub fn load_ast_sources(
             }
         }
         debug_assert!(outcomes.next().is_none());
-        Ok((files, skipped))
+        Ok(SourceInventory {
+            files,
+            skipped,
+            unselected,
+        })
     })
 }

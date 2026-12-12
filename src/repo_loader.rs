@@ -74,7 +74,7 @@ struct ParseOutcome {
 
 mod source_files;
 mod walk;
-pub use source_files::load_ast_sources;
+pub use source_files::{load_ast_sources, load_source_inventory, SourceInventory};
 use walk::walk;
 
 pub fn load_repo(root: &Path) -> Result<LoadedRepo> {
