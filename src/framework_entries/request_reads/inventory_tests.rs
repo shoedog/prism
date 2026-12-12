@@ -193,11 +193,6 @@ fn sources_packages_namespaces_and_relative_levels_resolve_like_the_script() {
         source("pkg/a.py")
     );
     assert_eq!(
-        inventory.resolve("x", 4, "pkg/sub/b.py"),
-        ModuleLookup::Absent
-    );
-    assert_eq!(inventory.resolve("", 0, "main.py"), ModuleLookup::Absent);
-    assert_eq!(
         inventory.resolve("pkg.sub", 0, "main.py"),
         ModuleLookup::Namespace("pkg/sub".into())
     );
@@ -271,8 +266,73 @@ fn a_directory_that_cannot_be_listed_withholds() {
     }
     assert_eq!(
         lookup,
-        ModuleLookup::Unavailable(Withheld::Unlisted {
-            path: "pkg/a".into()
+        ModuleLookup::Unavailable(Withheld::Unlisted { path: "pkg".into() })
+    );
+}
+
+#[test]
+fn a_query_above_the_root_or_of_nothing_is_unresolvable_not_absent() {
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    write(root, "pkg/sub/b.py", b"pass\n");
+    let inventory = Inventory::load(root).unwrap();
+    let unresolvable = ModuleLookup::Unavailable(Withheld::Unresolvable);
+    assert_eq!(inventory.resolve("x", 4, "pkg/sub/b.py"), unresolvable);
+    assert_eq!(inventory.resolve("", 0, "main.py"), unresolvable);
+    assert_eq!(
+        inventory.resolve("x", 3, "pkg/sub/b.py"),
+        ModuleLookup::Absent
+    );
+}
+
+#[test]
+fn a_withheld_package_or_a_module_on_the_way_withholds_its_submodules() {
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    write(root, "big/__init__.py", &vec![b'#'; 2 * 1024 * 1024 + 1]);
+    write(root, "big/child.py", b"pass\n");
+    write(root, "two.py", b"pass\n");
+    write(root, "two/__init__.py", b"pass\n");
+    write(root, "two/child.py", b"pass\n");
+    write(root, "flat.py", b"pass\n");
+    write(root, "flat/child.py", b"pass\n");
+    write(root, "ok/__init__.py", b"pass\n");
+    write(root, "ok/inner/child.py", b"pass\n");
+    let inventory = Inventory::load(root).unwrap();
+    assert_eq!(
+        inventory.resolve("big.child", 0, "app.py"),
+        skipped("big/__init__.py", SkipReason::TooLarge { bytes: 2097153 })
+    );
+    assert_eq!(
+        inventory.resolve("two.child", 0, "app.py"),
+        ModuleLookup::Unavailable(Withheld::Ambiguous)
+    );
+    assert_eq!(
+        inventory.resolve("flat.child", 0, "app.py"),
+        ModuleLookup::Unavailable(Withheld::NotPackage {
+            path: "flat.py".into()
         })
     );
+    assert_eq!(
+        inventory.resolve("ok.inner.child", 0, "app.py"),
+        ModuleLookup::Source("ok/inner/child.py".into())
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_old_entry_asks_the_selector_once_about_an_unselected_symlink() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    write(root, "real/x.py", b"pass\n");
+    std::os::unix::fs::symlink(root.join("real"), root.join("link")).unwrap();
+    let asked = AtomicUsize::new(0);
+    // Refuses `link` the first time it is asked and accepts it afterwards.
+    let selector = |path: &str| path.ends_with(".py") || asked.fetch_add(1, Ordering::Relaxed) > 0;
+    let (files, skipped) = load_ast_sources(root, &selector, &[], |p| p.error_rate()).unwrap();
+    assert_eq!(files.keys().collect::<Vec<_>>(), ["real/x.py"]);
+    assert!(skipped.is_empty(), "the walk's refusal stands");
+    assert_eq!(asked.into_inner(), 1);
 }

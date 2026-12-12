@@ -1,6 +1,9 @@
 //! Python `ast` views of tree-sitter-python nodes, as the census reads them: identifiers are
 //! NFKC-normalized (Python's tokenizer normalizes them), parentheses are transparent (`ast` has no
 //! parenthesized node) and comments and line continuations are not children.
+//!
+//! Input contract: a census exists for sources tree-sitter-python accepts. The list of forms
+//! Python 3.13 rejects that the census refuses anyway (`rejects.rs`) is closed and not complete.
 use crate::ast::ParsedFile;
 use tree_sitter::Node;
 use unicode_normalization::UnicodeNormalization;
@@ -41,7 +44,7 @@ pub(super) fn ungroup(mut node: Node<'_>) -> Node<'_> {
     }
 }
 
-fn has_token(node: Node<'_>, token: &str) -> bool {
+pub(super) fn has_token(node: Node<'_>, token: &str) -> bool {
     let mut cursor = node.walk();
     let found = node
         .children(&mut cursor)
@@ -127,7 +130,8 @@ pub(super) fn is_store(node: Node<'_>) -> bool {
 /// The value of a `str` constant (`ast.Constant` whose value is a `str`).
 pub(super) enum StrConstant {
     Value(String),
-    /// A str constant whose value this reader does not decode (escape sequences).
+    /// A str constant whose value this reader does not decode (`\N{name}`, an escape that names
+    /// no Unicode scalar value).
     Unproven,
     NotStr,
 }
@@ -145,8 +149,14 @@ pub(super) fn str_constant(file: &ParsedFile, node: Node<'_>) -> StrConstant {
         let Some((raw, body)) = str_body(file, part) else {
             return StrConstant::NotStr;
         };
-        proven &= raw || !body.contains('\\');
-        value.push_str(&body.replace("\r\n", "\n").replace('\r', "\n"));
+        let body = body.replace("\r\n", "\n").replace('\r', "\n");
+        if raw {
+            value.push_str(&body);
+        } else if let Some(decoded) = unescape(&body) {
+            value.push_str(&decoded);
+        } else {
+            proven = false;
+        }
     }
     if proven {
         StrConstant::Value(value)
@@ -171,6 +181,66 @@ fn str_body<'a>(file: &'a ParsedFile, part: Node<'_>) -> Option<(bool, &'a str)>
     Some((prefix.contains('r'), body))
 }
 
+/// Python's escape sequences in a non-raw `str` literal body. `None` for `\N{name}` (no name
+/// database here) and for an escape that names no Unicode scalar value (a lone surrogate).
+fn unescape(body: &str) -> Option<String> {
+    let mut chars = body.chars().peekable();
+    let mut out = String::new();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        // A body never ends in a lone backslash (it would escape the quote).
+        let escaped = chars.next().unwrap_or('\\');
+        let simple = match escaped {
+            '\n' => Some(None),
+            '\\' | '\'' | '"' => Some(Some(escaped)),
+            'a' => Some(Some('\x07')),
+            'b' => Some(Some('\x08')),
+            'f' => Some(Some('\x0c')),
+            'n' => Some(Some('\n')),
+            'r' => Some(Some('\r')),
+            't' => Some(Some('\t')),
+            'v' => Some(Some('\x0b')),
+            _ => None,
+        };
+        if let Some(simple) = simple {
+            out.extend(simple);
+            continue;
+        }
+        let code = match escaped {
+            'x' | 'u' | 'U' => {
+                let length = match escaped {
+                    'x' => 2,
+                    'u' => 4,
+                    _ => 8,
+                };
+                let digits: String = chars.by_ref().take(length).collect();
+                u32::from_str_radix(&digits, 16)
+                    .ok()
+                    .filter(|_| digits.len() == length)?
+            }
+            '0'..='7' => {
+                let mut digits = escaped.to_string();
+                while digits.len() < 3 && chars.peek().is_some_and(|c| matches!(c, '0'..='7')) {
+                    digits.extend(chars.next());
+                }
+                u32::from_str_radix(&digits, 8).ok()?
+            }
+            'N' => return None,
+            // An unknown escape keeps its backslash.
+            other => {
+                out.push('\\');
+                out.push(other);
+                continue;
+            }
+        };
+        out.push(char::from_u32(code)?);
+    }
+    Some(out)
+}
+
 /// The name of `except E as name` / `except* E as name`.
 pub(super) fn except_alias(handler: Node<'_>) -> Option<Node<'_>> {
     let value = match handler.kind() {
@@ -178,30 +248,6 @@ pub(super) fn except_alias(handler: Node<'_>) -> Option<Node<'_>> {
         _ => children(handler).first().copied(),
     };
     value.and_then(as_target)
-}
-
-/// Forms tree-sitter-python accepts without an ERROR node that Python 3.13's parser rejects (the
-/// script's `SyntaxError`), as observed on the oracle corpus: an unparenthesized `except A, B:`
-/// (Python 2's `except E, e`, PEP 758 in 3.14), a block without a statement, and a statement
-/// that starts a line at another indentation than its block's (`unexpected indent`); and an
-/// `except E as a.b:` target that is not a name.
-pub(super) fn python_rejects(file: &ParsedFile, root: Node<'_>) -> bool {
-    let mut rejected = false;
-    preorder(root, |node| {
-        if !rejected {
-            rejected = match node.kind() {
-                "except_clause" | "except_group_clause" => {
-                    has_token(node, ",")
-                        || except_alias(node).is_some_and(|alias| alias.kind() != "identifier")
-                }
-                "block" => children(node).is_empty() || misindented(file, node, None),
-                "module" => misindented(file, node, Some(0)),
-                _ => false,
-            };
-        }
-        !rejected
-    });
-    rejected
 }
 
 /// A pre-order walk without recursion (deep expression trees); `visit` says whether to enter
@@ -213,29 +259,4 @@ pub(super) fn preorder<'tree>(root: Node<'tree>, mut visit: impl FnMut(Node<'tre
             stack.extend(children(node).into_iter().rev());
         }
     }
-}
-
-fn misindented(file: &ParsedFile, block: Node<'_>, expected: Option<usize>) -> bool {
-    let source = file.source.as_bytes();
-    let mut indent = expected;
-    for statement in children(block) {
-        let start = statement.start_byte();
-        let line_start = source[..start]
-            .iter()
-            .rposition(|&b| b == b'\n' || b == b'\r')
-            .map_or(0, |i| i + 1);
-        let prefix = &source[line_start..start];
-        let prefix = match line_start {
-            0 => prefix.strip_prefix("\u{feff}".as_bytes()).unwrap_or(prefix),
-            _ => prefix,
-        };
-        if !prefix.iter().all(|b| matches!(b, b' ' | b'\t' | b'\x0c')) {
-            continue;
-        }
-        match indent {
-            Some(column) if column != prefix.len() => return true,
-            _ => indent = Some(prefix.len()),
-        }
-    }
-    false
 }

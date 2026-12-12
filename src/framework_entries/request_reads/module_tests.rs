@@ -88,8 +88,369 @@ const EXCEPT_ATTRIBUTE: &str = "try:\n    pass\nexcept E as a.b:\n    pass\n";
 /// calls that write nothing, f-string, bytes, raw, triple-quoted and concatenated names.
 const CALL_FORMS: &str = "get()(x)\nsetattr(f(), 'x', 1)\nget().update(x)\nsetattr(s1, f'{x}', 1)\nsetattr(s2, '''tq''', 1)\nsetattr(s3, b'x', 1)\nsetattr(s4)\nsetattr(s5, r'a\\b', 1)\nfoo.__setattr__('x', 1)\nsetattr(s6, ('p' 'q'), 1)\nsetattr(s7, 'p' f'q', 1)\n";
 
+/// an unparenthesized trailing comma in an import.
+const FROM_TRAILING_COMMA: &str = "from m import a,\n";
+
+/// an unparenthesized trailing comma in an import.
+const IMPORT_TRAILING_COMMA: &str = "import b,\n";
+
+/// an unparenthesized trailing comma in an import.
+const IMPORT_COMMA_CONTROL: &str = "from m import (a,)\nimport b\n";
+
+/// Python 2 `print x`; `print >>f, x` is a valid tuple.
+const PRINT_STATEMENT: &str = "print x\n";
+
+/// Python 2 `print x`; `print >>f, x` is a valid tuple.
+const PRINT_CONTROL: &str = "print >>f, x\nprint -1\nprint(x)\n";
+
+/// Python 2 `exec` statement.
+const EXEC_STATEMENT: &str = "exec 'x = 1'\n";
+
+/// Python 2 `exec` statement.
+const EXEC_CONTROL: &str = "exec('x = 1')\n";
+
+/// Python 2 `<>`.
+const DIAMOND: &str = "a <> b\n";
+
+/// Python 2 `<>`.
+const DIAMOND_CONTROL: &str = "a != b\n";
+
+/// Python 2 long suffix and leading-zero decimals.
+const LONG_INTEGER: &str = "x = 10L\n";
+
+/// Python 2 long suffix and leading-zero decimals.
+const LEADING_ZERO: &str = "x = 012\n";
+
+/// Python 2 long suffix and leading-zero decimals.
+const LEADING_ZERO_UNDERSCORE: &str = "x = 0_7\n";
+
+/// Python 2 long suffix and leading-zero decimals.
+const INTEGER_CONTROL: &str = "x = 00\ny = 07.5\nz = 07j\nw = 0x1F\nv = 0_0\n";
+
+/// `ur` prefix and non-ASCII bytes.
+const UR_PREFIX: &str = "x = ur'a'\n";
+
+/// `ur` prefix and non-ASCII bytes.
+const BYTES_NON_ASCII: &str = "x = b'é'\n";
+
+/// `ur` prefix and non-ASCII bytes.
+const STRING_CONTROL: &str = "x = u'a'\ny = rb'a'\nz = Rb'a'\nw = b'\\xe9'\nv = 'é'\n";
+
+/// Python 2 tuple parameters.
+const TUPLE_PARAMETER: &str = "def f(a, (b, c)):\n    pass\n";
+
+/// Python 2 tuple parameters.
+const TUPLE_LAMBDA: &str = "g = lambda (a, b): a\n";
+
+/// Python 2 tuple parameters.
+const TUPLE_DEFAULT: &str = "def f((a, b)=(1, 2)):\n    pass\n";
+
+/// Python 2 tuple parameters.
+const TUPLE_CONTROL: &str = "def f(a, b=(1, 2)):\n    pass\ng = lambda a, b: a\n";
+
+/// Python 2 `raise E, msg`.
+const RAISE_COMMA: &str = "raise E, 'x'\n";
+
+/// Python 2 `raise E, msg`.
+const RAISE_CONTROL: &str = "raise (E, 'x')\n";
+
+/// `async` and `await` as names.
+const ASYNC_NAME: &str = "async = 1\n";
+
+/// `async` and `await` as names.
+const AWAIT_NAME: &str = "await = 1\n";
+
+/// `async` and `await` as names.
+const ASYNC_CONTROL: &str = "async def f():\n    await g()\n";
+
+/// positional after keyword, `*` after `**`.
+const POSITIONAL_AFTER_KEYWORD: &str = "f(a=1, b)\n";
+
+/// positional after keyword, `*` after `**`.
+const STAR_AFTER_DOUBLE_STAR: &str = "f(**k, *c)\n";
+
+/// positional after keyword, `*` after `**`.
+const ARGUMENT_CONTROL: &str = "f(*a, b=1, *c, **d)\n";
+
+/// a non-default parameter after a default one.
+const DEFAULT_ORDER: &str = "def f(a=1, b):\n    pass\n";
+
+/// a non-default parameter after a default one.
+const DEFAULT_ORDER_SLASH: &str = "def f(a=1, /, b):\n    pass\n";
+
+/// a non-default parameter after a default one.
+const DEFAULT_CONTROL: &str =
+    "def f(a, b=1, *args, c, d=2, **kw):\n    pass\ndef g(*args: int, a):\n    pass\n";
+
+/// a bare `*` with no keyword-only parameter.
+const BARE_STAR: &str = "def f(*):\n    pass\n";
+
+/// a bare `*` with no keyword-only parameter.
+const BARE_STAR_KWARGS: &str = "def f(a, *, **kw):\n    pass\n";
+
+/// a bare `*` with no keyword-only parameter.
+const STAR_CONTROL: &str = "def f(a, /, b=1, *, c):\n    pass\ng = lambda *, k: k\n";
+
+/// `del` of something that is not a target.
+const DEL_CALL: &str = "del f()\n";
+
+/// `del` of something that is not a target.
+const DEL_CONTROL: &str = "del (a), b.c, d[0], [e, (f2)]\ndel ()\n";
+
+/// a form feed resets the indentation column, as in Python's tokenizer.
+const FORM_FEED: &str = "import os\nx = 1\ndef f():\n    return 1\n";
+
+/// escape sequences in a `setattr` name are decoded.
+const ESCAPED_SETATTR: &str = "setattr(s, 'a\\x41', 1)\nsetattr(t, '\\u0062', 1)\nsetattr(u, '\\101', 1)\nsetattr(v, 'p\\q', 1)\nsetattr(w, 'a\\\nb', 1)\nsetattr(x, 'k\\\\\\'\\\"\\a\\b\\f\\n\\r\\t\\v', 1)\nsetattr(y, '\\U00000041', 1)\n";
+
 /// one-line blocks, `;`, parenthesized except tuples and comment indentation are valid.
 const VALID_LAYOUT: &str = "if c: pass\nx = 1; y = 2\nclass A:\n    def f(self):\n        try:\n            pass\n        except (A, B) as e:\n            pass\n    # comment\n  # odd comment\n    z = 3\n";
+
+#[test]
+fn census_rejects_import_trailing_comma_like_the_script() {
+    let from_trailing_comma: &[&str] = &[
+        r##"{"file":"from_trailing_comma.py","kind":"census_module","poison":[],"star":false,"syntax_error":true,"writes":[]}"##,
+    ];
+    assert_rows(
+        "from_trailing_comma.py",
+        FROM_TRAILING_COMMA,
+        from_trailing_comma,
+    );
+    let import_trailing_comma: &[&str] = &[
+        r##"{"file":"import_trailing_comma.py","kind":"census_module","poison":[],"star":false,"syntax_error":true,"writes":[]}"##,
+    ];
+    assert_rows(
+        "import_trailing_comma.py",
+        IMPORT_TRAILING_COMMA,
+        import_trailing_comma,
+    );
+    let import_comma_control: &[&str] = &[
+        r##"{"file":"import_comma_control.py","kind":"census_module","poison":[],"star":false,"syntax_error":false,"writes":[]}"##,
+        r##"{"binding":0,"bindings":[{"asname":null,"assigned":null,"byte":0,"column":0,"import_name":"a","level":0,"line":1,"module":"m","statement":"from"}],"file":"import_comma_control.py","kind":"census_name","name":"a","single_def":null,"single_import":["from",0]}"##,
+        r##"{"binding":19,"bindings":[{"asname":null,"assigned":null,"byte":19,"column":0,"import_name":"b","level":null,"line":2,"module":null,"statement":"import"}],"file":"import_comma_control.py","kind":"census_name","name":"b","single_def":null,"single_import":["mod",19]}"##,
+    ];
+    assert_rows(
+        "import_comma_control.py",
+        IMPORT_COMMA_CONTROL,
+        import_comma_control,
+    );
+}
+
+#[test]
+fn census_rejects_print_statement_like_the_script() {
+    let print_statement: &[&str] = &[
+        r##"{"file":"print_statement.py","kind":"census_module","poison":[],"star":false,"syntax_error":true,"writes":[]}"##,
+    ];
+    assert_rows("print_statement.py", PRINT_STATEMENT, print_statement);
+    let print_control: &[&str] = &[
+        r##"{"file":"print_control.py","kind":"census_module","poison":[],"star":false,"syntax_error":false,"writes":[]}"##,
+    ];
+    assert_rows("print_control.py", PRINT_CONTROL, print_control);
+}
+
+#[test]
+fn census_rejects_exec_statement_like_the_script() {
+    let exec_statement: &[&str] = &[
+        r##"{"file":"exec_statement.py","kind":"census_module","poison":[],"star":false,"syntax_error":true,"writes":[]}"##,
+    ];
+    assert_rows("exec_statement.py", EXEC_STATEMENT, exec_statement);
+    let exec_control: &[&str] = &[
+        r##"{"file":"exec_control.py","kind":"census_module","poison":[],"star":false,"syntax_error":false,"writes":[]}"##,
+    ];
+    assert_rows("exec_control.py", EXEC_CONTROL, exec_control);
+}
+
+#[test]
+fn census_rejects_diamond_like_the_script() {
+    let diamond: &[&str] = &[
+        r##"{"file":"diamond.py","kind":"census_module","poison":[],"star":false,"syntax_error":true,"writes":[]}"##,
+    ];
+    assert_rows("diamond.py", DIAMOND, diamond);
+    let diamond_control: &[&str] = &[
+        r##"{"file":"diamond_control.py","kind":"census_module","poison":[],"star":false,"syntax_error":false,"writes":[]}"##,
+    ];
+    assert_rows("diamond_control.py", DIAMOND_CONTROL, diamond_control);
+}
+
+#[test]
+fn census_rejects_integer_literals_like_the_script() {
+    let long_integer: &[&str] = &[
+        r##"{"file":"long_integer.py","kind":"census_module","poison":[],"star":false,"syntax_error":true,"writes":[]}"##,
+    ];
+    assert_rows("long_integer.py", LONG_INTEGER, long_integer);
+    let leading_zero: &[&str] = &[
+        r##"{"file":"leading_zero.py","kind":"census_module","poison":[],"star":false,"syntax_error":true,"writes":[]}"##,
+    ];
+    assert_rows("leading_zero.py", LEADING_ZERO, leading_zero);
+    let leading_zero_underscore: &[&str] = &[
+        r##"{"file":"leading_zero_underscore.py","kind":"census_module","poison":[],"star":false,"syntax_error":true,"writes":[]}"##,
+    ];
+    assert_rows(
+        "leading_zero_underscore.py",
+        LEADING_ZERO_UNDERSCORE,
+        leading_zero_underscore,
+    );
+    let integer_control: &[&str] = &[
+        r##"{"file":"integer_control.py","kind":"census_module","poison":[],"star":false,"syntax_error":false,"writes":[]}"##,
+        r##"{"binding":33,"bindings":[{"asname":null,"assigned":null,"byte":33,"column":0,"import_name":null,"level":null,"line":5,"module":null,"statement":"other"}],"file":"integer_control.py","kind":"census_name","name":"v","single_def":null,"single_import":null}"##,
+        r##"{"binding":24,"bindings":[{"asname":null,"assigned":null,"byte":24,"column":0,"import_name":null,"level":null,"line":4,"module":null,"statement":"other"}],"file":"integer_control.py","kind":"census_name","name":"w","single_def":null,"single_import":null}"##,
+        r##"{"binding":0,"bindings":[{"asname":null,"assigned":null,"byte":0,"column":0,"import_name":null,"level":null,"line":1,"module":null,"statement":"other"}],"file":"integer_control.py","kind":"census_name","name":"x","single_def":null,"single_import":null}"##,
+        r##"{"binding":7,"bindings":[{"asname":null,"assigned":null,"byte":7,"column":0,"import_name":null,"level":null,"line":2,"module":null,"statement":"other"}],"file":"integer_control.py","kind":"census_name","name":"y","single_def":null,"single_import":null}"##,
+        r##"{"binding":16,"bindings":[{"asname":null,"assigned":null,"byte":16,"column":0,"import_name":null,"level":null,"line":3,"module":null,"statement":"other"}],"file":"integer_control.py","kind":"census_name","name":"z","single_def":null,"single_import":null}"##,
+    ];
+    assert_rows("integer_control.py", INTEGER_CONTROL, integer_control);
+}
+
+#[test]
+fn census_rejects_string_prefixes_like_the_script() {
+    let ur_prefix: &[&str] = &[
+        r##"{"file":"ur_prefix.py","kind":"census_module","poison":[],"star":false,"syntax_error":true,"writes":[]}"##,
+    ];
+    assert_rows("ur_prefix.py", UR_PREFIX, ur_prefix);
+    let bytes_non_ascii: &[&str] = &[
+        r##"{"file":"bytes_non_ascii.py","kind":"census_module","poison":[],"star":false,"syntax_error":true,"writes":[]}"##,
+    ];
+    assert_rows("bytes_non_ascii.py", BYTES_NON_ASCII, bytes_non_ascii);
+    let string_control: &[&str] = &[
+        r##"{"file":"string_control.py","kind":"census_module","poison":[],"star":false,"syntax_error":false,"writes":[]}"##,
+        r##"{"binding":41,"bindings":[{"asname":null,"assigned":null,"byte":41,"column":0,"import_name":null,"level":null,"line":5,"module":null,"statement":"other"}],"file":"string_control.py","kind":"census_name","name":"v","single_def":null,"single_import":null}"##,
+        r##"{"binding":29,"bindings":[{"asname":null,"assigned":null,"byte":29,"column":0,"import_name":null,"level":null,"line":4,"module":null,"statement":"other"}],"file":"string_control.py","kind":"census_name","name":"w","single_def":null,"single_import":null}"##,
+        r##"{"binding":0,"bindings":[{"asname":null,"assigned":null,"byte":0,"column":0,"import_name":null,"level":null,"line":1,"module":null,"statement":"other"}],"file":"string_control.py","kind":"census_name","name":"x","single_def":null,"single_import":null}"##,
+        r##"{"binding":9,"bindings":[{"asname":null,"assigned":null,"byte":9,"column":0,"import_name":null,"level":null,"line":2,"module":null,"statement":"other"}],"file":"string_control.py","kind":"census_name","name":"y","single_def":null,"single_import":null}"##,
+        r##"{"binding":19,"bindings":[{"asname":null,"assigned":null,"byte":19,"column":0,"import_name":null,"level":null,"line":3,"module":null,"statement":"other"}],"file":"string_control.py","kind":"census_name","name":"z","single_def":null,"single_import":null}"##,
+    ];
+    assert_rows("string_control.py", STRING_CONTROL, string_control);
+}
+
+#[test]
+fn census_rejects_tuple_parameters_like_the_script() {
+    let tuple_parameter: &[&str] = &[
+        r##"{"file":"tuple_parameter.py","kind":"census_module","poison":[],"star":false,"syntax_error":true,"writes":[]}"##,
+    ];
+    assert_rows("tuple_parameter.py", TUPLE_PARAMETER, tuple_parameter);
+    let tuple_lambda: &[&str] = &[
+        r##"{"file":"tuple_lambda.py","kind":"census_module","poison":[],"star":false,"syntax_error":true,"writes":[]}"##,
+    ];
+    assert_rows("tuple_lambda.py", TUPLE_LAMBDA, tuple_lambda);
+    let tuple_default: &[&str] = &[
+        r##"{"file":"tuple_default.py","kind":"census_module","poison":[],"star":false,"syntax_error":true,"writes":[]}"##,
+    ];
+    assert_rows("tuple_default.py", TUPLE_DEFAULT, tuple_default);
+    let tuple_control: &[&str] = &[
+        r##"{"file":"tuple_control.py","kind":"census_module","poison":[],"star":false,"syntax_error":false,"writes":[]}"##,
+        r##"{"binding":0,"bindings":[{"asname":null,"assigned":null,"byte":0,"column":0,"import_name":null,"level":null,"line":1,"module":null,"statement":"def"}],"file":"tuple_control.py","kind":"census_name","name":"f","single_def":null,"single_import":null}"##,
+        r##"{"binding":29,"bindings":[{"asname":null,"assigned":null,"byte":29,"column":0,"import_name":null,"level":null,"line":3,"module":null,"statement":"other"}],"file":"tuple_control.py","kind":"census_name","name":"g","single_def":null,"single_import":null}"##,
+    ];
+    assert_rows("tuple_control.py", TUPLE_CONTROL, tuple_control);
+}
+
+#[test]
+fn census_rejects_raise_comma_like_the_script() {
+    let raise_comma: &[&str] = &[
+        r##"{"file":"raise_comma.py","kind":"census_module","poison":[],"star":false,"syntax_error":true,"writes":[]}"##,
+    ];
+    assert_rows("raise_comma.py", RAISE_COMMA, raise_comma);
+    let raise_control: &[&str] = &[
+        r##"{"file":"raise_control.py","kind":"census_module","poison":[],"star":false,"syntax_error":false,"writes":[]}"##,
+    ];
+    assert_rows("raise_control.py", RAISE_CONTROL, raise_control);
+}
+
+#[test]
+fn census_rejects_async_names_like_the_script() {
+    let async_name: &[&str] = &[
+        r##"{"file":"async_name.py","kind":"census_module","poison":[],"star":false,"syntax_error":true,"writes":[]}"##,
+    ];
+    assert_rows("async_name.py", ASYNC_NAME, async_name);
+    let await_name: &[&str] = &[
+        r##"{"file":"await_name.py","kind":"census_module","poison":[],"star":false,"syntax_error":true,"writes":[]}"##,
+    ];
+    assert_rows("await_name.py", AWAIT_NAME, await_name);
+    let async_control: &[&str] = &[
+        r##"{"file":"async_control.py","kind":"census_module","poison":[],"star":false,"syntax_error":false,"writes":[]}"##,
+        r##"{"binding":0,"bindings":[{"asname":null,"assigned":null,"byte":0,"column":0,"import_name":null,"level":null,"line":1,"module":null,"statement":"def"}],"file":"async_control.py","kind":"census_name","name":"f","single_def":null,"single_import":null}"##,
+    ];
+    assert_rows("async_control.py", ASYNC_CONTROL, async_control);
+}
+
+#[test]
+fn census_rejects_argument_order_like_the_script() {
+    let positional_after_keyword: &[&str] = &[
+        r##"{"file":"positional_after_keyword.py","kind":"census_module","poison":[],"star":false,"syntax_error":true,"writes":[]}"##,
+    ];
+    assert_rows(
+        "positional_after_keyword.py",
+        POSITIONAL_AFTER_KEYWORD,
+        positional_after_keyword,
+    );
+    let star_after_double_star: &[&str] = &[
+        r##"{"file":"star_after_double_star.py","kind":"census_module","poison":[],"star":false,"syntax_error":true,"writes":[]}"##,
+    ];
+    assert_rows(
+        "star_after_double_star.py",
+        STAR_AFTER_DOUBLE_STAR,
+        star_after_double_star,
+    );
+    let argument_control: &[&str] = &[
+        r##"{"file":"argument_control.py","kind":"census_module","poison":[],"star":false,"syntax_error":false,"writes":[]}"##,
+    ];
+    assert_rows("argument_control.py", ARGUMENT_CONTROL, argument_control);
+}
+
+#[test]
+fn census_rejects_default_order_like_the_script() {
+    let default_order: &[&str] = &[
+        r##"{"file":"default_order.py","kind":"census_module","poison":[],"star":false,"syntax_error":true,"writes":[]}"##,
+    ];
+    assert_rows("default_order.py", DEFAULT_ORDER, default_order);
+    let default_order_slash: &[&str] = &[
+        r##"{"file":"default_order_slash.py","kind":"census_module","poison":[],"star":false,"syntax_error":true,"writes":[]}"##,
+    ];
+    assert_rows(
+        "default_order_slash.py",
+        DEFAULT_ORDER_SLASH,
+        default_order_slash,
+    );
+    let default_control: &[&str] = &[
+        r##"{"file":"default_control.py","kind":"census_module","poison":[],"star":false,"syntax_error":false,"writes":[]}"##,
+        r##"{"binding":0,"bindings":[{"asname":null,"assigned":null,"byte":0,"column":0,"import_name":null,"level":null,"line":1,"module":null,"statement":"def"}],"file":"default_control.py","kind":"census_name","name":"f","single_def":null,"single_import":null}"##,
+        r##"{"binding":45,"bindings":[{"asname":null,"assigned":null,"byte":45,"column":0,"import_name":null,"level":null,"line":3,"module":null,"statement":"def"}],"file":"default_control.py","kind":"census_name","name":"g","single_def":null,"single_import":null}"##,
+    ];
+    assert_rows("default_control.py", DEFAULT_CONTROL, default_control);
+}
+
+#[test]
+fn census_rejects_bare_star_like_the_script() {
+    let bare_star: &[&str] = &[
+        r##"{"file":"bare_star.py","kind":"census_module","poison":[],"star":false,"syntax_error":true,"writes":[]}"##,
+    ];
+    assert_rows("bare_star.py", BARE_STAR, bare_star);
+    let bare_star_kwargs: &[&str] = &[
+        r##"{"file":"bare_star_kwargs.py","kind":"census_module","poison":[],"star":false,"syntax_error":true,"writes":[]}"##,
+    ];
+    assert_rows("bare_star_kwargs.py", BARE_STAR_KWARGS, bare_star_kwargs);
+    let star_control: &[&str] = &[
+        r##"{"file":"star_control.py","kind":"census_module","poison":[],"star":false,"syntax_error":false,"writes":[]}"##,
+        r##"{"binding":0,"bindings":[{"asname":null,"assigned":null,"byte":0,"column":0,"import_name":null,"level":null,"line":1,"module":null,"statement":"def"}],"file":"star_control.py","kind":"census_name","name":"f","single_def":null,"single_import":null}"##,
+        r##"{"binding":33,"bindings":[{"asname":null,"assigned":null,"byte":33,"column":0,"import_name":null,"level":null,"line":3,"module":null,"statement":"other"}],"file":"star_control.py","kind":"census_name","name":"g","single_def":null,"single_import":null}"##,
+    ];
+    assert_rows("star_control.py", STAR_CONTROL, star_control);
+}
+
+#[test]
+fn census_rejects_del_targets_like_the_script() {
+    let del_call: &[&str] = &[
+        r##"{"file":"del_call.py","kind":"census_module","poison":[],"star":false,"syntax_error":true,"writes":[]}"##,
+    ];
+    assert_rows("del_call.py", DEL_CALL, del_call);
+    let del_control: &[&str] = &[
+        r##"{"file":"del_control.py","kind":"census_module","poison":["a","e","f2"],"star":false,"syntax_error":false,"writes":["b.c","d"]}"##,
+        r##"{"binding":null,"bindings":[],"file":"del_control.py","kind":"census_name","name":"a","single_def":null,"single_import":null}"##,
+        r##"{"binding":null,"bindings":[],"file":"del_control.py","kind":"census_name","name":"e","single_def":null,"single_import":null}"##,
+        r##"{"binding":null,"bindings":[],"file":"del_control.py","kind":"census_name","name":"f2","single_def":null,"single_import":null}"##,
+    ];
+    assert_rows("del_control.py", DEL_CONTROL, del_control);
+}
 
 #[test]
 fn census_imports_rows_equal_the_script() {
@@ -438,6 +799,32 @@ fn census_call_forms_queries_equal_the_script() {
 }
 
 #[test]
+fn census_form_feed_rows_equal_the_script() {
+    let expected: &[&str] = &[
+        r##"{"file":"form_feed.py","kind":"census_module","poison":[],"star":false,"syntax_error":false,"writes":[]}"##,
+        r##"{"binding":17,"bindings":[{"asname":null,"assigned":null,"byte":17,"column":0,"import_name":null,"level":null,"line":3,"module":null,"statement":"def"}],"file":"form_feed.py","kind":"census_name","name":"f","single_def":null,"single_import":null}"##,
+        r##"{"binding":1,"bindings":[{"asname":null,"assigned":null,"byte":1,"column":1,"import_name":"os","level":null,"line":1,"module":null,"statement":"import"}],"file":"form_feed.py","kind":"census_name","name":"os","single_def":null,"single_import":["mod",1]}"##,
+        r##"{"binding":11,"bindings":[{"asname":null,"assigned":null,"byte":11,"column":0,"import_name":null,"level":null,"line":2,"module":null,"statement":"other"}],"file":"form_feed.py","kind":"census_name","name":"x","single_def":null,"single_import":null}"##,
+    ];
+    assert_rows("form_feed.py", FORM_FEED, expected);
+}
+
+#[test]
+fn census_escaped_setattr_rows_equal_the_script() {
+    let expected: &[&str] = &[
+        r##"{"file":"escaped_setattr.py","kind":"census_module","poison":[],"star":false,"syntax_error":false,"writes":["s.aA","t.b","u.A","v.p\\q","w.ab","x.k\\'\"\u0007\b\f\n\r\t\u000b","y.A"]}"##,
+    ];
+    assert_rows("escaped_setattr.py", ESCAPED_SETATTR, expected);
+}
+
+#[test]
+fn census_escaped_setattr_queries_equal_the_script() {
+    let census = census(ESCAPED_SETATTR);
+    assert!(!census.changed("s.other", None, false));
+    assert!(census.changed("s.aA", None, false));
+}
+
+#[test]
 fn census_valid_layout_rows_equal_the_script() {
     let expected: &[&str] = &[
         r##"{"file":"valid_layout.py","kind":"census_module","poison":[],"star":false,"syntax_error":false,"writes":[]}"##,
@@ -499,13 +886,10 @@ fn a_lone_carriage_return_is_a_parse_error_node_so_no_census() {
 }
 
 #[test]
-fn an_escaped_setattr_name_writes_the_receiver_itself() {
-    // Declared deviation, stricter than the script: the script records `s.aA` for this name; the
-    // census does not decode escape sequences, so it records a write of `s` itself.
-    let module = census("setattr(s, 'a\\x41', 1)\nsetattr(t, r'a\\x41', 1)\n");
-    assert_eq!(
-        module.writes().iter().collect::<Vec<_>>(),
-        ["s", "t.a\\x41"]
-    );
+fn a_named_unicode_escape_in_a_setattr_name_writes_the_receiver_itself() {
+    // Declared deviation, stricter than the script: the script records `s.a` for this name; the
+    // census has no Unicode name database, so it records a write of `s` itself.
+    let module = census("setattr(s, '\\N{LATIN SMALL LETTER A}', 1)\nsetattr(t, 'a\\x41', 1)\n");
+    assert_eq!(module.writes().iter().collect::<Vec<_>>(), ["s", "t.aA"]);
     assert!(module.changed("s.other", None, false));
 }

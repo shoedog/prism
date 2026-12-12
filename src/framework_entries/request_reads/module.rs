@@ -5,11 +5,12 @@
 //!
 //! Positions are byte offsets of the binding statement as Python's `ast` places it (a decorated
 //! definition starts at its `def`/`class`, not at its first decorator). A file whose tree holds an
-//! ERROR or MISSING node, or a form Python 3.13 rejects (`syntax::python_rejects`), has no census
+//! ERROR or MISSING node, or a form Python 3.13 rejects (`rejects::python_rejects`), has no census
 //! (the script's `SyntaxError`).
+use super::rejects::python_rejects;
 use super::syntax::{
     as_target, bind_names, children, dotted, except_alias, field, identifier, is_store, preorder,
-    python_rejects, str_constant, ungroup, StrConstant,
+    str_constant, ungroup, StrConstant,
 };
 use crate::ast::ParsedFile;
 use std::collections::{BTreeMap, BTreeSet};

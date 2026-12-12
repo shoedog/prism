@@ -1,7 +1,9 @@
 //! The shared inventory of the handler-parameter rule (lane 6 port, S1a): every Python file of
 //! the repository parsed once, every skip record of the walk kept (selected or not), and path
 //! existence on disk. Module lookups fail closed: a path the walk skipped that could supply the
-//! module withholds the answer, so a skipped module is unavailable, never absent.
+//! module withholds the answer, so a skipped module is unavailable, never absent. A loaded source
+//! whose census is `None` (a parse error node or a form Python rejects) is likewise unavailable to
+//! a proof, not absent: it exists and its bindings are unknown.
 use crate::ast::ParsedFile;
 use crate::languages::Language;
 use crate::repo_loader::{load_source_inventory, SkipReason, SkippedFile};
@@ -44,6 +46,12 @@ pub enum Withheld {
     NonSource { path: String },
     /// Both `D/N.py` and `D/N/__init__.py` are loaded.
     Ambiguous,
+    /// A package on the way to the module is a module file (`a.py` for `a.b`), so the import
+    /// cannot be answered from the inventory.
+    NotPackage { path: String },
+    /// The query names no module of the repository: a relative import above the root, or an
+    /// absolute import of nothing. Not a proof of absence.
+    Unresolvable,
     /// A candidate is on disk but neither loaded nor skipped.
     NotInventoried { path: String },
     /// A directory that could hold a shadow could not be listed.
@@ -89,7 +97,8 @@ impl Inventory {
     }
 
     /// The script's `SourceInventory(module, level, importing)` with the withholding rule:
-    /// `importing` is the repository path of the importing file.
+    /// `importing` is the repository path of the importing file. Every package on the way is
+    /// looked up too, and a withheld package withholds the module.
     pub fn resolve(&self, module: &str, level: usize, importing: &str) -> ModuleLookup {
         let mut parts: Vec<&str> = if module.is_empty() {
             Vec::new()
@@ -100,19 +109,29 @@ impl Inventory {
             let mut base: Vec<&str> = importing.split('/').collect();
             base.pop();
             if level - 1 > base.len() {
-                return ModuleLookup::Absent;
+                return ModuleLookup::Unavailable(Withheld::Unresolvable);
             }
             base.truncate(base.len() - (level - 1));
             base.extend(parts);
             parts = base;
         } else if parts.is_empty() {
-            return ModuleLookup::Absent;
+            return ModuleLookup::Unavailable(Withheld::Unresolvable);
+        }
+        for hop in 1..parts.len() {
+            match self.lookup(&parts[..hop].join("/"), true) {
+                ModuleLookup::Unavailable(withheld) => return ModuleLookup::Unavailable(withheld),
+                ModuleLookup::Source(path) if !path.ends_with("__init__.py") => {
+                    return ModuleLookup::Unavailable(Withheld::NotPackage { path })
+                }
+                _ => {}
+            }
         }
         self.lookup(&parts.join("/"), !module.is_empty())
     }
 
-    /// Module at repository path `path` (`D/N`); `module_file` admits `D/N.py` as a candidate.
-    pub fn lookup(&self, path: &str, module_file: bool) -> ModuleLookup {
+    /// One level: module at repository path `path` (`D/N`), its packages unchecked;
+    /// `module_file` admits `D/N.py` as a candidate.
+    fn lookup(&self, path: &str, module_file: bool) -> ModuleLookup {
         let init = join(path, "__init__.py");
         let candidates: Vec<String> = match module_file {
             true => vec![format!("{path}.py"), init],

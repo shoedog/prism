@@ -57,7 +57,11 @@ pub struct LoadedRepo {
 
 enum MergeItem {
     Skip(SkippedFile),
-    Candidate { rel: String },
+    /// A skip record outside a source selection, decided by the walk (selected walks only).
+    Unselected(SkippedFile),
+    Candidate {
+        rel: String,
+    },
 }
 
 struct CandidateData {
@@ -173,7 +177,7 @@ fn merge_walk_items(
 
     for item in items {
         match item {
-            MergeItem::Skip(skip) => skipped.push(skip),
+            MergeItem::Skip(skip) | MergeItem::Unselected(skip) => skipped.push(skip),
             MergeItem::Candidate { rel } => {
                 let outcome = outcomes
                     .next()

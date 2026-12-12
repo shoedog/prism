@@ -11,6 +11,7 @@
 //!   writes (`changed`).
 pub mod inventory;
 pub mod module;
+mod rejects;
 pub mod rows;
 mod syntax;
 
