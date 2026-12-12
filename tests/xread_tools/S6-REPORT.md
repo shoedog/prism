@@ -1,5 +1,79 @@
 # S6 implementation report
 
+## Review round 2 fold
+
+**Uncommitted on `a16b434563f1dc1b7fb9c0bc5bfa39ebfde1a916`.** [Decision 38 and fold brief](/Users/wesleyjinks/prism-evidence/x-read-818/s6-reviews/r2/FOLD-BRIEF.md) limit the work to the reported cases. **The macro class remains open beyond these cases.** Rule 2(a′) still permits macros in the final declarator's spine bounds and copy value after `=`. Unbalanced brackets or a top-level comma or semicolon in those expansions remain a residual risk. Directives and the identifier proof have no last-item exception. S4b lookup, evaluation, previously represented writes and the #1076 read boundary remain unchanged.
+
+### Product rows and RED on a16b43456
+
+The six tests in [builtin_r2_tests.rs](../../src/ast/def_sites/builtin_r2_tests.rs) and their [38 standalone cases](s6/r2-cases.json) preceded the collector edits. Each `@` marks a required new definition. The lib tests check every root and function on both routes, including prior emitted and removed records. These are **reasoned Rust failures**. The controller supplied the six original probe deltas and Clang classifications. I checked the six source files byte for byte after stripping markers and used a local tree dump to distinguish parser shapes. I did not run Cargo or native span probes.
+
+| Finding and test after `xread_s6_` | Earlier wrong result and required controls |
+|---|---|
+| F1 · WRONG · `discard_and_lambda_scope` | `f1` gained discarded `h` at [42,43). In both file and namespace forms, tree-sitter recovers a function named `DISCARD` with a missing closing parenthesis. Its ERROR is a sibling. Check the damaged declarator's macro head and separately reject actual ERROR ancestors, including above the requested function. Keep the following `q` at [67,68) in F1. A malformed linkage and clean twin exercise the ancestor check. T1 pairs a file-scope invoked lambda (refuse `h` without a function) with the same local proof in a function (gain `h`). |
+| P2b · WRONG · `enclosing_callee` | `p2b` gained discarded `h` at [84,85). Follow enclosing call heads through nested calls, parentheses, member and qualified names. Refuse the inner host in `PICK()(...)`, direct `DROP(...)`, a bound and a file initializer. Preserve `p` at [61,62) and in the bound case. The ordinary template call, invoked lambdas, `__builtin_choose_expr`, A27 `cpp/builtin@4412` and `xread_s6_macro_values_define` must still gain. |
+| P2a/P2c · WRONG · `keyword_prefix` | Macro `for` erased `i` at [46,47). Macro `if` erased an init-statement and turned `g` at [64,65) into a call. Refuse when a census keyword or alternative token occurs in the enclosing top-level item through the host. Keep the three clean twins, A20/A22 and a later-only use with an earlier comment. The lib test supplies `and` via a separate census input. |
+| P1 · WRONG · `hidden_qualification` | `METHOD` supplying `void C::` let prototype `h` at [106,107) gain. Refuse that declaration, the function pointer and the entire mixed list. Scan from the first function token and extend through the gap to an earlier binder. Test a macro in that gap and its clean twin. The requested `METHOD` → `void` control retains `h` only with a local, exact object definition, no intervening directive, no macro named `void` and matching unpoisoned census facts. No name lookup widened. |
+| P3 · WRONG · `identifier_spellings` | Different UCN and UTF-8 spellings allowed the call of `g` at [47,48). Refuse complex identifier tokens in non-exempt statement, interval and binder scans even with an empty map. Test the renamed identifier, both directions and widths, skipped items, complete text-only include censuses, ASCII controls, strings and comments. |
+| F2 · SMELL · `incomplete_and_digit_separator` | The old empty-map shortcut and unrelated-only map allowed `n` despite incomplete input. Refuse before any S6 gain. Assert zero and one fact with inactive non-ASCII includes and independently with a loader skip stamp. A complete empty census gains. T1 pins existing `1'000` behavior. Empty gains, unrelated `#define M 2` refuses because the C token pass cannot read the apostrophe. |
+
+### Gate regressions
+
+[Five failures on the base](/private/tmp/xread-s6/fold-r2-69YNRi/base-red.txt) became [16 total passes](/private/tmp/xread-s6/fold-r2-69YNRi/worktree.txt) including S6 and R1 controls. These are Python tests using stand-ins for host commands and synthetic observations.
+
+| Finding | Test and change |
+|---|---|
+| G1 · WRONG | `test_s6_candidate_swap` previously reached the build with both files swapped. Record per-path SHA-256 in `candidate-inputs.txt`, bind the receipt, HEAD and archive in `inputs.sha256`, recompute immediately after custody, on entry to every subsequent stage and before admission. Include dirty, new and ignored build inputs. Skip unmaterialized sparse paths and interpreter caches. Reject additions, losses and changes. A failed check leaves a marker that precludes admission and the lib flake retry. |
+| G2 · WRONG | `test_s6_equal_count_substitution` previously passed the hybrid smoke substitution. Both singleton pairs now use fully qualified `--exact`. All filtered logs, including RED and adapter, must match [reviewed names and ignored statuses](s6/selections.txt) and the existing count checks. The group control moves one ignored flag. The pins use 14 controller logs at a16b43456 with the six new lib names added from source. |
+| G3 · WRONG | `test_s6_live_and_capture[lost]` and `[duplicate]` previously passed with a missing or duplicate live-only `pa`. For every pinned owner the lib path compares both modes of `collect` on Query and Manual with the projection of the enabled observation using identical census and lines. The AST adapter also checks standalone production Query and emits the ordered vectors for the receipt check. |
+| G4 · WRONG | `test_s6_live_and_capture[capture]` previously passed after only the Manual controls capture of `cpp/imports@1149` changed from [1143,1161) to [1080,1340). Compare complete ordered added records across passes, alongside the additions test's exact predicate, per-owner counts, original multisets and separate unmarked digest. |
+
+### Controller commands for R2
+
+Run in order. Stop on any failed comparison, lost mandatory gain, unexpected gain, custody mismatch or missing receipt. Preserve earlier attempts. No third review round.
+
+```bash
+(
+  set -eo pipefail
+  cd "$HOME/code/prism-818-s6"
+  bash tests/xread_tools/s6/verify-r1.sh
+  export S6_ATTEMPT=attempt-03
+  bash tests/xread_tools/s6/campaign.sh "$S6_ATTEMPT" 2>&1 | tee -a "$HOME/prism-evidence/x-read-818/s6-reviews/impl/attempt-03.campaign.log"
+  bash tests/xread_tools/s6/controller.sh tier-quick
+)
+```
+
+The extended [verify-r1.sh](s6/verify-r1.sh) creates a fresh R2 draft. On pre-S6 `32984cc96`, expect lib 18 passed and 24 failed (the prior 18 failures plus all six new tests, each with a positive control), AST 1 passed and 2 failed. Candidate expectations are 42/42 lib, 3/3 AST, positions 59 passed and 3 ignored, 16 Python passes, 506 observation keys and 202 full keys per arm. Rebuild the candidate probe and retain Clang dumps. Compare the pinned pre-S6 probe at both scopes on seven R1 sources and 38 R2 sources (90 pairs total, 18 marked R2 additions per scope). Standalone probes cannot supply a separate header or loader stamp. Those controls run in lib. The fresh 75-stage campaign includes the Tier-A matrix, with another rebuild for quick. [Verification and exclusions](s6/VERIFICATION.md). Full suite pending before merge to main.
+
+### R2 weighted sizes
+
+Whole-file counts from `python3 scripts/file_size.py`. The production collector grew by 122.5 weighted lines over R1.
+
+| File | Weighted lines |
+|---|---:|
+| `CLAUDE.md` | 883.0 |
+| `VERIFICATION.md` | 51.0 |
+| `src/ast/def_sites/builtin_declarators.rs` | 517.5 |
+| `src/ast/def_sites/builtin_declarators_tests.rs` | 711.5 |
+| `src/ast/def_sites/builtin_r2_tests.rs` | 163.0 |
+| `tests/ast/xread_s6_test.rs` | 225.5 |
+| `tests/xread_tools/S6-REPORT.md` | 444.0 |
+| `tests/xread_tools/s6/HANDOFF.md` | 39.0 |
+| `tests/xread_tools/s6/VERIFICATION.md` | 63.0 |
+| `tests/xread_tools/s6/campaign.sh` | 94.0 |
+| `tests/xread_tools/s6/check_selection.py` | 18.0 |
+| `tests/xread_tools/s6/check_witnesses.py` | 208.0 |
+| `tests/xread_tools/s6/controller.sh` | 260.0 |
+| `tests/xread_tools/s6/custody.py` | 46.0 |
+| `tests/xread_tools/s6/r2-cases.json` | 52.0 |
+| `tests/xread_tools/s6/selections.txt` | 584.0 |
+| `tests/xread_tools/s6/verify-r1.sh` | 51.0 |
+| `tests/xread_tools/s6/verify_r2.py` | 70.0 |
+| `tests/xread_tools/test_s6_r1.py` | 212.0 |
+| `tests/xread_tools/test_s6_r2.py` | 121.0 |
+
+The following R1 and earlier sections are historical.
+
 ## Review round 1 fold
 
 **Uncommitted on `3f490d0788e9dfd069951bb88b04f7ea2e8d0dde`.** The controller confirmed A1–A3 on the unchanged `e239b3061` product. Its draft-02 ran 31/31 S6 lib, 3/3 AST and 59 positions with three ignored. Attempt-01 resumed twice and supplies historical controls only. R1 has passed the targeted Python checks. Native execution, re-probes and fresh admission remain with the controller. [Brief and addendum](/Users/wesleyjinks/prism-evidence/x-read-818/s6-reviews/r1/FOLD-BRIEF.md) · [Verification](s6/VERIFICATION.md)

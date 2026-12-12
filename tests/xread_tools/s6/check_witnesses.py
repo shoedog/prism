@@ -32,6 +32,12 @@ RED_LIB = {
     "macro_list",
     "macro_value_positions",
     "refusal_trace",
+    "discard_and_lambda_scope",
+    "enclosing_callee",
+    "keyword_prefix",
+    "hidden_qualification",
+    "identifier_spellings",
+    "incomplete_and_digit_separator",
 }
 
 
@@ -111,6 +117,7 @@ def full_observations(raw, expected, frames, candidate):
     wanted = {(group, fixture, route, owner) for group, fixture in groups
               for route in ROUTES for owner in frames[fixture]["owners"]}
     result = {}
+    additions = {}
     for match in re.finditer(r"\bS6FULL (\{.*\})$", raw, re.M):
         row = json.loads(match[1])
         key = row["group"], row["fixture"], row["route"], row["owner"]
@@ -118,6 +125,14 @@ def full_observations(raw, expected, frames, candidate):
             raise ValueError(f"duplicate or unexpected full observation {key}")
         if Counter(row["gains"]) != gains[key[1:]]:
             raise ValueError(f"full observation gain mismatch {key}: {row['gains']}")
+        if row["route"] == "Query" and (not isinstance(row["live"], list) or row["live"] != row["projected"]):
+            raise ValueError(f"live spans differ from projection {key}")
+        # The additions test validates each record's exact fields. Compare
+        # entire ordered contributions across passes, including the controls.
+        records = row["records"]
+        if (not isinstance(records, list) or len(records) != len(row["gains"])
+                or additions.setdefault(key[1:], records) != records):
+            raise ValueError(f"added records differ across passes {key}")
         result[key] = Counter(row["retained"]), Counter(row["removed"])
     if result.keys() != wanted:
         raise ValueError(f"missing full observations {sorted(wanted - result.keys())}")
@@ -173,9 +188,9 @@ def check(directory, candidate=False):
     failed = set(re.findall(r"^    [\w:]+::xread_s6_(\w+)$", lib, re.M))
     compare_keys("base lib failure set", failed, RED_LIB)
     lib_src = "\n".join((HERE.parents[2] / "src/ast/def_sites" / name).read_text()
-                        for name in ("builtin_declarators_tests.rs", "builtin_r1_tests.rs"))
+                        for name in ("builtin_declarators_tests.rs", "builtin_r1_tests.rs", "builtin_r2_tests.rs"))
     all_lib = set(re.findall(r"^fn xread_s6_(\w+)\(", lib_src, re.M))
-    require(RED_LIB <= all_lib and len(all_lib) == 36 and selected(lib, 18, 18),
+    require(RED_LIB <= all_lib and len(all_lib) == 42 and selected(lib, 18, 24),
             "base lib test selection/result")
     if candidate:
         raw = (directory / "candidate-witnesses.txt").read_text()

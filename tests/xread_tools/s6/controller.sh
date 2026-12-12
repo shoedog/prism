@@ -42,12 +42,18 @@ selection() {
         /^test result: / { summaries++; if (index($0, prefix) == 1) matches++ }
         END { exit !(summaries == 1 && matches == 1) }' "$file" ||
         { echo "unexpected test selection in $file (expected $passed/$failed/$ignored)" >&2; return 1; }
+    python3 "$S/check_selection.py" "$file" "$5"
 }
 filtered() {
-    local log="$R/filter-$1.txt" passed=$2 ignored=$3
+    local log="$R/filter-$1.txt" passed=$2 ignored=$3 group=$1
+    case "$group" in
+        alias-*) group=alias-twin ;;
+        hybrid-*) group=hybrid ;;
+        prune-inventory-*) group=prune-inventory ;;
+    esac
     shift 3
     run cargo test "$@" 2>&1 | tee "$log"
-    selection "$log" "$passed" 0 "$ignored"
+    selection "$log" "$passed" 0 "$ignored" "$group"
 }
 unset XREAD_READER_INDEX XREAD_READER_SHA256 XREAD_STRICT_PROOFS XREAD_STRICT_PROOFS_SHA256
 D="$R"
@@ -61,6 +67,16 @@ readers() {
     XREAD_READER_SHA256=$(cat "$D/reader-index.sha256")
     export XREAD_READER_SHA256
 }
+inputs="$R/candidate-inputs.txt"
+verify_inputs() {
+    shasum -a 256 -c "$R/inputs.sha256" >/dev/null &&
+        git rev-parse HEAD | cmp - "$R/candidate-head.txt" &&
+        python3 "$S/custody.py" check "$inputs"
+}
+if [[ ${1:-} != custody ]] && ! verify_inputs; then
+    echo "candidate custody failed at $1" | tee -a "$R/custody-failed.txt" >&2
+    exit 1
+fi
 case "${1:-}" in
     custody|fmt|compiler|red) ;;
     *)
@@ -76,14 +92,17 @@ custody)
     mkdir "$R"
     mkdir "$R/logs" "$TMPDIR"
     export COPYFILE_DISABLE=1
+    python3 "$S/custody.py" record "$inputs"
     { git diff --name-only --diff-filter=d -z "$revision"; git ls-files -o --exclude-standard -z; } |
         tar -cf "$R/candidate-files.tar" --null -T -
     git status --short --branch > "$R/worktree.txt"
     git rev-parse HEAD > "$R/candidate-head.txt"
     git diff --binary "$revision" > "$R/tracked.patch"
-    shasum -a 256 Cargo.lock "$B/Cargo.lock" "$R/candidate-files.tar" > "$R/inputs.sha256"
+    shasum -a 256 Cargo.lock "$B/Cargo.lock" "$R/candidate-files.tar" "$R/candidate-head.txt" "$inputs" > "$R/inputs.sha256"
+    verify_inputs
     rustc -Vv > "$R/rustc.txt"
     ;;
+verify-inputs) echo "Candidate inputs match custody" ;;
 fmt) run cargo fmt --all --check ;;
 compiler)
     failures=0
@@ -100,8 +119,8 @@ red)
     # The supplied base is sparse. Copy only its clean checked-out files.
     (cd "$B" && git ls-files -t -z | perl -0ne 'print substr($_,2) if /^H /' |
         tar -cf - --null -T -) | tar -xf - -C "$redtree"
-    overlay=(src/ast/def_sites/{tests,builtin_declarators_tests,builtin_r1_tests}.rs tests/ast/{xread_positions_test,xread_s6_test}.rs
-        "$S"/{additions,controls,unmarked,witness-owners}.json "$S"/check_witnesses.py "$S"/*.{c,cpp})
+    overlay=(src/ast/def_sites/{tests,builtin_declarators_tests,builtin_r1_tests,builtin_r2_tests}.rs tests/ast/{xread_positions_test,xread_s6_test}.rs
+        "$S"/{additions,controls,unmarked,witness-owners,r2-cases}.json "$S"/check_witnesses.py "$S"/*.{c,cpp})
     shasum -a 256 "${overlay[@]}" > "$R/test-overlay.sha256"
     tar -cf - "${overlay[@]}" | tar -xf - -C "$redtree"
     (cd "$redtree" && shasum -a 256 -c "$R/test-overlay.sha256")
@@ -114,8 +133,8 @@ red)
     printf 'ast=%d lib=%d\n' "$ast_status" "$lib_status" > "$R/red-status.txt"
     run python3 "$redtree/$S/check_witnesses.py" "$R" | tee "$R/red-failures.json"
     [[ "$ast_status" == 101 && "$lib_status" == 101 ]]
-    selection "$R/base-red.txt" 1 2 0
-    selection "$R/base-lib-red.txt" 18 18 0
+    selection "$R/base-red.txt" 1 2 0 ast
+    selection "$R/base-lib-red.txt" 18 24 0 lib
     shasum -a 256 "$R"/{base-red.txt,base-lib-red.txt,red-failures.json,red-status.txt,test-overlay.sha256,base-witness-owners.json} > "$R/red-receipt.sha256"
     ;;
 build-base) run cargo build --manifest-path "$B/Cargo.toml" --target-dir "$R/base-target" "${release[@]}" --message-format=json > "$R/base-cargo.jsonl" ;;
@@ -136,8 +155,8 @@ adapter)
     cat "$R/candidate-lib.txt"
     run cargo test "${testargs[@]}" --test ast xread_s6 -- --nocapture --test-threads=1 > "$R/candidate-witnesses.txt" 2>&1 || failed=1
     run python3 "$S/check_witnesses.py" "$R" --candidate || failed=1
-    selection "$R/candidate-lib.txt" 36 0 0 || failed=1
-    selection "$R/candidate-witnesses.txt" 3 0 0 || failed=1
+    selection "$R/candidate-lib.txt" 42 0 0 lib || failed=1
+    selection "$R/candidate-witnesses.txt" 3 0 0 ast || failed=1
     (( failed == 0 ))
     ;;
 positions) filtered positions 59 3 "${testargs[@]}" --test ast xread_positions_test -- --test-threads=1 ;;
@@ -145,7 +164,7 @@ alias-base|alias-candidate)
     side=${1#alias-}; flags=("${testargs[@]}")
     if [[ "$side" == base ]]; then flags=("${baseargs[@]}"); fi
     export PRISM_ALIAS_TWIN_DIFF_CAPTURE="$R/alias-$side.jsonl"
-    filtered "$1" 1 0 "${flags[@]}" --lib the_alias_twin_receipt_diff_over_the_fixture_tree_matches_the_golden -- --test-threads=1
+    filtered "$1" 1 0 "${flags[@]}" --lib data_flow::build::alias_occurrence::receipt_diff_tests::the_alias_twin_receipt_diff_over_the_fixture_tree_matches_the_golden -- --exact --test-threads=1
     cmp tests/fixtures/alias_twin_receipt_diff/diff.jsonl "$R/alias-$side.jsonl"
     ;;
 alias) filtered alias 177 0 "${testargs[@]}" --lib alias_occurrence -- --test-threads=1 ;;
@@ -161,7 +180,7 @@ prune)
     ;;
 hybrid-base|hybrid-candidate)
     flags=("${testargs[@]}"); if [[ "$1" == hybrid-base ]]; then flags=("${baseargs[@]}"); fi
-    filtered "$1" 1 0 "${flags[@]}" --test algo_taxonomy hybrid_other_matrix -- --test-threads=1
+    filtered "$1" 1 0 "${flags[@]}" --test algo_taxonomy taint_sink_rules_hybrid_other_test::hybrid_other_matrix -- --exact --test-threads=1
     ;;
 lib) run cargo test "${testargs[@]}" --lib ;;
 ast|lang_java|lang_cpp|lang_c|navigation|integration) run cargo test "${testargs[@]}" --test "$1" ;;

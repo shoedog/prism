@@ -65,7 +65,7 @@ for stage in "${stages[@]}"; do
         passed
         continue
     fi
-    if [[ "$stage" == lib ]]; then
+    if [[ "$stage" == lib && ! -e "$R/custody-failed.txt" ]]; then
         echo "One lib retry is permitted. Both logs are retained."
         mv "$logs/lib.out" "$logs/lib.flake1.out"
         if bash "$T/controller.sh" lib > "$logs/lib.out" 2>&1; then
@@ -88,5 +88,7 @@ if [[ -z "$resume" ]]; then
         echo "incomplete fresh stage/lane inventory" >&2
         exit 1
     fi
+    [[ ! -e "$R/custody-failed.txt" ]]
+    bash "$T/controller.sh" verify-inputs
     echo "ADMISSION complete fresh inventory (${#stages[@]} stages)"
 fi

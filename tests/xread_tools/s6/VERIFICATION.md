@@ -1,7 +1,24 @@
-# Prism #818 S6 review round 1 verification
+# Prism #818 S6 review round 2 verification
 
 Scope: slice
 Full suite: pending before merge to main
+
+**Worktree** `fix/818-x-read-s6` at `a16b434563f1dc1b7fb9c0bc5bfa39ebfde1a916`, uncommitted. [R2 rows, RED and controller commands](../S6-REPORT.md#review-round-2-fold). [Probe log](/private/tmp/xread-s6/fold-r2-69YNRi/probes.txt). Run from `~/code/prism-818-s6` with `D=/private/tmp/xread-s6/fold-r2-69YNRi`.
+
+| Commands executed | Evidence |
+|---|---|
+| `python3 -B -m pytest -q --tb=short -p no:cacheprovider tests/xread_tools/test_s6_r2.py` before changing the gates | [Five failures](/private/tmp/xread-s6/fold-r2-69YNRi/red2.txt). The first G1 probe read redirected stdout and was discarded. The corrected marker uses stderr. |
+| `bash "$D/differential.sh"` | With the final Python counterexamples and receipt helper on an exact a16b43456 archive, the same selection had [five failures](/private/tmp/xread-s6/fold-r2-69YNRi/base-red.txt). Confirmed per-arm module paths. On the worktree, `python3 -B -m pytest -q --tb=short -p no:cacheprovider tests/xread_tools/test_s6{,_r1,_r2}.py` [passed 16/16](/private/tmp/xread-s6/fold-r2-69YNRi/worktree.txt). The stage stand-ins test input drift, selection, ignored status and admission. Synthetic records test loss, duplication and capture changes. |
+| `python3 -B "$D/inventory.py"`, `python3 -B "$D/grammar.py"`, `python3 -B "$D/error.py"` | [Six controller sources matched](/private/tmp/xread-s6/fold-r2-69YNRi/inputs.txt). The local tsdump showed the damaged F1 declarator and sibling ERROR in both scopes, a separate [ERROR ancestor](/private/tmp/xread-s6/fold-r2-69YNRi/error.out) and [38 case shapes](/private/tmp/xread-s6/fold-r2-69YNRi/cases.txt). Grammar inspection only. |
+| `PYTHONPATH=tests/xread_tools python3 -B "$D/offline.py"` | [Offline checks](/private/tmp/xread-s6/fold-r2-69YNRi/offline.txt) matched the 14 a16b43456 log selections, augmenting only the two lib name lists with six source names. Checked 506 pinned keys including all four A27 gains. Simulated both scopes on 38 cases with 18 expected additions per scope and five rejected delta mutations. |
+| `rustfmt --edition 2021 --config skip_children=true --check src/ast/def_sites/{builtin_declarators,builtin_declarators_tests,builtin_r2_tests}.rs tests/ast/xread_s6_test.rs`, `for f in tests/xread_tools/s6/{campaign,controller,verify-r1}.sh; do bash -n "$f"; done`, `git diff --check` | Four Rust files formatted, three scripts parsed and tracked whitespace checked. |
+| `python3 -B tests/xread_tools/s6/custody.py record "$D/final-inputs.txt"`, `python3 -B tests/xread_tools/s6/custody.py check "$D/final-inputs.txt"`, `python3 scripts/file_size.py $(git diff --name-only) $(git ls-files -o --exclude-standard) VERIFICATION.md` | Candidate inventory and [weighted sizes](/private/tmp/xread-s6/fold-r2-69YNRi/weighted-sizes.txt), including new files. |
+
+Coverage: R2 adds six lib regressions for discarded functions, nested calls, keyword prefixes, qualification, spelling and incomplete inputs. T1 pins the lambda and digit separator boundaries. Live and observed spans must agree for Query and Manual across all five fixtures. The complete added records must agree across shared passes.
+
+Excluded: The brief assigns memguard, Cargo, native lib, AST and positions runs, Clang and the span comparisons to the controller. No Rust RED or GREEN claimed. Fresh attempt-03, broader Python and Rust suites, corpus and consumer gates, Tier-A matrix and quick, integration and full workspace tests remain pending with the controller. No merge, commit or push.
+
+## Historical R1 verification
 
 **Worktree** `fix/818-x-read-s6` at `3f490d0788e9dfd069951bb88b04f7ea2e8d0dde`, uncommitted. The [fold report](../S6-REPORT.md#review-round-1-fold) supersedes D1 counts for this worktree. D1 and the original dispatch below are historical receipts. The controller reported draft-02 passed 31 lib, 3 AST and 59 positions with three ignored before R1.
 

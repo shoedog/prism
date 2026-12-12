@@ -1,0 +1,52 @@
+{
+  "discard": {
+    "f1": "#define DISCARD(x)\nDISCARD(void g(){ int (h)(1); })\nvoid k(){ int (@q)(1); }\n",
+    "f1-namespace": "#define DISCARD(x)\nnamespace N { DISCARD(void g(){ int (h)(1); }) void k(){ int (@q)(1); } }\n",
+    "lambda-file": "auto f = [] { int x=1; int (h)(x); return h; }();\n",
+    "lambda-local": "void outer(){auto f = [] { int x=1; int (@h)(x); return h; }();}\n"
+  },
+  "callee": {
+    "p2b": "#define PICK() DROP\n#define DROP(...) nullptr\nvoid f(){int (*@p)[2] = PICK()([]{int (h)(1);});}\n",
+    "direct": "#define DROP(...) nullptr\nvoid f(){DROP([]{int (h)(1);});}\n",
+    "bound": "#define PICK() DROP\n#define DROP(...) 2\nvoid f(){int (*@p)[PICK()([]{int (h)(1);})]=0;}\n",
+    "file": "#define PICK() DROP\n#define DROP(...) nullptr\nauto v=PICK()([]{int (h)(1);});\n",
+    "ordinary": "template<class T> void take(T) {}\nvoid f(){take([]{int (@h)(1);});}\n",
+    "values": "#define N 2\n#define ID(x) x\nvoid f(){int a[N];int (*@p)[N]=ID(&a);}\n"
+  },
+  "keyword": {
+    "p2a": "#define for(...) if (true)\nvoid f(){for (int (i)(0); i<3; ++i) {}}\n",
+    "if-init": "#define if(...) if (true)\nvoid f(){if(int (*p)[2] = 0; p) {}}\n",
+    "p2c": "#define if(...) (void)\nint g(int);\nvoid f(int x){if (x) int(x), g(7);}\n",
+    "for-clean": "void f(){for (int (@i)(0); i<3; ++i) {}}\n",
+    "if-init-clean": "void f(){if(int (*@p)[2] = 0; p) {}}\n",
+    "if-clean": "int g(int);\nvoid f(int x){if (x) int(x), @g(7);}\n",
+    "later": "#define if(...) if (true)\nvoid f(){/* if */ int (@n)(1); if(0){} }\n"
+  },
+  "qualification": {
+    "p1": "#define ALIAS x\n#define METHOD void C::\nstruct C { using ALIAS = int; void f(); };\nint x;\nMETHOD f(){int (h)(x);}\n",
+    "pointer": "#define ALIAS x\n#define METHOD void C::\nstruct C { using ALIAS = int; void f(); };\nint x;\nMETHOD f(){int (*p)(x);}\n",
+    "mixed": "#define ALIAS x\n#define METHOD void C::\nstruct C { using ALIAS = int; void f(); };\nint x;\nMETHOD f(){int (*a)[2]=0, h(x);}\n",
+    "unqualified": "#define ALIAS x\n#define METHOD void\nstruct C { using ALIAS = int; void f(); };\nint x;\nMETHOD f(){int (@h)(x);}\n",
+    "gap": "#define M 1\nint x; int y=M; void f(){int (h)(x);}\n",
+    "gap-clean": "int x; int y=1; void f(){int (@h)(x);}\n"
+  },
+  "spelling": {
+    "p3": "#define \\u00e9 0\nint g(int);\nvoid f(){int(é), g(7);}\n",
+    "renamed": "#define \\u00e9 other\nvoid f(){int (é)(1);}\n",
+    "reverse": "#define é 0\nint g(int);\nvoid f(){int(\\u00e9), g(7);}\n",
+    "reverse-name": "#define é other\nvoid f(){int (\\U000000E9)(1);}\n",
+    "empty-unicode": "void f(){int(é), g(7);}\n",
+    "empty-ucn": "void f(){int(\\U000000E9), g(7);}\n",
+    "interval": "void f(int x){int é=0; int (h)(x);}\n",
+    "binder": "int é=0, x=1; void f(){int (h)(x);}\n",
+    "ascii": "void f(){int(e), @g(7); int (@h)(1);}\n",
+    "quoted": "void f(int x){/* é */ const char *s=\"é\"; int (@h)(x);}\n"
+  },
+  "census": {
+    "incomplete-zero": "#if 0\n#include <é>\n#endif\nvoid f(){int (n)(1);}\n",
+    "incomplete-one": "#define M 2\n#if 0\n#include <é>\n#endif\nvoid f(){int (n)(1);}\n",
+    "empty": "void f(){int (@n)(1);}\n",
+    "digits": "void f(){int (@n)(1'000);}\n",
+    "digits-macro": "#define M 2\nvoid f(){int (n)(1'000);}\n"
+  }
+}

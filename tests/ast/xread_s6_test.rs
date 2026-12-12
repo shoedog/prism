@@ -58,10 +58,23 @@ fn check(rows: &BTreeMap<String, (String, String)>, group: &str) {
         for (idx, route) in [Route::Query, Route::Manual].into_iter().enumerate() {
             for &owner in &owners {
                 let (lo, hi) = p.node_line_range(&owner);
-                let result =
-                    p.observe_assignment_lvalue_spans(&owner, &(lo..=hi).collect(), route, &census);
+                let lines = (lo..=hi).collect();
+                let result = p.observe_assignment_lvalue_spans(&owner, &lines, route, &census);
+                // Standalone production dispatch is Query. The lib overlay also
+                // exercises collect(false) and collect(true) for both routes.
+                let projected: Vec<_> = result.iter().map(|r| &r.span).collect();
+                let live = (route == Route::Query).then(|| {
+                    let spans = p.assignment_lvalue_spans_on_lines(&owner, &lines);
+                    assert!(
+                        spans.iter().eq(projected.iter().copied()),
+                        "{fixture} {owner:?}"
+                    );
+                    spans.iter().map(|s| format!("{s:?}")).collect::<Vec<_>>()
+                });
+                let projected: Vec<_> = projected.iter().map(|s| format!("{s:?}")).collect();
                 let mut retained = Vec::new();
                 let mut added = Vec::new();
+                let mut records = Vec::new();
                 for record in &result.emitted {
                     if record.rule_id != "builtin-recovery" {
                         retained.push(format!("{record:?}"));
@@ -84,13 +97,15 @@ fn check(rows: &BTreeMap<String, (String, String)>, group: &str) {
                         failures.push(format!("unexpected {id} {route:?} {record:?}"));
                     }
                     added.push(id);
+                    records.push(format!("{record:?}"));
                 }
                 let all_removed: Vec<_> = result.removed.iter().map(|r| format!("{r:?}")).collect();
                 println!(
                     "S6FULL {}",
                     json!({"group":group, "fixture":fixture, "route":format!("{route:?}"),
                     "owner":format!("{}..{}",owner.start_byte(),owner.end_byte()),
-                    "retained":retained, "removed":all_removed, "gains":added})
+                    "retained":retained, "removed":all_removed, "gains":added, "records":records,
+                    "live":live, "projected":projected})
                 );
                 for &(id, start, token, state) in &cases {
                     let end = start + token.len();

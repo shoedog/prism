@@ -87,12 +87,105 @@ fn declarator<'t>(r: &Request<'_, '_>, mut node: Node<'t>, first: bool) -> Optio
 // Read preprocessing tokens, including anonymous keywords and tokens inside
 // otherwise opaque syntax. An incomplete token walk cannot certify a range.
 fn macro_free(r: &Request<'_, '_>, text: &str, reason: &'static str) -> Result<(), &'static str> {
-    if r.census.is_empty() || text.is_empty() {
+    if text.is_empty() || (r.census.is_empty() && text.is_ascii() && !text.contains('\\')) {
         return Ok(());
     }
     let names = spelled_identifiers(text).ok_or(reason)?;
+    if names
+        .iter()
+        .any(|name| !name.is_ascii() || name.contains('\\'))
+    {
+        return Err("complex-identifier");
+    }
     if names.iter().any(|name| r.census.get(name).is_some()) {
         return Err(reason);
+    }
+    Ok(())
+}
+
+// Follow only callee heads. In particular, an invoked lambda's body and
+// the arguments to an ordinary function are not part of its name.
+fn macro_head(r: &Request<'_, '_>, head: Node<'_>) -> bool {
+    let mut stack = vec![head];
+    while let Some(node) = stack.pop() {
+        let fields: &[&str] = match node.kind() {
+            "call_expression" => &["function"],
+            "field_expression" => &["argument", "field"],
+            "qualified_identifier" => &["scope", "name"],
+            "template_function" | "template_method" => &["name"],
+            "parenthesized_expression" => {
+                stack.extend(only(node));
+                continue;
+            }
+            _ => {
+                if node.child_count() == 0 && r.census.get(r.file.node_text(&node)).is_some() {
+                    return true;
+                }
+                continue;
+            }
+        };
+        stack.extend(
+            fields
+                .iter()
+                .filter_map(|&field| node.child_by_field_name(field)),
+        );
+    }
+    false
+}
+
+// cpp_prune's list is private and omits alternative tokens.
+const CPP_KEYWORDS: &str = "
+    alignas alignof and and_eq asm auto bitand bitor bool break case catch char char8_t char16_t
+    char32_t class compl concept const consteval constexpr constinit const_cast continue co_await
+    co_return co_yield decltype default delete do double dynamic_cast else enum explicit export
+    extern false float for friend goto if inline int long mutable namespace new noexcept not
+    not_eq nullptr operator or or_eq private protected public register reinterpret_cast requires
+    return short signed sizeof static static_assert static_cast struct switch template this
+    thread_local throw true try typedef typeid typename union unsigned using virtual void volatile
+    wchar_t while xor xor_eq";
+
+fn enclosing(r: &Request<'_, '_>, host: Node<'_>) -> Result<(), &'static str> {
+    if r.census.incomplete() {
+        return Err("macro-census-incomplete");
+    }
+    let mut top = host;
+    for parent in std::iter::successors(host.parent(), |n| n.parent()) {
+        if parent.is_error() {
+            return Err("enclosing-error");
+        }
+        if parent.kind() == "translation_unit" {
+            break;
+        }
+        top = parent;
+        if r.census.is_empty() {
+            continue;
+        }
+        // DISCARD(void g(){...}) recovers as a function named DISCARD with
+        // a missing ')' in its declarator. The ERROR is a sibling.
+        let head = match parent.kind() {
+            "call_expression" => parent.child_by_field_name("function"),
+            "function_definition" => parent
+                .child_by_field_name("declarator")
+                .filter(Node::has_error)
+                .and_then(|d| d.child_by_field_name("declarator")),
+            _ => None,
+        };
+        if head.is_some_and(|n| macro_head(r, n)) {
+            return Err("enclosing-macro");
+        }
+    }
+    if !r.census.is_empty() {
+        let prefix = &r.file.source[top.start_byte()..host.end_byte()];
+        let mut keywords = CPP_KEYWORDS
+            .split_ascii_whitespace()
+            .filter(|&word| r.census.get(word).is_some() && prefix.contains(word))
+            .peekable();
+        if keywords.peek().is_some() {
+            let names = spelled_identifiers(prefix).ok_or("keyword-macro")?;
+            if keywords.any(|word| names.contains(word)) {
+                return Err("keyword-macro");
+            }
+        }
     }
     Ok(())
 }
@@ -107,6 +200,38 @@ fn directive_free(text: &str) -> Result<(), &'static str> {
         return Err("preprocessor-directive");
     }
     Ok(())
+}
+
+// A bare object macro defined here as exactly 'void' cannot supply C::.
+// Check the actual definition as well as the union of repository facts.
+fn plain_void_return(r: &Request<'_, '_>, function: Node<'_>, ty: Node<'_>) -> bool {
+    let name = r.file.node_text(&ty);
+    if ty.start_byte() != function.start_byte()
+        || !name.is_ascii()
+        || name.contains('\\')
+        || r.census.get("void").is_some()
+        || !r.census.get(name).is_some_and(|facts| {
+            !facts.poisoned
+                && facts.params.is_empty()
+                && facts.free.len() == 1
+                && facts.free.contains("void")
+        })
+    {
+        return false;
+    }
+    std::iter::successors(function.prev_named_sibling(), |n| n.prev_named_sibling())
+        .find(|n| {
+            n.kind() == "preproc_def"
+                && n.child_by_field_name("name")
+                    .is_some_and(|id| r.file.node_text(&id) == name)
+        })
+        .is_some_and(|def| {
+            !def.has_error()
+                && def
+                    .child_by_field_name("value")
+                    .is_some_and(|v| r.file.node_text(&v).trim() == "void")
+                && directive_free(&r.file.source[def.end_byte()..function.start_byte()]).is_ok()
+        })
 }
 
 fn value_operand(r: &Request<'_, '_>, root: Node<'_>, arg: Node<'_>) -> Result<(), &'static str> {
@@ -126,25 +251,29 @@ fn value_operand(r: &Request<'_, '_>, root: Node<'_>, arg: Node<'_>) -> Result<(
         }
         "identifier" => {
             // This proof depends on the raw binder remaining visible. Include
-            // the function name, all nested scopes, and even the last item's
+            // specifiers, the return type, all scopes, and even the last item's
             // bounds and copy value. The request owner may be the entire file.
             let header = std::iter::successors(root.parent(), |n| n.parent())
                 .find(|n| n.kind() == "function_definition")
-                .and_then(|f| f.child_by_field_name("declarator"))
+                .filter(|f| f.child_by_field_name("declarator").is_some())
                 .ok_or(unproved)?;
-            let interval = r
-                .file
-                .source
-                .get(header.start_byte()..root.end_byte())
-                .ok_or(unproved)?;
+            let interval = &r.file.source[header.start_byte()..root.end_byte()];
             directive_free(interval)?;
-            macro_free(r, interval, "macro-interval")?;
+            let start = header
+                .child_by_field_name("type")
+                .filter(|&ty| plain_void_return(r, header, ty))
+                .map_or(header.start_byte(), |ty| ty.end_byte());
+            macro_free(r, &r.file.source[start..root.end_byte()], "macro-interval")?;
             let name = r.file.node_text(&arg);
             let binder = evaluation::visible_value(r, root, name).ok_or(unproved)?;
-            if binder.start_byte() < header.start_byte() || binder.end_byte() > root.end_byte() {
-                let text = r.file.node_text(&binder);
+            if binder.start_byte() < header.start_byte() {
+                let text = &r.file.source[binder.start_byte()..header.start_byte()];
                 directive_free(text)?;
                 macro_free(r, text, "macro-interval")?;
+            }
+            if binder.end_byte() > root.end_byte() {
+                directive_free(r.file.node_text(&binder))?;
+                macro_free(r, r.file.node_text(&binder), "macro-interval")?;
             }
             let file = r.file.tree.root_node();
             r.file.source.match_indices(name).all(|(start, _)| {
@@ -247,6 +376,7 @@ fn statement_macros(
 }
 
 fn statement<'t>(r: &Request<'_, '_>, root: Node<'t>) -> Result<Vec<Item<'t>>, &'static str> {
+    enclosing(r, root.parent().ok_or("not-a-host")?)?;
     directive_free(r.file.node_text(&root))?;
     let mut items = Vec::new();
     let mut rest = root;

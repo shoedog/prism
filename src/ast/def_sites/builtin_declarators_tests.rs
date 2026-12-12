@@ -7,6 +7,8 @@ use Language::{Cpp, C};
 
 #[path = "builtin_r1_tests.rs"]
 mod r1;
+#[path = "builtin_r2_tests.rs"]
+mod r2;
 
 fn filename(lang: Language) -> &'static str {
     match lang {
@@ -94,7 +96,7 @@ fn check_source(
                 DefSiteDispatch::C
             };
             let (_, before) = super::super::updates::collect(&req, dispatch, true, settled);
-            let observed = file.observe_assignment_lvalue_spans(&owner, &lines, route, &census);
+            let observed = r2::live_and_observed(&req);
             let actual: Vec<_> = observed
                 .iter()
                 .filter(|r| r.rule_id == "builtin-recovery")
@@ -269,6 +271,7 @@ fn xread_s6_evaluated_contexts_define() {
 
 #[test]
 fn xread_s6_routes_and_owners_agree() {
+    r2::witness_owners();
     assert_eq!(
         check_lines(Cpp, "void f(){struct L{void g(){int (*@p)[2]=0;}};}", None),
         3

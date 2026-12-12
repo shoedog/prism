@@ -50,6 +50,8 @@ def test_s6_resume_and_missing_lane(tmp_path):
         assert "ADMISSION" not in suffix.stdout
     missing = run("dropped", drop="1")
     assert missing.returncode and "inventory" in missing.stderr
+    drift = run("final-drift", fail="verify-inputs")
+    assert drift.returncode and "failed verify-inputs" in drift.stdout and "ADMISSION" not in drift.stdout
     fresh = run("clean")
     assert fresh.returncode == 0 and "ADMISSION" in fresh.stdout
     assert not (durable / "clean/DIAGNOSTIC").exists()
@@ -69,18 +71,23 @@ def test_s6_cargo_filter_selection(tmp_path):
 set -euo pipefail
 R=$PWD
 T=tools
-S=tools/s6
 testargs=(test)
 baseargs=(base)
 run() {
     [[ "$1" == cargo ]] || return 0
-    local n=$COUNT ignored=0
+    local n=$COUNT ignored=0 group
     case "$*" in
-        *' cpp_prune '*) n=$SECOND; ignored=1;;
-        *' c_prune '*) ignored=2;;
-        *xread_positions_test*) ignored=3;;
-        *' --test ast xread_s6 '*) n=$SECOND;;
+        *' cpp_prune '*) n=$SECOND; ignored=1; group=cpp-prune;;
+        *' c_prune '*) ignored=2; group=c-prune;;
+        *xread_positions_test*) ignored=3; group=positions;;
+        *' --test ast xread_s6 '*) n=$SECOND; group=ast;;
+        *' --lib xread_s6 '*) group=lib;;
+        *the_alias_twin_receipt_diff*) group=alias-twin;;
+        *alias_occurrence*) group=alias;;
+        *xread_s4a_prune_inventory*) group=prune-inventory;;
+        *hybrid_other_matrix*) group=hybrid;;
     esac
+    awk -v g="$group" '$1==g {print "test", $3, "...", ($2=="run" ? "ok" : "ignored")}' "$S/selections.txt"
     echo "test result: ok. $n passed; 0 failed; $ignored ignored; 0 measured; 200 filtered out; finished in 0.01s"
 }
 cmp() { true; }
@@ -88,7 +95,7 @@ shasum() { true; }
 """ + helpers + body)
     for stage, count in [("positions", 59), ("alias-base", 1), ("alias-candidate", 1),
                          ("alias", 177), ("prune-inventory", 2), ("prune", 286),
-                         ("hybrid-base", 1), ("hybrid-candidate", 1), ("adapter", 36)]:
+                         ("hybrid-base", 1), ("hybrid-candidate", 1), ("adapter", 42)]:
         other = 3 if stage == "adapter" else 7
         cases = [(count, other), (0, other), (count+1, other)]
         if stage in ("prune", "adapter"):
@@ -97,7 +104,7 @@ shasum() { true; }
             here = tmp_path / f"{stage}-{n}-{second}"
             here.mkdir()
             proc = subprocess.run(["bash", str(program), stage], cwd=here, capture_output=True,
-                                  text=True, env=dict(os.environ, COUNT=str(n), SECOND=str(second)))
+                                  text=True, env=dict(os.environ, COUNT=str(n), SECOND=str(second), S=str(HERE)))
             assert f"{n} passed;" in proc.stdout
             assert (proc.returncode == 0) == (n == count and second == other), (stage, n, second, proc)
 
@@ -138,7 +145,8 @@ def paired_logs(tmp_path):
                     for owner in frame["owners"]:
                         full[group, fixture, route, owner] = dict(
                             group=group, fixture=fixture, route=route, owner=owner,
-                            retained=["old", "old"], removed=["suppressed"], gains=[])
+                            retained=["old", "old"], removed=["suppressed"], gains=[],
+                            records=[], live=["old", "old"], projected=["old", "old"])
         for (ident, route, owner), state in keys.items():
             gain = state == "gain"
             n = int(gain and candidate)
@@ -150,6 +158,10 @@ def paired_logs(tmp_path):
                     key = group, ident.split("@")[0], route, owner
                     if key in full:
                         full[key]["gains"].append(ident)
+                        capture = "(1143, 1161)" if ident == "cpp/imports@1149" else "item"
+                        full[key]["records"].append(f"{ident} capture: {capture}")
+                        full[key]["live"].append(ident)
+                        full[key]["projected"].append(ident)
         if mutate:
             mutate(full)
         lines.extend("S6FULL " + json.dumps(row) for row in full.values())
