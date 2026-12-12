@@ -64,6 +64,16 @@ pub(super) fn walk(
                         }));
                         continue;
                     }
+                    // An unselected symlink can stand for a directory the walk does not
+                    // enter: it is recorded with the walk's own selection decision, so the
+                    // selector is not asked again.
+                    _ if file_type.is_symlink() => {
+                        items.push(MergeItem::Unselected(SkippedFile {
+                            path: relp.as_ref().unwrap_or_else(|path| path).clone(),
+                            reason: SkipReason::Symlink,
+                        }));
+                        continue;
+                    }
                     _ => continue,
                 }
             }
