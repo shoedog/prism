@@ -73,13 +73,8 @@ fn resolve_matrix_name_ending_in_init() {
     ]);
     let inventory = Inventory::load(repo.path()).unwrap();
     check(&inventory, "flat__init__.child", 0, "app.py", "withheld");
-    check(
-        &inventory,
-        "flat__init__",
-        0,
-        "app.py",
-        "source:flat__init__.py",
-    );
+    // Declared, stricter than the script (source:flat__init__.py): `flat__init__.py` and the directory `flat__init__` are two entries of one name (Ambiguous).
+    check(&inventory, "flat__init__", 0, "app.py", "withheld");
 }
 
 #[test]
@@ -255,7 +250,8 @@ fn resolve_matrix_relative_levels() {
         "source:pkg/sub/__init__.py",
     );
     check(&inventory, "a", 2, "pkg/sub/b.py", "source:pkg/a.py");
-    check(&inventory, "top", 3, "pkg/sub/b.py", "source:top.py");
+    // Declared, stricter than the script (source:top.py): a relative import resolved from the repository root: the root is no package (Unresolvable).
+    check(&inventory, "top", 3, "pkg/sub/b.py", "withheld");
     check(&inventory, "top", 4, "pkg/sub/b.py", "withheld");
     // Declared, stricter than the script (absent): a relative import of the repository root itself: the script probes `__init__.py` at the root and answers absent; the port reads a root package as no package (Unresolvable).
     check(&inventory, "", 3, "pkg/sub/b.py", "withheld");
@@ -269,9 +265,12 @@ fn resolve_matrix_empty_segment_or_leading_dot() {
         ("pkg/a.py", Entry::Text("x = 1\n")),
     ]);
     let inventory = Inventory::load(repo.path()).unwrap();
-    check(&inventory, "pkg..a", 0, "app.py", "absent");
-    check(&inventory, ".pkg", 0, "app.py", "absent");
-    check(&inventory, "pkg.", 0, "app.py", "absent");
+    // Declared, stricter than the script (absent): an empty segment is no plain identifier (NotIdentifier); the script answers absent.
+    check(&inventory, "pkg..a", 0, "app.py", "withheld");
+    // Declared, stricter than the script (absent): an empty segment is no plain identifier (NotIdentifier); the script answers absent.
+    check(&inventory, ".pkg", 0, "app.py", "withheld");
+    // Declared, stricter than the script (absent): an empty segment is no plain identifier (NotIdentifier); the script answers absent.
+    check(&inventory, "pkg.", 0, "app.py", "withheld");
     check(&inventory, "", 0, "app.py", "withheld");
 }
 
@@ -282,8 +281,10 @@ fn resolve_matrix_non_ascii_segment() {
         ("päkg/mod.py", Entry::Text("x = 1\n")),
     ]);
     let inventory = Inventory::load(repo.path()).unwrap();
-    check(&inventory, "päkg", 0, "app.py", "source:päkg/__init__.py");
-    check(&inventory, "päkg.mod", 0, "app.py", "source:päkg/mod.py");
+    // Declared, stricter than the script (source:päkg/__init__.py): a non-ASCII segment is no plain identifier (NotIdentifier).
+    check(&inventory, "päkg", 0, "app.py", "withheld");
+    // Declared, stricter than the script (source:päkg/mod.py): a non-ASCII segment is no plain identifier (NotIdentifier).
+    check(&inventory, "päkg.mod", 0, "app.py", "withheld");
 }
 
 #[test]

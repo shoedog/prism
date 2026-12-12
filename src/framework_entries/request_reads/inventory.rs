@@ -3,7 +3,8 @@
 //! existence on disk. Module lookups fail closed: a path the walk skipped that could supply the
 //! module withholds the answer, so a skipped module is unavailable, never absent. A loaded source
 //! whose census is `None` (a parse error node or a form Python rejects) is likewise unavailable to
-//! a proof, not absent: it exists and its bindings are unknown.
+//! a proof, not absent: it exists and its bindings are unknown. A module is answered as a source
+//! only under a positive certificate (`Inventory::resolve`); every shape outside it withholds.
 use super::module::censusable;
 use crate::ast::ParsedFile;
 use crate::languages::Language;
@@ -40,24 +41,32 @@ pub enum ModuleLookup {
 /// Why a lookup is withheld instead of answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Withheld {
-    /// The walk skipped a candidate, `D/N` itself, or an ancestor directory of it.
+    /// The walk skipped an entry named like the module (any extension), or a directory above it.
     Skipped { path: String, reason: SkipReason },
-    /// An extension module or bytecode file (`.so`, `.pyd`, `.pyc`) or a non-directory entry
-    /// named exactly `D/N` could supply the module.
+    /// An entry named like the module that is neither the file `D/N.py` nor the directory `D/N`:
+    /// another extension (`.so`, `.pyi`, `.json`, `N.x.py`, ...), an extensionless file, a
+    /// symlink or another non-regular entry.
     NonSource { path: String },
-    /// Both `D/N.py` and `D/N/__init__.py` are loaded.
+    /// Both `D/N.py` and the directory `D/N` exist.
     Ambiguous,
-    /// A package on the way to the module is a module file (`a.py` for `a.b`), so the import
-    /// cannot be answered from the inventory.
+    /// A package on the way (or the package of a relative import) is neither a package with
+    /// its own `__init__.py` nor a certified namespace directory: a module file (`a.py` for
+    /// `a.b`) or a directory with an `__init__` entry that is not a loaded `__init__.py`.
     NotPackage { path: String },
-    /// The query names no module of the repository: a relative import above the root, the
-    /// root itself, or an absolute import of nothing. Not a proof of absence.
+    /// A segment of the module path is not a plain segment (non-empty ASCII letters, digits and
+    /// `_`) or is `__init__`: an empty segment, a dot or a non-ASCII name in a
+    /// directory of a relative import, a malformed name.
+    NotIdentifier { segment: String },
+    /// The query names no module of the repository: a relative import above the root or from the
+    /// root itself (the repository root is no package), or an absolute import of nothing. Not a
+    /// proof of absence.
     Unresolvable,
     /// A loaded source on the way, or the module itself, has no census (a parse error node or a
     /// form Python rejects): the script cannot load it either.
     NoCensus { path: String },
-    /// A directory without `__init__.py` named like a native root (`fastapi`, `typing`, ...) at the
-    /// repository root: a namespace portion that could shadow it (the script's own rule).
+    /// A directory without `__init__` entry named like a native root (`fastapi`, `typing`, ...) at
+    /// the repository root, as an absolute module or as the first package on any module's way: a
+    /// namespace portion that could shadow it (the script's own rule).
     NativeNamespace { path: String },
     /// A candidate is on disk but neither loaded nor skipped.
     NotInventoried { path: String },
@@ -65,7 +74,6 @@ pub enum Withheld {
     Unlisted { path: String },
 }
 
-const NON_SOURCE: &[&str] = &[".so", ".pyd", ".pyc"];
 /// The script inventory's `NATIVE_ROOTS`.
 const NATIVE_ROOTS: &[&str] = &[
     "datetime",
@@ -79,6 +87,12 @@ const NATIVE_ROOTS: &[&str] = &[
     "typing_extensions",
     "uuid",
 ];
+
+/// The one entry of a directory named like a module: the file `N.py` or the directory `N`.
+enum Entry {
+    File(String),
+    Directory(String),
+}
 
 impl Inventory {
     /// Walk `root` once and parse every Python file, keeping every skip record.
@@ -125,139 +139,147 @@ impl Inventory {
         true
     }
 
-    /// The script's `SourceInventory(module, level, importing)` with the withholding rule:
-    /// `importing` is the repository path of the importing file. Every package on the way is
-    /// looked up too, and a withheld package withholds the module.
+    /// The script's `SourceInventory(module, level, importing)` and package-hop loop as a positive
+    /// certificate: `importing` is the repository path of the importing file. A module path is a
+    /// source only when every segment is plain, every package on the way (the kept directories of
+    /// a relative import included) is a directory whose only entry of that name is itself and
+    /// which either holds a loaded `__init__.py` with a census or has no `__init__` entry at all (a
+    /// namespace hop; a first hop named like a native root withholds), and the leaf's only entry
+    /// of that name is a loaded `N.py` or such a package. Every other answer withholds, except an
+    /// absent name (no entry of any extension in a listed directory) and a namespace leaf.
     pub fn resolve(&self, module: &str, level: usize, importing: &str) -> ModuleLookup {
-        let mut parts: Vec<&str> = if module.is_empty() {
-            Vec::new()
-        } else {
-            module.split('.').collect()
-        };
+        let mut parts: Vec<&str> = Vec::new();
         if level > 0 {
-            let mut base: Vec<&str> = importing.split('/').collect();
-            base.pop();
-            if level - 1 > base.len() {
+            parts = importing.split('/').collect();
+            parts.pop();
+            if level > parts.len() {
+                // Above the root, or the root itself: the repository root is no package.
                 return ModuleLookup::Unavailable(Withheld::Unresolvable);
             }
-            base.truncate(base.len() - (level - 1));
-            base.extend(parts);
-            parts = base;
+            parts.truncate(parts.len() - (level - 1));
         }
-        if parts.is_empty() {
+        if !module.is_empty() {
+            parts.extend(module.split('.'));
+        }
+        let Some((leaf, hops)) = parts.split_last() else {
             return ModuleLookup::Unavailable(Withheld::Unresolvable);
+        };
+        if let Some(segment) = parts.iter().find(|segment| !plain(segment)) {
+            return ModuleLookup::Unavailable(Withheld::NotIdentifier {
+                segment: (*segment).to_owned(),
+            });
         }
-        if parts.contains(&"") {
-            // `a..b`, `.a`, `a.`: no module is spelled so (the script's inventory finds none).
-            return ModuleLookup::Absent;
-        }
-        for hop in 1..parts.len() {
-            match self.lookup(&parts[..hop].join("/"), true, hop == 1) {
-                ModuleLookup::Unavailable(withheld) => return ModuleLookup::Unavailable(withheld),
-                ModuleLookup::Source(path)
-                    if path != "__init__.py" && !path.ends_with("/__init__.py") =>
-                {
+        let mut directory = String::new();
+        for (index, hop) in hops.iter().enumerate() {
+            directory = match self.entry(&directory, hop) {
+                Err(withheld) => return ModuleLookup::Unavailable(withheld),
+                Ok(None) => return ModuleLookup::Absent,
+                Ok(Some(Entry::File(path))) => {
                     return ModuleLookup::Unavailable(Withheld::NotPackage { path })
                 }
-                ModuleLookup::Source(path) if !self.has_census(&path) => {
-                    return ModuleLookup::Unavailable(Withheld::NoCensus { path })
+                Ok(Some(Entry::Directory(path))) => match self.package(&path) {
+                    Err(withheld) => return ModuleLookup::Unavailable(withheld),
+                    Ok(None) if index == 0 && NATIVE_ROOTS.contains(hop) => {
+                        return ModuleLookup::Unavailable(Withheld::NativeNamespace { path })
+                    }
+                    Ok(None) | Ok(Some(_)) => path,
+                },
+            };
+        }
+        match self.entry(&directory, leaf) {
+            Err(withheld) => ModuleLookup::Unavailable(withheld),
+            Ok(None) => ModuleLookup::Absent,
+            Ok(Some(Entry::File(path))) if module.is_empty() => {
+                ModuleLookup::Unavailable(Withheld::NotPackage { path })
+            }
+            Ok(Some(Entry::File(path))) => match self.census(path) {
+                Ok(path) => ModuleLookup::Source(path),
+                Err(withheld) => ModuleLookup::Unavailable(withheld),
+            },
+            Ok(Some(Entry::Directory(path))) => match self.package(&path) {
+                Err(withheld) => ModuleLookup::Unavailable(withheld),
+                Ok(Some(init)) => ModuleLookup::Source(init),
+                Ok(None) if level == 0 && hops.is_empty() && NATIVE_ROOTS.contains(leaf) => {
+                    ModuleLookup::Unavailable(Withheld::NativeNamespace { path })
                 }
-                _ => {}
-            }
-        }
-        let absolute = level == 0 && parts.len() == 1;
-        match self.lookup(&parts.join("/"), !module.is_empty(), absolute) {
-            ModuleLookup::Source(path) if !self.has_census(&path) => {
-                ModuleLookup::Unavailable(Withheld::NoCensus { path })
-            }
-            answer => answer,
+                Ok(None) => ModuleLookup::Namespace(path),
+            },
         }
     }
 
-    fn has_census(&self, path: &str) -> bool {
-        self.files.get(path).is_some_and(censusable)
+    /// A loaded source with a census, or `NoCensus`.
+    fn census(&self, path: String) -> Result<String, Withheld> {
+        match self.files.get(&path).is_some_and(censusable) {
+            true => Ok(path),
+            false => Err(Withheld::NoCensus { path }),
+        }
     }
 
-    /// One level: module at repository path `path` (`D/N`), its packages unchecked;
-    /// `module_file` admits `D/N.py` as a candidate; `top` applies the native-root namespace rule
-    /// (an absolute probe of a first segment).
-    fn lookup(&self, path: &str, module_file: bool, top: bool) -> ModuleLookup {
-        let init = join(path, "__init__.py");
-        let candidates: Vec<String> = match module_file {
-            true => vec![format!("{path}.py"), init],
-            false => vec![init],
-        };
+    /// The package initializer of directory `path`: `Some` when its only `__init__` entry is a
+    /// loaded `__init__.py` with a census, `None` when it has no `__init__` entry (a namespace).
+    fn package(&self, path: &str) -> Result<Option<String>, Withheld> {
+        match self.entry(path, "__init__")? {
+            None => Ok(None),
+            Some(Entry::Directory(path)) => Err(Withheld::NotPackage { path }),
+            Some(Entry::File(init)) => self.census(init).map(Some),
+        }
+    }
+
+    /// The one entry of `directory` whose stem (its name up to the first dot) is `stem`, as listed
+    /// on disk with exact spelling: `None` when there is none, an error when the walk skipped one
+    /// (or a directory above), when the directory cannot be listed, or when the entries are not
+    /// exactly one regular, loaded `stem.py` or one real directory `stem`.
+    fn entry(&self, directory: &str, stem: &str) -> Result<Option<Entry>, Withheld> {
+        let path = join(directory, stem);
+        let stem_of = |name: &str| name.split('.').next() == Some(stem);
         if let Some(skip) = self.skipped.iter().find(|skip| {
             let skipped = normalized(&skip.path);
-            skip.reason != SkipReason::Hidden
-                && (covers(skipped, path) || candidates.iter().any(|c| c == skipped))
+            let (parent, name) = skipped.rsplit_once('/').unwrap_or(("", skipped));
+            covers(skipped, &path) || (parent == directory && stem_of(name))
         }) {
-            return ModuleLookup::Unavailable(Withheld::Skipped {
+            return Err(Withheld::Skipped {
                 path: skip.path.clone(),
                 reason: skip.reason.clone(),
             });
         }
-        if let Some(withheld) = self.non_source(path) {
-            return ModuleLookup::Unavailable(withheld);
+        let names = list(&self.root.join(directory)).map_err(|_| Withheld::Unlisted {
+            path: directory.to_owned(),
+        })?;
+        let mut same: Vec<String> = names.into_iter().filter(|name| stem_of(name)).collect();
+        same.sort();
+        let module_file = format!("{stem}.py");
+        if let Some(other) = same.iter().find(|n| **n != module_file && *n != stem) {
+            return Err(Withheld::NonSource {
+                path: join(directory, other),
+            });
         }
-        let mut loaded = Vec::new();
-        for candidate in candidates {
-            if self.files.contains_key(&candidate) {
-                loaded.push(candidate);
-            } else if self.on_disk(&candidate) {
-                return ModuleLookup::Unavailable(Withheld::NotInventoried { path: candidate });
-            }
-        }
-        match loaded.len() {
-            0 => {}
-            1 => return ModuleLookup::Source(loaded.remove(0)),
-            _ => return ModuleLookup::Unavailable(Withheld::Ambiguous),
-        }
-        if !self.on_disk(path) {
-            return ModuleLookup::Absent;
-        }
-        let path = path.to_owned();
-        match self.root.join(&path).symlink_metadata() {
-            Ok(meta) if meta.is_dir() && top && NATIVE_ROOTS.contains(&path.as_str()) => {
-                ModuleLookup::Unavailable(Withheld::NativeNamespace { path })
-            }
-            Ok(meta) if meta.is_dir() => ModuleLookup::Namespace(path),
-            _ => ModuleLookup::Unavailable(Withheld::NonSource { path }),
-        }
-    }
-
-    /// `D/N.*.so`-style files beside the module, or `D/N/__init__.*.so` inside it.
-    fn non_source(&self, path: &str) -> Option<Withheld> {
-        let (directory, name) = match path.rsplit_once('/') {
-            Some((directory, name)) => (directory, name),
-            None => ("", path),
+        let name = match same.as_slice() {
+            [] => return Ok(None),
+            [name] => name,
+            _ => return Err(Withheld::Ambiguous),
         };
-        let mut probes = vec![(path, "__init__")];
-        if !path.is_empty() {
-            probes.push((directory, name));
-        }
-        for (directory, stem) in probes {
-            let names = match list(&self.root.join(directory)) {
-                Ok(names) => names,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(error) if error.kind() == std::io::ErrorKind::NotADirectory => continue,
-                Err(_) => {
-                    return Some(Withheld::Unlisted {
-                        path: directory.to_owned(),
-                    })
-                }
-            };
-            for file_name in names {
-                let leading = file_name.split('.').next().unwrap_or("");
-                if leading == stem && NON_SOURCE.iter().any(|ext| file_name.ends_with(ext)) {
-                    return Some(Withheld::NonSource {
-                        path: join(directory, &file_name),
-                    });
-                }
+        let entry = join(directory, name);
+        let meta = std::fs::symlink_metadata(self.root.join(&entry)).ok();
+        match (name == stem, meta) {
+            (true, Some(meta)) if meta.is_dir() => Ok(Some(Entry::Directory(entry))),
+            (false, Some(meta)) if meta.is_file() && self.files.contains_key(&entry) => {
+                Ok(Some(Entry::File(entry)))
             }
+            (false, Some(meta)) if meta.is_file() => Err(Withheld::NotInventoried { path: entry }),
+            _ => Err(Withheld::NonSource { path: entry }),
         }
-        None
     }
+}
+
+/// A plain segment: non-empty ASCII letters, digits and `_` (a leading digit is a directory
+/// name of a relative import, never a dotted name the script splits), and not `__init__` (a
+/// package's initializer is no module name).
+fn plain(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment
+            .bytes()
+            .all(|b| b == b'_' || b.is_ascii_alphanumeric())
+        && segment != "__init__"
 }
 
 /// The entry names of a directory; any listing error, mid-listing ones included, is the error.

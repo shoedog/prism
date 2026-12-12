@@ -5,11 +5,18 @@
 //! `inventory_file` row per loaded file, one `inventory_skip` row per skip record, the module
 //! census of every loaded file (`census_module`, `census_name`) and a terminal `summary`. Paths
 //! are repository-relative; the output carries no path of the repository root.
+//!
+//! `request_reads --resolve QUERIES` is a test-only entry for the resolution oracle: `QUERIES` is
+//! JSONL of `{"repo", "module", "level", "importing"}` with an optional `root` (a source root's
+//! repository path, chosen by the caller: an absolute module is then looked up below it), and each
+//! line gets one JSONL answer of `Inventory::resolve` (`source:<path>`, `namespace:<path>`,
+//! `absent` or `withheld:<why>`), the inventory loaded once per run of consecutive queries on the
+//! same repository.
 use anyhow::{bail, Context, Result};
 use prism::framework_entries::request_reads::rows::census_rows;
-use prism::framework_entries::request_reads::Inventory;
-use serde::Serialize;
-use std::io::Write;
+use prism::framework_entries::request_reads::{Inventory, ModuleLookup};
+use serde::{Deserialize, Serialize};
+use std::io::{BufRead, Write};
 use std::path::Path;
 
 const SCHEMA: &str = "request_reads/1";
@@ -99,12 +106,54 @@ fn write_rows(inventory: &Inventory, out: &mut impl Write) -> Result<()> {
     )
 }
 
+#[derive(Deserialize)]
+struct Query {
+    repo: String,
+    module: String,
+    level: usize,
+    importing: String,
+    #[serde(default)]
+    root: String,
+}
+
+fn answer(lookup: ModuleLookup) -> String {
+    match lookup {
+        ModuleLookup::Source(path) => format!("source:{path}"),
+        ModuleLookup::Namespace(path) => format!("namespace:{path}"),
+        ModuleLookup::Absent => "absent".to_owned(),
+        ModuleLookup::Unavailable(why) => format!("withheld:{why:?}"),
+    }
+}
+
+fn resolve_queries(queries: &str) -> Result<()> {
+    let input = std::fs::File::open(queries).with_context(|| format!("opening {queries}"))?;
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    let mut loaded: Option<(String, Inventory)> = None;
+    for text in std::io::BufReader::new(input).lines() {
+        let query: Query = serde_json::from_str(&text?)?;
+        if loaded.as_ref().is_none_or(|(repo, _)| *repo != query.repo) {
+            let inventory = Inventory::load(Path::new(&query.repo)).context("loading")?;
+            loaded = Some((query.repo.clone(), inventory));
+        }
+        let (_, inventory) = loaded.as_ref().expect("loaded above");
+        let module = match (query.root.as_str(), query.level) {
+            ("", _) | (_, 1..) => query.module,
+            (root, 0) => format!("{}.{}", root.replace('/', "."), query.module),
+        };
+        let lookup = inventory.resolve(&module, query.level, &query.importing);
+        line(&mut out, &answer(lookup))?;
+    }
+    out.flush()?;
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (repo, out) = match args.as_slice() {
+        [flag, queries] if flag == "--resolve" => return resolve_queries(queries),
         [repo] => (repo, None),
         [repo, flag, out] if flag == "--out" => (repo, Some(out)),
-        _ => bail!("usage: request_reads <repo> [--out FILE]"),
+        _ => bail!("usage: request_reads <repo> [--out FILE] | --resolve QUERIES"),
     };
     let inventory = Inventory::load(Path::new(repo)).context("loading the inventory")?;
     match out {

@@ -127,6 +127,7 @@ fn an_oversized_fastapi_module_is_unavailable_not_absent() {
     let root = repo.path();
     write(root, "app.py", b"import fastapi\n");
     write(root, "fastapi.py", &vec![b'#'; 2 * 1024 * 1024 + 1]);
+    write(root, "pkg/__init__.py", b"pass\n");
     write(root, "pkg/broken.py", b"x = $\n");
     write(root, "pkg/latin.py", b"x = '\xe9'\n");
     let inventory = Inventory::load(root).unwrap();
@@ -238,6 +239,7 @@ fn a_candidate_written_after_the_walk_is_not_inventoried() {
     assert_eq!(inventory.resolve("late", 0, "app.py"), ModuleLookup::Absent);
     write(root, "late.py", b"pass\n");
     assert!(inventory.on_disk("late.py"));
+    assert!(!inventory.on_disk("never.py"));
     assert_eq!(
         inventory.resolve("late", 0, "app.py"),
         ModuleLookup::Unavailable(Withheld::NotInventoried {
@@ -279,10 +281,8 @@ fn a_query_above_the_root_or_of_nothing_is_unresolvable_not_absent() {
     let unresolvable = ModuleLookup::Unavailable(Withheld::Unresolvable);
     assert_eq!(inventory.resolve("x", 4, "pkg/sub/b.py"), unresolvable);
     assert_eq!(inventory.resolve("", 0, "main.py"), unresolvable);
-    assert_eq!(
-        inventory.resolve("x", 3, "pkg/sub/b.py"),
-        ModuleLookup::Absent
-    );
+    assert_eq!(inventory.resolve("x", 3, "pkg/sub/b.py"), unresolvable);
+    assert_eq!(inventory.resolve("x", 1, "main.py"), unresolvable);
 }
 
 #[test]
@@ -309,9 +309,7 @@ fn a_withheld_package_or_a_module_on_the_way_withholds_its_submodules() {
     );
     assert_eq!(
         inventory.resolve("flat.child", 0, "app.py"),
-        ModuleLookup::Unavailable(Withheld::NotPackage {
-            path: "flat.py".into()
-        })
+        ModuleLookup::Unavailable(Withheld::Ambiguous)
     );
     assert_eq!(
         inventory.resolve("ok.inner.child", 0, "app.py"),
@@ -335,4 +333,98 @@ fn the_old_entry_asks_the_selector_once_about_an_unselected_symlink() {
     assert_eq!(files.keys().collect::<Vec<_>>(), ["real/x.py"]);
     assert!(skipped.is_empty(), "the walk's refusal stands");
     assert_eq!(asked.into_inner(), 1);
+}
+
+#[test]
+fn only_plain_segments_and_single_entries_are_certified() {
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    write(root, "pkg/__init__.py", b"pass\n");
+    write(root, "pkg/a.py", b"pass\n");
+    write(root, "pkg/conf.py", b"pass\n");
+    write(root, "pkg/conf.json", b"{}\n");
+    write(root, "pkg/sub/__init__/b.py", b"pass\n");
+    write(root, "flat.py", b"pass\n");
+    write(root, "rel.v1/__init__.py", b"pass\n");
+    write(root, "rel.v1/app.py", b"pass\n");
+    let inventory = Inventory::load(root).unwrap();
+    let not_identifier = |segment: &str| {
+        ModuleLookup::Unavailable(Withheld::NotIdentifier {
+            segment: segment.into(),
+        })
+    };
+    assert_eq!(inventory.resolve("pkg..a", 0, "app.py"), not_identifier(""));
+    assert_eq!(inventory.resolve("pkg.a.", 0, "app.py"), not_identifier(""));
+    assert_eq!(
+        inventory.resolve("pkg.__init__.a", 0, "app.py"),
+        not_identifier("__init__")
+    );
+    assert_eq!(
+        inventory.resolve("app", 1, "rel.v1/app.py"),
+        not_identifier("rel.v1")
+    );
+    assert_eq!(
+        inventory.resolve("päkg", 0, "app.py"),
+        not_identifier("päkg")
+    );
+    assert_eq!(
+        inventory.resolve("pkg.conf", 0, "app.py"),
+        ModuleLookup::Unavailable(Withheld::NonSource {
+            path: "pkg/conf.json".into()
+        })
+    );
+    assert_eq!(
+        inventory.resolve("pkg.sub.b", 0, "app.py"),
+        ModuleLookup::Unavailable(Withheld::NotPackage {
+            path: "pkg/sub/__init__".into()
+        })
+    );
+    assert_eq!(
+        inventory.resolve("flat.x", 0, "app.py"),
+        ModuleLookup::Unavailable(Withheld::NotPackage {
+            path: "flat.py".into()
+        })
+    );
+    assert_eq!(
+        inventory.resolve("", 1, "flat/x.py"),
+        ModuleLookup::Unavailable(Withheld::NotPackage {
+            path: "flat.py".into()
+        })
+    );
+    assert_eq!(
+        inventory.resolve("pkg.a", 0, "app.py"),
+        ModuleLookup::Source("pkg/a.py".into())
+    );
+}
+
+#[test]
+fn a_namespace_hop_is_certified_only_without_any_init_entry_and_not_as_a_native_root() {
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    write(root, "ns/m.py", b"pass\n");
+    write(root, "01_intro/app/__init__.py", b"pass\n");
+    write(root, "01_intro/app/m.py", b"pass\n");
+    write(root, "01_intro/app/z.py", b"pass\n");
+    write(root, "stub/__init__.pyi", b"\n");
+    write(root, "stub/m.py", b"pass\n");
+    write(root, "fastapi/routing.py", b"pass\n");
+    write(root, "fastapi/z.py", b"pass\n");
+    let inventory = Inventory::load(root).unwrap();
+    let source = |path: &str| ModuleLookup::Source(path.into());
+    assert_eq!(inventory.resolve("ns.m", 0, "app.py"), source("ns/m.py"));
+    assert_eq!(
+        inventory.resolve("m", 1, "01_intro/app/z.py"),
+        source("01_intro/app/m.py")
+    );
+    assert_eq!(
+        inventory.resolve("stub.m", 0, "app.py"),
+        ModuleLookup::Unavailable(Withheld::NonSource {
+            path: "stub/__init__.pyi".into()
+        })
+    );
+    let native = ModuleLookup::Unavailable(Withheld::NativeNamespace {
+        path: "fastapi".into(),
+    });
+    assert_eq!(inventory.resolve("fastapi.routing", 0, "app.py"), native);
+    assert_eq!(inventory.resolve("routing", 1, "fastapi/z.py"), native);
 }
