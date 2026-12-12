@@ -16,6 +16,7 @@ pub mod module;
 pub mod registration;
 mod rejects;
 pub mod rows;
+mod submodules;
 mod syntax;
 mod template;
 
@@ -40,6 +41,8 @@ pub fn registrations(inventory: &Inventory) -> Result<Vec<Registration>, EntryEr
     Ok(registration::certify(inventory, &table, &rulings))
 }
 
+#[cfg(test)]
+mod inventory_boundary_tests;
 #[cfg(test)]
 mod inventory_gen_tests;
 #[cfg(test)]
