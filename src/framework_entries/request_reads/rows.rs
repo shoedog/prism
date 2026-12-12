@@ -1,0 +1,143 @@
+//! Census rows as the reader prints them (one JSON object per line, keys in sorted order so a
+//! row compares byte for byte with the oracle script's `json.dumps(sort_keys=True)`).
+use super::module::{Binding, ImportKind, ModuleCensus, StatementKind};
+use crate::ast::ParsedFile;
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct CensusModuleRow {
+    pub file: String,
+    pub kind: &'static str,
+    pub poison: Vec<String>,
+    pub star: bool,
+    pub syntax_error: bool,
+    pub writes: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct CensusNameRow {
+    /// Start byte of `binding(name)` with no point (the only binding, unless poisoned).
+    pub binding: Option<usize>,
+    pub bindings: Vec<BindingRow>,
+    pub file: String,
+    pub kind: &'static str,
+    pub name: String,
+    pub single_def: Option<usize>,
+    pub single_import: Option<(ImportKind, usize)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+pub struct BindingRow {
+    pub asname: Option<String>,
+    pub assigned: Option<String>,
+    pub byte: usize,
+    pub column: usize,
+    pub import_name: Option<String>,
+    pub level: Option<usize>,
+    pub line: usize,
+    pub module: Option<String>,
+    pub statement: StatementKind,
+}
+
+/// The module row and one row per bound or poisoned name of `file` at repository path `path`.
+pub fn census_rows(path: &str, file: &ParsedFile) -> (CensusModuleRow, Vec<CensusNameRow>) {
+    let Some(census) = ModuleCensus::build(file) else {
+        let row = CensusModuleRow {
+            file: path.to_owned(),
+            kind: "census_module",
+            poison: Vec::new(),
+            star: false,
+            syntax_error: true,
+            writes: Vec::new(),
+        };
+        return (row, Vec::new());
+    };
+    let module = CensusModuleRow {
+        file: path.to_owned(),
+        kind: "census_module",
+        poison: census.poison().iter().cloned().collect(),
+        star: census.star(),
+        syntax_error: false,
+        writes: census.writes().iter().cloned().collect(),
+    };
+    let lines = PythonLines::new(&file.source);
+    let mut names: Vec<&String> = census.bindings().keys().collect();
+    names.extend(census.poison());
+    names.sort();
+    names.dedup();
+    let rows = names
+        .into_iter()
+        .map(|name| {
+            let mut bindings: Vec<BindingRow> = census
+                .bindings()
+                .get(name)
+                .into_iter()
+                .flatten()
+                .map(|binding| binding_row(&lines, binding))
+                .collect();
+            bindings.sort();
+            CensusNameRow {
+                binding: census.binding(name, None).map(|b| b.start_byte),
+                bindings,
+                file: path.to_owned(),
+                kind: "census_name",
+                name: name.clone(),
+                single_def: census.single_def(name).map(|b| b.start_byte),
+                single_import: census
+                    .single_import(name)
+                    .map(|(kind, binding)| (kind, binding.start_byte)),
+            }
+        })
+        .collect();
+    (module, rows)
+}
+
+fn binding_row(lines: &PythonLines, binding: &Binding) -> BindingRow {
+    let (line, column) = lines.position(binding.start_byte);
+    let import = binding.import.as_ref();
+    BindingRow {
+        asname: import.and_then(|i| i.asname.clone()),
+        assigned: binding.assigned.clone(),
+        byte: binding.start_byte,
+        column,
+        import_name: import.map(|i| i.name.clone()),
+        level: import
+            .filter(|_| binding.statement == StatementKind::From)
+            .map(|i| i.level),
+        line,
+        module: import.and_then(|i| i.module.clone()),
+        statement: binding.statement,
+    }
+}
+
+/// Line starts as Python's tokenizer sees them (CRLF, CR and LF end a line; a UTF-8 BOM is
+/// not part of line 1's columns).
+pub struct PythonLines {
+    starts: Vec<usize>,
+}
+
+impl PythonLines {
+    pub fn new(source: &str) -> Self {
+        let bytes = source.as_bytes();
+        let mut starts = vec![if source.starts_with('\u{feff}') { 3 } else { 0 }];
+        let mut i = 0;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'\r' if bytes.get(i + 1) == Some(&b'\n') => {
+                    starts.push(i + 2);
+                    i += 2;
+                    continue;
+                }
+                b'\r' | b'\n' => starts.push(i + 1),
+                _ => {}
+            }
+            i += 1;
+        }
+        Self { starts }
+    }
+
+    /// `(line, column)`, 1-based line and UTF-8 byte column, of byte offset `byte`.
+    pub fn position(&self, byte: usize) -> (usize, usize) {
+        let line = self.starts.partition_point(|&start| start <= byte).max(1);
+        (line, byte.saturating_sub(self.starts[line - 1]))
+    }
+}
