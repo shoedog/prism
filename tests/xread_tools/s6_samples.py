@@ -19,11 +19,22 @@ REFERENCE = Path(__file__).parent / 's6/s5-transition.json'
 
 
 def update_member(key, span, capture, receipt, campaign):
-    key = dict(key)
+    """A member's identity, free of the campaign directory: a fixture lane's configuration digest
+    and the strict oracle's inspection receipt (its configuration and source path) name the
+    campaign's own copy of the fixture, so both are replaced by campaign-independent spellings."""
+    key, receipt = dict(key), dict(receipt)
     if '/' in key['lane']:
-        require(key['config'] == fixture_config(key['lane'], campaign, key['language']),
-                'wrong fixture include root')
+        config = fixture_config(key['lane'], campaign, key['language'])
+        require(key['config'] == config, 'wrong fixture include root')
         key['config'] = 'single fixture include directory'
+        if 'inspection' in receipt:
+            inspection = dict(receipt['inspection'])
+            prefix = str(campaign/'captures/l2/sources') + '/'
+            require(inspection['configuration'] == config and inspection['source_path'].startswith(prefix),
+                    'fixture inspection outside the campaign')
+            inspection['configuration'] = key['config']
+            inspection['source_path'] = inspection['source_path'][len(prefix):]
+            receipt['inspection'] = inspection
     return digest([key, span, capture, receipt])
 
 

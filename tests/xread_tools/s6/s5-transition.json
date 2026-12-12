@@ -185,7 +185,7 @@
     "sample-equality.json": "88584841f68e3c88cd5cf8cf43364cc6f1cabdbd6fdd334a0020e43a48e61812",
     "transition.json": "88584841f68e3c88cd5cf8cf43364cc6f1cabdbd6fdd334a0020e43a48e61812"
   },
-  "update_members": "7379465619692e688ede2c9a7a9045d9b70046708c87288cdc7fa803e52e7269",
+  "update_members": "1887ba5b5dd2b0da9862e397d5f2e0867883b0b9455f6acdaa46510e2ba62b0d",
   "updates": {
     "c/s03_writes": {"eligible": 4},
     "c/t04_writes": {"eligible": 2},

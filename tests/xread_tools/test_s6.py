@@ -42,3 +42,26 @@ def test_s6_profile_lists_corpus_sites_before_stop():
     with pytest.raises(ValueError, match=r"a.cpp:2.*int \(\*p\)"):
         stop_on_sites(result)
     stop_on_sites(summarize("redis", []))
+
+
+def test_s6_update_member_is_free_of_the_campaign_directory():
+    # attempt-01 stopped at check-samples: the strict oracle's inspection receipt of a Java fixture
+    # update names the campaign's own copy (configuration digest, source path), so the S5 members
+    # did not match although every count, span, capture and source digest did.
+    from s6_samples import update_member
+    from s3a_samples import fixture_config
+    lane = "java/t03_declarations"
+    def member(campaign):
+        campaign = Path(campaign)
+        config = fixture_config(lane, campaign, "Java")
+        key = dict(lane=lane, language="Java", config=config, path="t03_declarations.java")
+        receipt = dict(labellable=True, inspection=dict(
+            configuration=config, mode="--geometry", source_sha256="b07",
+            source_path=str(campaign / "captures/l2/sources" / lane / "t03_declarations.java")))
+        return update_member(key, dict(start=469, end=470), "c", receipt, campaign)
+    assert member("/private/tmp/xread-s5/attempt-08") == member("/private/tmp/xread-s6/attempt-01")
+    with pytest.raises(ValueError):
+        campaign = Path("/a")
+        config = fixture_config(lane, campaign, "Java")
+        update_member(dict(lane=lane, language="Java", config=config), {}, "c",
+                      dict(inspection=dict(configuration=config, source_path="/elsewhere/x.java")), campaign)
