@@ -77,14 +77,54 @@ pub struct ModuleCensus {
     writes: BTreeSet<String>,
 }
 
-/// Whether `file` has a census: no ERROR or MISSING node and no form Python rejects.
+/// The same source text must reach both parsers. A lone CR can hide a statement
+/// inside a tree-sitter comment. A valid alternate codec can change even ASCII
+/// bytes (e.g. unicode_escape turns a literal backslash-n into a line break).
+fn same_source_text(source: &str) -> bool {
+    if source
+        .match_indices('\r')
+        .any(|(i, _)| source.as_bytes().get(i + 1) != Some(&b'\n'))
+    {
+        return false;
+    }
+    // PEP 263: the first cookie in an initial comment, also allowing a blank or
+    // comment first line. Accept only encodings whose text agrees on admitted input.
+    let text = source.strip_prefix('\u{feff}').unwrap_or(source);
+    for line in text.lines().take(2) {
+        let line = line.trim_start_matches([' ', '\t', '\x0c']);
+        if line.is_empty() {
+            continue;
+        }
+        if !line.starts_with('#') {
+            break;
+        }
+        for (at, _) in line.match_indices("coding") {
+            let Some(rest) = line[at + "coding".len()..].strip_prefix([':', '=']) else {
+                continue;
+            };
+            let rest = rest.trim_start_matches([' ', '\t']);
+            let end = rest
+                .find(|c: char| !c.is_ascii_alphanumeric() && !"-_.".contains(c))
+                .unwrap_or(rest.len());
+            if end > 0 {
+                return matches!(
+                    rest[..end].to_ascii_lowercase().as_str(),
+                    "utf-8" | "utf_8" | "utf8" | "utf-8-sig" | "ascii"
+                );
+            }
+        }
+    }
+    true
+}
+
+/// Whether `file` has a certified text view and passes the syntax checks.
 pub(crate) fn censusable(file: &ParsedFile) -> bool {
     let root = file.tree.root_node();
-    !root.has_error() && !python_rejects(file, root)
+    !root.has_error() && same_source_text(&file.source) && !python_rejects(file, root)
 }
 
 impl ModuleCensus {
-    /// The census of one Python file, or `None` when its tree has an ERROR or MISSING node.
+    /// The census of one Python file, or `None` when text or syntax checks fail.
     pub fn build(file: &ParsedFile) -> Option<Self> {
         if !censusable(file) {
             return None;

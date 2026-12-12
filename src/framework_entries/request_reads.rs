@@ -13,11 +13,14 @@ pub mod inventory;
 pub mod module;
 mod rejects;
 pub mod rows;
+mod submodules;
 mod syntax;
 
 pub use inventory::{Inventory, InventorySkip, ModuleLookup, Withheld};
 pub use module::{Binding, ImportKind, ImportName, ModuleCensus, StatementKind};
 
+#[cfg(test)]
+mod inventory_boundary_tests;
 #[cfg(test)]
 mod inventory_gen_tests;
 #[cfg(test)]
