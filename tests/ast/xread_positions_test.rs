@@ -28,6 +28,8 @@ mod s4a;
 mod s4b;
 #[path = "xread_s5_test.rs"]
 mod s5;
+#[path = "xread_s6_test.rs"]
+mod s6;
 #[path = "xread_staging.rs"]
 mod staging;
 use prism::ast::ParsedFile;

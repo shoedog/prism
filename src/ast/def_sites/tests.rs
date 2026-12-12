@@ -1,6 +1,8 @@
 use super::*;
 use std::{collections::BTreeMap, sync::Arc};
 
+#[path = "builtin_declarators_tests.rs"]
+mod builtin;
 #[path = "updates_tests.rs"]
 mod updates;
 #[path = "vla_bound_tests.rs"]

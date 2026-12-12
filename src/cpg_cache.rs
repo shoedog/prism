@@ -350,7 +350,8 @@ mod stream;
 /// - v199: retain C/C++ evaluation origins in an owner whose text holds a trigraph, a backslash before a line end or a lone CR (#818 S4b owner-level phase belt).
 /// - v200: Java update operands of an alias name with a visible local or parameter declaration are binding writes (alias row J-07, #818 S5-A0).
 /// - v201: C, C++ and Java declaration-contained plain updates define their operand (#818 S5).
-const CACHE_VERSION: u32 = 201;
+/// - v202: C++ builtin declarator recovery adds exact initialized names (#818 S6).
+const CACHE_VERSION: u32 = 202;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -883,7 +884,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 201);
+        assert_eq!(super::CACHE_VERSION, 202);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

@@ -376,7 +376,7 @@
     "DEFERRED-818-REF": 4
   },
   "description": "76 S1a, 2 S1m, 67 S2, 16 S3a, 53 S3b, 13 S4a, 11 S4b and 5 S5 REDs admitted; 2 future slice REDs (S6 1, S7 1) and 4 decision-20 deferrals. Final gate: 249 REDs. The recorded admission receipts cover S1a; admission_s2 .. admission_s5 record the S2 attempt-f5, S3a attempt-04, S3b attempt-05, S4a attempt-05, S4b attempt-05 and S5 attempt-08 stage logs. S3a: decision 22 (1,984 uncertified gains disclosed), decisions 23-24 disclosed. S3b: decisions 25-27. S4a: decisions 28-31. S5: decisions 32-34.",
-  "required_before_admission": [],
+  "required_before_admission": ["S6"],
   "schema": 1,
   "admission_s5": {
     "campaign": "attempt-08",

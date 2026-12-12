@@ -103,12 +103,15 @@ fn xread_s2_cpp_controls_on_both_routes() {
                 };
                 let before_s4a = restored(&["never-evaluated", "evaluation-value"]);
                 let before_s4b = restored(&["fixed-evaluation"]);
-                let before_s5: Vec<_> = got
-                    .emitted
-                    .iter()
-                    .filter(|c| c.rule_id != "plain-update")
-                    .map(|c| &c.span)
-                    .collect();
+                let before_gain = |rule: &str| -> Vec<_> {
+                    got.emitted
+                        .iter()
+                        .filter(|c| c.rule_id != rule)
+                        .map(|c| &c.span)
+                        .collect()
+                };
+                let before_s5 = before_gain("plain-update");
+                let before_s6 = before_gain("builtin-recovery");
                 let live: Vec<_> = got.emitted.iter().map(|c| &c.span).collect();
                 for &r in &group {
                     let id = s(&r["id"]);
@@ -117,6 +120,7 @@ fn xread_s2_cpp_controls_on_both_routes() {
                         Some("S4a") => &before_s4a,
                         Some("S4b") => &before_s4b,
                         Some("S5") => &before_s5,
+                        Some("S6") => &before_s6,
                         _ => &live,
                     };
                     if allocation["allocations"][id] == "S2"
@@ -164,7 +168,7 @@ fn xread_s2_cpp_controls_on_both_routes() {
                         if slice == Some("S4b") {
                             assert!(!selected(&raw).is_empty(), "historical {id} {route:?}");
                             assert!(selected(&live).is_empty(), "current {id} {route:?}");
-                        } else if slice == Some("S5") {
+                        } else if matches!(slice, Some("S5" | "S6")) {
                             let gain =
                                 serde_json::json!([r["start"], r["end"], r["text"], r["line"]]);
                             assert!(selected(&raw).is_empty(), "historical {id} {route:?}");

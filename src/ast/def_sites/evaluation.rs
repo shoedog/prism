@@ -8,6 +8,7 @@ mod boundaries;
 
 #[path = "evaluation_types.rs"]
 mod types;
+pub(super) use types::visible_value;
 
 #[cfg(test)]
 #[path = "evaluation_tests.rs"]

@@ -10,6 +10,7 @@ import tempfile
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--prism', required=True)
+parser.add_argument('--s6-base-prism', help='v201 producer for the S6 stale-cache control')
 args = parser.parse_args()
 from fixture_root import fixture_root
 
@@ -63,3 +64,28 @@ with tempfile.TemporaryDirectory(prefix='xread-cache-') as tmp:
     assert update_cached != read_cold, 'W054 edit invisible: READ and UPDATE versions gave identical edges'
     assert 'cache hit' not in update_err.replace('partial CPG cache hit', ''), 'W054 edited file was served from a full hit'
 print('PASS W054: edited source version rebuilt, equal to a fresh build, and different from the old version')
+
+if args.s6_base_prism:
+    with tempfile.TemporaryDirectory(prefix='xread-cache-') as tmp:
+        repo = Path(tmp)/'repo'
+        repo.mkdir()
+        (repo/'gain.cpp').write_text('int f(){int two[2];\nint (*p)[2]=&two;\nreturn p==0;\n}\n')
+        cache = str(Path(tmp)/'cache')
+
+        def observe(binary, flags):
+            cmd = [binary, 'nav', *flags, 'dfg-stats', '--repo', str(repo), '--edges']
+            proc = subprocess.run(cmd, check=True, capture_output=True, text=True,
+                                  env=dict(os.environ, PRISM_EDGES_BYTES='1'))
+            return [json.loads(line) for line in proc.stdout.splitlines()], proc.stderr
+
+        old, _ = observe(args.s6_base_prism, ['--cache-dir',cache])
+        rebuilt, log = observe(args.prism, ['--cache-dir',cache])
+        fresh, _ = observe(args.prism, ['--no-cache'])
+        assert 'Cache version mismatch (cached: 201, current: 202)' in log, log
+        assert rebuilt == fresh, 'stale-cache rebuild differs from fresh S6 graph'
+        def reaches_use(edges):
+            return any(e['from']['line']==2 and e['to']['line']==3 and
+                       e['from']['access']=='def' and e['to']['access']=='use' and
+                       e['from']['path']==e['to']['path']==dict(base='p',fields=[]) for e in edges)
+        assert reaches_use(fresh) and not reaches_use(old), 'missing discriminating S6 edge'
+    print('PASS S6: rejected v201 cache and rebuilt the exact recovered-name graph')
