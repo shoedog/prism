@@ -422,3 +422,180 @@ fn an_unlistable_directory_may_hold_a_marker() {
     assert!(!inventory.maybe_on_disk("absent/pyproject.toml"));
     assert!(inventory.maybe_on_disk("p/q.txt"));
 }
+
+// ---- Checker gaps of RECEIVER-TABLE.md (fold 1). Expectations: `oracle_cases_gaps.txt` (the
+// frozen `_hp_registrations`, GATE all-on, over the same sources).
+
+fn receiver_source(tail: &str) -> String {
+    src(&[FA, "r = APIRouter()\n@r.get('/x')\n", H, tail])
+}
+
+/// `name = constructor(arguments)` and one site (no handler: `port` appends it, `with_h` too).
+fn allocation(constructor: &str, name: &str, arguments: &str) -> String {
+    format!("from fastapi import {constructor}\n{name} = {constructor}({arguments})\n@{name}.get('/x')\n")
+}
+
+fn with_h(source: &str) -> Vec<Registration> {
+    one(&src(&[source, H]))
+}
+
+/// The frozen check alone for the receiver `name` of the first decorator of a whole source.
+fn port_whole(source: &str, name: &str) -> Verdict<Allocation> {
+    let site = source.find(&format!("\n@{name}.")).unwrap() + 2;
+    let file = ParsedFile::parse("x.py", source, Language::Python).unwrap();
+    let census = ModuleCensus::build(&file).unwrap();
+    receiver(&file, &census, name, site)
+}
+
+#[test]
+fn a_repeated_constructor_keyword_refuses() {
+    // Row 16 (`_hp_bind_call`: `name in slots`; `ast.parse` admits the repeat, only the
+    // compiler rejects it).
+    let source = allocation("APIRouter", "r", "prefix='/a', prefix='/b'");
+    assert_eq!(rows(&with_h(&source)), []);
+    assert_eq!(port(&source), Verdict::Refused);
+}
+
+#[test]
+fn an_in_repository_fastapi_refuses_every_receiver() {
+    // Row 13 (`external`): the root resolves `fastapi` (a package; a module beside a package,
+    // which the script's first probe answers None for and its second probe catches), or the file
+    // is the library itself.
+    let app = receiver_source("");
+    let shadow = b"class APIRouter:\n    pass\n" as &[u8];
+    let package = produce(&[("fastapi/__init__.py", shadow), ("x.py", app.as_bytes())]);
+    assert_eq!(rows(&package), []);
+    let both = produce(&[
+        ("fastapi.py", shadow),
+        ("fastapi/__init__.py", shadow),
+        ("x.py", app.as_bytes()),
+    ]);
+    assert_eq!(rows(&both), []);
+    assert_eq!(rows(&produce(&[("fastapi.py", app.as_bytes())])), []);
+    let under = produce(&[("fastapi/x.py", app.as_bytes())]);
+    assert_eq!(rows(&under), []);
+    let under_package = produce(&[
+        ("fastapi/__init__.py", b""),
+        ("fastapi/x.py", app.as_bytes()),
+    ]);
+    assert_eq!(rows(&under_package), []);
+}
+
+#[test]
+fn a_namespace_fastapi_directory_refuses_stricter_than_the_script() {
+    // Row 13: the script's dict inventory answers None for both probes of a namespace portion and
+    // registers `/x` (rank 0); the reader withholds a native root that is a directory without
+    // `__init__.py` (`Withheld::NativeNamespace`), so the site has no row (stricter).
+    let app = receiver_source("");
+    let namespace = produce(&[
+        ("fastapi/routing.py", b"class APIRouter:\n    pass\n"),
+        ("x.py", app.as_bytes()),
+    ]);
+    assert_eq!(rows(&namespace), []);
+    // The file gate is what refuses it: `fastapi` is withheld, not absent.
+    let repo = tempfile::tempdir().unwrap();
+    std::fs::create_dir(repo.path().join("fastapi")).unwrap();
+    std::fs::write(repo.path().join("fastapi/routing.py"), "").unwrap();
+    std::fs::write(repo.path().join("x.py"), &app).unwrap();
+    let inventory = super::Inventory::load(repo.path()).unwrap();
+    assert!(matches!(
+        inventory.resolve("fastapi", 0, "x.py"),
+        super::ModuleLookup::Unavailable(super::Withheld::NativeNamespace { .. })
+    ));
+}
+
+#[test]
+fn a_flask_constructor_never_certifies_a_fastapi_verb() {
+    // Row 23 (`_hp_route`: `(method == 'route') != (library == 'flask')`).
+    let source = src(&[
+        "from flask import Flask\napp = Flask(__name__)\n@app.get('/x')\n",
+        H,
+    ]);
+    assert_eq!(rows(&one(&source)), []);
+    assert_eq!(
+        port("from flask import Flask\nr = Flask(__name__)\n@r.get('/x')\n"),
+        Verdict::Refused
+    );
+}
+
+#[test]
+fn an_application_prefix_is_checked_as_a_router_prefix() {
+    // Rows 18-19 for `FastAPI(..)`: the lenient bind admits `prefix` for an app too.
+    for prefix in ["'/v/'", "None"] {
+        let source = allocation("FastAPI", "app", &format!("prefix={prefix}"));
+        assert_eq!(rows(&with_h(&source)), [], "{prefix}");
+    }
+    // The script registers `/x` (rank 0) under `FastAPI(prefix='/v')`.
+    let control = allocation("FastAPI", "app", "prefix='/v'");
+    assert_eq!(rows(&with_h(&control)), [("get", 3, 0)]);
+    let unit = |prefix: &str| port(&allocation("FastAPI", "r", &format!("prefix={prefix}")));
+    assert_eq!(unit("'/v/'"), Verdict::Refused);
+    assert_eq!(unit("None"), Verdict::Refused);
+    assert!(matches!(unit("'/v'"), Verdict::Certified(a) if a.prefix == "/v"));
+}
+
+#[test]
+fn a_prefix_that_is_no_str_refuses() {
+    // Row 18 (`_hp_string`: `_hp_constant(node, {str})`).
+    for prefix in ["None", "b'/v'"] {
+        let source = allocation("APIRouter", "r", &format!("prefix={prefix}"));
+        assert_eq!(rows(&with_h(&source)), [], "{prefix}");
+        assert_eq!(port(&source), Verdict::Refused, "{prefix}");
+    }
+}
+
+#[test]
+fn a_nested_constructor_import_refuses() {
+    // Row 9 (`single_import`: an import inside a compound statement binds with no alias).
+    for prelude in [
+        "try:\n    from fastapi import APIRouter\nexcept ImportError:\n    raise\n",
+        "if True:\n    from fastapi import APIRouter\n",
+    ] {
+        let source = src(&[prelude, "r = APIRouter()\n@r.get('/x')\n"]);
+        assert_eq!(rows(&with_h(&source)), [], "{prelude}");
+        assert_eq!(port(&source), Verdict::Refused, "{prelude}");
+    }
+}
+
+#[test]
+fn a_reflective_receiver_write_refuses() {
+    // Row 7 (`_record_member_operation`): `setattr`/`delattr`/`object.__setattr__` on the
+    // receiver or below it (a computed name writes the root), and a `__setattr__` call on it.
+    for tail in [
+        "setattr(app.router, 'route_class', APIRoute)\n",
+        "name = 'x'\nsetattr(app, name, 1)\n",
+        "object.__setattr__(app, 'x', 1)\n",
+        "app.router.__setattr__('x', 1)\n",
+    ] {
+        assert_eq!(rows(&one(&app(tail))), [], "{tail}");
+        assert_eq!(port_whole(&app(tail), "app"), Verdict::Refused, "{tail}");
+    }
+    assert!(matches!(port_whole(&app(""), "app"), Verdict::Certified(_)));
+    let delattr = receiver_source("delattr(r, 'tags')\n");
+    assert_eq!(rows(&one(&delattr)), []);
+    assert_eq!(port_whole(&delattr, "r"), Verdict::Refused);
+}
+
+#[test]
+fn a_poisoned_or_rebound_receiver_name_refuses() {
+    // Row 2 (`global`/`nonlocal`/`del` anywhere poison the name) and row 3 (a module-level `for`
+    // or `with` target is a second binding).
+    for tail in [
+        "def g():\n    global r\n    r = None\n",
+        "def g():\n    r = 1\n    def h():\n        nonlocal r\n        r = 2\n",
+        "def g():\n    del r\n",
+        "for r in []:\n    pass\n",
+        "with open('f') as r:\n    pass\n",
+    ] {
+        assert_eq!(rows(&one(&receiver_source(tail))), [], "{tail}");
+        assert_eq!(
+            port_whole(&receiver_source(tail), "r"),
+            Verdict::Refused,
+            "{tail}"
+        );
+    }
+    // A loop target local to a function is no binding of the module name: `/x` (rank 0).
+    let local = receiver_source("def g():\n    for r in []:\n        pass\n");
+    assert_eq!(rows(&one(&local)), [("get", 3, 0)]);
+    assert!(matches!(port_whole(&local, "r"), Verdict::Certified(_)));
+}
