@@ -82,17 +82,28 @@ fn searchable(kind: &str) -> bool {
     )
 }
 
+#[derive(Clone, Copy)]
+enum Reach {
+    Block,
+    Lambda,
+}
+
 struct Lookup<'a, 'f, 't> {
     r: &'a Request<'f, 't>,
     name: &'a str,
     tag: bool,
     left: usize,
+    stop: &'static str,
 }
 
 impl Lookup<'_, '_, '_> {
     fn spend(&mut self) -> Result<(), ()> {
-        self.left = self.left.checked_sub(1).ok_or(())?;
+        self.left = self.left.checked_sub(1).ok_or_else(|| self.budget())?;
         Ok(())
+    }
+
+    fn budget(&mut self) {
+        self.stop = "direct-init-unproved:budget";
     }
 
     // ns::T(o), v = typeid(o++); can declare o even when parsed as a call.
@@ -130,9 +141,9 @@ impl Lookup<'_, '_, '_> {
         Ok(false)
     }
 
-    fn mentions(&self, n: Node<'_>) -> Result<bool, ()> {
+    fn mentions(&mut self, n: Node<'_>) -> Result<bool, ()> {
         if n.end_byte() - n.start_byte() > MAX_CANDIDATE_BYTES {
-            return Err(());
+            return Err(self.budget());
         }
         Ok(self
             .r
@@ -145,7 +156,7 @@ impl Lookup<'_, '_, '_> {
     fn scan<'t>(&mut self, n: Node<'t>, depth: usize) -> Search<'t> {
         self.spend()?;
         if depth > 64 {
-            return Err(());
+            return Err(self.budget());
         }
         let k = n.kind();
         if k == "compound_statement" {
@@ -289,7 +300,7 @@ impl Lookup<'_, '_, '_> {
     fn visible_token(&mut self, n: Node<'_>, end: usize, depth: usize) -> Result<bool, ()> {
         self.spend()?;
         if depth > 64 {
-            return Err(());
+            return Err(self.budget());
         }
         if n.start_byte() >= end
             || matches!(
@@ -315,7 +326,7 @@ impl Lookup<'_, '_, '_> {
 
     fn binding<'t>(&mut self, spine: Node<'t>, parent: Node<'t>) -> Search<'t> {
         if spine.descendant_count() > 256 {
-            return Err(());
+            return Err(self.budget());
         }
         if !self.mentions(spine)? {
             return Ok(None);
@@ -346,7 +357,7 @@ impl Lookup<'_, '_, '_> {
     fn clean_prefix(&mut self, n: Node<'_>, end: usize, depth: usize) -> Result<bool, ()> {
         self.spend()?;
         if depth > 64 {
-            return Err(());
+            return Err(self.budget());
         }
         if n.start_byte() >= end || !n.has_error() {
             return Ok(true);
@@ -403,6 +414,11 @@ impl Lookup<'_, '_, '_> {
             .child_by_field_name("declarator")
             .is_some_and(|id| id.kind() == "identifier")
         {
+            if f.child_by_field_name("declarator")
+                .is_some_and(|id| matches!(id.kind(), "field_identifier" | "qualified_identifier"))
+            {
+                self.stop = "direct-init-unproved:class";
+            }
             return Err(());
         }
         for first in [params.prev_sibling(), f.prev_sibling()] {
@@ -461,21 +477,59 @@ fn statement_spine(n: Node<'_>) -> bool {
     )
 }
 
+// Return the full declaration so S6 can certify a binder outside the function too.
+pub(in crate::ast::def_sites) fn visible_value<'t>(
+    request: &Request<'_, '_>,
+    at: Node<'t>,
+    name: &str,
+) -> Result<Node<'t>, &'static str> {
+    let (ty, _) = search(request, at, name, false, Reach::Lambda)?;
+    let reason = "direct-init-unproved:binder-type";
+    let decl = ty.parent().ok_or(reason)?;
+    let first = decl.child_by_field_name("declarator").ok_or(reason)?;
+    let valid = matches!(decl.kind(), "declaration" | "parameter_declaration")
+        && !decl.has_error()
+        && ty.end_byte() <= first.start_byte()
+        && value_declarator_start(request, first)
+        && decl
+            .children(&mut decl.walk())
+            .take_while(|child| *child != first)
+            .all(|child| value_specifier(request, child));
+    valid.then_some(decl).ok_or(reason)
+}
+
+// Evaluation callers can only request the original block-bounded lookup.
 pub(super) fn visible<'t>(
     r: &Request<'_, '_>,
     at: Node<'t>,
     name: &str,
     tag: bool,
 ) -> Option<Binding<'t>> {
-    if !name.is_ascii() || name.contains('\\') {
-        return None;
-    }
+    search(r, at, name, tag, Reach::Block).ok()
+}
+
+fn search<'t>(
+    r: &Request<'_, '_>,
+    at: Node<'t>,
+    name: &str,
+    tag: bool,
+    reach: Reach,
+) -> Result<Binding<'t>, &'static str> {
     let mut search = Lookup {
         r,
         name,
         tag,
         left: 2048,
+        stop: "direct-init-unproved:other",
     };
+    if !name.is_ascii() || name.contains('\\') {
+        return Err(search.stop);
+    }
+    ascend(&mut search, at, reach).ok_or(search.stop)
+}
+
+fn ascend<'t>(search: &mut Lookup<'_, '_, '_>, at: Node<'t>, reach: Reach) -> Option<Binding<'t>> {
+    let r = search.r;
     // A raw spelling prefilter may have skipped the true binder. Validate the
     // entire search interval before returning *any* candidate, including tags.
     let checked = |found: Binding<'t>| {
@@ -507,20 +561,30 @@ pub(super) fn visible<'t>(
             }
         }
         match scope.kind() {
+            "lambda_expression"
+                if matches!(reach, Reach::Lambda) && guards::plain_lambda(scope, child) =>
+            {
+                // Skip the checked, declaration-free header and ascend from the lambda.
+            }
+            "lambda_expression" => {
+                search.stop = "direct-init-unproved:lambda-header";
+                return None;
+            }
+            "field_declaration_list" => {
+                search.stop = "direct-init-unproved:class";
+                return None;
+            }
+            "for_statement" | "if_statement" | "while_statement" | "switch_statement"
+            | "catch_clause" | "for_range_loop" => {
+                search.stop = "direct-init-unproved:statement-header";
+                return None;
+            }
             "function_declarator"
             | "parameter_list"
             | "parameter_declaration"
             | "optional_parameter_declaration"
             | "variadic_parameter_declaration"
-            | "lambda_expression"
-            | "for_statement"
-            | "if_statement"
-            | "while_statement"
-            | "switch_statement"
-            | "catch_clause"
-            | "for_range_loop"
             | "template_declaration"
-            | "field_declaration_list"
             | "namespace_definition"
             | "labeled_statement"
             | "ERROR" => return None,

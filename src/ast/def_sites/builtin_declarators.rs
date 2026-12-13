@@ -235,7 +235,7 @@ fn plain_void_return(r: &Request<'_, '_>, function: Node<'_>, ty: Node<'_>) -> b
 }
 
 fn value_operand(r: &Request<'_, '_>, root: Node<'_>, arg: Node<'_>) -> Result<(), &'static str> {
-    let unproved = "direct-init-unproved";
+    let unproved = "direct-init-unproved:other";
     let valid = match arg.kind() {
         "number_literal"
         | "char_literal"
@@ -253,7 +253,17 @@ fn value_operand(r: &Request<'_, '_>, root: Node<'_>, arg: Node<'_>) -> Result<(
             // This proof depends on the raw binder remaining visible. Include
             // specifiers, the return type, all scopes, and even the last item's
             // bounds and copy value. The request owner may be the entire file.
-            let header = std::iter::successors(root.parent(), |n| n.parent())
+            let mut ancestors = std::iter::successors(root.parent(), |n| n.parent());
+            let lambda = ancestors
+                .clone()
+                .take_while(|n| n.kind() != "function_definition")
+                .find(|n| n.kind() == "lambda_expression");
+            let macro_reason = if lambda.is_some() {
+                "direct-init-unproved:macro"
+            } else {
+                "macro-interval"
+            };
+            let header = ancestors
                 .find(|n| n.kind() == "function_definition")
                 .filter(|f| f.child_by_field_name("declarator").is_some())
                 .ok_or(unproved)?;
@@ -263,17 +273,29 @@ fn value_operand(r: &Request<'_, '_>, root: Node<'_>, arg: Node<'_>) -> Result<(
                 .child_by_field_name("type")
                 .filter(|&ty| plain_void_return(r, header, ty))
                 .map_or(header.start_byte(), |ty| ty.end_byte());
-            macro_free(r, &r.file.source[start..root.end_byte()], "macro-interval")?;
+            macro_free(r, &r.file.source[start..root.end_byte()], macro_reason)?;
             let name = r.file.node_text(&arg);
-            let binder = evaluation::visible_value(r, root, name).ok_or(unproved)?;
+            let binder = evaluation::visible_value(r, root, name)?;
+            // A local class may put another function around the member.
+            // Extend only proofs that actually left a lambda body.
+            if lambda.is_some_and(|l| binder.start_byte() < l.start_byte()) {
+                if let Some(outer) = ancestors
+                    .filter(|n| n.kind() == "function_definition")
+                    .last()
+                {
+                    let prefix = &r.file.source[outer.start_byte()..start];
+                    directive_free(prefix)?;
+                    macro_free(r, prefix, macro_reason)?;
+                }
+            }
             if binder.start_byte() < header.start_byte() {
                 let text = &r.file.source[binder.start_byte()..header.start_byte()];
                 directive_free(text)?;
-                macro_free(r, text, "macro-interval")?;
+                macro_free(r, text, macro_reason)?;
             }
             if binder.end_byte() > root.end_byte() {
                 directive_free(r.file.node_text(&binder))?;
-                macro_free(r, r.file.node_text(&binder), "macro-interval")?;
+                macro_free(r, r.file.node_text(&binder), macro_reason)?;
             }
             let file = r.file.tree.root_node();
             r.file.source.match_indices(name).all(|(start, _)| {
@@ -323,7 +345,7 @@ fn item<'t>(
                     .filter(|n| n.kind() != "comment")
                     .peekable();
                 if operands.peek().is_none() {
-                    return Err("direct-init-unproved");
+                    return Err("direct-init-unproved:other");
                 }
                 if callee.kind() != "subscript_expression" {
                     for arg in operands {

@@ -1,6 +1,53 @@
 //! Boundaries on a positive C/C++ lookup witness.
 use super::*;
 
+// Only a body edge can cross an introducer that declares nothing. Never
+// feed the captures or parameter list to the prior-sibling search.
+pub(super) fn plain_lambda(lambda: Node<'_>, child: Node<'_>) -> bool {
+    let Some(captures) = lambda.child_by_field_name("captures") else {
+        return false;
+    };
+    let decl = lambda.child_by_field_name("declarator");
+    if lambda.child_by_field_name("body") != Some(child)
+        || child.is_missing()
+        || child.is_error()
+        || lambda.child_by_field_name("template_parameters").is_some()
+        || captures.kind() != "lambda_capture_specifier"
+        || captures.has_error()
+        || !captures.named_children(&mut captures.walk()).all(|n| {
+            matches!(
+                n.kind(),
+                "lambda_default_capture" | "identifier" | "this" | "comment"
+            )
+        })
+    {
+        return false;
+    }
+    // Recovery can leave an ERROR beside two clean fields. Match actual
+    // children in order without consulting errors inside the body.
+    let expected = [Some(captures), decl, Some(child)];
+    if !lambda
+        .children(&mut lambda.walk())
+        .filter(|n| n.kind() != "comment" || n.has_error() || n.is_missing())
+        .eq(expected.into_iter().flatten())
+    {
+        return false;
+    }
+    decl.is_none_or(|d| {
+        d.kind() == "abstract_function_declarator"
+            && !d.has_error()
+            && d.child_count() == 1
+            && d.child_by_field_name("parameters").is_some_and(|p| {
+                // The variadic token is visible but unnamed.
+                p.kind() == "parameter_list"
+                    && p.children(&mut p.walk())
+                        .filter(|n| n.kind() != "comment")
+                        .map(|n| n.kind())
+                        .eq(["(", ")"])
+            })
+    })
+}
+
 // A bare anonymous aggregate can export names even if the raw body contains
 // only an include. A field belongs to its enclosing record. In C a *tag*
 // introduced in a named record can still have enclosing block scope.

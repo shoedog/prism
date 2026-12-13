@@ -1,0 +1,17 @@
+{
+  "cpp/builtin@6799": ["n", "gain"],
+  "cpp/imports@1168": ["n", "gain"],
+  "cpp/imports@1176": ["m", "gain"],
+  "cpp/imports@850": ["n", "gain"],
+  "cpp/widen@131": ["n", "gain"],
+  "cpp/widen@191": ["n", "gain"],
+  "cpp/widen@263": ["n", "gain"],
+  "cpp/widen@328": ["n", "gain"],
+  "cpp/widen@405": ["n", "gain"],
+  "cpp/widen@490": ["n", "gain"],
+  "cpp/widen@577": ["n", "gain"],
+  "cpp/widen@645": ["n", "gain"],
+  "cpp/widen@714": ["n", "gain"],
+  "cpp/widen@72": ["n", "gain"],
+  "cpp/widen@793": ["n", "gain"]
+}

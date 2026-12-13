@@ -196,7 +196,7 @@ fn xread_s6_refusal_trace() {
     let cases = [
         ("unsupported-form", "void f(){int (a)+=2;}", "int (a)+=2"),
         (
-            "direct-init-unproved",
+            "direct-init-unproved:other",
             "void f(){int (h)(T);}",
             "int (h)(T)",
         ),

@@ -9,6 +9,8 @@ use Language::{Cpp, C};
 mod r1;
 #[path = "builtin_r2_tests.rs"]
 mod r2;
+#[path = "builtin_s6w_tests.rs"]
+mod s6w;
 
 fn filename(lang: Language) -> &'static str {
     match lang {
@@ -476,12 +478,12 @@ fn xread_s6_keyword_gate() {
 #[test]
 fn xread_s6_unproved_direct_init_refuses_whole_statement() {
     for code in [
-        "[&]{int (n)(x);}();",
+        "[&]{int (n)(x+1);}();",
         "for(int (n)(x);n;){}",
         "if(o){int (m)(x);}",
         "int (n)(x+1);",
         "int (n)(g(x));",
-        "[&]{int (*p)[2]=0,(m)(x);}();",
+        "[&]{int (*p)[2]=0,(m)(hq);}();",
     ] {
         body(code);
     }
