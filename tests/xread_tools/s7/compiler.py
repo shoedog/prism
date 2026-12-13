@@ -29,13 +29,18 @@ def describe(node):
                                       node.get('type',{}).get('qualType'),node.get('valueCategory')) if v)
 
 
-def inspect(key, guard, output):
+DISCARDED = ('cpp/ctor', 'cpp/direct', 'cpp/gnu', 'cpp/qualified',
+             'cpp/newtype', 'cpp/attr', 'cpp/gnukey', 'cpp/mod')
+
+
+def inspect(key, guard, output, *, no_drop=False):
     path = source(key)
     src = path.read_bytes()
     cpp = key.startswith('cpp/')
-    result = subprocess.run(guard + (CPP if cpp else C) + [path], capture_output=True)
+    flags = ['-DNO_DROP'] if no_drop else []
+    result = subprocess.run(guard + (CPP if cpp else C) + flags + [path], capture_output=True)
     if output:
-        prefix = output/key.replace('/', '-')
+        prefix = output/(key.replace('/', '-') + ('-no-drop' if no_drop else ''))
         prefix.with_suffix('.ast').write_bytes(result.stdout)
         prefix.with_suffix('.warnings').write_bytes(result.stderr)
     if not cpp:
@@ -68,6 +73,10 @@ def inspect(key, guard, output):
         row = [loc, text, describe(parent), describe(node), parts]
         if row not in found:
             found.append(row)
+    if key in DISCARDED and not no_drop:
+        if found:
+            raise ValueError(f'{key}: discarding macro left a conditional')
+        return []
     if not found and not key.endswith('/c12'):
         raise ValueError(f'{key}: missing conditional')
     if key.endswith('/operators') and len(found) != 60:
@@ -86,8 +95,13 @@ def render(guard, output=None):
              '  "columns": ["offset","condition","parent","conditional","condition AST in preorder"],',
              '  "cases": {']
     cases = []
+    disabled = {}
     for key, frame in frames.items():
         evidence = inspect(key,guard,output)
+        if key in DISCARDED:
+            disabled[key+'_keep'] = inspect(key,guard,output,no_drop=True)
+        if key in disabled and evidence != disabled[key]:
+            raise ValueError(f'{key}: -DNO_DROP twin drift')
         if frame['sha256'] != sha256(source(key).read_bytes()).hexdigest():
             raise ValueError('source drift '+key)
         for ident in removals:
@@ -100,6 +114,8 @@ def render(guard, output=None):
                        for lo,text,parent,target,parts in evidence):
                 raise ValueError(f'{ident}: no enclosing builtin assignment {evidence}')
         cases.append('    '+json.dumps(key)+': [\n'+',\n'.join('      '+json.dumps(v) for v in evidence)+'\n    ]')
+    if set(disabled) != {key+'_keep' for key in DISCARDED} or not disabled.keys() <= frames.keys():
+        raise ValueError('missing -DNO_DROP twin')
     return '\n'.join(lines+ [',\n'.join(cases),'  }','}', ''])
 
 

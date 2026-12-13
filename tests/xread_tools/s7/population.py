@@ -1,9 +1,12 @@
 """The only changed contributions are the root and function copies of S135."""
 from copy import deepcopy
 from compare_layers import require
+from observer_overlay import S7_BASE
 
 CASE = 'cpp/s02_scope'
 OWNERS = [('translation_unit',0,1276,None), ('function_definition',100,473,'s135')]
+# Query discovery at capture 205..220, independently pinned by both adapter arms.
+DISCOVERY = {'7dd3e6bbeb45b462aee8d8d519323ad5a815927a': {OWNERS[0]: 5, OWNERS[1]: 3}}
 SPAN = dict(start=206,end=207,line=10,path='o')
 
 
@@ -24,7 +27,7 @@ def check_removals(before, after, rows):
                 and type(trace['version']) is int and trace['version']==1
                 and bid['owner']==row['key']['owner'][1:3] and bid['capture']==[205,220]
                 and bid['emitter']=='query.assign' and bid['emission']==0
-                and type(bid['discovery']) is int and bid['discovery']>=0, 'invalid S135 record')
+                and type(bid['discovery']) is int and bid['discovery']==DISCOVERY[S7_BASE][tuple(row['key']['owner'])], 'invalid S135 record')
     expected=deepcopy(before)
     for owner in expected['owners']:
         if tuple(owner['owner']) in OWNERS:

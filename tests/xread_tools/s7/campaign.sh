@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Host controller, S4b stage order, with S7 capture and trace stops.
 set -euo pipefail
-cd "$HOME/code/prism-818-s7"
+cd "$(dirname "$0")/../../.."
 export S7_ATTEMPT=${1:?fresh attempt}
 [[ "$S7_ATTEMPT" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ && "$S7_ATTEMPT" != base ]]
 from=${2:-}

@@ -61,6 +61,73 @@ fn condition<'t>(
     Ok(reads)
 }
 
+// The macro name is the terminal token before the list, even for N::name
+// and scoped attributes. In __attribute__((...)) the outer '(' is a sibling
+// of the argument_list. Skip it and comments to reach the spelling token.
+fn argument_head(args: Node<'_>) -> Option<Node<'_>> {
+    let mut head = std::iter::successors(args.prev_sibling(), |n| n.prev_sibling())
+        .find(|n| !matches!(n.kind(), "comment" | "("))?;
+    while head.child_count() > 0 {
+        head = head.child(head.child_count() - 1)?;
+    }
+    Some(head)
+}
+
+// A nested statement can contribute the very same bytes to an outer
+// capture. Walk past lambdas and local methods, regardless of owner lines.
+fn enclosing_context(r: &Request<'_, '_>, assign: Node<'_>) -> Proof<()> {
+    let mut in_target = false;
+    let mut child = assign;
+    while let Some(parent) = child.parent() {
+        if parent.kind() == "assignment_expression"
+            && parent.child_by_field_name("left") == Some(child)
+        {
+            in_target = true;
+        }
+        if child.kind() == "argument_list"
+            && !r.census.is_empty()
+            && argument_head(child)
+                .is_some_and(|head| r.census.get(r.file.node_text(&head)).is_some())
+        {
+            return Err("enclosing-macro");
+        }
+        child = parent;
+    }
+    // Check grouped callees and keyword macros after direct heads (including
+    // placement new), before reporting a protected target or reference.
+    enclosing(r, assign)?;
+    if in_target || cpp::protected_initializer(r, assign) {
+        return Err("protected-context");
+    }
+    Ok(())
+}
+
+// Lookup only sees earlier tokens. Decision 40 also covers later uses,
+// including a separate RHS update with no legacy write contribution (#839).
+fn unique_names(file: &ParsedFile, assign: Node<'_>) -> Proof<()> {
+    if assign.descendant_count() > 2048 {
+        return Err("statement-budget");
+    }
+    let mut seen = BTreeSet::new();
+    let mut pending = vec![assign];
+    while let Some(n) = pending.pop() {
+        match n.kind() {
+            "comment" | "char_literal" | "string_literal" | "raw_string_literal" => (),
+            "identifier"
+            | "field_identifier"
+            | "type_identifier"
+            | "namespace_identifier"
+            | "statement_identifier" => {
+                if !seen.insert(file.node_text(&n)) {
+                    return Err("repeated-name");
+                }
+            }
+            _ => pending.extend(n.named_children(&mut n.walk())),
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn certify<'t>(
     r: &Request<'_, '_>,
     assign: Node<'t>,
@@ -93,7 +160,7 @@ pub(super) fn certify<'t>(
     for branch in [yes, field(target, "alternative")?] {
         writes.push(identifier(peel(branch).ok_or(FORM)?)?);
     }
-    enclosing(r, assign)?;
+    enclosing_context(r, assign)?;
     let function = std::iter::successors(assign.parent(), |n| n.parent())
         .find(|n| n.kind() == "function_definition")
         .filter(|n| n.child_by_field_name("declarator").is_some())
@@ -110,6 +177,7 @@ pub(super) fn certify<'t>(
             return Err("binder-scope");
         }
     }
+    unique_names(r.file, assign)?;
     Ok(reads)
 }
 

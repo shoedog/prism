@@ -355,3 +355,34 @@ fn xread_s4b_r3_owner_phase_belt() {
     update(Language::C, &recovered("\\ "), "n++", false);
     update(Language::C, &recovered("plain"), "n++", true);
 }
+
+#[test]
+fn xread_s7_block_lookup_isolation() {
+    let prefix = "struct S{int v;}; int f(int x)";
+    for (body, marker, name, tag) in [
+        ("return sizeof(x++);", "x++", "x", false),
+        ("struct S *p; return sizeof(*p++);", "p++", "S", true),
+    ] {
+        for (text, found) in [
+            (format!("{prefix}{{ {body} }}"), true),
+            (format!("{prefix}{{ return [&]{{ {body} }}(); }}"), false),
+        ] {
+            let file = ParsedFile::parse("lookup.cpp", &text, Language::Cpp).unwrap();
+            let owner = file.tree.root_node();
+            let req = Request {
+                file: &file,
+                owner,
+                lines: &BTreeSet::from([1]),
+                route: AssignmentSpanRoute::Query,
+                census: &CMacroCensus::of_file(&file),
+            };
+            let start = text.find(marker).unwrap();
+            let at = owner.descendant_for_byte_range(start, start + 1).unwrap();
+            assert_eq!(
+                types::visible(&req, at, name, tag).is_some(),
+                found,
+                "{text}"
+            );
+        }
+    }
+}

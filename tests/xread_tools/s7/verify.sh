@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Diagnostic only. Run both arms through every span witness before the fresh campaign.
 set -euo pipefail
-cd "$HOME/code/prism-818-s7"
+cd "$(dirname "$0")/../../.."
 export S7_ATTEMPT=${1:?fresh draft name}
 [[ "$S7_ATTEMPT" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ && "$S7_ATTEMPT" != base ]]
 T=tests/xread_tools/s7

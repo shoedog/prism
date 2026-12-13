@@ -60,7 +60,8 @@ def sample():
         rec=t['emitted'].pop()
         rec['span']=dict(start=206,end=207,line=10,path='o')
         rec.update(rule=RULE, disposition='read-or-nonvariable')
-        rec['baseline_id'].update(owner=owner[1:3],capture=[205,220],emitter='query.assign')
+        rec['baseline_id'].update(owner=owner[1:3],capture=[205,220],emitter='query.assign',
+                                  discovery=5 if owner[0]=='translation_unit' else 3)
         o['spans']=[rec['span']]
         t['removed']=[rec]
     new=deepcopy(file)
@@ -170,8 +171,8 @@ def test_s7_fresh_stages(tmp_path):
     stages=body[body.index('targets=('):body.index('archive_receipts()')]
     labels=subprocess.check_output(['bash','-c',stages+'printf "%s\\n" "${stages[@]}"'],text=True)
     assert labels.splitlines()==receipt.STAGES and len(set(receipt.STAGES))==78
-    assert len(receipt.OUTPUTS['compiler'])==222
-    assert len(receipt.OUTPUTS['probes'])==1+4*173
+    assert len(receipt.OUTPUTS['compiler'])==2*(134+8)
+    assert len(receipt.OUTPUTS['probes'])==1+4*196
     run=tmp_path/'fake'
     logs=tmp_path/'fake-stages'
     logs.mkdir()
@@ -227,7 +228,7 @@ def test_s7_wrong_designs_and_custody(tmp_path):
     (tmp_path/'base-red.txt').write_text(mock_events(False))
     log=tmp_path/'candidate-witnesses.txt'
     log.write_text(raw)
-    assert w.check(tmp_path,True)['rows']=={'removed':472,'present':1896}
+    assert w.check(tmp_path,True)['rows']=={'removed':542,'present':2492}
     assert len(challenge(raw))==10
     for changed in (raw.replace('s02_scope@206 baseline','mismatch'),
                     raw.replace('S7FRAME','MISSING',1),raw+'\n'+raw.splitlines()[1]):
@@ -271,3 +272,89 @@ def test_s7_published_receipt_is_bounded(tmp_path):
     assert '1 future slice RED' not in doc['description']
     with pytest.raises(FileExistsError):
         receipt.write_completion(tmp_path,completion,entry)
+
+
+@pytest.mark.parametrize('owner', [0, 1])
+def test_s7_query_ordinal(owner):
+    before, after, trace = sample()
+    assert len(occurrences(before, after, trace, 'S7')) == 2
+    trace[owner]['removed'][0]['baseline_id']['discovery'] = 999999
+    with pytest.raises(ValueError, match='S135'):
+        occurrences(before, after, trace, 'S7')
+
+
+def test_s7_full_selection(tmp_path, monkeypatch):
+    from hashlib import sha256
+    from s7 import check_selection
+    from s7.check_selection import check
+    pins = (HERE/'s7/python-ids.txt').read_text().splitlines()
+    prior = 'tests/xread_tools/test_fixture_root.py::test_default_root_is_independent_of_cwd'
+    fixture = 'tests/fixtures/dfg_xread/test_s135.py::test_s135_condition_and_arms'
+    optional = 'tests/xread_tools/test_s0f_scale.py::test_controller_redis_streaming'
+    names = [prior, optional, fixture, *pins]
+    collected = tmp_path/'pytest-collected.txt'
+    log = tmp_path/'pytest.txt'
+
+    def collect(items):
+        monkeypatch.setattr(check_selection, 'FULL_PYTHON', sha256('\n'.join(sorted(items)).encode()).hexdigest())
+        collected.write_text(''.join(n+'\n' for n in items) + f'\n{len(items)} tests collected in 0.20s\n')
+
+    def passed(items):
+        return ''.join(n+' PASSED\n' for n in items)
+
+    collect(names)
+    valid = passed(names).replace(optional+' PASSED', optional+' SKIPPED (missing observations)')
+    log.write_text(valid)
+    check(log, 'python')
+    collected.write_text(collected.read_text()+'1 deselected\n')
+    with pytest.raises(ValueError, match='deselected'):
+        check(log, 'python')
+    collect(names)
+    collected.write_text(collected.read_text().replace(prior, prior+'-changed'))
+    with pytest.raises(ValueError, match='collection'):
+        check(log, 'python')
+    collect(names)
+    for raw in (passed(pins)+'3 deselected\n', passed([fixture, *pins]), valid+'1 deselected\n',
+                valid.replace(prior, fixture), valid.replace(prior+' PASSED', prior+' SKIPPED'),
+                valid.replace(prior+' PASSED', prior+' FAILED'), valid+passed([fixture])):
+        log.write_text(raw)
+        with pytest.raises(ValueError):
+            check(log, 'python')
+    for items in (pins, [prior, *pins], [fixture, *pins], [fixture, prior, prior, *pins]):
+        collect(items)
+        log.write_text(passed(items))
+        with pytest.raises(ValueError):
+            check(log, 'python')
+    log.write_text(passed(pins))
+    check(log, 'python-draft')
+
+
+def test_s7_checkout_relative(tmp_path):
+    import subprocess
+    for name in ('verify', 'campaign', 'controller'):
+        source = (HERE/'s7'/f'{name}.sh').read_text()
+        assert 'prism-818-s7' not in source
+        # Exercise just the checkout selection, from another working directory.
+        prologue = source.split('\ncd ', 1)[1].splitlines()[0]
+        here = subprocess.check_output(['bash', '-ec', 'cd '+prologue+'\npwd -P',
+                                        HERE/'s7'/f'{name}.sh'], cwd=tmp_path, text=True)
+        assert Path(here.strip()) == HERE.parents[1].resolve()
+
+
+def test_s7_discarded_twins(monkeypatch):
+    from s7 import compiler
+    source = compiler.source
+    for stem in ('ctor', 'direct', 'gnu', 'qualified', 'newtype', 'attr', 'gnukey', 'mod'):
+        key = 'cpp/'+stem
+        assert compiler.inspect(key, [], None) == []
+        kept = compiler.inspect(key+'_keep', [], None)
+        assert len(kept) == 1 and kept[0][1] == 'c'
+        assert compiler.inspect(key, [], None, no_drop=True) == kept
+
+        with monkeypatch.context() as patch:
+            patch.setattr(compiler, 'source', lambda _: source(key+'_keep'))
+            with pytest.raises(ValueError, match='discarding macro'):
+                compiler.inspect(key, [], None)
+            patch.setattr(compiler, 'source', lambda _: source(key))
+            with pytest.raises(ValueError, match='missing conditional'):
+                compiler.inspect(key+'_keep', [], None)

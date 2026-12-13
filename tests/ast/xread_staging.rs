@@ -111,6 +111,12 @@ fn decision_20_v1_rejects_extension_and_owner_drift() {
                     .unwrap()
                     .remove(index as usize);
                 assert!(!observation::pin_matches(&changed, old, &row, sel));
+                let mut gained = old.clone();
+                gained[owner]["spans"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(old[owner]["spans"][index as usize].clone());
+                assert!(!observation::pin_matches(&gained, old, &row, sel));
                 checked += 1;
             }
         }
@@ -137,7 +143,6 @@ fn xread_positions_s0b_final_closure_when_complete() {
         .filter(|slice| *slice != "DEFERRED-818-REF")
         .collect();
     if completed == all {
-        assert!(valid_allowance(&DECISION_20_V1, &allocation));
         run(true);
     }
 }
@@ -146,6 +151,9 @@ pub(super) fn run(final_mode: bool) {
     let base = lock("positions_baseline.json");
     let manifest = lock("completed_slices.json");
     let allocation = lock("slice_allocation.json");
+    if final_mode {
+        assert!(valid_allowance(&DECISION_20_V1, &allocation));
+    }
     // Require the candidate rows while its native admission receipts are pending.
     let mut completed = manifest["completed"].as_array().unwrap().clone();
     if let Some(required) = manifest.get("required_before_admission") {

@@ -10,6 +10,18 @@
     "cpp/alias": [
       [83, "o", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr PointerToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int * prvalue", "DeclRefExpr int * lvalue"]]
     ],
+    "cpp/attr": [
+
+    ],
+    "cpp/attr_keep": [
+      [201, "c", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]]
+    ],
+    "cpp/bodies": [
+      [85, "c", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]],
+      [282, "c", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]],
+      [414, "c", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]],
+      [511, "c", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]]
+    ],
     "cpp/c02": [
       [66, "o", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr UserDefinedConversion bool prvalue", "CXXMemberCallExpr bool prvalue", "MemberExpr <bound member function type> prvalue", "DeclRefExpr B lvalue"]]
     ],
@@ -152,6 +164,12 @@
     "cpp/cond_macro": [
       [49, "o", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]]
     ],
+    "cpp/ctor": [
+
+    ],
+    "cpp/ctor_keep": [
+      [229, "c", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]]
+    ],
     "cpp/d01": [
       [32, "x", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]]
     ],
@@ -275,6 +293,12 @@
     "cpp/dec": [
       [34, "--o && p", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["BinaryOperator && bool prvalue", "ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "UnaryOperator -- int lvalue", "DeclRefExpr int lvalue", "ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]]
     ],
+    "cpp/direct": [
+
+    ],
+    "cpp/direct_keep": [
+      [154, "c", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]]
+    ],
     "cpp/e01": [
       [97, "o", "MaterializeTemporaryExpr K lvalue", "ConditionalOperator K prvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]]
     ],
@@ -308,6 +332,18 @@
     "cpp/g10": [
       [53, "o", "BinaryOperator = const int * lvalue", "ConditionalOperator const int * lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]]
     ],
+    "cpp/gnu": [
+
+    ],
+    "cpp/gnu_keep": [
+      [187, "c", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]]
+    ],
+    "cpp/gnukey": [
+
+    ],
+    "cpp/gnukey_keep": [
+      [190, "c", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]]
+    ],
     "cpp/h01": [
       [30, "WRAP", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]]
     ],
@@ -319,6 +355,18 @@
     ],
     "cpp/minus": [
       [75, "(o - p) == 0", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["BinaryOperator == bool prvalue", "BinaryOperator - int prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue", "IntegerLiteral int prvalue"]]
+    ],
+    "cpp/mod": [
+
+    ],
+    "cpp/mod_keep": [
+      [303, "c", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]]
+    ],
+    "cpp/newtype": [
+
+    ],
+    "cpp/newtype_keep": [
+      [232, "c", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]]
     ],
     "cpp/null_macro": [
       [44, "p != NULL", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["BinaryOperator != bool prvalue", "ImplicitCastExpr LValueToRValue int * prvalue", "DeclRefExpr int * lvalue", "ImplicitCastExpr NullToPointer int * prvalue", "IntegerLiteral int prvalue"]]
@@ -385,14 +433,64 @@
       [5184, "o < 1'000u", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["BinaryOperator < bool prvalue", "ImplicitCastExpr IntegralCast unsigned int prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue", "IntegerLiteral unsigned int prvalue"]],
       [5244, "o > 25e-2", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["BinaryOperator > bool prvalue", "ImplicitCastExpr IntegralToFloating double prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue", "FloatingLiteral double prvalue"]]
     ],
+    "cpp/ops": [
+      [81, "o + p", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["CXXOperatorCallExpr bool prvalue", "ImplicitCastExpr FunctionToPointerDecay bool (*)(int &, Tag) prvalue", "DeclRefExpr bool (int &, Tag) lvalue", "DeclRefExpr int lvalue", "CXXConstructExpr Tag prvalue", "ImplicitCastExpr NoOp const Tag lvalue", "DeclRefExpr Tag lvalue"]],
+      [217, "o + p", "BinaryOperator = <dependent type> prvalue", "ConditionalOperator <dependent type> prvalue", ["CXXOperatorCallExpr <dependent type> prvalue", "UnresolvedLookupExpr <overloaded function type> lvalue", "DeclRefExpr int lvalue", "DeclRefExpr T lvalue"]],
+      [217, "o + p", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["CXXOperatorCallExpr bool prvalue", "ImplicitCastExpr FunctionToPointerDecay bool (*)(int &, Tag) prvalue", "DeclRefExpr bool (int &, Tag) lvalue", "DeclRefExpr int lvalue", "CXXConstructExpr Tag prvalue", "ImplicitCastExpr NoOp const Tag lvalue", "DeclRefExpr Tag lvalue"]],
+      [354, "v", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]],
+      [451, "e", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue E prvalue", "DeclRefExpr E lvalue"]],
+      [548, "a && fun", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["BinaryOperator && bool prvalue", "ImplicitCastExpr PointerToBoolean bool prvalue", "ImplicitCastExpr ArrayToPointerDecay int * prvalue", "DeclRefExpr int[4] lvalue", "ImplicitCastExpr PointerToBoolean bool prvalue", "ImplicitCastExpr FunctionToPointerDecay int (*)() prvalue", "DeclRefExpr int () lvalue"]],
+      [647, "b", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue unsigned int prvalue", "MemberExpr unsigned int lvalue", "CXXThisExpr S * prvalue"]]
+    ],
+    "cpp/outer": [
+      [71, "c", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]],
+      [174, "c", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]],
+      [244, "c", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]]
+    ],
     "cpp/overload": [
       [68, "o > p", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["CXXOperatorCallExpr bool prvalue", "ImplicitCastExpr FunctionToPointerDecay bool (*)(K, int) prvalue", "DeclRefExpr bool (K, int) lvalue", "CXXConstructExpr K prvalue", "ImplicitCastExpr NoOp const K lvalue", "DeclRefExpr K lvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]]
+    ],
+    "cpp/qualified": [
+
+    ],
+    "cpp/qualified_keep": [
+      [336, "c", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]]
+    ],
+    "cpp/qualifiers": [
+      [53, "o", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr PointerToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int * prvalue", "DeclRefExpr int *volatile lvalue"]],
+      [121, "o", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr AtomicToNonAtomic int prvalue", "ImplicitCastExpr LValueToRValue _Atomic(int) prvalue", "DeclRefExpr _Atomic(int) lvalue"]],
+      [192, "o", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr PointerToBoolean bool prvalue", "ImplicitCastExpr AtomicToNonAtomic int * prvalue", "ImplicitCastExpr LValueToRValue _Atomic(int *) prvalue", "DeclRefExpr _Atomic(int *) lvalue"]],
+      [282, "o", "BinaryOperator = volatile int lvalue", "ConditionalOperator volatile int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]],
+      [336, "o", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr PointerToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int * prvalue", "DeclRefExpr int * lvalue"]],
+      [406, "o", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr PointerToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue _Atomic(int *) * prvalue", "DeclRefExpr _Atomic(int *) * lvalue"]],
+      [478, "o", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr PointerToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int *const * prvalue", "DeclRefExpr int *const *volatile lvalue"]]
     ],
     "cpp/repeat": [
       [28, "o + o", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "BinaryOperator + int prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]]
     ],
+    "cpp/returned": [
+      [70, "o", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr UserDefinedConversion bool prvalue", "CXXMemberCallExpr bool prvalue", "MemberExpr <bound member function type> prvalue", "DeclRefExpr HB lvalue"]],
+      [158, "c", "CXXOperatorCallExpr HK lvalue", "ConditionalOperator HK lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]],
+      [251, "o", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr UserDefinedConversion bool prvalue", "CXXMemberCallExpr bool prvalue", "MemberExpr <bound member function type> prvalue", "DeclRefExpr HB lvalue"]],
+      [334, "o", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]]
+    ],
     "cpp/rf": [
       [66, "o", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]]
+    ],
+    "cpp/rhs": [
+      [53, "o", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]],
+      [137, "o", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]],
+      [222, "o", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]],
+      [309, "o++ && q", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["BinaryOperator && bool prvalue", "ImplicitCastExpr IntegralToBoolean bool prvalue", "UnaryOperator ++ int prvalue", "DeclRefExpr int lvalue", "ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]],
+      [384, "o", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]],
+      [473, "o", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]],
+      [539, "o", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]]
+    ],
+    "cpp/roles": [
+      [31, "o", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]],
+      [88, "o", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]],
+      [149, "o", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]],
+      [207, "o", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]]
     ],
     "cpp/s02_scope": [
       [206, "o", "BinaryOperator = int lvalue", "ConditionalOperator int lvalue", ["ImplicitCastExpr IntegralToBoolean bool prvalue", "ImplicitCastExpr LValueToRValue int prvalue", "DeclRefExpr int lvalue"]]

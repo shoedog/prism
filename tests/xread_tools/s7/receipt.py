@@ -12,6 +12,8 @@ from s7.preview import preview
 from s7.population import OWNERS, CASE
 from s7.check_witnesses import HERE, require
 from s7.verify import files_to_probe
+from s7.compiler import DISCARDED
+from s7.check_selection import check
 
 BASE = '7dd3e6bbeb45b462aee8d8d519323ad5a815927a'
 LANES = ('redis leveldb leveldb_hpp_only googletest guava vitess_java cockroach_java '
@@ -50,12 +52,13 @@ def inventory():
     goldens = HERE.parents[1]/'fixtures/dfg_xread/goldens'
     fixtures = [str(p.relative_to(goldens)).removesuffix('.edges.jsonl')
                 for p in sorted(goldens.rglob('*.edges.jsonl'))]
-    require(len(fixtures) == 134 and len(frames) == 111, 'wrong S7 fixture inventory')
+    require(len(fixtures) == 134 and len(frames) == 134, 'wrong S7 fixture inventory')
     lanes = LANES + fixtures
     sides = ('base', 'candidate')
     ledgers = ['ledger.json', 'ledger.json.owners.jsonl']
     bind('custody', ['inputs.sha256', 'candidate-head.txt', 'candidate-inputs.txt',
                      'candidate-files.tar', 'tracked.patch', 'worktree.txt', 'rustc.txt','candidate-completed_slices.json','candidate-l2_routes.json'])
+    frames.extend(f.replace('/', '-')+'-no-drop' for f in DISCARDED)
     bind('compiler', [f'clang/{f}.{ext}' for f in frames for ext in ('ast', 'warnings')])
     bind('red', ['test-overlay.sha256', 'red-receipt.sha256', 'base-red.txt',
                  'red-failures.json', 'red-status.txt', 'base-witness-owners.json'])
@@ -128,7 +131,7 @@ def inventory():
     for lane in TARGETS:
         bind('profile '+lane, [f'profile-{lane}.json'])
     bind('wrong-designs', ['wrong-designs.json','s7-wrong-designs.json'])
-    bind('python', ['pytest.txt'])
+    bind('python', ['pytest-collected.txt', 'pytest.txt'])
     # fmt, trace-counts and tier report directly to their stage logs.
     return outputs, trees
 
@@ -206,6 +209,7 @@ def receipt(run):
             'diagnostic or failed custody')
     conditional = {}
     hashes = verified_outputs(run, logs, conditional)
+    check(run/'pytest.txt', 'python')
     transition = json.loads((run/'transition.json').read_bytes())
     require(hashes[run/'transition.json'] == hashes[run/'sample-equality.json']
             and transition['accepted'] is True and transition['gains'] == {}

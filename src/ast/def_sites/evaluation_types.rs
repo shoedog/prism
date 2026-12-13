@@ -59,7 +59,7 @@ fn declared(mut d: Node<'_>, mut ty: Type, spelling: &str, r: &Request<'_, '_>) 
 pub(super) mod guards;
 #[path = "evaluation_lookup.rs"]
 mod lookup;
-use lookup::visible;
+pub(super) use lookup::visible;
 pub(in crate::ast::def_sites) use lookup::{scalar_binder, visible_value};
 
 // S6 needs evidence that the declaration introduces a value. The grammar can

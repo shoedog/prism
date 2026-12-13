@@ -25,7 +25,7 @@ def files_to_probe():
         for path in (HERE.parent/lane).iterdir():
             if path.suffix in ('.cpp','.c','.h'):
                 files[lane+'-'+path.name]=path
-    require(len(files)==173,'span replay inventory drift')
+    require(len(files)==196,'span replay inventory drift')
     return files
 
 

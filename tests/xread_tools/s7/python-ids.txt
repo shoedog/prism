@@ -13,3 +13,8 @@ tests/xread_tools/test_s7.py::test_s7_fresh_stages
 tests/xread_tools/test_s7.py::test_s7_wrong_designs_and_custody
 tests/xread_tools/test_s7.py::test_s7_exact_selection
 tests/xread_tools/test_s7.py::test_s7_published_receipt_is_bounded
+tests/xread_tools/test_s7.py::test_s7_query_ordinal[0]
+tests/xread_tools/test_s7.py::test_s7_query_ordinal[1]
+tests/xread_tools/test_s7.py::test_s7_full_selection
+tests/xread_tools/test_s7.py::test_s7_checkout_relative
+tests/xread_tools/test_s7.py::test_s7_discarded_twins

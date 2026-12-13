@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run from the host. Guard each native process and preserve both test logs.
 set -euo pipefail
-cd "$HOME/code/prism-818-s7"
+cd "$(dirname "$0")/../../.."
 T=tests/xread_tools
 S="$T/s7"
 G="$HOME/prism-evidence/tools/memguard.sh"
@@ -13,7 +13,8 @@ R="/private/tmp/xread-s7/$attempt"
 export TMPDIR="$R/tmp" PYTHONDONTWRITEBYTECODE=1 CARGO_NET_OFFLINE=true
 export CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_OPT_LEVEL=3
 unset XREAD_FIXTURE_ROOT XREAD_STAGING_COMPLETION PRISM_BLESS_ALIAS_TWIN_DIFF
-test "$(git branch --show-current)" = fix/818-x-read-s7
+test "$(git branch --show-current)" = fix/818-x-read-s7-r1
+git merge-base --is-ancestor c07670e8c33e9c453e60f48e48d662872c9488be HEAD
 git merge-base --is-ancestor "$revision" HEAD
 test "$(git -C "$B" rev-parse --show-toplevel)" = "$B"
 test "$(git -C "$B" rev-parse HEAD)" = "$revision"
@@ -116,10 +117,11 @@ custody)
 verify-inputs) echo "Candidate inputs match custody" ;;
 fmt) run cargo fmt --all --check ;;
 staging-tests)
-    run python3 -m pytest -v --color=no -o console_output_style=classic --tb=short -p no:cacheprovider \
+    unset PYTEST_ADDOPTS
+    run python3 -m pytest -o addopts= -v --color=no -o console_output_style=classic --tb=short -p no:cacheprovider \
         "$T/test_s7.py" --basetemp="$R/staging-pytest" |
         tee "$R/staging-pytest.txt"
-    python3 "$S/check_selection.py" "$R/staging-pytest.txt" python
+    python3 "$S/check_selection.py" "$R/staging-pytest.txt" python-draft
     ;;
 compiler)
     python3 "$S/compiler.py" "$G" "$R/clang"
@@ -162,7 +164,7 @@ isolation)
     for side in base candidate; do
         flags=("${testargs[@]}")
         if [[ "$side" == base ]]; then flags=("${baseargs[@]}"); fi
-        filtered "s4b-$side" 74 0 "${flags[@]}" --lib ast::def_sites::evaluation::tests:: -- --test-threads=1
+        filtered "s4b-$side" 74 0 "${flags[@]}" --lib ast::def_sites::evaluation::tests:: -- --skip xread_s7_ --test-threads=1
     done
     ;;
 prior)
@@ -194,7 +196,7 @@ adapter)
     cat "$R/candidate-lib.txt"
     run cargo test "${testargs[@]}" --test ast xread_s7_ -- --nocapture --test-threads=1 > "$R/candidate-witnesses.txt" 2>&1 || failed=1
     run python3 "$S/check_witnesses.py" "$R" --candidate || failed=1
-    selection "$R/candidate-lib.txt" 7 0 0 lib || failed=1
+    selection "$R/candidate-lib.txt" 8 0 0 lib || failed=1
     selection "$R/candidate-witnesses.txt" 4 0 0 ast || failed=1
     (( failed == 0 ))
     ;;
@@ -293,10 +295,14 @@ wrong-designs)
     run python3 "$S/wrong_designs.py" "$R"
     run python3 "$T/wrong_designs.py" --matrix "$T/wrong_designs.json" --arm-driver "$AD" --out "$R/wrong-designs.json" ;;
 python)
-    run env TMPDIR=/tmp PYTHONDONTWRITEBYTECODE=1 XREAD_S0E_JAVA="$XREAD_TRUTH_JAVA" \
-        XREAD_S3B_PROFILE_DRIVER="$CD" XREAD_TRUTH_JAVA="$XREAD_TRUTH_JAVA" XREAD_SPAN_PROBE="$XREAD_SPAN_PROBE" \
-        python3 -m pytest -v --color=no -o console_output_style=classic --tb=short tests/xread_tools \
-        tests/fixtures/dfg_xread --basetemp="$R/pytest" -o cache_dir="$R/pytest-cache" | tee "$R/pytest.txt"
+    unset PYTEST_ADDOPTS
+    export TMPDIR=/tmp XREAD_S3B_PROFILE_DRIVER="$CD" COLUMNS=1000
+    export XREAD_S0F_REFARM="$HOME/code/prism-818-refarm"
+    # Clear config addopts too, including any -k or -m filters.
+    suite=(python3 -m pytest -o addopts= --color=no -o console_output_style=classic --tb=short
+           tests/xread_tools tests/fixtures/dfg_xread -o cache_dir="$R/pytest-cache")
+    run "${suite[@]}" --collect-only -q --basetemp="$R/pytest-collect" | tee "$R/pytest-collected.txt"
+    run "${suite[@]}" -v --basetemp="$R/pytest" | tee "$R/pytest.txt"
     python3 "$S/check_selection.py" "$R/pytest.txt" python
     ;;
 tier|tier-quick)

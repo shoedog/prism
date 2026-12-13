@@ -12,7 +12,7 @@ else:
     from compiler import source
 
 HERE = Path(__file__).resolve().parent
-PLAN = '81c38387e5402034787313039646d1e0bd35b9473d7a8ae0394cec044d70ecf3'
+PLAN = 'ba477606a815bbb4de7a78404ffebebec608564802940d0fbec17ec2ec590665'
 ROUTES = ('Manual','Query')
 
 
@@ -26,15 +26,15 @@ def read(name):
 
 
 def inventory():
-    files = 'removals.json controls.json witness-owners.json traces.json verdicts.json keyword.h s7_types.h'.split()
+    files = 'removals.json controls.json witness-owners.json traces.json verdicts.json keyword.h s7_types.h ops.h hidden.h'.split()
     require(sha256(b''.join((HERE/name).read_bytes() for name in files)).hexdigest()==PLAN,'plan drift')
     frames = read('witness-owners.json')
-    require(len(frames)==111 and frames.keys()==read('verdicts.json')['cases'].keys(),'fixture inventory')
+    require(len(frames)==134 and frames.keys()==read('verdicts.json')['cases'].keys(),'fixture inventory')
     require({source(f).name for f in frames if f!='cpp/s02_scope'} ==
-            {p.name for p in HERE.iterdir() if p.suffix in ('.c','.cpp','.h')} - {'keyword.h','s7_types.h'},
+            {p.name for p in HERE.iterdir() if p.suffix in ('.c','.cpp','.h')} - {'keyword.h','s7_types.h','ops.h','hidden.h'},
             'unregistered fixture')
     expected = {}
-    for group,size in [('removals',117),('controls',469)]:
+    for group,size in [('removals',133),('controls',610)]:
         rows=read(group+'.json')
         require(len(rows)==size,'row count')
         for ident,(token,state) in rows.items():
@@ -79,7 +79,7 @@ def observations(raw, expected, candidate):
         require(key in expected and key not in seen, f'unexpected observation {key}')
         seen[key]=row['count']
         drop=expected[key]=='removed'
-        pinned={'cpp/c15@39':2, 'cpp/c16@32':1}.get(row['id'])
+        pinned={'cpp/c15@39':2, 'cpp/c16@32':1, 'cpp/rhs@309':1}.get(row['id'])
         require(type(row['count']) is int and type(row['moved']) is int and
                 (pinned is None or row['count']==pinned) and
                 row['moved']==int(drop and candidate) and row['ok'] is (not drop or candidate)

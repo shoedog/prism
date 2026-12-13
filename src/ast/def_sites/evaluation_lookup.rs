@@ -498,6 +498,25 @@ pub(in crate::ast::def_sites) fn visible_value<'t>(
     valid.then_some(decl).ok_or(reason)
 }
 
+// A returned function's prototype can name an unrelated parameter. Only
+// accept the defining function's direct, name-bearing parameter list.
+fn defining_parameter(decl: Node<'_>, at: Node<'_>) -> bool {
+    let Some(d) = std::iter::successors(at.parent(), |n| n.parent())
+        .find(|n| n.kind() == "function_definition")
+        .and_then(|f| f.child_by_field_name("declarator"))
+    else {
+        return false;
+    };
+    d.kind() == "function_declarator"
+        && d.child_by_field_name("parameters") == decl.parent()
+        && d.child_by_field_name("declarator").is_some_and(|name| {
+            matches!(
+                name.kind(),
+                "identifier" | "field_identifier" | "qualified_identifier"
+            )
+        })
+}
+
 // S7 needs the declared type and the full declaration inside the certified
 // interval. Keep S4b's block reach even for an empty lambda header.
 pub(in crate::ast::def_sites) fn scalar_binder<'t>(
@@ -509,7 +528,8 @@ pub(in crate::ast::def_sites) fn scalar_binder<'t>(
     let reason = "binder-type";
     let decl = ty.parent().ok_or(reason)?;
     let first = decl.child_by_field_name("declarator").ok_or(reason)?;
-    let valid = matches!(decl.kind(), "declaration" | "parameter_declaration")
+    let valid = (decl.kind() == "declaration"
+        || decl.kind() == "parameter_declaration" && defining_parameter(decl, at))
         && !decl.has_error()
         && ty.end_byte() <= first.start_byte()
         && value_declarator_start(request, first)
@@ -518,6 +538,15 @@ pub(in crate::ast::def_sites) fn scalar_binder<'t>(
             .take_while(|child| *child != first)
             .all(|child| value_specifier(request, child))
         && primitive(request, ty)
+        && std::iter::successors(Some(spine), |d| cpp::declarator_child(*d))
+            .filter(|d| d.kind() == "pointer_declarator")
+            .all(|d| {
+                d.named_children(&mut d.walk()).all(|child| {
+                    Some(child) == d.child_by_field_name("declarator")
+                        || child.kind() == "comment"
+                        || child.kind() == "type_qualifier" && value_specifier(request, child)
+                })
+            })
         && matches!(
             declared(spine, Type::Scalar, name, request),
             Some(Type::Scalar | Type::Pointer(_))
@@ -526,7 +555,7 @@ pub(in crate::ast::def_sites) fn scalar_binder<'t>(
 }
 
 // Evaluation callers can only request the original block-bounded lookup.
-pub(super) fn visible<'t>(
+pub(in crate::ast::def_sites::evaluation) fn visible<'t>(
     r: &Request<'_, '_>,
     at: Node<'t>,
     name: &str,
@@ -649,31 +678,4 @@ fn ascend<'t>(search: &mut Lookup<'_, '_, '_>, at: Node<'t>, reach: Reach) -> Op
         child = scope;
     }
     None
-}
-
-#[test]
-fn xread_s7_block_lookup_isolation() {
-    let prefix = "struct S{int v;}; int f(int x)";
-    for (body, marker, name, tag) in [
-        ("return sizeof(x++);", "x++", "x", false),
-        ("struct S *p; return sizeof(*p++);", "p++", "S", true),
-    ] {
-        for (text, found) in [
-            (format!("{prefix}{{ {body} }}"), true),
-            (format!("{prefix}{{ return [&]{{ {body} }}(); }}"), false),
-        ] {
-            let file = ParsedFile::parse("lookup.cpp", &text, Language::Cpp).unwrap();
-            let owner = file.tree.root_node();
-            let req = Request {
-                file: &file,
-                owner,
-                lines: &BTreeSet::from([1]),
-                route: AssignmentSpanRoute::Query,
-                census: &CMacroCensus::of_file(&file),
-            };
-            let start = text.find(marker).unwrap();
-            let at = owner.descendant_for_byte_range(start, start + 1).unwrap();
-            assert_eq!(visible(&req, at, name, tag).is_some(), found, "{text}");
-        }
-    }
 }

@@ -477,8 +477,9 @@ cpp-prune run data_flow::build::cpp_prune_tests::cpp_prune_rows_name_known_cases
 cpp-prune run data_flow::build::cpp_prune_tests::cpp_rules_apply_to_cpp_files_only_c_grammar_headers_are_off
 cpp-prune run data_flow::build::cpp_prune_tests::t08_template_two_passes_agree
 hybrid run taint_sink_rules_hybrid_other_test::hybrid_other_matrix
-lib run ast::def_sites::evaluation::types::lookup::xread_s7_block_lookup_isolation
+lib run ast::def_sites::evaluation::tests::lookup_tests::xread_s7_block_lookup_isolation
 lib run ast::def_sites::targets_tests::xread_s7_census_and_lines
+lib run ast::def_sites::targets_tests::xread_s7_closed_forms
 lib run ast::def_sites::targets_tests::xread_s7_dispatch
 lib run ast::def_sites::targets_tests::xread_s7_ledger
 lib run ast::def_sites::targets_tests::xread_s7_live_owners

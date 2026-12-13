@@ -90,6 +90,58 @@ fn xread_s7_lookup_barriers() {
 }
 
 #[test]
+fn xread_s7_closed_forms() {
+    // Go straight to the certificate. Some of these forms have no exact
+    // condition span, so an empty removal ledger alone is not evidence.
+    let check = |prefix: &str, cond: &str, rhs: &str, reason: &str| {
+        let src = format!("void f(int o,int p,int x,int y){{{prefix}({cond} ? x : y) = {rhs};}}");
+        let file = parse(&src);
+        let lines = BTreeSet::from([1]);
+        let census = CMacroCensus::of_file(&file);
+        let start = src.find('{').unwrap() + 1 + prefix.len();
+        let a = file
+            .tree
+            .root_node()
+            .descendant_for_byte_range(start, src.rfind(';').unwrap())
+            .unwrap();
+        assert_eq!(a.kind(), "assignment_expression");
+        assert_eq!(a.has_error(), reason == "enclosing-error");
+        let t = a
+            .child_by_field_name("left")
+            .unwrap()
+            .named_child(0)
+            .unwrap();
+        assert_eq!(t.kind(), "conditional_expression");
+        assert_eq!(
+            targets::certify(&request(&file, &lines, &census), a, t).unwrap_err(),
+            reason,
+            "{cond}"
+        );
+    };
+    for cond in [
+        "sizeof(o)",
+        "(int)o",
+        "o.n",
+        "o[0]",
+        r#""s""#,
+        "this",
+        "((o) = p)",
+        "(o)++",
+        "o-- && p",
+    ] {
+        check("", cond, "1", "operand-form");
+    }
+    check("", "o", "@ 1", "enclosing-error");
+    check(&"0;".repeat(1100), "o", "1", "direct-init-unproved:budget");
+    check(
+        "",
+        "o",
+        &format!("g({}1)", "1,".repeat(1100)),
+        "statement-budget",
+    );
+}
+
+#[test]
 fn xread_s7_ledger() {
     let file = parse(include_str!(
         "../../../tests/fixtures/dfg_xread/cpp/s02_scope.cpp"
@@ -174,6 +226,54 @@ fn xread_s7_census_and_lines() {
         .all(|c| c.span.start_byte != byte));
     let obs = collect(request(&file, &all, &incomplete), true).1;
     assert!(obs.removed.iter().any(|c| c.span.start_byte == byte));
+
+    // A placement list can have a keyword head. Macro reasons still win
+    // inside a protected reference, including for the shared callee walk.
+    // A qualifier alone is not a list head.
+    let body =
+        "[]{struct L {int f(int c,int x,int y){(c ? x : y)=1; return x;}}; return L{}.f(1,2,3);}()";
+    for (definition, prefix, suffix, refusal) in [
+        (
+            "new(...) new",
+            "auto v = new ((void*)(long) ",
+            ") int(0)",
+            Some("enclosing-macro"),
+        ),
+        (
+            "WRAP wrap",
+            "auto&& v = (WRAP)(",
+            ")",
+            Some("enclosing-macro"),
+        ),
+        (
+            "T(...) int(0)",
+            "auto&& v = new N::T(",
+            ")",
+            Some("enclosing-macro"),
+        ),
+        ("N(...) unused", "auto v = new N::T(", ")", None),
+    ] {
+        let src = format!("#define {definition}\n{prefix}{body}{suffix};");
+        let file = parse(&src);
+        let census = CMacroCensus::of_file(&file);
+        let root = file.tree.root_node();
+        assert!(!root.has_error());
+        let start = src.find("(c ?").unwrap();
+        let a = root
+            .descendant_for_byte_range(start, start + "(c ? x : y)=1".len())
+            .unwrap();
+        assert_eq!(a.kind(), "assignment_expression");
+        let t = a
+            .child_by_field_name("left")
+            .unwrap()
+            .named_child(0)
+            .unwrap();
+        assert_eq!(
+            targets::certify(&request(&file, &all, &census), a, t).err(),
+            refusal,
+            "{src}"
+        );
+    }
 }
 
 #[test]
@@ -210,7 +310,7 @@ fn xread_s7_live_owners() {
         "../../../tests/xread_tools/s7/witness-owners.json"
     ))
     .unwrap();
-    assert_eq!(frames.len(), 111);
+    assert_eq!(frames.len(), 134);
     for (key, frame) in frames {
         let (ext, stem) = key.split_once('/').unwrap();
         let name = format!("{stem}.{ext}");
