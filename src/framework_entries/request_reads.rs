@@ -13,6 +13,7 @@
 //!   per-site option ruling.
 pub mod inventory;
 pub mod module;
+mod receiver;
 pub mod registration;
 mod rejects;
 pub mod rows;
@@ -55,6 +56,8 @@ mod module_tests;
 mod registration_admission_tests;
 #[cfg(test)]
 mod registration_fixtures;
+#[cfg(test)]
+mod registration_receiver_tests;
 #[cfg(test)]
 mod registration_ruling_tests;
 #[cfg(test)]

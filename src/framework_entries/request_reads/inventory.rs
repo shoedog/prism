@@ -149,6 +149,21 @@ impl Inventory {
         true
     }
 
+    /// Whether `path` may exist: on disk as `on_disk` answers, or under a directory on its way
+    /// that cannot be listed (fail closed for a check that refuses when an entry exists); nothing
+    /// is under a file.
+    pub fn maybe_on_disk(&self, path: &str) -> bool {
+        let mut directory = self.root.clone();
+        for segment in path.split('/') {
+            match list(&directory) {
+                Ok(names) if names.iter().any(|n| n == segment) => directory.push(segment),
+                Ok(_) => return false,
+                Err(error) => return error.kind() != std::io::ErrorKind::NotADirectory,
+            }
+        }
+        true
+    }
+
     /// The script's `SourceInventory(module, level, importing)` and package-hop loop as a positive
     /// certificate: `importing` is the repository path of the importing file. A module path is a
     /// source only when every segment is plain, every package on the way (the kept directories of
