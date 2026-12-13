@@ -19,7 +19,7 @@ def staging(product_slice="S2"):
             raise ValueError('S6w requires admitted S6')
         # Decision 37 has no allocation. Replay exactly the S6 route snapshot.
         product_slice = 'S6'
-    if product_slice not in ('S2', 'S3a', 'S3b', 'S4a','S4b','S5','S6'):
+    if product_slice not in ('S2', 'S3a', 'S3b', 'S4a','S4b','S5','S6','S7'):
         raise ValueError('unknown staged product slice')
     if product_slice in completed:
         # Reconstruct the historical admission when replaying it after S3b.

@@ -145,6 +145,8 @@ def test_admission_and_routing_require_exact_decision(isolated_data, monkeypatch
         current['completed'].remove('S4b')
         current['completed'].remove('S5')
         current['completed'].remove('S6')
+        if 'S7' in current['completed']:
+            current['completed'].remove('S7')
         current['rows']['T071'] = current['spans']['S065span_macro'] = 'main'
         # Keys whose owners include S2, S3a, S3b, S4a or S4b were routed by their later
         # admissions, as were S3b's two decision-25 rows, S4a's S071/W032 and S4b's S073B.
@@ -156,7 +158,7 @@ def test_admission_and_routing_require_exact_decision(isolated_data, monkeypatch
         owners, allocation = load_lock('l2_allocation.json'), load_lock('slice_allocation.json')['allocations']
         for kind in ('rows', 'spans', 'issues'):
             for key, ids in owners[kind].items():
-                if any(allocation[i] in ('S2', 'S3a', 'S3b', 'S4a', 'S4b', 'S5', 'S6') for i in ids):
+                if any(allocation[i] in ('S2', 'S3a', 'S3b', 'S4a', 'S4b', 'S5', 'S6', 'S7') for i in ids):
                     current[kind][key] = 'main'
         current['anchors'] = {k: (current['rows'] | current['issues'])[k] for k in current['anchors']}
         assert historical == current

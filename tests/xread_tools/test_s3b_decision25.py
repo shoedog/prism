@@ -123,16 +123,18 @@ def test_decision_binding_only_at_s3b(isolated, fault, monkeypatch):
 
 
 def test_staged_and_admitted_routing_is_limited_to_two_pin_exceptions():
-    # S3b is admitted (and S4a, S4b, S5, S6 after it, so the committed routes are S6's staging);
-    # S3b's prior state is S3a's historical staging.
+    # Keep S3b's historical controls independent of the latest admitted route.
+    latest = 'S7' if 'S7' in load_lock('completed_slices.json')['completed'] else 'S6'
     prior = staging('S3a')
     route = staging('S3b')
     assert {k: load_lock('l2_routes.json')[k] for k in ('rows', 'spans', 'issues', 'anchors')} == \
-        {k: staging('S6')[k] for k in ('rows', 'spans', 'issues', 'anchors')}
+        {k: staging(latest)[k] for k in ('rows', 'spans', 'issues', 'anchors')}
     pins = {r['id'] for r in records(ROOT / 'rows.jsonl') if r['tag'] == 'PIN'}
     assert {rid for rid in pins if prior['rows'][rid] != route['rows'][rid]} == PAIRS.keys()
     assert all(prior['rows'][rid] == 'main' and route['rows'][rid] == 'fixed' for rid in PAIRS)
-    for completed in (list(STAGED), [*STAGED, 'S4a'], [*STAGED, 'S4a', 'S4b'], [*STAGED, 'S4a', 'S4b', 'S5'], [*STAGED, 'S4a', 'S4b', 'S5', 'S6']):
+    stages = [*STAGED, 'S4a', 'S4b', 'S5', 'S6', 'S7']
+    for end in range(len(STAGED), len(stages)+1):
+        completed = stages[:end]
         admitted = staging(completed[-1])
         validate_routing(admitted, completed)
         for rid in PAIRS:

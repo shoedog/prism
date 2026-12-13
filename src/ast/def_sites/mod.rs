@@ -9,6 +9,9 @@ mod java_spelling;
 #[cfg(test)]
 mod java_tests;
 mod legacy;
+mod targets;
+#[cfg(test)]
+mod targets_tests;
 #[cfg(test)]
 mod tests;
 mod updates;
@@ -166,7 +169,8 @@ fn collect(request: Request<'_, '_>, observe: bool) -> (Vec<PathSpan>, Assignmen
     let settled = if dispatch == DefSiteDispatch::C {
         evaluation::finish(&request, declarations::collect(&request, observe), observe)
     } else if dispatch == DefSiteDispatch::Cpp {
-        evaluation::finish(&request, cpp::collect(&request, observe), observe)
+        let settled = evaluation::finish(&request, cpp::collect(&request, observe), observe);
+        targets::collect(&request, observe, settled)
     } else if dispatch == DefSiteDispatch::Java {
         java::collect(&request, observe)
     } else {

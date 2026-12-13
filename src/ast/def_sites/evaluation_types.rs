@@ -60,7 +60,7 @@ pub(super) mod guards;
 #[path = "evaluation_lookup.rs"]
 mod lookup;
 use lookup::visible;
-pub(in crate::ast::def_sites) use lookup::visible_value;
+pub(in crate::ast::def_sites) use lookup::{scalar_binder, visible_value};
 
 // S6 needs evidence that the declaration introduces a value. The grammar can
 // hide a storage specifier inside the type (long typedef x). Check the whole

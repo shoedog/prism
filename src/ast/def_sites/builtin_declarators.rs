@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 const KEYWORDS: [&str; 5] = ["int", "char", "bool", "float", "double"];
 
-fn only(node: Node<'_>) -> Option<Node<'_>> {
+pub(super) fn only(node: Node<'_>) -> Option<Node<'_>> {
     let mut cursor = node.walk();
     let mut operands = node
         .named_children(&mut cursor)
@@ -86,7 +86,11 @@ fn declarator<'t>(r: &Request<'_, '_>, mut node: Node<'t>, first: bool) -> Optio
 
 // Read preprocessing tokens, including anonymous keywords and tokens inside
 // otherwise opaque syntax. An incomplete token walk cannot certify a range.
-fn macro_free(r: &Request<'_, '_>, text: &str, reason: &'static str) -> Result<(), &'static str> {
+pub(super) fn macro_free(
+    r: &Request<'_, '_>,
+    text: &str,
+    reason: &'static str,
+) -> Result<(), &'static str> {
     if text.is_empty() || (r.census.is_empty() && text.is_ascii() && !text.contains('\\')) {
         return Ok(());
     }
@@ -144,7 +148,7 @@ const CPP_KEYWORDS: &str = "
     thread_local throw true try typedef typeid typename union unsigned using virtual void volatile
     wchar_t while xor xor_eq";
 
-fn enclosing(r: &Request<'_, '_>, host: Node<'_>) -> Result<(), &'static str> {
+pub(super) fn enclosing(r: &Request<'_, '_>, host: Node<'_>) -> Result<(), &'static str> {
     if r.census.incomplete() {
         return Err("macro-census-incomplete");
     }
@@ -190,7 +194,7 @@ fn enclosing(r: &Request<'_, '_>, host: Node<'_>) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn directive_free(text: &str) -> Result<(), &'static str> {
+pub(super) fn directive_free(text: &str) -> Result<(), &'static str> {
     if normalized_texts(text).iter().any(|t| {
         t.lines().any(|line| {
             let line = line.trim_start();

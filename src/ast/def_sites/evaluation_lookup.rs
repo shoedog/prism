@@ -498,6 +498,33 @@ pub(in crate::ast::def_sites) fn visible_value<'t>(
     valid.then_some(decl).ok_or(reason)
 }
 
+// S7 needs the declared type and the full declaration inside the certified
+// interval. Keep S4b's block reach even for an empty lambda header.
+pub(in crate::ast::def_sites) fn scalar_binder<'t>(
+    request: &Request<'_, '_>,
+    at: Node<'t>,
+    name: &str,
+) -> Result<Node<'t>, &'static str> {
+    let (ty, spine) = search(request, at, name, false, Reach::Block)?;
+    let reason = "binder-type";
+    let decl = ty.parent().ok_or(reason)?;
+    let first = decl.child_by_field_name("declarator").ok_or(reason)?;
+    let valid = matches!(decl.kind(), "declaration" | "parameter_declaration")
+        && !decl.has_error()
+        && ty.end_byte() <= first.start_byte()
+        && value_declarator_start(request, first)
+        && decl
+            .children(&mut decl.walk())
+            .take_while(|child| *child != first)
+            .all(|child| value_specifier(request, child))
+        && primitive(request, ty)
+        && matches!(
+            declared(spine, Type::Scalar, name, request),
+            Some(Type::Scalar | Type::Pointer(_))
+        );
+    valid.then_some(decl).ok_or(reason)
+}
+
 // Evaluation callers can only request the original block-bounded lookup.
 pub(super) fn visible<'t>(
     r: &Request<'_, '_>,
@@ -622,4 +649,31 @@ fn ascend<'t>(search: &mut Lookup<'_, '_, '_>, at: Node<'t>, reach: Reach) -> Op
         child = scope;
     }
     None
+}
+
+#[test]
+fn xread_s7_block_lookup_isolation() {
+    let prefix = "struct S{int v;}; int f(int x)";
+    for (body, marker, name, tag) in [
+        ("return sizeof(x++);", "x++", "x", false),
+        ("struct S *p; return sizeof(*p++);", "p++", "S", true),
+    ] {
+        for (text, found) in [
+            (format!("{prefix}{{ {body} }}"), true),
+            (format!("{prefix}{{ return [&]{{ {body} }}(); }}"), false),
+        ] {
+            let file = ParsedFile::parse("lookup.cpp", &text, Language::Cpp).unwrap();
+            let owner = file.tree.root_node();
+            let req = Request {
+                file: &file,
+                owner,
+                lines: &BTreeSet::from([1]),
+                route: AssignmentSpanRoute::Query,
+                census: &CMacroCensus::of_file(&file),
+            };
+            let start = text.find(marker).unwrap();
+            let at = owner.descendant_for_byte_range(start, start + 1).unwrap();
+            assert_eq!(visible(&req, at, name, tag).is_some(), found, "{text}");
+        }
+    }
 }

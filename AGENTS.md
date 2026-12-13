@@ -29,3 +29,7 @@ Size is measured in weighted lines: code 1, comment-only 0.5, blank 0, via
   code goes in new modules. Split such a file in its own move-only PR (no behaviour
   change, reviewed as a pure move) before the work that needs it, never inside a
   feature PR.
+
+## C++ conditional targets
+
+X-READ S7 removes exact identifier reads from the condition of a proven builtin C++ block statement `(c ? x : y) = rhs;`. Both branches and all identifier leaves must resolve to supported local scalar or pointer declarations. Conditions allow grouping, scalar literals, selected unary and binary operators, assignments and `++`. Branch writes, nested assignment destinations and update operands stay. A three-way comparison (`<=>`) anywhere in the condition, a call, an omitted arm, an uncertain binder, a macro hazard or unsupported evaluation preserves the contributions. With `PRISM_XREAD_PHASE_TRACE=1`, #1081 reports the assignment range and refusal reason when the condition has a span. The CPG cache version is 204.

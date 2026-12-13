@@ -112,6 +112,7 @@ fn xread_s2_cpp_controls_on_both_routes() {
                 };
                 let before_s5 = before_gain("plain-update");
                 let before_s6 = before_gain("builtin-recovery");
+                let before_s7 = restored(&["builtin-conditional"]);
                 let live: Vec<_> = got.emitted.iter().map(|c| &c.span).collect();
                 for &r in &group {
                     let id = s(&r["id"]);
@@ -121,6 +122,7 @@ fn xread_s2_cpp_controls_on_both_routes() {
                         Some("S4b") => &before_s4b,
                         Some("S5") => &before_s5,
                         Some("S6") => &before_s6,
+                        Some("S7") => &before_s7,
                         _ => &live,
                     };
                     if allocation["allocations"][id] == "S2"
