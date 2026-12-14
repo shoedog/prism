@@ -480,10 +480,13 @@ hybrid run taint_sink_rules_hybrid_other_test::hybrid_other_matrix
 lib run ast::def_sites::evaluation::tests::lookup_tests::xread_s7_block_lookup_isolation
 lib run ast::def_sites::targets_tests::xread_s7_census_and_lines
 lib run ast::def_sites::targets_tests::xread_s7_closed_forms
+lib run ast::def_sites::targets_tests::xread_s7_context_boundaries
 lib run ast::def_sites::targets_tests::xread_s7_dispatch
 lib run ast::def_sites::targets_tests::xread_s7_ledger
 lib run ast::def_sites::targets_tests::xread_s7_live_owners
 lib run ast::def_sites::targets_tests::xread_s7_lookup_barriers
+lib run ast::def_sites::targets_tests::xread_s7_ordered_tokens
+lib run ast::def_sites::targets_tests::xread_s7_prefix
 lib run ast::def_sites::targets_tests::xread_s7_scalar_binders
 positions ignored xread_positions_test::xread_positions_after_fix
 positions ignored xread_positions_test::xread_positions_after_fix_mode_fails_only_on_red_rows_on_main

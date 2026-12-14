@@ -30,7 +30,16 @@ def describe(node):
 
 
 DISCARDED = ('cpp/ctor', 'cpp/direct', 'cpp/gnu', 'cpp/qualified',
-             'cpp/newtype', 'cpp/attr', 'cpp/gnukey', 'cpp/mod')
+             'cpp/newtype', 'cpp/attr', 'cpp/gnukey', 'cpp/mod',
+             'cpp/defaults', 'cpp/member', 'cpp/outofline', 'cpp/qmember', 'cpp/fptr',
+             'cpp/declsuffix', 'cpp/typed', 'cpp/boundok', 'cpp/aliasok', 'cpp/templatealias',
+             'cpp/alignment', 'cpp/ext', 'cpp/offsetcall', 'cpp/declchain', 'cpp/macrochain',
+             'cpp/m1', 'cpp/m3', 'cpp/opened')
+# Active-only controls. Their disabled ASTs prove erasure, without making
+# claims about the raw grammar or removal on a rewritten source twin.
+STANDALONE = ('cpp/offsetok', 'cpp/free', 'cpp/ctorparam', 'cpp/m2',
+              'cpp/proxy', 'cpp/paste', 'cpp/multi', 'cpp/headerhead')
+DISABLED = DISCARDED + STANDALONE
 
 
 def inspect(key, guard, output, *, no_drop=False):
@@ -66,14 +75,15 @@ def inspect(key, guard, output, *, no_drop=False):
             if any(n['kind'] not in allowed or n.get('castKind')=='UserDefinedConversion'
                    for n,_ in nodes(cond)):
                 raise ValueError(f'{key}: non-builtin condition {parts}')
-        loc = start.get('expansionLoc', start)['offset']
+        location = 'spellingLoc' if key in STANDALONE else 'expansionLoc'
+        loc = start.get(location, start)['offset']
         end = cond['range']['end']
-        end = end.get('expansionLoc', end)
+        end = end.get(location, end)
         text = src[loc:end['offset']+end['tokLen']].decode()
         row = [loc, text, describe(parent), describe(node), parts]
         if row not in found:
             found.append(row)
-    if key in DISCARDED and not no_drop:
+    if key in DISABLED and not no_drop:
         if found:
             raise ValueError(f'{key}: discarding macro left a conditional')
         return []
@@ -96,12 +106,12 @@ def render(guard, output=None):
              '  "cases": {']
     cases = []
     disabled = {}
+    actual = {}
     for key, frame in frames.items():
         evidence = inspect(key,guard,output)
-        if key in DISCARDED:
-            disabled[key+'_keep'] = inspect(key,guard,output,no_drop=True)
-        if key in disabled and evidence != disabled[key]:
-            raise ValueError(f'{key}: -DNO_DROP twin drift')
+        actual[key] = evidence
+        if key in DISABLED:
+            disabled[key] = inspect(key,guard,output,no_drop=True)
         if frame['sha256'] != sha256(source(key).read_bytes()).hexdigest():
             raise ValueError('source drift '+key)
         for ident in removals:
@@ -114,9 +124,18 @@ def render(guard, output=None):
                        for lo,text,parent,target,parts in evidence):
                 raise ValueError(f'{ident}: no enclosing builtin assignment {evidence}')
         cases.append('    '+json.dumps(key)+': [\n'+',\n'.join('      '+json.dumps(v) for v in evidence)+'\n    ]')
-    if set(disabled) != {key+'_keep' for key in DISCARDED} or not disabled.keys() <= frames.keys():
-        raise ValueError('missing -DNO_DROP twin')
-    return '\n'.join(lines+ [',\n'.join(cases),'  }','}', ''])
+    if set(disabled) != set(DISABLED):
+        raise ValueError('missing -DNO_DROP arm')
+    for key in DISCARDED:
+        if actual.get(key+'_keep') != disabled[key]:
+            raise ValueError(f'{key}: -DNO_DROP twin drift')
+    for key in STANDALONE:
+        rows = disabled[key]
+        if len(rows) != 1 or rows[0][:2] != [source(key).read_bytes().index(b'c ?'), 'c'] or rows[0][2:4] != ['BinaryOperator = int lvalue',
+                                               'ConditionalOperator int lvalue']:
+            raise ValueError(f'{key}: disabled store drift {rows}')
+    return '\n'.join(lines+ [',\n'.join(cases),'  },','  "standalone_disabled": ' +
+                       json.dumps({k:disabled[k] for k in STANDALONE}, sort_keys=True),'}', ''])
 
 
 if __name__=='__main__':

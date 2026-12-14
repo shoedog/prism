@@ -65,6 +65,10 @@ def occurrences(before,after,trace,product_slice=None,*,slice_name=None):
             retained, gains = emitted, []
             removed = [r for r in removed if r['rule'] == removal_rule]
             require(not any(r['rule'] == removal_rule for r in emitted), 'S7 emitted a removal')
+            # These fields are projected before S7 checks the complete typed ID.
+            require(all(isinstance(r.get('baseline_id'), dict)
+                        and {'emitter', 'capture'} <= r['baseline_id'].keys()
+                        for r in removed), 'invalid S135 trace identity')
             require(not any(r['rule'] == 'builtin-recovery' or
                             r['baseline_id']['emitter'] == 'cpp.builtin-declarator'
                             for r in t['removed']), 'removed builtin')

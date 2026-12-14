@@ -171,8 +171,27 @@ def test_s7_fresh_stages(tmp_path):
     stages=body[body.index('targets=('):body.index('archive_receipts()')]
     labels=subprocess.check_output(['bash','-c',stages+'printf "%s\\n" "${stages[@]}"'],text=True)
     assert labels.splitlines()==receipt.STAGES and len(set(receipt.STAGES))==78
-    assert len(receipt.OUTPUTS['compiler'])==2*(134+8)
-    assert len(receipt.OUTPUTS['probes'])==1+4*196
+    assert len(receipt.OUTPUTS['compiler'])==2*(208+34)
+    assert len(receipt.OUTPUTS['probes'])==1+4*270
+    for lane in receipt.LANES:
+        assert f's7-sites-{lane}.json' in receipt.OUTPUTS['capture '+lane]
+    from s7.gaps import summarize
+    frame = dict(scope='unit', digest='defs', scope_digest='scope', inputs=[['a.cpp','abc','Cpp']],
+                 loader_skips=[], incomplete=False)
+    file = dict(path='a.cpp', sha256='abc', error=False, targets=[[1, 8]], removed=[])
+    refusal = dict(path='a.cpp', start=1, end=8, reason='enclosing-macro')
+    line = '#1081 '+json.dumps(refusal)
+    findings = summarize('unit', frame, [file], [line, line])
+    assert len(findings['sites']) == 1 and findings['sites'][0]['refusals']==['enclosing-macro']
+    assert findings['reports'] == 2 and not findings['stop']
+    for bad in ([], [file, file], [dict(file, sha256='stale')]):
+        with pytest.raises(ValueError):
+            summarize('unit', frame, bad, [])
+    with pytest.raises(ValueError):
+        summarize('unit', frame, [file], [line.replace('a.cpp','b.cpp')])
+    assert summarize('unit', frame, [dict(file, removed=['moved'])], [])['stop']
+    exposed = '#1081-exposure '+json.dumps(dict(refusal, spelling='JOIN', reason='poisoned', count=2))
+    assert summarize('unit', frame, [file], [exposed])['stop']
     run=tmp_path/'fake'
     logs=tmp_path/'fake-stages'
     logs.mkdir()
@@ -199,7 +218,7 @@ def mock_events(candidate):
     def add(tag,**fields):
         lines.append('S7'+tag+' '+json.dumps(fields))
     if candidate:
-        add('TRACES',refusals=w.read('traces.json'))
+        add('TRACES',refusals=w.read('traces.json'),exposures=w.read('exposures.json'))
     else:
         lines.extend(['    mock::xread_s7_positives','    mock::xread_s7_refusal_trace'])
     moves=defaultdict(list)
@@ -228,8 +247,8 @@ def test_s7_wrong_designs_and_custody(tmp_path):
     (tmp_path/'base-red.txt').write_text(mock_events(False))
     log=tmp_path/'candidate-witnesses.txt'
     log.write_text(raw)
-    assert w.check(tmp_path,True)['rows']=={'removed':542,'present':2492}
-    assert len(challenge(raw))==10
+    assert w.check(tmp_path,True)['rows']=={'removed':736,'present':3846}
+    assert len(challenge(raw))==16
     for changed in (raw.replace('s02_scope@206 baseline','mismatch'),
                     raw.replace('S7FRAME','MISSING',1),raw+'\n'+raw.splitlines()[1]):
         log.write_text(changed)
@@ -277,10 +296,52 @@ def test_s7_published_receipt_is_bounded(tmp_path):
 @pytest.mark.parametrize('owner', [0, 1])
 def test_s7_query_ordinal(owner):
     before, after, trace = sample()
-    assert len(occurrences(before, after, trace, 'S7')) == 2
-    trace[owner]['removed'][0]['baseline_id']['discovery'] = 999999
-    with pytest.raises(ValueError, match='S135'):
-        occurrences(before, after, trace, 'S7')
+    rows = occurrences(before, after, trace, 'S7')
+    assert len(rows) == 2
+    assert rows[owner]['emitter'] == 'query.assign' and rows[owner]['capture'] == [205, 220]
+    assert rows[owner]['candidate_trace']['baseline_id']['discovery'] == (5, 3)[owner]
+    original = trace[owner]['removed'][0]['baseline_id']
+    failures = []
+
+    def reject(label, bid, *, coordinate=False, version=1):
+        b, a, t = json.loads(json.dumps([before, after, trace]))
+        t[owner]['removed'][0].update(baseline_id=json.loads(json.dumps(bid)), version=version)
+        if coordinate:
+            for item in (b['owners'][owner], a['owners'][owner], t[owner]):
+                item['owner'][1:3] = bid['owner']
+        try:
+            occurrences(b, a, t, 'S7')
+        except ValueError:
+            return
+        except (KeyError, TypeError) as exc:
+            failures.append((label, repr(exc)))
+        else:
+            failures.append((label, 'accepted'))
+
+    for key in original:
+        reject('missing '+key, {k:v for k,v in original.items() if k != key})
+    reject('extra', dict(original, extra=None))
+    reject('emitter', dict(original, emitter=False))
+    reject('swapped', dict(original, discovery=(3, 5)[owner]))
+    for key in ('emission', 'discovery', 'owner', 'capture'):
+        pair = key in ('owner', 'capture')
+        if pair:
+            for endpoints in (original[key][:1], original[key]+[0]):
+                reject((key, len(endpoints)), dict(original, **{key:endpoints}))
+        for i in range(2 if pair else 1):
+            n = original[key][i] if pair else original[key]
+            for value in (n+1, False, True, float(n), str(n)):
+                bid = deepcopy(original)
+                if pair:
+                    bid[key][i] = value
+                else:
+                    bid[key] = value
+                reject((key, i, value), bid)
+                if key == 'owner':
+                    reject(('coordinated', i, value), bid, coordinate=True)
+    for version in (True, 1.0, '1'):
+        reject(('version', version), original, version=version)
+    assert failures == [], failures
 
 
 def test_s7_full_selection(tmp_path, monkeypatch):
@@ -344,8 +405,8 @@ def test_s7_checkout_relative(tmp_path):
 def test_s7_discarded_twins(monkeypatch):
     from s7 import compiler
     source = compiler.source
-    for stem in ('ctor', 'direct', 'gnu', 'qualified', 'newtype', 'attr', 'gnukey', 'mod'):
-        key = 'cpp/'+stem
+    assert len(set(compiler.DISCARDED)) == 26
+    for key in compiler.DISCARDED:
         assert compiler.inspect(key, [], None) == []
         kept = compiler.inspect(key+'_keep', [], None)
         assert len(kept) == 1 and kept[0][1] == 'c'

@@ -310,7 +310,9 @@ fn xread_s7_live_owners() {
         "../../../tests/xread_tools/s7/witness-owners.json"
     ))
     .unwrap();
-    assert_eq!(frames.len(), 134);
+    assert_eq!(frames.len(), 208);
+    let sites: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("../../../tests/xread_tools/s7/sites.json")).unwrap();
     for (key, frame) in frames {
         let (ext, stem) = key.split_once('/').unwrap();
         let name = format!("{stem}.{ext}");
@@ -330,8 +332,14 @@ fn xread_s7_live_owners() {
         )
         .unwrap();
         let mut files = BTreeMap::from([(name.clone(), file)]);
-        if stem == "keyword" {
-            for h in ["keyword.h", "s7_types.h"] {
+        let headers = if stem == "keyword" {
+            serde_json::json!(["keyword.h", "s7_types.h"])
+        } else {
+            frame["headers"].clone()
+        };
+        if let Some(headers) = headers.as_array() {
+            for h in headers {
+                let h = h.as_str().unwrap();
                 files.insert(
                     h.into(),
                     ParsedFile::parse(
@@ -351,20 +359,20 @@ fn xread_s7_live_owners() {
             let (lo, hi) = file.node_line_range(&owner);
             let lines = (lo..=hi).collect();
             for route in [Manual, Query] {
-                let run = |observe| {
+                let selected = |lines: &BTreeSet<usize>, observe| {
                     collect(
                         Request {
                             file,
                             owner,
-                            lines: &lines,
+                            lines,
                             route,
                             census: &census,
                         },
                         observe,
                     )
                 };
-                let (spans, obs) = run(true);
-                assert_eq!(run(false).0, spans);
+                let (spans, obs) = selected(&lines, true);
+                assert_eq!(selected(&lines, false).0, spans);
                 assert_eq!(
                     spans,
                     obs.iter().map(|c| c.span.clone()).collect::<Vec<_>>()
@@ -373,6 +381,60 @@ fn xread_s7_live_owners() {
                     obs,
                     file.observe_assignment_lvalue_spans(&owner, &lines, route, &census)
                 );
+                if frame["case"].as_str().unwrap().starts_with("R2-") {
+                    let partial = |lines: &BTreeSet<usize>| {
+                        let (live, records) = selected(lines, true);
+                        assert_eq!(live, selected(lines, false).0);
+                        assert!(live.iter().eq(records.iter().map(|r| &r.span)));
+                        records
+                    };
+                    assert_eq!(
+                        partial(&BTreeSet::new()),
+                        AssignmentSpanObservation::default()
+                    );
+                    for site in sites.iter().filter(|s| s[0] == key) {
+                        let capture = (
+                            site[1].as_u64().unwrap() as usize,
+                            site[2].as_u64().unwrap() as usize,
+                        );
+                        if capture.0 < owner.start_byte() || capture.1 > owner.end_byte() {
+                            continue;
+                        }
+                        let line = file.source[..capture.0]
+                            .bytes()
+                            .filter(|&b| b == b'\n')
+                            .count()
+                            + 1;
+                        let isolate = |mut records: AssignmentSpanObservation| {
+                            let same =
+                                |r: &AssignmentSpanContribution| r.baseline_id.capture == capture;
+                            records.emitted.retain(same);
+                            records.removed.retain(same);
+                            records
+                        };
+                        let full = isolate(obs.clone());
+                        assert!(!full.is_empty(), "{key} {capture:?}");
+                        assert_eq!(isolate(partial(&BTreeSet::from([line]))), full, "{key}");
+                        let mut rest = lines.clone();
+                        rest.remove(&line);
+                        assert_eq!(
+                            isolate(partial(&rest)),
+                            AssignmentSpanObservation::default(),
+                            "{key}"
+                        );
+                    }
+                }
+                if matches!(stem, "headerfield" | "headerhead") {
+                    let at = file.source.find("c ?").unwrap();
+                    assert!(census
+                        .get(if stem == "headerhead" {
+                            "HEADER"
+                        } else {
+                            "FIELD"
+                        })
+                        .is_some());
+                    assert!(obs.iter().any(|r| r.span.start_byte == at));
+                }
                 if stem == "keyword" {
                     assert!(census.get("long").is_some());
                     assert!(obs.iter().any(|r| r.span.start_byte == 50));
@@ -385,4 +447,189 @@ fn xread_s7_live_owners() {
         }
         assert_eq!(serde_json::json!(names), frame["owners"]);
     }
+}
+
+fn certificate(text: &str) -> Result<(), &'static str> {
+    let file = parse(text);
+    let byte = text.find("c ?").unwrap();
+    let leaf = file
+        .tree
+        .root_node()
+        .descendant_for_byte_range(byte, byte + 1)
+        .unwrap();
+    let a = std::iter::successors(Some(leaf), |n| n.parent())
+        .find(|n| n.kind() == "assignment_expression")
+        .unwrap();
+    let t = a
+        .child_by_field_name("left")
+        .unwrap()
+        .named_child(0)
+        .unwrap();
+    let census = CMacroCensus::of_file(&file);
+    let lines = (1..=text.lines().count()).collect();
+    targets::certify(&request(&file, &lines, &census), a, t).map(|_| ())
+}
+
+#[test]
+fn xread_s7_context_boundaries() {
+    let body = "int f(int c,int x,int y){ (c ? x : y)=1; return x; }";
+    for text in [
+        format!("void g(){{{body}}}"),
+        "int f(int z {int c=1,x=0,y=1; (c ? x : y)=1; return x; }".into(),
+        include_str!("../../../tests/xread_tools/s7/refgnu.cpp").to_owned(),
+        include_str!("../../../tests/xread_tools/s7/methodref.cpp").to_owned(),
+        include_str!("../../../tests/xread_tools/s7/ref1.cpp").to_owned(),
+    ] {
+        assert_eq!(certificate(&text), Err("unproved-header"), "{text}");
+    }
+    for text in [
+        body.replace("return x;", "@; return x;"),
+        format!("namespace N {{ {body} }}"),
+        format!("extern \"C\" {{ {body} }}"),
+        format!("void g(){{ struct L {{ {body} }}; }}"),
+        include_str!("../../../tests/xread_tools/s7/member_keep.cpp").to_owned(),
+        include_str!("../../../tests/xread_tools/s7/returnref.cpp").to_owned(),
+    ] {
+        assert_eq!(certificate(&text), Ok(()), "{text}");
+    }
+    let src = include_str!("../../../tests/xread_tools/s7/headerfield.cpp");
+    assert_eq!(certificate(src), Ok(()));
+    for ty in ["FIELD", "N::FIELD", "FIELD::Ref", "long"] {
+        let src = src.replace("FIELD a", &format!("{ty} a"));
+        let head = if ty == "long" { "long" } else { "FIELD" };
+        assert_eq!(
+            certificate(&format!("#define {head} Ref\n{src}")),
+            Err(if head == "long" {
+                "keyword-macro"
+            } else {
+                "protected-context"
+            }),
+            "{ty}"
+        );
+    }
+}
+
+#[test]
+fn xread_s7_ordered_tokens() {
+    use targets::tokens::unique;
+    for src in [
+        "size_t size_t",
+        "o+NULL+NULL",
+        "final final",
+        "override override",
+        "a::b.b",
+        "int8_t int8_t",
+        "offsetof(x)+offsetof(y)",
+        "import import",
+        "x /* y */ x",
+        "x // y\nx",
+        "char64_t char64_t",
+    ] {
+        assert_eq!(unique(src), Err("repeated-name"), "{src}");
+    }
+    for src in [
+        "x and y and z",
+        "sizeof(int)+sizeof(int)",
+        "1'000u + 0x1p-3 + 25e+2",
+        "x+u8\"x\"+L'x'+LR\"del(x)del\"+U'x'",
+        "q /* q */ // q\n",
+        "size_t + ssize_t + NULL",
+    ] {
+        assert_eq!(unique(src), Ok(()), "{src}");
+    }
+    for src in [
+        "\"a\"_a",
+        "'c'foo",
+        "1_km",
+        "R\"x(bad)\"",
+        "'a",
+        "x /*",
+        "é",
+        "\\u0041",
+        "2foo",
+    ] {
+        assert!(unique(src).is_err(), "{src}");
+    }
+    assert_eq!(unique(&" ".repeat(65536)), Ok(()));
+    assert_eq!(unique(&" ".repeat(65537)), Err("statement-budget"));
+    assert_eq!(unique(&"+".repeat(8192)), Ok(()));
+    assert_eq!(unique(&"+".repeat(8193)), Err("statement-budget"));
+}
+
+#[test]
+fn xread_s7_prefix() {
+    use targets::macro_prefix::check;
+    let file = parse("#define DROP(...) 0\n#define MAKE() DROP\n#define OPEN DROP(\n#define MORE OPEN\n#define EMPTY\n#define JOIN(a,b) a##b\n#define CLOSE }\n");
+    let macros = CMacroCensus::of_file(&file);
+    assert!(macros.get("OPEN").unwrap().paren_open && macros.get("MORE").unwrap().paren_open);
+    let test =
+        |prefix: &str| check(&macros, &format!("{prefix}(c ? x : y)"), prefix.len()).map(|_| ());
+    for src in [
+        "DROP",
+        "N::DROP /*x*/ (a,{",
+        "MAKE() /*x*/ ()() (",
+        "EMPTY (",
+        "JOIN(DR,OP)(",
+        "DROP (a, (b), []{",
+        "MAKE() EMPTY() (",
+    ] {
+        assert_eq!(test(src), Err("enclosing-macro"), "{src}");
+    }
+    for src in [
+        "DROP() ;",
+        "DROP::T(",
+        "/* DROP( */",
+        "u8\"DROP(\\\"\"",
+        "R\"t(DROP()t\"",
+        "#if X\n#define OPEN (\n#endif\n",
+        "#include <header.h>\n",
+        "JOIN(a,b);",
+        "CLOSE ;",
+        "f(",
+        "MAKE() + ",
+        "1e+2 (",
+    ] {
+        assert_eq!(test(src), Ok(()), "{src}");
+    }
+    for src in [
+        "OPEN ;",
+        "MORE ;",
+        ")",
+        "/*",
+        "é",
+        "\\u00ab",
+        "bad\\\nword ",
+        "DROP(\n#if X\n)\n#endif\n",
+        "#if X\nDROP(\n#else\n)\n#endif\n",
+        "#define A 1 ",
+        "DROP\n#undef DROP\n",
+        "R\"bad(",
+        "#endif\n",
+        "// masked",
+    ] {
+        assert_eq!(test(src), Err("macro-prefix-uncertain"), "{src}");
+    }
+    assert_eq!(test(&"(".repeat(512)), Ok(()));
+    assert_eq!(test(&"(".repeat(513)), Err("macro-prefix-budget"));
+    assert_eq!(test(&" ".repeat(1 << 20)), Ok(()));
+    assert_eq!(test(&" ".repeat((1 << 20) + 1)), Err("macro-prefix-budget"));
+    assert_eq!(
+        check(&macros, "\u{e9}(", 1).unwrap_err(),
+        "macro-prefix-uncertain"
+    );
+    let f = "int f(int c,int x,int y){ (c ? x : y)=1; return x; }";
+    // Keep the binder's physical line short enough to reach the prefix check.
+    let padding = format!("/*{}*/\n", "x".repeat(1 << 20));
+    assert_eq!(
+        certificate(&format!("#define ANY 1\n{padding}{f}")),
+        Err("macro-prefix-budget")
+    );
+    assert_eq!(certificate(&format!("{padding}{f}")), Ok(()));
+    let dense = format!("#define ANY 1\n/*{}*/\n{f}", "?".repeat(8192));
+    assert_eq!(certificate(&dense), Err("macro-prefix-budget"));
+    let risk = check(&macros, "CLOSE ;(", 7).unwrap().unwrap();
+    assert_eq!(
+        (risk.spelling.as_str(), risk.reason, risk.count),
+        ("CLOSE", "unbalanced", 1)
+    );
 }

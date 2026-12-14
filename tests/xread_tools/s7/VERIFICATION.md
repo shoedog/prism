@@ -1,4 +1,98 @@
-# S7 review round 1 verification
+# S7 review round 2 verification
+
+Scope: slice
+Full suite: pending before merge to main
+
+**Local diagnostics on 2026-12-13.** `pwd -P`, `git status --short --branch` and `git rev-parse HEAD` bound the initially clean checkout to `/private/tmp/xread-s7/fold-r1`, `fix/818-x-read-s7-r1`, `73e0e879513a8ce4156b3be181cbd59050f62f86`. The final tree is dirty by request. No commit, push, fetch, merge, review dispatch or admission. The [round 2 report](../S7-REPORT.md#review-round-2-fold) enumerates the failing IDs and exact controller gates.
+
+## Verified
+
+Commands below ran at the fold root. The local scripts in `target/s7-r2` save expanded compiler commands and logs, including the hypothesis and result log `probes.md`. Use fresh output paths to reproduce them. The RED commands describe the overlay **before** the product edits. They cannot be reproduced against today's edited source by renaming an output directory.
+
+### Controls and registration
+
+```bash
+source target/s7-r2/env.sh
+python3 -B "$S/custody.py" check "$D/candidate-inputs.txt"
+shasum -a 256 -c "$D/probes.sha256"
+python3 -B "$out/compile.py" clang-twins
+bash "$out/adapters.sh" >"$out/finalred.log" 2>&1
+python3 -B "$S/check_witnesses.py" "$out/red" >"$out/base-check.json"
+python3 -B "$out/native.py" reviewed >"$out/reviewed.log" 2>&1
+python3 -B "$out/diagnose.py" reviewed >"$out/bind.log"
+python3 -B "$out/native.py" reviewed libtest >"$out/lib-red.log" 2>&1
+"$out/reviewed/libtest" xread_s7_ --test-threads=1
+python3 -B -m pytest -o addopts= -p no:cacheprovider -q --tb=short tests/xread_tools/test_s7.py -k query_ordinal
+bash "$out/snapshot.sh" test-first
+```
+
+- `D=/private/tmp/xread-s7/draft-02`. The complete archived candidate manifest matched before editing. Both stored probe hashes passed. Archived release build output identifies S6w `7dd3e6bbeb45b462aee8d8d519323ad5a815927a` and reviewed S7 `73e0e8795`. The `libprism.rlib` SHA-256 values are `b12a0fc635c56676c18882e517cba4231ab425b2c695eaec1de7792e79e5b5ba` and `be3a69729009fc0224339be0e2a88ca6f1f03fb5b7bf3a7991f8d5098a49da43` respectively. No independent S6w rebuild. The archived overlay ran through `rustc --test`. S6w passed two and failed two, reviewed S7 passed one and failed three. Both passed the allowance rejection control. No empty or compile-failed run was counted.
+- Apple Clang 21.0.0 compiled 208 keyed source frames and 34 disabled arms with 484 output files. All 134 original verdicts survived. Initial broad captures in 12 positive hosts had to be separated. Seven additional template owners were discovered on both builds. The report records the exact changes. All 736 individual transfers then passed on reviewed S7 while failing on S6w. All 3,846 controls passed on S6w. Reviewed S7 lost 57 IDs in 256 observations. The verified test-first archive SHA-256 is `e033a38723192b7b857a3b07dc6e9ee5494356a425a77fb5d8264acf501c90b2`.
+- The same-environment control used `rustc 1.94.0` directly on local `src/lib.rs`, normal dependencies resolved by the archived release fingerprints, default optimization, debug assertions and overflow checks off, a source-derived diagnostic identity and the archived grammar fingerprint. No persistent CPG was used. Its row, frame and full records matched the archived reviewed library exactly. Reviewed lib tests passed seven and failed two on a bare nested definition and a header-protected contribution. The two later private-helper tests require the new modules. Their behavioral REDs come from the pre-edit adapter. The typed gate failed both owner tests with 18 deselected, including numeric false accepts and missing-key errors.
+
+### Ordered folds
+
+```bash
+python3 -B -m pytest -o addopts= -p no:cacheprovider -q --tb=short tests/xread_tools/test_s7.py --basetemp="$out/typed"
+bash "$out/check.sh" context
+bash "$out/check.sh" tokens
+bash "$out/check.sh" prefix
+bash "$out/paired.sh" prefix
+bash "$out/lib.sh" fixed-tests
+bash "$out/prior.sh" fixed-tests prefix
+bash "$out/profile.sh" prefix
+```
+
+| Fold | Recorded result |
+|---|---|
+| #5 | 20 focused passes including 110 typed ID mutations, two valid disclosures and W31. |
+| #1 and #2 | 3,662 controls passed, 184 failed across the remaining 44 IDs. All 736 intended moves passed. 294 refusal lines. |
+| #4 | 3,758 controls passed, 88 failed across exactly the 20 macro IDs. All 736 moves passed. 342 refusal lines. |
+| #3 and Sonnet R2-1 | All 4,582 observations passed, four AST tests. 386 refusal and two exposure lines across 613 owners. 1,226 observations at each trace setting matched, with no reports for empty selections. No drift on original trace reasons. |
+| Capture and receipts | `test_s7_fresh_stages` first failed on a missing per-lane receipt. The final focused run passed. Two direct Rust probe drivers compiled the new inventory and capture functions against archived S6w and the folded library. One site each for `defaults`, `opened` and `exposure`. Only folded `exposure` flagged a stop. No real-lane inference. |
+
+Two initial boundary tests stopped earlier than intended. A damaged parameter hit the lookup barrier on reviewed S7 too. Local declarations isolate the header refusal. A long blank line hit the binder budget. A closed long comment followed by a newline reaches the prefix limit and the empty-census positive. The prior keyword refusal for `long` retains precedence.
+
+### Final checks
+
+```bash
+bash "$out/lib.sh" lines
+bash "$out/check.sh" final-check
+bash "$out/paired.sh" final-check
+bash "$out/prior.sh" lines final-check
+python3 -B "$S/check_selection.py" "$out/final-check/candidate-witnesses.txt" ast
+cmp "$out/prefix/paired.json" "$out/final-check/paired.json"
+python3 -B "$S/compiler.py" >"$out/recheck.json"
+cmp "$out/recheck.json" "$S/verdicts.json"
+bash "$out/subset.sh"
+python3 -B "$out/selection.py"
+COLUMNS=160 python3 -B -m pytest -o addopts= -p no:cacheprovider -v --color=no -o console_output_style=classic --tb=short tests/xread_tools/test_s7.py --basetemp="$out/focused-final" >"$out/focused-final.txt" 2>&1
+python3 -B "$S/check_selection.py" "$out/focused-final.txt" python-draft
+python3 -B "$out/recount.py"
+bash "$out/static.sh"
+```
+
+- **Rust.** All 11 lib tests passed including live and observed routes, each contained round-two capture alone and its complement, full and empty selections, header census, producer facts, aggregate budget and both exposure reasons. All four AST tests passed. The paired checker accepted 1,748 full records. The fresh replay checked 270 files at root and function-union scopes. 45 rejected mutations in 16 groups. Preview positions passed 66 with the three historical or final controls ignored. Direct reviewed and folded selections each passed S4b 74, S5 30 lib and four AST, S6 42 and three, S6w 12 and two, S2 two including both routes and decision-20/39 one. These targeted selections provide no campaign or final PIN clearance.
+- **Compiler and Python.** The fresh verdicts matched byte for byte, SHA-256 `5986b461a8e3877087843b915b50728e916ad9e067ba5dab2b8cbc5180612d6d`. Python 3.9.6 and pytest 8.4.2 passed 20 focused tests and the draft selection gate. The two-root collection matched all 2,616 IDs with digest `aeb289ef46ad9da557bf3320d8c7b386b313fb3321187ad9e1e367c80114906b`. **2,577 passed, 34 skipped, five deselected**. All skip names matched [python-skips.txt](python-skips.txt). The full checker rejected this filtered transcript. The run used the existing S3b profile driver and explicit S0f reference checkout. It overlapped Rust test edits. Python tests and fixtures stayed fixed.
+- **Static checks and correction.** During recount the temporary generator `ast.py` shadowed the Python standard library and rewrote the AST test. Reproduced the identical bad bytes in isolation. Renamed the scratch generator, confirmed the stdlib import and restored the exact test-first file. Recount matched and left the source untouched. The final fresh build and focused runs above followed that correction. `static.sh` checks `git diff --check`, `rustfmt --edition 2021 --check --config skip_children=true` on all changed Rust, each S7 shell script with `bash -n`, Python compilation, JSON parsing, new-file whitespace, matching guidance, the full Rust source hashes against both builds and `python3 scripts/file_size.py` on all changed and new files. All passed.
+
+### Exclusions and pending checks
+
+The subset used `python3 -B -m pytest -o addopts= --color=no -o console_output_style=classic --tb=short tests/xread_tools tests/fixtures/dfg_xread -p no:cacheprovider` with `--collect-only -q --basetemp="$out/recollect"`, then `-v --basetemp="$out/subset"` and the exact exclusions below. These are the previous receipt's host-only profiling, process-sampling and multiprocessing-socket cases. The sandbox causes were inherited, including one previously unclassified subprocess failure. No new attribution was attempted.
+
+```bash
+--deselect='tests/xread_tools/test_s1a_fold4.py::test_profiler_one_lane_no_gate_outputs[current]' \
+--deselect=tests/xread_tools/test_s1a_fold4b.py::test_profiles_by_stage \
+--deselect=tests/xread_tools/test_s1a_fold4c.py::test_four_writers_one_key \
+--deselect=tests/xread_tools/test_s1a_fold4c.py::test_profile_records_warm_and_fresh_phases \
+--deselect=tests/xread_tools/test_s1a_fold4e.py::test_controller_timers_and_byte_counts
+```
+
+**Excluded by the brief.** Cargo and memguard belong to the controller. The unfiltered Python pass, fresh release builds, all real corpus captures and PIN checks, consumers, cache, L2/L3/L4, Tier-A matrix and quick, fresh 78-stage admission and final closure are pending. Preserve both controls. Fetch and integrate main on the integration branch at product closeout and before the final full suite. Rerun affected checks after integration. Full suite pending before merge to main.
+
+---
+
+# Historical S7 review round 1 verification
 
 Scope: slice
 Full suite: pending before merge to main

@@ -12,7 +12,7 @@ from s7.preview import preview
 from s7.population import OWNERS, CASE
 from s7.check_witnesses import HERE, require
 from s7.verify import files_to_probe
-from s7.compiler import DISCARDED
+from s7.compiler import DISABLED
 from s7.check_selection import check
 
 BASE = '7dd3e6bbeb45b462aee8d8d519323ad5a815927a'
@@ -52,13 +52,14 @@ def inventory():
     goldens = HERE.parents[1]/'fixtures/dfg_xread/goldens'
     fixtures = [str(p.relative_to(goldens)).removesuffix('.edges.jsonl')
                 for p in sorted(goldens.rglob('*.edges.jsonl'))]
-    require(len(fixtures) == 134 and len(frames) == 134, 'wrong S7 fixture inventory')
+    require(len(fixtures) == 134, 'wrong frozen L2 fixture inventory')
+    require(len(frames) == 208, 'wrong S7 witness inventory')
     lanes = LANES + fixtures
     sides = ('base', 'candidate')
     ledgers = ['ledger.json', 'ledger.json.owners.jsonl']
     bind('custody', ['inputs.sha256', 'candidate-head.txt', 'candidate-inputs.txt',
                      'candidate-files.tar', 'tracked.patch', 'worktree.txt', 'rustc.txt','candidate-completed_slices.json','candidate-l2_routes.json'])
-    frames.extend(f.replace('/', '-')+'-no-drop' for f in DISCARDED)
+    frames.extend(f.replace('/', '-')+'-no-drop' for f in DISABLED)
     bind('compiler', [f'clang/{f}.{ext}' for f in frames for ext in ('ast', 'warnings')])
     bind('red', ['test-overlay.sha256', 'red-receipt.sha256', 'base-red.txt',
                  'red-failures.json', 'red-status.txt', 'base-witness-owners.json'])
@@ -108,7 +109,9 @@ def inventory():
         root = 'captures/'+lane
         bind('capture '+lane, [f'{root}/{name}' for name in observations] +
              [f'{root}/{lane}/{name}' for name in ('capture.json', 'base.stderr', 'candidate.stderr',
-                                                   'base/s6-sites.json', 'candidate/s6-sites.json')], [root])
+                                                   'base/s6-sites.json', 'candidate/s6-sites.json',
+                                                   'base/s7-sites.json', 'candidate/s7-sites.json',
+                                                   'candidate/census.json')] + [f's7-sites-{lane}.json'], [root])
     bind('trace', [f'traces/{lane}/{name}' for lane in lanes
                    for name in ('trace.json', 'parity.json', 'contributions.jsonl')], ['traces'])
     bind('population', ['population/population.json', 'population/frame.json', 'population/base.jsonl',

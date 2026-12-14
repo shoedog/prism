@@ -138,7 +138,7 @@ fn macro_head(r: &Request<'_, '_>, head: Node<'_>) -> bool {
 }
 
 // cpp_prune's list is private and omits alternative tokens.
-const CPP_KEYWORDS: &str = "
+pub(super) const CPP_KEYWORDS: &str = "
     alignas alignof and and_eq asm auto bitand bitor bool break case catch char char8_t char16_t
     char32_t class compl concept const consteval constexpr constinit const_cast continue co_await
     co_return co_yield decltype default delete do double dynamic_cast else enum explicit export

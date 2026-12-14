@@ -32,7 +32,7 @@ for lane in "${targets[@]}"; do stages+=("profile $lane"); done
 stages+=(trace-counts wrong-designs python tier)
 archive_receipts() {
     local f lane
-    for f in "$R"/{candidate-files.tar,tracked.patch,admission_s7.json,admitted-completed_slices.json,candidate-*.json,*.sha256,*.txt,*.tsv,*prune*.json,alias-*.jsonl,red-failures.json,base-witness-owners.json,changed-removals.jsonl,profile-*.json,capture-sites-*.json,strict-proofs.json,transition.json,sample-equality.json,labellability.json,*wrong-designs.json}; do
+    for f in "$R"/{candidate-files.tar,tracked.patch,admission_s7.json,admitted-completed_slices.json,candidate-*.json,*.sha256,*.txt,*.tsv,*prune*.json,alias-*.jsonl,red-failures.json,base-witness-owners.json,changed-removals.jsonl,profile-*.json,capture-sites-*.json,s7-sites-*.json,strict-proofs.json,transition.json,sample-equality.json,labellability.json,*wrong-designs.json}; do
         [[ ! -f "$f" ]] || cp -p "$f" "$durable/"
     done
     cp -Rp "$logs" "$durable/"

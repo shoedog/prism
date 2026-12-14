@@ -1,6 +1,95 @@
 # S7 controller report
 
-## Review round 1 fold
+## Review round 2 fold
+
+**Controller handoff, local checks complete, admission pending.** Decision 41 applies on `fix/818-x-read-s7-r1` at `73e0e879513a8ce4156b3be181cbd59050f62f86` in `/private/tmp/xread-s7/fold-r1`. The fold is uncommitted. Review cap 2 of 2, no third general review. Use these counts and commands in place of all earlier drafts. [Verification](s7/VERIFICATION.md) records provenance, intermediate results and exclusions.
+
+### Tests first
+
+The same test overlay ran against both archived draft-02 release libraries before the Rust changes. The checked-out inputs matched the reviewed manifest. A direct `rustc` build of reviewed S7 also reproduced every row, frame and complete ledger in the archive. The tests compare Manual and Query for root and every containing function or template owner.
+
+- **S6w `7dd3e6bbe`** passed grammar and all 3,846 control observations. All 736 wanted transfers were absent. Positives and trace failed as required.
+- **Reviewed S7 `73e0e8795`** passed grammar. All 736 individual moves passed. The 57 unwanted transfers below failed 256 control observations. They also broke full streams in mixed files, so the positives group failed too. The trace had 258 refusals with 137 missing diagnostics and seven superseded `not-evaluated` lines. This reproduces the 51 original IDs plus six additional cases. These are contribution losses. No new edge classification is inferred.
+- **Folded S7** passed all four AST tests. The 1,748 full records matched the allowed S6w transformation, including every earlier removal, multiplicity, capture, discovery, emission and order. Each of the 35 round-one restorations still holds. The paired adapter rejected 45 mutations across 16 wrong designs.
+
+### Findings and witnesses
+
+All offsets are zero-based bytes in `cpp/`. The table lists every newly restored control. Each refusal retains the complete input for that statement.
+
+| Item | RED on reviewed S7 | Fold and counterchecks |
+|---|---|---|
+| #1 WRONG, 9 IDs, 56 observations | `ref1@87 ref4@91 ref5@86 ref6@92 ref7@88 ref9@93 ref10@89 refgnu@55 methodref@84` | A recovered definition hid a reference initializer. Check every enclosing definition, declaration context, declarator, siblings up to the body and opening brace. `unproved-header` covers all nine. Copy and list forms `ref2 ref3` remain protected. Clean return-reference `returnref@40`, a local method, defaults, unrelated later damage, namespace and linkage controls still pass. |
+| #2 WRONG, 4 IDs, 16 observations | `fieldref@133 fieldthird@142 fieldbrace@133 headerfield@132` | Only the first field default had been checked. Follow the actual value or default edge and check the whole declared type. `protected-context` includes comments, a predecessor without a default and a macro from a separate header. First, split and explicit references stay. Plain `valuefield@133` moves. Macro-free `aliasfield@117` retains the existing #842 limitation. |
+| #3 WRONG, 20 IDs, 88 observations, including Sonnet R2-1 | `defaults@194 member@137 outofline@210 qmember@176 fptr@134 declsuffix@132 typed@153 boundok@135 aliasok@130 templatealias@148 alignment@112 ext@127 offsetok@223 declchain@175 macrochain@188` plus `m1@122 m3@149 opened@148 offsetcall@185 headerhead@166` | Grammar parents missed discarding macro heads and producers. The prefix check below covers them. `opened` is a generated opener across a recovered item split. The other 19 receive `enclosing-macro`. `free ctorparam m2` keep the same contributions with earlier macro refusal. `proxy paste multi` stay protected. The eight round-one pairs, qualifier-only, completed sibling and unrelated `INIT` positives hold. |
+| #4 WRONG, 24 IDs, 96 observations | `aliases@51,162,279,398,517,638,759,884,1003,1114,1227,1340,1453,1568,1685,1802,1919,2028`, `repeated_clean@40,118,203,307 offsetname@98 typedef@44` | Named-child matching missed identifiers rendered as other tokens. Scan the entire assignment in spelling order. Only hard C++20 keywords and alternative operators are exempt. Comments, quoted and raw literals and pp-numbers do not add names. `repeated-name` covers all 24. Single uses, genuine repeated `int` at `repeated_clean@464`, all 60 operators, both writes at `c15@39`, the update at `c16@32` and the mixed `rhs@309,316` behavior hold. |
+| #5 WRONG, trace validation only | `test_s7_query_ordinal[0]` and `[1]` failed. Root accepted 11 malformed records and the function accepted nine. Five missing fields on each raised `KeyError`. | Independently bind the typed owner, exact ID keys, integer endpoints, ordinals and version. Both valid disclosures pass and all 55 mutations per owner now raise the gate's validation error. Query capture `205..220`, root `0..1276` discovery 5, function `100..473` discovery 3, emission 0, version 1 and the S6w revision stay fixed. W31 is unchanged. |
+
+**Twin geometry.** The initial positive probes had 14 surviving wider contributions in 12 hosts. For `boundok declsuffix defaults fptr m1 m3 typed` the keep source gives Manual an earlier neutral field declarator. For `declchain ext macrochain opened` the method begins on its own line to separate Query captures. The qualifier control returns the allocation directly. The original active examples and their offsets remain. The strict no-cover check stayed in place. The pre-adjustment inputs and streams are in `target/s7-r2/original/`. Clang matched disabled and source stores for all 26 pairs. Tests swap both directions. `offsetok` is a standalone compiler control using disabled spelling offset 223, expansion offset 158. `offsetcall` supplies the strict twin at 185. The other standalone disabled runs cover `free ctorparam m2 proxy paste multi headerhead`.
+
+### Decision 41 and #1081
+
+The S7-only pass checks a nonempty complete census from file byte zero to the actual opening token. It tracks unmatched parentheses, known heads and adjacent producer invocations across syntax boundaries. A live head or headed group yields `enclosing-macro`. A possible transitive unmatched opener, conflicting normalization, unsafe splice, unreadable token, unmatched close or unsupported directive join yields `macro-prefix-uncertain`. Only neutral complete directive lines and definition-only conditional groups are supported. No branch is evaluated. `macro-prefix-budget` covers the 1 MiB prefix, depth 512 and deterministic 64 MiB request bound using the file's question-mark count. The repeat walk retains the 2,048-descendant cap, adds 65,536 bytes and 8,192 visits (`statement-budget`) and refuses unsupported token boundaries as `statement-lexical`. The limit and lexical cases have direct tests. Shared census, search, evaluation, S2 and prior recovery rules stay intact.
+
+With `PRISM_XREAD_PHASE_TRACE=1`, `#1081 ` still carries refusal path, raw assignment range and reason once per requesting owner with a condition contribution. A successful transfer past a distant poisoned or unbalanced spelling with no known unmatched opener emits `#1081-exposure ` separately with the first suspect spelling, reason and total count. In `exposure.cpp`, `c@98` moves, range `[97,110)`, `JOIN`, `poisoned`, count 2. Both owners report it. An immediately consuming paste chain refuses. Trace on and off give identical observations. Empty requests are silent. **Accepted residual** under decision 41 is that a distant opaque expansion outside the gated corpora may escape. This bounded check cannot establish arbitrary preprocessing behavior.
+
+[Raw sites](s7/sites.json) are enumerated independently of trace output. Of 338 C++ assignments, 150 transfer a read, 183 refuse and five have no removable exact read (`c16@31` and `operators@4557,4926,5010,5094`). The two-file census and the live and observing routes check header cases. The independent file-local replay supplies the header bytes explicitly where needed. Each campaign capture now binds the base and candidate raw inventories, the candidate census and a per-lane `s7-sites-<lane>.json` with source hashes, scope, parser errors, targets, moves and diagnostics. Any corpus movement, unexplained admitted exposure, missing coverage or disagreement stops admission. Real lanes remain unverified here.
+
+### Re-pinned inventory
+
+| Evidence | Reviewed → round 2 and reason |
+|---|---|
+| Frames and owners | 134 → 208 frames from 74 additional C++ sources. 375 → 613 actual owners including recovered methods and templates. All original frames and compiler verdicts compare equal. |
+| Clang | Eight → 34 extra disabled runs from 18 new strict pairs and eight standalones. 284 → 484 AST and warnings files. Compare the complete keyed table after enumeration. |
+| Removals | 133 → 179 IDs in 44 → 71 files, including the keeps and spelling controls. 542 → 736 observations, 179 root and 189 function copies per route. |
+| Controls | 610 → 921 IDs including branches and negative cases. 2,492 → 3,846 observations, 921 root and 1,002 function copies per route. Two passes over their respective frames give 1,100 → 1,748 full streams. |
+| Trace | 110 → 183 distinct refusals, 225 → 386 lines with owner multiplicity. One distinct exposure gives two further lines. Empty and full requests give 750 → 1,226 observations per setting. Both per-request and whole multiset checks apply. |
+| Replay | 196 → 270 files including the unchanged 62 controls. 785 → 1,081 required outputs including the digest. Hash the five auxiliary source copies in the probe tree too. |
+| Gates | S7 lib 8 → 11 for boundaries, ordered tokens and prefix. AST 4 and focused Python 20 unchanged. Wrong designs 10 → 16. Full Python still 2,616 IDs and 34 allowed skips. Separate the 134 frozen L2 fixtures from the witness count. Keep 13 corpus lanes and 78 stages. |
+
+The plan digest is `2b4be71314263e97fa0a8f8b09ca94a5ae12bccd5b1d91a422c7677966fc1696`, including the new site and exposure manifests and `fieldref.h` and `ty.h`. Cache 204 and `builtin-conditional` v1 remain within the unadmitted slice.
+
+**Production size.** Against reviewed S7 the weighted Rust delta is +400.5 before excluding the eight test-only wrapper lines, **+392.5 production**, or **+701.0 since S6w** using the prior +308.5. This exceeds the plan's +195–310 estimate by 82.5 at its upper end. The extra code handles header geometry, token and suffix boundaries, neutral directives, budgets and exposure accounting. `targets.rs` 247 → 257, `builtin_declarators.rs` stays 542.5 (visibility only), new `targets/context.rs` 94, `targets/tokens.rs` 144 and `targets/macro_prefix.rs` 152.5. All new modules are below 600.
+
+### Controller commands
+
+Use fresh names. Inspect results between steps. The first run is diagnostic. The wrapper checks the assigned branch, reviewed ancestry and clean S6w base. Preserve both control archives and the worker snapshots.
+
+```bash
+cd /private/tmp/xread-s7/fold-r1
+tests/xread_tools/s7/verify.sh draft-03
+```
+
+Check the paired streams, all active and disabled cases, trace and exposure, exact selections and prior counts. Run these targeted checks on the same draft.
+
+```bash
+cd /private/tmp/xread-s7/fold-r1
+(
+  set -eu
+  R=/private/tmp/xread-s7/draft-03
+  G="$HOME/prism-evidence/tools/memguard.sh"
+  export CARGO_TARGET_DIR="$R/candidate-target" TMPDIR="$R/tmp"
+  export XREAD_STAGING_COMPLETION="$R/candidate-completed_slices.json"
+  export CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_OPT_LEVEL=3 CARGO_NET_OFFLINE=true
+  unset PRISM_XREAD_PHASE_TRACE XREAD_FIXTURE_ROOT
+  "$G" 8 python3 -B tests/xread_tools/s7/wrong_designs.py "$R"
+  "$G" 8 cargo test -p prism --release --config 'profile.release.build-override.opt-level=3' --locked --offline --lib xread_s7_ -- --test-threads=1
+  "$G" 8 cargo test -p prism --release --config 'profile.release.build-override.opt-level=3' --locked --offline --test ast xread_s7_ -- --test-threads=1
+  "$G" 8 cargo test -p prism --release --config 'profile.release.build-override.opt-level=3' --locked --offline --test ast xread_s2_ -- --test-threads=1
+  "$G" 8 cargo test -p prism --release --config 'profile.release.build-override.opt-level=3' --locked --offline --test ast xread_positions_test::staging:: -- --test-threads=1
+)
+S7_ATTEMPT=draft-03 bash tests/xread_tools/s7/controller.sh tier-quick
+```
+
+Require both S2 routes and the decision-20/39 rejection of a fifth row, loss and duplicate gain. Check S4b 74 on each build, S5 30/4, S6 42/3, S6w 12/2 and preview positions 66 passed, three ignored. After the clean draft and quick gate, freeze the accepted inputs. Use a fresh campaign only.
+
+```bash
+cd /private/tmp/xread-s7/fold-r1
+tests/xread_tools/s7/campaign.sh attempt-02
+```
+
+Require 78 fresh stages, full Python, the rebuilt Tier-A matrix, final custody and all hashes. Keep the single lib retry cap and both logs. Stop for any 11.2/12.2 PIN or prior result change, a missing capture, widened lookup, new non-builtin, unexplained move, exposure or corpus delta. Preserve strict decision-29 truth, W01 return-flow and W02 alias effects, W31 and the two-owner S135 change at 206 only. L2 must lose only 206→100 and 206→299, with 113→299 changing from killed(10) to exact, 26→24 edges and four signed entries. Publish completion and routes together only after acceptance. S135B/C stay main. Verify 245/249 with the same four held obligations. Full suite pending before merge to main.
+
+## Review round 1 fold (historical)
 
 **Controller handoff, pending native verification.** Worktree `/private/tmp/xread-s7/fold-r1`, branch `fix/818-x-read-s7-r1`, HEAD `c07670e8c33e9c453e60f48e48d662872c9488be`. The changes are local and uncommitted. This section supersedes the draft-01 counts and commands. The controller owns the remaining review round (cap 2), builds, campaign and admission. The controller’s 23:40 W4 addendum is included.
 

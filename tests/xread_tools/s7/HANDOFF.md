@@ -1,68 +1,55 @@
-# Handoff — Prism #818 S7 review round 1 fold
+# Handoff — Prism #818 S7 review round 2 fold
 
-**Written:** 2026-12-12T23:49:16-07:00 · **By:** S7 fold worker · **Provider:** codex
-**Workspace:** `/private/tmp/xread-s7/fold-r1` · `fix/818-x-read-s7-r1` · **Measured state:** `[MEASURED]` HEAD c07670e8c33e9c453e60f48e48d662872c9488be · Tree DIRTY · Probe `git status --short --branch` · Output `target/s7-r1/w4/status.txt`
-**Predecessor:** c07670e8c and controller round 1
-**Truth ordering:** measured live state > explicit owner/contract authority within its scope > this handoff for current operational state > earlier handoffs and non-authoritative summaries. A conflict between tiers stays OPEN in §0 — never resolved by document class alone.
-**Provenance:** written live by the worker. `[MEASURED]` claims were probed by this writer. `[INHERITED]` claims come from the named sources.
+**Written** 2026-12-13T17:12:00-07:00 · **By** S7 fold worker · **Provider** Codex
+**Workspace** `/private/tmp/xread-s7/fold-r1` · `fix/818-x-read-s7-r1` · **Measured state** [MEASURED] HEAD `73e0e879513a8ce4156b3be181cbd59050f62f86` · Tree DIRTY · `git status --short --branch` and `git rev-parse HEAD` in `target/s7-r2`
+**Predecessor** reviewed round-one fold, then owner decision 41.
+**Truth ordering** measured live state > owner authority within scope > this handoff for current operational state > earlier handoffs. Keep conflicts OPEN in §0.
+**Provenance** written live by the worker. [MEASURED] means checked locally. [INHERITED] names supplied evidence or authority.
 
 ## 0. Gating facts — settle these before starting anything below
 
-**(a) Lane ownership** — `[INHERITED]` FOLD-BRIEF.md assigns the host gates to the controller. RESOLVED for handoff.
-**(b) Custody exposure** — `[MEASURED]` Test-first snapshot in `target/s7-r1/tests.patch` and `tests-new.tar`. The final snapshot including the W4 addendum is `target/s7-r1/w4/fold-r1-w4.tar` with `fold-r1-w4.sha256`. It covers 31 modified and 27 untracked paths. The older `target/s7-r1/fold-r1.tar` predates the addendum. Preserve it before cleaning target. OPEN until controller custody. No commit or push.
-**(c) In flight / irreversible** — `[MEASURED]` Local checks have finished. No worker commands remain running. No draft or campaign started by this worker. `[UNKNOWN]` other host workers are outside this sandbox. Confirm the attempt directories are free.
-**(d) Authorization granted but not exercised** — The controller owns native gates and custody. The worker was instructed “Do not commit or push.”
-**(e) W4 scope** — RESOLVED by the controller's 23:40 addendum. The four active and disabled pairs are in `target/s7-r1/w4/test-first.tar` with the pre-addendum guard. The archived adapter reproduced all 16 additional losses. The structural guard is implemented. Rebuilt-product verification remains with the controller.
+- **Lane ownership.** [INHERITED] The round-two brief assigns Cargo, memguard and final gates to the controller. Resolved. No third general review.
+- **Custody exposure.** [MEASURED] 26 modified and 84 new files, no commit or push. Preserve `target/s7-r2/{test-first.tar,final.tar,evidence.tar.gz}` and adjacent SHA-256 files before cleanup. OPEN until copied into controller custody. This is local storage.
+- **In flight.** [MEASURED] Worker diagnostics finished. No controller attempt started here. [UNKNOWN] Check fresh host attempt paths before use.
+- **Authorization.** [INHERITED] “Do not commit or push.” Preserve S6w, the reviewed control and the other worktrees.
 
 ## 1. Resume order
 
-1. In `/private/tmp/xread-s7/fold-r1` run `tests/xread_tools/s7/verify.sh draft-02`. Review every failure and named selection. `[UNKNOWN]` host build duration.
-2. After the draft, run `S7_ATTEMPT=draft-02 bash tests/xread_tools/s7/controller.sh tier-quick`. Only after a clean draft run `tests/xread_tools/s7/campaign.sh attempt-02` on the host. Allow a fresh 78-stage run. Read `../S7-REPORT.md` for admission outputs.
-3. Controller owns review, admission, the plan's final gate and the merge question. Fetch main and integrate on the separate integration branch at closeout. Rerun affected checks after conflicts. Full suite pending before merge to main.
+1. In this fold checkout run `tests/xread_tools/s7/verify.sh draft-03`. Check all paired rows and diagnostics and run the [targeted checks](../S7-REPORT.md#review-round-2-fold) including S2, decision-20/39 and the quick gate.
+2. On inspected, matching inputs run `tests/xread_tools/s7/campaign.sh attempt-02` fresh. Use unused names if paths already exist. No resume into admission. One lib retry maximum, retain both logs and check the same-environment control before attribution.
+3. Inspect 78 stages and hashes, then decide admission. Publish the two authorized snapshots together only after acceptance. Keep main integration and final full suite on the integration branch.
 
-**STOP conditions:** BRIEF.md and design §8. Halt for a changed PIN, a lost negative, unexpected edge, fixture, lane or prior movement, wider lookup or a new admitted non-builtin. Keep the two-round controller review cap and one lib retry.
+**Stop** on changed 11.2/12.2 PINs or earlier results, lost twins, widened lookup, new non-builtin, missing capture, unclassified site, unexplained admitted exposure, corpus motion or input drift. Escalate any need for configured preprocessing.
 
 ## 2. State ledger
 
-| Item | State | Evidence / correction |
-|---|---|---|
-| Reviewed source diagnostic | done | `[MEASURED]` `target/s7-r1/pair.log`, `red.txt`, `probes.md` |
-| W1–W7, F1/F3/F4/F8 | implemented, native verification pending | [Report](../S7-REPORT.md) and [receipt](VERIFICATION.md). Archived reviewed S7 failed 35 control IDs in 150 observations. S6w controls passed. |
-| Python and Clang | local checks complete | 20 focused passes. Broad selection 2,577 passed, 34 allowed skips, five host exclusions. Full transcript gate rejected the filtered run. Clang reproduced 134 entries and eight additional disabled runs. |
-| W4 addendum | done locally | `[MEASURED]` All 154 isolated checks matched, including the four scratch cases. All 16 header checks matched. Only the four added active rows changed in the 101 block-statement traces checked. See `target/s7-r1/w4/{context.log,header.txt,trace-check.txt}`. |
-| Native draft | next | `[UNKNOWN]` Cargo and memguard reserved for controller |
-| Campaign and final gate | pending | `[ASSUMPTION]` expected two owner removals and three S135 edge changes await current-build evidence |
+| Item | State and evidence |
+|---|---|
+| RED | [MEASURED] 57 IDs and 256 unwanted moves on reviewed S7. All 736 intended moves absent on S6w. Both malformed-ID tests failed. See `target/s7-r2/{red,ordinal-red.log,bind.log}`. |
+| Five folds | [MEASURED] 4,582 checks and 1,748 full records passed. 386 refusal and two exposure lines. 11 lib, four AST, 66 positions with three ignored, earlier targeted selections unchanged. See [verification](VERIFICATION.md) and `final-check/`. |
+| Other diagnostics | [MEASURED] 208 verdicts, 34 disabled runs, 270 paired replay files. Python 20 focused, broad 2,577 passed with 34 pinned skips and five exclusions. Synthetic driver results only. |
+| Admission | OPEN. Fresh Cargo, Python, PIN, consumer, Tier-A and 13-lane gates pending. Full suite pending before merge to main. |
 
 ## 3. Corrections to standing documents and memory
 
-Earlier draft counts belong to the reviewed revision. No memory edits. See the new fold section of the report for the revised plan.
+Round-two counts supersede draft-02. The [report](../S7-REPORT.md) and both guidance files record the accepted distant opaque expansion risk. Production delta measured +392.5 over reviewed S7, above the estimate. Scratch import collision corrected and final sources verified. No memory edits.
 
 ## 4. Open work
 
-| Order | Owner | Work | Prerequisite | Evidence |
-|---|---|---|---|---|
-| 1 | Controller | Diagnostic draft | Pinned clean base and fresh attempt paths | draft-02 logs |
-| 2 | Controller | Fresh campaign | Draft green and quick gate checked | attempt-02 admission receipt |
-| 3 | Controller | Review and publish the paired completion and route snapshots | Native acceptance | Final gate per design §9.5 |
+Controller owns the diagnostic draft, targeted checks, fresh campaign, publication decision and full #818 closure. Preserve the exact controls. Do not credit the diagnostic builds as host admission.
 
 ## 5. Invariants and traps — do not do these
 
-- Never admit a draft or resumed run. The paired adapter is the candidate witness authority.
-- Keep the base read-only. Never copy an unapproved completion preview into the checkout.
-- Disposable archive fixtures inside target can inherit the checkout. See the paired control in `VERIFICATION.md`.
-- Archived probes cannot certify the revised product. Use the host's independently rebuilt probes.
+Keep cache 204, v1, the frozen 134 L2 fixtures, four held obligations, 245/249 target and shared lookup and census semantics. Require only S135's two owner removals, W31 unchanged and zero corpus movement. A preview has no publication authority.
 
 ## 6. Identifiers
 
-| Item | Verbatim |
-|---|---|
-| Brief | `~/prism-evidence/x-read-818/s7-reviews/r1/FOLD-BRIEF.md` |
-| Control | `/private/tmp/xread-s7/base` at `7dd3e6bbeb45b462aee8d8d519323ad5a815927a` |
-| Frozen row | `cpp/s02_scope@206`, `S135`, `builtin-conditional` v1 |
-| Archive | `~/prism-evidence/x-read-818/s7-reviews/impl/attempt-02` |
+- Brief and plan under `~/prism-evidence/x-read-818/s7-reviews/r2/`, decision 41 in `~/code/prism-evidence-repo/x-read-818/test-design/DECISIONS.md`.
+- S6w `7dd3e6bbeb45b462aee8d8d519323ad5a815927a`. S135 `cpp/s02_scope@206` with `x@210` and `y@214` retained.
+- Diagnostic archive `/private/tmp/xread-s7/draft-02`. Current local receipts `target/s7-r2`.
 
 ## 7. Refutation verdict and owner questions
 
-**§2c verdict:** REFUTED · claim: "Reviewed S7 preserves the protected contributions" · pass: SELF-PASS (NOT INDEPENDENT) · evidence tier: TEST-BACKED · record: `target/s7-r1/w4/{adapters.log,count.txt,verified-plan.txt,context.log}`. Revised native verdict pending.
+**§2c verdict** SURVIVED · SELF-PASS (NOT INDEPENDENT) · TEST-BACKED. All enumerated reviewed losses are restored with the same intended removals in local diagnostics. See `target/s7-r2/final-check/{paired.json,s7-wrong-designs.json,check.log}`. General preprocessing safety and campaign acceptance remain outside that claim.
 
-**Questions the owner owes an answer to:** None. The addendum includes all seven argument-list parents.
+**Owner questions** None.

@@ -25,7 +25,7 @@ def files_to_probe():
         for path in (HERE.parent/lane).iterdir():
             if path.suffix in ('.cpp','.c','.h'):
                 files[lane+'-'+path.name]=path
-    require(len(files)==196,'span replay inventory drift')
+    require(len(files)==270,'span replay inventory drift')
     return files
 
 
@@ -43,11 +43,12 @@ def verify(guard, folder, probes):
             copy=folder/(label+'.cpp')
             copy.write_bytes(path.read_bytes())
             path=copy
-        if fixture=='cpp/keyword':
+        if fixture in ('cpp/keyword', 'cpp/headerhead', 'cpp/headerfield'):
             # File-local probe. Supply the header prefix explicitly here.
             # The real two-file census is required separately in both native tests.
-            copy=folder/'keyword.cpp'
-            copy.write_bytes((HERE/'keyword.h').read_bytes()+path.read_bytes())
+            copy=folder/path.name
+            header = 'keyword.h' if fixture=='cpp/keyword' else 'fieldref.h'
+            copy.write_bytes((HERE/header).read_bytes()+path.read_bytes())
             path=copy
         src=path.read_bytes()
         for mode,scope in [('root',['--root']),('functions',[])]:

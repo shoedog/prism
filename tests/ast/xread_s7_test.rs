@@ -5,6 +5,8 @@ use prism::ast::{AssignmentSpanRoute as Route, DefSiteDispatch};
 use prism::call_graph::c::macro_census::CMacroCensus;
 use serde_json::json;
 
+include!("../xread_tools/s7/raw_sites.rs");
+
 type Rows = BTreeMap<String, (String, String)>;
 
 fn load(fixture: &str) -> (ParsedFile, CMacroCensus) {
@@ -23,9 +25,18 @@ fn load(fixture: &str) -> (ParsedFile, CMacroCensus) {
         Language::C
     };
     let file = ParsedFile::parse(&name, &text, lang).unwrap();
-    if stem == "keyword" {
+    let headers: &[&str] = if stem == "keyword" {
+        &["keyword.h", "s7_types.h"]
+    } else if text.contains("#include \"fieldref.h\"") {
+        &["fieldref.h"]
+    } else if stem == "typedef" {
+        &["ty.h"]
+    } else {
+        &[]
+    };
+    if !headers.is_empty() {
         let mut files = BTreeMap::from([(name.clone(), file)]);
-        for h in ["keyword.h", "s7_types.h"] {
+        for &h in headers {
             files.insert(
                 h.to_owned(),
                 ParsedFile::parse(
@@ -78,7 +89,12 @@ fn check(group: &str) {
                 let projected: Vec<_> = got.iter().map(|r| format!("{:?}", r.span)).collect();
                 // The public live API only takes a file-local census. The lib
                 // adapter also compares Manual and the cross-file N27 census.
-                let live = (route == Route::Query && fixture != "cpp/keyword").then(|| {
+                let live = (route == Route::Query
+                    && !matches!(
+                        fixture,
+                        "cpp/keyword" | "cpp/headerhead" | "cpp/headerfield"
+                    ))
+                .then(|| {
                     p.assignment_lvalue_spans_on_lines(&owner, &lines)
                         .iter()
                         .map(|s| format!("{s:?}"))
@@ -274,6 +290,12 @@ fn xread_s7_refusal_trace() {
             for owner in std::iter::once(file.tree.root_node()).chain(file.all_functions()) {
                 let (lo, hi) = file.node_line_range(&owner);
                 for lines in [BTreeSet::new(), (lo..=hi).collect()] {
+                    eprintln!(
+                        "S7REQUEST {key} {}..{} {}",
+                        owner.start_byte(),
+                        owner.end_byte(),
+                        !lines.is_empty()
+                    );
                     let got =
                         file.observe_assignment_lvalue_spans(&owner, &lines, Route::Query, &census);
                     if lines.is_empty() {
@@ -298,47 +320,200 @@ fn xread_s7_refusal_trace() {
             .lines()
             .filter_map(|s| s.split_once("S7OBS ").map(|(_, o)| o.to_owned()))
             .collect();
-        assert_eq!(obs.len(), 2 * 375);
-        let mut traces: Vec<Value> = String::from_utf8(out.stderr)
-            .unwrap()
-            .lines()
-            .filter_map(|s| {
-                s.strip_prefix("#1081 ")
-                    .map(|s| serde_json::from_str(s).unwrap())
-            })
-            .collect();
-        traces.sort_by_key(|v| (s(&v["path"]).to_owned(), v["start"].as_u64().unwrap()));
-        (obs, traces)
+        assert_eq!(obs.len(), 2 * 613);
+        let mut active = String::new();
+        let mut events = Vec::new();
+        let mut requests = BTreeSet::new();
+        for line in String::from_utf8(out.stderr).unwrap().lines() {
+            if let Some(request) = line.strip_prefix("S7REQUEST ") {
+                active = request.to_owned();
+                assert!(requests.insert(active.clone()));
+            } else if line.starts_with("#1081") {
+                let (channel, data) = line.split_once(' ').unwrap();
+                events.push((
+                    channel.to_owned(),
+                    active.clone(),
+                    serde_json::from_str::<Value>(data).unwrap(),
+                ));
+            }
+        }
+        assert_eq!(requests.len(), obs.len());
+        (obs, events)
     };
     let (before, off) = run("0");
-    let (after, on) = run("1");
+    let (after, mut on) = run("1");
     assert!(off.is_empty());
     assert_eq!(before, after);
-    // #1081 is per request. An enclosing template, function and root can
-    // each report the same statement. Compare the full sorted multiset.
     let frames = staging::lock("s7/witness-owners.json");
     let refusals = staging::lock("s7/traces.json");
+    let exposures = staging::lock("s7/exposures.json");
     let mut expected = Vec::new();
-    for row in refusals.as_array().unwrap() {
-        let (stem, ext) = s(&row["path"]).rsplit_once('.').unwrap();
-        let start = row["start"].as_u64().unwrap();
-        for owner in frames[format!("{ext}/{stem}")]["owners"]
-            .as_array()
-            .unwrap()
-        {
-            let (lo, hi) = s(owner).split_once("..").unwrap();
-            if (lo.parse::<u64>().unwrap()..hi.parse().unwrap()).contains(&start) {
-                expected.push(row.clone());
+    for (channel, rows) in [("#1081", &refusals), ("#1081-exposure", &exposures)] {
+        for row in rows.as_array().unwrap() {
+            let (stem, ext) = s(&row["path"]).rsplit_once('.').unwrap();
+            let key = format!("{ext}/{stem}");
+            let start = row["start"].as_u64().unwrap();
+            for owner in frames[&key]["owners"].as_array().unwrap() {
+                let (lo, hi) = s(owner).split_once("..").unwrap();
+                if (lo.parse::<u64>().unwrap()..hi.parse().unwrap()).contains(&start) {
+                    expected.push((
+                        channel.to_owned(),
+                        format!("{key} {} true", s(owner)),
+                        row.clone(),
+                    ));
+                }
             }
         }
     }
-    assert_eq!(on.len(), 225);
+    // Pin the entire multiset including request identity. Empty requests
+    // cannot borrow a diagnostic from another request for the same owner.
+    for events in [&mut on, &mut expected] {
+        events.sort_by_key(|(channel, request, row)| {
+            (
+                channel.clone(),
+                request.clone(),
+                row["start"].as_u64().unwrap(),
+            )
+        });
+    }
+    assert_eq!(on.iter().filter(|e| e.0 == "#1081").count(), 386);
+    assert_eq!(on.len(), 386 + 2);
     assert_eq!(on, expected);
-    println!("S7TRACES {}", json!({"refusals":refusals}));
+    println!(
+        "S7TRACES {}",
+        json!({"refusals":refusals,"exposures":exposures})
+    );
 }
 
 #[test]
 fn xread_s7_grammar() {
+    let mut sites = Vec::new();
+    for key in staging::lock("s7/witness-owners.json")
+        .as_object()
+        .unwrap()
+        .keys()
+    {
+        let (file, _) = load(key);
+        if file.language == Language::Cpp {
+            sites.extend(
+                raw_sites(&file)
+                    .into_iter()
+                    .map(|(lo, hi)| json!([key, lo, hi])),
+            );
+        }
+    }
+    let pinned = staging::lock("s7/sites.json");
+    let expected: Vec<_> = pinned
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| json!([row[0], row[1], row[2]]))
+        .collect();
+    assert_eq!(sites, expected);
+
+    for (stem, kind) in [
+        ("defaults", "optional_parameter_declaration"),
+        ("member", "optional_parameter_declaration"),
+        ("outofline", "parameter_list"),
+        ("qmember", "parameter_list"),
+        ("fptr", "pointer_declarator"),
+        ("declsuffix", "parameter_list"),
+        ("typed", "template_argument_list"),
+        ("aliasok", "array_declarator"),
+        ("boundok", "array_declarator"),
+        ("templatealias", "type_definition"),
+        ("alignment", "alignas_qualifier"),
+        ("ext", "extension_expression"),
+        ("offsetok", "offsetof_expression"),
+        ("offsetcall", "offsetof_expression"),
+        ("macrochain", "argument_list"),
+        ("declchain", "argument_list"),
+        ("m1", "parameter_list"),
+        ("m2", "parameter_list"),
+        ("m3", "parameter_list"),
+        ("free", "parameter_list"),
+        ("ctorparam", "optional_parameter_declaration"),
+        ("headerhead", "parameter_list"),
+        ("multi", "argument_list"),
+        ("paste", "argument_list"),
+        ("proxy", "argument_list"),
+    ] {
+        let (file, _) = load(&format!("cpp/{stem}"));
+        let at = file.source.find("c ?").unwrap();
+        let leaf = file
+            .tree
+            .root_node()
+            .descendant_for_byte_range(at, at + 1)
+            .unwrap();
+        assert!(
+            std::iter::successors(leaf.parent(), |n| n.parent()).any(|n| n.kind() == kind),
+            "{stem}"
+        );
+    }
+    let (file, census) = load("cpp/opened");
+    assert!(census.get("OPEN").unwrap().paren_open);
+    let root = file.tree.root_node();
+    let block = root.descendant_for_byte_range(148, 149).unwrap();
+    let item = std::iter::successors(Some(block), |n| n.parent())
+        .find(|n| n.parent() == Some(root))
+        .unwrap();
+    assert!(item.start_byte() > file.source.rfind("OPEN").unwrap());
+    for (stem, count) in [
+        ("fieldref", 2),
+        ("fieldthird", 3),
+        ("fieldbrace", 2),
+        ("headerfield", 2),
+    ] {
+        let (file, _) = load(&format!("cpp/{stem}"));
+        let at = file.source.find("c ?").unwrap();
+        let leaf = file
+            .tree
+            .root_node()
+            .descendant_for_byte_range(at, at + 1)
+            .unwrap();
+        let field = std::iter::successors(leaf.parent(), |n| n.parent())
+            .find(|n| n.kind() == "field_declaration")
+            .unwrap();
+        let parts: Vec<_> = field
+            .children_by_field_name("default_value", &mut field.walk())
+            .collect();
+        assert_eq!(parts.len(), count);
+        assert!(parts.last().unwrap().byte_range().contains(&at));
+    }
+    for (stem, inside) in [("ref1", true), ("refgnu", false), ("methodref", true)] {
+        let (file, _) = load(&format!("cpp/{stem}"));
+        let at = file.source.find("c ?").unwrap();
+        let leaf = file
+            .tree
+            .root_node()
+            .descendant_for_byte_range(at, at + 1)
+            .unwrap();
+        let recovered = std::iter::successors(leaf.parent(), |n| n.parent())
+            .find(|n| {
+                n.kind() == "function_definition"
+                    && n.parent().unwrap().kind() == "compound_statement"
+            })
+            .unwrap();
+        assert_eq!(
+            recovered
+                .child_by_field_name("declarator")
+                .unwrap()
+                .has_error(),
+            inside
+        );
+        assert!(recovered.has_error());
+    }
+    let (file, _) = load("cpp/aliases");
+    for at in [71, 88] {
+        assert_eq!(
+            file.tree
+                .root_node()
+                .descendant_for_byte_range(at, at + 6)
+                .unwrap()
+                .kind(),
+            "primitive_type"
+        );
+    }
     // All seven argument_list parents in tree-sitter-cpp 0.23.4. The GNU
     // attribute nests a normal annotate call inside its own argument list.
     for (stem, parents) in [

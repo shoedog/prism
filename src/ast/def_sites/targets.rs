@@ -4,6 +4,10 @@ use super::builtin_declarators::{directive_free, enclosing, macro_free, only};
 use super::*;
 use std::collections::BTreeMap;
 
+mod context;
+pub(super) mod macro_prefix;
+pub(super) mod tokens;
+
 type Proof<T> = Result<T, &'static str>;
 const FORM: &str = "operand-form";
 
@@ -108,31 +112,24 @@ fn unique_names(file: &ParsedFile, assign: Node<'_>) -> Proof<()> {
     if assign.descendant_count() > 2048 {
         return Err("statement-budget");
     }
-    let mut seen = BTreeSet::new();
-    let mut pending = vec![assign];
-    while let Some(n) = pending.pop() {
-        match n.kind() {
-            "comment" | "char_literal" | "string_literal" | "raw_string_literal" => (),
-            "identifier"
-            | "field_identifier"
-            | "type_identifier"
-            | "namespace_identifier"
-            | "statement_identifier" => {
-                if !seen.insert(file.node_text(&n)) {
-                    return Err("repeated-name");
-                }
-            }
-            _ => pending.extend(n.named_children(&mut n.walk())),
-        }
-    }
-    Ok(())
+    tokens::unique(file.node_text(&assign))
 }
 
+#[cfg(test)]
 pub(super) fn certify<'t>(
     r: &Request<'_, '_>,
     assign: Node<'t>,
     target: Node<'t>,
 ) -> Proof<Vec<Node<'t>>> {
+    prove(r, assign, target, &Default::default()).map(|(reads, _)| reads)
+}
+
+fn prove<'t>(
+    r: &Request<'_, '_>,
+    assign: Node<'t>,
+    target: Node<'t>,
+    budget: &std::cell::OnceCell<bool>,
+) -> Proof<(Vec<Node<'t>>, Option<macro_prefix::Exposure>)> {
     if !assign
         .child_by_field_name("operator")
         .is_some_and(|n| r.file.node_text(&n) == "=")
@@ -178,7 +175,12 @@ pub(super) fn certify<'t>(
         }
     }
     unique_names(r.file, assign)?;
-    Ok(reads)
+    if !r.census.is_empty() && !budget.get_or_init(|| macro_prefix::affordable(&r.file.source)) {
+        return Err("macro-prefix-budget");
+    }
+    let exposure = macro_prefix::check(r.census, &r.file.source, assign.start_byte())?;
+    context::check(r, assign)?;
+    Ok((reads, exposure))
 }
 
 pub(super) fn collect(
@@ -191,6 +193,7 @@ pub(super) fn collect(
     }
     let trace =
         std::env::var_os("PRISM_XREAD_PHASE_TRACE").as_deref() == Some(std::ffi::OsStr::new("1"));
+    let budget = std::cell::OnceCell::new();
     let mut builtins = BTreeMap::new();
     let mut remove = BTreeSet::new();
     let mut stack = vec![r.owner];
@@ -215,7 +218,7 @@ pub(super) fn collect(
         if !spans.iter().any(|s| c.byte_range().contains(&s.start_byte)) {
             continue;
         }
-        let result = certify(r, a, t).and_then(|reads| {
+        let result = prove(r, a, t, &budget).and_then(|(reads, exposure)| {
             let mut proven = Vec::new();
             for id in reads {
                 let pos = (id.start_byte(), id.end_byte());
@@ -229,6 +232,15 @@ pub(super) fn collect(
                     return Err("not-evaluated");
                 }
                 proven.push(pos);
+            }
+            if let Some(e) = exposure.filter(|_| trace && !proven.is_empty()) {
+                eprintln!(
+                    "#1081-exposure {}",
+                    serde_json::json!({
+                        "path":r.file.path, "start":a.start_byte(), "end":a.end_byte(),
+                        "spelling":e.spelling, "reason":e.reason, "count":e.count
+                    })
+                );
             }
             Ok(proven)
         });

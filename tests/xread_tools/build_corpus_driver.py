@@ -85,7 +85,7 @@ def select_libraries(metadata, root_id, artifacts):
 
 
 def build(cargo_json, out, repo=None, *, arm_bridge=False, legacy_observer=False, s1m=False, s1m_arm=False,
-          s2_bridge=False, s3a_bridge=False, s3b_bridge=False, s4a_bridge=False, s4b_bridge=False, s5_bridge=False, java_profile=False, s5_profile=False, s6_bridge=False, s6_profile=False, s6w_bridge=False, s7_bridge=False):
+          s2_bridge=False, s3a_bridge=False, s3b_bridge=False, s4a_bridge=False, s4b_bridge=False, s5_bridge=False, java_profile=False, s5_profile=False, s6_bridge=False, s6_profile=False, s6w_bridge=False, s7_bridge=False, s7_profile=False):
     if sum(map(bool, (arm_bridge, legacy_observer, s1m, s1m_arm, s2_bridge, s3a_bridge, s3b_bridge, s4a_bridge, s4b_bridge, s5_bridge, s6_bridge, s6w_bridge, s7_bridge))) > 1:
         raise ValueError('select one observer overlay')
     repo = Path(repo or REPO).resolve()
@@ -142,6 +142,12 @@ def build(cargo_json, out, repo=None, *, arm_bridge=False, legacy_observer=False
             anchor = b'        timing("navigation");'
             raw = replace_once(raw, anchor, anchor + b'\n        s6_profile(&index, &repo.files, out, &census, &name);')
             raw += b'\n' + (HERE/'s6/profile_driver.rs').read_bytes()
+        if s7_profile and name == 'corpus_driver.rs':
+            from observer_overlay import replace_once
+            anchor = b'        timing("navigation");'
+            raw = replace_once(raw, anchor, anchor + b'\n        s7_profile(&repo.files, &census, out, &name);')
+            for part in ('raw_sites.rs', 'profile_driver.rs'):
+                raw += b'\n' + (HERE/'s7'/part).read_bytes()
         if java_profile and name == 'corpus_driver.rs':
             from observer_overlay import replace_once
             anchor = b'        timing("navigation");'
@@ -218,6 +224,7 @@ if __name__ == '__main__':
     source.add_argument('--test-binary',type=Path,help='build-inputs.json receipt to relink with --test')
     parser.add_argument('--repo',type=Path,default=REPO)
     parser.add_argument('--java-profile',action='store_true',help='capture every Java declarator, alias decision and cap record in the Java corpus lanes')
+    parser.add_argument('--s7-profile', action='store_true', help='capture raw conditional targets and transfers')
     parser.add_argument('--s7-arm', action='store_true', help='install the intervention on admitted S6w')
     parser.add_argument('--s6w-arm', action='store_true', help='install the intervention on admitted S6')
     parser.add_argument('--s6-arm', action='store_true', help='install the intervention on the pinned S6 base')
@@ -237,4 +244,4 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if args.test_binary:test_binary(args.test_binary,args.out)
     else:build(args.cargo_json,args.out,args.repo,arm_bridge=args.arm_foundation,legacy_observer=args.legacy_observer,
-               s1m=args.s1m,s1m_arm=args.s1m_arm,s2_bridge=args.s2_arm,s3a_bridge=args.s3a_arm,s3b_bridge=args.s3b_arm,s4a_bridge=args.s4a_arm,s4b_bridge=args.s4b_arm,java_profile=args.java_profile,s5_bridge=args.s5_arm,s5_profile=args.s5_profile,s6_bridge=args.s6_arm,s6w_bridge=args.s6w_arm,s7_bridge=args.s7_arm,s6_profile=args.s6_profile)
+               s1m=args.s1m,s1m_arm=args.s1m_arm,s2_bridge=args.s2_arm,s3a_bridge=args.s3a_arm,s3b_bridge=args.s3b_arm,s4a_bridge=args.s4a_arm,s4b_bridge=args.s4b_arm,java_profile=args.java_profile,s5_bridge=args.s5_arm,s5_profile=args.s5_profile,s6_bridge=args.s6_arm,s6w_bridge=args.s6w_arm,s7_bridge=args.s7_arm,s6_profile=args.s6_profile,s7_profile=args.s7_profile)

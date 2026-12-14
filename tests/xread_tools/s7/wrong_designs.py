@@ -10,6 +10,11 @@ else:
 
 
 MISTAKES = {
+    'trust-recovery': ['ref1@87', 'refgnu@55', 'methodref@84'],
+    'first-field-only': ['fieldref@133', 'fieldthird@142', 'headerfield@132'],
+    'ast-head-only': ['defaults@194', 'alignment@112', 'offsetok@223', 'headerhead@166'],
+    'ignore-producer': ['opened@148', 'macrochain@188', 'declchain@175'],
+    'named-leaves-only': ['aliases@51', 'offsetname@98', 'typedef@44'],
     'branches-without-proof': ['c02@66', 'c04@71', 'c10@28'],
     'drop-target': ['s02_scope@210', 's02_scope@214', 'c03@58', 'c03@62'],
     'spelling-only': ['c17b@76', 'c18@78', 'g07@83', 'c24c@70', 'c23@73', 'c23b@69'],
@@ -17,7 +22,7 @@ MISTAKES = {
     'any-assignment': ['c07@65'],
     'allow-spaceship': ['compare@76', 'compare@82'],
     'lose-write': ['c15@39', 'c16@32'],
-    'miss-read': ['minus@76', 'minus@80', 'c15@43', 's02_scope@206'],
+    'miss-read': ['minus@76', 'minus@80', 'c15@43', 's02_scope@206', 'exposure@98', 'opened_keep@148'],
 }
 
 
@@ -70,6 +75,11 @@ def challenge(raw):
                 return True
         return False
 
+    def silence_exposure(row):
+        row['exposures'].clear()
+        return True
+
+    reject('silent-paste', 'exposure.cpp', 'TRACES', silence_exposure, 'refusal drift')
     reject('any-host', 'd25.cpp', 'TRACES', wrong_host, 'refusal drift')
     reject('wrong-record', 's02_scope@206', 'FULL', wrong_record, 'bad identity')
     return rejected

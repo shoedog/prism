@@ -14,7 +14,7 @@ export TMPDIR="$R/tmp" PYTHONDONTWRITEBYTECODE=1 CARGO_NET_OFFLINE=true
 export CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_OPT_LEVEL=3
 unset XREAD_FIXTURE_ROOT XREAD_STAGING_COMPLETION PRISM_BLESS_ALIAS_TWIN_DIFF
 test "$(git branch --show-current)" = fix/818-x-read-s7-r1
-git merge-base --is-ancestor c07670e8c33e9c453e60f48e48d662872c9488be HEAD
+git merge-base --is-ancestor 73e0e879513a8ce4156b3be181cbd59050f62f86 HEAD
 git merge-base --is-ancestor "$revision" HEAD
 test "$(git -C "$B" rev-parse --show-toplevel)" = "$B"
 test "$(git -C "$B" rev-parse HEAD)" = "$revision"
@@ -134,8 +134,8 @@ red)
     (cd "$B" && git ls-files -t -z | perl -0ne 'print substr($_,2) if /^H /' |
         tar -cf - --null -T -) | tar -xf - -C "$redtree"
     overlay=(tests/ast/{xread_positions_test,xread_s7_test}.rs
-        "$S"/{removals,controls,traces,verdicts,witness-owners}.json
-        "$S"/{compiler,check_witnesses}.py "$S"/*.{h,cpp,c})
+        "$S"/{removals,controls,traces,sites,exposures,verdicts,witness-owners}.json
+        "$S"/{compiler,check_witnesses}.py "$S/raw_sites.rs" "$S"/*.{h,cpp,c})
     shasum -a 256 "${overlay[@]}" > "$R/test-overlay.sha256"
     tar -cf - "${overlay[@]}" | tar -xf - -C "$redtree"
     (cd "$redtree" && shasum -a 256 -c "$R/test-overlay.sha256")
@@ -182,9 +182,9 @@ receipt)
 drivers)
     test "$(shasum -a 256 "$XREAD_TRUTH_JAVA" | cut -d' ' -f1)" = 577ce7f5568a4592ab3e9e0bb28d49279b61b9251932750d9060495c594f6901
     shasum -a 256 "$frame" "$XREAD_TRUTH_JAVA" "$XREAD_SPAN_PROBE" > "$R/controller-inputs.sha256"
-    run python3 "$T/build_corpus_driver.py" --repo "$B" --s5-profile --s6-profile --java-profile --cargo-json "$R/base-cargo.jsonl" --out "$R/base-driver"
-    run python3 "$T/build_corpus_driver.py" --repo "$B" --s7-arm --s5-profile --s6-profile --java-profile --cargo-json "$R/base-cargo.jsonl" --out "$R/arm-driver"
-    run python3 "$T/build_corpus_driver.py" --repo "$PWD" --s5-profile --s6-profile --java-profile --cargo-json "$R/candidate-cargo.jsonl" --out "$R/candidate-driver"
+    run python3 "$T/build_corpus_driver.py" --repo "$B" --s5-profile --s6-profile --s7-profile --java-profile --cargo-json "$R/base-cargo.jsonl" --out "$R/base-driver"
+    run python3 "$T/build_corpus_driver.py" --repo "$B" --s7-arm --s5-profile --s6-profile --s7-profile --java-profile --cargo-json "$R/base-cargo.jsonl" --out "$R/arm-driver"
+    run python3 "$T/build_corpus_driver.py" --repo "$PWD" --s5-profile --s6-profile --s7-profile --java-profile --cargo-json "$R/candidate-cargo.jsonl" --out "$R/candidate-driver"
     run python3 "$T/build_trace_driver.py" build --observer "$CD" --out "$R/trace-driver"
     shasum -a 256 "$bin" "$R/base-target/release/prism" "$BD" "$CD" "$AD" > "$R/executables.sha256"
     ;;
@@ -196,7 +196,7 @@ adapter)
     cat "$R/candidate-lib.txt"
     run cargo test "${testargs[@]}" --test ast xread_s7_ -- --nocapture --test-threads=1 > "$R/candidate-witnesses.txt" 2>&1 || failed=1
     run python3 "$S/check_witnesses.py" "$R" --candidate || failed=1
-    selection "$R/candidate-lib.txt" 8 0 0 lib || failed=1
+    selection "$R/candidate-lib.txt" 11 0 0 lib || failed=1
     selection "$R/candidate-witnesses.txt" 4 0 0 ast || failed=1
     (( failed == 0 ))
     ;;
@@ -248,6 +248,7 @@ capture|l3)
     if [[ "$1" == l3 ]]; then mode=(--lock-sha256 "$(cat "$R/lock.sha256")" --product-slice S7 --reference-ledgers "$R/replays" --evidence "$R/evidence" --out "$R/l3-$lane"); fi
     "$G" "$size" python3 "$T/run_layers.py" corpus --manifest "$frame" --lane "$lane" --base "$BD" --candidate "$CD" --arm "$AD" ${scope[@]+"${scope[@]}"} "${mode[@]}"
     if [[ "$1" == capture ]]; then
+        "$G" "$size" python3 "$S/gaps.py" "$R" "$lane"
         "$G" "$size" python3 "$T/s6_profile.py" "$R" capture "$lane"
     fi
     ;;

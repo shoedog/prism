@@ -1,6 +1,6 @@
 """The only changed contributions are the root and function copies of S135."""
 from copy import deepcopy
-from compare_layers import require
+from compare_layers import encoded, require
 from observer_overlay import S7_BASE
 
 CASE = 'cpp/s02_scope'
@@ -17,17 +17,18 @@ def check_removals(before, after, rows):
         return
     require(before['language']=='Cpp' and before['path']=='s02_scope.cpp'
             and before['sha256']=='13451623d16a62ce6574d70e0e751a4aec614c86dadafee81ac3bc16cdead04f'
-            and [tuple(r['key']['owner']) for r in moved] == OWNERS, 'S135 owners or source')
-    for row in moved:
+            and encoded([r['key']['owner'] for r in moved]) == encoded(OWNERS), 'S135 owners or source')
+    for row, owner in zip(moved, OWNERS):
         trace=row['candidate_trace']
-        bid=trace['baseline_id']
+        # Compare against independent pins. Python numeric equality aliases
+        # False with 0 and integral floats with integers, even inside lists.
+        bid=dict(owner=list(owner[1:3]), capture=[205,220], emitter='query.assign',
+                 discovery=DISCOVERY[S7_BASE][owner], emission=0)
         require(row['before']==dict(SPAN,duplicate=0) and row['after'] is None
                 and row['family']=='builtin-conditional' and row['product']=='Resolved'
                 and row['census_incomplete'] is False and trace['macro_calls']==[]
                 and type(trace['version']) is int and trace['version']==1
-                and bid['owner']==row['key']['owner'][1:3] and bid['capture']==[205,220]
-                and bid['emitter']=='query.assign' and bid['emission']==0
-                and type(bid['discovery']) is int and bid['discovery']==DISCOVERY[S7_BASE][tuple(row['key']['owner'])], 'invalid S135 record')
+                and encoded(trace.get('baseline_id'))==encoded(bid), 'invalid S135 record')
     expected=deepcopy(before)
     for owner in expected['owners']:
         if tuple(owner['owner']) in OWNERS:
