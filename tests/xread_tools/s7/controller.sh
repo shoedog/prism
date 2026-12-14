@@ -225,7 +225,10 @@ hybrid-base|hybrid-candidate)
     ;;
 lib) unfiltered "$1" "${testargs[@]}" --lib ;;
 ast|lang_java|lang_cpp|lang_c|navigation|integration) unfiltered "$1" "${testargs[@]}" --test "$1" ;;
-prism-review|prism-mcp) unfiltered "$1" -p "$1" "${release[@]}" ;;
+prism-review) unfiltered "$1" -p "$1" "${release[@]}" ;;
+# prism-mcp shim lock tests race under parallel libtest on the base too (15/35 parallel, 0/10
+# serial, 2026-12-13); the same suites run one at a time.
+prism-mcp) unfiltered "$1" -p "$1" "${release[@]}" -- --test-threads=1 ;;
 consumers) run python3 "$T/run_consumers.py" --product-slice S7 --checkout "$PWD" --out "$R/consumers" ;;
 parity) run python3 "$T/consumer_parity.py" --product-slice S7 --manifest "$frame" --base-driver "$BD" --candidate-driver "$CD" --prism "$bin" --out "$R/parity" ;;
 supplemental)
