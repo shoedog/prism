@@ -7,7 +7,7 @@
 //! with no argument such as `model.eval()` / `platform.system()`).
 
 use super::callee::{args, callee_of, chain_names, literal_string, walk, Callee, Src};
-use super::py_scope::{is_rebound, resolve, PyBind, Sites};
+use super::py_scope::{is_rebound, resolve, scope_bindings, Bound, PyBind, Scoped, Sites};
 use super::sqla;
 use super::SinkHit;
 use std::collections::BTreeMap;
@@ -260,20 +260,44 @@ fn last_segment(text: &str) -> &str {
     text.rsplit('.').next().unwrap_or(text)
 }
 
-/// A receiver bound (in its function or module) to a file object or an in-memory stream.
-fn is_file_like(p: Src<'_>, r: Node<'_>) -> bool {
+/// A receiver whose every binding in its owning scope (per scope, not per file) is a file-object
+/// maker; one other binding (parameter, import, unpacking, plain `for` target, non-maker value)
+/// or a `global`/`nonlocal` naming the spelling refuses.
+fn is_file_like(p: Src<'_>, facts: &Facts, r: Node<'_>, write: bool) -> bool {
+    let name = p.node_text(&r);
     if r.kind() != "identifier" {
         return false;
     }
-    match resolve(p, r, p.node_text(&r)) {
-        PyBind::WithAs(v) | PyBind::Assigned(v) => {
-            !is_rebound(p, r, p.node_text(&r), 1)
-                && v.kind() == "call"
-                && v.child_by_field_name("function")
-                    .is_some_and(|f| FILE_MAKERS.contains(&last_segment(p.node_text(&f))))
-        }
-        _ => false,
-    }
+    let Scoped::Found(_, bound) = scope_bindings(p, &facts.sites, r, name) else {
+        return false;
+    };
+    !bound.is_empty()
+        && bound.iter().all(|b| match b {
+            Bound::Assign(v) => is_maker(p, facts, *v, write),
+            Bound::Loop(Some(v)) => is_with_target(p, *v, name) && is_maker(p, facts, *v, write),
+            _ => false,
+        })
+}
+
+/// `v` is a call to a file-object constructor (or, for `write`, a zipfile call).
+fn is_maker(p: Src<'_>, facts: &Facts, v: Node<'_>, write: bool) -> bool {
+    (v.kind() == "call"
+        && v.child_by_field_name("function")
+            .is_some_and(|f| FILE_MAKERS.contains(&last_segment(p.node_text(&f)))))
+        || (write && super::py_modules::is_zipfile_call(p, facts, v))
+}
+
+/// `v` is the entered expression of `with v as name` (a plain identifier target, no unpacking).
+fn is_with_target(p: Src<'_>, v: Node<'_>, name: &str) -> bool {
+    let Some(ap) = v.parent().filter(|n| n.kind() == "as_pattern") else {
+        return false;
+    };
+    ap.parent().is_some_and(|w| w.kind() == "with_item")
+        && ap.named_children(&mut ap.walk()).any(|t| {
+            t.kind() == "as_pattern_target"
+                && t.named_child(0)
+                    .is_some_and(|i| i.kind() == "identifier" && p.node_text(&i) == name)
+        })
 }
 
 /// A receiver bound to a list/set/dict (literal, comprehension, constructor) or
@@ -457,7 +481,9 @@ pub(super) fn classify(p: Src<'_>, facts: &Facts, id: Node<'_>, text: &str) -> O
         "unlink" | "rmdir" | "removedirs" | "rmtree" => hit("py-file-remove", "CWE-22"),
         "send" | "write" => {
             let channel = any_name(&names, CHANNELS);
-            let file = c.receiver.is_some_and(|r| is_file_like(p, r));
+            let file = c
+                .receiver
+                .is_some_and(|r| is_file_like(p, facts, r, text == "write"));
             (nargs > 0 && !logger && !channel && !file && !local_def)
                 .then(|| SinkHit::new("py-output", "CWE-79"))
         }

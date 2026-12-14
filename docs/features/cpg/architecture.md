@@ -299,6 +299,25 @@ by CFG reachability, pruning dead-code paths. Multi-language handlers for
 Python for/else, Go defer/select, Rust match, JS/Java try/catch/finally,
 C switch fall-through. See `docs/features/cpg/cfg-plan.md` for full details.
 
+### Phase 7: Python element recall (lane 10, I2) — **Done (Python only)**
+
+A value stored through `d[k]` reaches a later whole `d` (argument, keyword, return operand or direct
+assignment RHS: `element_recall::Role`) through one local `DataFlow Def(d[]) -> Use(d)` edge labelled
+`nameonly/cfg_incomplete` (`publish::LABEL`; no `kill_line`). `FileTrace::begin` admits Python files
+only. Each file's owners are judged once against the file's pre-publication edges, labels and
+supplemental exact keys (`trace.rs::FileTrace::judge`); the survivors of that judgment are then
+published (`publish::emit`), so an occupied pair is never changed and no existing edge or label moves.
+Endpoints are the rows the endpoint join certified in the final buckets; the pass creates no Use, Def or
+label for another key. Limits (`limits.rs`): raw work over 1,000,000 skips the owner; a read fed by more
+than 8 sources loses all its edges; an owner left with more than 256 edges loses them all (equality
+passes). Counters are `stats::NAMES`, persisted per file in `RdFileStats::element_recall` (merge: maximum
+for `max_candidates`, sums otherwise) and summed into `DfgLabelStats::dfg_element_recall`. Units are in
+the `stats.rs` module doc and `docs/superpowers/plans/2026-11-20-lanes/lane10-keyed-subscripts/DESIGN.md`
+section 5. Losses: stores whose completion needs `try`, `with` or `match`, loop re-entry, aliases of the
+container (`e = d; e[k]`) and `global`/`nonlocal` roots publish nothing; a same-slot overwrite or an
+alias mutation leaves a stale weak edge; keyword arguments are not bound to formals by Step 5b, so a keyword
+argument reaches no callee sink (matrix row `Q01.keyword.py`).
+
 ## 4. Open Questions & Uncertainties
 
 ### Resolved

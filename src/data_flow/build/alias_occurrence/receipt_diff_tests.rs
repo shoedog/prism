@@ -1,6 +1,6 @@
 //! Attributed receipt diff of the alias-twin policy over every Go, Rust, Python, C and C++ fixture of
-//! `tests/fixtures` except the dedicated `dfg_xread` oracle subtree (covered by its edge goldens,
-//! rows, anchors and positions), alongside f-*, private-corpus and secbench exclusions. Compare
+//! the legacy fixture corpus (`fixture_corpus::LEGACY_FIXTURE_DIRS`, which leaves out the dedicated
+//! `dfg_xread` oracle subtree, covered by its edge goldens, rows, anchors and positions). Compare
 //! policy off (main's behaviour) against policy on, per file. Each changed
 //! expectation is named by occurrence and attributed: a removed Def is an alias twin (another Def
 //! of a different path sits at the same bytes), a removed edge starts at a removed twin Def, and a
@@ -38,29 +38,13 @@ fn all_uses(refs: &FileRefs) -> BTreeSet<Key> {
     refs.uses.values().flatten().map(key).collect()
 }
 
-fn fixture_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        let name = path.file_name().unwrap().to_str().unwrap().to_owned();
-        if name.starts_with("f-")
-            || name.starts_with("F-private")
-            || name == "private-corpus"
-            || name == "secbench"
-            || name == "dfg_xread"
-        {
-            continue;
-        }
-        if path.is_dir() {
-            fixture_files(&path, out);
-        } else if let Some(language) = Language::from_path(path.to_str().unwrap()) {
-            if matches!(
-                language,
-                Language::Go | Language::Rust | Language::Python | Language::C | Language::Cpp
-            ) {
-                out.push(path);
-            }
-        }
-    }
+fn is_alias_twin_input(path: &Path) -> bool {
+    Language::from_path(path.to_str().unwrap()).is_some_and(|language| {
+        matches!(
+            language,
+            Language::Go | Language::Rust | Language::Python | Language::C | Language::Cpp
+        )
+    })
 }
 
 fn fmt_key(k: &Key) -> Value {
@@ -192,10 +176,14 @@ fn diff_of(rel: &str, source: &str, language: Language) -> Option<Value> {
 fn the_alias_twin_receipt_diff_over_the_fixture_tree_matches_the_golden() {
     crate::build_pool::install(|| {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-        let mut files = Vec::new();
-        fixture_files(&root, &mut files);
-        files.sort();
+        let files = crate::fixture_corpus::legacy_fixture_files(&root, is_alias_twin_input);
         assert!(files.len() > 100, "fixture walk selected too little");
+        crate::fixture_corpus::assert_visited_within(
+            "the_alias_twin_receipt_diff_over_the_fixture_tree_matches_the_golden",
+            files.len(),
+            // Go, Rust, Python, C and C++ files of the legacy corpus at 9d1a7d06f: 1,255.
+            1_500,
+        );
         let mut rows = Vec::new();
         let mut trace = std::env::var_os("PRISM_XREAD_ALIAS_OWNERS").map(|path| {
             std::io::BufWriter::new(
@@ -254,14 +242,12 @@ fn the_alias_twin_receipt_diff_over_the_fixture_tree_matches_the_golden() {
 }
 
 #[test]
-fn fixture_walk_excludes_xread_oracles_but_keeps_sibling_sources() {
-    let root = tempfile::tempdir().unwrap();
-    for dir in ["dfg_xread/nested", "secbench", "f-private", "ordinary"] {
-        std::fs::create_dir_all(root.path().join(dir)).unwrap();
-        std::fs::write(root.path().join(dir).join("control.c"), "int x;").unwrap();
-    }
-    std::fs::write(root.path().join("ordinary/ignored.java"), "class C {}").unwrap();
-    let mut files = Vec::new();
-    fixture_files(root.path(), &mut files);
-    assert_eq!(files, vec![root.path().join("ordinary/control.c")]);
+fn fixture_walk_excludes_xread_oracles() {
+    // The X-READ oracle subtree is never a sweep input: it is not a legacy corpus directory.
+    assert!(!crate::fixture_corpus::LEGACY_FIXTURE_DIRS.contains(&"dfg_xread"));
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let files = crate::fixture_corpus::legacy_fixture_files(&root, is_alias_twin_input);
+    assert!(files
+        .iter()
+        .all(|f| !f.components().any(|c| c.as_os_str() == "dfg_xread")));
 }

@@ -11,6 +11,7 @@ review iterations and provenance records live under `docs/archive/`.
 | Documentation organization | `docs/features/documentation/` |
 | Language coverage | `docs/features/language-coverage/` |
 | Query-layer navigation and resolution | `docs/features/query-layer/` |
+| Targets inventory (Python dependency call sites) | `docs/features/targets-inventory.md` |
 | Superpowers slice index | `docs/features/superpowers/` |
 | Type system | `docs/features/type-system/` |
 

@@ -1,0 +1,15 @@
+function set(root, path, value) {
+  const allowed = new Set(["settings","profile"]);
+  const keys = path.split(".");
+  let cursor = root;
+  for (const key of keys.slice(0, -1)) {
+    if (!allowed.has(key)) return root;
+    if (cursor[key] == null) cursor[key] = {};
+    cursor = cursor[key];
+    if (cursor == null) return root;
+  }
+  cursor[keys[keys.length - 1]] = value;
+  return root;
+}
+
+module.exports = set;

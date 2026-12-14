@@ -132,20 +132,33 @@ fn step4_resolves_each_occurrence_once_without_legacy_label_searches() {
         let cg = CallGraph::build(&files);
         let dfg = DataFlowGraph::build(&files);
         let occurrences = dfg.assembly_view().len();
+        // The probes are thread-local. On the shared build pool a worker
+        // that waits in a nested join may steal another test's install job and
+        // run that test body nested on this thread, so its `label` calls land
+        // in this counter. The measured section therefore runs on a private
+        // single-worker pool nobody else injects into (still a large stack).
+        let private = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .stack_size(256 * 1024 * 1024)
+            .build()
+            .unwrap();
         let run = |reference| {
-            DataFlowGraph::reset_assembly_label_probes();
-            ENDPOINT_PROBES.with(|c| c.set(0));
-            let build = || CodePropertyGraph::assemble_graph(cg.clone(), dfg.clone(), &files, None);
-            let graph = if reference {
-                step4_reference::with_reference(build)
-            } else {
-                build()
-            };
-            (
-                graph,
-                DataFlowGraph::assembly_label_probes(),
-                ENDPOINT_PROBES.with(Cell::get),
-            )
+            private.install(|| {
+                DataFlowGraph::reset_assembly_label_probes();
+                ENDPOINT_PROBES.with(|c| c.set(0));
+                let build =
+                    || CodePropertyGraph::assemble_graph(cg.clone(), dfg.clone(), &files, None);
+                let graph = if reference {
+                    step4_reference::with_reference(build)
+                } else {
+                    build()
+                };
+                (
+                    graph,
+                    DataFlowGraph::assembly_label_probes(),
+                    ENDPOINT_PROBES.with(Cell::get),
+                )
+            })
         };
         let (old, old_labels, old_endpoints) = run(true);
         // Switch only the measured route to the frozen pre-change algorithm

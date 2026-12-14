@@ -4,7 +4,7 @@ use crate::cpg::{dfg_observation, CodePropertyGraph};
 use crate::languages::Language;
 use crate::navigation::queries;
 use std::cell::Cell;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Barrier, Condvar, Mutex};
 
 thread_local! {
@@ -106,25 +106,25 @@ fn compare_graphs(files: &BTreeMap<String, ParsedFile>) {
 fn generated_complete_index_and_serialization() {
     let files = generated();
     let expected = sequential::build(&files);
-    assert_eq!(expected.0.len(), files.len() - 2);
-    assert!(expected.0["empty.js"].program_supported);
+    assert_eq!(expected.files.len(), files.len() - 2);
+    assert!(expected.files["empty.js"].program_supported);
     for file in ["broken.ts", "unsupported.js", "escaped.ts"] {
-        assert!(!expected.0[file].program_supported, "{file}");
+        assert!(!expected.files[file].program_supported, "{file}");
     }
-    let methods = &expected.0["methods.js"];
+    let methods = &expected.files["methods.js"];
     assert!(methods.property_methods.len() >= 3);
     assert!(!methods.owners.is_empty() && !methods.returns.is_empty() && !methods.sites.is_empty());
-    assert!(expected.0["unit000.js"]
+    assert!(expected.files["unit000.js"]
         .owners
         .keys()
         .any(|id| crate::anon_owner::is_anonymous_owner_name(&id.name)));
-    let duplicate = expected.0["duplicates.ts"]
+    let duplicate = expected.files["duplicates.ts"]
         .returns
         .iter()
         .find(|(id, _)| id.name == "same")
         .unwrap();
     assert!(duplicate.1 .1.iter().any(|e| e.binding.local == "remote"));
-    let jsx = &expected.0["jsx.tsx"];
+    let jsx = &expected.files["jsx.tsx"];
     assert!(jsx.sites.len() >= 3);
     assert!(jsx.sites.values().any(|e| !e.imports.is_empty()));
     for threads in [1, 4, 16] {
@@ -191,29 +191,23 @@ fn duplicate_paths_merge_in_input_order_despite_reverse_completion() {
     }
 }
 
-fn fixture_paths(root: &Path, paths: &mut Vec<PathBuf>) {
-    let mut entries: Vec<_> = std::fs::read_dir(root)
-        .unwrap()
-        .map(Result::unwrap)
-        .collect();
-    entries.sort_by_key(|e| e.file_name());
-    for entry in entries {
-        let kind = entry.file_type().unwrap();
-        if kind.is_dir() {
-            fixture_paths(&entry.path(), paths);
-        } else if kind.is_file() && Language::from_path(&entry.path().to_string_lossy()).is_some() {
-            paths.push(entry.path());
-        }
-    }
-}
+/// Language-recognised files of the legacy corpus at 9d1a7d06f: 1,297 (tests/fixtures).
+const BOUND: usize = 1_500;
+
 #[test]
 fn repository_fixtures_complete_index_and_serialization() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    let mut paths = Vec::new();
-    fixture_paths(&root, &mut paths);
+    let paths = crate::fixture_corpus::legacy_fixture_files(&root, |p| {
+        Language::from_path(&p.to_string_lossy()).is_some()
+    });
     assert!(
         paths.len() >= 100,
         "fixture population unexpectedly truncated"
+    );
+    crate::fixture_corpus::assert_visited_within(
+        "repository_fixtures_complete_index_and_serialization",
+        paths.len(),
+        BOUND,
     );
     let mut all = BTreeMap::new();
     pool(4).install(|| {
@@ -258,9 +252,9 @@ fn incremental_direct_subset_and_merge_match_sequential() {
             let direct = CallGraph::build_direct_subset(&files, &changed);
             let serial_direct =
                 with_sequential(|| CallGraph::build_direct_subset(&reparse(&files), &changed));
-            assert_eq!(direct.js_anonymous, serial_direct.js_anonymous);
+            assert_eq!(direct.js_anonymous.files, serial_direct.js_anonymous.files);
             // Main's direct constructor deliberately supplies ALL files to proofs.
-            assert_eq!(direct.js_anonymous, sequential::build(&files));
+            assert_eq!(direct.js_anonymous.files, sequential::build(&files).files);
             let merge = |mut previous: CallGraph, incoming: CallGraph| {
                 previous.remove_files(&changed);
                 previous.merge(incoming);
@@ -298,7 +292,10 @@ fn incremental_direct_subset_and_merge_match_sequential() {
                 actual.call_graph.js_anonymous
             );
             assert!(observations(&expected) == observations(&actual));
-            assert_eq!(actual.call_graph.js_anonymous, ProofIndex::build(&files));
+            assert_eq!(
+                actual.call_graph.js_anonymous.files,
+                ProofIndex::build(&files).files
+            );
         });
     }
 }

@@ -135,6 +135,11 @@ prism **`slicing` CLI**. You want *literal* text, comments, strings, or config â
   `LocationOutOfRange` means line zero, past EOF, or a file absent from the navigation index;
   choose an indexed source file and an in-range line. Taint uses `UnsupportedFile` for non-indexed
   files; MCP rejects line zero as bad arguments. These query errors also apply to CLI location seeds.
+- **`taint_reaches` uses the framed return-site rule by default.** A certified return into a
+  different call of the callee the walk entered is cut. Set `PRISM_TAINT_WALK_PROOFS_REAL=off`
+  or use an empty value in the server or shared daemon process to select the node-keyed walk
+  with all real rules disabled. A value that leaves in a response and arrives on a later request
+  is beyond the walk (#1065).
 - **`nav_symbol_spans` is callable-only and coordinate-only.** Offsets are end-exclusive UTF-8 bytes;
   its raw `body_span` may include braces/delimiters, and null fields explain themselves in
   `unavailable`. It never returns body text or edits source.

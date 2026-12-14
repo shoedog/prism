@@ -57,11 +57,7 @@ impl<'a> ReturnCache<'a> {
             super::callee_cost_tests::record("return-lookups", callee);
             let mut out = BTreeMap::new();
             for node in parsed.all_functions() {
-                if let Some(name) = parsed.language.function_name(&node) {
-                    let key = (
-                        parsed.node_line_range(&node).0,
-                        parsed.node_text(&name).to_string(),
-                    );
+                if let Some(key) = function_key(parsed, &node) {
                     // The original find ignores end_line and keeps the FIRST
                     // matching node, even when several owners share this key.
                     out.entry(key).or_insert(node);
@@ -78,4 +74,16 @@ impl<'a> ReturnCache<'a> {
         }
         Some(parsed.return_value_nodes(node))
     }
+}
+
+/// The key the producer files a function node under: its start line and name.
+pub(in crate::cpg) fn function_key(
+    parsed: &ParsedFile,
+    node: &tree_sitter::Node<'_>,
+) -> Option<(usize, String)> {
+    let name = parsed.language.function_name(node)?;
+    Some((
+        parsed.node_line_range(node).0,
+        parsed.node_text(&name).to_string(),
+    ))
 }

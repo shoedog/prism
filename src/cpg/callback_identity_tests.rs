@@ -43,24 +43,6 @@ fn r5_full_binding_rows(
         ) = (cpg.node(a), cpg.node(b))
         {
             if function == owner && to_owner == owner && path.to_string() == name {
-                let (doubt, kill) = match label {
-                    super::FlowConfidence::Exact => (None, None),
-                    super::FlowConfidence::NameOnly(super::FlowDoubt::Killed { kill_line }) => {
-                        (Some("killed"), Some(kill_line))
-                    }
-                    super::FlowConfidence::NameOnly(super::FlowDoubt::SameLine) => {
-                        (Some("sameline"), None)
-                    }
-                    super::FlowConfidence::NameOnly(super::FlowDoubt::CfgIncomplete) => {
-                        (Some("cfg_incomplete"), None)
-                    }
-                    super::FlowConfidence::NameOnly(super::FlowDoubt::AliasUnstable) => {
-                        (Some("alias_unstable"), None)
-                    }
-                    super::FlowConfidence::NameOnly(super::FlowDoubt::CallNameOnly) => {
-                        (Some("call_nameonly"), None)
-                    }
-                };
                 result.push(serde_json::json!([
                     line,
                     start_byte,
@@ -69,8 +51,8 @@ fn r5_full_binding_rows(
                     to_byte,
                     to_end,
                     label.level(),
-                    doubt,
-                    kill
+                    label.doubt_spelling(),
+                    label.kill_line()
                 ]));
             }
         }
@@ -740,10 +722,13 @@ fn anonymous_callables_are_not_invoked_targets() {
         let cpg = build(language, src);
         for site in cpg.call_graph.calls.values().flatten() {
             let outcome = cpg.call_graph.resolve_call_site_full(site);
-            assert!(outcome
-                .resolved
-                .iter()
-                .all(|r| !is_synthetic_owner(&r.target.name)));
+            // Only the argument-follow route (E2) names an anonymous callable, and only as a
+            // NameOnly candidate proved by its callers: `cb(1)` in `g` receives the literal.
+            assert!(outcome.resolved.iter().all(|r| {
+                !is_synthetic_owner(&r.target.name)
+                    || (r.kind == crate::resolution::ResolutionKind::ArgumentFollow
+                        && r.confidence == crate::resolution::ResolutionConfidence::NameOnly)
+            }));
         }
         // New callers may send arguments to f, but no invokes edge enters them (S3).
         for e in cpg.graph.edge_indices() {

@@ -20,6 +20,9 @@ pub(crate) mod anon_guard_tests;
 #[cfg(test)]
 mod asserted_member_tests;
 pub(crate) mod binding_facts;
+pub(crate) use build::spread_args::dense_array_length;
+#[cfg(test)]
+mod bare_arrow_cross_file_tests;
 mod build;
 #[cfg(test)]
 mod callback_identity_tests;
@@ -52,6 +55,8 @@ mod js_param_defs_tests;
 #[cfg(test)]
 mod js_single_statement_tests;
 #[cfg(test)]
+mod jsx_props_replay;
+#[cfg(test)]
 mod loop_header_def_tests;
 #[cfg(test)]
 mod loop_plan_cache_tests;
@@ -76,24 +81,150 @@ mod object_literal_arg_tests;
 #[cfg(test)]
 mod optional_parameter_tests;
 #[cfg(test)]
+mod param_binding_builtin_tests;
+#[cfg(test)]
+mod param_binding_matrix_tests;
+#[cfg(test)]
 mod parameter_slots_parity_tests;
+#[cfg(test)]
+mod props_generated_tests;
+#[cfg(test)]
+mod props_matrix_tests;
+#[cfg(test)]
+mod props_s2_coverage_tests;
+#[cfg(test)]
+mod props_s2_generated_tests;
+#[cfg(test)]
+mod props_s2_matrix_evidence;
+#[cfg(test)]
+mod props_s2_matrix_evidence_tests;
+#[cfg(test)]
+mod props_s2_pending_tests;
+#[cfg(test)]
+mod props_s2_refusal_tests;
+#[cfg(test)]
+mod props_s2_selected_tests;
+#[cfg(test)]
+mod props_s2_test_support;
+#[cfg(test)]
+mod props_s3_certificate_tests;
+#[cfg(test)]
+mod props_s3_coverage_tests;
+#[cfg(test)]
+mod props_s3_evidence_tests;
+#[cfg(test)]
+mod props_s3_generated_tests;
+#[cfg(test)]
+mod props_s3_replay_tests;
+#[cfg(test)]
+mod props_s3_selected_tests;
 pub mod query;
 mod reaching;
 #[cfg(test)]
 mod recorded_kill_tests;
 #[cfg(test)]
 mod required_parameter_tests;
+pub(crate) mod s1_trace;
+#[cfg(test)]
+mod s1_trace_tests;
 #[cfg(test)]
 mod s1c_label_tests;
 #[cfg(test)]
 mod s1d_label_tests;
 #[cfg(test)]
 mod statement_calls_tests;
+mod taint_policy;
+#[cfg(test)]
+mod taint_policy_adapter_tests;
+#[cfg(test)]
+mod taint_policy_return_parity_tests;
+#[cfg(test)]
+mod taint_policy_return_tests;
+#[cfg(test)]
+mod taint_policy_tests;
 #[cfg(test)]
 mod tests;
 mod trace;
+mod trace_cuts;
+mod trace_descent;
+#[cfg(test)]
+mod trace_descent_tests;
+mod trace_frames;
+#[cfg(test)]
+mod trace_frames_cov_tests;
+#[cfg(test)]
+mod trace_frames_o1_tests;
+#[cfg(test)]
+mod trace_frames_rows_tests;
+#[cfg(test)]
+mod trace_frames_rule_tests;
+#[cfg(test)]
+mod trace_frames_tests;
+mod trace_proofs;
+#[cfg(test)]
+mod trace_proofs_tests;
+#[cfg(test)]
+mod trace_proofs_walk_tests;
+mod trace_walk;
 mod types;
 pub(crate) mod var_index;
+mod walk_proofs;
+#[cfg(test)]
+mod walk_proofs_cover2_tests;
+#[cfg(test)]
+mod walk_proofs_cover3_tests;
+#[cfg(test)]
+mod walk_proofs_cover_tests;
+#[cfg(test)]
+mod walk_proofs_dispatch_tests;
+#[cfg(test)]
+mod walk_proofs_fold1_cfg_tests;
+#[cfg(test)]
+mod walk_proofs_fold1_tests;
+#[cfg(test)]
+mod walk_proofs_fold2_tests;
+#[cfg(test)]
+mod walk_proofs_golden_tests;
+#[cfg(test)]
+mod walk_proofs_limits_tests;
+#[cfg(test)]
+mod walk_proofs_return_flow_tests;
+#[cfg(test)]
+mod walk_proofs_return_input_leftovers_tests;
+#[cfg(test)]
+mod walk_proofs_return_input_r2_tests;
+#[cfg(test)]
+mod walk_proofs_return_input_tests;
+#[cfg(test)]
+mod walk_proofs_slot_cover_tests;
+#[cfg(test)]
+mod walk_proofs_slot_destructure_tests;
+#[cfg(test)]
+mod walk_proofs_slot_fold1_tests;
+#[cfg(test)]
+mod walk_proofs_slot_fold2_tests;
+#[cfg(test)]
+mod walk_proofs_slot_fold3_tests;
+#[cfg(test)]
+mod walk_proofs_slot_fold3b_tests;
+#[cfg(test)]
+mod walk_proofs_slot_fold4_tests;
+#[cfg(test)]
+mod walk_proofs_slot_fold5_tests;
+#[cfg(test)]
+mod walk_proofs_slot_fold6_tests;
+#[cfg(test)]
+mod walk_proofs_slot_python_tests;
+#[cfg(test)]
+mod walk_proofs_slot_rest_tests;
+#[cfg(test)]
+mod walk_proofs_slot_tests;
+#[cfg(test)]
+mod walk_proofs_slot_unit_tests;
+#[cfg(test)]
+mod walk_proofs_tests;
+#[cfg(test)]
+mod walk_proofs_version_tests;
 
 // Items the test module reaches via `use super::*;`. On the original
 // single-file module these were ordinary top-of-file imports; re-export them
@@ -106,6 +237,10 @@ use std::collections::{BTreeMap, BTreeSet};
 pub use build::{CodePropertyGraph, DfgLabelStats, ReturnFlowStats};
 pub use context::{CpgContext, CpgScope};
 pub use flow_confidence::{FlowConfidence, FlowDoubt};
+#[cfg(test)]
+pub(crate) use reaching::element_recall::without_publication as without_element_recall;
+pub use reaching::element_recall::ElementLedger;
+pub(crate) use reaching::element_recall::{FileTrace as ElementTrace, Final as ElementFinal};
 pub use reaching::RdFileStats;
 pub(crate) use reaching::{ReceiverEdge, ReceiverKey};
 mod recall_telemetry;
@@ -114,13 +249,17 @@ pub(crate) use reaching::loop_plan_tests;
 #[cfg(test)]
 pub(crate) use reaching::with_recall_cap;
 pub(crate) use reaching::{
-    placed_lines, reaching_definitions_with_exact, record_go_recall_skip, unavailable_before_edges,
-    DefId, DefSite, FileCfgEdgeIndex, RdOutcome,
+    census_def_cap_overflow, pattern_one_node_refusal, placed_lines,
+    reaching_definitions_with_exact, record_go_recall_skip, unavailable_before_edges, DefId,
+    DefSite, FileCfgEdgeIndex, RdOutcome, RdUnavailable,
 };
 #[cfg(test)]
-pub(crate) use reaching::{RD_MAX_DEFS, RD_MAX_LINES};
+pub(crate) use reaching::{with_availability_limits, RD_MAX_DEFS, RD_MAX_LINES};
+pub use taint_policy::{CrossingCeiling, TaintCrossingPolicy};
 pub use trace::{
-    BoundaryEdge, BoundaryKind, OrderingDecision, OrderingUnavailableReason, OrderingWarning,
-    Relation, ReturnFlowMode, SameLineOrderView, Trace,
+    BoundaryKind, OrderingDecision, OrderingUnavailableReason, OrderingWarning, Relation,
+    ReturnFlowMode, SameLineOrderView, Trace,
 };
+pub use trace_cuts::{BoundaryEdge, CrossingSite, TraceCut};
+pub use trace_descent::LossReason;
 pub use types::{CpgEdge, CpgNode, StmtKind, VarAccess};

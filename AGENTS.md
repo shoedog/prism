@@ -1,3 +1,26 @@
+## Route listing
+
+`prism nav routes` lists Flask source registrations and activates FastAPI when the query has native constructor evidence. FastAPI source rows, snapshot mounts and proved installation paths come from the loaded Python inventory. An empty listing carries no evidence of route absence. The listing describes the application as it would be if its module bodies ran to completion at import. A `candidate` row retains a source registration whose receiver or installation could not be fully proved; four application-wide triggers (an unresolved mount, a `Route` object, a `route_class`, a write to the route list) flag rows even when their receivers are proved and withhold paths through the affected application. A missing full path means "not proved", never "not served". With the constructor and escaped-application rules built, 217 of 2,509 public origins on the census have a rooted full path, up from 2. Steps 3–5 remain held (#1062).
+A rooted FastAPI path records installation at its source statement. `summary.incomplete_applications` identifies applications whose lifespan or escape leaves route-list membership uncertain; an absent field is no completeness guarantee. The four withholding triggers still apply. Dispatch priority is unknown and every method remains blocked for handler binding.
+Explicit entries require one evidenced FastAPI application and exclude Flask rows and mounts. A Flask import refusal reports a definition or allocation used by a candidate registration or mount; adapters keep attributable refusals with `note_candidate`. See [the routes wire contract](docs/features/query-layer/navigation/routes.md).
+`src/framework_entries/request_reads` (#845) feeds only `examples/request_reads.rs`. Its `.py` inventory excludes declared and locally marked submodules and withholds all files on uncertain `.gitmodules` input. The census requires compatible source encoding and line endings.
+
+## Taint walk
+
+Navigation and review with `--taint-return-flow` use a framed walk by default. It cuts a certified
+return into another call of the callee the walk entered. Set `PRISM_TAINT_WALK_PROOFS_REAL=off`
+or set that variable to an empty value for the node-keyed walk with all real rules disabled.
+Explicit real rules take precedence. The unset default yields to compare mode or an active filed
+`return_flow` rule with one stderr line. Default diff review uses the legacy flat walk.
+The framed-walk summary and diagnostic counters are printed only when
+`PRISM_TAINT_WALK_PROOFS_REAL` explicitly selects `return_flow`.
+
+The walk cannot follow a value that leaves in a response and comes back in a later request
+(#1065). One of 226 examined removals was such a flow. The frame rule leaves uncertain or mixed
+stacks, name-only or multiple-target entry sites, recursion across a frame, and returns without
+a certificate to the ordinary walk gates. There are no dedicated counters for those cases or for
+stacks above two frames, which the crossing cap prevents.
+
 ## Accuracy Harness (Tier-A)
 
 When a change touches call resolution, navigation queries, or CPG construction
@@ -14,6 +37,35 @@ worktree; it is for the normal dirty pre-commit state, not stale binaries.
 Paste regressions/flip-candidates into the PR description rather than re-baselining.
 Full multi-corpus runs (`uv run tier-a --corpus all`) are human-triggered; see
 `eval/README.md`. The committed baseline lives in `docs/eval/tier-a/`.
+
+## Measurement kit
+
+`scripts/measure/` is a tested, standard-library Python kit (plus a Node oracle on a pinned
+TypeScript) for measuring a prism change on pinned corpora. Run its commands from `scripts/` as
+`python3 -m measure ...`; the full interface, formats and known limits are in
+`scripts/measure/README.md`.
+
+- `run`: run a prism binary on a pinned corpus and keep a receipt (inputs, version, command, output
+  digests); `corpora list` and `corpora verify` show and check the pinned corpora.
+- `diff-edges` and `diff-stats`: compare two runs' data-flow and call edges and their statistics
+  counters; you supply only a classifier file (see `scripts/measure/examples/classify_783_4b.py`).
+- `oracle ts-edges` and `oracle ts-calls`: grade JS/TS edges with the TypeScript compiler. PROVISIONAL, as
+  the README marks it: it decides a stated judged scope and answers UNDECIDED outside it.
+- `review-diff`: compare the review findings of two binaries over the pinned population of 120 real
+  diffs (`scripts/measure/populations/602-m2-120.json`).
+- `gate`: run a pass/fail gate written before measuring (prediction, binaries, ordered steps);
+  see `scripts/measure/examples/gate_783_4b.json`.
+
+Use the kit before writing a comparator, grader or run driver of your own for a lane or a PR; write only a
+classifier, an oracle question or a gate file. Its limits are the "Known limits" and "Known limit"
+paragraphs of the README (rows in `docs/superpowers/plans/2026-11-20-lanes/lane11-measurement-kit/FORMATS-OPEN-ROWS.md`).
+Not built (unscheduled): finding-level scoring and verified negatives for `eval/secbench` (issue #1049).
+
+Host rule: run any corpus-scale measurement through the memory guard,
+`scripts/memguard/memguard.sh 8 <command>` (`run`, `review-diff` and the oracle already do), and if the guard
+exits 75 a measurement holds the host-quiet marker: `python3 scripts/hostquiet/host_quiet.py wait`
+and retry, never bypass it. Run the kit's tests with
+`python3 -m unittest discover -s scripts/measure -t scripts -p 'test_*.py'`.
 
 ## File size
 

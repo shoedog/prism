@@ -1,0 +1,19 @@
+{"id":"w01","expect":{"walk":{"reaches":"NotReached"}},"reasons":{"walk":["return_not_entered_site"]}}
+{"id":"w02","expect":{"walk":{"reaches":"NotReached"}},"reasons":{"walk":[]}}
+{"id":"w03","expect":{"walk":{"reaches":"Reached"}},"reasons":{"walk":[]}}
+{"id":"w04","expect":{"walk":{"reaches":"Reached"}},"reasons":{"walk":[]}}
+{"id":"w10","expect":{"walk":{"reaches":"Reached"}},"reasons":{"walk":[]}}
+{"id":"tr2-js-discard","expect":{"walk":{"reaches":"NotReached"}},"reasons":{"walk":["return_not_entered_site"]}}
+{"id":"o1-js-sibling-member-second-call","expect":{"walk":{"reaches":"NotReached"}},"reasons":{"walk":["return_not_entered_site"]}}
+{"id":"a1-js-rejoin-after-return","expect":{"walk":{"reaches":"Reached"}},"reasons":{"walk":[]}}
+{"id":"a1-js-equal-budget-return-sites","expect":{"walk":{"reaches":"Reached"}},"reasons":{"walk":[]}}
+{"id":"s2-js-competing-return-budget","expect":{"walk":{"reaches":"Reached"}},"reasons":{"walk":[]}}
+{"id":"o1-go-method-callee","expect":{"walk":{"reaches":"Reached"}},"reasons":{"walk":[]}}
+{"id":"s1-js-ascent-two-descents","expect":{"walk":{"reaches":"BoundaryExited"}},"reasons":{"walk":["depth_cap"]}}
+{"id":"s2-js-three-ascents","expect":{"walk":{"reaches":"BoundaryExited"}},"reasons":{"walk":["depth_cap"]}}
+{"id":"o1-js-receiver-of-inner-call-return","expect":{"walk":{"reaches":"BoundaryExited"}},"reasons":{"walk":["depth_cap"]}}
+{"id":"s1-js-self-return","expect":{"walk":{"reaches":"BoundaryExited"}},"reasons":{"walk":["self_return"]}}
+{"id":"s2-py-discard-multiline-return","expect":{"walk":{"reaches":"NotReached"}},"reasons":{"walk":[]}}
+{"id":"s3-js-wrong-return-distal-competitor","expect":{"walk":{"reaches":"NotReached"}},"reasons":{"walk":[]}}
+{"id":"a1-py-packed-result","expect":{"walk":{"reaches":"NotReached"}},"reasons":{"walk":[]}}
+{"id":"pr5c-js-gate-only-sibling","fixture":"pr5c-js-gate-only-sibling","src":{"file":"a.js","line":5,"bytes":[58,61]},"site":{"bytes":[85,106],"slot":null},"sink":{"file":"a.js","line":8,"operand":[146,150],"nodes":[[146,150]]},"expect":{"walk":{"reaches":"NotReached"}},"reasons":{"walk":["return_not_entered_site"]},"note":"The Exact descent is gate-selected with no ledger site. The entered call discards its result. The sibling assignment has an Exact return site and receives only a fixed argument."}

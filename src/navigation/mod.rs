@@ -1,6 +1,7 @@
 pub mod cache;
 pub mod call_edge_cache;
 pub mod call_resolve;
+mod call_stats;
 pub mod code_context;
 mod dfg_edge_endpoint;
 pub mod inventory;
@@ -11,8 +12,10 @@ pub mod onboarding;
 #[cfg(test)]
 mod owner_cache_tests;
 mod partition_site_dump;
+pub mod proto_writes;
 pub mod queries;
 pub mod render;
+pub mod routes;
 pub mod seed;
 pub mod types;
 

@@ -1,5 +1,6 @@
 //! The taint slice entry point.
 
+use crate::algorithms::taint::attribution::{EmissionAttribution, LicenseRoute, Recorder};
 use crate::algorithms::taint::cleansing::{
     apply_cleansers, cleansed_structured_sink_call_ranges, flow_path_cleansed_for_sink,
     node_in_ranges, source_line_cleansed_for_sink, structured_sink_line_cleansed_for_path,
@@ -24,6 +25,10 @@ use crate::algorithms::taint::report::{
 };
 use crate::algorithms::taint::seeds::{detect_framework_sources, synthesize_target_seed_paths};
 use crate::algorithms::taint::sink_match::{structured_sink_outcome, SinkMatchOutcome};
+#[cfg(test)]
+use crate::algorithms::taint::sink_rules::old_visits;
+use crate::algorithms::taint::sink_rules::NameSinks;
+use crate::algorithms::taint::source_scope::admission::RunScope;
 use crate::algorithms::taint::{matches_sink, TaintConfig, TaintSeed};
 use crate::algorithms::taint_sinks;
 use anyhow::Result;
@@ -41,6 +46,41 @@ pub fn slice(
     diff: &DiffInput,
     taint_config: &TaintConfig,
 ) -> Result<SliceResult> {
+    slice_impl(ctx, diff, taint_config, None)
+}
+
+pub(super) fn slice_impl(
+    ctx: &CpgContext,
+    diff: &DiffInput,
+    taint_config: &TaintConfig,
+    trace: Option<&mut super::trace::TaintTrace>,
+) -> Result<SliceResult> {
+    slice_scoped_impl(ctx, diff, taint_config, trace, RunScope::default())
+}
+
+/// The taint run under a source scope (#602 S3a.1s). With `RunScope::default()` every
+/// loaded file may start roots, which is the legacy behavior byte for byte.
+pub(super) fn slice_scoped_impl(
+    ctx: &CpgContext,
+    diff: &DiffInput,
+    taint_config: &TaintConfig,
+    trace: Option<&mut super::trace::TaintTrace>,
+    scope: RunScope<'_>,
+) -> Result<SliceResult> {
+    slice_attributed_impl(ctx, diff, taint_config, trace, scope, None)
+}
+
+/// The scoped run with an optional review-private emission sidecar (#602 S4d1). The sidecar
+/// records decisions the run makes anyway; it never changes a result. `None` records nothing.
+pub(super) fn slice_attributed_impl(
+    ctx: &CpgContext,
+    diff: &DiffInput,
+    taint_config: &TaintConfig,
+    trace: Option<&mut super::trace::TaintTrace>,
+    scope: RunScope<'_>,
+    emission: Option<&mut EmissionAttribution>,
+) -> Result<SliceResult> {
+    let mut rec = Recorder::new(emission);
     let mut result = SliceResult::new(SlicingAlgorithm::Taint);
 
     // Collect taint sources. Line-scoped seeds preserve existing behavior;
@@ -48,6 +88,7 @@ pub fn slice(
     let mut taint_seeds: Vec<TaintSeed> = taint_config
         .sources
         .iter()
+        .filter(|(file, _)| scope.admits_source_file(ctx.files, file))
         .map(|(file, line)| TaintSeed::line(file.clone(), *line))
         .collect();
 
@@ -57,6 +98,9 @@ pub fn slice(
             // of `ctx.files`, so they can never be traced; seeding them only
             // produces an untraceable `taint_source` finding (P1 Change 1).
             if !ctx.files.contains_key(&diff_info.file_path) {
+                continue;
+            }
+            if !scope.admits_source_file(ctx.files, &diff_info.file_path) {
                 continue;
             }
             for &line in &diff_info.diff_lines {
@@ -70,7 +114,11 @@ pub fn slice(
     // (e.g. from `g_hash_table_lookup(settings->data, "usercert")`) flows into
     // a privileged sink (e.g. `BUILD_FROM_FILE`) that runs as root.
     // These are additional sources that extend (not replace) diff-line sources.
-    let ipc_sources: Vec<(String, usize)> = detect_ipc_sources(ctx, diff);
+    // The scope filters the discovered lines before BOTH the seeds and the fallback set.
+    let ipc_sources: Vec<(String, usize)> = detect_ipc_sources(ctx, diff)
+        .into_iter()
+        .filter(|(file, _)| scope.admits_source_file(ctx.files, file))
+        .collect();
     for ipc_src in &ipc_sources {
         taint_seeds.push(TaintSeed::line(ipc_src.0.clone(), ipc_src.1));
     }
@@ -80,8 +128,16 @@ pub fn slice(
     // For each Go file with a detected framework, every call to a framework
     // SourcePattern (`c.Query`, `r.URL.Query`, `mux.Vars`, …) is a taint source.
     // These extend (not replace) diff-line and IPC sources.
+    // `framework_sources` stays the FULL fact list: a context file keeps its source
+    // recognition (suppression sets and range maps below read it), and only the
+    // admitted subset in `framework_seeds` starts roots.
     let framework_sources: Vec<TaintSeed> = detect_framework_sources(ctx);
-    for fw_src in &framework_sources {
+    let framework_seeds: Vec<TaintSeed> = framework_sources
+        .iter()
+        .filter(|seed| scope.admits_source_file(ctx.files, &seed.file))
+        .cloned()
+        .collect();
+    for fw_src in &framework_seeds {
         taint_seeds.push(fw_src.clone());
     }
     taint_seeds.sort();
@@ -117,14 +173,25 @@ pub fn slice(
     let framework_source_access_ranges =
         js_ts_framework_source_access_ranges_by_line(ctx.files, &framework_source_set);
 
-    // Forward propagation from each source (CFG-constrained when available)
+    // Forward propagation from each source (CFG-constrained when available).
+    // An optional crossing ceiling applies the context-entry policy (#602 S3b-R).
+    let policy = scope.crossing();
     let (mut paths, flow_evidence) = if taint_config.return_flow {
-        ctx.cpg
-            .taint_forward_cfg_with_return_flow_labeled(&taint_sources)
+        ctx.taint_forward_cfg_with_return_flow_labeled(&taint_sources, policy)
     } else {
-        ctx.cpg.taint_forward_cfg_labeled(&taint_sources)
+        ctx.taint_forward_cfg_labeled(&taint_sources, policy)
     };
-    synthesize_target_seed_paths(&framework_sources, ctx, &mut paths);
+    if let Some(trace) = trace {
+        let sources = super::trace::CaptureSources {
+            ipc: &ipc_source_set,
+            framework: &framework_seeds,
+            scope,
+        };
+        *trace =
+            super::trace::capture(ctx, diff, taint_config, sources, &mut paths, &flow_evidence);
+    } else {
+        synthesize_target_seed_paths(&framework_seeds, ctx, &mut paths, scope);
+    }
 
     let mut evidence_by_lines: BTreeMap<(String, usize, String, usize), EvidencePath> =
         BTreeMap::new();
@@ -160,6 +227,8 @@ pub fn slice(
     let wrapper_sinks = detect_format_string_wrappers(ctx.files);
 
     // Collect all tainted lines and identify sinks
+    #[cfg(test)]
+    old_visits::replace_fixture_paths(&mut paths);
     let mut all_tainted: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
     let mut sink_lines: BTreeSet<(String, usize)> = BTreeSet::new();
     // For each sink location, the set of source locations that reach it via a FlowPath.
@@ -174,12 +243,8 @@ pub fn slice(
     // Flat built-in sinks are decided by `taint_sinks` (call position and
     // receiver, #622 S1); caller-supplied and wrapper sinks keep name matching.
     let sink_classifier = taint_sinks::SinkClassifier::default();
-    let extra_sinks: Vec<&str> = taint_config
-        .extra_sinks
-        .iter()
-        .map(|s| s.as_str())
-        .chain(wrapper_sinks.iter().map(|s| s.as_str()))
-        .collect();
+    let names = NameSinks::new(&taint_config.extra_sinks, &wrapper_sinks);
+    let extra_sinks: Vec<&str> = names.admission_patterns().collect();
 
     for path in &paths {
         for edge in &path.edges {
@@ -210,7 +275,11 @@ pub fn slice(
                 // the path is cleansed for `p.category`, suppress the structured
                 // finding and flat identifiers inside that structured call. Do
                 // not suppress unrelated flat sinks that share the same line.
+                #[cfg(test)]
+                old_visits::begin_site();
                 let outcome = structured_sink_outcome(parsed, edge.to.line, Some(path));
+                #[cfg(test)]
+                let selected = old_visits::take_selected();
                 let cleansed_structured_ranges =
                     cleansed_structured_sink_call_ranges(parsed, &ctx.cpg, edge.to.line, path);
                 let structured_suppressed_by_cleanser = match outcome {
@@ -272,6 +341,8 @@ pub fn slice(
                         continue;
                     }
                     {
+                        #[cfg(test)]
+                        old_visits::flat(&sink_classifier, &names, &paths, path, edge, parsed, id);
                         let sink = (edge.to.file.clone(), edge.to.line);
                         sink_lines.insert(sink.clone());
                         if let Some(first_edge) = path.edges.first() {
@@ -298,6 +369,8 @@ pub fn slice(
                 if matches!(outcome, SinkMatchOutcome::Match(_))
                     && !structured_suppressed_by_cleanser
                 {
+                    #[cfg(test)]
+                    old_visits::structured(path, edge, &paths, parsed, selected);
                     let sink = (edge.to.file.clone(), edge.to.line);
                     sink_lines.insert(sink.clone());
                     if let Some(first_edge) = path.edges.first() {
@@ -323,8 +396,17 @@ pub fn slice(
     }
 
     for (file, parsed) in ctx.files {
+        // An inline source=sink finding is not an ordinary seed: filtering seeds
+        // alone would still report a context file's own `load(req.body.payload)`.
+        if !scope.admits_source_file(ctx.files, file) {
+            continue;
+        }
         if is_js_ts_language(parsed.language) {
+            #[cfg(test)]
+            old_visits::begin_site();
             for line in js_ts_inline_framework_source_yaml_sink_lines(parsed) {
+                #[cfg(test)]
+                old_visits::yaml(parsed, line);
                 sink_lines.insert((file.clone(), line));
             }
         }
@@ -349,9 +431,15 @@ pub fn slice(
     for (file, line) in &taint_sources {
         if let Some(parsed) = ctx.files.get(file) {
             if parsed.language == Language::Python {
+                #[cfg(test)]
+                old_visits::begin_site();
                 if let Some(pat) = python_sink_with_inline_flask_source(parsed, *line) {
+                    #[cfg(test)]
+                    let selected = old_visits::take_selected();
                     let cleansed = source_line_cleansed_for_sink(parsed, &ctx.cpg, *line, pat);
                     if !cleansed {
+                        #[cfg(test)]
+                        old_visits::flask_inline(parsed, *line, selected);
                         sink_lines.insert((file.clone(), *line));
                     }
                 }
@@ -376,13 +464,19 @@ pub fn slice(
                 // c.File(c.Param("f"))). Pass None to skip per-arg DFG; the
                 // engine falls back to call_path + semantic_check matching.
                 // Preserves today's source==sink behavior.
+                #[cfg(test)]
+                old_visits::begin_site();
                 let sink_pat = match go_sink_outcome(parsed, *line, None) {
                     SinkMatchOutcome::Match(p) => p,
                     SinkMatchOutcome::SemanticallyExcluded | SinkMatchOutcome::NoMatch => continue,
                 };
+                #[cfg(test)]
+                let selected = old_visits::take_selected();
                 // No FlowPath cleansing applies. Fall back to function-body scan.
                 let cleansed = source_line_cleansed_for_sink(parsed, &ctx.cpg, *line, sink_pat);
                 if !cleansed {
+                    #[cfg(test)]
+                    old_visits::go_primary(parsed, *line, selected);
                     sink_lines.insert((file.clone(), *line));
                 }
             } else {
@@ -398,8 +492,14 @@ pub fn slice(
                 // or-not can't move the decision.
                 let mut any_matching_uncleansed = false;
                 for p in &originating {
+                    #[cfg(test)]
+                    old_visits::begin_site();
                     if let SinkMatchOutcome::Match(pat) = go_sink_outcome(parsed, *line, Some(p)) {
+                        #[cfg(test)]
+                        let selected = old_visits::take_selected();
                         if !flow_path_cleansed_for_sink(parsed, &ctx.cpg, p, *line, pat) {
+                            #[cfg(test)]
+                            old_visits::go_per_path(&paths, p, parsed, *line, selected);
                             any_matching_uncleansed = true;
                             break;
                         }
@@ -422,9 +522,15 @@ pub fn slice(
                 // matching sink and miss inline shapes when an unrelated
                 // structured sink earlier on the line shadows them.
                 if !any_matching_uncleansed {
+                    #[cfg(test)]
+                    old_visits::begin_site();
                     if let Some(pat) = find_sink_with_inline_framework_source(parsed, *line) {
+                        #[cfg(test)]
+                        let selected = old_visits::take_selected();
                         let cleansed = source_line_cleansed_for_sink(parsed, &ctx.cpg, *line, pat);
                         if !cleansed {
+                            #[cfg(test)]
+                            old_visits::go_secondary(parsed, *line, selected);
                             any_matching_uncleansed = true;
                         }
                     }
@@ -509,6 +615,7 @@ pub fn slice(
                     .get(&(sf.clone(), *sl, file.clone(), *line))
                     .cloned()
                     .unwrap_or_else(|| EvidencePath::unlabeled_for("taint"));
+                rec.license((sf.as_str(), *sl), &evidence, LicenseRoute::Path);
                 keep_best_evidence(&mut evidence_for_sources, (sf.clone(), *sl), evidence);
             }
         }
@@ -526,10 +633,12 @@ pub fn slice(
                 if let Some((sf, sl)) = source_location {
                     if taint_sources.iter().any(|(f, l)| f == sf && *l == sl) {
                         sources_with_emitted_sinks.insert((sf.to_string(), sl));
+                        let evidence = EvidencePath::unlabeled_for("taint");
+                        rec.license((sf, sl), &evidence, LicenseRoute::Fallback);
                         keep_best_evidence(
                             &mut evidence_for_sources,
                             (sf.to_string(), sl),
-                            EvidencePath::unlabeled_for("taint"),
+                            evidence,
                         );
                     }
                 }
@@ -593,6 +702,7 @@ pub fn slice(
             category: Some("taint_sink".to_string()),
             parse_quality: None,
             diagrams: vec![],
+            rules: Vec::new(),
         };
         finding.diagrams.push(diagram);
         let finding_evidence = source_location
@@ -602,6 +712,8 @@ pub fn slice(
             .or_else(|| sink_to_path_evidence.get(&(file.clone(), *line)))
             .cloned()
             .unwrap_or_else(|| EvidencePath::unlabeled_for("taint"));
+        let at = (file.as_str(), *line);
+        rec.sink(result.findings.len(), "taint_sink", at, source_location);
         result.findings.push(finding);
         result.evidence.push(Some(finding_evidence));
     }
@@ -638,6 +750,7 @@ pub fn slice(
                     .get(&(sf.clone(), *sl, file.clone(), *line))
                     .cloned()
                     .unwrap_or_else(|| EvidencePath::unlabeled_for("taint"));
+                rec.license((sf.as_str(), *sl), &evidence, LicenseRoute::Unquoted);
                 keep_best_evidence(&mut evidence_for_sources, (sf.clone(), *sl), evidence);
             }
 
@@ -646,6 +759,8 @@ pub fn slice(
                 .and_then(|(sf, sl)| evidence_by_lines.get(&(sf.clone(), *sl, file.clone(), *line)))
                 .cloned()
                 .unwrap_or_else(|| EvidencePath::unlabeled_for("taint"));
+            let at = (file.as_str(), *line);
+            rec.sink(result.findings.len(), "unquoted_expansion", at, None);
             result.findings.push(SliceFinding {
                 algorithm: "taint".to_string(),
                 file: file.clone(),
@@ -665,6 +780,7 @@ pub fn slice(
                 category: Some("unquoted_expansion".to_string()),
                 parse_quality: None,
                 diagrams: vec![],
+                rules: Vec::new(),
             });
             result.evidence.push(Some(finding_evidence));
         }
@@ -681,6 +797,7 @@ pub fn slice(
         if !sources_with_emitted_sinks.contains(&(file.clone(), *line)) {
             continue;
         }
+        rec.source(result.findings.len(), (file.as_str(), *line));
         result.findings.push(SliceFinding {
             algorithm: "taint".to_string(),
             file: file.clone(),
@@ -693,6 +810,7 @@ pub fn slice(
             category: Some("taint_source".to_string()),
             parse_quality: None,
             diagrams: vec![],
+            rules: Vec::new(),
         });
         result.evidence.push(Some(
             evidence_for_sources

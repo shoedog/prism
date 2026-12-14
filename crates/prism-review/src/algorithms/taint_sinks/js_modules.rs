@@ -197,7 +197,7 @@ fn in_mods(p: Src<'_>, module: Node<'_>, mods: &[&str]) -> bool {
 }
 
 /// A single-binding, never-written local initialised with an expression.
-fn one_hop<'t>(p: Src<'_>, id: Node<'t>, name: &str) -> Option<Node<'t>> {
+pub(super) fn one_hop<'t>(p: Src<'_>, id: Node<'t>, name: &str) -> Option<Node<'t>> {
     match sole(p, id, name)? {
         Binding::Var { init: Some(i) } => Some(i),
         _ => None,
@@ -205,7 +205,7 @@ fn one_hop<'t>(p: Src<'_>, id: Node<'t>, name: &str) -> Option<Node<'t>> {
 }
 
 /// True when `node` evaluates to a module of `mods` (or, for the fs family, its `promises`).
-fn is_module(p: Src<'_>, node: Node<'_>, mods: &[&str], depth: usize) -> bool {
+pub(super) fn is_module(p: Src<'_>, node: Node<'_>, mods: &[&str], depth: usize) -> bool {
     if depth > MAX_DEPTH {
         return false;
     }

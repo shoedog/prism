@@ -34,6 +34,7 @@ pub enum SkipReason {
     TooLarge { bytes: u64 },
     Unreadable,
     NotUtf8,
+    UnrepresentablePath,
     ParseFailed,
 }
 
@@ -56,7 +57,11 @@ pub struct LoadedRepo {
 
 enum MergeItem {
     Skip(SkippedFile),
-    Candidate { rel: String },
+    /// A skip record outside a source selection, decided by the walk (selected walks only).
+    Unselected(SkippedFile),
+    Candidate {
+        rel: String,
+    },
 }
 
 struct CandidateData {
@@ -71,9 +76,14 @@ struct ParseOutcome {
     hash: String,
 }
 
+mod source_files;
+mod walk;
+pub use source_files::{load_ast_sources, load_source_inventory, SourceInventory};
+use walk::walk;
+
 pub fn load_repo(root: &Path) -> Result<LoadedRepo> {
     let _profile = crate::profile::Phase::serial("load_parse");
-    let (items, candidates, manifest_snapshot) = collect_walk_items(root)?;
+    let (items, candidates, manifest_snapshot) = collect_walk_items(root, None)?;
     // The ambient scan reads only the filesystem. Taking it before the source
     // parse lets the parse reuse the pages its dropped parse trees freed.
     let js_paths_snapshot =
@@ -90,7 +100,7 @@ pub fn load_repo(root: &Path) -> Result<LoadedRepo> {
 
 #[cfg_attr(not(test), allow(dead_code))] // parity twin: used by the in-module loader test
 pub(crate) fn load_repo_serial_reference(root: &Path) -> Result<LoadedRepo> {
-    let (items, candidates, manifest_snapshot) = collect_walk_items(root)?;
+    let (items, candidates, manifest_snapshot) = collect_walk_items(root, None)?;
     let js_paths_snapshot =
         crate::resolution::js_ts::paths_snapshot::JsPathsSnapshot::capture(root);
     let outcomes = parse_candidates_serial(candidates);
@@ -105,6 +115,7 @@ pub(crate) fn load_repo_serial_reference(root: &Path) -> Result<LoadedRepo> {
 
 fn collect_walk_items(
     root: &Path,
+    selection: Option<source_files::Selection<'_>>,
 ) -> Result<(Vec<MergeItem>, Vec<CandidateData>, ManifestSnapshot)> {
     let mut items = Vec::new();
     let mut candidates = Vec::new();
@@ -115,6 +126,7 @@ fn collect_walk_items(
         &mut items,
         &mut candidates,
         &mut manifest_snapshot,
+        selection,
     )
     .with_context(|| format!("failed to read repository root {}", root.display()))?;
     Ok((items, candidates, manifest_snapshot))
@@ -165,7 +177,7 @@ fn merge_walk_items(
 
     for item in items {
         match item {
-            MergeItem::Skip(skip) => skipped.push(skip),
+            MergeItem::Skip(skip) | MergeItem::Unselected(skip) => skipped.push(skip),
             MergeItem::Candidate { rel } => {
                 let outcome = outcomes
                     .next()
@@ -314,73 +326,7 @@ fn scope_graph_build_inputs_from_snapshot(
     js_paths_snapshot: crate::resolution::js_ts::paths_snapshot::JsPathsSnapshot,
 ) -> (ScopeGraphBuildInputs, SourceListing) {
     let mut manifest_hashes = manifest_snapshot.topology_hashes();
-    // Prime every production proof/refusal dependency, including absent paths.
-    if !js_paths_snapshot.configs.is_empty() {
-        let indexed = files.keys().cloned().collect();
-        let mut resolver = crate::resolution::js_ts::paths::Resolver::new(&js_paths_snapshot);
-        let mut pending = BTreeSet::new();
-        for (file, parsed) in files {
-            if !matches!(
-                parsed.language,
-                crate::languages::Language::JavaScript
-                    | crate::languages::Language::TypeScript
-                    | crate::languages::Language::Tsx
-            ) {
-                continue;
-            }
-            for binding in parsed.extract_import_bindings() {
-                if let Some(target) = resolver.resolve(file, &binding.module_path, &indexed) {
-                    pending.insert((
-                        resolver.project(file).expect("resolved caller project"),
-                        target,
-                    ));
-                }
-            }
-        }
-        // Prime only the export closure consulted by admitted alias modules.
-        // Visiting every file repeats expensive extraction for unrelated callers.
-        // Extraction is a pure per-file function, memoized on the parsed
-        // file; each frontier is extracted in parallel and then consulted in
-        // sorted order, which reaches the same closure as a one-at-a-time walk.
-        let mut visited = BTreeSet::new();
-        while !pending.is_empty() {
-            let frontier: Vec<(String, String)> = std::mem::take(&mut pending)
-                .into_iter()
-                .filter(|entry| visited.insert(entry.clone()))
-                .collect();
-            crate::build_pool::per_item(&frontier)
-                .filter_map(|(_, file)| files.get(file))
-                .for_each(|parsed| {
-                    parsed.extract_js_ts_export_facts();
-                });
-            for (project, file) in frontier {
-                let Some(parsed) = files.get(&file) else {
-                    continue;
-                };
-                let exports = parsed.extract_js_ts_export_facts();
-                for module in
-                    exports
-                        .star_reexports
-                        .iter()
-                        .chain(exports.named.values().filter_map(|target| match target {
-                            crate::ast::js_ts::exports::JsExportTarget::ReExport {
-                                module_path,
-                                ..
-                            }
-                            | crate::ast::js_ts::exports::JsExportTarget::ImportForward {
-                                module_path,
-                                ..
-                            } => Some(module_path),
-                            _ => None,
-                        }))
-                {
-                    if let Some(target) = resolver.hop(&project, &file, module, &indexed) {
-                        pending.insert((project.clone(), target));
-                    }
-                }
-            }
-        }
-    }
+    js_priming::prime_js_paths(files, &js_paths_snapshot);
     manifest_hashes.extend(js_paths_snapshot.topology());
     let cfg = parse_rust_crate_config(files, &manifest_snapshot)
         .unwrap_or_else(|| RustCrateConfig::from_convention(files));
@@ -549,10 +495,19 @@ fn has_complete_rust_coverage(
 mod bin_deps_tests;
 mod bin_roots;
 pub(crate) mod c_census;
+pub(crate) mod context_read;
+#[cfg(test)]
+mod context_read_tests;
+pub(crate) mod context_rebase;
+#[cfg(test)]
+mod context_rebase_tests;
 #[path = "repo_loader/freshness.rs"]
 mod freshness_paths;
+mod js_priming;
 #[cfg(test)]
 mod skip_tests;
+#[cfg(test)]
+mod tests_coverage;
 use bin_roots::{collect_binary_library_deps, collect_member_bin_roots};
 pub use freshness_paths::collect_freshness_source_paths;
 
@@ -979,186 +934,6 @@ fn rel(root: &Path, path: &Path) -> String {
         .unwrap_or(path)
         .to_string_lossy()
         .replace('\\', "/")
-}
-
-fn rel_dir(root: &Path, path: &Path) -> String {
-    let mut path = rel(root, path);
-    if !path.ends_with('/') {
-        path.push('/');
-    }
-    path
-}
-
-fn walk(
-    root: &Path,
-    dir: &Path,
-    items: &mut Vec<MergeItem>,
-    candidates: &mut Vec<CandidateData>,
-    manifest_snapshot: &mut ManifestSnapshot,
-) -> Result<()> {
-    let entries = std::fs::read_dir(dir)?;
-
-    for entry in entries {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(_) => {
-                let mut path = rel_dir(root, dir);
-                if path == "/" {
-                    path = ".".into();
-                }
-                items.push(MergeItem::Skip(SkippedFile {
-                    path,
-                    reason: SkipReason::Unreadable,
-                }));
-                continue;
-            }
-        };
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().to_string();
-        let file_type = match entry.file_type() {
-            Ok(file_type) => file_type,
-            Err(_) => {
-                items.push(MergeItem::Skip(SkippedFile {
-                    path: rel(root, &path),
-                    reason: SkipReason::Unreadable,
-                }));
-                continue;
-            }
-        };
-
-        if skip_dir(&name, dir == root) && (file_type.is_dir() || file_type.is_symlink()) {
-            items.push(MergeItem::Skip(SkippedFile {
-                path: rel_dir(root, &path),
-                reason: SkipReason::Ignored,
-            }));
-            continue;
-        }
-
-        if is_manifest_name(&name) {
-            let relp = rel(root, &path);
-            if file_type.is_symlink() {
-                manifest_snapshot.insert_symlink_refused(relp.clone());
-                items.push(MergeItem::Skip(SkippedFile {
-                    path: relp,
-                    reason: SkipReason::Symlink,
-                }));
-                continue;
-            }
-            if file_type.is_file() {
-                match std::fs::read(&path) {
-                    Ok(bytes) => {
-                        manifest_snapshot.insert_regular(relp.clone(), bytes);
-                        items.push(MergeItem::Skip(SkippedFile {
-                            path: relp,
-                            reason: SkipReason::Unsupported,
-                        }));
-                    }
-                    Err(_) => items.push(MergeItem::Skip(SkippedFile {
-                        path: relp,
-                        reason: SkipReason::Unreadable,
-                    })),
-                }
-                continue;
-            }
-        }
-
-        if file_type.is_symlink() {
-            items.push(MergeItem::Skip(SkippedFile {
-                path: rel(root, &path),
-                reason: SkipReason::Symlink,
-            }));
-            continue;
-        }
-
-        if file_type.is_dir() {
-            if name.starts_with('.') {
-                items.push(MergeItem::Skip(SkippedFile {
-                    path: rel_dir(root, &path),
-                    reason: SkipReason::Hidden,
-                }));
-                continue;
-            }
-            if walk(root, &path, items, candidates, manifest_snapshot).is_err() {
-                items.push(MergeItem::Skip(SkippedFile {
-                    path: rel_dir(root, &path),
-                    reason: SkipReason::Unreadable,
-                }));
-            }
-            continue;
-        }
-
-        let relp = rel(root, &path);
-        let meta = match entry.metadata() {
-            Ok(meta) => meta,
-            Err(_) => {
-                items.push(MergeItem::Skip(SkippedFile {
-                    path: relp,
-                    reason: SkipReason::Unreadable,
-                }));
-                continue;
-            }
-        };
-
-        if meta.len() > MAX_FILE_BYTES {
-            items.push(MergeItem::Skip(SkippedFile {
-                path: relp,
-                reason: SkipReason::TooLarge { bytes: meta.len() },
-            }));
-            continue;
-        }
-
-        if Language::from_path(&relp) == Some(Language::Go)
-            && relp.split('/').any(|component| component == "testdata")
-        {
-            items.push(MergeItem::Skip(SkippedFile {
-                path: relp,
-                reason: SkipReason::GoTestdata,
-            }));
-            continue;
-        }
-
-        let bytes = match std::fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(_) => {
-                items.push(MergeItem::Skip(SkippedFile {
-                    path: relp,
-                    reason: SkipReason::Unreadable,
-                }));
-                continue;
-            }
-        };
-
-        let source = match String::from_utf8(bytes) {
-            Ok(source) => source,
-            Err(_) => {
-                items.push(MergeItem::Skip(SkippedFile {
-                    path: relp,
-                    reason: SkipReason::NotUtf8,
-                }));
-                continue;
-            }
-        };
-
-        let language = match Language::from_path(&relp) {
-            Some(language) => language,
-            None => {
-                items.push(MergeItem::Skip(SkippedFile {
-                    path: relp,
-                    reason: SkipReason::Unsupported,
-                }));
-                continue;
-            }
-        };
-
-        items.push(MergeItem::Candidate { rel: relp.clone() });
-        candidates.push(CandidateData {
-            rel: relp,
-            source,
-            language,
-        });
-    }
-
-    Ok(())
 }
 
 #[cfg(test)]

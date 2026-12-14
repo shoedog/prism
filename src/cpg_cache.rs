@@ -338,22 +338,35 @@ mod stream;
 /// - v187: C/C++ owners whose text holds a trigraph, a backslash before a line end, a lone CR (`Off::PhaseDivergence`), or an identifier spelled with a backslash UCN (`Off::UcnIdentifier`) are off for rules U and D (#630 slice 6d-2s gates), so fewer DataFlow pairs drop there; a trigraph look-alike in a string literal also turns an owner off (accepted).
 /// - v188: JS/TS/TSX alias twins only at real writes through the alias (alias-twin lane slice 4c): an occurrence that only declares, initialises or reassigns the alias variable mints no target def and no twin edge, unless the owner's write census is refused, some member or subscript write has a root other than the target, or a write rooted at the target meets a target that is not a single whole-body binding (rule E), so DataFlow edges and labels of JS/TS/TSX owners change.
 /// - v189: C/C++ rules U and D refuse an owner whose macros can change bracket structure (#829): `Off::MacroBrackets` (a spelled or reachable macro whose replacement list does not nest, a listed external block macro or its wrapper), `MacroBodySplit` (a body potential group holds a held comma or forwards a loose macro), `MacroArgSplit`/`MacroArgLoose` (the same hazards inside a potential group of the owner's own text) and `OwnerExposed` (an argument list that starts outside the owner can hold it, or a `paren_open` macro is spelled before it), so DataFlow edges of C/C++ owners that spell such macros are kept; the census digest tag is `c-macro-census-v3` with the closed facts `unbalanced`, `loose_comma`, `arg_split`, `paren_open`.
-/// - v190: C ordinary initializer reads are no longer recorded as assignment lvalue spans (#818 S1a, X-READ): a declarator's value reads leave the def-site set and the declared name gains its binding def, so C DataFlow defs, alias twins and edge labels change.
-/// - v191: #818 S1m certifies pure C macro value reads and includes purity in the census digest.
-/// - v192: C++ declaration value reads leave the def-site set and an initialized attributed name gains its binding (#818 S2). This changes cached C++ DataFlow edges and labels, including forced-C++ headers.
-/// - v193: Java initialized declarators gain missing exact binding spans, changing DataFlow edges (#818 S3a).
-/// - v194: Java initializer values lose fabricated lvalue spans and their DataFlow edges (#818 S3b).
-/// - v195: suppress C/C++ definition origins in syntactically unevaluated contexts (#818 S4a).
-/// - v196: remove C/C++ definition origins in locally proved fixed evaluation operands (#818 S4b).
-/// - v197: retain C/C++ evaluation origins across unresolved bindings and ambiguous type spellings (#818).
-/// - v198: retain C/C++ evaluation origins when physical source or declaration scope invalidates lookup (#818).
-/// - v199: retain C/C++ evaluation origins in an owner whose text holds a trigraph, a backslash before a line end or a lone CR (#818 S4b owner-level phase belt).
-/// - v200: Java update operands of an alias name with a visible local or parameter declaration are binding writes (alias row J-07, #818 S5-A0).
-/// - v201: C, C++ and Java declaration-contained plain updates define their operand (#818 S5).
-/// - v202: C++ builtin declarator recovery adds exact initialized names (#818 S6).
-/// - v203: C++ direct initialization can prove a value across a declaration-free lambda (#818 S6w).
-/// - v204: a proven builtin C++ conditional assignment target no longer defines its condition (#818 S7).
-const CACHE_VERSION: u32 = 204;
+/// - v190..v204 were numbered independently on main and on the #818 X-READ branch; both lists follow.
+/// - main v190: JS/TS/TSX positional argument binding uses the call's full span and the runtime offsets of arguments around spreads, changing cross-function DataFlow edges and dependent return-flow certification.
+/// - main v191: JS/TS/TSX arguments bind to identifier rest Defs using a runtime offset lower bound and an iteration witness for Exact opaque spreads, changing DataFlow edges and dependent return-flow certification.
+/// - main v192: admitted JS/TS/TSX bare-arrow formals receive positional and literal-leaf DataFlow edges, changing dependent return-flow certification.
+/// - main v193: JS/TS/TSX object-pattern formals register Defs for used, admitted locals. Their reads and initializer captures connect at binding-proved endpoints. M1, W1, S and S2 select base reads when an entry projection is unproved.
+/// - main v194: Step 5b JS/TS/TSX built-in callback roles add NameOnly receiver edges and a label counter.
+/// - main v195: JS/TS/TSX literal arguments bind to proved object-pattern Defs and selected plain-formal reads. Step 5b props inventory, refusals and edge counters are serialized.
+/// - main v196: JSX props bind to proved destinations. The statistics record includes JSX site inventory and refusal counts.
+/// - main v197: Persist the whole-graph JS-family argument-follow facts with the proof index (admitted by the lane 9 accept-list).
+/// - main v198: JS-family calls through a parameter resolve as NameOnly `argument_follow` (new `ResolutionKind::ArgumentFollow` and `DropReason::ArgFanout`), changing call edges, DataFlow payload edges and the call statistics.
+/// - main v199: Python element recall (lane 10, I2): `Def(d[k]) -> Use(d)` DataFlow edges labelled `nameonly/cfg_incomplete`, and the per-file `RdFileStats.element_recall` ledger (nine counters) in the persisted statistics.
+/// - main v200..v204: Python call resolution and argument binding (#1070, #1072, #1073), element recall before try/with (#1047), and invoked function-literal reads as value uses (#1074).
+/// - #818 v190: C ordinary initializer reads are no longer recorded as assignment lvalue spans (#818 S1a, X-READ): a declarator's value reads leave the def-site set and the declared name gains its binding def, so C DataFlow defs, alias twins and edge labels change.
+/// - #818 v191: #818 S1m certifies pure C macro value reads and includes purity in the census digest.
+/// - #818 v192: C++ declaration value reads leave the def-site set and an initialized attributed name gains its binding (#818 S2). This changes cached C++ DataFlow edges and labels, including forced-C++ headers.
+/// - #818 v193: Java initialized declarators gain missing exact binding spans, changing DataFlow edges (#818 S3a).
+/// - #818 v194: Java initializer values lose fabricated lvalue spans and their DataFlow edges (#818 S3b).
+/// - #818 v195: suppress C/C++ definition origins in syntactically unevaluated contexts (#818 S4a).
+/// - #818 v196: remove C/C++ definition origins in locally proved fixed evaluation operands (#818 S4b).
+/// - #818 v197: retain C/C++ evaluation origins across unresolved bindings and ambiguous type spellings (#818).
+/// - #818 v198: retain C/C++ evaluation origins when physical source or declaration scope invalidates lookup (#818).
+/// - #818 v199: retain C/C++ evaluation origins in an owner whose text holds a trigraph, a backslash before a line end or a lone CR (#818 S4b owner-level phase belt).
+/// - #818 v200: Java update operands of an alias name with a visible local or parameter declaration are binding writes (alias row J-07, #818 S5-A0).
+/// - #818 v201: C, C++ and Java declaration-contained plain updates define their operand (#818 S5).
+/// - #818 v202: C++ builtin declarator recovery adds exact initialized names (#818 S6).
+/// - #818 v203: C++ direct initialization can prove a value across a declaration-free lambda (#818 S6w).
+/// - #818 v204: a proven builtin C++ conditional assignment target no longer defines its condition (#818 S7).
+/// - v205: merge of main (v190..v204) and the #818 X-READ branch (v190..v204); both change cached DataFlow, so neither side's v204 cache is valid.
+const CACHE_VERSION: u32 = 205;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -886,7 +899,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 204);
+        assert_eq!(super::CACHE_VERSION, 205);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
@@ -1638,6 +1651,11 @@ mod tests {
             load_cache(&hashes, false, dir.path()),
             CacheResult::Miss
         ));
+        force_cache_version(dir.path(), 194);
+        assert!(matches!(
+            load_cache(&hashes, false, dir.path()),
+            CacheResult::Miss
+        ));
     }
 
     #[test]
@@ -1853,4 +1871,4 @@ mod tests {
 }
 
 #[cfg(test)]
-mod dfg_codec_tests;
+pub(crate) mod dfg_codec_tests;

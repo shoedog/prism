@@ -166,7 +166,7 @@ state (not the repo) and returns a refresh summary.
 | `nav_callees` | What does this symbol / location call? (*what X depends on*) | symbol or location |
 | `nav_ego_graph` | The local call/dependency graph around a seed. | symbol or location |
 | `nav_module_deps` | Outbound module dependencies for one file. | `{file}` |
-| `taint_reaches` | Forward taint reachability from a seed. (read-only, returns `Evidence`) | `sources[]`: symbol or location; optional `sinks[]`: symbol or location |
+| `taint_reaches` | Forward taint reachability from a seed (read-only, returns `Evidence`). The default walk cuts certified returns into another call of the callee it entered. Set REAL to `off` or empty in the server or daemon process environment to opt out (see the environment table). | `sources[]`: symbol or location, optional `sinks[]`: symbol or location |
 | `refresh_index` | Re-indexes the repo snapshot for this server session. (local state change, not read-only; returns a refresh summary) | *(none)* |
 
 **Seeding.** Most tools accept either `{kind: "symbol", name: "X"}` (optionally `{file}` to disambiguate)
@@ -245,6 +245,7 @@ while `name_span` and `body_span` point to the inner grammar nodes. `body_span` 
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `PRISM_TAINT_WALK_PROOFS_REAL` | Unset selects `return_flow` | The standalone server or shared daemon process environment decides at the first taint walk. The framed-walk summary and diagnostic counters are printed only when this variable explicitly selects `return_flow`. `off` or an empty string selects the node-keyed walk with all real rules disabled. An unset value yields to compare mode or an active filed `return_flow` rule with one stderr line. |
 | `PRISM_MCP_MALLOC_SPACE_EFFICIENT` | `1` on macOS | On macOS, when `MallocSpaceEfficient` is absent, this variable being unset, empty or `1` re-execs `prism-mcp` with `MallocSpaceEfficient=1` before subcommand dispatch or threads start. `0` opts out; any other value warns once and keeps the default allocator settings. A caller's `MallocSpaceEfficient` always wins, even when empty. No allocator policy change on other operating systems. |
 | `PRISM_MCP_INDEX_IDLE_SECS` | `600` | Tool-idle seconds before unloading; the next tool call reloads the index. `0` keeps it resident. `--index-idle-secs` overrides this value. Ignored in Eager/owner modes. |
 | `PRISM_MCP_MAX_RESULT_CHARS` | `80000` | Wire byte cap per tool result (floor `12000`). |
@@ -262,8 +263,18 @@ change it. If restart fails, one stderr warning is attempted and startup continu
 Serving startup events report `malloc_space_efficient=1`, `0`, `unset` or `other` from the current
 process environment.
 
-The `macos-footprint` CI job guards the idle-unloaded footprint on macOS using this
-checkout and an allocator opt-out control, and runs the macOS allocator tests. Run the
+The `macos-footprint` CI job guards the idle-unloaded footprint on macOS and runs the macOS
+allocator tests. It indexes a **pinned corpus** (this repository at `PINNED_SHA` in
+`crates/prism-mcp/tests/mcp/footprint_guard_test.rs`, exported with `git archive` without `eval/secbench`, fetched from
+`origin` when the commit is not in the checkout), never the live checkout: with the live
+checkout the control arm's retained memory depended on unrelated repository content (the same
+server build gave 2,002 MiB on one tree and 63 MiB on another), so the guard failed on PRs that
+changed no product code (#951, #958). The guard prints prime, guarded and control (allocator opt-out) LOADED/UNLOADED; the
+thresholds are loaded >= 512 MiB, guarded UNLOADED <= 128 MiB (the product claim) and control
+UNLOADED >= 256 MiB. The test file's header records the baseline numbers. A PR that moves the
+guarded number beyond run-to-run spread or flips the control says so in its description and
+either re-pins the baseline (better behaviour, with the reason) or fixes the regression; a control that stops retaining on the pinned corpus needs a new measured pin or control with owner sign-off, never a lower threshold; changing
+`PINNED_SHA` re-pins every number in the same PR. Run the
 footprint guard locally with `cargo test --release -p prism-mcp --test mcp footprint_guard -- --ignored --nocapture --test-threads=1`;
 ordinary test runs ignore this measurement.
 

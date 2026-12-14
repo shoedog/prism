@@ -52,5 +52,7 @@ pub(crate) mod schema;
 mod semantic_tests;
 #[path = "js_write_census/tables.rs"]
 pub(crate) mod tables;
+#[path = "js_write_census/unique_def.rs"]
+pub(crate) mod unique_def;
 #[path = "js_write_census/walk.rs"]
 pub(crate) mod walk;

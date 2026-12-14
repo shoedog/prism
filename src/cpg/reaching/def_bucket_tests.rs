@@ -51,7 +51,6 @@ fn matching_examines_only_bucket_members() {
 }
 
 use std::cell::{Cell, RefCell};
-use std::path::Path;
 
 #[derive(Default, Debug, PartialEq, Eq)]
 struct Observation {
@@ -163,15 +162,13 @@ fn compare(path: &str, source: &str) -> (usize, BTreeSet<FlowDoubt>) {
 
 #[test]
 fn differential_all_fixtures() {
-    let mut files = Vec::new();
-    for root in ["tests/fixtures", "eval/fixtures"] {
-        work_tests::fixture_files(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join(root),
-            &mut files,
-        );
-    }
-    files.sort();
+    let files = work_tests::repository_fixture_files();
     assert!(files.len() >= 100);
+    crate::fixture_corpus::assert_visited_within(
+        "differential_all_fixtures (def_bucket_tests)",
+        files.len(),
+        work_tests::FIXTURE_SWEEP_BOUND,
+    );
     let mut owners = 0;
     let mut doubts = BTreeSet::new();
     for file in &files {
@@ -240,6 +237,7 @@ pub(super) fn site(
         line,
         start_byte,
         alias_derived,
+        s1_entry: false,
     }
 }
 fn query(path: AccessPath, line: usize, start_byte: usize) -> FlowEdge {
@@ -451,4 +449,31 @@ fn differential_census_matrix() {
         with_census > 40,
         "census fixtures reach a Killed label: {with_census}"
     );
+}
+
+#[test]
+fn s1_entry_precedes_even_a_write_on_the_synthetic_signature_node() {
+    let source = "function f({a}, b = (a = 1)) {\n  observe(0);\n  return a;\n}\n";
+    let parsed =
+        ParsedFile::parse("s1.js", source, crate::languages::Language::JavaScript).unwrap();
+    let owner = parsed.all_functions()[0];
+    let path = AccessPath::simple("a");
+    let write = site(1, path.clone(), 1, source.find("a = 1").unwrap(), false);
+    for s1_entry in [false, true] {
+        let entry = DefSite {
+            s1_entry,
+            ..site(0, path.clone(), 1, source.find("{a}").unwrap() + 1, false)
+        };
+        let _mode = Mode::begin(false);
+        let outcome = reaching_definitions(&parsed, &owner, &[entry, write.clone()], &[]);
+        assert!(matches!(outcome, RdOutcome::Available(_)));
+        let observation = Mode::take();
+        let [(bound, flat)] = observation.sets.as_slice() else {
+            panic!("expected one reaching-definition pass");
+        };
+        // The binding-aware set may retain both facts when the signature
+        // declaration identity is unresolved. The flat set pins the order.
+        assert!(flat[2].contains(1));
+        assert_eq!(flat[2].contains(0), !s1_entry, "bound: {bound:?}");
+    }
 }

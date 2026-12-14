@@ -12,14 +12,35 @@ impl ParsedFile {
     /// M2 (SPEC §3.1 W rows, §3.8 (3)): some write's target resolves to `scope`'s binding of
     /// `name` (or passes a `with`, or sits at an unproven position). The file's write targets
     /// are indexed once and each `(scope, name)` answer is memoized (C-19).
-    pub(super) fn js_ts_scoped_written<'a>(
+    pub(crate) fn js_ts_scoped_written<'a>(
         &'a self,
         scope: Node<'a>,
         name: &str,
         cache: &mut JsBindingCache<'a>,
     ) -> bool {
+        self.js_ts_scoped_written_within(scope, None, name, cache)
+    }
+
+    /// Entry defaults run before the holder body. Use the raw formal-list ID
+    /// for this narrower memo entry instead of the canonical holder ID.
+    pub(crate) fn js_ts_formal_written<'a>(
+        &'a self,
+        formals: Node<'a>,
+        name: &str,
+        cache: &mut JsBindingCache<'a>,
+    ) -> bool {
+        self.js_ts_scoped_written_within(formals, Some(formals), name, cache)
+    }
+
+    fn js_ts_scoped_written_within<'a>(
+        &'a self,
+        scope: Node<'a>,
+        formals: Option<Node<'a>>,
+        name: &str,
+        cache: &mut JsBindingCache<'a>,
+    ) -> bool {
         let canon = canonical_write_scope(scope);
-        let key = (canon.id(), name.to_string());
+        let key = (formals.unwrap_or(canon).id(), name.to_string());
         if let Some(w) = cache.written.get(&key) {
             return *w;
         }
@@ -31,6 +52,7 @@ impl ParsedFile {
             .unwrap_or_default();
         let written = targets
             .into_iter()
+            .filter(|t| formals.is_none_or(|list| list.byte_range().contains(&t.start_byte())))
             .any(|t| match self.js_ts_binding_walk(t, name, cache) {
                 Walk::Found(s, _) => {
                     canonical_write_scope(s).id() == canon.id() || s.kind() == "with_statement"
@@ -66,7 +88,7 @@ impl ParsedFile {
             }
             for t in targets {
                 let mut names = BTreeSet::new();
-                self.collect_js_ts_binding_pattern_names(t, &mut names);
+                self.collect_js_ts_write_names(t, &mut names);
                 for w in names {
                     out.entry(w).or_default().push(t);
                 }

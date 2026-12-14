@@ -3,7 +3,7 @@ use super::*;
 use std::sync::OnceLock;
 
 type Owner = (String, String, usize);
-type UseSpan = (usize, usize, NodeIndex, OnceLock<bool>);
+type UseSpan = (usize, usize, NodeIndex, OnceLock<bool>, OnceLock<bool>);
 
 #[derive(Default)]
 struct OwnerUses {
@@ -47,7 +47,13 @@ impl UseIndex {
                 } else {
                     &mut owner.reversed
                 };
-                spans.push((*start_byte, *end_byte, idx, OnceLock::new()));
+                spans.push((
+                    *start_byte,
+                    *end_byte,
+                    idx,
+                    OnceLock::new(),
+                    OnceLock::new(),
+                ));
             }
         }
         for owner in owners.values_mut() {
@@ -63,6 +69,29 @@ impl UseIndex {
         end: usize,
         parsed: &ParsedFile,
     ) -> Vec<NodeIndex> {
+        self.select(owner, start, end, parsed, false)
+    }
+
+    /// The reads a return-flow certificate must hold over (C3): `within` plus the reads
+    /// inside an invoked function literal or index callee. Never a graph-input selection.
+    pub(super) fn within_certificate(
+        &self,
+        owner: &FunctionId,
+        start: usize,
+        end: usize,
+        parsed: &ParsedFile,
+    ) -> Vec<NodeIndex> {
+        self.select(owner, start, end, parsed, true)
+    }
+
+    fn select(
+        &self,
+        owner: &FunctionId,
+        start: usize,
+        end: usize,
+        parsed: &ParsedFile,
+        certificate: bool,
+    ) -> Vec<NodeIndex> {
         let Some(owner) = self
             .0
             .get(&(owner.file.clone(), owner.name.clone(), owner.start_line))
@@ -74,7 +103,8 @@ impl UseIndex {
             .iter()
             .take_while(|span| span.0 <= end)
             .chain(&owner.reversed)
-            .filter_map(|(use_start, use_end, idx, semantic)| {
+            .filter_map(|(use_start, use_end, idx, plain, certified)| {
+                let semantic = if certificate { certified } else { plain };
                 #[cfg(test)]
                 tests::record_work(1);
                 // Keep the original comparisons, including zero-width spans.
@@ -83,7 +113,11 @@ impl UseIndex {
                     && *semantic.get_or_init(|| {
                         #[cfg(test)]
                         tests::record_semantic();
-                        parsed.is_semantic_value_use(*use_start, *use_end)
+                        if certificate {
+                            parsed.is_certificate_value_use(*use_start, *use_end)
+                        } else {
+                            parsed.is_semantic_value_use(*use_start, *use_end)
+                        }
                     }))
                 .then_some(*idx)
             })
