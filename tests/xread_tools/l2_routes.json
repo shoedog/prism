@@ -51,7 +51,8 @@
     "S4a",
     "S4b",
     "S5",
-    "S6"
+    "S6",
+    "S7"
   ],
   "issues": {
     "I-C-1": "fixed",
@@ -190,7 +191,7 @@
     "S132B": "fixed",
     "S133": "fixed",
     "S134": "fixed",
-    "S135": "main",
+    "S135": "fixed",
     "S135B": "main",
     "S135C": "main",
     "S136": "fixed",

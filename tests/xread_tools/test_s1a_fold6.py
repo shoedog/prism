@@ -44,8 +44,9 @@ def test_routes_only_three_new_effects():
     assert all(route['rows'][rid] == 'fixed' for rid in PAIRS)
     # S1a's 62/18/3/11, plus S2's admission (60 rows, 7 spans, 3 issues, 9 anchors)
     # S3a's (16 rows, 2 anchors), S3b's (35 rows, 15 spans, 3 issues, 8 anchors)
-    # S4a's (6 rows, 8 spans), S4b's (8 rows, 3 spans) and S5's (6 rows: S025, T017, T048, T064, T091, W038).
-    assert [list(route[k].values()).count('fixed') for k in ('rows', 'spans', 'issues', 'anchors')] == [193, 51, 9, 30]
+    # S4a's (6 rows, 8 spans), S4b's (8 rows, 3 spans), S5's (6 rows: S025, T017, T048, T064, T091, W038)
+    # and S7's (1 row: S135).
+    assert [list(route[k].values()).count('fixed') for k in ('rows', 'spans', 'issues', 'anchors')] == [194, 51, 9, 30]
     assert PAIRS.keys().isdisjoint(route['anchors'])
     assert len(l2_routing.load_lock('slice_allocation.json')['allocations']) == 249
 
