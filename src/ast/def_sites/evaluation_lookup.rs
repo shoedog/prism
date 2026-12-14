@@ -498,8 +498,64 @@ pub(in crate::ast::def_sites) fn visible_value<'t>(
     valid.then_some(decl).ok_or(reason)
 }
 
+// A returned function's prototype can name an unrelated parameter. Only
+// accept the defining function's direct, name-bearing parameter list.
+fn defining_parameter(decl: Node<'_>, at: Node<'_>) -> bool {
+    let Some(d) = std::iter::successors(at.parent(), |n| n.parent())
+        .find(|n| n.kind() == "function_definition")
+        .and_then(|f| f.child_by_field_name("declarator"))
+    else {
+        return false;
+    };
+    d.kind() == "function_declarator"
+        && d.child_by_field_name("parameters") == decl.parent()
+        && d.child_by_field_name("declarator").is_some_and(|name| {
+            matches!(
+                name.kind(),
+                "identifier" | "field_identifier" | "qualified_identifier"
+            )
+        })
+}
+
+// S7 needs the declared type and the full declaration inside the certified
+// interval. Keep S4b's block reach even for an empty lambda header.
+pub(in crate::ast::def_sites) fn scalar_binder<'t>(
+    request: &Request<'_, '_>,
+    at: Node<'t>,
+    name: &str,
+) -> Result<Node<'t>, &'static str> {
+    let (ty, spine) = search(request, at, name, false, Reach::Block)?;
+    let reason = "binder-type";
+    let decl = ty.parent().ok_or(reason)?;
+    let first = decl.child_by_field_name("declarator").ok_or(reason)?;
+    let valid = (decl.kind() == "declaration"
+        || decl.kind() == "parameter_declaration" && defining_parameter(decl, at))
+        && !decl.has_error()
+        && ty.end_byte() <= first.start_byte()
+        && value_declarator_start(request, first)
+        && decl
+            .children(&mut decl.walk())
+            .take_while(|child| *child != first)
+            .all(|child| value_specifier(request, child))
+        && primitive(request, ty)
+        && std::iter::successors(Some(spine), |d| cpp::declarator_child(*d))
+            .filter(|d| d.kind() == "pointer_declarator")
+            .all(|d| {
+                d.named_children(&mut d.walk()).all(|child| {
+                    Some(child) == d.child_by_field_name("declarator")
+                        || child.kind() == "comment"
+                        || child.kind() == "type_qualifier" && value_specifier(request, child)
+                })
+            })
+        && matches!(
+            declared(spine, Type::Scalar, name, request),
+            Some(Type::Scalar | Type::Pointer(_))
+        );
+    valid.then_some(decl).ok_or(reason)
+}
+
 // Evaluation callers can only request the original block-bounded lookup.
-pub(super) fn visible<'t>(
+pub(in crate::ast::def_sites::evaluation) fn visible<'t>(
     r: &Request<'_, '_>,
     at: Node<'t>,
     name: &str,

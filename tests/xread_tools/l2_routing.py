@@ -20,6 +20,8 @@ def validate_routing(route, completed):
     owners = load_lock('l2_allocation.json')
     if 'DEFERRED-818-REF' in completed: raise ValueError('decision 20 deferred positions cannot be admitted as a slice')
     if route['completed'] != completed: raise ValueError('routing/completed-slice mismatch')
+    if 'S7' in completed and route['rows'].get('S135') != 'fixed':
+        raise ValueError('S7 requires fixed S135')
     for key, filename in [('rows', 'rows.jsonl'), ('spans', 'span_rows.jsonl'), ('issues', 'anchors_issue.jsonl')]:
         rows = list(map(json.loads, (data / filename).read_text().splitlines()))
         if key == 'rows':

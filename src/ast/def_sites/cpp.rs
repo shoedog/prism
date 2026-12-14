@@ -373,6 +373,10 @@ fn in_macro_typed_initializer(request: &Request<'_, '_>, leaf: Node<'_>) -> bool
     })
 }
 
+pub(super) fn protected_initializer(request: &Request<'_, '_>, node: Node<'_>) -> bool {
+    in_reference_initializer(node) || in_macro_typed_initializer(request, node)
+}
+
 fn carrier(mut n: Node<'_>) -> Option<Node<'_>> {
     loop {
         match n.kind() {
@@ -393,7 +397,7 @@ fn classify<'a>(
     if !contains(request.owner, span.start_byte, span.end_byte) {
         return Action::Unresolved;
     }
-    if in_reference_initializer(leaf) || in_macro_typed_initializer(request, leaf) {
+    if protected_initializer(request, leaf) {
         return Action::Keep;
     }
     if inherited {

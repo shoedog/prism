@@ -1,0 +1,34 @@
+tests/xread_tools/test_s0c.py::test_driver_ignores_large_unselected_tree
+tests/xread_tools/test_s0c.py::test_driver_keeps_zero_span_owner_and_forced_census[False]
+tests/xread_tools/test_s0c.py::test_driver_keeps_zero_span_owner_and_forced_census[True]
+tests/xread_tools/test_s0c_fold1.py::test_driver_python_hashes_all_lanes_and_unicode
+tests/xread_tools/test_s0c_fold1.py::test_driver_refuses_changed_external_include
+tests/xread_tools/test_s0c_review.py::test_production_census_control_uses_full_load
+tests/xread_tools/test_s0c_review.py::test_production_loader_parity_all_skip_classes
+tests/xread_tools/test_s0c_review.py::test_selected_not_utf8_is_a_skip_not_abort
+tests/xread_tools/test_s0f_fold5.py::test_complete_static_l2_owner_sweep
+tests/xread_tools/test_s0f_fold5.py::test_static_java_owner_forms[class T { int f(){return 1;} int f(int x){return x;} }-names2]
+tests/xread_tools/test_s0f_fold5.py::test_static_java_owner_forms[class T { static { int x=1; } { int y=2; } T(){} }-names0]
+tests/xread_tools/test_s0f_fold5.py::test_static_java_owner_forms[class T { void f(){ Runnable r=()->{}; Object o=new Object(){ void g(){} }; } }-names1]
+tests/xread_tools/test_s0f_fold6.py::test_complete_span_capture_sweep
+tests/xread_tools/test_s0f_fold6.py::test_nested_capture_classes[c-int f(){\n int g(){int x=1;return x;}\n return g();}-nested-function-False]
+tests/xread_tools/test_s0f_fold6.py::test_nested_capture_classes[cpp-int f(){\n struct L {\n int m(){return 1;}\n } l;return 0;}-local-class-True]
+tests/xread_tools/test_s0f_fold6.py::test_nested_capture_classes[cpp-int f(){auto l=[](){int x=1;return x;};return l();}-lambda-False]
+tests/xread_tools/test_s0f_fold6.py::test_nested_capture_classes[cpp-struct T {T() try {int z=1;} catch(...) {}};-function-try-block-False]
+tests/xread_tools/test_s0f_fold6.py::test_nested_capture_classes[cpp-struct T {int x; T(int y):x(y){int z=y;}};-member-initializer-list-False]
+tests/xread_tools/test_s0f_fold6.py::test_nested_capture_classes[java-class T {int f(){Object o=new Object(){int m(){return 1;}};return 0;}}-anonymous-class-False]
+tests/xread_tools/test_s0f_fold6.py::test_nested_capture_classes[java-class T {int f(){\n Object o=new Object(){\n int m(){return 1;}\n };return 0;}}-anonymous-class-True]
+tests/xread_tools/test_s0f_fold6.py::test_nested_capture_classes[java-class T {int f(){\n class L {int m(){return 1;}}\n return 0;}}-local-class-False]
+tests/xread_tools/test_s0f_fold6.py::test_nested_capture_classes[java-class T {void f(){Runnable r=()->{int x=1;};}}-lambda-False]
+tests/xread_tools/test_s0f_scale.py::test_controller_redis_compact_projection
+tests/xread_tools/test_s0f_scale.py::test_controller_redis_streaming
+tests/xread_tools/test_s1a_fold4.py::test_historical_refresh_and_ledger
+tests/xread_tools/test_s1a_fold4.py::test_profiler_one_lane_no_gate_outputs[previous]
+tests/xread_tools/test_s1a_fold4d.py::test_historical_compare_bytes
+tests/xread_tools/test_s1a_fold4e.py::test_frame_indexes_match_pre4e[False]
+tests/xread_tools/test_s1a_fold4e.py::test_frame_indexes_match_pre4e[True]
+tests/xread_tools/test_s4b_fold_gates.py::test_l2_w032_immediate_base_fault
+tests/xread_tools/test_s4b_round2.py::test_s4b_r2_l2_foreign_filenames
+tests/xread_tools/test_s4b_round2.py::test_s4b_r2_witness_fault[bundle-identity]
+tests/xread_tools/test_s4b_round2.py::test_s4b_r2_witness_fault[owner-red]
+tests/xread_tools/test_s4b_round2.py::test_s4b_r2_witness_fault[present-empty]

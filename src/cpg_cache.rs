@@ -352,7 +352,8 @@ mod stream;
 /// - v201: C, C++ and Java declaration-contained plain updates define their operand (#818 S5).
 /// - v202: C++ builtin declarator recovery adds exact initialized names (#818 S6).
 /// - v203: C++ direct initialization can prove a value across a declaration-free lambda (#818 S6w).
-const CACHE_VERSION: u32 = 203;
+/// - v204: a proven builtin C++ conditional assignment target no longer defines its condition (#818 S7).
+const CACHE_VERSION: u32 = 204;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -885,7 +886,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 203);
+        assert_eq!(super::CACHE_VERSION, 204);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

@@ -1,13 +1,16 @@
 """Survey memory topology guards (static only) and unchanged Python wire compatibility."""
 import copy
 import json
+import os
 from pathlib import Path
 import pytest
 from arm_transport import build, validate
 from stream_json import events
 from test_arm_transport import fixture
 
-ARM = Path(__file__).resolve().parents[3] / 'prism-818-refarm/src/data_flow/build/xread_survey.rs'
+# S7 can run from a detached fold directory without the usual sibling checkout.
+ARM = Path(os.environ.get('XREAD_S0F_REFARM', Path(__file__).resolve().parents[3] / 'prism-818-refarm'))
+ARM = ARM / 'src/data_flow/build/xread_survey.rs'
 
 
 @pytest.mark.parametrize('forbidden', [

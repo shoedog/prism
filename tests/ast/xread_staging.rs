@@ -67,6 +67,63 @@ fn xread_positions_staged() {
     run(false);
 }
 
+// Decisions 20 and 39. Keep main's def in both owners until the C++
+// reference-twin follow-up can kill the aliased value in reaching definitions.
+const DECISION_20_V1: [&str; 4] = [
+    "cpp/s01_expressions@1145",
+    "cpp/t08_scope@103-104",
+    "cpp/w20_reference_binding@62",
+    "cpp/w21_pointer_reference@61",
+];
+
+fn valid_allowance(ids: &[&str], allocation: &Value) -> bool {
+    let deferred: BTreeSet<_> = allocation["allocations"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(_, v)| *v == "DEFERRED-818-REF")
+        .map(|(id, _)| id.as_str())
+        .collect();
+    ids.len() == 4
+        && deferred.len() == 4
+        && ids.iter().copied().collect::<BTreeSet<_>>() == deferred
+}
+
+#[test]
+fn decision_20_v1_rejects_extension_and_owner_drift() {
+    let allocation = lock("slice_allocation.json");
+    let mut ids = DECISION_20_V1.to_vec();
+    assert!(valid_allowance(&ids, &allocation));
+    ids.push("cpp/s02_scope@206");
+    assert!(!valid_allowance(&ids, &allocation));
+    let base = lock("positions_baseline.json");
+    for id in DECISION_20_V1 {
+        let row = positions().into_iter().find(|r| r["id"] == id).unwrap();
+        let sel = &base["rows"][id];
+        let old = &base["files"][s(&row["fixture"])]["observations"];
+        assert!(observation::pin_matches(old, old, &row, sel));
+        let mut checked = 0;
+        for (owner, indices) in sel["indices"].as_object().unwrap() {
+            if let Some(index) = indices[0].as_u64() {
+                let mut changed = old.clone();
+                changed[owner]["spans"]
+                    .as_array_mut()
+                    .unwrap()
+                    .remove(index as usize);
+                assert!(!observation::pin_matches(&changed, old, &row, sel));
+                let mut gained = old.clone();
+                gained[owner]["spans"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(old[owner]["spans"][index as usize].clone());
+                assert!(!observation::pin_matches(&gained, old, &row, sel));
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 2, "{id}");
+    }
+}
+
 /// Final closure is also mandatory in normal test runs once every slice is delivered.
 #[test]
 fn xread_positions_s0b_final_closure_when_complete() {
@@ -86,7 +143,6 @@ fn xread_positions_s0b_final_closure_when_complete() {
         .filter(|slice| *slice != "DEFERRED-818-REF")
         .collect();
     if completed == all {
-        // Test all 249 when the delivery slices finish. The four deferred REDs still gate closure.
         run(true);
     }
 }
@@ -95,6 +151,9 @@ pub(super) fn run(final_mode: bool) {
     let base = lock("positions_baseline.json");
     let manifest = lock("completed_slices.json");
     let allocation = lock("slice_allocation.json");
+    if final_mode {
+        assert!(valid_allowance(&DECISION_20_V1, &allocation));
+    }
     // Require the candidate rows while its native admission receipts are pending.
     let mut completed = manifest["completed"].as_array().unwrap().clone();
     if let Some(required) = manifest.get("required_before_admission") {
@@ -138,7 +197,8 @@ pub(super) fn run(final_mode: bool) {
             assert_eq!(sel["verdict"], verdict, "{} historical derivation", r["id"]);
             let future =
                 !final_mode && !completed.contains(&allocation["allocations"][s(&r["id"])]);
-            if verdict == "PIN" || verdict == "RED" && future {
+            let deferred = final_mode && DECISION_20_V1.contains(&s(&r["id"]));
+            if verdict == "PIN" || verdict == "RED" && (future || deferred) {
                 if !observation::pin_matches(actual, old, r, sel) {
                     failures.push(r["id"].to_string());
                 }

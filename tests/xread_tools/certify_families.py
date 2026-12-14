@@ -189,6 +189,10 @@ def eligibility(row, receipt, mapped):
 def validate_rows(rows, lanes, full, escalation_of, recorded=None):
     files = {(l['lane'], f['path']): (l['grammar'], f['sha256'], f['language'], digest(f['config']))
              for l in lanes for f in l['files']}
+    # Decision 29. The sole S7 token is already labellable by the frozen
+    # fixture oracle. Never let a corpus member borrow its certificate.
+    conditional = {(l['lane'], f['path']) for l in lanes for f in l['files']
+                   if l['lane'] == f.get('frozen_l1_fixture') == 'cpp/s02_scope'}
     ids = set()
     removals = set()
     for r in rows:
@@ -214,6 +218,11 @@ def validate_rows(rows, lanes, full, escalation_of, recorded=None):
         span=r['before'] or r['after']; owner=k['owner']
         # Unchanged JS/TS inferred-name bindings can precede their callable.
         if r['before']!=r['after'] and (not owner[1]<=span['start']<span['end']<=owner[2] or span['duplicate']<0): raise ValueError('wrong owner geometry')
+        if r['family'] == 'builtin-conditional' and (
+                (k['lane'],k['path']) not in conditional or k['language'] != 'Cpp'
+                or r['before'] != dict(start=206,end=207,line=10,path='o',duplicate=0)
+                or r['after'] is not None):
+            raise ValueError('builtin-conditional requires the assigned S7 fixture removal')
         if r['before'] and not r['after']: removals.add(r['family'])
     if recorded is not None and len(ids) != len(recorded): raise ValueError('extra recorded eligibility')
     if full:

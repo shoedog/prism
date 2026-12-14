@@ -8,7 +8,7 @@ mod boundaries;
 
 #[path = "evaluation_types.rs"]
 mod types;
-pub(super) use types::visible_value;
+pub(super) use types::{guards::owner_phase_clean, scalar_binder, visible_value};
 
 #[cfg(test)]
 #[path = "evaluation_tests.rs"]
