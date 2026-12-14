@@ -18,11 +18,11 @@ pub fn xread_load_selection(root: &Path, paths: &[String]) -> Result<LoadedRepo>
                 Err(_) => { refusal = Some((self::rel(root, &path), SkipReason::Unreadable)); break; }
             };
             let reason = if skip_dir(&name, parent_is_root) && (meta.is_dir() || meta.file_type().is_symlink()) {
-                Some((rel_dir(root, &path), SkipReason::Ignored))
+                Some((xread_rel_dir(root, &path), SkipReason::Ignored))
             } else if meta.file_type().is_symlink() {
                 Some((self::rel(root, &path), SkipReason::Symlink))
             } else if meta.is_dir() && name.starts_with('.') {
-                Some((rel_dir(root, &path), SkipReason::Hidden))
+                Some((xread_rel_dir(root, &path), SkipReason::Hidden))
             } else if path == root.join(rel) {
                 let reason = if is_manifest_name(&name) { Some(if std::fs::read(&path).is_ok() { SkipReason::Unsupported } else { SkipReason::Unreadable }) }
                     else if meta.len() > MAX_FILE_BYTES { Some(SkipReason::TooLarge { bytes: meta.len() }) }
@@ -64,7 +64,7 @@ pub fn xread_load_family_scope(root: &Path, family: &[Language], only_family: bo
 // None = full; Some([]) = family; Some(paths) = family + exactly those foreign files.
 pub fn xread_load_mixed_scope(root: &Path, family: &[Language], foreign: Option<&[String]>)
     -> Result<(LoadedRepo, Vec<(String, String, Language)>)> {
-    let (mut items, mut candidates, snapshot) = collect_walk_items(root)?;
+    let (mut items, mut candidates, snapshot) = collect_walk_items(root, None)?;
     let mut inventory = BTreeMap::new();
     for c in candidates.iter().filter(|c| family.contains(&c.language)) {
         inventory.insert(c.rel.clone(), (format!("{:x}", Sha256::digest(c.source.as_bytes())), c.language));
@@ -129,4 +129,14 @@ pub fn xread_forced_repo(root: &Path, files: BTreeMap<String, ParsedFile>) -> Lo
     }).collect();
     LoadedRepo { root: root.to_path_buf(), files, file_hashes, manifest_hashes: inputs.manifest_hashes.clone(),
         manifest_snapshot, scope_graph_inputs: Some(inputs), skipped: vec![], type_db: None }
+}
+
+// main moved `rel_dir` into the private `walk` module (repo_loader/walk.rs); this overlay keeps its
+// own copy, byte-identical in behaviour, so it compiles against the integrated loader.
+fn xread_rel_dir(root: &Path, path: &Path) -> String {
+    let mut path = self::rel(root, path);
+    if !path.ends_with('/') {
+        path.push('/');
+    }
+    path
 }
