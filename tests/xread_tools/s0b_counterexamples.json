@@ -1,0 +1,2123 @@
+{
+  "identity": [
+    {
+      "label": "unchanged",
+      "actual": {
+        "root": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "f": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "empty": {
+          "range": [
+            40,
+            50
+          ],
+          "spans": []
+        }
+      },
+      "baseline": {
+        "root": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "f": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "empty": {
+          "range": [
+            40,
+            50
+          ],
+          "spans": []
+        }
+      },
+      "row": {
+        "start": 10,
+        "end": 11,
+        "text": "x"
+      },
+      "selector": {
+        "region": [
+          10,
+          11
+        ],
+        "expanded": false,
+        "overlap": false,
+        "indices": {
+          "root": [
+            0,
+            1
+          ],
+          "f": [
+            0,
+            1
+          ],
+          "empty": []
+        }
+      },
+      "expect": true
+    },
+    {
+      "label": "path",
+      "actual": {
+        "root": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "f": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "other",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "other",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "empty": {
+          "range": [
+            40,
+            50
+          ],
+          "spans": []
+        }
+      },
+      "baseline": {
+        "root": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "f": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "empty": {
+          "range": [
+            40,
+            50
+          ],
+          "spans": []
+        }
+      },
+      "row": {
+        "start": 10,
+        "end": 11,
+        "text": "x"
+      },
+      "selector": {
+        "region": [
+          10,
+          11
+        ],
+        "expanded": false,
+        "overlap": false,
+        "indices": {
+          "root": [
+            0,
+            1
+          ],
+          "f": [
+            0,
+            1
+          ],
+          "empty": []
+        }
+      },
+      "expect": false
+    },
+    {
+      "label": "range",
+      "actual": {
+        "root": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "f": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              9,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              9,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "empty": {
+          "range": [
+            40,
+            50
+          ],
+          "spans": []
+        }
+      },
+      "baseline": {
+        "root": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "f": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "empty": {
+          "range": [
+            40,
+            50
+          ],
+          "spans": []
+        }
+      },
+      "row": {
+        "start": 10,
+        "end": 11,
+        "text": "x"
+      },
+      "selector": {
+        "region": [
+          10,
+          11
+        ],
+        "expanded": false,
+        "overlap": false,
+        "indices": {
+          "root": [
+            0,
+            1
+          ],
+          "f": [
+            0,
+            1
+          ],
+          "empty": []
+        }
+      },
+      "expect": false
+    },
+    {
+      "label": "owner",
+      "actual": {
+        "root": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "empty": {
+          "range": [
+            40,
+            50
+          ],
+          "spans": []
+        },
+        "wrong": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        }
+      },
+      "baseline": {
+        "root": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "f": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "empty": {
+          "range": [
+            40,
+            50
+          ],
+          "spans": []
+        }
+      },
+      "row": {
+        "start": 10,
+        "end": 11,
+        "text": "x"
+      },
+      "selector": {
+        "region": [
+          10,
+          11
+        ],
+        "expanded": false,
+        "overlap": false,
+        "indices": {
+          "root": [
+            0,
+            1
+          ],
+          "f": [
+            0,
+            1
+          ],
+          "empty": []
+        }
+      },
+      "expect": false
+    },
+    {
+      "label": "extra",
+      "actual": {
+        "root": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "f": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "empty": {
+          "range": [
+            40,
+            50
+          ],
+          "spans": []
+        }
+      },
+      "baseline": {
+        "root": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "f": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "empty": {
+          "range": [
+            40,
+            50
+          ],
+          "spans": []
+        }
+      },
+      "row": {
+        "start": 10,
+        "end": 11,
+        "text": "x"
+      },
+      "selector": {
+        "region": [
+          10,
+          11
+        ],
+        "expanded": false,
+        "overlap": false,
+        "indices": {
+          "root": [
+            0,
+            1
+          ],
+          "f": [
+            0,
+            1
+          ],
+          "empty": []
+        }
+      },
+      "expect": false
+    },
+    {
+      "label": "missing",
+      "actual": {
+        "root": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "f": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "empty": {
+          "range": [
+            40,
+            50
+          ],
+          "spans": []
+        }
+      },
+      "baseline": {
+        "root": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "f": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "empty": {
+          "range": [
+            40,
+            50
+          ],
+          "spans": []
+        }
+      },
+      "row": {
+        "start": 10,
+        "end": 11,
+        "text": "x"
+      },
+      "selector": {
+        "region": [
+          10,
+          11
+        ],
+        "expanded": false,
+        "overlap": false,
+        "indices": {
+          "root": [
+            0,
+            1
+          ],
+          "f": [
+            0,
+            1
+          ],
+          "empty": []
+        }
+      },
+      "expect": false
+    },
+    {
+      "label": "empty",
+      "actual": {
+        "root": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "f": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        }
+      },
+      "baseline": {
+        "root": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "f": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "empty": {
+          "range": [
+            40,
+            50
+          ],
+          "spans": []
+        }
+      },
+      "row": {
+        "start": 10,
+        "end": 11,
+        "text": "x"
+      },
+      "selector": {
+        "region": [
+          10,
+          11
+        ],
+        "expanded": false,
+        "overlap": false,
+        "indices": {
+          "root": [
+            0,
+            1
+          ],
+          "f": [
+            0,
+            1
+          ],
+          "empty": []
+        }
+      },
+      "expect": false
+    },
+    {
+      "label": "line",
+      "actual": {
+        "root": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "f": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              2,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              2,
+              "x"
+            ]
+          ]
+        },
+        "empty": {
+          "range": [
+            40,
+            50
+          ],
+          "spans": []
+        }
+      },
+      "baseline": {
+        "root": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "f": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "empty": {
+          "range": [
+            40,
+            50
+          ],
+          "spans": []
+        }
+      },
+      "row": {
+        "start": 10,
+        "end": 11,
+        "text": "x"
+      },
+      "selector": {
+        "region": [
+          10,
+          11
+        ],
+        "expanded": false,
+        "overlap": false,
+        "indices": {
+          "root": [
+            0,
+            1
+          ],
+          "f": [
+            0,
+            1
+          ],
+          "empty": []
+        }
+      },
+      "expect": false
+    },
+    {
+      "label": "bytes",
+      "actual": {
+        "root": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "f": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "y"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "y"
+            ]
+          ]
+        },
+        "empty": {
+          "range": [
+            40,
+            50
+          ],
+          "spans": []
+        }
+      },
+      "baseline": {
+        "root": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "f": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "empty": {
+          "range": [
+            40,
+            50
+          ],
+          "spans": []
+        }
+      },
+      "row": {
+        "start": 10,
+        "end": 11,
+        "text": "x"
+      },
+      "selector": {
+        "region": [
+          10,
+          11
+        ],
+        "expanded": false,
+        "overlap": false,
+        "indices": {
+          "root": [
+            0,
+            1
+          ],
+          "f": [
+            0,
+            1
+          ],
+          "empty": []
+        }
+      },
+      "expect": false
+    },
+    {
+      "label": "unrelated",
+      "actual": {
+        "root": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "f": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              20,
+              21,
+              "y",
+              2,
+              "y"
+            ]
+          ]
+        },
+        "empty": {
+          "range": [
+            40,
+            50
+          ],
+          "spans": []
+        }
+      },
+      "baseline": {
+        "root": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "f": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "empty": {
+          "range": [
+            40,
+            50
+          ],
+          "spans": []
+        }
+      },
+      "row": {
+        "start": 10,
+        "end": 11,
+        "text": "x"
+      },
+      "selector": {
+        "region": [
+          10,
+          11
+        ],
+        "expanded": false,
+        "overlap": false,
+        "indices": {
+          "root": [
+            0,
+            1
+          ],
+          "f": [
+            0,
+            1
+          ],
+          "empty": []
+        }
+      },
+      "expect": true
+    },
+    {
+      "label": "empty-selection",
+      "actual": {
+        "root": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "f": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "empty": {
+          "range": [
+            40,
+            50
+          ],
+          "spans": []
+        }
+      },
+      "baseline": {
+        "root": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "f": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "empty": {
+          "range": [
+            40,
+            50
+          ],
+          "spans": []
+        }
+      },
+      "row": {
+        "start": 30,
+        "end": 31,
+        "text": "x"
+      },
+      "selector": {
+        "region": [
+          30,
+          31
+        ],
+        "expanded": false,
+        "overlap": false,
+        "indices": {
+          "root": [],
+          "f": [],
+          "empty": []
+        }
+      },
+      "expect": true
+    },
+    {
+      "label": "new-cover",
+      "actual": {
+        "root": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "f": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              30,
+              31,
+              "x",
+              2,
+              "x"
+            ]
+          ]
+        },
+        "empty": {
+          "range": [
+            40,
+            50
+          ],
+          "spans": []
+        }
+      },
+      "baseline": {
+        "root": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "f": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "empty": {
+          "range": [
+            40,
+            50
+          ],
+          "spans": []
+        }
+      },
+      "row": {
+        "start": 30,
+        "end": 31,
+        "text": "x"
+      },
+      "selector": {
+        "region": [
+          30,
+          31
+        ],
+        "expanded": false,
+        "overlap": false,
+        "indices": {
+          "root": [],
+          "f": [],
+          "empty": []
+        }
+      },
+      "expect": false
+    },
+    {
+      "label": "expanded-origin-add",
+      "actual": {
+        "root": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "f": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              12,
+              13,
+              "y",
+              1,
+              "y"
+            ]
+          ]
+        },
+        "empty": {
+          "range": [
+            40,
+            50
+          ],
+          "spans": []
+        }
+      },
+      "baseline": {
+        "root": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "f": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "empty": {
+          "range": [
+            40,
+            50
+          ],
+          "spans": []
+        }
+      },
+      "row": {
+        "start": 10,
+        "end": 11,
+        "text": "x"
+      },
+      "selector": {
+        "region": [
+          9,
+          14
+        ],
+        "expanded": true,
+        "overlap": false,
+        "indices": {
+          "root": [
+            0,
+            1
+          ],
+          "f": [
+            0,
+            1
+          ],
+          "empty": []
+        }
+      },
+      "expect": false
+    },
+    {
+      "label": "overlap-change",
+      "actual": {
+        "root": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "f": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              11,
+              12,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "empty": {
+          "range": [
+            40,
+            50
+          ],
+          "spans": []
+        }
+      },
+      "baseline": {
+        "root": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "f": {
+          "range": [
+            0,
+            40
+          ],
+          "spans": [
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ],
+            [
+              10,
+              11,
+              "x",
+              1,
+              "x"
+            ]
+          ]
+        },
+        "empty": {
+          "range": [
+            40,
+            50
+          ],
+          "spans": []
+        }
+      },
+      "row": {
+        "start": 10,
+        "end": 12,
+        "text": "x"
+      },
+      "selector": {
+        "region": [
+          10,
+          11
+        ],
+        "expanded": false,
+        "overlap": true,
+        "indices": {
+          "root": [
+            0,
+            1
+          ],
+          "f": [
+            0,
+            1
+          ],
+          "empty": []
+        }
+      },
+      "expect": false
+    }
+  ],
+  "policy": {
+    "r": "must-not-define",
+    "w": "must-define",
+    "p": "keep-as-today",
+    "a": "either"
+  },
+  "targets": [
+    {
+      "rows": [
+        {
+          "kind": "token",
+          "policy_key": "r",
+          "text": "x",
+          "main": {
+            "state": "none",
+            "paths": []
+          }
+        },
+        {
+          "kind": "token",
+          "policy_key": "r",
+          "text": "x",
+          "main": {
+            "state": "exact",
+            "paths": [
+              "x"
+            ]
+          }
+        }
+      ],
+      "expect": true
+    },
+    {
+      "rows": [
+        {
+          "kind": "token",
+          "policy_key": "r",
+          "text": "x",
+          "main": {
+            "state": "none",
+            "paths": []
+          }
+        },
+        {
+          "kind": "token",
+          "policy_key": "w",
+          "text": "x",
+          "main": {
+            "state": "exact",
+            "paths": [
+              "x"
+            ]
+          }
+        }
+      ],
+      "expect": false
+    },
+    {
+      "rows": [],
+      "expect": null
+    },
+    {
+      "rows": [
+        {
+          "kind": "token",
+          "policy_key": "a",
+          "text": "x",
+          "main": {
+            "state": "none",
+            "paths": []
+          }
+        }
+      ],
+      "expect": true
+    },
+    {
+      "rows": [
+        {
+          "kind": "token",
+          "policy_key": "a",
+          "text": "x",
+          "main": {
+            "state": "none",
+            "paths": []
+          }
+        },
+        {
+          "kind": "token",
+          "policy_key": "r",
+          "text": "x",
+          "main": {
+            "state": "none",
+            "paths": []
+          }
+        }
+      ],
+      "expect": true
+    },
+    {
+      "rows": [
+        {
+          "kind": "token",
+          "policy_key": "r",
+          "text": "x",
+          "main": {
+            "state": "none",
+            "paths": []
+          }
+        },
+        {
+          "kind": "token",
+          "policy_key": "p",
+          "text": "x",
+          "main": {
+            "state": "none",
+            "paths": []
+          },
+          "truth": "WRITE"
+        }
+      ],
+      "expect": false
+    },
+    {
+      "rows": [
+        {
+          "kind": "token",
+          "policy_key": "r",
+          "text": "x",
+          "main": {
+            "state": "none",
+            "paths": []
+          }
+        },
+        {
+          "kind": "token",
+          "policy_key": "p",
+          "text": "x",
+          "main": {
+            "state": "none",
+            "paths": []
+          },
+          "truth": "READ"
+        }
+      ],
+      "expect": true
+    },
+    {
+      "rows": [
+        {
+          "kind": "token",
+          "policy_key": "r",
+          "text": "x",
+          "main": {
+            "state": "none",
+            "paths": []
+          }
+        },
+        {
+          "kind": "token",
+          "policy_key": "p",
+          "text": "x",
+          "main": {
+            "state": "none",
+            "paths": []
+          }
+        }
+      ],
+      "expect": null
+    },
+    {
+      "rows": [
+        {
+          "kind": "token",
+          "policy_key": "r",
+          "text": "x",
+          "main": {
+            "state": "none",
+            "paths": []
+          }
+        },
+        {
+          "kind": "token",
+          "policy_key": "unknown",
+          "text": "x",
+          "main": {
+            "state": "none",
+            "paths": []
+          },
+          "truth": "WRITE"
+        }
+      ],
+      "expect": false
+    },
+    {
+      "rows": [
+        {
+          "kind": "token",
+          "policy_key": "r",
+          "text": "x",
+          "main": {
+            "state": "none",
+            "paths": []
+          }
+        },
+        {
+          "kind": "token",
+          "policy_key": "unknown",
+          "text": "x",
+          "main": {
+            "state": "none",
+            "paths": []
+          },
+          "truth": "READ"
+        }
+      ],
+      "expect": true
+    },
+    {
+      "rows": [
+        {
+          "kind": "token",
+          "policy_key": "r",
+          "text": "x",
+          "main": {
+            "state": "none",
+            "paths": []
+          }
+        },
+        {
+          "kind": "token",
+          "policy_key": "unknown",
+          "text": "x",
+          "main": {
+            "state": "none",
+            "paths": []
+          }
+        }
+      ],
+      "expect": null
+    }
+  ]
+}

@@ -1,0 +1,457 @@
+{
+  "schema": 1,
+  "decision": 33,
+  "slice": "S5",
+  "entries": [
+    {
+      "lane": "redis",
+      "path": "deps/jemalloc/msvc/test_threads/test_threads.cpp",
+      "sha256": "32cb44dfdc9bf8758a11f4c52e9f421e82ed5094956af399983b61a9c1bf5790",
+      "line": 48,
+      "start": 1662,
+      "end": 1663,
+      "name": "i",
+      "shape": "r5-lambda-for-update",
+      "source_line": "          for (int i = 0; i < numIter2; ++i) {",
+      "owners": [
+        [
+          "translation_unit",
+          0,
+          3206,
+          null
+        ],
+        [
+          "function_definition",
+          368,
+          3205,
+          "test_threads"
+        ]
+      ]
+    },
+    {
+      "lane": "redis",
+      "path": "deps/jemalloc/msvc/test_threads/test_threads.cpp",
+      "sha256": "32cb44dfdc9bf8758a11f4c52e9f421e82ed5094956af399983b61a9c1bf5790",
+      "line": 59,
+      "start": 2165,
+      "end": 2166,
+      "name": "k",
+      "shape": "r5-lambda-for-update",
+      "source_line": "              for (int k = 0; k < sz; k++)",
+      "owners": [
+        [
+          "translation_unit",
+          0,
+          3206,
+          null
+        ],
+        [
+          "function_definition",
+          368,
+          3205,
+          "test_threads"
+        ]
+      ]
+    },
+    {
+      "lane": "redis",
+      "path": "deps/jemalloc/msvc/test_threads/test_threads.cpp",
+      "sha256": "32cb44dfdc9bf8758a11f4c52e9f421e82ed5094956af399983b61a9c1bf5790",
+      "line": 63,
+      "start": 2329,
+      "end": 2330,
+      "name": "k",
+      "shape": "r5-lambda-for-update",
+      "source_line": "              for (int k = 0, sz = ptrsz[j]; k < sz; k++)",
+      "owners": [
+        [
+          "translation_unit",
+          0,
+          3206,
+          null
+        ],
+        [
+          "function_definition",
+          368,
+          3205,
+          "test_threads"
+        ]
+      ]
+    },
+    {
+      "lane": "redis",
+      "path": "modules/vector-sets/hnsw.c",
+      "sha256": "9c2a4ade23e6094a78279e6c2aecb466191aacbd9a4d0a6a4b2147a5542c3a1e",
+      "line": 2619,
+      "start": 102522,
+      "end": 102531,
+      "name": "param_idx",
+      "shape": "masked-first-declarator",
+      "source_line": "        uint32_t num_links = params[param_idx++];",
+      "owners": [
+        [
+          "translation_unit",
+          0,
+          128523,
+          null
+        ],
+        [
+          "function_definition",
+          101240,
+          105793,
+          "hnsw_insert_serialized"
+        ]
+      ]
+    },
+    {
+      "lane": "redis",
+      "path": "modules/vector-sets/hnsw.c",
+      "sha256": "9c2a4ade23e6094a78279e6c2aecb466191aacbd9a4d0a6a4b2147a5542c3a1e",
+      "line": 2620,
+      "start": 102572,
+      "end": 102581,
+      "name": "param_idx",
+      "shape": "masked-first-declarator",
+      "source_line": "        uint32_t max_links = params[param_idx++];",
+      "owners": [
+        [
+          "translation_unit",
+          0,
+          128523,
+          null
+        ],
+        [
+          "function_definition",
+          101240,
+          105793,
+          "hnsw_insert_serialized"
+        ]
+      ]
+    },
+    {
+      "lane": "redis",
+      "path": "modules/vector-sets/hnsw.c",
+      "sha256": "9c2a4ade23e6094a78279e6c2aecb466191aacbd9a4d0a6a4b2147a5542c3a1e",
+      "line": 2658,
+      "start": 104134,
+      "end": 104143,
+      "name": "param_idx",
+      "shape": "masked-first-declarator",
+      "source_line": "            uint64_t wi = params[param_idx++];",
+      "owners": [
+        [
+          "translation_unit",
+          0,
+          128523,
+          null
+        ],
+        [
+          "function_definition",
+          101240,
+          105793,
+          "hnsw_insert_serialized"
+        ]
+      ]
+    },
+    {
+      "lane": "redis",
+      "path": "modules/vector-sets/hnsw.c",
+      "sha256": "9c2a4ade23e6094a78279e6c2aecb466191aacbd9a4d0a6a4b2147a5542c3a1e",
+      "line": 3024,
+      "start": 117658,
+      "end": 117667,
+      "name": "stack_top",
+      "shape": "masked-first-declarator",
+      "source_line": "        hnswNode *current = stack[--stack_top];",
+      "owners": [
+        [
+          "translation_unit",
+          0,
+          128523,
+          null
+        ],
+        [
+          "function_definition",
+          116769,
+          121017,
+          "hnsw_validate_graph"
+        ]
+      ]
+    },
+    {
+      "lane": "redis",
+      "path": "tests/modules/list.c",
+      "sha256": "0cffe579717cbff7e7d839f4b29682840f4dca4026ba5424d66048627253d59c",
+      "line": 63,
+      "start": 2301,
+      "end": 2307,
+      "name": "argpos",
+      "shape": "masked-first-declarator",
+      "source_line": "    RedisModuleKey *key = RedisModule_OpenKey(ctx, argv[argpos++], keymode);",
+      "owners": [
+        [
+          "translation_unit",
+          0,
+          9376,
+          null
+        ],
+        [
+          "function_definition",
+          1975,
+          5062,
+          "list_edit"
+        ]
+      ]
+    },
+    {
+      "lane": "redis",
+      "path": "tests/modules/list.c",
+      "sha256": "0cffe579717cbff7e7d839f4b29682840f4dca4026ba5424d66048627253d59c",
+      "line": 78,
+      "start": 2754,
+      "end": 2760,
+      "name": "argpos",
+      "shape": "masked-first-declarator",
+      "source_line": "    const char *cmdstr = RedisModule_StringPtrLen(argv[argpos++], &cmdstr_len);",
+      "owners": [
+        [
+          "translation_unit",
+          0,
+          9376,
+          null
+        ],
+        [
+          "function_definition",
+          1975,
+          5062,
+          "list_edit"
+        ]
+      ]
+    },
+    {
+      "lane": "cpython",
+      "path": "Modules/_remote_debugging/binary_io.h",
+      "sha256": "943d4a92cb2933a11b6dd2dc3a7c62181aa905b7661cfc5a9041b8cc6b5568fd",
+      "line": 482,
+      "start": 17872,
+      "end": 17875,
+      "name": "pos",
+      "shape": "masked-first-declarator",
+      "source_line": "        uint8_t byte = data[pos++];",
+      "owners": [
+        [
+          "translation_unit",
+          0,
+          25360,
+          null
+        ],
+        [
+          "function_definition",
+          17455,
+          18321,
+          "decode_varint_u64"
+        ]
+      ]
+    },
+    {
+      "lane": "cpython",
+      "path": "Modules/_remote_debugging/binary_io_reader.c",
+      "sha256": "f71dc6a8727fc1e83968ff96a23fe92e24547b326f0a96a79719b52bb80218e7",
+      "line": 1167,
+      "start": 41517,
+      "end": 41523,
+      "name": "offset",
+      "shape": "masked-first-declarator",
+      "source_line": "        uint8_t encoding = reader->sample_data[offset++];",
+      "owners": [
+        [
+          "translation_unit",
+          0,
+          55380,
+          null
+        ],
+        [
+          "function_definition",
+          39222,
+          49495,
+          "binary_reader_replay"
+        ]
+      ]
+    },
+    {
+      "lane": "cpython",
+      "path": "Modules/_remote_debugging/binary_io_reader.c",
+      "sha256": "f71dc6a8727fc1e83968ff96a23fe92e24547b326f0a96a79719b52bb80218e7",
+      "line": 1213,
+      "start": 43633,
+      "end": 43639,
+      "name": "offset",
+      "shape": "masked-first-declarator",
+      "source_line": "                uint8_t status = reader->sample_data[offset++];",
+      "owners": [
+        [
+          "translation_unit",
+          0,
+          55380,
+          null
+        ],
+        [
+          "function_definition",
+          39222,
+          49495,
+          "binary_reader_replay"
+        ]
+      ]
+    },
+    {
+      "lane": "cpython",
+      "path": "Modules/_remote_debugging/binary_io_reader.c",
+      "sha256": "f71dc6a8727fc1e83968ff96a23fe92e24547b326f0a96a79719b52bb80218e7",
+      "line": 1288,
+      "start": 46728,
+      "end": 46734,
+      "name": "offset",
+      "shape": "masked-first-declarator",
+      "source_line": "            uint8_t status = reader->sample_data[offset++];",
+      "owners": [
+        [
+          "translation_unit",
+          0,
+          55380,
+          null
+        ],
+        [
+          "function_definition",
+          39222,
+          49495,
+          "binary_reader_replay"
+        ]
+      ]
+    },
+    {
+      "lane": "cpython",
+      "path": "Modules/_remote_debugging/subprocess.c",
+      "sha256": "afef3674cf12a9e02cdaf3bb4f93be02ca1085e1c7eb8fa92c3c912f67a8eafb",
+      "line": 117,
+      "start": 3233,
+      "end": 3244,
+      "name": "process_idx",
+      "shape": "masked-first-declarator",
+      "source_line": "        pid_t current_pid = to_process.pids[process_idx++];",
+      "owners": [
+        [
+          "translation_unit",
+          0,
+          13097,
+          null
+        ],
+        [
+          "function_definition",
+          2732,
+          3892,
+          "find_children_bfs"
+        ]
+      ]
+    },
+    {
+      "lane": "cpython",
+      "path": "Modules/_struct.c",
+      "sha256": "118df07c8fc50829c79ccba617267d10ae18d006bcf6eb0f94fd1f74212a2850",
+      "line": 2390,
+      "start": 67626,
+      "end": 67627,
+      "name": "i",
+      "shape": "masked-first-declarator",
+      "source_line": "            PyObject *v = args[i++];",
+      "owners": [
+        [
+          "translation_unit",
+          0,
+          85531,
+          null
+        ],
+        [
+          "function_definition",
+          67040,
+          70069,
+          "s_pack_internal"
+        ]
+      ]
+    },
+    {
+      "lane": "cpython",
+      "path": "Modules/_testcapimodule.c",
+      "sha256": "0dc26a75cc21b86c31f84006977f62b25b5c70421ecee9e35c7c8970034ae0b9",
+      "line": 1730,
+      "start": 49368,
+      "end": 49395,
+      "name": "num_basic_static_types_used",
+      "shape": "masked-first-declarator",
+      "source_line": "    PyTypeObject *cls = &BasicStaticTypes[num_basic_static_types_used++];",
+      "owners": [
+        [
+          "translation_unit",
+          0,
+          118961,
+          null
+        ],
+        [
+          "function_definition",
+          48925,
+          49762,
+          "get_basic_static_type"
+        ]
+      ]
+    },
+    {
+      "lane": "cpython",
+      "path": "Modules/unicodedata.c",
+      "sha256": "5aa3e0dc0b7006ad75d18d2196291288445eb4686ae2583a3e7c002333e2ea0a",
+      "line": 652,
+      "start": 19265,
+      "end": 19273,
+      "name": "stackptr",
+      "shape": "masked-first-declarator",
+      "source_line": "            Py_UCS4 code = stack[--stackptr];",
+      "owners": [
+        [
+          "translation_unit",
+          0,
+          70222,
+          null
+        ],
+        [
+          "function_definition",
+          18200,
+          23064,
+          "nfd_nfkd"
+        ]
+      ]
+    },
+    {
+      "lane": "cpython",
+      "path": "Parser/tokenizer/api.c",
+      "sha256": "102823deaaf61655ebfa0fd271f7d37e56c0fcb776e54fd1d1be4efdc6114e08",
+      "line": 131,
+      "start": 3607,
+      "end": 3610,
+      "name": "cur",
+      "shape": "masked-first-declarator",
+      "source_line": "        int c = _PyTok_SourceByte(&tok->source, cur++);",
+      "owners": [
+        [
+          "translation_unit",
+          0,
+          4247,
+          null
+        ],
+        [
+          "function_definition",
+          3371,
+          4036,
+          "_PyTokenizer_HasTrailingStatement"
+        ]
+      ]
+    }
+  ]
+}

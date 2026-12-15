@@ -55,6 +55,7 @@
 mod brackets;
 pub(crate) use brackets::{owner_group_hazard, GroupHazard};
 mod punct;
+mod purity;
 use punct::{punct_at, Lex, Punct};
 mod raw_string;
 #[cfg(test)]
@@ -78,7 +79,7 @@ pub(crate) fn tokens_for_tests(text: &str, cxx: bool) -> Option<Vec<String>> {
     Some(
         seq.iter()
             .map(|t| match t {
-                Tok::Ident(x) => format!("id:{x}"),
+                Tok::Ident(x, _) => format!("id:{x}"),
                 Tok::Open => "(".into(),
                 Tok::Close => ")".into(),
                 Tok::LBrace => "{".into(),
@@ -87,7 +88,7 @@ pub(crate) fn tokens_for_tests(text: &str, cxx: bool) -> Option<Vec<String>> {
                 Tok::RBracket => "]".into(),
                 Tok::Comma => ",".into(),
                 Tok::Digraph(k) => format!("digraph:{}", *k as char),
-                Tok::Other => "other".into(),
+                Tok::Value | Tok::Other => "other".into(),
             })
             .collect(),
     )
@@ -108,6 +109,8 @@ fn is_control_name(t: &str) -> bool {
 /// The facts about one macro name (all definitions unioned, closure applied).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MacroFacts {
+    /// Every definition passed the bounded body check and all closed hazards are clear.
+    pub pure: bool,
     pub params: BTreeSet<String>,
     pub free: BTreeSet<String>,
     pub control: bool,
@@ -129,6 +132,8 @@ pub struct MacroFacts {
 /// One definition before the closure.
 #[derive(Default)]
 pub(crate) struct RawDef {
+    /// None for an undef-only entry. Only actual definitions vote.
+    pure: Option<bool>,
     params: BTreeSet<String>,
     free: BTreeSet<String>,
     control: bool,
@@ -319,7 +324,7 @@ fn tokenize(text: &str, cxx: bool) -> Body {
 /// Comments and blanks are no token.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Tok {
-    Ident(String),
+    Ident(String, bool), // name and whether immediately prefixing a quoted literal
     Open,
     Close,
     LBrace,
@@ -328,6 +333,7 @@ enum Tok {
     RBracket,
     Comma,
     Digraph(u8),
+    Value, // a literal or an operator on the S1m allowlist
     Other,
 }
 
@@ -384,13 +390,13 @@ fn tokenize_seq_lex(text: &str, lex: Lex, mut seq: Option<&mut Vec<Tok>>) -> Bod
                     break;
                 }
                 if let Some(seq) = seq.as_deref_mut() {
-                    seq.push(Tok::Other);
+                    seq.push(Tok::Value);
                 }
             }
             c if c.is_ascii_digit() => {
                 i = pp_number_end(b, i, cxx);
                 if let Some(seq) = seq.as_deref_mut() {
-                    seq.push(Tok::Other);
+                    seq.push(Tok::Value);
                 }
             }
             _ if is_ident_start(b, i) => {
@@ -409,13 +415,15 @@ fn tokenize_seq_lex(text: &str, lex: Lex, mut seq: Option<&mut Vec<Tok>>) -> Bod
                         }
                     }
                     if let Some(seq) = seq.as_deref_mut() {
-                        seq.push(Tok::Other);
+                        seq.push(Tok::Value);
                     }
                     continue;
                 }
                 insert_ident(&mut out.idents, ident);
                 if let Some(seq) = seq.as_deref_mut() {
-                    seq.push(Tok::Ident(ident.to_owned()));
+                    let prefix = matches!(ident, "L" | "u8" | "u" | "U")
+                        && matches!(b.get(i), Some(b'\'' | b'"'));
+                    seq.push(Tok::Ident(ident.to_owned(), prefix));
                 }
             }
             // Punctuators by maximal munch, digraphs among them (#829, `punct.rs`).
@@ -435,6 +443,14 @@ fn tokenize_seq_lex(text: &str, lex: Lex, mut seq: Option<&mut Vec<Tok>>) -> Bod
                         Punct::Structural(b']') => Tok::RBracket,
                         Punct::Structural(_) => Tok::Comma,
                         Punct::Digraph(k) => Tok::Digraph(k),
+                        Punct::Plain
+                            if c == b'.'
+                                && len == 1
+                                && b.get(i + 1).is_some_and(u8::is_ascii_digit) =>
+                        {
+                            Tok::Value
+                        }
+                        Punct::Plain if purity::operator(&b[i..i + len]) => Tok::Value,
                         Punct::Paste | Punct::Plain => Tok::Other,
                     });
                 }
@@ -870,9 +886,9 @@ pub(crate) fn macro_call_arguments(
             }
             // This reader sees identifiers and parentheses only (the structural tokens of #829
             // would change which names are adjacent, so the set it returns would move).
-            seq.retain(|t| matches!(t, Tok::Ident(_) | Tok::Open | Tok::Close));
+            seq.retain(|t| matches!(t, Tok::Ident(_, _) | Tok::Open | Tok::Close));
             for (k, t) in seq.iter().enumerate() {
-                let Tok::Ident(name) = t else { continue };
+                let Tok::Ident(name, _) = t else { continue };
                 if !is_macro(name) || seq.get(k + 1) != Some(&Tok::Open) {
                     continue;
                 }
@@ -893,7 +909,7 @@ pub(crate) fn macro_call_arguments(
                                     break;
                                 }
                             }
-                            Tok::Ident(a) => insert_ident(&mut out, a),
+                            Tok::Ident(a, _) => insert_ident(&mut out, a),
                             _ => {}
                         }
                     }
@@ -1032,9 +1048,12 @@ fn entry(p: &Parsed<'_>, cxx: bool, pos: usize) -> Entry {
     let body = tokenize_seq(p.body, cxx, None);
     // The C pass also reads `::` as one token (C23): the facts are the union of the readings.
     let mut facts = None;
+    let mut pure = !p.malformed && !p.bad_params && !p.complex;
     for &lex in Lex::readings(cxx) {
         let mut s = Vec::new();
-        if tokenize_seq_lex(p.body, lex, Some(&mut s)).ok {
+        let reading = tokenize_seq_lex(p.body, lex, Some(&mut s));
+        pure &= reading.ok && !reading.paste && purity::body(&s, &def.params);
+        if reading.ok {
             let f = brackets::scan_body(&s, &def.params, false, p.named_variadic);
             match &mut facts {
                 Some(acc) => brackets::BodyFacts::merge(acc, f),
@@ -1042,6 +1061,7 @@ fn entry(p: &Parsed<'_>, cxx: bool, pos: usize) -> Entry {
             }
         }
     }
+    def.pure = Some(pure);
     let hard = body.paste || p.complex;
     let soft = !body.ok || p.malformed || p.bad_params;
     def.poisoned = hard || soft;
@@ -1371,6 +1391,9 @@ fn collect(source: &str, precise: bool, out: &mut BTreeMap<String, RawDef>, inco
 /// Union of definitions; an invocation can be any of them.
 fn merge(out: &mut BTreeMap<String, RawDef>, name: String, def: RawDef) {
     let e = out.entry(name).or_default();
+    if let Some(pure) = def.pure {
+        e.pure = Some(e.pure.unwrap_or(true) && pure);
+    }
     e.params.extend(def.params);
     e.free.extend(def.free);
     e.control |= def.control;
@@ -1480,6 +1503,7 @@ fn permissive_define(after: &str) -> Option<(String, RawDef, bool)> {
     let end = ident_end(tb, 0);
     let (name, rest) = t.split_at(end);
     let mut def = RawDef::default();
+    def.pure = Some(purity::permissive(after));
     if is_complex(name) {
         def.poisoned = true;
     }
@@ -1774,6 +1798,7 @@ impl CMacroCensus {
         let mut macros = BTreeMap::new();
         for (name, def) in &raw {
             let mut facts = MacroFacts {
+                pure: def.pure == Some(true),
                 params: def.params.clone(),
                 free: def.free.clone(),
                 control: def.control,
@@ -1792,6 +1817,7 @@ impl CMacroCensus {
                 facts.arg_split |= split[*m];
                 facts.paren_open |= d.paren_open;
             }
+            facts.pure &= !facts.has_purity_hazard();
             macros.insert(name.clone(), facts);
         }
         Self {
@@ -1890,7 +1916,7 @@ impl CMacroCensus {
             h.update(bytes);
         }
         let mut h = Sha256::new();
-        h.update(b"c-macro-census-v3");
+        h.update(b"c-macro-census-v4");
         h.update((self.macros.len() as u64).to_le_bytes());
         for (name, f) in &self.macros {
             put(&mut h, name.as_bytes());
@@ -1901,6 +1927,7 @@ impl CMacroCensus {
                 }
             }
             h.update([
+                u8::from(f.pure),
                 u8::from(f.control),
                 u8::from(f.poisoned),
                 u8::from(f.unbalanced),

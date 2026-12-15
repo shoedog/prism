@@ -1,0 +1,2 @@
+{"from":{"file":"t120.tsx","line":1,"path":{"base":"x","fields":[]},"access":"def","start_byte":11,"end_byte":12},"to":{"file":"t120.tsx","line":2,"path":{"base":"x","fields":[]},"access":"use","start_byte":29,"end_byte":29},"confidence":"exact","doubt":null}
+{"from":{"file":"t120.tsx","line":1,"path":{"base":"x","fields":[]},"access":"def","start_byte":11,"end_byte":12},"to":{"file":"t120.tsx","line":3,"path":{"base":"x","fields":[]},"access":"use","start_byte":57,"end_byte":58},"confidence":"exact","doubt":null}

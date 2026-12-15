@@ -1,0 +1,95 @@
+{
+ "artifacts": {
+  "/private/tmp/xread-s0c/config/cpython/Makefile": {
+   "reason": "lost to the 2026-11-22 /tmp purge; regenerated with the recorded command, bytes differ only by host-environment drift (tool paths, timestamps, uname, compiler-id binaries)",
+   "sha256": "d0d4250a1e56eb13f1c922aa484b8fc8b97e014300840f4ed6c24c307285498f"
+  },
+  "/private/tmp/xread-s0c/config/cpython/Makefile.pre": {
+   "reason": "lost to the 2026-11-22 /tmp purge; regenerated with the recorded command, bytes differ only by host-environment drift (tool paths, timestamps, uname, compiler-id binaries)",
+   "sha256": "6e745e0c23546f7c78a0e76d9613bef68939e1f40c46b09d5c98af1e86b618b6"
+  },
+  "/private/tmp/xread-s0c/config/cpython/config.log": {
+   "reason": "lost to the 2026-11-22 /tmp purge; regenerated with the recorded command, bytes differ only by host-environment drift (tool paths, timestamps, uname, compiler-id binaries)",
+   "sha256": "2fba49df0eb2d872ed91d9af9e6995e146200929d2fbc643550145c230a6ed32"
+  },
+  "/private/tmp/xread-s0c/config/cpython/config.status": {
+   "reason": "lost to the 2026-11-22 /tmp purge; regenerated with the recorded command, bytes differ only by host-environment drift (tool paths, timestamps, uname, compiler-id binaries)",
+   "sha256": "c201a65504a2fd14b00047cbd29fb5cbfc775bee001d1a7e610c1e75d6a4d980"
+  },
+  "/private/tmp/xread-s0c/config/cpython/receipt.json": {
+   "reason": "lost to the 2026-11-22 /tmp purge; receipt holds configure stdout and generator hash, not reconstructible",
+   "sha256": "d2497359e9504cf3bbbd168bc8ac30240fb71469efb263a360580fa5809aefc6"
+  },
+  "/private/tmp/xread-s0c/config/googletest/receipt.json": {
+   "reason": "lost to the 2026-11-22 /tmp purge; receipt holds configure stdout and generator hash, not reconstructible",
+   "sha256": "5e3f7e967f7a28d0302555f193485f5162ccd12586d013adad40d3880167b806"
+  },
+  "/private/tmp/xread-s0c/config/leveldb/CMakeCache.txt": {
+   "reason": "lost to the 2026-11-22 /tmp purge; regenerated with the recorded command, bytes differ only by host-environment drift (tool paths, timestamps, uname, compiler-id binaries)",
+   "sha256": "2e60d2a38084f4bd9ee455bd4f7803d71c77cbd266f876b482d8927869604695"
+  },
+  "/private/tmp/xread-s0c/config/leveldb/CMakeFiles/4.4.5/CMakeCCompiler.cmake": {
+   "reason": "lost to the 2026-11-22 /tmp purge; regenerated with the recorded command, bytes differ only by host-environment drift (tool paths, timestamps, uname, compiler-id binaries)",
+   "sha256": "d41991a8bc686b2c2fb2459829ca7a89a0c0bd83fc3f40d7318d7a8ce65dd168"
+  },
+  "/private/tmp/xread-s0c/config/leveldb/CMakeFiles/4.4.5/CMakeCXXCompiler.cmake": {
+   "reason": "lost to the 2026-11-22 /tmp purge; regenerated with the recorded command, bytes differ only by host-environment drift (tool paths, timestamps, uname, compiler-id binaries)",
+   "sha256": "6b36a11d98d1124c37308666d0ceeae21a4db214e366db0e766905192d3dfa3e"
+  },
+  "/private/tmp/xread-s0c/config/leveldb/CMakeFiles/4.4.5/CMakeDetermineCompilerABI_C.bin": {
+   "reason": "lost to the 2026-11-22 /tmp purge; regenerated with the recorded command, bytes differ only by host-environment drift (tool paths, timestamps, uname, compiler-id binaries)",
+   "sha256": "6ed0fc0e2af8335a6b6f0b1f4b8e3c09fa3203e5b1168a08576cb7db8016a75f"
+  },
+  "/private/tmp/xread-s0c/config/leveldb/CMakeFiles/4.4.5/CMakeDetermineCompilerABI_CXX.bin": {
+   "reason": "lost to the 2026-11-22 /tmp purge; regenerated with the recorded command, bytes differ only by host-environment drift (tool paths, timestamps, uname, compiler-id binaries)",
+   "sha256": "4100f2736df025a75f5409ecdece242bd121ed04c07edc3192b7a6a985e41458"
+  },
+  "/private/tmp/xread-s0c/config/leveldb/CMakeFiles/CMakeConfigureLog.yaml": {
+   "reason": "lost to the 2026-11-22 /tmp purge; regenerated with the recorded command, bytes differ only by host-environment drift (tool paths, timestamps, uname, compiler-id binaries)",
+   "sha256": "9f3cd447d270086986159e24dffb9d0495fca82a09c19cfd2567e606059d5623"
+  },
+  "/private/tmp/xread-s0c/config/leveldb/CMakeFiles/Makefile.cmake": {
+   "reason": "lost to the 2026-11-22 /tmp purge; regenerated with the recorded command, bytes differ only by host-environment drift (tool paths, timestamps, uname, compiler-id binaries)",
+   "sha256": "5b7e35c1a413dcb1d55db8531774e361325e2138d98dcaff72f9288acfd39cfc"
+  },
+  "/private/tmp/xread-s0c/config/leveldb/CMakeFiles/Makefile2": {
+   "reason": "lost to the 2026-11-22 /tmp purge; regenerated with the recorded command, bytes differ only by host-environment drift (tool paths, timestamps, uname, compiler-id binaries)",
+   "sha256": "f4ee224103c86aa99b1c6e58ab31802727579741a4dcf6eaa92be47657c7b52a"
+  },
+  "/private/tmp/xread-s0c/config/leveldb/CMakeFiles/leveldb.dir/build.make": {
+   "reason": "lost to the 2026-11-22 /tmp purge; regenerated with the recorded command, bytes differ only by host-environment drift (tool paths, timestamps, uname, compiler-id binaries)",
+   "sha256": "6794b30f2dc4f44477f611c217963a235e69b4b0293ee1e10d50a41cf59f69d1"
+  },
+  "/private/tmp/xread-s0c/config/leveldb/CMakeFiles/leveldb.dir/flags.make": {
+   "reason": "lost to the 2026-11-22 /tmp purge; regenerated with the recorded command, bytes differ only by host-environment drift (tool paths, timestamps, uname, compiler-id binaries)",
+   "sha256": "a4c79e63de44d0f926777cc49c016817f30cd1c82ab5292b7d4499c89e1e95a3"
+  },
+  "/private/tmp/xread-s0c/config/leveldb/CMakeFiles/leveldbutil.dir/build.make": {
+   "reason": "lost to the 2026-11-22 /tmp purge; regenerated with the recorded command, bytes differ only by host-environment drift (tool paths, timestamps, uname, compiler-id binaries)",
+   "sha256": "cb18bd6923b49f75b302c71d6aa9b35a5e18421a0d42225c78b5f9e227c9bd10"
+  },
+  "/private/tmp/xread-s0c/config/leveldb/CMakeFiles/leveldbutil.dir/flags.make": {
+   "reason": "lost to the 2026-11-22 /tmp purge; regenerated with the recorded command, bytes differ only by host-environment drift (tool paths, timestamps, uname, compiler-id binaries)",
+   "sha256": "6afa17ffdc1cc93b15fe4637232141f2193f8f17a721da08baf2b9091f99e137"
+  },
+  "/private/tmp/xread-s0c/config/leveldb/CMakeFiles/leveldbutil.dir/link.txt": {
+   "reason": "lost to the 2026-11-22 /tmp purge; regenerated with the recorded command, bytes differ only by host-environment drift (tool paths, timestamps, uname, compiler-id binaries)",
+   "sha256": "885e483fa2c0b0042b2cbec38167ec7a928b10ad6f3f00da73d81e082c122c22"
+  },
+  "/private/tmp/xread-s0c/config/leveldb/Makefile": {
+   "reason": "lost to the 2026-11-22 /tmp purge; regenerated with the recorded command, bytes differ only by host-environment drift (tool paths, timestamps, uname, compiler-id binaries)",
+   "sha256": "06b7383f8fcc4d3aaefff577a0e54d8e191c2fbece5e969d76b00432b871976d"
+  },
+  "/private/tmp/xread-s0c/config/leveldb/receipt.json": {
+   "reason": "lost to the 2026-11-22 /tmp purge; receipt holds configure stdout and generator hash, not reconstructible",
+   "sha256": "19c19c8ee3fe51fb84057248378bbac3943176065d746d27ffff5abf7e4b316a"
+  },
+  "/private/tmp/xread-s0c/config/redis/receipt.json": {
+   "reason": "lost to the 2026-11-22 /tmp purge; receipt holds configure stdout and generator hash, not reconstructible",
+   "sha256": "adf82001cad3de099298599ca5004685074e6fa9d46c58bae51f94c4ab786603"
+  }
+ },
+ "decision": "owner 2026-11-22, option 1: regenerate S0c config at the original paths, keep hash-matching outputs, allow these non-header outputs that clang never reads",
+ "regenerated_match": 41,
+ "survivors_restored": 1
+}

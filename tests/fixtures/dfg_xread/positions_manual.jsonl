@@ -1,0 +1,34 @@
+{"id":"M075","fixture":"c/m075_gnu_attribute_decl","line":3,"tok":"n","nth":1,"note":"declarator name before a GNU attribute"}
+{"id":"M075","fixture":"c/m075_gnu_attribute_decl","line":3,"tok":"o","nth":1,"note":"initialiser read after the attribute"}
+{"id":"M075","fixture":"c/m075_gnu_attribute_decl","line":3,"tok":"unused","nth":1,"note":"attribute argument token"}
+{"id":"M077","fixture":"c/m077_file_scope_init","line":3,"tok":"gv","nth":1,"note":"file-scope sizeof operand (no owner)"}
+{"id":"M077","fixture":"c/m077_file_scope_init","line":2,"tok":"gv","nth":1,"note":"file-scope address-of operand (no owner)"}
+{"id":"M077","fixture":"cpp/m077_file_scope_init","line":2,"tok":"gv","nth":1,"note":"file-scope initialiser read (no owner)"}
+{"id":"M077","fixture":"cpp/m077_file_scope_init","line":3,"tok":"gv","nth":1,"note":"file-scope brace element (no owner)"}
+{"id":"M181","fixture":"java/m181_static_init_block","line":5,"tok":"s","nth":1,"note":"static initialiser block local def"}
+{"id":"M181","fixture":"java/m181_static_init_block","line":6,"tok":"s","nth":1,"note":"static initialiser block read of s"}
+{"id":"P24","fixture":"java/p24_text_block","line":7,"tok":"o","nth":1,"note":"text block content is not a variable"}
+{"id":"P24","fixture":"java/p24_text_block","line":5,"tok":"o","nth":1,"note":"real def beside the text block"}
+{"id":"W017","fixture":"c/w17_initializer_on_continuation_line","line":3,"tok":"o","nth":1,"note":"initialiser on a continuation line"}
+{"id":"W017","fixture":"c/w17_initializer_on_continuation_line","line":2,"tok":"n","nth":1,"note":"declarator on the first line"}
+{"id":"W027","fixture":"cpp/w27_fold_expression","line":2,"tok":"o","nth":1,"note":"fold-expression operand in an initialiser"}
+{"id":"W027","fixture":"cpp/w27_fold_expression","line":3,"tok":"o","nth":1,"note":"fold-expression operand in a return"}
+{"id":"W031","fixture":"cpp/w31_reference_to_array","line":3,"tok":"a","nth":1,"note":"array bound to a reference declarator"}
+{"id":"W031","fixture":"cpp/w31_reference_to_array","line":3,"tok":"r","nth":1,"note":"reference declarator name"}
+{"id":"P22","fixture":"java/p22_pattern_variable","line":7,"tok":"s","nth":1,"note":"pattern variable declaration"}
+{"id":"P22","fixture":"java/p22_pattern_variable","line":7,"tok":"s","nth":2,"note":"pattern variable read"}
+{"id":"P22","fixture":"java/p22_pattern_variable","line":13,"tok":"s","nth":1,"note":"pattern variable declaration, continuation"}
+{"id":"P22","fixture":"java/p22_pattern_variable","line":14,"tok":"s","nth":1,"note":"pattern variable read on the continuation line"}
+{"id":"W046","fixture":"java/w46_pattern_variable_comparison","line":4,"tok":"s","nth":1,"note":"pattern variable declaration"}
+{"id":"W046","fixture":"java/w46_pattern_variable_comparison","line":4,"tok":"s","nth":2,"note":"pattern variable compared"}
+{"id":"W046","fixture":"java/w46_pattern_variable_comparison","line":4,"tok":"o","nth":2,"note":"second read of o in the comparison"}
+{"id":"P13","fixture":"c/p13_self_reference_initializer","line":3,"tok":"x","nth":1,"note":"declarator of a self-referential initialiser"}
+{"id":"P14","fixture":"c/p14_sizeof_operand_twin","line":5,"tok":"p","nth":1,"note":"declarator"}
+{"id":"P14","fixture":"c/p14_sizeof_operand_twin","line":5,"tok":"malloc","nth":1,"note":"callee name in the initialiser"}
+{"id":"P15","fixture":"cpp/p15_self_reference_initializer","line":3,"tok":"x","nth":1,"note":"declarator of a self-referential initialiser"}
+{"id":"P15","fixture":"cpp/p15_self_reference_initializer","line":3,"tok":"x","nth":2,"note":"self-reference read"}
+{"id":"P39","fixture":"java/p39_alias_later_declarator","line":7,"tok":"u","nth":2,"note":"later declarator initialiser read"}
+{"id":"W041","fixture":"java/w41_later_array_declarator","line":5,"tok":"o","nth":1,"note":"array initialiser element read"}
+{"id":"W049","fixture":"java/w49_var_lambda_parameter","line":5,"tok":"x","nth":1,"note":"lambda parameter"}
+{"id":"W049","fixture":"java/w49_var_lambda_parameter","line":5,"tok":"x","nth":2,"note":"lambda body read of the parameter"}
+{"id":"W049","fixture":"java/w49_var_lambda_parameter","line":5,"tok":"o","nth":1,"note":"lambda body capture read"}

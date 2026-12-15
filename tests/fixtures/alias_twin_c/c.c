@@ -11,7 +11,7 @@ void t_c(struct S *o, struct S *q, int *ip, struct S sv, char *buf0, int xx) {
     struct S v2 = sv;           // EXPECT v2:binding-write:C-03
     v2.f = 3;                   // EXPECT v2.f:unsupported:C-07
     (*u).f = 4;                 // EXPECT u.f:storage-write:C-06
-    int r = bar2(u);            // EXPECT u:unsupported:X-READ
+    int r = bar2(u);            // EXPECT_ABSENT u
     char *bp = buf0;            // EXPECT bp:binding-write:C-04
     *bp++ = 'a';                // EXPECT bp:storage-write:C-10
     *++bp = 'b';                // EXPECT bp:storage-write:C-10

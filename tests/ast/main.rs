@@ -39,3 +39,8 @@ mod subscript_matrix_routes;
 mod subscript_matrix_test;
 mod ts_type_provider_test;
 mod type_provider_test;
+mod xread_consumers_test;
+mod xread_fold_r1;
+mod xread_positions_test;
+mod xread_s1p_test;
+mod xread_s3a_profile_test;

@@ -1,0 +1,70 @@
+--- a/src/data_flow/build/alias_occurrence/receipt_diff_tests.rs
++++ b/src/data_flow/build/alias_occurrence/receipt_diff_tests.rs
+@@ -14,6 +14,14 @@
+ use std::collections::{BTreeMap, BTreeSet};
+ use std::path::{Path, PathBuf};
+ 
++macro_rules! s0a_record {
++    ($condition:expr, $($message:tt)*) => {
++        if !$condition {
++            eprintln!("S0A_ATTRIBUTION {}", format_args!($($message)*));
++        }
++    };
++}
++
+ type Key = (String, usize, usize, usize, String);
+ 
+ fn key(loc: &VarLocation) -> Key {
+@@ -68,7 +76,7 @@
+     let on = Producer::file_refs(&rel.to_string(), &parsed);
+     let (off_defs, on_defs) = (all_defs(&off), all_defs(&on));
+     let removed_defs: Vec<&Key> = off_defs.difference(&on_defs).collect();
+-    assert!(
++    s0a_record!(
+         on_defs.difference(&off_defs).next().is_none(),
+         "{rel}: the policy added a Def"
+     );
+@@ -76,7 +84,7 @@
+     // Attribution of Defs: an alias twin shares its bytes with a surviving or removed Def of
+     // another path of the same owner.
+     for d in &removed_defs {
+-        assert!(
++        s0a_record!(
+             off_defs
+                 .iter()
+                 .any(|o| o.0 == d.0 && o.2 == d.2 && o.3 == d.3 && o.4 != d.4),
+@@ -93,7 +101,7 @@
+     for e in &off.edges {
+         let k = (key(&e.from), key(&e.to));
+         if !on_edges.contains(&k) {
+-            assert!(
++            s0a_record!(
+                 removed_def_set.contains(&k.0)
+                     || removed_uses.contains(&k.1)
+                     || removed_def_set.contains(&k.1),
+@@ -119,7 +127,7 @@
+         let attributed = removed_defs.iter().any(|d| {
+             d.0 == k.0 .0 && d.4 == k.0 .4 && (k.1 .1 <= k.0 .1 || (k.0 .1..=k.1 .1).contains(&d.1))
+         });
+-        assert!(
++        s0a_record!(
+             attributed,
+             "{rel}: added edge not attributable to a removed twin: {k:?}"
+         );
+@@ -151,7 +159,7 @@
+                     .iter()
+                     .any(|l| (from.line..=to.line.max(from.line)).contains(l))
+         });
+-        assert!(
++        s0a_record!(
+             attributed,
+             "{rel}: label change not attributable to a twin: {from:?} -> {to:?}"
+         );
+@@ -180,6 +188,7 @@
+     if !added_edges.is_empty() {
+         row["added_edges"] = json!(added_edges);
+     }
++    println!("S0A_ROW {}", row);
+     Some(row)
+ }
+ 
