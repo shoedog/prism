@@ -11,19 +11,22 @@
 //! parameters, no member write of its name and no decorator that mutates its argument; its
 //! signature has the installable shape. A decorator stack is closed bottom-up and stops at the
 //! first site that is not a script site; an `add_api_route` names, by its only binding before the
-//! call, a definition whose whole stack is closed. Parameter decisions are not made here (S2
-//! onward).
+//! call, a definition whose whole stack is closed. A site where a formal is `_HP_INVALID` by the
+//! one branch S2 decides (a captured bare `dict`/`list`, `formal.rs::uninstallable`) is refused;
+//! other parameter decisions are not made here.
 //!
-//! A handler's script sites are ranked by position before the listing is joined: a script site
-//! the listing does not prove keeps its rank and has no row, and no later site moves up. Where
-//! the reader cannot carry the script's verdict on a site (a literal it does not decode), the site
-//! has no row and neither has any later site of the handler, whose script rank depends on that
-//! verdict. Every row is kept, admitted or not, so a consumer selects rank 0 first and admits it
-//! second.
+//! The script ranks a handler's sites by position; the reader does not rank (S2 design K,
+//! `sites.rs`): a handler has rows only when the widest syntactic reading of its sites holds
+//! exactly one site and every decorator `@` is at column 0, so every row has `order` 0. Where the
+//! reader cannot carry the script's verdict on that site (a literal it does not decode), or the
+//! listing does not prove it, there is no row. Every row is kept, admitted or not, so a consumer
+//! selects it first and admits it second.
+use super::formal::{formals, uninstallable};
 use super::inventory::{Inventory, ModuleLookup};
 use super::module::{member_path, positional_arguments, ModuleCensus, StatementKind};
 use super::receiver::{bind, k1_shadowed, receiver, Allocation};
 use super::rows::PythonLines;
+use super::sites::{column_zero, install_statement, widest, Installs, Site as Widest};
 use super::syntax::{children, dotted, field, identifier, is_store, preorder, ungroup};
 use super::template::{methods_ok, py_string, template, Verdict};
 use crate::ast::ParsedFile;
@@ -297,8 +300,9 @@ impl<'t> Definition<'t> {
 }
 
 impl<'t, 'r> Module<'t, 'r> {
-    /// `_hp_registrations` for FastAPI: each handler's script sites ranked by position, then
-    /// the rows of those the listing joins, up to the first site whose verdict is unknown.
+    /// `_hp_registrations` for FastAPI under the single-site certificate (`sites.rs`): a handler
+    /// whose widest reading holds exactly one site, every decorator `@` at column 0, has the row of
+    /// that site when the script's closure reaches it and certifies it, rank 0.
     fn registrations(&self) -> Vec<(Ranked<'r>, &'r Route, Handler)> {
         let root = self.file.tree.root_node();
         let definitions: BTreeMap<usize, Definition<'t>> = children(root)
@@ -306,80 +310,71 @@ impl<'t, 'r> Module<'t, 'r> {
             .filter_map(definition)
             .map(|definition| (definition.def.start_byte(), definition))
             .collect();
-        let mut registered: BTreeMap<usize, Vec<ScriptSite<'t, 'r>>> = BTreeMap::new();
-        let mut transparent = BTreeSet::new();
-        for (&start, &definition) in &definitions {
-            if !self.eligible(definition, &definitions) {
-                continue;
-            }
-            let installable = installable(definition.def);
-            let mut complete = true;
-            for decorator in definition.decorators().into_iter().rev() {
-                let Some((site, _)) = self.route(decorator, true).filter(|_| installable) else {
-                    complete = false;
-                    break;
-                };
-                // An unknown verdict ends the closure: the script may stop here or go on.
-                let known = site.certified.is_some();
-                registered.entry(start).or_default().push(site);
-                if !known {
-                    complete = false;
-                    break;
-                }
-            }
-            if complete {
-                transparent.insert(start);
-            }
-        }
-        for statement in children(root) {
-            let [expression] = children(statement)[..] else {
-                continue;
-            };
-            if statement.kind() != "expression_statement" {
-                continue;
-            }
-            let Some((site, Some(endpoint))) = self.route(ungroup(expression), false) else {
-                continue;
-            };
-            let endpoint = ungroup(endpoint);
-            if endpoint.kind() != "identifier" {
-                continue;
-            }
-            let name = identifier(self.file, endpoint);
-            let binding = self.census.binding(&name, Some(site.origin.start_byte()));
-            let Some(binding) = binding.filter(|b| b.statement == StatementKind::Def) else {
-                continue;
-            };
-            let target = definitions.get(&binding.start_byte);
-            if transparent.contains(&binding.start_byte)
-                && target.is_some_and(|d| installable(d.def))
-            {
-                registered.entry(binding.start_byte).or_default().push(site);
-            }
-        }
+        let installs = Installs::new(self.file, root);
         let mut out = Vec::new();
-        for (start, mut sites) in registered {
-            let handler = self.handler(definitions[&start]);
-            sites.sort_by_key(|site| (site.line, site.column));
-            for (order, site) in sites.into_iter().enumerate() {
-                // The script rank of every later site depends on this site's verdict.
-                let Some(certified) = site.certified else {
-                    break;
-                };
-                if let Some(route) = certified.route {
-                    let (line, column) = (site.line, site.column);
-                    let ranked = Ranked {
-                        line,
-                        column,
-                        order,
-                        certified,
-                    };
-                    out.push((ranked, route, handler.clone()));
+        for (&start, &definition) in &definitions {
+            let Some(name) = field(definition.def, "name").map(|n| identifier(self.file, n)) else {
+                continue;
+            };
+            let decorators = definition.decorators();
+            let [site] = widest(self.file, &decorators, &name, &installs)[..] else {
+                continue;
+            };
+            let column_zero = decorators.iter().all(|&d| column_zero(&self.lines, d));
+            if !column_zero || !self.eligible(definition, &definitions) {
+                continue;
+            }
+            let script_site = match site {
+                // The script closes the stack bottom-up and stops at the first decorator that is no
+                // script site; every other decorator is no verb call, so the site must be the last.
+                Widest::Decorator(decorator) if decorators.last() == Some(&decorator) => {
+                    self.route(decorator, true).map(|(site, _)| site)
                 }
+                Widest::Decorator(_) => None,
+                // An install names a definition whose whole stack closes: one with no decorator.
+                Widest::Install(call) if decorators.is_empty() && install_statement(call) => {
+                    self.install(call, &name, start)
+                }
+                Widest::Install(_) => None,
+            };
+            let Some(ScriptSite {
+                line,
+                column,
+                certified: Some(certified),
+                ..
+            }) = script_site
+            else {
+                continue;
+            };
+            let formals = formals(self.file, definition.def);
+            let refused = (formals.iter())
+                .any(|formal| uninstallable(self.file, &self.census, formal, &certified.captures));
+            if !installable(definition.def) || refused {
+                continue;
+            }
+            if let Some(route) = certified.route {
+                let ranked = Ranked {
+                    line,
+                    column,
+                    order: 0,
+                    certified,
+                };
+                out.push((ranked, route, self.handler(definition)));
             }
         }
-        out.sort_by_key(|(site, _, handler)| (handler.start_byte, site.order));
         out
+    }
+
+    /// The install `call` as the script reads it: certified, its endpoint the identifier `name`
+    /// whose only binding before the call is the definition at `start`.
+    fn install(&self, call: Node<'t>, name: &str, start: usize) -> Option<ScriptSite<'t, 'r>> {
+        let (site, endpoint) = self.route(call, false)?;
+        let endpoint = ungroup(endpoint?);
+        if endpoint.kind() != "identifier" || identifier(self.file, endpoint) != name {
+            return None;
+        }
+        let binding = self.census.binding(name, Some(site.origin.start_byte()))?;
+        (binding.statement == StatementKind::Def && binding.start_byte == start).then_some(site)
     }
 
     /// No type parameters, no member write of the name, no decorator that mutates its argument.

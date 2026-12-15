@@ -88,9 +88,9 @@ fn flagged_counts_count_admitted_rows_by_keyword() {
         ("b.py", DEPENDS_ON_A_CALL.as_bytes()),
         ("c.py", UNSUPPORTED_AND_FLAGGED.as_bytes()),
         ("d.py", NATIVE_SRC1.as_bytes()),
-        ("e.py", NATIVE_FIRST_MYSTERY.as_bytes()),
+        ("e.py", GATE_MYSTERY.as_bytes()),
     ]);
-    assert_eq!(rows.len(), 6);
+    assert_eq!(rows.len(), 5);
     let counts = flagged_by_keyword(&rows);
     let expected = BTreeMap::from([("dependencies".to_owned(), 1), ("mystery".to_owned(), 2)]);
     assert_eq!(counts, expected);

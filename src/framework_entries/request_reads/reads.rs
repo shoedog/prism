@@ -198,7 +198,7 @@ impl Source {
 
     fn text(&self, line: usize) -> String {
         (self.lines.get(line.wrapping_sub(1)))
-            .map_or_else(String::new, |text| text.trim().to_owned())
+            .map_or_else(String::new, |text| py_strip(text).to_owned())
     }
 
     /// `_Mod.entry(kind, node)` of a node starting at `byte`.
@@ -208,32 +208,31 @@ impl Source {
     }
 }
 
-/// `str.splitlines()` of the source without a leading byte order mark.
+/// The script's `_HPModule.lines` (`re.split(rb'\r\n|\r|\n', ..)`) of the source without a
+/// leading byte order mark: a form feed, a vertical tab or a Unicode line separator splits no line.
 pub(super) fn python_lines(source: &str) -> Vec<String> {
     let text = source.strip_prefix('\u{feff}').unwrap_or(source);
     let mut lines = Vec::new();
-    let (mut start, mut chars) = (0, text.char_indices().peekable());
-    while let Some((at, ch)) = chars.next() {
-        let end = at + ch.len_utf8();
-        match ch {
-            '\r' => {
+    let (mut start, bytes) = (0, text.as_bytes());
+    let mut at = 0;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'\r' | b'\n' => {
                 lines.push(text[start..at].to_owned());
-                start = if chars.next_if(|&(_, next)| next == '\n').is_some() {
-                    end + 1
-                } else {
-                    end
-                };
+                let crlf = bytes[at] == b'\r' && bytes.get(at + 1) == Some(&b'\n');
+                at += if crlf { 2 } else { 1 };
+                start = at;
             }
-            '\n' | '\x0b' | '\x0c' | '\x1c' | '\x1d' | '\x1e' | '\u{85}' | '\u{2028}'
-            | '\u{2029}' => {
-                lines.push(text[start..at].to_owned());
-                start = end;
-            }
-            _ => {}
+            _ => at += 1,
         }
     }
     if start < text.len() {
         lines.push(text[start..].to_owned());
     }
     lines
+}
+
+/// Python's `str.strip()`: Rust's whitespace plus the information separators `\x1c`-`\x1f`.
+fn py_strip(text: &str) -> &str {
+    text.trim_matches(|c: char| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c))
 }

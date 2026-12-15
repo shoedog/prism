@@ -170,10 +170,7 @@ fn scalar_kinds(
         "none" => Some(Scalar::NONE),
         "identifier" => {
             let name = identifier(file, node);
-            let bound = census.star()
-                || census.bindings().contains_key(&name)
-                || census.poison().contains(&name);
-            Scalar::named(&name).filter(|_| !bound)
+            Scalar::named(&name).filter(|_| !shadowed(census, &name))
         }
         "binary_operator" if field(node, "operator").is_some_and(|op| op.kind() == "|") => {
             let left = scalar_kinds(file, census, field(node, "left")?, depth + 1)?;
@@ -182,6 +179,38 @@ fn scalar_kinds(
         }
         _ => None,
     }
+}
+
+/// A builtin name the module may rebind (`_hp_type`: a star import, a module binding or poison).
+fn shadowed(census: &ModuleCensus, name: &str) -> bool {
+    census.star() || census.bindings().contains_key(name) || census.poison().contains(name)
+}
+
+/// Whether the script's `_hp_fast_field` is `_HP_INVALID` for `formal` at a site capturing
+/// `captures`, for the one branch S2 decides (design K4; `port/s2/k/INVALID-TABLE.md` row 6): no
+/// marker (the default is absent or a literal, the annotation no subscript), the formal is
+/// captured, and its annotation is the bare unshadowed `dict` or `list` (`_hp_type` gives a
+/// container, not a scalar). Every other branch needs a marker or a type this slice does not
+/// prove; it is left to S4a, S4b, S5 and S7 (the interim rule keeps such a handler's reads out).
+pub(super) fn uninstallable(
+    file: &ParsedFile,
+    census: &ModuleCensus,
+    formal: &Formal<'_>,
+    captures: &[(String, String)],
+) -> bool {
+    if formal
+        .default
+        .is_some_and(|default| !literal(file, default))
+    {
+        return false;
+    }
+    let Some(annotation) = formal.annotation.map(expression) else {
+        return false;
+    };
+    let container = annotation.kind() == "identifier"
+        && matches!(identifier(file, annotation).as_str(), "dict" | "list")
+        && !shadowed(census, &identifier(file, annotation));
+    container && captures.iter().any(|(name, _)| *name == formal.name)
 }
 
 /// Whether the annotation is a subscript the script could read as `Annotated[..]`: its base is

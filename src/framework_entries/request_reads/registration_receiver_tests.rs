@@ -5,7 +5,6 @@
 //! is ranked first. A row is `(method, line, order)`.
 use super::module::ModuleCensus;
 use super::receiver::{receiver, Allocation};
-use super::registration::Admission;
 use super::registration_tests::produce;
 use super::template::Verdict;
 use super::Registration;
@@ -30,44 +29,44 @@ fn src(parts: &[&str]) -> String {
     parts.concat()
 }
 
-// ---- D1: a site keeps its script rank whether or not the listing admits it
+// ---- D1 (S1b fold 1) under S2 design K: a handler with two sites has no row
+//
+// The script ranks `/first` 0 and `/second` 1 in each case below. S1b kept `/second` at rank 1 when
+// the listing could not prove `/first`; design K withholds every handler whose widest reading holds
+// more than one site, so none of them has a row (stricter) and no rank above 0 is ever printed.
 
-/// The script ranks `/first` 0 and `/second` 1; the listing cannot prove `a` (it escapes into a
-/// helper call), so `/first` has no row and `/second` keeps rank 1: a consumer selecting rank 0
-/// finds nothing, as the script's selection of `/first` then fails admission.
+/// `a` escapes into a helper call, so the listing cannot prove `/first`.
 #[test]
-fn an_unproved_receiver_in_a_stack_keeps_its_rank() {
+fn an_unproved_receiver_in_a_stack_has_no_row() {
     let source = src(&[
         FA,
         "a = APIRouter()\nb = APIRouter()\ndef helper(router):\n    return router\nhelper(a)\n",
         "@a.get('/first')\n@b.get('/second')\n",
         H,
     ]);
-    let produced = one(&source);
-    assert_eq!(rows(&produced), [("get", 8, 1)]);
-    assert_eq!(produced[0].admission, Admission::Admitted);
+    assert_eq!(rows(&one(&source)), []);
 }
 
 #[test]
-fn an_unproved_receiver_of_an_install_keeps_its_rank() {
+fn an_unproved_receiver_of_an_install_has_no_row() {
     let source = src(&[
         FA,
         "a = APIRouter()\nb = APIRouter()\ndef helper(router):\n    return router\nhelper(a)\n",
         H,
         "a.add_api_route('/first', f)\nb.add_api_route('/second', f)\n",
     ]);
-    assert_eq!(rows(&one(&source)), [("add_api_route", 10, 1)]);
+    assert_eq!(rows(&one(&source)), []);
 }
 
 /// A parenthesized decorator is a script site the listing does not list.
 #[test]
-fn an_unlisted_first_decorator_keeps_its_rank() {
+fn an_unlisted_first_decorator_has_no_row() {
     let source = src(&[
         FA,
         "r = APIRouter()\n@(r.get('/first'))\n@r.get('/second')\n",
         H,
     ]);
-    assert_eq!(rows(&one(&source)), [("get", 4, 1)]);
+    assert_eq!(rows(&one(&source)), []);
 }
 
 // ---- D2: the frozen receiver check (`_hp_receiver`, GATE), RECEIVER-TABLE.md rows

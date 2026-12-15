@@ -10,7 +10,9 @@
 //!   module writes (`changed`).
 //! - [`registrations`] (S1b): the certified registrations of module-level FastAPI handlers, each
 //!   with its admission by the native listing and, as a flag that does not veto, the native
-//!   per-site option ruling.
+//!   per-site option ruling. A handler has rows only when the widest syntactic reading of its
+//!   sites holds exactly one site and every decorator `@` is at column 0 (S2 design K,
+//!   `sites.rs`), so every row's `order` (its rank) is 0.
 //! - [`reads`] (S2): the reads of builtin-scalar path and query parameters (whole value, by byte
 //!   span) in certified handlers, cited to the first exact registration and printed when the
 //!   listing admits it. Interim rule, fail closed: a handler with a formal S2 cannot classify
@@ -28,6 +30,7 @@ mod receiver;
 pub mod registration;
 mod rejects;
 pub mod rows;
+mod sites;
 mod submodules;
 mod syntax;
 mod template;
@@ -77,6 +80,8 @@ mod reads_tests;
 mod registration_admission_tests;
 #[cfg(test)]
 mod registration_fixtures;
+#[cfg(test)]
+mod registration_k_tests;
 #[cfg(test)]
 mod registration_receiver_tests;
 #[cfg(test)]
