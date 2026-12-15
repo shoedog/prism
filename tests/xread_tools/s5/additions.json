@@ -1,0 +1,158 @@
+{
+  "c/alias@227": [
+    "u",
+    "gain"
+  ],
+  "c/alias@71": [
+    "u",
+    "gain"
+  ],
+  "c/s03_writes@477": [
+    "p",
+    "gain"
+  ],
+  "c/updates@1022": [
+    "o",
+    "gain"
+  ],
+  "c/updates@1257": [
+    "o",
+    "gain"
+  ],
+  "c/updates@1519": [
+    "o",
+    "gain"
+  ],
+  "c/updates@158": [
+    "o",
+    "gain"
+  ],
+  "c/updates@1681": [
+    "i",
+    "gain"
+  ],
+  "c/updates@228": [
+    "p",
+    "gain"
+  ],
+  "c/updates@325": [
+    "o",
+    "gain"
+  ],
+  "c/updates@3424": [
+    "o",
+    "gain"
+  ],
+  "c/updates@3545": [
+    "o",
+    "gain"
+  ],
+  "c/updates@492": [
+    "i",
+    "gain"
+  ],
+  "c/updates@595": [
+    "o",
+    "gain"
+  ],
+  "c/updates@689": [
+    "o",
+    "gain"
+  ],
+  "cpp/alias@275": [
+    "u",
+    "gain"
+  ],
+  "cpp/alias@83": [
+    "u",
+    "gain"
+  ],
+  "cpp/updates@1537": [
+    "n",
+    "gain"
+  ],
+  "cpp/updates@168": [
+    "o",
+    "gain"
+  ],
+  "cpp/updates@2537": [
+    "m",
+    "gain"
+  ],
+  "cpp/updates@295": [
+    "o",
+    "gain"
+  ],
+  "cpp/updates@531": [
+    "i",
+    "gain"
+  ],
+  "cpp/updates@629": [
+    "o",
+    "gain"
+  ],
+  "cpp/updates@775": [
+    "o",
+    "gain"
+  ],
+  "cpp/updates@905": [
+    "k",
+    "gain"
+  ],
+  "java/Alias@519": [
+    "i",
+    "gain"
+  ],
+  "java/Alias@86": [
+    "u",
+    "gain"
+  ],
+  "java/Updates@1006": [
+    "o",
+    "gain"
+  ],
+  "java/Updates@1103": [
+    "o",
+    "gain"
+  ],
+  "java/Updates@123": [
+    "o",
+    "gain"
+  ],
+  "java/Updates@1282": [
+    "field",
+    "gain"
+  ],
+  "java/Updates@1604": [
+    "k",
+    "gain"
+  ],
+  "java/Updates@1764": [
+    "q",
+    "gain"
+  ],
+  "java/Updates@198": [
+    "o",
+    "gain"
+  ],
+  "java/Updates@2175": [
+    "v",
+    "gain"
+  ],
+  "java/Updates@2867": [
+    "i",
+    "gain"
+  ],
+  "java/Updates@361": [
+    "i",
+    "gain"
+  ],
+  "java/Updates@473": [
+    "i",
+    "gain"
+  ],
+  "java/Updates@743": [
+    "o",
+    "gain"
+  ]
+}

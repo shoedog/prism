@@ -1,0 +1,25 @@
+{
+ "by_kind": {
+  "cpp|span": 11,
+  "cpp|token": 195,
+  "c|span": 22,
+  "c|token": 226,
+  "java|span": 14,
+  "java|token": 140
+ },
+ "rows": 608,
+ "verdicts": {
+  "cpp|span|RED": 11,
+  "cpp|token|GREEN": 29,
+  "cpp|token|PIN": 94,
+  "cpp|token|RED": 72,
+  "c|span|RED": 22,
+  "c|token|GREEN": 43,
+  "c|token|PIN": 109,
+  "c|token|RED": 74,
+  "java|span|RED": 14,
+  "java|token|GREEN": 78,
+  "java|token|PIN": 6,
+  "java|token|RED": 56
+ }
+}

@@ -1,5 +1,6 @@
-//! Java occurrence rows `J-01..J-06` (alias-twin lane, slice 1).
+//! Java occurrence rows `J-01..J-07` (alias-twin lane).
 //!
+//! Clean initializer reads no longer reach this classifier. X-READ still covers unsupported spans.
 //! The classifier never reads a type name: a Java local of any type is a reference or value
 //! slot, `u = x` rebinds the slot and never writes the object `x` names, and compound assignment
 //! exists only for numeric, boxed and `String` operands, all of which rebind. The only evidence
@@ -39,8 +40,8 @@ fn is_plain_ident(s: &str) -> bool {
 }
 
 /// An occurrence in a position the grammar READS (call argument, operand, initialiser value,
-/// receiver): the span extraction records it as an lvalue, which is an extraction defect repaired
-/// in its own slice. Such an occurrence keeps today's behaviour (`X-READ`).
+/// receiver): Java extraction still records it as an lvalue until S3b (C is settled in S1a).
+/// Retained unsupported inputs continue to refuse defensively (`X-READ`).
 fn read_position(parent_kind: &str, field: &str) -> bool {
     matches!(
         parent_kind,
@@ -89,17 +90,24 @@ pub(super) fn classify(parsed: &ParsedFile, span: &PathSpan) -> Classified {
     let assignment_left = parent.kind() == "assignment_expression" && field == "left";
     let base = span.path.base.as_str();
     let visible = || visible_declaration(parsed, node, base, span.start_byte);
-
-    if is_name && assignment_left {
-        // J-01: a plain or compound assignment to a name with a visible local or parameter.
-        return done(
+    let binding_write = |rule| {
+        done(
             if visible() {
                 Disposition::BindingWrite
             } else {
                 Disposition::Unsupported
             },
-            "J-01",
-        );
+            rule,
+        )
+    };
+
+    if is_name && assignment_left {
+        // J-01: a plain or compound assignment to a name with a visible local or parameter.
+        return binding_write("J-01");
+    }
+    // Java's update_expression has one unfielded operand, before or after the operator.
+    if kind == "identifier" && parent.kind() == "update_expression" {
+        return binding_write("J-07");
     }
     if is_name && kind == "identifier" && parent.kind() == "variable_declarator" && field == "name"
     {
@@ -255,8 +263,9 @@ fn local_declaration_declares(
     declared
 }
 
-/// Formal parameters (explicitly typed for lambdas: inferred lambda parameters carry no
-/// declaration evidence and stay unsupported).
+/// Formal parameters, for lambdas those declared with a type or `var`: lambda parameters written
+/// as bare names (`p ->`, `(p, q) ->`, an `inferred_parameters` list) carry no declaration evidence
+/// and stay unsupported.
 fn parameters_declare(parsed: &ParsedFile, callable: Node<'_>, name: &str) -> bool {
     let Some(params) = callable.child_by_field_name("parameters") else {
         return false;

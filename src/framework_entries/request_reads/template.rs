@@ -5,12 +5,61 @@ use super::syntax::{children, field, str_constant, unescape, ungroup, StrConstan
 use crate::ast::ParsedFile;
 use tree_sitter::Node;
 
+/// The script's verdict on a condition as far as the reader can carry it: `Unknown` where the
+/// script decodes a value this reader does not (`\N{name}`, a lone surrogate), so the reader can
+/// neither admit nor refuse. A conjunction is `Refused` when any conjunct is, else `Unknown` when
+/// any conjunct is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Verdict<T> {
+    Certified(T),
+    Unknown,
+    Refused,
+}
+
+impl<T> Verdict<T> {
+    pub(super) fn map<U>(self, f: impl FnOnce(T) -> U) -> Verdict<U> {
+        self.and_then(|value| Verdict::Certified(f(value)))
+    }
+
+    pub(super) fn and_then<U>(self, f: impl FnOnce(T) -> Verdict<U>) -> Verdict<U> {
+        match self {
+            Self::Certified(value) => f(value),
+            Self::Unknown => Verdict::Unknown,
+            Self::Refused => Verdict::Refused,
+        }
+    }
+
+    /// Both conjuncts, each evaluated: a refused one refuses whatever the other is.
+    pub(super) fn both<U>(self, other: Verdict<U>) -> Verdict<(T, U)> {
+        match (self, other) {
+            (Self::Refused, _) | (_, Verdict::Refused) => Verdict::Refused,
+            (Self::Certified(a), Verdict::Certified(b)) => Verdict::Certified((a, b)),
+            _ => Verdict::Unknown,
+        }
+    }
+}
+
+impl From<bool> for Verdict<()> {
+    fn from(holds: bool) -> Self {
+        match holds {
+            true => Self::Certified(()),
+            false => Self::Refused,
+        }
+    }
+}
+
+impl<T> From<Option<T>> for Verdict<T> {
+    fn from(value: Option<T>) -> Self {
+        value.map_or(Self::Refused, Self::Certified)
+    }
+}
+
 /// `_hp_string`: the value of a string expression and whether it is exact, i.e. one `str`
 /// literal token. Implicit concatenation, `+` and f-strings (whose replacement fields are exact
-/// strings without conversion or format spec) give a value that is not exact. `None` for
-/// anything else, and for a literal this reader does not decode (`\N{name}`: stricter than the
-/// script, which decodes it).
-pub(super) fn py_string(file: &ParsedFile, node: Node<'_>) -> Option<(String, bool)> {
+/// strings without conversion or format spec) give a value that is not exact. `Refused` for
+/// anything else; `Unknown` for a literal this reader does not decode (`\N{name}`, a lone
+/// surrogate), which the script decodes.
+pub(super) fn py_string(file: &ParsedFile, node: Node<'_>) -> Verdict<(String, bool)> {
     let node = ungroup(node);
     match node.kind() {
         "string" | "concatenated_string" => {
@@ -21,17 +70,21 @@ pub(super) fn py_string(file: &ParsedFile, node: Node<'_>) -> Option<(String, bo
             if parts.iter().any(|part| prefix(file, *part).contains('f')) {
                 return joined(file, &parts).map(|value| (value, false));
             }
-            match str_constant(file, node) {
-                StrConstant::Value(value) => Some((value, node.kind() == "string")),
-                StrConstant::Unproven | StrConstant::NotStr => None,
-            }
+            constant(str_constant(file, node)).map(|value| (value, node.kind() == "string"))
         }
         "binary_operator" if field(node, "operator").is_some_and(|op| op.kind() == "+") => {
-            let (left, _) = py_string(file, field(node, "left")?)?;
-            let (right, _) = py_string(file, field(node, "right")?)?;
-            Some((left + &right, false))
+            let side = |name| Verdict::from(field(node, name)).and_then(|n| py_string(file, n));
+            (side("left").both(side("right"))).map(|((left, _), (right, _))| (left + &right, false))
         }
-        _ => None,
+        _ => Verdict::Refused,
+    }
+}
+
+fn constant(value: StrConstant) -> Verdict<String> {
+    match value {
+        StrConstant::Value(value) => Verdict::Certified(value),
+        StrConstant::Unproven => Verdict::Unknown,
+        StrConstant::NotStr => Verdict::Refused,
     }
 }
 
@@ -43,24 +96,27 @@ fn prefix(file: &ParsedFile, part: Node<'_>) -> String {
 }
 
 /// The value of an `ast.JoinedStr` (an f-string, alone or implicitly concatenated).
-fn joined(file: &ParsedFile, parts: &[Node<'_>]) -> Option<String> {
-    let mut value = String::new();
+fn joined(file: &ParsedFile, parts: &[Node<'_>]) -> Verdict<String> {
+    let mut value = Verdict::Certified(String::new());
+    let push = |value: Verdict<String>, part: Verdict<String>| {
+        value.both(part).map(|(mut value, part)| {
+            value.push_str(&part);
+            value
+        })
+    };
     for &part in parts {
         let letters = prefix(file, part);
         if !letters.contains('f') {
-            match str_constant(file, part) {
-                StrConstant::Value(text) => value.push_str(&text),
-                StrConstant::Unproven | StrConstant::NotStr => return None,
-            }
+            value = push(value, constant(str_constant(file, part)));
             continue;
         }
         if letters.contains(['b', 't']) {
-            return None;
+            return Verdict::Refused;
         }
         let mut cursor = part.walk();
         for child in part.named_children(&mut cursor) {
-            match child.kind() {
-                "string_start" | "string_end" => {}
+            let piece = match child.kind() {
+                "string_start" | "string_end" => continue,
                 "string_content" => {
                     let text = file
                         .node_text(&child)
@@ -68,34 +124,37 @@ fn joined(file: &ParsedFile, parts: &[Node<'_>]) -> Option<String> {
                         .replace('\r', "\n");
                     let text = text.replace("{{", "{").replace("}}", "}");
                     match letters.contains('r') {
-                        true => value.push_str(&text),
-                        false => value.push_str(&unescape(&text)?),
+                        true => Verdict::Certified(text),
+                        false => unescape(&text).map_or(Verdict::Unknown, Verdict::Certified),
                     }
                 }
-                "interpolation" => value.push_str(&replacement(file, child)?),
-                _ => return None,
-            }
+                "interpolation" => replacement(file, child),
+                _ => Verdict::Refused,
+            };
+            value = push(value, piece);
         }
     }
-    Some(value)
+    value
 }
 
 /// A replacement field `{expr}` whose expression is an exact string, with no `!` conversion, no
 /// format spec and no `=` (which the parser turns into a conversion).
-fn replacement(file: &ParsedFile, interpolation: Node<'_>) -> Option<String> {
+fn replacement(file: &ParsedFile, interpolation: Node<'_>) -> Verdict<String> {
     let mut cursor = interpolation.walk();
     let tokens: Vec<_> = interpolation.children(&mut cursor).collect();
-    let expression = field(interpolation, "expression")?;
+    let Some(expression) = field(interpolation, "expression") else {
+        return Verdict::Refused;
+    };
     let plain = tokens.iter().all(|token| {
         token.id() == expression.id() || matches!(token.kind(), "{" | "}" | "comment")
     });
     if !plain {
-        return None;
+        return Verdict::Refused;
     }
-    match py_string(file, expression)? {
-        (value, true) => Some(value),
-        (_, false) => None,
-    }
+    py_string(file, expression).and_then(|(value, exact)| match exact {
+        true => Verdict::Certified(value),
+        false => Verdict::Refused,
+    })
 }
 
 /// `_hp_template(path, 'fastapi')`: the captures of a path in template order, each with its
@@ -162,26 +221,28 @@ fn capture_at(path: &str, at: usize) -> Option<(&str, Option<&str>, usize)> {
 }
 
 /// `_hp_methods(value, flask=False) is not None`: absent or `None`, or a non-empty list, tuple or
-/// set of `str` literals each a token of HTTP method characters.
-pub(super) fn methods_ok(file: &ParsedFile, value: Option<Node<'_>>) -> bool {
+/// set of `str` literals each a token of HTTP method characters (`Unknown` when an element is a
+/// literal this reader does not decode).
+pub(super) fn methods_ok(file: &ParsedFile, value: Option<Node<'_>>) -> Verdict<()> {
     let Some(value) = value.map(ungroup) else {
-        return true;
+        return Verdict::Certified(());
     };
     if value.kind() == "none" {
-        return true;
+        return Verdict::Certified(());
     }
     let items = children(value);
-    matches!(value.kind(), "list" | "tuple" | "set")
-        && !items.is_empty()
-        && items
-            .into_iter()
-            .all(|item| match str_constant(file, item) {
-                StrConstant::Value(method) => {
-                    !method.is_empty()
-                        && method
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+.^_`|~-".contains(&b))
-                }
-                StrConstant::Unproven | StrConstant::NotStr => false,
-            })
+    let mut verdict =
+        Verdict::from(matches!(value.kind(), "list" | "tuple" | "set") && !items.is_empty());
+    for item in items {
+        let method = constant(str_constant(file, item)).and_then(|method| {
+            Verdict::from(
+                !method.is_empty()
+                    && method
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+.^_`|~-".contains(&b)),
+            )
+        });
+        verdict = verdict.both(method).map(|_| ());
+    }
+    verdict
 }

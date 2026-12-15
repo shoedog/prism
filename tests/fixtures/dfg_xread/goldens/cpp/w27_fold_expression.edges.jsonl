@@ -1,0 +1,1 @@
+{"from":{"file":"w27_fold_expression.cpp","line":2,"path":{"base":"n","fields":[]},"access":"def","start_byte":45,"end_byte":46},"to":{"file":"w27_fold_expression.cpp","line":3,"path":{"base":"n","fields":[]},"access":"use","start_byte":75,"end_byte":76},"confidence":"nameonly","doubt":"cfg_incomplete"}

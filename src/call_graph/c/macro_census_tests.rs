@@ -520,3 +520,163 @@ fn incomplete_reasons_are_recorded_and_stay_out_of_the_digest() {
     let ok = census(&[("a.h", "#define A 1\n")]);
     assert!(ok.incomplete_reasons().first.is_empty() && ok.trace_lines().is_empty());
 }
+
+#[test]
+fn s1m_closed_replacement_vocabulary() {
+    for body in [
+        "",
+        "(((x)))",
+        "42",
+        ".5",
+        "L\"wide\"",
+        "u8\"utf\"",
+        "U'c'",
+        "'q'",
+        "\"x += 1\"",
+        "x ? 'a' : x",
+        "x /* comment */ + x",
+    ] {
+        let src = format!("#define M(x) {body}\n");
+        assert!(census(&[("a.h", &src)]).get("M").unwrap().pure, "{body}");
+    }
+    for op in [
+        "+", "-", "*", "/", "%", "<<", ">>", "<", ">", "<=", ">=", "==", "!=", "!", "~", "^", "|",
+        "&&", "||", "?", ":",
+    ] {
+        let src = format!("#define M(x) (x {op} x)\n");
+        assert!(census(&[("a.cpp", &src)]).get("M").unwrap().pure, "{op}");
+    }
+    for body in [
+        "x++",
+        "--x",
+        "x=1",
+        "x+=1",
+        "x-=1",
+        "x*=1",
+        "x/=1",
+        "x%=1",
+        "x<<=1",
+        "x>>=1",
+        "x&=1",
+        "x^=1",
+        "x|=1",
+        "f(x)",
+        "x (1)",
+        "(x)(1)",
+        "x+y",
+        "((int)x)",
+        "&x",
+        "x & x",
+        "(x,x)",
+        "x.f",
+        "x->f",
+        "x[0]",
+        "{x}",
+        "#x",
+        "x ## x",
+        "__VA_ARGS__",
+        "(x",
+        "x)",
+        "@",
+        "<% x %>",
+        "x %:%: x",
+        "x::x",
+    ] {
+        let src = format!("#define M(x) {body}\n");
+        assert!(!census(&[("a.c", &src)]).get("M").unwrap().pure, "{body}");
+    }
+    for form in ["M(...) 1", "M(args...) 1"] {
+        let src = format!("#define {form}\n");
+        assert!(!census(&[("a.c", &src)]).get("M").unwrap().pure);
+    }
+}
+
+#[test]
+fn s1m_pp_number_is_one_literal_even_with_invalid_hex_exponent() {
+    assert_eq!(
+        super::macro_census::tokens_for_tests("0x1p+q", false).unwrap(),
+        ["other"]
+    );
+    assert!(
+        census(&[("a.c", "#define N 0x1p+q\n")])
+            .get("N")
+            .unwrap()
+            .pure
+    );
+}
+
+#[test]
+fn s1m_pp_number_does_not_expose_exponent_identifier() {
+    let c = census(&[("a.c", "#define N 1e+x\n")]);
+    let n = c.get("N").unwrap();
+    assert!(n.free.is_empty() && n.pure);
+}
+
+#[test]
+fn s1m_purity_changes_digest_and_intersects_per_definition() {
+    let pure = "#define M(x) (x)\n";
+    let impure = "#define M(x) (x++)\n";
+    assert_ne!(
+        census(&[("a.h", pure)]).digest(),
+        census(&[("a.h", impure)]).digest()
+    );
+    for (a, b) in [(pure, impure), (impure, pure), (pure, "#define M(y) x\n")] {
+        let c = census(&[("a.c", a), ("b.cpp", b)]);
+        assert!(!c.incomplete() && !c.get("M").unwrap().pure);
+    }
+    for (text, expected) in [
+        (pure, true),
+        (impure, false),
+        ("#define M(x) x::x\n", false),
+    ] {
+        let mut p = ParsedFile::parse("a.c", pure, Language::C).unwrap();
+        p.set_c_census_texts(std::sync::Arc::new(BTreeMap::from([(
+            "macros.inc".into(),
+            text.into(),
+        )])));
+        assert_eq!(CMacroCensus::of_file(&p).get("M").unwrap().pure, expected);
+    }
+}
+
+#[test]
+fn s1m_undef_only_cannot_certify_purity() {
+    let src = "#undef X\n";
+    let parsed = census(&[("a.c", src)]);
+    assert!(!parsed.get("X").is_some_and(|facts| facts.pure));
+
+    // The permissive reader records X. Treating its missing definition as pure fails here.
+    let mut p = ParsedFile::parse("a.c", "", Language::C).unwrap();
+    p.set_c_census_texts(std::sync::Arc::new(BTreeMap::from([(
+        "macros.inc".into(),
+        src.into(),
+    )])));
+    assert!(!CMacroCensus::of_file(&p).get("X").unwrap().pure);
+}
+
+#[test]
+fn s1m_undef_between_definitions_preserves_their_intersection() {
+    let pure = "#define X(a) (a+1)";
+    let impure = "#define X(a) f(a)";
+    // Keeping only the first or last definition across #undef fails one of these orders.
+    for (first, second) in [(pure, impure), (impure, pure)] {
+        let src = format!("{first}\n#undef X\n{second}\n");
+        assert!(!census(&[("a.c", &src)]).get("X").unwrap().pure, "{src}");
+    }
+}
+
+#[test]
+fn s1m_purity_intersects_conditional_definitions() {
+    // Ignoring either arm misses an impure definition; rejecting every conditional loses the pure pair.
+    for (then_body, else_body, expected) in [
+        ("(a+1)", "f(a)", false),
+        ("f(a)", "(a+1)", false),
+        ("(a+1)", "(a-1)", true),
+    ] {
+        let src = format!(
+            "#if FLAG\n#define X(a) {then_body}\n#else\n#define X(a) {else_body}\n#endif\n"
+        );
+        let c = census(&[("a.c", &src)]);
+        assert!(!c.incomplete(), "{src}");
+        assert_eq!(c.get("X").unwrap().pure, expected, "{src}");
+    }
+}

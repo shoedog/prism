@@ -24,9 +24,11 @@ pub mod module;
 mod projection;
 pub mod read_rows;
 pub mod reads;
+mod receiver;
 pub mod registration;
 mod rejects;
 pub mod rows;
+mod submodules;
 mod syntax;
 mod template;
 mod uses;
@@ -54,6 +56,8 @@ pub fn registrations(inventory: &Inventory) -> Result<Vec<Registration>, EntryEr
 }
 
 #[cfg(test)]
+mod inventory_boundary_tests;
+#[cfg(test)]
 mod inventory_gen_tests;
 #[cfg(test)]
 mod inventory_matrix_tests;
@@ -73,6 +77,8 @@ mod reads_tests;
 mod registration_admission_tests;
 #[cfg(test)]
 mod registration_fixtures;
+#[cfg(test)]
+mod registration_receiver_tests;
 #[cfg(test)]
 mod registration_ruling_tests;
 #[cfg(test)]

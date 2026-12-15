@@ -49,7 +49,8 @@ const OTHER_ROWS: &[Row] = &[
     Row { sink: true, label: "probe: lua uci:set", path: "a.lua", lang: Language::Lua, source: "local uci = require('luci.model.uci').cursor()\nfunction h(inp)\n  local x = inp.v -- SEED\n  uci:set('network', 'lan', 'ipaddr', x) -- SINK\nend\n" },
     Row { sink: true, label: "probe: lua os.execute", path: "a.lua", lang: Language::Lua, source: "function h(inp)\n  local x = inp.v -- SEED\n  os.execute('ping ' .. x) -- SINK\nend\n" },
     Row { sink: true, label: "probe: rust Command::new", path: "a.rs", lang: Language::Rust, source: "fn h(inp: &In) {\n    let x = inp.v.clone(); // SEED\n    std::process::Command::new(x).spawn(); // SINK\n}\n" },
-    Row { sink: false, label: "probe: java Runtime.exec", path: "A.java", lang: Language::Java, source: "class A {\n  void h(In inp) {\n    String x = inp.v; // SEED\n    Runtime.getRuntime().exec(x); // SINK\n  }\n}\n" },
+    // #818 S3a: the declared name `x` gains its exact def (x@3 -> x@4, absent on main), so the seed reaches exec.
+    Row { sink: true, label: "probe: java Runtime.exec", path: "A.java", lang: Language::Java, source: "class A {\n  void h(In inp) {\n    String x = inp.v; // SEED\n    Runtime.getRuntime().exec(x); // SINK\n  }\n}\n" },
     Row { sink: true, label: "probe: bash eval", path: "a.sh", lang: Language::Bash, source: "h() {\n  x=\"$1\" # SEED\n  eval \"$x\" # SINK\n}\n" },
     Row { sink: true, label: "probe: bash uci", path: "a.sh", lang: Language::Bash, source: "h() {\n  x=\"$1\" # SEED\n  uci set network.lan.ipaddr=\"$x\" # SINK\n}\n" },
 ];

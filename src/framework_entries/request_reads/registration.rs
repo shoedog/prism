@@ -1,28 +1,34 @@
 //! Certified registrations of the handler-parameter rule (lane 6 port, S1b; Refs #845): the
-//! pilot script's `_hp_registrations` and `_hp_route` in GATE mode, with prism's receiver proof in
-//! place of the script's own (`_hp_receiver`'s binding proof is not ported).
+//! pilot script's `_hp_registrations` and `_hp_route` in GATE mode, with its receiver check
+//! (`receiver.rs`) and, joined on top, prism's listing proof of the same receiver.
 //!
-//! A registration is certified when the handler file has a census, `fastapi` is absent from the
-//! repository by the inventory's certificate, and the site is a `get`/`post`/`put`/`delete`/
-//! `patch`/`api_route`/`websocket` decorator or an `add_api_route` statement on a bare name that
-//! prism's listing proves to be a router allocated in the same file under that name, with no
-//! positional or unpacked constructor argument, a string `prefix=` (if any) that is a template
-//! not ending in `/`, bindable registration arguments, a literal method list (if any) and a path
-//! whose string value, after the prefix, parses as a template. The definition is a module-level
-//! `def` with no type parameters, no member write of its name and no decorator that mutates its
-//! argument; its signature has the installable shape. A decorator stack is closed bottom-up and
-//! stops at the first site that is not certified; an `add_api_route` names, by its only binding
-//! before the call, a definition whose whole stack is certified. Parameter decisions are not made
-//! here (S2 onward). Every certified registration is kept, admitted or not, so a consumer selects
-//! the earliest site first and admits it second.
+//! A site is a script site when the handler file has a census, `fastapi` is absent from the
+//! repository by the inventory's certificate and is shadowed under no K1 marked root, and the
+//! site is a `get`/`post`/`put`/`delete`/`patch`/`api_route`/`websocket` decorator or an
+//! `add_api_route` statement on a bare name whose receiver the frozen check certifies, with
+//! bindable registration arguments, a literal method list (if any) and a path whose string value,
+//! after the prefix, parses as a template. The definition is a module-level `def` with no type
+//! parameters, no member write of its name and no decorator that mutates its argument; its
+//! signature has the installable shape. A decorator stack is closed bottom-up and stops at the
+//! first site that is not a script site; an `add_api_route` names, by its only binding before the
+//! call, a definition whose whole stack is closed. Parameter decisions are not made here (S2
+//! onward).
+//!
+//! A handler's script sites are ranked by position before the listing is joined: a script site
+//! the listing does not prove keeps its rank and has no row, and no later site moves up. Where
+//! the reader cannot carry the script's verdict on a site (a literal it does not decode), the site
+//! has no row and neither has any later site of the handler, whose script rank depends on that
+//! verdict. Every row is kept, admitted or not, so a consumer selects rank 0 first and admits it
+//! second.
 use super::inventory::{Inventory, ModuleLookup};
 use super::module::{member_path, positional_arguments, ModuleCensus, StatementKind};
+use super::receiver::{bind, k1_shadowed, receiver, Allocation};
 use super::rows::PythonLines;
 use super::syntax::{children, dotted, field, identifier, is_store, preorder, ungroup};
-use super::template::{methods_ok, py_string, template};
+use super::template::{methods_ok, py_string, template, Verdict};
 use crate::ast::ParsedFile;
 use crate::framework_entries::routes::{
-    CallbackStatus, Framework, Reason, Receiver, Route, RouteTable, RouterId, Site, SiteRulings,
+    CallbackStatus, Framework, Reason, Receiver, Route, RouteTable, Site, SiteRulings,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
@@ -129,7 +135,8 @@ pub(crate) fn certify(
         };
         let native = inventory.resolve("fastapi", 0, path) == ModuleLookup::Absent
             && path != "fastapi.py"
-            && !path.starts_with("fastapi/");
+            && !path.starts_with("fastapi/")
+            && !k1_shadowed(inventory, path, "fastapi");
         let Some(census) = ModuleCensus::build(file).filter(|_| native) else {
             continue;
         };
@@ -140,8 +147,15 @@ pub(crate) fn certify(
             routes,
             lines: PythonLines::new(&file.source),
         };
-        for (site, handler) in module.registrations() {
-            out.push(admit(&file.source, site, handler, &unsupported, rulings));
+        for (site, route, handler) in module.registrations() {
+            out.push(admit(
+                &file.source,
+                site,
+                route,
+                handler,
+                &unsupported,
+                rulings,
+            ));
         }
     }
     out
@@ -161,26 +175,27 @@ pub(super) fn span_key(site: &Site) -> (&str, usize, usize) {
     (&site.file, site.start_byte, site.end_byte)
 }
 
-fn admit<'t>(
+fn admit(
     source: &str,
-    site: Certified<'t, '_>,
+    site: Ranked<'_>,
+    route: &Route,
     handler: Handler,
     unsupported: &BTreeSet<(&str, usize, usize)>,
     rulings: &SiteRulings,
 ) -> Registration {
-    let route = site.route;
+    let certified = site.certified;
     Registration {
         file: route.site.file.clone(),
         site: (route.site.start_byte, line_end(source, route.site.end_byte)),
         line: site.line,
         column: site.column,
-        method: site.method,
-        websocket: site.websocket,
-        receiver: site.receiver,
-        allocation_byte: site.allocation_byte,
-        prefix: site.prefix,
-        captures: site.captures,
-        exact: site.exact,
+        method: certified.method,
+        websocket: certified.websocket,
+        receiver: certified.receiver,
+        allocation_byte: certified.allocation.byte,
+        prefix: certified.allocation.prefix,
+        captures: certified.captures,
+        exact: certified.exact,
         admission: admission(source, route, &handler, unsupported),
         option_ruling: option_ruling(route, rulings),
         callback: handler,
@@ -235,20 +250,33 @@ struct Module<'t, 'r> {
     lines: PythonLines,
 }
 
-/// One site that `_hp_route` certifies, before admission.
-struct Certified<'t, 'r> {
-    route: &'r Route,
+/// One site that `_hp_route` may certify: `certified` is `None` where the reader cannot carry the
+/// script's verdict (`Verdict::Unknown`).
+struct ScriptSite<'t, 'r> {
     origin: Node<'t>,
     line: usize,
     column: usize,
+    certified: Option<Certified<'r>>,
+}
+
+/// What `_hp_route` certifies, with the listing row that proves the same receiver (`None`: the
+/// listing does not join, so the site keeps its rank and has no row).
+struct Certified<'r> {
+    route: Option<&'r Route>,
     method: String,
     websocket: bool,
     receiver: String,
-    allocation_byte: usize,
-    prefix: String,
+    allocation: Allocation,
     captures: Vec<(String, String)>,
     exact: bool,
+}
+
+/// A script site with its rank among the handler's script sites.
+struct Ranked<'r> {
+    line: usize,
+    column: usize,
     order: usize,
+    certified: Certified<'r>,
 }
 
 /// A module-level definition: the statement (the `decorated_definition` when decorated) and the
@@ -269,15 +297,16 @@ impl<'t> Definition<'t> {
 }
 
 impl<'t, 'r> Module<'t, 'r> {
-    /// `_hp_registrations` for FastAPI, with each handler's sites in script order.
-    fn registrations(&self) -> Vec<(Certified<'t, 'r>, Handler)> {
+    /// `_hp_registrations` for FastAPI: each handler's script sites ranked by position, then
+    /// the rows of those the listing joins, up to the first site whose verdict is unknown.
+    fn registrations(&self) -> Vec<(Ranked<'r>, &'r Route, Handler)> {
         let root = self.file.tree.root_node();
         let definitions: BTreeMap<usize, Definition<'t>> = children(root)
             .into_iter()
             .filter_map(definition)
             .map(|definition| (definition.def.start_byte(), definition))
             .collect();
-        let mut registered: BTreeMap<usize, Vec<Certified<'t, 'r>>> = BTreeMap::new();
+        let mut registered: BTreeMap<usize, Vec<ScriptSite<'t, 'r>>> = BTreeMap::new();
         let mut transparent = BTreeSet::new();
         for (&start, &definition) in &definitions {
             if !self.eligible(definition, &definitions) {
@@ -286,12 +315,16 @@ impl<'t, 'r> Module<'t, 'r> {
             let installable = installable(definition.def);
             let mut complete = true;
             for decorator in definition.decorators().into_iter().rev() {
-                match self.route(decorator, true).filter(|_| installable) {
-                    Some((site, _)) => registered.entry(start).or_default().push(site),
-                    None => {
-                        complete = false;
-                        break;
-                    }
+                let Some((site, _)) = self.route(decorator, true).filter(|_| installable) else {
+                    complete = false;
+                    break;
+                };
+                // An unknown verdict ends the closure: the script may stop here or go on.
+                let known = site.certified.is_some();
+                registered.entry(start).or_default().push(site);
+                if !known {
+                    complete = false;
+                    break;
                 }
             }
             if complete {
@@ -328,12 +361,24 @@ impl<'t, 'r> Module<'t, 'r> {
         for (start, mut sites) in registered {
             let handler = self.handler(definitions[&start]);
             sites.sort_by_key(|site| (site.line, site.column));
-            for (order, mut site) in sites.into_iter().enumerate() {
-                site.order = order;
-                out.push((site, handler.clone()));
+            for (order, site) in sites.into_iter().enumerate() {
+                // The script rank of every later site depends on this site's verdict.
+                let Some(certified) = site.certified else {
+                    break;
+                };
+                if let Some(route) = certified.route {
+                    let (line, column) = (site.line, site.column);
+                    let ranked = Ranked {
+                        line,
+                        column,
+                        order,
+                        certified,
+                    };
+                    out.push((ranked, route, handler.clone()));
+                }
             }
         }
-        out.sort_by_key(|(site, handler)| (handler.start_byte, site.order));
+        out.sort_by_key(|(site, _, handler)| (handler.start_byte, site.order));
         out
     }
 
@@ -364,12 +409,13 @@ impl<'t, 'r> Module<'t, 'r> {
         }
     }
 
-    /// `_hp_route` for FastAPI in GATE mode: the certified site and the endpoint argument.
+    /// `_hp_route` for FastAPI in GATE mode: the script site and the endpoint argument, `None`
+    /// when the script refuses the site.
     fn route(
         &self,
         origin: Node<'t>,
         decorated: bool,
-    ) -> Option<(Certified<'t, 'r>, Option<Node<'t>>)> {
+    ) -> Option<(ScriptSite<'t, 'r>, Option<Node<'t>>)> {
         let expression = match decorated {
             true => *children(origin).first()?,
             false => origin,
@@ -384,43 +430,49 @@ impl<'t, 'r> Module<'t, 'r> {
         if object.kind() != "identifier" || decorated == install || !(known || install) {
             return None;
         }
-        let receiver = identifier(self.file, object);
-        let (route, identity) = self.listed(origin, &receiver)?;
-        let (allocation_byte, prefix, prefix_literal) = self.receiver(identity)?;
+        let name = identifier(self.file, object);
+        let allocation = receiver(self.file, &self.census, &name, call.start_byte());
         let places: &[&str] = match decorated {
             true => &["path"],
             false => &["path", "endpoint"],
         };
         let slots = bind(self.file, call, places)?;
-        if !methods_ok(self.file, slots.get("methods").copied()) {
-            return None;
-        }
-        let (path, path_literal) = py_string(self.file, *slots.get("path")?)?;
-        if !path.is_empty() && !path.starts_with('/') {
-            return None;
-        }
-        let captures = template(&format!("{prefix}{path}"))?;
+        let methods = methods_ok(self.file, slots.get("methods").copied());
+        let path = Verdict::from(slots.get("path").copied()).and_then(|p| py_string(self.file, p));
+        let verdict = (allocation.both(methods).both(path)).and_then(
+            |((allocation, ()), (path, literal))| {
+                let absolute = path.is_empty() || path.starts_with('/');
+                let captures = template(&format!("{}{path}", allocation.prefix));
+                Verdict::from(captures.filter(|_| absolute))
+                    .map(|captures| (allocation, captures, literal))
+            },
+        );
+        let certified = match verdict {
+            Verdict::Refused => return None,
+            Verdict::Unknown => None,
+            Verdict::Certified((allocation, captures, literal)) => Some(Certified {
+                route: self.listed(origin, &name, allocation.byte),
+                websocket: method == "websocket",
+                method,
+                receiver: name,
+                exact: literal && allocation.literal,
+                allocation,
+                captures,
+            }),
+        };
         let (line, column) = self.lines.position(origin.start_byte());
-        let site = Certified {
-            route,
+        let site = ScriptSite {
             origin,
             line,
             column,
-            websocket: method == "websocket",
-            method,
-            receiver,
-            allocation_byte,
-            prefix,
-            captures,
-            exact: path_literal && prefix_literal,
-            order: 0,
+            certified,
         };
         Some((site, slots.get("endpoint").copied()))
     }
 
-    /// The one FastAPI listing row at `origin` whose receiver is a router allocated in this file
-    /// at module level under the name the site spells.
-    fn listed(&self, origin: Node<'t>, receiver: &str) -> Option<(&'r Route, &'r RouterId)> {
+    /// The one FastAPI listing row at `origin` whose receiver is a router of this file bound
+    /// under the name the site spells and constructed by the certified allocation's call.
+    fn listed(&self, origin: Node<'t>, receiver: &str, allocation: usize) -> Option<&'r Route> {
         let span = (origin.start_byte(), origin.end_byte());
         let rows: Vec<&Route> = (self.routes.iter().copied())
             .filter(|route| (route.site.start_byte, route.site.end_byte) == span)
@@ -432,55 +484,13 @@ impl<'t, 'r> Module<'t, 'r> {
             Receiver::Router { identity, .. }
                 if identity.file == self.path
                     && identity.binding == receiver
-                    && identity.invocations.is_empty() =>
+                    && identity.invocations.is_empty()
+                    && identity.construction_byte == allocation =>
             {
-                Some((route, identity))
+                Some(route)
             }
             _ => None,
         }
-    }
-
-    /// The allocation's constructor call, the value of a module-level `name = ..` (or
-    /// `name: T = ..`) statement binding the receiver's name: no positional or unpacked argument,
-    /// and a `prefix=` string (absent: empty and literal) that is empty or a template not ending
-    /// in `/`.
-    fn receiver(&self, identity: &RouterId) -> Option<(usize, String, bool)> {
-        let byte = identity.construction_byte;
-        let root = self.file.tree.root_node();
-        let mut node = root.descendant_for_byte_range(byte, byte)?;
-        while node.kind() != "call" || node.start_byte() != byte {
-            node = node.parent().filter(|parent| parent.start_byte() == byte)?;
-        }
-        let mut value = node;
-        while let Some(group) = value
-            .parent()
-            .filter(|p| p.kind() == "parenthesized_expression")
-        {
-            value = group;
-        }
-        let assignment = value.parent().filter(|p| p.kind() == "assignment")?;
-        let statement = assignment
-            .parent()
-            .filter(|p| p.kind() == "expression_statement")?;
-        let target = ungroup(field(assignment, "left")?);
-        let allocated = field(assignment, "right") == Some(value)
-            && statement
-                .parent()
-                .is_some_and(|module| module.kind() == "module")
-            && target.kind() == "identifier"
-            && identifier(self.file, target) == identity.binding;
-        if !allocated {
-            return None;
-        }
-        let slots = bind(self.file, node, &[])?;
-        let (prefix, literal) = match slots.get("prefix") {
-            None => (String::new(), true),
-            Some(&value) => py_string(self.file, value)?,
-        };
-        if !prefix.is_empty() && (prefix.ends_with('/') || template(&prefix).is_none()) {
-            return None;
-        }
-        Some((byte, prefix, literal))
     }
 
     /// `_hp_decorator_mutates`: a decorator naming a module-level function (its only binding
@@ -552,41 +562,6 @@ fn definition(statement: Node<'_>) -> Option<Definition<'_>> {
         _ => return None,
     };
     (def.kind() == "function_definition").then_some(Definition { statement, def })
-}
-
-/// `_hp_bind_call(call, positional, keywords, lenient=True)`: positional arguments bound to the
-/// leading names, keywords by name; `None` for too many positionals, any `*` or `**` argument,
-/// or a name bound twice.
-fn bind<'t>(
-    file: &ParsedFile,
-    call: Node<'t>,
-    positional: &[&str],
-) -> Option<BTreeMap<String, Node<'t>>> {
-    let arguments = field(call, "arguments")?;
-    let items = match arguments.kind() {
-        "argument_list" => children(arguments),
-        _ => vec![arguments],
-    };
-    let mut slots = BTreeMap::new();
-    let mut index = 0;
-    for item in items {
-        let (name, value) = match item.kind() {
-            "keyword_argument" => (
-                identifier(file, field(item, "name")?),
-                field(item, "value")?,
-            ),
-            "list_splat" | "dictionary_splat" => return None,
-            _ => {
-                let name = positional.get(index)?;
-                index += 1;
-                ((*name).to_owned(), item)
-            }
-        };
-        if slots.insert(name, value).is_some() {
-            return None;
-        }
-    }
-    Some(slots)
 }
 
 /// The installable signature shape of `_hp_installable`: positional-only parameters need `**`

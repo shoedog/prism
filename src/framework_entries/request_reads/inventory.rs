@@ -2,18 +2,17 @@
 //! the repository parsed once, every skip record of the walk kept (selected or not), and path
 //! existence on disk. Module lookups fail closed: a path the walk skipped that could supply the
 //! module withholds the answer, so a skipped module is unavailable, never absent. A loaded source
-//! whose census is `None` (a parse error node or a form Python rejects) is likewise unavailable to
+//! without a certified census (including uncertain source text) is likewise unavailable to
 //! a proof, not absent: it exists and its bindings are unknown. A module is answered as a source
 //! only under a positive certificate (`Inventory::resolve`); every shape outside it withholds.
 use super::module::censusable;
 use crate::ast::ParsedFile;
-use crate::languages::Language;
 use crate::repo_loader::{load_source_inventory, SkipReason, SkippedFile};
 use anyhow::Result;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// One skip record of the walk; `selected` when its path is a Python source path.
+/// One walk or submodule exclusion record. Only Python source paths are selected.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct InventorySkip {
     pub path: String,
@@ -68,8 +67,7 @@ pub enum Withheld {
     /// root itself (the repository root is no package), or an absolute import of nothing. Not a
     /// proof of absence.
     Unresolvable,
-    /// A loaded source on the way, or the module itself, has no census (a parse error node or a
-    /// form Python rejects): the script cannot load it either.
+    /// A loaded source on the way, or the module itself, has no certified census.
     NoCensus { path: String },
     /// A directory without `__init__` entry named like a native root (`fastapi`, `typing`, ...) at
     /// the repository root, as an absolute module or as the first package on any module's way: a
@@ -105,10 +103,11 @@ enum Entry {
 }
 
 impl Inventory {
-    /// Walk `root` once and parse every Python file, keeping every skip record.
+    /// Keep every skip record. Exclude submodules from both the file map used for
+    /// registrations and the paths that can supply a module.
     pub fn load(root: &Path) -> Result<Self> {
-        let is_python = |path: &str| Language::from_path(path) == Some(Language::Python);
-        let loaded = load_source_inventory(root, &is_python, &[], ParsedFile::error_rate)?;
+        let is_python = |path: &str| path.ends_with(".py");
+        let mut loaded = load_source_inventory(root, &is_python, &[], ParsedFile::error_rate)?;
         let tag = |selected| {
             move |skip: SkippedFile| InventorySkip {
                 path: skip.path,
@@ -119,6 +118,7 @@ impl Inventory {
         let mut skipped: Vec<_> = (loaded.skipped.into_iter().map(tag(true)))
             .chain(loaded.unselected.into_iter().map(tag(false)))
             .collect();
+        super::submodules::exclude(root, &mut loaded.files, &mut skipped);
         skipped.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(Self {
             root: root.to_path_buf(),
@@ -145,6 +145,21 @@ impl Inventory {
                 return false;
             }
             directory.push(segment);
+        }
+        true
+    }
+
+    /// Whether `path` may exist: on disk as `on_disk` answers, or under a directory on its way
+    /// that cannot be listed (fail closed for a check that refuses when an entry exists); nothing
+    /// is under a file.
+    pub fn maybe_on_disk(&self, path: &str) -> bool {
+        let mut directory = self.root.clone();
+        for segment in path.split('/') {
+            match list(&directory) {
+                Ok(names) if names.iter().any(|n| n == segment) => directory.push(segment),
+                Ok(_) => return false,
+                Err(error) => return error.kind() != std::io::ErrorKind::NotADirectory,
+            }
         }
         true
     }

@@ -1,0 +1,117 @@
+{
+  "c/operands@190": [
+    "m",
+    "absent",
+    "sizeof(__typeof__(m++))"
+  ],
+  "c/operands@267": [
+    "m",
+    "absent",
+    "_Alignof(__typeof__(m++))"
+  ],
+  "c/operands@307": [
+    "p",
+    "absent",
+    "_Alignof(__typeof__(*p++))"
+  ],
+  "c/operands@329": [
+    "m",
+    "absent",
+    "__typeof__(m = 10)"
+  ],
+  "c/operands@396": [
+    "o",
+    "absent",
+    "sizeof(/* target */ o = 1)"
+  ],
+  "c/operands@434": [
+    "o",
+    "absent",
+    "sizeof(__typeof__(o = 2))"
+  ],
+  "c/operands@479": [
+    "o",
+    "absent",
+    "asm(\"\" : \"=r\"(o), \"+r\"(m))"
+  ],
+  "c/operands@488": [
+    "m",
+    "absent",
+    "asm(\"\" : \"=r\"(o), \"+r\"(m))"
+  ],
+  "c/operands@558": [
+    "n",
+    "absent",
+    "sizeof(int (*)[n++])"
+  ],
+  "c/operands@628": [
+    "fixed",
+    "absent",
+    "sizeof(fixed)"
+  ],
+  "cpp/operands@169": [
+    "o",
+    "absent",
+    "typeid(/* operand */ o++)"
+  ],
+  "cpp/operands@347": [
+    "n",
+    "absent",
+    "sizeof(n++)"
+  ],
+  "c/operands@716": [
+    "pf",
+    "absent",
+    "sizeof(*pf++)"
+  ],
+  "c/operands@732": [
+    "pw",
+    "absent",
+    "sizeof(*pw++)"
+  ],
+  "c/operands@748": [
+    "pc",
+    "absent",
+    "sizeof(*pc++)"
+  ],
+  "c/operands@880": [
+    "ls",
+    "absent",
+    "sizeof(*ls++)"
+  ],
+  "c/operands@896": [
+    "lu",
+    "absent",
+    "sizeof(*lu++)"
+  ],
+  "c/operands@912": [
+    "le",
+    "absent",
+    "sizeof(*le++)"
+  ],
+  "c/operands@1371": [
+    "fp",
+    "absent",
+    "sizeof(__typeof__(*fp++))"
+  ],
+  "c/operands@1398": [
+    "ptr",
+    "absent",
+    "sizeof(ptr++)"
+  ],
+  "c/spellings@49": [
+    "o",
+    "absent",
+    "typeof(o = 3)"
+  ],
+  "c/spellings@81": [
+    "o",
+    "absent",
+    "typeof_unqual(o = 4)"
+  ],
+  "c/operands@1445": [
+    "o",
+    "absent",
+    "standalone sizeof(o = 1)"
+  ]
+}

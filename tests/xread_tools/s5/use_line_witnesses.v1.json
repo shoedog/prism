@@ -1,0 +1,166 @@
+{
+  "schema": 1,
+  "slice": "S5",
+  "witnesses": [
+    {
+      "owner_key": {
+        "census_digest": [
+          "f445db19b3f8b54fb3b4be741f34e0eff805be0c879ad5c6ac64f31996184bfe",
+          ""
+        ],
+        "census_scope": "production-full-repository",
+        "config": "422f3613a75c0142bb0809f81be0f9db95e82564da84727f5c1819e0d684621f",
+        "grammar": "cefa4f1b0a99569e397aa93d0e764a20c7a43bd6f7ee88b000d33b3d5e90a410",
+        "lane": "guava",
+        "language": "Java",
+        "owner": [
+          "method_declaration",
+          35049,
+          35753,
+          "encodeTo"
+        ],
+        "path": "android/guava/src/com/google/common/io/BaseEncoding.java",
+        "sha256": "c144c6a08e49a4f94e8b13c032ff83168e791322e83d5a43c5370d41438f66ef"
+      },
+      "from_node": {
+        "Variable": {
+          "access": "Def",
+          "end_byte": 35246,
+          "file": "android/guava/src/com/google/common/io/BaseEncoding.java",
+          "function": "encodeTo",
+          "function_start_line": 1010,
+          "line": 1014,
+          "path": {
+            "base": "i",
+            "fields": []
+          },
+          "start_byte": 35245
+        }
+      },
+      "pairs": [
+        {
+          "to_node": {
+            "Variable": {
+              "access": "Use",
+              "end_byte": 35320,
+              "file": "android/guava/src/com/google/common/io/BaseEncoding.java",
+              "function": "encodeTo",
+              "function_start_line": 1010,
+              "line": 1016,
+              "path": {
+                "base": "i",
+                "fields": []
+              },
+              "start_byte": 35320
+            }
+          },
+          "count": 1
+        }
+      ],
+      "old_label": "Exact",
+      "new_label": {
+        "NameOnly": "SameLine"
+      },
+      "gain_sites": [
+        {
+          "line": 1016,
+          "start_byte": 35347,
+          "end_byte": 35348,
+          "path": "i"
+        },
+        {
+          "line": 1016,
+          "start_byte": 35375,
+          "end_byte": 35376,
+          "path": "i"
+        },
+        {
+          "line": 1016,
+          "start_byte": 35402,
+          "end_byte": 35403,
+          "path": "i"
+        }
+      ]
+    },
+    {
+      "owner_key": {
+        "census_digest": [
+          "f445db19b3f8b54fb3b4be741f34e0eff805be0c879ad5c6ac64f31996184bfe",
+          ""
+        ],
+        "census_scope": "production-full-repository",
+        "config": "a53606e1270e99a422f640d5da540c5e6e6d1a8a69a0eb3402d833a7b93f37eb",
+        "grammar": "cefa4f1b0a99569e397aa93d0e764a20c7a43bd6f7ee88b000d33b3d5e90a410",
+        "lane": "guava",
+        "language": "Java",
+        "owner": [
+          "method_declaration",
+          35049,
+          35753,
+          "encodeTo"
+        ],
+        "path": "guava/src/com/google/common/io/BaseEncoding.java",
+        "sha256": "c144c6a08e49a4f94e8b13c032ff83168e791322e83d5a43c5370d41438f66ef"
+      },
+      "from_node": {
+        "Variable": {
+          "access": "Def",
+          "end_byte": 35246,
+          "file": "guava/src/com/google/common/io/BaseEncoding.java",
+          "function": "encodeTo",
+          "function_start_line": 1010,
+          "line": 1014,
+          "path": {
+            "base": "i",
+            "fields": []
+          },
+          "start_byte": 35245
+        }
+      },
+      "pairs": [
+        {
+          "to_node": {
+            "Variable": {
+              "access": "Use",
+              "end_byte": 35320,
+              "file": "guava/src/com/google/common/io/BaseEncoding.java",
+              "function": "encodeTo",
+              "function_start_line": 1010,
+              "line": 1016,
+              "path": {
+                "base": "i",
+                "fields": []
+              },
+              "start_byte": 35320
+            }
+          },
+          "count": 1
+        }
+      ],
+      "old_label": "Exact",
+      "new_label": {
+        "NameOnly": "SameLine"
+      },
+      "gain_sites": [
+        {
+          "line": 1016,
+          "start_byte": 35347,
+          "end_byte": 35348,
+          "path": "i"
+        },
+        {
+          "line": 1016,
+          "start_byte": 35375,
+          "end_byte": 35376,
+          "path": "i"
+        },
+        {
+          "line": 1016,
+          "start_byte": 35402,
+          "end_byte": 35403,
+          "path": "i"
+        }
+      ]
+    }
+  ]
+}

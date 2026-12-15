@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "decision": 25,
+  "slice": "S3b",
+  "rows": {
+    "S178": {
+      "annotation": {
+        "lang": "java",
+        "case": "s03_nested",
+        "id": "S178",
+        "tag": "PIN",
+        "kind": "pin",
+        "path": "o",
+        "def": {
+          "line": 8,
+          "start_byte": null
+        },
+        "use_line": 10,
+        "kill_line": 9,
+        "xread": [],
+        "reads": [],
+        "owner": "s178",
+        "why": "anonymous_class_field_twin_call_argument",
+        "expect_provisional": "killed"
+      },
+      "source_sha256": "c0d4596223739845a1ee1d0f13ea5704d64f0a15e390d311f033bd14279502c8",
+      "rhs_removal_bytes": [
+        265
+      ],
+      "fixed": {
+        "expect_provisional": "exact",
+        "kill_line": null,
+        "why": "anonymous_field_initializer_reads_reaching_value"
+      }
+    },
+    "S179": {
+      "annotation": {
+        "lang": "java",
+        "case": "s03_nested",
+        "id": "S179",
+        "tag": "PIN",
+        "kind": "pin",
+        "path": "o",
+        "def": {
+          "line": 14,
+          "start_byte": 477
+        },
+        "use_line": 15,
+        "kill_line": null,
+        "xread": [],
+        "reads": [],
+        "owner": "s179",
+        "why": "anonymous_class_field_twin_declarator",
+        "expect_provisional": "sameline"
+      },
+      "source_sha256": "c0d4596223739845a1ee1d0f13ea5704d64f0a15e390d311f033bd14279502c8",
+      "rhs_removal_bytes": [
+        481,
+        481
+      ],
+      "fixed": {
+        "expect_provisional": "alias_unstable",
+        "kill_line": null,
+        "why": "anonymous_field_alias_twin_after_rhs_removal"
+      }
+    }
+  }
+}

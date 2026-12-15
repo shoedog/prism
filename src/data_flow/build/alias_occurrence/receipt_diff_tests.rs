@@ -1,10 +1,14 @@
 //! Attributed receipt diff of the alias-twin policy over every Go, Rust, Python, C and C++ fixture of
-//! `tests/fixtures`: policy off (main's behaviour) against policy on, per file. Each changed
+//! the legacy fixture corpus (`fixture_corpus::LEGACY_FIXTURE_DIRS`, which leaves out the dedicated
+//! `dfg_xread` oracle subtree, covered by its edge goldens, rows, anchors and positions). Compare
+//! policy off (main's behaviour) against policy on, per file. Each changed
 //! expectation is named by occurrence and attributed: a removed Def is an alias twin (another Def
 //! of a different path sits at the same bytes), a removed edge starts at a removed twin Def, and a
 //! changed label sits in an owner that lost a twin Def on or between its lines, or whose `Killed`
 //! doubt names the line of a removed twin. The golden is `tests/fixtures/alias_twin_receipt_diff/
 //! diff.jsonl` (labels pinned, not only presence); `PRISM_BLESS_ALIAS_TWIN_DIFF=1` rewrites it.
+#[path = "xread_s2_receipt.rs"]
+mod xread_s2_receipt;
 use super::without_policy;
 use crate::ast::ParsedFile;
 use crate::data_flow::build::{FileRefs, Producer};
@@ -181,6 +185,15 @@ fn the_alias_twin_receipt_diff_over_the_fixture_tree_matches_the_golden() {
             1_500,
         );
         let mut rows = Vec::new();
+        let mut trace = std::env::var_os("PRISM_XREAD_ALIAS_OWNERS").map(|path| {
+            std::io::BufWriter::new(
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(path)
+                    .unwrap(),
+            )
+        });
         for path in &files {
             let Ok(source) = std::fs::read_to_string(path) else {
                 continue;
@@ -192,12 +205,32 @@ fn the_alias_twin_receipt_diff_over_the_fixture_tree_matches_the_golden() {
                 .to_str()
                 .unwrap()
                 .to_owned();
+            if let Some(output) = trace.as_mut().filter(|_| language == Language::Cpp) {
+                use std::io::Write;
+                let p = ParsedFile::parse(&rel, &source, language).unwrap();
+                writeln!(
+                    output,
+                    "{}",
+                    json!({"file":rel,"owners":xread_s2_receipt::changed_owners(&p)})
+                )
+                .unwrap();
+            }
             if let Some(row) = diff_of(&rel, &source, language) {
                 rows.push(row.to_string());
             }
         }
         let actual = rows.join("\n") + "\n";
         let golden_path = root.join("alias_twin_receipt_diff/diff.jsonl");
+        // Capture a new receipt without blessing or bypassing the historical comparison.
+        if let Some(path) = std::env::var_os("PRISM_ALIAS_TWIN_DIFF_CAPTURE") {
+            use std::io::Write;
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)
+                .unwrap();
+            file.write_all(actual.as_bytes()).unwrap();
+        }
         if std::env::var_os("PRISM_BLESS_ALIAS_TWIN_DIFF").is_some() {
             std::fs::create_dir_all(golden_path.parent().unwrap()).unwrap();
             std::fs::write(&golden_path, &actual).unwrap();
@@ -206,4 +239,15 @@ fn the_alias_twin_receipt_diff_over_the_fixture_tree_matches_the_golden() {
         let golden = std::fs::read_to_string(&golden_path).expect("golden diff is committed");
         assert_eq!(actual, golden, "attributed alias-twin diff changed");
     });
+}
+
+#[test]
+fn fixture_walk_excludes_xread_oracles() {
+    // The X-READ oracle subtree is never a sweep input: it is not a legacy corpus directory.
+    assert!(!crate::fixture_corpus::LEGACY_FIXTURE_DIRS.contains(&"dfg_xread"));
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let files = crate::fixture_corpus::legacy_fixture_files(&root, is_alias_twin_input);
+    assert!(files
+        .iter()
+        .all(|f| !f.components().any(|c| c.as_os_str() == "dfg_xread")));
 }

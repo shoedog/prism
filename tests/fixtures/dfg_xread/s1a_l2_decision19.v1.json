@@ -1,0 +1,98 @@
+{
+  "schema": 1,
+  "decision": 19,
+  "slice": "S1a",
+  "rows": {
+    "S066": {
+      "annotation": {
+        "lang": "c",
+        "case": "s04_forms",
+        "id": "S066",
+        "tag": "PIN",
+        "kind": "pin",
+        "path": "handler",
+        "def": {
+          "line": 80,
+          "start_byte": 2488
+        },
+        "use_line": 81,
+        "kill_line": null,
+        "xread": [],
+        "reads": [],
+        "owner": "s066",
+        "why": "function_designator_twin",
+        "expect_provisional": "sameline"
+      },
+      "source_sha256": "64e9842cb16d75e005e4c37a01a13a157b94f4801ec26144f17b2ea1302cadd0",
+      "rhs_removal_bytes": [
+        2492,
+        2541
+      ],
+      "fixed": {
+        "expect_provisional": "alias_unstable",
+        "kill_line": null,
+        "why": "function_designator_twin_after_rhs_removal"
+      }
+    },
+    "W015": {
+      "annotation": {
+        "lang": "c",
+        "case": "w15_read_before_standalone_update",
+        "id": "W015",
+        "tag": "PIN",
+        "kind": "pin",
+        "path": "o",
+        "def": {
+          "line": 2,
+          "start_byte": null
+        },
+        "use_line": 5,
+        "kill_line": 3,
+        "xread": [],
+        "reads": [],
+        "owner": "f",
+        "why": "declared_name_twin_keeps_the_kill_x_read_hidden_g24",
+        "expect_provisional": "killed"
+      },
+      "source_sha256": "8c9172726dd672568161b74dab00f64ee868e9422bca8eef1b4bc211a0894921",
+      "rhs_removal_bytes": [
+        89
+      ],
+      "fixed": {
+        "expect_provisional": "exact",
+        "kill_line": null,
+        "why": "standalone_update_missing_def_d11"
+      }
+    },
+    "W015B": {
+      "annotation": {
+        "lang": "c",
+        "case": "w15_read_before_standalone_update",
+        "id": "W015B",
+        "tag": "PIN",
+        "kind": "pin",
+        "path": "o",
+        "def": {
+          "line": 2,
+          "start_byte": null
+        },
+        "use_line": 3,
+        "kill_line": null,
+        "xread": [],
+        "reads": [],
+        "owner": "f",
+        "why": "declared_name_twin_same_line_with_the_read",
+        "expect_provisional": "sameline"
+      },
+      "source_sha256": "8c9172726dd672568161b74dab00f64ee868e9422bca8eef1b4bc211a0894921",
+      "rhs_removal_bytes": [
+        89
+      ],
+      "fixed": {
+        "expect_provisional": "exact",
+        "kill_line": null,
+        "why": "initializer_reads_reaching_value"
+      }
+    }
+  }
+}

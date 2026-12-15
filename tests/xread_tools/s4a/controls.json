@@ -1,0 +1,17 @@
+{
+  "c/contexts@172": ["u", "present", "u = 13"],
+  "c/contexts@468": ["u", "present", "u = 21"],
+  "c/contexts@519": ["u", "present", "u = 22"],
+  "c/contexts@606": ["u", "present", "u = 25"],
+  "c/contexts@616": ["o", "present", "o = 26"],
+  "c/contexts@656": ["u", "present", "u = 27"],
+  "c/contexts@765": ["u", "present", "u = 32"],
+  "c/contexts@804": ["u", "present", "u = 33"],
+  "c/contexts@823": ["o", "present", "o = 34"],
+  "cpp/contexts@324": ["v", "present", "v = 49"],
+  "cpp/contexts@412": ["o", "present", "o = 51"],
+  "cpp/contexts@434": ["k", "present", "k = 52"],
+  "c/contexts@1031": ["o", "either", "asm =r\"(o)"],
+  "c/contexts@1040": ["u", "either", "asm +r\"(u)"],
+  "cpp/contexts@512": ["o", "control-absent", "standalone noexcept(o++)"]
+}
