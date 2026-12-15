@@ -183,7 +183,7 @@ fn str_body<'a>(file: &'a ParsedFile, part: Node<'_>) -> Option<(bool, &'a str)>
 
 /// Python's escape sequences in a non-raw `str` literal body. `None` for `\N{name}` (no name
 /// database here) and for an escape that names no Unicode scalar value (a lone surrogate).
-fn unescape(body: &str) -> Option<String> {
+pub(super) fn unescape(body: &str) -> Option<String> {
     let mut chars = body.chars().peekable();
     let mut out = String::new();
     while let Some(ch) = chars.next() {

@@ -1,7 +1,10 @@
-//! Census rows as the reader prints them (one JSON object per line, keys in sorted order so a
-//! row compares byte for byte with the oracle script's `json.dumps(sort_keys=True)`).
+//! Census and registration rows as the reader prints them (one JSON object per line, keys in
+//! sorted order so a row compares byte for byte with the oracle script's
+//! `json.dumps(sort_keys=True)`).
 use super::module::{Binding, ImportKind, ModuleCensus, StatementKind};
+use super::registration::{Admission, Registration};
 use crate::ast::ParsedFile;
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct CensusModuleRow {
@@ -140,4 +143,104 @@ impl PythonLines {
         let line = self.starts.partition_point(|&start| start <= byte).max(1);
         (line, byte.saturating_sub(self.starts[line - 1]))
     }
+}
+
+/// One certified registration as the reader prints it (`kind: registration`); every field but
+/// `admission`, `candidate`, `option_keyword` and `option_ruling` is what the oracle copy prints
+/// for the same registration. `option_ruling` is `ok` or `refused`; `option_keyword`, present
+/// only when refused, names the keyword (or cause) that refuses the site's options.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct RegistrationRow {
+    pub admission: Admission,
+    pub allocation_byte: usize,
+    pub callback: CallbackRow,
+    pub candidate: bool,
+    pub captures: Vec<(String, String)>,
+    pub column: usize,
+    pub exact: bool,
+    pub file: String,
+    pub kind: &'static str,
+    pub line: usize,
+    pub method: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub option_keyword: Option<String>,
+    pub option_ruling: &'static str,
+    pub order: usize,
+    pub prefix: String,
+    pub receiver: String,
+    pub site: SpanRow,
+    pub websocket: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct CallbackRow {
+    pub end_byte: usize,
+    pub name: String,
+    pub start_byte: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SpanRow {
+    pub end_byte: usize,
+    pub start_byte: usize,
+}
+
+pub fn registration_row(registration: &Registration) -> RegistrationRow {
+    RegistrationRow {
+        admission: registration.admission,
+        allocation_byte: registration.allocation_byte,
+        callback: CallbackRow {
+            end_byte: registration.callback.end_byte,
+            name: registration.callback.name.clone(),
+            start_byte: registration.callback.start_byte,
+        },
+        candidate: registration.candidate,
+        captures: registration.captures.clone(),
+        column: registration.column,
+        exact: registration.exact,
+        file: registration.file.clone(),
+        kind: "registration",
+        line: registration.line,
+        method: registration.method.clone(),
+        option_keyword: registration.option_ruling.keyword().map(str::to_owned),
+        option_ruling: match registration.option_ruling.keyword() {
+            None => "ok",
+            Some(_) => "refused",
+        },
+        order: registration.order,
+        prefix: registration.prefix.clone(),
+        receiver: registration.receiver.clone(),
+        site: SpanRow {
+            end_byte: registration.site.1,
+            start_byte: registration.site.0,
+        },
+        websocket: registration.websocket,
+    }
+}
+
+/// The admitted registrations the option ruling flags, counted by refusing keyword: the
+/// tripwire for a real unknown option, printed by the reader on every run.
+pub fn flagged_by_keyword(registrations: &[Registration]) -> BTreeMap<String, usize> {
+    let mut counts = BTreeMap::new();
+    for registration in registrations {
+        if registration.admission != Admission::Admitted {
+            continue;
+        }
+        if let Some(keyword) = registration.option_ruling.keyword() {
+            *counts.entry(keyword.to_owned()).or_default() += 1;
+        }
+    }
+    counts
+}
+
+/// The reader's one-line account of `flagged_by_keyword`, keywords in sorted order:
+/// `option_ruling: flagged N admitted registrations[: keyword=count ...]`.
+pub fn flagged_line(counts: &BTreeMap<String, usize>) -> String {
+    let total: usize = counts.values().sum();
+    let mut line = format!("option_ruling: flagged {total} admitted registrations");
+    for (index, (keyword, count)) in counts.iter().enumerate() {
+        line.push_str(if index == 0 { ": " } else { " " });
+        line.push_str(&format!("{keyword}={count}"));
+    }
+    line
 }

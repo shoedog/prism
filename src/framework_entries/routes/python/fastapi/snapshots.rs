@@ -112,7 +112,7 @@ const ROUTE_METADATA: &[&str] = &[
 ];
 
 /// The (handled, ignorable) keywords of one registration family.
-fn family_keys(family: &str) -> (&'static [&'static str], &'static [&'static str]) {
+pub(super) fn family_keys(family: &str) -> (&'static [&'static str], &'static [&'static str]) {
     match family {
         "verb" => (&["path", "name", "operation_id"], ROUTE_METADATA),
         "api_route" => (&["path", "methods", "name", "operation_id"], ROUTE_METADATA),

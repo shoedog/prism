@@ -616,13 +616,52 @@ pub(crate) fn routes_loaded(
     list_routes(&repo.files, parse_failed_python(repo), entry)
 }
 
+/// The per-site option ruling of every FastAPI registration call site: `None` when the native
+/// rule admits the site's options, else the keyword that refuses them (`site_ruling.rs`).
+pub(crate) type SiteRulings = BTreeMap<Site, Option<String>>;
+
+/// The listing the request-reads producer certifies against (lane 6 port, Refs #845): the
+/// listing of `routes_loaded` over a Python file map and the Python paths its loader could not
+/// parse, with the native per-site option ruling of every registration site. The listing and the
+/// ruling read one FastAPI index (the listing with no entry builds exactly this one).
+pub(crate) fn routes_ruled<'a>(
+    files: &'a BTreeMap<String, ParsedFile>,
+    unparsed: &[&'a str],
+) -> Result<(RouteTable, SiteRulings), EntryError> {
+    let bindings = receivers::index_fastapi(files, unparsed.iter().copied(), None);
+    let fastapi = python::fastapi::publication::list_fastapi_indexed(&bindings)?;
+    let rulings = python::fastapi::site_ruling::site_rulings(&bindings);
+    Ok((merge_listings(files, fastapi, true), rulings))
+}
+
+/// `routes_ruled` as it was built before the index was shared: the listing and the ruling each
+/// from an index of their own. The shared-index test compares the two.
+#[cfg(test)]
+pub(crate) fn routes_ruled_unshared<'a>(
+    files: &'a BTreeMap<String, ParsedFile>,
+    unparsed: &[&'a str],
+) -> Result<(RouteTable, SiteRulings), EntryError> {
+    let table = list_routes(files, unparsed.iter().copied(), None)?;
+    let bindings = receivers::index_fastapi(files, unparsed.iter().copied(), None);
+    Ok((table, python::fastapi::site_ruling::site_rulings(&bindings)))
+}
+
 fn list_routes<'a>(
     files: &'a BTreeMap<String, ParsedFile>,
     unparsed: impl IntoIterator<Item = &'a str>,
     entry: Option<RootSelector>,
 ) -> Result<RouteTable, EntryError> {
     let fastapi = list_fastapi(files, unparsed, entry.as_ref())?;
-    let (mut registrations, mut diagnostics) = if entry.is_none() {
+    Ok(merge_listings(files, fastapi, entry.is_none()))
+}
+
+/// The table of a FastAPI listing and, without an entry selector (`flask`), the Flask listing.
+fn merge_listings(
+    files: &BTreeMap<String, ParsedFile>,
+    fastapi: Option<python::fastapi::publication::FastApiListing>,
+    flask: bool,
+) -> RouteTable {
+    let (mut registrations, mut diagnostics) = if flask {
         flask_listing(files)
     } else {
         (Vec::new(), Vec::new())
@@ -647,10 +686,8 @@ fn list_routes<'a>(
     } else {
         (Vec::new(), Vec::new(), Vec::new())
     };
-    Ok(
-        RouteTable::new(registrations, mounts, diagnostics, failed_roots, adapters)
-            .with_incomplete_applications(incomplete),
-    )
+    RouteTable::new(registrations, mounts, diagnostics, failed_roots, adapters)
+        .with_incomplete_applications(incomplete)
 }
 
 impl Diagnostic {
