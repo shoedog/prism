@@ -176,43 +176,19 @@ fn pilot_certificates_other_than_options_are_kept() {
     assert_eq!(one(NATIVE_TEMPLATE_MISMATCH), []);
 }
 
+/// S2 design K: a handler with two sites has no row at all (the script ranks them 0 and 1), so a
+/// consumer has nothing to select and cannot fall through from a refused first site to a second.
 #[test]
 fn no_fall_through_to_a_second_registration() {
-    // The first site is ranked first whether or not it is admitted: a consumer that selects the
-    // earliest site and finds it refused does not fall through to the second.
-    let rows = one(NATIVE_FIRST_MYSTERY);
-    assert_eq!(
-        ruled(&rows),
-        [
-            (0, Admission::Admitted, Some("mystery")),
-            (1, Admission::Admitted, None)
-        ]
-    );
-    assert_eq!(
-        text(NATIVE_FIRST_MYSTERY.as_bytes(), rows[0].site),
-        b"@r.get(\"/a\", mystery=1)"
-    );
-    let both = one(NATIVE_TWO_SITES);
-    assert_eq!(
-        admissions(&both),
-        [(0, Admission::Admitted), (1, Admission::Admitted)]
-    );
-    assert_eq!(
-        text(NATIVE_TWO_SITES.as_bytes(), both[0].site),
-        b"@r.get(\"/a\")"
-    );
+    assert_eq!(ruled(&one(NATIVE_FIRST_MYSTERY)), []);
+    assert_eq!(admissions(&one(NATIVE_TWO_SITES)), []);
 }
 
+/// The script ranks the unflagged site 0 and the flagged one 1; under design K the handler has
+/// no row (stricter).
 #[test]
 fn selected_registration_is_checked_even_where_pilot_options_pass() {
-    let rows = one(NATIVE_SECOND_UNLISTED);
-    assert_eq!(
-        ruled(&rows),
-        [
-            (0, Admission::Admitted, None),
-            (1, Admission::Admitted, Some("unlisted"))
-        ]
-    );
+    assert_eq!(ruled(&one(NATIVE_SECOND_UNLISTED)), []);
 }
 
 #[test]
@@ -359,15 +335,21 @@ fn decorator_with_space_after_at_and_parentheses() {
     assert_eq!(one(NATIVE_SPACE_PARENS), []);
 }
 
+/// A decorator that is no site above the one site is inside the callback span (the script's
+/// row, `port/s2/k/oracle_k.py` `k_stack_between_single`: `(f, post, 6, 0, 0)`). The two-site
+/// stack of `NATIVE_STACK_BETWEEN` has no row under design K.
 #[test]
 fn other_decorators_between_stack_are_inside_the_callback_span() {
-    let rows = one(NATIVE_STACK_BETWEEN);
-    let raw = NATIVE_STACK_BETWEEN.as_bytes();
-    assert_eq!(rows.len(), 2);
-    assert!(rows
-        .iter()
-        .all(|row| row.callback.start_byte == rows[0].site.0));
-    assert_eq!(text(raw, rows[1].site), b"@r.post(\"/p\")");
+    assert_eq!(one(NATIVE_STACK_BETWEEN), []);
+    let source = "from fastapi import APIRouter\nr = APIRouter()\ndef mark(fn):\n    return fn\n\
+        @mark\n@r.post(\"/p\")\ndef f(q: str):\n    return q\n";
+    let [row] = &one(source)[..] else { panic!() };
+    assert_eq!((row.line, row.column, row.order), (6, 0, 0));
+    assert_eq!(
+        text(source.as_bytes(), (row.callback.start_byte, row.site.1)),
+        b"@mark\n@r.post(\"/p\")"
+    );
+    assert_eq!(text(source.as_bytes(), row.site), b"@r.post(\"/p\")");
 }
 
 // ---- GateOptions (7), rewritten to prism's ruling
