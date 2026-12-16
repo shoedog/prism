@@ -6,7 +6,9 @@
 //! parameter is claimed when every registration gives it the same channel and some registration
 //! has an exact path; the read cites the first such registration and is printed only when the
 //! listing admits it ("select first, admit second"). A handler with a formal S2 cannot classify
-//! and that could make the script refuse it yields nothing (`formal.rs`).
+//! and that could make the script refuse it yields nothing (`formal.rs`), and so does a handler
+//! whose definition holds a type-parameter list (S2 fold 1, E2: `uses.rs` reads a declared type
+//! parameter as a load, and the script's binding scan counts one under `match`).
 use super::field::{fields, Channel, Field};
 use super::formal::{classify, expression, formals, Class};
 use super::inventory::Inventory;
@@ -16,7 +18,7 @@ use super::read_rows::{ChainRow, FormalRow, RegistrationRef};
 use super::registration::{Admission, Handler, Registration};
 use super::rows::PythonLines;
 use super::syntax::{children, field, ungroup};
-use super::uses::{visited, Tokens};
+use super::uses::{type_parameters, visited, Tokens};
 use crate::ast::ParsedFile;
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
@@ -94,6 +96,9 @@ fn handler_reads(
     def: Node<'_>,
     registrations: &[&Registration],
 ) -> Vec<Read> {
+    if type_parameters(statement) {
+        return Vec::new();
+    }
     let captured: BTreeSet<String> = (registrations.iter())
         .flat_map(|registration| registration.captures.iter().map(|(name, _)| name.clone()))
         .collect();

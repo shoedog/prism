@@ -159,6 +159,8 @@ pub struct RegistrationRow {
     pub column: usize,
     pub exact: bool,
     pub file: String,
+    /// Whether every formal of the site is classified (E5); a consumer reads only `true` rows.
+    pub formals_classified: bool,
     pub kind: &'static str,
     pub line: usize,
     pub method: String,
@@ -199,6 +201,7 @@ pub fn registration_row(registration: &Registration) -> RegistrationRow {
         column: registration.column,
         exact: registration.exact,
         file: registration.file.clone(),
+        formals_classified: registration.formals_classified,
         kind: "registration",
         line: registration.line,
         method: registration.method.clone(),

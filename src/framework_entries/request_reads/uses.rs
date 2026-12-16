@@ -271,3 +271,23 @@ fn cut_list(block: Node<'_>) -> bool {
         _ => false,
     }
 }
+
+/// Whether `statement` holds a type-parameter list anywhere (S2 fold 1, E2): the `[..]` of a
+/// `def` (sync or async) or `class`, or of a `type` alias name. A subscripted annotation
+/// (`list[int]`) is the same `generic_type` node in the grammar and is no type-parameter list.
+pub(super) fn type_parameters(statement: Node<'_>) -> bool {
+    let mut found = false;
+    super::syntax::preorder(statement, |node| {
+        found = found
+            || match node.kind() {
+                "function_definition" | "class_definition" => {
+                    field(node, "type_parameters").is_some()
+                }
+                "type_alias_statement" => field(node, "left")
+                    .is_some_and(|left| children(left).iter().any(|c| c.kind() == "generic_type")),
+                _ => false,
+            };
+        !found
+    });
+    found
+}

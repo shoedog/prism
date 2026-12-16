@@ -12,7 +12,9 @@
 //!   with its admission by the native listing and, as a flag that does not veto, the native
 //!   per-site option ruling. A handler has rows only when the widest syntactic reading of its
 //!   sites holds exactly one site and every decorator `@` is at column 0 (S2 design K,
-//!   `sites.rs`), so every row's `order` (its rank) is 0.
+//!   `sites.rs`), so every row's `order` (its rank) is 0, and no comment-only line ends its
+//!   function node (S2 fold 1, E3). Each row's `formals_classified` flag says whether every formal
+//!   of its site is classified `Scalar` or `Inert`; a consumer reads only rows where it is true.
 //! - [`reads`] (S2): the reads of builtin-scalar path and query parameters (whole value, by byte
 //!   span) in certified handlers, cited to the first exact registration and printed when the
 //!   listing admits it. Interim rule, fail closed: a handler with a formal S2 cannot classify
@@ -22,6 +24,7 @@
 mod field;
 mod formal;
 pub mod inventory;
+mod misparse;
 pub mod module;
 mod projection;
 pub mod read_rows;
@@ -58,6 +61,10 @@ pub fn registrations(inventory: &Inventory) -> Result<Vec<Registration>, EntryEr
     Ok(registration::certify(inventory, &table, &rulings))
 }
 
+#[cfg(test)]
+mod fold1_cases;
+#[cfg(test)]
+mod fold1_tests;
 #[cfg(test)]
 mod inventory_boundary_tests;
 #[cfg(test)]

@@ -10,6 +10,7 @@
 //!
 //! Declared deviation (stricter than the script): a `setattr` name whose literal cannot be carried
 //! as text (`\N{name}`, a lone surrogate such as `\ud800`) records a write of the whole receiver.
+use super::misparse::starred_misparse;
 use super::rejects::python_rejects;
 use super::syntax::{
     as_target, bind_names, children, dotted, except_alias, field, identifier, is_store, preorder,
@@ -80,6 +81,9 @@ pub struct ModuleCensus {
 /// The same source text must reach both parsers. A lone CR can hide a statement
 /// inside a tree-sitter comment. A valid alternate codec can change even ASCII
 /// bytes (e.g. unicode_escape turns a literal backslash-n into a line break).
+/// Python refuses to decode an `ascii` cookie over a byte above 0x7F, and
+/// `tokenize.detect_encoding` refuses a UTF-8 BOM beside a cookie whose normal
+/// name is not `utf-8` (S2 fold 1, E6).
 fn same_source_text(source: &str) -> bool {
     if source
         .match_indices('\r')
@@ -87,9 +91,40 @@ fn same_source_text(source: &str) -> bool {
     {
         return false;
     }
-    // PEP 263: the first cookie in an initial comment, also allowing a blank or
-    // comment first line. Accept only encodings whose text agrees on admitted input.
-    let text = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let bom = source.starts_with('\u{feff}');
+    match cookie(source.strip_prefix('\u{feff}').unwrap_or(source)) {
+        None => true,
+        // Accept only encodings whose text agrees on admitted input.
+        Some(name) => {
+            let accepted = matches!(
+                name.as_str(),
+                "utf-8" | "utf_8" | "utf8" | "utf-8-sig" | "ascii"
+            );
+            let bom_refused = bom && !normal_utf8(&name);
+            let ascii_refused = name == "ascii" && !source.is_ascii();
+            accepted && !bom_refused && !ascii_refused
+        }
+    }
+}
+
+/// `tokenize._get_normal_name` for UTF-8: the first 12 characters, lowercased, `_` read as `-`,
+/// are `utf-8` or start with `utf-8-` (so `utf_8` and `utf-8-sig` are UTF-8 and `utf8` is not).
+fn normal_utf8(name: &str) -> bool {
+    let normal: String = (name.chars().take(12))
+        .map(|c| {
+            if c == '_' {
+                '-'
+            } else {
+                c.to_ascii_lowercase()
+            }
+        })
+        .collect();
+    normal == "utf-8" || normal.starts_with("utf-8-")
+}
+
+/// The lowercased PEP 263 cookie of `text` (without a BOM): the first cookie in an initial
+/// comment, also allowing a blank or comment first line.
+fn cookie(text: &str) -> Option<String> {
     for line in text.lines().take(2) {
         let line = line.trim_start_matches([' ', '\t', '\x0c']);
         if line.is_empty() {
@@ -107,20 +142,22 @@ fn same_source_text(source: &str) -> bool {
                 .find(|c: char| !c.is_ascii_alphanumeric() && !"-_.".contains(c))
                 .unwrap_or(rest.len());
             if end > 0 {
-                return matches!(
-                    rest[..end].to_ascii_lowercase().as_str(),
-                    "utf-8" | "utf_8" | "utf8" | "utf-8-sig" | "ascii"
-                );
+                return Some(rest[..end].to_ascii_lowercase());
             }
         }
     }
-    true
+    None
 }
 
-/// Whether `file` has a certified text view and passes the syntax checks.
+/// Whether `file` has a certified text view and passes the syntax checks: no form Python 3.13
+/// rejects (`rejects.rs`) and no leading starred element tree-sitter reads with the star inside
+/// the chain (`misparse.rs`).
 pub(crate) fn censusable(file: &ParsedFile) -> bool {
     let root = file.tree.root_node();
-    !root.has_error() && same_source_text(&file.source) && !python_rejects(file, root)
+    !root.has_error()
+        && same_source_text(&file.source)
+        && !python_rejects(file, root)
+        && !starred_misparse(root)
 }
 
 impl ModuleCensus {

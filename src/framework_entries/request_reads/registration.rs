@@ -21,7 +21,7 @@
 //! reader cannot carry the script's verdict on that site (a literal it does not decode), or the
 //! listing does not prove it, there is no row. Every row is kept, admitted or not, so a consumer
 //! selects it first and admits it second.
-use super::formal::{formals, uninstallable};
+use super::formal::{classify, formals, uninstallable, Class};
 use super::inventory::{Inventory, ModuleLookup};
 use super::module::{member_path, positional_arguments, ModuleCensus, StatementKind};
 use super::receiver::{bind, k1_shadowed, receiver, Allocation};
@@ -59,6 +59,11 @@ pub struct Registration {
     pub callback: Handler,
     /// Rank among the handler's registrations by script site position.
     pub order: usize,
+    /// Whether every formal of the handler (`self` and `cls` included) is classified `Scalar` or
+    /// `Inert` against this site's captures (`formal.rs::classify`; S2 fold 1, E5). A flag, not a
+    /// veto: where it is false a formal may be one the full script refuses the site for (an open
+    /// K4 branch), so a consumer reads only rows where it is true.
+    pub formals_classified: bool,
     pub admission: Admission,
     /// The native per-site option ruling of the site, which does not veto admission (controller
     /// ruling R1): a consumer reads `admission`, and a flagged admitted row is counted by keyword.
@@ -203,6 +208,7 @@ fn admit(
         option_ruling: option_ruling(route, rulings),
         callback: handler,
         order: site.order,
+        formals_classified: site.classified,
         candidate: route.candidate == Some(true),
     }
 }
@@ -279,6 +285,7 @@ struct Ranked<'r> {
     line: usize,
     column: usize,
     order: usize,
+    classified: bool,
     certified: Certified<'r>,
 }
 
@@ -321,7 +328,10 @@ impl<'t, 'r> Module<'t, 'r> {
                 continue;
             };
             let column_zero = decorators.iter().all(|&d| column_zero(&self.lines, d));
-            if !column_zero || !self.eligible(definition, &definitions) {
+            if !column_zero
+                || !self.eligible(definition, &definitions)
+                || trailing_comment_lines(self.file, definition.def)
+            {
                 continue;
             }
             let script_site = match site {
@@ -352,11 +362,21 @@ impl<'t, 'r> Module<'t, 'r> {
             if !installable(definition.def) || refused {
                 continue;
             }
+            let captured: BTreeSet<String> = (certified.captures.iter())
+                .map(|(name, _)| name.clone())
+                .collect();
+            let classified = (formals.iter()).all(|formal| {
+                !matches!(
+                    classify(self.file, &self.census, formal, &captured),
+                    Class::Unknown
+                )
+            });
             if let Some(route) = certified.route {
                 let ranked = Ranked {
                     line,
                     column,
                     order: 0,
+                    classified,
                     certified,
                 };
                 out.push((ranked, route, self.handler(definition)));
@@ -547,6 +567,30 @@ impl<'t, 'r> Module<'t, 'r> {
             _ => false,
         }
     }
+}
+
+/// Whether comment-only lines end the function node after its last token (S2 fold 1, E3): the
+/// script's callback ends at the last token, tree-sitter's function node at the last comment it
+/// holds. A comment on the last token's line is inside both, so only a line break between the
+/// last token that is no comment or line continuation and the node's end (a CRLF break's `\r`
+/// excluded, as `line_end` does) refuses the handler.
+fn trailing_comment_lines(file: &ParsedFile, def: Node<'_>) -> bool {
+    let mut last = def.start_byte();
+    let mut cursor = def.walk();
+    let mut stack = vec![def];
+    while let Some(node) = stack.pop() {
+        if node.child_count() == 0 {
+            let token = !matches!(node.kind(), "comment" | "line_continuation");
+            if token && node.end_byte() > node.start_byte() {
+                last = last.max(node.end_byte());
+            }
+            continue;
+        }
+        stack.extend(node.children(&mut cursor));
+    }
+    let end = line_end(&file.source, def.end_byte());
+    let tail = file.source.as_bytes().get(last..end);
+    tail.is_some_and(|tail| tail.iter().any(|&b| b == b'\n' || b == b'\r'))
 }
 
 /// A module-level `def` (decorated or not).

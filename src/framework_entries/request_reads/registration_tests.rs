@@ -29,7 +29,13 @@ pub(super) fn produce(files: &[(&str, &[u8])]) -> Vec<Registration> {
 pub(super) fn script_view(registration: &Registration) -> serde_json::Value {
     let mut row = serde_json::to_value(registration_row(registration)).unwrap();
     let fields = row.as_object_mut().unwrap();
-    for field in ["admission", "candidate", "option_keyword", "option_ruling"] {
+    for field in [
+        "admission",
+        "candidate",
+        "formals_classified",
+        "option_keyword",
+        "option_ruling",
+    ] {
         fields.remove(field);
     }
     row
