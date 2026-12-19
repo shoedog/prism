@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
 mod join;
+mod nodes;
 #[cfg(test)]
 mod tests;
 
@@ -96,7 +97,7 @@ pub(crate) fn summarize(cpg: &CodePropertyGraph, files: &BTreeMap<String, Parsed
             let language = format!("{:?}", parsed.language).to_lowercase();
             let row = summary.no_table.entry(language).or_default();
             *row.entry("files".into()).or_default() += 1;
-            *row.entry("line_pairs".into()).or_default() += join::count_line_pairs(cpg, path);
+            *row.entry("line_pairs".into()).or_default() += nodes::count_line_pairs(cpg, path);
             continue;
         };
         let j = join::FileJoin::run(cpg, path, parsed, &feeds);

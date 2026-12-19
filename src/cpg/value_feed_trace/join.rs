@@ -2,28 +2,17 @@
 //! 4.2(b)). Python and Go nodes are keyed by (owner, line, path), so a node stands for every
 //! occurrence of its path's base on its line inside its owner (pin C1); a JS-family node with a
 //! non-empty span stands for the occurrences inside it.
+use super::nodes::{spells, unknown_key, vars, verdict_key, LineKey, Var};
 use super::{FileSummary, PairRecord};
 use crate::ast::value_feed::FileFeeds;
 use crate::ast::ParsedFile;
-use crate::cpg::{CodePropertyGraph, CpgNode, VarAccess};
+use crate::cpg::{CodePropertyGraph, CpgNode};
 use crate::languages::write_sites::{
-    self, FeedRole, FeedVerdict, KindClass, NotFeedsReason, RoleSet, UNKNOWN_CALLBACK, UNKNOWN_TAGS,
+    self, FeedRole, FeedVerdict, KindClass, NotFeedsReason, RoleSet, UNKNOWN_CALLBACK,
 };
 use petgraph::graph::NodeIndex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
-
-/// (owner, line): the walkers' same-line scope.
-type LineKey<'g> = ((&'g str, usize), usize);
-
-/// One Variable node of the file.
-struct Var<'g> {
-    idx: NodeIndex,
-    base: &'g str,
-    owner: (&'g str, usize),
-    line: usize,
-    span: Range<usize>,
-}
 
 pub(super) struct FileJoin<'a> {
     pub summary: FileSummary,
@@ -43,71 +32,6 @@ fn bump(summary: &mut FileSummary, block: &str, key: impl Into<String>, by: u64)
         .or_default()
         .entry(key.into())
         .or_default() += by;
-}
-
-/// Trace key of a verdict (`feeds:<role>`, `notfeeds:<reason>`, `unknown:<tag>`).
-pub(super) fn verdict_key(v: FeedVerdict) -> String {
-    match v {
-        FeedVerdict::Feeds(r) => format!("feeds:{}", r.name()),
-        FeedVerdict::NotFeeds(r) => format!("notfeeds:{}", r.name()),
-        FeedVerdict::Unknown(t) => unknown_key(t),
-    }
-}
-
-fn unknown_key(tag: &str) -> String {
-    if UNKNOWN_TAGS.contains(&tag) {
-        format!("unknown:{tag}")
-    } else {
-        format!("unknown:unlisted_kind:{tag}")
-    }
-}
-
-/// The Variable nodes of `file`, Uses and Defs, from the graph's location index.
-fn vars<'g>(cpg: &'g CodePropertyGraph, file: &str) -> (Vec<Var<'g>>, Vec<Var<'g>>) {
-    let (mut uses, mut defs) = (Vec::new(), Vec::new());
-    let from = (file.to_string(), 0usize);
-    let to = (file.to_string(), usize::MAX);
-    for nodes in cpg.location_index.range(from..=to).map(|(_, v)| v) {
-        for &idx in nodes {
-            if let Some(CpgNode::Variable {
-                path,
-                function,
-                function_start_line,
-                line,
-                access,
-                start_byte,
-                end_byte,
-                ..
-            }) = cpg.graph.node_weight(idx)
-            {
-                let var = Var {
-                    idx,
-                    base: path.base.as_str(),
-                    owner: (function.as_str(), *function_start_line),
-                    line: *line,
-                    span: *start_byte..*end_byte,
-                };
-                match access {
-                    VarAccess::Use => uses.push(var),
-                    VarAccess::Def => defs.push(var),
-                }
-            }
-        }
-    }
-    (uses, defs)
-}
-
-/// Same-line (use, def) pairs per (owner, line): exactly the walkers' hop universe.
-pub(super) fn count_line_pairs(cpg: &CodePropertyGraph, file: &str) -> u64 {
-    let (uses, defs) = vars(cpg, file);
-    let mut by: BTreeMap<LineKey<'_>, (u64, u64)> = BTreeMap::new();
-    for u in &uses {
-        by.entry((u.owner, u.line)).or_default().0 += 1;
-    }
-    for d in &defs {
-        by.entry((d.owner, d.line)).or_default().1 += 1;
-    }
-    by.values().map(|(u, d)| u * d).sum()
 }
 
 impl<'a> FileJoin<'a> {
@@ -154,6 +78,11 @@ struct Ctx<'c, 'g> {
     /// Uses and Defs by (line, base).
     use_at: BTreeMap<(usize, &'g str), Vec<usize>>,
     def_at: BTreeMap<(usize, &'g str), Vec<usize>>,
+    /// Defs with a non-empty span, by span; targets by their base span. A Python formal's Def sits on
+    /// the function's first line with the formal's own bytes, which a multi-line signature puts on a
+    /// later line, so a Def also maps to the target whose base has exactly its bytes.
+    def_by_span: BTreeMap<(usize, usize), Vec<usize>>,
+    target_by_base: BTreeMap<(usize, usize), Vec<(u32, u32)>>,
     /// alias name -> names it may alias (a site `a = b` with one name target and a bare-name value).
     aliases: BTreeMap<&'c str, BTreeSet<&'c str>>,
 }
@@ -194,6 +123,26 @@ impl<'c, 'g> Ctx<'c, 'g> {
         for (i, d) in defs.iter().enumerate() {
             def_at.entry((d.line, d.base)).or_default().push(i);
         }
+        let mut def_by_span: BTreeMap<_, Vec<usize>> = BTreeMap::new();
+        for (i, d) in defs.iter().enumerate() {
+            if !d.span.is_empty() {
+                def_by_span
+                    .entry((d.span.start, d.span.end))
+                    .or_default()
+                    .push(i);
+            }
+        }
+        let mut target_by_base: BTreeMap<_, Vec<(u32, u32)>> = BTreeMap::new();
+        for (si, site) in feeds.sites.iter().enumerate() {
+            for (ti, target) in site.targets.iter().enumerate() {
+                if let Some(b) = &target.base {
+                    target_by_base
+                        .entry((b.start, b.end))
+                        .or_default()
+                        .push((si as u32, ti as u32));
+                }
+            }
+        }
         let text = |s: &Range<usize>| parsed.source.get(s.clone()).unwrap_or("");
         let mut aliases: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
         for site in &feeds.sites {
@@ -230,6 +179,8 @@ impl<'c, 'g> Ctx<'c, 'g> {
             exact: parsed.language.is_js_family(),
             use_at,
             def_at,
+            def_by_span,
+            target_by_base,
             aliases,
         }
     }
@@ -260,10 +211,12 @@ impl<'c, 'g> Ctx<'c, 'g> {
             .collect()
     }
 
-    /// Targets(D): (site, target) starting on D's line inside its owner whose base text is D's.
+    /// Targets(D): (site, target) starting on D's line inside its owner whose base text is D's, and
+    /// the target whose base has exactly D's bytes (a formal of a multi-line signature).
     fn targets(&self, d: &Var<'_>) -> Vec<(u32, u32)> {
         let range = self.owner_range(d);
-        self.feeds
+        let mut out: Vec<(u32, u32)> = self
+            .feeds
             .targets_on_line(d.line)
             .iter()
             .copied()
@@ -283,7 +236,20 @@ impl<'c, 'g> Ctx<'c, 'g> {
                         .any(|s| s.start <= d.span.start && d.span.end <= s.end);
                 inside && exact_ok && self.text(base) == d.base
             })
-            .collect()
+            .collect();
+        if !d.span.is_empty() && self.text(&d.span) == d.base {
+            for &st in self
+                .target_by_base
+                .get(&(d.span.start, d.span.end))
+                .into_iter()
+                .flatten()
+            {
+                if range.start <= d.span.start && d.span.end <= range.end && !out.contains(&st) {
+                    out.push(st);
+                }
+            }
+        }
+        out
     }
 
     /// `<origin>` of a Def no site explains (brief 7.2, pin A10).
@@ -291,7 +257,7 @@ impl<'c, 'g> Ctx<'c, 'g> {
         if d.span.is_empty() {
             return "zero_width".into();
         }
-        if !self.text(&d.span).starts_with(d.base) {
+        if !spells(self.text(&d.span), d.base) {
             return "text_mismatch".into();
         }
         let root = self.parsed.tree.root_node();
@@ -518,14 +484,19 @@ impl<'a> FileJoin<'a> {
         for (s, site) in ctx.feeds.sites.iter().enumerate() {
             for (t, target) in site.targets.iter().enumerate() {
                 let target_line = ctx.parsed.line_for_byte(target.span.start);
-                let ds: Vec<&Var<'_>> = target
-                    .base
-                    .as_ref()
-                    .map(|b| self.text(b))
-                    .and_then(|base| ctx.def_at.get(&(target_line, base)))
+                let mut candidates: Vec<usize> = Vec::new();
+                if let Some(b) = &target.base {
+                    let on_line = ctx.def_at.get(&(target_line, self.text(b)));
+                    let by_span = ctx.def_by_span.get(&(b.start, b.end));
+                    for &i in on_line.into_iter().chain(by_span).flatten() {
+                        if !candidates.contains(&i) {
+                            candidates.push(i);
+                        }
+                    }
+                }
+                let ds: Vec<&Var<'_>> = candidates
                     .into_iter()
-                    .flatten()
-                    .map(|&i| &ctx.defs[i])
+                    .map(|i| &ctx.defs[i])
                     .filter(|d| ctx.targets(d).contains(&(s as u32, t as u32)))
                     .collect();
                 if ds.is_empty() {
