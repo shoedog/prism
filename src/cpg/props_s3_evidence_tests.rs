@@ -39,14 +39,15 @@ fn variable(
     found[0]
 }
 
+// #891: a classic-script pair, so `Ghost(a)` stays Exact FreeSingle and seeds the guard.
 const FOREIGN: [(&str, &str); 2] = [
     (
         "m.jsx",
-        "export const App = x => {\n  return <D a={x} />;\n};\nfunction D({a}) {\n  Ghost(a);\n}\n",
+        "const App = x => {\n  return <D a={x} />;\n};\nfunction D({a}) {\n  Ghost(a);\n}\n",
     ),
     (
         "other.jsx",
-        "export function Ghost(g) {\n  return observe(g);\n}\n",
+        "function Ghost(g) {\n  return observe(g);\n}\n",
     ),
 ];
 const GUARD: &str = "d2-guard-bare-arrow-jsx";

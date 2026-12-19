@@ -51,7 +51,7 @@ const ROUTES: &[Route] = &[
         "b.js",
         (39, 50),
         "parseInt",
-        &[("a.js", "parseInt", "free_single", Exact, (7, 54))],
+        &[("a.js", "parseInt", "free_single", NameOnly, (7, 54))],
         None,
     ),
     (
@@ -59,7 +59,7 @@ const ROUTES: &[Route] = &[
         "b.js",
         (54, 63),
         "escape",
-        &[("a.js", "escape", "free_single", Exact, (77, 99))],
+        &[("a.js", "escape", "free_single", NameOnly, (77, 99))],
         None,
     ),
     (
@@ -67,7 +67,7 @@ const ROUTES: &[Route] = &[
         "b.js",
         (67, 83),
         "escape",
-        &[("a.js", "escape", "free_single", Exact, (77, 99))],
+        &[("a.js", "escape", "free_single", NameOnly, (77, 99))],
         None,
     ),
     (
@@ -164,7 +164,7 @@ const ROUTES: &[Route] = &[
         "b.js",
         (25, 39),
         "project",
-        &[("a.js", "project", "free_single", Exact, (14, 38))],
+        &[("a.js", "project", "free_single", NameOnly, (14, 38))],
         None,
     ),
     (
@@ -266,7 +266,7 @@ const ROUTES: &[Route] = &[
         "m.js",
         (153, 167),
         "parseInt",
-        &[("lib.js", "parseInt", "free_single", Exact, (7, 47))],
+        &[("lib.js", "parseInt", "free_single", NameOnly, (7, 47))],
         None,
     ),
     (

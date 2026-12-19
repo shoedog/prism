@@ -103,22 +103,23 @@ fn selected_shadow_evidence_rejects_unknown_cases_missing_nodes_and_unreached_us
     assert!(err(check(id, "bare-formal", "js", &g, Some(&asm))).contains("does not reach"));
 }
 
+// #891: a classic-script pair, so `Ghost(a)` stays Exact FreeSingle and seeds the guard.
 const FOREIGN: [(&str, &str); 2] = [
     (
         "m",
-        "export const App = x => {\n  return D({a: x});\n};\nfunction D({a}) {\n  Ghost(a);\n}\n",
+        "const App = x => {\n  return D({a: x});\n};\nfunction D({a}) {\n  Ghost(a);\n}\n",
     ),
-    (
-        "other",
-        "export function Ghost(g) {\n  return observe(g);\n}\n",
-    ),
+    ("other", "function Ghost(g) {\n  return observe(g);\n}\n"),
 ];
 const IMPORTED: [(&str, &str); 2] = [
     (
         "m",
         "import {Ghost} from './other';\nexport const App = x => {\n  return D({a: x});\n};\nfunction D({a}) {\n  Ghost(a);\n}\n",
     ),
-    FOREIGN[1],
+    (
+        "other",
+        "export function Ghost(g) {\n  return observe(g);\n}\n",
+    ),
 ];
 const GUARD: &str = "d2-guard-bare-arrow-literal";
 

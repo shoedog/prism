@@ -3262,7 +3262,10 @@ impl CallGraph {
                 }
                 match nonstatic.len() {
                     0 => ResolutionOutcome::dropped(DropReason::UnknownName),
-                    1 => self.bare_name_exact(nonstatic, ResolutionKind::FreeSingle, site),
+                    1 => self.js_free_single_script_global(
+                        site,
+                        self.bare_name_exact(nonstatic, ResolutionKind::FreeSingle, site),
+                    ),
                     _ => ResolutionOutcome::hit(demoted(nonstatic, ResolutionKind::FreeMulti)),
                 }
                 .retain_family(&caller.file)
