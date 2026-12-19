@@ -36,6 +36,11 @@ fn review_files(files: &[(&str, &str)]) -> BTreeMap<String, ParsedFile> {
         .collect()
 }
 
+/// The review's diff of `APP`: lines 5 and 6 of `app.py`.
+fn diff() -> BTreeMap<String, BTreeSet<usize>> {
+    BTreeMap::from([("app.py".to_owned(), BTreeSet::from([5, 6]))])
+}
+
 fn span(source: &str, needle: &str, nth_from_end: bool) -> (usize, usize) {
     let at = if nth_from_end {
         source.rfind(needle)
@@ -136,7 +141,7 @@ fn facts_carry_byte_spans_channel_and_the_proving_lines() {
         "app.py".to_owned(),
         stage_one_roots("app.py", &review["app.py"]),
     )]);
-    let found = facts(&inventory, &review, &candidates).unwrap();
+    let found = facts(&inventory, &review, &candidates, &diff()).unwrap();
     let reads = &found.reads["app.py"];
     assert_eq!(reads.len(), 2, "{reads:?}");
     let q = reads.iter().find(|r| r.channel == "query").unwrap();
@@ -164,7 +169,7 @@ fn a_file_whose_bytes_differ_from_the_review_parse_gives_no_fact() {
         "app.py".to_owned(),
         stage_one_roots("app.py", &review["app.py"]),
     )]);
-    let found = facts(&inventory, &review, &candidates).unwrap();
+    let found = facts(&inventory, &review, &candidates, &diff()).unwrap();
     assert!(found.reads.is_empty());
     assert_eq!(found.counts.byte_mismatch, 1);
     assert_eq!(found.counts.not_inventoried, 0);
@@ -179,7 +184,7 @@ fn a_candidate_file_the_load_lacks_gives_no_fact() {
         "app.py".to_owned(),
         stage_one_roots("app.py", &review["app.py"]),
     )]);
-    let found = facts(&inventory, &review, &candidates).unwrap();
+    let found = facts(&inventory, &review, &candidates, &diff()).unwrap();
     assert!(found.reads.is_empty());
     assert_eq!(found.counts.not_inventoried, 1);
     assert_eq!(found.counts.byte_mismatch, 0);
@@ -193,7 +198,7 @@ fn a_full_read_off_the_candidate_set_is_dropped_and_counted() {
     let review = review_files(&[("app.py", APP)]);
     let q_use = APP.find("use(q)").unwrap() + 4;
     let only_q = BTreeMap::from([("app.py".to_owned(), BTreeSet::from([(q_use, q_use + 1)]))]);
-    let found = facts(&inventory, &review, &only_q).unwrap();
+    let found = facts(&inventory, &review, &only_q, &diff()).unwrap();
     assert_eq!(found.reads["app.py"].len(), 1);
     assert_eq!(found.counts.stage1_missing, 1);
 }
@@ -235,4 +240,27 @@ fn self_with_a_scalar_annotation_is_classified_and_never_read() {
     assert!(row.formals_classified);
     let tokens: Vec<&str> = reads.iter().map(|r| r.token.as_str()).collect();
     assert_eq!(tokens, ["item_id"]);
+}
+
+/// #1079, the cookie-name member, checked with `python3.13` (2026-12): `compile()` and
+/// `tokenize.detect_encoding` read `# coding: utf-8é` and `# coding: utf8é` by their ASCII prefix
+/// (`utf-8`, `utf8`) and accept the file, so the reader, which reads the same prefix, does not
+/// refuse it (a refusal would be stricter than Python). A name that Python reads as `ascii`
+/// still refuses a byte above 0x7F.
+#[test]
+fn a_cookie_name_followed_by_a_non_ascii_character_is_read_by_its_ascii_prefix() {
+    use super::module::ModuleCensus;
+    for header in [
+        "# coding: utf-8é",
+        "# coding: utf8é",
+        "# -*- coding: utf-8é -*-",
+    ] {
+        let source = format!("{header}\nx = 1\n");
+        assert!(
+            ModuleCensus::build(&parse("c.py", &source)).is_some(),
+            "{header}"
+        );
+    }
+    let ascii = "# coding: ascii\nx = 'é'\n";
+    assert!(ModuleCensus::build(&parse("c.py", ascii)).is_none());
 }
