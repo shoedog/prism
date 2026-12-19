@@ -198,11 +198,36 @@ fn prune_subset_and_labels_across_fixture_tree() {
             // policy off; the policy-on result must stay removal-only (edges and uses).
             let after = if twin_lane && language != Language::Java {
                 without_recall(super::alias_occurrence::without_policy(|| {
-                    Producer::file_refs(&file, &parsed)
+                    super::js_roles::without_rule(|| Producer::file_refs(&file, &parsed))
                 }))
             } else {
                 policy_on
             };
+            // Rule R (#1090) removes JS-family pairs after U and D: the differential below isolates
+            // U and D with R off; R itself must be removal-only with the base's Uses, Defs, labels
+            // and statistics.
+            if language.is_js_family() {
+                let with_r = without_recall(super::alias_occurrence::without_policy(|| {
+                    Producer::file_refs(&file, &parsed)
+                }));
+                assert!(
+                    with_r.edges.iter().all(|e| after.edges.contains(e)),
+                    "rule R added an edge in {file}"
+                );
+                assert_eq!(with_r.uses, after.uses, "rule R moved a Use in {file}");
+                assert_eq!(with_r.defs, after.defs, "rule R moved a Def in {file}");
+                assert_eq!(
+                    with_r.rd_function_stats, after.rd_function_stats,
+                    "rule R moved a counter in {file}"
+                );
+                for (key, label) in &with_r.labels {
+                    assert_eq!(
+                        after.labels.get(key),
+                        Some(label),
+                        "rule R moved a label in {file}: {key:?}"
+                    );
+                }
+            }
             // C and C++ promote and add edges where a removed twin was a dominating write of the
             // pruning rules (rules U and D, #811): their policy-on additions are attributed by the
             // receipt diff (`alias_occurrence/receipt_diff_tests.rs`), not asserted away here.

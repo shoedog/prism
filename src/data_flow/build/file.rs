@@ -98,6 +98,7 @@ impl Producer {
         let declared_types = std::cell::OnceCell::new();
         // The exposed-owner test of the C/C++ rules (#829 G10), read once per file.
         let c_file_parens = std::cell::OnceCell::new();
+        let js_role_file = std::cell::OnceCell::new();
         // Lane 10 element recall: Some for a Python file with an indexed-store candidate.
         let mut element_trace = ElementTrace::begin(file_path, parsed);
         let mut owner_counts = BTreeMap::new();
@@ -563,6 +564,7 @@ impl Producer {
                 augmented = Some(crate::cpg::RdUnavailable::NoCfgEdges);
             }
             let lexical = super::lexical_prune::LexicalFacts::new(parsed, func_node, &lvalue_spans, &rvalue_spans, census, c_census, &c_file_parens);
+            let roles = super::js_roles::JsRoles::new(parsed, func_node, synthetic, &js_role_file);
             let (mut withheld, mut cap_pairs) = (None, Vec::new());
             let census_only = census_cap && legacy.is_none() && !pattern_increment.census_overflow(parsed, &func_node, legacy_defs.as_deref().unwrap_or(&[]), true);
             if !pattern_increment.is_empty() && (census_only || augmented.is_some_and(|reason| reason.is_def_cap())
@@ -670,7 +672,7 @@ impl Producer {
                                 if !scope.keep_pair(path, loc.start_byte, loc.end_byte, loc.line, *ref_line, &mut prune_stats) { continue; }
                                 if !order.keep_pair(path, loc.start_byte, loc.end_byte, loc.line, *ref_line, &mut prune_stats) { continue; }
                                 if !lexical.keep_def(path, loc.start_byte, loc.end_byte, *ref_line, &mut prune_stats) { continue; }
-                                emission.push(|| FlowEdge {
+                                emission.admit(roles.keep(path, *ref_line), || FlowEdge {
                                     from: loc.clone(),
                                     to: use_loc,
                                 });
@@ -720,7 +722,7 @@ impl Producer {
                             if !scope.keep_pair(path, def_start, def_end, def_line, *ref_line, &mut prune_stats) { continue; }
                             if !order.keep_pair(path, def_start, def_end, def_line, *ref_line, &mut prune_stats) { continue; }
                             if !lexical.keep_def(path, span.start_byte, span.end_byte, *ref_line, &mut prune_stats) { continue; }
-                            emission.push(|| {
+                            emission.admit(roles.keep(path, *ref_line), || {
                                 let def_loc = def_locs_by_occurrence
                                     .get(&(path.clone(), def_line, occurrence_byte(span.start_byte)))
                                     .cloned()
@@ -781,7 +783,7 @@ impl Producer {
                                     // blank write cannot define its alias target.
                                     if !keep_path(path) { continue; }
                                     if !lexical.keep_def(&resolved, span.start_byte, span.end_byte, *ref_line, &mut prune_stats) { continue; }
-                                    emission.push(|| {
+                                    emission.admit(roles.keep(&resolved, *ref_line), || {
                                         let def_loc = resolved_def_locs_by_occurrence
                                             .get(&(resolved.clone(), def_line, occurrence_byte(span.start_byte)))
                                             .cloned()

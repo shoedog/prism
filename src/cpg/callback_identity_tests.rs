@@ -999,17 +999,10 @@ fn r1_defaults_and_computed_keys_keep_outer_captures() {
             let src =
                 format!("const h = (\n  y: unknown,\n): {annotation} => {{\n  use(y);\n}};\n");
             let r = rows(&build(language, &src));
-            assert!(
-                r.contains(&(
-                    "h".into(),
-                    "y".into(),
-                    1,
-                    3,
-                    at(&src, "y", 0),
-                    at(&src, "): ", 0)
-                )),
-                "{language:?}: {r:?}"
-            );
+            // Rule R (#1090): the return annotation's `y` is an erased type position, so the
+            // line holds no read and the pair into it is removed; the body read keeps its edge.
+            assert!(!edge(&r, "h", "y", 1, 3), "{language:?}: {r:?}");
+            assert!(edge(&r, "h", "y", 1, 4), "{language:?}: {r:?}");
         }
     }
 }

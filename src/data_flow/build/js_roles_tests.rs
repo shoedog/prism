@@ -264,46 +264,16 @@ fn render(refs: &FileRefs) -> Vec<String> {
     lines
 }
 
-fn snapshot_path() -> PathBuf {
-    root().join("base.snapshot")
-}
-
-/// Node identity, endpoint bytes, labels and statistics equal the base's (frozen in
-/// `base.snapshot`); the only difference is the declared drop set (removal only).
-/// `PRISM_JS_ROLES_BLESS=1` rewrites the snapshot from the base behaviour.
+/// Node identity, endpoint bytes, labels and statistics equal the base's (rule R switched off);
+/// the only difference is the declared drop set (removal only).
 #[test]
-fn rule_r1_parity_with_base_snapshot() {
-    if std::env::var_os("PRISM_JS_ROLES_BLESS").is_some() {
-        let mut text = String::new();
-        for file in FILES {
-            text.push_str(&format!("# {file}\n"));
-            for line in render(&refs(file)) {
-                text.push_str(&line);
-                text.push('\n');
-            }
-        }
-        std::fs::write(snapshot_path(), text).unwrap();
-    }
-    let snapshot = std::fs::read_to_string(snapshot_path()).unwrap();
-    let mut base: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
-    let mut current = "";
-    for line in snapshot.lines() {
-        if let Some(file) = line.strip_prefix("# ") {
-            current = file;
-        } else {
-            base.entry(current).or_default().push(line);
-        }
-    }
+fn rule_r1_parity_with_base() {
     let mut failures = Vec::new();
     for file in FILES {
         let head = render(&refs(file));
+        let base = render(&super::js_roles::without_rule(|| refs(file)));
         let head_set: BTreeSet<&str> = head.iter().map(String::as_str).collect();
-        let base_set: BTreeSet<&str> = base
-            .get(file)
-            .cloned()
-            .unwrap_or_default()
-            .into_iter()
-            .collect();
+        let base_set: BTreeSet<&str> = base.iter().map(String::as_str).collect();
         for line in head_set.difference(&base_set) {
             failures.push(format!("{file}: added or changed: {line}"));
         }
@@ -314,15 +284,23 @@ fn rule_r1_parity_with_base_snapshot() {
                     .iter()
                     .filter(|r| r.0 == file)
                     .any(|&(_, _, path, def, use_line)| {
-                        let from = format!(":{path}@{def}[");
-                        let to = format!(":{path}@{use_line}[");
-                        edge.split(" -> ").next().is_some_and(|f| f.contains(&from))
-                            && edge.split(" -> ").nth(1).is_some_and(|t| t.contains(&to))
+                        let mut ends = edge.split(" -> ");
+                        let from = ends.next().unwrap_or_default();
+                        let to = ends.next().unwrap_or_default();
+                        from.contains(&format!(":{path}@{def}["))
+                            && to.contains(&format!(":{path}@{use_line}["))
                     })
             });
             if !dropped {
                 failures.push(format!("{file}: removed without a declared drop: {line}"));
             }
+        }
+        let removed = base_set.difference(&head_set).count();
+        let declared = DROPS.iter().filter(|r| r.0 == file).count();
+        if removed < declared {
+            failures.push(format!(
+                "{file}: {removed} edges removed, {declared} drops declared"
+            ));
         }
     }
     assert!(
@@ -378,4 +356,231 @@ fn rule_r1_cap_counts_dropped_pairs() {
     assert_eq!(both.rd_function_stats.fallback_edges_capped, 7);
     // Room for g's pattern formal: the augmented owner is kept.
     assert!(pattern_def(&run(5)));
+}
+
+/// The role of the `nth` NAME leaf spelled `name` (preorder), with the program as owner.
+fn role_of(source: &str, lang: Language, name: &str, nth: usize) -> super::js_roles::Role {
+    let parsed = ParsedFile::parse("r.tsx", source, lang).unwrap();
+    let root = parsed.tree.root_node();
+    let tables = crate::js_write_census::tables::Tables::shared();
+    let mut found = Vec::new();
+    let mut cursor = root.walk();
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        if node.child_count() == 0
+            && tables.is_name_token(node.kind())
+            && parsed.node_text(&node) == name
+        {
+            found.push(node);
+        }
+        let children: Vec<_> = node.children(&mut cursor).collect();
+        stack.extend(children.into_iter().rev());
+    }
+    let node = *found
+        .get(nth)
+        .unwrap_or_else(|| panic!("{name}#{nth} in {source:?}: {} leaves", found.len()));
+    super::js_roles::role(&parsed, node, root)
+}
+
+fn names(source: &str, lang: Language, name: &str) -> usize {
+    let parsed = ParsedFile::parse("r.tsx", source, lang).unwrap();
+    let tables = crate::js_write_census::tables::Tables::shared();
+    let mut count = 0;
+    let mut stack = vec![parsed.tree.root_node()];
+    while let Some(node) = stack.pop() {
+        if node.child_count() == 0
+            && tables.is_name_token(node.kind())
+            && parsed.node_text(&node) == name
+        {
+            count += 1;
+        }
+        let mut cursor = node.walk();
+        stack.extend(node.children(&mut cursor));
+    }
+    count
+}
+
+/// Role rows with no pair on the base (c7, j2, lb, im, nt, un, mx) and the role boundaries.
+#[test]
+fn rule_r1_role_function_rows() {
+    use super::js_roles::Role::*;
+    let (js, ts, tsx) = (Language::JavaScript, Language::TypeScript, Language::Tsx);
+    let rows: &[(&str, Language, &str, usize, super::js_roles::Role)] = &[
+        // Not a reference: method name (c7), JSX attribute name (j2), label (lb), keys, members.
+        ("class C { X() {} }", ts, "X", 0, NotReference),
+        ("sink(<div X=\"1\" />);", tsx, "X", 0, NotReference),
+        (
+            "sink(<a xlink:href=\"1\" />);",
+            tsx,
+            "xlink",
+            0,
+            NotReference,
+        ),
+        ("x: for (;;) { break x; }", js, "x", 0, NotReference),
+        ("x: for (;;) { break x; }", js, "x", 1, NotReference),
+        ("o = { x: 1 };", js, "x", 0, NotReference),
+        ("o.x = 1;", js, "x", 0, NotReference),
+        (
+            "class C { #x = 1; m() { return this.#x; } }",
+            js,
+            "#x",
+            1,
+            NotReference,
+        ),
+        // un: the key is not a reference, the value is the local named undefined.
+        (
+            "function u() { return { undefined: undefined }; }",
+            js,
+            "undefined",
+            0,
+            NotReference,
+        ),
+        (
+            "function u() { return { undefined: undefined }; }",
+            js,
+            "undefined",
+            1,
+            Read,
+        ),
+        // mx: the local side of an export is a live read; remote names are not references.
+        ("const mx = 1; export { mx as my };", ts, "mx", 1, Read),
+        (
+            "const mx = 1; export { mx as my };",
+            ts,
+            "my",
+            0,
+            NotReference,
+        ),
+        (
+            "export { mx as mz } from \"./m\";",
+            ts,
+            "mx",
+            0,
+            NotReference,
+        ),
+        (
+            "export { mx as mz } from \"./m\";",
+            ts,
+            "mz",
+            0,
+            NotReference,
+        ),
+        (
+            "import { mx as mw } from \"./m\";",
+            ts,
+            "mx",
+            0,
+            NotReference,
+        ),
+        ("import { mx as mw } from \"./m\";", ts, "mw", 0, Read),
+        ("namespace N { export const a = mx; }", ts, "mx", 0, Read),
+        // Writes R1 certifies (the ones rule U proves) and the ones it leaves to R2/R3.
+        ("x = 1;", js, "x", 0, WriteOnly),
+        ("(x as any) = 1;", ts, "x", 0, WriteOnly),
+        ("x! = 1;", ts, "x", 0, WriteOnly),
+        ("let x = 1;", js, "x", 0, Declaration),
+        ("var x;", js, "x", 0, Declaration),
+        ("y = (x = 1);", js, "x", 0, Read),
+        ("(x = 1);", js, "x", 0, Read),
+        ("x = x;", js, "x", 1, Read),
+        ("x += 1;", js, "x", 0, Read),
+        ("x++;", js, "x", 0, Read),
+        ("[x] = a;", js, "x", 0, Read),
+        ("for (x of xs) {}", js, "x", 0, Read),
+        ("sink({ x });", js, "x", 0, Read),
+        ("delete x;", js, "x", 0, Read),
+        // Erased types and their value operands (684 t1-t10, t9).
+        ("let v: typeof x = 1;", ts, "x", 0, Erased),
+        ("const v = ident<typeof x>(1);", ts, "x", 0, Erased),
+        ("const v = y as typeof x;", ts, "x", 0, Erased),
+        ("const v = y as typeof x;", ts, "y", 0, Read),
+        ("const v = y satisfies typeof x;", ts, "x", 0, Erased),
+        ("const v = <typeof x>y;", ts, "x", 0, Erased),
+        ("const v = <typeof x>y;", ts, "y", 0, Read),
+        ("type T = typeof x;", ts, "x", 0, Erased),
+        ("interface I { f: typeof x }", ts, "x", 0, Erased),
+        ("let v: x.Foo = 1;", ts, "x", 0, Erased),
+        ("class K<T extends typeof x> {}", ts, "x", 0, Erased),
+        ("class C implements I {}", ts, "I", 0, Erased),
+        ("function f(a: X): asserts a is X;", ts, "X", 0, Erased),
+        ("const v = x as number;", ts, "x", 0, Read),
+        ("const v = x!;", ts, "x", 0, Read),
+        // Role boundaries c1-c6: heritage, computed key, field value, decorator, enum initializer.
+        ("class C extends X {}", ts, "X", 0, Read),
+        ("class C extends B<X> {}", ts, "X", 0, Erased),
+        ("class C { [X]() {} }", ts, "X", 0, Read),
+        ("class C { field = X; }", ts, "X", 0, Read),
+        ("@X class C {}", ts, "X", 0, Read),
+        ("enum E { A = x }", ts, "x", 0, Read),
+        ("sink(<X X={X} />);", tsx, "X", 0, Read),
+        ("sink(<X X={X} />);", tsx, "X", 2, Read),
+        // Decorator metadata (lm, lu, lp, lq, lr) and the constructor of a decorated class.
+        ("class Y { @dec m(arg: X.Foo) {} }", ts, "X", 0, Read),
+        ("class Y { @dec m(arg: any): X {} }", ts, "X", 0, Read),
+        ("class Y { m(@dec arg: X) {} }", ts, "X", 0, Read),
+        ("class Y { @dec m() { let v: X = 1; } }", ts, "X", 0, Erased),
+        ("class Z { m(arg: X.Foo) {} }", ts, "X", 0, Erased),
+        (
+            "class W { @dec get m() { return 0 } set m(v: X.Foo) {} }",
+            ts,
+            "X",
+            0,
+            Read,
+        ),
+        (
+            "class V { get m(): X.Foo { return null as any } @dec set m(v: any) {} }",
+            ts,
+            "X",
+            0,
+            Read,
+        ),
+        (
+            "class U { get m(): X.Foo { return null as any } set m(v: any) {} }",
+            ts,
+            "X",
+            0,
+            Erased,
+        ),
+        (
+            "class U { @dec static get m() { return 0 } set m(v: X) {} }",
+            ts,
+            "X",
+            0,
+            Erased,
+        ),
+        ("@dec class K { constructor(a: X) {} }", ts, "X", 0, Read),
+        ("@dec class K { m(a: X) {} }", ts, "X", 0, Erased),
+        ("class K { constructor(a: X) {} }", ts, "X", 0, Erased),
+        ("class Y { @dec f: X; }", ts, "X", 0, Read),
+    ];
+    let mut failures = Vec::new();
+    for (source, lang, name, nth, expect) in rows {
+        let got = role_of(source, *lang, name, *nth);
+        if got != *expect {
+            failures.push(format!(
+                "{source:?} {name}#{nth}: {got:?}, expected {expect:?}"
+            ));
+        }
+    }
+    // nt, im: a meta property holds no NAME leaf, so its line has no occurrence (R abstains).
+    assert_eq!(
+        names("sink(new.target);", Language::JavaScript, "target"),
+        0
+    );
+    assert_eq!(names("sink(import.meta);", Language::TypeScript, "meta"), 0);
+    // un: the `undefined` leaf is inventoried (the key alone never certifies the line).
+    assert_eq!(
+        names(
+            "return { undefined: undefined };",
+            Language::JavaScript,
+            "undefined"
+        ),
+        2
+    );
+    assert!(
+        failures.is_empty(),
+        "{} failures:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }
