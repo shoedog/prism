@@ -60,6 +60,10 @@ pub(crate) enum GoUnknownReason {
     /// Two explicit aliases, or an alias beside a package-level declaration, share the name
     /// (invalid Go).
     Conflict,
+    /// A general comment holding a newline lies inside a parsed `:=`, `var` spec or `const`
+    /// spec that names the name, before the byte: Go may insert a semicolon there and end
+    /// the declaration before the byte, where Tree-sitter does not.
+    CommentNewline,
 }
 
 /// Which declaration a name denotes at a byte.

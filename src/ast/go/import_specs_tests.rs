@@ -294,3 +294,38 @@ fn legacy_pairs_keep_the_callback_readers_view() {
     ];
     assert_eq!(pairs, expected);
 }
+
+/// An import literal left unterminated at the end of the file (go 1.26.2: "string literal
+/// not terminated", "raw string literal not terminated") is `Invalid` whatever its form;
+/// the callback reader's text is still the delimiter-trimmed source text.
+#[test]
+fn unterminated_literals_at_end_of_file_are_invalid() {
+    let rows = [
+        ("package app\n\nimport q \"unsafe", "unsafe"),
+        ("package app\n\nimport q `unsafe", "unsafe"),
+        ("package app\n\nimport q \"uns\\x61fe", "uns\\x61fe"),
+    ];
+    for (source, legacy) in rows {
+        let specs = parse(source).go_import_specs();
+        assert_eq!(specs.len(), 1, "{source:?}");
+        assert_eq!(
+            specs[0].path_state,
+            GoImportPathState::Invalid,
+            "{source:?}"
+        );
+        assert_eq!(specs[0].path, None, "{source:?}");
+        assert!(!specs[0].may_bind_qualifier(), "{source:?}");
+        assert_eq!(specs[0].legacy_path_text, legacy, "{source:?}");
+    }
+}
+
+/// `import init ".."` is rejected by Go ("cannot import package as init - init must be a
+/// func"): the spec is kept but binds no qualifier.
+#[test]
+fn an_init_alias_binds_no_qualifier() {
+    let specs =
+        parse("package app\n\nimport init \"unsafe\"\nimport q \"unsafe\"\n").go_import_specs();
+    assert_eq!(specs[0].name, GoImportName::Alias("init".to_string()));
+    let binds: Vec<bool> = specs.iter().map(GoImportSpec::may_bind_qualifier).collect();
+    assert_eq!(binds, vec![false, true]);
+}

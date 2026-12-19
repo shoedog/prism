@@ -305,3 +305,87 @@ fn accepted_and_conservatively_refused_paths() {
         K::Unknown(GoUnknownReason::ImportParseError)
     );
 }
+
+/// Go rejects `init` as a file-block name other than a function's (spec, "Package
+/// initialization"; go 1.26.2: "cannot import package as init - init must be a func",
+/// "cannot declare init - must be func", and a reference to `init` is undefined): an
+/// explicit `init` alias, a default import whose provider clause would be `init`, and a
+/// top-level `var`, `const` or `type` named `init` bind nothing. A local `init` is legal.
+#[test]
+fn init_is_never_a_file_block_binding() {
+    let rows = [
+        (
+            "explicit alias",
+            "package app\n\nimport init \"unsafe\"\n\nvar _ = init.Sizeof(0) // q\n",
+        ),
+        (
+            "default spec",
+            "package app\n\nimport \"x/init\"\n\nvar _ = init.X // q\n",
+        ),
+        (
+            "top-level var",
+            "package app\n\nvar init = 1\n\nvar _ = init // q\n",
+        ),
+        (
+            "top-level const",
+            "package app\n\nconst init = 1\n\nvar _ = init // q\n",
+        ),
+        (
+            "top-level type",
+            "package app\n\ntype init int\n\nvar _ init // q\n",
+        ),
+        (
+            "func init",
+            "package app\n\nfunc init() {}\n\nvar _ = init // q\n",
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (label, source) in rows {
+        let file = parse(source);
+        let got = binding_at(&file, "init", byte_at_marker(source, "// q", "init", 0)).kind;
+        if got != K::Unresolved {
+            failures.push(format!("{label}: {got:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    // Control: a local `init` is legal Go (go 1.26.2 compiles it) and binds.
+    let local = "package app\n\nfunc F() {\n\tinit := 1\n\t_ = init // q\n}\n";
+    assert_eq!(
+        binding_at(
+            &parse(local),
+            "init",
+            byte_at_marker(local, "// q", "init", 0)
+        )
+        .kind,
+        K::ShortVar
+    );
+}
+
+/// KNOWN LIMIT, outside the contract: the Go facts assume source the Go compiler accepts.
+/// Tree-sitter parses these files without an error, go 1.26.2 rejects them ("unknown
+/// escape", "invalid BOM in the middle of the file"), and `binding_at` still answers the
+/// import. This row
+/// pins today's answer; it is not a claim that the answer is right for such a file.
+#[test]
+fn known_limit_go_rejected_source_without_tree_sitter_error_still_answers_the_import() {
+    let rows = [
+        (
+            "unknown escape in a function body",
+            "package app\n\nimport q \"unsafe\"\n\nfunc F() { _ = \"\\q\"; _ = q.Sizeof(0) } // q\n",
+        ),
+        (
+            "byte order mark inside a string literal",
+            "package app\n\nimport q \"unsafe\"\n\nfunc F() { _ = \"a\u{feff}b\"; _ = q.Sizeof(0) }\n",
+        ),
+    ];
+    for (label, source) in rows {
+        let file = parse(source);
+        assert!(!file.tree.root_node().has_error(), "{label}: tree error");
+        let byte = source.find("q.Sizeof").unwrap();
+        assert_eq!(
+            binding_at(&file, "q", byte).kind,
+            K::ImportAlias(0),
+            "{label}"
+        );
+    }
+}
