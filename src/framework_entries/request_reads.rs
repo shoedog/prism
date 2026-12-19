@@ -95,3 +95,7 @@ mod registration_receiver_tests;
 mod registration_ruling_tests;
 #[cfg(test)]
 mod registration_tests;
+#[cfg(test)]
+mod review_tests;
+#[cfg(test)]
+mod submodules_tests;

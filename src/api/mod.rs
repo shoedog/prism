@@ -32,6 +32,8 @@ mod review;
 mod review_context;
 mod review_loading;
 mod review_occurrences;
+#[cfg(test)]
+mod review_request_reads_tests;
 mod review_round;
 
 #[doc(hidden)] // prism-mcp owner runtime; outside the api compatibility promise
