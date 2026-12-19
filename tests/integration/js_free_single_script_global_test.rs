@@ -199,19 +199,16 @@ fn each_certificate_condition_is_required() {
         "app.js",
         &["L1 helper: NameOnly free_single other.cjs:helper@1-1"],
     );
-    // The target is not a top-level function declaration.
+    // The target is not a top-level function declaration: the candidate stays, at NameOnly.
     for other in [
         "var helper = function () { return 1; };\n",
         "const helper = () => 1;\n",
         "{ function helper() { return 1; } }\n",
     ] {
-        let out = sites(
-            &graph(&[("app.js", script_caller), ("other.js", other)]),
+        check(
+            &[("app.js", script_caller), ("other.js", other)],
             "app.js",
-        );
-        assert!(
-            out.iter().all(|s| !s.contains("Exact")),
-            "non-declaration target {other:?}: {out:?}"
+            &demoted,
         );
     }
 }

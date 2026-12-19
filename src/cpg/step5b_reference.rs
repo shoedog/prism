@@ -107,9 +107,11 @@ impl CodePropertyGraph {
                         Some(p) => p,
                         None => continue,
                     };
-                    let cross_file_free_single_exact = resolved.kind == ResolutionKind::FreeSingle
-                        && resolved.confidence == ResolutionConfidence::Exact
-                        && callee_id.file != caller_id.file;
+                    let cross_file_free_single_exact = object_literal_args::cross_file_free_single(
+                        &resolved,
+                        caller_id,
+                        caller_parsed,
+                    );
                     let param_nodes = callee_params::admit_anonymous_slots(
                         callee_id,
                         resolved.kind,
