@@ -215,3 +215,52 @@ fn non_go_file_has_no_specs() {
     let file = ParsedFile::parse("x.py", "import os\n", Language::Python).unwrap();
     assert!(file.go_import_specs().is_empty());
 }
+
+/// Go discards carriage returns from a raw literal's value (spec, "String literals"): the
+/// path is `fmt`, while the spans and the callback reader's text keep the bytes as written.
+#[test]
+fn raw_literal_carriage_returns_are_not_part_of_the_path() {
+    let source = "package app\n\nimport `fm\rt`\nimport z `x/\r\rzero\r`\n";
+    let specs = parse(source).go_import_specs();
+    assert_eq!(
+        summary(&specs),
+        vec![
+            (GoImportName::Default, Some("fmt"), GoImportLiteral::Raw),
+            (
+                GoImportName::Alias("z".to_string()),
+                Some("x/zero"),
+                GoImportLiteral::Raw
+            ),
+        ]
+    );
+    assert_eq!(specs[0].legacy_path_text, "fm\rt");
+    assert_eq!(&source[specs[0].path_span.clone()], "`fm\rt`");
+    assert_eq!(specs[1].legacy_path_text, "x/\r\rzero\r");
+}
+
+/// A recognised spec is kept even when its path is unusable: `import q ""` and a raw
+/// literal holding only a double quote (both parse with gofmt; Go rejects the paths).
+#[test]
+fn specs_with_unusable_paths_are_kept() {
+    let source = "package app\n\nimport q \"\"\nimport `\"`\nimport \"x/ok\"\n";
+    let specs = parse(source).go_import_specs();
+    assert_eq!(
+        summary(&specs),
+        vec![
+            (
+                GoImportName::Alias("q".to_string()),
+                None,
+                GoImportLiteral::Plain
+            ),
+            (GoImportName::Default, None, GoImportLiteral::Raw),
+            (GoImportName::Default, Some("x/ok"), GoImportLiteral::Plain),
+        ]
+    );
+    assert_eq!(&source[specs[0].path_span.clone()], "\"\"");
+    assert_eq!(&source[specs[1].span.clone()], "`\"`");
+    // The callback reader's text is the delimiter-trimmed literal, empty for both.
+    assert_eq!(specs[0].legacy_path_text, "");
+    assert_eq!(specs[1].legacy_path_text, "");
+    assert!(!specs[0].may_bind_qualifier());
+    assert!(!specs[1].may_bind_qualifier());
+}

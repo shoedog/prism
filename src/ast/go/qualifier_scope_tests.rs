@@ -393,7 +393,11 @@ fn sy_rows_literal_forms() {
     );
     let escaped =
         parse("package app\n\nimport \"example.com/m1/v2/s\\u0079n\"\n\nfunc SY04() string { return syn.F() }\n");
-    assert_eq!(kind_at(&escaped, 5, "syn", 0), K::Unresolved, "SY04");
+    // The escaped default spec may be the one whose clause is `syn`: not known.
+    assert!(
+        matches!(kind_at(&escaped, 5, "syn", 0), K::Unknown(_)),
+        "SY04"
+    );
     let single = parse("package app\n\nimport sy \"example.com/m1/v2/syn\"\n\nfunc SY01() string { return sy.F() }\n");
     assert_eq!(kind_at(&single, 5, "sy", 0), K::ImportAlias(0), "SY01");
 }
@@ -751,9 +755,12 @@ fn damaged_import_declaration_leaves_default_names_unknown() {
         kind_at(&file, 8, "b", 0),
         K::Unknown(GoUnknownReason::ImportParseError)
     );
-    // A local binding needs no file block; an alias that was read still binds.
+    // A local binding needs no file block; an alias read beside the damage proves nothing.
     assert_eq!(kind_at(&file, 8, "q", 1), K::Parameter);
-    assert_eq!(kind_at(&file, 8, "z", 0), K::ImportAlias(0));
+    assert_eq!(
+        kind_at(&file, 8, "z", 0),
+        K::Unknown(GoUnknownReason::ImportParseError)
+    );
 }
 
 #[test]

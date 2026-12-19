@@ -10,3 +10,5 @@ mod registration;
 mod import_specs_tests;
 #[cfg(test)]
 mod qualifier_scope_tests;
+#[cfg(test)]
+mod qualifier_scope_validity_tests;
