@@ -54,6 +54,7 @@ mod js_cjs_module_calls_test;
 mod js_cjs_named_fn_expr_test;
 mod js_export_reexport_test;
 mod js_export_test;
+mod js_free_single_script_global_test;
 mod js_method_name_binding_test;
 mod js_mixed_esm_cjs_paths_test;
 mod js_mixed_esm_cjs_test;
