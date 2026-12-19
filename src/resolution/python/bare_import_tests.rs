@@ -670,3 +670,90 @@ fn a_standard_library_pool_with_a_reachable_file_is_kept_whole() {
         .iter()
         .all(|e| e.2 == ResolutionConfidence::NameOnly && e.3 == ResolutionKind::ImportMember));
 }
+
+// --- Measurement follow-ups: a conditionally rebound def, and renamed imports. ---
+
+fn followups() -> BTreeMap<String, ParsedFile> {
+    sources(&[
+        (
+            "shop/transport.py",
+            "def trigger(x):\n    return x\n\n\nif flag := setting():\n    trigger = wrap(trigger)\n",
+        ),
+        (
+            "shop/use.py",
+            "from shop.transport import trigger\n\n\ndef use(x):\n    return trigger(x)  # row:rebound\n",
+        ),
+        ("pkg/__init__.py", "from .checks import check_access\nfrom .sec import enforce\n"),
+        ("pkg/checks.py", "def check_access(x):\n    return x\n"),
+        ("pkg/sec.py", "def enforce():\n    return 1\n"),
+        ("other/a.py", "def check_access(x):\n    return 0\n"),
+        ("other/b.py", "def check_access(x):\n    return 0\n"),
+        ("other/c.py", "def foreign_check(x):\n    return 0\n"),
+        (
+            "app/views.py",
+            "from pkg import check_access as check_chart_access\n\
+             from external import check_access as foreign_check\n\n\n\
+             def view(x):\n    return check_chart_access(x)  # row:renamed-unique\n\n\n\
+             def foreign(x):\n    return foreign_check(x)  # row:renamed-external\n",
+        ),
+        (
+            "app/init.py",
+            "def enforce():\n    from pkg import enforce as _enforce\n    return _enforce()  # row:renamed-own\n",
+        ),
+    ])
+}
+
+#[test]
+fn a_def_conditionally_rebound_by_assignment_still_defines_the_function() {
+    let files = followups();
+    let graph = CallGraph::build(&files);
+    assert_eq!(
+        outcome(&graph, &files, "shop/use.py", "trigger(x)"),
+        exact(
+            &files,
+            "shop/transport.py",
+            "def trigger",
+            ResolutionKind::FreeSingle
+        )
+    );
+}
+
+#[test]
+fn a_renamed_import_binds_only_the_resolved_files_definition() {
+    let files = followups();
+    let graph = CallGraph::build(&files);
+    assert_eq!(
+        outcome(&graph, &files, "app/views.py", "check_chart_access(x)"),
+        exact(
+            &files,
+            "pkg/checks.py",
+            "def check_access",
+            ResolutionKind::ImportMember
+        )
+    );
+}
+
+#[test]
+fn a_renamed_import_never_binds_its_own_enclosing_function_of_the_member_spelling() {
+    let files = followups();
+    let graph = CallGraph::build(&files);
+    assert_eq!(
+        outcome(&graph, &files, "app/init.py", "_enforce()"),
+        exact(
+            &files,
+            "pkg/sec.py",
+            "def enforce",
+            ResolutionKind::ImportMember
+        )
+    );
+}
+
+#[test]
+fn control_a_renamed_import_that_resolves_nowhere_drops_despite_a_same_spelled_def() {
+    let files = followups();
+    let graph = CallGraph::build(&files);
+    assert_eq!(
+        outcome(&graph, &files, "app/views.py", "foreign_check(x)"),
+        drop(DropReason::ImportExternal)
+    );
+}
