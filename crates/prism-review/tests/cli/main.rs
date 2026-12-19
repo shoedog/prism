@@ -54,6 +54,8 @@ mod targets_test;
 mod targets_inventory_matrix_test;
 
 mod validation_test;
+mod value_feed_trace_js_test;
+mod value_feed_trace_test;
 mod version_test;
 
 /// The `prism` binary with the repository root as its working directory: cargo runs this package's
