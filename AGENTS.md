@@ -33,13 +33,22 @@ Python one-node owners (#1085, `src/cfg/py_single.rs`, the Python sibling of `cf
 ## JS/TS bare-name resolution
 
 The resolution ladder's R5 rung binds an unqualified call to the one free function of that
-name anywhere in the repository (`free_single`). From a JS/TS/TSX caller a cross-file hit is
-Exact only with the script-global certificate (#891, `src/resolution/js_ts/script_global.rs`):
-caller and target are classic scripts (no `import`/`export`, not `.mjs`/`.mts`/`.cjs`/`.cts`,
-no `require`, `exports` or `module.<..>` reference, no parse error), the target is a top-level
-function declaration and the caller's binding walk answers `unbound`. Every other such hit
-(ES module or CommonJS) is NameOnly with the same kind, never dropped. Same-file, import-proven
-and non-JS resolutions are unchanged.
+name anywhere in the repository (`free_single`). From a JS/TS/TSX caller (by parsed language)
+a cross-file hit is Exact only with the script-global certificate (#891,
+`src/resolution/js_ts/script_global.rs`): static binding under a script-loading contract, not
+a closed proof. Caller and target are classic scripts (no `import`/`export`, not
+`.mjs`/`.mts`/`.cjs`/`.cts`, no identifier spelled `module`, `exports` or `require`, no
+`import.meta`, no top-level `await`, no escaped identifier, no parse error), the target is a
+top-level function declaration, the caller's binding walk answers `unbound`, neither file
+spells `eval`, `with` or `Function`, and no JS-family file may write the global name
+(bare-name writes, script-level declarations, writes through `globalThis`, `window`, `self`,
+`global` or top-level `this`; a computed or escaping global write poisons every name). Every
+other such hit is NameOnly with the same kind, never dropped, and its argument transfer keeps
+main's foreign-call refusals (guard seeds, rest veto, bare-arrow refusal). Same-file,
+import-proven and non-JS resolutions are unchanged. Open contract members (package.json
+`type`, scripts never loaded together, writes from outside the analyzed JS, TS
+`moduleDetection: force`) are listed in `docs/features/language-coverage/js-ts-known-gaps.md`
+§1.3.
 
 ## Accuracy Harness (Tier-A)
 
