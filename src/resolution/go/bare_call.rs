@@ -13,20 +13,33 @@
 //! can supply it. Then the call names a local value, a parameter, a builtin, a conversion or a
 //! function value, never a function of another package, and the repository-wide rung (R5,
 //! `free_single` / `free_multi`) must not bind it. Otherwise the site keeps the earlier route.
+//!
+//! The hook acts only when the free pool holds a Go function (necessarily of another package
+//! here). A pool of other-language functions keeps the earlier route, where the family filter
+//! already drops it, so `go_bare_call_outside_package_drop` counts exactly the sites this rule
+//! changes.
 
-use crate::call_graph::CallGraph;
+use crate::call_graph::{CallGraph, FunctionId};
+use crate::languages::Language;
 use crate::resolution::{DropReason, ResolutionOutcome, ResolutionTelemetry};
 
 impl CallGraph {
-    /// Called after R4 and R4.5 found no function of `name` in the caller's package.
-    /// `Some` is the drop; `None` keeps the earlier route (R5) for a name a dot import of
-    /// the caller's file may supply.
+    /// Called after R4 and R4.5 found no function of `name` in the caller's package; `free`
+    /// is the repository-wide free pool R5 would bind. `Some` is the drop; `None` keeps the
+    /// earlier route (R5): for a pool with no Go function, or a name a dot import of the
+    /// caller's file may supply.
     pub(crate) fn go_bare_call_outside_package(
         &self,
         caller_file: &str,
         name: &str,
+        free: &[&FunctionId],
     ) -> Option<ResolutionOutcome<'_>> {
-        if dot_import_may_supply(self.go_dot_import_files.contains(caller_file), name) {
+        let go_candidate = free
+            .iter()
+            .any(|f| Language::from_path(&f.file) == Some(Language::Go));
+        if !go_candidate
+            || dot_import_may_supply(self.go_dot_import_files.contains(caller_file), name)
+        {
             return None;
         }
         let telemetry = ResolutionTelemetry {

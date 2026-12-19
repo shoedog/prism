@@ -3195,7 +3195,8 @@ impl CallGraph {
                         }
                     }
                     // PR 0x (#1088): no function of the caller's package: never R5.
-                    if let Some(out) = self.go_bare_call_outside_package(&caller.file, name) {
+                    if let Some(out) = self.go_bare_call_outside_package(&caller.file, name, &free)
+                    {
                         return out;
                     }
                 }

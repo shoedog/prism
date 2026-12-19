@@ -299,6 +299,28 @@ fn other_languages_keep_the_repository_wide_rung() {
 }
 
 #[test]
+fn other_language_pool_keeps_the_earlier_drop_and_is_not_counted() {
+    // The family filter already dropped a Go site whose only candidates are of another
+    // language; the rule does not act there, so the counter names only the sites it changes.
+    let cg = build(&[
+        (
+            "a/use.go",
+            "package a\nfunc run() { render() }\n",
+            Language::Go,
+        ),
+        (
+            "ui/view.tsx",
+            "export function render() {}\n",
+            Language::Tsx,
+        ),
+    ]);
+    let out = cg.resolve_call_site_full(&site_in(&cg, "run", "render"));
+    assert!(out.resolved.is_empty(), "{out:?}");
+    assert_eq!(out.drop, Some(DropReason::UnknownName));
+    assert_eq!(out.telemetry.go_bare_call_outside_package_drop, 0);
+}
+
+#[test]
 fn call_stats_counts_the_dropped_bare_calls() {
     let cg = build(&[
         (
