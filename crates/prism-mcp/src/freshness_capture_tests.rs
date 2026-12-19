@@ -436,3 +436,29 @@ fn freshness_repository_without_c_is_not_stale_and_has_no_census_entry() {
     source(d.path(), "notes.txt", "#define NOT_C 2\n");
     assert_probe(&repo, false, "no C/C++, no census walk");
 }
+
+#[test]
+fn freshness_go_inventory_sees_skipped_go_files() {
+    // #1088: a `.go` file over the size limit, or a symlinked one, is invisible to the source
+    // listing; the `go-inventory:skipped` entry recomputed from disk marks the session stale.
+    let d = tempfile::tempdir().unwrap();
+    source(d.path(), "go.mod", "module example.test/f\n");
+    source(d.path(), "lib/lib.go", "package lib\n\nfunc F() {}\n");
+    let big = d.path().join("lib/zz_big.go");
+    let repo = load_repo(d.path()).unwrap();
+    assert_probe(&repo, false, "unchanged");
+    fs::write(&big, vec![b' '; 2 * 1024 * 1024 + 1]).unwrap();
+    assert_probe(&repo, true, "new oversize .go file");
+    fs::remove_file(&big).unwrap();
+    assert_probe(&repo, false, "removed again");
+    symlink("lib.go", d.path().join("lib/linked.go")).unwrap();
+    assert_probe(&repo, true, "new symlinked .go file");
+    fs::remove_file(d.path().join("lib/linked.go")).unwrap();
+
+    fs::write(&big, vec![b' '; 2 * 1024 * 1024 + 1]).unwrap();
+    let with = load_repo(d.path()).unwrap();
+    assert!(with.manifest_hashes.contains_key("go-inventory:skipped"));
+    assert_probe(&with, false, "a stable skipped file");
+    fs::remove_file(&big).unwrap();
+    assert_probe(&with, true, "removed oversize .go file");
+}
