@@ -104,11 +104,14 @@ impl<'a> DefinitionBuckets<'a> {
         matches.to_vec()
     }
 
+    /// `no_kill` (Go A1, #1089; `None` for every other language): per def, a literal def, which gens
+    /// but never kills.
     pub(super) fn kill_sets(
         &self,
         defs: &[DefSite],
         gen: &[BitSet],
         binding_facts: &crate::cpg::binding_facts::BindingFacts,
+        no_kill: Option<&[bool]>,
     ) -> (Vec<BitSet>, Vec<BitSet>) {
         #[cfg(test)]
         if super::def_bucket_tests::legacy_enabled() {
@@ -118,13 +121,14 @@ impl<'a> DefinitionBuckets<'a> {
                 binding_facts,
                 self.n_recorded,
                 self.affects_writers,
+                no_kill,
             );
         }
         let mut kill = vec![BitSet::new(defs.len()); gen.len()];
         let mut flat_kill = vec![BitSet::new(defs.len()); gen.len()];
         for node in 0..gen.len() {
             for new_def in gen[node].members() {
-                if defs[new_def].alias_derived {
+                if defs[new_def].alias_derived || no_kill.is_some_and(|n| n[new_def]) {
                     continue;
                 }
                 if new_def >= self.n_recorded {
@@ -296,12 +300,12 @@ pub(super) fn legacy_kill_sets(
     gen: &[BitSet],
     binding_facts: &crate::cpg::binding_facts::BindingFacts,
 ) -> (Vec<BitSet>, Vec<BitSet>) {
-    legacy_kill_sets_with(defs, gen, binding_facts, defs.len(), None)
+    legacy_kill_sets_with(defs, gen, binding_facts, defs.len(), None, None)
 }
 
 /// The all-pairs scan with census kill-only defs (`n_recorded..`): equal-path kills among recorded
 /// defs as on main (`affects` kills for the `affects_writers` flagged, #674), `affects` kills from kill-only
-/// defs, kill-only defs never killed.
+/// defs, kill-only defs never killed, and no kill from a def `no_kill` flags (Go A1, #1089).
 #[cfg(test)]
 pub(super) fn legacy_kill_sets_with(
     defs: &[DefSite],
@@ -309,13 +313,14 @@ pub(super) fn legacy_kill_sets_with(
     binding_facts: &crate::cpg::binding_facts::BindingFacts,
     n_recorded: usize,
     affects_writers: Option<&[bool]>,
+    no_kill: Option<&[bool]>,
 ) -> (Vec<BitSet>, Vec<BitSet>) {
     let mut kill = vec![BitSet::new(defs.len()); gen.len()];
     let mut flat_kill = vec![BitSet::new(defs.len()); gen.len()];
     for node in 0..gen.len() {
         let generated: Vec<usize> = gen[node].members().collect();
         for &new_def in &generated {
-            if defs[new_def].alias_derived {
+            if defs[new_def].alias_derived || no_kill.is_some_and(|n| n[new_def]) {
                 continue;
             }
             for old_def in 0..n_recorded {

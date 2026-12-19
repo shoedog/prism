@@ -105,6 +105,8 @@ mod go_literal_fold2_tests;
 #[cfg(test)]
 mod go_literal_fold3_tests;
 #[cfg(test)]
+mod go_literal_gate_tests;
+#[cfg(test)]
 mod go_nodef_defs_tests;
 mod js_prune;
 #[cfg(test)]
@@ -132,6 +134,8 @@ mod pattern_reads;
 mod pattern_seam;
 mod pattern_signature_effects;
 pub(crate) use pattern_formals::is_signature_pair;
+// Go storage predicates of rules S and O, read by the A1 literal-write certificate (#1089).
+pub(crate) use scope_prune::{is_declaring_name, is_plain_write_site, is_storage_access};
 #[cfg(test)]
 mod pattern_formals_amended_tests;
 #[cfg(test)]
