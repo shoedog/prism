@@ -527,6 +527,8 @@ header, body and back edge share one node proves nothing; `inc_statement` `p.f++
 comparable write between them (or in the same statement) kills; a kill strictly earlier than the source on its node (`p = q; p.f = x`) no longer hides the source.
 A single-statement owner has no CFG edges and so no recall (existing NoCfg rule).
 
+Go import specs and site-local binding (#1088, `src/ast/go/import_specs.rs`, `src/ast/go/qualifier_scope.rs`; facts only, read by later go-calls slices) assume source the Go compiler accepts: a file Tree-sitter parses without an error that Go rejects can still get an import answer from `binding_at` (a pinned known limit).
+
 Go producer defs (#694 slice A, `src/ast/go_header_defs.rs`): range and receive `:=` targets, type-switch aliases and every `var`/`const` name get a def at their identifier (the first name of the first direct spec always did); function-literal formals and named results get one too (#694 slice B: the owner's own formals always did; `go_header_defs.rs` adds each literal's formals and the named results of any function or literal, def line = the identifier's own line, an entry zero value for a result, nothing for `_` or an unnamed result). Header targets, formals and results and aliases mint no alias twin, and rules U and D classify them as plain writes that are never dominating ones (`parameter_declaration` in `lexical_prune.rs`; a formal inside a literal is nested, yet still a declare-only write), so a header or signature line that only declares a name is write-only and a use after the loop or select still sees the outer def.
 
 For Go, the producer omits def→use pairs only when a lexical proof establishes a plain
