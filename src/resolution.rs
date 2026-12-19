@@ -851,6 +851,7 @@ pub struct ResolutionTelemetry {
     pub go_pkg_clause_partition_exact: usize,
     pub go_build_partition_exact: usize,
     pub go_same_pkg_all_filtered_drop: usize,
+    pub go_bare_call_outside_package_drop: usize,
     pub go_bare_value_ref_ambiguous: usize,
     pub go_build_expr_unparsed: usize,
     pub go_concrete_receiver_direct: usize,
@@ -3192,6 +3193,10 @@ impl CallGraph {
                                 .retain_family(&caller.file);
                             }
                         }
+                    }
+                    // PR 0x (#1088): no function of the caller's package: never R5.
+                    if let Some(out) = self.go_bare_call_outside_package(&caller.file, name) {
+                        return out;
                     }
                 }
 

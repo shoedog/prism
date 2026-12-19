@@ -169,6 +169,7 @@ pub fn call_stats(cg: &CallGraph) -> serde_json::Value {
     let (mut multi, mut external, mut import_ext, mut unknown) = (0usize, 0usize, 0usize, 0usize);
     let mut func_value_fanout = 0usize;
     let mut go_same_pkg_all_filtered_drop = 0usize;
+    let mut go_bare_call_outside_package_drop = 0usize;
     let mut go_pkg_clause_partition_exact = 0usize;
     let mut go_build_partition_exact = 0usize;
     let mut go_concrete_receiver_direct = 0usize;
@@ -305,6 +306,7 @@ pub fn call_stats(cg: &CallGraph) -> serde_json::Value {
                 None => {}
             }
             go_pkg_clause_partition_exact += out.telemetry.go_pkg_clause_partition_exact;
+            go_bare_call_outside_package_drop += out.telemetry.go_bare_call_outside_package_drop;
             go_build_partition_exact += out.telemetry.go_build_partition_exact;
             go_bare_value_ref_ambiguous += out.telemetry.go_bare_value_ref_ambiguous;
             go_build_expr_unparsed += out.telemetry.go_build_expr_unparsed;
@@ -488,6 +490,7 @@ pub fn call_stats(cg: &CallGraph) -> serde_json::Value {
         "go_pkg_clause_partition_exact": go_pkg_clause_partition_exact,
         "go_build_partition_exact": go_build_partition_exact,
         "go_same_pkg_all_filtered_drop": go_same_pkg_all_filtered_drop,
+        "go_bare_call_outside_package_drop": go_bare_call_outside_package_drop,
         "go_bare_value_ref_ambiguous": go_bare_value_ref_ambiguous,
         "go_build_expr_unparsed": go_build_expr_unparsed,
         "go_owner_identity_profile_conflict": cg.go_owner_identity_profile_conflict,
