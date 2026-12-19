@@ -165,6 +165,142 @@ fn repository_shadow_of_a_terminal_is_an_ordinary_handoff() {
     assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
 
+const MAIN: &str = "if __name__ == '__main__':\n";
+
+/// A terminal imported in the handoff call's own block or an enclosing block of it, earlier in
+/// source order and the only binding of its name in the scope, exempts the handoff.
+#[test]
+fn block_local_terminal_import_exempts_the_handoff() {
+    let launch = "uvicorn.run(app, host='0.0.0.0', port=8000)";
+    let rows = [
+        // 1. guard-local import (two census applications).
+        ("", format!("{MAIN}    import uvicorn\n    {launch}\n")),
+        // 1b. the call in a nested block of the importing guard body.
+        (
+            "",
+            format!("{MAIN}    import uvicorn\n    if ready:\n        {launch}\n"),
+        ),
+        // 2. function-local import with the call in the same function.
+        (
+            "",
+            format!("def main():\n    import uvicorn\n    {launch}\n"),
+        ),
+        // 2b. function-local import inside a block of the function.
+        (
+            "",
+            format!("def main():\n    if ready:\n        import uvicorn\n        {launch}\n"),
+        ),
+        // 6. aliased and from-imports in the guard.
+        (
+            "",
+            format!("{MAIN}    import uvicorn as u\n    u.run(app)\n"),
+        ),
+        (
+            "",
+            format!("{MAIN}    from uvicorn import run\n    run(app)\n"),
+        ),
+        // 8. CONTROL: the module-level import still exempts a guarded call.
+        ("import uvicorn\n", format!("{MAIN}    {launch}\n")),
+    ];
+    let differences: Vec<_> = rows
+        .iter()
+        .filter_map(|(prelude, use_app)| escape_case("entry.py", prelude, use_app, None, &[]))
+        .collect();
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+#[test]
+fn block_local_terminal_import_needs_an_enclosing_earlier_single_binding() {
+    let rows = [
+        // 3. sibling blocks: `else` arm, another guard, another function.
+        (
+            "",
+            format!("{MAIN}    import uvicorn\nelse:\n    uvicorn.run(app)\n"),
+        ),
+        (
+            "",
+            format!("if ready:\n    import uvicorn\n{MAIN}    uvicorn.run(app)\n"),
+        ),
+        (
+            "",
+            "def a():\n    import uvicorn\ndef b():\n    uvicorn.run(app)\n".to_owned(),
+        ),
+        // 4. a local binding or a parameter of the name.
+        (
+            "",
+            format!("{MAIN}    import uvicorn\n    uvicorn = wrap(uvicorn)\n    uvicorn.run(app)\n"),
+        ),
+        (
+            "",
+            "def serve(uvicorn):\n    if ready:\n        import uvicorn\n        uvicorn.run(app)\n"
+                .to_owned(),
+        ),
+        // 5. the import after the call in the same block.
+        (
+            "",
+            format!("{MAIN}    uvicorn.run(app)\n    import uvicorn\n"),
+        ),
+        // 9. another binding of the name in the scope.
+        (
+            "uvicorn = None\n",
+            format!("{MAIN}    import uvicorn\n    uvicorn.run(app)\n"),
+        ),
+        (
+            "",
+            format!("{MAIN}    import uvicorn\n    import uvicorn\n    uvicorn.run(app)\n"),
+        ),
+        (
+            "",
+            "def main():\n    if ready:\n        import uvicorn\n    else:\n        import uvicorn\n        uvicorn.run(app)\n"
+                .to_owned(),
+        ),
+        // A wrapped application is not the direct app slot.
+        (
+            "",
+            format!("{MAIN}    import uvicorn\n    uvicorn.run(wrap(app))\n"),
+        ),
+        // The callee list stays closed.
+        (
+            "",
+            format!("{MAIN}    import uvicorn\n    uvicorn.serve(app)\n"),
+        ),
+    ];
+    let differences: Vec<_> = rows
+        .iter()
+        .filter_map(|(prelude, use_app)| {
+            escape_case("entry.py", prelude, use_app, Some(("(app)", "app")), &[])
+        })
+        .collect();
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+/// 7. A block-local import of an in-repo module named like the terminal's module is an
+/// ordinary handoff (the guarded in-repo import also leaves setup order unproven).
+#[test]
+fn block_local_import_of_an_in_repo_terminal_module_escapes() {
+    let source = format!(
+        "{IMPORTS}app = FastAPI()\n{CHILD}{MAIN}    import uvicorn\n    uvicorn.run(app)\n{INCLUDE}\n{DIRECT}"
+    );
+    let sources = [
+        ("entry.py", source.as_str()),
+        ("uvicorn.py", "def run(*args, **kwargs): pass\n"),
+    ];
+    let table = query(&sources, None).unwrap();
+    let app = app_id("entry.py", &source, "app");
+    assert_eq!(
+        row(&table, "/direct").receiver,
+        unproven(Reason::ReceiverUnproven)
+    );
+    assert_eq!(
+        incomplete(&table),
+        Some(json!([record(
+            &app,
+            site("entry.py", &source, "(app)", "app"),
+            ESCAPED
+        )]))
+    );
+}
+
 #[test]
 fn test_file_uses_are_exempt_at_the_use_site() {
     let mut differences = Vec::new();

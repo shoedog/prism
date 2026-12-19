@@ -1,3 +1,4 @@
+use super::super::certificate::Clause;
 use super::*;
 
 impl<'a> PythonBindings<'a> {
@@ -6,7 +7,7 @@ impl<'a> PythonBindings<'a> {
         file: &'a ParsedFile,
         expression: Node<'a>,
     ) -> bool {
-        self.native_terminal(file, expression, |module, member| {
+        self.native_terminal(file, expression, true, |module, member| {
             matches!(
                 (module, member),
                 ("uvicorn", "run" | "Config")
@@ -21,20 +22,23 @@ impl<'a> PythonBindings<'a> {
         file: &'a ParsedFile,
         expression: Node<'a>,
     ) -> bool {
-        self.native_terminal(file, expression, |module, member| {
+        self.native_terminal(file, expression, false, |module, member| {
             (module, member) == ("contextlib", "asynccontextmanager")
         })
     }
 
     // These terminals never enter the regular import resolver or replay's import schedule.
+    // With `block_local`, the import may also be a statement of the read's own block or an
+    // enclosing block of it in the same scope, earlier in source order (`block_import`).
     fn native_terminal(
         &self,
         file: &'a ParsedFile,
         expression: Node<'a>,
+        block_local: bool,
         allowed: impl FnOnce(&str, &str) -> bool,
     ) -> bool {
         let context = SetupContext::default();
-        if !self.single_import_chain(file, expression, &context, 24) {
+        if !self.single_import_chain(file, expression, &context, block_local, 24) {
             return false;
         }
         let Some(path) = self.trace_import_root(file, expression, &context, 24, false) else {
@@ -50,10 +54,28 @@ impl<'a> PythonBindings<'a> {
         {
             return false;
         }
-        let mut proof = Proof::default();
-        self.certify_import(file, &path, &mut proof);
-        if proof.reason.is_some() {
-            return false;
+        let block_import =
+            block_local && block_import(path.statement, chain_root(ungroup(expression)));
+        if block_import {
+            // `certify_import` without clause (b): the import need not be a direct statement.
+            let scope =
+                self.writes[file.path.as_str()].binding_scope_of_write(path.statement, &path.key);
+            if path.private
+                || !scope.is_some_and(|scope| {
+                    matches!(
+                        self.certify(file, scope, &path.key),
+                        Ok(()) | Err(Clause::Kind)
+                    )
+                })
+            {
+                return false;
+            }
+        } else {
+            let mut proof = Proof::default();
+            self.certify_import(file, &path, &mut proof);
+            if proof.reason.is_some() {
+                return false;
+            }
         }
         let mut module = path.module.clone();
         for step in parents {
@@ -80,6 +102,7 @@ impl<'a> PythonBindings<'a> {
         file: &'a ParsedFile,
         expression: Node<'a>,
         context: &SetupContext<'a>,
+        block_local: bool,
         depth: usize,
     ) -> bool {
         if depth == 0 {
@@ -87,7 +110,7 @@ impl<'a> PythonBindings<'a> {
         }
         let expression = ungroup(expression);
         if let Some((object, _)) = attribute(expression) {
-            return self.single_import_chain(file, object, context, depth - 1);
+            return self.single_import_chain(file, object, context, block_local, depth - 1);
         }
         if expression.kind() != "identifier" {
             return false;
@@ -99,9 +122,13 @@ impl<'a> PythonBindings<'a> {
             return false;
         };
         let scope = python_scope(binding);
+        let certified = match self.certify(file, scope, &name) {
+            Ok(()) if direct(binding, scope) => true,
+            Ok(()) | Err(Clause::Kind) => block_local && block_import(binding, expression),
+            Err(_) => false,
+        };
         if writes.binding_scope_of_write(binding, &name) != Some(scope)
-            || !direct(binding, scope)
-            || self.certify(file, scope, &name).is_err()
+            || !certified
             || writes.parameter(scope, &name)
             || writes.binding_sites(scope, &name).as_slice() != [binding]
             || (scope.kind() == "module"
@@ -114,8 +141,9 @@ impl<'a> PythonBindings<'a> {
             "import_statement" | "import_from_statement" => {
                 self.import_paths(file, binding, &name).count() == 1
             }
-            _ => assignment_alias(binding)
-                .is_some_and(|value| self.single_import_chain(file, value, context, depth - 1)),
+            _ => assignment_alias(binding).is_some_and(|value| {
+                self.single_import_chain(file, value, context, block_local, depth - 1)
+            }),
         }
     }
 
@@ -144,5 +172,27 @@ impl<'a> PythonBindings<'a> {
                 &name,
                 read.start_byte(),
             ) == Some(def.node)
+    }
+}
+
+/// An import statement of the read's own block or of an enclosing block of it, in the same
+/// scope and earlier in source order. The caller still requires it to be the scope's only
+/// binding of the name, so no other binding is visible at the read.
+fn block_import(binding: Node<'_>, read: Node<'_>) -> bool {
+    let scope = python_scope(binding);
+    matches!(binding.kind(), "import_statement" | "import_from_statement")
+        && scope.kind() != "class_definition"
+        && python_scope(read) == scope
+        && binding.end_byte() <= read.start_byte()
+        && binding.parent().is_some_and(|block| {
+            std::iter::successors(read.parent(), Node::parent).any(|node| node == block)
+        })
+}
+
+/// The identifier an attribute chain is read from (`uvicorn` in `uvicorn.run`).
+fn chain_root(expression: Node<'_>) -> Node<'_> {
+    match attribute(expression) {
+        Some((object, _)) => chain_root(ungroup(object)),
+        None => expression,
     }
 }
