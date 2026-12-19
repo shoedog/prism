@@ -366,7 +366,13 @@ Import-qualified `pkg.f()` narrows by file
 stem or Go package directory with no permissive fall-through; `Class.m()` binds
 when the qualifier is itself an owner key; unqualified calls prefer a local free
 definition, then Java/C++ implicit-`this`, then cross-file free functions
-(methods excluded — a method needs a receiver); unknown-receiver `x.m()` uses
+(methods excluded — a method needs a receiver; from a JS/TS/TSX caller a cross-file
+`free_single` hit is Exact only with the script-global certificate, #891: caller and
+target are classic scripts (no `import`/`export`, not `.mjs`/`.mts`/`.cjs`/`.cts`, no
+`require`, `exports` or `module.<..>` reference, no parse error), the target is a
+top-level function declaration and the caller's binding walk answers `unbound`;
+otherwise it is NameOnly with the same kind, never dropped;
+`resolution/js_ts/script_global.rs`); unknown-receiver `x.m()` uses
 **P6-lite** syntactic receiver typing behind a swappable `ReceiverClassifier` seam
 (`resolution.rs`, `legacy ↔ expanded`): Rust/Go typed params + constructor locals,
 plus Phase-IP PR-2's Go type-assertion (`x.(Module).M()`) and `var`-declared

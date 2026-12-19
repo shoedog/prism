@@ -21,6 +21,17 @@ stacks, name-only or multiple-target entry sites, recursion across a frame, and 
 a certificate to the ordinary walk gates. There are no dedicated counters for those cases or for
 stacks above two frames, which the crossing cap prevents.
 
+## JS/TS bare-name resolution
+
+The resolution ladder's R5 rung binds an unqualified call to the one free function of that
+name anywhere in the repository (`free_single`). From a JS/TS/TSX caller a cross-file hit is
+Exact only with the script-global certificate (#891, `src/resolution/js_ts/script_global.rs`):
+caller and target are classic scripts (no `import`/`export`, not `.mjs`/`.mts`/`.cjs`/`.cts`,
+no `require`, `exports` or `module.<..>` reference, no parse error), the target is a top-level
+function declaration and the caller's binding walk answers `unbound`. Every other such hit
+(ES module or CommonJS) is NameOnly with the same kind, never dropped. Same-file, import-proven
+and non-JS resolutions are unchanged.
+
 ## Accuracy Harness (Tier-A)
 
 When a change touches call resolution, navigation queries, or CPG construction
