@@ -153,6 +153,8 @@ mod trace_frames;
 #[cfg(test)]
 mod trace_frames_cov_tests;
 #[cfg(test)]
+mod trace_frames_fallback_tests;
+#[cfg(test)]
 mod trace_frames_o1_tests;
 #[cfg(test)]
 mod trace_frames_rows_tests;
@@ -165,6 +167,7 @@ mod trace_proofs;
 mod trace_proofs_tests;
 #[cfg(test)]
 mod trace_proofs_walk_tests;
+mod trace_vetoes;
 mod trace_walk;
 mod types;
 pub(crate) mod var_index;

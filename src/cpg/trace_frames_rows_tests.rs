@@ -9,6 +9,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::trace_frames::chain_of;
+use super::trace_frames_fallback_tests::framed_pass_falls_back;
 use super::trace_frames_tests::{check_chain, check_returns_enter_their_site, framed_proofs};
 use super::trace_proofs::with_walk_proofs;
 use super::{CpgNode, ReturnFlowMode, SameLineOrderView, Trace};
@@ -80,19 +81,24 @@ fn framed_walk_loses_only_to_frame_cuts_with_valid_chains_on_every_parity_row() 
                 );
             }
         }
+        // Which roots fall back, asked of the framed pass itself (an explicit signal).
+        let no_exclusions = std::collections::BTreeSet::new();
+        let fallback: std::collections::BTreeMap<_, _> = framed
+            .frontier_by_root
+            .keys()
+            .map(|&root| {
+                let falls_back = framed_pass_falls_back(cpg, view, root, &no_exclusions);
+                (root, falls_back)
+            })
+            .collect();
         for (&root, reached) in &framed.frontier_by_root {
             for &node in reached {
                 if let Err(why) = check_chain(cpg, &framed, view, root, node) {
                     panic!("{id}: root {root:?} node {node:?}: {why}");
                 }
-                // A fallback root publishes the node-keyed walk (validated above as a walk path);
+                // A fallback root publishes the node-keyed replay (validated above as a walk path);
                 // every other root's returns go to the call site its descent entered.
-                let fallback = framed
-                    .parents_by_root
-                    .iter()
-                    .filter(|((r, _), _)| *r == root)
-                    .eq(base.parents_by_root.iter().filter(|((r, _), _)| *r == root));
-                if !fallback {
+                if !fallback[&root] {
                     if let Err(why) = check_returns_enter_their_site(cpg, &framed, view, root, node)
                     {
                         panic!("{id}: root {root:?} node {node:?}: {why}");

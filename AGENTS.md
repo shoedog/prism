@@ -14,6 +14,15 @@ Explicit real rules take precedence. The unset default yields to compare mode or
 `return_flow` rule with one stderr line. Default diff review uses the legacy flat walk.
 The framed-walk summary and diagnostic counters are printed only when
 `PRISM_TAINT_WALK_PROOFS_REAL` explicitly selects `return_flow`.
+A root whose framed projection drops a node is walked again node-keyed. That walk keeps the
+return vetoes every arrival of the framed pass agreed on: a certified return into a call no
+arrival entered is a `return_not_entered_site` cut. A return some arrival matched or could not
+decide stays eligible for the ordinary gates. A vetoed return gets no `depth_cap` boundary, so
+`BoundaryExited` sink verdicts and boundary warnings on a fallback root can disappear. A replay
+with a vetoed return lets a later arrival with fewer crossings expand a node again and publishes
+only each node's last expansion, so such a root can also reach a node the plain node-keyed walk
+loses to first insertion. With explicit `return_flow` such a root also prints
+`taint-walk-frames-replay vetoed=<n> mixed=<m> unreached_visited=<k>` after the replay.
 
 The walk cannot follow a value that leaves in a response and comes back in a later request
 (#1065). One of 226 examined removals was such a flow. The frame rule leaves uncertain or mixed

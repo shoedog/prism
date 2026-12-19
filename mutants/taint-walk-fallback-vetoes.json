@@ -1,0 +1,71 @@
+{
+  "lane": "taint-walk-fallback-vetoes",
+  "source": "the node-keyed replay of a fallback root keeps the unanimous return vetoes of its framed pass, and a later arrival with fewer crossings expands a node again",
+  "lib_test_prefixes": [
+    "cpg::trace_frames_fallback_tests::",
+    "cpg::trace_frames_rule_tests::"
+  ],
+  "mutations": {
+    "FV01-flag-join-any": [
+      "src/cpg/trace_vetoes.rs",
+      ".is_some_and(|asked| asked.mismatch && !asked.other)",
+      ".is_some_and(|asked| asked.mismatch || !asked.other)",
+      "cpg::trace_frames_fallback_tests::v1_a_call_in_another_function_is_cut"
+    ],
+    "FV02-other-answer-dropped": [
+      "src/cpg/trace_vetoes.rs",
+      "ReturnStep::Next(_) => asked.other = true,",
+      "ReturnStep::Next(_) => {}",
+      "cpg::trace_frames_fallback_tests::v7_an_arrival_that_matched_keeps_the_hop"
+    ],
+    "FV03-consult-before-the-rule-point": [
+      "src/cpg/trace_walk.rs",
+      "if excluded_hops.contains(&(node, next)) {",
+      "if excluded_hops.contains(&(node, next)) || vetoes.vetoes((node, next)) {",
+      "cpg::trace_frames_fallback_tests::v1_a_call_in_another_function_is_cut"
+    ],
+    "FV04-reached-receiver-filter-dropped": [
+      "src/cpg/trace_vetoes.rs",
+      "if reached(trace, cut.to) {",
+      "if false && reached(trace, cut.to) {",
+      "cpg::trace_frames_fallback_tests::v11_each_return_operand_is_judged_alone"
+    ],
+    "FV05-no-re-expansion": [
+      "src/cpg/trace_vetoes.rs",
+      "0 < self.depth() && self.depth() < old.depth()",
+      "false",
+      "cpg::trace_frames_fallback_tests::a_veto_that_reorders_arrivals_keeps_the_entered_return_past_the_join"
+    ],
+    "FV06-re-expansion-at-depth-zero": [
+      "src/cpg/trace_vetoes.rs",
+      "0 < self.depth() && self.depth() < old.depth()",
+      "self.depth() < old.depth()",
+      "cpg::trace_frames_rule_tests::dropped_claim_replays_node_keyed_but_keeps_the_unanimous_return_veto"
+    ],
+    "FV07-superseded-cuts-kept": [
+      "src/cpg/trace_vetoes.rs",
+      ".retain(|cut| cut.root != root || run.current(cut.from, cut.depth));",
+      ".retain(|_| true);",
+      "cpg::trace_frames_fallback_tests::a_veto_that_reorders_arrivals_keeps_the_entered_return_past_the_join"
+    ],
+    "FV08-superseded-boundaries-kept": [
+      "src/cpg/trace_vetoes.rs",
+      ".retain(|edge| edge.root != root || run.current(edge.from, edge.depth));",
+      ".retain(|_| true);",
+      "cpg::trace_frames_fallback_tests::a_veto_that_reorders_arrivals_keeps_the_entered_return_past_the_join"
+    ],
+    "FV09-superseded-deferred-cuts-kept": [
+      "src/cpg/trace_vetoes.rs",
+      ".retain(|(cut, _)| run.current(cut.from, cut.depth));",
+      ".retain(|_| true);",
+      "cpg::trace_frames_fallback_tests::a_veto_that_reorders_arrivals_keeps_the_entered_return_past_the_join"
+    ],
+    "FV10-replay-never-runs": [
+      "src/cpg/trace.rs",
+      "if fallback && vetoes.any() {",
+      "if false && fallback && vetoes.any() {",
+      "cpg::trace_frames_fallback_tests::a_veto_that_reorders_arrivals_keeps_the_entered_return_past_the_join"
+    ]
+  },
+  "extra": {}
+}
