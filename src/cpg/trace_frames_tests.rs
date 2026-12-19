@@ -844,8 +844,9 @@ fn deeper_first_route_does_not_block_cheaper_route() {
     assert!(framed.frontier_by_root[&t].contains(&sink));
 }
 
-/// Two calls of one callee at equal cost, both entered by the walk: no reached line may be lost, so
-/// both results stay reached (the original meaning of this test, f40546a89; the controller ruling).
+/// Two calls of one callee at equal cost, both entered by the walk: no reached line may be lost
+/// (except the receiver of a unanimous return veto, and both returns here are entered), so both
+/// results stay reached (the original meaning of this test, f40546a89; the controller ruling).
 #[test]
 fn equal_budget_return_sites_both_stay_admitted() {
     let a = include_str!("../../tests/taint_parity/a1-js-equal-budget-return-sites/a.js");

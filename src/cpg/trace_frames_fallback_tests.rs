@@ -1,4 +1,4 @@
-//! Variant rows of the fallback replay (lane 9, W1 PLAN-D): a root whose framed projection drops a
+//! Variant rows of the fallback replay: a root whose framed projection drops a
 //! node is walked again node-keyed, and that walk keeps the return vetoes every arrival of the
 //! framed pass agreed on. Each row first asserts that its root falls back (an explicit signal: the
 //! framed pass is called directly and answers `true`), then its truth cell. Rows whose veto set
@@ -644,9 +644,13 @@ fn taint_reaches_does_not_reach_the_wrong_site_return() {
 /// return claims the join `j` at two crossings, so `take(j)` is capped and the longer direct
 /// chain enters `take` at one crossing, matching the return into `result`. With the veto the
 /// relay's own path takes `j` at one crossing and enters `take` at two, ahead of the direct
-/// chain: a replay that keeps only the first arrival refuses the entered return at the cap.
+/// chain: a replay that keeps only the first arrival refuses the entered return at the cap. The
+/// return into `w` (no arrival entered that call) is cut once, by the cheaper expansion.
 const SHARED_JOIN: &str = "function id(v) { return v; }
-function take(p) { return p; }
+function take(p) {
+  const s = id(p);
+  return p;
+}
 function entry() {
   const t = acquire();
   const a = id(t);
@@ -667,6 +671,10 @@ function relay(q) {
   const j = clean || q1;
   take(j);
 }
+function other() {
+  const w = take('x');
+  exec(w);
+}
 ";
 
 #[test]
@@ -686,4 +694,17 @@ fn a_veto_that_reorders_arrivals_keeps_the_entered_return_past_the_join() {
     let view = AstOrderView::new(&row.case.cpg, &row.case.files);
     super::trace_frames_tests::check_chain(&row.case.cpg, &head, Some(&view), row.root, result)
         .unwrap();
+    let w = row.def("w = take");
+    let depths: Vec<_> = head
+        .cuts
+        .iter()
+        .filter(|cut| cut.root == row.root && cut.to == w)
+        .map(|cut| (cut.reason, cut.depth))
+        .collect();
+    assert_eq!(depths, [(LossReason::ReturnNotEnteredSite, 1)]);
+    // Only each node's last expansion publishes its records: no hop is recorded at two depths.
+    let mut hops = BTreeSet::new();
+    for cut in head.cuts.iter().filter(|cut| cut.root == row.root) {
+        assert!(hops.insert((cut.from, cut.to, cut.reason)), "{cut:?}");
+    }
 }

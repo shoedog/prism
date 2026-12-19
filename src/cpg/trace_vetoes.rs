@@ -1,18 +1,24 @@
-//! The return vetoes of a fallback replay (lane 9 W1, PLAN-D). The framed walk records, for each
-//! return hop `(from, to)` that reached the frame rule, whether some arrival answered a mismatch
-//! (a certified return into a call other than the one its top frame entered) and whether some
-//! arrival answered anything else (a matching pop, or undecided: no certificate, a base stack, a
-//! top frame of another callee). The flags are taken at the rule, before the depth cap, so an
-//! arrival the cap later refuses still counts. A root whose framed projection drops a node is
-//! walked again node-keyed (`walk_root!`), and that replay keeps the hops every arrival agreed
-//! on: a hop with a mismatch and nothing else gets no successor and a `return_not_entered_site`
-//! cut, published at the end of the replay only when its receiver is not in the root's frontier
-//! (as a framed root publishes a refused return). A hop no arrival asked about is not vetoed.
-//! One set per root and walk, never shared between roots or between the primary and the
-//! sanitizer-bypass walk. With explicit `PRISM_TAINT_WALK_PROOFS_REAL=return_flow` a fallback
-//! root prints `taint-walk-frames-replay vetoed=<n> mixed=<m> unreached_visited=<k>` after its
-//! replay: the vetoed hops, the hops with a mismatch and another answer, and the nodes the
-//! framed pass visited that the replay did not reach.
+//! The return vetoes of a fallback replay. The framed walk records, for each return hop
+//! `(from, to)` that reached the frame rule, whether some arrival answered a mismatch (a certified
+//! return into a call other than the one its top frame entered) and whether some arrival answered
+//! anything else (a matching pop, or undecided: no certificate, a base stack, a top frame of
+//! another callee). The flags are taken at the rule, before the depth cap, so an arrival the cap
+//! later refuses still counts. A root whose framed projection drops a node is walked again
+//! node-keyed (`walk_root!`), and that replay keeps the hops every arrival agreed on: a hop with a
+//! mismatch and nothing else gets no successor and a `return_not_entered_site` cut, published at
+//! the end of the replay only when its receiver is not in the root's frontier (as a framed root
+//! publishes a refused return). A hop no arrival asked about is not vetoed. One set per root and
+//! walk, never shared between roots or between the primary and the sanitizer-bypass walk.
+//!
+//! A veto can change which arrival reaches a node first, so a replay with a vetoed hop runs
+//! [`ReplayState`]: the node-keyed walk, except that a later arrival with fewer (but at least one)
+//! crossings than the one that took the node replaces it and expands the node again. Only the cuts and boundaries of
+//! each node's last expansion are published; what earlier expansions reached stays reached. A
+//! replay with no vetoed hop is the node-keyed walk exactly. With explicit
+//! `PRISM_TAINT_WALK_PROOFS_REAL=return_flow` a fallback root prints
+//! `taint-walk-frames-replay vetoed=<n> mixed=<m> unreached_visited=<k>` after its replay: the
+//! vetoed hops, the hops with a mismatch and another answer, and the nodes the framed pass visited
+//! that the replay did not reach.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -20,7 +26,7 @@ use std::io::Write;
 use petgraph::graph::NodeIndex;
 
 use super::trace_cuts::{CrossingLedger, TraceCut};
-use super::trace_walk::ReturnStep;
+use super::trace_walk::{Hop, NodeState, ReturnStep, WalkRun, WalkState};
 use super::{CodePropertyGraph, FlowConfidence, Trace};
 
 #[cfg(test)]
@@ -63,6 +69,11 @@ impl ReturnVetoes {
             .is_some_and(|asked| asked.mismatch && !asked.other)
     }
 
+    /// Whether some hop is vetoed (the replay then runs [`ReplayState`]).
+    pub(super) fn any(&self) -> bool {
+        self.asked.keys().any(|&hop| self.vetoes(hop))
+    }
+
     /// The vetoed hops.
     pub(super) fn certified(&self) -> BTreeSet<(NodeIndex, NodeIndex)> {
         self.asked
@@ -91,7 +102,8 @@ impl ReturnVetoes {
     }
 
     /// The end of the replay of `root`: each deferred cut whose receiver the root did not reach
-    /// is published with its ledger line, then the diagnostic line of a fallback root.
+    /// is published with its ledger line, then the diagnostic line of a fallback root. An ordinary
+    /// node-keyed walk has neither and returns at once.
     pub(super) fn publish(
         &mut self,
         cpg: &CodePropertyGraph,
@@ -99,13 +111,17 @@ impl ReturnVetoes {
         root: NodeIndex,
         ledger: Option<CrossingLedger<'_>>,
     ) {
-        let reached = trace
-            .frontier_by_root
-            .get(&root)
-            .cloned()
-            .unwrap_or_default();
+        if self.deferred.is_empty() && self.fallback.is_none() {
+            return;
+        }
+        let reached = |trace: &Trace, node| {
+            trace
+                .frontier_by_root
+                .get(&root)
+                .is_some_and(|frontier| frontier.contains(&node))
+        };
         for (cut, label) in std::mem::take(&mut self.deferred) {
-            if reached.contains(&cut.to) {
+            if reached(trace, cut.to) {
                 continue;
             }
             let (from, to, relation, depth, reason) =
@@ -130,13 +146,92 @@ impl ReturnVetoes {
         };
         if CodePropertyGraph::walk_proof_frame_diagnostics() {
             // A diagnostic only: it has no bearing on the walk, including when stderr is closed.
+            let unreached = visited.iter().filter(|&&n| !reached(trace, n)).count();
             let _ = writeln!(
                 std::io::stderr().lock(),
                 "taint-walk-frames-replay vetoed={} mixed={} unreached_visited={}",
                 self.certified().len(),
                 self.mixed(),
-                visited.difference(&reached).count()
+                unreached
             );
         }
+    }
+}
+
+/// The crossing depth of each node's last expansion in a [`ReplayState`] walk.
+#[derive(Default)]
+pub(super) struct ReplayRun {
+    depth: BTreeMap<NodeIndex, usize>,
+}
+
+impl WalkRun for ReplayRun {
+    type Key = NodeIndex;
+}
+
+impl ReplayRun {
+    /// Whether a record made while expanding `from` at `depth` belongs to its last expansion.
+    fn current(&self, from: NodeIndex, depth: usize) -> bool {
+        self.depth.get(&from) == Some(&depth)
+    }
+}
+
+/// The replay of a fallback root with a vetoed hop: the node-keyed state, except that a later
+/// arrival with fewer (but at least one) crossings replaces the node's state and expands it again,
+/// so a node expands at most twice. A vetoed hop can let an arrival with more crossings take a
+/// shared node first; keeping only it would refuse at the cap a return the walk never needed to
+/// cut. Above depth zero the only gate that reads the depth is the cap, so the later expansion
+/// admits every hop the earlier one did, and each improved node's parent is the cheaper arrival.
+#[derive(Clone, Copy)]
+pub(super) struct ReplayState(NodeState);
+
+impl WalkState for ReplayState {
+    type Key = NodeIndex;
+    type Run = ReplayRun;
+    fn root(node: NodeIndex) -> Self {
+        Self(NodeState::root(node))
+    }
+    fn key(&self) -> NodeIndex {
+        self.0.key()
+    }
+    fn node(&self) -> NodeIndex {
+        self.0.node()
+    }
+    fn depth(&self) -> usize {
+        self.0.depth()
+    }
+    fn advance(&self, _run: &mut ReplayRun, hop: &Hop<'_>) -> Self {
+        Self(self.0.advance(&mut (), hop))
+    }
+    /// Fewer crossings, never none: an arrival at depth zero would add the depth-zero CFG gate to
+    /// a node whose earlier expansion reached past it (main keeps the first arrival there too).
+    fn better(&self, old: &Self) -> bool {
+        0 < self.depth() && self.depth() < old.depth()
+    }
+    fn open(&self, run: &mut ReplayRun, _cpg: &CodePropertyGraph) {
+        run.depth.insert(self.node(), self.depth());
+    }
+    fn record(&self, run: &mut ReplayRun, next: &Self, _hop: &Hop<'_>) {
+        run.depth.insert(next.node(), next.depth());
+    }
+    /// Drops the cuts and boundaries of superseded expansions, then publishes the vetoed returns.
+    fn finish(
+        run: ReplayRun,
+        cpg: &CodePropertyGraph,
+        trace: &mut Trace,
+        root: NodeIndex,
+        ledger: Option<CrossingLedger<'_>>,
+        vetoes: &mut ReturnVetoes,
+    ) -> bool {
+        trace
+            .cuts
+            .retain(|cut| cut.root != root || run.current(cut.from, cut.depth));
+        trace
+            .boundary
+            .retain(|edge| edge.root != root || run.current(edge.from, edge.depth));
+        vetoes
+            .deferred
+            .retain(|(cut, _)| run.current(cut.from, cut.depth));
+        vetoes.publish(cpg, trace, root, ledger);
+        false
     }
 }

@@ -543,7 +543,8 @@ fn a_fallback_root_prints_it_and_logs_the_node_keyed_ledger() {
     );
 }
 
-/// The ruling "no reached line may be lost by the projection": the equal-cost diamond (two calls of
+/// The ruling "no reached line may be lost by the projection" (except the receiver of a unanimous
+/// return veto; there is none here): the equal-cost diamond (two calls of
 /// one callee, both entered, one result each) is a root whose single-parent projection cannot give
 /// every reached node a witness consistent with its frames. It takes the node-keyed fallback: no
 /// `return_not_entered_site` cut is recorded at it, it publishes exactly the node-keyed output, and
@@ -581,8 +582,8 @@ fn a_root_the_projection_cannot_witness_takes_the_node_keyed_fallback() {
 /// needs per-state parents: the callee's own nodes are shared by both calls, so a chain from the
 /// second result walks back through the callee to ONE call site whatever is claimed, and the
 /// published one-parent-per-node structure cannot hold both. The root falls back to the node-keyed
-/// walk; reach is kept (controller ruling of 2026-12-05: no reached line is lost by the projection;
-/// reach before witness). This pins the fallback exactly, not "anything goes".
+/// walk; reach is kept (controller ruling of 2026-12-05: no reached line is lost by the projection,
+/// except the receiver of a unanimous return veto; reach before witness). This pins the fallback exactly, not "anything goes".
 #[test]
 fn equal_budget_return_sites_fall_back_to_the_node_keyed_witness() {
     let case = Case::js(&[("a", TWO_SITES)]);

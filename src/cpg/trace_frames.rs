@@ -32,7 +32,8 @@
 //! `taint-walk-frames-descents framed=<n> unframed=<m> frame_lost=<k>`, counts the distinct
 //! descents the walk took with and without a frame, and `frame_lost`: the dropped nodes of a root
 //! that fell back (above) while the frame rule had cut a return in its walk, so a root that falls
-//! back for a frame reason (an equal-cost diamond: no reached node may be lost) is told apart
+//! back for a frame reason (an equal-cost diamond: no reached node may be lost, except a
+//! receiver of a unanimous return veto) is told apart
 //! from one whose claim was dropped for another reason (0 there); per root, framed state only.
 
 use std::cmp::Reverse;
@@ -241,7 +242,8 @@ pub(super) struct Projection {
 /// again after a descent and a return). Revisions of one node that tie on crossings and witness
 /// length (two stacks arriving at equal cost) are claimed by position alone: there is no
 /// tie-break by what leads further, because the loser's exclusive successors are then `dropped`
-/// and the root falls back to the node-keyed walk, so no reached node is ever lost.
+/// and the root falls back to the node-keyed walk, so no reached node is lost except the receiver
+/// of a return every arrival refused (`trace_vetoes`).
 pub(super) fn project(root: NodeIndex, visits: &[Visit]) -> Projection {
     type Rank<'a> = Reverse<(usize, usize, &'a (String, usize, usize), usize)>;
     fn rank(visits: &[Visit], i: usize) -> Rank<'_> {

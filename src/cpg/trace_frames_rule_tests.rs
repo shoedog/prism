@@ -498,7 +498,7 @@ fn row_pr5c_js_gate_only_sibling() {
     assert_row("pr5c-js-gate-only-sibling");
 }
 
-/// V10b of PLAN-D: the root falls back (the CFG join), and the replay keeps the veto every
+/// The root falls back (the CFG join), and the replay keeps the veto every
 /// arrival of the framed pass agreed on: the return into `sibling`, a call no arrival entered, is
 /// a `return_not_entered_site` cut; everything else is the node-keyed walk's.
 #[test]
