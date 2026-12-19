@@ -9,6 +9,7 @@ use petgraph::visit::EdgeRef;
 
 use super::trace_cuts::{BoundaryEdge, CrossingLedger, TraceCut};
 use super::trace_frames::FramedState;
+use super::trace_vetoes::ReturnVetoes;
 use super::trace_walk::NodeState;
 use super::walk_proofs::ProofCache;
 use super::{CodePropertyGraph, CpgEdge, CpgNode, TaintCrossingPolicy, VarAccess};
@@ -16,12 +17,15 @@ use super::{CodePropertyGraph, CpgEdge, CpgNode, TaintCrossingPolicy, VarAccess}
 pub const MAX_TAINT_DESCENT_DEPTH: usize = 2;
 
 /// Runs the walk loop of the framed or the node-keyed state (`$framed`, chosen once per walk). A
-/// framed root whose projection dropped a node published nothing and is walked node-keyed.
+/// framed root whose projection dropped a node published nothing and is walked node-keyed, with
+/// the return vetoes its framed pass left (one set per root and walk).
 macro_rules! walk_root {
     ($cpg:expr, $framed:expr, $($arg:expr),+ $(,)?) => {
-        let fallback = $framed && $cpg.taint_trace_from_root::<FramedState>($($arg),+);
+        let mut vetoes = ReturnVetoes::default();
+        let fallback =
+            $framed && $cpg.taint_trace_from_root::<FramedState>($($arg),+, &mut vetoes);
         if !$framed || fallback {
-            $cpg.taint_trace_from_root::<NodeState>($($arg),+);
+            $cpg.taint_trace_from_root::<NodeState>($($arg),+, &mut vetoes);
         }
     };
 }

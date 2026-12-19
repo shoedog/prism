@@ -1,0 +1,34 @@
+{
+  "lane": "taint-walk-fallback-vetoes",
+  "source": "lane 9 W1 PLAN-D: the node-keyed replay of a fallback root keeps the unanimous return vetoes of its framed pass",
+  "lib_test_prefixes": [
+    "cpg::trace_frames_fallback_tests::"
+  ],
+  "mutations": {
+    "FV01-flag-join-any": [
+      "src/cpg/trace_vetoes.rs",
+      ".is_some_and(|asked| asked.mismatch && !asked.other)",
+      ".is_some_and(|asked| asked.mismatch || !asked.other)",
+      "cpg::trace_frames_fallback_tests::v1_a_call_in_another_function_is_cut"
+    ],
+    "FV02-other-answer-dropped": [
+      "src/cpg/trace_vetoes.rs",
+      "ReturnStep::Next(_) => asked.other = true,",
+      "ReturnStep::Next(_) => {}",
+      "cpg::trace_frames_fallback_tests::v7_an_arrival_that_matched_keeps_the_hop"
+    ],
+    "FV03-consult-before-the-rule-point": [
+      "src/cpg/trace_walk.rs",
+      "if excluded_hops.contains(&(node, next)) {",
+      "if excluded_hops.contains(&(node, next)) || vetoes.vetoes((node, next)) {",
+      "cpg::trace_frames_fallback_tests::v1_a_call_in_another_function_is_cut"
+    ],
+    "FV04-reached-receiver-filter-dropped": [
+      "src/cpg/trace_vetoes.rs",
+      "if reached.contains(&cut.to) {",
+      "if false && reached.contains(&cut.to) {",
+      "cpg::trace_frames_fallback_tests::v11_each_return_operand_is_judged_alone"
+    ]
+  },
+  "extra": {}
+}

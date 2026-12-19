@@ -13,6 +13,7 @@ use super::trace_frames::FramedState;
 use super::trace_frames_fallback_tests::framed_pass_falls_back;
 use super::trace_frames_tests::{check_chain, check_returns_enter_their_site, framed_proofs, Case};
 use super::trace_proofs::with_walk_proofs;
+use super::trace_vetoes::ReturnVetoes;
 use super::trace_walk::NodeState;
 use super::walk_proofs::ProofCache;
 use super::{CpgNode, ReturnFlowMode, SameLineOrderView, Trace};
@@ -349,6 +350,7 @@ fn walk_root_direct<S: super::trace_walk::WalkState>(case: &Case, root: NodeInde
         ReturnFlowMode::On,
         None,
         None,
+        &mut ReturnVetoes::default(),
     );
     trace
 }
@@ -709,6 +711,7 @@ fn a_discarded_framed_pass_leaves_the_shared_frontier_untouched() {
             ReturnFlowMode::On,
             None,
             None,
+            &mut ReturnVetoes::default(),
         )
     });
     assert!(fallback, "precondition: the projection dropped a claim");

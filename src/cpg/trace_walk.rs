@@ -4,7 +4,8 @@
 //! REAL `off` or an empty value selects [`NodeState`]. The unset default yields to compare
 //! mode or an active filed `return_flow` rule. Each hook defaults to the node-keyed operation
 //! or to a no-op. The loop returns whether the root must be walked again node-keyed (`finish`,
-//! constant false for [`NodeState`]).
+//! constant false for [`NodeState`]). That replay gets the framed pass's [`ReturnVetoes`]: a
+//! return every arrival of the framed pass refused is a `return_not_entered_site` cut there too.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -14,6 +15,7 @@ use super::trace::{ReturnFlowMode, SameLineOrderView, Trace};
 use super::trace_cuts::{BoundaryEdge, CrossingLedger, SiteEvidence, TraceCut};
 use super::trace_descent::{DescentGateKey, LossReason};
 use super::trace_frames::StackId;
+use super::trace_vetoes::ReturnVetoes;
 use super::walk_proofs::{ProofCache, ProofCtx};
 use super::{
     BoundaryKind, CodePropertyGraph, CpgNode, FlowConfidence, Relation, TaintCrossingPolicy,
@@ -114,16 +116,15 @@ pub(super) trait WalkState: Copy {
     /// The expansion of `self` is over; `scratch` holds what it recorded (framed only).
     fn expanded(&self, _run: &mut Self::Run, _scratch: Trace) {}
     /// The walk of `root` is over. `true`: it published nothing and the node-keyed walk must run
-    /// for this root instead (framed only).
+    /// for this root instead, with the return vetoes the walk left in `vetoes` (framed only).
     fn finish(
-        _run: Self::Run,
-        _cpg: &CodePropertyGraph,
-        _trace: &mut Trace,
-        _root: NodeIndex,
-        _ledger: Option<CrossingLedger<'_>>,
-    ) -> bool {
-        false
-    }
+        run: Self::Run,
+        cpg: &CodePropertyGraph,
+        trace: &mut Trace,
+        root: NodeIndex,
+        ledger: Option<CrossingLedger<'_>>,
+        vetoes: &mut ReturnVetoes,
+    ) -> bool;
 }
 
 /// Today's state: the node and the crossing depth; the first insertion of a node stays.
@@ -157,6 +158,18 @@ impl WalkState for NodeState {
     fn better(&self, _old: &Self) -> bool {
         false
     }
+    /// Publishes the vetoed returns whose receivers the walk did not reach (a replay only).
+    fn finish(
+        _run: (),
+        cpg: &CodePropertyGraph,
+        trace: &mut Trace,
+        root: NodeIndex,
+        ledger: Option<CrossingLedger<'_>>,
+        vetoes: &mut ReturnVetoes,
+    ) -> bool {
+        vetoes.publish(cpg, trace, root, ledger);
+        false
+    }
 }
 
 impl CodePropertyGraph {
@@ -176,6 +189,7 @@ impl CodePropertyGraph {
         return_flow_mode: ReturnFlowMode,
         policy: Option<&TaintCrossingPolicy<'_>>,
         ledger: Option<CrossingLedger<'_>>,
+        vetoes: &mut ReturnVetoes,
     ) -> bool {
         if !matches!(self.graph[root], CpgNode::Variable { .. }) {
             return false;
@@ -263,13 +277,29 @@ impl CodePropertyGraph {
                     } else if kind == BoundaryKind::CrossFunction {
                         // The frame rule (framed state only), before the cap: a certified return
                         // into a call the stack did not enter is a cut, so a capped one is too.
-                        // `self_return` (another kind) keeps its priority.
+                        // `self_return` (another kind) keeps its priority. The node-keyed replay
+                        // of a fallback root has no rule; at the same point it cuts a return every
+                        // framed arrival refused, published once the replay is over.
                         match run.return_step(&state.key(), self, proof_view, (node, next)) {
                             Some(ReturnStep::Mismatch) => {
                                 record_cut(out, &mut run, LossReason::ReturnNotEnteredSite);
                                 continue;
                             }
                             Some(ReturnStep::Next(stack)) => ret = Some(stack),
+                            None if vetoes.vetoes((node, next)) => {
+                                let site = site_for(node, next, rel);
+                                let cut = TraceCut {
+                                    root,
+                                    from: node,
+                                    to: next,
+                                    reason: LossReason::ReturnNotEnteredSite,
+                                    relation: rel,
+                                    site: site.as_ref().map(|site| site.location),
+                                    depth,
+                                };
+                                vetoes.defer(cut, label);
+                                continue;
+                            }
                             None => {}
                         }
                     }
@@ -405,6 +435,6 @@ impl CodePropertyGraph {
             }
             state.expanded(&mut run, scratch);
         }
-        S::finish(run, self, trace, root, ledger)
+        S::finish(run, self, trace, root, ledger, vetoes)
     }
 }

@@ -13,6 +13,7 @@ use petgraph::graph::NodeIndex;
 use super::trace_frames::FramedState;
 use super::trace_frames_tests::{framed_proofs, Case};
 use super::trace_proofs::with_walk_proofs;
+use super::trace_vetoes::ReturnVetoes;
 use super::walk_proofs::ProofCache;
 use super::{
     BoundaryKind, CodePropertyGraph, CpgNode, LossReason, ReturnFlowMode, SameLineOrderView, Trace,
@@ -64,6 +65,7 @@ pub(super) fn framed_pass_falls_back(
             ReturnFlowMode::On,
             None,
             None,
+            &mut ReturnVetoes::default(),
         )
     })
 }
