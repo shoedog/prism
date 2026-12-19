@@ -14,13 +14,26 @@
 //! predeclared name (`nil := ..`; Tree-sitter gives `nil`, `true`, `false` and `iota`
 //! node kinds of their own) declares like any identifier.
 //!
+//! Comment-induced semicolons: a general comment holding a newline acts like a newline
+//! in Go (spec, "Comments", "Semicolons"), so Go may insert a semicolon there and end a
+//! declaration where Tree-sitter, which skips comments, parses it as going on. When the
+//! byte lies inside the parsed range of a block-level `:=`, `var` spec or `const` spec
+//! that has a binder spelled like the name (for `:=`, one that declares it: no earlier
+//! declaration of the name in the same block), and a `/* .. */` comment whose text holds
+//! a `\n` lies in that declaration between its first byte and the byte, the answer is
+//! `Unknown(CommentNewline)`. The token before the comment is not read, so a comment
+//! after `(` or `,`, where Go inserts nothing, is refused too (fails closed). In an
+//! if/for/switch init statement the same split leaves Tree-sitter with a parse error.
+//!
 //! Nothing nearer: the file block. A package-level declaration of this file binds
 //! the name (Go rejects an import of the same name in the package, so no import is
 //! then looked up); an explicit alias spec binds it; otherwise the readable default
 //! specs are the candidates, of which the one whose provider clause is the name
 //! binds it (decided with module facts, PR 1b; the path's last segment is never
 //! read). A default spec whose path is not read (an escape) may be the one, so the
-//! default names are then `Unknown`.
+//! default names are then `Unknown`. The name `init` binds nothing in the file block
+//! (`Unresolved`): Go accepts it there only as a function's name, and `func init` declares
+//! nothing in the package block (an `init` import or `var`/`const`/`type` does not compile).
 //!
 //! A parse error in the enclosing top-level declaration is `Unknown`. The file block is
 //! read only in a file with no parse error anywhere and with the source-file structure
@@ -60,9 +73,9 @@ pub(crate) enum GoUnknownReason {
     /// Two explicit aliases, or an alias beside a package-level declaration, share the name
     /// (invalid Go).
     Conflict,
-    /// A general comment holding a newline lies inside a parsed `:=`, `var` spec or `const`
-    /// spec that names the name, before the byte: Go may insert a semicolon there and end
-    /// the declaration before the byte, where Tree-sitter does not.
+    /// A general comment holding a newline lies inside a parsed block-level `:=`, `var` spec
+    /// or `const` spec that names the name, before the byte: Go may insert a semicolon there
+    /// and end the declaration before the byte, where Tree-sitter does not (module doc).
     CommentNewline,
 }
 
@@ -219,15 +232,35 @@ impl Walker<'_> {
             let declared = match statement.kind() {
                 "short_var_declaration" => {
                     // A name already declared in this block is reused, not declared.
-                    if current.is_some() || statement.end_byte() > self.byte {
+                    if current.is_some() {
+                        None
+                    } else if statement.end_byte() > self.byte {
+                        if self.short_var_name(statement).is_some()
+                            && self.newline_comment_before_byte(statement)
+                        {
+                            return Some(unbound(GoBindingKind::Unknown(
+                                GoUnknownReason::CommentNewline,
+                            )));
+                        }
                         None
                     } else {
                         self.short_var_name(statement)
                             .map(|n| bound(GoBindingKind::ShortVar, n))
                     }
                 }
-                "var_declaration" => self.specs(statement, "var_spec", GoBindingKind::Var),
-                "const_declaration" => self.specs(statement, "const_spec", GoBindingKind::Const),
+                "var_declaration" | "const_declaration" => {
+                    let (spec_kind, binding) = if statement.kind() == "var_declaration" {
+                        ("var_spec", GoBindingKind::Var)
+                    } else {
+                        ("const_spec", GoBindingKind::Const)
+                    };
+                    if self.spec_split_by_comment(statement, spec_kind) {
+                        return Some(unbound(GoBindingKind::Unknown(
+                            GoUnknownReason::CommentNewline,
+                        )));
+                    }
+                    self.specs(statement, spec_kind, binding)
+                }
                 "type_declaration" => self.local_type(statement),
                 _ => None,
             };
@@ -392,6 +425,40 @@ impl Walker<'_> {
         found
     }
 
+    /// Whether a spec of `declaration` holding the byte names the name and holds a newline
+    /// comment before the byte (module doc, "Comment-induced semicolons").
+    fn spec_split_by_comment(&self, declaration: Node<'_>, kind: &str) -> bool {
+        let mut specs = Vec::new();
+        collect_kind(declaration, kind, &mut specs);
+        specs.into_iter().any(|spec| {
+            if spec.start_byte() >= self.byte || spec.end_byte() <= self.byte {
+                return false;
+            }
+            let mut cursor = spec.walk();
+            let names = spec
+                .children_by_field_name("name", &mut cursor)
+                .any(|n| self.is_name(n));
+            names && self.newline_comment_before_byte(spec)
+        })
+    }
+
+    /// Whether a `/* .. */` comment whose text holds a newline lies in `node` and ends at
+    /// or before the byte.
+    fn newline_comment_before_byte(&self, node: Node<'_>) -> bool {
+        if node.start_byte() >= self.byte {
+            return false;
+        }
+        if node.kind() == "comment" {
+            let text = self.file.node_text(&node);
+            return node.end_byte() <= self.byte && text.starts_with("/*") && text.contains('\n');
+        }
+        let mut cursor = node.walk();
+        let children: Vec<Node<'_>> = node.children(&mut cursor).collect();
+        children
+            .into_iter()
+            .any(|child| self.newline_comment_before_byte(child))
+    }
+
     /// The last var or const spec of `declaration` that names the name and ends before
     /// the byte.
     fn specs(
@@ -491,6 +558,11 @@ fn file_block(file: &ParsedFile, name: &str) -> GoBinding {
     if !file_block_readable(file, &specs) {
         return unbound(GoBindingKind::Unknown(GoUnknownReason::ImportParseError));
     }
+    // Go accepts `init` in the file block only as a function's name, which declares
+    // nothing there.
+    if name == "init" {
+        return unbound(GoBindingKind::Unresolved);
+    }
     let root = file.tree.root_node();
     let mut cursor = root.walk();
     let top_level = root
@@ -585,7 +657,7 @@ fn top_level_declaration(file: &ParsedFile, node: Node<'_>, name: &str) -> Optio
     match node.kind() {
         "function_declaration" => node
             .child_by_field_name("name")
-            .filter(|n| is_name(n) && name != "init")
+            .filter(|n| is_name(n))
             .map(|n| bound(GoBindingKind::PackageLevel(GoTopKind::Func), n)),
         "var_declaration" | "const_declaration" => {
             let (spec_kind, kind) = if node.kind() == "var_declaration" {

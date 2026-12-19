@@ -49,8 +49,11 @@ pub(crate) enum GoImportPathState {
     /// An interpreted literal whose escapes are well formed and whose value is a valid
     /// path; the value is checked, never exposed (`path` is `None`).
     Escaped,
-    /// Go rejects the literal or its value: an empty path, a malformed escape, or a
-    /// character the type checker refuses (`path` is `None`; the file does not compile).
+    /// Go rejects the literal or its value: a literal left unterminated, an empty path, a
+    /// malformed escape, or a character the type checker refuses (`path` is `None`; the file
+    /// does not compile). It also marks a path holding a non-ASCII mark, punctuation or
+    /// symbol, which Go accepts: a conservative refusal that withholds the file block's
+    /// answers (fails closed; `valid_import_path`).
     Invalid,
 }
 
@@ -79,11 +82,13 @@ impl GoImportSpec {
         self.path.as_deref() == Some("C")
     }
 
-    /// A spec that can bind a qualifier: an explicit alias whose path Go accepts, or a
-    /// readable default.
+    /// A spec that can bind a qualifier: an explicit alias other than `init` (Go rejects
+    /// it) whose path Go accepts, or a readable default.
     pub(crate) fn may_bind_qualifier(&self) -> bool {
-        match self.name {
-            GoImportName::Alias(_) => self.path_state != GoImportPathState::Invalid,
+        match &self.name {
+            GoImportName::Alias(alias) => {
+                alias != "init" && self.path_state != GoImportPathState::Invalid
+            }
             GoImportName::Default => self.path_state == GoImportPathState::Read,
             GoImportName::Dot | GoImportName::Blank => false,
         }
@@ -146,6 +151,17 @@ impl ParsedFile {
             Some("blank_identifier") => GoImportName::Blank,
             Some(_) => GoImportName::Alias(name_text.clone().unwrap_or_default()),
         };
+        let delimiter = if path_node.kind() == "raw_string_literal" {
+            '`'
+        } else {
+            '"'
+        };
+        // An unterminated literal (Tree-sitter supplies a missing closing delimiter at the
+        // end of the file) has no value; its legacy text above is unchanged.
+        let terminated = !path_node.has_error()
+            && literal_text.len() >= 2
+            && literal_text.starts_with(delimiter)
+            && literal_text.ends_with(delimiter);
         let (literal, value) = if path_node.kind() == "raw_string_literal" {
             // Go discards carriage returns from a raw literal's value.
             let body = delimited_body(literal_text, '`').replace('\r', "");
@@ -160,6 +176,7 @@ impl ParsedFile {
                 Some(delimited_body(literal_text, '"')),
             )
         };
+        let value = value.filter(|_| terminated);
         let path_state = match value.as_deref() {
             Some(path) if valid_import_path(path) => match literal {
                 GoImportLiteral::Escaped => GoImportPathState::Escaped,
