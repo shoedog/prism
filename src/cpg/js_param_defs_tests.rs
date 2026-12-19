@@ -688,19 +688,20 @@ fn r2_target_reached(language: Language, input: &str, target: &str, callee: &str
 }
 
 fn r2_w2m(language: Language) {
-    // #891: a declarator target is NameOnly FreeSingle (never the script-global certificate),
-    // so the foreign-Exact guard does not fire for it. Reachability is then whatever the
-    // NameOnly binding gives (`r2_e5_nameonly_targets_kept`), pinned here as observed.
+    // #891: a declarator target is NameOnly FreeSingle (never the script-global certificate).
+    // The demotion keeps main's argument transfer for a cross-file `free_single` hit from a
+    // JS caller (foreign guard, rest veto), so this DFG guard stays live at either grade.
     let target = "const Array = (s) => {\n sink(s);\n};";
-    let reached: Vec<bool> = [
+    for input in [
         "const entry = input =>\n Array(input);",
         "const entry = input => {\n const local = input;\n Array(local);\n};",
         "function entry(...input) {\n const local = input;\n Array(local);\n}",
-    ]
-    .into_iter()
-    .map(|input| r2_target_reached(language, input, target, "Array"))
-    .collect();
-    assert_eq!(reached, [true, false, false], "{language:?}");
+    ] {
+        assert!(
+            !r2_target_reached(language, input, target, "Array"),
+            "{language:?}: {input}"
+        );
+    }
 }
 
 fn r2_w2d(language: Language) {
