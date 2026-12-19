@@ -45,6 +45,8 @@ pub(crate) struct FileImports {
     module_stars: Vec<String>,
     /// The file holds a `from M import *` anywhere.
     star: bool,
+    /// Functions defined at module level (also under `if`/`try`), by name.
+    module_defs: BTreeMap<String, Vec<FunctionId>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -85,7 +87,7 @@ pub(crate) fn extract<'a>(
         files: files
             .into_iter()
             .filter(|(_, parsed)| parsed.language == Language::Python)
-            .map(|(path, parsed)| (path.clone(), extract::file(parsed)))
+            .map(|(path, parsed)| (path.clone(), extract::file(path, parsed)))
             .collect(),
         stems: OnceLock::new(),
     }
@@ -195,18 +197,18 @@ fn stdlib_rooted(module: &str) -> bool {
 
 /// What the import evidence of a Python bare-name call permits.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Gate {
+pub(crate) enum Gate<'a> {
     /// Not a positioned Python bare-name call, or a binding proves the call's own spelling.
     Route,
     /// No binding proves a target, but the file has a star import: no claim.
     Star,
-    /// Only renamed imports prove targets: these member spellings.
-    Renamed(BTreeSet<String>),
+    /// Only renamed imports prove targets: exactly these definitions.
+    Renamed(Vec<&'a FunctionId>),
     Drop(DropReason),
 }
 
 impl CallGraph {
-    pub(crate) fn python_bare_gate(&self, site: &CallSite, name: &str) -> Gate {
+    pub(crate) fn python_bare_gate(&self, site: &CallSite, name: &str) -> Gate<'_> {
         if site.qualifier.is_some()
             || site.start_byte >= site.end_byte
             || Language::from_path(&site.caller.file) != Some(Language::Python)
@@ -231,10 +233,10 @@ impl CallGraph {
                 &mut proven,
             );
         }
-        if proven.contains(name) {
+        if proven.iter().any(|id| id.name == name) {
             Gate::Route
         } else if !proven.is_empty() {
-            Gate::Renamed(proven)
+            Gate::Renamed(proven.into_iter().collect())
         } else if facts.is_some_and(|f| f.star) {
             Gate::Star
         } else if bindings.is_empty() {
@@ -244,20 +246,21 @@ impl CallGraph {
         }
     }
 
-    /// Spellings of the module-level functions `from module import member` reaches.
-    fn proven_definitions(
-        &self,
+    /// The module-level functions `from module import member` reaches.
+    fn proven_definitions<'a>(
+        &'a self,
         module: &str,
         member: &str,
         from: &str,
         hops: usize,
         visited: &mut BTreeSet<String>,
-        out: &mut BTreeSet<String>,
+        out: &mut BTreeSet<&'a FunctionId>,
     ) {
         let facts = &self.python_bare_imports;
         for file in facts.module_files(module, from) {
-            if self.defines_module_function(file, member) {
-                out.insert(member.to_string());
+            let defined = self.module_functions(file, member);
+            if !defined.is_empty() {
+                out.extend(defined);
                 continue;
             }
             if hops >= MAX_HOPS || !visited.insert(file.clone()) {
@@ -286,19 +289,44 @@ impl CallGraph {
         }
     }
 
-    fn defines_module_function(&self, file: &str, name: &str) -> bool {
-        self.module_bindings
+    /// The module-level defs of `name` in `file`. The name's last module binding must be the
+    /// def or a plain assignment (`f = wrap(f)` under an `if` keeps the def as the static
+    /// binding); a name with no module-level def proves nothing.
+    fn module_functions(&self, file: &str, name: &str) -> Vec<&FunctionId> {
+        let kind = self
+            .module_bindings
             .get(file)
-            .and_then(|bindings| bindings.get(name))
-            .is_some_and(|kind| matches!(kind, ModuleBindingKind::FunctionDef))
-            && self.functions.get(name).is_some_and(|ids| {
-                ids.iter()
-                    .any(|id| id.file == file && !self.method_owners.contains_key(id))
-            })
+            .and_then(|bindings| bindings.get(name));
+        if !matches!(
+            kind,
+            Some(ModuleBindingKind::FunctionDef | ModuleBindingKind::Assignment)
+        ) {
+            return Vec::new();
+        }
+        let Some(ids) = self.functions.get(name) else {
+            return Vec::new();
+        };
+        let free = |id: &&FunctionId| id.file == file && !self.method_owners.contains_key(*id);
+        let defs = self
+            .python_bare_imports
+            .files
+            .get(file)
+            .and_then(|f| f.module_defs.get(name));
+        let at_module: Vec<&FunctionId> = ids
+            .iter()
+            .filter(free)
+            .filter(|id| defs.is_some_and(|defs| defs.contains(id)))
+            .collect();
+        if at_module.is_empty() && matches!(kind, Some(ModuleBindingKind::FunctionDef)) {
+            // The registered identity did not match: keep the file-level proof R4c uses.
+            return ids.iter().filter(free).collect();
+        }
+        at_module
     }
 
-    /// A call whose visible imports rename their members binds R5's pool for the member
-    /// spellings, unless a same-file definition of the call's spelling takes R4.
+    /// A call whose visible imports rename their members binds exactly the definitions those
+    /// imports reach (Exact when one, NameOnly otherwise, as R4c grades), unless a same-file
+    /// definition of the call's spelling takes R4.
     pub(crate) fn python_renamed_import_route<'a>(
         &'a self,
         site: &CallSite,
@@ -315,7 +343,7 @@ impl CallGraph {
         if !renamed {
             return None;
         }
-        let Gate::Renamed(members) = self.python_bare_gate(site, name) else {
+        let Gate::Renamed(pool) = self.python_bare_gate(site, name) else {
             return None;
         };
         let same_file = self.functions.get(name).is_some_and(|ids| {
@@ -326,23 +354,10 @@ impl CallGraph {
         if same_file {
             return None;
         }
-        let mut pool: Vec<&FunctionId> = members
-            .iter()
-            .filter_map(|member| self.functions.get(member))
-            .flat_map(|ids| free::candidates(ids, &self.method_owners))
-            .filter(|id| {
-                !self
-                    .static_functions
-                    .contains(&(id.file.clone(), id.name.clone()))
-            })
-            .collect();
-        pool.sort();
-        pool.dedup();
         Some(
             match pool.len() {
-                0 => ResolutionOutcome::dropped(DropReason::UnknownName),
-                1 => ResolutionOutcome::hit(exact(pool, ResolutionKind::FreeSingle)),
-                _ => ResolutionOutcome::hit(demoted(pool, ResolutionKind::FreeMulti)),
+                1 => ResolutionOutcome::hit(exact(pool, ResolutionKind::ImportMember)),
+                _ => ResolutionOutcome::hit(demoted(pool, ResolutionKind::ImportMember)),
             }
             .retain_family(&caller.file),
         )

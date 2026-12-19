@@ -11,7 +11,8 @@ A Python bare-name call reaches a function of another file only through an impor
 `src/resolution/python/bare_import.rs`). The cross-file free-function rung keeps its candidates
 for a Python caller only when a `from M import N [as n]` binding of the call's spelling is visible
 at the call and `M` names an indexed Python file defining `N` at module level, directly or through
-at most four re-export hops. A standard-library module name matches only a file at the repository
+at most four re-export hops (a later plain rebinding `f = wrap(f)` keeps the def). A renamed
+import binds only the definitions it reaches, never other defs of the member spelling. A standard-library module name matches only a file at the repository
 root or in the importing file's directory. Without evidence the site drops (`UnknownName` or
 `ImportExternal`); a file with a star import keeps the old route (call-stats
 `python_bare_star_import_kept`). Same-file definitions and non-Python callers are untouched; see
