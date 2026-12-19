@@ -309,6 +309,7 @@ pub(super) fn analyze(
     predecessors: &[Vec<usize>],
     reachable: &BitSet,
     bindings: &BindingFacts,
+    literal_writes: Option<&super::go_literal_writes::GoLiteralWrites<'_>>,
 ) -> Option<RecallResult> {
     if parsed.language != Language::Go
         || !defs.iter().any(|d| d.path.has_fields() && !d.alias_derived)
@@ -599,26 +600,26 @@ pub(super) fn analyze(
         .map(|(d, u, label)| {
             let def = &defs[d];
             let read = &facts.reads[u];
-            (
-                FlowEdge {
-                    from: make_loc(
-                        &def.path,
-                        def.line,
-                        def.start_byte,
-                        facts.writes[&(def.path.clone(), def.start_byte)],
-                        VarAccessKind::Def,
-                    ),
-                    to: make_loc(
-                        &read.path,
-                        read.line,
-                        read.start,
-                        read.end,
-                        VarAccessKind::Use,
-                    ),
-                },
-                label,
-                read.receiver.clone(),
-            )
+            let edge = FlowEdge {
+                from: make_loc(
+                    &def.path,
+                    def.line,
+                    def.start_byte,
+                    facts.writes[&(def.path.clone(), def.start_byte)],
+                    VarAccessKind::Def,
+                ),
+                to: make_loc(
+                    &read.path,
+                    read.line,
+                    read.start,
+                    read.end,
+                    VarAccessKind::Use,
+                ),
+            };
+            // Go A1 R (#1089): after the count and the cap, so admission is unchanged.
+            let label =
+                literal_writes.map_or(label, |w| w.refine_recall(label, &edge, d, defs, bindings));
+            (edge, label, read.receiver.clone())
         })
         .collect();
     Some(RecallResult {

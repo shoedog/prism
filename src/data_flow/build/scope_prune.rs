@@ -540,7 +540,7 @@ impl<'a> ScopeFacts<'a> {
 
 /// A name introduced by `:=`, `var`/`const` or a parameter list is a write of
 /// that declaration, never a read.
-pub(super) fn is_declaring_name(node: Node<'_>) -> bool {
+pub(crate) fn is_declaring_name(node: Node<'_>) -> bool {
     let Some(parent) = node.parent() else {
         return false;
     };
@@ -611,7 +611,7 @@ fn is_parameter_name(declaration: Node<'_>, node: Node<'_>) -> bool {
     found
 }
 
-pub(super) fn is_storage_access(node: Node<'_>) -> bool {
+pub(crate) fn is_storage_access(node: Node<'_>) -> bool {
     let Some(parent) = node.parent() else {
         return false;
     };
@@ -635,7 +635,7 @@ pub(super) fn is_storage_access(node: Node<'_>) -> bool {
 
 /// The identifier is the written variable itself, in a statement position that
 /// is not an operand of `*`, indexing, slicing or selection.
-pub(super) fn is_plain_write_site(node: Node<'_>) -> bool {
+pub(crate) fn is_plain_write_site(node: Node<'_>) -> bool {
     let Some(parent) = node.parent() else {
         return false;
     };
