@@ -32,8 +32,7 @@ mod review;
 mod review_context;
 mod review_loading;
 mod review_occurrences;
-#[cfg(test)]
-mod review_request_reads_tests;
+mod review_request_reads;
 mod review_round;
 
 #[doc(hidden)] // prism-mcp owner runtime; outside the api compatibility promise
@@ -56,6 +55,7 @@ pub use review_occurrences::{
     ReviewCallOccurrence, ReviewOccurrenceCensus, ReviewOccurrenceFacts, ReviewOccurrenceOwner,
     ReviewValueOccurrence,
 };
+pub use review_request_reads::{request_read_facts, RequestRead, RequestReadFacts};
 pub use review_round::ReviewContextRound;
 
 /// Runs `op` on prism's large-stack worker pool and returns its result.
