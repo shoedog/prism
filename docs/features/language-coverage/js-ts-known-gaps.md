@@ -105,14 +105,14 @@ prism resolves a bare call `f()` or element `<F />` by asking what the nearest b
 | `const { f } = require('./x')` at the top level of a CommonJS file | Bound through the module's CommonJS exports (`import_member`) | — |
 | `const m = require('./x'); m(…)`, `m.f(…)`, `require('./x').f(…)`, `const f = require('./x').f; f(…)` with the `require` bound by a top-level `const`, `let` or `var` | Bound Exact (`import_member`) when the producer's CommonJS export is a declared function or a `{ f }` / `exports.f = f` member; a named caller takes `const`, `let` or `var`; an anonymous or module-level caller (#597) takes only a direct top-level `const` or `var` (and `const`/`var { f } = require('./x')`, `{ k: f }`) declared once in the resolved program scope (hoisted declarations included), with no write resolving to that binding and no shadowing between the site and the program scope (#598, #597) | `let` bindings and inline `require('./x').f(…)` from anonymous callers keep the earlier outcome |
 | `const { f } = require(…)` inside a function, `await import('./x')` | Not followed (§1.2) | #436 |
-| `import x = N.y` (TypeScript) | Not followed; resolved by the repository-wide name search as if unbound (§1.3), so a same-named function elsewhere can get a **wrong** Exact edge | not tracked |
+| `import x = N.y` (TypeScript) | Not followed; resolved by the repository-wide name search as if unbound (§1.3); a same-named function in another file gets a NameOnly edge (the file holds an `import`, so it is no classic script) | not tracked |
 | A parameter: `function g(cb) { cb() }` | Dropped (`UnknownName` or `LocalBindingUnproven`) | Slice E1 records bounded argument-follow evidence; slice E2 resolves the proved sites as NameOnly `argument_follow` (at most eight callables, else `ArgFanout`). See §6 for the E1 evidence, the E2 route and slice D's receiver-to-callback flow. |
 
 ### 1.2 Name-search fallback for a binding whose value is not proven (wrong edges)
 
 When the nearest binding is a declaration in the file whose value prism cannot prove, resolution falls back to spelling:
 1. a function of that name in the same file (`local_def`, Exact), at any scope;
-2. otherwise, only when the binding is declared in an *enclosing* function (the call is in a nested function), the one function of that name anywhere in the repository (`free_single`, Exact), or several of them (`free_multi`, NameOnly);
+2. otherwise, only when the binding is declared in an *enclosing* function (the call is in a nested function), the one function of that name anywhere in the repository (`free_single`), or several of them (`free_multi`, NameOnly); a `free_single` hit in another file is NameOnly, since a bound name never carries the script-global certificate of §1.3 (#891);
 3. otherwise, when the binding is in the calling function itself or at module scope, the call is dropped (`UnknownName`) by the lexical guard.
 
 The result is often right, because a value usually carries the name of the function it holds, but not always:
@@ -121,13 +121,13 @@ The result is often right, because a value usually carries the name of the funct
 export function a() { let shared = () => 0; /* … */ }
 export function b() {
   const shared = thing();                  // value unknown
-  return function inner() { return shared(); };   // Exact → the arrow `shared` inside a()
+  return function inner() { return shared(); };   // Exact local_def → the arrow `shared` inside a()
 }
 ```
 
 The older textual alias path (`h = f` read from source text, "Level 1" in `compute_indirect_call_sites`) has the same weakness: it does not look at scopes.
 
-**Plan (owner, 2026-10-13):** after the value-following slices, such sites are demoted to NameOnly instead of Exact (JS, JSX, TS, TSX only; other languages unchanged). A follow-on slice then measures which demoted edges value following can prove, and restores those to Exact. Tracked: #376 item 8; branch `feat/js-bound-name-refusal`.
+**Plan (owner, 2026-10-13):** after the value-following slices, such sites are demoted to NameOnly instead of Exact (JS, JSX, TS, TSX only; other languages unchanged). A follow-on slice then measures which demoted edges value following can prove, and restores those to Exact. Tracked: #376 item 8; branch `feat/js-bound-name-refusal`. **Done for the cross-file case (#891):** a `free_single` hit in another file is NameOnly (§1.3). The same-file `local_def` fallback of step 1 is still Exact.
 
 ### 1.3 Names with no binding in the file (script globals)
 
@@ -135,12 +135,12 @@ A name with no binding in its file is resolved by a repository-wide name search,
 
 ```js
 // app.js (a module)
-export function f() { return helper(); }   // Exact → helper() in other.js
+export function f() { return helper(); }   // NameOnly free_single → helper() in other.js
 // other.js
 function helper() { return 1; }
 ```
 
-That is right for classic `<script>` globals and wrong for modules. **Left as is for now (owner, 2026-10-13).** The fix is a declared-globals model, so that only real script-file declarations bind across files; estimated at 250–450 lines plus tests. Tracked: #376 item 7.
+That is right for classic `<script>` globals and wrong for modules. **Closed by #891 (script-global certificate, `src/resolution/js_ts/script_global.rs`):** from a JS/TS/TSX caller a cross-file `free_single` hit is Exact only when caller and target are both classic scripts (no `import`/`export`, not `.mjs`/`.mts`/`.cjs`/`.cts`, no `require`, `exports` or `module.<..>` reference anywhere, no parse error), the target is a top-level function or generator declaration and the caller's binding walk answers `unbound` (a `with` body, a parameter or a local does not). Every other hit, from an ES module or a CommonJS file, keeps its candidate at NameOnly with the same kind (owner decision 2026-10-13: demote, do not drop). The guards that refuse argument transfers into a foreign Exact `free_single` target (bare-arrow formals, the outgoing-source guard, JSX props and argument-follow grounds) now fire only for certified pairs: a demoted call's argument edges are `nameonly/call_nameonly`, and a path such a guard used to cut can reappear behind the NameOnly call. Remaining limits: a direct `eval` in a classic-script caller that declares the name is out of model (static binding), a host global such as `setTimeout` shadowed by a same-named script function stays Exact between two classic scripts, and a dynamic `import()` does not make a file a module. Tracked: #376 item 7.
 
 ### 1.4 Declarations a JS engine rejects (early errors), deferred
 
