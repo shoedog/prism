@@ -450,8 +450,11 @@ fn reaching_definitions_impl(
             capture_facts.regions(),
         )
     });
+    // #1085: a Python header def (`for` target, match capture, import/def/class name) never kills.
+    let gen_only = def_buckets::python_gen_only(parsed, *func_node, &defs, n_recorded);
     let buckets =
-        def_buckets::DefinitionBuckets::with_kill_only(&defs, n_recorded, writers.as_deref());
+        def_buckets::DefinitionBuckets::with_kill_only(&defs, n_recorded, writers.as_deref())
+            .with_gen_only(gen_only.as_deref());
     let (kill, flat_kill) = buckets.kill_sets(&defs, &gen, &binding_facts);
 
     let (in_sets, entry_reachable) = solve_reaching_sets(

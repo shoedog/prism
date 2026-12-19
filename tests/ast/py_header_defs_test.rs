@@ -5,8 +5,17 @@
 //! Rows marked `control` pass on the base too; `known_limit` rows pin behaviour this slice keeps.
 use crate::common::*;
 
-/// (def line, use line, label) of every labelled pair whose def is `name`.
+/// (def line, use line, label) of every labelled pair whose def is `name` (fields included).
+fn labels_any(src: &str, name: &str) -> Vec<(usize, usize, &'static str)> {
+    labels_with(src, name, true)
+}
+
+/// (def line, use line, label) of every labelled pair whose def is the plain name `name`.
 fn labels(src: &str, name: &str) -> Vec<(usize, usize, &'static str)> {
+    labels_with(src, name, false)
+}
+
+fn labels_with(src: &str, name: &str, fields: bool) -> Vec<(usize, usize, &'static str)> {
     use prism::cpg::{FlowConfidence, FlowDoubt};
     let parsed = ParsedFile::parse("t.py", src, Language::Python).unwrap();
     assert!(!parsed.tree.root_node().has_error(), "{src}");
@@ -14,7 +23,7 @@ fn labels(src: &str, name: &str) -> Vec<(usize, usize, &'static str)> {
     let mut out: Vec<_> = graph
         .dfg
         .labels()
-        .filter(|(e, _)| e.from.path.base == name && !e.from.path.has_fields())
+        .filter(|(e, _)| e.from.path.base == name && (fields || !e.from.path.has_fields()))
         .map(|(e, l)| {
             let label = match l {
                 FlowConfidence::Exact => "exact",
@@ -59,7 +68,10 @@ fn lp03_for_target_reaches_the_if_test() {
 fn lp06_for_target_reaches_reads_around_continue() {
     let src = "def lp06(xs):\n    r = 0\n    for x in xs:\n        if x:\n            continue\n        r = x\n    return r\n";
     let l = labels(src, "x");
-    assert!(label(&l, 3, 4).is_some() && label(&l, 3, 6).is_some(), "{l:?}");
+    assert!(
+        label(&l, 3, 4).is_some() && label(&l, 3, 6).is_some(),
+        "{l:?}"
+    );
 }
 
 #[test]
@@ -73,7 +85,10 @@ fn lp07_for_target_reaches_a_later_body_read() {
 fn lp13_tuple_target_reaches_body_and_after_loop() {
     let src = "def lp13(xs):\n    for i, x in enumerate(xs):\n        y = i\n    return i\n";
     let l = labels(src, "i");
-    assert!(label(&l, 2, 3).is_some() && label(&l, 2, 4).is_some(), "{l:?}");
+    assert!(
+        label(&l, 2, 3).is_some() && label(&l, 2, 4).is_some(),
+        "{l:?}"
+    );
 }
 
 #[test]
@@ -89,7 +104,26 @@ fn mi14_nested_def_name_is_a_def() {
     let src = "def mi14(a):\n    x = a\n    def x():\n        return 1\n    return x\n";
     let l = labels(src, "x");
     assert!(label(&l, 3, 5).is_some(), "{l:?}");
-    assert_ne!(label(&l, 2, 5), Some("exact"), "the def rebinds x: {l:?}");
+}
+
+#[test]
+fn control_mi14_known_limit_header_defs_do_not_kill() {
+    // A header def gens without killing, and a `def` line is no statement of the generic Python
+    // CFG: the old def stays `exact` past the rebinding, as on the base (W2).
+    let src = "def mi14(a):\n    x = a\n    def x():\n        return 1\n    return x\n";
+    assert_eq!(label(&labels(src, "x"), 2, 5), Some("exact"));
+}
+
+#[test]
+fn control_import_in_a_try_or_if_arm_does_not_kill_the_old_def() {
+    // The import line maps onto the `try`/`if` header's node; a kill there would precede the
+    // other arm and make a feasible flow `killed`.
+    let src = "def f(a, c):\n    x = a\n    try:\n        import os as x\n    except ImportError:\n        pass\n    return x\n";
+    let l = labels(src, "x");
+    assert_ne!(label(&l, 2, 7), Some("killed"), "{l:?}");
+    let src = "def f(a, c):\n    x = a\n    if c:\n        import os as x\n    return x\n";
+    let l = labels(src, "x");
+    assert_ne!(label(&l, 2, 5), Some("killed"), "{l:?}");
 }
 
 #[test]
@@ -123,7 +157,11 @@ fn ma02_match_capture_is_a_def_without_kill() {
     let src = "def ma02(v):\n    x = 0\n    match v:\n        case [x, y]:\n            z = x\n        case _:\n            z = x\n    return x\n";
     let l = labels(src, "x");
     assert!(label(&l, 4, 5).is_some(), "{l:?}");
-    assert_ne!(label(&l, 2, 7), Some("killed"), "a failed match leaves x: {l:?}");
+    assert_ne!(
+        label(&l, 2, 7),
+        Some("killed"),
+        "a failed match leaves x: {l:?}"
+    );
 }
 
 #[test]
@@ -134,7 +172,10 @@ fn ma04_class_pattern_capture_and_case_as_name() {
     assert!(label(&labels(src, "whole"), 5, 6).is_some());
     assert!(label(&labels(src, "w"), 7, 8).is_some());
     assert!(label(&labels(src, "more"), 7, 8).is_some());
-    assert!(labels(src, "int").is_empty(), "a class pattern's class is no capture");
+    assert!(
+        labels(src, "int").is_empty(),
+        "a class pattern's class is no capture"
+    );
 }
 
 // --- fixtures/for-rebind (W2) ---
@@ -226,4 +267,18 @@ fn split_tuple_target_defs_sit_on_their_own_lines() {
     let src = "def f(xs):\n    for (a,\n         b) in xs:\n        g(a, b)\n";
     assert_eq!(label(&labels(src, "a"), 2, 4), Some("exact"));
     assert_eq!(label(&labels(src, "b"), 3, 4), Some("exact"));
+}
+
+#[test]
+fn for_target_mints_no_alias_twin_of_an_earlier_alias_target() {
+    // `x = y` makes `x` an alias of `y` flow-insensitively; rebinding `x` as a loop target does
+    // not write `y`, so no twin def of `y` sits on the header.
+    for target in ["y", "y.f"] {
+        let src = format!(
+            "def f(y, xs):\n    x = {target}\n    for x in xs:\n        g(x)\n    return {target}\n"
+        );
+        let l = labels_any(&src, "y");
+        assert!(!has_def_at(&l, 3), "{target}: {l:?}");
+        assert!(label(&labels(&src, "x"), 3, 4).is_some());
+    }
 }

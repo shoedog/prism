@@ -122,6 +122,9 @@ pub(super) fn discover(
         c.emit("query.go-header", owner, |out| {
             p.collect_go_header_def_spans(owner, lines, out)
         });
+        c.emit("query.py-header", owner, |out| {
+            p.collect_python_header_def_spans(owner, lines, out)
+        });
         c.emit("query.js-default-alias", owner, |out| {
             p.js_ts_param_default_alias_spans(&owner, lines, out)
         });
