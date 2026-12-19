@@ -3,6 +3,7 @@ mod family;
 pub(crate) mod js_inferred_name;
 
 pub mod go;
+pub(crate) mod write_sites;
 pub use family::same_language_family;
 
 /// Supported programming languages for slicing analysis.
