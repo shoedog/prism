@@ -126,3 +126,18 @@ fn an_owner_the_plan_refuses_keeps_mains_edges() {
     assert_eq!(e, main_edges(src));
     assert!(e.contains(&(3, 7)), "main's exit stays, {e:?}");
 }
+
+#[test]
+fn a_nested_constant_true_do_is_no_completion_of_the_outer_body() {
+    // The `do` ends the outer body: its condition (line 7) never completes, only the break reaches the
+    // outer continue point.
+    let src = "function f(n) {\n  let x = 2;\n  while (n-- > 0) {\n    do {\n      x = 5;\n      if (b()) break;\n    } while (true);\n  }\n  sink(9, x);\n}\n";
+    assert!(admitted(src));
+    let e = edges(src);
+    assert!(!e.contains(&(7, 3)), "no condition completion, {e:?}");
+    assert!(e.contains(&(6, 3)), "break -> outer continue point, {e:?}");
+    assert!(e.contains(&(7, 5)), "condition -> body entry, {e:?}");
+    assert!(e.contains(&(3, 9)), "outer header exit kept, {e:?}");
+    // Control: a two-way `do` condition completes the outer body.
+    assert!(edges(&src.replace("while (true)", "while (c())")).contains(&(7, 3)));
+}

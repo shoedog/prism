@@ -85,7 +85,104 @@ fn number_is_zero(text: &str) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
-    use super::number_is_zero;
+    use super::{is_constant_true, number_is_zero};
+    use crate::ast::ParsedFile;
+    use crate::languages::Language;
+
+    /// The certificate of the first loop statement of `src` (a whole program).
+    fn certificate(language: Language, src: &str) -> bool {
+        let parsed = ParsedFile::parse("a.ts", src, language).unwrap();
+        assert_eq!(parsed.parse_error_count, 0, "{src}");
+        let mut stack = vec![parsed.tree.root_node()];
+        let mut found = None;
+        while let (None, Some(node)) = (found, stack.pop()) {
+            if super::super::is_loop(node.kind()) {
+                found = Some(node);
+            }
+            let mut cursor = node.walk();
+            let children: Vec<_> = node.named_children(&mut cursor).collect();
+            stack.extend(children.into_iter().rev());
+        }
+        is_constant_true(&parsed.source, found.expect("a loop"))
+    }
+
+    #[test]
+    fn the_closed_list_is_certified() {
+        for src in [
+            "for (;;) {}",
+            "for (; true; ) {}",
+            "for (let i = 0; 1; i++) {}",
+            "while (true) {}",
+            "while (1) {}",
+            "while (0.5) {}",
+            "while (1n) {}",
+            "while (0x10) {}",
+            "while (!0) {}",
+            "while (!0x0) {}",
+            "while (!0n) {}",
+            "while (!false) {}",
+            "while (!(0)) {}",
+            "while (!( /* c */ false)) {}",
+            "while ((/* c */ true)) {}",
+            "while (((1))) {}",
+            "do {} while (true);",
+            "do {} while (!0);",
+        ] {
+            assert!(certificate(Language::JavaScript, src), "{src}");
+        }
+    }
+
+    #[test]
+    fn anything_else_stays_two_way() {
+        for src in [
+            "while (0) {}",
+            "while (0x0) {}",
+            "while (0n) {}",
+            "while (0.0) {}",
+            "while (-0) {}",
+            "while (-1) {}",
+            "while (+1) {}",
+            "while (~0) {}",
+            "while (!1) {}",
+            "while (!true) {}",
+            "while (!!1) {}",
+            "while (!x) {}",
+            "while (false) {}",
+            "while (x) {}",
+            "while (1 + 0) {}",
+            "while (\"a\") {}",
+            "while (`a`) {}",
+            "while ([]) {}",
+            "while ((1, 1)) {}",
+            "while (void 0) {}",
+            "for (; i < n; ) {}",
+            "for (; false; ) {}",
+            "do {} while (false);",
+            "do {} while (0);",
+            "for (const a of xs) {}",
+            "for (const k in o) {}",
+        ] {
+            assert!(!certificate(Language::JavaScript, src), "{src}");
+        }
+    }
+
+    /// TS wrappers are not stripped: a parenthesized expression holding a type annotation has two children
+    /// (no single expression to read), and `as`/`!`/`satisfies` are other node kinds.
+    #[test]
+    fn typescript_wrappers_are_not_certified() {
+        for src in [
+            "while ((true: any)) {}",
+            "while (!(0: any)) {}",
+            "while (true as boolean) {}",
+            "while (!(0 as number)) {}",
+            "while (true!) {}",
+            "while (true satisfies boolean) {}",
+        ] {
+            assert!(!certificate(Language::TypeScript, src), "{src}");
+        }
+        assert!(certificate(Language::TypeScript, "while (true) {}"));
+        assert!(certificate(Language::Tsx, "for (;;) {}"));
+    }
 
     #[test]
     fn number_literals() {
