@@ -18,14 +18,34 @@ fn go(store: &str, call: &str, rest: &str) -> String {
     )
 }
 
+/// Go with declared nested members: `T.a` is an `A`, `A.b` a `B`, so `o.a.b`, `p.a.c` and
+/// `p.a.b.c` are all valid selectors.
+fn go_n(store: &str, call: &str, rest: &str) -> String {
+    format!(
+        "package main\n\ntype B struct{{ c string }}\n\ntype A struct{{ b B; c string }}\n\ntype T struct{{ x, y string; a A }}\n\nfunc caller() {{\n\to := T{{}}\n\t{store} // @S\n\t{call}\n}}\n\n{rest}\n"
+    )
+}
+
 /// Python: same shape.
 fn py(store: &str, call: &str, rest: &str) -> String {
     format!("def t():\n    o = Obj()\n    {store}  # @S\n    {call}\n\n{rest}\n")
 }
 
+/// Python with the nested member `o.a` initialised, so `o.a.b = s` does not raise.
+fn py_n(store: &str, call: &str, rest: &str) -> String {
+    format!("def t():\n    o = Obj()\n    o.a = Obj()\n    {store}  # @S\n    {call}\n\n{rest}\n")
+}
+
 /// JavaScript: same shape.
 fn js(store: &str, call: &str, rest: &str) -> String {
     format!("function t() {{\n  const o = {{}};\n  {store}; // @S\n  {call};\n}}\n\n{rest}\n")
+}
+
+/// JavaScript with the nested member `o.a` initialised, so `o.a.b = s` does not throw.
+fn js_n(store: &str, call: &str, rest: &str) -> String {
+    format!(
+        "function t() {{\n  const o = {{ a: {{}} }};\n  {store}; // @S\n  {call};\n}}\n\n{rest}\n"
+    )
 }
 
 // Callee bodies. `x`/`y` are the stored and the sibling field.
@@ -90,7 +110,7 @@ row!(
     /// F03 Go: store `o.a.b`, read the prefix `p.a`. Truth: reaches.
     f03_go_store_nested_read_prefix_reached,
     "m.go",
-    &go(
+    &go_n(
         "o.a.b = src()",
         "f(o)",
         "func f(p T) {\n\tlog(p)\n\tv := p.a\n\tsink(v) // @K\n}"
@@ -101,7 +121,7 @@ row!(
     /// F03 Python: store `o.a.b`, read `p.a`. Truth: reaches. Main misses it.
     known_limit_keyed_f03_py_store_nested_read_prefix,
     "m.py",
-    &py(
+    &py_n(
         "o.a.b = src()",
         "f(o)",
         "def f(p):\n    log(p)\n    v = p.a\n    sink(v)  # @K"
@@ -112,7 +132,7 @@ row!(
     /// F03 JS: store `o.a.b`, read `p.a`. Truth: reaches. Main misses it.
     known_limit_keyed_f03_js_store_nested_read_prefix,
     "m.js",
-    &js(
+    &js_n(
         "o.a.b = src()",
         "f(o)",
         "function f(p) {\n  log(p);\n  const v = p.a;\n  sink(v); // @K\n}"
@@ -126,7 +146,7 @@ row!(
     /// F04 Go: store `o.a.b`, read the longer `p.a.b.c`. Truth: reaches (design: not run).
     f04_go_store_nested_read_longer_reached,
     "m.go",
-    &go(
+    &go_n(
         "o.a.b = src()",
         "f(o)",
         "func f(p T) {\n\tlog(p)\n\tv := p.a.b.c\n\tsink(v) // @K\n}"
@@ -137,7 +157,7 @@ row!(
     /// F04 Python: store `o.a.b`, read `p.a.b.c`. Truth: reaches. Main misses it.
     known_limit_keyed_f04_py_store_nested_read_longer,
     "m.py",
-    &py(
+    &py_n(
         "o.a.b = src()",
         "f(o)",
         "def f(p):\n    log(p)\n    v = p.a.b.c\n    sink(v)  # @K"
@@ -148,7 +168,7 @@ row!(
     /// F04 JS: store `o.a.b`, read `p.a.b.c`. Truth: reaches. Main misses it.
     known_limit_keyed_f04_js_store_nested_read_longer,
     "m.js",
-    &js(
+    &js_n(
         "o.a.b = src()",
         "f(o)",
         "function f(p) {\n  log(p);\n  const v = p.a.b.c;\n  sink(v); // @K\n}"
@@ -162,7 +182,7 @@ row!(
     /// F05 Go: store `o.a.b`, read `p.a.c`. Truth: NOT reached. Main reaches it.
     known_limit_keyed_f05_go_nested_sibling,
     "m.go",
-    &go(
+    &go_n(
         "o.a.b = src()",
         "f(o)",
         "func f(p T) {\n\tlog(p)\n\tv := p.a.c\n\tsink(v) // @K\n}"
@@ -173,7 +193,7 @@ row!(
     /// F05 Python: store `o.a.b`, read `p.a.c`. Truth: NOT reached. Right by accident.
     f05_py_nested_sibling_not_reached,
     "m.py",
-    &py(
+    &py_n(
         "o.a.b = src()",
         "f(o)",
         "def f(p):\n    log(p)\n    v = p.a.c\n    sink(v)  # @K"
@@ -184,7 +204,7 @@ row!(
     /// F05 JS: store `o.a.b`, read `p.a.c`. Truth: NOT reached. Right by accident.
     f05_js_nested_sibling_not_reached,
     "m.js",
-    &js(
+    &js_n(
         "o.a.b = src()",
         "f(o)",
         "function f(p) {\n  log(p);\n  const v = p.a.c;\n  sink(v); // @K\n}"
@@ -371,21 +391,21 @@ row!(
     /// F11 Python: `cfg["db"].host = s`, read `p["db"].host`. Truth: reaches. Main misses it.
     known_limit_keyed_f11_py_mixed_same,
     "m.py",
-    "def t():\n    cfg = {}\n    cfg[\"db\"].host = src()  # @S\n    f(cfg)\n\ndef f(p):\n    log(p)\n    v = p[\"db\"].host\n    sink(v)  # @K\n",
+    "def t():\n    cfg = {\"db\": Obj()}\n    cfg[\"db\"].host = src()  # @S\n    f(cfg)\n\ndef f(p):\n    log(p)\n    v = p[\"db\"].host\n    sink(v)  # @K\n",
     NotReached
 );
 row!(
     /// F11 Python: read the sibling field `p["db"].port`. Truth: NOT reached. Right by accident.
     f11_py_mixed_sibling_field_not_reached,
     "m.py",
-    "def t():\n    cfg = {}\n    cfg[\"db\"].host = src()  # @S\n    f(cfg)\n\ndef f(p):\n    log(p)\n    v = p[\"db\"].port\n    sink(v)  # @K\n",
+    "def t():\n    cfg = {\"db\": Obj()}\n    cfg[\"db\"].host = src()  # @S\n    f(cfg)\n\ndef f(p):\n    log(p)\n    v = p[\"db\"].port\n    sink(v)  # @K\n",
     NotReached
 );
 row!(
     /// F11 Python: read the sibling key `p["cache"].host`. Truth: NOT reached. Right by accident.
     f11_py_mixed_sibling_key_not_reached,
     "m.py",
-    "def t():\n    cfg = {}\n    cfg[\"db\"].host = src()  # @S\n    f(cfg)\n\ndef f(p):\n    log(p)\n    v = p[\"cache\"].host\n    sink(v)  # @K\n",
+    "def t():\n    cfg = {\"db\": Obj()}\n    cfg[\"db\"].host = src()  # @S\n    f(cfg)\n\ndef f(p):\n    log(p)\n    v = p[\"cache\"].host\n    sink(v)  # @K\n",
     NotReached
 );
 row!(
@@ -393,28 +413,28 @@ row!(
     /// reached. Main reaches it.
     known_limit_keyed_f11_go_mixed_other_field,
     "m.go",
-    "package main\n\ntype T struct{ A, M any }\n\nfunc caller() {\n\to := T{}\n\to.A.B = src() // @S\n\tf(o)\n}\n\nfunc f(p T) {\n\tlog(p)\n\tv := p.M[\"db\"].C\n\tsink(v) // @K\n}\n",
+    "package main\n\ntype Inner struct{ B, C string }\n\ntype T struct{ A Inner; M map[string]Inner }\n\nfunc caller() {\n\to := T{}\n\to.A.B = src() // @S\n\tf(o)\n}\n\nfunc f(p T) {\n\tlog(p)\n\tv := p.M[\"db\"].C\n\tsink(v) // @K\n}\n",
     Reached
 );
 row!(
     /// F11 JS: `cfg["db"].host = s`, read `p["db"].host`. Truth: reaches. Main misses it.
     known_limit_keyed_f11_js_mixed_same,
     "m.js",
-    "function t() {\n  const cfg = {};\n  cfg[\"db\"].host = src(); // @S\n  f(cfg);\n}\n\nfunction f(p) {\n  log(p);\n  const v = p[\"db\"].host;\n  sink(v); // @K\n}\n",
+    "function t() {\n  const cfg = { db: {} };\n  cfg[\"db\"].host = src(); // @S\n  f(cfg);\n}\n\nfunction f(p) {\n  log(p);\n  const v = p[\"db\"].host;\n  sink(v); // @K\n}\n",
     NotReached
 );
 row!(
     /// F11 JS: read the sibling field `p["db"].port`. Truth: NOT reached. Right by accident.
     f11_js_mixed_sibling_field_not_reached,
     "m.js",
-    "function t() {\n  const cfg = {};\n  cfg[\"db\"].host = src(); // @S\n  f(cfg);\n}\n\nfunction f(p) {\n  log(p);\n  const v = p[\"db\"].port;\n  sink(v); // @K\n}\n",
+    "function t() {\n  const cfg = { db: {} };\n  cfg[\"db\"].host = src(); // @S\n  f(cfg);\n}\n\nfunction f(p) {\n  log(p);\n  const v = p[\"db\"].port;\n  sink(v); // @K\n}\n",
     NotReached
 );
 row!(
     /// F11 JS: read the sibling key `p["cache"].host`. Truth: NOT reached. Right by accident.
     f11_js_mixed_sibling_key_not_reached,
     "m.js",
-    "function t() {\n  const cfg = {};\n  cfg[\"db\"].host = src(); // @S\n  f(cfg);\n}\n\nfunction f(p) {\n  log(p);\n  const v = p[\"cache\"].host;\n  sink(v); // @K\n}\n",
+    "function t() {\n  const cfg = { db: {} };\n  cfg[\"db\"].host = src(); // @S\n  f(cfg);\n}\n\nfunction f(p) {\n  log(p);\n  const v = p[\"cache\"].host;\n  sink(v); // @K\n}\n",
     NotReached
 );
 

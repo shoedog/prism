@@ -258,8 +258,9 @@ def f(p):
 );
 
 row!(
-    /// K10: `f(**d)` with `def f(a, b)`: formal `a` takes the stored key. Truth: reaches. Main
-    /// misses it (keyword binding is not modelled; lane M3).
+    /// K10: `f(**d)` with `def f(a, b="clean")`: formal `a` takes the stored key (`b` keeps its
+    /// default, so the call is valid). Truth: reaches. Main misses it (keyword binding is not
+    /// modelled; lane M3).
     known_limit_keyed_k10_double_star_formal_a,
     "m.py",
     r#"
@@ -268,7 +269,7 @@ def t():
     d["a"] = src()  # @S
     f(**d)
 
-def f(a, b):
+def f(a, b="clean"):
     sink(a)  # @K
     sink(b)  # @L
 "#,
@@ -276,7 +277,7 @@ def f(a, b):
 );
 
 row!(
-    /// K10: `f(**d)`: formal `b` is not stored. Truth: NOT reached.
+    /// K10: `f(**d)`: formal `b` (default) is not stored. Truth: NOT reached.
     k10_double_star_formal_b_not_reached,
     "m.py",
     r#"
@@ -285,7 +286,7 @@ def t():
     d["a"] = src()  # @S
     f(**d)
 
-def f(a, b):
+def f(a, b="clean"):
     sink(a)  # @K
     sink(b)  # @L
 "#,
@@ -294,13 +295,15 @@ def f(a, b):
 );
 
 row!(
-    /// K11: the key is stored by `d.update({"a": s})`. Truth: reaches. Main misses it.
+    /// K11: the key is stored by `d.update({"a": s})` with `s = src()` seeded. Truth: reaches.
+    /// Main misses it.
     known_limit_keyed_k11_update_store,
     "m.py",
     r#"
 def t():
     d = {}
-    d.update({"a": src()})  # @S
+    s = src()  # @S
+    d.update({"a": s})
     f(d)
 
 def f(p):
@@ -578,6 +581,59 @@ def apply_default_mask(merged):
 
 def default_data_mask(merged):
     return {"extraFormData": merged["targets"]}
+"#,
+    Reached
+);
+
+row!(
+    /// K21, direct form (the case that needs the writer clause at the sink): a literal-key store
+    /// is passed straight to a callee, which calls an in-place writer on its formal and then
+    /// reads the key the writer set on the SAME formal. No copy and no return sit between the
+    /// writer and the read, so a cut that read `["defaultDataMask"]` against the tag `targets`
+    /// without clause W1 would lose it. Truth: reaches (the written value derives from the
+    /// tainted container). Main reaches it.
+    k21_direct_formal_writer_then_sibling_read_stays_reached,
+    "m.py",
+    r#"
+def t():
+    existing = {}
+    existing["targets"] = [{}]
+    existing["targets"][0]["column"] = "region"  # @S
+    process(existing)
+
+def process(cfg):
+    apply_default_mask(cfg)
+    sink(cfg["defaultDataMask"]["extraFormData"])  # @K
+
+def apply_default_mask(merged):
+    merged["defaultDataMask"] = default_data_mask(merged)
+
+def default_data_mask(merged):
+    return {"extraFormData": merged["targets"]}
+"#,
+    Reached
+);
+
+row!(
+    /// K21 control for the direct form: the callee called on the formal only READS it, so
+    /// nothing writes the sibling key. Truth: NOT reached (the key was never set). Main reaches
+    /// it (whole container). With the tag this is the row that distinguishes a read-only callee
+    /// (cut) from the writer above (kept).
+    known_limit_keyed_k21_direct_formal_read_only_callee_sibling_read,
+    "m.py",
+    r#"
+def t():
+    existing = {}
+    existing["targets"] = [{}]
+    existing["targets"][0]["column"] = "region"  # @S
+    process(existing)
+
+def process(cfg):
+    peek_targets(cfg)
+    sink(cfg["defaultDataMask"]["extraFormData"])  # @K
+
+def peek_targets(merged):
+    return merged["targets"]
 "#,
     Reached
 );
