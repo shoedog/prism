@@ -149,7 +149,17 @@ fn tree(dir: &Path) -> Vec<(String, Vec<u8>)> {
                 stack.push(p);
             } else {
                 let rel = p.strip_prefix(dir).unwrap().to_string_lossy().to_string();
-                out.push((rel, std::fs::read(&p).unwrap()));
+                let mut bytes = std::fs::read(&p).unwrap();
+                // The cache metadata records its creation time; every other byte must match.
+                if rel.ends_with(".json") {
+                    if let Ok(mut meta) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                        if let Some(obj) = meta.as_object_mut() {
+                            obj.remove("created");
+                        }
+                        bytes = meta.to_string().into_bytes();
+                    }
+                }
+                out.push((rel, bytes));
             }
         }
     }
@@ -158,8 +168,9 @@ fn tree(dir: &Path) -> Vec<(String, Vec<u8>)> {
 }
 
 /// B3: the nav cache is the same with and without the trace, and warm runs read it alike. The
-/// directories are compared right after the cold runs (a warm run may touch cache metadata), and
-/// only when two cold runs without the trace already give equal bytes.
+/// directories are compared right after the cold runs, without the metadata's creation time (two
+/// cold runs without the trace differ there and nowhere else), and only when two cold runs without
+/// the trace already give equal bytes under that rule.
 #[test]
 fn b3_cache_bytes_and_warm_runs_identical() {
     let dir = repo();
