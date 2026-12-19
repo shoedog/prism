@@ -7,6 +7,8 @@ def handler(request):
     user_data = request.input
     result = process_data(user_data)
     return result
+
+from callee import process_data
 "#;
 
     let callee_source = r#"

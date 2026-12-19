@@ -3088,6 +3088,11 @@ impl CallGraph {
                                 } else {
                                     Vec::new()
                                 };
+                                let matched = python::bare_import::r4c_restrict(
+                                    matched,
+                                    &binding.module_path,
+                                    &caller.file,
+                                );
                                 match matched.len() {
                                     1 => {
                                         return ResolutionOutcome::hit(exact(
@@ -3110,6 +3115,9 @@ impl CallGraph {
                     }
                 }
 
+                if let Some(outcome) = self.python_renamed_import_route(site, caller, name) {
+                    return outcome; // #1087: a renamed import binds its member's spelling.
+                }
                 let ids = match self.functions.get(name) {
                     Some(v) => v,
                     None => return ResolutionOutcome::dropped(DropReason::UnknownName),
@@ -3259,6 +3267,10 @@ impl CallGraph {
                     if !nonstatic.is_empty() && drops_at_r5 {
                         return ResolutionOutcome::dropped(DropReason::LocalBindingUnproven);
                     }
+                }
+                // #1087: a Python bare name reaches another file only through an import.
+                if let Some(reason) = self.python_bare_drop(site, name, &nonstatic) {
+                    return ResolutionOutcome::dropped(reason);
                 }
                 match nonstatic.len() {
                     0 => ResolutionOutcome::dropped(DropReason::UnknownName),
