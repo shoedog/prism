@@ -80,6 +80,7 @@ mod references;
 mod rvalue_identifiers;
 mod rvalues;
 mod value_bindings;
+pub(crate) mod value_feed;
 #[cfg(test)]
 pub(crate) use fptr_text::candidate_fields_on_line;
 pub(crate) use fptr_text::line_field_targets;
