@@ -1,0 +1,732 @@
+# ruleu.ts
+D f@34:existing@34[592..600]
+D f@34:text@35[620..624]
+D f@34:text@37[657..661]
+D inner@44:text@45[783..787]
+D m@27:existing@27[474..482]
+D m@27:text@28[499..503]
+D m@27:text@30[536..540]
+D outer@42:existing@42[724..732]
+D outer@42:text@43[747..751]
+D outer@42:text@45[783..787]
+D viaArrow@1:end@1[33..36]
+D viaArrow@1:existing@1[18..26]
+D viaArrow@1:text@2[54..58]
+D viaArrow@1:text@4[87..91]
+D viaArrow@1:text@6[124..128]
+D viaArrow@1:viaArrow@1[6..14]
+D viaDecl@10:end@10[195..198]
+D viaDecl@10:existing@10[180..188]
+D viaDecl@10:text@11[213..217]
+D viaDecl@10:text@13[246..250]
+D viaDecl@10:text@15[283..287]
+D viaExport@19:existing@19[347..355]
+D viaExport@19:text@20[383..387]
+D viaExport@19:text@22[416..420]
+D viaExport@19:viaExport@19[334..343]
+E f@34:existing@34[592..600] -> f@34:existing@36[631..631] Some(Exact)
+E f@34:existing@34[592..600] -> f@34:existing@37[664..672] Some(Exact)
+E f@34:text@35[620..624] -> f@34:text@37[651..651] Some(Exact)
+E f@34:text@35[620..624] -> f@34:text@39[696..700] Some(Exact)
+E f@34:text@37[657..661] -> f@34:text@39[696..700] Some(Exact)
+E m@27:existing@27[474..482] -> m@27:existing@29[510..510] Some(Exact)
+E m@27:existing@27[474..482] -> m@27:existing@30[543..551] Some(Exact)
+E m@27:text@28[499..503] -> m@27:text@30[530..530] Some(Exact)
+E m@27:text@28[499..503] -> m@27:text@32[575..579] Some(Exact)
+E m@27:text@30[536..540] -> m@27:text@32[575..579] Some(Exact)
+E outer@42:existing@42[724..732] -> outer@42:existing.text@45[790..803] Some(NameOnly(CfgIncomplete))
+E outer@42:text@43[747..751] -> outer@42:text@45[779..779] Some(NameOnly(CfgIncomplete))
+E outer@42:text@43[747..751] -> outer@42:text@48[829..833] Some(NameOnly(CfgIncomplete))
+E outer@42:text@45[783..787] -> outer@42:text@48[829..833] Some(NameOnly(CfgIncomplete))
+E viaArrow@1:end@1[33..36] -> viaArrow@1:end.text@6[131..139] Some(Exact)
+E viaArrow@1:existing@1[18..26] -> viaArrow@1:existing@3[65..65] Some(Exact)
+E viaArrow@1:existing@1[18..26] -> viaArrow@1:existing@4[94..102] Some(Exact)
+E viaArrow@1:text@2[54..58] -> viaArrow@1:text@4[83..83] Some(Exact)
+E viaArrow@1:text@2[54..58] -> viaArrow@1:text@6[120..120] Some(Exact)
+E viaArrow@1:text@2[54..58] -> viaArrow@1:text@8[154..158] Some(NameOnly(Killed { kill_line: 4 }))
+E viaArrow@1:text@4[87..91] -> viaArrow@1:text@6[120..120] Some(NameOnly(CfgIncomplete))
+E viaArrow@1:text@4[87..91] -> viaArrow@1:text@8[154..158] Some(Exact)
+E viaArrow@1:text@6[124..128] -> viaArrow@1:text@4[83..83] Some(NameOnly(CfgIncomplete))
+E viaArrow@1:text@6[124..128] -> viaArrow@1:text@8[154..158] Some(Exact)
+E viaDecl@10:end@10[195..198] -> viaDecl@10:end.text@15[290..298] Some(Exact)
+E viaDecl@10:existing@10[180..188] -> viaDecl@10:existing@12[224..224] Some(Exact)
+E viaDecl@10:existing@10[180..188] -> viaDecl@10:existing@13[253..261] Some(Exact)
+E viaDecl@10:text@11[213..217] -> viaDecl@10:text@13[242..242] Some(Exact)
+E viaDecl@10:text@11[213..217] -> viaDecl@10:text@15[279..279] Some(Exact)
+E viaDecl@10:text@11[213..217] -> viaDecl@10:text@17[313..317] Some(NameOnly(Killed { kill_line: 13 }))
+E viaDecl@10:text@13[246..250] -> viaDecl@10:text@15[279..279] Some(NameOnly(CfgIncomplete))
+E viaDecl@10:text@13[246..250] -> viaDecl@10:text@17[313..317] Some(Exact)
+E viaDecl@10:text@15[283..287] -> viaDecl@10:text@13[242..242] Some(NameOnly(CfgIncomplete))
+E viaDecl@10:text@15[283..287] -> viaDecl@10:text@17[313..317] Some(Exact)
+E viaExport@19:existing@19[347..355] -> viaExport@19:existing@21[394..394] Some(Exact)
+E viaExport@19:existing@19[347..355] -> viaExport@19:existing@22[423..431] Some(Exact)
+E viaExport@19:text@20[383..387] -> viaExport@19:text@22[412..412] Some(Exact)
+E viaExport@19:text@20[383..387] -> viaExport@19:text@24[451..455] Some(Exact)
+E viaExport@19:text@22[416..420] -> viaExport@19:text@24[451..455] Some(Exact)
+U f@34:existing.text@37[664..677]
+U f@34:existing@36[631..631]
+U f@34:existing@37[664..672]
+U f@34:text@37[651..651]
+U f@34:text@39[696..700]
+U inner@44:existing.text@45[790..803]
+U inner@44:existing@45[790..798]
+U m@27:existing.text@30[543..556]
+U m@27:existing@29[510..510]
+U m@27:existing@30[543..551]
+U m@27:text@30[530..530]
+U m@27:text@32[575..579]
+U outer@42:existing.text@45[790..803]
+U outer@42:inner@47[811..816]
+U outer@42:text@45[779..779]
+U outer@42:text@48[829..833]
+U viaArrow@1:end.text@6[131..139]
+U viaArrow@1:end@6[131..134]
+U viaArrow@1:existing.text@4[94..107]
+U viaArrow@1:existing@3[65..65]
+U viaArrow@1:existing@4[94..102]
+U viaArrow@1:text@4[83..83]
+U viaArrow@1:text@6[120..120]
+U viaArrow@1:text@8[154..158]
+U viaDecl@10:end.text@15[290..298]
+U viaDecl@10:end@15[290..293]
+U viaDecl@10:existing.text@13[253..266]
+U viaDecl@10:existing@12[224..224]
+U viaDecl@10:existing@13[253..261]
+U viaDecl@10:text@13[242..242]
+U viaDecl@10:text@15[279..279]
+U viaDecl@10:text@17[313..317]
+U viaExport@19:existing.text@22[423..436]
+U viaExport@19:existing@21[394..394]
+U viaExport@19:existing@22[423..431]
+U viaExport@19:text@22[412..412]
+U viaExport@19:text@24[451..455]
+S RdFileStats { functions_over_cap: 0, functions_without_cfg: 0, fallback_functions_capped: 0, fallback_edges_capped: 0, dfg_pruned_write_only: 8, dfg_pruned_scope: 0, dfg_pruned_dominated: 0, dfg_pruned_order: 0, over_cap_function_keys: {}, without_cfg_function_keys: {}, fallback_capped_function_counts: {}, recall: RecallStats({}, {}), element_recall: ElementLedger { candidates: 0, max_candidates: 0, functions_capped: 0, candidates_capped: 0, reads_over_fanin: 0, functions_over_edge_cap: 0, edges: 0, functions_over_rd_cap: 0, functions_without_cfg: 0 }, loop_plan: {} }
+# t684.ts
+D f@53:a@53[921..922]
+D f@53:f@53[916..917]
+D inner@31:p@31[498..499]
+D t10@46:v@48[835..836]
+D t10@46:w@49[855..856]
+D t10@46:x@46[810..811]
+D t11@51:f@53[916..917]
+D t11@51:x@51[889..890]
+D t1@1:v@3[37..38]
+D t1@1:x@1[12..13]
+D t2@5:v@7[95..96]
+D t2@5:x@5[68..69]
+D t3@9:v@11[168..169]
+D t3@9:x@9[133..134]
+D t3@9:y@9[141..142]
+D t4@14:v@16[248..249]
+D t4@14:x@14[213..214]
+D t4@14:y@14[221..222]
+D t5@19:x@19[300..301]
+D t6@24:v@26[419..420]
+D t6@24:x@24[384..385]
+D t6@24:y@24[392..393]
+D t7@29:x@29[462..463]
+D t8@34:w@38[666..667]
+D t8@34:x@34[565..566]
+D t8@34:y@34[573..574]
+D t8@34:z@37[635..636]
+D t9@40:u@43[750..751]
+D t9@40:v@42[725..726]
+D t9@40:x@40[698..699]
+E inner@31:p@31[498..499] -> inner@31:p@31[530..531] Some(NameOnly(SameLine))
+E t10@46:x@46[810..811] -> t10@46:x@48[829..829] Some(Exact)
+E t10@46:x@46[810..811] -> t10@46:x@49[849..849] Some(Exact)
+E t11@51:x@51[889..890] -> t11@51:x@53[908..908] Some(Exact)
+E t11@51:x@51[889..890] -> t11@51:x@54[940..940] Some(NameOnly(CfgIncomplete))
+E t1@1:x@1[12..13] -> t1@1:x@3[31..31] Some(Exact)
+E t2@5:x@5[68..69] -> t2@5:x@7[87..87] Some(Exact)
+E t3@9:v@11[168..169] -> t3@9:v@12[196..197] Some(Exact)
+E t3@9:x@9[133..134] -> t3@9:x@11[160..160] Some(Exact)
+E t3@9:y@9[141..142] -> t3@9:y@11[160..160] Some(Exact)
+E t4@14:v@16[248..249] -> t4@14:v@17[283..284] Some(Exact)
+E t4@14:x@14[213..214] -> t4@14:x@16[240..240] Some(Exact)
+E t4@14:y@14[221..222] -> t4@14:y@16[240..240] Some(Exact)
+E t5@19:x@19[300..301] -> t5@19:x@21[319..319] Some(NameOnly(CfgIncomplete))
+E t5@19:x@19[300..301] -> t5@19:x@22[340..340] Some(NameOnly(CfgIncomplete))
+E t6@24:v@26[419..420] -> t6@24:v@27[445..446] Some(Exact)
+E t6@24:x@24[384..385] -> t6@24:x@26[411..411] Some(Exact)
+E t6@24:y@24[392..393] -> t6@24:y@26[411..411] Some(Exact)
+E t7@29:x@29[462..463] -> t7@29:x@31[481..481] Some(NameOnly(CfgIncomplete))
+E t8@34:x@34[565..566] -> t8@34:x@36[592..592] Some(Exact)
+E t8@34:x@34[565..566] -> t8@34:x@37[627..627] Some(Exact)
+E t8@34:x@34[565..566] -> t8@34:x@38[660..660] Some(Exact)
+E t8@34:y@34[573..574] -> t8@34:y@36[612..613] Some(Exact)
+E t9@40:u@43[750..751] -> t9@40:u@44[771..772] Some(Exact)
+E t9@40:v@42[725..726] -> t9@40:v@44[768..769] Some(Exact)
+E t9@40:x@40[698..699] -> t9@40:x@42[717..717] Some(Exact)
+E t9@40:x@40[698..699] -> t9@40:x@43[742..742] Some(Exact)
+E t9@40:x@40[698..699] -> t9@40:x@44[774..775] Some(Exact)
+U inner@31:p@31[530..531]
+U t10@46:log@47[822..825]
+U t10@46:x@48[829..829]
+U t10@46:x@49[849..849]
+U t11@51:log@52[901..904]
+U t11@51:x@53[908..908]
+U t11@51:x@54[940..940]
+U t1@1:log@2[24..27]
+U t1@1:x@3[31..31]
+U t2@5:ident@7[99..104]
+U t2@5:log@6[80..83]
+U t2@5:x@7[87..87]
+U t3@9:log@10[153..156]
+U t3@9:v@12[196..197]
+U t3@9:x@11[160..160]
+U t3@9:y@11[160..160]
+U t4@14:log@15[233..236]
+U t4@14:v@17[283..284]
+U t4@14:x@16[240..240]
+U t4@14:y@16[240..240]
+U t5@19:log@20[312..315]
+U t5@19:x@21[319..319]
+U t5@19:x@22[340..340]
+U t6@24:log@25[404..407]
+U t6@24:v@27[445..446]
+U t6@24:x@26[411..411]
+U t6@24:y@26[411..411]
+U t7@29:inner@32[544..549]
+U t7@29:log@30[474..477]
+U t7@29:x@31[481..481]
+U t8@34:isT@36[598..601]
+U t8@34:log@35[585..588]
+U t8@34:log@36[618..621]
+U t8@34:x@36[592..592]
+U t8@34:x@37[627..627]
+U t8@34:x@38[660..660]
+U t8@34:y@36[612..613]
+U t9@40:log@41[710..713]
+U t9@40:u@44[771..772]
+U t9@40:v@44[768..769]
+U t9@40:x@42[717..717]
+U t9@40:x@43[742..742]
+U t9@40:x@44[774..775]
+S RdFileStats { functions_over_cap: 0, functions_without_cfg: 1, fallback_functions_capped: 0, fallback_edges_capped: 0, dfg_pruned_write_only: 0, dfg_pruned_scope: 0, dfg_pruned_dominated: 0, dfg_pruned_order: 0, over_cap_function_keys: {}, without_cfg_function_keys: {("m", 54)}, fallback_capped_function_counts: {}, recall: RecallStats({}, {}), element_recall: ElementLedger { candidates: 0, max_candidates: 0, functions_capped: 0, candidates_capped: 0, reads_over_fanin: 0, functions_over_edge_cap: 0, edges: 0, functions_over_rd_cap: 0, functions_without_cfg: 0 }, loop_plan: {} }
+# keep.js
+D e4@79:c@79[974..975]
+D e4@79:flag@79[968..972]
+D e4@79:x@80[985..986]
+D e4@79:x@82[1016..1017]
+D e5@86:c@86[1082..1083]
+D e5@86:x@87[1093..1094]
+D e5@86:x@89[1125..1126]
+D e5@86:y@89[1117..1118]
+D e5b@137:c@137[1752..1753]
+D e5b@137:x@138[1763..1764]
+D e5b@137:y@140[1787..1788]
+D ga@92:x@92[1160..1161]
+D ga@92:x@93[1167..1168]
+D ga@92:x@95[1193..1194]
+D ge@103:s@103[1311..1312]
+D ge@103:x@103[1308..1309]
+D ge@103:x@104[1318..1319]
+D ge@103:x@106[1344..1345]
+D gs@97:x@101[1275..1276]
+D gs@97:x@97[1226..1227]
+D gs@97:x@99[1249..1250]
+D gx@108:c@108[1372..1373]
+D gx@108:c@109[1383..1384]
+D gx@108:c@111[1415..1416]
+D gx@108:x@109[1383..1384]
+D gx@108:x@111[1415..1416]
+D lb@119:c@119[1532..1533]
+D lb@119:x@120[1543..1544]
+D mp@131:x.p@132[1697..1700]
+D mp@131:x@131[1690..1691]
+D nt@125:c@125[1612..1613]
+D nt@125:target@126[1623..1629]
+D o10@55:c@55[647..648]
+D o10@55:k@55[650..651]
+D o10@55:x@56[661..662]
+D o11@61:c@61[714..715]
+D o11@61:x@62[725..726]
+D o12@67:c@67[786..787]
+D o12@67:x@68[797..798]
+D o1@1:c@1[12..13]
+D o1@1:x@2[23..24]
+D o1@1:x@4[41..42]
+D o2@7:c@7[74..75]
+D o2@7:x@8[85..86]
+D o3@13:c@13[143..144]
+D o3@13:obj@13[146..149]
+D o3@13:x@14[159..160]
+D o3@13:x@16[185..186]
+D o4@19:c@19[223..224]
+D o4@19:x@20[234..235]
+D o4@19:x@22[257..258]
+D o5@25:c@25[302..303]
+D o5@25:x@26[313..314]
+D o6@31:c@31[370..371]
+D o6@31:c@32[391..392]
+D o6@31:obj@31[373..376]
+D o6@31:obj[]@34[415..421]
+D o6@31:rhs@31[378..381]
+D o6@31:x@32[391..392]
+D o7@37:c@37[457..458]
+D o7@37:x@38[468..469]
+D o7@37:x@40[486..487]
+D o8@43:c@43[520..521]
+D o8@43:x@44[531..532]
+D o9@49:c@49[580..581]
+D o9@49:x@50[591..592]
+D put@76:x@76[897..898]
+D r4@73:c@73[851..852]
+D r4@73:x@74[862..863]
+D r4@73:x@76[897..898]
+D un@114:c@114[1448..1449]
+D un@114:undefined@115[1459..1468]
+E e4@79:c@79[974..975] -> e4@79:c@80[979..979] Some(Exact)
+E e4@79:flag@79[968..972] -> e4@79:flag@82[1007..1011] Some(Exact)
+E e4@79:x@80[985..986] -> e4@79:x@82[1016..1017] Some(NameOnly(SameLine))
+E e5@86:c@86[1082..1083] -> e5@86:c@87[1087..1087] Some(Exact)
+E e5@86:x@87[1093..1094] -> e5@86:x@89[1125..1126] Some(Exact)
+E e5@86:y@89[1117..1118] -> e5@86:y@90[1143..1144] Some(Exact)
+E e5b@137:c@137[1752..1753] -> e5b@137:c@138[1757..1757] Some(Exact)
+E e5b@137:x@138[1763..1764] -> e5b@137:x@140[1794..1795] Some(Exact)
+E e5b@137:y@140[1787..1788] -> e5b@137:y@141[1807..1808] Some(Exact)
+E ga@92:x@92[1160..1161] -> ga@92:x@93[1165..1165] Some(NameOnly(CfgIncomplete))
+E ga@92:x@92[1160..1161] -> ga@92:x@95[1193..1194] Some(NameOnly(Killed { kill_line: 93 }))
+E ga@92:x@93[1167..1168] -> ga@92:x@92[1148..1148] Some(NameOnly(CfgIncomplete))
+E ga@92:x@93[1167..1168] -> ga@92:x@95[1193..1194] Some(NameOnly(CfgIncomplete))
+E ga@92:x@95[1193..1194] -> ga@92:x@92[1148..1148] Some(NameOnly(CfgIncomplete))
+E ga@92:x@95[1193..1194] -> ga@92:x@93[1165..1165] Some(NameOnly(CfgIncomplete))
+E ge@103:s@103[1311..1312] -> ge@103:s@106[1353..1354] Some(NameOnly(CfgIncomplete))
+E ge@103:x@103[1308..1309] -> ge@103:x@104[1316..1316] Some(NameOnly(CfgIncomplete))
+E ge@103:x@103[1308..1309] -> ge@103:x@106[1344..1345] Some(NameOnly(Killed { kill_line: 104 }))
+E ge@103:x@104[1318..1319] -> ge@103:x@103[1296..1296] Some(NameOnly(CfgIncomplete))
+E ge@103:x@104[1318..1319] -> ge@103:x@106[1344..1345] Some(NameOnly(CfgIncomplete))
+E ge@103:x@106[1344..1345] -> ge@103:x@103[1296..1296] Some(NameOnly(CfgIncomplete))
+E ge@103:x@106[1344..1345] -> ge@103:x@104[1316..1316] Some(NameOnly(CfgIncomplete))
+E gs@97:x@101[1275..1276] -> gs@97:x@97[1214..1214] Some(NameOnly(CfgIncomplete))
+E gs@97:x@99[1249..1250] -> gs@97:x@101[1275..1276] Some(Exact)
+E gs@97:x@99[1249..1250] -> gs@97:x@97[1214..1214] Some(NameOnly(CfgIncomplete))
+E gx@108:c@108[1372..1373] -> gx@108:c@109[1377..1377] Some(NameOnly(CfgIncomplete))
+E gx@108:c@109[1383..1384] -> gx@108:c@108[1360..1360] Some(NameOnly(CfgIncomplete))
+E gx@108:c@111[1415..1416] -> gx@108:c@108[1360..1360] Some(NameOnly(CfgIncomplete))
+E gx@108:c@111[1415..1416] -> gx@108:c@109[1377..1377] Some(NameOnly(CfgIncomplete))
+E gx@108:x@109[1383..1384] -> gx@108:x@111[1399..1399] Some(NameOnly(CfgIncomplete))
+E gx@108:x@111[1415..1416] -> gx@108:x@109[1377..1377] Some(NameOnly(CfgIncomplete))
+E lb@119:c@119[1532..1533] -> lb@119:c@120[1537..1537] Some(Exact)
+E mp@131:x.p@132[1697..1700] -> mp@131:x.p@133[1720..1733] Some(Exact)
+E mp@131:x@131[1690..1691] -> mp@131:x@132[1695..1695] Some(Exact)
+E mp@131:x@131[1690..1691] -> mp@131:x@134[1722..1722] Some(Exact)
+E nt@125:c@125[1612..1613] -> nt@125:c@126[1617..1617] Some(Exact)
+E o10@55:c@55[647..648] -> o10@55:c@56[655..655] Some(Exact)
+E o10@55:k@55[650..651] -> o10@55:k@58[677..677] Some(Exact)
+E o10@55:x@56[661..662] -> o10@55:x@58[677..677] Some(Exact)
+E o11@61:c@61[714..715] -> o11@61:c@62[719..719] Some(Exact)
+E o11@61:x@62[725..726] -> o11@61:x@64[755..756] Some(Exact)
+E o12@67:c@67[786..787] -> o12@67:c@68[791..791] Some(Exact)
+E o12@67:x@68[797..798] -> o12@67:x@70[813..813] Some(Exact)
+E o1@1:c@1[12..13] -> o1@1:c@2[17..17] Some(Exact)
+E o1@1:x@2[23..24] -> o1@1:x@4[45..46] Some(Exact)
+E o1@1:x@4[41..42] -> o1@1:x@5[57..58] Some(Exact)
+E o2@7:c@7[74..75] -> o2@7:c@8[79..79] Some(Exact)
+E o2@7:x@8[85..86] -> o2@7:x@10[101..101] Some(NameOnly(SameLine))
+E o2@7:x@8[85..86] -> o2@7:x@11[126..127] Some(NameOnly(Killed { kill_line: 10 }))
+E o3@13:c@13[143..144] -> o3@13:c@14[153..153] Some(Exact)
+E o3@13:obj@13[146..149] -> o3@13:obj@16[191..194] Some(Exact)
+E o3@13:x@14[159..160] -> o3@13:x@16[175..175] Some(NameOnly(SameLine))
+E o3@13:x@14[159..160] -> o3@13:x@17[206..207] Some(NameOnly(Killed { kill_line: 16 }))
+E o3@13:x@16[185..186] -> o3@13:x@17[206..207] Some(Exact)
+E o4@19:c@19[223..224] -> o4@19:c@20[228..228] Some(Exact)
+E o4@19:x@20[234..235] -> o4@19:x@22[250..250] Some(NameOnly(SameLine))
+E o4@19:x@20[234..235] -> o4@19:x@23[285..286] Some(NameOnly(Killed { kill_line: 22 }))
+E o4@19:x@22[257..258] -> o4@19:x@23[285..286] Some(Exact)
+E o5@25:c@25[302..303] -> o5@25:c@26[307..307] Some(Exact)
+E o5@25:x@26[313..314] -> o5@25:x@28[338..339] Some(Exact)
+E o6@31:c@31[370..371] -> o6@31:c@32[385..385] Some(Exact)
+E o6@31:c@32[391..392] -> o6@31:c@31[358..358] Some(NameOnly(CfgIncomplete))
+E o6@31:obj@31[373..376] -> o6@31:obj@34[415..418] Some(Exact)
+E o6@31:rhs@31[378..381] -> o6@31:rhs@34[424..427] Some(Exact)
+E o6@31:x@32[391..392] -> o6@31:x@34[419..420] Some(Exact)
+E o7@37:c@37[457..458] -> o7@37:c@38[462..462] Some(Exact)
+E o7@37:x@38[468..469] -> o7@37:x@40[486..487] Some(Exact)
+E o8@43:c@43[520..521] -> o8@43:c@44[525..525] Some(Exact)
+E o8@43:x@44[531..532] -> o8@43:x@46[547..547] Some(Exact)
+E o9@49:c@49[580..581] -> o9@49:c@50[585..585] Some(Exact)
+E o9@49:x@50[591..592] -> o9@49:x@52[609..610] Some(Exact)
+E r4@73:c@73[851..852] -> r4@73:c@74[856..856] Some(Exact)
+E r4@73:x@74[862..863] -> r4@73:x@76[878..878] Some(NameOnly(CfgIncomplete))
+E un@114:c@114[1448..1449] -> un@114:c@115[1453..1453] Some(Exact)
+U e4@79:c@80[979..979]
+U e4@79:flag@82[1007..1011]
+U e4@79:log@81[994..997]
+U e4@79:use@82[1003..1006]
+U e4@79:x@82[1016..1017]
+U e4@79:x@82[1024..1025]
+U e5@86:c@87[1087..1087]
+U e5@86:g5@89[1121..1123]
+U e5@86:log@88[1102..1105]
+U e5@86:x@89[1125..1126]
+U e5@86:y@90[1143..1144]
+U e5b@137:c@138[1757..1757]
+U e5b@137:g5@140[1791..1793]
+U e5b@137:log@139[1772..1775]
+U e5b@137:x@140[1794..1795]
+U e5b@137:y@141[1807..1808]
+U ga@92:arguments@95[1197..1206]
+U ga@92:log@94[1176..1179]
+U ga@92:x@92[1148..1148]
+U ga@92:x@93[1165..1165]
+U ga@92:x@95[1193..1194]
+U ge@103:eval@106[1348..1352]
+U ge@103:log@105[1327..1330]
+U ge@103:s@106[1353..1354]
+U ge@103:x@103[1296..1296]
+U ge@103:x@104[1316..1316]
+U ge@103:x@106[1344..1345]
+U get@76:x@76[930..931]
+U gs@97:arguments@101[1279..1288]
+U gs@97:log@100[1258..1261]
+U gs@97:x@101[1275..1276]
+U gs@97:x@97[1214..1214]
+U gx@108:c@108[1360..1360]
+U gx@108:c@109[1377..1377]
+U gx@108:log@110[1392..1395]
+U gx@108:sink@111[1401..1405]
+U gx@108:x@109[1377..1377]
+U gx@108:x@111[1399..1399]
+U lb@119:c@120[1537..1537]
+U lb@119:log@121[1552..1555]
+U mp@131:x.p@133[1720..1733]
+U mp@131:x@132[1695..1695]
+U mp@131:x@133[1717..1718]
+U mp@131:x@134[1722..1722]
+U nt@125:c@126[1617..1617]
+U nt@125:log@127[1637..1640]
+U nt@125:sink@128[1646..1650]
+U o10@55:c@56[655..655]
+U o10@55:k@58[677..677]
+U o10@55:log@57[670..673]
+U o10@55:x@58[677..677]
+U o11@61:c@62[719..719]
+U o11@61:log@63[734..737]
+U o11@61:sink@64[743..747]
+U o11@61:x@64[755..756]
+U o12@67:c@68[791..791]
+U o12@67:log@69[806..809]
+U o12@67:x@70[813..813]
+U o1@1:c@2[17..17]
+U o1@1:log@3[32..35]
+U o1@1:x@4[45..46]
+U o1@1:x@5[57..58]
+U o2@7:c@8[79..79]
+U o2@7:log@9[94..97]
+U o2@7:x@10[101..101]
+U o2@7:x@11[126..127]
+U o3@13:c@14[153..153]
+U o3@13:log@15[168..171]
+U o3@13:obj@16[191..194]
+U o3@13:x@16[175..175]
+U o3@13:x@17[206..207]
+U o4@19:c@20[228..228]
+U o4@19:log@21[243..246]
+U o4@19:log@22[267..270]
+U o4@19:x@22[250..250]
+U o4@19:x@23[285..286]
+U o5@25:c@26[307..307]
+U o5@25:log@27[322..325]
+U o5@25:sink@28[331..335]
+U o5@25:x@28[338..339]
+U o6@31:c@31[358..358]
+U o6@31:c@32[385..385]
+U o6@31:log@33[400..403]
+U o6@31:obj@34[415..418]
+U o6@31:rhs@34[424..427]
+U o6@31:sink@34[409..413]
+U o6@31:x@34[419..420]
+U o7@37:c@38[462..462]
+U o7@37:log@39[477..480]
+U o7@37:x@40[486..487]
+U o8@43:c@44[525..525]
+U o8@43:log@45[540..543]
+U o8@43:x@46[547..547]
+U o9@49:c@50[585..585]
+U o9@49:log@51[600..603]
+U o9@49:x@52[609..610]
+U o9@49:x@52[615..616]
+U r4@73:c@74[856..856]
+U r4@73:get@76[935..938]
+U r4@73:log@75[871..874]
+U r4@73:x@76[878..878]
+U un@114:c@115[1453..1453]
+U un@114:log@116[1476..1479]
+U un@114:undefined@117[1494..1503]
+S RdFileStats { functions_over_cap: 0, functions_without_cfg: 0, fallback_functions_capped: 0, fallback_edges_capped: 0, dfg_pruned_write_only: 9, dfg_pruned_scope: 0, dfg_pruned_dominated: 2, dfg_pruned_order: 0, over_cap_function_keys: {}, without_cfg_function_keys: {}, fallback_capped_function_counts: {}, recall: RecallStats({}, {}), element_recall: ElementLedger { candidates: 0, max_candidates: 0, functions_capped: 0, candidates_capped: 0, reads_over_fanin: 0, functions_over_edge_cap: 0, edges: 0, functions_over_rd_cap: 0, functions_without_cfg: 0 }, loop_plan: {"overlap.placement": 2, "overlap.unresolved": 2, "owners_refused": 2, "refused.unresolved.head_collapse": 2, "trees": 2} }
+# roles.ts
+D c1@1:X@2[35..36]
+D c1@1:c@1[19..20]
+D c2@7:X@8[123..124]
+D c2@7:c@7[107..108]
+D c3@13:X@14[211..212]
+D c3@13:c@13[195..196]
+D c4@19:X@20[301..302]
+D c4@19:c@19[285..286]
+D c5@25:X@26[402..403]
+D c5@25:c@25[386..387]
+D c6@31:c@31[467..468]
+D c6@31:x@32[483..484]
+D c7@37:X@38[567..568]
+D c7@37:c@37[551..552]
+D im@55:c@55[854..855]
+D im@55:meta@56[870..874]
+D lm@43:X@44[663..664]
+D lm@43:c@43[647..648]
+D lm@43:dec@43[637..640]
+D lp@66:X@67[1105..1106]
+D lp@66:c@66[1089..1090]
+D lp@66:dec@66[1079..1082]
+D lq@72:X@73[1244..1245]
+D lq@72:c@72[1228..1229]
+D lq@72:dec@72[1218..1221]
+D lr@78:X@79[1388..1389]
+D lr@78:c@78[1372..1373]
+D lu@49:X@50[769..770]
+D lu@49:c@49[753..754]
+E c1@1:X@2[35..36] -> c1@1:X@4[51..51] Some(NameOnly(CfgIncomplete))
+E c1@1:c@1[19..20] -> c1@1:c@2[29..29] Some(Exact)
+E c2@7:X@8[123..124] -> c2@7:X@10[139..139] Some(NameOnly(CfgIncomplete))
+E c2@7:c@7[107..108] -> c2@7:c@8[117..117] Some(Exact)
+E c3@13:X@14[211..212] -> c3@13:X@16[227..227] Some(NameOnly(CfgIncomplete))
+E c3@13:c@13[195..196] -> c3@13:c@14[205..205] Some(Exact)
+E c4@19:X@20[301..302] -> c4@19:X@22[346..347] Some(NameOnly(CfgIncomplete))
+E c4@19:c@19[285..286] -> c4@19:c@20[295..295] Some(Exact)
+E c5@25:X@26[402..403] -> c5@25:X@28[418..418] Some(NameOnly(CfgIncomplete))
+E c5@25:c@25[386..387] -> c5@25:c@26[396..396] Some(Exact)
+E c6@31:c@31[467..468] -> c6@31:c@32[477..477] Some(Exact)
+E c6@31:x@32[483..484] -> c6@31:x@34[499..499] Some(NameOnly(CfgIncomplete))
+E c7@37:c@37[551..552] -> c7@37:c@38[561..561] Some(Exact)
+E im@55:c@55[854..855] -> im@55:c@56[864..864] Some(Exact)
+E lm@43:X@44[663..664] -> lm@43:X@46[679..679] Some(NameOnly(CfgIncomplete))
+E lm@43:X@44[663..664] -> lm@43:X@47[725..726] Some(Exact)
+E lm@43:c@43[647..648] -> lm@43:c@44[657..657] Some(Exact)
+E lm@43:dec@43[637..640] -> lm@43:dec@46[679..679] Some(NameOnly(CfgIncomplete))
+E lp@66:X@67[1105..1106] -> lp@66:X@69[1121..1121] Some(NameOnly(CfgIncomplete))
+E lp@66:X@67[1105..1106] -> lp@66:X@70[1190..1191] Some(Exact)
+E lp@66:c@66[1089..1090] -> lp@66:c@67[1099..1099] Some(Exact)
+E lp@66:dec@66[1079..1082] -> lp@66:dec@69[1121..1121] Some(NameOnly(CfgIncomplete))
+E lq@72:X@73[1244..1245] -> lq@72:X@75[1260..1260] Some(NameOnly(CfgIncomplete))
+E lq@72:X@73[1244..1245] -> lq@72:X@76[1344..1345] Some(Exact)
+E lq@72:c@72[1228..1229] -> lq@72:c@73[1238..1238] Some(Exact)
+E lq@72:dec@72[1218..1221] -> lq@72:dec@75[1260..1260] Some(NameOnly(CfgIncomplete))
+E lr@78:X@79[1388..1389] -> lr@78:X@81[1404..1404] Some(NameOnly(CfgIncomplete))
+E lr@78:X@79[1388..1389] -> lr@78:X@82[1483..1484] Some(Exact)
+E lr@78:c@78[1372..1373] -> lr@78:c@79[1382..1382] Some(Exact)
+E lu@49:X@50[769..770] -> lu@49:X@52[785..785] Some(NameOnly(CfgIncomplete))
+E lu@49:X@50[769..770] -> lu@49:X@53[826..827] Some(Exact)
+E lu@49:c@49[753..754] -> lu@49:c@50[763..763] Some(Exact)
+U c1@1:C@5[83..84]
+U c1@1:X@4[51..51]
+U c1@1:c@2[29..29]
+U c1@1:log@3[44..47]
+U c2@7:C@11[171..172]
+U c2@7:X@10[139..139]
+U c2@7:c@8[117..117]
+U c2@7:log@9[132..135]
+U c3@13:C@17[261..262]
+U c3@13:X@16[227..227]
+U c3@13:c@14[205..205]
+U c3@13:log@15[220..223]
+U c4@19:C@23[362..363]
+U c4@19:X@22[346..347]
+U c4@19:c@20[295..295]
+U c4@19:log@21[310..313]
+U c5@25:C@29[443..444]
+U c5@25:X@28[418..418]
+U c5@25:c@26[396..396]
+U c5@25:log@27[411..414]
+U c6@31:E@35[527..528]
+U c6@31:c@32[477..477]
+U c6@31:log@33[492..495]
+U c6@31:x@34[499..499]
+U c7@37:C@41[613..614]
+U c7@37:c@38[561..561]
+U c7@37:log@39[576..579]
+U im@55:c@56[864..864]
+U im@55:log@57[882..885]
+U im@55:sink@58[891..895]
+U lm@43:X@46[679..679]
+U lm@43:X@47[725..726]
+U lm@43:Y@47[728..729]
+U lm@43:c@44[657..657]
+U lm@43:dec@46[679..679]
+U lm@43:log@45[672..675]
+U lp@66:W@70[1193..1194]
+U lp@66:X@69[1121..1121]
+U lp@66:X@70[1190..1191]
+U lp@66:c@67[1099..1099]
+U lp@66:dec@69[1121..1121]
+U lp@66:log@68[1114..1117]
+U lq@72:V@76[1347..1348]
+U lq@72:X@75[1260..1260]
+U lq@72:X@76[1344..1345]
+U lq@72:c@73[1238..1238]
+U lq@72:dec@75[1260..1260]
+U lq@72:log@74[1253..1256]
+U lr@78:U@82[1486..1487]
+U lr@78:X@81[1404..1404]
+U lr@78:X@82[1483..1484]
+U lr@78:c@79[1382..1382]
+U lr@78:log@80[1397..1400]
+U lu@49:X@52[785..785]
+U lu@49:X@53[826..827]
+U lu@49:Z@53[829..830]
+U lu@49:c@50[763..763]
+U lu@49:log@51[778..781]
+U x@22:X@22[346..347]
+S RdFileStats { functions_over_cap: 0, functions_without_cfg: 7, fallback_functions_capped: 0, fallback_edges_capped: 0, dfg_pruned_write_only: 0, dfg_pruned_scope: 0, dfg_pruned_dominated: 0, dfg_pruned_order: 0, over_cap_function_keys: {}, without_cfg_function_keys: {("X", 40), ("[X]", 10), ("m", 46), ("m", 52), ("m", 69), ("m", 75), ("m", 81)}, fallback_capped_function_counts: {}, recall: RecallStats({}, {}), element_recall: ElementLedger { candidates: 0, max_candidates: 0, functions_capped: 0, candidates_capped: 0, reads_over_fanin: 0, functions_over_edge_cap: 0, edges: 0, functions_over_rd_cap: 0, functions_without_cfg: 0 }, loop_plan: {} }
+# jsx.tsx
+D j1@1:X@2[35..36]
+D j1@1:c@1[19..20]
+D j2@7:X@8[121..122]
+D j2@7:c@7[105..106]
+D j3@13:React@13[193..198]
+D j3@13:React@14[217..222]
+D j3@13:React@16[247..252]
+D j3@13:c@13[205..206]
+E j1@1:X@2[35..36] -> j1@1:X@4[59..60] Some(Exact)
+E j1@1:c@1[19..20] -> j1@1:c@2[29..29] Some(Exact)
+E j2@7:c@7[105..106] -> j2@7:c@8[115..115] Some(Exact)
+E j3@13:React@14[217..222] -> j3@13:React@13[174..174] Some(NameOnly(CfgIncomplete))
+E j3@13:React@14[217..222] -> j3@13:React@16[247..252] Some(Exact)
+E j3@13:React@16[247..252] -> j3@13:React@13[174..174] Some(NameOnly(CfgIncomplete))
+E j3@13:c@13[205..206] -> j3@13:c@14[225..226] Some(Exact)
+U j1@1:X@4[59..60]
+U j1@1:X@4[61..62]
+U j1@1:X@4[64..65]
+U j1@1:c@2[29..29]
+U j1@1:log@3[44..47]
+U j1@1:sink@4[53..57]
+U j2@7:X@10[149..150]
+U j2@7:c@8[115..115]
+U j2@7:div@10[145..148]
+U j2@7:log@9[130..133]
+U j2@7:sink@10[139..143]
+U j3@13:React@13[174..174]
+U j3@13:React@16[247..252]
+U j3@13:React@16[260..265]
+U j3@13:c@14[225..226]
+U j3@13:div@16[256..259]
+U j3@13:log@15[230..233]
+S RdFileStats { functions_over_cap: 0, functions_without_cfg: 0, fallback_functions_capped: 0, fallback_edges_capped: 0, dfg_pruned_write_only: 2, dfg_pruned_scope: 0, dfg_pruned_dominated: 1, dfg_pruned_order: 0, over_cap_function_keys: {}, without_cfg_function_keys: {}, fallback_capped_function_counts: {}, recall: RecallStats({}, {}), element_recall: ElementLedger { candidates: 0, max_candidates: 0, functions_capped: 0, candidates_capped: 0, reads_over_fanin: 0, functions_over_edge_cap: 0, edges: 0, functions_over_rd_cap: 0, functions_without_cfg: 0 }, loop_plan: {} }
+# extra.tsx
+D j4@1:React@2[35..40]
+D j4@1:React@4[57..62]
+D j4@1:c@1[19..20]
+D j5@7:Q@10[155..156]
+D j5@7:Q@8[137..138]
+D j5@7:c@7[121..122]
+E j4@1:React@2[35..40] -> j4@1:React@4[70..75] Some(Exact)
+E j4@1:React@4[57..62] -> j4@1:React@5[93..98] Some(Exact)
+E j4@1:c@1[19..20] -> j4@1:c@2[29..29] Some(Exact)
+E j5@7:Q@10[155..156] -> j5@7:Q@11[183..184] Some(Exact)
+E j5@7:Q@8[137..138] -> j5@7:Q@10[164..165] Some(Exact)
+E j5@7:c@7[121..122] -> j5@7:c@8[131..131] Some(Exact)
+U j4@1:React@4[70..75]
+U j4@1:React@5[93..98]
+U j4@1:c@2[29..29]
+U j4@1:div@4[66..69]
+U j4@1:log@3[48..51]
+U j5@7:Q@10[164..165]
+U j5@7:Q@11[183..184]
+U j5@7:c@8[131..131]
+U j5@7:div@10[160..163]
+U j5@7:log@9[146..149]
+S RdFileStats { functions_over_cap: 0, functions_without_cfg: 0, fallback_functions_capped: 0, fallback_edges_capped: 0, dfg_pruned_write_only: 2, dfg_pruned_scope: 0, dfg_pruned_dominated: 2, dfg_pruned_order: 0, over_cap_function_keys: {}, without_cfg_function_keys: {}, fallback_capped_function_counts: {}, recall: RecallStats({}, {}), element_recall: ElementLedger { candidates: 0, max_candidates: 0, functions_capped: 0, candidates_capped: 0, reads_over_fanin: 0, functions_over_edge_cap: 0, edges: 0, functions_over_rd_cap: 0, functions_without_cfg: 0 }, loop_plan: {} }
+# pragma.js
+D j6@2:c@2[33..34]
+D j6@2:h@3[44..45]
+D j6@2:h@5[62..63]
+D j7@8:c@8[114..115]
+D j7@8:k@11[143..144]
+D j7@8:k@9[125..126]
+E j6@2:c@2[33..34] -> j6@2:c@3[38..38] Some(Exact)
+E j6@2:h@3[44..45] -> j6@2:h@5[71..72] Some(Exact)
+E j6@2:h@5[62..63] -> j6@2:h@6[90..91] Some(Exact)
+E j7@8:c@8[114..115] -> j7@8:c@9[119..119] Some(Exact)
+E j7@8:k@11[143..144] -> j7@8:k@12[171..172] Some(Exact)
+E j7@8:k@9[125..126] -> j7@8:k@11[152..153] Some(Exact)
+U j6@2:c@3[38..38]
+U j6@2:div@5[67..70]
+U j6@2:h@5[71..72]
+U j6@2:h@6[90..91]
+U j6@2:log@4[53..56]
+U j7@8:c@9[119..119]
+U j7@8:div@11[148..151]
+U j7@8:k@11[152..153]
+U j7@8:k@12[171..172]
+U j7@8:log@10[134..137]
+S RdFileStats { functions_over_cap: 0, functions_without_cfg: 0, fallback_functions_capped: 0, fallback_edges_capped: 0, dfg_pruned_write_only: 2, dfg_pruned_scope: 0, dfg_pruned_dominated: 2, dfg_pruned_order: 0, over_cap_function_keys: {}, without_cfg_function_keys: {}, fallback_capped_function_counts: {}, recall: RecallStats({}, {}), element_recall: ElementLedger { candidates: 0, max_candidates: 0, functions_capped: 0, candidates_capped: 0, reads_over_fanin: 0, functions_over_edge_cap: 0, edges: 0, functions_over_rd_cap: 0, functions_without_cfg: 0 }, loop_plan: {} }
+# guards.js
+D d1@20:c@20[242..243]
+D d1@20:o@20[245..246]
+D d1@20:text@21[256..260]
+D d1@20:text@23[281..285]
+D ga1@1:x@1[13..14]
+D ga1@1:x@2[20..21]
+D ga1@1:x@4[38..39]
+D ge1@14:s@14[176..177]
+D ge1@14:x@14[173..174]
+D ge1@14:x@15[183..184]
+D ge1@14:x@17[201..202]
+D gs1@7:x@11[126..127]
+D gs1@7:x@7[85..86]
+D gs1@7:x@9[108..109]
+D nested1@26:c@26[330..331]
+D nested1@26:o@26[333..334]
+D nested1@26:text@27[344..348]
+D nested1@26:text@29[365..369]
+E d1@20:c@20[242..243] -> d1@20:c@21[250..250] Some(Exact)
+E d1@20:o@20[245..246] -> d1@20:o.text@23[288..294] Some(Exact)
+E d1@20:text@21[256..260] -> d1@20:text@23[275..275] Some(Exact)
+E d1@20:text@23[281..285] -> d1@20:text@24[305..309] Some(Exact)
+E ga1@1:x@1[13..14] -> ga1@1:x@2[18..18] Some(NameOnly(CfgIncomplete))
+E ga1@1:x@1[13..14] -> ga1@1:x@4[36..36] Some(NameOnly(Killed { kill_line: 2 }))
+E ga1@1:x@2[20..21] -> ga1@1:x@1[0..0] Some(NameOnly(CfgIncomplete))
+E ga1@1:x@2[20..21] -> ga1@1:x@4[36..36] Some(NameOnly(CfgIncomplete))
+E ga1@1:x@4[38..39] -> ga1@1:x@1[0..0] Some(NameOnly(CfgIncomplete))
+E ga1@1:x@4[38..39] -> ga1@1:x@2[18..18] Some(NameOnly(CfgIncomplete))
+E ge1@14:s@14[176..177] -> ge1@14:s@17[210..211] Some(NameOnly(CfgIncomplete))
+E ge1@14:x@14[173..174] -> ge1@14:x@15[181..181] Some(NameOnly(CfgIncomplete))
+E ge1@14:x@14[173..174] -> ge1@14:x@17[199..199] Some(NameOnly(Killed { kill_line: 15 }))
+E ge1@14:x@15[183..184] -> ge1@14:x@14[160..160] Some(NameOnly(CfgIncomplete))
+E ge1@14:x@15[183..184] -> ge1@14:x@17[199..199] Some(NameOnly(CfgIncomplete))
+E ge1@14:x@17[201..202] -> ge1@14:x@14[160..160] Some(NameOnly(CfgIncomplete))
+E ge1@14:x@17[201..202] -> ge1@14:x@15[181..181] Some(NameOnly(CfgIncomplete))
+E gs1@7:x@11[126..127] -> gs1@7:x@7[72..72] Some(NameOnly(CfgIncomplete))
+E gs1@7:x@9[108..109] -> gs1@7:x@11[124..124] Some(Exact)
+E gs1@7:x@9[108..109] -> gs1@7:x@7[72..72] Some(NameOnly(CfgIncomplete))
+E nested1@26:c@26[330..331] -> nested1@26:c@27[338..338] Some(Exact)
+E nested1@26:o@26[333..334] -> nested1@26:o.text@29[372..378] Some(Exact)
+E nested1@26:text@27[344..348] -> nested1@26:text@29[363..363] Some(NameOnly(CfgIncomplete))
+U d1@20:c@21[250..250]
+U d1@20:log@22[268..271]
+U d1@20:o.text@23[288..294]
+U d1@20:text@23[275..275]
+U d1@20:text@24[305..309]
+U ga1@1:arguments[]@4[42..56]
+U ga1@1:log@3[29..32]
+U ga1@1:x@1[0..0]
+U ga1@1:x@2[18..18]
+U ga1@1:x@4[36..36]
+U ge1@14:eval(s).x@17[205..214]
+U ge1@14:eval@17[205..209]
+U ge1@14:log@16[192..195]
+U ge1@14:s@17[210..211]
+U ge1@14:x@14[160..160]
+U ge1@14:x@15[181..181]
+U ge1@14:x@17[199..199]
+U gs1@7:arguments[]@11[130..144]
+U gs1@7:log@10[117..120]
+U gs1@7:x@11[124..124]
+U gs1@7:x@7[72..72]
+U nested1@26:c@27[338..338]
+U nested1@26:log@28[356..359]
+U nested1@26:o.text@29[372..378]
+U nested1@26:o@29[372..373]
+U nested1@26:run@29[380..383]
+U nested1@26:text@29[363..363]
+S RdFileStats { functions_over_cap: 0, functions_without_cfg: 0, fallback_functions_capped: 0, fallback_edges_capped: 0, dfg_pruned_write_only: 4, dfg_pruned_scope: 0, dfg_pruned_dominated: 2, dfg_pruned_order: 0, over_cap_function_keys: {}, without_cfg_function_keys: {}, fallback_capped_function_counts: {}, recall: RecallStats({}, {}), element_recall: ElementLedger { candidates: 0, max_candidates: 0, functions_capped: 0, candidates_capped: 0, reads_over_fanin: 0, functions_over_edge_cap: 0, edges: 0, functions_over_rd_cap: 0, functions_without_cfg: 0 }, loop_plan: {} }

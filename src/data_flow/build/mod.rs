@@ -110,6 +110,8 @@ mod js_prune;
 #[cfg(test)]
 mod js_prune_tests;
 #[cfg(test)]
+mod js_roles_tests;
+#[cfg(test)]
 mod legacy_producer;
 mod lexical_prune;
 #[cfg(test)]
