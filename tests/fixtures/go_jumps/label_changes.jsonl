@@ -52,3 +52,5 @@
 {"file": "jumps.go", "function": "breakType", "path": "v", "d": 55, "u": 56, "old": {"NameOnly": "CfgIncomplete"}, "new": "Exact"}
 {"file": "jumps.go", "function": "breakType", "path": "x", "d": 58, "u": 62, "old": {"NameOnly": "CfgIncomplete"}, "new": "Exact"}
 {"file": "00_write_only_lines.go", "function": "f", "path": "x", "d": 7, "u": 11, "old": {"NameOnly": {"Killed": {"kill_line": 10}}}, "new": "Exact"}
+{"file": "09_closure_writer_before.go", "function": "f", "path": "x", "d": 6, "u": 10, "old": {"NameOnly": {"Killed": {"kill_line": 8}}}, "new": {"NameOnly": "CfgIncomplete"}}
+{"file": "09_closure_writer_before.go", "function": "f", "path": "x", "d": 8, "u": 10, "old": "Exact", "new": {"NameOnly": "CfgIncomplete"}}
