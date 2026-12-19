@@ -13,6 +13,9 @@ use petgraph::graph::NodeIndex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
+/// (owner, line): the walkers' same-line scope.
+type LineKey<'g> = ((&'g str, usize), usize);
+
 /// One Variable node of the file.
 struct Var<'g> {
     idx: NodeIndex,
@@ -97,7 +100,7 @@ fn vars<'g>(cpg: &'g CodePropertyGraph, file: &str) -> (Vec<Var<'g>>, Vec<Var<'g
 /// Same-line (use, def) pairs per (owner, line): exactly the walkers' hop universe.
 pub(super) fn count_line_pairs(cpg: &CodePropertyGraph, file: &str) -> u64 {
     let (uses, defs) = vars(cpg, file);
-    let mut by: BTreeMap<((&str, usize), usize), (u64, u64)> = BTreeMap::new();
+    let mut by: BTreeMap<LineKey<'_>, (u64, u64)> = BTreeMap::new();
     for u in &uses {
         by.entry((u.owner, u.line)).or_default().0 += 1;
     }
@@ -426,8 +429,7 @@ impl<'a> FileJoin<'a> {
     }
 
     fn classify_pairs(&mut self, ctx: &Ctx<'_, '_>) {
-        let mut by_line: BTreeMap<((&str, usize), usize), (Vec<usize>, Vec<usize>)> =
-            BTreeMap::new();
+        let mut by_line: BTreeMap<LineKey<'_>, (Vec<usize>, Vec<usize>)> = BTreeMap::new();
         for (i, u) in ctx.uses.iter().enumerate() {
             by_line.entry((u.owner, u.line)).or_default().0.push(i);
         }

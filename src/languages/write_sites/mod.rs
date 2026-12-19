@@ -283,9 +283,11 @@ pub(crate) struct Table {
     pub kinds: &'static [(&'static str, KindClass)],
     /// Leaf kinds a Use or Def can sit on.
     pub name_leaves: &'static [&'static str],
-    /// Kinds with left+right / name+value / alias that write nothing.
+    /// Kinds with left+right / name+value / alias that write nothing (read by the census).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub non_write_pairs: &'static [&'static str],
-    /// Every (kind, field) the table reads.
+    /// Every (kind, field) the table reads (checked by the census).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fields: &'static [(&'static str, &'static [&'static str])],
     /// Called on every node, pre-order.
     pub site: for<'t> fn(Node<'t>, &[u8]) -> Option<SiteShape<'t>>,

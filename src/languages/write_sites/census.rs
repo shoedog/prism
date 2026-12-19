@@ -424,9 +424,4 @@ impl Fixture {
             .group
             .is_none()
     }
-
-    pub(crate) fn site_unknown(&self, name: &str, line: usize) -> Option<&'static str> {
-        let (s, _) = self.target(name, line);
-        self.feeds.sites[s as usize].unknown
-    }
 }
