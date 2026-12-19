@@ -49,6 +49,7 @@ use crate::ast::ParsedFile;
 use std::collections::BTreeSet;
 use tree_sitter::Node;
 
+mod const_true;
 mod facts;
 mod for_init;
 mod placement;
@@ -161,6 +162,8 @@ struct Loop<'tree> {
     exit: Next,
     /// The first statement of the body (a `do` condition enters it).
     entry: Next,
+    /// The test is certified constant-true (`const_true`, #797): the header (a `do`'s condition) never exits.
+    forever: bool,
 }
 
 /// Why main's policy leaves a loop tree unrewired (the fallbacks that predate the plan's checks).
@@ -295,7 +298,9 @@ fn build_inner<'p>(owner: Node<'p>, parsed: &'p ParsedFile, edges: &mut EdgeSink
                     emit(c.line, *to, edges, why);
                 }
             }
-            if let Next::Line(to) = l.exit {
+            // A certified constant-true test never exits through the header (#797): only a jump leaves the loop.
+            if let (false, Next::Line(to)) = (l.forever, &l.exit) {
+                let to = *to;
                 let why = Emit::new(Producer::JsLoops, Role::LoopExit, l.node)
                     .from(l.node)
                     .depends_on(l.node)
@@ -474,6 +479,7 @@ impl<'a, 'tree> Cx<'a, 'tree> {
             completions,
             exit,
             entry,
+            forever: const_true::is_constant_true(&self.parsed.source, node),
         })
     }
 
@@ -626,13 +632,19 @@ impl<'a, 'tree> Cx<'a, 'tree> {
                     }
                 }
             }
+            // A loop whose test is certified constant-true completes only by a jump, never through its
+            // header or condition (#797); the jump's own edge reaches what follows it.
             "while_statement" | "for_statement" | "for_in_statement" => {
-                out.push(Comp::at(node));
+                if !const_true::is_constant_true(&self.parsed.source, node) {
+                    out.push(Comp::at(node));
+                }
                 true
             }
             "do_statement" => match self.parsed.do_geometry_line(&node) {
                 Some(cond) => {
-                    out.push(Comp { line: cond, node });
+                    if !const_true::is_constant_true(&self.parsed.source, node) {
+                        out.push(Comp { line: cond, node });
+                    }
                     true
                 }
                 None => false,
@@ -755,6 +767,9 @@ impl<'a, 'tree> Cx<'a, 'tree> {
 #[path = "js_loops_tests.rs"]
 mod tests;
 
+#[cfg(test)]
+#[path = "js_loops/const_true_tests.rs"]
+mod const_true_tests;
 #[cfg(test)]
 #[path = "js_loops/for_init_tests.rs"]
 mod for_init_tests;
