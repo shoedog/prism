@@ -1,0 +1,618 @@
+//! S3 (lane 6 port, Refs #845, #1079): `provenance` reports `user_input`/`concern` on a changed
+//! line for a certified request read of a FastAPI handler, behind a two-stage whole-repository
+//! load. Fixtures are inline. Row names follow the slice design (T1-T13); `O` is the opt-out arm
+//! (`PRISM_REQUEST_READS=off`), whose output is the output of the build before the slice, frozen
+//! below from that build.
+//!
+//! Fixture `A` is `app.py`: line 3 the registration, line 4 the signature, line 5 `use(q)`, line 6
+//! `return item_id`; the diff is lines 5 and 6.
+use prism::slice::{SliceConfig, SlicingAlgorithm};
+use prism_review::api::{
+    build_context, load_review_inputs, request_read_facts, run_algorithm, AlgorithmParams,
+    ReviewOptions,
+};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+use std::process::Output;
+use tempfile::TempDir;
+
+const A: &str = "from fastapi import APIRouter\nr = APIRouter()\n@r.get(\"/{item_id}\")\ndef f(item_id: int, q: str):\n    use(q)\n    return item_id\n";
+const HIGH: &str = "user_input origin: HIGH — requires validation/sanitization";
+
+fn h(name: &str, channel: &str, handler: &str) -> String {
+    format!("variable '{name}' has {HIGH} (FastAPI {channel} parameter of handler '{handler}')")
+}
+
+fn repo(files: &[(&str, &str)]) -> TempDir {
+    let dir = TempDir::new().unwrap();
+    for (path, source) in files {
+        let full = dir.path().join(path);
+        fs::create_dir_all(full.parent().unwrap()).unwrap();
+        fs::write(full, source).unwrap();
+    }
+    dir
+}
+
+fn diff_text(diff: &[(&str, &[usize])]) -> String {
+    let files: Vec<Value> = diff
+        .iter()
+        .map(|(path, lines)| json!({"file_path": path, "modify_type": "Modified", "diff_lines": lines}))
+        .collect();
+    json!({ "files": files }).to_string()
+}
+
+/// One invocation; `format` is `targets` for the targets subcommand.
+fn go(
+    dir: &Path,
+    diff: &[(&str, &[usize])],
+    format: &str,
+    extra: &[&str],
+    env: &[(&str, &str)],
+) -> Output {
+    let spool = TempDir::new().unwrap();
+    let diff_path = spool.path().join("diff.json");
+    fs::write(&diff_path, diff_text(diff)).unwrap();
+    let mut command = crate::prism_std();
+    command
+        .env_remove("PRISM_REQUEST_READS")
+        .env_remove("PRISM_REQUEST_READS_TRACE");
+    if format == "targets" {
+        command.arg("targets");
+    }
+    command
+        .args(["--repo", dir.to_str().unwrap()])
+        .args(["--diff", diff_path.to_str().unwrap()])
+        .args(["--algorithm", "provenance"]);
+    if format != "targets" {
+        command.args(["--format", format]);
+    }
+    command.args(extra);
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    command.output().unwrap()
+}
+
+const FORMATS: [&str; 4] = ["json", "review", "sarif", "targets"];
+const OFF: [(&str, &str); 1] = [("PRISM_REQUEST_READS", "off")];
+const TRACE: [(&str, &str); 1] = [("PRISM_REQUEST_READS_TRACE", "1")];
+
+fn doc(output: &Output) -> Value {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|error| panic!("{error}: {}", String::from_utf8_lossy(&output.stdout)))
+}
+
+/// The `request-reads:` trace line of a run as key/value pairs.
+fn trace(output: &Output) -> BTreeMap<String, String> {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let line = stderr
+        .lines()
+        .find(|line| line.starts_with("request-reads: "))
+        .unwrap_or_else(|| panic!("no trace line in {stderr}"));
+    (line["request-reads: ".len()..].split(' '))
+        .map(|pair| {
+            let (key, value) = pair.split_once('=').unwrap();
+            (key.to_owned(), value.to_owned())
+        })
+        .collect()
+}
+
+fn fact_lines(output: &Output) -> Vec<String> {
+    (String::from_utf8_lossy(&output.stderr).lines())
+        .filter(|line| line.starts_with("request-reads-fact\t"))
+        .map(str::to_owned)
+        .collect()
+}
+
+fn findings(output: &Output) -> Vec<Value> {
+    doc(output)["findings"].as_array().unwrap().clone()
+}
+
+fn finding(line: usize, severity: &str, description: &str, related: &[usize]) -> Value {
+    json!({
+        "algorithm": "provenance", "file": "app.py", "line": line, "severity": severity,
+        "description": description, "related_lines": related, "category": "untrusted_origin",
+    })
+}
+
+/// The opt-out findings of `A` with diff lines 5 and 6, frozen from the build before the slice: the
+/// one-character `q` has none, `item_id` is a function parameter by the signature heuristic.
+fn o_findings() -> Vec<Value> {
+    vec![finding(
+        6,
+        "info",
+        "variable 'item_id' has function_param origin: MEDIUM — depends on caller",
+        &[3],
+    )]
+}
+
+fn h5_h6() -> Vec<Value> {
+    vec![
+        finding(5, "concern", &h("q", "query", "f"), &[3, 4]),
+        finding(6, "concern", &h("item_id", "path", "f"), &[3, 4]),
+    ]
+}
+
+const D: &[(&str, &[usize])] = &[("app.py", &[5, 6])];
+
+/// The default arm equals the opt-out arm byte for byte in every format.
+fn assert_identity(dir: &Path, diff: &[(&str, &[usize])], extra: &[&str]) {
+    for format in FORMATS {
+        let on = go(dir, diff, format, extra, &[]);
+        let off = go(dir, diff, format, extra, &OFF);
+        assert!(on.status.success() && off.status.success(), "{format}");
+        assert_eq!(on.stdout, off.stdout, "{format}");
+    }
+}
+
+#[test]
+fn the_opt_out_arm_is_the_output_before_the_slice() {
+    let dir = repo(&[("app.py", A)]);
+    let out = go(dir.path(), D, "json", &[], &OFF);
+    assert_eq!(findings(&out), o_findings());
+    // the opt-out prints nothing of its own, not even the trace
+    let traced = go(dir.path(), D, "json", &[], &[OFF[0], TRACE[0]]);
+    assert_eq!(trace(&traced)["outcome"], "off");
+    let quiet = go(dir.path(), D, "json", &[], &OFF);
+    assert!(!String::from_utf8_lossy(&quiet.stderr).contains("request reads"));
+    let review = doc(&go(dir.path(), D, "review", &[], &OFF));
+    assert_eq!(review["findings"], json!([]));
+    assert!(review.get("findings_below_floor").is_none(), "{review}");
+}
+
+/// T1
+#[test]
+fn no_python_file_and_no_candidate_load_nothing() {
+    let dir = repo(&[
+        ("app.py", A),
+        ("web.js", "var x = 1;\n"),
+        ("util.py", "def g(v):\n    return v\n"),
+    ]);
+    let out = go(dir.path(), &[("web.js", &[1])], "json", &[], &TRACE);
+    let t = trace(&out);
+    assert_eq!(
+        (
+            t["outcome"].as_str(),
+            t["files"].as_str(),
+            t["facts"].as_str()
+        ),
+        ("no_python", "0", "0")
+    );
+    assert_identity(dir.path(), &[("web.js", &[1])], &[]);
+
+    let out = go(dir.path(), &[("app.py", &[2])], "json", &[], &TRACE);
+    let t = trace(&out);
+    assert_eq!(
+        (
+            t["outcome"].as_str(),
+            t["files"].as_str(),
+            t["facts"].as_str()
+        ),
+        ("no_candidate", "0", "0")
+    );
+    assert_identity(dir.path(), &[("app.py", &[2])], &[]);
+
+    let out = go(dir.path(), &[("util.py", &[2])], "json", &[], &TRACE);
+    assert_eq!(trace(&out)["outcome"], "no_candidate");
+    assert_identity(dir.path(), &[("util.py", &[2])], &[]);
+}
+
+/// T2: a root `fastapi.py` shadows the framework: the full load refuses every read.
+#[test]
+fn a_file_the_full_load_refuses_gives_no_fact() {
+    let dir = repo(&[("app.py", A), ("fastapi.py", "x = 1\n")]);
+    let out = go(dir.path(), D, "json", &[], &TRACE);
+    let t = trace(&out);
+    assert_eq!(
+        (
+            t["outcome"].as_str(),
+            t["candidates"].as_str(),
+            t["facts"].as_str()
+        ),
+        ("loaded", "2", "0")
+    );
+    assert_eq!(findings(&out), o_findings());
+    assert_identity(dir.path(), D, &[]);
+}
+
+/// T3: a skipped shadow (a link the walk skips) withholds the module; with and without `--scoped-cpg`.
+#[cfg(unix)]
+#[test]
+fn a_skipped_shadow_gives_no_fact() {
+    let dir = repo(&[("app.py", A), ("notes.txt", "notes\n")]);
+    std::os::unix::fs::symlink("notes.txt", dir.path().join("fastapi.py")).unwrap();
+    for extra in [&[][..], &["--scoped-cpg"][..]] {
+        let out = go(dir.path(), D, "json", extra, &TRACE);
+        let t = trace(&out);
+        assert_eq!(
+            (
+                t["outcome"].as_str(),
+                t["candidates"].as_str(),
+                t["facts"].as_str()
+            ),
+            ("loaded", "2", "0"),
+            "{extra:?}"
+        );
+        assert_eq!(findings(&out), o_findings(), "{extra:?}");
+        assert_identity(dir.path(), D, extra);
+    }
+}
+
+/// T4: the file on disk is not the bytes the review parsed (`scoped_cpg: true`, through the API).
+#[test]
+fn bytes_that_differ_from_the_review_parse_give_no_fact() {
+    let dir = repo(&[("app.py", A)]);
+    let mut options = ReviewOptions::new(dir.path());
+    options.scoped_cpg = true;
+    let inputs = load_review_inputs(&options, &diff_text(D)).unwrap();
+    fs::write(dir.path().join("app.py"), format!("{A}# x\n")).unwrap();
+    let built = build_context(&inputs, &options).unwrap();
+    let facts = request_read_facts(&inputs);
+    assert!(
+        std::ptr::eq(facts, request_read_facts(&inputs)),
+        "one cell per review"
+    );
+    let line = facts.trace_line();
+    for pair in ["outcome=loaded", "byte_mismatch=1", "facts=0"] {
+        assert!(line.split(' ').any(|p| p == pair), "{pair} in {line}");
+    }
+    let result = run_algorithm(
+        SlicingAlgorithm::ProvenanceSlice,
+        &built.ctx,
+        &inputs,
+        &SliceConfig::default(),
+        &AlgorithmParams::default(),
+        dir.path(),
+    )
+    .unwrap();
+    let got: Vec<(usize, String, String)> = (result.findings.iter())
+        .map(|f| (f.line, f.severity.clone(), f.description.clone()))
+        .collect();
+    assert_eq!(
+        got,
+        [(
+            6,
+            "info".to_owned(),
+            "variable 'item_id' has function_param origin: MEDIUM — depends on caller".to_owned()
+        )]
+    );
+}
+
+/// The facts of a review count only for the context built from the review's own file map.
+#[test]
+fn a_context_over_another_file_map_gets_no_fact() {
+    let dir = repo(&[("app.py", A)]);
+    let options = ReviewOptions::new(dir.path());
+    let inputs = load_review_inputs(&options, &diff_text(D)).unwrap();
+    let copy = inputs.files.clone();
+    let other = prism::cpg::CpgContext::build(&copy, None);
+    let run = |ctx: &prism::cpg::CpgContext| {
+        run_algorithm(
+            SlicingAlgorithm::ProvenanceSlice,
+            ctx,
+            &inputs,
+            &SliceConfig::default(),
+            &AlgorithmParams::default(),
+            dir.path(),
+        )
+        .unwrap()
+        .findings
+        .iter()
+        .map(|f| f.description.clone())
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        run(&other),
+        ["variable 'item_id' has function_param origin: MEDIUM — depends on caller"]
+    );
+    let own = build_context(&inputs, &options).unwrap();
+    assert_eq!(
+        run(&own.ctx),
+        [h("q", "query", "f"), h("item_id", "path", "f")]
+    );
+}
+
+const DEPS: &str = "from fastapi import APIRouter, Depends\nr = APIRouter()\ndef dep():\n    return 1\n@r.get(\"/{item_id}\")\ndef f(item_id: int, NAME=Depends(dep)):\n    return item_id\n";
+
+/// T5: `self` or `cls` is the only unclassified formal: the reader row exists, no read, no fact.
+#[test]
+fn self_or_cls_as_the_only_unclassified_formal_gives_no_fact() {
+    for name in ["self", "cls"] {
+        let source = DEPS.replace("NAME", name);
+        let dir = repo(&[("app.py", &source)]);
+        let d: &[(&str, &[usize])] = &[("app.py", &[7])];
+        let out = go(dir.path(), d, "json", &[], &TRACE);
+        assert_eq!(trace(&out)["outcome"], "no_candidate", "{name}");
+        assert_identity(dir.path(), d, &[]);
+    }
+}
+
+#[test]
+fn self_with_a_scalar_annotation_is_classified_and_never_a_fact() {
+    let source = "from fastapi import APIRouter\nr = APIRouter()\n@r.get(\"/{item_id}\")\ndef f(item_id: int, self: str):\n    return item_id + self\n";
+    let dir = repo(&[("app.py", source)]);
+    let d: &[(&str, &[usize])] = &[("app.py", &[5])];
+    let out = go(dir.path(), d, "json", &[], &TRACE);
+    assert_eq!(trace(&out)["facts"], "1");
+    let found = findings(&out);
+    let item = found
+        .iter()
+        .find(|f| f["description"].as_str().unwrap().contains("'item_id'"))
+        .unwrap();
+    assert_eq!(item["description"], h("item_id", "path", "f"));
+    for f in &found {
+        if f["description"].as_str().unwrap().contains("'self'") {
+            assert!(
+                !f["description"].as_str().unwrap().contains("FastAPI"),
+                "{f}"
+            );
+        }
+    }
+}
+
+/// T6 (a): a file Python refuses has no census, so no candidate.
+#[test]
+fn a_file_python_refuses_with_a_syntax_error_gives_no_candidate() {
+    let source = format!("{A}def g(:\n");
+    let dir = repo(&[("app.py", &source)]);
+    let out = go(dir.path(), D, "json", &[], &TRACE);
+    assert_eq!(trace(&out)["outcome"], "no_candidate");
+    assert_identity(dir.path(), D, &[]);
+}
+
+/// T6 (b), the R6 tripwire row: Python 3.13 refuses `f'{0!z}'` and the grammar accepts it. The
+/// file is out of model (#1079): the reader marks it, and only the measurement tripwire guards it.
+#[test]
+fn known_limit_1079_r6_a_file_python_refuses_that_the_grammar_accepts_still_gives_facts() {
+    let source = format!("{A}z = f'{{0!z}}'\n");
+    let dir = repo(&[("app.py", &source)]);
+    let out = go(dir.path(), D, "json", &[], &TRACE);
+    assert_eq!(trace(&out)["facts"], "2");
+    assert_eq!(findings(&out), h5_h6());
+}
+
+/// T7 (b): `.gitmodules` that is a link withholds the whole inventory.
+#[cfg(unix)]
+#[test]
+fn a_gitmodules_link_withholds_the_inventory() {
+    let dir = repo(&[
+        ("app.py", A),
+        ("manifest", "[submodule \"v\"]\n\tpath = v\n"),
+    ]);
+    std::os::unix::fs::symlink("manifest", dir.path().join(".gitmodules")).unwrap();
+    let out = go(dir.path(), D, "json", &[], &TRACE);
+    let t = trace(&out);
+    assert_eq!(
+        (
+            t["outcome"].as_str(),
+            t["not_inventoried"].as_str(),
+            t["facts"].as_str()
+        ),
+        ("loaded", "1", "0")
+    );
+    assert_eq!(findings(&out), o_findings());
+    assert_identity(dir.path(), D, &[]);
+}
+
+/// T8: no fact, no change, in every format.
+#[test]
+fn without_a_fact_every_format_equals_the_opt_out_bytes() {
+    let dir = repo(&[("lib.py", "def f(item_id):\n    return item_id\n")]);
+    assert_identity(dir.path(), &[("lib.py", &[2])], &[]);
+    let dir = repo(&[("app.py", A)]);
+    assert_eq!(
+        findings(&go(dir.path(), D, "json", &[], &OFF)),
+        o_findings()
+    );
+}
+
+fn lines_of(doc: &Value, key: &str) -> Vec<(u64, String)> {
+    let mut rows: Vec<(u64, String)> = doc[key]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            (
+                f["line"].as_u64().unwrap(),
+                f["description"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    rows.sort();
+    rows
+}
+
+/// T9: an unmarked scalar read, end to end, in the four formats.
+#[test]
+fn an_unmarked_scalar_read_is_reported_in_every_format() {
+    let dir = repo(&[("app.py", A)]);
+    let on = go(dir.path(), D, "json", &[], &TRACE);
+    assert_eq!(findings(&on), h5_h6());
+    let t = trace(&on);
+    assert_eq!(
+        (
+            t["outcome"].as_str(),
+            t["candidates"].as_str(),
+            t["facts"].as_str()
+        ),
+        ("loaded", "2", "2")
+    );
+    let facts = fact_lines(&on);
+    assert_eq!(facts.len(), 2, "{facts:?}");
+    assert!(
+        facts.iter().any(|l| l.ends_with("\tquery")) && facts.iter().any(|l| l.ends_with("\tpath"))
+    );
+
+    // review: both at the default floor (the opt-out arm shows none)
+    let review = doc(&go(dir.path(), D, "review", &[], &[]));
+    assert_eq!(
+        lines_of(&review, "findings"),
+        [(5, h("q", "query", "f")), (6, h("item_id", "path", "f"))]
+    );
+
+    // sarif: two results at level error, related locations on lines 3 and 4
+    let sarif = doc(&go(dir.path(), D, "sarif", &[], &[]));
+    let results = sarif["runs"][0]["results"].as_array().unwrap();
+    assert_eq!(results.len(), 2, "{sarif}");
+    for result in results {
+        assert_eq!(result["level"], "error");
+        assert_eq!(result["properties"]["confidence"], "unlabeled");
+        assert_eq!(result["properties"]["tier"], "candidate");
+        let related: Vec<u64> = (result["relatedLocations"].as_array().unwrap())
+            .iter()
+            .map(|r| {
+                r["physicalLocation"]["region"]["startLine"]
+                    .as_u64()
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(related, [3, 4]);
+    }
+
+    // targets: two rows, same kind and property as before, new ids
+    let targets = doc(&go(dir.path(), D, "targets", &[], &[]));
+    let rows = targets["targets"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{targets}");
+    let off = doc(&go(dir.path(), D, "targets", &[], &OFF));
+    let old_ids: Vec<&Value> = off["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| &r["id"])
+        .collect();
+    for row in rows {
+        assert_eq!(row["kind"], "other");
+        assert_eq!(row["category"], "untrusted_origin");
+        assert_eq!(row["expected"]["property"], "origin_trusted");
+        assert_eq!(row["expected"]["detail"], "user_input origin at use site");
+        assert_eq!(row["severity"], "concern");
+        assert_eq!(row["confidence"], "unlabeled");
+        assert_eq!(row["tier"], "candidate");
+        assert_eq!(row["related"]["lines"], json!([3, 4]));
+        assert!(!old_ids.contains(&&row["id"]));
+    }
+}
+
+/// T10: `--min-confidence exact` drops the ungraded finding in every format, scoped or not.
+#[test]
+fn min_confidence_exact_drops_the_finding_in_every_format() {
+    let dir = repo(&[("app.py", A)]);
+    for resolution in ["nominal", "scoped"] {
+        let extra = ["--min-confidence", "exact", "--resolution", resolution];
+        for format in FORMATS {
+            let out = go(dir.path(), D, format, &extra, &[]);
+            let value = doc(&out);
+            let text = value.to_string();
+            assert!(
+                !text.contains("user_input origin"),
+                "{format} {resolution}: {text}"
+            );
+            assert!(!text.contains("FastAPI"), "{format} {resolution}: {text}");
+            let rows = match format {
+                "json" | "review" => value["findings"].as_array().unwrap().len(),
+                "sarif" => value["runs"][0]["results"].as_array().unwrap().len(),
+                _ => value["targets"].as_array().unwrap().len(),
+            };
+            assert_eq!(rows, 0, "{format} {resolution}: {text}");
+        }
+    }
+}
+
+fn app_with(line5: &str, signature: &str) -> String {
+    format!("from fastapi import APIRouter\nr = APIRouter()\n@r.get(\"/p\")\n{signature}\n    {line5}\n")
+}
+
+fn descriptions(output: &Output) -> Vec<(u64, String)> {
+    lines_of(&doc(output), "findings")
+}
+
+/// T11: projection units.
+#[test]
+fn one_spelling_one_finding_per_line() {
+    let dir = repo(&[("app.py", &A.replace("use(q)", "use(q, q.strip())"))]);
+    let out = go(dir.path(), &[("app.py", &[5])], "json", &[], &[]);
+    let q: Vec<_> = descriptions(&out)
+        .into_iter()
+        .filter(|(_, d)| d.starts_with("variable 'q' "))
+        .collect();
+    assert_eq!(q, [(5, h("q", "query", "f"))]);
+    assert!(!descriptions(&out)
+        .iter()
+        .any(|(_, d)| d.starts_with("variable 'use'")));
+}
+
+#[test]
+fn a_pattern_user_input_gains_the_parenthesis_and_the_proving_lines() {
+    let source = app_with("use(query)", "def f(query: str):");
+    let dir = repo(&[("app.py", &source)]);
+    let d: &[(&str, &[usize])] = &[("app.py", &[5])];
+    let of_query = |output: &Output| -> Vec<Value> {
+        (findings(output).into_iter())
+            .filter(|f| {
+                f["description"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("variable 'query'")
+            })
+            .collect()
+    };
+    // the line matches the user-input pattern, so `use` is reported too, with and without the fact
+    let on = of_query(&go(dir.path(), d, "json", &[], &[]));
+    let off = of_query(&go(dir.path(), d, "json", &[], &OFF));
+    assert_eq!(
+        off,
+        [finding(
+            5,
+            "concern",
+            &format!("variable 'query' has {HIGH}"),
+            &[3]
+        )]
+    );
+    assert_eq!(
+        on,
+        [finding(5, "concern", &h("query", "query", "f"), &[3, 4])]
+    );
+}
+
+#[test]
+fn a_constant_by_the_definition_line_pattern_becomes_the_fact() {
+    let source = "from fastapi import APIRouter\nr = APIRouter()\n@r.get(\"/{item_id}\")\ndef f(item_id: int, qs: str = \"\"):\n    use(qs)\n    return item_id\n";
+    let dir = repo(&[("app.py", source)]);
+    let d: &[(&str, &[usize])] = &[("app.py", &[5])];
+    let off = descriptions(&go(dir.path(), d, "json", &[], &OFF));
+    assert!(
+        !off.iter().any(|(_, d)| d.starts_with("variable 'qs'")),
+        "{off:?}"
+    );
+    let on = descriptions(&go(dir.path(), d, "json", &[], &[]));
+    assert!(on.contains(&(5, h("qs", "query", "f"))), "{on:?}");
+}
+
+#[test]
+fn a_full_width_module_spelling_loads_and_gives_facts() {
+    let source = A.replacen(
+        "from fastapi import APIRouter",
+        "from ｆａｓｔａｐｉ import APIRouter",
+        1,
+    );
+    let dir = repo(&[("app.py", &source)]);
+    let out = go(dir.path(), D, "json", &[], &TRACE);
+    assert_eq!(trace(&out)["facts"], "2");
+    assert_eq!(findings(&out), h5_h6());
+}
+
+#[test]
+fn a_function_name_is_never_a_fact() {
+    let dir = repo(&[("app.py", A)]);
+    let out = go(dir.path(), D, "json", &[], &[]);
+    assert!(!descriptions(&out)
+        .iter()
+        .any(|(_, d)| d.starts_with("variable 'use'")));
+}
