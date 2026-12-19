@@ -51,6 +51,8 @@ mod go_package_fields;
 #[cfg(test)]
 mod inert_default_parameter_tests;
 #[cfg(test)]
+mod js_cfg_797_784_label_tests;
+#[cfg(test)]
 mod js_param_defs_tests;
 #[cfg(test)]
 mod js_single_statement_tests;
