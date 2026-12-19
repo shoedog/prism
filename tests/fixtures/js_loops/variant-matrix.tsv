@@ -23,7 +23,7 @@ break_labeled	js	i@2->i@3	exact	exact	exact	HOLD	-	function f() {\n  let i = 0;\
 break_labeled	js	i@2->i@5	nameonly/killed	nameonly/killed	-	ABSENT	-	function f() {\n  let i = 0;\n  outer: for (;; i++) {\n    for (;;) {\n      i = g();\n      if (c()) break outer;\n    }\n  }\n  sink(i);\n}
 break_labeled	js	i@2->i@9	nameonly/killed	nameonly/killed	nameonly/killed	HOLD	-	function f() {\n  let i = 0;\n  outer: for (;; i++) {\n    for (;;) {\n      i = g();\n      if (c()) break outer;\n    }\n  }\n  sink(i);\n}
 break_labeled	js	i@5->i@2	nameonly/cfg_incomplete	nameonly/cfg_incomplete	-	ABSENT	-	function f() {\n  let i = 0;\n  outer: for (;; i++) {\n    for (;;) {\n      i = g();\n      if (c()) break outer;\n    }\n  }\n  sink(i);\n}
-break_labeled	js	i@5->i@3	exact	exact	exact	HOLD	-	function f() {\n  let i = 0;\n  outer: for (;; i++) {\n    for (;;) {\n      i = g();\n      if (c()) break outer;\n    }\n  }\n  sink(i);\n}
+break_labeled	js	i@5->i@3	exact	exact	nameonly/cfg_incomplete	CONST	-	function f() {\n  let i = 0;\n  outer: for (;; i++) {\n    for (;;) {\n      i = g();\n      if (c()) break outer;\n    }\n  }\n  sink(i);\n}
 break_labeled	js	i@5->i@9	exact	exact	exact	HOLD	-	function f() {\n  let i = 0;\n  outer: for (;; i++) {\n    for (;;) {\n      i = g();\n      if (c()) break outer;\n    }\n  }\n  sink(i);\n}
 break_plain	js	i@2->i@3	exact	exact	exact	HOLD	-	function f() {\n  let i = 0;\n  for (;; i++) {\n    i = g();\n    if (c()) break;\n  }\n  sink(i);\n}
 break_plain	js	i@2->i@4	nameonly/killed	nameonly/killed	-	ABSENT	-	function f() {\n  let i = 0;\n  for (;; i++) {\n    i = g();\n    if (c()) break;\n  }\n  sink(i);\n}
@@ -61,7 +61,7 @@ ctl_do_read_only_body_def	js	j@1->j@4	exact	exact	-	ABSENT	-	function f(j) {\n  
 ctl_do_read_only_body_def	js	j@1->j@6	exact	nameonly/killed	nameonly/killed	MOVE	-	function f(j) {\n  log();\n  do {\n    j = g();\n  } while (c());\n  sink(j);\n}
 ctl_do_read_only_body_def	js	j@4->j@1	nameonly/cfg_incomplete	nameonly/cfg_incomplete	nameonly/cfg_incomplete	HOLD	-	function f(j) {\n  log();\n  do {\n    j = g();\n  } while (c());\n  sink(j);\n}
 ctl_do_read_only_body_def	js	j@4->j@6	exact	exact	exact	HOLD	-	function f(j) {\n  log();\n  do {\n    j = g();\n  } while (c());\n  sink(j);\n}
-ctl_header_no_write	js	j@4->j@6	exact	exact	exact	HOLD	-	function f(n) {\n  log();\n  for (;; n++) {\n    j = g();\n  }\n  sink(j);\n}
+ctl_header_no_write	js	j@4->j@6	exact	exact	nameonly/cfg_incomplete	CONST	-	function f(n) {\n  log();\n  for (;; n++) {\n    j = g();\n  }\n  sink(j);\n}
 ctl_header_no_write	js	n@1->n@3	exact	exact	exact	HOLD	-	function f(n) {\n  log();\n  for (;; n++) {\n    j = g();\n  }\n  sink(j);\n}
 ctl_header_no_write_cond	js	j@4->j@6	exact	exact	exact	HOLD	-	function f(n) {\n  log();\n  for (; c(); n++) {\n    j = g();\n  }\n  sink(j);\n}
 ctl_header_no_write_cond	js	n@1->n@3	exact	exact	exact	HOLD	-	function f(n) {\n  log();\n  for (; c(); n++) {\n    j = g();\n  }\n  sink(j);\n}

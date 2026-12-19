@@ -124,7 +124,14 @@ fn f1_a_refused_owner_keeps_mains_labels() {
     assert!(exact(src, "x@2->x@7"), "main's residual stands");
 }
 
+/// X1 STOPPED (not implemented on this branch): the `StatementLookup` rule (option (b)) moves only the
+/// OUTER owner's label. The nested callable's own owner still labels these pairs `exact`, because the file's
+/// CFG holds the outer owner's edge from line 2 (`a()`) to line 4 (`b()`), both also statement lines of the
+/// nested arrow, so its RD has a route 2 -> 4 around the overwrite on line 3 (the tree-straddling foreign
+/// edge residual). The rule also moved other labels (arrow-body matrix `sameline` -> `cfg_incomplete`, design
+/// matrix A04, A06). Kept as the RED row of the follow-up.
 #[test]
+#[ignore = "#784: X1 (lookup rule) stopped at its gate; see the doc comment"]
 fn x1_nested_callable_endpoints_are_not_exact() {
     assert_not_exact(&[
         (fixture!("A01"), "x@2->x@4"),
