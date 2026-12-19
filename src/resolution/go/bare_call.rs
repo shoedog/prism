@@ -1,15 +1,65 @@
 //! PR 0x (#1088): a Go bare call never leaves the caller's package.
+//!
+//! Go looks an unqualified identifier up in the blocks around it: the function's own scopes,
+//! the file block (imports), the package block and the universe block (builtins such as
+//! `new`). Another package's declarations are never in scope under their bare name; they are
+//! reached through a qualified identifier `p.F`, which binds on an earlier rung, or through a
+//! dot import (`import . "p"`), which puts p's EXPORTED names into the importing file's block.
+//!
+//! The hook runs after R4 (same file) and R4.5 (same directory, filtered by package clause,
+//! build constraints and `_test.go` visibility) found no function of the name in the caller's
+//! package. Certificate for the drop: the caller is a Go file and either the file has no dot
+//! import, or the name is unexported (its first letter is not upper case), so no dot import
+//! can supply it. Then the call names a local value, a parameter, a builtin, a conversion or a
+//! function value, never a function of another package, and the repository-wide rung (R5,
+//! `free_single` / `free_multi`) must not bind it. Otherwise the site keeps the earlier route.
 
 use crate::call_graph::CallGraph;
-use crate::resolution::ResolutionOutcome;
+use crate::resolution::{DropReason, ResolutionOutcome, ResolutionTelemetry};
 
 impl CallGraph {
     /// Called after R4 and R4.5 found no function of `name` in the caller's package.
+    /// `Some` is the drop; `None` keeps the earlier route (R5) for a name a dot import of
+    /// the caller's file may supply.
     pub(crate) fn go_bare_call_outside_package(
         &self,
-        _caller_file: &str,
-        _name: &str,
+        caller_file: &str,
+        name: &str,
     ) -> Option<ResolutionOutcome<'_>> {
-        None
+        if dot_import_may_supply(self.go_dot_import_files.contains(caller_file), name) {
+            return None;
+        }
+        let telemetry = ResolutionTelemetry {
+            go_bare_call_outside_package_drop: 1,
+            ..ResolutionTelemetry::default()
+        };
+        Some(ResolutionOutcome::dropped_with_telemetry(
+            DropReason::UnknownName,
+            telemetry,
+        ))
+    }
+}
+
+/// A dot import supplies exported names only (Go spec, "Import declarations" and "Exported
+/// identifiers": the first character is a Unicode upper case letter). `char::is_uppercase`
+/// also accepts `Other_Uppercase` characters, which cannot begin a Go identifier, so it never
+/// answers "cannot supply" for a name Go would export.
+fn dot_import_may_supply(file_has_dot_import: bool, name: &str) -> bool {
+    file_has_dot_import && name.chars().next().is_some_and(char::is_uppercase)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dot_import_may_supply;
+
+    #[test]
+    fn only_an_exported_name_in_a_dot_import_file_may_come_from_it() {
+        assert!(dot_import_may_supply(true, "Helper"));
+        assert!(dot_import_may_supply(true, "Ñame"));
+        assert!(!dot_import_may_supply(true, "helper"));
+        assert!(!dot_import_may_supply(true, "_Helper"));
+        assert!(!dot_import_may_supply(true, "ñame"));
+        assert!(!dot_import_may_supply(true, ""));
+        assert!(!dot_import_may_supply(false, "Helper"));
     }
 }
