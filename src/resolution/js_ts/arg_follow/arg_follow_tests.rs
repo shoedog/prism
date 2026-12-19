@@ -684,8 +684,9 @@ fn refuses_foreign_or_unwitnessed_holder() {
     };
     let foreign = site("caller.js", caller.find("timer(decoy)").unwrap());
     let outcome = graph.resolve_call_site_full(foreign);
+    // #891: an ES-module caller's cross-file `free_single` hit is NameOnly.
     assert!(
-        matches!(outcome.resolved.as_slice(), [target] if target.kind == crate::resolution::ResolutionKind::FreeSingle && target.confidence == ResolutionConfidence::Exact && target.target.file == "holder.js")
+        matches!(outcome.resolved.as_slice(), [target] if target.kind == crate::resolution::ResolutionKind::FreeSingle && target.confidence == ResolutionConfidence::NameOnly && target.target.file == "holder.js")
     );
     let fact = graph
         .js_anonymous
@@ -701,11 +702,13 @@ fn refuses_foreign_or_unwitnessed_holder() {
             .collect::<Vec<_>>(),
         [("caller.js", "valid"), ("holder.js", "localTarget")]
     );
+    // #891: the foreign caller's hit is NameOnly, so it is never an Exact Source caller to
+    // refuse by holder identity.
     assert_eq!(
         graph
             .js_anonymous
             .arg_follow
             .refusal_count("holder_identity"),
-        1
+        0
     );
 }

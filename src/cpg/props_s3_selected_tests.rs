@@ -162,7 +162,10 @@ fn props_s3_target_identity_alias_and_unread_controls() {
             ),
         ] {
             let caller = format!("{import}function App(x) {{\n  return <D a={{x}}/>;\n}}\n");
-            let target = format!("const defaults = read();\nexport function D({formal}) {{\n  return use({read});\n}}\n");
+            // #891: the foreign row is a classic-script pair, so `<D/>` stays Exact FreeSingle
+            // and the S3 target-identity refusal is what keeps it out.
+            let export = if case == "foreign" { "" } else { "export " };
+            let target = format!("const defaults = read();\n{export}function D({formal}) {{\n  return use({read});\n}}\n");
             let files = parse(&BTreeMap::from([
                 (format!("app.{grammar}"), caller),
                 (format!("ui.{grammar}"), target),

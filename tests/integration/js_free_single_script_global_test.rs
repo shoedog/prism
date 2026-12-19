@@ -80,7 +80,8 @@ fn row_891_b_bare_set_timeout_is_name_only_and_the_renamed_import_stays_exact() 
 
 #[test]
 fn row_891_c_unexported_and_unimported_helpers_are_name_only() {
-    let app = "export function f() { return helper(); }\nexport function g() { return shared(); }\n";
+    let app =
+        "export function f() { return helper(); }\nexport function g() { return shared(); }\n";
     let other = "function helper() { return 1; }\nexport function shared() { return 2; }\n";
     check(
         &[("app.js", app), ("other.js", other)],
@@ -121,7 +122,10 @@ fn row_891_f_control_a_method_of_the_name_is_no_free_function() {
     check(
         &[("a.ts", a), ("b.ts", b)],
         "b.ts",
-        &["L1 fetch: drop UnknownName", "L1 setTimeout: drop UnknownName"],
+        &[
+            "L1 fetch: drop UnknownName",
+            "L1 setTimeout: drop UnknownName",
+        ],
     );
 }
 
@@ -149,7 +153,10 @@ fn each_certificate_condition_is_required() {
         &["L1 helper: Exact free_single other.ts:helper@1-1"],
     );
     check(
-        &[("app.js", script_caller), ("other.js", "function* helper() { yield 1; }\n")],
+        &[
+            ("app.js", script_caller),
+            ("other.js", "function* helper() { yield 1; }\n"),
+        ],
         "app.js",
         &exact,
     );
@@ -161,7 +168,11 @@ fn each_certificate_condition_is_required() {
         "function helper() { return 1; }\nimport './side.js';\n",
         "function helper() { return 1; }\nexport {};\n",
     ] {
-        check(&[("app.js", script_caller), ("other.js", other)], "app.js", &demoted);
+        check(
+            &[("app.js", script_caller), ("other.js", other)],
+            "app.js",
+            &demoted,
+        );
     }
     // The calling file is not a classic script.
     for app in [
@@ -170,7 +181,12 @@ fn each_certificate_condition_is_required() {
         "function f() { return helper(); }\nexports.f = f;\n",
         "function f() { return helper(); }\nexport {};\n",
     ] {
-        check(&[("app.js", app), ("other.js", script_helper)], "app.js", &demoted);
+        let out = sites(
+            &graph(&[("app.js", app), ("other.js", script_helper)]),
+            "app.js",
+        );
+        let helper: Vec<_> = out.iter().filter(|s| s.contains(" helper:")).collect();
+        assert_eq!(helper, demoted.iter().collect::<Vec<_>>(), "caller {app:?}");
     }
     // `.mjs` is a module and `.cjs` is CommonJS whatever their syntax.
     check(
@@ -189,7 +205,10 @@ fn each_certificate_condition_is_required() {
         "const helper = () => 1;\n",
         "{ function helper() { return 1; } }\n",
     ] {
-        let out = sites(&graph(&[("app.js", script_caller), ("other.js", other)]), "app.js");
+        let out = sites(
+            &graph(&[("app.js", script_caller), ("other.js", other)]),
+            "app.js",
+        );
         assert!(
             out.iter().all(|s| !s.contains("Exact")),
             "non-declaration target {other:?}: {out:?}"
@@ -203,7 +222,10 @@ fn negative_a_bound_name_never_certifies_and_an_es_module_binding_stays_unresolv
     // An ES-module caller whose name is a local binding keeps today's drop.
     check(
         &[
-            ("app.js", "export function f() { const helper = 1; return helper(); }\n"),
+            (
+                "app.js",
+                "export function f() { const helper = 1; return helper(); }\n",
+            ),
             ("lib.js", lib),
         ],
         "app.js",
@@ -211,7 +233,10 @@ fn negative_a_bound_name_never_certifies_and_an_es_module_binding_stays_unresolv
     );
     check(
         &[
-            ("app.js", "let helper = 1;\nexport function f() { return helper(); }\n"),
+            (
+                "app.js",
+                "let helper = 1;\nexport function f() { return helper(); }\n",
+            ),
             ("lib.js", lib),
         ],
         "app.js",
@@ -232,6 +257,16 @@ fn negative_a_bound_name_never_certifies_and_an_es_module_binding_stays_unresolv
             "bound caller {app:?}: {out:?}"
         );
     }
+    // A `with` body may bind the name: the caller's binding walk does not answer `unbound`,
+    // so the hit keeps its candidate at NameOnly (the shadow guard does not drop it).
+    check(
+        &[
+            ("app.js", "function f() { with (o) { return helper(); } }\n"),
+            ("other.js", other),
+        ],
+        "app.js",
+        &["L1 helper: NameOnly free_single other.js:helper@1-1"],
+    );
 }
 
 #[test]

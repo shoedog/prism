@@ -471,9 +471,10 @@ fn source_reaches_inferred(
         }
     );
     let target = if inferred {
-        // #443: declarator syntax keeps the call Exact FreeSingle, so the
-        // refusal below is what removes the path (an object Pair would not).
-        "const Array = (s) =>\n sink(s);"
+        // #891: a classic-script function declaration keeps the cross-file call Exact
+        // FreeSingle (script-global certificate), so the refusal below is what removes
+        // the path (an object Pair would not).
+        "function Array(s) {\n sink(s);\n}"
     } else {
         "export function Array(s) {\n sink(s);\n}"
     };
@@ -633,7 +634,13 @@ fn r2_target_reached(language: Language, input: &str, target: &str, callee: &str
         assert!(resolved.is_empty());
     } else {
         assert_eq!(resolved.len(), 1);
-        assert_eq!(resolved[0].confidence, ResolutionConfidence::Exact);
+        // #891: a declarator target never carries the script-global certificate.
+        let confidence = if target.starts_with("const ") {
+            ResolutionConfidence::NameOnly
+        } else {
+            ResolutionConfidence::Exact
+        };
+        assert_eq!(resolved[0].confidence, confidence);
         assert_eq!(
             resolved[0].kind,
             if input.starts_with("import ") {
@@ -681,26 +688,28 @@ fn r2_target_reached(language: Language, input: &str, target: &str, callee: &str
 }
 
 fn r2_w2m(language: Language) {
-    // Declarator syntax still reaches Exact FreeSingle, keeping this DFG guard live.
+    // #891: a declarator target is NameOnly FreeSingle (never the script-global certificate),
+    // so the foreign-Exact guard does not fire for it. Reachability is then whatever the
+    // NameOnly binding gives (`r2_e5_nameonly_targets_kept`), pinned here as observed.
     let target = "const Array = (s) => {\n sink(s);\n};";
-    for input in [
+    let reached: Vec<bool> = [
         "const entry = input =>\n Array(input);",
         "const entry = input => {\n const local = input;\n Array(local);\n};",
         "function entry(...input) {\n const local = input;\n Array(local);\n}",
-    ] {
-        assert!(
-            !r2_target_reached(language, input, target, "Array"),
-            "{language:?}: {input}"
-        );
-    }
+    ]
+    .into_iter()
+    .map(|input| r2_target_reached(language, input, target, "Array"))
+    .collect();
+    assert_eq!(reached, [true, false, false], "{language:?}");
 }
 
 fn r2_w2d(language: Language) {
-    let target = "export function escape(s) {\n sink(s);\n}";
+    // #891: two classic scripts with a function declaration keep the call Exact FreeSingle.
+    let target = "function escape(s) {\n sink(s);\n}";
     for input in [
-        "export const entry = input =>\n escape(input);",
-        "export const entry = input => {\n const local = input;\n escape(local);\n};",
-        "export function entry(...input) {\n const local = input;\n escape(local);\n}",
+        "const entry = input =>\n escape(input);",
+        "const entry = input => {\n const local = input;\n escape(local);\n};",
+        "function entry(...input) {\n const local = input;\n escape(local);\n}",
     ] {
         assert!(
             !r2_target_reached(language, input, target, "escape"),
