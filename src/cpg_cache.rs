@@ -366,7 +366,7 @@ mod stream;
 /// - #818 v203: C++ direct initialization can prove a value across a declaration-free lambda (#818 S6w).
 /// - #818 v204: a proven builtin C++ conditional assignment target no longer defines its condition (#818 S7).
 /// - v205: merge of main (v190..v204) and the #818 X-READ branch (v190..v204); both change cached DataFlow, so neither side's v204 cache is valid.
-const CACHE_VERSION: u32 = 205;
+const CACHE_VERSION: u32 = 206;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -899,7 +899,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 205);
+        assert_eq!(super::CACHE_VERSION, 206);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
