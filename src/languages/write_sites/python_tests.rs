@@ -257,13 +257,13 @@ fn pin_pattern_against_literal_and_call() {
 
 #[test]
 fn pin_a11_site_with_a_parse_error_is_unknown() {
-    let f = inline("def g(x):\n    u = x\n    t = wrap(x,\n");
+    let f = inline("def g(x):\n    u = x\n    t = [x, ?]\n");
     assert!(
         f.feeds
             .sites
             .iter()
             .any(|s| s.unknown == Some(super::UNKNOWN_ERROR)),
-        "the unclosed call makes its site Unknown"
+        "an ERROR node inside the value makes its site Unknown"
     );
     assert_eq!(
         f.verdict("x", 2, "u", 2),
