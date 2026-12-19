@@ -199,3 +199,24 @@ fn a_build_without_a_manifest_snapshot_names_directories_by_tail_only() {
         ("nameonly", "no_module_path")
     );
 }
+
+#[test]
+fn the_trace_block_counts_m1c_plain_and_is_absent_by_default() {
+    let temp = tempfile::tempdir().unwrap();
+    copy_tree(&fixtures().join("m1c/plain"), temp.path());
+    let cg = load_graph(temp.path());
+    let block = super::super::import_identity_trace::trace_block(&cg);
+    let sites = &block["sites"];
+    assert_eq!(sites["entered"], 30);
+    assert_eq!(sites["exact"], 16);
+    assert_eq!(sites["pool_sites"], 5);
+    assert_eq!(sites["nameonly_sites"], 6);
+    // R7b and R7c `Build`: a shadowed site the legacy stem filter hits today (6d.2).
+    assert_eq!(sites["shadowed_legacy_hit"], 2);
+    assert_eq!(block["specs"]["pseudo_c"], 3);
+    assert_eq!(block["directories"]["parity_files_differ"], 0);
+    if !super::super::import_identity_trace::trace_enabled() {
+        let stats = crate::navigation::queries::call_stats(&cg);
+        assert!(stats.get("go_import_identity").is_none());
+    }
+}

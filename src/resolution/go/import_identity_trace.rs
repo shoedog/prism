@@ -131,6 +131,7 @@ struct SiteCounts {
     shadowed: usize,
     not_entered: BTreeMap<String, usize>,
     shadowed_legacy_hit: usize,
+    shadowed_import_name: usize,
     exact: usize,
     pool_sites: usize,
     pool_members: usize,
@@ -164,6 +165,16 @@ fn sites(cg: &CallGraph) -> Value {
             GoImportOutcome::Shadowed(kind) => {
                 c.shadowed += 1;
                 bump(&mut c.not_entered, format!("shadowed:{kind}"));
+                // The census population: a local that also spells one of the file's
+                // import names (the legacy map's key).
+                let q = site.qualifier.as_deref().unwrap_or_default();
+                if cg
+                    .imports
+                    .get(&site.caller.file)
+                    .is_some_and(|map| map.contains_key(q))
+                {
+                    c.shadowed_import_name += 1;
+                }
                 if legacy.resolved.iter().any(|r| {
                     r.confidence == ResolutionConfidence::Exact
                         && r.kind == ResolutionKind::ImportQualified
@@ -189,6 +200,7 @@ fn sites(cg: &CallGraph) -> Value {
         "shadowed": c.shadowed,
         "not_entered": c.not_entered,
         "shadowed_legacy_hit": c.shadowed_legacy_hit,
+        "shadowed_import_name": c.shadowed_import_name,
         "exact": c.exact,
         "pool_sites": c.pool_sites,
         "pool_members": c.pool_members,
