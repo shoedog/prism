@@ -383,6 +383,32 @@ path that is not indexed finds the same-stem `.ts` then `.tsx`, `.`/`..` find th
 `//`, `/./`, `/../` segments are normalized within the repo root. Import-forwarding uses it for
 `./`-spelled specifiers and refuses the bare `.`/`..` forms; the tsconfig `paths` lane keeps its own
 rules; a namespace import whose module only this fallback finds and whose proof fails stays NameOnly.
+JS/TS module routes (js-modules slice 0, #352, `src/resolution/js_ts/routes.rs` and `routes/`) compute,
+for every import specifier of a JS/TS/TSX file, one route: `File { file, proof }` (slice 0 proves only the
+relative form, `proof: relative`, by rule F: exactly one candidate among the path with a source extension,
+its emitted-name substitution and the path plus each source extension, unindexed files on disk competing;
+a file beats the directory index only in the same file family and with no `package.json` in the directory,
+else `route_ambiguous`; a lone declaration file is `declaration_only`), `InRepoPackage { dir, reason }`
+(certificate P: a unique in-repo `package.json` of that name in a complete inventory, matched by the nearest
+workspace manifest, `workspaces` or `pnpm-workspace.yaml`, and linked by the importer's declaration, npm/yarn
+hoisting or self-reference; `reason: entry_uncertified` until certificate E), `External { builtin |
+dependency }` (certificate N) or `Unknown { reason }`, which is unproven, never external. Competing claims
+come first: a `tsconfig*.json`/`jsconfig.json` on the importer's chain that claims the specifier (a `paths`
+key, `baseUrl` reaching a file) or cannot be read in full gives `alias_may_claim` (independent of the merged
+`paths` lane, whose `None` is not absence), an exact `declare module '<specifier>'` in an indexed file
+`ambient_claim`; a base config outside the repository is assumed to claim nothing and counted
+(`alias_external_parent`). N also refuses `builtin_collision` (a bare builtin an in-repo package carries) and
+`classic_candidate` (TypeScript's Classic walk finds `<dir>/<specifier>.ts` above the importer). No
+resolution decision reads the table: the call-graph build stores it after `apply_js_paths` as
+`CallGraph::js_module_routes` (lookup `CallGraph::js_module_route(importer, specifier)`; a live router is
+`JsModuleRouter::new(&snapshot, &indexed).with_ambient(..).js_module_route(importer, specifier)`), and
+`nav call-stats` counts it per import binding under `js_module_routes` (class, proof, external kind, refusal
+reason, link proof, the census specifier class), a key present only when the graph holds a JS-family import
+binding. The inventory (every `package.json` and `pnpm-workspace.yaml` outside `node_modules` and `.git`,
+directories the indexing walk skips included, plus configs extended under other file names) joins the
+snapshot topology as `js_paths_module_routes`, only for a repository with JS-family sources and at least one
+such input. Consumers: track js-calls (the non-relative module step, `iq_external_specifier` drops only on
+`External`) and lane 9 argument following.
 Language-family admission (`src/languages/family.rs`, `ResolutionOutcome::retain_family` in
 `src/resolution/free.rs`; {C, C++}, {JS, TS, TSX}, every other language its own family) is
 removal-only: the rung, kind and confidence come from the unfiltered pool, then targets in another

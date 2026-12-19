@@ -5,6 +5,35 @@ A rooted FastAPI path records installation at its source statement. `summary.inc
 Explicit entries require one evidenced FastAPI application and exclude Flask rows and mounts. A Flask import refusal reports a definition or allocation used by a candidate registration or mount; adapters keep attributable refusals with `note_candidate`. See [the routes wire contract](docs/features/query-layer/navigation/routes.md).
 `src/framework_entries/request_reads` (#845) is reader-only: its shared Python inventory, module binding census and certified FastAPI registrations (admitted by the listing predicate; the native per-site option ruling, `routes/python/fastapi/site_ruling.rs`, flags a row with the refusing keyword and never vetoes it, and the reader prints the flagged admitted rows by keyword) feed `examples/request_reads.rs` and change no published output. S2 adds `read` rows to the reader: reads of builtin-scalar path and query parameters (whole value, by byte span) in certified handlers, cited to the handler's registration when its path is exact and printed when the listing admits it; a handler has registration and read rows only when the widest syntactic reading of its registration sites holds exactly one site and every decorator `@` is at column 0 (so every row's `order` is 0), a captured bare `dict` or `list` formal refuses the site as the full script does, and a handler with a formal S2 cannot classify that could make the full script refuse it (a captured name that is not a proved builtin scalar, a default other than absent, `None` or a literal, an `Annotated` annotation) yields no read (interim, fail closed). A handler whose definition holds a type-parameter list (on a `def`, `class` or `type` alias) yields no read, and a handler whose function node ends after comment-only lines past its last token has no rows. Every registration row carries `formals_classified`: whether every formal of its site (`self` and `cls` included) is classified `Scalar` or `Inert` against that site's captures; it is a flag, not a veto, and a consumer reads only rows where it is true. Its `.py` inventory excludes declared and locally marked submodules and withholds all files on uncertain `.gitmodules` input. The census requires compatible source encoding and line endings (an `ascii` cookie over a byte above 0x7F, or a UTF-8 BOM beside a cookie other than `utf-8`, refuses the file) and refuses a file in which tree-sitter reads a leading starred element with the star inside the chain (an attribute, subscript or call of a `list_splat`, as in `*f.x, y = ..` or `[*q.a]`). A file Python refuses to parse while the grammar accepts it is out of model for the reader.
 
+## JS/TS module routes
+
+JS/TS module routes (js-modules slice 0, #352, `src/resolution/js_ts/routes.rs` and `routes/`) compute,
+for every import specifier of a JS/TS/TSX file, one route: `File { file, proof }` (slice 0 proves only the
+relative form, `proof: relative`, by rule F: exactly one candidate among the path with a source extension,
+its emitted-name substitution and the path plus each source extension, unindexed files on disk competing;
+a file beats the directory index only in the same file family and with no `package.json` in the directory,
+else `route_ambiguous`; a lone declaration file is `declaration_only`), `InRepoPackage { dir, reason }`
+(certificate P: a unique in-repo `package.json` of that name in a complete inventory, matched by the nearest
+workspace manifest, `workspaces` or `pnpm-workspace.yaml`, and linked by the importer's declaration, npm/yarn
+hoisting or self-reference; `reason: entry_uncertified` until certificate E), `External { builtin |
+dependency }` (certificate N) or `Unknown { reason }`, which is unproven, never external. Competing claims
+come first: a `tsconfig*.json`/`jsconfig.json` on the importer's chain that claims the specifier (a `paths`
+key, `baseUrl` reaching a file) or cannot be read in full gives `alias_may_claim` (independent of the merged
+`paths` lane, whose `None` is not absence), an exact `declare module '<specifier>'` in an indexed file
+`ambient_claim`; a base config outside the repository is assumed to claim nothing and counted
+(`alias_external_parent`). N also refuses `builtin_collision` (a bare builtin an in-repo package carries) and
+`classic_candidate` (TypeScript's Classic walk finds `<dir>/<specifier>.ts` above the importer). No
+resolution decision reads the table: the call-graph build stores it after `apply_js_paths` as
+`CallGraph::js_module_routes` (lookup `CallGraph::js_module_route(importer, specifier)`; a live router is
+`JsModuleRouter::new(&snapshot, &indexed).with_ambient(..).js_module_route(importer, specifier)`), and
+`nav call-stats` counts it per import binding under `js_module_routes` (class, proof, external kind, refusal
+reason, link proof, the census specifier class), a key present only when the graph holds a JS-family import
+binding. The inventory (every `package.json` and `pnpm-workspace.yaml` outside `node_modules` and `.git`,
+directories the indexing walk skips included, plus configs extended under other file names) joins the
+snapshot topology as `js_paths_module_routes`, only for a repository with JS-family sources and at least one
+such input. Consumers: track js-calls (the non-relative module step, `iq_external_specifier` drops only on
+`External`) and lane 9 argument following.
+
 ## Taint walk
 
 Navigation and review with `--taint-return-flow` use a framed walk by default. It cuts a certified

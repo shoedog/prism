@@ -601,6 +601,10 @@ pub fn call_stats(cg: &CallGraph) -> serde_json::Value {
         "go_level3_b1_edges": cg.go_level3_b1_telemetry.edges,
         "go_level3_b1_drops": cg.go_level3_b1_telemetry.drops,
     });
+    if let Some(routes) = crate::resolution::js_ts::routes::route_stats(cg) {
+        let object = stats.as_object_mut().expect("call-stats object");
+        object.insert("js_module_routes".to_string(), routes);
+    }
     if cg.skipped_go_testdata_files > 0 {
         stats.as_object_mut().expect("call-stats object").insert(
             "skipped_go_testdata_files".to_string(),
