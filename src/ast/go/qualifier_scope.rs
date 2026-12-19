@@ -21,8 +21,12 @@
 //! declarations, for a file-block answer) is `Unknown`, never a proved import.
 #![cfg_attr(not(test), allow(dead_code))] // consumed by PR 1c; tests read it now
 
+use crate::ast::go::import_specs::GoImportName;
+use crate::ast::go_calls::receiver_type_parameters;
 use crate::ast::ParsedFile;
+use crate::languages::Language;
 use std::ops::Range;
+use tree_sitter::Node;
 
 /// Kind of a package-level declaration of the queried file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +119,440 @@ impl GoBinding {
 
 /// Which declaration `name` denotes at `byte` of the Go file `file`.
 pub(crate) fn binding_at(file: &ParsedFile, name: &str, byte: usize) -> GoBinding {
-    let _ = (file, name, byte);
-    unimplemented!("binding_at: PR 1a, not implemented yet")
+    if file.language != Language::Go || name.is_empty() || name == "_" {
+        return unbound(GoBindingKind::Unresolved);
+    }
+    let root = file.tree.root_node();
+    let mut top = None;
+    let mut cursor = root.walk();
+    for child in root.children(&mut cursor) {
+        if child.start_byte() <= byte && byte < child.end_byte() {
+            top = Some(child);
+            break;
+        }
+    }
+    if let Some(top) = top {
+        if top.has_error() {
+            return unbound(GoBindingKind::Unknown(GoUnknownReason::ParseError));
+        }
+        let walker = Walker { file, name, byte };
+        let mut node = top.descendant_for_byte_range(byte, byte);
+        while let Some(scope) = node {
+            if let Some(found) = walker.scope(scope) {
+                return found;
+            }
+            if scope.id() == top.id() {
+                break;
+            }
+            node = scope.parent();
+        }
+    }
+    file_block(file, name)
+}
+
+fn unbound(kind: GoBindingKind) -> GoBinding {
+    GoBinding { kind, decl: None }
+}
+
+fn bound(kind: GoBindingKind, node: Node<'_>) -> GoBinding {
+    GoBinding {
+        kind,
+        decl: Some(node.start_byte()..node.end_byte()),
+    }
+}
+
+struct Walker<'f> {
+    file: &'f ParsedFile,
+    name: &'f str,
+    byte: usize,
+}
+
+impl Walker<'_> {
+    fn is_name(&self, node: Node<'_>) -> bool {
+        self.file.node_text(&node) == self.name
+    }
+
+    /// The binding `scope` contributes at the byte, if any. `scope` contains the byte.
+    fn scope(&self, scope: Node<'_>) -> Option<GoBinding> {
+        match scope.kind() {
+            "block" => self.block(scope, self.signature(scope)),
+            "expression_case" | "default_case" | "type_case" | "communication_case" => {
+                self.block(scope, self.clause(scope))
+            }
+            "if_statement" | "expression_switch_statement" | "type_switch_statement" => scope
+                .child_by_field_name("initializer")
+                .and_then(|init| self.init_statement(init)),
+            "for_statement" => self.for_statement(scope),
+            "function_declaration" | "type_spec" | "type_alias" => scope
+                .child_by_field_name("type_parameters")
+                .filter(|list| list.start_byte() <= self.byte)
+                .and_then(|list| self.type_parameters(list)),
+            "method_declaration" => self.receiver_type_parameters(scope),
+            _ => None,
+        }
+    }
+
+    /// Statements of a block or clause before the byte, in order. `current` is what the
+    /// scope declares implicitly (parameters for a body, the clause name for a case).
+    fn block(&self, scope: Node<'_>, mut current: Option<GoBinding>) -> Option<GoBinding> {
+        for statement in statements(scope) {
+            if statement.start_byte() >= self.byte {
+                break;
+            }
+            let declared = match statement.kind() {
+                "short_var_declaration" => {
+                    // A name already declared in this block is reused, not declared.
+                    if current.is_some() || statement.end_byte() > self.byte {
+                        None
+                    } else {
+                        self.short_var_name(statement)
+                            .map(|n| bound(GoBindingKind::ShortVar, n))
+                    }
+                }
+                "var_declaration" => self.specs(statement, "var_spec", GoBindingKind::Var),
+                "const_declaration" => self.specs(statement, "const_spec", GoBindingKind::Const),
+                "type_declaration" => self.local_type(statement),
+                _ => None,
+            };
+            if declared.is_some() {
+                current = declared;
+            }
+        }
+        current
+    }
+
+    /// Parameters, results and receiver of the function whose body is `block`.
+    fn signature(&self, block: Node<'_>) -> Option<GoBinding> {
+        let owner = block.parent()?;
+        if owner.child_by_field_name("body").map(|b| b.id()) != Some(block.id()) {
+            return None;
+        }
+        let closure = match owner.kind() {
+            "function_declaration" | "method_declaration" => false,
+            "func_literal" => true,
+            _ => return None,
+        };
+        if let Some(receiver) = owner.child_by_field_name("receiver") {
+            if let Some(n) = self.parameter_name(receiver) {
+                return Some(bound(GoBindingKind::Receiver, n));
+            }
+        }
+        if let Some(params) = owner.child_by_field_name("parameters") {
+            if let Some(n) = self.parameter_name(params) {
+                let kind = if closure {
+                    GoBindingKind::ClosureParameter
+                } else {
+                    GoBindingKind::Parameter
+                };
+                return Some(bound(kind, n));
+            }
+        }
+        let result = owner
+            .child_by_field_name("result")
+            .filter(|r| r.kind() == "parameter_list")?;
+        let n = self.parameter_name(result)?;
+        let kind = if closure {
+            GoBindingKind::ClosureResult
+        } else {
+            GoBindingKind::NamedResult
+        };
+        Some(bound(kind, n))
+    }
+
+    fn parameter_name<'t>(&self, list: Node<'t>) -> Option<Node<'t>> {
+        let mut cursor = list.walk();
+        let declarations: Vec<Node<'t>> = list.named_children(&mut cursor).collect();
+        declarations.into_iter().find_map(|declaration| {
+            if !matches!(
+                declaration.kind(),
+                "parameter_declaration" | "variadic_parameter_declaration"
+            ) {
+                return None;
+            }
+            let mut names = declaration.walk();
+            let found = declaration
+                .children_by_field_name("name", &mut names)
+                .find(|n| self.is_name(*n));
+            found
+        })
+    }
+
+    /// The implicit name of a type-switch clause or a select-receive clause, visible
+    /// after the clause's colon.
+    fn clause(&self, clause: Node<'_>) -> Option<GoBinding> {
+        let colon = {
+            let mut cursor = clause.walk();
+            let found = clause.children(&mut cursor).find(|c| c.kind() == ":");
+            found
+        }?;
+        if self.byte < colon.end_byte() {
+            return None;
+        }
+        match clause.kind() {
+            "type_case" | "default_case" => {
+                let switch = clause
+                    .parent()
+                    .filter(|p| p.kind() == "type_switch_statement")?;
+                let alias = switch.child_by_field_name("alias")?;
+                let n = self.list_name(alias)?;
+                Some(bound(GoBindingKind::TypeSwitch, n))
+            }
+            "communication_case" => {
+                let receive = clause
+                    .child_by_field_name("communication")
+                    .filter(|c| c.kind() == "receive_statement")?;
+                if !declares(receive) {
+                    return None;
+                }
+                let n = self.list_name(receive.child_by_field_name("left")?)?;
+                Some(bound(GoBindingKind::SelectReceive, n))
+            }
+            _ => None,
+        }
+    }
+
+    fn init_statement(&self, init: Node<'_>) -> Option<GoBinding> {
+        if init.kind() != "short_var_declaration" || self.byte < init.end_byte() {
+            return None;
+        }
+        self.short_var_name(init)
+            .map(|n| bound(GoBindingKind::InitStatement, n))
+    }
+
+    fn for_statement(&self, statement: Node<'_>) -> Option<GoBinding> {
+        let mut cursor = statement.walk();
+        let header = statement
+            .named_children(&mut cursor)
+            .find(|c| matches!(c.kind(), "for_clause" | "range_clause"))?;
+        if header.kind() == "for_clause" {
+            return header
+                .child_by_field_name("initializer")
+                .and_then(|init| self.init_statement(init));
+        }
+        let body = statement.child_by_field_name("body")?;
+        if !declares(header) || self.byte < body.start_byte() {
+            return None;
+        }
+        let n = self.list_name(header.child_by_field_name("left")?)?;
+        Some(bound(GoBindingKind::Range, n))
+    }
+
+    fn type_parameters(&self, list: Node<'_>) -> Option<GoBinding> {
+        let mut cursor = list.walk();
+        let declarations: Vec<Node<'_>> = list.named_children(&mut cursor).collect();
+        declarations.into_iter().find_map(|declaration| {
+            let mut names = declaration.walk();
+            let found = declaration
+                .children_by_field_name("name", &mut names)
+                .find(|n| self.is_name(*n))
+                .map(|n| bound(GoBindingKind::TypeParameter, n));
+            found
+        })
+    }
+
+    fn receiver_type_parameters(&self, method: Node<'_>) -> Option<GoBinding> {
+        let name = method.child_by_field_name("name")?;
+        if self.byte < name.start_byte() {
+            return None;
+        }
+        receiver_type_parameters(method)
+            .into_iter()
+            .find(|n| self.is_name(*n))
+            .map(|n| bound(GoBindingKind::TypeParameter, n))
+    }
+
+    fn short_var_name<'t>(&self, declaration: Node<'t>) -> Option<Node<'t>> {
+        self.list_name(declaration.child_by_field_name("left")?)
+    }
+
+    fn list_name<'t>(&self, list: Node<'t>) -> Option<Node<'t>> {
+        let mut cursor = list.walk();
+        let found = list
+            .named_children(&mut cursor)
+            .find(|n| n.kind() == "identifier" && self.is_name(*n));
+        found
+    }
+
+    /// The last var or const spec of `declaration` that names the name and ends before
+    /// the byte.
+    fn specs(
+        &self,
+        declaration: Node<'_>,
+        kind: &str,
+        binding: GoBindingKind,
+    ) -> Option<GoBinding> {
+        let mut specs = Vec::new();
+        collect_kind(declaration, kind, &mut specs);
+        specs
+            .into_iter()
+            .filter(|spec| spec.end_byte() <= self.byte)
+            .filter_map(|spec| {
+                let mut cursor = spec.walk();
+                let found = spec
+                    .children_by_field_name("name", &mut cursor)
+                    .find(|n| self.is_name(*n));
+                found
+            })
+            .last()
+            .map(|n| bound(binding.clone(), n))
+    }
+
+    fn local_type(&self, declaration: Node<'_>) -> Option<GoBinding> {
+        let mut cursor = declaration.walk();
+        let specs: Vec<Node<'_>> = declaration.named_children(&mut cursor).collect();
+        specs
+            .into_iter()
+            .filter(|spec| matches!(spec.kind(), "type_spec" | "type_alias"))
+            .filter_map(|spec| spec.child_by_field_name("name"))
+            .filter(|n| n.start_byte() <= self.byte && self.is_name(*n))
+            .last()
+            .map(|n| bound(GoBindingKind::LocalType, n))
+    }
+}
+
+/// Statements of a block or case clause, through `statement_list` and labels.
+fn statements(scope: Node<'_>) -> Vec<Node<'_>> {
+    fn push<'t>(node: Node<'t>, out: &mut Vec<Node<'t>>) {
+        match node.kind() {
+            "statement_list" => {
+                let mut cursor = node.walk();
+                for child in node.named_children(&mut cursor) {
+                    push(child, out);
+                }
+            }
+            "labeled_statement" => {
+                let mut cursor = node.walk();
+                for child in node.named_children(&mut cursor) {
+                    if child.kind() != "label_name" {
+                        push(child, out);
+                    }
+                }
+            }
+            _ => out.push(node),
+        }
+    }
+    let mut out = Vec::new();
+    let mut cursor = scope.walk();
+    for child in scope.named_children(&mut cursor) {
+        if child.kind() == "statement_list" || child.kind() == "labeled_statement" {
+            push(child, &mut out);
+        } else if scope.kind() == "block" {
+            out.push(child);
+        }
+    }
+    out
+}
+
+/// A range clause or receive statement whose operator is `:=`.
+fn declares(node: Node<'_>) -> bool {
+    let mut cursor = node.walk();
+    let found = node.children(&mut cursor).any(|c| c.kind() == ":=");
+    found
+}
+
+fn collect_kind<'t>(node: Node<'t>, kind: &str, out: &mut Vec<Node<'t>>) {
+    if node.kind() == kind {
+        out.push(node);
+        return;
+    }
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        collect_kind(child, kind, out);
+    }
+}
+
+/// The file block: a package-level declaration of this file, an explicit alias, else
+/// the readable default specs as candidates.
+fn file_block(file: &ParsedFile, name: &str) -> GoBinding {
+    let root = file.tree.root_node();
+    let mut top_level = None;
+    let mut imports_broken = false;
+    let mut seen_declaration = false;
+    let mut cursor = root.walk();
+    for child in root.children(&mut cursor) {
+        match child.kind() {
+            "import_declaration" => imports_broken |= child.has_error(),
+            "package_clause" | "comment" => {}
+            "ERROR" if !seen_declaration => imports_broken = true,
+            _ => {
+                seen_declaration = true;
+                if top_level.is_none() {
+                    top_level = top_level_declaration(file, child, name);
+                }
+            }
+        }
+    }
+    let specs = file.go_import_specs();
+    let aliases: Vec<usize> = specs
+        .iter()
+        .enumerate()
+        .filter(|(_, spec)| matches!(&spec.name, GoImportName::Alias(alias) if alias == name))
+        .map(|(index, _)| index)
+        .collect();
+    match (top_level, aliases.as_slice()) {
+        (Some(_), [_, ..]) | (None, [_, _, ..]) => {
+            return unbound(GoBindingKind::Unknown(GoUnknownReason::Conflict))
+        }
+        (Some(found), []) => return found,
+        (None, [index]) => {
+            let spec = &specs[*index];
+            return GoBinding {
+                kind: GoBindingKind::ImportAlias(*index),
+                decl: Some(spec.span.clone()),
+            };
+        }
+        (None, []) => {}
+    }
+    if imports_broken {
+        return unbound(GoBindingKind::Unknown(GoUnknownReason::ImportParseError));
+    }
+    let defaults: Vec<usize> = specs
+        .iter()
+        .enumerate()
+        .filter(|(_, spec)| spec.name == GoImportName::Default && spec.path.is_some())
+        .map(|(index, _)| index)
+        .collect();
+    if defaults.is_empty() {
+        unbound(GoBindingKind::Unresolved)
+    } else {
+        unbound(GoBindingKind::ImportDefault(defaults))
+    }
+}
+
+/// A package-level declaration of `name` by the top-level node `node`.
+fn top_level_declaration(file: &ParsedFile, node: Node<'_>, name: &str) -> Option<GoBinding> {
+    let is_name = |n: &Node<'_>| file.node_text(n) == name;
+    match node.kind() {
+        "function_declaration" => node
+            .child_by_field_name("name")
+            .filter(|n| is_name(n) && name != "init")
+            .map(|n| bound(GoBindingKind::PackageLevel(GoTopKind::Func), n)),
+        "var_declaration" | "const_declaration" => {
+            let (spec_kind, kind) = if node.kind() == "var_declaration" {
+                ("var_spec", GoTopKind::Var)
+            } else {
+                ("const_spec", GoTopKind::Const)
+            };
+            let mut specs = Vec::new();
+            collect_kind(node, spec_kind, &mut specs);
+            specs.into_iter().find_map(|spec| {
+                let mut cursor = spec.walk();
+                let found = spec
+                    .children_by_field_name("name", &mut cursor)
+                    .find(|n| is_name(n))
+                    .map(|n| bound(GoBindingKind::PackageLevel(kind), n));
+                found
+            })
+        }
+        "type_declaration" => {
+            let mut cursor = node.walk();
+            let specs: Vec<Node<'_>> = node.named_children(&mut cursor).collect();
+            specs
+                .into_iter()
+                .filter_map(|spec| spec.child_by_field_name("name"))
+                .find(|n| is_name(n))
+                .map(|n| bound(GoBindingKind::PackageLevel(GoTopKind::Type), n))
+        }
+        _ => None,
+    }
 }

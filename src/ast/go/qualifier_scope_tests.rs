@@ -742,3 +742,99 @@ fn non_go_file_is_unresolved() {
     let file = ParsedFile::parse("x.py", "import os\nos.f()\n", Language::Python).unwrap();
     assert_eq!(binding_at(&file, "os", 10).kind, K::Unresolved);
 }
+
+#[test]
+fn damaged_import_declaration_leaves_default_names_unknown() {
+    let source = "package app\n\nimport (\n\tz \"x/zero\"\n\t\"x/one\" +\n)\n\nfunc A(q int) { b.F(); q.F(); z.F() }\n";
+    let file = parse(source);
+    assert_eq!(
+        kind_at(&file, 8, "b", 0),
+        K::Unknown(GoUnknownReason::ImportParseError)
+    );
+    // A local binding needs no file block; an alias that was read still binds.
+    assert_eq!(kind_at(&file, 8, "q", 1), K::Parameter);
+    assert_eq!(kind_at(&file, 8, "z", 0), K::ImportAlias(0));
+}
+
+#[test]
+fn grouped_specs_labels_else_if_chains_and_later_declarations() {
+    let source = r#"package app
+
+import "example.com/m1/v2/shadow"
+
+func A() string {
+	var (
+		a     = 1
+		shadow = shadow.New()
+	)
+	const (
+		b = iota
+		c
+	)
+	_, _ = a, b + c
+	return shadow.F()
+}
+
+func B() string {
+L:
+	shadow := shadow.New()
+	goto L
+	return shadow.F()
+}
+
+func C() string {
+	if x := 1; x > 1 {
+		return ""
+	} else if shadow := shadow.New(); x > 0 {
+		return shadow.F()
+	} else {
+		return shadow.F() + fmt(x)
+	}
+}
+
+func D() string {
+	s := shadow.F()
+	shadow := 1
+	_ = shadow
+	return s
+}
+"#;
+    let file = parse(source);
+    assert_eq!(
+        kind_at(&file, 8, "shadow", 1),
+        K::ImportDefault(vec![0]),
+        "grouped var right side"
+    );
+    assert_eq!(kind_at(&file, 15, "shadow", 0), K::Var, "grouped var");
+    assert_eq!(
+        kind_at(&file, 14, "c", 0),
+        K::Const,
+        "implicit const repetition"
+    );
+    assert_eq!(
+        kind_at(&file, 20, "shadow", 1),
+        K::ImportDefault(vec![0]),
+        "labeled := right side"
+    );
+    assert_eq!(kind_at(&file, 22, "shadow", 0), K::ShortVar, "labeled :=");
+    assert_eq!(
+        kind_at(&file, 29, "shadow", 0),
+        K::InitStatement,
+        "else-if init"
+    );
+    assert_eq!(
+        kind_at(&file, 31, "shadow", 0),
+        K::InitStatement,
+        "final else"
+    );
+    assert_eq!(
+        kind_at(&file, 31, "x", 0),
+        K::InitStatement,
+        "outer init in the chain"
+    );
+    assert_eq!(
+        kind_at(&file, 36, "shadow", 0),
+        K::ImportDefault(vec![0]),
+        "before a later :="
+    );
+}

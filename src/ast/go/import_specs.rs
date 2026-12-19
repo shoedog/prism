@@ -12,6 +12,7 @@
 use crate::ast::ParsedFile;
 use crate::languages::Language;
 use std::ops::Range;
+use tree_sitter::Node;
 
 /// How a spec names its package in the importing file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +79,84 @@ impl ParsedFile {
         if self.language != Language::Go {
             return Vec::new();
         }
-        unimplemented!("go_import_specs: PR 1a, not implemented yet")
+        let root = self.tree.root_node();
+        let mut nodes = Vec::new();
+        let mut cursor = root.walk();
+        for declaration in root.children(&mut cursor) {
+            if declaration.kind() == "import_declaration" {
+                collect_specs(declaration, &mut nodes);
+            }
+        }
+        nodes
+            .into_iter()
+            .filter_map(|spec| self.read_go_import_spec(spec))
+            .collect()
     }
+
+    /// Reads one spec the way the callback reader did (every direct child, the last
+    /// name and the last literal win), then classifies it.
+    fn read_go_import_spec(&self, spec: Node<'_>) -> Option<GoImportSpec> {
+        let mut name_node = None;
+        let mut path_node = None;
+        let mut cursor = spec.walk();
+        for child in spec.children(&mut cursor) {
+            match child.kind() {
+                "package_identifier" | "blank_identifier" | "dot" => name_node = Some(child),
+                "interpreted_string_literal" | "raw_string_literal" => path_node = Some(child),
+                _ => {}
+            }
+        }
+        let path_node = path_node?;
+        let literal_text = self.node_text(&path_node);
+        let legacy_path_text = literal_text.trim_matches(['"', '`']).to_string();
+        if legacy_path_text.is_empty() {
+            return None;
+        }
+        let name_text = name_node.map(|node| self.node_text(&node).trim().to_string());
+        let name = match name_node.map(|node| node.kind()) {
+            None => GoImportName::Default,
+            Some("dot") => GoImportName::Dot,
+            Some("blank_identifier") => GoImportName::Blank,
+            Some(_) => GoImportName::Alias(name_text.clone().unwrap_or_default()),
+        };
+        let (literal, path) = if path_node.kind() == "raw_string_literal" {
+            (
+                GoImportLiteral::Raw,
+                Some(delimited_body(literal_text, '`')),
+            )
+        } else if literal_text.contains('\\') {
+            (GoImportLiteral::Escaped, None)
+        } else {
+            (
+                GoImportLiteral::Plain,
+                Some(delimited_body(literal_text, '"')),
+            )
+        };
+        Some(GoImportSpec {
+            name,
+            path,
+            literal,
+            span: spec.start_byte()..spec.end_byte(),
+            path_span: path_node.start_byte()..path_node.end_byte(),
+            name_text,
+            legacy_path_text,
+        })
+    }
+}
+
+fn collect_specs<'a>(node: Node<'a>, out: &mut Vec<Node<'a>>) {
+    if node.kind() == "import_spec" {
+        out.push(node);
+        return;
+    }
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        collect_specs(child, out);
+    }
+}
+
+/// The text between one leading and one trailing `delimiter`.
+fn delimited_body(text: &str, delimiter: char) -> String {
+    let text = text.strip_prefix(delimiter).unwrap_or(text);
+    text.strip_suffix(delimiter).unwrap_or(text).to_string()
 }
