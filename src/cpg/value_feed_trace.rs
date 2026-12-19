@@ -9,6 +9,9 @@ use petgraph::graph::NodeIndex;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
+#[cfg(test)]
+mod tests;
+
 pub(crate) const PREFIX: &str = "value-feed\tv1\t";
 
 /// Per-file counts of the trace (brief 7.2 to 7.4), by block then key.
