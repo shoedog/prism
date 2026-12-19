@@ -21,6 +21,10 @@ stacks, name-only or multiple-target entry sites, recursion across a frame, and 
 a certificate to the ordinary walk gates. There are no dedicated counters for those cases or for
 stacks above two frames, which the crossing cap prevents.
 
+## Value-feed trace
+
+Value-feed trace (track stmt-span S0a, #1093; Python and Go, JS/TS/TSX in S0b): `src/languages/write_sites/` holds the FEEDS relation, one three-valued verdict per (read token, write target): `Feeds(role)` (copy, operand, argument, receiver, member, element, key), `NotFeeds(reason)` (outside, paired_elsewhere, site_slot, own_receiver, closure_value, test_only, discarded_slot, not_a_read, no_value) or `Unknown` (callback_position, projection, cross_owner, ERROR, an unlisted grammar kind), from a closed per-grammar table that a census test checks against `node-types.json`. A lambda or function literal the statement only stores is `closure_value`; one below a call, or called in place, is `callback_position`. `ParsedFile::value_feeds` computes it. `PRISM_VALUE_FEED_TRACE=1` joins it to the assembled graph's Use and Def nodes (by owner, line and path base) and writes `value-feed\tv1\t` JSON records to stderr per file and per language: same-line node pairs as feeds, notfeeds or kept with their reasons, feeds across lines, mixed-occurrence pairs, Defs an alias twin may share, unmapped reads and targets, cross-line occurrence verdicts and graph-free occurrence counts; `PRISM_VALUE_FEED_TRACE_PAIRS=1` adds one `pair` record per same-line pair with its feeding witness span. It runs at graph assembly only (use `nav --no-cache`; a full cache hit is silent) and changes no output, edge, node, counter or cache byte.
+
 ## Accuracy Harness (Tier-A)
 
 When a change touches call resolution, navigation queries, or CPG construction

@@ -428,3 +428,35 @@ fn round2_ambiguous_def_provenance_is_counted() {
     let s = &b.summary.files["m.py"];
     assert!(s.count("provenance", "ambiguous_defs") >= 1, "{s:?}");
 }
+
+/// J18: the `kept` keys of the two matrix files, pinned (each explained in the S0a report).
+#[test]
+fn j18_kept_keys_of_the_matrix_files() {
+    let keys = |b: &Built, file: &str| -> Vec<String> {
+        let s = &b.summary.files[file];
+        s.blocks
+            .get("kept")
+            .map(|k| k.keys().cloned().collect())
+            .unwrap_or_default()
+    };
+    // Python: alias twins at a target's bytes (pa05, pa27), callbacks (pa08, pa09, pa10, pa26) and a
+    // Use whose path base is a dictionary display, not a name (pa13, pa14).
+    assert_eq!(
+        keys(&py(), "m.py"),
+        [
+            "unexplained:text_mismatch",
+            "unknown:callback_position",
+            "unmapped_use"
+        ]
+    );
+    // Go: callbacks (ga10, ga15), a `range` first slot over a variable (ga01v), the type-switch
+    // alias (ga17).
+    assert_eq!(
+        keys(&go(), "m.go"),
+        [
+            "unknown:callback_position",
+            "unknown:projection",
+            "unknown:type_switch_alias"
+        ]
+    );
+}
