@@ -639,3 +639,51 @@ fn taint_reaches_does_not_reach_the_wrong_site_return() {
     assert_eq!(verdict("exec(a)", true), Some(Reachability::Reached));
     assert_eq!(verdict("exec(b)", true), Some(Reachability::Reached));
 }
+
+/// A veto that changes which arrival reaches a shared node first. Without the veto the wrong-site
+/// return claims the join `j` at two crossings, so `take(j)` is capped and the longer direct
+/// chain enters `take` at one crossing, matching the return into `result`. With the veto the
+/// relay's own path takes `j` at one crossing and enters `take` at two, ahead of the direct
+/// chain: a replay that keeps only the first arrival refuses the entered return at the cap.
+const SHARED_JOIN: &str = "function id(v) { return v; }
+function take(p) { return p; }
+function entry() {
+  const t = acquire();
+  const a = id(t);
+  const b = id(t);
+  relay(t);
+  const d1 = t;
+  const d2 = d1;
+  const d3 = d2;
+  const d4 = d3;
+  const result = take(d4);
+  exec(a);
+  exec(b);
+  exec(result);
+}
+function relay(q) {
+  const clean = id('clean');
+  const q1 = q;
+  const j = clean || q1;
+  take(j);
+}
+";
+
+#[test]
+fn a_veto_that_reorders_arrivals_keeps_the_entered_return_past_the_join() {
+    let row = Row::new(SHARED_JOIN);
+    row.assert_cut("clean = id", &["a = id", "b = id", "result = take"]);
+    let head = row.head();
+    let result = row.def("result = take");
+    assert!(
+        !head
+            .boundary
+            .iter()
+            .any(|e| e.root == row.root && e.to == result),
+        "a boundary at the reached result: {:?}",
+        head.boundary
+    );
+    let view = AstOrderView::new(&row.case.cpg, &row.case.files);
+    super::trace_frames_tests::check_chain(&row.case.cpg, &head, Some(&view), row.root, result)
+        .unwrap();
+}
