@@ -232,7 +232,11 @@ row!(
     /// F06 JS: the whole object is passed on. Truth: reaches. Main misses it.
     known_limit_keyed_f06_js_whole_read,
     "m.js",
-    &js("o.x = src()", "f(o)", "function f(p) {\n  sink(p); // @K\n}"),
+    &js(
+        "o.x = src()",
+        "f(o)",
+        "function f(p) {\n  sink(p); // @K\n}"
+    ),
     NotReached
 );
 
@@ -264,14 +268,22 @@ row!(
     /// F07 Python: member-only formal, `p.x`. Truth: reaches. Main misses it.
     known_limit_keyed_f07_py_member_only_same,
     "m.py",
-    &py("o.x = src()", "f(o)", "def f(p):\n    v = p.x\n    sink(v)  # @K"),
+    &py(
+        "o.x = src()",
+        "f(o)",
+        "def f(p):\n    v = p.x\n    sink(v)  # @K"
+    ),
     NotReached
 );
 row!(
     /// F07 Python: member-only formal, sibling `p.y`. Truth: NOT reached.
     f07_py_member_only_sibling_not_reached,
     "m.py",
-    &py("o.x = src()", "f(o)", "def f(p):\n    v = p.y\n    sink(v)  # @K"),
+    &py(
+        "o.x = src()",
+        "f(o)",
+        "def f(p):\n    v = p.y\n    sink(v)  # @K"
+    ),
     NotReached
 );
 row!(
