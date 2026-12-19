@@ -442,3 +442,7 @@ impl CallGraph {
             })
     }
 }
+
+#[cfg(test)]
+#[path = "script_global_tests.rs"]
+mod script_global_tests;
