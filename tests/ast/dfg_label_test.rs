@@ -74,7 +74,8 @@ fn labels_carry_reaching_definition_results_for_existing_edges() {
 fn labels_use_cfg_incomplete_when_rd_has_no_cfg_edges() {
     use prism::cpg::{FlowConfidence, FlowDoubt};
 
-    let files = parsed_python_files(&[("a.py", "def f(x):\n    return x\n")]);
+    // A `del` keeps a one-node Python owner on the NoCfgEdges path (#1085 certificate refusal).
+    let files = parsed_python_files(&[("a.py", "def f(x):\n    del x\n")]);
     let dfg = DataFlowGraph::build(&files);
     assert_eq!(
         dfg_labels(&dfg).len(),
@@ -155,8 +156,9 @@ fn a_synthetic_flow_edge_lookup_is_none_not_a_default() {
 #[test]
 fn rd_function_stats_are_file_partitioned() {
     let files = parsed_python_files(&[
-        ("a.py", "def a():\n    x = 1\n"),
-        ("b.py", "def b():\n    y = 1\n"),
+        // `del` keeps these one-node owners on the NoCfgEdges path (#1085 certificate refusal).
+        ("a.py", "def a(x):\n    del x\n"),
+        ("b.py", "def b(y):\n    del y\n"),
     ]);
     let mut dfg = DataFlowGraph::build(&files);
     let retained = dfg.rd_function_stats()["a.py"].clone();
@@ -176,8 +178,9 @@ fn rd_function_stats_are_file_partitioned() {
 
 #[test]
 fn rd_function_stats_merge_unions_function_identities() {
-    let first = parsed_python_files(&[("a.py", "def u(value):\n    return value\n")]);
-    let second = parsed_python_files(&[("a.py", "def v(value):\n    return value\n")]);
+    // `del` keeps these one-node owners on the NoCfgEdges path (#1085 certificate refusal).
+    let first = parsed_python_files(&[("a.py", "def u(value):\n    del value\n")]);
+    let second = parsed_python_files(&[("a.py", "def v(value):\n    del value\n")]);
     let mut retained = DataFlowGraph::build(&first);
     let fresh = DataFlowGraph::build(&second);
     assert_eq!(

@@ -152,8 +152,13 @@ fn multi_statement_functions_are_unchanged() {
 
 #[test]
 fn other_languages_keep_the_refusal() {
-    let (rows, without_cfg) = labels(Language::Python, "py", "def f(c):\n    exec(c)\n");
-    assert_eq!(rows, [cfg_incomplete("f:c@1->c@2")]);
+    // Python has its own certificate since #1085 (`cfg::py_single`, `py_single_statement_tests`).
+    let (rows, without_cfg) = labels(
+        Language::Go,
+        "go",
+        "package p\n\nfunc f(c int) {\n\texec(c)\n}\n",
+    );
+    assert_eq!(rows, [cfg_incomplete("f:c@3->c@4")]);
     assert_eq!(without_cfg, 1);
 }
 

@@ -84,7 +84,7 @@ pub(crate) fn pattern_one_node_refusal(
     census.cap_defs(&mut completed, limits().0);
     let count = completed.len();
     census.one_node_admits(&mut completed, |bases| {
-        crate::cfg::js_single::single_node_cfg_is_complete(parsed, 1, bases)
+        crate::cfg::py_single::one_node_cfg_is_complete(parsed, owner, 1, bases)
     }) && completed.len() != count
 }
 
@@ -123,8 +123,9 @@ pub(crate) fn unavailable_before_edges(
     }
     // Join classification changes labels only; it never removes selected edges.
     if avail.no_edges(|lines| cfg.has_owner_edges(lines))
-        && !crate::cfg::js_single::single_node_cfg_is_complete(
+        && !crate::cfg::py_single::one_node_cfg_is_complete(
             parsed,
+            owner,
             avail.lines.len(),
             &defs
                 .iter()
