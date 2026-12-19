@@ -1,7 +1,8 @@
 //! Bootstrap-only validation against the loader's retained source and input evidence.
 use super::*;
 use prism::repo_loader::{
-    collect_freshness_source_paths, current_c_census_identity, scope_graph_build_inputs, SkipReason,
+    collect_freshness_source_paths, current_c_census_identity, current_go_inventory_identity,
+    scope_graph_build_inputs, SkipReason,
 };
 use sha2::{Digest, Sha256};
 use std::io::Read;
@@ -68,6 +69,22 @@ pub(super) fn validate(repo: &LoadedRepo, tracked: &mut BTreeMap<String, PathSta
             .manifest_hashes
             .iter()
             .filter(|(k, _)| k.starts_with("c-census:"))
+            .collect();
+        for key in loaded.keys().copied().chain(current.keys()) {
+            if loaded.get(key).copied() != current.get(key) {
+                changed.insert(key.to_string());
+            }
+        }
+    }
+    // Go inventory identity (#1088): the aggregate `go-inventory:` entry over skipped `.go`
+    // files. A file over the size limit or a symlink is invisible to the source listing
+    // below, so adding or removing one is found only by recomputing the entry from disk.
+    {
+        let current = current_go_inventory_identity(&repo.root, &repo.skipped);
+        let loaded: BTreeMap<&String, &String> = repo
+            .manifest_hashes
+            .iter()
+            .filter(|(k, _)| k.starts_with("go-inventory:"))
             .collect();
         for key in loaded.keys().copied().chain(current.keys()) {
             if loaded.get(key).copied() != current.get(key) {

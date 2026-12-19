@@ -708,6 +708,12 @@ pub fn call_stats(cg: &CallGraph) -> serde_json::Value {
             go_owner_identity_partition.affected_edges.into(),
         );
     }
+    if crate::resolution::go::import_identity_trace::trace_enabled() {
+        stats.as_object_mut().expect("call-stats object").insert(
+            "go_import_identity".to_string(),
+            crate::resolution::go::import_identity_trace::trace_block(cg),
+        );
+    }
     stats
 }
 

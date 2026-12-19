@@ -248,6 +248,17 @@ impl<'a> CpgContext<'a> {
         diff: &DiffInput,
         type_db: Option<&'a TypeDatabase>,
     ) -> Self {
+        Self::build_scoped_with_index_inputs(files, diff, type_db, None)
+    }
+
+    /// `build_scoped`, with scope inputs handed to the Go import index of the subset build
+    /// only (#1088); everything else is built as `build_scoped` builds it.
+    pub(crate) fn build_scoped_with_index_inputs(
+        files: &'a BTreeMap<String, ParsedFile>,
+        diff: &DiffInput,
+        type_db: Option<&'a TypeDatabase>,
+        index_inputs: Option<&crate::call_graph::ScopeGraphBuildInputs>,
+    ) -> Self {
         // Collect changed file paths from the diff.
         let changed_files: BTreeSet<String> =
             diff.files.iter().map(|d| d.file_path.clone()).collect();
@@ -282,7 +293,12 @@ impl<'a> CpgContext<'a> {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
 
-        let mut cpg = CodePropertyGraph::build_scoped_subset(&filtered, files, type_db);
+        let mut cpg = CodePropertyGraph::build_scoped_subset_with_index_inputs(
+            &filtered,
+            files,
+            type_db,
+            index_inputs,
+        );
         // P15a-fix2: the filtered CPG was built from `filtered`, but this
         // context's registry is built over ALL `files` — a different file set.
         // Its stashed provider must NOT be reused; drop it so the scoped CPG

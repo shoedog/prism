@@ -1,0 +1,2 @@
+# example.test/dep v1.0.0 => ./fork
+example.test/dep

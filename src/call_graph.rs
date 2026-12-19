@@ -349,6 +349,10 @@ pub struct ScopeGraphBuildInputs {
     pub js_paths_snapshot: crate::resolution::js_ts::paths_snapshot::JsPathsSnapshot,
     #[serde(default)]
     pub skipped_go_testdata_files: usize,
+    /// `.go` files the loader skipped (size limit, symlink, unreadable, not UTF-8, parse
+    /// failure, unrepresentable path), `path -> reason`: the Go directory inventory (#1088).
+    #[serde(default)]
+    pub skipped_go_files: BTreeMap<String, String>,
     pub cfg: RustCrateConfig,
     pub complete: bool,
 }
@@ -362,6 +366,7 @@ impl ScopeGraphBuildInputs {
             manifest_snapshot: crate::ManifestSnapshot::default(),
             js_paths_snapshot: Default::default(),
             skipped_go_testdata_files: 0,
+            skipped_go_files: BTreeMap::new(),
             cfg: RustCrateConfig::from_convention(files),
             complete: true,
         }
@@ -487,6 +492,10 @@ pub struct CallGraph {
     /// Exact per-file effective Go import paths retained for Level-3 occurrence proof.
     #[serde(default)]
     pub(crate) go_file_import_paths: BTreeMap<String, String>,
+    /// #1088 PR 1b: the Go module-path directory index, per-directory inventories and
+    /// per-site qualifier bindings (facts only; no rung reads them yet).
+    #[serde(default)]
+    pub(crate) go_import_facts: go::import_sites::GoImportFacts,
     /// Functions with file-local (static) linkage: `(file, name)` pairs.
     /// Used to disambiguate same-named functions across files.
     pub static_functions: BTreeSet<(String, String)>,
@@ -944,6 +953,7 @@ impl CallGraph {
             go_callback_parameters: BTreeMap::new(),
             go_free_function_signatures: BTreeMap::new(),
             go_file_import_paths: BTreeMap::new(),
+            go_import_facts: Default::default(),
             static_functions: BTreeSet::new(),
             imports: BTreeMap::new(),
             methods: BTreeMap::new(),
@@ -1236,6 +1246,7 @@ impl CallGraph {
             go_callback_parameters: BTreeMap::new(),
             go_free_function_signatures: BTreeMap::new(),
             go_file_import_paths: BTreeMap::new(),
+            go_import_facts: Default::default(),
             static_functions,
             imports: BTreeMap::new(),
             methods,
@@ -1683,6 +1694,7 @@ impl CallGraph {
             go_callback_parameters: BTreeMap::new(),
             go_free_function_signatures: BTreeMap::new(),
             go_file_import_paths: BTreeMap::new(),
+            go_import_facts: Default::default(),
             static_functions,
             imports,
             methods,
@@ -3328,6 +3340,8 @@ impl CallGraph {
         // The dispatch pass ran (even if there are no Go files → empty result); a raw
         // build_direct_subset graph leaves this false (review MINOR 6 signal).
         self.interface_dispatch_computed = true;
+        self.go_import_facts =
+            go::import_sites::GoImportFacts::compute(files, scope_inputs, &self.calls);
         if !files
             .values()
             .any(|p| p.language == crate::languages::Language::Go)
@@ -4678,6 +4692,7 @@ impl CallGraph {
             go_callback_parameters: BTreeMap::new(),
             go_free_function_signatures: BTreeMap::new(),
             go_file_import_paths: BTreeMap::new(),
+            go_import_facts: Default::default(),
             static_functions,
             imports,
             methods,
