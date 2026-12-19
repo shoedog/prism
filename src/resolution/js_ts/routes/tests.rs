@@ -1,7 +1,7 @@
 //! Rows for the route table: fixture trees W14, W15, W16, W16b, W27, W28 of the js-modules
 //! design (`fixtures/ROWS.md`, class only), rule F rows, and the certificates P and N.
 use super::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 type Files<'a> = &'a [(&'a str, &'a str)];
 
@@ -19,7 +19,9 @@ fn route_in(d: &tempfile::TempDir, importer: &str, spec: &str) -> JsModuleRoute 
     let repo = crate::repo_loader::load_repo(d.path()).unwrap();
     let inputs = repo.scope_graph_inputs.as_ref().unwrap();
     let indexed = repo.files.keys().cloned().collect();
-    JsModuleRouter::new(&inputs.js_paths_snapshot, &indexed).js_module_route(importer, spec)
+    JsModuleRouter::new(&inputs.js_paths_snapshot, &indexed)
+        .with_ambient(ambient_names(&repo.files))
+        .js_module_route(importer, spec)
 }
 
 fn route(files: Files<'_>, importer: &str, spec: &str) -> JsModuleRoute {
@@ -316,8 +318,9 @@ fn node_builtins_are_external() {
     );
 }
 
+// P-builtin (review fold 2026-12-19): Node answers the builtin, tsc the member.
 #[test]
-fn an_in_repo_package_named_like_a_builtin_is_not_external() {
+fn an_in_repo_package_named_like_a_builtin_is_a_collision() {
     let files = [
         (
             "package.json",
@@ -329,12 +332,16 @@ fn an_in_repo_package_named_like_a_builtin_is_not_external() {
     ];
     assert_eq!(
         route(&files, "src/a.ts", "events"),
-        package("packages/events")
+        unknown(UnknownReason::BuiltinCollision)
+    );
+    assert_eq!(
+        route(&files, "src/a.ts", "node:events"),
+        external(ExternalKind::Builtin)
     );
 }
 
 #[test]
-fn an_alias_match_is_uncertified_in_slice_0() {
+fn an_alias_match_may_claim_in_slice_0() {
     let files = [
         (
             "tsconfig.json",
@@ -350,7 +357,7 @@ fn an_alias_match_is_uncertified_in_slice_0() {
     let d = tree(&files);
     assert_eq!(
         route_in(&d, "src/a.ts", "@app/x"),
-        unknown(UnknownReason::AliasUncertified)
+        unknown(UnknownReason::AliasMayClaim)
     );
     // A matched `*` pattern counts only when a target resolves: `lodash` is not claimed.
 }
@@ -369,7 +376,7 @@ fn an_alias_in_an_extended_config_with_another_name_is_seen() {
     ];
     assert_eq!(
         route(&files, "src/a.ts", "~/x"),
-        unknown(UnknownReason::AliasUncertified)
+        unknown(UnknownReason::AliasMayClaim)
     );
 }
 
@@ -411,7 +418,8 @@ fn rule_f_emitted_name_substitution_and_index() {
         ("src/main.ts", "import { u } from './util.js';"),
         ("src/util.ts", "export const u = 1;"),
         ("src/lib/index.ts", "export const l = 1;"),
-        ("src/c.mts", "export const c = 1;"),
+        ("src/c.mjs", "export const c = 1;"),
+        ("src/d.mts", "export const d = 1;"),
     ];
     let d = tree(&files);
     assert_eq!(
@@ -422,7 +430,12 @@ fn rule_f_emitted_name_substitution_and_index() {
         route_in(&d, "src/main.ts", "./lib"),
         file("src/lib/index.ts")
     );
-    assert_eq!(route_in(&d, "src/main.ts", "./c.mjs"), file("src/c.mts"));
+    assert_eq!(route_in(&d, "src/main.ts", "./c.mjs"), file("src/c.mjs"));
+    // Rule F names only indexed files, and prism does not index `.mts`/`.cts`.
+    assert_eq!(
+        route_in(&d, "src/main.ts", "./d.mjs"),
+        unknown(UnknownReason::NoFile)
+    );
     assert_eq!(
         route_in(&d, "src/lib/index.ts", ".."),
         unknown(UnknownReason::NoFile)
@@ -582,4 +595,370 @@ fn the_call_graph_keeps_the_route_of_each_import() {
         Some(&package("packages/ui"))
     );
     assert_eq!(cg.js_module_route(MAIN.0, "./nothing-imported"), None);
+}
+
+#[test]
+fn pnpm_workspace_reader_shapes() {
+    use super::manifest::pnpm_packages;
+    let ok = |t: &str| pnpm_packages(t.as_bytes()).unwrap();
+    assert_eq!(
+        ok("packages:\n  - 'packages/*'\n  - \"apps/*\" # apps\n  - '!**/test/**'\ncatalog:\n  react: ^18\n"),
+        Some(vec!["packages/*".into(), "apps/*".into(), "!**/test/**".into()])
+    );
+    assert_eq!(
+        ok("packages: [a/*, 'b']\n"),
+        Some(vec!["a/*".into(), "b".into()])
+    );
+    assert_eq!(
+        ok("packages:\n- a\n- b\n"),
+        Some(vec!["a".into(), "b".into()])
+    );
+    assert_eq!(ok("catalog:\n  x: 1\n"), None);
+    assert!(pnpm_packages(b"packages: &p\n  - a\n").is_err());
+    assert!(pnpm_packages(b"packages:\n  - *alias\n").is_err());
+    assert!(pnpm_packages(b"packages:\n  nested: a\n").is_err());
+}
+
+#[test]
+fn workspace_glob_matching() {
+    use super::manifest::glob_matches;
+    assert_eq!(glob_matches("packages/*", "packages/ui"), Ok(true));
+    assert_eq!(glob_matches("packages/*", "packages/ui/sub"), Ok(false));
+    assert_eq!(
+        glob_matches("./packages/plugin-*/", "packages/plugin-a"),
+        Ok(true)
+    );
+    assert_eq!(
+        glob_matches("packages/plugin-*", "packages/other"),
+        Ok(false)
+    );
+    assert_eq!(glob_matches("src/plugins/**", "src/plugins/a/b"), Ok(true));
+    assert_eq!(glob_matches("**/pkg", "pkg"), Ok(true));
+    assert_eq!(glob_matches("excalidraw-app", "excalidraw-app"), Ok(true));
+    assert!(glob_matches("packages/?", "packages/a").is_err());
+    assert!(glob_matches("packages/{a,b}", "packages/a").is_err());
+    assert!(glob_matches("../x/*", "x/a").is_err());
+    assert!(glob_matches("a/**b", "a/b").is_err());
+}
+
+#[test]
+fn package_name_syntax() {
+    use super::external::{npm_specifier, package_name};
+    assert_eq!(package_name("@acme/ui/a/b"), Some(("@acme/ui", "a/b")));
+    assert_eq!(package_name("@acme/ui"), Some(("@acme/ui", "")));
+    assert_eq!(package_name("lodash/fp"), Some(("lodash", "fp")));
+    assert_eq!(package_name("@acme"), None);
+    assert_eq!(package_name("@/x"), None);
+    assert!(npm_specifier("~/x"));
+    assert!(!npm_specifier("virtual:x"));
+    assert!(!npm_specifier("raw-loader!./x"));
+}
+
+#[test]
+fn a_negated_workspace_glob_excludes_a_member() {
+    let files = [
+        WEB_DECLARES,
+        MAIN,
+        (
+            "package.json",
+            r#"{"name":"root","workspaces":{"packages":["packages/*","apps/*","!packages/ui"]}}"#,
+        ),
+        UI_PKG,
+        UI_SRC,
+    ];
+    assert_eq!(
+        route(&files, MAIN.0, "@acme/ui"),
+        unknown(UnknownReason::PkgNotMember)
+    );
+}
+
+#[test]
+fn a_path_link_must_name_the_member_directory() {
+    let base = [MAIN, ROOT_WS, UI_PKG, UI_SRC];
+    let mut good = base.to_vec();
+    good.push((
+        "apps/web/package.json",
+        r#"{"name":"web","dependencies":{"@acme/ui":"file:../../packages/ui"}}"#,
+    ));
+    assert_eq!(route(&good, MAIN.0, "@acme/ui"), package("packages/ui"));
+    let mut bad = base.to_vec();
+    bad.push((
+        "apps/web/package.json",
+        r#"{"name":"web","dependencies":{"@acme/ui":"link:../ui-legacy"}}"#,
+    ));
+    assert_eq!(
+        route(&bad, MAIN.0, "@acme/ui"),
+        unknown(UnknownReason::PkgDeclaredElsewhere)
+    );
+}
+
+#[test]
+fn an_unreadable_input_refuses_certificates_p_and_n() {
+    let big = format!(
+        r#"{{"name":"big","description":"{}"}}"#,
+        "x".repeat(300_000)
+    );
+    let files = [
+        WEB_DECLARES,
+        MAIN,
+        ROOT_WS,
+        UI_PKG,
+        UI_SRC,
+        ("packages/big/package.json", big.as_str()),
+    ];
+    let d = tree(&files);
+    assert_eq!(
+        route_in(&d, MAIN.0, "@acme/ui"),
+        unknown(UnknownReason::InventoryIncomplete)
+    );
+    assert_eq!(
+        route_in(&d, MAIN.0, "fs"),
+        unknown(UnknownReason::InventoryIncomplete)
+    );
+    assert_eq!(
+        route_in(&d, MAIN.0, "node:fs"),
+        external(ExternalKind::Builtin)
+    );
+    // A config on the chain that is not JSON refuses every package route.
+    let files = [
+        ("tsconfig.json", "{ broken"),
+        (
+            "package.json",
+            r#"{"name":"app","dependencies":{"x":"^1"}}"#,
+        ),
+        ("src/a.ts", "import y from 'x';"),
+    ];
+    assert_eq!(
+        route(&files, "src/a.ts", "x"),
+        unknown(UnknownReason::AliasMayClaim)
+    );
+}
+
+#[test]
+fn config_dir_and_base_url_claims() {
+    let files = [
+        (
+            "configs/base.json",
+            r#"{"compilerOptions":{"baseUrl":"${configDir}/src"}}"#,
+        ),
+        ("app/tsconfig.json", r#"{"extends":"../configs/base.json"}"#),
+        (
+            "app/package.json",
+            r#"{"name":"app","dependencies":{"lib":"^1"}}"#,
+        ),
+        ("app/src/a.ts", "import x from 'lib';"),
+        ("app/src/lib.ts", "export default 1;"),
+        ("app/src/b.ts", "import y from 'other';"),
+    ];
+    let d = tree(&files);
+    // `${configDir}` is the leaf config's directory: `app/src/lib.ts` is reached.
+    assert_eq!(
+        route_in(&d, "app/src/a.ts", "lib"),
+        unknown(UnknownReason::AliasMayClaim)
+    );
+    assert_eq!(
+        route_in(&d, "app/src/b.ts", "other"),
+        unknown(UnknownReason::Undeclared)
+    );
+}
+
+// Review fold 2026-12-19 rows (fixtures/ROWS-TO-ADD.md), slice 0 classes only.
+
+// F-file-dir-mixed: Node `require` reads `button/index.js`, tsc reads `button.tsx`.
+#[test]
+fn f_file_beside_a_directory_index_of_another_family_is_refused() {
+    let files = [
+        ("src/main.ts", "import { B } from './button';"),
+        ("src/button.tsx", "export const B = 1;"),
+        ("src/button/index.js", "export const B = 2;"),
+    ];
+    assert_eq!(
+        route(&files, "src/main.ts", "./button"),
+        unknown(UnknownReason::RouteAmbiguous)
+    );
+}
+
+// F-file-dir-manifest: a nested manifest's `main` wins in Node and ES-format `node16`.
+#[test]
+fn f_file_beside_a_directory_with_a_manifest_is_refused() {
+    let files = [
+        ("src/main.ts", "import { s } from './sub';"),
+        ("src/sub.ts", "export const s = 1;"),
+        ("src/sub/package.json", r#"{"main":"./x.ts"}"#),
+        ("src/sub/x.ts", "export const s = 2;"),
+    ];
+    assert_eq!(
+        route(&files, "src/main.ts", "./sub"),
+        unknown(UnknownReason::RouteAmbiguous)
+    );
+}
+
+// F-file-dir-same (control) and F-dts-beside.
+#[test]
+fn f_same_family_file_wins_and_a_declaration_beside_does_not_compete() {
+    let files = [
+        ("src/main.ts", "import { s } from './sub';"),
+        ("src/sub.ts", "export const s = 1;"),
+        ("src/sub/index.ts", "export const s = 2;"),
+        ("src/util.ts", "export const u = 1;"),
+        ("src/util.d.ts", "export declare const u: number;"),
+    ];
+    let d = tree(&files);
+    assert_eq!(route_in(&d, "src/main.ts", "./sub"), file("src/sub.ts"));
+    assert_eq!(route_in(&d, "src/main.ts", "./util"), file("src/util.ts"));
+}
+
+// F-unindexed: a candidate that exists but is not indexed still competes.
+#[test]
+fn f_an_unindexed_candidate_competes() {
+    let files = [
+        ("src/main.ts", "import { u } from './util';"),
+        ("src/util.ts", "export const u = 1;"),
+        ("src/util.js", "export const u = 2;"),
+    ];
+    let d = tree(&files);
+    let repo = crate::repo_loader::load_repo(d.path()).unwrap();
+    let inputs = repo.scope_graph_inputs.as_ref().unwrap();
+    let indexed: BTreeSet<String> = repo
+        .files
+        .keys()
+        .filter(|f| *f != "src/util.js")
+        .cloned()
+        .collect();
+    let router = JsModuleRouter::new(&inputs.js_paths_snapshot, &indexed);
+    assert_eq!(
+        router.js_module_route("src/main.ts", "./util"),
+        unknown(UnknownReason::RouteAmbiguous)
+    );
+    assert_eq!(
+        router.js_module_route("src/main.ts", "./util.js"),
+        unknown(UnknownReason::RouteAmbiguous)
+    );
+}
+
+// N-classic: TypeScript Classic binds `src/util-lib.ts` (also from a deeper importer).
+#[test]
+fn n_a_classic_candidate_is_not_external() {
+    let files = [
+        (
+            "package.json",
+            r#"{"name":"app","dependencies":{"util-lib":"^1.0.0","fs-x":"^1"}}"#,
+        ),
+        ("src/main.ts", "import { u } from 'util-lib';"),
+        ("src/deep/m.ts", "import { u } from 'util-lib';"),
+        ("src/util-lib.ts", "export const u = 1;"),
+        ("src/fs.ts", "export const f = 1;"),
+    ];
+    let d = tree(&files);
+    for importer in ["src/main.ts", "src/deep/m.ts"] {
+        assert_eq!(
+            route_in(&d, importer, "util-lib"),
+            unknown(UnknownReason::ClassicCandidate),
+            "{importer}"
+        );
+    }
+    // A bare builtin is not external beside a same-named file either; `node:` is.
+    assert_eq!(
+        route_in(&d, "src/main.ts", "fs"),
+        unknown(UnknownReason::ClassicCandidate)
+    );
+    assert_eq!(
+        route_in(&d, "src/main.ts", "node:fs"),
+        external(ExternalKind::Builtin)
+    );
+    assert_eq!(
+        route_in(&d, "src/main.ts", "fs-x"),
+        external(ExternalKind::Dependency)
+    );
+}
+
+const W01_PKG: (&str, &str) = (
+    "packages/ui/package.json",
+    r#"{"name":"ui","exports":{".":"./src/index.ts"}}"#,
+);
+const W01_WEB: (&str, &str) = (
+    "apps/web/package.json",
+    r#"{"name":"web","dependencies":{"ui":"workspace:*"}}"#,
+);
+const W01_MAIN: (&str, &str) = (
+    "apps/web/src/main.ts",
+    "import { f } from 'ui'; export function main() { return f(); }",
+);
+
+fn w01(extra: &[(&'static str, &'static str)]) -> Vec<(&'static str, &'static str)> {
+    let mut v = vec![ROOT_WS, W01_PKG, UI_SRC, W01_WEB, W01_MAIN];
+    v.extend_from_slice(extra);
+    v
+}
+
+// P-alias-paths, P-alias-baseurl, P-alias-unreadable: a possible alias claim refuses
+// the package route (the merged lane refuses `bundler`; its `None` is not absence).
+#[test]
+fn p_a_possible_alias_claim_refuses_the_package_route() {
+    let paths = w01(&[
+        (
+            "tsconfig.json",
+            r#"{"compilerOptions":{"moduleResolution":"bundler","paths":{"ui":["./legacy/ui.ts"]}}}"#,
+        ),
+        ("legacy/ui.ts", "export function f() { return 1; }"),
+    ]);
+    let base_url = w01(&[
+        (
+            "tsconfig.json",
+            r#"{"compilerOptions":{"baseUrl":"shadow"}}"#,
+        ),
+        ("shadow/ui.ts", "export function f() { return 1; }"),
+    ]);
+    let unreadable = w01(&[("apps/web/tsconfig.json", r#"{"extends":"./missing.json"}"#)]);
+    for files in [paths, base_url, unreadable] {
+        assert_eq!(
+            route(&files, W01_MAIN.0, "ui"),
+            unknown(UnknownReason::AliasMayClaim),
+            "{files:?}"
+        );
+    }
+    assert_eq!(route(&w01(&[]), W01_MAIN.0, "ui"), package("packages/ui"));
+}
+
+// P-alias-external-parent: a base config outside the repository is assumed to claim
+// nothing; the binding is counted under `alias_external_parent`.
+#[test]
+fn p_an_external_parent_config_is_counted_not_refused() {
+    let files = w01(&[(
+        "apps/web/tsconfig.json",
+        r#"{"extends":"@tsconfig/node20/tsconfig.json"}"#,
+    )]);
+    let d = tree(&files);
+    assert_eq!(route_in(&d, W01_MAIN.0, "ui"), package("packages/ui"));
+    let r = &stats(&d)["js_module_routes"];
+    assert_eq!(r["alias_external_parent"], 1, "{r:#}");
+}
+
+// P-ambient-exact and P-ambient-pattern.
+#[test]
+fn p_an_exact_ambient_declaration_refuses_a_pattern_does_not() {
+    let exact = w01(&[(
+        "apps/web/src/ambient.d.ts",
+        "declare module 'ui' { export function f(): string; }",
+    )]);
+    assert_eq!(
+        route(&exact, W01_MAIN.0, "ui"),
+        unknown(UnknownReason::AmbientClaim)
+    );
+    let pattern = w01(&[(
+        "apps/web/src/ambient.d.ts",
+        "declare module 'u*' { export function f(): string; }",
+    )]);
+    assert_eq!(route(&pattern, W01_MAIN.0, "ui"), package("packages/ui"));
+    // The call graph's table sees the ambient declaration too.
+    let d = tree(&exact);
+    let repo = crate::repo_loader::load_repo(d.path()).unwrap();
+    let cg = crate::call_graph::CallGraph::build_with_scope_graph_inputs(
+        &repo.files,
+        repo.scope_graph_inputs.as_ref(),
+    );
+    assert_eq!(
+        cg.js_module_route(W01_MAIN.0, "ui"),
+        Some(&unknown(UnknownReason::AmbientClaim))
+    );
 }

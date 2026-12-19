@@ -50,6 +50,9 @@ pub struct JsPathsSnapshot {
     // their set side effects are idempotent, so repeats are served from here.
     #[serde(skip)]
     closure_memo: Arc<Mutex<ClosureMemo>>,
+    // js-modules route inventory (package.json, workspace manifests, extended configs).
+    #[serde(skip)]
+    pub(crate) module_inventory: super::routes::manifest::RouteInventory,
 }
 
 /// Memo of type-input closure results keyed by `(input, roots)`.
@@ -102,6 +105,8 @@ impl JsPathsSnapshot {
                 s.entries.len()
             );
         }
+        let walked = s.complete;
+        s.module_inventory.finish(&root, walked, &s.configs);
         // Scan skipped indexing directories too. Avoid
         // this additional scan only when no config can authorize P1 at all.
         if s.complete && !s.configs.is_empty() {
@@ -167,17 +172,9 @@ impl JsPathsSnapshot {
             if blocked && (ft.is_dir() || ft.is_symlink()) {
                 self.opaque_directories.insert(rel.to_owned());
             }
+            let package = self.module_inventory.observe(&p, rel, name, &ft, blocked);
             if name == "package.json" {
-                let digest = if !blocked
-                    && ft.is_file()
-                    && entry.metadata().is_ok_and(|m| m.len() <= 262_144)
-                {
-                    std::fs::read(&p)
-                        .ok()
-                        .map(|b| format!("{:x}", Sha256::digest(b)))
-                } else {
-                    None
-                };
+                let digest = package.map(|b| format!("{:x}", Sha256::digest(b)));
                 self.package_hashes
                     .insert(rel.to_owned(), digest.unwrap_or_else(|| "opaque".into()));
             }
@@ -223,7 +220,8 @@ impl JsPathsSnapshot {
             .or_insert(bytes);
     }
     pub(crate) fn topology(&self) -> BTreeMap<String, String> {
-        let mut out = BTreeMap::new();
+        let mut out: BTreeMap<String, String> =
+            self.module_inventory.topology().into_iter().collect();
         if self.configs.is_empty() {
             return out;
         }
@@ -829,7 +827,7 @@ pub(crate) fn ambient_candidate(source: &str) -> bool {
                 .is_some()
     })
 }
-fn ambient_patterns(source: &str) -> (Vec<String>, usize) {
+pub(crate) fn ambient_patterns(source: &str) -> (Vec<String>, usize) {
     if !ambient_candidate(source) {
         return (Vec::new(), 0);
     }
