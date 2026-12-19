@@ -265,8 +265,9 @@ fn an_unreadable_default_spec_leaves_default_names_unknown() {
     let source = "package app\n\nimport (\n\t\"x/s\\u0079n\"\n\t\"x/c\"\n\te \"x/\\x65\"\n)\n\nfunc A() { syn.F(); c.F(); e.F() } // q\n";
     let file = parse(source);
     let at = |word: &str| binding_at(&file, word, byte_at_marker(source, "// q", word, 0)).kind;
-    assert!(matches!(at("syn"), K::Unknown(_)), "{:?}", at("syn"));
-    assert!(matches!(at("c"), K::Unknown(_)), "{:?}", at("c"));
+    let unreadable = K::Unknown(GoUnknownReason::UnreadableImport);
+    assert_eq!(at("syn"), unreadable);
+    assert_eq!(at("c"), unreadable);
     // An escaped explicit alias still binds its name.
     assert_eq!(at("e"), K::ImportAlias(2));
     // Only an escaped alias: default names keep their candidates.
@@ -276,5 +277,31 @@ fn an_unreadable_default_spec_leaves_default_names_unknown() {
     assert_eq!(
         binding_at(&file, "c", byte_at_marker(alias_only, "// q", "c", 0)).kind,
         K::ImportDefault(vec![0])
+    );
+}
+
+/// Paths Go accepts beside the escapes: a raw literal read without its carriage returns,
+/// and non-ASCII letters. A non-ASCII symbol, which Go accepts, is refused here (the
+/// documented conservative approximation of Unicode's graphic categories).
+#[test]
+fn accepted_and_conservatively_refused_paths() {
+    let alias_at = |literal: &str| {
+        let source = format!("package app\n\nimport z {literal}\n\nfunc A() {{ z.F() }} // q\n");
+        let file = parse(&source);
+        binding_at(&file, "z", byte_at_marker(&source, "// q", "z", 0)).kind
+    };
+    assert_eq!(alias_at("`x/\rzero`"), K::ImportAlias(0));
+    assert_eq!(alias_at("\"x/caf\u{e9}\""), K::ImportAlias(0));
+    assert_eq!(
+        alias_at("\"x/\u{2192}\""),
+        K::Unknown(GoUnknownReason::ImportParseError)
+    );
+    assert_eq!(
+        alias_at("\"x/a b\""),
+        K::Unknown(GoUnknownReason::ImportParseError)
+    );
+    assert_eq!(
+        alias_at("`x\\y`"),
+        K::Unknown(GoUnknownReason::ImportParseError)
     );
 }

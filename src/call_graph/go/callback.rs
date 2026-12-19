@@ -700,7 +700,8 @@ fn has_unproven_default_import(
     parsed: &ParsedFile,
     packages_by_import_path: &BTreeMap<String, BTreeSet<(String, String)>>,
 ) -> bool {
-    let found = callback_import_specs(parsed)
+    let found = parsed
+        .go_import_legacy_pairs()
         .into_iter()
         .any(|(alias, path)| {
             alias.is_none()
@@ -996,7 +997,7 @@ fn strict_signature_imports(
             {
                 imports.insert(String::new(), local_path.clone());
             }
-            for (alias, import_path) in callback_import_specs(parsed) {
+            for (alias, import_path) in parsed.go_import_legacy_pairs() {
                 match alias.as_deref() {
                     Some("_") => continue,
                     Some(".") => {
@@ -1042,16 +1043,6 @@ fn insert_import(
             ambiguous.insert(alias);
         }
     }
-}
-
-/// The callback reader's view of the shared spec list (`ast/go/import_specs.rs`):
-/// the name node's text and the literal with its delimiters trimmed, as read here before.
-fn callback_import_specs(parsed: &ParsedFile) -> Vec<(Option<String>, String)> {
-    parsed
-        .go_import_specs()
-        .into_iter()
-        .map(|spec| (spec.name_text, spec.legacy_path_text))
-        .collect()
 }
 
 fn named_type_declarations(

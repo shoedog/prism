@@ -10,18 +10,27 @@
 //! a range variable in the loop body, a type-switch name in clause bodies and a
 //! select-receive name in its clause. A `:=` that names a variable already
 //! declared in the same block (the function's parameters share the body's block)
-//! redeclares nothing. Labels and field names bind nothing.
+//! redeclares nothing. Labels and field names bind nothing. A binder spelled like a
+//! predeclared name (`nil := ..`; Tree-sitter gives `nil`, `true`, `false` and `iota`
+//! node kinds of their own) declares like any identifier.
 //!
 //! Nothing nearer: the file block. A package-level declaration of this file binds
 //! the name (Go rejects an import of the same name in the package, so no import is
 //! then looked up); an explicit alias spec binds it; otherwise the readable default
 //! specs are the candidates, of which the one whose provider clause is the name
 //! binds it (decided with module facts, PR 1b; the path's last segment is never
-//! read). A parse error in the enclosing top-level declaration (or in the import
-//! declarations, for a file-block answer) is `Unknown`, never a proved import.
+//! read). A default spec whose path is not read (an escape) may be the one, so the
+//! default names are then `Unknown`.
+//!
+//! A parse error in the enclosing top-level declaration is `Unknown`. The file block is
+//! read only in a file with no parse error anywhere and with the source-file structure
+//! Go requires and Tree-sitter does not check (`file_block_readable`); otherwise every
+//! file-block answer (import, package-level declaration, unresolved) is `Unknown`,
+//! never a proved import. A syntax error in another declaration withholds it too: a
+//! damaged declaration can hide a package-level binding or an import of the name.
 #![cfg_attr(not(test), allow(dead_code))] // consumed by PR 1c; tests read it now
 
-use crate::ast::go::import_specs::GoImportName;
+use crate::ast::go::import_specs::{GoImportName, GoImportPathState, GoImportSpec};
 use crate::ast::go_calls::receiver_type_parameters;
 use crate::ast::ParsedFile;
 use crate::languages::Language;
@@ -42,8 +51,12 @@ pub(crate) enum GoTopKind {
 pub(crate) enum GoUnknownReason {
     /// The top-level declaration enclosing the byte holds a parse error.
     ParseError,
-    /// An import declaration (or a parse error among them) leaves the file block unread.
+    /// The file block is unread: the file holds a parse error, or Go rejects its structure
+    /// (`file_block_readable`).
     ImportParseError,
+    /// No nearer declaration and no alias, but a default spec's path is not read (an
+    /// escape): that spec may be the one whose package clause is the name.
+    UnreadableImport,
     /// Two explicit aliases, or an alias beside a package-level declaration, share the name
     /// (invalid Go).
     Conflict,
@@ -87,8 +100,8 @@ pub(crate) enum GoBindingKind {
     TypeSwitch,
     /// A package-level declaration of this file.
     PackageLevel(GoTopKind),
-    /// Nothing in this file binds the name (another file's package-level declaration or the
-    /// universe may).
+    /// Nothing in this file binds the name (another file's package-level declaration, an
+    /// exported name of a dot-imported package, or the universe may).
     Unresolved,
     /// The walker cannot answer.
     Unknown(GoUnknownReason),
@@ -365,11 +378,13 @@ impl Walker<'_> {
         self.list_name(declaration.child_by_field_name("left")?)
     }
 
+    /// The binder of the name in an expression list (the left side of `:=`, a range
+    /// clause, a type-switch guard or a select receive).
     fn list_name<'t>(&self, list: Node<'t>) -> Option<Node<'t>> {
         let mut cursor = list.walk();
         let found = list
             .named_children(&mut cursor)
-            .find(|n| n.kind() == "identifier" && self.is_name(*n));
+            .find(|n| BINDER_KINDS.contains(&n.kind()) && self.is_name(*n));
         found
     }
 
@@ -409,6 +424,10 @@ impl Walker<'_> {
             .map(|n| bound(GoBindingKind::LocalType, n))
     }
 }
+
+/// Node kinds of a binder in an expression list: an identifier, or one of the predeclared
+/// names Tree-sitter gives a node kind of its own (Go lets a local shadow them).
+const BINDER_KINDS: [&str; 5] = ["identifier", "nil", "true", "false", "iota"];
 
 /// Statements of a block or case clause, through `statement_list` and labels.
 fn statements(scope: Node<'_>) -> Vec<Node<'_>> {
@@ -464,25 +483,15 @@ fn collect_kind<'t>(node: Node<'t>, kind: &str, out: &mut Vec<Node<'t>>) {
 /// The file block: a package-level declaration of this file, an explicit alias, else
 /// the readable default specs as candidates.
 fn file_block(file: &ParsedFile, name: &str) -> GoBinding {
-    let root = file.tree.root_node();
-    let mut top_level = None;
-    let mut imports_broken = false;
-    let mut seen_declaration = false;
-    let mut cursor = root.walk();
-    for child in root.children(&mut cursor) {
-        match child.kind() {
-            "import_declaration" => imports_broken |= child.has_error(),
-            "package_clause" | "comment" => {}
-            "ERROR" if !seen_declaration => imports_broken = true,
-            _ => {
-                seen_declaration = true;
-                if top_level.is_none() {
-                    top_level = top_level_declaration(file, child, name);
-                }
-            }
-        }
-    }
     let specs = file.go_import_specs();
+    if !file_block_readable(file, &specs) {
+        return unbound(GoBindingKind::Unknown(GoUnknownReason::ImportParseError));
+    }
+    let root = file.tree.root_node();
+    let mut cursor = root.walk();
+    let top_level = root
+        .named_children(&mut cursor)
+        .find_map(|child| top_level_declaration(file, child, name));
     let aliases: Vec<usize> = specs
         .iter()
         .enumerate()
@@ -503,13 +512,18 @@ fn file_block(file: &ParsedFile, name: &str) -> GoBinding {
         }
         (None, []) => {}
     }
-    if imports_broken {
-        return unbound(GoBindingKind::Unknown(GoUnknownReason::ImportParseError));
+    let is_default = |spec: &&GoImportSpec| spec.name == GoImportName::Default;
+    if specs
+        .iter()
+        .filter(is_default)
+        .any(|spec| spec.path_state != GoImportPathState::Read)
+    {
+        return unbound(GoBindingKind::Unknown(GoUnknownReason::UnreadableImport));
     }
     let defaults: Vec<usize> = specs
         .iter()
         .enumerate()
-        .filter(|(_, spec)| spec.name == GoImportName::Default && spec.path.is_some())
+        .filter(|(_, spec)| is_default(spec))
         .map(|(index, _)| index)
         .collect();
     if defaults.is_empty() {
@@ -517,6 +531,48 @@ fn file_block(file: &ParsedFile, name: &str) -> GoBinding {
     } else {
         unbound(GoBindingKind::ImportDefault(defaults))
     }
+}
+
+/// Whether the file block can be read: no parse error anywhere in the file, and the
+/// source-file structure Go requires (spec, "Source file organization") that Tree-sitter
+/// does not check: exactly one package clause, first; import declarations next, before
+/// every other declaration; nothing but function, method, `var`, `const` and `type`
+/// declarations after them (Tree-sitter accepts statements at top level); and every
+/// import path accepted by Go (no `Invalid` spec: an empty path, a malformed escape, a
+/// character the type checker refuses).
+fn file_block_readable(file: &ParsedFile, specs: &[GoImportSpec]) -> bool {
+    #[derive(PartialEq)]
+    enum Phase {
+        Package,
+        Imports,
+        Declarations,
+    }
+    let root = file.tree.root_node();
+    if root.has_error() {
+        return false;
+    }
+    let mut phase = Phase::Package;
+    let mut cursor = root.walk();
+    for child in root.named_children(&mut cursor) {
+        phase = match (child.kind(), phase) {
+            ("comment", phase) => phase,
+            ("package_clause", Phase::Package) => Phase::Imports,
+            ("import_declaration", Phase::Imports) => Phase::Imports,
+            (
+                "function_declaration"
+                | "method_declaration"
+                | "var_declaration"
+                | "const_declaration"
+                | "type_declaration",
+                Phase::Imports | Phase::Declarations,
+            ) => Phase::Declarations,
+            _ => return false,
+        };
+    }
+    phase != Phase::Package
+        && specs
+            .iter()
+            .all(|spec| spec.path_state != GoImportPathState::Invalid)
 }
 
 /// A package-level declaration of `name` by the top-level node `node`.

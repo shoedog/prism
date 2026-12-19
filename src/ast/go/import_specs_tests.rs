@@ -1,7 +1,7 @@
 //! Rows U01, U02, U05, U07, SY01, SY03, SY04 of the go-calls m1b fixture
 //! (`m1b-import-rows.md`, issue #1088): the spec list keeps every spec.
 
-use super::import_specs::{GoImportLiteral, GoImportName, GoImportSpec};
+use super::import_specs::{GoImportLiteral, GoImportName, GoImportPathState, GoImportSpec};
 use crate::ast::ParsedFile;
 use crate::languages::Language;
 use std::collections::BTreeMap;
@@ -164,6 +164,7 @@ fn sy04_escaped_literal_is_kept_unreadable_and_binds_nothing() {
         vec![(GoImportName::Default, None, GoImportLiteral::Escaped)]
     );
     assert!(!specs[0].may_bind_qualifier());
+    assert_eq!(specs[0].path_state, GoImportPathState::Escaped);
     // The callback reader's projection keeps the text as written.
     assert_eq!(specs[0].legacy_path_text, "example.com/m1/v2/s\\u0079n");
 }
@@ -233,6 +234,7 @@ fn raw_literal_carriage_returns_are_not_part_of_the_path() {
             ),
         ]
     );
+    assert_eq!(specs[0].path_state, GoImportPathState::Read);
     assert_eq!(specs[0].legacy_path_text, "fm\rt");
     assert_eq!(&source[specs[0].path_span.clone()], "`fm\rt`");
     assert_eq!(specs[1].legacy_path_text, "x/\r\rzero\r");
@@ -263,4 +265,32 @@ fn specs_with_unusable_paths_are_kept() {
     assert_eq!(specs[1].legacy_path_text, "");
     assert!(!specs[0].may_bind_qualifier());
     assert!(!specs[1].may_bind_qualifier());
+    let states: Vec<GoImportPathState> = specs.iter().map(|spec| spec.path_state).collect();
+    assert_eq!(
+        states,
+        vec![
+            GoImportPathState::Invalid,
+            GoImportPathState::Invalid,
+            GoImportPathState::Read
+        ]
+    );
+}
+
+/// The callback reader's pairs are what it read before the shared list: the name text,
+/// the delimiter-trimmed literal as written (escapes and carriage returns kept), and no
+/// pair for a spec whose trimmed text is empty.
+#[test]
+fn legacy_pairs_keep_the_callback_readers_view() {
+    let source = "package app\n\nimport (\n\t. \"x/dot\"\n\t_ \"x/blank\"\n\tq \"\"\n\t`\"`\n\ta `x/\rraw`\n\t\"x/s\\u0079n\"\n\t\"x/plain\"\n)\n";
+    let file = parse(source);
+    assert_eq!(file.go_import_specs().len(), 7);
+    let pairs = file.go_import_legacy_pairs();
+    let expected: Vec<(Option<String>, String)> = vec![
+        (Some(".".to_string()), "x/dot".to_string()),
+        (Some("_".to_string()), "x/blank".to_string()),
+        (Some("a".to_string()), "x/\rraw".to_string()),
+        (None, "x/s\\u0079n".to_string()),
+        (None, "x/plain".to_string()),
+    ];
+    assert_eq!(pairs, expected);
 }

@@ -394,8 +394,9 @@ fn sy_rows_literal_forms() {
     let escaped =
         parse("package app\n\nimport \"example.com/m1/v2/s\\u0079n\"\n\nfunc SY04() string { return syn.F() }\n");
     // The escaped default spec may be the one whose clause is `syn`: not known.
-    assert!(
-        matches!(kind_at(&escaped, 5, "syn", 0), K::Unknown(_)),
+    assert_eq!(
+        kind_at(&escaped, 5, "syn", 0),
+        K::Unknown(GoUnknownReason::UnreadableImport),
         "SY04"
     );
     let single = parse("package app\n\nimport sy \"example.com/m1/v2/syn\"\n\nfunc SY01() string { return sy.F() }\n");
