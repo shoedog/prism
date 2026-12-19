@@ -756,5 +756,8 @@ impl<'a, 'tree> Cx<'a, 'tree> {
 mod tests;
 
 #[cfg(test)]
+#[path = "js_loops/const_true_tests.rs"]
+mod const_true_tests;
+#[cfg(test)]
 #[path = "js_loops/for_init_tests.rs"]
 mod for_init_tests;
