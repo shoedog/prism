@@ -28,12 +28,12 @@ fn go_n(store: &str, call: &str, rest: &str) -> String {
 
 /// Python: same shape.
 fn py(store: &str, call: &str, rest: &str) -> String {
-    format!("def t():\n    o = Obj()\n    {store}  # @S\n    {call}\n\n{rest}\n")
+    format!("def t():\n    o = Obj(y=\"clean\")\n    {store}  # @S\n    {call}\n\n{rest}\n")
 }
 
 /// Python with the nested member `o.a` initialised, so `o.a.b = s` does not raise.
 fn py_n(store: &str, call: &str, rest: &str) -> String {
-    format!("def t():\n    o = Obj()\n    o.a = Obj()\n    {store}  # @S\n    {call}\n\n{rest}\n")
+    format!("def t():\n    o = Obj(y=\"clean\")\n    o.a = Obj(c=\"clean\")\n    {store}  # @S\n    {call}\n\n{rest}\n")
 }
 
 /// JavaScript: same shape.
@@ -44,7 +44,7 @@ fn js(store: &str, call: &str, rest: &str) -> String {
 /// JavaScript with the nested member `o.a` initialised, so `o.a.b = s` does not throw.
 fn js_n(store: &str, call: &str, rest: &str) -> String {
     format!(
-        "function t() {{\n  const o = {{ a: {{}} }};\n  {store}; // @S\n  {call};\n}}\n\n{rest}\n"
+        "function t() {{\n  const o = {{ a: {{ c: \"clean\" }} }};\n  {store}; // @S\n  {call};\n}}\n\n{rest}\n"
     )
 }
 
@@ -374,7 +374,7 @@ row!(
     /// F10 Python: `q = ident(o); q.y`. Truth: NOT reached. Right by accident.
     f10_py_identity_return_sibling_not_reached,
     "m.py",
-    "def t():\n    o = Obj()\n    o.x = src()  # @S\n    q = ident(o)\n    v = q.y\n    sink(v)  # @K\n\ndef ident(p):\n    return p\n",
+    "def t():\n    o = Obj(y=\"clean\")\n    o.x = src()  # @S\n    q = ident(o)\n    v = q.y\n    sink(v)  # @K\n\ndef ident(p):\n    return p\n",
     NotReached
 );
 row!(
@@ -391,21 +391,21 @@ row!(
     /// F11 Python: `cfg["db"].host = s`, read `p["db"].host`. Truth: reaches. Main misses it.
     known_limit_keyed_f11_py_mixed_same,
     "m.py",
-    "def t():\n    cfg = {\"db\": Obj()}\n    cfg[\"db\"].host = src()  # @S\n    f(cfg)\n\ndef f(p):\n    log(p)\n    v = p[\"db\"].host\n    sink(v)  # @K\n",
+    "def t():\n    cfg = {\"db\": Obj(port=\"clean\"), \"cache\": Obj(host=\"clean\")}\n    cfg[\"db\"].host = src()  # @S\n    f(cfg)\n\ndef f(p):\n    log(p)\n    v = p[\"db\"].host\n    sink(v)  # @K\n",
     NotReached
 );
 row!(
     /// F11 Python: read the sibling field `p["db"].port`. Truth: NOT reached. Right by accident.
     f11_py_mixed_sibling_field_not_reached,
     "m.py",
-    "def t():\n    cfg = {\"db\": Obj()}\n    cfg[\"db\"].host = src()  # @S\n    f(cfg)\n\ndef f(p):\n    log(p)\n    v = p[\"db\"].port\n    sink(v)  # @K\n",
+    "def t():\n    cfg = {\"db\": Obj(port=\"clean\"), \"cache\": Obj(host=\"clean\")}\n    cfg[\"db\"].host = src()  # @S\n    f(cfg)\n\ndef f(p):\n    log(p)\n    v = p[\"db\"].port\n    sink(v)  # @K\n",
     NotReached
 );
 row!(
     /// F11 Python: read the sibling key `p["cache"].host`. Truth: NOT reached. Right by accident.
     f11_py_mixed_sibling_key_not_reached,
     "m.py",
-    "def t():\n    cfg = {\"db\": Obj()}\n    cfg[\"db\"].host = src()  # @S\n    f(cfg)\n\ndef f(p):\n    log(p)\n    v = p[\"cache\"].host\n    sink(v)  # @K\n",
+    "def t():\n    cfg = {\"db\": Obj(port=\"clean\"), \"cache\": Obj(host=\"clean\")}\n    cfg[\"db\"].host = src()  # @S\n    f(cfg)\n\ndef f(p):\n    log(p)\n    v = p[\"cache\"].host\n    sink(v)  # @K\n",
     NotReached
 );
 row!(
@@ -420,21 +420,21 @@ row!(
     /// F11 JS: `cfg["db"].host = s`, read `p["db"].host`. Truth: reaches. Main misses it.
     known_limit_keyed_f11_js_mixed_same,
     "m.js",
-    "function t() {\n  const cfg = { db: {} };\n  cfg[\"db\"].host = src(); // @S\n  f(cfg);\n}\n\nfunction f(p) {\n  log(p);\n  const v = p[\"db\"].host;\n  sink(v); // @K\n}\n",
+    "function t() {\n  const cfg = { db: { port: \"clean\" }, cache: { host: \"clean\" } };\n  cfg[\"db\"].host = src(); // @S\n  f(cfg);\n}\n\nfunction f(p) {\n  log(p);\n  const v = p[\"db\"].host;\n  sink(v); // @K\n}\n",
     NotReached
 );
 row!(
     /// F11 JS: read the sibling field `p["db"].port`. Truth: NOT reached. Right by accident.
     f11_js_mixed_sibling_field_not_reached,
     "m.js",
-    "function t() {\n  const cfg = { db: {} };\n  cfg[\"db\"].host = src(); // @S\n  f(cfg);\n}\n\nfunction f(p) {\n  log(p);\n  const v = p[\"db\"].port;\n  sink(v); // @K\n}\n",
+    "function t() {\n  const cfg = { db: { port: \"clean\" }, cache: { host: \"clean\" } };\n  cfg[\"db\"].host = src(); // @S\n  f(cfg);\n}\n\nfunction f(p) {\n  log(p);\n  const v = p[\"db\"].port;\n  sink(v); // @K\n}\n",
     NotReached
 );
 row!(
     /// F11 JS: read the sibling key `p["cache"].host`. Truth: NOT reached. Right by accident.
     f11_js_mixed_sibling_key_not_reached,
     "m.js",
-    "function t() {\n  const cfg = { db: {} };\n  cfg[\"db\"].host = src(); // @S\n  f(cfg);\n}\n\nfunction f(p) {\n  log(p);\n  const v = p[\"cache\"].host;\n  sink(v); // @K\n}\n",
+    "function t() {\n  const cfg = { db: { port: \"clean\" }, cache: { host: \"clean\" } };\n  cfg[\"db\"].host = src(); // @S\n  f(cfg);\n}\n\nfunction f(p) {\n  log(p);\n  const v = p[\"cache\"].host;\n  sink(v); // @K\n}\n",
     NotReached
 );
 
@@ -458,14 +458,14 @@ row!(
     /// F12 Python: no call, same attribute. Truth: reaches.
     f12_py_no_call_same_field_reached,
     "m.py",
-    "def t():\n    o = Obj()\n    o.x = src()  # @S\n    v = o.x\n    sink(v)  # @K\n",
+    "def t():\n    o = Obj(y=\"clean\")\n    o.x = src()  # @S\n    v = o.x\n    sink(v)  # @K\n",
     Reached
 );
 row!(
     /// F12 Python: no call, sibling attribute. Truth: NOT reached.
     f12_py_no_call_sibling_field_not_reached,
     "m.py",
-    "def t():\n    o = Obj()\n    o.x = src()  # @S\n    v = o.y\n    sink(v)  # @K\n",
+    "def t():\n    o = Obj(y=\"clean\")\n    o.x = src()  # @S\n    v = o.y\n    sink(v)  # @K\n",
     NotReached
 );
 row!(

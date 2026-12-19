@@ -100,7 +100,8 @@ def import_database(config):  # @K
 
 row_op!(
     /// b40-15 shape: a NON-literal key store in a loop (no tag), the container goes in slot 6,
-    /// and the read is `.get(row, 0)` in a function nested in the callee; the sink operand is
+    /// and the read is `.get(row, 0)` in a function nested in the callee, which `render` calls with a
+    /// stored key; the sink operand is
     /// `row_depth` of the slice. Truth: reaches. Main misses it: the formal is member-only (only
     /// `.get` reads it), so it has no Def to bind the argument to; the true row of the sample is
     /// reached only through M1's hidden-read binding. The variant with a Def, below, is the
@@ -112,9 +113,11 @@ def render(subtotals, level):
     row_prefix_depth = {}
     for subtotal in subtotals:
         row_prefix_depth[subtotal.name] = level  # @S
-    _apply_rollup_totals(1, 2, 3, 4, 5, 6, row_prefix_depth)
+    lookup = _apply_rollup_totals(1, 2, 3, 4, 5, 6, row_prefix_depth)
+    return lookup(subtotals[0].name)
 
 def _apply_rollup_totals(a, b, c, d, e, f, row_prefix_depth):
+    rows = list(range(10))
     def lookup(row):
         row_depth = row_prefix_depth.get(row, 0)
         return rows[:row_depth]  # @K
@@ -210,9 +213,11 @@ def render(subtotals, level):
     row_prefix_depth = {}
     for subtotal in subtotals:
         row_prefix_depth[subtotal.name] = level  # @S
-    _apply_rollup_totals(1, 2, 3, 4, 5, 6, row_prefix_depth)
+    lookup = _apply_rollup_totals(1, 2, 3, 4, 5, 6, row_prefix_depth)
+    return lookup(subtotals[0].name)
 
 def _apply_rollup_totals(a, b, c, d, e, f, row_prefix_depth):
+    rows = list(range(10))
     log(row_prefix_depth)
     def lookup(row):
         row_depth = row_prefix_depth.get(row, 0)

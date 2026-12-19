@@ -32,7 +32,7 @@ row!(
     "m.py",
     r#"
 def t():
-    d = {}
+    d = {"b": "clean"}
     d["a"] = src()  # @S
     f(d)
 
@@ -49,7 +49,7 @@ row!(
     "m.py",
     r#"
 def t(k):
-    d = {}
+    d = {"b": "clean"}
     d[k] = src()  # @S
     f(d)
 
@@ -158,7 +158,7 @@ row!(
     "m.py",
     r#"
 def t():
-    d = {}
+    d = {"b": "clean"}
     d["a"] = src()  # @S
     f(d)
 
@@ -321,7 +321,7 @@ row!(
     "m.py",
     r#"
 def t():
-    d = {}
+    d = {"b": "clean"}
     d["a"] = src()  # @S
     f(d)
 
@@ -340,7 +340,7 @@ row!(
     "m.py",
     r#"
 def t():
-    d = {}
+    d = {"b": "clean"}
     d["a"] = src()  # @S
     f(d)
 
@@ -358,7 +358,7 @@ row!(
     "m.py",
     r#"
 def t():
-    d = {}
+    d = {"b": "clean"}
     d["a"] = src()  # @S
     f(d)
 
@@ -377,7 +377,7 @@ row!(
     "m.py",
     r#"
 def t():
-    d = {}
+    d = {"b": "clean"}
     d["a"] = src()  # @S
     f(d)
 
@@ -401,7 +401,7 @@ row!(
     "m.py",
     r#"
 def t():
-    d = {}
+    d = Frame()
     d["b"] = src()  # @S
     f(d)
 
@@ -422,7 +422,7 @@ row!(
     "m.py",
     r#"
 def t():
-    d = {}
+    d = Frame()
     d["b"] = src()  # @S
     f(d)
 
@@ -495,7 +495,7 @@ row!(
     "m.py",
     r#"
 def t():
-    d = {}
+    d = {"b": "clean"}
     d["a"] = src()  # @S
     v = d["b"]
     sink(v)  # @K
@@ -586,51 +586,52 @@ def default_data_mask(merged):
 );
 
 row!(
-    /// K21, direct form (the case that needs the writer clause at the sink): a literal-key store
-    /// is passed straight to a callee, which calls an in-place writer on its formal and then
-    /// reads the key the writer set on the SAME formal. No copy and no return sit between the
-    /// writer and the read, so a cut that read `["defaultDataMask"]` against the tag `targets`
-    /// without clause W1 would lose it. Truth: reaches (the written value derives from the
-    /// tainted container). Main reaches it.
+    /// K21, direct form (the case that needs the writer clause at the sink): a one-key store
+    /// (`targets`) is passed straight to a callee, which calls an in-place writer on its formal
+    /// and then reads the one key the writer set (`defaultDataMask`) on the SAME formal. No
+    /// copy and no return sit between the writer and the read, and store and read are one-key
+    /// shapes, so only clause W1 keeps it: a cut that read `["defaultDataMask"]` against the
+    /// tag `targets` without W1 would lose it. Truth: reaches (the written value derives from
+    /// the tainted key). Main reaches it.
     k21_direct_formal_writer_then_sibling_read_stays_reached,
     "m.py",
     r#"
 def t():
     existing = {}
-    existing["targets"] = [{}]
-    existing["targets"][0]["column"] = "region"  # @S
+    existing["targets"] = src()  # @S
     process(existing)
 
 def process(cfg):
     apply_default_mask(cfg)
-    sink(cfg["defaultDataMask"]["extraFormData"])  # @K
+    sink(cfg["defaultDataMask"])  # @K
 
 def apply_default_mask(merged):
-    merged["defaultDataMask"] = default_data_mask(merged)
+    merged["defaultDataMask"] = derive(merged)
 
-def default_data_mask(merged):
-    return {"extraFormData": merged["targets"]}
+def derive(merged):
+    return merged["targets"]
 "#,
     Reached
 );
 
 row!(
-    /// K21 control for the direct form: the callee called on the formal only READS it, so
-    /// nothing writes the sibling key. Truth: NOT reached (the key was never set). Main reaches
-    /// it (whole container). With the tag this is the row that distinguishes a read-only callee
-    /// (cut) from the writer above (kept).
+    /// K21 control for the direct form: the callee called on the formal only READS it, and a
+    /// clean `defaultDataMask` was set before the seed, so the sink argument lookup runs and
+    /// nothing tainted wrote that key. Truth: NOT reached. Main reaches it (whole container).
+    /// With the tag this is the row that distinguishes a read-only callee (cut) from the
+    /// writer above (kept).
     known_limit_keyed_k21_direct_formal_read_only_callee_sibling_read,
     "m.py",
     r#"
 def t():
     existing = {}
-    existing["targets"] = [{}]
-    existing["targets"][0]["column"] = "region"  # @S
+    existing["defaultDataMask"] = "clean"
+    existing["targets"] = src()  # @S
     process(existing)
 
 def process(cfg):
     peek_targets(cfg)
-    sink(cfg["defaultDataMask"]["extraFormData"])  # @K
+    sink(cfg["defaultDataMask"])  # @K
 
 def peek_targets(merged):
     return merged["targets"]
@@ -689,7 +690,7 @@ row!(
     "m.py",
     r#"
 def t():
-    d = {}
+    d = {"b": "clean"}
     d["a"] = src()  # @S
     x = helper(d)
     sink(x)  # @K
@@ -707,7 +708,7 @@ row!(
     "m.py",
     r#"
 def t():
-    d = {"a": src()}  # @S
+    d = {"a": src(), "b": "clean"}  # @S
     f(d)
 
 def f(p):
@@ -725,7 +726,7 @@ row!(
     r#"
 def t():
     d = {}
-    d["a"] = {}
+    d["a"] = {"y": "clean"}
     d["a"]["x"] = src()  # @S
     f(d)
 
