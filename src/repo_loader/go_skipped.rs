@@ -8,21 +8,52 @@
 //! `.go` and whose reason is one of six (`GoTestdata` is not one; the byte count of
 //! `TooLarge` is left out). Absent when there is none, so other repositories keep their key.
 
-use super::SkippedFile;
+use super::{is_manifest_name, rel, skip_dir, SkipReason, SkippedFile, MAX_FILE_BYTES};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The cache-identity key.
 pub(crate) const KEY: &str = "go-inventory:skipped";
 
+fn reason_name(reason: &SkipReason) -> Option<&'static str> {
+    Some(match reason {
+        SkipReason::TooLarge { .. } => "too_large",
+        SkipReason::Unreadable => "unreadable",
+        SkipReason::NotUtf8 => "not_utf8",
+        SkipReason::Symlink => "symlink",
+        SkipReason::ParseFailed => "parse_failed",
+        SkipReason::UnrepresentablePath => "unrepresentable_path",
+        _ => return None,
+    })
+}
+
 /// The skipped `.go` files the inventory names, `path -> reason`.
-pub(crate) fn records(_skipped: &[SkippedFile]) -> BTreeMap<String, String> {
-    BTreeMap::new() // RED: PR 1b
+pub(crate) fn records(skipped: &[SkippedFile]) -> BTreeMap<String, String> {
+    skipped
+        .iter()
+        .filter(|skip| skip.path.ends_with(".go"))
+        .filter_map(|skip| Some((skip.path.clone(), reason_name(&skip.reason)?.to_string())))
+        .collect()
+}
+
+fn digest(records: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    if records.is_empty() {
+        return BTreeMap::new();
+    }
+    let mut hasher = Sha256::new();
+    for (path, reason) in records {
+        hasher.update(path.as_bytes());
+        hasher.update(b"\t");
+        hasher.update(reason.as_bytes());
+        hasher.update(b"\n");
+    }
+    BTreeMap::from([(KEY.to_string(), format!("{:x}", hasher.finalize()))])
 }
 
 /// The `go-inventory:skipped` entry of the cache topology (empty without such a file).
-pub(crate) fn identity(_skipped: &[SkippedFile]) -> BTreeMap<String, String> {
-    BTreeMap::new() // RED: PR 1b
+pub(crate) fn identity(skipped: &[SkippedFile]) -> BTreeMap<String, String> {
+    digest(&records(skipped))
 }
 
 /// The same entry recomputed from the disk, for a freshness probe to compare with the
@@ -32,10 +63,56 @@ pub(crate) fn identity(_skipped: &[SkippedFile]) -> BTreeMap<String, String> {
 /// parse failure, unreadable) are taken from the loaded `skipped`, since a change to them
 /// already shows as a changed or new source file.
 pub fn current_go_inventory_identity(
-    _root: &Path,
-    _skipped: &[SkippedFile],
+    root: &Path,
+    skipped: &[SkippedFile],
 ) -> BTreeMap<String, String> {
-    BTreeMap::new() // RED: PR 1b
+    let mut current: BTreeMap<String, String> = records(skipped)
+        .into_iter()
+        .filter(|(_, reason)| reason != "too_large" && reason != "symlink")
+        .collect();
+    walk(root, root, &mut current);
+    digest(&current)
+}
+
+fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        let name = entry.file_name().to_string_lossy().to_string();
+        if skip_dir(&name, dir == root) && (file_type.is_dir() || file_type.is_symlink()) {
+            continue;
+        }
+        if is_manifest_name(&name) {
+            continue;
+        }
+        let path = entry.path();
+        if file_type.is_symlink() {
+            let relp = rel(root, &path);
+            if relp.ends_with(".go") {
+                out.insert(relp, "symlink".into());
+            }
+            continue;
+        }
+        if file_type.is_dir() {
+            if !name.starts_with('.') {
+                walk(root, &path, out);
+            }
+            continue;
+        }
+        if !name.ends_with(".go") {
+            continue;
+        }
+        if entry
+            .metadata()
+            .is_ok_and(|meta| meta.len() > MAX_FILE_BYTES)
+        {
+            out.insert(rel(root, &path), "too_large".into());
+        }
+    }
 }
 
 #[cfg(test)]

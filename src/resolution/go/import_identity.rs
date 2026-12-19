@@ -127,8 +127,195 @@ fn join(dir: &str, base: &str) -> String {
 impl CallGraph {
     /// The identity cut's class of `site`; `None` when the site is not a Go `q.F(..)` with a
     /// bare identifier qualifier (or the facts were not computed for this graph).
-    pub(crate) fn go_import_class(&self, _site: &CallSite) -> Option<GoImportClass> {
-        None // RED: PR 1b
+    pub(crate) fn go_import_class(&self, site: &CallSite) -> Option<GoImportClass> {
+        let facts = &self.go_import_facts;
+        let binding = facts.site_binding(site)?;
+        let q = site.qualifier.as_deref()?;
+        let name = site.callee_name.as_str();
+        let caller = site.caller.file.as_str();
+        let specs = &facts.files.get(caller)?.specs;
+        let index = &facts.index;
+        let caller_clause = index.dirs.get(dir_of(caller)).and_then(|d| {
+            d.files
+                .iter()
+                .find(|f| f.base == base_of(caller))
+                .and_then(|f| f.clause.clone())
+        });
+        let caller_clause = caller_clause.as_deref();
+        let pseudo_c = || q == "C" && specs.iter().any(|s| s.is_pseudo_c());
+        let mut unknown = false;
+        // (spec path, aliased); `None` path: unreadable alias literal.
+        let mut binders: Vec<(Option<&str>, bool)> = Vec::new();
+        let defaults: &[usize] = match binding {
+            GoSiteBinding::Local(kind) => {
+                return Some(GoImportClass::of(GoImportOutcome::Shadowed(kind.clone())))
+            }
+            GoSiteBinding::PackageLevel => {
+                return Some(GoImportClass::of(GoImportOutcome::NotImport(
+                    "package_level",
+                )))
+            }
+            GoSiteBinding::Unresolved => {
+                return Some(GoImportClass::of(GoImportOutcome::NotImport("unresolved")))
+            }
+            GoSiteBinding::Alias(n) => {
+                binders.push((specs.get(*n)?.path.as_deref(), true));
+                &[]
+            }
+            GoSiteBinding::Default(list) => list,
+            GoSiteBinding::Unknown {
+                aliases, defaults, ..
+            } => {
+                unknown = true;
+                for n in aliases {
+                    binders.push((specs.get(*n)?.path.as_deref(), true));
+                }
+                if aliases.is_empty() {
+                    defaults
+                } else {
+                    &[]
+                }
+            }
+        };
+        if binders.is_empty() && pseudo_c() {
+            return Some(GoImportClass::of(GoImportOutcome::Drop(
+                GoImportDrop::PseudoC,
+            )));
+        }
+        if matches!(binders.first(), Some((None, _))) {
+            return Some(GoImportClass::of(GoImportOutcome::Drop(
+                GoImportDrop::SpecUnreadable,
+            )));
+        }
+        for n in defaults {
+            let Some(path) = specs.get(*n).and_then(|s| s.path.as_deref()) else {
+                continue;
+            };
+            if path == "C" || specs[*n].name != GoStoredName::Default {
+                continue;
+            }
+            let lookup = index.lookup(path);
+            let witnessed = lookup.dirs.iter().any(|dir| {
+                index
+                    .visible(dir, caller, caller_clause)
+                    .0
+                    .iter()
+                    .any(|f| f.clause.as_deref() == Some(q))
+            });
+            if witnessed {
+                binders.push((Some(path), false));
+            }
+        }
+        if binders.is_empty() {
+            let legacy = self
+                .imports
+                .get(caller)
+                .is_some_and(|map| map.contains_key(q));
+            return Some(GoImportClass::of(if legacy {
+                GoImportOutcome::Drop(GoImportDrop::NoBinder)
+            } else {
+                GoImportOutcome::NotImport("no_binder")
+            }));
+        }
+        Some(self.grade(&binders, caller, caller_clause, q, name, unknown))
+    }
+
+    /// Steps 3 and 4 over the binding specs.
+    fn grade(
+        &self,
+        binders: &[(Option<&str>, bool)],
+        caller: &str,
+        caller_clause: Option<&str>,
+        q: &str,
+        name: &str,
+        unknown: bool,
+    ) -> GoImportClass {
+        let index = &self.go_import_facts.index;
+        let mut funcs: BTreeSet<(String, FunctionId)> = BTreeSet::new();
+        let mut others: BTreeSet<(String, GoMemberKind)> = BTreeSet::new();
+        let mut why: BTreeSet<&'static str> = BTreeSet::new();
+        let mut all_dirs = Vec::new();
+        let mut named = false;
+        for (path, aliased) in binders {
+            let lookup = index.lookup(path.unwrap_or_default());
+            if lookup.kind == GoLookupKind::None {
+                let mut class = GoImportClass::of(GoImportOutcome::Drop(GoImportDrop::External));
+                class.name_in_repository = self
+                    .functions
+                    .get(name)
+                    .is_some_and(|ids| ids.iter().any(|id| !self.method_owners.contains_key(id)));
+                return class;
+            }
+            named |= lookup.kind == GoLookupKind::Named;
+            for dir in &lookup.dirs {
+                all_dirs.push(dir.clone());
+                let (visible, skipped) = index.visible(dir, caller, caller_clause);
+                if skipped {
+                    why.insert("inventory_skipped");
+                }
+                for file in visible {
+                    if !aliased && file.clause.as_deref() != Some(q) {
+                        if !file.is_test() {
+                            why.insert("clause_mixed");
+                        }
+                        continue;
+                    }
+                    let path = join(dir, &file.base);
+                    for id in self.functions.get(name).into_iter().flatten() {
+                        if id.file == path && !self.method_owners.contains_key(id) {
+                            funcs.insert((target_key(&id.file, id.start_line, name), id.clone()));
+                        }
+                    }
+                    for member in file.members.iter().filter(|m| m.name == name) {
+                        others.insert((target_key(&path, member.line, name), member.kind));
+                    }
+                }
+            }
+        }
+        let mut class = GoImportClass::of(GoImportOutcome::Exact);
+        class.dirs = all_dirs;
+        if funcs.is_empty() {
+            class.outcome = GoImportOutcome::Drop(match others.iter().next() {
+                Some((_, kind)) => GoImportDrop::MemberIs(*kind),
+                None => GoImportDrop::MemberNotFound,
+            });
+            class.member_test_only = others.is_empty()
+                && self.functions.get(name).is_some_and(|ids| {
+                    ids.iter().any(|id| {
+                        id.file.ends_with("_test.go")
+                            && !self.method_owners.contains_key(id)
+                            && class.dirs.iter().any(|d| d == dir_of(&id.file))
+                    })
+                });
+            return class;
+        }
+        if binders.len() > 1 {
+            why.insert("two_specs");
+        }
+        if class.dirs.len() > 1 {
+            why.insert("several_directories");
+        }
+        if named {
+            why.insert("no_module_path");
+        }
+        if !others.is_empty() {
+            why.insert("kind_conflict");
+        }
+        if unknown {
+            why.insert("binding_unknown");
+        }
+        class.targets = funcs.into_iter().map(|(_, id)| id).collect();
+        let several = class.targets.len() > 1;
+        class.reasons = why.into_iter().collect();
+        if several && class.reasons.is_empty() {
+            class.outcome = GoImportOutcome::Pool;
+        } else if several || !class.reasons.is_empty() {
+            if several {
+                class.reasons.push("several_declarations");
+            }
+            class.outcome = GoImportOutcome::NameOnly;
+        }
+        class
     }
 }
 

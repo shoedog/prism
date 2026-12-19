@@ -5,8 +5,13 @@
 //! Under the same switch, the first site of each NameOnly reason, and the first unreadable
 //! alias literal, writes one stderr line naming #1088 per process (6a.8's tripwire rule).
 
+use super::import_identity::{GoImportClass, GoImportDrop, GoImportOutcome};
+use crate::call_graph::go::import_sites::GoStoredName;
 use crate::call_graph::CallGraph;
+use crate::resolution::{ResolutionConfidence, ResolutionKind};
 use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Mutex;
 
 /// The switch that writes the block and the tripwire lines.
 pub(crate) const TRACE_ENV: &str = "PRISM_GO_IMPORT_TRACE";
@@ -15,7 +20,252 @@ pub(crate) fn trace_enabled() -> bool {
     std::env::var(TRACE_ENV).as_deref() == Ok("1")
 }
 
+static TRIPPED: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+
+fn tripwire(reason: &'static str, file: &str, line: usize) {
+    let first = TRIPPED
+        .lock()
+        .map(|mut seen| seen.insert(reason))
+        .unwrap_or(false);
+    if first {
+        eprintln!(
+            "prism: Go import identity (#1088): first site classed {reason} at {file}:{line}"
+        );
+    }
+}
+
+fn bump(map: &mut BTreeMap<String, usize>, key: impl Into<String>) {
+    *map.entry(key.into()).or_default() += 1;
+}
+
 /// The block, from the graph's serialized state only.
-pub(crate) fn trace_block(_cg: &CallGraph) -> Value {
-    json!({}) // RED: PR 1b
+pub(crate) fn trace_block(cg: &CallGraph) -> Value {
+    json!({
+        "directories": directories(cg),
+        "specs": specs(cg),
+        "sites": sites(cg),
+    })
+}
+
+fn directories(cg: &CallGraph) -> Value {
+    let index = &cg.go_import_facts.index;
+    let (mut with_path, mut without, mut mixed, mut skipped) = (0usize, 0usize, 0usize, 0usize);
+    let (mut parity_equal, mut parity_differ) = (0usize, 0usize);
+    for (dir, facts) in &index.dirs {
+        if facts.import_path.is_some() {
+            with_path += 1;
+        } else {
+            without += 1;
+        }
+        let clauses: BTreeSet<&str> = facts
+            .files
+            .iter()
+            .filter(|f| !f.is_test() && !f.base.starts_with('_') && !f.base.starts_with('.'))
+            .filter_map(|f| f.clause.as_deref())
+            .collect();
+        if clauses.len() > 1 {
+            mixed += 1;
+        }
+        if !facts.skipped.is_empty() {
+            skipped += 1;
+        }
+        let Some(path) = &facts.import_path else {
+            continue;
+        };
+        for file in &facts.files {
+            let full = if dir.is_empty() {
+                file.base.clone()
+            } else {
+                format!("{dir}/{}", file.base)
+            };
+            match cg.go_file_import_paths.get(&full) {
+                Some(selected) if selected == path => parity_equal += 1,
+                Some(_) => parity_differ += 1,
+                None => {}
+            }
+        }
+    }
+    json!({
+        "with_import_path": with_path,
+        "without_module_path": without,
+        "paths_with_several_directories": index.by_path.values().filter(|d| d.len() > 1).count(),
+        "clause_mixed": mixed,
+        "with_skipped_go_file": skipped,
+        "boundaries": index.boundaries,
+        "boundaries_without_module_path": index.boundaries_without_module_path,
+        "parity_files_equal": parity_equal,
+        "parity_files_differ": parity_differ,
+    })
+}
+
+fn specs(cg: &CallGraph) -> Value {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for file in cg.go_import_facts.files.values() {
+        for spec in &file.specs {
+            bump(
+                &mut counts,
+                match spec.name {
+                    GoStoredName::Default => "default",
+                    GoStoredName::Alias(_) => "alias",
+                    GoStoredName::Dot => "dot",
+                    GoStoredName::Blank => "blank",
+                },
+            );
+            if spec.is_pseudo_c() {
+                bump(&mut counts, "pseudo_c");
+            }
+            if spec.raw {
+                bump(&mut counts, "raw");
+            }
+            if spec.path.is_none() {
+                bump(&mut counts, "unreadable");
+            }
+        }
+    }
+    json!(counts)
+}
+
+#[derive(Default)]
+struct SiteCounts {
+    entered: usize,
+    shadowed: usize,
+    not_entered: BTreeMap<String, usize>,
+    shadowed_legacy_hit: usize,
+    exact: usize,
+    pool_sites: usize,
+    pool_members: usize,
+    nameonly: BTreeMap<String, usize>,
+    nameonly_sites: usize,
+    drops: BTreeMap<String, usize>,
+    drop_external_name_absent: usize,
+    drop_member_test_only: usize,
+    legacy_exact_kept: usize,
+    legacy_exact_removed: usize,
+    legacy_exact_demoted: usize,
+    exact_added: usize,
+    receiver_materialized_entered: usize,
+    certified_with_unloaded_siblings: usize,
+}
+
+fn sites(cg: &CallGraph) -> Value {
+    let mut c = SiteCounts::default();
+    for site in cg.calls.values().flatten() {
+        let Some(class) = cg.go_import_class(site) else {
+            continue;
+        };
+        let legacy = cg.resolve_call_site_full(site);
+        let legacy_exact: BTreeSet<_> = legacy
+            .resolved
+            .iter()
+            .filter(|r| r.confidence == ResolutionConfidence::Exact)
+            .map(|r| r.target.clone())
+            .collect();
+        match &class.outcome {
+            GoImportOutcome::Shadowed(kind) => {
+                c.shadowed += 1;
+                bump(&mut c.not_entered, format!("shadowed:{kind}"));
+                if legacy.resolved.iter().any(|r| {
+                    r.confidence == ResolutionConfidence::Exact
+                        && r.kind == ResolutionKind::ImportQualified
+                }) {
+                    c.shadowed_legacy_hit += 1;
+                }
+                continue;
+            }
+            GoImportOutcome::NotImport(why) => {
+                bump(&mut c.not_entered, *why);
+                continue;
+            }
+            _ => {}
+        }
+        c.entered += 1;
+        if site.receiver_materialized {
+            c.receiver_materialized_entered += 1;
+        }
+        count_entered(&mut c, cg, site, &class, &legacy_exact);
+    }
+    json!({
+        "entered": c.entered,
+        "shadowed": c.shadowed,
+        "not_entered": c.not_entered,
+        "shadowed_legacy_hit": c.shadowed_legacy_hit,
+        "exact": c.exact,
+        "pool_sites": c.pool_sites,
+        "pool_members": c.pool_members,
+        "nameonly_sites": c.nameonly_sites,
+        "nameonly": c.nameonly,
+        "drops": c.drops,
+        "drop_external_name_absent": c.drop_external_name_absent,
+        "drop_member_test_only": c.drop_member_test_only,
+        "legacy_exact_kept": c.legacy_exact_kept,
+        "legacy_exact_removed": c.legacy_exact_removed,
+        "legacy_exact_demoted": c.legacy_exact_demoted,
+        "exact_added": c.exact_added,
+        "receiver_materialized_entered": c.receiver_materialized_entered,
+        "certified_with_unloaded_siblings": c.certified_with_unloaded_siblings,
+    })
+}
+
+fn count_entered(
+    c: &mut SiteCounts,
+    cg: &CallGraph,
+    site: &crate::call_graph::CallSite,
+    class: &GoImportClass,
+    legacy_exact: &BTreeSet<crate::call_graph::FunctionId>,
+) {
+    let (exact_grade, nameonly_grade): (BTreeSet<_>, BTreeSet<_>) = match class.outcome {
+        GoImportOutcome::Exact | GoImportOutcome::Pool => {
+            (class.targets.iter().cloned().collect(), BTreeSet::new())
+        }
+        GoImportOutcome::NameOnly => (BTreeSet::new(), class.targets.iter().cloned().collect()),
+        _ => (BTreeSet::new(), BTreeSet::new()),
+    };
+    for target in legacy_exact {
+        if exact_grade.contains(target) {
+            c.legacy_exact_kept += 1;
+        } else if nameonly_grade.contains(target) {
+            c.legacy_exact_demoted += 1;
+        } else {
+            c.legacy_exact_removed += 1;
+        }
+    }
+    c.exact_added += exact_grade.difference(legacy_exact).count();
+    let unloaded = class
+        .dirs
+        .iter()
+        .any(|d| cg.go_import_facts.index.unloaded_siblings.contains_key(d));
+    match class.outcome {
+        GoImportOutcome::Exact => {
+            c.exact += 1;
+            c.certified_with_unloaded_siblings += usize::from(unloaded);
+        }
+        GoImportOutcome::Pool => {
+            c.pool_sites += 1;
+            c.pool_members += class.targets.len();
+            c.certified_with_unloaded_siblings += usize::from(unloaded);
+        }
+        GoImportOutcome::NameOnly => {
+            c.nameonly_sites += 1;
+            for reason in &class.reasons {
+                bump(&mut c.nameonly, *reason);
+                tripwire(reason, &site.caller.file, site.line);
+            }
+        }
+        GoImportOutcome::Drop(drop) => {
+            bump(&mut c.drops, class.reason_label());
+            match drop {
+                GoImportDrop::SpecUnreadable => {
+                    tripwire("spec_unreadable", &site.caller.file, site.line)
+                }
+                GoImportDrop::External if !class.name_in_repository => {
+                    c.drop_external_name_absent += 1
+                }
+                GoImportDrop::MemberNotFound if class.member_test_only => {
+                    c.drop_member_test_only += 1
+                }
+                _ => {}
+            }
+        }
+        GoImportOutcome::Shadowed(_) | GoImportOutcome::NotImport(_) => {}
+    }
 }

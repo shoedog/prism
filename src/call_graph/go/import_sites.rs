@@ -5,8 +5,11 @@
 //! files, reads these instead of the syntax.
 
 use super::import_index::GoImportIndex;
+use crate::ast::go::import_specs::{GoImportLiteral, GoImportName};
+use crate::ast::go::qualifier_scope::{binding_at, GoBindingKind, GoUnknownReason};
 use crate::ast::ParsedFile;
-use crate::call_graph::{CallSite, FunctionId};
+use crate::call_graph::{CallSite, CallSiteOrigin, FunctionId};
+use crate::languages::Language;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How a stored spec names its package.
@@ -74,11 +77,14 @@ impl GoImportFacts {
     /// The index over `files` and the scope inputs' manifest snapshot and skipped `.go`
     /// records, and the per-file facts of every Go file and source site of `calls`.
     pub(crate) fn compute(
-        _files: &BTreeMap<String, ParsedFile>,
-        _scope_inputs: Option<&crate::call_graph::ScopeGraphBuildInputs>,
-        _calls: &BTreeMap<FunctionId, BTreeSet<CallSite>>,
+        files: &BTreeMap<String, ParsedFile>,
+        scope_inputs: Option<&crate::call_graph::ScopeGraphBuildInputs>,
+        calls: &BTreeMap<FunctionId, BTreeSet<CallSite>>,
     ) -> Self {
-        Self::default() // RED: PR 1b
+        Self {
+            index: GoImportIndex::build(files, scope_inputs),
+            files: compute_file_imports(files, calls),
+        }
     }
 
     /// The stored binding of `site`'s qualifier, when the site is a Go `q.F(..)` with a bare
@@ -111,8 +117,124 @@ pub(crate) fn qualifier_byte(parsed: &ParsedFile, site: &CallSite, q: &str) -> O
 /// Computes the per-file facts for every Go file of `files` and every source site of
 /// `calls` whose qualifier is a bare identifier.
 pub(crate) fn compute_file_imports(
-    _files: &BTreeMap<String, ParsedFile>,
-    _calls: &BTreeMap<FunctionId, BTreeSet<CallSite>>,
+    files: &BTreeMap<String, ParsedFile>,
+    calls: &BTreeMap<FunctionId, BTreeSet<CallSite>>,
 ) -> BTreeMap<String, GoFileImports> {
-    BTreeMap::new() // RED: PR 1b
+    let mut out: BTreeMap<String, GoFileImports> = BTreeMap::new();
+    for (path, parsed) in files {
+        if parsed.language != Language::Go {
+            continue;
+        }
+        let specs = parsed
+            .go_import_specs()
+            .into_iter()
+            .map(|spec| GoStoredSpec {
+                name: match spec.name {
+                    GoImportName::Default => GoStoredName::Default,
+                    GoImportName::Alias(alias) => GoStoredName::Alias(alias),
+                    GoImportName::Dot => GoStoredName::Dot,
+                    GoImportName::Blank => GoStoredName::Blank,
+                },
+                path: spec.path,
+                raw: spec.literal == GoImportLiteral::Raw,
+            })
+            .collect();
+        out.insert(
+            path.clone(),
+            GoFileImports {
+                specs,
+                sites: BTreeMap::new(),
+            },
+        );
+    }
+    for (caller, sites) in calls {
+        let Some(parsed) = files.get(&caller.file) else {
+            continue;
+        };
+        if parsed.language != Language::Go {
+            continue;
+        }
+        for site in sites {
+            if site.origin != CallSiteOrigin::Source {
+                continue;
+            }
+            let Some(q) = site.qualifier.as_deref().filter(|q| is_bare_identifier(q)) else {
+                continue;
+            };
+            let Some(byte) = qualifier_byte(parsed, site, q) else {
+                continue;
+            };
+            let file = out.entry(caller.file.clone()).or_default();
+            let key = (site.start_byte, site.end_byte);
+            if file.sites.contains_key(&key) {
+                continue;
+            }
+            let binding = stored_binding(parsed, &file.specs, q, byte);
+            file.sites.insert(key, binding);
+        }
+    }
+    out
+}
+
+fn stored_binding(
+    parsed: &ParsedFile,
+    specs: &[GoStoredSpec],
+    q: &str,
+    byte: usize,
+) -> GoSiteBinding {
+    let binding = binding_at(parsed, q, byte);
+    match binding.kind {
+        GoBindingKind::ImportAlias(n) => GoSiteBinding::Alias(n),
+        GoBindingKind::ImportDefault(list) => GoSiteBinding::Default(list),
+        GoBindingKind::PackageLevel(_) => GoSiteBinding::PackageLevel,
+        GoBindingKind::Unresolved => GoSiteBinding::Unresolved,
+        GoBindingKind::Unknown(reason) => {
+            let aliases = specs
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| matches!(&s.name, GoStoredName::Alias(a) if a == q))
+                .map(|(i, _)| i)
+                .collect();
+            let defaults = specs
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| s.name == GoStoredName::Default && s.path.is_some())
+                .map(|(i, _)| i)
+                .collect();
+            GoSiteBinding::Unknown {
+                reason: unknown_reason(reason).to_string(),
+                aliases,
+                defaults,
+            }
+        }
+        local => GoSiteBinding::Local(local_kind(&local).to_string()),
+    }
+}
+
+fn unknown_reason(reason: GoUnknownReason) -> &'static str {
+    match reason {
+        GoUnknownReason::ParseError => "parse_error",
+        GoUnknownReason::ImportParseError => "import_parse_error",
+        GoUnknownReason::Conflict => "conflict",
+    }
+}
+
+fn local_kind(kind: &GoBindingKind) -> &'static str {
+    match kind {
+        GoBindingKind::Parameter => "parameter",
+        GoBindingKind::NamedResult => "named_result",
+        GoBindingKind::Receiver => "receiver",
+        GoBindingKind::ClosureParameter => "closure_parameter",
+        GoBindingKind::ClosureResult => "closure_result",
+        GoBindingKind::TypeParameter => "type_parameter",
+        GoBindingKind::ShortVar => "short_var",
+        GoBindingKind::Var => "var",
+        GoBindingKind::Const => "const",
+        GoBindingKind::LocalType => "local_type",
+        GoBindingKind::InitStatement => "init_statement",
+        GoBindingKind::Range => "range",
+        GoBindingKind::SelectReceive => "select_receive",
+        GoBindingKind::TypeSwitch => "type_switch",
+        _ => "other",
+    }
 }

@@ -110,7 +110,10 @@ fn sk1_the_freshness_twin_recomputes_the_entry_from_disk() {
     );
     add_big(root);
     let stale = current_go_inventory_identity(root, &without.skipped);
-    assert!(stale.contains_key(KEY), "the new oversize file is seen from disk");
+    assert!(
+        stale.contains_key(KEY),
+        "the new oversize file is seen from disk"
+    );
     let with = load_repo(root).unwrap();
     let loaded: BTreeMap<String, String> = with
         .manifest_hashes
