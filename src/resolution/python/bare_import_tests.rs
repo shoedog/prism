@@ -296,7 +296,7 @@ fn an_aliased_reexported_import_binds_its_member() {
             &files,
             "pkg/impl.py",
             "def reexported",
-            ResolutionKind::FreeSingle
+            ResolutionKind::ImportMember
         )
     );
 }

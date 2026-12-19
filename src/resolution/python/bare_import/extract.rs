@@ -4,20 +4,58 @@ use super::{FileImports, MemberImport, Visible};
 use crate::ast::ParsedFile;
 use tree_sitter::Node;
 
-pub(super) fn file(parsed: &ParsedFile) -> FileImports {
+pub(super) fn file(path: &str, parsed: &ParsedFile) -> FileImports {
     let mut out = FileImports::default();
-    visit(parsed.tree.root_node(), parsed.source.as_bytes(), &mut out);
+    let mut walk = Walk {
+        path,
+        parsed,
+        src: parsed.source.as_bytes(),
+        out: &mut out,
+    };
+    walk.visit(parsed.tree.root_node(), true);
     out
 }
 
-fn visit(node: Node<'_>, src: &[u8], out: &mut FileImports) {
-    if node.kind() == "import_from_statement" {
-        record(node, src, out);
-        return;
-    }
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        visit(child, src, out);
+struct Walk<'a> {
+    path: &'a str,
+    parsed: &'a ParsedFile,
+    src: &'a [u8],
+    out: &'a mut FileImports,
+}
+
+impl Walk<'_> {
+    /// `module` is true outside every function and class body.
+    fn visit(&mut self, node: Node<'_>, module: bool) {
+        match node.kind() {
+            "import_from_statement" => {
+                record(node, self.src, self.out);
+                return;
+            }
+            "function_definition" if module => {
+                // A module-level def, possibly under `if`/`try`: the function a `from` import
+                // of its name reaches, by the identity the call graph registers.
+                let owner = node
+                    .parent()
+                    .filter(|p| p.kind() == "decorated_definition")
+                    .unwrap_or(node);
+                if let (Some(name), Some(id)) = (
+                    node.child_by_field_name("name"),
+                    crate::anon_owner::emitted_identity(self.parsed, &owner, self.path),
+                ) {
+                    self.out
+                        .module_defs
+                        .entry(text(&name, self.src))
+                        .or_default()
+                        .push(id);
+                }
+            }
+            _ => {}
+        }
+        let module = module && !matches!(node.kind(), "function_definition" | "class_definition");
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            self.visit(child, module);
+        }
     }
 }
 
