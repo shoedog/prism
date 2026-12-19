@@ -583,16 +583,53 @@ fn a_pattern_user_input_gains_the_parenthesis_and_the_proving_lines() {
 
 #[test]
 fn a_constant_by_the_definition_line_pattern_becomes_the_fact() {
+    // an install call leaves the signature on the definition line, which reads as a constant
+    let source = "from fastapi import APIRouter\nr = APIRouter()\ndef f(qs: str = \"\"):\n    use(qs)\nr.add_api_route(\"/p\", f)\n";
+    let dir = repo(&[("app.py", source)]);
+    let d: &[(&str, &[usize])] = &[("app.py", &[4])];
+    let of_qs = |output: &Output| -> Vec<(u64, String)> {
+        (descriptions(output).into_iter())
+            .filter(|(_, d)| d.starts_with("variable 'qs'"))
+            .collect()
+    };
+    assert_eq!(of_qs(&go(dir.path(), d, "json", &[], &OFF)), []);
+    let on = findings(&go(dir.path(), d, "json", &[], &[]));
+    let fact = on
+        .iter()
+        .find(|f| {
+            f["description"]
+                .as_str()
+                .unwrap()
+                .starts_with("variable 'qs'")
+        })
+        .unwrap();
+    assert_eq!(
+        *fact,
+        finding(4, "concern", &h("qs", "query", "f"), &[3, 5])
+    );
+}
+
+#[test]
+fn a_function_param_by_the_signature_heuristic_becomes_the_fact() {
     let source = "from fastapi import APIRouter\nr = APIRouter()\n@r.get(\"/{item_id}\")\ndef f(item_id: int, qs: str = \"\"):\n    use(qs)\n    return item_id\n";
     let dir = repo(&[("app.py", source)]);
     let d: &[(&str, &[usize])] = &[("app.py", &[5])];
-    let off = descriptions(&go(dir.path(), d, "json", &[], &OFF));
-    assert!(
-        !off.iter().any(|(_, d)| d.starts_with("variable 'qs'")),
-        "{off:?}"
+    let of_qs = |output: &Output| -> Vec<(u64, String)> {
+        (descriptions(output).into_iter())
+            .filter(|(_, d)| d.starts_with("variable 'qs'"))
+            .collect()
+    };
+    assert_eq!(
+        of_qs(&go(dir.path(), d, "json", &[], &OFF)),
+        [(
+            5,
+            "variable 'qs' has function_param origin: MEDIUM — depends on caller".to_owned()
+        )]
     );
-    let on = descriptions(&go(dir.path(), d, "json", &[], &[]));
-    assert!(on.contains(&(5, h("qs", "query", "f"))), "{on:?}");
+    assert_eq!(
+        of_qs(&go(dir.path(), d, "json", &[], &[])),
+        [(5, h("qs", "query", "f"))]
+    );
 }
 
 #[test]
