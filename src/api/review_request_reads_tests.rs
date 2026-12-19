@@ -1,5 +1,5 @@
 //! S3 entry points that need no repository: the slow-load line and the opt-out spelling.
-use super::review_request_reads::{opted_out, slow_line};
+use super::{opted_out, slow_line};
 use std::time::Duration;
 
 #[test]
