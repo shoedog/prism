@@ -10,6 +10,7 @@ use petgraph::graph::NodeIndex;
 
 use super::trace::MAX_TAINT_DESCENT_DEPTH;
 use super::trace_frames::FramedState;
+use super::trace_frames_fallback_tests::framed_pass_falls_back;
 use super::trace_frames_tests::{check_chain, check_returns_enter_their_site, framed_proofs, Case};
 use super::trace_proofs::with_walk_proofs;
 use super::trace_walk::NodeState;
@@ -119,7 +120,9 @@ fn child_stderr(case: &str, framed: bool, view: bool) -> String {
 fn ledger(case: &str, framed: bool, view: bool) -> (Vec<String>, Vec<String>) {
     let (mut lines, mut diagnostics) = (Vec::new(), Vec::new());
     for line in child_stderr(case, framed, view).lines() {
-        if line.starts_with("taint-walk-frames-descents") {
+        if line.starts_with("taint-walk-frames-descents")
+            || line.starts_with("taint-walk-frames-replay")
+        {
             continue;
         } else if line.starts_with("taint-walk-frames") {
             diagnostics.push(line.to_owned());
@@ -526,6 +529,16 @@ fn a_fallback_root_prints_it_and_logs_the_node_keyed_ledger() {
     );
     assert!(!plain.is_empty(), "the ledger is on");
     assert_eq!(sorted(framed), sorted(plain), "nothing of the framed walk");
+    // The replay keeps no veto here (one entered call) and says so after its walk.
+    let replay: Vec<_> = child_stderr("fallback", true, true)
+        .lines()
+        .filter(|l| l.starts_with("taint-walk-frames-replay"))
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        replay,
+        ["taint-walk-frames-replay vetoed=0 mixed=0 unreached_visited=0"]
+    );
 }
 
 /// The ruling "no reached line may be lost by the projection": the equal-cost diamond (two calls of
@@ -639,9 +652,14 @@ fn every_return_on_a_non_fallback_chain_goes_to_its_entered_site() {
     ] {
         let case = Case::js(&[("a", source)]);
         let t = case.def(source, root_text, 0);
-        let (base, framed) = (case.walk(false, true, &[t]), case.walk(true, true, &[t]));
+        let framed = case.walk(true, true, &[t]);
         let view = AstOrderView::new(&case.cpg, &case.files);
-        let fallback = published(&framed) == published(&base);
+        let fallback = framed_pass_falls_back(&case.cpg, Some(&view), t, &BTreeSet::new());
+        assert_eq!(
+            fallback,
+            source == TWO_SITES || source == FALLBACK,
+            "the roots that fall back"
+        );
         if let Some(exec) = exec {
             let sink = case.use_(source, exec, 5);
             assert!(framed.frontier_by_root[&t].contains(&sink), "{exec}");

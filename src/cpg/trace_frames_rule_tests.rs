@@ -498,8 +498,11 @@ fn row_pr5c_js_gate_only_sibling() {
     assert_row("pr5c-js-gate-only-sibling");
 }
 
+/// V10b of PLAN-D: the root falls back (the CFG join), and the replay keeps the veto every
+/// arrival of the framed pass agreed on: the return into `sibling`, a call no arrival entered, is
+/// a `return_not_entered_site` cut; everything else is the node-keyed walk's.
 #[test]
-fn dropped_claim_publishes_node_keyed_result_without_the_buffered_frame_cut() {
+fn dropped_claim_replays_node_keyed_but_keeps_the_unanimous_return_veto() {
     let src = "function id(v) { return v; }
 function entry(c) {
   const t = acquire();
@@ -521,11 +524,34 @@ function other() {
     let framed = rule_walk(&case, &[root]);
     assert!(
         base.in_frontier(sibling),
-        "node-keyed fallback reaches the sibling"
+        "precondition: the node-keyed walk reaches the sibling"
     );
-    assert_eq!(framed.frontier_by_root, base.frontier_by_root);
-    assert_eq!(framed.parents_by_root, base.parents_by_root);
-    assert_eq!(framed.cuts, base.cuts);
+    assert!(
+        !framed.in_frontier(sibling),
+        "the replay reaches the wrong-site sibling"
+    );
+    let cuts: Vec<_> = framed
+        .cuts
+        .iter()
+        .filter(|cut| cut.root == root && cut.reason == LossReason::ReturnNotEnteredSite)
+        .collect();
+    assert_eq!(cuts.len(), 1, "{:?}", framed.cuts);
+    assert_eq!(cuts[0].to, sibling);
+    // The closure line stays reached, and nothing else moves: the replay is the node-keyed walk
+    // without the sibling.
+    let on_line_7 = framed.frontier_by_root[&root]
+        .iter()
+        .any(|&n| matches!(case.cpg.node(n), CpgNode::Variable { line: 7, .. }));
+    assert!(on_line_7, "the closure line stays reached");
+    let mut expected = base.frontier_by_root[&root].clone();
+    expected.remove(&sibling);
+    assert_eq!(framed.frontier_by_root[&root], expected);
+    let mut parents = base.parents_by_root.clone();
+    parents.remove(&(root, sibling));
+    assert_eq!(framed.parents_by_root, parents);
+    let mut other_cuts = framed.cuts.clone();
+    other_cuts.remove(cuts[0]);
+    assert_eq!(other_cuts, base.cuts);
     assert_eq!(framed.boundary, base.boundary);
     assert_eq!(framed.warnings, base.warnings);
     assert_eq!(framed.ordering_warnings, base.ordering_warnings);
