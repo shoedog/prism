@@ -131,6 +131,10 @@ pub struct JsExportFacts {
     /// from the member `default` (`exports.default = f` leaves `require()` an object).
     #[serde(default)]
     pub cjs_module_callable: Option<CjsCallable>,
+    /// #891: for a classic script only, its top-level function declarations as
+    /// `(name, start_line)`; the R5 script-global certificate (`resolution/js_ts/script_global.rs`).
+    #[serde(default)]
+    pub script_global_functions: Option<BTreeSet<(String, usize)>>,
 }
 
 /// A CommonJS export value proven to be one declared callable: its registered name and exact
@@ -160,6 +164,7 @@ impl JsExportFacts {
             && self.local_export_may_call == 0
             && self.cjs_callables.is_empty()
             && self.cjs_module_callable.is_none()
+            && self.script_global_functions.is_none()
     }
 
     /// Record a named-export raw fact, poisoning (marking conflicted) a name
@@ -729,6 +734,7 @@ mod tests {
             local_export_may_call: 0,
             cjs_callables: BTreeMap::new(),
             cjs_module_callable: None,
+            script_global_functions: None,
         }
     }
 

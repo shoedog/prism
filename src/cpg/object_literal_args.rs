@@ -235,6 +235,21 @@ impl Literal<'_> {
     }
 }
 
+/// A cross-file R5 `free_single` hit whose argument transfer keeps main's foreign-call
+/// refusals (the reverse-guard seeds, the rest veto, the bare-formal refusal). Main resolved
+/// every such hit Exact; #891 demotes a JS-family caller's uncertified hit to NameOnly, so both
+/// grades count for a JS-family caller and the demotion opens no argument path main refused.
+pub(super) fn cross_file_free_single(
+    resolved: &ResolvedCallee<'_>,
+    caller: &FunctionId,
+    caller_parsed: &ParsedFile,
+) -> bool {
+    resolved.kind == ResolutionKind::FreeSingle
+        && resolved.target.file != caller.file
+        && (resolved.confidence == ResolutionConfidence::Exact
+            || caller_parsed.language.is_js_family())
+}
+
 /// A call site binds object literals only when it resolves to one Exact callee.
 pub(super) fn exact_singleton(resolved: &[ResolvedCallee<'_>]) -> bool {
     resolved.len() == 1 && resolved[0].confidence == ResolutionConfidence::Exact

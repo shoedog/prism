@@ -1732,9 +1732,11 @@ impl CodePropertyGraph {
                     continue;
                 }
                 let callee_id = resolved.target;
-                let cross_file_free_single_exact = resolved.kind == ResolutionKind::FreeSingle
-                    && resolved.confidence == ResolutionConfidence::Exact
-                    && callee_id.file != caller_id.file;
+                let cross_file_free_single_exact = object_literal_args::cross_file_free_single(
+                    &resolved,
+                    caller_id,
+                    caller_parsed,
+                );
                 let (args, offsets) =
                     call_args.get_or_insert_with(|| read_arguments(caller_parsed, site));
                 if args.is_empty() {

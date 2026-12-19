@@ -199,26 +199,31 @@ fn check_foreign_free_single(leaf: bool) {
         let site = site(&cpg, caller, &call, callee);
         let actual = cpg.call_graph.resolve_call_site(site);
         assert_eq!(actual.len(), 1, "{call}: {actual:?}");
+        // #891: an ES-module caller's cross-file `free_single` hit is NameOnly. The real
+        // NameOnly pool is run: the demotion keeps main's foreign-call refusals, so the bare
+        // formal stays refused, and the fixed formal gets its ordinary slot at the call's
+        // NameOnly grade with no literal leaf (no Exact singleton).
+        let resolved = if route == ResolutionKind::FreeSingle {
+            ResolutionConfidence::NameOnly
+        } else {
+            ResolutionConfidence::Exact
+        };
         assert_eq!(
             (actual[0].target, actual[0].kind, actual[0].confidence),
-            (owner, route, ResolutionConfidence::Exact)
+            (owner, route, resolved)
         );
         let mut expected = Vec::new();
         if owner == fixed {
-            let start = span(&lib.source, PAREN).0;
-            let bytes = if leaf {
-                let p = start + PAREN.find("p.a").unwrap();
-                (p, p + 3)
-            } else {
-                (start + 1, start + 2)
-            };
-            let access = if leaf { VarAccess::Use } else { VarAccess::Def };
-            let label = if leaf {
-                FlowConfidence::NameOnly(FlowDoubt::SameLine)
-            } else {
-                FlowConfidence::Exact
-            };
-            expected.push((fixed, "p", bytes, access, label));
+            if !leaf {
+                let start = span(&lib.source, PAREN).0;
+                expected.push((
+                    fixed,
+                    "p",
+                    (start + 1, start + 2),
+                    VarAccess::Def,
+                    FlowConfidence::NameOnly(FlowDoubt::CallNameOnly),
+                ));
+            }
         } else if admitted {
             expected.push(endpoint(lib, bare, leaf));
         }

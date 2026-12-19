@@ -65,7 +65,7 @@ fn b2_destructuring_default_values_do_not_shadow() {
                 array,
                 &[
                     "L3 a: drop UnknownName",
-                    "L4 b: Exact free_single lib:b@2-4",
+                    "L4 b: NameOnly free_single lib:b@2-4",
                 ],
             ),
             (lib_t, object, &["L3 t: Exact import_member lib:t@1-3"]),
@@ -85,7 +85,7 @@ fn b3_renamed_and_member_initializer_twins_bind_only_the_local() {
     let (renamed, member) = ("const { g: f } = o;", "const f = o.f;");
     let free_want: &[&str] = &[
         "L3 f: drop UnknownName",
-        "L4 g: Exact free_single lib:g@4-6",
+        "L4 g: NameOnly free_single lib:g@4-6",
     ];
     let import_want: &[&str] = &[
         "L4 f: drop UnknownName",
@@ -146,7 +146,15 @@ fn b5_nested_declarators_keep_base() {
     );
     let import = format!("import {{ f }} from './lib';\n{in_if}");
     let same_line = "export function run(o) {\n  { const { f } = o; f(); } return f();\n}\n";
-    let exact = |l: &str, k: &str| vec![format!("L{l} f: Exact {k} lib:f@1-3")];
+    // #891: an ES-module caller's cross-file `free_single` hit is NameOnly.
+    let exact = |l: &str, k: &str| {
+        let confidence = if k == "free_single" {
+            "NameOnly"
+        } else {
+            "Exact"
+        };
+        vec![format!("L{l} f: {confidence} {k} lib:f@1-3")]
+    };
     let free = [exact("4", "free_single"), exact("6", "free_single")].concat();
     let import_want = [exact("5", "import_member"), exact("7", "import_member")].concat();
     let line2 = [exact("2", "free_single"), exact("2", "free_single")].concat();

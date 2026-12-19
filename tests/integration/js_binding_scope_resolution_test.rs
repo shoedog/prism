@@ -247,8 +247,9 @@ fn c42_recovered_static_import_poisons_its_names_at_r5() {
 #[test]
 fn c41_with_reason_keeps_base_at_r5() {
     // `with` is a closed non-goal refusal (Unproven("with")), which is NOT one of the three
-    // reasons SPEC §3.8 (8) narrows the R5 drop to: it must keep base (Exact), proving the
-    // drop is reason-scoped, not blanket (C-M34's target).
+    // reasons SPEC §3.8 (8) narrows the R5 drop to: it must keep base (the candidate), proving
+    // the drop is reason-scoped, not blanket (C-M34's target). #891: NameOnly, since an ES
+    // module never carries the script-global certificate.
     let a = (
         "a.js",
         "export function run(o) {\n  with (o) {\n    return f();\n  }\n}\n",
@@ -259,7 +260,7 @@ fn c41_with_reason_keeps_base_at_r5() {
         .into_iter()
         .filter(|s| s.contains(" f:"))
         .collect();
-    assert_eq!(out, ["L3 f: Exact free_single f@1-3"]);
+    assert_eq!(out, ["L3 f: NameOnly free_single f@1-3"]);
 }
 
 #[test]

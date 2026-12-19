@@ -142,6 +142,7 @@ impl ParsedFile {
                     });
             }
         }
+        facts.script_global_functions = crate::resolution::js_ts::script_global::functions(self);
         facts
     }
 

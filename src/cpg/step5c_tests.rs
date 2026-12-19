@@ -112,7 +112,8 @@ fn anonymous_and_refusal_identity() {
     crate::build_pool::install(|| {
         let files = BTreeMap::from([
             ("callee.js".into(), ParsedFile::parse("callee.js",
-                "export function free(x) { return x; }\n", Language::JavaScript).unwrap()),
+                // #891: a classic-script declaration keeps `free(x)` Exact FreeSingle.
+                "function free(x) { return x; }\n", Language::JavaScript).unwrap()),
             ("caller.js".into(), ParsedFile::parse("caller.js",
                 "function local(x) { return x + 1; }\nfunction bridge(x) { let a = free(x); return a; }\nfunction run(x) {\n sink(x => { let a = bridge(x); return a; });\n sink(x => { let a = local(x); return a; });\n let a = local(x); return a;\n}\n", Language::JavaScript).unwrap()),
         ]);
