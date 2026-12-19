@@ -19,6 +19,9 @@ mod join;
 #[cfg(test)]
 mod tests;
 
+/// Counts by block, then key.
+type Blocks = BTreeMap<String, BTreeMap<String, u64>>;
+
 pub(crate) const PREFIX: &str = "value-feed\tv1\t";
 
 /// Per-file counts of the trace (brief 7.2 to 7.4), by block then key.
@@ -123,8 +126,7 @@ pub(crate) fn records(
     with_pairs: bool,
 ) -> Vec<String> {
     let mut lines = Vec::new();
-    let mut totals: BTreeMap<String, (u64, BTreeMap<String, BTreeMap<String, u64>>)> =
-        BTreeMap::new();
+    let mut totals: BTreeMap<String, (u64, Blocks)> = BTreeMap::new();
     for (path, file) in &summary.files {
         let total = totals.entry(file.language.clone()).or_default();
         total.0 += 1;
