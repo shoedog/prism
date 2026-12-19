@@ -1297,12 +1297,12 @@ pub fn assert_finding_evidence_taint_cross_file_case(killed: bool) {
     use prism::finding_confidence::{EvidenceHop, FindingConfidence};
     let (source, expected) = if killed {
         (
-            "def entry(request, c):\n    query = request.GET['q']\n    if c:\n        query = clean(query)\n    else:\n        query = clean(query)\n    deliver(query)\n",
+            "def entry(request, c):\n    query = request.GET['q']\n    if c:\n        query = clean(query)\n    else:\n        query = clean(query)\n    deliver(query)\nfrom b import deliver\n",
             FindingConfidence::NameOnly,
         )
     } else {
         (
-            "def entry(request):\n    query = request.GET['q']\n    deliver(query)\n",
+            "def entry(request):\n    query = request.GET['q']\n    deliver(query)\nfrom b import deliver\n",
             FindingConfidence::Exact,
         )
     };

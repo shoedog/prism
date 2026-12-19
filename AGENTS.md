@@ -5,6 +5,18 @@ A rooted FastAPI path records installation at its source statement. `summary.inc
 Explicit entries require one evidenced FastAPI application and exclude Flask rows and mounts. A Flask import refusal reports a definition or allocation used by a candidate registration or mount; adapters keep attributable refusals with `note_candidate`. See [the routes wire contract](docs/features/query-layer/navigation/routes.md).
 `src/framework_entries/request_reads` (#845) is reader-only: its shared Python inventory, module binding census and certified FastAPI registrations (admitted by the listing predicate; the native per-site option ruling, `routes/python/fastapi/site_ruling.rs`, flags a row with the refusing keyword and never vetoes it, and the reader prints the flagged admitted rows by keyword) feed `examples/request_reads.rs` and change no published output. S2 adds `read` rows to the reader: reads of builtin-scalar path and query parameters (whole value, by byte span) in certified handlers, cited to the handler's registration when its path is exact and printed when the listing admits it; a handler has registration and read rows only when the widest syntactic reading of its registration sites holds exactly one site and every decorator `@` is at column 0 (so every row's `order` is 0), a captured bare `dict` or `list` formal refuses the site as the full script does, and a handler with a formal S2 cannot classify that could make the full script refuse it (a captured name that is not a proved builtin scalar, a default other than absent, `None` or a literal, an `Annotated` annotation) yields no read (interim, fail closed). A handler whose definition holds a type-parameter list (on a `def`, `class` or `type` alias) yields no read, and a handler whose function node ends after comment-only lines past its last token has no rows. Every registration row carries `formals_classified`: whether every formal of its site (`self` and `cls` included) is classified `Scalar` or `Inert` against that site's captures; it is a flag, not a veto, and a consumer reads only rows where it is true. Its `.py` inventory excludes declared and locally marked submodules and withholds all files on uncertain `.gitmodules` input. The census requires compatible source encoding and line endings (an `ascii` cookie over a byte above 0x7F, or a UTF-8 BOM beside a cookie other than `utf-8`, refuses the file) and refuses a file in which tree-sitter reads a leading starred element with the star inside the chain (an attribute, subscript or call of a `list_splat`, as in `*f.x, y = ..` or `[*q.a]`). A file Python refuses to parse while the grammar accepts it is out of model for the reader.
 
+## Python bare-name calls
+
+A Python bare-name call reaches a function of another file only through an import (#1087,
+`src/resolution/python/bare_import.rs`). The cross-file free-function rung keeps its candidates
+for a Python caller only when a `from M import N [as n]` binding of the call's spelling is visible
+at the call and `M` names an indexed Python file defining `N` at module level, directly or through
+at most four re-export hops. A standard-library module name matches only a file at the repository
+root or in the importing file's directory. Without evidence the site drops (`UnknownName` or
+`ImportExternal`); a file with a star import keeps the old route (call-stats
+`python_bare_star_import_kept`). Same-file definitions and non-Python callers are untouched; see
+the "Python bare-name call" paragraphs of CLAUDE.md.
+
 ## Taint walk
 
 Navigation and review with `--taint-return-flow` use a framed walk by default. It cuts a certified

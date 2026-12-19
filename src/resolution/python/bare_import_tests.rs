@@ -453,3 +453,220 @@ fn control_a_javascript_caller_of_the_same_spelling_is_unchanged() {
         )])
     );
 }
+
+// --- Edge cases of each new path: what the evidence must not accept. ---
+
+const SCOPES: &str = "\
+from os.path import join
+from a.b import segfn
+
+
+def importer(x):
+    from pkg.impl import helper
+    return x
+
+
+def other(x):
+    return helper(x)  # row:sibling
+
+
+class Holder:
+    from pkg.impl import group
+
+    def method(self, x):
+        return group(x)  # row:class-body
+
+
+def joined(a, b):
+    return join(a, b)  # row:stdlib-dotted
+
+
+def segment(x):
+    return segfn(x)  # row:segment
+
+
+def deep(x):
+    from chain import far
+    return far(x)  # row:depth
+";
+
+fn negatives() -> BTreeMap<String, ParsedFile> {
+    sources(&[
+        ("pkg/__init__.py", ""),
+        ("pkg/impl.py", IMPL),
+        ("lib/os/path.py", "def join(a, b):\n    return a\n"),
+        ("za/b.py", "def segfn(x):\n    return x\n"),
+        ("chain/__init__.py", "from .h1 import far\n"),
+        ("chain/h1.py", "from .h2 import far\n"),
+        ("chain/h2.py", "from .h3 import far\n"),
+        ("chain/h3.py", "from .h4 import far\n"),
+        ("chain/h4.py", "from .h5 import far\n"),
+        ("chain/h5.py", "def far(x):\n    return x\n"),
+        ("app/scopes.py", SCOPES),
+        (
+            "app/renamed.py",
+            "from pkg.impl import helper as group\n\n\ndef group(x):\n    return x\n\n\n\
+             def use(x):\n    return group(x)  # row:renamed-local\n",
+        ),
+        ("web/helpers.js", "function hf(x) {\n  return x;\n}\n"),
+        (
+            "app/tojs.py",
+            "from helpers import hf\n\n\ndef use(x):\n    return hf(x)  # row:js-module\n",
+        ),
+    ])
+}
+
+#[test]
+fn an_import_in_another_function_is_not_visible() {
+    let files = negatives();
+    let graph = CallGraph::build(&files);
+    assert_eq!(
+        outcome(&graph, &files, "app/scopes.py", "helper(x)  # row:sibling"),
+        drop(DropReason::UnknownName)
+    );
+}
+
+#[test]
+fn a_class_body_import_is_not_visible_in_its_methods() {
+    let files = negatives();
+    let graph = CallGraph::build(&files);
+    assert_eq!(
+        outcome(
+            &graph,
+            &files,
+            "app/scopes.py",
+            "group(x)  # row:class-body"
+        ),
+        drop(DropReason::UnknownName)
+    );
+}
+
+#[test]
+fn a_dotted_standard_library_module_never_matches_a_nested_package() {
+    let files = negatives();
+    let graph = CallGraph::build(&files);
+    assert_eq!(
+        outcome(&graph, &files, "app/scopes.py", "join(a, b)"),
+        drop(DropReason::ImportExternal)
+    );
+}
+
+#[test]
+fn a_dotted_module_matches_only_at_a_path_segment_boundary() {
+    let files = negatives();
+    let graph = CallGraph::build(&files);
+    assert_eq!(
+        outcome(&graph, &files, "app/scopes.py", "segfn(x)"),
+        drop(DropReason::ImportExternal)
+    );
+}
+
+#[test]
+fn a_reexport_chain_longer_than_four_hops_proves_nothing() {
+    let files = negatives();
+    let graph = CallGraph::build(&files);
+    assert_eq!(
+        outcome(&graph, &files, "app/scopes.py", "far(x)"),
+        drop(DropReason::ImportExternal)
+    );
+    // Four hops prove: the same chain one hop shorter.
+    let mut files = negatives();
+    files.insert(
+        "chain/h4.py".into(),
+        parsed("chain/h4.py", "def far(x):\n    return x\n"),
+    );
+    files.remove("chain/h5.py");
+    let graph = CallGraph::build(&files);
+    assert_eq!(
+        outcome(&graph, &files, "app/scopes.py", "far(x)"),
+        exact(&files, "chain/h4.py", "def far", ResolutionKind::FreeSingle)
+    );
+}
+
+#[test]
+fn a_same_file_definition_takes_precedence_over_a_renamed_import() {
+    let files = negatives();
+    let graph = CallGraph::build(&files);
+    assert_eq!(
+        outcome(&graph, &files, "app/renamed.py", "group(x)  # row"),
+        exact(
+            &files,
+            "app/renamed.py",
+            "def group",
+            ResolutionKind::LocalDef
+        )
+    );
+}
+
+#[test]
+fn a_python_import_never_binds_a_javascript_file_of_that_stem() {
+    let files = negatives();
+    let graph = CallGraph::build(&files);
+    assert!(matches!(
+        outcome(&graph, &files, "app/tojs.py", "hf(x)"),
+        Err(Some(_))
+    ));
+}
+
+#[test]
+fn the_star_counter_is_absent_when_no_site_needs_the_star_rule() {
+    let files = negatives();
+    let graph = CallGraph::build(&files);
+    let stats = crate::navigation::queries::call_stats(&graph);
+    assert!(stats.get("python_bare_star_import_kept").is_none());
+}
+
+#[test]
+fn import_facts_survive_roundtrip_removal_and_subset_merge() {
+    let files = matrix();
+    let full = CallGraph::build(&files);
+    let bytes = bincode::serialize(&full).unwrap();
+    let mut restored: CallGraph = bincode::deserialize(&bytes).unwrap();
+    assert_eq!(restored.python_bare_imports, full.python_bare_imports);
+    assert_eq!(
+        outcome(&restored, &files, "app/bare.py", "reexported(x)"),
+        exact(
+            &files,
+            "pkg/impl.py",
+            "def reexported",
+            ResolutionKind::FreeSingle
+        )
+    );
+    // Removing the package initializer breaks the re-export proof; merging it back restores it.
+    let changed = std::collections::BTreeSet::from(["pkg/__init__.py".to_string()]);
+    restored.remove_files(&changed);
+    assert_eq!(
+        outcome(&restored, &files, "app/bare.py", "reexported(x)"),
+        drop(DropReason::ImportExternal)
+    );
+    restored.merge(CallGraph::build_direct_subset(&files, &changed));
+    assert_eq!(restored.python_bare_imports, full.python_bare_imports);
+    assert_eq!(
+        outcome(&restored, &files, "app/bare.py", "reexported(x)"),
+        exact(
+            &files,
+            "pkg/impl.py",
+            "def reexported",
+            ResolutionKind::FreeSingle
+        )
+    );
+}
+
+#[test]
+fn a_standard_library_pool_with_a_reachable_file_is_kept_whole() {
+    let files = sources(&[
+        ("json.py", "def loads(s):\n    return s\n"),
+        ("pkg/sub/json.py", "def loads(s):\n    return 'bait'\n"),
+        (
+            "app/use.py",
+            "from json import loads\n\n\ndef use(s):\n    return loads(s)\n",
+        ),
+    ]);
+    let graph = CallGraph::build(&files);
+    let edges = outcome(&graph, &files, "app/use.py", "loads(s)").unwrap();
+    // Base demotes the two stem matches; the restriction never promotes the survivor.
+    assert_eq!(edges.len(), 2, "{edges:?}");
+    assert!(edges
+        .iter()
+        .all(|e| e.2 == ResolutionConfidence::NameOnly && e.3 == ResolutionKind::ImportMember));
+}
