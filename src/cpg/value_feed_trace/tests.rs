@@ -460,3 +460,27 @@ fn j18_kept_keys_of_the_matrix_files() {
         ]
     );
 }
+
+const SIGNATURE: &str = "def f(\n    text: str,\n):\n    f = text + \"!\"\n    return f\n\n\nclass O:\n    def __init__(self, prompt):\n        if prompt is True:\n            prompt_text = self.name.replace(\"_\", \" \").capitalize()\n        elif prompt is False:\n            prompt_text = None\n        else:\n            prompt_text = prompt\n        self.prompt = prompt_text\n";
+
+/// A formal's Def sits on the function's first line with the bytes of the formal on a later line
+/// (a multi-line signature): it is explained by the `parameters` site (no value), so a same-line
+/// Use beside it is a NotFeeds `no_value` pair, not an unexplained Def (S0a measurement follow-up).
+#[test]
+fn followup_multiline_signature_formal_is_explained() {
+    let b = build(&[("s.py", SIGNATURE, Language::Python)]);
+    assert_eq!(pair(&b, "s.py", 1, "f", 1, "text"), "notfeeds:no_value");
+    let s = &b.summary.files["s.py"];
+    assert_eq!(s.count("kept", "unexplained:parameters"), 0, "{s:?}");
+}
+
+/// An alias twin `Def(prompt)` at the bytes of `prompt_text` is a text mismatch: the span must
+/// spell the base exactly, not only start with it.
+#[test]
+fn followup_alias_twin_at_a_longer_name_is_a_text_mismatch() {
+    let b = build(&[("s.py", SIGNATURE, Language::Python)]);
+    assert_eq!(
+        pair(&b, "s.py", 15, "prompt", 15, "prompt"),
+        "kept:unexplained:text_mismatch"
+    );
+}
