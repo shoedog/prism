@@ -25,6 +25,7 @@ mod go_join_test;
 mod go_jumps_round2_test;
 mod go_jumps_test;
 mod go_package_basename_lifecycle_test;
+mod go_truth_matrix_test;
 mod import_test;
 mod java_type_provider_test;
 mod live_types_test;
