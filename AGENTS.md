@@ -21,6 +21,17 @@ stacks, name-only or multiple-target entry sites, recursion across a frame, and 
 a certificate to the ordinary walk gates. There are no dedicated counters for those cases or for
 stacks above two frames, which the crossing cap prevents.
 
+## JS/TS loop CFG
+
+Inside an admitted loop tree (`src/cfg/js_loops.rs`, #693/#697), a `while`, `for` or `do` whose test is certified
+constant-true (#797, `src/cfg/js_loops/const_true.rs`: an absent `for` test, `true`, a non-zero number literal,
+`!0`, `!false`, after stripping parentheses) has no header -> `after(loop)` exit (a `do` no condition -> `after`
+edge) and is no normal completion of what encloses it; a `break` still reaches `after(loop)` by its own edge. Any
+other test stays two-way, and an owner the loop plan refuses keeps main's edges. #784 (a position inside a callable
+nested in the owner given no statement node) is not implemented: that lookup rule moves only the outer owner's
+label, while the nested owner keeps its wrong `exact` through the outer owner's edge between two lines it shares
+(see the ignored test in `src/cpg/js_cfg_797_784_label_tests.rs`).
+
 ## Accuracy Harness (Tier-A)
 
 When a change touches call resolution, navigation queries, or CPG construction
