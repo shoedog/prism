@@ -73,7 +73,7 @@ pub mod js_ts;
 mod lvalues;
 mod parameters;
 pub mod parse_quality;
-mod python;
+pub(crate) mod python;
 mod receiver_bindings;
 mod receiver_typing;
 mod references;

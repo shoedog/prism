@@ -94,6 +94,67 @@ pub(super) fn is_region(kind: &str) -> bool {
     kind == "block"
 }
 
+/// Rule D's loop-body window (#1085): the target of the `for` (or `async for`) statement whose
+/// BODY is `region`, when it binds `name`. Python assigns the target before every run of the
+/// body, so the target is a dominating write of every read in the body: only the header's own
+/// def and defs inside the body reach such a read. The `else:` clause is not the body.
+pub(super) fn for_body_target<'a>(
+    region: Node<'a>,
+    parsed: &ParsedFile,
+    name: &str,
+) -> Option<Node<'a>> {
+    let header = region.parent().filter(|p| p.kind() == "for_statement")?;
+    if header.child_by_field_name("body")?.id() != region.id() {
+        return None;
+    }
+    let target = header.child_by_field_name("left")?;
+    binds(parsed, target, name).then_some(target)
+}
+
+/// The comprehension whose own scope holds `occurrence` and binds `name` in a `for` clause
+/// (#1085): a comprehension is its own scope, so no def outside it reaches such a read. The first
+/// clause's iterable is evaluated in the enclosing scope and is skipped. `nested` tells whether a
+/// node is one of the owner's nested scopes (so the walk never leaves the owner).
+pub(super) fn binding_comprehension<'a>(
+    parsed: &ParsedFile,
+    occurrence: Node<'a>,
+    name: &str,
+    nested: impl Fn(Node<'_>) -> bool,
+) -> Option<Node<'a>> {
+    let mut node = occurrence.parent();
+    while let Some(scope) = node {
+        if NESTED_SCOPES[..4].contains(&scope.kind()) && nested(scope) {
+            let mut cursor = scope.walk();
+            let clauses: Vec<_> = scope
+                .named_children(&mut cursor)
+                .filter(|c| c.kind() == "for_in_clause")
+                .collect();
+            let in_first_iterable = clauses
+                .first()
+                .and_then(|c| c.child_by_field_name("right"))
+                .is_some_and(|r| {
+                    r.start_byte() <= occurrence.start_byte()
+                        && occurrence.end_byte() <= r.end_byte()
+                });
+            let bound = clauses
+                .iter()
+                .filter_map(|c| c.child_by_field_name("left"))
+                .any(|left| binds(parsed, left, name));
+            if bound && !in_first_iterable {
+                return Some(scope);
+            }
+        }
+        node = scope.parent();
+    }
+    None
+}
+
+fn binds(parsed: &ParsedFile, target: Node<'_>, name: &str) -> bool {
+    crate::ast::python::header_defs::python_target_identifiers(target)
+        .iter()
+        .any(|ident| parsed.node_text(ident) == name)
+}
+
 /// Names declared `global`/`nonlocal` anywhere in the owner (nested defs included):
 /// another callable may write them between a dominating write and a read.
 pub(super) fn note_scope_declaration(

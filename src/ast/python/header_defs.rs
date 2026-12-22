@@ -73,25 +73,9 @@ impl ParsedFile {
         }
     }
 
-    /// The names a `for` target binds: identifiers through tuple, list, pattern-list and starred
-    /// patterns (and parentheses); attribute and subscript stores bind no name.
     fn push_target_names(&self, node: Node<'_>, out: &mut Vec<PathSpan>) {
-        match node.kind() {
-            "identifier" => self.push_name(node, out),
-            "pattern_list"
-            | "tuple_pattern"
-            | "list_pattern"
-            | "list_splat_pattern"
-            | "parenthesized_expression"
-            | "tuple"
-            | "list"
-            | "list_splat" => {
-                let mut cursor = node.walk();
-                for child in node.named_children(&mut cursor) {
-                    self.push_target_names(child, out);
-                }
-            }
-            _ => {}
+        for ident in python_target_identifiers(node) {
+            self.push_name(ident, out);
         }
     }
 
@@ -113,4 +97,31 @@ impl ParsedFile {
             self.push_simple_lvalue_span(ident, out);
         }
     }
+}
+
+/// The identifiers a `for` target (or a comprehension `for` clause's target) binds: through
+/// tuple, list, pattern-list and starred patterns (and parentheses); attribute and subscript
+/// stores bind no name.
+pub(crate) fn python_target_identifiers(target: Node<'_>) -> Vec<Node<'_>> {
+    let mut out = Vec::new();
+    let mut stack = vec![target];
+    while let Some(node) = stack.pop() {
+        match node.kind() {
+            "identifier" => out.push(node),
+            "pattern_list"
+            | "tuple_pattern"
+            | "list_pattern"
+            | "list_splat_pattern"
+            | "parenthesized_expression"
+            | "tuple"
+            | "list"
+            | "list_splat" => {
+                let mut cursor = node.walk();
+                let children: Vec<_> = node.named_children(&mut cursor).collect();
+                stack.extend(children.into_iter().rev());
+            }
+            _ => {}
+        }
+    }
+    out
 }

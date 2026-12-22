@@ -67,8 +67,12 @@ pub(super) struct LexicalFacts<'a> {
     rust_refused: BTreeSet<String>,
     /// C owner facts (`c_prune`), present when the owner passes G1-G5.
     c: Option<super::c_prune::COwner>,
-    /// C++ `template_declaration` owner: its own inner `function_definition` (F6).
+    /// C++ `template_declaration` owner: its own inner `function_definition` (F6); a Python
+    /// `decorated_definition` owner: its own definition.
     template_inner: Option<usize>,
+    /// Python `decorated_definition` owner (#1085): only the loop-body and comprehension windows
+    /// apply (no write is recorded, so U and the ordinary D stay off as before).
+    loop_windows_only: bool,
     cache: RefCell<BTreeMap<(AccessPath, usize), UseProof>>,
     /// C/C++ D: the variable-write certificate per raw def span (`certified_candidate`
     /// resolves the declaration, linear in the block, so it is computed once per span).
@@ -111,7 +115,7 @@ impl<'a> LexicalFacts<'a> {
                 Language::Go => !owner.has_error(),
                 Language::Python => {
                     !owner.has_error()
-                        && owner.kind() == "function_definition"
+                        && matches!(owner.kind(), "function_definition" | "decorated_definition")
                         && !super::python_prune::has_hidden_reader(parsed, owner)
                 }
                 Language::Rust => rust_macros.is_some(),
@@ -129,6 +133,8 @@ impl<'a> LexicalFacts<'a> {
             rust_refused: BTreeSet::new(),
             c: c_owner,
             template_inner: None,
+            loop_windows_only: parsed.language == Language::Python
+                && owner.kind() == "decorated_definition",
             cache: RefCell::new(BTreeMap::new()),
             c_cert: RefCell::new(BTreeMap::new()),
         };
@@ -166,6 +172,9 @@ impl<'a> LexicalFacts<'a> {
         if parsed.language == Language::Rust {
             boundaries.extend(super::rust_prune::NESTED_ITEMS);
         }
+        if facts.loop_windows_only {
+            facts.template_inner = owner.child_by_field_name("definition").map(|d| d.id());
+        }
         // F6: a `template_declaration` owner's own inner function is not a boundary for it.
         if parsed.language == Language::Cpp && owner.kind() == "template_declaration" {
             let mut cursor = owner.walk();
@@ -182,7 +191,7 @@ impl<'a> LexicalFacts<'a> {
                 .or_default()
                 .push((span.start_byte, span.end_byte));
         }
-        for span in lvalues {
+        for span in lvalues.iter().filter(|_| !facts.loop_windows_only) {
             if let Some(write) = facts.classify_write(span) {
                 facts
                     .writes
@@ -468,13 +477,31 @@ impl<'a> LexicalFacts<'a> {
     }
 
     fn window(&self, path: &AccessPath, occurrence: Node<'a>) -> Option<Window> {
+        let python_name = self.parsed.language == Language::Python && path.is_simple();
+        // #1085: a comprehension that binds the name is its own scope; no outside def reaches.
+        if python_name {
+            let nested = |n: Node<'_>| self.nested.contains(&(n.start_byte(), n.end_byte()));
+            if let Some(scope) = super::python_prune::binding_comprehension(
+                self.parsed,
+                occurrence,
+                &path.base,
+                nested,
+            ) {
+                return Some(Window {
+                    write_start: scope.start_byte(),
+                    write_end: scope.end_byte(),
+                    child_end: scope.end_byte(),
+                    decl: 0,
+                });
+            }
+        }
         if self.nested_at(occurrence.start_byte()) {
             return None;
         }
         if self.scope_declared.contains(&path.base) {
             return None;
         }
-        let own = self.writes.get(path)?;
+        let own = self.writes.get(path).map_or(&[][..], Vec::as_slice);
         // A stable receiver's attribute path is fixed storage: a write of the path or of
         // any prefix of it is a write of it. Every other path compares its own writes only.
         let mut prefixed: Vec<&Write<'a>> = own.iter().collect();
@@ -546,6 +573,18 @@ impl<'a> LexicalFacts<'a> {
                             decl,
                         });
                     }
+                }
+                // #1085: a `for` target binding the name dominates every read in the body.
+                if let Some(target) = python_name
+                    .then(|| super::python_prune::for_body_target(region, self.parsed, &path.base))
+                    .flatten()
+                {
+                    return Some(Window {
+                        write_start: target.start_byte(),
+                        write_end: target.end_byte(),
+                        child_end: child.end_byte(),
+                        decl: 0,
+                    });
                 }
             }
             child = region;
