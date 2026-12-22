@@ -48,12 +48,16 @@ impl Counters {
 #[derive(Default)]
 pub(super) struct Step5bOutput {
     pub(super) flows: Vec<PendingArgumentFlow>,
+    /// Sources of literal flows through a demoted #891 hit: they seed the new-source guard as
+    /// main's Exact hit did, and no edge is added.
+    pub(super) seed_only: Vec<NodeIndex>,
     pub(super) props: Counters,
 }
 
 impl Step5bOutput {
     pub(super) fn merge(&mut self, caller: Self) {
         self.flows.extend(caller.flows);
+        self.seed_only.extend(caller.seed_only);
         #[cfg(test)]
         {
             self.props.attempts.extend(caller.props.attempts);

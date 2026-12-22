@@ -140,9 +140,15 @@ impl CodePropertyGraph {
                     site,
                     cg,
                     &resolved,
-                    exact_singleton,
+                    object_literal_args::literal_exact(
+                        exact_singleton,
+                        &resolved,
+                        caller_parsed,
+                        site,
+                    ),
                     cross_file_free_single_exact,
                 );
+                let flows_before = output.flows.len();
                 let patterns = &mut pattern_cache;
                 object_literal_args::collect(
                     &mut output,
@@ -167,6 +173,13 @@ impl CodePropertyGraph {
                     },
                     |facts| facts.as_ref(),
                     |node| Some(*node),
+                );
+                object_literal_args::seed_demoted_flows(
+                    &mut output,
+                    flows_before,
+                    &resolved,
+                    caller_parsed,
+                    site,
                 );
                 for ((arg_text, arg_span), slot) in args.iter().zip(&offsets.slot) {
                     let Some(param) = slot

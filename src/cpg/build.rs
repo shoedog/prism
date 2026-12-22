@@ -1190,14 +1190,15 @@ impl CodePropertyGraph {
         }
         let mut argument_seeds = Vec::new();
         let mut bare_literal_edges = BTreeSet::new();
-        for flow in Self::collect_step5b_edges_with_exact(
+        let mut step5b = Self::collect_step5b_edges_with_exact(
             &go_satisfiers,
             lookup,
             exact_lookup,
             &graph,
             files,
-        )
-        .into_flows(
+        );
+        argument_seeds.extend(std::mem::take(&mut step5b.seed_only));
+        for flow in step5b.into_flows(
             &mut dfg_label_stats,
             #[cfg(test)]
             props_observer.as_ref(),
@@ -1779,12 +1780,18 @@ impl CodePropertyGraph {
                     site,
                     cg.call_graph(),
                     &resolved,
-                    exact_singleton,
+                    object_literal_args::literal_exact(
+                        exact_singleton,
+                        &resolved,
+                        caller_parsed,
+                        site,
+                    ),
                     cross_file_free_single_exact,
                 );
                 if let Some(traced) = &mut traced {
                     admission.report(traced, site, &resolved, bare);
                 }
+                let flows_before = output.flows.len();
                 object_literal_args::collect(
                     &mut output,
                     &literals,
@@ -1799,6 +1806,13 @@ impl CodePropertyGraph {
                     || shared_params.patterns(callee_id, callee_parsed, exact_var_index, graph),
                     |cell| cell.get().and_then(Option::as_ref),
                     |target| target.resolve(exact_var_index, graph),
+                );
+                object_literal_args::seed_demoted_flows(
+                    &mut output,
+                    flows_before,
+                    &resolved,
+                    caller_parsed,
+                    site,
                 );
                 for ((arg_text, arg_span), slot) in args.iter().zip(&offsets.slot) {
                     let Some((slot, param_target)) = slot.and_then(|slot| {

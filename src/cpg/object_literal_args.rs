@@ -237,7 +237,7 @@ impl Literal<'_> {
 
 /// A cross-file R5 `free_single` hit whose argument transfer keeps main's foreign-call
 /// refusals (the reverse-guard seeds, the rest veto, the bare-formal refusal). Main resolved
-/// every such hit Exact; #891 demotes a JS-family caller's uncertified hit to NameOnly, so both
+/// every such hit Exact; #891 demotes every such hit from a JS-family caller to NameOnly, so both
 /// grades count for a JS-family caller and the demotion opens no argument path main refused.
 pub(super) fn cross_file_free_single(
     resolved: &ResolvedCallee<'_>,
@@ -248,6 +248,49 @@ pub(super) fn cross_file_free_single(
         && resolved.target.file != caller.file
         && (resolved.confidence == ResolutionConfidence::Exact
             || caller_parsed.language.is_js_family())
+}
+
+/// One cross-file `free_single` hit that #891 demoted to NameOnly for a JS-family caller.
+pub(super) fn demoted_free_single(
+    resolved: &[ResolvedCallee<'_>],
+    caller: &ParsedFile,
+    site: &CallSite,
+) -> bool {
+    caller.language.is_js_family()
+        && resolved.len() == 1
+        && resolved[0].kind == ResolutionKind::FreeSingle
+        && resolved[0].confidence == ResolutionConfidence::NameOnly
+        && resolved[0].target.file != site.caller.file
+}
+
+/// The literal-admission grade of one resolved callee: an Exact singleton, or a demoted #891
+/// hit, whose literal flows are computed as main's Exact hit computed them and then kept as
+/// guard seeds only (`seed_demoted_flows`).
+pub(super) fn literal_exact(
+    exact_singleton: bool,
+    resolved: &ResolvedCallee<'_>,
+    caller: &ParsedFile,
+    site: &CallSite,
+) -> bool {
+    exact_singleton || demoted_free_single(std::slice::from_ref(resolved), caller, site)
+}
+
+/// Moves the literal flows a demoted #891 hit produced since `flows_before` into
+/// `Step5bOutput::seed_only`: main's Exact hit seeded the new-source guard from them, so the
+/// seeds stay and no edge is added.
+pub(super) fn seed_demoted_flows(
+    output: &mut props_binding::Step5bOutput,
+    flows_before: usize,
+    resolved: &ResolvedCallee<'_>,
+    caller: &ParsedFile,
+    site: &CallSite,
+) {
+    if demoted_free_single(std::slice::from_ref(resolved), caller, site) {
+        let kept: Vec<_> = output.flows.drain(flows_before..).collect();
+        output
+            .seed_only
+            .extend(kept.into_iter().map(|flow| flow.edge.0));
+    }
 }
 
 /// A call site binds object literals only when it resolves to one Exact callee.
@@ -277,7 +320,9 @@ pub(super) fn inventory<'tree>(
     }
     counters.add("sites_literal", 1);
     literals.retain(|literal| !literal.object.has_error());
-    let exact = exact_singleton(resolved)
+    // A demoted #891 hit binds like main did (its flows become guard seeds only, see
+    // `Step5bOutput::seed_only`), so the demotion adds no data-flow edge and drops no seed.
+    let exact = (exact_singleton(resolved) || demoted_free_single(resolved, caller, site))
         && files
             .get(&resolved[0].target.file)
             .is_some_and(|file| file.language.is_js_family());

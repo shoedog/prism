@@ -580,14 +580,10 @@ fn props_s2_pre_initializer_timing_keeps_plain_positions_and_counts_a_mixed_site
 fn props_s2_every_recorded_literal_site_without_a_binding_counts_one_reason() {
     let lib = "export const take = p => {\n use(p.a);\n};\n";
     let mut failures = Vec::new();
-    // #891: the ES-module caller's cross-file `free_single` hit is NameOnly, so its one
-    // reason is `refused_not_exact_singleton` (an arrow target never carries the
-    // script-global certificate that would make it Exact).
-    for (name, caller, edges, skipped, not_exact) in [
+    for (name, caller, edges, skipped) in [
         (
             "cross-file-free-single-bare-formal",
             "export function loose(v) {\n take({a: v});\n}\n",
-            0,
             0,
             1,
         ),
@@ -595,7 +591,6 @@ fn props_s2_every_recorded_literal_site_without_a_binding_counts_one_reason() {
             "proved-import-control",
             "import { take } from './lib';\nexport function loose(v) {\n take({a: v});\n}\n",
             1,
-            0,
             0,
         ),
     ] {
@@ -608,7 +603,7 @@ fn props_s2_every_recorded_literal_site_without_a_binding_counts_one_reason() {
         for (key, count) in [
             ("sites_literal", 1),
             ("refused_bare_formal_skipped", skipped),
-            ("refused_not_exact_singleton", not_exact),
+            ("refused_not_exact_singleton", 0),
         ] {
             if let Err(error) = check_counter(&stats, key, count) {
                 failures.push(format!("{name}: {error}"));

@@ -202,7 +202,8 @@ fn check_foreign_free_single(leaf: bool) {
         // #891: an ES-module caller's cross-file `free_single` hit is NameOnly. The real
         // NameOnly pool is run: the demotion keeps main's foreign-call refusals, so the bare
         // formal stays refused, and the fixed formal gets its ordinary slot at the call's
-        // NameOnly grade with no literal leaf (no Exact singleton).
+        // NameOnly grade. The literal leaf is computed as on main but kept as a guard seed
+        // only (`Step5bOutput::seed_only`), so it adds no edge.
         let resolved = if route == ResolutionKind::FreeSingle {
             ResolutionConfidence::NameOnly
         } else {
