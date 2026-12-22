@@ -10,7 +10,7 @@ use crate::languages::Language;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-const FILES: [&str; 8] = [
+const FILES: [&str; 18] = [
     "ruleu.ts",
     "t684.ts",
     "keep.js",
@@ -19,6 +19,16 @@ const FILES: [&str; 8] = [
     "extra.tsx",
     "pragma.js",
     "guards.js",
+    "pragma/upper.tsx",
+    "pragma/upper.js",
+    "pragma/mixed.js",
+    "pragma/escaped.js",
+    "pragma/nbsp.tsx",
+    "pragma/newline.tsx",
+    "pragma/fraglower.tsx",
+    "pragma/fragupper.tsx",
+    "pragma/control.tsx",
+    "pragma/nojsx.js",
 ];
 
 fn root() -> PathBuf {
@@ -74,9 +84,12 @@ const DROPS: &[Row] = &[
     ("t684.ts", "t8", "x", 34, 38),
     ("t684.ts", "t10", "x", 46, 48),
     ("t684.ts", "t10", "x", 46, 49),
-    // Lowering boundary is name-specific: a non-factory JSX attribute name is no read.
-    ("extra.tsx", "j5", "Q", 8, 10),
-    ("pragma.js", "j7", "k", 9, 11),
+    // Lowering boundary is name-specific: in a JSX file with no pragma comment and no `React`
+    // binding, a non-factory JSX attribute name is no read.
+    ("pragma/control.tsx", "pc", "k", 2, 4),
+    // No JSX: a pragma comment or a `React` binding does not matter.
+    ("pragma/nojsx.js", "pn", "k", 3, 5),
+    ("pragma/nojsx.js", "pn-react", "React", 9, 11),
     // Guard passes in strict code: the property `x` and the target are the line's only `x`.
     ("guards.js", "gs1", "x", 9, 11),
     // A `var` redeclarator name beside a property name.
@@ -157,6 +170,18 @@ const KEEPS: &[Row] = &[
     ("jsx.tsx", "j3", "React", 16, 13),
     ("extra.tsx", "j4", "React", 2, 4),
     ("pragma.js", "j6", "h", 3, 5),
+    // A JSX file with any `@jsx` comment (ASCII case-insensitive, any following text) or a
+    // `React` binding: R abstains for the whole file (j7 and j5 are not factory names).
+    ("pragma.js", "j7", "k", 9, 11),
+    ("extra.tsx", "j5", "Q", 8, 10),
+    ("pragma/upper.tsx", "pu", "k", 3, 5),
+    ("pragma/upper.js", "pu-js", "k", 3, 5),
+    ("pragma/mixed.js", "pm", "k", 3, 5),
+    ("pragma/escaped.js", "pe", "k", 3, 5),
+    ("pragma/nbsp.tsx", "pb", "k", 3, 5),
+    ("pragma/newline.tsx", "pl", "k", 4, 6),
+    ("pragma/fraglower.tsx", "pf", "k", 3, 5),
+    ("pragma/fragupper.tsx", "pF", "k", 3, 5),
 ];
 
 /// No pair on the base, none after R1 (role rows: un, lb, nt, c7, im, j2).
