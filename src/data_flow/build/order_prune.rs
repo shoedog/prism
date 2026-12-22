@@ -32,14 +32,16 @@ struct Occurrence {
     nested: bool,
 }
 
-struct Built<'a> {
-    facts: BindingFacts,
-    def_index: BTreeMap<(usize, AccessPath), usize>,
+/// Per-owner facts, built once; the Go header-initializer rule (A2, `go_header_init`) reads
+/// them through `OrderFacts::built`.
+pub(super) struct Built<'a> {
+    pub(super) facts: BindingFacts,
+    pub(super) def_index: BTreeMap<(usize, AccessPath), usize>,
     defs_on_line: BTreeMap<(String, usize), Vec<usize>>,
     loops: Vec<Span>,
-    nested: Vec<Span>,
-    address_taken: BTreeSet<&'a str>,
-    split: super::scope_split::SplitFacts,
+    pub(super) nested: Vec<Span>,
+    pub(super) address_taken: BTreeSet<&'a str>,
+    pub(super) split: super::scope_split::SplitFacts,
 }
 
 pub(super) struct OrderFacts<'a> {
@@ -125,7 +127,21 @@ impl<'a> OrderFacts<'a> {
         Some(built)
     }
 
-    fn name_is_clean(&self, facts: &BindingFacts, name: &str) -> bool {
+    /// The shared facts, `None` when O is off for the owner (not Go, a parse error, no def) or
+    /// the owner holds a `goto` or a label (rule O's jump test, A2's G5).
+    pub(super) fn built(&self) -> Option<&Built<'a>> {
+        if !self.enabled {
+            return None;
+        }
+        self.built.get_or_init(|| self.build()).as_ref()
+    }
+
+    /// The recorded (non-alias) defs of the owner, indexed by `Built::def_index`.
+    pub(super) fn defs(&self) -> &'a [DefSite] {
+        self.defs
+    }
+
+    pub(super) fn name_is_clean(&self, facts: &BindingFacts, name: &str) -> bool {
         if let Some(known) = self.clean.borrow().get(name) {
             return *known;
         }
@@ -186,7 +202,7 @@ impl<'a> OrderFacts<'a> {
     }
 
     /// The declaration the def binds, only when it writes the variable itself.
-    fn plain_def_binding(
+    pub(super) fn plain_def_binding(
         &self,
         built: &Built<'a>,
         path: &AccessPath,
