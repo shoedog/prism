@@ -518,3 +518,103 @@ int handle_client(int sockfd) {
         "Provenance should detect C++ recv() as network input source"
     );
 }
+
+/// The `(line, variable, origin)` of every provenance finding of one diff over a single file.
+fn provenance_findings(
+    path: &str,
+    language: Language,
+    source: &str,
+    diff_lines: &[usize],
+) -> Vec<(usize, String, String)> {
+    let parsed = ParsedFile::parse(path, source, language).unwrap();
+    let mut files = BTreeMap::new();
+    files.insert(path.to_string(), parsed);
+    let diff = DiffInput {
+        files: vec![DiffInfo {
+            file_path: path.to_string(),
+            modify_type: ModifyType::Modified,
+            diff_lines: diff_lines.iter().copied().collect(),
+        }],
+    };
+    let result = algorithms::run_slicing_compat(
+        &files,
+        &diff,
+        &SliceConfig::default().with_algorithm(SlicingAlgorithm::ProvenanceSlice),
+        None,
+    )
+    .unwrap();
+    result
+        .findings
+        .iter()
+        .map(|finding| {
+            let (var, tail) = finding
+                .description
+                .strip_prefix("variable '")
+                .and_then(|rest| rest.split_once("' has "))
+                .unwrap();
+            let origin = tail.split_once(" origin:").unwrap().0;
+            (finding.line, var.to_string(), origin.to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn test_provenance_js_formal_on_the_signature_line_is_a_function_param() {
+    let found = provenance_findings(
+        "handler.js",
+        Language::JavaScript,
+        "function handler(payload) {\n  return payload.size;\n}\n",
+        &[2],
+    );
+    assert!(
+        found.contains(&(2, "payload".into(), "function_param".into())),
+        "a formal named on the signature line is a function_param origin: {found:?}"
+    );
+}
+
+#[test]
+fn test_provenance_js_formal_on_a_later_signature_line_is_no_origin() {
+    // The heuristic reads the first line of the function only, so a formal listed on a later
+    // line of a multi-line signature has no origin.
+    let found = provenance_findings(
+        "handler.js",
+        Language::JavaScript,
+        "function handler(\n  payload\n) {\n  return payload.size;\n}\n",
+        &[4],
+    );
+    assert!(
+        !found.iter().any(|(_, var, _)| var == "payload"),
+        "no origin for a formal outside the signature's first line: {found:?}"
+    );
+}
+
+#[test]
+fn test_provenance_js_local_named_in_the_body_is_not_a_formal() {
+    // `inner` occurs in the function's text but not on its signature line, and its value comes
+    // from an unclassified call, so nothing is reported for it.
+    let found = provenance_findings(
+        "handler.js",
+        Language::JavaScript,
+        "function handler() {\n  const inner = compute();\n  return inner;\n}\n",
+        &[3],
+    );
+    assert!(
+        !found.iter().any(|(_, var, _)| var == "inner"),
+        "a local with an unclassified value has no origin: {found:?}"
+    );
+}
+
+#[test]
+fn test_provenance_js_module_level_read_of_an_unclassified_value_has_no_origin() {
+    // Module-level code has no enclosing function for the formal heuristic to consult.
+    let found = provenance_findings(
+        "page.js",
+        Language::JavaScript,
+        "const total = compute();\nshow(total);\n",
+        &[2],
+    );
+    assert!(
+        !found.iter().any(|(_, var, _)| var == "total"),
+        "no origin for a module-level read of an unclassified value: {found:?}"
+    );
+}

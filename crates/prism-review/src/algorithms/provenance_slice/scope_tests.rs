@@ -285,3 +285,102 @@ fn module_walrus_binds_and_lambdas_hold_no_directive() {
     assert_eq!(lambda.kind(), "lambda");
     assert_eq!(scope::directive(&lambda, &parsed, "v"), Directive::None);
 }
+
+#[test]
+fn spans_outside_the_file_name_no_scope_and_no_formal() {
+    let parsed = parse("def f(a):\n    return a\n");
+    let beyond = parsed.source.len() + 10;
+    assert!(scope::scope_at(&parsed, beyond, beyond + 1).is_none());
+    assert!(scope::formal_definition_callable(&parsed, beyond, beyond + 1).is_none());
+}
+
+#[test]
+fn runs_before_refuses_a_span_it_cannot_place() {
+    let parsed = parse("def f():\n    a = 1\n    print(a)\n");
+    let read = ids(&parsed, "a")[1];
+    // A definition span that runs past the end of the file names no node.
+    assert!(!scope::runs_before(
+        &parsed,
+        0,
+        parsed.source.len() + 10,
+        &read
+    ));
+    // A read of another tree does not lie inside this one, so no statement is shared with it.
+    let other = parse("def f():\n    a = 1\n    print(a)\n    x = 1\n    print(a, a, a, a, a)\n");
+    let foreign = *ids(&other, "a").last().unwrap();
+    assert!(!scope::runs_before(&parsed, 0, 1, &foreign));
+}
+
+#[test]
+fn a_parentless_node_is_a_value_and_a_class_name_is_a_label() {
+    let parsed = parse("class Local:\n    pass\n");
+    assert_eq!(scope::role(&parsed.tree.root_node()), Role::Value);
+    let name = ids(&parsed, "Local")[0];
+    assert_eq!(scope::role(&name), Role::Label);
+}
+
+#[test]
+fn a_write_after_the_body_is_not_a_dominating_write() {
+    // Nothing before the position writes `v`: every statement of the body ends before it.
+    let parsed = parse("def f():\n    pass\n    print(1)\n");
+    let f = callable(&parsed, "f");
+    assert!(!scope::dominating_write(
+        &f,
+        &parsed,
+        parsed.source.len(),
+        "v"
+    ));
+}
+
+#[test]
+fn module_bindings_skip_attribute_and_subscript_targets() {
+    let parsed = parse("d = {}\nd[\"k\"] = 1\nobj.d = 2\nobj.attr = 3\n");
+    let lines: Vec<usize> = scope::module_bindings(&parsed, "d")
+        .iter()
+        .map(|id| id.start_position().row + 1)
+        .collect();
+    assert_eq!(lines, [1], "only the plain store binds `d`");
+    assert!(scope::module_bindings(&parsed, "obj").is_empty());
+}
+
+#[test]
+fn rebinding_reads_follow_destructuring_targets_and_skip_other_spans() {
+    let parsed = parse("def f(v):\n    a, v = g(v)\n    (a, v) = g(v)\n    [a, *v] = g(v)\n");
+    let spans = ids(&parsed, "v");
+    // Occurrences: the formal, then a target and a read on each statement.
+    assert_eq!(spans.len(), 7);
+    for (target, read) in [(1, 2), (3, 4), (5, 6)] {
+        let reads = scope::rebinding_reads(
+            &parsed,
+            spans[target].start_byte(),
+            spans[target].end_byte(),
+            "v",
+        );
+        let found: Vec<usize> = reads.iter().map(|node| node.start_byte()).collect();
+        assert_eq!(found, [spans[read].start_byte()], "target {target}");
+    }
+    // The formal's span is no assignment target, and a span that is no identifier names none.
+    let formal = spans[0];
+    assert!(
+        scope::rebinding_reads(&parsed, formal.start_byte(), formal.end_byte(), "v").is_empty()
+    );
+    let call = spans[2].parent().unwrap().parent().unwrap();
+    assert_eq!(call.kind(), "call");
+    assert!(scope::rebinding_reads(&parsed, call.start_byte(), call.end_byte(), "v").is_empty());
+}
+
+#[test]
+fn stores_in_body_sees_a_name_deleted_among_several() {
+    for (source, name, expected) in [
+        ("def f():\n    del a, b\n", "b", true),
+        ("def f():\n    del a, b\n", "c", false),
+    ] {
+        let parsed = parse(source);
+        let f = callable(&parsed, "f");
+        assert_eq!(
+            scope::stores_in_body(&f, &parsed, name),
+            expected,
+            "{source} {name}"
+        );
+    }
+}
