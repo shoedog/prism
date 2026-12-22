@@ -461,7 +461,10 @@ fn stores(node: &Node<'_>) -> bool {
             | "tuple_pattern"
             | "list_pattern"
             | "parenthesized_expression"
-            | "expression_list" => {}
+            | "expression_list"
+            // `del (a, b)`, `del [a, b]`; any other parent of a tuple or list is no store.
+            | "tuple"
+            | "list" => {}
             "augmented_assignment" => {
                 return parent
                     .child_by_field_name("left")
