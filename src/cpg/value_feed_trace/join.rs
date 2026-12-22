@@ -345,17 +345,13 @@ impl<'a> FileJoin<'a> {
         for &(s, t) in &targets {
             for tok in &tokens {
                 let v = ctx.feeds.verdict(s, t, tok);
+                // The callee flag of the occurrence the verdict reads (the target's own, else its
+                // group's), never another target's or group's.
                 let callee = ctx
                     .feeds
                     .site(s)
-                    .and_then(|w| {
-                        w.groups
-                            .iter()
-                            .flatten()
-                            .find(|r| r.span == *tok)
-                            .map(|r| r.callee_name)
-                    })
-                    .unwrap_or(false);
+                    .and_then(|w| w.occurrence(t as usize, tok))
+                    .is_some_and(|r| r.callee_name);
                 verdicts.push((tok.clone(), s, v, callee));
             }
         }
@@ -508,7 +504,19 @@ impl<'a> FileJoin<'a> {
                     );
                 }
                 let group = target.group.and_then(|g| site.groups.get(g as usize));
-                for read in group.into_iter().flatten().chain(&target.own) {
+                // One occurrence per token for this target (a Go `a[k]++` holds `k` in the operand
+                // group and in the target's own reads), with the metadata of the occurrence the
+                // verdict reads.
+                let spans: BTreeSet<(usize, usize)> = group
+                    .into_iter()
+                    .flatten()
+                    .chain(&target.own)
+                    .map(|r| (r.span.start, r.span.end))
+                    .collect();
+                for (start, end) in spans {
+                    let Some(read) = site.occurrence(t, &(start..end)) else {
+                        continue;
+                    };
                     let line = ctx.parsed.line_for_byte(read.span.start);
                     let v = ctx.feeds.verdict(s as u32, t as u32, &read.span);
                     if line != target_line {
