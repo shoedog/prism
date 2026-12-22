@@ -1190,15 +1190,14 @@ impl CodePropertyGraph {
         }
         let mut argument_seeds = Vec::new();
         let mut bare_literal_edges = BTreeSet::new();
-        let mut step5b = Self::collect_step5b_edges_with_exact(
+        for flow in Self::collect_step5b_edges_with_exact(
             &go_satisfiers,
             lookup,
             exact_lookup,
             &graph,
             files,
-        );
-        argument_seeds.extend(std::mem::take(&mut step5b.seed_only));
-        for flow in step5b.into_flows(
+        )
+        .into_flows(
             &mut dfg_label_stats,
             #[cfg(test)]
             props_observer.as_ref(),
@@ -1509,7 +1508,8 @@ impl CodePropertyGraph {
             None => return out,
         };
         for site in sites {
-            // S3: Exact + NameOnly included; drops excluded.
+            // S3: Exact + NameOnly included; drops excluded. The edges carry the reported
+            // grade (#891), like the reference's public resolution.
             for resolved in cg.resolve_call_site(site) {
                 let callee_id = resolved.target;
                 let callee_key = (
@@ -1518,8 +1518,9 @@ impl CodePropertyGraph {
                     callee_id.start_line,
                 );
                 if let Some(&callee_idx) = func_index.get(&callee_key) {
-                    out.push((caller_idx, callee_idx, CpgEdge::Call(resolved.confidence)));
-                    out.push((callee_idx, caller_idx, CpgEdge::Return(resolved.confidence)));
+                    let grade = cg.call_graph().reported_confidence(site, &resolved);
+                    out.push((caller_idx, callee_idx, CpgEdge::Call(grade)));
+                    out.push((callee_idx, caller_idx, CpgEdge::Return(grade)));
                 }
             }
         }
@@ -1733,11 +1734,9 @@ impl CodePropertyGraph {
                     continue;
                 }
                 let callee_id = resolved.target;
-                let cross_file_free_single_exact = object_literal_args::cross_file_free_single(
-                    &resolved,
-                    caller_id,
-                    caller_parsed,
-                );
+                let cross_file_free_single_exact = resolved.kind == ResolutionKind::FreeSingle
+                    && resolved.confidence == ResolutionConfidence::Exact
+                    && callee_id.file != caller_id.file;
                 let (args, offsets) =
                     call_args.get_or_insert_with(|| read_arguments(caller_parsed, site));
                 if args.is_empty() {
@@ -1770,6 +1769,7 @@ impl CodePropertyGraph {
                     exact_var_index,
                     graph,
                     cross_file_free_single_exact,
+                    call_label: cg.call_graph().reported_confidence(site, &resolved).into(),
                 };
                 let bare = param_nodes
                     .first()
@@ -1780,18 +1780,12 @@ impl CodePropertyGraph {
                     site,
                     cg.call_graph(),
                     &resolved,
-                    object_literal_args::literal_exact(
-                        exact_singleton,
-                        &resolved,
-                        caller_parsed,
-                        site,
-                    ),
+                    exact_singleton,
                     cross_file_free_single_exact,
                 );
                 if let Some(traced) = &mut traced {
                     admission.report(traced, site, &resolved, bare);
                 }
-                let flows_before = output.flows.len();
                 object_literal_args::collect(
                     &mut output,
                     &literals,
@@ -1806,13 +1800,6 @@ impl CodePropertyGraph {
                     || shared_params.patterns(callee_id, callee_parsed, exact_var_index, graph),
                     |cell| cell.get().and_then(Option::as_ref),
                     |target| target.resolve(exact_var_index, graph),
-                );
-                object_literal_args::seed_demoted_flows(
-                    &mut output,
-                    flows_before,
-                    &resolved,
-                    caller_parsed,
-                    site,
                 );
                 for ((arg_text, arg_span), slot) in args.iter().zip(&offsets.slot) {
                     let Some((slot, param_target)) = slot.and_then(|slot| {
@@ -1839,11 +1826,7 @@ impl CodePropertyGraph {
                                 super::s1_trace::argument(graph, site, arg_span, slot, from, to);
                             }
                             output.flows.push(PendingArgumentFlow {
-                                edge: (
-                                    from,
-                                    to,
-                                    CpgEdge::DataFlow(FlowConfidence::from(resolved.confidence)),
-                                ),
+                                edge: (from, to, CpgEdge::DataFlow(inputs.call_label)),
                                 cross_file_free_single_exact,
                                 bare_literal: false,
                             });

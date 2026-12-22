@@ -147,8 +147,18 @@ pub(super) fn frame_for_descent(
     {
         return None;
     }
-    let resolved = cpg.call_graph.resolve_call_site_full(site);
+    let resolved = cpg.call_graph.resolve_call_site_binding(site);
     let callee = super::build::singleton_exact(&resolved)?;
+    // #891 is label-only: a hit whose binding is Exact but reports NameOnly labels its edges
+    // `call_nameonly`, and frames as main framed it.
+    let label = match label {
+        Some(FlowConfidence::NameOnly(super::FlowDoubt::CallNameOnly))
+            if cpg.call_graph.reported_confidence(site, callee) != callee.confidence =>
+        {
+            Some(FlowConfidence::Exact)
+        }
+        label => label,
+    };
     (label == Some(FlowConfidence::Exact)).then(|| Frame {
         caller: site.caller.clone(),
         site: CrossingSite {

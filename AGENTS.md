@@ -33,13 +33,15 @@ Python one-node owners (#1085, `src/cfg/py_single.rs`, the Python sibling of `cf
 ## JS/TS bare-name resolution
 
 The resolution ladder's R5 rung binds an unqualified call to the one free function of that
-name anywhere in the repository (`free_single`). From a JS/TS/TSX caller (by the language its
-path selects) every cross-file hit is NameOnly with the same kind and target, never dropped
-(#891, `demote_js_free_single` in `src/resolution.rs`): a name match is no binding proof
-between JS files. The demotion keeps main's foreign-call argument transfer (the
-outgoing-source guard seeds, the rest veto, the bare-arrow refusal), and a literal argument's
-leaf flows are computed as on main but kept as guard seeds only (`Step5bOutput::seed_only`),
-so the demotion adds no DataFlow edge. Same-file, import-proven and non-JS resolutions are
+name anywhere in the repository (`free_single`). From a caller parsed as JS/TS/TSX every
+cross-file hit reports NameOnly with the same kind and target, never dropped (#891,
+`CallGraph::reported_confidence` in `src/resolution/free.rs`): a name match is no binding proof
+between JS files. The demotion is label-only. The public resolution
+(`resolve_call_site_full`), navigation score, call-stats, CPG Call/Return edges, the label of
+every DataFlow edge the call transfers (`call_nameonly`) and review confidence report NameOnly.
+The CPG decides by the binding grade (`resolve_call_site_binding`, main's Exact), so Step 5b
+with its guards and seeds, rest and literal transfers, Step 5c, argument-follow and the walk's
+resolution gates are main's for the site. Same-file, import-proven and non-JS resolutions are
 unchanged. See `docs/features/language-coverage/js-ts-known-gaps.md` §1.3.
 
 ## Accuracy Harness (Tier-A)

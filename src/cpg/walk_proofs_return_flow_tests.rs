@@ -108,10 +108,8 @@ fn a_view_without_the_files_is_unknown_no_view() {
 
 #[test]
 fn a_view_without_the_callee_file_is_unknown_no_view() {
-    // #891: an import-proven route, since a cross-file bare-name hit is NameOnly.
-    const CALLEE: &str = "export function id(v) { return v; }\n";
-    const CALLER: &str =
-        "import { id } from './a';\nfunction entry() {\n  const t = acquire();\n  const r = id(t);\n}\n";
+    const CALLEE: &str = "function id(v) { return v; }\n";
+    const CALLER: &str = "function entry() {\n  const t = acquire();\n  const r = id(t);\n}\n";
     let both = Case::js(&[("a", CALLEE), ("b", CALLER)]);
     let caller_only = Case::js(&[("b", CALLER)]);
     let from = occurrence(

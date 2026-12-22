@@ -702,13 +702,13 @@ fn refuses_foreign_or_unwitnessed_holder() {
             .collect::<Vec<_>>(),
         [("caller.js", "valid"), ("holder.js", "localTarget")]
     );
-    // #891: the foreign caller's hit is NameOnly, so it is never an Exact Source caller to
-    // refuse by holder identity.
+    // #891 (label-only): the foreign caller's hit reports NameOnly, but argument-follow grounds
+    // by its binding grade (Exact), so holder identity refuses it as on main.
     assert_eq!(
         graph
             .js_anonymous
             .arg_follow
             .refusal_count("holder_identity"),
-        0
+        1
     );
 }

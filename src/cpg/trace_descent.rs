@@ -320,17 +320,20 @@ impl CodePropertyGraph {
             if !site_contains_occurrence(site, *source_start_byte, *source_end_byte) {
                 return Err(LossReason::NoMatchingSite);
             }
-            self.call_graph
-                .resolve_call_site(site)
-                .into_iter()
-                .any(|resolved| {
-                    resolved.confidence == ResolutionConfidence::Exact
-                        && resolved.target.file == *target_file
-                        && resolved.target.name == *target_fn
-                        && resolved.target.start_line == *target_fn_start_line
-                })
-                .then_some(())
-                .ok_or(LossReason::NotExact)
+            // The binding view, fanout-filtered as `resolve_call_site` filters it (#891).
+            crate::resolution::go::satisfiers::CpgCallResolver::resolve_call_site(
+                &self.call_graph,
+                site,
+            )
+            .into_iter()
+            .any(|resolved| {
+                resolved.confidence == ResolutionConfidence::Exact
+                    && resolved.target.file == *target_file
+                    && resolved.target.name == *target_fn
+                    && resolved.target.start_line == *target_fn_start_line
+            })
+            .then_some(())
+            .ok_or(LossReason::NotExact)
         });
         descent_gate_cache.insert(cache_key, result);
         result
@@ -405,7 +408,7 @@ impl CodePropertyGraph {
         let owner = self.node_file_fn(from).ok_or(LossReason::NoMatchingSite)?;
         let mut candidate = false;
         for site in self.return_sites(to) {
-            let resolved = self.call_graph.resolve_call_site_full(site);
+            let resolved = self.call_graph.resolve_call_site_binding(site);
             let matches_owner = |target: &crate::call_graph::FunctionId| {
                 (&target.file, &target.name, target.start_line) == (&owner.0, &owner.1, owner.2)
             };

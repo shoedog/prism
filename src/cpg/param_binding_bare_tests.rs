@@ -199,15 +199,17 @@ fn check_foreign_free_single(leaf: bool) {
         let site = site(&cpg, caller, &call, callee);
         let actual = cpg.call_graph.resolve_call_site(site);
         assert_eq!(actual.len(), 1, "{call}: {actual:?}");
-        // #891: an ES-module caller's cross-file `free_single` hit is NameOnly. The real
-        // NameOnly pool is run: the demotion keeps main's foreign-call refusals, so the bare
-        // formal stays refused, and the fixed formal gets its ordinary slot at the call's
-        // NameOnly grade. The literal leaf is computed as on main but kept as a guard seed
-        // only (`Step5bOutput::seed_only`), so it adds no edge.
-        let resolved = if route == ResolutionKind::FreeSingle {
-            ResolutionConfidence::NameOnly
+        // #891 (label-only): an ES-module caller's cross-file `free_single` hit reports
+        // NameOnly, while Step 5b binds it at its binding grade (Exact) as main does: the bare
+        // formal stays refused and the fixed formal and the literal leaf keep main's endpoints,
+        // labelled `call_nameonly`.
+        let (resolved, label) = if route == ResolutionKind::FreeSingle {
+            (
+                ResolutionConfidence::NameOnly,
+                Some(FlowConfidence::NameOnly(FlowDoubt::CallNameOnly)),
+            )
         } else {
-            ResolutionConfidence::Exact
+            (ResolutionConfidence::Exact, None)
         };
         assert_eq!(
             (actual[0].target, actual[0].kind, actual[0].confidence),
@@ -215,24 +217,29 @@ fn check_foreign_free_single(leaf: bool) {
         );
         let mut expected = Vec::new();
         if owner == fixed {
-            if !leaf {
-                let start = span(&lib.source, PAREN).0;
-                expected.push((
-                    fixed,
-                    "p",
-                    (start + 1, start + 2),
-                    VarAccess::Def,
-                    FlowConfidence::NameOnly(FlowDoubt::CallNameOnly),
-                ));
-            }
+            let start = span(&lib.source, PAREN).0;
+            let bytes = if leaf {
+                let p = start + PAREN.find("p.a").unwrap();
+                (p, p + 3)
+            } else {
+                (start + 1, start + 2)
+            };
+            let access = if leaf { VarAccess::Use } else { VarAccess::Def };
+            let main = if leaf {
+                FlowConfidence::NameOnly(FlowDoubt::SameLine)
+            } else {
+                FlowConfidence::Exact
+            };
+            expected.push((fixed, "p", bytes, access, label.unwrap_or(main)));
         } else if admitted {
             expected.push(endpoint(lib, bare, leaf));
         }
+        let binding = cpg.call_graph.resolve_call_site_binding(site).resolved;
         assert_bindings(
             &cpg,
             site,
             caller,
-            &run(&cpg, &files, site, actual),
+            &run(&cpg, &files, site, binding),
             &expected,
         );
     }

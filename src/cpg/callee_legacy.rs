@@ -93,11 +93,9 @@ impl CodePropertyGraph {
                     continue;
                 }
                 let callee_id = resolved.target;
-                let cross_file_free_single_exact = object_literal_args::cross_file_free_single(
-                    &resolved,
-                    caller_id,
-                    caller_parsed,
-                );
+                let cross_file_free_single_exact = resolved.kind == ResolutionKind::FreeSingle
+                    && resolved.confidence == ResolutionConfidence::Exact
+                    && callee_id.file != caller_id.file;
                 let (args, offsets) =
                     call_args.get_or_insert_with(|| spread_args::for_call(caller_parsed, site));
                 if args.is_empty() {
@@ -130,6 +128,7 @@ impl CodePropertyGraph {
                     exact_var_index: exact_var_index,
                     graph,
                     cross_file_free_single_exact,
+                    call_label: cg.reported_confidence(site, &resolved).into(),
                 };
                 let bare = param_nodes
                     .first()
@@ -140,15 +139,9 @@ impl CodePropertyGraph {
                     site,
                     cg,
                     &resolved,
-                    object_literal_args::literal_exact(
-                        exact_singleton,
-                        &resolved,
-                        caller_parsed,
-                        site,
-                    ),
+                    exact_singleton,
                     cross_file_free_single_exact,
                 );
-                let flows_before = output.flows.len();
                 let patterns = &mut pattern_cache;
                 object_literal_args::collect(
                     &mut output,
@@ -173,13 +166,6 @@ impl CodePropertyGraph {
                     },
                     |facts| facts.as_ref(),
                     |node| Some(*node),
-                );
-                object_literal_args::seed_demoted_flows(
-                    &mut output,
-                    flows_before,
-                    &resolved,
-                    caller_parsed,
-                    site,
                 );
                 for ((arg_text, arg_span), slot) in args.iter().zip(&offsets.slot) {
                     let Some(param) = slot
@@ -221,11 +207,7 @@ impl CodePropertyGraph {
                         .collect();
                     for from in arg_idxs {
                         output.flows.push(PendingArgumentFlow {
-                            edge: (
-                                from,
-                                param.node,
-                                CpgEdge::DataFlow(FlowConfidence::from(resolved.confidence)),
-                            ),
+                            edge: (from, param.node, CpgEdge::DataFlow(inputs.call_label)),
                             cross_file_free_single_exact,
                             bare_literal: false,
                         });

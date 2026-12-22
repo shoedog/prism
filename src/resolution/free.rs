@@ -97,6 +97,38 @@ impl super::CallGraph {
             outcome
         }
     }
+
+    /// #891 (D2): the grade a resolved callee reports. A cross-file R5 `free_single` hit from
+    /// a caller parsed as JS/TS/TSX names its target by spelling only (another script's global
+    /// of the name can be the real target), so it reports NameOnly with the same kind and
+    /// target (owner decision 2026-10-13: demote, do not drop). The demotion is label-only:
+    /// the data-flow builder decides by the binding grade (`resolve_call_site_binding`).
+    pub(crate) fn reported_confidence(
+        &self,
+        site: &super::CallSite,
+        callee: &super::ResolvedCallee<'_>,
+    ) -> super::ResolutionConfidence {
+        if callee.kind == super::ResolutionKind::FreeSingle
+            && callee.target.file != site.caller.file
+            && self.js_anonymous.parsed_js_family(&site.caller.file)
+        {
+            super::ResolutionConfidence::NameOnly
+        } else {
+            callee.confidence
+        }
+    }
+
+    /// The reported outcome of a binding outcome (`reported_confidence` per callee).
+    pub(crate) fn report<'a>(
+        &self,
+        site: &super::CallSite,
+        mut outcome: super::ResolutionOutcome<'a>,
+    ) -> super::ResolutionOutcome<'a> {
+        for callee in &mut outcome.resolved {
+            callee.confidence = self.reported_confidence(site, callee);
+        }
+        outcome
+    }
 }
 
 impl super::ResolutionOutcome<'_> {

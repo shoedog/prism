@@ -143,15 +143,9 @@ fn props_s3_target_identity_alias_and_unread_controls() {
     let mut errors = Vec::new();
     for grammar in ["jsx", "tsx"] {
         for (case, import, formal, read, refusal) in [
-            // #891: the foreign hit is NameOnly, so S3 refuses it before target identity
-            // (main: `refused_target_identity`); either way no hop and no guard seed.
-            (
-                "foreign",
-                "",
-                "{a}",
-                "a",
-                Some("refused_not_exact_singleton"),
-            ),
+            // #891 (label-only): the foreign hit reports NameOnly, and S3 refuses it at target
+            // identity as on main (its binding grade is Exact).
+            ("foreign", "", "{a}", "a", Some("refused_target_identity")),
             ("imported", "import {D} from './ui';\n", "{a}", "a", None),
             (
                 "alias",

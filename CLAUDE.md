@@ -366,12 +366,14 @@ Import-qualified `pkg.f()` narrows by file
 stem or Go package directory with no permissive fall-through; `Class.m()` binds
 when the qualifier is itself an owner key; unqualified calls prefer a local free
 definition, then Java/C++ implicit-`this`, then cross-file free functions
-(methods excluded — a method needs a receiver; from a JS/TS/TSX caller, by the language
-its path selects, every cross-file `free_single` hit is NameOnly with the same kind and
-target, never dropped (#891): a name match is no binding proof between JS files. The
-demotion keeps main's foreign-call argument transfer (the outgoing-source guard seeds, the
-rest veto, the bare-arrow refusal), and a literal argument's leaf flows are computed as on
-main but kept as guard seeds only, so the demotion adds no DataFlow edge; see
+(methods excluded — a method needs a receiver; from a caller parsed as JS/TS/TSX, every
+cross-file `free_single` hit reports NameOnly with the same kind and target, never dropped
+(#891): a name match is no binding proof between JS files. The demotion is label-only
+(`CallGraph::reported_confidence`, `src/resolution/free.rs`): the public resolution, navigation
+score, call-stats, CPG Call/Return edges, the label of every DataFlow edge the call transfers
+(`call_nameonly`) and review confidence report NameOnly, while the CPG decides by the binding
+grade (`resolve_call_site_binding`, main's Exact): Step 5b with its guards and seeds, rest and
+literal transfers, Step 5c, argument-follow and the walk's resolution gates are main's; see
 `js-ts-known-gaps.md` §1.3); unknown-receiver `x.m()` uses
 **P6-lite** syntactic receiver typing behind a swappable `ReceiverClassifier` seam
 (`resolution.rs`, `legacy ↔ expanded`): Rust/Go typed params + constructor locals,

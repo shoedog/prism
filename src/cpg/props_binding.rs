@@ -48,16 +48,12 @@ impl Counters {
 #[derive(Default)]
 pub(super) struct Step5bOutput {
     pub(super) flows: Vec<PendingArgumentFlow>,
-    /// Sources of literal flows through a demoted #891 hit: they seed the new-source guard as
-    /// main's Exact hit did, and no edge is added.
-    pub(super) seed_only: Vec<NodeIndex>,
     pub(super) props: Counters,
 }
 
 impl Step5bOutput {
     pub(super) fn merge(&mut self, caller: Self) {
         self.flows.extend(caller.flows);
-        self.seed_only.extend(caller.seed_only);
         #[cfg(test)]
         {
             self.props.attempts.extend(caller.props.attempts);
@@ -568,6 +564,8 @@ pub(super) struct BindingSite<'a> {
     pub(super) graph: &'a DiGraph<CpgNode, CpgEdge>,
     pub(super) callee: &'a ParsedFile,
     pub(super) cross_file_free_single_exact: bool,
+    /// The call's reported grade as a label (`SiteInputs::call_label`).
+    pub(super) call_label: FlowConfidence,
 }
 
 pub(super) fn bind<T>(
@@ -620,7 +618,7 @@ pub(super) fn bind<T>(
                             (from, read.node),
                             class,
                             false,
-                            FlowConfidence::Exact.worst(read.label),
+                            site.call_label.worst(read.label),
                             bare_literal,
                         );
                     }
@@ -704,7 +702,7 @@ fn bind_pattern<T>(
                     (from, to),
                     class,
                     container,
-                    FlowConfidence::Exact,
+                    site.call_label,
                     false,
                 );
             }
