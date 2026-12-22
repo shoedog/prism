@@ -20,6 +20,8 @@ mod forms_tests;
 mod join;
 mod nodes;
 #[cfg(test)]
+mod review1_tests;
+#[cfg(test)]
 mod tests;
 
 /// Counts by block, then key.

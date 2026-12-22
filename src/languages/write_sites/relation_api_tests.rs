@@ -134,9 +134,36 @@ fn occurrence_counts_count_a_token_shared_by_two_groups_once() {
     let row = &counts["function.range_clause"];
     assert_eq!(row["sites"], 1, "{counts:?}");
     assert_eq!(
-        row.get("unknown_reads"),
+        row.get("reads"),
         Some(&1),
-        "xs counted once, by the index's group: {counts:?}"
+        "xs counted once, as a read: it feeds v: {counts:?}"
     );
-    assert_eq!(row.get("reads"), None, "{counts:?}");
+    assert_eq!(row.get("unknown_reads"), None, "{counts:?}");
+}
+
+/// Review round 1, finding 3: a token counts by its effective verdicts over every target. A read
+/// that feeds one target and is a discarded slot of another is a read.
+#[test]
+fn occurrence_counts_count_a_literal_range_element_as_a_read() {
+    let f = Fixture::new(
+        "r.go",
+        "package p\n\nfunc f(x int) {\n\tfor i, v := range []int{x} {\n\t\t_ = i + v\n\t}\n}\n",
+        Language::Go,
+    );
+    let counts = f.feeds.occurrence_counts(&f.parsed);
+    let row = &counts["function.range_clause"];
+    assert_eq!(row.get("reads"), Some(&1), "{counts:?}");
+}
+
+/// Review round 1, finding 3: a malformed site's reads are Unknown, never counted as reads.
+#[test]
+fn occurrence_counts_do_not_count_reads_of_an_error_site() {
+    let f = Fixture::new("e.py", "def g(x):\n    t = [x, ?]\n", Language::Python);
+    let counts = f.feeds.occurrence_counts(&f.parsed);
+    let row = counts.get("function.assignment");
+    assert!(
+        row.is_some_and(|r| r.get("sites") == Some(&1)),
+        "{counts:?}"
+    );
+    assert_eq!(row.and_then(|r| r.get("reads")), None, "{counts:?}");
 }

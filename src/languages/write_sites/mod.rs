@@ -40,6 +40,8 @@ mod python_tests;
 #[cfg(test)]
 mod relation_api_tests;
 #[cfg(test)]
+mod review1_tests;
+#[cfg(test)]
 mod walk_tests;
 
 /// What the value IS, seen from the target: the first non-transparent construct below the root.
