@@ -191,9 +191,30 @@ fn b3_cache_bytes_and_warm_runs_identical() {
             None,
         )
     };
+    let succeeded = |out: &Output, what: &str| {
+        assert!(
+            out.status.success() && !out.stdout.is_empty(),
+            "{what}: {:?} {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
     let cold_one = stats(caches[0].path(), Some("1"));
     let cold_unset = stats(caches[1].path(), None);
-    let _ = stats(caches[2].path(), None);
+    let cold_control = stats(caches[2].path(), None);
+    for (out, what) in [
+        (&cold_one, "cold, trace on"),
+        (&cold_unset, "cold, unset"),
+        (&cold_control, "cold, unset control"),
+    ] {
+        succeeded(out, what);
+    }
+    for cache in &caches {
+        assert!(
+            !tree(cache.path()).is_empty(),
+            "a cold run populates its cache directory"
+        );
+    }
     assert!(cold_one.stdout == cold_unset.stdout, "cold stdout differs");
     if tree(caches[1].path()) == tree(caches[2].path()) {
         assert!(
@@ -203,6 +224,8 @@ fn b3_cache_bytes_and_warm_runs_identical() {
     }
     let warm_one = stats(caches[0].path(), None);
     let warm_unset = stats(caches[1].path(), Some("1"));
+    succeeded(&warm_one, "warm, unset");
+    succeeded(&warm_unset, "warm, trace on");
     assert!(warm_one.stdout == warm_unset.stdout && warm_one.stdout == cold_unset.stdout);
 }
 
