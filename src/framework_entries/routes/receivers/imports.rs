@@ -12,6 +12,7 @@ use tree_sitter::Node;
 mod candidates;
 mod fastapi_native;
 mod lookup;
+mod main_guard;
 mod modules;
 pub(super) use modules::ModuleIndex;
 pub(crate) use modules::ModuleLocation;

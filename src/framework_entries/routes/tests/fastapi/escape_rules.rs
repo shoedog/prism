@@ -5,16 +5,16 @@ use super::constructor_rules::{
 use super::*;
 use serde_json::json;
 
-const ESCAPED: &str = "escaped_application";
+pub(super) const ESCAPED: &str = "escaped_application";
 const UNCERTIFIED: &str = "uncertified_lifespan";
 const UNSUPPORTED: Reason = Reason::UnsupportedRegistration;
-const DIRECT: &str = "@app.get('/direct')\ndef direct(): pass\n";
+pub(super) const DIRECT: &str = "@app.get('/direct')\ndef direct(): pass\n";
 
-fn unproven(reason: Reason) -> Receiver {
+pub(super) fn unproven(reason: Reason) -> Receiver {
     Receiver::Unproven { reason }
 }
 
-fn escape_case(
+pub(super) fn escape_case(
     file: &str,
     prelude: &str,
     use_app: &str,
