@@ -333,3 +333,97 @@ fn call_stats_counts_the_dropped_bare_calls() {
     let stats = prism::navigation::queries::call_stats(&cg);
     assert_eq!(stats["go_bare_call_outside_package_drop"], 1, "{stats}");
 }
+
+// Lightweight graphs (`build_skeleton`, `build_direct_subset`, a graph after `remove_files`, a
+// graph after `merge`) carry no dot-import facts. Without proof that the caller file's facts
+// were collected, an EXPORTED name keeps the earlier route (R5) as on main; an unexported name
+// still drops, since no dot import can supply it.
+
+const DOT_USE: &str = "package a\nimport . \"example.com/m/b\"\nfunc run() { Helper() }\n";
+const DOT_DEF: &str = "package b\nfunc Helper() {}\n";
+
+fn parsed(sources: &[(&str, &str)]) -> BTreeMap<String, prism::ast::ParsedFile> {
+    sources
+        .iter()
+        .map(|(path, src)| {
+            (
+                path.to_string(),
+                prism::ast::ParsedFile::parse(path, src, Language::Go).unwrap(),
+            )
+        })
+        .collect()
+}
+
+fn assert_binds_dot_imported_helper(cg: &CallGraph, path: &str) {
+    let out = cg.resolve_call_site_full(&site_in(cg, "run", "Helper"));
+    assert_eq!(out.resolved.len(), 1, "{path}: {out:?}");
+    assert_eq!(out.resolved[0].target.file, "b/def.go", "{path}");
+    assert_eq!(
+        out.resolved[0].confidence,
+        ResolutionConfidence::Exact,
+        "{path}"
+    );
+    assert_eq!(out.resolved[0].kind, ResolutionKind::FreeSingle, "{path}");
+    assert_eq!(out.telemetry.go_bare_call_outside_package_drop, 0, "{path}");
+}
+
+#[test]
+fn dot_imported_helper_binds_on_a_full_build() {
+    // Control: the full build collects the caller's dot-import facts.
+    let files = parsed(&[("a/use.go", DOT_USE), ("b/def.go", DOT_DEF)]);
+    assert_binds_dot_imported_helper(&CallGraph::build(&files), "full");
+}
+
+#[test]
+fn dot_imported_helper_binds_on_a_skeleton() {
+    let files = parsed(&[("a/use.go", DOT_USE), ("b/def.go", DOT_DEF)]);
+    assert_binds_dot_imported_helper(&CallGraph::build_skeleton(&files), "skeleton");
+}
+
+#[test]
+fn dot_imported_helper_binds_on_a_direct_subset() {
+    let files = parsed(&[("a/use.go", DOT_USE), ("b/def.go", DOT_DEF)]);
+    let only = std::collections::BTreeSet::from(["a/use.go".to_string(), "b/def.go".to_string()]);
+    assert_binds_dot_imported_helper(
+        &CallGraph::build_direct_subset(&files, &only),
+        "direct subset",
+    );
+}
+
+#[test]
+fn dot_imported_helper_binds_after_removing_an_unrelated_file() {
+    let files = parsed(&[
+        ("a/use.go", DOT_USE),
+        ("b/def.go", DOT_DEF),
+        ("c/other.go", "package c\nfunc other() {}\n"),
+    ]);
+    let mut cg = CallGraph::build(&files);
+    cg.remove_files(&std::collections::BTreeSet::from(
+        ["c/other.go".to_string()],
+    ));
+    assert_binds_dot_imported_helper(&cg, "remove_files");
+}
+
+#[test]
+fn dot_imported_helper_binds_after_merging_the_caller_in() {
+    // The retained graph never saw the caller; the merged graph holds it with its facts.
+    let mut cg = CallGraph::build(&parsed(&[("b/def.go", DOT_DEF)]));
+    cg.merge(CallGraph::build(&parsed(&[("a/use.go", DOT_USE)])));
+    assert_binds_dot_imported_helper(&cg, "merge");
+}
+
+#[test]
+fn unexported_name_drops_on_a_skeleton_without_dot_import_facts() {
+    // No dot import can supply `helper`, so the drop needs no dot-import facts.
+    let files = parsed(&[
+        (
+            "a/use.go",
+            "package a\nimport . \"example.com/m/b\"\nfunc run() { helper() }\n",
+        ),
+        ("b/def.go", "package b\nfunc helper() {}\n"),
+    ]);
+    let cg = CallGraph::build_skeleton(&files);
+    let out = cg.resolve_call_site_full(&site_in(&cg, "run", "helper"));
+    assert!(out.resolved.is_empty(), "{out:?}");
+    assert_eq!(out.telemetry.go_bare_call_outside_package_drop, 1);
+}
