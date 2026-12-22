@@ -49,6 +49,8 @@
 //! and `nav call-stats` counts it per import binding (`js_module_routes`). Consumers: track
 //! js-calls (non-relative module step, `iq_external_specifier`), lane 9 argument following.
 mod configs;
+#[cfg(test)]
+mod coverage_tests;
 mod entry;
 mod external;
 mod identity;

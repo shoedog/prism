@@ -274,3 +274,52 @@ fn best_key<'k>(
     }
     best.map(|(_, k, c, t)| (k, c, t))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::best_key;
+
+    fn keys(names: &[&str]) -> Vec<(String, Vec<String>)> {
+        names
+            .iter()
+            .map(|k| ((*k).to_owned(), vec![format!("target-of-{k}")]))
+            .collect()
+    }
+
+    #[test]
+    fn the_longest_prefix_wins_in_either_key_order() {
+        // `$` sorts before `*`, so a map ordered by key lists the longer prefix first.
+        for names in [["a$*", "a*", "*"], ["*", "a*", "a$*"], ["a*", "*", "a$*"]] {
+            let k = keys(&names);
+            let (key, capture, targets) = best_key(&k, "a$b").unwrap();
+            assert_eq!((key, capture), ("a$*", "b"), "{names:?}");
+            assert_eq!(targets, ["target-of-a$*"]);
+        }
+    }
+
+    #[test]
+    fn an_exact_key_beats_a_star_key() {
+        let k = keys(&["a*", "ab"]);
+        assert_eq!(best_key(&k, "ab").map(|(k, c, _)| (k, c)), Some(("ab", "")));
+    }
+
+    #[test]
+    fn a_key_without_a_star_matches_only_the_exact_specifier() {
+        let k = keys(&["ab", "c*"]);
+        assert!(best_key(&k, "x").is_none());
+        assert_eq!(best_key(&k, "ab").map(|(k, _, _)| k), Some("ab"));
+        assert_eq!(
+            best_key(&k, "cd").map(|(k, c, _)| (k, c)),
+            Some(("c*", "d"))
+        );
+    }
+
+    #[test]
+    fn a_key_with_two_stars_matches_nothing() {
+        let k = keys(&["a*b*"]);
+        assert!(best_key(&k, "axbx").is_none());
+        // A prefix and suffix that overlap in the specifier do not match either.
+        let k = keys(&["ab*ba"]);
+        assert!(best_key(&k, "aba").is_none());
+    }
+}
