@@ -1,5 +1,5 @@
 use super::super::{certificate::Clause, writes::write_targets};
-use super::binding_constructs::unclassified_binding;
+use super::main_guard::{main_guard_idiom, module_wildcard};
 use super::*;
 
 impl<'a> PythonBindings<'a> {
@@ -29,8 +29,7 @@ impl<'a> PythonBindings<'a> {
     }
 
     // These terminals never enter the regular import resolver or replay's import schedule.
-    // With `block_local`, the import may also be a statement of the read's own block or an
-    // enclosing block of it in the same scope, earlier in source order (`block_import`).
+    // With `block_local`, the import may also be one of the main-guard idiom (`main_guard`).
     fn native_terminal(
         &self,
         file: &'a ParsedFile,
@@ -56,13 +55,13 @@ impl<'a> PythonBindings<'a> {
             return false;
         }
         // A direct module or function-body import keeps `certify_import` unchanged.
-        let block_import = block_local
+        let guarded = block_local
             && !direct(path.statement, python_scope(path.statement))
-            && block_import(path.statement, chain_root(ungroup(expression)));
-        if block_import {
+            && main_guard_idiom(file, path.statement, chain_root(ungroup(expression)));
+        if guarded {
             // `certify_import` without clause (b): the import need not be a direct statement.
             // The module certificate does not see a wildcard from an external module or a
-            // write of the selected member, so this relaxation refuses both itself.
+            // write of the selected member, so the idiom refuses both itself.
             let scope =
                 self.writes[file.path.as_str()].binding_scope_of_write(path.statement, &path.key);
             if path.private
@@ -72,7 +71,7 @@ impl<'a> PythonBindings<'a> {
                         Ok(()) | Err(Clause::Kind)
                     )
                 })
-                || self.later_wildcard(file, path.statement)
+                || module_wildcard(&self.nodes[file.path.as_str()])
                 || self.member_chain_written(file, expression)
             {
                 return false;
@@ -101,17 +100,6 @@ impl<'a> PythonBindings<'a> {
                 .split('.')
                 .next()
                 .is_some_and(|root| self.unshadowed_external(file, root))
-    }
-
-    /// A wildcard import of the import's scope after it, from any source (an external or
-    /// unresolved module is never indexed): on some route it can rebind the read name before
-    /// the call, a loop included. A wildcard before the import is displaced by it, since the
-    /// import's block encloses the call. (Outside a module a wildcard is a Python 3 error.)
-    fn later_wildcard(&self, file: &'a ParsedFile, import: Node<'a>) -> bool {
-        self.writes[file.path.as_str()]
-            .wildcard(python_scope(import))
-            .iter()
-            .any(|star| star.start_byte() >= import.end_byte())
     }
 
     /// A write or deletion anywhere in the file whose target is the callee's member chain or
@@ -161,13 +149,7 @@ impl<'a> PythonBindings<'a> {
         let certified = match self.certify(file, scope, &name) {
             Ok(()) if direct(binding, scope) => true,
             Ok(()) | Err(Clause::Kind) => {
-                block_local
-                    && block_import(binding, expression)
-                    && !unclassified_binding(
-                        file,
-                        &self.nodes[file.path.as_str()],
-                        &normalized(file.node_text(&expression)),
-                    )
+                block_local && main_guard_idiom(file, binding, expression)
             }
             Err(_) => false,
         };
@@ -217,21 +199,6 @@ impl<'a> PythonBindings<'a> {
                 read.start_byte(),
             ) == Some(def.node)
     }
-}
-
-/// An import statement of the read's own block or of an enclosing block of it, in the same
-/// scope and earlier in source order. The caller still requires it to be the scope's only
-/// binding of the name, so no other binding is visible at the read, and every binding
-/// construct of the name in the file to be one the write scan classifies (`binding_constructs`).
-fn block_import(binding: Node<'_>, read: Node<'_>) -> bool {
-    let scope = python_scope(binding);
-    matches!(binding.kind(), "import_statement" | "import_from_statement")
-        && scope.kind() != "class_definition"
-        && python_scope(read) == scope
-        && binding.end_byte() <= read.start_byte()
-        && binding.parent().is_some_and(|block| {
-            std::iter::successors(read.parent(), Node::parent).any(|node| node == block)
-        })
 }
 
 /// An attribute chain as its root spelling and member names (`uvicorn`, [`run`]), or `None`

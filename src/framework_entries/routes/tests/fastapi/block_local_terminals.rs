@@ -140,6 +140,11 @@ fn main_guard_idiom_admits_no_other_statement() {
             "",
             format!("{MAIN}    import uvicorn\n    uvicorn.run('other:app')\n    uvicorn.run(app)\n"),
         ),
+        // A call of another callee after the handoff.
+        (
+            "",
+            format!("{MAIN}    import uvicorn\n    uvicorn.run(app)\n    handlers[0]('x')\n"),
+        ),
         // Combined, other-module and other-member imports.
         ("", format!("{MAIN}    import uvicorn, os\n    uvicorn.run(app)\n")),
         (
