@@ -544,3 +544,37 @@ fn control_r11_read_positions_stay_reads() {
         assert!(read_at(&l, line), "{line}: {l:?}");
     }
 }
+
+// --- iteration-entry bind point (fold B): the target's kill applies on entry to the body ---
+
+#[test]
+fn e01_next_loop_target_kills_an_earlier_loop_def_in_its_body() {
+    // Gate row R106 (django `dispatcher.py`: `__self__` switches rule D off for the file).
+    let src = "def f(self, rs):\n    for (k, receiver, ref) in self.receivers:\n        rs.append(receiver)\n    for receiver, ref in rs:\n        if isinstance(receiver, int):\n            receiver = receiver()\n        out(receiver)\n    return receiver\nz = y.__self__\n";
+    let l = labels(src, "receiver");
+    for (d, u) in [(2, 5), (2, 7), (6, 5)] {
+        assert_eq!(label(&l, d, u), Some("killed"), "{d}->{u}: {l:?}");
+    }
+    for (d, u) in [(4, 5), (4, 7), (6, 7), (2, 8), (4, 8), (6, 8)] {
+        assert_eq!(label(&l, d, u), Some("exact"), "{d}->{u}: {l:?}");
+    }
+}
+
+#[test]
+fn e02_the_else_clause_and_an_inner_loop_keep_their_routes() {
+    let src = "def f(a, xs, c):\n    x = a\n    for x in xs:\n        while c:\n            g(x)\n            x = 2\n    else:\n        h(x)\n    return eval(\"x\")\n";
+    let l = labels(src, "x");
+    assert_eq!(label(&l, 2, 5), Some("killed"), "{l:?}");
+    assert_eq!(label(&l, 3, 5), Some("exact"), "{l:?}");
+    assert_eq!(label(&l, 6, 5), Some("exact"), "{l:?}");
+    for d in [2, 3, 6] {
+        assert_eq!(label(&l, d, 8), Some("exact"), "{d}->8: {l:?}");
+    }
+}
+
+#[test]
+fn known_limit_e03_a_one_line_loop_has_no_bind_point() {
+    // The body shares the header's node: no edge enters it, so the target still gens only.
+    let src = "def f(a, xs):\n    x = a\n    for x in xs: g(x)\n    return eval(\"x\")\n";
+    assert_eq!(label(&labels(src, "x"), 2, 3), Some("exact"));
+}
