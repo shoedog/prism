@@ -7,16 +7,17 @@
 //!     uvicorn.run(app, ...)     # or `x.run(...)`, `run(...)`, `x(...)`
 //! ```
 //!
-//! The guard is a module statement whose test is exactly `__name__ == "__main__"` (either
-//! operand order, one plain single- or double-quoted string). Its block holds only those
-//! imports, expression-statement calls of a name one of them bound earlier (the handoff is the
-//! first of them), and expression-statement calls of any other callee that mention neither an
-//! imported name nor any name the handoff's arguments read (the application's included). No
-//! call holds a lambda, comprehension, walrus, `await` or `yield`. Code an other call runs can
-//! rebind the imported name only through a `global` statement naming it (refused here), or patch
-//! the member through a spelled chain the member-chain write scan sees; any other route is
-//! runtime mutation, out of model. The caller also requires the module to hold no wildcard
-//! import.
+//! The guard is a module statement whose test is exactly `__name__ == "__main__"`: either
+//! operand order, one plain single- or double-quoted string and nothing else among the test's
+//! tokens (a backslash line continuation inside it refuses). Its block holds only those imports
+//! and one expression statement, the handoff: a call of a name one of them bound earlier, with
+//! no lambda, comprehension, walrus, `await` or `yield` in it. Between the import and the
+//! call's lookup only external `uvicorn` imports run, so no in-repo code can rebind the name or
+//! patch the member. The module must hold no `global` statement naming an imported name, nor
+//! one naming a class-private spelling `__x` when an imported name starts with `_` and ends
+//! with `__x`, in whatever scope the statement stands (a module-level function included). The
+//! caller also requires the module to hold no wildcard import, the name's census and the
+//! member-chain write scan.
 use super::{attribute, children, normalized, private_name, ParsedFile};
 use crate::framework_entries::routes::python::walk;
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,8 +32,7 @@ enum Bound {
 }
 
 /// True when `binding` is an import of the idiom's guard block and `read` is the callee root
-/// of that block's first call statement of an imported name, with every statement of the
-/// block in the idiom.
+/// of that block's one call statement, with every other statement of the block an idiom import.
 pub(super) fn main_guard_idiom(file: &ParsedFile, binding: Node<'_>, read: Node<'_>) -> bool {
     let Some(block) = binding.parent().filter(|block| main_guard(file, *block)) else {
         return false;
@@ -40,27 +40,25 @@ pub(super) fn main_guard_idiom(file: &ParsedFile, binding: Node<'_>, read: Node<
     let Some(statement) = call_statement(read).filter(|s| s.parent() == Some(block)) else {
         return false;
     };
-    // Every name the block imports and every name the handoff's arguments read.
-    let mut guarded: BTreeSet<String> = children(block)
+    let imported: BTreeSet<String> = children(block)
         .into_iter()
         .filter_map(|child| import_form(file, child).map(|(name, _)| name))
         .collect();
     if block
         .parent()
         .and_then(|guard| guard.parent())
-        .is_some_and(|module| global_names(file, module, &guarded))
+        .is_some_and(|module| global_names(file, module, &imported))
     {
         return false;
     }
-    guarded.extend(names(file, call_arguments(statement)));
     let mut bound = BTreeMap::new();
     let mut called = false;
     for child in children(block) {
         if let Some((name, kind)) = import_form(file, child) {
             bound.insert(name, kind);
-        } else if terminal_call(file, child, &bound) && (called || child == statement) {
+        } else if child == statement && terminal_call(file, child, &bound) {
             called = true;
-        } else if !other_call(file, child, &guarded) {
+        } else {
             return false;
         }
     }
@@ -160,19 +158,7 @@ fn terminal_call(file: &ParsedFile, statement: Node<'_>, bound: &BTreeMap<String
     named && !deferred(call)
 }
 
-/// An expression statement calling a callee that, like its arguments, mentions none of the
-/// `guarded` names and holds no deferred or suspending form.
-fn other_call(file: &ParsedFile, statement: Node<'_>, guarded: &BTreeSet<String>) -> bool {
-    let [call] = children(statement)[..] else {
-        return false;
-    };
-    statement.kind() == "expression_statement"
-        && call.kind() == "call"
-        && !deferred(call)
-        && names(file, Some(call)).is_disjoint(guarded)
-}
-
-/// A lambda, comprehension, walrus, `await` or `yield` anywhere in a call.
+/// A lambda, comprehension, walrus, `await` or `yield` anywhere in the handoff call.
 fn deferred(call: Node<'_>) -> bool {
     walk(call).into_iter().any(|node| {
         matches!(
@@ -190,8 +176,9 @@ fn deferred(call: Node<'_>) -> bool {
 }
 
 /// A `global` statement anywhere in the module naming an imported name, or a class-private
-/// spelling (`__x`) that can mangle to one (`_C__x`): code an other call runs can rebind the
-/// name through a binding construct the census does not classify (a starred `with` target).
+/// spelling `__x` when an imported name starts with `_` and ends with `__x` (it can mangle to
+/// `_C__x`), whatever scope the statement stands in: conservative, since the census does not
+/// classify every binding construct under `global` (a starred `with` target).
 fn global_names(file: &ParsedFile, module: Node<'_>, imported: &BTreeSet<String>) -> bool {
     walk(module)
         .into_iter()
@@ -205,23 +192,6 @@ fn global_names(file: &ParsedFile, module: Node<'_>, imported: &BTreeSet<String>
                         .iter()
                         .any(|bound| bound.starts_with('_') && bound.ends_with(name.as_ref())))
         })
-}
-
-/// The identifier spellings under `node`.
-fn names(file: &ParsedFile, node: Option<Node<'_>>) -> BTreeSet<String> {
-    node.map(walk)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|node| node.kind() == "identifier")
-        .map(|node| normalized(file.node_text(&node)).into_owned())
-        .collect()
-}
-
-/// The argument list of an expression statement's call.
-fn call_arguments(statement: Node<'_>) -> Option<Node<'_>> {
-    children(statement)
-        .first()?
-        .child_by_field_name("arguments")
 }
 
 /// The expression statement whose call's callee is `read` or `read.<member>`.
