@@ -367,7 +367,8 @@ mod stream;
 /// - #818 v204: a proven builtin C++ conditional assignment target no longer defines its condition (#818 S7).
 /// - v205: merge of main (v190..v204) and the #818 X-READ branch (v190..v204); both change cached DataFlow, so neither side's v204 cache is valid.
 /// - v206: a Go bare call never binds a function of another package (#1088 PR 0x); cached call edges change.
-const CACHE_VERSION: u32 = 206;
+/// - v207: JS-family rule R1 (#1090) removes pairs whose use line holds no read of the name.
+const CACHE_VERSION: u32 = 207;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -900,7 +901,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 206);
+        assert_eq!(super::CACHE_VERSION, 207);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
