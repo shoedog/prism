@@ -29,7 +29,7 @@ enum Go {
 /// expected answer)).
 type Row = (&'static str, &'static str, &'static [(usize, Go, K)]);
 
-const COMMENT_UNKNOWN: K = K::Unknown(GoUnknownReason::CommentNewline);
+const COMMENT_UNKNOWN: K = K::Unknown(GoUnknownReason::LineBreak);
 const PARSE_UNKNOWN: K = K::Unknown(GoUnknownReason::ParseError);
 
 const ROWS: &[Row] = &[

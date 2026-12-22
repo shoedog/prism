@@ -14,16 +14,20 @@
 //! predeclared name (`nil := ..`; Tree-sitter gives `nil`, `true`, `false` and `iota`
 //! node kinds of their own) declares like any identifier.
 //!
-//! Comment-induced semicolons: a general comment holding a newline acts like a newline
-//! in Go (spec, "Comments", "Semicolons"), so Go may insert a semicolon there and end a
-//! declaration where Tree-sitter, which skips comments, parses it as going on. When the
-//! byte lies inside the parsed range of a block-level `:=`, `var` spec or `const` spec
+//! Inserted semicolons: Go inserts a semicolon at a line break (a newline, a general
+//! comment holding one, a line comment's end) that follows an identifier, a literal,
+//! `)`, `]`, `}`, `break`, `continue`, `fallthrough`, `return`, `++` or `--` (spec,
+//! "Comments", "Semicolons"), and so can end a declaration or header where Tree-sitter
+//! reads on (it skips comments, and in a header a newline is no terminator for it:
+//! `switch q := T(0)` + newline + `(q.Sizeof(0)).(type)` becomes one guard with `q` as the
+//! alias). The answer is `Unknown(LineBreak)` when such a break lies before the byte in
+//! the parsed range of a block-level `:=`, `var` spec or `const` spec holding the byte
 //! that has a binder spelled like the name (for `:=`, one that declares it: no earlier
-//! declaration of the name in the same block), and a `/* .. */` comment whose text holds
-//! a `\n` lies in that declaration between its first byte and the byte, the answer is
-//! `Unknown(CommentNewline)`. The token before the comment is not read, so a comment
-//! after `(` or `,`, where Go inserts nothing, is refused too (fails closed). In an
-//! if/for/switch init statement the same split leaves Tree-sitter with a parse error.
+//! declaration of the name in the same block), or in the header (up to the body's `{`)
+//! of an if/for/switch/type-switch statement holding the byte whose init statement,
+//! range clause or type-switch alias has such a binder. Breaks inside a nested function
+//! body, struct field list or interface type end that body's own statements and do not
+//! count.
 //!
 //! Nothing nearer: the file block. A package-level declaration of this file binds
 //! the name (Go rejects an import of the same name in the package, so no import is
@@ -73,10 +77,10 @@ pub(crate) enum GoUnknownReason {
     /// Two explicit aliases, or an alias beside a package-level declaration, share the name
     /// (invalid Go).
     Conflict,
-    /// A general comment holding a newline lies inside a parsed block-level `:=`, `var` spec
-    /// or `const` spec that names the name, before the byte: Go may insert a semicolon there
-    /// and end the declaration before the byte, where Tree-sitter does not (module doc).
-    CommentNewline,
+    /// A line break on which Go inserts a semicolon lies before the byte inside a parsed
+    /// block-level `:=`, `var` spec or `const` spec, or a statement header, that binds the
+    /// name: Go may end it there, where Tree-sitter does not (module doc).
+    LineBreak,
 }
 
 /// Which declaration a name denotes at a byte.
@@ -204,6 +208,9 @@ impl Walker<'_> {
 
     /// The binding `scope` contributes at the byte, if any. `scope` contains the byte.
     fn scope(&self, scope: Node<'_>) -> Option<GoBinding> {
+        if HEADER_STATEMENTS.contains(&scope.kind()) && self.header_split(scope) {
+            return Some(line_break());
+        }
         match scope.kind() {
             "block" => self.block(scope, self.signature(scope)),
             "expression_case" | "default_case" | "type_case" | "communication_case" => {
@@ -236,11 +243,9 @@ impl Walker<'_> {
                         None
                     } else if statement.end_byte() > self.byte {
                         if self.short_var_name(statement).is_some()
-                            && self.newline_comment_before_byte(statement)
+                            && self.split_before_byte(statement, statement.end_byte())
                         {
-                            return Some(unbound(GoBindingKind::Unknown(
-                                GoUnknownReason::CommentNewline,
-                            )));
+                            return Some(line_break());
                         }
                         None
                     } else {
@@ -254,10 +259,8 @@ impl Walker<'_> {
                     } else {
                         ("const_spec", GoBindingKind::Const)
                     };
-                    if self.spec_split_by_comment(statement, spec_kind) {
-                        return Some(unbound(GoBindingKind::Unknown(
-                            GoUnknownReason::CommentNewline,
-                        )));
+                    if self.spec_split(statement, spec_kind) {
+                        return Some(line_break());
                     }
                     self.specs(statement, spec_kind, binding)
                 }
@@ -345,6 +348,9 @@ impl Walker<'_> {
                     .filter(|p| p.kind() == "type_switch_statement")?;
                 let alias = switch.child_by_field_name("alias")?;
                 let n = self.list_name(alias)?;
+                if self.header_split(switch) {
+                    return Some(line_break());
+                }
                 Some(bound(GoBindingKind::TypeSwitch, n))
             }
             "communication_case" => {
@@ -425,9 +431,9 @@ impl Walker<'_> {
         found
     }
 
-    /// Whether a spec of `declaration` holding the byte names the name and holds a newline
-    /// comment before the byte (module doc, "Comment-induced semicolons").
-    fn spec_split_by_comment(&self, declaration: Node<'_>, kind: &str) -> bool {
+    /// Whether a spec of `declaration` holding the byte names the name and holds a line
+    /// break that ends in an inserted semicolon before the byte (module doc).
+    fn spec_split(&self, declaration: Node<'_>, kind: &str) -> bool {
         let mut specs = Vec::new();
         collect_kind(declaration, kind, &mut specs);
         specs.into_iter().any(|spec| {
@@ -438,25 +444,81 @@ impl Walker<'_> {
             let names = spec
                 .children_by_field_name("name", &mut cursor)
                 .any(|n| self.is_name(n));
-            names && self.newline_comment_before_byte(spec)
+            names && self.split_before_byte(spec, spec.end_byte())
         })
     }
 
-    /// Whether a `/* .. */` comment whose text holds a newline lies in `node` and ends at
-    /// or before the byte.
-    fn newline_comment_before_byte(&self, node: Node<'_>) -> bool {
-        if node.start_byte() >= self.byte {
-            return false;
+    /// Whether the header of an if/for/switch/type-switch `statement` (its tokens before the
+    /// body's `{`) binds the name in its init statement, range clause or type-switch alias
+    /// and holds a line break that ends in an inserted semicolon before the byte.
+    fn header_split(&self, statement: Node<'_>) -> bool {
+        let end = match statement.kind() {
+            "if_statement" => statement.child_by_field_name("consequence"),
+            "for_statement" => statement.child_by_field_name("body"),
+            _ => {
+                let mut cursor = statement.walk();
+                let brace = statement.children(&mut cursor).find(|c| c.kind() == "{");
+                brace
+            }
         }
-        if node.kind() == "comment" {
-            let text = self.file.node_text(&node);
-            return node.end_byte() <= self.byte && text.starts_with("/*") && text.contains('\n');
+        .map_or(statement.end_byte(), |n| n.start_byte());
+        let mut binders = Vec::new();
+        for field in ["initializer", "alias"] {
+            binders.extend(statement.child_by_field_name(field));
         }
-        let mut cursor = node.walk();
-        let children: Vec<Node<'_>> = node.children(&mut cursor).collect();
-        children
-            .into_iter()
-            .any(|child| self.newline_comment_before_byte(child))
+        if statement.kind() == "for_statement" {
+            let mut cursor = statement.walk();
+            let header = statement
+                .named_children(&mut cursor)
+                .find(|c| matches!(c.kind(), "for_clause" | "range_clause"));
+            match header {
+                Some(clause) if clause.kind() == "range_clause" => binders.push(clause),
+                Some(clause) => binders.extend(clause.child_by_field_name("initializer")),
+                None => {}
+            }
+        }
+        let binds = binders.into_iter().any(|binder| {
+            let list = match binder.kind() {
+                "short_var_declaration" | "range_clause" => binder.child_by_field_name("left"),
+                "expression_list" => Some(binder),
+                _ => None,
+            };
+            list.and_then(|l| self.list_name(l)).is_some()
+        });
+        binds && self.split_before_byte(statement, end)
+    }
+
+    /// Whether the tokens of `node` before `end` hold, before the byte, a line break on
+    /// which Go inserts a semicolon: a newline between two tokens or before `end`, a
+    /// general comment holding a newline or a line comment, right after a token of
+    /// `SEMICOLON_TOKENS`. A nested body (`OWN_SEMICOLONS`) is one token ending in `}`.
+    fn split_before_byte(&self, node: Node<'_>, end: usize) -> bool {
+        let mut tokens = Vec::new();
+        header_tokens(self.file, node, end, &mut tokens);
+        let source = self.file.source.as_str();
+        let break_in = |from: usize, to: usize| {
+            from < to
+                && source[from..to]
+                    .find('\n')
+                    .is_some_and(|at| from + at < self.byte)
+        };
+        let mut inserts = false;
+        let mut previous = node.start_byte();
+        for token in tokens {
+            if inserts && break_in(previous, token.start) {
+                return true;
+            }
+            match token.kind {
+                TokenKind::Comment { newline } => {
+                    if inserts && newline && token.start < self.byte {
+                        return true;
+                    }
+                }
+                TokenKind::Token { semicolon } => inserts = semicolon,
+            }
+            previous = token.end;
+        }
+        inserts && break_in(previous, end)
     }
 
     /// The last var or const spec of `declaration` that names the name and ends before
@@ -494,6 +556,93 @@ impl Walker<'_> {
             .last()
             .map(|n| bound(GoBindingKind::LocalType, n))
     }
+}
+
+/// Statements whose header `header_split` reads.
+const HEADER_STATEMENTS: [&str; 4] = [
+    "if_statement",
+    "for_statement",
+    "expression_switch_statement",
+    "type_switch_statement",
+];
+
+/// Token kinds after which Go inserts a semicolon at a line break (spec, "Semicolons").
+const SEMICOLON_TOKENS: [&str; 25] = [
+    "identifier",
+    "field_identifier",
+    "type_identifier",
+    "package_identifier",
+    "label_name",
+    "blank_identifier",
+    "nil",
+    "true",
+    "false",
+    "iota",
+    "int_literal",
+    "float_literal",
+    "imaginary_literal",
+    "rune_literal",
+    "interpreted_string_literal",
+    "raw_string_literal",
+    ")",
+    "]",
+    "}",
+    "break",
+    "continue",
+    "fallthrough",
+    "return",
+    "++",
+    "--",
+];
+
+/// Nodes whose line breaks end statements, fields or elements of their own (a function
+/// body, a struct's field list, an interface's elements); read as one token ending in `}`.
+const OWN_SEMICOLONS: [&str; 3] = ["block", "field_declaration_list", "interface_type"];
+
+enum TokenKind {
+    Comment { newline: bool },
+    Token { semicolon: bool },
+}
+
+struct Token {
+    start: usize,
+    end: usize,
+    kind: TokenKind,
+}
+
+/// The tokens of `node` that start before `end`, in order: comments, leaves, string
+/// literals and nested bodies (`OWN_SEMICOLONS`) each as one token.
+fn header_tokens(file: &ParsedFile, node: Node<'_>, end: usize, out: &mut Vec<Token>) {
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        if child.start_byte() >= end {
+            break;
+        }
+        let kind = child.kind();
+        let token = |kind| Token {
+            start: child.start_byte(),
+            end: child.end_byte(),
+            kind,
+        };
+        if kind == "comment" {
+            let text = file.node_text(&child);
+            let newline = text.starts_with("//") || text.contains('\n');
+            out.push(token(TokenKind::Comment { newline }));
+        } else if OWN_SEMICOLONS.contains(&kind) {
+            out.push(token(TokenKind::Token { semicolon: true }));
+        } else if child.child_count() == 0
+            || matches!(kind, "interpreted_string_literal" | "raw_string_literal")
+        {
+            let semicolon = SEMICOLON_TOKENS.contains(&kind);
+            out.push(token(TokenKind::Token { semicolon }));
+        } else {
+            header_tokens(file, child, end, out);
+        }
+    }
+}
+
+fn line_break() -> GoBinding {
+    unbound(GoBindingKind::Unknown(GoUnknownReason::LineBreak))
 }
 
 /// Node kinds of a binder in an expression list: an identifier, or one of the predeclared
