@@ -399,7 +399,8 @@ naming the file (`browser_map`) and a directory prism could not list (`inventory
 inventory, matched by the nearest workspace manifest (`workspaces` or `pnpm-workspace.yaml`) and linked by the
 nearest `package.json` that declares it, a member or the root, under the package manager read beside the
 manifest (`routes/manager.rs`): `workspace:*`, `^`, `~`, a range or D's own path (not under npm or yarn 1;
-`workspace:<other>@..` is `link_alias`); a `link:`/`file:`/`portal:` path to D; `*` or D's own version bare or
+`workspace:<other>@..` is `link_alias`); a path to D: `file:` under npm only (yarn copies the
+folder, pnpm hard-links its files), `link:` under yarn and pnpm, `portal:` under yarn 2+; `*` or D's own version bare or
 behind `^`/`~` under npm, yarn 1, yarn 2+ (unless `enableTransparentWorkspaces: false`) and pnpm only with
 `link-workspace-packages`; undeclared under npm, yarn 1 and yarn 2+ `nodeLinker: node-modules` without
 hoisting limits; or self-reference (D's own manifest nearest, with `exports`). Plug'n'Play, an unknown or bun

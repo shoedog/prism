@@ -102,12 +102,29 @@ fn links(
             Err(UnknownReason::LinkUnproven)
         };
     }
-    for prefix in ["link:", "file:", "portal:"] {
+    // A path protocol makes a link only where the manager says so. npm links `file:` (and
+    // `install-links` has no effect on workspaces); yarn 1 and Yarn 2+ copy the folder and
+    // pnpm hard-links its files, so what is installed is not the member's directory.
+    let m = install.manager;
+    let berry = matches!(
+        m,
+        Manager::YarnPnp | Manager::YarnNodeModules | Manager::YarnPnpm
+    );
+    for (prefix, linked) in [
+        ("file:", m == Manager::Npm),
+        (
+            "link:",
+            berry || matches!(m, Manager::Yarn1 | Manager::Pnpm),
+        ),
+        ("portal:", berry),
+    ] {
         if let Some(path) = decl.strip_prefix(prefix) {
-            return if norm(declaring_dir, path).as_deref() == Some(pkg_dir) {
+            return if norm(declaring_dir, path).as_deref() != Some(pkg_dir) {
+                elsewhere
+            } else if linked {
                 Ok(LinkProof::Path)
             } else {
-                elsewhere
+                Err(UnknownReason::LinkUnproven)
             };
         }
     }

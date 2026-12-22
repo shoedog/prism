@@ -6,6 +6,7 @@ mod build_profile_round2_test;
 mod build_profile_test;
 mod call_stats_jsx_intrinsic_test;
 mod call_stats_local_export_test;
+mod call_stats_module_routes_test;
 mod call_stats_test;
 mod call_stats_wrapped_export_test;
 mod confidence_test;
