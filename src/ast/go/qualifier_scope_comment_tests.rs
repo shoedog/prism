@@ -3,9 +3,11 @@
 //! A general comment holding a newline acts like a newline (spec, "Comments" and
 //! "Semicolons"): after an identifier, a literal or a closing bracket Go inserts a
 //! semicolon there, so a declaration can end inside what Tree-sitter, which skips the
-//! comment, parses as one declaration. Every row was compiled with go 1.26.2; the offsets
-//! and the `Go` column are go/types' answer (`Info.Uses`) for the identifier `q` at that
-//! byte of the same source.
+//! comment, parses as one declaration. Tree-sitter then ends no list element at the
+//! comment, the file is not boundary-agreed, and every query in it is `Unknown(LineBreak)`,
+//! whatever the declaration binds. Every row was compiled with go 1.26.2; the offsets and
+//! the `Go` column are go/types' answer (`Info.Uses`) for the identifier `q` at that byte
+//! of the same source.
 
 use super::qualifier_scope::{binding_at, GoBindingKind, GoUnknownReason};
 use crate::ast::ParsedFile;
@@ -34,24 +36,31 @@ const PARSE_UNKNOWN: K = K::Unknown(GoUnknownReason::ParseError);
 
 const ROWS: &[Row] = &[
     // The reviewer's row: Go ends the `:=` at the comment, so the closure reads the local.
+    // Every query of the file is unknown, the one before the declaration too.
     (
         "short var, newline in a comment",
         "func F() {\n\t_ = q.Sizeof(0)\n\tq := T(0) /*\n\t*/ (func() { _ = q.Sizeof(0) })()\n}\n",
-        &[(101, Go::Import, K::ImportAlias(0)), (145, Go::Local, COMMENT_UNKNOWN)],
+        &[(101, Go::Import, COMMENT_UNKNOWN), (145, Go::Local, COMMENT_UNKNOWN)],
     ),
     (
         "var spec, newline in a comment",
         "func F() {\n\t_ = q.Sizeof(0)\n\tvar q T = 0 /*\n\t*/ (func() { _ = q.Sizeof(0) })()\n\t_ = q\n}\n",
         &[
-            (101, Go::Import, K::ImportAlias(0)),
+            (101, Go::Import, COMMENT_UNKNOWN),
             (147, Go::Local, COMMENT_UNKNOWN),
-            (169, Go::Local, K::Var),
+            (169, Go::Local, COMMENT_UNKNOWN),
         ],
     ),
     (
         "const spec, newline in a comment",
         "func F() {\n\t_ = q.Sizeof(0)\n\tconst q T = 0 /*\n\t*/ (func() { _ = q.Sizeof(0) })()\n}\n",
-        &[(101, Go::Import, K::ImportAlias(0)), (149, Go::Local, COMMENT_UNKNOWN)],
+        &[(101, Go::Import, COMMENT_UNKNOWN), (149, Go::Local, COMMENT_UNKNOWN)],
+    ),
+    // The declaration holding the comment need not bind `q`: the file is not agreed.
+    (
+        "newline comment in a declaration of another name",
+        "func F() {\n\tr := T(0) /*\n\t*/ (func() { _ = q.Sizeof(0) })()\n\t_ = r\n}\n",
+        &[(128, Go::Import, COMMENT_UNKNOWN)],
     ),
     // The same comment in an `if` init statement: Go ends the init statement there, and
     // Tree-sitter, finding no `;` before the condition, reports a parse error in the
@@ -87,12 +96,6 @@ const ROWS: &[Row] = &[
             (161, Go::Import, K::ImportAlias(0)),
             (184, Go::Local, K::ShortVar),
         ],
-    ),
-    // Control: the declaration holding the comment does not bind `q`.
-    (
-        "control: newline comment in a declaration of another name",
-        "func F() {\n\tr := T(0) /*\n\t*/ (func() { _ = q.Sizeof(0) })()\n\t_ = r\n}\n",
-        &[(128, Go::Import, K::ImportAlias(0))],
     ),
     // Control: after `(` Go inserts no semicolon and the initializer reads the import.
     (
