@@ -482,7 +482,7 @@ fn rule_f_missing_outside_and_package_directory() {
 }
 
 // The inventory joins the snapshot topology for a JS repository only.
-fn topology(d: &tempfile::TempDir) -> BTreeMap<String, String> {
+pub(super) fn topology(d: &tempfile::TempDir) -> BTreeMap<String, String> {
     crate::repo_loader::load_repo(d.path())
         .unwrap()
         .scope_graph_inputs

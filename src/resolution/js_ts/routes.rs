@@ -54,6 +54,8 @@ mod coverage_tests;
 mod external;
 mod identity;
 pub(crate) mod manifest;
+#[cfg(test)]
+mod round1_tests;
 mod rule_f;
 mod stats;
 #[cfg(test)]
