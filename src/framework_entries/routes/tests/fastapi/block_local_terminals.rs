@@ -116,11 +116,7 @@ fn main_guard_idiom_ignores_bindings_of_other_scopes() {
 #[test]
 fn main_guard_idiom_admits_no_other_statement() {
     let rows = [
-        // Another statement before the call (the census's other gaining application).
-        (
-            "",
-            format!("{MAIN}    import uvicorn\n\n    validate_runtime_configuration()\n    uvicorn.run(app)\n"),
-        ),
+        // Another statement before the call.
         ("", format!("{MAIN}    import uvicorn\n    port = 8000\n    uvicorn.run(app)\n")),
         (
             "",
@@ -139,11 +135,6 @@ fn main_guard_idiom_admits_no_other_statement() {
         (
             "",
             format!("{MAIN}    import uvicorn\n    uvicorn.run('other:app')\n    uvicorn.run(app)\n"),
-        ),
-        // A call of another callee after the handoff.
-        (
-            "",
-            format!("{MAIN}    import uvicorn\n    uvicorn.run(app)\n    handlers[0]('x')\n"),
         ),
         // Combined, other-module and other-member imports.
         ("", format!("{MAIN}    import uvicorn, os\n    uvicorn.run(app)\n")),
@@ -179,6 +170,90 @@ fn main_guard_idiom_admits_no_other_statement() {
         ),
     ];
     assert_empty(escapes(&rows));
+}
+
+/// Calls of other callees, before or after the handoff, that mention neither an imported name
+/// nor a name the handoff's arguments read keep the idiom (the census's other gaining
+/// application calls `validate_runtime_configuration()` before the handoff).
+#[test]
+fn main_guard_idiom_admits_unrelated_calls() {
+    let rows = [
+        (
+            "",
+            "if __name__ == \"__main__\":\n    import uvicorn\n\n    validate_runtime_configuration()\n    uvicorn.run(app, host=WEB_CONFIG[\"host\"], port=WEB_CONFIG[\"port\"])\n"
+                .to_owned(),
+        ),
+        (
+            "",
+            format!("{MAIN}    logging.basicConfig(level=logging.INFO)\n    import uvicorn\n    uvicorn.run(app)\n    cleanup()\n"),
+        ),
+        (
+            "",
+            format!("{MAIN}    from uvicorn import run as serve\n    configure('x')\n    serve(app)\n"),
+        ),
+        (
+            "",
+            format!("{MAIN}    import uvicorn\n    uvicorn.run(app)\n    handlers[0]('x')\n"),
+        ),
+    ];
+    assert_empty(exempt(&rows));
+}
+
+/// A call of another callee that names the application, an imported name (or its alias) or
+/// another name the handoff reads, or holds a deferred form, refuses the idiom; so does an
+/// in-repo function it can run that rebinds the name through `global`.
+#[test]
+fn main_guard_idiom_refuses_calls_naming_guarded_names() {
+    let rows = [
+        ("", format!("{MAIN}    import uvicorn\n    prepare(app)\n    uvicorn.run(app)\n")),
+        ("", format!("{MAIN}    import uvicorn\n    uvicorn.run(app)\n    prepare(app)\n")),
+        ("", format!("{MAIN}    import uvicorn\n    check(uvicorn)\n    uvicorn.run(app)\n")),
+        (
+            "",
+            format!("{MAIN}    import uvicorn\n    check(uvicorn.run)\n    uvicorn.run(app)\n"),
+        ),
+        ("", format!("{MAIN}    import uvicorn as u\n    check(u)\n    u.run(app)\n")),
+        ("", format!("{MAIN}    from uvicorn import run\n    run.cache_clear()\n    run(app)\n")),
+        (
+            "",
+            format!("{MAIN}    import uvicorn\n    bump(PORT)\n    uvicorn.run(app, port=PORT)\n"),
+        ),
+        (
+            "",
+            format!("{MAIN}    import uvicorn\n    configure(factory=lambda: 0)\n    uvicorn.run(app)\n"),
+        ),
+        (
+            "",
+            format!("{MAIN}    import uvicorn\n    configure([p for p in ps])\n    uvicorn.run(app)\n"),
+        ),
+        (
+            "",
+            format!("{MAIN}    import uvicorn\n    configure(x := 1)\n    uvicorn.run(app)\n"),
+        ),
+        (
+            "",
+            format!("{MAIN}    import uvicorn\n    (lambda: 0)()\n    uvicorn.run(app)\n"),
+        ),
+        // An in-repo function rebinding the name through `global`, run by an other call.
+        (
+            "def setup():\n    global uvicorn\n    uvicorn = None\n",
+            format!("{MAIN}    import uvicorn\n    setup()\n    uvicorn.run(app)\n"),
+        ),
+        (
+            "def setup():\n    global uvicorn\n    with cm as (*[uvicorn], _):\n        pass\n",
+            format!("{MAIN}    import uvicorn\n    setup()\n    uvicorn.run(app)\n"),
+        ),
+        (
+            "class C:\n    def m(self):\n        global __run\n        with cm as (*[__run], _):\n            pass\n",
+            format!("{MAIN}    from uvicorn import run as _C__run\n    setup()\n    _C__run(app)\n"),
+        ),
+        // An in-repo function patching the member through a spelled chain.
+        (
+            "def setup():\n    import uvicorn\n    uvicorn.run = print\n",
+            format!("{MAIN}    import uvicorn\n    setup()\n    uvicorn.run(app)\n"),
+        ),
+    ];
+    assert_empty(not_exempt(&rows));
 }
 
 /// The guard must be a module statement testing exactly `__name__ == "__main__"`.
