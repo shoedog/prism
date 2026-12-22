@@ -566,7 +566,7 @@ fn reaching_definitions_impl(
             &census,
             &binding_facts,
             function_start,
-            &binds,
+            &binds.nodes,
         );
         let label = census.refine(
             label,
@@ -584,6 +584,7 @@ fn reaching_definitions_impl(
             &candidates,
             &mut statements,
         );
+        let label = py_bind::withhold(label, &candidates, binds.withheld.as_deref());
         if label.is_exact()
             && edge.to.line < edge.from.line
             && (parsed.language != Language::Go || {
@@ -632,7 +633,7 @@ fn reaching_definitions_impl(
             &census,
             &binding_facts,
             function_start,
-            &binds,
+            &binds.nodes,
         );
         let label = census.refine(
             label,
@@ -650,6 +651,7 @@ fn reaching_definitions_impl(
             &candidates,
             &mut statements,
         );
+        let label = py_bind::withhold(label, &candidates, binds.withheld.as_deref());
         exact_labels
             .entry(key)
             .and_modify(|stored: &mut FlowConfidence| *stored = stored.worst(label))

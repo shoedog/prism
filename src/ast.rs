@@ -497,7 +497,7 @@ pub struct ParsedFile {
     /// by the `do` condition admission and the loop edge rewrite (and read for the per-file counters).
     js_loop_plan: std::sync::OnceLock<crate::cfg::js_loops::LoopPlan>,
     /// Lazily-built: whether a Python run-time local reader can reach any owner of the file
-    /// under another name (#630 U/D switch, `python_prune::file_hidden_hazard`).
+    /// under another name (#630 U/D switch, `ast/python/hidden_readers.rs`).
     python_hidden_hazard: std::sync::OnceLock<bool>,
     /// First Java escape whose original-byte token boundaries are uncertain.
     java_spelling_limit: std::sync::OnceLock<usize>,

@@ -228,7 +228,11 @@ impl<'a> LexicalFacts<'a> {
                 &mut self.scope_declared,
             );
         }
-        if self.parsed.language.is_identifier_node(node.kind())
+        // #1085 review 1 finding 2: a Python name outside every read slot of the certificate (a
+        // keyword or attribute name, a formal, a target) is no occurrence, as in the reference
+        // index (main's answer in a file with a hidden reader).
+        if (self.parsed.language.is_identifier_node(node.kind())
+            && !self.parsed.is_python_non_read_name(node))
             || (node.kind() == "this" && self.parsed.language.is_js_family())
         {
             self.occurrences
@@ -449,7 +453,7 @@ impl<'a> LexicalFacts<'a> {
                         })
                     })
                 });
-            proof.windows = occurrences
+            proof.windows = python_reads(self.parsed, occurrences)
                 .iter()
                 .map(|node| self.window(path, *node))
                 .collect();
@@ -641,18 +645,19 @@ impl<'a> LexicalFacts<'a> {
         line: usize,
         stats: &mut RdFileStats,
     ) -> bool {
-        if !self.py_scopes || !path.is_simple() {
+        // Review 1 finding 1: a hidden reader can read the outer name on the line.
+        if !self.py_scopes || !path.is_simple() || self.parsed.python_file_hidden_hazard() {
             return false;
         }
-        let Some(occurrences) = self
-            .occurrences
-            .get(&(path.base.clone(), line))
-            .filter(|o| !o.is_empty())
-        else {
+        let Some(occurrences) = self.occurrences.get(&(path.base.clone(), line)) else {
             return false;
         };
+        let reads = python_reads(self.parsed, occurrences);
+        if reads.is_empty() {
+            return false;
+        }
         let nested = |n: Node<'_>| self.nested.contains(&(n.start_byte(), n.end_byte()));
-        let drop = occurrences.iter().all(|node| {
+        let drop = reads.iter().all(|node| {
             super::python_prune::binding_comprehension(self.parsed, *node, &path.base, nested)
                 .is_some_and(|scope| !(scope.start_byte() <= start && end <= scope.end_byte()))
         });
@@ -763,6 +768,22 @@ impl<'a> LexicalFacts<'a> {
             stats.dfg_pruned_dominated += 1;
         }
         !drop
+    }
+}
+
+/// #1085 review 1 finding 2: the occurrences rule D's line proof and the comprehension scope
+/// judge. An assignment's own target reads nothing (rule U judged the line), so it needs no
+/// window; a line whose every occurrence is such a target keeps main's judgement of them all.
+fn python_reads<'a>(parsed: &ParsedFile, occurrences: &[Node<'a>]) -> Vec<Node<'a>> {
+    let reads: Vec<Node<'a>> = occurrences
+        .iter()
+        .copied()
+        .filter(|node| !parsed.is_python_assignment_binding(*node))
+        .collect();
+    if reads.is_empty() {
+        occurrences.to_vec()
+    } else {
+        reads
     }
 }
 

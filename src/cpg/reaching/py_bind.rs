@@ -29,8 +29,15 @@ pub(super) struct Graph<'g> {
     pub(super) mapped_defs: &'g mut [Option<usize>],
 }
 
+/// What `insert` did: (header line, bind node) per loop for kill attribution, and the defs whose
+/// pairs never take `exact` (`withheld`).
+pub(super) struct Binds {
+    pub(super) nodes: Vec<(Line, usize)>,
+    pub(super) withheld: Option<Vec<bool>>,
+}
+
 /// Insert a bind node per eligible `for` of `owner` and move its target defs there (clearing their
-/// `gen_only` mark, so they kill). Returns (header line, bind node) for kill attribution.
+/// `gen_only` mark, so they kill).
 pub(super) fn insert(
     parsed: &ParsedFile,
     owner: Node<'_>,
@@ -39,10 +46,14 @@ pub(super) fn insert(
     defs: &[DefSite],
     gen_only: Option<&mut [bool]>,
     graph: Graph<'_>,
-) -> Vec<(Line, usize)> {
+) -> Binds {
     let Some(gen_only) = gen_only.filter(|_| parsed.language == Language::Python) else {
-        return Vec::new();
+        return Binds {
+            nodes: Vec::new(),
+            withheld: None,
+        };
     };
+    let header = gen_only.to_vec();
     let mut out = Vec::new();
     for header in owner_loops(owner) {
         let header_line = header.start_position().row + 1;
@@ -85,7 +96,55 @@ pub(super) fn insert(
         }
         out.push((header_line, bind));
     }
-    out
+    Binds {
+        nodes: out,
+        withheld: withheld(parsed, owner, &header, gen_only),
+    }
+}
+
+/// #1085 review 1 (findings 4 and 5): per def, whether its pairs never take `exact`. A header def
+/// (`header`, the gen-only mask before the moves) is withheld when it still gens only on a node
+/// shared with what can skip it (`after[i]`: an import on the node of an enclosing `if`/`try`/`for`
+/// header or of a one-line compound statement, a `for` target with no bind node, whose header
+/// exits on zero iterations), or when the owner spells a non-ASCII identifier (Python
+/// NFKC-normalizes identifiers; prism compares raw spellings). `None` when none is withheld.
+fn withheld(
+    parsed: &ParsedFile,
+    owner: Node<'_>,
+    header: &[bool],
+    after: &[bool],
+) -> Option<Vec<bool>> {
+    let non_ascii = non_ascii_identifier(parsed, owner);
+    let mask: Vec<bool> = (0..header.len())
+        .map(|i| header[i] && (non_ascii || after[i]))
+        .collect();
+    mask.contains(&true).then_some(mask)
+}
+
+/// An `exact` label of a pair with a withheld candidate def becomes `cfg_incomplete`.
+pub(super) fn withhold(
+    label: crate::cpg::FlowConfidence,
+    candidates: &[usize],
+    withheld: Option<&[bool]>,
+) -> crate::cpg::FlowConfidence {
+    match withheld {
+        Some(mask) if label.is_exact() && candidates.iter().any(|&i| mask[i]) => {
+            crate::cpg::FlowConfidence::NameOnly(crate::cpg::FlowDoubt::CfgIncomplete)
+        }
+        _ => label,
+    }
+}
+
+fn non_ascii_identifier(parsed: &ParsedFile, owner: Node<'_>) -> bool {
+    let mut stack = vec![owner];
+    while let Some(node) = stack.pop() {
+        if node.kind() == "identifier" && !parsed.node_text(&node).is_ascii() {
+            return true;
+        }
+        let mut cursor = node.walk();
+        stack.extend(node.named_children(&mut cursor));
+    }
+    false
 }
 
 /// Put a new node on every `h -> b` edge and return it. The route `h -> bind -> b` is flagged

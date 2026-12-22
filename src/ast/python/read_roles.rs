@@ -2,6 +2,8 @@
 //! certificate. An identifier is a read only in a slot of `SLOTS` marked `Read`; every slot the
 //! table does not list is no read. The DFG reference search skips the others, so a def never
 //! reaches a line through a binding, a name or a module path.
+//! In a file with the hidden-reader hazard (`hidden_readers.rs`) every identifier keeps main's
+//! answer, a read: a builtin that reads locals by name can read the name on that line.
 //!
 //! A slot is the parent's node kind and the child's field (`""` for a child outside every field).
 //! The table was built from tree-sitter-python's `node-types.json`: every slot that can hold an
@@ -44,9 +46,17 @@ pub(super) enum Role {
     /// it where a hidden reader may read the name on that line (`x = eval("x + 1")`,
     /// `python_prune::has_hidden_reader`). A bare annotation (`x: int`) is no read.
     AssignTarget,
+    /// A PEP 695 `T: Bound` (or `T: (A, B)`): the first child names the parameter and passes up;
+    /// the bound and the constraints are evaluated in the enclosing scope (review 1 finding 3).
+    Constrained,
+    /// A type parameter list's (or a generic subscript's) element: passes up, except a default
+    /// (`[T = D]`), which the pinned grammar parses as an ERROR followed by the default's type.
+    TypeParam,
 }
 
-use Role::{AfterAs, AsTarget, AssignTarget, Dotted, MemberType, NotRead, Read, Up};
+use Role::{
+    AfterAs, AsTarget, AssignTarget, Constrained, Dotted, MemberType, NotRead, Read, TypeParam, Up,
+};
 
 /// (parent kind, field of the child, role). `""` is a child outside every field.
 pub(super) const SLOTS: &[(&str, &str, Role)] = &[
@@ -61,10 +71,10 @@ pub(super) const SLOTS: &[(&str, &str, Role)] = &[
     ("list_splat", "", Up),
     ("parenthesized_list_splat", "", Up),
     ("type", "", Up),
-    ("type_parameter", "", Up),
+    ("type_parameter", "", TypeParam),
     ("generic_type", "", Up),
     ("union_type", "", Up),
-    ("constrained_type", "", Up),
+    ("constrained_type", "", Constrained),
     ("splat_type", "", Up),
     ("member_type", "", MemberType),
     ("dotted_name", "", Dotted),
@@ -176,19 +186,51 @@ const PATTERN_PARENTS: &[&str] = &[
 ];
 
 impl ParsedFile {
-    /// Whether `node` is a Python identifier outside every read slot of the certificate.
+    /// Whether `node` is a Python identifier outside every read slot of the certificate. In a
+    /// file with the hidden-reader hazard every identifier keeps main's answer (a read): a
+    /// reader can read the name on that line (review 1 finding 1).
     pub(crate) fn is_python_non_read_name(&self, node: Node<'_>) -> bool {
-        self.language == Language::Python && node.kind() == "identifier" && !python_read(node)
+        self.language == Language::Python
+            && node.kind() == "identifier"
+            && python_role(node) == Verdict::NotRead
+            && !self.python_file_hidden_hazard()
+    }
+
+    /// Whether `node` is a Python identifier that only binds the target of an assignment with a
+    /// value (`x = ..`, `x, y = ..`): it stays in the reference search for rule U but reads
+    /// nothing, so rule D's line proof and the comprehension scope skip it (review 1 finding 2).
+    /// False in a file with the hidden-reader hazard.
+    pub(crate) fn is_python_assignment_binding(&self, node: Node<'_>) -> bool {
+        self.language == Language::Python
+            && node.kind() == "identifier"
+            && python_role(node) == Verdict::Binding
+            && !self.python_file_hidden_hazard()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    Read,
+    NotRead,
+    /// The target of an assignment with a value (a read for the reference search, rule U's).
+    Binding,
+}
+
+fn decide(read: bool) -> Verdict {
+    if read {
+        Verdict::Read
+    } else {
+        Verdict::NotRead
     }
 }
 
 /// The certificate: walk up through `Up` slots to the first slot that decides.
-fn python_read(node: Node<'_>) -> bool {
+fn python_role(node: Node<'_>) -> Verdict {
     let mut child = node;
     while let Some(parent) = child.parent() {
         // Text the grammar gave no position keeps main's answer.
         if parent.is_error() {
-            return true;
+            return Verdict::Read;
         }
         let kind = parent.kind();
         let rows = SLOTS.iter().filter(|row| row.0 == kind);
@@ -201,22 +243,31 @@ fn python_read(node: Node<'_>) -> bool {
             ""
         };
         let Some(role) = rows.clone().find(|row| row.1 == field).map(|row| row.2) else {
-            return false;
+            return Verdict::NotRead;
         };
         match role {
-            Read => return true,
-            NotRead => return false,
+            Read => return Verdict::Read,
+            NotRead => return Verdict::NotRead,
             Up => {}
-            MemberType if child.kind() == "identifier" => return false,
+            MemberType if child.kind() == "identifier" => return Verdict::NotRead,
             MemberType => {}
-            Dotted => return dotted_read(parent, child),
-            AfterAs => return !preceded_by_as(child),
-            AsTarget => return matches!(field, "object" | "value" | "subscript"),
-            AssignTarget => return parent.child_by_field_name("right").is_some(),
+            Dotted => return decide(dotted_read(parent, child)),
+            AfterAs => return decide(!preceded_by_as(child)),
+            AsTarget => return decide(matches!(field, "object" | "value" | "subscript")),
+            AssignTarget if parent.child_by_field_name("right").is_some() => {
+                return Verdict::Binding
+            }
+            AssignTarget => return Verdict::NotRead,
+            Constrained if parent.named_child(0).is_some_and(|n| n.id() == child.id()) => {}
+            Constrained => return Verdict::Read,
+            TypeParam if child.prev_named_sibling().is_some_and(|n| n.is_error()) => {
+                return Verdict::Read
+            }
+            TypeParam => {}
         }
         child = parent;
     }
-    false
+    Verdict::NotRead
 }
 
 /// The field `child` sits in within `parent`.

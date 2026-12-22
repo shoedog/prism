@@ -2,5 +2,6 @@
 
 mod attributes;
 pub(crate) mod header_defs;
+mod hidden_readers;
 mod imports;
 mod read_roles;

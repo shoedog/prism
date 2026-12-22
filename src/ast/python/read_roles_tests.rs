@@ -21,7 +21,8 @@ fn named_types(spec: &Value) -> Vec<String> {
 }
 
 /// Every slot of the grammar that can hold an identifier, directly, through a supertype, or
-/// through a node the certificate climbs (`Up`, `MemberType`), has a row: the table is closed.
+/// through a node the certificate climbs (`Up`, `MemberType`, `Constrained`, `TypeParam`), has a
+/// row: the table is closed.
 #[test]
 fn every_grammar_slot_that_can_hold_an_identifier_has_a_row() {
     let types = node_types();
@@ -38,7 +39,12 @@ fn every_grammar_slot_that_can_hold_an_identifier_has_a_row() {
         .collect();
     let mut reach: BTreeSet<String> = SLOTS
         .iter()
-        .filter(|row| matches!(row.2, Role::Up | Role::MemberType))
+        .filter(|row| {
+            matches!(
+                row.2,
+                Role::Up | Role::MemberType | Role::Constrained | Role::TypeParam
+            )
+        })
         .map(|row| row.0.to_owned())
         .collect();
     reach.insert("identifier".to_owned());

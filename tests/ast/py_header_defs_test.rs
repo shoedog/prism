@@ -714,6 +714,16 @@ fn control_d03_a_genuine_outer_read_keeps_the_comprehension_line() {
 }
 
 #[test]
+fn control_d04_a_line_of_assignment_targets_only_keeps_its_judgement() {
+    // A chained inner target is no plain write, so rule U keeps the line; with no read left,
+    // rule D judges the targets themselves, as before the fold.
+    let src = "def f(a, xs):\n    x = a\n    for x in xs:\n        y = x = 1\n";
+    let l = labels(src, "x");
+    assert_eq!(label(&l, 2, 4), None, "{l:?}");
+    assert!(label(&l, 3, 4).is_some(), "{l:?}");
+}
+
+#[test]
 fn t01_type_parameter_bounds_and_constraints_are_reads() {
     // Finding 3: a PEP 695 bound or constraint is evaluated in the enclosing scope.
     let src = "def outer(Bound, A, B):\n    def inner[T: Bound]():\n        pass\n    class C[U: (A, B)]:\n        pass\n    type X[V: Bound] = int\n    return inner, C, X\n";
