@@ -202,7 +202,6 @@ fn a_build_without_a_manifest_snapshot_names_directories_by_tail_only() {
 
 #[test]
 fn the_trace_block_counts_m1c_plain_and_is_absent_by_default() {
-    let _guard = trace_env_lock();
     let temp = tempfile::tempdir().unwrap();
     copy_tree(&fixtures().join("m1c/plain"), temp.path());
     let cg = load_graph(temp.path());
@@ -439,15 +438,8 @@ fn a_damaged_file_reads_the_file_block_by_its_spec_list_and_is_never_exact() {
     assert_ne!(by_default.outcome, GoImportOutcome::Exact);
 }
 
-/// Serializes the tests that read or write `PRISM_GO_IMPORT_TRACE`.
-fn trace_env_lock() -> std::sync::MutexGuard<'static, ()> {
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    LOCK.lock().unwrap_or_else(|e| e.into_inner())
-}
-
 #[test]
 fn the_trace_block_counts_directories_specs_and_drops_of_the_shapes_repo() {
-    let _guard = trace_env_lock();
     let temp = shapes_repo();
     let cg = load_graph(temp.path());
     let block = super::super::import_identity_trace::trace_block(&cg);
@@ -478,29 +470,22 @@ fn the_trace_block_counts_directories_specs_and_drops_of_the_shapes_repo() {
 
 #[test]
 fn call_stats_carries_the_block_only_under_the_trace_switch() {
-    let _guard = trace_env_lock();
+    // The switch is passed in, never set in the process environment, so no other test that
+    // reads `call_stats` concurrently can see the block (review round 1).
+    use super::super::import_identity_trace::{trace_block, trace_switch};
     let temp = shapes_repo();
     let cg = load_graph(temp.path());
-    let before = std::env::var(super::super::import_identity_trace::TRACE_ENV).ok();
-    std::env::remove_var(super::super::import_identity_trace::TRACE_ENV);
-    let off = crate::navigation::queries::call_stats(&cg);
-    std::env::set_var(super::super::import_identity_trace::TRACE_ENV, "1");
-    let on = crate::navigation::queries::call_stats(&cg);
-    std::env::set_var(super::super::import_identity_trace::TRACE_ENV, "0");
-    let zero = crate::navigation::queries::call_stats(&cg);
-    match before {
-        Some(value) => std::env::set_var(super::super::import_identity_trace::TRACE_ENV, value),
-        None => std::env::remove_var(super::super::import_identity_trace::TRACE_ENV),
-    }
+    let off = crate::navigation::queries::call_stats_with_go_import_trace(&cg, false);
+    let on = crate::navigation::queries::call_stats_with_go_import_trace(&cg, true);
     assert!(off.get("go_import_identity").is_none());
-    assert!(
-        zero.get("go_import_identity").is_none(),
-        "only `1` switches it on"
-    );
+    assert!(trace_switch(Some("1")));
+    for value in [None, Some("0"), Some(""), Some("true"), Some(" 1")] {
+        assert!(!trace_switch(value), "only `1` switches it on: {value:?}");
+    }
     let block = &on["go_import_identity"];
     assert_eq!(
         *block,
-        super::super::import_identity_trace::trace_block(&cg),
+        trace_block(&cg),
         "the block is the trace block of the same graph"
     );
     // Everything else in the stats is the same with and without the switch.
@@ -665,7 +650,6 @@ func TS(v any) { switch lib := v.(type) { case R: lib.F() } }\n";
 
 #[test]
 fn the_per_file_trace_counters_follow_the_graphs_own_tables() {
-    let _guard = trace_env_lock();
     let (_temp, _repo, mut cg) = stored_repo();
     let base = super::super::import_identity_trace::trace_block(&cg);
     let equal = base["directories"]["parity_files_equal"].as_u64().unwrap();

@@ -148,6 +148,18 @@ fn classify_recovery_typepath(cg: &CallGraph, site: &CallSite) -> &'static str {
 }
 
 pub fn call_stats(cg: &CallGraph) -> serde_json::Value {
+    call_stats_with_go_import_trace(
+        cg,
+        crate::resolution::go::import_identity_trace::trace_enabled(),
+    )
+}
+
+/// `call_stats` with the `PRISM_GO_IMPORT_TRACE` switch given (#1088): `true` adds the
+/// `go_import_identity` block. Tests pass it instead of setting the process environment.
+pub(crate) fn call_stats_with_go_import_trace(
+    cg: &CallGraph,
+    go_import_trace: bool,
+) -> serde_json::Value {
     // Glob-expansion telemetry is scoped to the graph this pass resolves over,
     // never a process-global: the reset→snapshot window below is otherwise open
     // to any concurrent resolution elsewhere in the process (a `call_stats` on a
@@ -708,7 +720,7 @@ pub fn call_stats(cg: &CallGraph) -> serde_json::Value {
             go_owner_identity_partition.affected_edges.into(),
         );
     }
-    if crate::resolution::go::import_identity_trace::trace_enabled() {
+    if go_import_trace {
         stats.as_object_mut().expect("call-stats object").insert(
             "go_import_identity".to_string(),
             crate::resolution::go::import_identity_trace::trace_block(cg),
