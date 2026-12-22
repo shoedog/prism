@@ -1,7 +1,7 @@
 //! A listed terminal (`uvicorn.run`/`Config`, `TestClient`, `httpx.ASGITransport`) whose import
 //! is a statement of the handoff call's own block or an enclosing block of it: the block-local
-//! relaxation of certificate clause (b), which also refuses a later wildcard import and a
-//! write of the selected member chain.
+//! relaxation of certificate clause (b), which also refuses a later wildcard import, a
+//! write of the selected member chain and a binding construct the write scan does not classify.
 use super::constructor_rules::{
     app_id, incomplete, query, record, row, site, CHILD, IMPORTS, INCLUDE,
 };

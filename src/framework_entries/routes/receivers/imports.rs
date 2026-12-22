@@ -9,6 +9,7 @@ use super::{
 use crate::framework_entries::routes::python::ungroup;
 use tree_sitter::Node;
 
+mod binding_constructs;
 mod candidates;
 mod fastapi_native;
 mod lookup;

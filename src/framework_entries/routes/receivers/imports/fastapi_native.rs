@@ -1,4 +1,5 @@
 use super::super::{certificate::Clause, writes::write_targets};
+use super::binding_constructs::unclassified_binding;
 use super::*;
 
 impl<'a> PythonBindings<'a> {
@@ -159,7 +160,15 @@ impl<'a> PythonBindings<'a> {
         let scope = python_scope(binding);
         let certified = match self.certify(file, scope, &name) {
             Ok(()) if direct(binding, scope) => true,
-            Ok(()) | Err(Clause::Kind) => block_local && block_import(binding, expression),
+            Ok(()) | Err(Clause::Kind) => {
+                block_local
+                    && block_import(binding, expression)
+                    && !unclassified_binding(
+                        file,
+                        &self.nodes[file.path.as_str()],
+                        &normalized(file.node_text(&expression)),
+                    )
+            }
             Err(_) => false,
         };
         if writes.binding_scope_of_write(binding, &name) != Some(scope)
@@ -212,7 +221,8 @@ impl<'a> PythonBindings<'a> {
 
 /// An import statement of the read's own block or of an enclosing block of it, in the same
 /// scope and earlier in source order. The caller still requires it to be the scope's only
-/// binding of the name, so no other binding is visible at the read.
+/// binding of the name, so no other binding is visible at the read, and every binding
+/// construct of the name in the file to be one the write scan classifies (`binding_constructs`).
 fn block_import(binding: Node<'_>, read: Node<'_>) -> bool {
     let scope = python_scope(binding);
     matches!(binding.kind(), "import_statement" | "import_from_statement")

@@ -512,7 +512,7 @@ fn written_names<'a>(file: &'a ParsedFile, node: Node<'a>) -> (Vec<&'a str>, boo
     )
 }
 
-fn match_captures(node: Node<'_>) -> Vec<Node<'_>> {
+pub(super) fn match_captures(node: Node<'_>) -> Vec<Node<'_>> {
     match node.kind() {
         "dotted_name" if node.named_child_count() == 1 => children(node),
         "as_pattern" | "splat_pattern" => children(node)
