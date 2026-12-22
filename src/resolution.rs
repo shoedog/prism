@@ -3401,12 +3401,17 @@ impl CallGraph {
         {
             return Ok(Vec::new());
         }
-        let Some(candidate_file) =
-            self.resolve_js_ts_member_module(&binding.module_path, &caller.file)
-        else {
-            return Ok(Vec::new());
-        };
-        let exports = if binding.module_path.trim().starts_with('.') {
+        // js-modules slice 2a: a package route answers where the merged lane answers nothing,
+        // with the relative export table (only the entry's own declarations bind, below).
+        let (candidate_file, package_route) =
+            match self.resolve_js_ts_member_module(&binding.module_path, &caller.file) {
+                Some(file) => (file, false),
+                None => match self.js_package_entry(&caller.file, &binding.module_path) {
+                    Some(file) => (file.to_owned(), true),
+                    None => return Ok(Vec::new()),
+                },
+            };
+        let exports = if package_route || binding.module_path.trim().starts_with('.') {
             &self.js_ts_resolved_exports
         } else {
             let Some((_, project)) = self
@@ -3427,6 +3432,10 @@ impl CallGraph {
             return Ok(Vec::new());
         };
         if !binding.module_path.trim().starts_with('.') && resolved.via_unresolved_star {
+            return Ok(Vec::new());
+        }
+        // The legacy relative hop can name another file than tsc: no forward is followed.
+        if package_route && resolved.file != candidate_file {
             return Ok(Vec::new());
         }
         if resolved.wrapped && !site.jsx_element {

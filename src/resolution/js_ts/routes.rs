@@ -49,29 +49,49 @@
 //! and `nav call-stats` counts it per import binding (`js_module_routes`). Consumers: track
 //! js-calls (non-relative module step, `iq_external_specifier`), lane 9 argument following.
 mod configs;
+mod entry;
 mod external;
 mod identity;
+mod manager;
 pub(crate) mod manifest;
+pub(crate) mod occupancy;
 mod rule_f;
 mod stats;
 #[cfg(test)]
 mod subpath_tests;
 #[cfg(test)]
 mod tests;
+mod trace;
 
 use crate::resolution::js_ts::paths_snapshot::JsPathsSnapshot;
 use std::collections::BTreeSet;
 
+pub use entry::Profile;
+pub use manager::Manager;
 pub(crate) use stats::route_stats;
 
 /// Where a JS/TS import specifier leads, for one importer.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JsModuleRoute {
-    File { file: String, proof: RouteProof },
-    InRepoPackage { dir: String, reason: PackageReason },
-    External { kind: ExternalKind },
-    Unknown { reason: UnknownReason },
+    File {
+        file: String,
+        proof: RouteProof,
+        /// The workspace package directory a package route entered (slice 2a); `None` for
+        /// relative and alias routes. Read by track js-calls (R-pkg).
+        #[serde(default)]
+        package: Option<String>,
+    },
+    InRepoPackage {
+        dir: String,
+        reason: PackageReason,
+    },
+    External {
+        kind: ExternalKind,
+    },
+    Unknown {
+        reason: UnknownReason,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -94,8 +114,42 @@ pub enum ExternalKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PackageReason {
-    /// Certificate E (one source file for the package entry) is not built (slice 0).
+    /// Certificate E (one source file for the package entry) is not built for this form.
     EntryUncertified,
+    /// The bare package name: the root entry is not modelled in slice 2a.
+    EntryRootUnmodelled,
+    /// The package has `exports` (slices 2b, 2c).
+    EntryExportsUnmodelled,
+    EntryTypesVersions,
+    EntryBrowserMap,
+    EntrySubpathInvalid,
+    EntryModuleSuffixes,
+    EntryAmbiguous,
+    EntryNoFile,
+    EntryDeclarationOnly,
+    /// Rule F found a directory with a `package.json` (no nested `main` lookup).
+    EntryDirManifest,
+    /// An implicit `.mjs`/`.cjs`/`.mts`/`.cts` candidate (file or index).
+    EntryImplicitExtension,
+    /// Node's CommonJS lookup has another candidate (`.json`, `.node`, extension-less).
+    EntryNodeCompetitor,
+    /// A declaration beside a JavaScript winner (tsc takes the declaration).
+    EntryDeclarationCompetitor,
+    /// A bundler configuration on the importer's chain is not inspected.
+    BundlerConfigUninspected,
+    /// The entry file has no ESM export syntax (a named import of a CommonJS producer).
+    EntryNotEsm,
+    /// A resolution profile names nothing for the binding (owner-conservative choice:
+    /// refused, the profiles counted as `cell.<form>.<profile>`).
+    ProfileCell,
+}
+
+/// The entry form of a package route (slice 2a: the plain subpath of a package without
+/// `exports`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RouteForm {
+    Subpath,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -123,7 +177,22 @@ pub enum UnknownReason {
     ManifestAmbiguous,
     ManifestUnreadable,
     PkgDeclaredElsewhere,
-    PkgUndeclaredPnpm,
+    /// The importer's package does not declare the member (the undeclared link form is not
+    /// built; counted by manager as `undeclared_manager.<manager>`).
+    LinkUndeclaredUnproven,
+    /// A declaration other than `workspace:*`, `workspace:^` or `workspace:~`.
+    LinkFormUnmodelled,
+    /// The declaring `package.json` is neither a member nor the manifest's directory.
+    LinkDeclarerNotMember,
+    /// Declared only in `devDependencies` (a production install omits it).
+    LinkDevOnly,
+    /// Declared only in `peerDependencies` or `optionalDependencies`.
+    LinkMapUnmodelled,
+    /// The manager is not proven to be pnpm or yarn 2+.
+    LinkManagerUnproven,
+    /// The importer's config chain passes a base config from outside the repository
+    /// (uninspected: it may map the specifier), for an in-repo package name.
+    AliasExternalParent,
     InventoryIncomplete,
     Undeclared,
     DependencyNotRegistry,
@@ -135,12 +204,8 @@ pub enum UnknownReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LinkProof {
+    /// `workspace:*`, `workspace:^` or `workspace:~` in `dependencies`, under pnpm or yarn 2+.
     WorkspaceProtocol,
-    Star,
-    Path,
-    Version,
-    Hoisted,
-    SelfReference,
 }
 
 /// The specifier class of the design's census (`census/A-CLASSES.md`, first match of
@@ -166,6 +231,18 @@ pub struct RouteRecord {
     /// assumed to claim nothing (counted as `alias_external_parent`).
     #[serde(default)]
     pub external_parent: bool,
+    /// The entry form the route was decided by (slice 2a: `subpath`).
+    #[serde(default)]
+    pub form: Option<RouteForm>,
+    /// The file rule F named for the entry, also when a later check refused it.
+    #[serde(default)]
+    pub entry: Option<String>,
+    /// The profiles that name nothing for the binding (`profile_cell` refusals).
+    #[serde(default)]
+    pub cells: Vec<Profile>,
+    /// The manager certificate P read at the governing manifest.
+    #[serde(default)]
+    pub manager: Option<Manager>,
 }
 
 /// Answers routes over one snapshot and one indexed file set; memoizes config reads.
@@ -174,6 +251,8 @@ pub struct JsModuleRouter<'a> {
     indexed: &'a BTreeSet<String>,
     configs: configs::Configs<'a>,
     ambient: BTreeSet<String>,
+    bundler_dirs: BTreeSet<String>,
+    esm_entry: Option<&'a dyn Fn(&str) -> bool>,
 }
 
 /// The exact (pattern-free) names of `declare module '<name>'` in indexed TS files.
@@ -210,6 +289,8 @@ impl<'a> JsModuleRouter<'a> {
             indexed,
             configs: configs::Configs::new(&snapshot.configs, &snapshot.module_inventory),
             ambient: BTreeSet::new(),
+            bundler_dirs: entry::bundler_dirs(&snapshot.entries),
+            esm_entry: None,
         }
     }
 
@@ -219,25 +300,44 @@ impl<'a> JsModuleRouter<'a> {
         self
     }
 
+    /// Whether an indexed file carries ESM export syntax; a package entry without it is
+    /// refused (`entry_not_esm`). Without this test no entry is refused for its format.
+    pub fn with_esm_entry(mut self, esm: &'a dyn Fn(&str) -> bool) -> Self {
+        self.esm_entry = Some(esm);
+        self
+    }
+
     /// The route of `specifier` imported by `importer` (repository-relative path).
     pub fn js_module_route(&self, importer: &str, specifier: &str) -> JsModuleRoute {
         self.record(importer, specifier).route
     }
 
-    /// The route with its census class and link proof.
-    pub fn record(&self, importer: &str, spec: &str) -> RouteRecord {
-        let f = rule_f::RuleF {
+    fn rule_f(&self) -> rule_f::RuleF<'_> {
+        rule_f::RuleF {
             indexed: self.indexed,
             entries: &self.snapshot.entries,
             inv: &self.snapshot.module_inventory,
+        }
+    }
+
+    /// The route with its census class and link proof.
+    pub fn record(&self, importer: &str, spec: &str) -> RouteRecord {
+        let f = self.rule_f();
+        let mut record = RouteRecord {
+            route: JsModuleRoute::Unknown {
+                reason: UnknownReason::SpecifierOther,
+            },
+            class: SpecClass::Relative,
+            link: None,
+            external_parent: false,
+            form: None,
+            entry: None,
+            cells: Vec::new(),
+            manager: None,
         };
         if is_relative(spec) {
-            return RouteRecord {
-                route: f.relative(importer, spec),
-                class: SpecClass::Relative,
-                link: None,
-                external_parent: false,
-            };
+            record.route = f.relative(importer, spec);
+            return record;
         }
         let inv = &self.snapshot.module_inventory;
         let builtin = external::builtin(spec);
@@ -247,7 +347,7 @@ impl<'a> JsModuleRouter<'a> {
             .map(|(n, _)| (n, inv.package_named(n)));
         let claim = self.configs.claim(importer, spec, &|p| f.exists(p));
         let in_repo = matches!(named, Some((_, Ok(Some(_)) | Err(()))));
-        let class = if builtin {
+        record.class = if builtin {
             SpecClass::Builtin
         } else if claim.matched == configs::AliasMatch::Claimed {
             SpecClass::Alias
@@ -258,64 +358,109 @@ impl<'a> JsModuleRouter<'a> {
         } else {
             SpecClass::Other
         };
-        let (route, link) = self.decide(importer, spec, &f, claim.matched, builtin, named);
-        RouteRecord {
-            route,
-            class,
-            link,
-            external_parent: claim.external_parent,
-        }
+        record.external_parent = claim.external_parent;
+        self.decide(&mut record, importer, spec, &f, claim, builtin, named);
+        record
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn decide(
         &self,
+        record: &mut RouteRecord,
         importer: &str,
         spec: &str,
         f: &rule_f::RuleF<'_>,
-        claim: configs::AliasMatch,
+        claim: configs::Claim,
         builtin: bool,
         named: Option<(&str, Result<Option<&str>, ()>)>,
-    ) -> (JsModuleRoute, Option<LinkProof>) {
-        let unknown = |reason| (JsModuleRoute::Unknown { reason }, None);
-        let external = |kind| (JsModuleRoute::External { kind }, None);
+    ) {
         let inv = &self.snapshot.module_inventory;
-        if spec.starts_with('#') {
-            return unknown(UnknownReason::PackageImports);
-        }
-        // Competing claims come first: no package or external route stands beside them.
-        if claim != configs::AliasMatch::None {
-            return unknown(UnknownReason::AliasMayClaim);
-        }
-        if self.ambient.contains(spec) {
-            return unknown(UnknownReason::AmbientClaim);
-        }
-        if builtin && spec.starts_with("node:") {
-            return external(ExternalKind::Builtin);
-        }
-        let Some((name, identity)) = named else {
-            return unknown(UnknownReason::SpecifierOther);
-        };
-        match identity {
-            Err(()) | Ok(Some(_)) if builtin => unknown(UnknownReason::BuiltinCollision),
-            Err(()) => unknown(UnknownReason::PkgNameDuplicate),
-            Ok(_) if !inv.complete => unknown(UnknownReason::InventoryIncomplete),
-            Ok(Some(dir)) => match identity::certificate_p(inv, importer, name, dir) {
-                Ok(link) => (
-                    JsModuleRoute::InRepoPackage {
-                        dir: dir.to_owned(),
-                        reason: PackageReason::EntryUncertified,
-                    },
-                    Some(link),
-                ),
-                Err(reason) => unknown(reason),
-            },
-            Ok(None) if external::classic_candidate(importer, spec, &|p| f.present(p)) => {
-                unknown(UnknownReason::ClassicCandidate)
+        let unknown = |reason| JsModuleRoute::Unknown { reason };
+        let external = |kind| JsModuleRoute::External { kind };
+        record.route = (|| {
+            if spec.starts_with('#') {
+                return unknown(UnknownReason::PackageImports);
             }
-            Ok(None) if builtin => external(ExternalKind::Builtin),
-            Ok(None) => match external::certificate_n(inv, importer, name) {
-                Ok(kind) => external(kind),
-                Err(reason) => unknown(reason),
+            // Competing claims come first: no package or external route stands beside them.
+            if claim.matched != configs::AliasMatch::None {
+                return unknown(UnknownReason::AliasMayClaim);
+            }
+            if self.ambient.contains(spec) {
+                return unknown(UnknownReason::AmbientClaim);
+            }
+            if builtin && spec.starts_with("node:") {
+                return external(ExternalKind::Builtin);
+            }
+            let Some((name, identity)) = named else {
+                return unknown(UnknownReason::SpecifierOther);
+            };
+            let classic = || external::classic_candidate(importer, spec, &|p| f.present(p));
+            match identity {
+                Err(()) | Ok(Some(_)) if builtin => unknown(UnknownReason::BuiltinCollision),
+                Err(()) => unknown(UnknownReason::PkgNameDuplicate),
+                Ok(_) if !inv.complete => unknown(UnknownReason::InventoryIncomplete),
+                // Slice 2a: an installed base config may map an in-repo package name, and
+                // the Classic walk runs before P too (round-2 review).
+                Ok(Some(_)) if claim.external_parent => unknown(UnknownReason::AliasExternalParent),
+                Ok(_) if classic() => unknown(UnknownReason::ClassicCandidate),
+                Ok(Some(dir)) => {
+                    let (proof, manager) = identity::certificate_p(inv, importer, name, dir);
+                    record.manager = manager;
+                    match proof {
+                        Ok(link) => {
+                            record.link = Some(link);
+                            let sub = external::package_name(spec).map_or("", |(_, r)| r);
+                            self.package_entry(record, importer, dir, sub, f)
+                        }
+                        Err(reason) => unknown(reason),
+                    }
+                }
+                Ok(None) if builtin => external(ExternalKind::Builtin),
+                Ok(None) => match external::certificate_n(inv, importer, name) {
+                    Ok(kind) => external(kind),
+                    Err(reason) => unknown(reason),
+                },
+            }
+        })();
+    }
+
+    /// Certificate E for a package P proved (slice 2a: the plain subpath).
+    fn package_entry(
+        &self,
+        record: &mut RouteRecord,
+        importer: &str,
+        dir: &str,
+        sub: &str,
+        f: &rule_f::RuleF<'_>,
+    ) -> JsModuleRoute {
+        let inv = &self.snapshot.module_inventory;
+        let inputs = entry::Inputs {
+            f,
+            inv,
+            importer,
+            module_suffixes: self.configs.module_suffixes(importer),
+            bundler_config: entry::bundler_config(&self.bundler_dirs, inv, importer),
+            esm_entry: self.esm_entry,
+        };
+        let decided = entry::subpath(&inputs, dir, sub);
+        if !sub.is_empty() {
+            record.form = Some(RouteForm::Subpath);
+        }
+        record.entry.clone_from(&decided.file);
+        let package = |reason| JsModuleRoute::InRepoPackage {
+            dir: dir.to_owned(),
+            reason,
+        };
+        match decided.outcome {
+            Err(reason) => package(reason),
+            Ok(cells) if !cells.is_empty() => {
+                record.cells = cells;
+                package(PackageReason::ProfileCell)
+            }
+            Ok(_) => JsModuleRoute::File {
+                file: decided.file.expect("a certified entry names its file"),
+                proof: RouteProof::PackageSource,
+                package: Some(dir.to_owned()),
             },
         }
     }
@@ -329,6 +474,20 @@ impl crate::call_graph::CallGraph {
         self.js_module_routes
             .get(&(importer.to_owned(), specifier.to_owned()))
             .map(|r| &r.route)
+    }
+
+    /// The entry file of a package route (`File` with proof `PackageSource`, slice 2a): the
+    /// module step's fallback when the merged `paths` lane answers nothing for a
+    /// non-relative specifier.
+    pub fn js_package_entry(&self, caller: &str, module: &str) -> Option<&str> {
+        match self.js_module_route(caller, module)? {
+            JsModuleRoute::File {
+                file,
+                proof: RouteProof::PackageSource,
+                ..
+            } => Some(file),
+            _ => None,
+        }
     }
 
     /// Recompute the route table after `apply_js_paths` (JS-family importers only).
@@ -367,10 +526,30 @@ impl crate::call_graph::CallGraph {
         if keys.is_empty() {
             return;
         }
+        let esm = |f: &str| {
+            files.get(f).is_some_and(|parsed| {
+                let root = parsed.tree.root_node();
+                let mut cursor = root.walk();
+                let found = root
+                    .children(&mut cursor)
+                    .any(|c| c.kind() == "export_statement");
+                found
+            })
+        };
         let router = JsModuleRouter::new(&inputs.js_paths_snapshot, &self.indexed_files)
-            .with_ambient(ambient_names(files));
+            .with_ambient(ambient_names(files))
+            .with_esm_entry(&esm);
+        let tracing = trace::enabled();
         for (file, spec) in keys {
             let record = router.record(&file, &spec);
+            if tracing {
+                trace::emit(
+                    &inputs.js_paths_snapshot.module_inventory,
+                    &file,
+                    &spec,
+                    &record,
+                );
+            }
             self.js_module_routes.insert((file, spec), record);
         }
     }

@@ -1,13 +1,20 @@
 //! Certificate P (package identity): "this specifier names the in-repo workspace package at
 //! directory D". Unique name in a complete inventory, D matched by the workspace manifest
 //! that governs the importer, and a link proof from the importer's declaration.
-use super::external::declared;
+//!
+//! Slice 2a (owner-conservative): the declarer is the importer's nearest `package.json`
+//! with a name or a dependency map, and must be a member of the governing manifest or its
+//! own directory (`link_declarer_not_member`). A root `resolutions`/`overrides` key or a
+//! `pnpm-workspace.yaml` `overrides:` line containing the name refuses
+//! (`pkg_declared_elsewhere`). Every declaration of the name must be `workspace:*`,
+//! `workspace:^` or `workspace:~` (`link_form_unmodelled`), one must be in `dependencies`
+//! (`link_dev_only`, `link_map_unmodelled`: a production install omits the others), and the
+//! manager must be pnpm or yarn 2+ (`link_manager_unproven`: npm and yarn 1 cannot install
+//! the protocol). An undeclared import is never a link (`link_undeclared_unproven`, counted
+//! by manager).
+use super::manager::Manager;
 use super::manifest::{glob_matches, Manifest, ManifestError, RouteInventory};
 use super::{LinkProof, UnknownReason};
-
-fn inside(file: &str, dir: &str) -> bool {
-    dir.is_empty() || file.starts_with(&format!("{dir}/"))
-}
 
 /// Whether the manifest's globs match package directory `d` (`Err` for glob syntax the
 /// reader does not model). The manifest's own directory is never a member.
@@ -70,87 +77,110 @@ fn nearest_package(inv: &RouteInventory, importer: &str) -> Option<String> {
     }
 }
 
-fn links(
-    decl: &str,
-    declaring_dir: &str,
-    pkg_dir: &str,
-    version: Option<&str>,
-) -> Option<LinkProof> {
-    use super::super::paths_syntax::norm;
-    let decl = decl.trim();
-    if decl.starts_with("workspace:") {
-        return Some(LinkProof::WorkspaceProtocol);
-    }
-    if decl == "*" {
-        return Some(LinkProof::Star);
-    }
-    for prefix in ["link:", "file:", "portal:"] {
-        if let Some(path) = decl.strip_prefix(prefix) {
-            return (norm(declaring_dir, path).as_deref() == Some(pkg_dir))
-                .then_some(LinkProof::Path);
-        }
-    }
-    let v = version?;
-    let bare = decl
-        .strip_prefix('^')
-        .or_else(|| decl.strip_prefix('~'))
-        .unwrap_or(decl);
-    (!v.is_empty() && bare == v).then_some(LinkProof::Version)
+/// The dependency maps a declaration can sit in; only `dependencies` is materialized by
+/// every install profile (a production install omits `devDependencies`).
+const MAPS: [&str; 4] = [
+    "dependencies",
+    "devDependencies",
+    "peerDependencies",
+    "optionalDependencies",
+];
+
+/// The link forms slice 2a admits: `workspace:*`, `workspace:^`, `workspace:~`.
+fn workspace_link(decl: &serde_json::Value) -> bool {
+    matches!(
+        decl.as_str().map(str::trim),
+        Some("workspace:*" | "workspace:^" | "workspace:~")
+    )
 }
 
-/// Certificate P for package `name`, imported by `importer`.
+/// A root `resolutions`/`overrides`/`pnpm.overrides` key, or a line of the `overrides:`
+/// block of `pnpm-workspace.yaml`, that contains the name (substring test: may over-refuse).
+fn declared_elsewhere(inv: &RouteInventory, root: &str, name: &str) -> bool {
+    let keys = |v: Option<&serde_json::Value>| {
+        v.and_then(|v| v.as_object())
+            .is_some_and(|o| o.keys().any(|k| k.contains(name)))
+    };
+    let pkg = inv.pkg(root);
+    if pkg.is_some_and(|p| {
+        keys(p.get("resolutions"))
+            || keys(p.get("overrides"))
+            || keys(p.get("pnpm").and_then(|v| v.get("overrides")))
+    }) {
+        return true;
+    }
+    let Some(Some(yaml)) = inv.pnpm.get(root) else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(yaml);
+    let mut inside = false;
+    for line in text.lines() {
+        if !line.starts_with([' ', '\t']) && !line.trim().is_empty() {
+            inside = line.trim_end().starts_with("overrides:");
+            if inside && line.contains(name) {
+                return true;
+            }
+        } else if inside && line.contains(name) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Certificate P for package `name`, imported by `importer`, with the manager it read.
 pub(super) fn certificate_p(
     inv: &RouteInventory,
     importer: &str,
     name: &str,
     pkg_dir: &str,
-) -> Result<LinkProof, UnknownReason> {
-    let manifest = inv.manifest_for(importer).map_err(|e| match e {
-        ManifestError::None => UnknownReason::PkgNoManifest,
-        ManifestError::Ambiguous => UnknownReason::ManifestAmbiguous,
-        ManifestError::Unreadable => UnknownReason::ManifestUnreadable,
-    })?;
-    if !member(&manifest, pkg_dir)? {
-        return Err(UnknownReason::PkgNotMember);
-    }
-    let pkg = inv.pkg(pkg_dir);
-    let has_exports = pkg.as_ref().is_some_and(|p| p.get("exports").is_some());
-    if inside(importer, pkg_dir) && has_exports {
-        return Ok(LinkProof::SelfReference);
-    }
-    let version = pkg
-        .as_ref()
-        .and_then(|p| p.get("version")?.as_str().map(str::to_owned));
-    let Some(near) = nearest_package(inv, importer) else {
-        return if manifest.pnpm {
-            Err(UnknownReason::PkgUndeclaredPnpm)
-        } else {
-            Ok(LinkProof::Hoisted)
-        };
-    };
-    let near_pkg = inv.pkg(&near);
-    let decls: Vec<String> = near_pkg
-        .as_ref()
-        .map(|p| {
-            declared(p, name)
-                .into_iter()
-                .map(|v| v.as_str().unwrap_or("\u{0}").to_owned())
-                .collect()
-        })
-        .unwrap_or_default();
-    if decls.is_empty() {
-        return if manifest.pnpm {
-            Err(UnknownReason::PkgUndeclaredPnpm)
-        } else {
-            Ok(LinkProof::Hoisted)
-        };
-    }
-    let mut proof = None;
-    for d in &decls {
-        match links(d, &near, pkg_dir, version.as_deref()) {
-            Some(p) => proof = proof.or(Some(p)),
-            None => return Err(UnknownReason::PkgDeclaredElsewhere),
+) -> (Result<LinkProof, UnknownReason>, Option<Manager>) {
+    let manifest = match inv.manifest_for(importer) {
+        Ok(m) => m,
+        Err(e) => {
+            let reason = match e {
+                ManifestError::None => UnknownReason::PkgNoManifest,
+                ManifestError::Ambiguous => UnknownReason::ManifestAmbiguous,
+                ManifestError::Unreadable => UnknownReason::ManifestUnreadable,
+            };
+            return (Err(reason), None);
         }
-    }
-    Ok(proof.expect("non-empty declarations"))
+    };
+    let manager = super::manager::identify(inv, &manifest.dir);
+    let proof = (|| {
+        if !member(&manifest, pkg_dir)? {
+            return Err(UnknownReason::PkgNotMember);
+        }
+        let Some(near) = nearest_package(inv, importer) else {
+            return Err(UnknownReason::LinkUndeclaredUnproven);
+        };
+        if near != manifest.dir && !member(&manifest, &near)? {
+            return Err(UnknownReason::LinkDeclarerNotMember);
+        }
+        if declared_elsewhere(inv, &manifest.dir, name) {
+            return Err(UnknownReason::PkgDeclaredElsewhere);
+        }
+        let near_pkg = inv.pkg(&near);
+        let decls: Vec<(&str, &serde_json::Value)> = MAPS
+            .iter()
+            .filter_map(|m| Some((*m, near_pkg?.get(*m)?.get(name)?)))
+            .collect();
+        if decls.is_empty() {
+            return Err(UnknownReason::LinkUndeclaredUnproven);
+        }
+        if !decls.iter().all(|(_, d)| workspace_link(d)) {
+            return Err(UnknownReason::LinkFormUnmodelled);
+        }
+        if !decls.iter().any(|(m, _)| *m == "dependencies") {
+            return Err(if decls.iter().any(|(m, _)| *m == "devDependencies") {
+                UnknownReason::LinkDevOnly
+            } else {
+                UnknownReason::LinkMapUnmodelled
+            });
+        }
+        if !manager.links_workspace_protocol() {
+            return Err(UnknownReason::LinkManagerUnproven);
+        }
+        Ok(LinkProof::WorkspaceProtocol)
+    })();
+    (proof, Some(manager))
 }

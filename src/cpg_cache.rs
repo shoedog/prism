@@ -367,7 +367,8 @@ mod stream;
 /// - #818 v204: a proven builtin C++ conditional assignment target no longer defines its condition (#818 S7).
 /// - v205: merge of main (v190..v204) and the #818 X-READ branch (v190..v204); both change cached DataFlow, so neither side's v204 cache is valid.
 /// - #352 v206: the JS/TS module route inventory (`js_paths_module_routes`) joins the snapshot topology and `js_module_routes` counters join the cached call-stats (js-modules slice 0).
-const CACHE_VERSION: u32 = 206;
+/// - #352 v207: package subpath routes (`File { package_source }`) add import-member edges, route records gain form/entry/cells/manager, and the manager files and route occupancy join the topology (js-modules slice 2a).
+const CACHE_VERSION: u32 = 207;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -900,7 +901,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 205);
+        assert_eq!(super::CACHE_VERSION, 207);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

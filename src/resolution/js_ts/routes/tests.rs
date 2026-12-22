@@ -32,15 +32,17 @@ fn file(f: &str) -> JsModuleRoute {
     JsModuleRoute::File {
         file: f.into(),
         proof: RouteProof::Relative,
+        package: None,
     }
 }
 fn unknown(reason: UnknownReason) -> JsModuleRoute {
     JsModuleRoute::Unknown { reason }
 }
+/// Certificate P holds; the member has `exports`, which slice 2a does not model.
 fn package(dir: &str) -> JsModuleRoute {
     JsModuleRoute::InRepoPackage {
         dir: dir.into(),
-        reason: PackageReason::EntryUncertified,
+        reason: PackageReason::EntryExportsUnmodelled,
     }
 }
 fn external(kind: ExternalKind) -> JsModuleRoute {
@@ -61,7 +63,7 @@ const UI_PKG: (&str, &str) = (
 );
 const ROOT_WS: (&str, &str) = (
     "package.json",
-    r#"{"name":"root","private":true,"workspaces":["packages/*","apps/*"]}"#,
+    r#"{"name":"root","private":true,"packageManager":"pnpm@9.15.0","workspaces":["packages/*","apps/*"]}"#,
 );
 const WEB_DECLARES: (&str, &str) = (
     "apps/web/package.json",
@@ -118,9 +120,10 @@ fn w15_non_member_package_is_refused() {
     );
 }
 
-// W16: the importer does not declare the member; npm/yarn hoist every member.
+// W16: the importer does not declare the member; slice 2a does not build the undeclared
+// link form (owner-conservative choice).
 #[test]
-fn w16_undeclared_member_under_npm_hoisting_is_in_repo_package() {
+fn w16_undeclared_member_is_refused() {
     let files = [
         ("apps/web/package.json", r#"{"name":"web"}"#),
         MAIN,
@@ -128,12 +131,15 @@ fn w16_undeclared_member_under_npm_hoisting_is_in_repo_package() {
         UI_PKG,
         UI_SRC,
     ];
-    assert_eq!(route(&files, MAIN.0, "@acme/ui"), package("packages/ui"));
+    assert_eq!(
+        route(&files, MAIN.0, "@acme/ui"),
+        unknown(UnknownReason::LinkUndeclaredUnproven)
+    );
 }
 
 // W16b: the importer pins a range the member's version does not satisfy.
 #[test]
-fn w16b_declared_elsewhere_is_refused() {
+fn w16b_a_range_is_no_link_in_slice_2a() {
     let files = [
         (
             "apps/web/package.json",
@@ -149,7 +155,7 @@ fn w16b_declared_elsewhere_is_refused() {
     ];
     assert_eq!(
         route(&files, MAIN.0, "@acme/ui"),
-        unknown(UnknownReason::PkgDeclaredElsewhere)
+        unknown(UnknownReason::LinkFormUnmodelled)
     );
 }
 
@@ -202,12 +208,12 @@ fn pnpm_undeclared_member_is_refused() {
     ];
     assert_eq!(
         route(&files, MAIN.0, "@acme/ui"),
-        unknown(UnknownReason::PkgUndeclaredPnpm)
+        unknown(UnknownReason::LinkUndeclaredUnproven)
     );
 }
 
 #[test]
-fn member_version_and_self_reference_link() {
+fn member_version_and_self_reference_are_no_links_in_slice_2a() {
     let files = [
         (
             "apps/web/package.json",
@@ -227,10 +233,13 @@ fn member_version_and_self_reference_link() {
         PNPM_WS,
     ];
     let d = tree(&files);
-    assert_eq!(route_in(&d, MAIN.0, "@acme/ui"), package("packages/ui"));
+    assert_eq!(
+        route_in(&d, MAIN.0, "@acme/ui"),
+        unknown(UnknownReason::LinkFormUnmodelled)
+    );
     assert_eq!(
         route_in(&d, "packages/ui/src/self.ts", "@acme/ui/sub"),
-        package("packages/ui")
+        unknown(UnknownReason::LinkUndeclaredUnproven)
     );
 }
 
@@ -555,16 +564,15 @@ fn call_stats_counts_routes_per_import_binding() {
     let r = &s["js_module_routes"];
     assert_eq!(r["bindings"], 5, "{r:#}");
     assert_eq!(r["type_only_bindings"], 1, "{r:#}");
-    assert_eq!(r["class"]["in_repo_package"], 2, "{r:#}");
     assert_eq!(r["class"]["file"], 1, "{r:#}");
     assert_eq!(r["class"]["external"], 2, "{r:#}");
-    assert_eq!(r["class"]["unknown"], 1, "{r:#}");
+    assert_eq!(r["class"]["unknown"], 3, "{r:#}");
     assert_eq!(r["proof"]["relative"], 1, "{r:#}");
     assert_eq!(r["external"]["builtin"], 1, "{r:#}");
     assert_eq!(r["external"]["dependency"], 1, "{r:#}");
     assert_eq!(r["unknown"]["undeclared"], 1, "{r:#}");
-    assert_eq!(r["in_repo_package"]["entry_uncertified"], 2, "{r:#}");
-    assert_eq!(r["link"]["hoisted"], 2, "{r:#}");
+    assert_eq!(r["unknown"]["link_undeclared_unproven"], 2, "{r:#}");
+    assert_eq!(r["undeclared_manager"]["pnpm"], 2, "{r:#}");
     assert_eq!(r["spec_class"]["workspace"], 2, "{r:#}");
     assert_eq!(r["spec_class"]["builtin"], 1, "{r:#}");
     assert_eq!(r["spec_class"]["relative"], 1, "{r:#}");
@@ -673,14 +681,17 @@ fn a_negated_workspace_glob_excludes_a_member() {
 }
 
 #[test]
-fn a_path_link_must_name_the_member_directory() {
+fn path_links_are_not_modelled_in_slice_2a() {
     let base = [MAIN, ROOT_WS, UI_PKG, UI_SRC];
     let mut good = base.to_vec();
     good.push((
         "apps/web/package.json",
         r#"{"name":"web","dependencies":{"@acme/ui":"file:../../packages/ui"}}"#,
     ));
-    assert_eq!(route(&good, MAIN.0, "@acme/ui"), package("packages/ui"));
+    assert_eq!(
+        route(&good, MAIN.0, "@acme/ui"),
+        unknown(UnknownReason::LinkFormUnmodelled)
+    );
     let mut bad = base.to_vec();
     bad.push((
         "apps/web/package.json",
@@ -688,7 +699,7 @@ fn a_path_link_must_name_the_member_directory() {
     ));
     assert_eq!(
         route(&bad, MAIN.0, "@acme/ui"),
-        unknown(UnknownReason::PkgDeclaredElsewhere)
+        unknown(UnknownReason::LinkFormUnmodelled)
     );
 }
 
@@ -920,16 +931,19 @@ fn p_a_possible_alias_claim_refuses_the_package_route() {
     assert_eq!(route(&w01(&[]), W01_MAIN.0, "ui"), package("packages/ui"));
 }
 
-// P-alias-external-parent: a base config outside the repository is assumed to claim
-// nothing; the binding is counted under `alias_external_parent`.
+// P-alias-external-parent: a base config outside the repository is not inspected; for an
+// in-repo package name it refuses (round-2 review), and it is counted.
 #[test]
-fn p_an_external_parent_config_is_counted_not_refused() {
+fn p_an_external_parent_config_refuses_an_in_repo_package() {
     let files = w01(&[(
         "apps/web/tsconfig.json",
         r#"{"extends":"@tsconfig/node20/tsconfig.json"}"#,
     )]);
     let d = tree(&files);
-    assert_eq!(route_in(&d, W01_MAIN.0, "ui"), package("packages/ui"));
+    assert_eq!(
+        route_in(&d, W01_MAIN.0, "ui"),
+        unknown(UnknownReason::AliasExternalParent)
+    );
     let r = &stats(&d)["js_module_routes"];
     assert_eq!(r["alias_external_parent"], 1, "{r:#}");
 }

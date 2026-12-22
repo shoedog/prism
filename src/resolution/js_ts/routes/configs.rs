@@ -30,6 +30,8 @@ struct Effective {
     unreadable: bool,
     /// The chain passes a base config from outside the repository.
     external_parent: bool,
+    /// `moduleSuffixes` other than `[""]` is set on the chain (slice 2a refuses).
+    module_suffixes: bool,
 }
 
 /// The claim test's answer, with whether the chain passed an external base config.
@@ -116,6 +118,7 @@ impl<'a> Configs<'a> {
                 let parent = self.effective(&t, leaf_dir, depth + 1);
                 e.unreadable |= parent.unreadable;
                 e.external_parent |= parent.external_parent;
+                e.module_suffixes |= parent.module_suffixes;
                 if parent.base_url.is_some() {
                     e.base_url.clone_from(&parent.base_url);
                 }
@@ -129,6 +132,9 @@ impl<'a> Configs<'a> {
 
         let config_dir = dir(path);
         if let Some(opts) = value.get("compilerOptions").and_then(|v| v.as_object()) {
+            if let Some(m) = opts.get("moduleSuffixes") {
+                e.module_suffixes = m != &serde_json::json!([""]);
+            }
             if let Some(b) = opts.get("baseUrl").and_then(|v| v.as_str()) {
                 match substitute(b, config_dir, leaf_dir) {
                     Some(b) => e.base_url = Some(b),
@@ -170,6 +176,27 @@ impl<'a> Configs<'a> {
         Claim {
             matched,
             external_parent,
+        }
+    }
+
+    /// Whether a config in an ancestor directory of `importer` sets `moduleSuffixes` (with
+    /// its `extends` chain) to anything but `[""]`.
+    pub(super) fn module_suffixes(&self, importer: &str) -> bool {
+        let mut d = dir(importer);
+        loop {
+            if self
+                .by_dir
+                .get(d)
+                .into_iter()
+                .flatten()
+                .any(|path| self.effective(path, d, 0).module_suffixes)
+            {
+                return true;
+            }
+            if d.is_empty() {
+                return false;
+            }
+            d = dir(d);
         }
     }
 

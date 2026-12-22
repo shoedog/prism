@@ -199,9 +199,19 @@ pub(super) fn classic_candidate(
     let mut d = dir(importer);
     loop {
         if let Some(base) = norm(d, spec) {
+            // Classic appends its extensions and, for a spelled emitted extension, also
+            // substitutes the source ones (`x.js` -> `x.ts`, `x.tsx`, `x.d.ts`: round-2 review).
+            let stem = [".js", ".jsx", ".mjs", ".cjs"]
+                .iter()
+                .find_map(|e| base.strip_suffix(e));
             if [".ts", ".tsx", ".d.ts", ".js", ".jsx"]
                 .iter()
                 .any(|e| present(&format!("{base}{e}")))
+                || stem.is_some_and(|s| {
+                    [".ts", ".tsx", ".d.ts", ".mts", ".d.mts", ".cts", ".d.cts"]
+                        .iter()
+                        .any(|e| present(&format!("{s}{e}")))
+                })
             {
                 return true;
             }

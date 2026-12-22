@@ -222,6 +222,10 @@ impl JsPathsSnapshot {
     pub(crate) fn topology(&self) -> BTreeMap<String, String> {
         let mut out: BTreeMap<String, String> =
             self.module_inventory.topology().into_iter().collect();
+        out.extend(super::routes::occupancy::topology(
+            &self.module_inventory,
+            &self.entries,
+        ));
         if self.configs.is_empty() {
             return out;
         }

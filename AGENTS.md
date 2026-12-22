@@ -7,32 +7,73 @@ Explicit entries require one evidenced FastAPI application and exclude Flask row
 
 ## JS/TS module routes
 
-JS/TS module routes (js-modules slice 0, #352, `src/resolution/js_ts/routes.rs` and `routes/`) compute,
-for every import specifier of a JS/TS/TSX file, one route: `File { file, proof }` (slice 0 proves only the
-relative form, `proof: relative`, by rule F: exactly one candidate among the path with a source extension,
-its emitted-name substitution and the path plus each source extension, unindexed files on disk competing;
-a file beats the directory index only in the same file family and with no `package.json` in the directory,
-else `route_ambiguous`; a lone declaration file is `declaration_only`), `InRepoPackage { dir, reason }`
-(certificate P: a unique in-repo `package.json` of that name in a complete inventory, matched by the nearest
-workspace manifest, `workspaces` or `pnpm-workspace.yaml`, and linked by the importer's declaration, npm/yarn
-hoisting or self-reference; `reason: entry_uncertified` until certificate E), `External { builtin |
-dependency }` (certificate N) or `Unknown { reason }`, which is unproven, never external. Competing claims
-come first: a `tsconfig*.json`/`jsconfig.json` on the importer's chain that claims the specifier (a `paths`
-key, `baseUrl` reaching a file) or cannot be read in full gives `alias_may_claim` (independent of the merged
+JS/TS module routes (js-modules, #352, `src/resolution/js_ts/routes.rs` and `routes/`) compute,
+for every import specifier of a JS/TS/TSX file, one route: `File { file, proof, package }` (`proof:
+relative` by rule F: exactly one candidate among the path with a source extension, its emitted-name
+substitution and the path plus each source extension, unindexed files on disk competing; a file beats the
+directory index only in the same file family and with no `package.json` in the directory, else
+`route_ambiguous`; a lone declaration file is `declaration_only`; `proof: package_source` with `package` the
+member directory for a package entry, below), `InRepoPackage { dir, reason }` (certificate P held, no
+entry certified: `reason` names why), `External { builtin | dependency }` (certificate N) or
+`Unknown { reason }`, which is unproven, never external. Competing claims come first: a
+`tsconfig*.json`/`jsconfig.json` on the importer's chain that claims the specifier (a `paths` key,
+`baseUrl` reaching a file) or cannot be read in full gives `alias_may_claim` (independent of the merged
 `paths` lane, whose `None` is not absence), an exact `declare module '<specifier>'` in an indexed file
-`ambient_claim`; a base config outside the repository is assumed to claim nothing and counted
-(`alias_external_parent`). N also refuses `builtin_collision` (a bare builtin an in-repo package carries) and
-`classic_candidate` (TypeScript's Classic walk finds `<dir>/<specifier>.ts` above the importer). No
-resolution decision reads the table: the call-graph build stores it after `apply_js_paths` as
-`CallGraph::js_module_routes` (lookup `CallGraph::js_module_route(importer, specifier)`; a live router is
-`JsModuleRouter::new(&snapshot, &indexed).with_ambient(..).js_module_route(importer, specifier)`), and
-`nav call-stats` counts it per import binding under `js_module_routes` (class, proof, external kind, refusal
-reason, link proof, the census specifier class), a key present only when the graph holds a JS-family import
-binding. The inventory (every `package.json` and `pnpm-workspace.yaml` outside `node_modules` and `.git`,
-directories the indexing walk skips included, plus configs extended under other file names) joins the
-snapshot topology as `js_paths_module_routes`, only for a repository with JS-family sources and at least one
+`ambient_claim`; a base config outside the repository is counted (`alias_external_parent`) and, for an
+in-repo package name, refuses (`Unknown { alias_external_parent }`: an installed parent can map the name).
+N also refuses `builtin_collision`; `classic_candidate` (TypeScript's Classic walk finds
+`<dir>/<specifier>` plus `.ts`/`.tsx`/`.d.ts`/`.js`/`.jsx`, or a spelled `.js`/`.jsx`/`.mjs`/`.cjs`
+substituted by a TypeScript extension, above the importer) refuses in-repo package names too, before P.
+Certificate P (slice 2a, owner-conservative): a unique in-repo `package.json` of that name in a complete
+inventory, matched by the nearest workspace manifest (`workspaces` or `pnpm-workspace.yaml`); the declarer
+(the importer's nearest `package.json` with a name or a dependency map) is a member or the manifest's own
+directory (`link_declarer_not_member`); no root `resolutions`/`overrides`/`pnpm.overrides` key or
+`pnpm-workspace.yaml` `overrides:` line contains the name (`pkg_declared_elsewhere`); every declaration is
+`workspace:*`, `workspace:^` or `workspace:~` (`link_form_unmodelled`: ranges, `*`, `workspace:<path>`,
+`workspace:<other>@..`, `link:`/`file:`/`portal:`, `npm:`), one of them in `dependencies` (`link_dev_only`,
+`link_map_unmodelled`: a production install omits the other maps), and the manager read at the manifest
+directory (`routes/manager.rs`: `packageManager`, else exactly one of `package-lock.json`, a v1 `yarn.lock`
+without `.yarnrc.yml`, a `__metadata:` `yarn.lock` beside `.yarnrc.yml` with its `nodeLinker`,
+`pnpm-lock.yaml`/`pnpm-workspace.yaml`) is pnpm or yarn 2+ (`link_manager_unproven`). An undeclared import is
+never a link (`link_undeclared_unproven`, counted per manager as `undeclared_manager.<manager>`); self-reference,
+ranges and path links are not built. Certificate E, slice 2a (`routes/entry.rs`): for `N/sub` of a member
+without `exports` (`entry_exports_unmodelled`; the bare `N` is `entry_root_unmodelled`), no `typesVersions`
+(`entry_types_versions`), no object `browser` (`entry_browser_map`), `sub` without empty, `.`, `..` or
+`node_modules` segments, trailing `/`, `%`, `?`, `#` or `\` (`entry_subpath_invalid`), no `moduleSuffixes`
+on the importer's chain (`entry_module_suffixes`), no implicit `.mjs`/`.cjs`/`.mts`/`.cts` candidate
+(`entry_implicit_extension`), rule F naming one file (`entry_ambiguous`, `entry_no_file`,
+`entry_declaration_only`, `entry_dir_manifest`), no Node CommonJS competitor (`D/sub.json`, `.node`, an
+extension-less `D/sub`, `D/sub/index.json`, `.node`: `entry_node_competitor`), no declaration beside a
+JavaScript winner (`entry_declaration_competitor`), no bundler configuration on the importer's chain
+(webpack, vite, next, rollup, jest, babel, ... or a `package.json` `alias`/`jest`/`babel` key:
+`bundler_config_uninspected`), ESM export syntax in the entry file (`entry_not_esm`), and every resolution
+profile naming the file: a binding Node `import` (`node_esm`: only a spelled `.js`/`.mjs`/`.cjs` file),
+Node `require` (`node_cjs`: a spelled file, `sub.js` or `sub/index.js`) or tsc `node16` in an ES-format
+importer (`ts_node16`: no extension or index search) resolves to nothing is refused (`profile_cell`) and its
+profiles are counted (`cell.subpath.<profile>`, `cell_only.subpath`: what recording the cells would admit).
+The call-graph build stores the table after `apply_js_paths` as `CallGraph::js_module_routes` (lookup
+`CallGraph::js_module_route(importer, specifier)`; a live router is
+`JsModuleRouter::new(&snapshot, &indexed).with_ambient(..).with_esm_entry(..).js_module_route(..)`).
+Resolution reads it in one place: `js_ts_import_member_candidates` falls back to
+`CallGraph::js_package_entry(caller, module)` (a `File { package_source }` route) when the merged `paths` lane
+answers nothing for a non-relative specifier, reads the relative export table, keeps every guard (ESM named or
+default import proved at the site, `via_unresolved_star`, `WrappedExportNonJsx`, a source-backed span, one
+target) and binds only a name the entry file declares itself (a forwarded name gets no edge: the legacy
+relative hop can name another file than tsc). The other callers of `resolve_js_ts_member_module` (CommonJS,
+anonymous callers, aliases, navigation, argument following) are not wired. `nav call-stats` counts the table
+per import binding under `js_module_routes` (class, proof, external kind, refusal reason, link proof and
+`link_manager`, the census specifier class, `file_package.<form>`, `cell`, `cell_only`,
+`export_step.<form>.{found, missing, via_unresolved_star, forward, wrapped_non_jsx}`, `route_conflict`,
+`undeclared_manager`), a key present only when the graph holds a JS-family import binding.
+`PRISM_JS_ROUTE_TRACE=1` prints one `js-route-trace\t<json>` stderr line per package-entry row whose file rule F
+named (stdout unchanged; a full cache hit prints none). The inventory (every `package.json` and
+`pnpm-workspace.yaml` outside `node_modules` and `.git`, directories the indexing walk skips included, configs
+extended under other file names, and `.yarnrc.yml` plus the first 512 bytes of `yarn.lock`, `pnpm-lock.yaml`,
+`package-lock.json`) joins the snapshot topology as `js_paths_module_routes` (tag `js-module-routes-v2`), and
+the occupancy of bundler configurations and of `*.json`, `*.node` and extension-less files inside workspace
+packages as `js_paths_module_routes_occupancy`, only for a repository with JS-family sources and at least one
 such input. Consumers: track js-calls (the non-relative module step, `iq_external_specifier` drops only on
-`External`) and lane 9 argument following.
+`External`; R-pkg reads `package`) and lane 9 argument following.
 
 ## Taint walk
 
@@ -113,4 +154,4 @@ Size is measured in weighted lines: code 1, comment-only 0.5, blank 0, via
 
 ## C++ conditional targets
 
-X-READ S7 removes exact identifier reads from the condition of a proven builtin C++ block statement `(c ? x : y) = rhs;`. Both branches and all identifier leaves must resolve to supported local scalar or pointer declarations. Conditions allow grouping, scalar literals, selected unary and binary operators, assignments and `++`. Branch writes, nested assignment destinations and update operands stay. A three-way comparison (`<=>`) anywhere in the condition, a call, an omitted arm, an uncertain binder or enclosing function header, a repeated identifier spelling anywhere in the assignment, a protected enclosing target or reference value (including later field defaults), or unsupported evaluation preserves the contributions. Decision 41 checks the token prefix from byte zero. A known in-repo macro heading an enclosing group directly or through adjacent invocations, a possible generated unmatched opener, uncertain geometry or an exhausted budget blocks removal. With `PRISM_XREAD_PHASE_TRACE=1`, `#1081` reports the range and refusal reason once per owner request with a condition span. A distant poisoned or unbalanced spelling outside the chain with no known unmatched opener only raises `#1081-exposure` on a successful removal. Any corpus movement stops admission. Decision 41 accepts that a distant opaque expansion outside the gated corpora may escape. W01 changes the return-flow skip reason to `non_simple_lhs` and W02 removes the pointer's alias twin. The CPG cache version is 206.
+X-READ S7 removes exact identifier reads from the condition of a proven builtin C++ block statement `(c ? x : y) = rhs;`. Both branches and all identifier leaves must resolve to supported local scalar or pointer declarations. Conditions allow grouping, scalar literals, selected unary and binary operators, assignments and `++`. Branch writes, nested assignment destinations and update operands stay. A three-way comparison (`<=>`) anywhere in the condition, a call, an omitted arm, an uncertain binder or enclosing function header, a repeated identifier spelling anywhere in the assignment, a protected enclosing target or reference value (including later field defaults), or unsupported evaluation preserves the contributions. Decision 41 checks the token prefix from byte zero. A known in-repo macro heading an enclosing group directly or through adjacent invocations, a possible generated unmatched opener, uncertain geometry or an exhausted budget blocks removal. With `PRISM_XREAD_PHASE_TRACE=1`, `#1081` reports the range and refusal reason once per owner request with a condition span. A distant poisoned or unbalanced spelling outside the chain with no known unmatched opener only raises `#1081-exposure` on a successful removal. Any corpus movement stops admission. Decision 41 accepts that a distant opaque expansion outside the gated corpora may escape. W01 changes the return-flow skip reason to `non_simple_lhs` and W02 removes the pointer's alias twin. The CPG cache version is 207.

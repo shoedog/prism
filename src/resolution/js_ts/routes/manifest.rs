@@ -22,6 +22,9 @@ pub(crate) struct RouteInventory {
     pub(crate) pnpm: BTreeMap<String, Option<Vec<u8>>>,
     /// Extended configuration files whose names the paths snapshot does not capture.
     pub(crate) extends: BTreeMap<String, Option<Vec<u8>>>,
+    /// Manager evidence by path (`.yarnrc.yml` bytes; lock files to their first
+    /// [`super::manager::LOCK_HEAD`] bytes); `None` when present but unread (slice 2a).
+    pub(crate) manager_files: BTreeMap<String, Option<Vec<u8>>>,
     /// False when any input could not be read or a budget was exhausted. Default false:
     /// an inventory lost to a serde round trip certifies nothing.
     pub(crate) complete: bool,
@@ -45,6 +48,26 @@ fn read_capped(path: &Path) -> Option<Vec<u8>> {
         return None;
     }
     std::fs::read(path).ok()
+}
+
+fn read_head(path: &Path) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let mut buf = vec![0; super::manager::LOCK_HEAD];
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut n = 0;
+    while n < buf.len() {
+        match f.read(&mut buf[n..]) {
+            Ok(0) => break,
+            Ok(k) => n += k,
+            Err(_) => return None,
+        }
+    }
+    buf.truncate(n);
+    Some(buf)
 }
 
 fn join(dir: &str, name: &str) -> String {
@@ -77,6 +100,19 @@ impl RouteInventory {
             self.js_present = true;
         }
         let readable = !blocked && ft.is_file();
+        if super::manager::MANAGER_FILES.contains(&name) && !ft.is_dir() {
+            // Hidden names (`.yarnrc.yml`) are blocked for indexing, not for this read; a
+            // symlink is not followed and stays unread.
+            let bytes = if !ft.is_file() {
+                None
+            } else if name == ".yarnrc.yml" {
+                read_capped(path)
+            } else {
+                read_head(path)
+            };
+            self.manager_files.insert(rel.to_owned(), bytes);
+            return None;
+        }
         match name {
             "package.json" => {
                 let bytes = readable.then(|| read_capped(path)).flatten();
@@ -234,7 +270,10 @@ impl RouteInventory {
     /// manifest or extended configuration, so other repositories keep their topology.
     pub(crate) fn topology(&self) -> Option<(String, String)> {
         if !self.js_present
-            || (self.packages.is_empty() && self.pnpm.is_empty() && self.extends.is_empty())
+            || (self.packages.is_empty()
+                && self.pnpm.is_empty()
+                && self.extends.is_empty()
+                && self.manager_files.is_empty())
         {
             return None;
         }
@@ -250,10 +289,11 @@ impl RouteInventory {
                 .collect()
         };
         let bytes = bincode::serialize(&(
-            "js-module-routes-v1",
+            "js-module-routes-v2",
             digest(&self.packages),
             digest(&self.pnpm),
             digest(&self.extends),
+            digest(&self.manager_files),
             self.complete,
         ))
         .expect("route inventory serializes");

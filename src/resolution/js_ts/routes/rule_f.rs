@@ -87,7 +87,7 @@ impl RuleF<'_> {
             .collect()
     }
 
-    fn declaration_exists(&self, p: &str) -> bool {
+    pub(super) fn declaration_exists(&self, p: &str) -> bool {
         let mut c: Vec<String> = DECL_EXTS.iter().map(|e| format!("{p}{e}")).collect();
         c.extend(DECL_EXTS.iter().map(|e| join(p, &format!("index{e}"))));
         c.extend(substitutions(p).1);
@@ -150,6 +150,7 @@ impl RuleF<'_> {
             Ok(file) => JsModuleRoute::File {
                 file,
                 proof: RouteProof::Relative,
+                package: None,
             },
             Err(reason) => JsModuleRoute::Unknown { reason },
         }

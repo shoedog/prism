@@ -8,7 +8,7 @@
 //! member binding that is not an ESM named import: a destructured `require`, or an ESM
 //! import whose local is written or whose file has a parse error) and the type-only total
 //! bound the difference.
-use super::{JsModuleRoute, RouteRecord};
+use super::{JsModuleRoute, RouteProof, RouteRecord, UnknownReason};
 use crate::call_graph::{CallGraph, ImportBindingKind};
 use std::collections::BTreeMap;
 
@@ -34,6 +34,16 @@ struct Counts {
     unknown: BTreeMap<String, usize>,
     link: BTreeMap<String, usize>,
     spec_class: BTreeMap<String, usize>,
+    file_package: BTreeMap<String, usize>,
+    /// form -> profile -> bindings refused on that profile's cell.
+    cell: BTreeMap<String, BTreeMap<String, usize>>,
+    /// form -> bindings refused only by profile cells (what recording the cells admits).
+    cell_only: BTreeMap<String, usize>,
+    /// form -> outcome of the export step for ESM member bindings of a package `File`.
+    export_step: BTreeMap<String, BTreeMap<&'static str, usize>>,
+    route_conflict: usize,
+    undeclared_manager: BTreeMap<String, usize>,
+    link_manager: BTreeMap<String, usize>,
 }
 
 impl Counts {
@@ -56,7 +66,57 @@ impl Counts {
         *self.spec_class.entry(name(&r.class)).or_default() += 1;
         if let Some(link) = &r.link {
             *self.link.entry(name(link)).or_default() += 1;
+            if let Some(m) = &r.manager {
+                *self.link_manager.entry(name(m)).or_default() += 1;
+            }
         }
+        let form = r.form.as_ref().map(name);
+        if let (Some(form), JsModuleRoute::File { .. }) = (&form, &r.route) {
+            *self.file_package.entry(form.clone()).or_default() += 1;
+        }
+        if let (Some(form), false) = (&form, r.cells.is_empty()) {
+            let cells = self.cell.entry(form.clone()).or_default();
+            for c in &r.cells {
+                *cells.entry(name(c)).or_default() += 1;
+            }
+            *self.cell_only.entry(form.clone()).or_default() += 1;
+        }
+        if matches!(
+            r.route,
+            JsModuleRoute::Unknown {
+                reason: UnknownReason::LinkUndeclaredUnproven
+            }
+        ) {
+            let m = r
+                .manager
+                .as_ref()
+                .map_or_else(|| "unknown".to_owned(), name);
+            *self.undeclared_manager.entry(m).or_default() += 1;
+        }
+    }
+
+    /// The export step of an ESM member binding whose route is a package `File`.
+    fn export_step(&mut self, cg: &CallGraph, r: &RouteRecord, member: &str) {
+        let (JsModuleRoute::File { file: entry, .. }, Some(form)) = (&r.route, &r.form) else {
+            return;
+        };
+        let resolved = cg
+            .js_ts_resolved_exports
+            .get(entry)
+            .and_then(|e| e.get(member));
+        let outcome = match resolved {
+            None => "missing",
+            Some(x) if x.via_unresolved_star => "via_unresolved_star",
+            Some(x) if x.file != *entry => "forward",
+            Some(x) if x.wrapped => "wrapped_non_jsx",
+            Some(_) => "found",
+        };
+        *self
+            .export_step
+            .entry(name(form))
+            .or_default()
+            .entry(outcome)
+            .or_default() += 1;
     }
 }
 
@@ -80,7 +140,23 @@ pub(crate) fn route_stats(cg: &CallGraph) -> Option<serde_json::Value> {
                 _ => "other_member",
             };
             *c.by_kind.entry(kind).or_default() += 1;
-            c.add(route(file, &b.module_path));
+            let r = route(file, &b.module_path);
+            c.add(r);
+            if let (Some(r), "esm_member") = (r, kind) {
+                c.export_step(cg, r, b.member.as_deref().unwrap_or(&b.local));
+                if matches!(
+                    r.route,
+                    JsModuleRoute::File {
+                        proof: RouteProof::PackageSource,
+                        ..
+                    }
+                ) && cg
+                    .js_ts_path_modules
+                    .contains_key(&(file.clone(), b.module_path.clone()))
+                {
+                    c.route_conflict += 1;
+                }
+            }
         }
     }
     for (file, facts) in &cg.js_ts_exports {
@@ -114,5 +190,12 @@ pub(crate) fn route_stats(cg: &CallGraph) -> Option<serde_json::Value> {
         "unknown": c.unknown,
         "link": c.link,
         "spec_class": c.spec_class,
+        "file_package": c.file_package,
+        "cell": c.cell,
+        "cell_only": c.cell_only,
+        "export_step": c.export_step,
+        "route_conflict": c.route_conflict,
+        "undeclared_manager": c.undeclared_manager,
+        "link_manager": c.link_manager,
     }))
 }

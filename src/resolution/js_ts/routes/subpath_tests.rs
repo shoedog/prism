@@ -295,7 +295,10 @@ fn n2_dir_index_is_refused_on_its_cells() {
         "packages/ui/components/button/index.js",
     ] {
         let b = build(
-            &[(index, "export function Button() { return 1; }\n"), (BUTTON_JS.0, "")],
+            &[
+                (index, "export function Button() { return 1; }\n"),
+                (BUTTON_JS.0, ""),
+            ],
             SPEC_BARE,
         );
         assert_eq!(b.verdict(SPEC_BARE), "profile_cell", "{index}");
@@ -308,10 +311,26 @@ fn n2_dir_index_is_refused_on_its_cells() {
 #[test]
 fn entry_refusals_by_package_shape() {
     for (pkg, spec, reason) in [
-        (r#"{"name":"@acme/ui","main":"./components/button.js"}"#, "@acme/ui", "entry_root_unmodelled"),
-        (r#"{"name":"@acme/ui","exports":{"./components/*":"./components/*"}}"#, SPEC_JS, "entry_exports_unmodelled"),
-        (r#"{"name":"@acme/ui","typesVersions":{"*":{"*":["types/*"]}}}"#, SPEC_JS, "entry_types_versions"),
-        (r#"{"name":"@acme/ui","browser":{"./components/button.js":"./b.js"}}"#, SPEC_JS, "entry_browser_map"),
+        (
+            r#"{"name":"@acme/ui","main":"./components/button.js"}"#,
+            "@acme/ui",
+            "entry_root_unmodelled",
+        ),
+        (
+            r#"{"name":"@acme/ui","exports":{"./components/*":"./components/*"}}"#,
+            SPEC_JS,
+            "entry_exports_unmodelled",
+        ),
+        (
+            r#"{"name":"@acme/ui","typesVersions":{"*":{"*":["types/*"]}}}"#,
+            SPEC_JS,
+            "entry_types_versions",
+        ),
+        (
+            r#"{"name":"@acme/ui","browser":{"./components/button.js":"./b.js"}}"#,
+            SPEC_JS,
+            "entry_browser_map",
+        ),
     ] {
         let b = build(&[(UI_PKG.0, pkg)], spec);
         assert_eq!(b.verdict(spec), reason, "{pkg}");
@@ -341,15 +360,49 @@ fn entry_refusals_by_rule_f() {
     let fx = "export function Button() { return 1; }\n";
     for (extra, spec, reason) in [
         // F-amb-sub: two file candidates.
-        (vec![("packages/ui/util.ts", fx), ("packages/ui/util.js", fx)], "@acme/ui/util", "entry_ambiguous"),
+        (
+            vec![("packages/ui/util.ts", fx), ("packages/ui/util.js", fx)],
+            "@acme/ui/util",
+            "entry_ambiguous",
+        ),
         // F-file-dir-mixed: a TypeScript file beside a JavaScript index.
-        (vec![("packages/ui/components/button.tsx", fx), ("packages/ui/components/button/index.js", fx), (BUTTON_JS.0, "")], SPEC_BARE, "entry_ambiguous"),
+        (
+            vec![
+                ("packages/ui/components/button.tsx", fx),
+                ("packages/ui/components/button/index.js", fx),
+                (BUTTON_JS.0, ""),
+            ],
+            SPEC_BARE,
+            "entry_ambiguous",
+        ),
         // F-file-dir-manifest: a file beside a directory with a manifest.
-        (vec![("packages/ui/sub.ts", fx), ("packages/ui/sub/package.json", r#"{"main":"./x.ts"}"#), ("packages/ui/sub/x.ts", fx)], "@acme/ui/sub", "entry_ambiguous"),
+        (
+            vec![
+                ("packages/ui/sub.ts", fx),
+                ("packages/ui/sub/package.json", r#"{"main":"./x.ts"}"#),
+                ("packages/ui/sub/x.ts", fx),
+            ],
+            "@acme/ui/sub",
+            "entry_ambiguous",
+        ),
         // E-dir-main: a directory with a manifest and no file candidate.
-        (vec![("packages/ui/sub/package.json", r#"{"main":"./lib.ts"}"#), ("packages/ui/sub/lib.ts", fx)], "@acme/ui/sub", "entry_dir_manifest"),
+        (
+            vec![
+                ("packages/ui/sub/package.json", r#"{"main":"./lib.ts"}"#),
+                ("packages/ui/sub/lib.ts", fx),
+            ],
+            "@acme/ui/sub",
+            "entry_dir_manifest",
+        ),
         (vec![], "@acme/ui/components/missing.js", "entry_no_file"),
-        (vec![("packages/ui/types.d.ts", "export declare function Button(): number;\n")], "@acme/ui/types", "entry_declaration_only"),
+        (
+            vec![(
+                "packages/ui/types.d.ts",
+                "export declare function Button(): number;\n",
+            )],
+            "@acme/ui/types",
+            "entry_declaration_only",
+        ),
     ] {
         let b = build(&extra, spec);
         assert_eq!(b.verdict(spec), reason, "{spec} {extra:?}");
@@ -363,18 +416,63 @@ fn entry_refusals_by_competitor() {
     let fx = "export function Button() { return 1; }\n";
     for (extra, spec, reason) in [
         // N2-json-beside, `.node` and an extension-less file beside the JavaScript file.
-        (vec![("packages/ui/sub.js", fx), ("packages/ui/sub.json", "{}")], "@acme/ui/sub", "entry_node_competitor"),
-        (vec![("packages/ui/sub.js", fx), ("packages/ui/sub.node", "x")], "@acme/ui/sub", "entry_node_competitor"),
-        (vec![("packages/ui/sub.js", fx), ("packages/ui/sub", "x")], "@acme/ui/sub", "entry_node_competitor"),
+        (
+            vec![("packages/ui/sub.js", fx), ("packages/ui/sub.json", "{}")],
+            "@acme/ui/sub",
+            "entry_node_competitor",
+        ),
+        (
+            vec![("packages/ui/sub.js", fx), ("packages/ui/sub.node", "x")],
+            "@acme/ui/sub",
+            "entry_node_competitor",
+        ),
+        (
+            vec![("packages/ui/sub.js", fx), ("packages/ui/sub", "x")],
+            "@acme/ui/sub",
+            "entry_node_competitor",
+        ),
         // N2-dir-index with `index.json` / `index.node` beside the index.
-        (vec![("packages/ui/sub/index.js", fx), ("packages/ui/sub/index.json", "{}")], "@acme/ui/sub", "entry_node_competitor"),
-        (vec![("packages/ui/sub/index.js", fx), ("packages/ui/sub/index.node", "x")], "@acme/ui/sub", "entry_node_competitor"),
+        (
+            vec![
+                ("packages/ui/sub/index.js", fx),
+                ("packages/ui/sub/index.json", "{}"),
+            ],
+            "@acme/ui/sub",
+            "entry_node_competitor",
+        ),
+        (
+            vec![
+                ("packages/ui/sub/index.js", fx),
+                ("packages/ui/sub/index.node", "x"),
+            ],
+            "@acme/ui/sub",
+            "entry_node_competitor",
+        ),
         // Implicit `.mjs` / `.cts` candidates (file and index).
-        (vec![("packages/ui/sub.mjs", fx)], "@acme/ui/sub", "entry_implicit_extension"),
-        (vec![("packages/ui/sub.cts", fx)], "@acme/ui/sub", "entry_implicit_extension"),
-        (vec![("packages/ui/sub/index.mjs", fx)], "@acme/ui/sub", "entry_implicit_extension"),
+        (
+            vec![("packages/ui/sub.mjs", fx)],
+            "@acme/ui/sub",
+            "entry_implicit_extension",
+        ),
+        (
+            vec![("packages/ui/sub.cts", fx)],
+            "@acme/ui/sub",
+            "entry_implicit_extension",
+        ),
+        (
+            vec![("packages/ui/sub/index.mjs", fx)],
+            "@acme/ui/sub",
+            "entry_implicit_extension",
+        ),
         // A declaration beside a JavaScript winner: tsc takes the declaration.
-        (vec![("packages/ui/components/button.d.ts", "export declare function Button(p: unknown): string;\n")], SPEC_JS, "entry_declaration_competitor"),
+        (
+            vec![(
+                "packages/ui/components/button.d.ts",
+                "export declare function Button(p: unknown): string;\n",
+            )],
+            SPEC_JS,
+            "entry_declaration_competitor",
+        ),
     ] {
         let b = build(&extra, spec);
         assert_eq!(b.verdict(spec), reason, "{spec} {extra:?}");
@@ -387,8 +485,14 @@ fn entry_refusals_by_competitor() {
 fn f_dts_beside_a_ts_winner_does_not_compete() {
     let b = build(
         &[
-            ("packages/ui/lib/util.ts", "export function Button() { return 1; }\n"),
-            ("packages/ui/lib/util.d.ts", "export declare function Button(): number;\n"),
+            (
+                "packages/ui/lib/util.ts",
+                "export function Button() { return 1; }\n",
+            ),
+            (
+                "packages/ui/lib/util.d.ts",
+                "export declare function Button(): number;\n",
+            ),
         ],
         "@acme/ui/lib/util",
     );
@@ -412,7 +516,11 @@ fn module_suffixes_on_the_importer_chain_refuse() {
 // the importer's chain is not inspected, so the edge is refused.
 #[test]
 fn an_uninspected_bundler_config_refuses() {
-    for config in ["apps/web/webpack.config.js", "apps/web/vite.config.ts", "next.config.mjs"] {
+    for config in [
+        "apps/web/webpack.config.js",
+        "apps/web/vite.config.ts",
+        "next.config.mjs",
+    ] {
         let b = build(&[(config, "module.exports = {};\n")], SPEC_JS);
         assert_eq!(b.verdict(SPEC_JS), "bundler_config_uninspected", "{config}");
     }
@@ -445,16 +553,23 @@ fn forwarded_names_get_no_edge() {
         "packages/ui/components/impl.js",
         "export function g() { return 1; }\nexport default function h() { return 2; }\nexport function Button() { return 3; }\n",
     );
-    for entry in [
-        "export { g as Button } from './impl.js';\n",
-        "export { default as Button } from './impl.js';\n",
-        "export * from 'not-in-repo';\nexport * from './impl.js';\n",
-        "export { Button } from './impl.js';\n",
+    for (entry, outcome) in [
+        ("export { g as Button } from './impl.js';\n", "forward"),
+        (
+            "export { default as Button } from './impl.js';\n",
+            "forward",
+        ),
+        ("export { Button } from './impl.js';\n", "forward"),
+        (
+            "export * from 'not-in-repo';\nexport * from './impl.js';\n",
+            "via_unresolved_star",
+        ),
     ] {
         let b = build(&[impl_, (BUTTON_JS.0, entry)], SPEC_JS);
         assert_eq!(b.verdict(SPEC_JS), "file:packages/ui/components/button.js");
         assert!(b.edges("Button").is_empty(), "{entry}");
-        assert_eq!(b.stats()["export_step"]["subpath"]["forward"], 1, "{entry}");
+        let s = b.stats();
+        assert_eq!(s["export_step"]["subpath"][outcome], 1, "{entry}: {s:#}");
     }
 }
 
@@ -464,7 +579,7 @@ fn a_wrapped_export_drops_at_a_call_site() {
     let b = build(
         &[(
             BUTTON_JS.0,
-            "import { memo } from 'react';\nfunction Inner(props) { return 1; }\nexport const Button = memo(Inner);\n",
+            "import { forwardRef } from 'react';\nexport const Button = forwardRef((props, ref) => {\n  return 1;\n});\n",
         )],
         SPEC_JS,
     );
@@ -479,16 +594,37 @@ fn a_wrapped_export_drops_at_a_call_site() {
 fn link_refusals() {
     let web = |deps: &str| format!(r#"{{"name":"web",{deps}}}"#);
     let rows: Vec<(String, &str)> = vec![
-        (web(r#""dependencies":{"@acme/ui":"^1.0.0"}"#), "link_form_unmodelled"),
-        (web(r#""dependencies":{"@acme/ui":"*"}"#), "link_form_unmodelled"),
-        (web(r#""dependencies":{"@acme/ui":"workspace:@acme/other@*"}"#), "link_form_unmodelled"),
-        (web(r#""dependencies":{"@acme/ui":"workspace:../../packages/ui"}"#), "link_form_unmodelled"),
-        (web(r#""dependencies":{"@acme/ui":"link:../../packages/ui"}"#), "link_form_unmodelled"),
+        (
+            web(r#""dependencies":{"@acme/ui":"^1.0.0"}"#),
+            "link_form_unmodelled",
+        ),
+        (
+            web(r#""dependencies":{"@acme/ui":"*"}"#),
+            "link_form_unmodelled",
+        ),
+        (
+            web(r#""dependencies":{"@acme/ui":"workspace:@acme/other@*"}"#),
+            "link_form_unmodelled",
+        ),
+        (
+            web(r#""dependencies":{"@acme/ui":"workspace:../../packages/ui"}"#),
+            "link_form_unmodelled",
+        ),
+        (
+            web(r#""dependencies":{"@acme/ui":"link:../../packages/ui"}"#),
+            "link_form_unmodelled",
+        ),
         // W16 under yarn 4 with the node-modules linker: the undeclared form is not built.
         (web(r#""dependencies":{}"#), "link_undeclared_unproven"),
         // Round-2 review: production installs omit `devDependencies`.
-        (web(r#""devDependencies":{"@acme/ui":"workspace:*"}"#), "link_dev_only"),
-        (web(r#""peerDependencies":{"@acme/ui":"workspace:*"}"#), "link_map_unmodelled"),
+        (
+            web(r#""devDependencies":{"@acme/ui":"workspace:*"}"#),
+            "link_dev_only",
+        ),
+        (
+            web(r#""peerDependencies":{"@acme/ui":"workspace:*"}"#),
+            "link_map_unmodelled",
+        ),
     ];
     for (pkg, reason) in rows {
         let b = build(&[("apps/web/package.json", &pkg)], SPEC_JS);
@@ -515,18 +651,31 @@ fn undeclared_links_are_counted_by_manager() {
             "npm",
         ),
         // P-undeclared-pnp: `.yarnrc.yml` without `nodeLinker`.
-        (vec![(".yarnrc.yml", "enableGlobalCache: true\n")], "yarn_pnp"),
+        (
+            vec![(".yarnrc.yml", "enableGlobalCache: true\n")],
+            "yarn_pnp",
+        ),
         // Yarn 1: a v1 lock file and no `.yarnrc.yml`.
         (
             vec![
                 ("package.json", root),
                 (".yarnrc.yml", ""),
-                ("yarn.lock", "# THIS IS AN AUTOGENERATED FILE.\n# yarn lockfile v1\n"),
+                (
+                    "yarn.lock",
+                    "# THIS IS AN AUTOGENERATED FILE.\n# yarn lockfile v1\n",
+                ),
             ],
             "yarn1",
         ),
         // No manager evidence (W16 as built).
-        (vec![("package.json", root), (".yarnrc.yml", ""), ("yarn.lock", "")], "unknown"),
+        (
+            vec![
+                ("package.json", root),
+                (".yarnrc.yml", ""),
+                ("yarn.lock", ""),
+            ],
+            "unknown",
+        ),
     ] {
         let mut files = extra.clone();
         files.push(undeclared);
@@ -598,8 +747,9 @@ fn a_declarer_outside_the_workspace_is_refused() {
         (tool, &importer(SPEC_JS)),
     ]);
     let cg = graph_of(d.path());
-    let r = serde_json::to_value(&cg.js_module_routes[&(tool.to_owned(), SPEC_JS.to_owned())].route)
-        .unwrap();
+    let r =
+        serde_json::to_value(&cg.js_module_routes[&(tool.to_owned(), SPEC_JS.to_owned())].route)
+            .unwrap();
     assert_eq!(r["unknown"]["reason"], "link_declarer_not_member", "{r}");
 }
 
@@ -677,6 +827,7 @@ fn indirect_consumers_answer_as_their_relative_forms() {
             let b = build(&[(MAIN, &m), ("apps/web/src/hook.ts", &h)], spec);
             b.edges(if shape == "alias" { "B" } else { "b" })
         };
+        assert_eq!(answer(rel), exact(BUTTON_JS.0, "Button"), "{shape}");
         assert_eq!(answer(SPEC_JS), answer(rel), "{shape}");
     }
 }
@@ -692,7 +843,15 @@ fn s_warm_manifest_cold_full_and_partial_hits_agree() {
         compute_topology_key, load_cache_with_topology, save_cache_with_topology, CacheResult,
     };
     let main = importer(SPEC_JS);
-    let d = write_tree(&[YARN4[0], YARN4[1], YARN4[2], UI_PKG, WEB, BUTTON_JS, (MAIN, &main)]);
+    let d = write_tree(&[
+        YARN4[0],
+        YARN4[1],
+        YARN4[2],
+        UI_PKG,
+        WEB,
+        BUTTON_JS,
+        (MAIN, &main),
+    ]);
     let cache = tempfile::TempDir::new().unwrap();
     let edges = |cg: &crate::call_graph::CallGraph| edges_in(cg, MAIN, "Button");
     let step = |expect: &str| -> Vec<String> {
@@ -728,8 +887,15 @@ fn s_warm_manifest_cold_full_and_partial_hits_agree() {
         if let Some(backed) = backed {
             assert_eq!(backed, fresh_edges, "{kind}");
         }
-        save_cache_with_topology(&fresh.cpg, &repo.file_hashes, &topology, false, cache.path())
-            .unwrap();
+        let saved = save_cache_with_topology(
+            &fresh.cpg,
+            &repo.file_hashes,
+            &topology,
+            false,
+            cache.path(),
+        )
+        .unwrap();
+        assert_eq!(saved, crate::cpg_cache::SaveOutcome::Saved);
         fresh_edges
     };
     assert_eq!(step("miss"), exact(BUTTON_JS.0, "Button"));
