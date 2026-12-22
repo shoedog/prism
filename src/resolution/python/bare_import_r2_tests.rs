@@ -1,5 +1,5 @@
 //! Review round 2 of #1106 (#1087): class-private name mangling, module paths the repository
-//! cannot place, and the reflective namespace write that stays out of model.
+//! cannot place (the reflective namespace rows moved to round 3).
 
 use super::bare_import_tests::{drops, exact, keeps_main, sources};
 use crate::call_graph::CallGraph;
@@ -149,23 +149,6 @@ fn imports_the_repository_cannot_place_keep_main() {
     }
 }
 
-// --- Sol 2: reflective namespace writes are out of model (static-binding contract). ---
-
-#[test]
-fn known_limit_a_reflective_namespace_write_the_census_cannot_spell_drops() {
-    let files = sources(&[
-        ("donor.py", "def relay():\n    return 1\n"),
-        (
-            "app.py",
-            "import donor\n(globals)()['relay'] = donor.relay\n\n\n\
-             def run():\n    return relay()  # row:known-limit\n",
-        ),
-    ]);
-    let graph = CallGraph::build(&files);
-    // CPython binds `relay` to `donor.relay` at run time; the rule drops it, as documented.
-    drops(&graph, &files, "app.py", "relay()", DropReason::UnknownName);
-}
-
 #[test]
 fn a_class_named_only_by_underscores_mangles_nothing() {
     let files = sources(&[
@@ -185,17 +168,4 @@ fn a_class_named_only_by_underscores_mangles_nothing() {
         "___relay()",
         DropReason::UnknownName,
     );
-}
-
-#[test]
-fn a_vars_call_with_an_argument_reads_another_namespace_and_stays_eligible() {
-    let files = sources(&[
-        ("donor.py", "def relay():\n    return 1\n"),
-        (
-            "app.py",
-            "def run(obj):\n    return vars(obj), relay()  # row:vars-arg\n",
-        ),
-    ]);
-    let graph = CallGraph::build(&files);
-    drops(&graph, &files, "app.py", "relay()", DropReason::UnknownName);
 }
