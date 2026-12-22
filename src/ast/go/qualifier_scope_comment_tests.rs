@@ -94,12 +94,11 @@ const ROWS: &[Row] = &[
         "func F() {\n\tr := T(0) /*\n\t*/ (func() { _ = q.Sizeof(0) })()\n\t_ = r\n}\n",
         &[(128, Go::Import, K::ImportAlias(0))],
     ),
-    // Conservative: after `(` Go inserts no semicolon and the initializer reads the
-    // import, but the rule does not look at the token before the comment.
+    // Control: after `(` Go inserts no semicolon and the initializer reads the import.
     (
-        "conservative: newline comment after an opening parenthesis",
+        "control: newline comment after an opening parenthesis",
         "func G(a, b int) T { return 0 }\n\nfunc F() {\n\tq := G( /*\n\t*/ 1, int(q.Sizeof(0)))\n\t_ = q\n}\n",
-        &[(152, Go::Import, COMMENT_UNKNOWN), (171, Go::Local, K::ShortVar)],
+        &[(152, Go::Import, K::ImportAlias(0)), (171, Go::Local, K::ShortVar)],
     ),
 ];
 

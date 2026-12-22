@@ -11,6 +11,8 @@ mod import_specs_tests;
 #[cfg(test)]
 mod qualifier_scope_comment_tests;
 #[cfg(test)]
+mod qualifier_scope_header_tests;
+#[cfg(test)]
 mod qualifier_scope_tests;
 #[cfg(test)]
 mod qualifier_scope_validity_tests;
