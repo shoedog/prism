@@ -44,9 +44,10 @@ use petgraph::graph::NodeIndex;
 
 use super::trace_cuts::TraceCut;
 use super::trace_cuts::{byte_span, BoundaryEdge, CrossingLedger, CrossingSite, SiteEvidence};
+use super::trace_members::{MemberTags, TagId};
 use super::trace_vetoes::ReturnVetoes;
-use super::trace_walk::{Hop, ReturnStep, WalkRun, WalkState};
-use super::walk_proofs::{prove_return_flow, Verdict};
+use super::trace_walk::{Hop, ReturnStep, TagStep, WalkRun, WalkState};
+use super::walk_proofs::{prove_return_flow, ProofCache, Verdict};
 use super::{
     CodePropertyGraph, FlowConfidence, LossReason, OrderingWarning, Relation, SameLineOrderView,
     Trace,
@@ -59,6 +60,9 @@ pub(super) mod trace_frames_rule2_tests;
 
 /// An interned call-frame stack (canonical: equal stacks, one id).
 pub(super) type StackId = u32;
+
+/// The framed state's key: node, stack, whether the depth is zero, member tag.
+pub(super) type FrameKey = (NodeIndex, StackId, bool, TagId);
 
 /// A call frame: the call `site` in `caller` that entered `callee`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -119,11 +123,12 @@ pub(super) struct FramedState {
     pub node: NodeIndex,
     pub depth: usize,
     pub stack: StackId,
+    pub tag: TagId,
 }
 
 impl FramedState {
-    pub(super) fn key(&self) -> (NodeIndex, StackId, bool) {
-        (self.node, self.stack, self.depth == 0)
+    pub(super) fn key(&self) -> FrameKey {
+        (self.node, self.stack, self.depth == 0, self.tag)
     }
     /// Replaces `old` under the same key: strictly lower depth, nothing else.
     pub(super) fn better(&self, old: &Self) -> bool {
@@ -324,17 +329,19 @@ struct Buffer {
 pub(super) struct FramedRun {
     stacks: Stacks,
     visits: Vec<Visit>,
-    best: BTreeMap<(NodeIndex, StackId, bool), usize>,
+    best: BTreeMap<FrameKey, usize>,
     buffers: BTreeMap<usize, Buffer>,
     events: Vec<Attempt>,
     /// The descents the walk took, each hop once: whether it pushed a frame.
     descents: BTreeMap<(NodeIndex, NodeIndex), bool>,
     /// Every arrival's answer at the frame rule, handed to the replay if the root falls back.
     vetoes: ReturnVetoes,
+    /// The member tags of the walk's states and the hops they cut.
+    members: MemberTags,
 }
 
 impl WalkRun for FramedRun {
-    type Key = (NodeIndex, StackId, bool);
+    type Key = FrameKey;
     fn return_step(
         &mut self,
         key: &Self::Key,
@@ -346,6 +353,18 @@ impl WalkRun for FramedRun {
         let step = return_step(&mut self.stacks, key.1, ret.as_ref());
         self.vetoes.record(hop, step);
         Some(step)
+    }
+    fn member_step(
+        &mut self,
+        key: &FrameKey,
+        cpg: &CodePropertyGraph,
+        view: Option<&dyn SameLineOrderView>,
+        cache: &mut ProofCache,
+        hop: (NodeIndex, NodeIndex),
+        crossing: Option<Relation>,
+    ) -> TagStep {
+        self.members
+            .step(key.3, cpg, view, &mut cache.member, hop, crossing)
     }
 }
 
@@ -373,7 +392,7 @@ impl FramedRun {
 }
 
 impl WalkState for FramedState {
-    type Key = (NodeIndex, StackId, bool);
+    type Key = FrameKey;
     type Run = FramedRun;
     const FRAMED: bool = true;
     fn root(node: NodeIndex) -> Self {
@@ -381,6 +400,7 @@ impl WalkState for FramedState {
             node,
             depth: 0,
             stack: Stacks::ROOT,
+            tag: TagId::WHOLE,
         }
     }
     fn key(&self) -> Self::Key {
@@ -411,10 +431,20 @@ impl WalkState for FramedState {
             node: hop.to,
             depth: self.depth + usize::from(hop.crossed),
             stack,
+            tag: hop.tag,
         }
     }
     fn better(&self, old: &Self) -> bool {
         FramedState::better(self, old)
+    }
+    /// The whole value at the same node, stack and gate, in no more crossings, reaches all that a
+    /// tagged arrival does.
+    fn covered(&self, seen: &BTreeMap<FrameKey, Self>) -> bool {
+        let (node, stack, zero, tag) = self.key();
+        tag != TagId::WHOLE
+            && seen
+                .get(&(node, stack, zero, TagId::WHOLE))
+                .is_some_and(|whole| whole.depth <= self.depth)
     }
     fn open(&self, run: &mut FramedRun, cpg: &CodePropertyGraph) {
         run.visit(cpg, self, None);
@@ -500,6 +530,7 @@ impl WalkState for FramedState {
             // Nothing of this walk is published: the caller walks the root node-keyed, keeping
             // the return vetoes every arrival of this walk agreed on.
             *vetoes = std::mem::take(&mut run.vetoes);
+            vetoes.set_members(run.members.unanimous(run.best.keys()));
             vetoes.fell_back(run.visits.iter().map(|visit| visit.node).collect());
             return true;
         }
@@ -511,8 +542,13 @@ impl WalkState for FramedState {
         // projection did not reach. Refusals of other relations do not depend on the stack and
         // are published as the node-keyed walk publishes them.
         let reached = frontier.clone();
+        // A member cut depends on the tag, so it is published by the same rule.
         let refused_return_reached = |relation: Relation, to: NodeIndex| {
             relation == Relation::ReturnFlow && reached.contains(&to)
+        };
+        let superseded = |relation: Relation, to: NodeIndex, reason: LossReason| {
+            refused_return_reached(relation, to)
+                || (reason == LossReason::MemberDiverges && reached.contains(&to))
         };
         for (&child, &parent) in &projection.parents {
             trace.parents_by_root.insert((root, child), parent);
@@ -526,7 +562,7 @@ impl WalkState for FramedState {
                 buffer
                     .cuts
                     .into_iter()
-                    .filter(|cut| !refused_return_reached(cut.relation, cut.to)),
+                    .filter(|cut| !superseded(cut.relation, cut.to, cut.reason)),
             );
             trace.boundary.extend(
                 buffer
@@ -537,7 +573,10 @@ impl WalkState for FramedState {
             trace.ordering_warnings.extend(buffer.ordering);
             for event in buffer.events {
                 let (from, to, relation) = event.hop;
-                if event.reason.is_some() && refused_return_reached(relation, to) {
+                if event
+                    .reason
+                    .is_some_and(|reason| superseded(relation, to, reason))
+                {
                     continue;
                 }
                 let Some(ledger) =

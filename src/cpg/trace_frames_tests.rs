@@ -292,6 +292,7 @@ fn state(node: usize, depth: usize, stack: u32) -> FramedState {
         node: NodeIndex::new(node),
         depth,
         stack,
+        tag: Default::default(),
     }
 }
 

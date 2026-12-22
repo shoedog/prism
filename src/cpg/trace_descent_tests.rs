@@ -443,6 +443,7 @@ fn added_loss_reasons_use_their_wire_names() {
     for (reason, name) in [
         (LossReason::UncertifiedFlow, "uncertified_flow"),
         (LossReason::MatcherAdmission, "matcher_admission"),
+        (LossReason::MemberDiverges, "member_diverges"),
         (LossReason::UnprovenReturnInput, "unproven_return_input"),
     ] {
         assert_eq!(serde_json::to_value(reason).unwrap(), name);
@@ -598,6 +599,7 @@ fn loss_reason_display_is_its_wire_name() {
         OperandGranularity,
         UncertifiedFlow,
         MatcherAdmission,
+        MemberDiverges,
     ];
     // The match is exhaustive (no wildcard arm), so a new variant forces this list to be extended.
     for reason in all {
@@ -624,7 +626,8 @@ fn loss_reason_display_is_its_wire_name() {
             | SanitizerModel
             | OperandGranularity
             | UncertifiedFlow
-            | MatcherAdmission => (),
+            | MatcherAdmission
+            | MemberDiverges => (),
         };
         let wire = serde_json::to_value(reason).unwrap();
         assert_eq!(wire.as_str().unwrap(), reason.to_string(), "{reason:?}");

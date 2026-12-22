@@ -57,6 +57,7 @@ impl WalkState for Observed {
                 node,
                 depth: probe.seed.depth,
                 stack: probe.seed.stack(),
+                tag: Default::default(),
             })
         })
     }
@@ -558,6 +559,7 @@ fn a_reached_target_suppresses_only_its_own_roots_refusals() {
         node: r.from,
         depth: 1,
         stack: run.stacks.push(Stacks::ROOT, r.frame.clone()),
+        tag: Default::default(),
     };
     let mut wrong_site = r.frame.clone();
     wrong_site.site.start_byte = ID.find("id('fixed')").unwrap();
@@ -570,6 +572,7 @@ fn a_reached_target_suppresses_only_its_own_roots_refusals() {
         node: r.entered,
         depth: 2,
         stack: Stacks::ROOT,
+        tag: Default::default(),
     };
     run.visit(cpg, &admitted, Some((0, Relation::CallDescent)));
     run.visit(cpg, &refused, Some((0, Relation::CallDescent)));
