@@ -145,6 +145,10 @@ pub fn rule_description(algorithm: &str, category: &str) -> String {
             "A tainted value reaches a dangerous sink without passing through a cleanser on the \
              traced data-flow path."
         }
+        "taint_sink_preexisting" => {
+            "A tainted value reaches a dangerous sink, but no line of the diff is on the route or in \
+             a function holding its source or its sink, so the flow was there before the change."
+        }
         "unquoted_expansion" => {
             "An unquoted shell expansion is used as a command argument, so word splitting and \
              globbing can alter the command that runs."
@@ -462,10 +466,11 @@ mod tests {
             "untrusted_origin",
             "broken_symmetry",
             "taint_sink",
+            "taint_sink_preexisting",
             "unquoted_expansion",
             "taint_source",
         ];
-        assert_eq!(categories.len(), 29, "the inventory lists 29 categories");
+        assert_eq!(categories.len(), 30, "the inventory lists 30 categories");
         for category in categories {
             let text = rule_description("algo", category);
             assert_ne!(

@@ -13,6 +13,7 @@ use prism::resolution::{ResolutionConfidence, ResolutionKind, ResolvedCallEdge};
 use prism::slice::{DiagramWarning, DiagramWarningKind, SliceFinding, SlicingAlgorithm};
 
 mod blocks;
+mod preexisting;
 mod real;
 
 const EXACT: FlowConfidence = FlowConfidence::Exact;

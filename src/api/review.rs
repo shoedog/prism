@@ -2,7 +2,7 @@ use crate::ast::ParsedFile;
 use crate::call_graph::ScopeGraphBuildInputs;
 use crate::cpg::{CodePropertyGraph, CpgContext};
 use crate::cpg_cache::{self, CacheResult};
-use crate::diff::DiffInput;
+use crate::diff::{DeletionAnchors, DiffInput};
 use crate::finding_confidence::{
     MinConfidence, ResolutionMode, DEFAULT_MIN_CONFIDENCE, DEFAULT_RESOLUTION,
 };
@@ -52,6 +52,8 @@ pub struct ReviewInputs {
     pub sources: BTreeMap<String, String>,
     pub type_db: Option<TypeDatabase>,
     pub diff: DiffInput,
+    /// Where the diff only deleted lines; empty for a JSON diff spec.
+    pub deletion_anchors: DeletionAnchors,
     pub diff_text_sha256: String,
     pub parse_warnings: Vec<String>,
     pub load_warnings: Vec<String>,
@@ -75,10 +77,13 @@ pub fn load_review_inputs(opts: &ReviewOptions, diff_text: &str) -> Result<Revie
     let observed_root = super::review_loading::observe_root(&repo_root);
     crate::build_pool::install(|| {
         let profile_load = crate::profile::Phase::serial("load_parse");
-        let mut diff_input = if diff_text.trim_start().starts_with('{') {
-            DiffInput::from_json(diff_text)?
+        let (mut diff_input, deletion_anchors) = if diff_text.trim_start().starts_with('{') {
+            (DiffInput::from_json(diff_text)?, DeletionAnchors::new())
         } else {
-            DiffInput::parse_unified_diff(diff_text)
+            (
+                DiffInput::parse_unified_diff(diff_text),
+                crate::diff::deletion_anchors(diff_text),
+            )
         };
 
         // Apply --files filter early so algorithms only see the selected files
@@ -205,6 +210,7 @@ pub fn load_review_inputs(opts: &ReviewOptions, diff_text: &str) -> Result<Revie
             sources,
             type_db,
             diff: diff_input,
+            deletion_anchors,
             diff_text_sha256,
             parse_warnings,
             load_warnings,

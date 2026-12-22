@@ -34,10 +34,7 @@ function showMessage(userInput) {
 
     // innerHTML should be detected as a taint sink
     let has_blocks = !result.blocks.is_empty();
-    let has_findings = result
-        .findings
-        .iter()
-        .any(|f| f.category.as_deref() == Some("taint_sink"));
+    let has_findings = result.findings.iter().any(|f| is_taint_sink(f));
     assert!(
         has_blocks || has_findings,
         "Taint should detect data flowing to innerHTML (XSS sink)"
@@ -78,10 +75,7 @@ function runCommand(userCmd) {
     .unwrap();
 
     let has_blocks = !result.blocks.is_empty();
-    let has_findings = result
-        .findings
-        .iter()
-        .any(|f| f.category.as_deref() == Some("taint_sink"));
+    let has_findings = result.findings.iter().any(|f| is_taint_sink(f));
     assert!(
         has_blocks || has_findings,
         "Taint should detect user input flowing to execSync (command injection)"
@@ -120,10 +114,7 @@ function evaluate(expression) {
     .unwrap();
 
     let has_blocks = !result.blocks.is_empty();
-    let has_findings = result
-        .findings
-        .iter()
-        .any(|f| f.category.as_deref() == Some("taint_sink"));
+    let has_findings = result.findings.iter().any(|f| is_taint_sink(f));
     assert!(
         has_blocks || has_findings,
         "Taint should detect user input flowing to eval (code injection)"
@@ -166,10 +157,7 @@ fn run_taint_go_single(
 }
 
 fn has_taint_sink(result: &prism::slice::SliceResult) -> bool {
-    result
-        .findings
-        .iter()
-        .any(|f| f.category.as_deref() == Some("taint_sink"))
+    result.findings.iter().any(|f| is_taint_sink(f))
 }
 
 #[test]
@@ -290,7 +278,7 @@ func handler(c *gin.Context) {
     let line_12_sink = result
         .findings
         .iter()
-        .any(|f| f.category.as_deref() == Some("taint_sink") && f.line == 12);
+        .any(|f| is_taint_sink(f) && f.line == 12);
     assert!(
         !line_12_sink,
         "no taint reaches the exec.Command sink line -> no finding on line 12"
@@ -331,7 +319,7 @@ func handler(c *gin.Context) {
     let line_11_sink = result
         .findings
         .iter()
-        .any(|f| f.category.as_deref() == Some("taint_sink") && f.line == 11);
+        .any(|f| is_taint_sink(f) && f.line == 11);
     assert!(
         line_11_sink,
         "exec.Command(\"pwsh\", \"-c\", taintedInput) should still produce a taint_sink \
@@ -371,7 +359,7 @@ func handler(c *gin.Context, db *sql.DB) {
     let line_12_sink = result
         .findings
         .iter()
-        .any(|f| f.category.as_deref() == Some("taint_sink") && f.line == 12);
+        .any(|f| is_taint_sink(f) && f.line == 12);
     assert!(
         line_12_sink,
         "db.Exec(taintedQuery) on the same line as a literal-binary exec.Command must still \
@@ -416,7 +404,7 @@ func handler(c *gin.Context) {
     let sink_line_finding = result
         .findings
         .iter()
-        .any(|f| f.category.as_deref() == Some("taint_sink") && f.line == 8);
+        .any(|f| is_taint_sink(f) && f.line == 8);
     assert!(
         !sink_line_finding,
         "c.File(bin) where bin is bound to a literal should NOT fire post-DFG, \
@@ -477,7 +465,7 @@ func handler(c *gin.Context) {
     let sink_line_finding = result
         .findings
         .iter()
-        .any(|f| f.category.as_deref() == Some("taint_sink") && f.line == 7);
+        .any(|f| is_taint_sink(f) && f.line == 7);
     assert!(
         !sink_line_finding,
         "c.File with a literal arg should NOT fire post-DFG even when an unrelated \
@@ -659,7 +647,7 @@ func main() {
     let line_6_sink = result
         .findings
         .iter()
-        .any(|f| f.category.as_deref() == Some("taint_sink") && f.line == 6);
+        .any(|f| is_taint_sink(f) && f.line == 6);
     assert!(
         !line_6_sink,
         "literal path with no taint flow -> no CWE-22 structured finding on line 6"

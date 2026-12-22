@@ -253,7 +253,7 @@ pub fn map_finding(finding: &SliceFinding) -> Mapped {
             mapped("other", "origin_trusted", detail, dependency)
         }
         ("taint", "taint_source") => mapped("data_origin", "origin_trusted", None, None),
-        ("taint", "taint_sink" | "unquoted_expansion") => {
+        ("taint", "taint_sink" | "taint_sink_preexisting" | "unquoted_expansion") => {
             mapped("other", "not_reached_by_taint", None, None)
         }
         ("symmetry", "broken_symmetry") => mapped(

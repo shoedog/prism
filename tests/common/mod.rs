@@ -30,6 +30,15 @@ pub use std::collections::{BTreeMap, BTreeSet};
 pub use std::path::Path;
 pub use tempfile::TempDir;
 
+/// A sink finding of either category: `taint_sink`, or `taint_sink_preexisting` when the fixture's
+/// diff line is not on the route (#622). For tests about whether a sink is detected at all.
+pub fn is_taint_sink(finding: &SliceFinding) -> bool {
+    matches!(
+        finding.category.as_deref(),
+        Some("taint_sink" | "taint_sink_preexisting")
+    )
+}
+
 pub fn build_cpg(file: &str, src: &str, lang: Language) -> CodePropertyGraph {
     let parsed = ParsedFile::parse(file, src, lang).unwrap();
     let mut files = BTreeMap::new();

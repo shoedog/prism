@@ -14,7 +14,10 @@ fn all_fixtures() -> Vec<Fixture> {
 }
 
 fn sink_style(category: Option<&str>) -> bool {
-    matches!(category, Some("taint_sink" | "unquoted_expansion"))
+    matches!(
+        category,
+        Some("taint_sink" | "taint_sink_preexisting" | "unquoted_expansion")
+    )
 }
 
 fn positions(result: &SliceResult, keep: impl Fn(Option<&str>) -> bool) -> Vec<usize> {

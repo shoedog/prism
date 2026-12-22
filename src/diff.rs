@@ -49,6 +49,10 @@ pub struct DiffInput {
     pub files: Vec<DiffInfo>,
 }
 
+/// Per file, the new-file lines that stand for text a diff only deleted (see
+/// [`deletion_anchors`]).
+pub type DeletionAnchors = BTreeMap<String, BTreeSet<usize>>;
+
 /// A hunk from a unified diff.
 #[derive(Debug)]
 struct Hunk {
@@ -152,6 +156,89 @@ impl DiffInput {
     }
 }
 
+/// Where a unified diff deleted lines and added none in their place, as lines of the new file.
+///
+/// Each maximal run of `-` lines without a `+` line gives the line before the deleted text, and
+/// the line after it when the last deleted line is not blank: a decorator or a guard deleted
+/// directly above a function belongs to that function, a whole function deleted with its
+/// trailing blank line does not. A [`DiffInput`] holds added lines only, so callers that need
+/// deletions read them from the diff text; a JSON diff spec has none.
+pub fn deletion_anchors(diff_text: &str) -> DeletionAnchors {
+    let mut anchors = DeletionAnchors::new();
+    let mut file: Option<&str> = None;
+    // Lines of the current hunk still to come, so a file header is never read as a deletion.
+    let (mut old_left, mut new_left) = (0usize, 0usize);
+    let mut next_new = 0usize;
+    let mut run = DeletionRun::default();
+    for line in diff_text.lines() {
+        if old_left == 0 && new_left == 0 {
+            run.finish(file, next_new, &mut anchors);
+            if let Some(path) = line.strip_prefix("+++ ") {
+                file = Some(path.strip_prefix("b/").unwrap_or(path));
+            } else if let Some((old, hunk)) = parse_old_count(line).zip(parse_hunk_header(line)) {
+                (old_left, new_left) = (old, hunk.new_count);
+                // A hunk with no new line names the line before the deletion.
+                next_new = hunk.new_start + usize::from(hunk.new_count == 0);
+            }
+            continue;
+        }
+        match line.as_bytes().first() {
+            Some(b'-') => {
+                old_left = old_left.saturating_sub(1);
+                run.deleted_last_blank = Some(line[1..].trim().is_empty());
+            }
+            Some(b'+') => {
+                new_left = new_left.saturating_sub(1);
+                next_new += 1;
+                run.added = true;
+            }
+            Some(b'\\') => {} // "\ No newline at end of file"
+            _ => {
+                run.finish(file, next_new, &mut anchors);
+                old_left = old_left.saturating_sub(1);
+                new_left = new_left.saturating_sub(1);
+                next_new += 1;
+            }
+        }
+    }
+    run.finish(file, next_new, &mut anchors);
+    anchors
+}
+
+/// A maximal run of changed lines.
+#[derive(Default)]
+struct DeletionRun {
+    /// `Some(blank)` once a line was deleted: whether the last deleted line is blank.
+    deleted_last_blank: Option<bool>,
+    added: bool,
+}
+
+impl DeletionRun {
+    /// `next_new` is the new-file line that follows the run.
+    fn finish(&mut self, file: Option<&str>, next_new: usize, anchors: &mut DeletionAnchors) {
+        let run = std::mem::take(self);
+        let (Some(last_blank), false, Some(file)) = (run.deleted_last_blank, run.added, file)
+        else {
+            return;
+        };
+        let lines = anchors.entry(file.to_string()).or_default();
+        if next_new > 1 {
+            lines.insert(next_new - 1);
+        }
+        if !last_blank {
+            lines.insert(next_new);
+        }
+    }
+}
+
+fn parse_old_count(line: &str) -> Option<usize> {
+    let old = line.strip_prefix("@@ -")?.split(' ').next()?;
+    match old.split_once(',') {
+        Some((_, count)) => count.parse().ok(),
+        None => old.parse::<usize>().ok().map(|_| 1),
+    }
+}
+
 fn parse_hunk_header(line: &str) -> Option<Hunk> {
     // @@ -old_start,old_count +new_start,new_count @@
     let after_at = line.strip_prefix("@@ ")?;
@@ -228,6 +315,43 @@ mod tests {
         assert_eq!(input.files[0].file_path, "src/main.py");
         assert!(input.files[0].diff_lines.contains(&12));
         assert!(input.files[0].diff_lines.contains(&13));
+    }
+
+    fn anchors(diff: &str) -> Vec<(String, Vec<usize>)> {
+        deletion_anchors(diff)
+            .into_iter()
+            .map(|(file, lines)| (file, lines.into_iter().collect()))
+            .collect()
+    }
+
+    #[test]
+    fn test_deletion_anchors_with_and_without_context() {
+        let head = "--- a/a.py\n+++ b/a.py\n";
+        let one = |hunk: &str| anchors(&format!("{head}{hunk}"));
+        let at = |lines: &[usize]| vec![("a.py".to_string(), lines.to_vec())];
+        // New lines 10 and 11 surround the deleted text, however the hunk is written.
+        assert_eq!(one("@@ -10,3 +10,2 @@\n a\n-gone\n b\n"), at(&[10, 11]));
+        assert_eq!(one("@@ -11 +10,0 @@\n-gone\n"), at(&[10, 11]));
+        // The last deleted line is blank: the text below is not touched.
+        assert_eq!(one("@@ -11,2 +10,0 @@\n-gone\n-\n"), at(&[10]));
+        // Deleted at the top of the file: there is no line before.
+        assert_eq!(one("@@ -1 +0,0 @@\n-gone\n"), at(&[1]));
+        // Two runs of one hunk, the first replaced and the second only deleted.
+        assert_eq!(
+            one("@@ -1,5 +1,4 @@\n a\n-old\n+new\n b\n-gone\n c\n"),
+            at(&[3, 4])
+        );
+    }
+
+    #[test]
+    fn test_deletion_anchors_ignore_additions_and_headers() {
+        let replaced =
+            "--- a/a.py\n+++ b/a.py\n@@ -3 +3 @@\n-old\n\\ No newline at end of file\n+new\n";
+        assert!(anchors(replaced).is_empty());
+        // The next file's `---` header follows an exhausted hunk: it is no deletion.
+        let two = "--- a/a.py\n+++ b/a.py\n@@ -3,0 +4 @@\n+new\ndiff --git a/b.py b/b.py\n--- a/b.py\n+++ b/b.py\n@@ -5 +4,0 @@\n-gone\n";
+        assert_eq!(anchors(two), [("b.py".to_string(), vec![4, 5])]);
+        assert!(anchors("{\"files\": []}").is_empty());
     }
 
     #[test]

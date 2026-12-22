@@ -207,6 +207,7 @@ fn run_algorithm_raw(
                     taint_from_diff: params.taint_sources.is_empty(),
                     extra_sinks: Vec::new(),
                     return_flow: params.taint_return_flow,
+                    deletion_anchors: inputs.deletion_anchors.clone(),
                 };
                 if diagnostics.needs_collection() {
                     let (result, trace) = crate::algorithms::taint::slice_with_trace(
