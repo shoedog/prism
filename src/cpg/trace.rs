@@ -673,7 +673,12 @@ impl CodePropertyGraph {
             if !visited.insert(node) {
                 continue;
             }
-            for (next, rel, _, _) in self.taint_neighbors(node, ReturnFlowMode::Off) {
+            let feeds = self.value_feed_targets(node, ReturnFlowMode::Off);
+            let feeds = feeds
+                .into_iter()
+                .map(|(to, _)| (to, Relation::AssignmentPropagation));
+            let next = self.taint_neighbors(node, ReturnFlowMode::Off);
+            for (next, rel) in next.into_iter().map(|hop| (hop.0, hop.1)).chain(feeds) {
                 if !self.ordering_admits_collect(node, next, rel, order, ordering_warnings) {
                     continue;
                 }

@@ -6,6 +6,7 @@ mod imports;
 pub(crate) mod qualifier_scope;
 mod receiver_scope;
 mod registration;
+pub(in crate::ast) mod wrapped_value;
 
 #[cfg(test)]
 mod boundary_cert_tests;

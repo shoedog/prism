@@ -62,6 +62,8 @@ pub(super) struct Hop<'a> {
     pub relation: Relation,
     pub label: Option<FlowConfidence>,
     pub crossed: bool,
+    /// A cross-line hop of a wrapped assignment (`value_feed.rs`).
+    pub feed: bool,
     /// The stack after an admitted return crossing, as the frame rule answers (`None` elsewhere,
     /// and for the node-keyed walk, which has no rule).
     pub ret: Option<StackId>,
@@ -201,6 +203,9 @@ impl CodePropertyGraph {
         let mut run = S::Run::default();
         let mut seen: BTreeMap<S::Key, S> = BTreeMap::new();
         let mut queue: VecDeque<S> = VecDeque::new();
+        // The states whose cross-line hops (`value_feed.rs`) wait until the queue is empty, so
+        // that what the ordinary hops reach is reached exactly as without them.
+        let mut feeds: VecDeque<S> = VecDeque::new();
         let root_state = S::root(root);
         if seen.insert(root_state.key(), root_state).is_none() {
             root_state.open(&mut run, self);
@@ -213,7 +218,11 @@ impl CodePropertyGraph {
         let mut logged_crossings = BTreeSet::new();
         let site_for = |from, to, relation| self.ledger_site(from, to, relation, ledger?.site_view);
         let zero_gate = |n| self.cfg_valid(src_file, src_line, cfg_scope, has_cfg, n, proof_view);
-        while let Some(state) = queue.pop_front() {
+        while let Some((state, feed)) = queue
+            .pop_front()
+            .map(|state| (state, false))
+            .or_else(|| feeds.pop_front().map(|state| (state, true)))
+        {
             if state.stale(&run) {
                 continue;
             }
@@ -223,7 +232,17 @@ impl CodePropertyGraph {
             let mut scratch = Trace::default();
             let out = if S::FRAMED { &mut scratch } else { &mut *trace };
             let (node, depth) = (state.node(), state.depth());
-            for (next, rel, label, shortcut) in self.taint_neighbors(node, return_flow_mode) {
+            let hops = if feed {
+                let targets = self.value_feed_targets(node, return_flow_mode);
+                let hop = |(to, shortcut)| (to, Relation::AssignmentPropagation, None, shortcut);
+                targets.into_iter().map(hop).collect()
+            } else {
+                if self.feeds_across_lines(node) {
+                    feeds.push_back(state);
+                }
+                self.taint_neighbors(node, return_flow_mode)
+            };
+            for (next, rel, label, shortcut) in hops {
                 if excluded_hops.contains(&(node, next)) {
                     continue;
                 }
@@ -411,6 +430,7 @@ impl CodePropertyGraph {
                     relation,
                     label,
                     crossed,
+                    feed,
                     ret,
                     zero_gate: &zero_gate,
                 };

@@ -13,6 +13,7 @@ use petgraph::graph::{DiGraph, NodeIndex};
 use petgraph::visit::EdgeRef;
 use petgraph::Direction;
 use prism::access_path::AccessPath;
+use prism::ast::ValueFeedRole;
 use prism::cpg::{CpgEdge, CpgNode, FlowConfidence, FlowDoubt, StmtKind, VarAccess};
 use prism::navigation::NavigationIndex;
 use prism::repo_loader::{load_repo, LoadedRepo};
@@ -179,6 +180,9 @@ enum EdgeRec {
     ReturnInput,
     Contains,
     FieldOf,
+    ValueFeed {
+        role: ValueFeedRole,
+    },
 }
 
 fn resolution(confidence: ResolutionConfidence) -> &'static str {
@@ -223,6 +227,7 @@ fn edge_rec(edge: &CpgEdge) -> EdgeRec {
         CpgEdge::ReturnInput => EdgeRec::ReturnInput,
         CpgEdge::Contains => EdgeRec::Contains,
         CpgEdge::FieldOf => EdgeRec::FieldOf,
+        CpgEdge::ValueFeed(role) => EdgeRec::ValueFeed { role: *role },
     }
 }
 

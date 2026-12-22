@@ -218,6 +218,9 @@ pub(super) struct Visit {
     pub node: NodeIndex,
     pub pred: Option<usize>,
     pub relation: Relation,
+    /// The chain holds a cross-line hop of a wrapped assignment (`value_feed.rs`): claimed after
+    /// every chain without one, so those are projected as if the hop did not exist.
+    pub feed: bool,
     pub crossings: usize,
     pub path_len: usize,
     pub place: (String, usize, usize), // file, byte span: claim tie-break
@@ -245,9 +248,10 @@ pub(super) struct Projection {
 /// and the root falls back to the node-keyed walk, so no reached node is lost except the receiver
 /// of a return every arrival refused (`trace_vetoes`).
 pub(super) fn project(root: NodeIndex, visits: &[Visit]) -> Projection {
-    type Rank<'a> = Reverse<(usize, usize, &'a (String, usize, usize), usize)>;
+    type Rank<'a> = Reverse<(bool, usize, usize, &'a (String, usize, usize), usize)>;
     fn rank(visits: &[Visit], i: usize) -> Rank<'_> {
-        Reverse((visits[i].crossings, visits[i].path_len, &visits[i].place, i))
+        let visit = &visits[i];
+        Reverse((visit.feed, visit.crossings, visit.path_len, &visit.place, i))
     }
     let mut kids: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (i, v) in visits.iter().enumerate() {
@@ -312,6 +316,7 @@ struct Attempt {
 }
 
 /// What one expanded revision recorded; published only if it ends as its key's best.
+#[derive(Default)]
 struct Buffer {
     cuts: BTreeSet<TraceCut>,
     boundary: BTreeSet<BoundaryEdge>,
@@ -356,16 +361,17 @@ impl FramedRun {
         &mut self,
         cpg: &CodePropertyGraph,
         to: &FramedState,
-        entry: Option<(usize, Relation)>,
+        entry: Option<(usize, Relation, bool)>,
     ) {
         let node = cpg.node(to.node);
         let (start, end) = byte_span(node);
         self.visits.push(Visit {
             node: to.node,
-            pred: entry.map(|(pred, _)| pred),
-            relation: entry.map_or(Relation::DataFlow, |(_, relation)| relation),
+            pred: entry.map(|(pred, ..)| pred),
+            relation: entry.map_or(Relation::DataFlow, |(_, relation, _)| relation),
+            feed: entry.is_some_and(|(pred, _, feed)| feed || self.visits[pred].feed),
             crossings: to.depth,
-            path_len: entry.map_or(0, |(pred, _)| self.visits[pred].path_len + 1),
+            path_len: entry.map_or(0, |(pred, ..)| self.visits[pred].path_len + 1),
             place: (node.file().to_owned(), start, end),
         });
         self.best.insert(to.key(), self.visits.len() - 1);
@@ -429,7 +435,8 @@ impl WalkState for FramedState {
         Some((run.visits[visit.pred?].node, visit.relation))
     }
     fn record(&self, run: &mut FramedRun, next: &Self, hop: &Hop<'_>) {
-        run.visit(hop.cpg, next, Some((run.best[&self.key()], hop.relation)));
+        let entry = (run.best[&self.key()], hop.relation, hop.feed);
+        run.visit(hop.cpg, next, Some(entry));
     }
     fn log(
         run: &mut FramedRun,
@@ -450,13 +457,12 @@ impl WalkState for FramedState {
     }
     fn expanded(&self, run: &mut FramedRun, scratch: Trace) {
         let events = std::mem::take(&mut run.events);
-        let buffer = Buffer {
-            cuts: scratch.cuts,
-            boundary: scratch.boundary,
-            ordering: scratch.ordering_warnings,
-            events,
-        };
-        run.buffers.insert(run.best[&self.key()], buffer);
+        // A state with cross-line hops is expanded twice (`value_feed.rs`).
+        let buffer = run.buffers.entry(run.best[&self.key()]).or_default();
+        buffer.cuts.extend(scratch.cuts);
+        buffer.boundary.extend(scratch.boundary);
+        buffer.ordering.extend(scratch.ordering_warnings);
+        buffer.events.extend(events);
     }
     fn finish(
         mut run: FramedRun,

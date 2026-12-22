@@ -571,9 +571,9 @@ fn a_reached_target_suppresses_only_its_own_roots_refusals() {
         depth: 2,
         stack: Stacks::ROOT,
     };
-    run.visit(cpg, &admitted, Some((0, Relation::CallDescent)));
-    run.visit(cpg, &refused, Some((0, Relation::CallDescent)));
-    run.visit(cpg, &reached, Some((run.best[&admitted.key()], RF)));
+    run.visit(cpg, &admitted, Some((0, Relation::CallDescent, false)));
+    run.visit(cpg, &refused, Some((0, Relation::CallDescent, false)));
+    run.visit(cpg, &reached, Some((run.best[&admitted.key()], RF, false)));
     let cut = TraceCut {
         root,
         from: r.from,

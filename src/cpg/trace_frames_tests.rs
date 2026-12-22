@@ -358,6 +358,7 @@ fn visit(
         node: n(node),
         pred,
         relation,
+        feed: false,
         crossings: c,
         path_len: len,
         place: ("a.js".into(), at, at + 1),

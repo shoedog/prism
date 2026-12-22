@@ -1393,6 +1393,8 @@ impl CodePropertyGraph {
             });
         }
 
+        Self::add_value_feeds(files, &mut graph, &location_index);
+
         // Vec doubling leaves up to ~50% slack in node/edge storage that the
         // finished graph never uses.
         graph.shrink_to_fit();

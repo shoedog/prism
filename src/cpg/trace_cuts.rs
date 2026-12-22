@@ -354,7 +354,7 @@ impl CodePropertyGraph {
 }
 
 impl CodePropertyGraph {
-    fn shortcut_suppressed(&self, use_idx: NodeIndex, def_idx: NodeIndex) -> bool {
+    pub(super) fn shortcut_suppressed(&self, use_idx: NodeIndex, def_idx: NodeIndex) -> bool {
         let CpgNode::Variable {
             file: caller_file,
             function: caller_name,

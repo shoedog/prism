@@ -1,0 +1,121 @@
+//! `ValueFeed` edges: the cross-line hop of a wrapped assignment (stmt-span S2-min, issue #1093).
+//!
+//! The syntax certificate is `ast::wrapped_value`. Here a certified read and its target become one
+//! edge from the read's Use to the target's Def when one owner holds both: same file, function and
+//! function start, exactly the certified paths, exactly the certified lines. No node is created,
+//! and a missing endpoint gives no edge. Python and Go only.
+//!
+//! Only the two forward walkers read the edge (`taint_trace_from_root` with the boundary
+//! classification, and `dfg_forward_reachable_with_ledger`). They take these hops when their
+//! ordinary queue is empty, so whatever the line rule reaches keeps its parent, label and
+//! evidence. The hop is reported as `Relation::AssignmentPropagation`, as the line rule's is.
+//! Labels, statistics, chop, the backward walks and every other reader select edges by kind and do
+//! not see it.
+
+use std::collections::BTreeMap;
+
+use petgraph::graph::{DiGraph, NodeIndex};
+use petgraph::visit::EdgeRef;
+
+use super::{CodePropertyGraph, CpgEdge, CpgNode, ReturnFlowMode, VarAccess};
+use crate::access_path::AccessPath;
+use crate::ast::{ParsedFile, ValueFeedRole, WrappedValue};
+
+type Locations = BTreeMap<(String, usize), Vec<NodeIndex>>;
+
+impl CodePropertyGraph {
+    /// Adds the edges of every parsed file; the last step of the assembly.
+    pub(super) fn add_value_feeds(
+        files: &BTreeMap<String, ParsedFile>,
+        graph: &mut DiGraph<CpgNode, CpgEdge>,
+        locations: &Locations,
+    ) {
+        use rayon::prelude::*;
+        let ordered: Vec<_> = files.iter().collect();
+        let certified: Vec<(&String, Vec<WrappedValue>)> = crate::build_pool::per_item(&ordered)
+            .map(|(path, parsed)| (*path, parsed.wrapped_values()))
+            .collect();
+        let mut feeds: BTreeMap<(NodeIndex, NodeIndex), ValueFeedRole> = BTreeMap::new();
+        for (file, values) in &certified {
+            for value in values {
+                let target = (&value.target, value.target_line, VarAccess::Def);
+                let defs = occurrences(graph, locations, file, target);
+                for read in &value.reads {
+                    let read_at = (&read.path, read.line, VarAccess::Use);
+                    for from in occurrences(graph, locations, file, read_at) {
+                        for &to in defs.iter().filter(|&&to| same_owner(graph, from, to)) {
+                            // Two reads of one path on one line are one node: the first role.
+                            let role = feeds.entry((from, to)).or_insert(read.role);
+                            *role = (*role).min(read.role);
+                        }
+                    }
+                }
+            }
+        }
+        for ((from, to), role) in feeds {
+            graph.add_edge(from, to, CpgEdge::ValueFeed(role));
+        }
+    }
+
+    /// The targets a wrapped read feeds across lines, in a fixed order; the flag is the line rule's
+    /// shortcut suppression, for a walk with return flow on.
+    pub(super) fn value_feed_targets(
+        &self,
+        node: NodeIndex,
+        mode: ReturnFlowMode,
+    ) -> Vec<(NodeIndex, bool)> {
+        let mut out: Vec<_> = self
+            .graph
+            .edges(node)
+            .filter(|edge| matches!(edge.weight(), CpgEdge::ValueFeed(_)))
+            .map(|edge| edge.target())
+            .collect();
+        out.sort_by_key(|target| target.index());
+        out.into_iter()
+            .map(|to| {
+                let on = mode == ReturnFlowMode::On;
+                (to, on && self.shortcut_suppressed(node, to))
+            })
+            .collect()
+    }
+
+    pub(super) fn feeds_across_lines(&self, node: NodeIndex) -> bool {
+        self.graph
+            .edges(node)
+            .any(|edge| matches!(edge.weight(), CpgEdge::ValueFeed(_)))
+    }
+}
+
+/// The variable nodes of exactly this path, access and line, whatever their owner.
+fn occurrences(
+    graph: &DiGraph<CpgNode, CpgEdge>,
+    locations: &Locations,
+    file: &str,
+    (path, line, access): (&AccessPath, usize, VarAccess),
+) -> Vec<NodeIndex> {
+    let at = locations.get(&(file.to_string(), line));
+    at.into_iter()
+        .flatten()
+        .copied()
+        .filter(|&node| {
+            matches!(&graph[node], CpgNode::Variable { path: p, access: a, .. }
+                if p == path && *a == access)
+        })
+        .collect()
+}
+
+fn same_owner(graph: &DiGraph<CpgNode, CpgEdge>, a: NodeIndex, b: NodeIndex) -> bool {
+    let owner = |node| match &graph[node] {
+        CpgNode::Variable {
+            function,
+            function_start_line,
+            ..
+        } => Some((function, *function_start_line)),
+        _ => None,
+    };
+    owner(a).is_some() && owner(a) == owner(b)
+}
+
+#[cfg(test)]
+#[path = "value_feed_tests.rs"]
+mod value_feed_tests;

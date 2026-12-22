@@ -1604,6 +1604,8 @@ fn edge_kind(e: &CpgEdge) -> &'static str {
         CpgEdge::ReturnInput => "ReturnInput",
         CpgEdge::Contains => "Contains",
         CpgEdge::FieldOf => "FieldOf",
+        // Named for the match only: `parse_ego_edges` admits no such filter.
+        CpgEdge::ValueFeed(_) => "ValueFeed",
     }
 }
 

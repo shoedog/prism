@@ -172,6 +172,7 @@ mod trace_proofs_walk_tests;
 mod trace_vetoes;
 mod trace_walk;
 mod types;
+mod value_feed;
 pub(crate) mod var_index;
 mod walk_proofs;
 #[cfg(test)]

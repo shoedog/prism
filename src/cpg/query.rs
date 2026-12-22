@@ -12,7 +12,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::trace_cuts::{CrossingLedger, LegacyCrossingLedger};
 use super::var_index::VarKeyRef;
-use super::{CodePropertyGraph, CpgEdge, CpgNode, FlowConfidence, TaintCrossingPolicy, VarAccess};
+use super::{
+    CodePropertyGraph, CpgEdge, CpgNode, FlowConfidence, ReturnFlowMode, TaintCrossingPolicy,
+    VarAccess,
+};
 
 /// Confidence filter for node-seeded traversal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -738,12 +741,19 @@ impl CodePropertyGraph {
         let mut ledger = ledger.map(|ledger| LegacyCrossingLedger::new(ledger, start));
         let mut queue = VecDeque::new();
         queue.push_back((start, FlowConfidence::Exact, None));
+        // Cross-line hops wait here until the queue is empty (`value_feed.rs`).
+        let mut feeds = VecDeque::new();
 
-        while let Some((node, path_confidence, parent)) = queue.pop_front() {
+        while let Some((node, path_confidence, parent)) =
+            queue.pop_front().or_else(|| feeds.pop_front())
+        {
             if !visited.insert(node) {
                 continue;
             }
             labels.insert(node, path_confidence);
+            for (target, _) in self.value_feed_targets(node, ReturnFlowMode::Off) {
+                feeds.push_back((target, path_confidence, Some((node, None))));
+            }
             if let Some(parent) = parent {
                 parents.insert(node, parent);
                 if let Some(ledger) = &mut ledger {
