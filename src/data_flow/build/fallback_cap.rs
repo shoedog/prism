@@ -28,6 +28,21 @@ impl<'a> Emission<'a> {
         }
     }
 
+    /// Rule R (`js_roles`): a pair R drops is still counted, so the cap decision is the base's,
+    /// and its closure still runs (relocation records); only the edge is not pushed.
+    pub(super) fn admit(&mut self, keep: bool, edge: impl FnOnce() -> FlowEdge) {
+        if keep {
+            return self.push(edge);
+        }
+        self.count = self
+            .count
+            .checked_add(1)
+            .expect("DFG prospective edge count overflow");
+        if !self.counting {
+            let _ = edge();
+        }
+    }
+
     pub(super) fn end(&self) -> usize {
         self.edges.len()
     }

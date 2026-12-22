@@ -109,6 +109,9 @@ mod go_nodef_defs_tests;
 mod js_prune;
 #[cfg(test)]
 mod js_prune_tests;
+mod js_roles;
+#[cfg(test)]
+mod js_roles_tests;
 #[cfg(test)]
 mod legacy_producer;
 mod lexical_prune;
