@@ -245,6 +245,7 @@ pub use flow_confidence::{FlowConfidence, FlowDoubt};
 pub(crate) use reaching::element_recall::without_publication as without_element_recall;
 pub use reaching::element_recall::ElementLedger;
 pub(crate) use reaching::element_recall::{FileTrace as ElementTrace, Final as ElementFinal};
+pub use reaching::py_weaken::PyWeakenLedger;
 pub use reaching::RdFileStats;
 pub(crate) use reaching::{ReceiverEdge, ReceiverKey};
 mod recall_telemetry;

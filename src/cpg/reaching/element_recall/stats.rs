@@ -5,6 +5,7 @@
 //! rest) and are recomputed from `rd_function_stats()` at every build, so a cache hit and a partial
 //! hit agree with a cold build. The public names are `dfg_element_recall_` plus [`NAMES`]; JSON
 //! readers see them flat, beside the other `dfg_*` counters, and omitted when every one is zero.
+use super::super::py_weaken as weaken;
 use super::limits::RdExit;
 use super::preview::OwnerPreview;
 use crate::cpg::DfgLabelStats;
@@ -174,10 +175,15 @@ impl Serialize for DfgLabelStats {
             .map_err(serde::ser::Error::custom)?;
         let OrderedPairs(mut pairs) =
             serde_json::from_slice(&text).map_err(serde::ser::Error::custom)?;
-        pairs.retain(|(k, _)| k != "dfg_element_recall");
+        pairs.retain(|(k, _)| k != "dfg_element_recall" && k != "dfg_py_weaken");
         if !self.dfg_element_recall.is_zero() {
             for (name, n) in NAMES.iter().zip(self.dfg_element_recall.values()) {
                 pairs.push((format!("{PREFIX}{name}"), n.into()));
+            }
+        }
+        if !self.dfg_py_weaken.is_zero() {
+            for (name, n) in weaken::NAMES.iter().zip(self.dfg_py_weaken.values()) {
+                pairs.push((format!("{}{name}", weaken::PREFIX), n.into()));
             }
         }
         s.collect_map(pairs)
@@ -197,22 +203,33 @@ impl<'de> Deserialize<'de> for DfgLabelStats {
             "dfg_element_recall".into(),
             serde_json::to_value(ledger).map_err(serde::de::Error::custom)?,
         );
+        let weakened = weaken::PyWeakenLedger::gather(&mut map);
+        map.insert(
+            "dfg_py_weaken".into(),
+            serde_json::to_value(weakened).map_err(serde::de::Error::custom)?,
+        );
         DfgLabelStats::deserialize(Value::Object(map)).map_err(serde::de::Error::custom)
     }
 }
 
-/// The JSON form of a file's stats omits a zero `element_recall`, so the serialized views of every
-/// file without a published element edge keep their shape; binary formats keep the derived layout.
+/// The JSON form of a file's stats omits a zero `element_recall` and a zero `py_weaken`, so the
+/// serialized views of every file without a published element edge or a weakened label keep their
+/// shape; binary formats keep the derived layout.
 impl Serialize for crate::cpg::RdFileStats {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        if !s.is_human_readable() || !self.element_recall.is_zero() {
+        if !s.is_human_readable() || !self.element_recall.is_zero() && !self.py_weaken.is_zero() {
             return crate::cpg::RdFileStats::serialize(self, s);
         }
         let plain = crate::cpg::RdFileStats::serialize(self, serde_json::value::Serializer);
         let Value::Object(mut map) = plain.map_err(serde::ser::Error::custom)? else {
             return Err(serde::ser::Error::custom("RdFileStats is an object"));
         };
-        map.remove("element_recall");
+        if self.element_recall.is_zero() {
+            map.remove("element_recall");
+        }
+        if self.py_weaken.is_zero() {
+            map.remove("py_weaken");
+        }
         Value::Object(map).serialize(s)
     }
 }
@@ -228,6 +245,9 @@ impl<'de> Deserialize<'de> for crate::cpg::RdFileStats {
         let zero =
             serde_json::to_value(ElementLedger::default()).map_err(serde::de::Error::custom)?;
         map.entry("element_recall").or_insert(zero);
+        let zero = serde_json::to_value(weaken::PyWeakenLedger::default())
+            .map_err(serde::de::Error::custom)?;
+        map.entry("py_weaken").or_insert(zero);
         crate::cpg::RdFileStats::deserialize(Value::Object(map)).map_err(serde::de::Error::custom)
     }
 }

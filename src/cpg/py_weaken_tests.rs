@@ -43,10 +43,6 @@ fn label<'a>(rows: &'a BTreeMap<String, String>, row: &str) -> &'a str {
 
 const CFG: &str = "NameOnly(CfgIncomplete)";
 
-fn is_killed(label: &str) -> bool {
-    label.starts_with("NameOnly(Killed")
-}
-
 /// The nine matrix targets and the three probe targets (S4W-SPEC section 3).
 const TARGETS: &[(&str, &str)] = &[
     ("cf_loops.py", "lp03:r@16->r@23"),
@@ -263,6 +259,216 @@ fn controls_keep_their_labels() {
         }
     }
     assert!(wrong.is_empty(), "controls moved: {wrong:#?}");
+}
+
+type Snapshot = (
+    BTreeMap<(crate::data_flow::VarLocation, crate::data_flow::VarLocation), FlowConfidence>,
+    Vec<crate::data_flow::FlowEdge>,
+);
+
+/// The file's DFG labels and edges, with the pass on or off (one-thread pool: the switch is
+/// thread-local).
+fn snapshot(name: &str, source: &str, language: Language, off: bool) -> Snapshot {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .stack_size(64 * 1024 * 1024)
+        .build()
+        .unwrap()
+        .install(|| {
+            let file = ParsedFile::parse(name, source, language).unwrap();
+            let files = BTreeMap::from([(name.to_string(), file)]);
+            let build = || crate::data_flow::DataFlowGraph::build_on_current_pool(&files);
+            let g = if off {
+                reaching::py_weaken::with_disabled(build)
+            } else {
+                build()
+            };
+            (
+                label_snapshot(&g),
+                crate::data_flow::test_support::edge_snapshot(&g),
+            )
+        })
+}
+
+const MATRIX: [&str; 8] = [
+    "cf_if.py",
+    "cf_loops.py",
+    "cf_match.py",
+    "cf_try.py",
+    "sc_comp.py",
+    "sc_global.py",
+    "sc_walrus.py",
+    "st_misc.py",
+];
+
+#[test]
+fn every_python_fixture_moves_only_exact_or_killed_to_cfg_incomplete() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let files =
+        crate::fixture_corpus::tree_files(&root, |p| p.extension().is_some_and(|e| e == "py"));
+    assert!(files.len() >= 60, "{}", files.len());
+    let mut moved = BTreeMap::<String, Vec<String>>::new();
+    for path in &files {
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        let source = std::fs::read_to_string(path).unwrap();
+        let (on, on_edges) = snapshot(&name, &source, Language::Python, false);
+        let (off, off_edges) = snapshot(&name, &source, Language::Python, true);
+        assert_eq!(on_edges, off_edges, "{}: edges moved", path.display());
+        assert_eq!(
+            on.keys().collect::<Vec<_>>(),
+            off.keys().collect::<Vec<_>>(),
+            "{}: label keys moved",
+            path.display()
+        );
+        for (key, new) in &on {
+            let old = off[key];
+            if old == *new {
+                continue;
+            }
+            let allowed = matches!(
+                old,
+                FlowConfidence::Exact | FlowConfidence::NameOnly(FlowDoubt::Killed { .. })
+            ) && *new == FlowConfidence::NameOnly(FlowDoubt::CfgIncomplete);
+            assert!(allowed, "{}: {key:?} {old:?} -> {new:?}", path.display());
+            let (d, u) = key;
+            moved.entry(name.clone()).or_default().push(format!(
+                "{}:{}@{}->{}@{}",
+                d.function, d.path, d.line, u.path, u.line
+            ));
+        }
+    }
+    // The matrix prediction (S4W-SPEC section 3): exactly the nine matrix targets and the three
+    // probe targets move in those files.
+    for file in MATRIX.iter().chain(["probe.py"].iter()) {
+        let mut want: Vec<String> = TARGETS
+            .iter()
+            .filter(|(f, _)| f == file)
+            .map(|(_, row)| row.to_string())
+            .collect();
+        want.sort();
+        let mut got = moved.get(*file).cloned().unwrap_or_default();
+        got.sort();
+        assert_eq!(got, want, "{file}");
+    }
+}
+
+#[test]
+fn non_python_shapes_are_identical_with_the_pass_on_and_off() {
+    let shapes: [(&str, Language, &str); 6] = [
+        (
+            "a.js",
+            Language::JavaScript,
+            "function f(a, c, d) {\n  let x = a;\n  if (c) {\n    x = 1;\n  } else if (d) {\n    x = 2;\n  }\n  while (true) {\n    x = x + 1;\n    if (x > 3) break;\n  }\n  {}\n  return x;\n}\n",
+        ),
+        (
+            "a.go",
+            Language::Go,
+            "package p\n\nfunc f(n int) int {\n\tx := 0\n\tfor {\n\t\tx = x + 1\n\t\tif x > n {\n\t\t\tbreak\n\t\t}\n\t}\n\treturn x\n}\n",
+        ),
+        (
+            "a.rs",
+            Language::Rust,
+            "fn f(n: i32) -> i32 {\n    let mut x = 0;\n    loop {\n        x = x + 1;\n        if x > n {\n            break;\n        }\n    }\n    x\n}\n",
+        ),
+        (
+            "a.c",
+            Language::C,
+            "int f(int a, int c, int d) {\n    int x = a;\n    if (c) {\n        x = 1;\n    } else if (d) {\n        x = 2;\n    }\n    return x;\n}\n",
+        ),
+        (
+            "A.java",
+            Language::Java,
+            "class A {\n    int f(int a, boolean c) {\n        int x = a;\n        if (c) {\n            x = 1;\n        } else if (a > 2) {\n            x = 2;\n        }\n        while (true) {\n            x = x + 1;\n            if (x > 3) break;\n        }\n        return x;\n    }\n}\n",
+        ),
+        (
+            "a.ts",
+            Language::TypeScript,
+            "function g(a: number, c: boolean): number {\n  let x = a;\n  if (c) {\n  } else {\n    x = 1;\n  }\n  return x;\n}\n",
+        ),
+    ];
+    for (name, language, source) in shapes {
+        let on = snapshot(name, source, language, false);
+        let off = snapshot(name, source, language, true);
+        assert!(!on.0.is_empty(), "{name}: no labels");
+        assert_eq!(on, off, "{name}");
+    }
+}
+
+#[test]
+fn counters_count_moved_keys_by_class_and_print_flat() {
+    let files: BTreeMap<String, ParsedFile> = MATRIX
+        .iter()
+        .map(|name| {
+            let source = std::fs::read_to_string(format!("{DIR}/{name}")).unwrap();
+            let file = ParsedFile::parse(name, &source, Language::Python).unwrap();
+            (name.to_string(), file)
+        })
+        .collect();
+    let cpg = CodePropertyGraph::build(&files);
+    let ledger = cpg.dfg_label_stats.dfg_py_weaken;
+    assert_eq!((ledger.w1, ledger.w5, ledger.k1, ledger.k2), (5, 1, 1, 2));
+    let json = serde_json::to_value(&cpg.dfg_label_stats).unwrap();
+    assert_eq!(json["dfg_py_weaken_w1"], 5);
+    assert_eq!(json["dfg_py_weaken_k2"], 2);
+    assert!(json.get("dfg_py_weaken").is_none());
+    let back: DfgLabelStats = serde_json::from_value(json).unwrap();
+    assert_eq!(back, cpg.dfg_label_stats);
+    // The per-file JSON omits a zero ledger and keeps a nonzero one.
+    let stats = cpg.dfg.rd_function_stats();
+    let loops = serde_json::to_value(&stats["cf_loops.py"]).unwrap();
+    assert_eq!(loops["py_weaken"]["w1"], 4);
+    let zero = serde_json::to_value(&stats["sc_global.py"]).unwrap();
+    assert!(zero.get("py_weaken").is_none());
+    let back: RdFileStats = serde_json::from_value(loops).unwrap();
+    assert_eq!(back, stats["cf_loops.py"]);
+
+    let js = BTreeMap::from([(
+        "a.js".to_string(),
+        ParsedFile::parse(
+            "a.js",
+            "function f(a) {\n  let x = a;\n  return x;\n}\n",
+            Language::JavaScript,
+        )
+        .unwrap(),
+    )]);
+    let json = serde_json::to_value(&CodePropertyGraph::build(&js).dfg_label_stats).unwrap();
+    assert!(json
+        .as_object()
+        .unwrap()
+        .keys()
+        .all(|k| !k.starts_with("dfg_py_weaken")));
+}
+
+/// The parallel records the spec's twin rule guards (section 2.6) come from two owners: the outer
+/// function also labels the nested function's lines. They are distinct CPG nodes, so moving the
+/// inner owner's label merges no record: the dump keeps both.
+#[test]
+fn nested_owner_records_stay_two_after_a_move() {
+    let source = "\
+def outer(order):
+    def inner(user):
+        e = None
+        if order.a:
+            e = order.a
+        elif user:
+            e = user.email
+        return e
+    return inner(None)
+";
+    let file = ParsedFile::parse("n.py", source, Language::Python).unwrap();
+    let cpg = CodePropertyGraph::build(&BTreeMap::from([("n.py".to_string(), file)]));
+    let records: Vec<_> = crate::navigation::queries::dfg_edge_dump(&cpg)
+        .into_iter()
+        .filter(|r| r.from.line == 3 && r.to.line == 8)
+        .collect();
+    let labels: Vec<_> = records.iter().map(|r| (r.confidence, r.doubt)).collect();
+    assert_eq!(labels.len(), 2, "{labels:?}");
+    assert!(
+        labels
+            .iter()
+            .all(|(c, d)| *c == "nameonly" && *d == Some("cfg_incomplete")),
+        "{labels:?}"
+    );
 }
 
 #[test]

@@ -26,6 +26,7 @@ mod d3;
 #[allow(dead_code, unused_imports)] // wired by the opt-in trace (lane 10)
 pub(super) mod element_recall;
 mod preflight;
+pub(super) mod py_weaken;
 #[cfg(test)]
 pub(crate) use preflight::with_availability_limits;
 mod read_index;
@@ -123,6 +124,8 @@ pub(crate) struct RdResult {
     /// routes). Used only to admit implicit parameter-to-body entry copies.
     pub(crate) reaching_edges: BTreeSet<(VarLocation, VarLocation)>,
     pub(crate) recall: Option<contribution::RecallResult>,
+    /// The keys the S4W Python weaken-only pass moved (`py_weaken.rs`), by class.
+    pub(crate) py_weaken: py_weaken::PyWeakenLedger,
 }
 
 type RdFunctionKey = (String, usize);
@@ -155,6 +158,8 @@ pub struct RdFileStats {
     /// The file's JS/TS/TSX loop-plan counters (#693, #697; `cfg::js_loops::LoopPlan::counters`): trees,
     /// admitted, refused by reason, overlapping reasons, owners refused. Empty for every other file.
     pub loop_plan: BTreeMap<String, usize>,
+    /// Python weaken-only relabel counts (S4W, `py_weaken.rs`); JSON omits a zero ledger.
+    pub py_weaken: py_weaken::PyWeakenLedger,
 }
 
 impl RdFileStats {
@@ -198,6 +203,7 @@ impl RdFileStats {
     pub(crate) fn merge(&mut self, other: Self) {
         self.recall.merge(other.recall);
         self.element_recall.merge(&other.element_recall);
+        self.py_weaken.merge(&other.py_weaken);
         for ((function, line, byte), count) in other.fallback_capped_function_counts {
             self.record_fallback_capped(function, line, byte, count);
         }
@@ -349,6 +355,7 @@ fn reaching_definitions_impl(
             loop_carried_edges: BTreeSet::new(),
             reaching_edges: BTreeSet::new(),
             recall: None,
+            py_weaken: Default::default(),
         });
     }
 
@@ -657,6 +664,19 @@ fn reaching_definitions_impl(
             .and_modify(|stored: &mut FlowConfidence| *stored = stored.worst(label))
             .or_insert(label);
     }
+    // S4W: Python-only weaken-only relabel; the identity for every other language.
+    let production = matches!(
+        pass,
+        census_pass::Pass::Census | census_pass::Pass::CensusLogged
+    );
+    let py_weaken = py_weaken::apply(
+        parsed,
+        func_node,
+        &mut labels,
+        &mut exact_labels,
+        &mut loop_carried_edges,
+        production,
+    );
 
     let recall = contribution::analyze(
         parsed,
@@ -677,6 +697,7 @@ fn reaching_definitions_impl(
         loop_carried_edges,
         reaching_edges,
         recall,
+        py_weaken,
     })
 }
 

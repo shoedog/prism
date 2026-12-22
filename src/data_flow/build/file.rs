@@ -996,6 +996,7 @@ impl Producer {
                         );
                         Self::merge_owner_labels(&mut labels, result.labels, owner_is_unique);
                     }
+                    rd_function_stats.py_weaken.merge(&result.py_weaken);
                     // Task 5 owns loop-carried telemetry. Consume the
                     // classified set here without changing edge shape.
                     drop(result.loop_carried_edges);

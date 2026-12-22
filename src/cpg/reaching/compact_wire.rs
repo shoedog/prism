@@ -20,6 +20,8 @@ struct WireRdFileStats {
     #[serde(default)]
     element_recall: super::element_recall::ElementLedger,
     loop_plan: std::collections::BTreeMap<String, usize>,
+    #[serde(default)]
+    py_weaken: super::py_weaken::PyWeakenLedger,
 }
 impl RdFileStats {
     pub(crate) fn deserialize_compact_rows<'de, D: Deserializer<'de>>(
@@ -57,6 +59,7 @@ impl RdFileStats {
                         recall: s.recall,
                         element_recall: s.element_recall,
                         loop_plan: s.loop_plan,
+                        py_weaken: s.py_weaken,
 
                         over_cap_function_keys: s.over_cap_function_keys.into_iter().collect(),
                         without_cfg_function_keys: s

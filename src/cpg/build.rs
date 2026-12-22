@@ -193,6 +193,8 @@ pub struct DfgLabelStats {
     pub dfg_recall_receiver_field_refused: usize,
     /// Python element recall (lane 10, I2): `dfg_element_recall_*` in JSON, omitted when all zero.
     pub dfg_element_recall: crate::cpg::ElementLedger,
+    /// S4W Python weaken-only relabel: `dfg_py_weaken_*` in JSON, omitted when all zero.
+    pub dfg_py_weaken: crate::cpg::PyWeakenLedger,
     /// JS/TS/TSX loop-plan counters summed over the files (#693, #697): `trees`, `admitted`,
     /// `refused.<reason>`, `overlap.<class>`, `owners_refused`. Empty when no file has a loop.
     pub dfg_loop_plan: BTreeMap<String, usize>,
@@ -228,6 +230,7 @@ impl DfgLabelStats {
     fn record_rd_stats(&mut self, dfg: &DataFlowGraph) {
         self.record_recall_stats(dfg);
         self.record_element_stats(dfg);
+        self.record_py_weaken(dfg);
         self.dfg_fallback_functions_capped = dfg
             .rd_function_stats()
             .values()
