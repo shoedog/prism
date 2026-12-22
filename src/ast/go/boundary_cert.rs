@@ -37,9 +37,13 @@
 //! regex token, which leaves no node) and decides from each token's text whether Go inserts a semicolon after it. The gap after
 //! such a token, up to the next one, is read as Go's scanner reads it: spaces, tabs,
 //! carriage returns, newlines and comments; any other character there (form feed, vertical
-//! tab, a Unicode space: Tree-sitter's `\s`, illegal in Go) makes the file not agreed. A token inside a top-level declaration with a parse error
-//! is not read: `binding_at` refuses every query there, and the file block of a file with a
-//! parse error.
+//! tab, a Unicode space: Tree-sitter's `\s`, illegal in Go) makes the file not agreed.
+//!
+//! A file whose tree holds any error or missing node is not agreed. Error recovery can read
+//! through a missed separator inside one top-level declaration (`if q := 1` + newline +
+//! `(q > 0) {}` compiles with Go, and Tree-sitter recovers inside the function), so the
+//! scan cannot tell there whether the tree ends its elements where Go does, and a clean
+//! sibling declaration must not be answered on the strength of that verdict.
 #![cfg_attr(not(test), allow(dead_code))] // consumed by PR 1c; tests read it now
 
 use crate::ast::ParsedFile;
@@ -100,8 +104,6 @@ const KEYWORDS: [&str; 25] = [
 pub(crate) struct GoInsertion {
     pub(crate) start: usize,
     pub(crate) end: usize,
-    /// The token lies in a top-level declaration without a parse error.
-    pub(crate) checked: bool,
     /// A named child of one of `LISTS` ends at `end`.
     pub(crate) agreed: bool,
 }
@@ -117,17 +119,19 @@ pub(crate) struct GoBoundaryScan {
 
 impl GoBoundaryScan {
     pub(crate) fn agreed(&self) -> bool {
-        self.anomaly.is_none() && self.insertions.iter().all(|i| !i.checked || i.agreed)
+        self.anomaly.is_none() && self.insertions.iter().all(|i| i.agreed)
     }
 }
 
 impl ParsedFile {
-    /// Whether Tree-sitter ends a list element at every semicolon Go inserts (module doc).
-    /// True for a file of another language.
+    /// Whether the tree has no error and Tree-sitter ends a list element at every semicolon
+    /// Go inserts (module doc). True for a file of another language. The verdict is computed
+    /// once per `ParsedFile`: replacing its `source` or `tree` afterwards keeps the old one.
     pub(crate) fn go_boundary_agreed(&self) -> bool {
-        *self
-            .go_boundary_agreed
-            .get_or_init(|| self.language != Language::Go || go_boundary_scan(self).agreed())
+        *self.go_boundary_agreed.get_or_init(|| {
+            self.language != Language::Go
+                || (!self.tree.root_node().has_error() && go_boundary_scan(self).agreed())
+        })
     }
 }
 
@@ -135,7 +139,6 @@ struct Token {
     start: usize,
     end: usize,
     inserts: bool,
-    checked: bool,
 }
 
 pub(crate) fn go_boundary_scan(file: &ParsedFile) -> GoBoundaryScan {
@@ -143,7 +146,7 @@ pub(crate) fn go_boundary_scan(file: &ParsedFile) -> GoBoundaryScan {
     let mut tokens = Vec::new();
     let mut cursor = root.walk();
     for top in root.children(&mut cursor) {
-        collect_tokens(file, top, !top.has_error(), &mut tokens);
+        collect_tokens(file, top, &mut tokens);
     }
     let mut ends = BTreeSet::new();
     collect_element_ends(root, &mut ends);
@@ -157,7 +160,7 @@ pub(crate) fn go_boundary_scan(file: &ParsedFile) -> GoBoundaryScan {
         let breaks = match line_break(source, token.end, next) {
             Ok(breaks) => breaks,
             Err(at) => {
-                if token.checked && scan.anomaly.is_none() {
+                if scan.anomaly.is_none() {
                     scan.anomaly = Some(at);
                 }
                 continue;
@@ -168,7 +171,6 @@ pub(crate) fn go_boundary_scan(file: &ParsedFile) -> GoBoundaryScan {
             scan.insertions.push(GoInsertion {
                 start: token.start,
                 end: token.end,
-                checked: token.checked,
                 agreed: ends.contains(&token.end),
             });
         }
@@ -177,7 +179,7 @@ pub(crate) fn go_boundary_scan(file: &ParsedFile) -> GoBoundaryScan {
 }
 
 /// The tokens of `node` in order (module doc).
-fn collect_tokens(file: &ParsedFile, node: Node<'_>, checked: bool, out: &mut Vec<Token>) {
+fn collect_tokens(file: &ParsedFile, node: Node<'_>, out: &mut Vec<Token>) {
     let kind = node.kind();
     if kind == "comment" || node.start_byte() == node.end_byte() {
         return;
@@ -191,13 +193,12 @@ fn collect_tokens(file: &ParsedFile, node: Node<'_>, checked: bool, out: &mut Ve
             start: node.start_byte(),
             end: node.end_byte(),
             inserts: inserts_after(text),
-            checked,
         });
         return;
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        collect_tokens(file, child, checked, out);
+        collect_tokens(file, child, out);
     }
 }
 

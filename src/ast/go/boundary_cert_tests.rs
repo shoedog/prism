@@ -108,14 +108,14 @@ fn the_scan_finds_the_semicolons_go_inserts() {
         "{:?}",
         scan.insertions
     );
-    assert!(scan.insertions.iter().all(|i| i.checked && i.agreed));
+    assert!(scan.insertions.iter().all(|i| i.agreed));
     assert!(scan.anomaly.is_none());
 }
 
-/// A split inside a top-level declaration that holds a parse error is not read: every query
-/// there is refused already, and another declaration still answers.
+/// A split inside a declaration that holds a parse error is read like any other, and the
+/// error alone refuses the file: the clean declaration next to it answers nothing.
 #[test]
-fn a_split_inside_a_declaration_with_a_parse_error_is_not_read() {
+fn a_split_inside_a_declaration_with_a_parse_error_refuses_the_file() {
     let source = format!(
         "{HEADER}func F(q T) {{ _ = q.Sizeof(0) }}\n\nfunc G() {{\n\tr := T(0) /*\n\t*/ (1)\n\t_ = r\n\tx := (1 +\n}}\n"
     );
@@ -128,18 +128,22 @@ fn a_split_inside_a_declaration_with_a_parse_error_is_not_read() {
         .filter(|i| i.end == split + 1)
         .collect();
     assert!(
-        matches!(at_split.as_slice(), [i] if !i.checked && !i.agreed),
+        matches!(at_split.as_slice(), [i] if !i.agreed),
         "{at_split:?}"
     );
-    assert!(file.go_boundary_agreed());
+    assert!(file.tree.root_node().has_error());
+    assert!(!file.go_boundary_agreed());
     let byte = source.find("_ = q.Sizeof").unwrap() + 4;
-    assert_eq!(binding_at(&file, "q", byte).kind, GoBindingKind::Parameter);
+    assert!(matches!(
+        binding_at(&file, "q", byte).kind,
+        GoBindingKind::Unknown(_)
+    ));
 }
 
 /// The dump of the corpus gate of PR #1094, which compares it with go/scanner and go/parser:
 /// with `PRISM_GO_BOUNDARY_ROOT` and `PRISM_GO_BOUNDARY_OUT` set, one JSON line per `.go`
 /// file under the root (`.git` and symbolic links skipped): the certificate's verdict, its
-/// semicolons, the spans of the Tree-sitter nodes a reference compares with go/parser's, the
+/// semicolons (start, end, agreed), the spans of the Tree-sitter nodes a reference compares with go/parser's, the
 /// end of each list element Tree-sitter ends by a hidden terminator (two consecutive elements
 /// of a `LISTS` node with no `;` between them: the `\n` terminator is a regex token, so no
 /// leaf), and the top-level nodes with a parse error.
@@ -188,10 +192,10 @@ fn go_boundary_gate_dump() {
             .filter(|top| top.has_error())
             .map(|top| (top.start_byte(), top.end_byte()))
             .collect();
-        let insertions: Vec<(usize, usize, bool, bool)> = scan
+        let insertions: Vec<(usize, usize, bool)> = scan
             .insertions
             .iter()
-            .map(|i| (i.start, i.end, i.checked, i.agreed))
+            .map(|i| (i.start, i.end, i.agreed))
             .collect();
         let line = serde_json::json!({
             "path": rel,

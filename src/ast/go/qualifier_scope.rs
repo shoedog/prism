@@ -18,7 +18,7 @@
 //! where Go's do only in a boundary-agreed file (`boundary_cert`: Tree-sitter ends a list
 //! element at every semicolon Go inserts at a line break; a newline or a comment can end a
 //! Go declaration or header where Tree-sitter reads on). In a file that is not agreed every
-//! answer is `Unknown`: `LineBreak`, or `ParseError` in a declaration with a parse error.
+//! answer is `Unknown`: `LineBreak`, `ParseError` in a declaration with a parse error, or `ImportParseError` beside one.
 //!
 //! Nothing nearer: the file block. A package-level declaration of this file binds
 //! the name (Go rejects an import of the same name in the package, so no import is
@@ -30,8 +30,8 @@
 //! (`Unresolved`): Go accepts it there only as a function's name, and `func init` declares
 //! nothing in the package block (an `init` import or `var`/`const`/`type` does not compile).
 //!
-//! A parse error in the enclosing top-level declaration is `Unknown`. The file block is
-//! read only in a file with no parse error anywhere and with the source-file structure
+//! A parse error anywhere in the file makes every answer `Unknown`. The file
+//! block is read only with the source-file structure
 //! Go requires and Tree-sitter does not check (`file_block_readable`); otherwise every
 //! file-block answer (import, package-level declaration, unresolved) is `Unknown`,
 //! never a proved import. A syntax error in another declaration withholds it too: a
@@ -59,8 +59,8 @@ pub(crate) enum GoTopKind {
 pub(crate) enum GoUnknownReason {
     /// The top-level declaration enclosing the byte holds a parse error.
     ParseError,
-    /// The file block is unread: the file holds a parse error, or Go rejects its structure
-    /// (`file_block_readable`).
+    /// The file holds a parse error outside the declaration of the byte (every answer is
+    /// refused: `boundary_cert`), or Go rejects its structure (`file_block_readable`).
     ImportParseError,
     /// No nearer declaration and no alias, but a default spec's path is not read (an
     /// escape): that spec may be the one whose package clause is the name.
@@ -158,6 +158,10 @@ pub(crate) fn binding_at(file: &ParsedFile, name: &str, byte: usize) -> GoBindin
     }
     if top.is_some_and(|top| top.has_error()) {
         return unbound(GoBindingKind::Unknown(GoUnknownReason::ParseError));
+    }
+    // Error recovery can hide a missed Go separator in any declaration (`boundary_cert`).
+    if root.has_error() {
+        return unbound(GoBindingKind::Unknown(GoUnknownReason::ImportParseError));
     }
     if !file.go_boundary_agreed() {
         return line_break();

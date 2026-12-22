@@ -756,8 +756,12 @@ fn damaged_import_declaration_leaves_default_names_unknown() {
         kind_at(&file, 8, "b", 0),
         K::Unknown(GoUnknownReason::ImportParseError)
     );
-    // A local binding needs no file block; an alias read beside the damage proves nothing.
-    assert_eq!(kind_at(&file, 8, "q", 1), K::Parameter);
+    // Error recovery can hide a missed separator anywhere, so a local binding in a file with
+    // a parse error is refused too, and an alias read beside the damage proves nothing.
+    assert_eq!(
+        kind_at(&file, 8, "q", 1),
+        K::Unknown(GoUnknownReason::ImportParseError)
+    );
     assert_eq!(
         kind_at(&file, 8, "z", 0),
         K::Unknown(GoUnknownReason::ImportParseError)
