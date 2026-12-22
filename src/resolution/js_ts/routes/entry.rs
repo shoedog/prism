@@ -108,12 +108,15 @@ pub(super) struct Inputs<'a> {
 /// refuse it or the refusal.
 pub(super) struct Entry {
     pub(super) file: Option<String>,
+    /// The profiles naming nothing for the file rule F named (also on a late refusal).
+    pub(super) cells: Vec<Profile>,
     pub(super) outcome: Result<Vec<Profile>, PackageReason>,
 }
 
 fn refuse(reason: PackageReason) -> Entry {
     Entry {
         file: None,
+        cells: Vec::new(),
         outcome: Err(reason),
     }
 }
@@ -169,6 +172,7 @@ pub(super) fn subpath(x: &Inputs<'_>, pkg_dir: &str, sub: &str) -> Entry {
     let implicit = matches!(how, Found::Appended | Found::Index);
     let with_file = |outcome| Entry {
         file: Some(w.clone()),
+        cells: Vec::new(),
         outcome,
     };
     if implicit && matches!(e, ".mjs" | ".cjs" | ".mts" | ".cts") {
@@ -190,12 +194,6 @@ pub(super) fn subpath(x: &Inputs<'_>, pkg_dir: &str, sub: &str) -> Entry {
             return with_file(Err(PackageReason::EntryDeclarationCompetitor));
         }
     }
-    if x.bundler_config {
-        return with_file(Err(PackageReason::BundlerConfigUninspected));
-    }
-    if x.esm_entry.is_some_and(|esm| !esm(&w)) {
-        return with_file(Err(PackageReason::EntryNotEsm));
-    }
     let executable = matches!(e, ".js" | ".mjs" | ".cjs");
     let mut cells = Vec::new();
     if !(executable && how == Found::Spelled) {
@@ -210,7 +208,23 @@ pub(super) fn subpath(x: &Inputs<'_>, pkg_dir: &str, sub: &str) -> Entry {
     if importer_is_esm(x.inv, x.importer) && matches!(how, Found::Appended | Found::Index) {
         cells.push(Profile::TsNode16);
     }
-    with_file(Ok(cells))
+    // The cells are computed before the two late refusals so the counters show what the
+    // wider decision-4 choice would face on every row rule F named a file for.
+    let late = if x.bundler_config {
+        Some(PackageReason::BundlerConfigUninspected)
+    } else if x.esm_entry.is_some_and(|esm| !esm(&w)) {
+        Some(PackageReason::EntryNotEsm)
+    } else {
+        None
+    };
+    Entry {
+        file: Some(w.clone()),
+        cells: cells.clone(),
+        outcome: match late {
+            Some(reason) => Err(reason),
+            None => Ok(cells),
+        },
+    }
 }
 
 /// The directories holding a bundler configuration file (computed once per router).

@@ -8,7 +8,7 @@
 //! member binding that is not an ESM named import: a destructured `require`, or an ESM
 //! import whose local is written or whose file has a parse error) and the type-only total
 //! bound the difference.
-use super::{JsModuleRoute, RouteProof, RouteRecord, UnknownReason};
+use super::{JsModuleRoute, PackageReason, RouteProof, RouteRecord, UnknownReason};
 use crate::call_graph::{CallGraph, ImportBindingKind};
 use std::collections::BTreeMap;
 
@@ -35,7 +35,8 @@ struct Counts {
     link: BTreeMap<String, usize>,
     spec_class: BTreeMap<String, usize>,
     file_package: BTreeMap<String, usize>,
-    /// form -> profile -> bindings refused on that profile's cell.
+    /// form -> profile -> bindings whose entry file that profile does not name (every row
+    /// rule F named a file for, refused or not).
     cell: BTreeMap<String, BTreeMap<String, usize>>,
     /// form -> bindings refused only by profile cells (what recording the cells admits).
     cell_only: BTreeMap<String, usize>,
@@ -79,7 +80,15 @@ impl Counts {
             for c in &r.cells {
                 *cells.entry(name(c)).or_default() += 1;
             }
-            *self.cell_only.entry(form.clone()).or_default() += 1;
+            if matches!(
+                r.route,
+                JsModuleRoute::InRepoPackage {
+                    reason: PackageReason::ProfileCell,
+                    ..
+                }
+            ) {
+                *self.cell_only.entry(form.clone()).or_default() += 1;
+            }
         }
         if matches!(
             r.route,

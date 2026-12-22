@@ -237,7 +237,8 @@ pub struct RouteRecord {
     /// The file rule F named for the entry, also when a later check refused it.
     #[serde(default)]
     pub entry: Option<String>,
-    /// The profiles that name nothing for the binding (`profile_cell` refusals).
+    /// The profiles that name nothing for the entry file (a `profile_cell` refusal, or a row
+    /// a later check refused: `bundler_config_uninspected`, `entry_not_esm`).
     #[serde(default)]
     pub cells: Vec<Profile>,
     /// The manager certificate P read at the governing manifest.
@@ -447,16 +448,14 @@ impl<'a> JsModuleRouter<'a> {
             record.form = Some(RouteForm::Subpath);
         }
         record.entry.clone_from(&decided.file);
+        record.cells.clone_from(&decided.cells);
         let package = |reason| JsModuleRoute::InRepoPackage {
             dir: dir.to_owned(),
             reason,
         };
         match decided.outcome {
             Err(reason) => package(reason),
-            Ok(cells) if !cells.is_empty() => {
-                record.cells = cells;
-                package(PackageReason::ProfileCell)
-            }
+            Ok(cells) if !cells.is_empty() => package(PackageReason::ProfileCell),
             Ok(_) => JsModuleRoute::File {
                 file: decided.file.expect("a certified entry names its file"),
                 proof: RouteProof::PackageSource,

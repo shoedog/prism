@@ -524,6 +524,23 @@ fn an_uninspected_bundler_config_refuses() {
         let b = build(&[(config, "module.exports = {};\n")], SPEC_JS);
         assert_eq!(b.verdict(SPEC_JS), "bundler_config_uninspected", "{config}");
     }
+    // The cells are still counted for a bundler-refused row (what decision 4 would face).
+    let tsx = (
+        "packages/ui/components/button.tsx",
+        "export function Button(props: { a?: number }) { return 1; }\n",
+    );
+    let b = build(
+        &[
+            ("apps/web/next.config.js", "module.exports = {};\n"),
+            tsx,
+            (BUTTON_JS.0, ""),
+        ],
+        SPEC_BARE,
+    );
+    assert_eq!(b.verdict(SPEC_BARE), "bundler_config_uninspected");
+    let s = b.stats();
+    assert_eq!(s["cell"]["subpath"]["node_esm"], 1, "{s:#}");
+    assert!(s["cell_only"].get("subpath").is_none(), "{s:#}");
 }
 
 // Round-2 review: a named ESM import of a CommonJS producer (Node rejects it under
