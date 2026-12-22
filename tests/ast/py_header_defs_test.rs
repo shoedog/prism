@@ -177,11 +177,12 @@ fn fr01_for_target_reaches_body_and_after_loop() {
 }
 
 #[test]
-fn control_fr01_known_limit_d2b_old_def_stays_exact_into_the_body() {
-    // D2b (iteration-entry kill) is a later slice: the old def keeps `exact` into the body.
+fn fr01_outer_def_does_not_reach_the_loop_body() {
+    // Rule D's loop-body window: the header assigns `x` before every run of the body.
     let src = "def fr01(a, xs):\n    x = a\n    for x in xs:\n        y = x\n    return x\n";
     let l = labels(src, "x");
-    assert_eq!(label(&l, 2, 4), Some("exact"), "{l:?}");
+    assert_eq!(label(&l, 2, 4), None, "{l:?}");
+    assert_eq!(label(&l, 2, 5), Some("exact"), "after the loop: {l:?}");
 }
 
 #[test]
@@ -268,5 +269,152 @@ fn for_target_mints_no_alias_twin_of_an_earlier_alias_target() {
         let l = labels_any(&src, "y");
         assert!(!has_def_at(&l, 3), "{target}: {l:?}");
         assert!(label(&labels(&src, "x"), 3, 4).is_some());
+    }
+}
+
+// --- loop-body window (rule D extended, cause (a)) ---
+
+#[test]
+fn a01_later_sibling_loop_def_does_not_reach_an_earlier_loop_body() {
+    let src = "def f(xs, ys):\n    for a in xs:\n        use(a)\n    for a in ys:\n        g(a)\n";
+    let l = labels(src, "a");
+    assert_eq!(label(&l, 4, 3), None, "{l:?}");
+    assert_eq!(label(&l, 2, 5), None, "{l:?}");
+    assert_eq!(label(&l, 2, 3), Some("exact"), "{l:?}");
+    assert_eq!(label(&l, 4, 5), Some("exact"), "{l:?}");
+}
+
+#[test]
+fn a02_async_for_body_is_reached_only_from_its_header() {
+    let src =
+        "async def f(a, xs):\n    x = a\n    async for x in xs:\n        g(x)\n    return x\n";
+    let l = labels(src, "x");
+    assert_eq!(label(&l, 2, 4), None, "{l:?}");
+    assert_eq!(label(&l, 3, 4), Some("exact"), "{l:?}");
+}
+
+#[test]
+fn a03_decorated_owner_gets_the_loop_body_window() {
+    let src =
+        "@d\ndef f(xs, ys):\n    for a in xs:\n        use(a)\n    for a in ys:\n        g(a)\n";
+    let l = labels(src, "a");
+    assert_eq!(label(&l, 5, 4), None, "{l:?}");
+    assert_eq!(label(&l, 3, 6), None, "{l:?}");
+}
+
+#[test]
+fn a04_tuple_and_starred_targets_bind_for_the_window() {
+    let src = "def f(a, xs):\n    k = a\n    v = a\n    for k, *v in xs:\n        g(k, v)\n";
+    assert_eq!(label(&labels(src, "k"), 2, 5), None);
+    assert_eq!(label(&labels(src, "v"), 3, 5), None);
+}
+
+#[test]
+fn control_a05_a_body_def_inside_a_nested_loop_reaches_back() {
+    // The inner `while` carries `x = 2` back to the read without passing the header.
+    let src =
+        "def f(xs, c):\n    for x in xs:\n        while c:\n            g(x)\n            x = 2\n";
+    let l = labels(src, "x");
+    assert!(label(&l, 5, 4).is_some(), "{l:?}");
+    assert_eq!(label(&l, 2, 4), Some("exact"), "{l:?}");
+}
+
+#[test]
+fn control_a06_the_else_clause_is_not_the_body() {
+    let src = "def f(a, xs):\n    x = a\n    for x in xs:\n        pass\n    else:\n        g(x)\n";
+    let l = labels(src, "x");
+    assert!(label(&l, 2, 6).is_some(), "{l:?}");
+    assert!(label(&l, 3, 6).is_some(), "{l:?}");
+}
+
+#[test]
+fn control_a07_attribute_target_rebinds_no_name() {
+    let src = "def f(o, xs):\n    o = g()\n    for o.k in xs:\n        h(o)\n";
+    assert!(label(&labels(src, "o"), 2, 4).is_some());
+}
+
+#[test]
+fn control_a08_a_name_the_target_does_not_bind_keeps_its_outer_def() {
+    let src = "def f(a, xs):\n    y = a\n    for x in xs:\n        g(y)\n";
+    assert_eq!(label(&labels(src, "y"), 2, 4), Some("exact"));
+}
+
+// --- inner rebinding (cause (c)) ---
+
+#[test]
+fn c01_inner_for_rebinding_stops_the_outer_defs() {
+    let src =
+        "def f(a, xs, ys):\n    x = a\n    for x in xs:\n        for x in ys:\n            g(x)\n";
+    let l = labels(src, "x");
+    assert_eq!(label(&l, 2, 5), None, "{l:?}");
+    assert_eq!(label(&l, 3, 5), None, "{l:?}");
+    assert_eq!(label(&l, 4, 5), Some("exact"), "{l:?}");
+}
+
+#[test]
+fn c02_comprehension_binding_the_name_is_not_reached_by_an_outer_def() {
+    let src = "def f(a, xs):\n    x = a\n    return [x\n            for x in xs]\n";
+    let l = labels(src, "x");
+    assert_eq!(label(&l, 2, 3), None, "{l:?}");
+    assert_eq!(label(&l, 2, 4), None, "{l:?}");
+}
+
+#[test]
+fn control_c03_comprehension_first_iterable_reads_the_outer_def() {
+    let src = "def f(a):\n    x = a\n    return [y\n            for y in x]\n";
+    assert!(label(&labels(src, "x"), 2, 4).is_some());
+}
+
+#[test]
+fn control_c04_comprehension_not_binding_the_name_keeps_the_outer_def() {
+    let src = "def f(a, ys):\n    x = a\n    return [x + y for y in ys]\n";
+    assert!(label(&labels(src, "x"), 2, 3).is_some());
+}
+
+// --- use-collector role check (cause (b)) ---
+
+#[test]
+fn b01_attribute_name_is_no_read() {
+    let src = "def f(o):\n    name = 1\n    return o.name\n";
+    assert_eq!(label(&labels(src, "name"), 2, 3), None);
+}
+
+#[test]
+fn b02_keyword_argument_name_is_no_read() {
+    let src = "def f(g):\n    name = 1\n    return g(name=2)\n";
+    assert_eq!(label(&labels(src, "name"), 2, 3), None);
+}
+
+#[test]
+fn b03_nested_def_and_class_names_are_no_read() {
+    for kw in ["def name():", "class name:"] {
+        let src = format!("def f():\n    name = 1\n    {kw}\n        pass\n    return name\n");
+        let l = labels(&src, "name");
+        assert_eq!(label(&l, 2, 3), None, "{kw}: {l:?}");
+        assert!(label(&l, 2, 5).is_some(), "{kw}: {l:?}");
+    }
+}
+
+#[test]
+fn b04_for_target_is_no_read() {
+    let src = "def f(xs, ys):\n    a = 1\n    for a in xs:\n        pass\n";
+    assert_eq!(label(&labels(src, "a"), 2, 3), None);
+}
+
+#[test]
+fn b05_with_as_target_and_bare_annotation_are_no_read() {
+    let src = "def f(g):\n    m = 1\n    m: int\n    with g() as m:\n        h(m)\n";
+    let l = labels(src, "m");
+    assert_eq!(label(&l, 2, 3), None, "{l:?}");
+    assert_eq!(label(&l, 2, 4), None, "{l:?}");
+    assert_eq!(label(&l, 4, 3), None, "{l:?}");
+}
+
+#[test]
+fn control_b06_the_same_names_in_read_positions_are_reads() {
+    let src = "def f(g, o, xs):\n    name = 1\n    g(name=name)\n    name.attr\n    o[name]\n    for name in name:\n        pass\n";
+    let l = labels(src, "name");
+    for line in [3, 4, 5, 6] {
+        assert!(label(&l, 2, line).is_some(), "{line}: {l:?}");
     }
 }
