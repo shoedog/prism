@@ -65,9 +65,12 @@ fn hook_off() -> bool {
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ImportFacts {
     files: BTreeMap<String, FileBindings>,
-    /// Repository Python paths a partial view did not index (a scoped build's other files, the
-    /// loader's listed or skipped files).
+    /// Repository Python paths a loader listed or skipped without parsing.
     extra: BTreeSet<String>,
+    /// A scoped build's other Python files. Not persisted: a scoped graph is never cached, and
+    /// its bytes stay those of a build over the subset alone.
+    #[serde(skip)]
+    scope_extra: BTreeSet<String>,
     /// Some file came from a view whose repository listing failed: condition (ii) is off.
     unknown: bool,
     /// Every dotted run of the module universe, built on first use and reset on change.
@@ -194,6 +197,7 @@ impl ImportFacts {
     pub(crate) fn extend(&mut self, other: ImportFacts) {
         self.files.extend(other.files);
         self.extra.extend(other.extra);
+        self.scope_extra.extend(other.scope_extra);
         self.unknown |= other.unknown;
         self.runs = OnceLock::new();
     }
@@ -203,18 +207,21 @@ impl ImportFacts {
         let mut stamps = Stamps::default();
         for (path, parsed) in all {
             if path.ends_with(".py") {
-                self.extra.insert(path.clone());
+                self.scope_extra.insert(path.clone());
             }
             stamps.add(parsed);
         }
-        stamps.apply(self);
+        for paths in stamps.listed {
+            self.scope_extra.extend(paths.iter().cloned());
+        }
+        self.unknown |= stamps.unknown;
         self.runs = OnceLock::new();
     }
 
     fn runs(&self, indexed: &BTreeSet<String>) -> &BTreeSet<String> {
         self.runs.get_or_init(|| {
             let mut runs = BTreeSet::new();
-            for path in indexed.iter().chain(&self.extra) {
+            for path in indexed.iter().chain(&self.extra).chain(&self.scope_extra) {
                 let Some(module) = path.strip_suffix(".py") else {
                     continue;
                 };
