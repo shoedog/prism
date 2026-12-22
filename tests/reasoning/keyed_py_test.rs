@@ -225,8 +225,9 @@ def f(p):
 );
 
 row!(
-    /// K08: `for k in p: sink(k)` reads the keys. Truth: NOT reached (labels, not values).
-    k08_key_loop_not_reached,
+    /// K08: `for k in p: sink(k)` reads the keys. Truth: NOT reached (labels, not values). Python
+    /// loop targets have a Def since #1111, so the whole container's taint now reaches the key.
+    known_limit_keyed_k08_key_loop,
     "m.py",
     r#"
 def t():
@@ -238,7 +239,7 @@ def f(p):
     for k in p:
         sink(k)  # @K
 "#,
-    NotReached
+    Reached
 );
 
 row!(
