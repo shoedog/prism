@@ -144,11 +144,17 @@ impl JsPathsSnapshot {
         s
     }
     fn walk(&mut self, root: &Path, dir: &Path) -> std::io::Result<()> {
+        let of = |p: &Path| {
+            let rel = p.strip_prefix(root).ok().and_then(Path::to_str);
+            rel.unwrap_or_default().to_owned()
+        };
         let Ok(entries) = std::fs::read_dir(dir) else {
+            self.module_inventory.unread(&of(dir));
             return Ok(());
         };
         for entry in entries {
             let Ok(entry) = entry else {
+                self.module_inventory.unread(&of(dir));
                 continue;
             };
             if self.entries.len() >= 200_000 {
@@ -157,9 +163,13 @@ impl JsPathsSnapshot {
             let p = entry.path();
             let rel = p.strip_prefix(root).map_err(std::io::Error::other)?;
             let Some(rel) = rel.to_str() else {
+                if entry.file_type().map_or(true, |t| t.is_dir()) {
+                    self.module_inventory.unread(&of(dir));
+                }
                 continue;
             };
             let Ok(ft) = entry.file_type() else {
+                self.module_inventory.unread(&of(dir));
                 continue;
             };
             let name = entry.file_name();
@@ -220,8 +230,11 @@ impl JsPathsSnapshot {
             .or_insert(bytes);
     }
     pub(crate) fn topology(&self) -> BTreeMap<String, String> {
-        let mut out: BTreeMap<String, String> =
-            self.module_inventory.topology().into_iter().collect();
+        let mut out: BTreeMap<String, String> = self
+            .module_inventory
+            .topology(&self.entries)
+            .into_iter()
+            .collect();
         if self.configs.is_empty() {
             return out;
         }

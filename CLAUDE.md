@@ -384,30 +384,55 @@ path that is not indexed finds the same-stem `.ts` then `.tsx`, `.`/`..` find th
 `./`-spelled specifiers and refuses the bare `.`/`..` forms; the tsconfig `paths` lane keeps its own
 rules; a namespace import whose module only this fallback finds and whose proof fails stays NameOnly.
 JS/TS module routes (js-modules slice 0, #352, `src/resolution/js_ts/routes.rs` and `routes/`) compute,
-for every import specifier of a JS/TS/TSX file, one route: `File { file, proof }` (slice 0 proves only the
-relative form, `proof: relative`, by rule F: exactly one candidate among the path with a source extension,
-its emitted-name substitution and the path plus each source extension, unindexed files on disk competing;
-a file beats the directory index only in the same file family and with no `package.json` in the directory,
-else `route_ambiguous`; a lone declaration file is `declaration_only`), `InRepoPackage { dir, reason }`
-(certificate P: a unique in-repo `package.json` of that name in a complete inventory, matched by the nearest
-workspace manifest, `workspaces` or `pnpm-workspace.yaml`, and linked by the importer's declaration, npm/yarn
-hoisting or self-reference; `reason: entry_uncertified` until certificate E), `External { builtin |
-dependency }` (certificate N) or `Unknown { reason }`, which is unproven, never external. Competing claims
-come first: a `tsconfig*.json`/`jsconfig.json` on the importer's chain that claims the specifier (a `paths`
-key, `baseUrl` reaching a file) or cannot be read in full gives `alias_may_claim` (independent of the merged
-`paths` lane, whose `None` is not absence), an exact `declare module '<specifier>'` in an indexed file
-`ambient_claim`; a base config outside the repository is assumed to claim nothing and counted
-(`alias_external_parent`). N also refuses `builtin_collision` (a bare builtin an in-repo package carries) and
-`classic_candidate` (TypeScript's Classic walk finds `<dir>/<specifier>.ts` above the importer). No
-resolution decision reads the table: the call-graph build stores it after `apply_js_paths` as
+for every import specifier of a JS/TS/TSX file that prism records as an import binding, one route (a
+specifier with no row, such as a side-effect or dynamic import, has no verdict). The table is positive: it
+lists what is proven to resolve, and every other shape is `Unknown` with a reason, which is unproven, never
+external.
+`File { file, proof }` (slice 0 proves only the relative form) is rule F: exactly one candidate among the
+path with a source extension, its emitted-name substitution and the path plus each source extension. Files on
+disk that prism does not index compete: `x.json`/`x.node`/an extension-less `x` where Node reads them first,
+and platform variants (`x.native.ts`). A file beats the directory index only in the same file family and with
+no `package.json` in the directory; `.`, `..` and a trailing `/` read the directory only; a lone declaration
+file is `declaration_only`. `moduleSuffixes` in a config of the importer (`module_suffixes`), a `browser` map
+naming the file (`browser_map`) and a directory prism could not list (`inventory_incomplete`) refuse.
+`InRepoPackage { dir, reason }` is certificate P: a unique in-repo `package.json` of that name in a complete
+inventory, matched by the nearest workspace manifest (`workspaces` or `pnpm-workspace.yaml`) and linked by the
+nearest `package.json` that declares it, a member or the root, under the package manager read beside the
+manifest (`routes/manager.rs`): `workspace:*`, `^`, `~`, a range or D's own path (not under npm or yarn 1;
+`workspace:<other>@..` is `link_alias`); a `link:`/`file:`/`portal:` path to D; `*` or D's own version bare or
+behind `^`/`~` under npm, yarn 1, yarn 2+ (unless `enableTransparentWorkspaces: false`) and pnpm only with
+`link-workspace-packages`; undeclared under npm, yarn 1 and yarn 2+ `nodeLinker: node-modules` without
+hoisting limits; or self-reference (D's own manifest nearest, with `exports`). Plug'n'Play, an unknown or bun
+manager and every other shape are `link_unproven`; an `overrides`/`resolutions` entry naming the package is
+`pkg_declared_elsewhere`. `reason` stays `entry_uncertified` until certificate E.
+`External { builtin | dependency }` is certificate N: the nearest `package.json` that declares the name does so
+only with registry versions (a closed list: semver range, dist-tag, `npm:`, `catalog:`, `patch:` of one);
+`@types/<name>` counts only when nothing declares the name.
+Competing claims come before P and N: a TypeScript config that can govern the importer (`tsconfig*.json` or
+`jsconfig*.json` above it, or one whose `include`/`files` reach it) and claims the specifier or cannot be read
+gives `alias_may_claim` (independent of the merged `paths` lane, whose `None` is not absence); `declare module`
+gives `ambient_claim` (a `*` pattern refuses N only); TypeScript's Classic walk finding a file above the
+importer `classic_candidate`; a bundler, jest or babel config on the importer's chain whose TEXT spells an
+alias entry naming the package `bundler_alias`, and one that cannot be parsed `bundler_config_unread`
+(`routes/bundler.rs`; never executed). N also refuses `builtin_collision`.
+Known limits, assumed and not refused: a base config outside the repository claims nothing (counted,
+`alias_external_parent`); a bundler alias whose name is computed (counted, `bundler_computed_alias`) or added
+by a plugin or an imported file, and one that maps a relative specifier; the installed tree (a registry copy
+nested below the root link, home-directory or environment settings of a package manager); a config of another
+file name used only on a command line; an importer that joins a program only through another file's import; an
+off-chain config that does not parse; `.mts`/`.cts` files (not indexed, they only compete); other extensions
+(`.vue`, `.css`) and case-folded names; caches marked `CACHEDIR.TAG`. Resolver profiles covered: Node ESM and
+CommonJS, TypeScript `node10`, `node16`, `bundler` and Classic; profiles that name different files refuse, a
+profile that names nothing does not.
+No resolution decision reads the table: the call-graph build stores it after `apply_js_paths` as
 `CallGraph::js_module_routes` (lookup `CallGraph::js_module_route(importer, specifier)`; a live router is
-`JsModuleRouter::new(&snapshot, &indexed).with_ambient(..).js_module_route(importer, specifier)`), and
-`nav call-stats` counts it per import binding under `js_module_routes` (class, proof, external kind, refusal
-reason, link proof, the census specifier class), a key present only when the graph holds a JS-family import
-binding. The inventory (every `package.json` and `pnpm-workspace.yaml` outside `node_modules` and `.git`,
-directories the indexing walk skips included, plus configs extended under other file names) joins the
-snapshot topology as `js_paths_module_routes`, only for a repository with JS-family sources and at least one
-such input. Consumers: track js-calls (the non-relative module step, `iq_external_specifier` drops only on
+`JsModuleRouter::new(&snapshot, &indexed).with_ambient(..).js_module_route(importer, specifier)`; cleared by
+`remove_files` and `merge`), and `nav call-stats` counts it per import binding under `js_module_routes`
+(class, proof, external kind, refusal reason, link proof and manager, the census specifier class), a key
+present only when the graph holds a JS-family import binding. Every input (manifests, lock-file heads,
+`.yarnrc.yml`, the `.npmrc` settings read, bundler and extended configs, unindexed competitors, listing
+completeness) joins the snapshot topology as `js_paths_module_routes`, only for a repository with JS-family
+sources. Consumers: track js-calls (the non-relative module step, `iq_external_specifier` drops only on
 `External`) and lane 9 argument following.
 Language-family admission (`src/languages/family.rs`, `ResolutionOutcome::retain_family` in
 `src/resolution/free.rs`; {C, C++}, {JS, TS, TSX}, every other language its own family) is

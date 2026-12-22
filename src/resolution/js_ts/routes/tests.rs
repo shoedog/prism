@@ -118,6 +118,9 @@ fn w15_non_member_package_is_refused() {
     );
 }
 
+/// The link table reads the package manager: an npm lock file beside the root manifest.
+pub(super) const NPM_LOCK: (&str, &str) = ("package-lock.json", "{}");
+
 // W16: the importer does not declare the member; npm/yarn hoist every member.
 #[test]
 fn w16_undeclared_member_under_npm_hoisting_is_in_repo_package() {
@@ -125,6 +128,7 @@ fn w16_undeclared_member_under_npm_hoisting_is_in_repo_package() {
         ("apps/web/package.json", r#"{"name":"web"}"#),
         MAIN,
         ROOT_WS,
+        NPM_LOCK,
         UI_PKG,
         UI_SRC,
     ];
@@ -224,7 +228,11 @@ fn member_version_and_self_reference_link() {
             "packages/ui/src/self.ts",
             "import { f } from '@acme/ui'; f(1);",
         ),
-        PNPM_WS,
+        // pnpm links a range to a member only with this setting.
+        (
+            "pnpm-workspace.yaml",
+            "packages:\n  - 'packages/*'\n  - 'apps/*'\nlinkWorkspacePackages: true\n",
+        ),
     ];
     let d = tree(&files);
     assert_eq!(route_in(&d, MAIN.0, "@acme/ui"), package("packages/ui"));
@@ -548,6 +556,7 @@ fn call_stats_counts_routes_per_import_binding() {
         ),
         ("apps/web/src/util.ts", "export const u = 1;"),
         ROOT_WS,
+        NPM_LOCK,
         UI_PKG,
         UI_SRC,
     ];
@@ -565,6 +574,8 @@ fn call_stats_counts_routes_per_import_binding() {
     assert_eq!(r["unknown"]["undeclared"], 1, "{r:#}");
     assert_eq!(r["in_repo_package"]["entry_uncertified"], 2, "{r:#}");
     assert_eq!(r["link"]["hoisted"], 2, "{r:#}");
+    assert_eq!(r["link_manager"]["npm"], 2, "{r:#}");
+    assert_eq!(r["bundler_computed_alias"], 0, "{r:#}");
     assert_eq!(r["spec_class"]["workspace"], 2, "{r:#}");
     assert_eq!(r["spec_class"]["builtin"], 1, "{r:#}");
     assert_eq!(r["spec_class"]["relative"], 1, "{r:#}");

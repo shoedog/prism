@@ -1,8 +1,14 @@
-//! The alias flag certificate N needs: does any `tsconfig*.json`/`jsconfig.json` in an
-//! ancestor directory of the importer map the specifier (a `paths` key, or `baseUrl` plus
-//! the specifier reaching a file)? Certificate A (slice 1) decides WHICH file; slice 0 only
-//! asks whether a config claims the specifier, so a claimed specifier is never `External`.
-use super::super::paths_syntax::{dir, jsonc, norm};
+//! The alias flag certificates P and N need: does a TypeScript config that can govern the
+//! importer map the specifier (a `paths` key, or `baseUrl` plus the specifier reaching a
+//! file)? Certificate A (slice 1) decides WHICH file; slice 0 only asks whether a config
+//! claims the specifier, so a claimed specifier is never `External`.
+//!
+//! The configs that can govern an importer: every `tsconfig*.json`/`jsconfig*.json` in an
+//! ancestor directory, and any other one whose `include` or `files` (its own or inherited)
+//! leaves its directory and matches the importer. Known limits: a config under another file
+//! name used only on a command line (`tsc -p configs/web.json`), an importer that joins a
+//! program only through another file's import, and an off-chain config that cannot be parsed.
+use super::super::paths_syntax::{dir, jsonc, norm, pattern_matches};
 use super::manifest::{extends_entries, Extends, RouteInventory};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -22,11 +28,27 @@ pub(super) enum AliasMatch {
     Unreadable,
 }
 
+/// One `paths` target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Target {
+    /// As written, resolved against `baseUrl` or the defining config's directory.
+    Relative(String),
+    /// Repository-relative (`${configDir}`).
+    Rooted(String),
+    /// An absolute path, or one that climbs out of the repository: not visible here.
+    Outside,
+}
+
 #[derive(Debug, Default, Clone)]
 struct Effective {
     base_url: Option<String>,
     /// Directory of the config that defines `paths`, and the keys with their targets.
-    paths: Option<(String, Vec<(String, Vec<String>)>)>,
+    paths: Option<(String, Vec<(String, Vec<Target>)>)>,
+    /// `moduleSuffixes` other than `[""]`.
+    suffixes: bool,
+    /// `include` and `files`, as repository-relative patterns.
+    include: Option<Vec<String>>,
+    files: Option<Vec<String>>,
     unreadable: bool,
     /// The chain passes a base config from outside the repository.
     external_parent: bool,
@@ -43,7 +65,13 @@ pub(super) struct Configs<'a> {
     configs: &'a BTreeMap<String, Option<Vec<u8>>>,
     inv: &'a RouteInventory,
     by_dir: BTreeMap<String, Vec<String>>,
+    /// Configs whose `include`/`files` leave their directory, with those patterns.
+    reaching: std::cell::OnceCell<Vec<(String, Vec<String>)>>,
     memo: RefCell<BTreeMap<(String, String), Rc<Effective>>>,
+}
+
+fn inside(path: &str, dir: &str) -> bool {
+    dir.is_empty() || path == dir || path.starts_with(&format!("{dir}/"))
 }
 
 fn substitute(value: &str, config_dir: &str, leaf_dir: &str) -> Option<String> {
@@ -59,13 +87,14 @@ impl<'a> Configs<'a> {
         inv: &'a RouteInventory,
     ) -> Self {
         let mut by_dir: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for p in configs.keys() {
+        for p in configs.keys().chain(inv.extra_configs.keys()) {
             by_dir.entry(dir(p).to_owned()).or_default().push(p.clone());
         }
         Self {
             configs,
             inv,
             by_dir,
+            reaching: std::cell::OnceCell::new(),
             memo: RefCell::new(BTreeMap::new()),
         }
     }
@@ -122,18 +151,38 @@ impl<'a> Configs<'a> {
                 if parent.paths.is_some() {
                     e.paths.clone_from(&parent.paths);
                 }
+                if parent.include.is_some() {
+                    e.include.clone_from(&parent.include);
+                }
+                if parent.files.is_some() {
+                    e.files.clone_from(&parent.files);
+                }
+                e.suffixes |= parent.suffixes;
             }
         } else if !extends_entries(self.inv, path, bytes).is_empty() {
             e.unreadable = true; // the chain is deeper than the bound (a cycle included)
         }
 
         let config_dir = dir(path);
+        let list = |key: &str| -> Option<Vec<String>> {
+            let items = value.get(key)?.as_array()?.iter();
+            Some(
+                items
+                    .filter_map(|v| substitute(v.as_str()?, config_dir, leaf_dir))
+                    .collect(),
+            )
+        };
+        e.include = list("include").or(e.include);
+        e.files = list("files").or(e.files);
         if let Some(opts) = value.get("compilerOptions").and_then(|v| v.as_object()) {
             if let Some(b) = opts.get("baseUrl").and_then(|v| v.as_str()) {
                 match substitute(b, config_dir, leaf_dir) {
                     Some(b) => e.base_url = Some(b),
                     None => e.unreadable = true,
                 }
+            }
+            if let Some(v) = opts.get("moduleSuffixes") {
+                e.suffixes = v != &serde_json::json!([""]);
             }
             if let Some(map) = opts.get("paths").and_then(|v| v.as_object()) {
                 let mut keys = Vec::new();
@@ -144,12 +193,12 @@ impl<'a> Configs<'a> {
                             a.iter()
                                 .filter_map(|t| t.as_str())
                                 .map(|t| match t.strip_prefix("${configDir}") {
-                                    Some(rest) => format!(
-                                        "/{}",
-                                        norm(leaf_dir, rest.trim_start_matches('/'))
-                                            .unwrap_or_default()
-                                    ),
-                                    None => t.to_owned(),
+                                    Some(rest) => norm(leaf_dir, rest.trim_start_matches('/'))
+                                        .map_or(Target::Outside, Target::Rooted),
+                                    None if t.starts_with('/') || t.contains(['\\', ':']) => {
+                                        Target::Outside
+                                    }
+                                    None => Target::Relative(t.to_owned()),
                                 })
                                 .collect()
                         })
@@ -173,6 +222,53 @@ impl<'a> Configs<'a> {
         }
     }
 
+    /// The configs that can govern `importer`: nearest directory first, then those whose
+    /// `include`/`files` reach it from elsewhere.
+    fn governing(&self, importer: &str) -> Vec<Rc<Effective>> {
+        let mut out = Vec::new();
+        let mut d = dir(importer);
+        loop {
+            for path in self.by_dir.get(d).into_iter().flatten() {
+                out.push(self.effective(path, d, 0));
+            }
+            if d.is_empty() {
+                break;
+            }
+            d = dir(d);
+        }
+        let reaching = self.reaching.get_or_init(|| {
+            let mut all = Vec::new();
+            for path in self.by_dir.values().flatten() {
+                let own = dir(path);
+                let e = self.effective(path, own, 0);
+                let outside: Vec<String> = [&e.include, &e.files]
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .filter(|p| !inside(p, own))
+                    .cloned()
+                    .collect();
+                if !outside.is_empty() {
+                    all.push((path.clone(), outside));
+                }
+            }
+            all
+        });
+        for (path, patterns) in reaching {
+            // An unsupported pattern may match.
+            let hit = |p: &String| p.is_empty() || pattern_matches(p, importer).unwrap_or(true);
+            if !inside(importer, dir(path)) && patterns.iter().any(hit) {
+                out.push(self.effective(path, dir(path), 0));
+            }
+        }
+        out
+    }
+
+    /// Whether a config that can govern `importer` sets `moduleSuffixes`.
+    pub(super) fn module_suffixes(&self, importer: &str) -> bool {
+        self.governing(importer).iter().any(|e| e.suffixes)
+    }
+
     fn matched(
         &self,
         importer: &str,
@@ -181,38 +277,31 @@ impl<'a> Configs<'a> {
         external_parent: &mut bool,
     ) -> AliasMatch {
         let mut unreadable = false;
-        let mut d = dir(importer);
-        loop {
-            for path in self.by_dir.get(d).into_iter().flatten() {
-                let e = self.effective(path, d, 0);
-                unreadable |= e.unreadable;
-                *external_parent |= e.external_parent;
-                if let Some((def_dir, keys)) = &e.paths {
-                    if let Some((key, capture, targets)) = best_key(keys, spec) {
-                        let base = e.base_url.as_deref().unwrap_or(def_dir);
-                        let resolves = targets.iter().any(|t| {
-                            let t = t.replace('*', capture);
-                            let p = match t.strip_prefix('/') {
-                                Some(rooted) => Some(rooted.to_owned()),
-                                None => norm(base, &t),
-                            };
-                            p.is_some_and(|p| exists(&p))
-                        });
-                        if key != "*" || resolves {
-                            return AliasMatch::Claimed;
+        for e in self.governing(importer) {
+            unreadable |= e.unreadable;
+            *external_parent |= e.external_parent;
+            if let Some((def_dir, keys)) = &e.paths {
+                if let Some((key, capture, targets)) = best_key(keys, spec) {
+                    let base = e.base_url.as_deref().unwrap_or(def_dir);
+                    // A target outside the repository, or under a module suffix, cannot be
+                    // shown absent.
+                    let resolves = targets.iter().any(|t| match t {
+                        Target::Rooted(t) => exists(&t.replace('*', capture)),
+                        Target::Relative(t) => {
+                            norm(base, &t.replace('*', capture)).is_none_or(|p| exists(&p))
                         }
-                    }
-                }
-                if let Some(base) = &e.base_url {
-                    if norm(base, spec).is_some_and(|p| exists(&p)) {
+                        Target::Outside => true,
+                    });
+                    if key != "*" || resolves || e.suffixes {
                         return AliasMatch::Claimed;
                     }
                 }
             }
-            if d.is_empty() {
-                break;
+            if let Some(base) = &e.base_url {
+                if e.suffixes || norm(base, spec).is_some_and(|p| exists(&p)) {
+                    return AliasMatch::Claimed;
+                }
             }
-            d = dir(d);
         }
         if unreadable {
             AliasMatch::Unreadable
@@ -223,14 +312,14 @@ impl<'a> Configs<'a> {
 }
 
 /// TypeScript's key choice: an exact key, else the one-star key with the longest prefix.
-fn best_key<'k>(
-    keys: &'k [(String, Vec<String>)],
+fn best_key<'k, T>(
+    keys: &'k [(String, Vec<T>)],
     spec: &'k str,
-) -> Option<(&'k str, &'k str, &'k [String])> {
+) -> Option<(&'k str, &'k str, &'k [T])> {
     if let Some((k, t)) = keys.iter().find(|(k, _)| !k.contains('*') && k == spec) {
         return Some((k, "", t));
     }
-    let mut best: Option<(usize, &str, &str, &[String])> = None;
+    let mut best: Option<(usize, &str, &str, &[T])> = None;
     for (k, t) in keys {
         let Some((pre, post)) = k.split_once('*') else {
             continue;

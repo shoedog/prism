@@ -708,6 +708,72 @@ fn a_bundler_config_refuses_only_a_package_its_text_aliases() {
 }
 
 #[test]
+fn bundler_table_shapes() {
+    let (claim, yes) = ("unknown:bundler_alias", "external:dependency");
+    let unread = "unknown:bundler_config_unread";
+    let long = format!("// {}\nexport default {{}};", "x".repeat(300_000));
+    let rows: Vec<(&str, File<'_>, &str)> = vec![
+        ("babelrc", (".babelrc", r#"{"plugins":[["module-resolver",{"alias":{"widget":"./w"}}]]}"#), claim),
+        ("babelrc, silent", (".babelrc", r#"{"plugins":["widget"]}"#), yes),
+        ("babelrc, broken", (".babelrc", "{"), unread),
+        ("too long", ("vite.config.js", &long), unread),
+        ("star key", ("next.config.js", "module.exports = { turbo: { resolveAlias: { 'wid*': './w' } } };"), claim),
+        ("whole table assigned", ("webpack.config.js", "c.resolve.alias = { widget: './w' };"), claim),
+        ("property assigned", ("webpack.config.js", "c.resolve.alias.widget = './w';"), claim),
+        ("quoted holder", ("webpack.config.js", "c['alias']['widget'] = './w';"), claim),
+        ("spread of a table", ("vite.config.js", "const t = { widget: 1 }; export default { resolve: { alias: { ...t } } };"), claim),
+        ("array of a call", ("vite.config.js", "export default { resolve: { alias: [make('widget')] } };"), claim),
+        ("rollup plugin", ("rollup.config.js", "export default { plugins: [alias({ entries: [{ find: 'widget', replacement: './w' }] })] };"), claim),
+        ("rollup entries table", ("rollup.config.js", "export default { plugins: [alias({ entries: { widget: './w' } })] };"), claim),
+        ("import of the package", ("vite.config.js", "import widget from 'widget'; export default { resolve: { alias: { ...t } } };"), yes),
+        ("unsupported regular expression", ("jest.config.js", "module.exports = { moduleNameMapper: { '^(?!x)y': './w' } };"), claim),
+        ("case-insensitive", ("vite.config.js", "export default { resolve: { alias: [{ find: /^WIDGET/i, replacement: './w' }] } };"), claim),
+        // Superset's webpack.config.js: a spread in one table, loader tests and chunk names
+        // elsewhere. Only the table's own expression declares entries.
+        ("the rest of the file", ("webpack.config.js", "const dev = 1; module.exports = { resolve: { fallback: { fs: false, ...(dev ? { buffer: r('buffer/') } : {}) } }, module: { rules: [{ test: /.*/, include: 'widget' }] } };"), yes),
+        ("arm of a spread", ("webpack.config.js", "module.exports = { resolve: { fallback: { ...(dev ? { widget: r('w') } : {}) } } };"), claim),
+        ("alias of a base config", ("webpack.config.js", "const base = { entry: 'widget' }; module.exports = { resolve: { alias: { ...base.resolve.alias } } };"), yes),
+        ("a function of the file", ("vite.config.js", "function t() { return { widget: './w' }; } export default { resolve: { alias: t() } };"), claim),
+        ("required table", ("vite.config.js", "const t = require('widget'); module.exports = { resolve: { alias: t } };"), yes),
+        ("no table", ("vite.config.js", "export default { resolve: { alias: undefined } };"), yes),
+        ("command-line alias", ("vite.config.js", "opt({ alias: 'w' }); x('widget');"), yes),
+    ];
+    let misses: Vec<String> = rows
+        .into_iter()
+        .filter_map(|(what, config, want)| {
+            let got = at(&[M, APP, config], M.0, "widget");
+            (got != want).then(|| format!("{what}: got {got}, want {want}"))
+        })
+        .collect();
+    assert!(misses.is_empty(), "\n{}", misses.join("\n"));
+}
+
+#[test]
+fn workspace_protocol_shapes_and_the_walk_up() {
+    let bare = r#"{"name":"root"}"#;
+    let row = |decl: &str| web(bare, decl, &[PNPM]);
+    assert_eq!(row("workspace:^2.0.0"), "package:packages/ui");
+    assert_eq!(row("workspace:../../packages/ui"), "package:packages/ui");
+    assert_eq!(row("workspace:../other"), "unknown:pkg_declared_elsewhere");
+    assert_eq!(row("workspace:"), "unknown:link_unproven");
+    // The root declares the member and `apps/web` does not: Node walks up to the root's
+    // `node_modules`; Plug'n'Play does not.
+    let root = r#"{"name":"root","dependencies":{"ui":"workspace:*"}}"#;
+    assert_eq!(web(root, "", &[PNPM]), "package:packages/ui");
+    let root = r#"{"name":"root","workspaces":["packages/*","apps/*"],"dependencies":{"ui":"workspace:*"}}"#;
+    assert_eq!(web(root, "", &[YARN2, PNP]), "unknown:link_unproven");
+    // Overrides in the pnpm manifest.
+    let over = (
+        "pnpm-workspace.yaml",
+        "packages:\n  - 'packages/*'\n  - 'apps/*'\noverrides:\n  'a>ui@^2': 1.0.0\n",
+    );
+    assert_eq!(
+        web(bare, "workspace:*", &[over]),
+        "unknown:pkg_declared_elsewhere"
+    );
+}
+
+#[test]
 fn a_computed_bundler_alias_is_counted_not_refused() {
     let files = [
         M,

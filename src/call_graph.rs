@@ -2099,6 +2099,8 @@ impl CallGraph {
     /// Used by incremental cache update: when a file changes, its call graph
     /// contributions are stripped out before fresh data is merged in.
     pub fn remove_files(&mut self, exclude: &BTreeSet<String>) {
+        // A route depends on the whole file set: the caller recomputes the table.
+        self.js_module_routes.clear();
         self.js_anonymous.remove_files(exclude);
         self.executable_owner = None;
         // Both are whole-program pass products and are repopulated from the
@@ -2259,6 +2261,7 @@ impl CallGraph {
     /// Entries from `other` are added to the existing data. Typically called
     /// after `remove_files` to splice in freshly-built data for changed files.
     pub fn merge(&mut self, other: CallGraph) {
+        self.js_module_routes.clear();
         self.executable_owner = None;
         // PR 0x (#1088): a merged-in file may replace a retained one, so no
         // retained dot-import proof survives a merge; `apply_go_receiver_indices`

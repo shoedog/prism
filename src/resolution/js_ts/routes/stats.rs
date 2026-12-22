@@ -33,6 +33,8 @@ struct Counts {
     in_repo_package: BTreeMap<String, usize>,
     unknown: BTreeMap<String, usize>,
     link: BTreeMap<String, usize>,
+    link_manager: BTreeMap<String, usize>,
+    computed_alias: usize,
     spec_class: BTreeMap<String, usize>,
 }
 
@@ -54,6 +56,10 @@ impl Counts {
         *bucket.entry(key).or_default() += 1;
         *self.class.entry(class).or_default() += 1;
         *self.spec_class.entry(name(&r.class)).or_default() += 1;
+        self.computed_alias += usize::from(r.computed_alias);
+        if let Some(manager) = &r.manager {
+            *self.link_manager.entry(name(manager)).or_default() += 1;
+        }
         if let Some(link) = &r.link {
             *self.link.entry(name(link)).or_default() += 1;
         }
@@ -113,6 +119,8 @@ pub(crate) fn route_stats(cg: &CallGraph) -> Option<serde_json::Value> {
         "in_repo_package": c.in_repo_package,
         "unknown": c.unknown,
         "link": c.link,
+        "link_manager": c.link_manager,
+        "bundler_computed_alias": c.computed_alias,
         "spec_class": c.spec_class,
     }))
 }

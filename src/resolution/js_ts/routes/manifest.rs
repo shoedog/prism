@@ -27,7 +27,16 @@ pub(crate) struct RouteInventory {
     pub(crate) complete: bool,
     /// Whether the indexing walk saw a JS-family source file; without one nothing is kept.
     pub(crate) js_present: bool,
+    /// `tsconfig*.json`/`jsconfig*.json` names the paths snapshot does not capture.
+    pub(super) extra_configs: BTreeMap<String, Option<Vec<u8>>>,
+    /// Lock files (their first bytes), `.yarnrc.yml` and the `.npmrc` settings read.
+    pub(super) manager_files: BTreeMap<String, Option<Vec<u8>>>,
+    /// Bundler, test-runner and transpiler configurations.
+    pub(super) bundler: BTreeMap<String, Option<Vec<u8>>>,
+    /// Directories whose listing is not complete (`""` for the root).
+    unread_dirs: BTreeSet<String>,
     blocked_dirs: Vec<String>,
+    links: Vec<String>,
     /// Parsed `package.json` values by package directory, and package directories by name.
     values: BTreeMap<String, serde_json::Value>,
     names: BTreeMap<String, Vec<String>>,
@@ -47,7 +56,16 @@ fn read_capped(path: &Path) -> Option<Vec<u8>> {
     std::fs::read(path).ok()
 }
 
-fn join(dir: &str, name: &str) -> String {
+/// The first `n` bytes of a file.
+fn read_head(path: &Path, n: usize) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut out = Vec::new();
+    let file = std::fs::File::open(path).ok()?;
+    file.take(n as u64).read_to_end(&mut out).ok()?;
+    Some(out)
+}
+
+pub(super) fn join(dir: &str, name: &str) -> String {
     if dir.is_empty() {
         name.to_owned()
     } else {
@@ -67,6 +85,9 @@ impl RouteInventory {
         blocked: bool,
     ) -> Option<Vec<u8>> {
         let dir = super::super::paths_syntax::dir(rel).to_owned();
+        if ft.is_symlink() && name != "node_modules" {
+            self.links.push(rel.to_owned());
+        }
         if ft.is_dir() {
             if blocked && !ft.is_symlink() && name != ".git" && name != "node_modules" {
                 self.blocked_dirs.push(rel.to_owned());
@@ -77,6 +98,9 @@ impl RouteInventory {
             self.js_present = true;
         }
         let readable = !blocked && ft.is_file();
+        if !ft.is_symlink() || path.is_file() {
+            self.observe_settings(path, rel, name, ft.is_file());
+        }
         match name {
             "package.json" => {
                 let bytes = readable.then(|| read_capped(path)).flatten();
@@ -89,6 +113,67 @@ impl RouteInventory {
                 None
             }
             _ => None,
+        }
+    }
+
+    /// Configuration files certificates P and N read beside the manifests (hidden names
+    /// included; a symbolic link counts as unread).
+    fn observe_settings(&mut self, path: &Path, rel: &str, name: &str, regular: bool) {
+        use super::manager::{npmrc_settings, LOCK_HEAD, MANAGER_FILES};
+        if MANAGER_FILES.contains(&name) {
+            let settings = name.starts_with('.');
+            let bytes = regular
+                .then(|| {
+                    if settings {
+                        read_capped(path)
+                    } else {
+                        read_head(path, LOCK_HEAD)
+                    }
+                })
+                .flatten();
+            let bytes = if name == ".npmrc" {
+                bytes.map(|b| npmrc_settings(&b))
+            } else {
+                bytes
+            };
+            self.manager_files.insert(rel.to_owned(), bytes);
+        } else if super::bundler::config_name(name) {
+            let bytes = regular.then(|| read_capped(path)).flatten();
+            self.bundler.insert(rel.to_owned(), bytes);
+        } else {
+            let n = name.to_ascii_lowercase();
+            let config = (n.starts_with("tsconfig") || n.starts_with("jsconfig"))
+                && n.ends_with(".json")
+                && n != "tsconfig.json"
+                && n != "jsconfig.json"
+                && !n.starts_with("tsconfig.");
+            if config {
+                let bytes = regular.then(|| read_capped(path)).flatten();
+                self.extra_configs.insert(rel.to_owned(), bytes);
+            }
+        }
+    }
+
+    /// The indexing walk could not list all of directory `dir`.
+    pub(crate) fn unread(&mut self, dir: &str) {
+        self.unread_dirs.insert(dir.to_owned());
+    }
+
+    /// Whether the listing of the directory of `p`, of `p` itself, or of a directory above
+    /// them is not complete: a competing file may be missing from it.
+    pub(super) fn unread_near(&self, p: &str) -> bool {
+        if self.unread_dirs.is_empty() {
+            return false;
+        }
+        let mut d = p;
+        loop {
+            if self.unread_dirs.contains(d) {
+                return true;
+            }
+            if d.is_empty() {
+                return false;
+            }
+            d = super::super::paths_syntax::dir(d);
         }
     }
 
@@ -105,7 +190,17 @@ impl RouteInventory {
             *self = Self::default();
             return;
         }
-        self.complete = walk_complete;
+        self.complete = walk_complete && self.unread_dirs.is_empty();
+        if !walk_complete {
+            self.unread(""); // the walk's entry budget: any directory may be cut
+        }
+        // A directory linked from outside the repository may hold a package.
+        for link in std::mem::take(&mut self.links) {
+            let target = root.join(link).canonicalize();
+            if target.is_ok_and(|t| t.is_dir() && !t.starts_with(root)) {
+                self.complete = false;
+            }
+        }
         let mut budget = BLOCKED_SCAN_ENTRIES;
         for dir in std::mem::take(&mut self.blocked_dirs) {
             if !self.scan_blocked(root, &dir, &mut budget) {
@@ -159,6 +254,9 @@ impl RouteInventory {
                     return false;
                 };
                 let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                    if ft.is_dir() {
+                        return false;
+                    }
                     continue;
                 };
                 let rel = join(&dir, &name);
@@ -171,6 +269,15 @@ impl RouteInventory {
                         .insert(dir.clone(), read_capped(&entry.path()));
                 } else if ft.is_file() && name == "pnpm-workspace.yaml" {
                     self.pnpm.insert(dir.clone(), read_capped(&entry.path()));
+                } else if ft.is_symlink() && name == "package.json" {
+                    self.packages.insert(dir.clone(), None);
+                } else if ft.is_symlink() && name == "pnpm-workspace.yaml" {
+                    self.pnpm.insert(dir.clone(), None);
+                } else if ft.is_symlink() && name != "node_modules" {
+                    let target = entry.path().canonicalize();
+                    if target.is_ok_and(|t| t.is_dir() && !t.starts_with(root)) {
+                        return false;
+                    }
                 }
             }
         }
@@ -190,9 +297,14 @@ impl RouteInventory {
     fn read_extends(&mut self, root: &Path, configs: &BTreeMap<String, Option<Vec<u8>>>) {
         let mut pending: Vec<(String, Vec<u8>)> = configs
             .iter()
+            .chain(&self.extra_configs)
             .filter_map(|(p, b)| Some((p.clone(), b.clone()?)))
             .collect();
-        let mut seen: BTreeSet<String> = configs.keys().cloned().collect();
+        let mut seen: BTreeSet<String> = configs
+            .keys()
+            .chain(self.extra_configs.keys())
+            .cloned()
+            .collect();
         while let Some((path, bytes)) = pending.pop() {
             for target in extends_candidates(self, &path, &bytes) {
                 if !seen.insert(target.clone()) {
@@ -226,16 +338,17 @@ impl RouteInventory {
     ) -> Option<Option<&'a [u8]>> {
         configs
             .get(path)
+            .or_else(|| self.extra_configs.get(path))
             .or_else(|| self.extends.get(path))
             .map(Option::as_deref)
     }
 
-    /// Topology entries: only for a repository with JS-family sources and at least one
-    /// manifest or extended configuration, so other repositories keep their topology.
-    pub(crate) fn topology(&self) -> Option<(String, String)> {
-        if !self.js_present
-            || (self.packages.is_empty() && self.pnpm.is_empty() && self.extends.is_empty())
-        {
+    /// Topology entry, only for a repository with JS-family sources, so other repositories
+    /// keep their topology: every input the table reads besides the indexed file set, that is
+    /// the captured configuration files, the listing's completeness, and the files prism does
+    /// not index that can compete with an indexed one (`entries`: the walk's entries).
+    pub(crate) fn topology(&self, entries: &BTreeMap<String, u8>) -> Option<(String, String)> {
+        if !self.js_present {
             return None;
         }
         let digest = |m: &BTreeMap<String, Option<Vec<u8>>>| -> BTreeMap<String, String> {
@@ -249,11 +362,23 @@ impl RouteInventory {
                 })
                 .collect()
         };
+        let competitors: Vec<(&String, &u8)> = entries
+            .iter()
+            .filter(|(p, kind)| **kind != 1 && super::rule_f::competes(entries, p))
+            .collect();
         let bytes = bincode::serialize(&(
-            "js-module-routes-v1",
-            digest(&self.packages),
-            digest(&self.pnpm),
-            digest(&self.extends),
+            "js-module-routes-v2",
+            [
+                &self.packages,
+                &self.pnpm,
+                &self.extends,
+                &self.extra_configs,
+                &self.manager_files,
+                &self.bundler,
+            ]
+            .map(digest),
+            competitors,
+            &self.unread_dirs,
             self.complete,
         ))
         .expect("route inventory serializes");
@@ -312,8 +437,7 @@ pub(crate) fn extends_entries(inv: &RouteInventory, config: &str, bytes: &[u8]) 
             } else if let Some((name, rest)) = super::external::package_name(&ext) {
                 match inv.package_named(name) {
                     Ok(None) => return Extends::External,
-                    Ok(Some(d)) if rest.is_empty() => Some(d.to_owned()),
-                    Ok(Some(d)) => norm(d, rest),
+                    Ok(Some(d)) => package_config(inv, d, rest),
                     Err(()) => None,
                 }
             } else {
@@ -327,6 +451,26 @@ pub(crate) fn extends_entries(inv: &RouteInventory, config: &str, bytes: &[u8]) 
             }
         })
         .collect()
+}
+
+/// The path `extends: "<package>[/<rest>]"` names in the in-repo package at `dir`, as
+/// TypeScript reads it: through `exports` when the package has it (an exact key with a
+/// string target; any other shape is not read), else the `tsconfig` field for the bare name.
+fn package_config(inv: &RouteInventory, dir: &str, rest: &str) -> Option<String> {
+    use super::super::paths_syntax::norm;
+    let pkg = inv.pkg(dir)?;
+    if let Some(exports) = pkg.get("exports") {
+        let target = if rest.is_empty() {
+            exports.as_str().or_else(|| exports.get(".")?.as_str())
+        } else {
+            exports.get(format!("./{rest}"))?.as_str()
+        };
+        return norm(dir, target?);
+    }
+    match pkg.get("tsconfig") {
+        Some(field) if rest.is_empty() => norm(dir, field.as_str()?),
+        _ => norm(dir, rest),
+    }
 }
 
 /// Every file the `extends` entries of a config may name (for `read_extends`).

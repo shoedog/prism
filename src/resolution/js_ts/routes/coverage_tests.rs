@@ -3,7 +3,7 @@
 //! link proofs, the inventory's budgets and the counters of unrouted and unattributed
 //! bindings. Each row asserts the route (or the counted value), never only that code ran.
 use super::manifest::{glob_matches, pnpm_packages, ManifestError, RouteInventory};
-use super::tests::{external, package, route, route_in, tree, unknown};
+use super::tests::{external, package, route, route_in, tree, unknown, NPM_LOCK};
 use super::*;
 
 type Files<'a> = &'a [(&'a str, &'a str)];
@@ -553,6 +553,7 @@ fn the_nearest_package_is_the_one_that_names_or_declares() {
     );
     let (route, link) = link_of(&[
         hoist_root,
+        NPM_LOCK,
         UI_PKG,
         UI_SRC,
         ("apps/web/package.json", r#"{"type":"module"}"#),
@@ -589,6 +590,7 @@ fn link_proofs_of_star_and_ranges() {
             ("apps/web/package.json", pkg.as_str()),
             MAIN,
             ROOT_WS,
+            NPM_LOCK,
             UI_PKG,
             UI_SRC,
         ];
@@ -698,6 +700,7 @@ fn a_package_json_that_is_not_an_object_never_names_or_declares() {
     // and it declares nothing, so npm hoisting links the member.
     let (route, link) = link_of(&[
         ROOT_WS,
+        NPM_LOCK,
         UI_PKG,
         UI_SRC,
         ("apps/web/package.json", "{ broken"),

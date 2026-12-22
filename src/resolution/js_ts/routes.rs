@@ -1,58 +1,63 @@
 //! js-modules slice 0 (#352): the module route of a JS/TS import specifier.
 //!
 //! Contract. [`JsModuleRouter::js_module_route`]`(importer, specifier)` answers, for one
-//! importer file and one specifier, one of:
-//! - `File { file, proof }`: exactly one in-repo source file. Slice 0 proves only the
-//!   relative form (`proof: Relative`, rule F below); alias and package-entry proofs are
-//!   later slices.
-//! - `InRepoPackage { dir, reason }`: certificate P holds (the specifier names the in-repo
-//!   workspace package at `dir`) and no entry certificate names a file (`reason`; in slice 0
-//!   always `EntryUncertified`, certificate E is not built).
-//! - `External { kind }`: certificate N holds (`Builtin`: a `node:` specifier or a Node
-//!   builtin name no in-repo package or config claims; `Dependency`: a package name with no
-//!   in-repo `package.json`, claimed by no config, declared with a registry range by the
-//!   importer's nearest or an ancestor `package.json`, directly or as `@types/<name>`).
-//! - `Unknown { reason }`: everything else. Unknown is unproven, never external.
+//! importer file and one specifier, one of the four classes below. The table is POSITIVE: it
+//! lists what is proven to resolve, and every other shape is `Unknown` with a named reason.
+//! - `File { file, proof }`: exactly one in-repo source file (rule F, `routes/rule_f.rs`). Slice
+//!   0 proves only the relative form; alias and package-entry proofs are later slices.
+//! - `InRepoPackage { dir, reason }`: certificate P (`routes/identity.rs`): the specifier names
+//!   the in-repo workspace package at `dir`; no entry certificate names a file yet (`reason` is
+//!   always `EntryUncertified`).
+//! - `External { kind }`: certificate N (`routes/external.rs`): `Builtin` (a `node:` specifier or
+//!   a Node builtin name nothing in the repository claims) or `Dependency` (the nearest
+//!   `package.json` that declares the name does so only with registry versions).
+//! - `Unknown { reason }`: unproven, never external.
 //!
-//! Rule F (one file for a path): the candidates are the path itself with a source
-//! extension, its emitted-name substitution (`.js` to `.ts`/`.tsx`, `.jsx` to `.tsx`,
-//! `.mjs` to `.mts`, `.cjs` to `.cts`) and the path plus each source extension; a candidate
-//! that exists on disk but is not indexed competes too. One file candidate names the file
-//! only when the directory of the same path holds no `package.json` and no index of the
-//! other family (TypeScript against JavaScript files): otherwise `RouteAmbiguous`, because
-//! Node and tsc pick different files there. With no file candidate, a directory with a
-//! `package.json` refuses (`DirectoryPackage`: certificate E's business) and otherwise the
-//! directory index `p/index.*` is tried. Two candidates refuse (`RouteAmbiguous`); a
-//! declaration file alone refuses (`DeclarationOnly`).
+//! Resolver profiles covered: Node ESM and CommonJS, TypeScript `node10`, `node16`, `bundler`
+//! and Classic. Two profiles that name different files refuse; a profile that names nothing
+//! does not (owner decision D4 of 2026-12-22: slice 0 records no profile, certificate E will).
 //!
-//! Competing claims come before P and N: a config on the importer's chain that claims the
-//! specifier, or one that cannot be read in full (a missing or unreadable in-repo parent),
-//! gives `AliasMayClaim` (this check is independent of the merged `paths` lane, whose `None`
-//! is not absence); an exact `declare module '<specifier>'` in an indexed file gives
-//! `AmbientClaim`. A base config from outside the repository is assumed to claim nothing
-//! and counted (`alias_external_parent`). N also refuses a bare builtin that an in-repo
-//! package carries (`BuiltinCollision`) and a specifier TypeScript's Classic walk binds to a
-//! file above the importer (`ClassicCandidate`).
+//! Rule F: the candidates are the path itself with a source extension, its emitted-name
+//! substitution (`.js` to `.ts`/`.tsx`, ..) and the path plus each source extension. A file on
+//! disk that is not indexed competes, as do `x.json`, `x.node` and an extension-less `x` where
+//! Node reads them first, and platform variants (`x.native.ts`). A file candidate wins over the
+//! directory of the same path only when that holds no `package.json` and no index of the other
+//! family (TypeScript against JavaScript). `.`, `..` and a trailing `/` read the directory only.
+//! Two candidates refuse; a declaration file alone refuses.
 //!
-//! Certificate P: exactly one `package.json` outside `node_modules` (directories the
-//! indexing walk skips included) has the name, the inventory is complete, the nearest
-//! workspace manifest above the importer (`package.json` `workspaces` or
-//! `pnpm-workspace.yaml` `packages`; literal segments, `*`, `**`, `!`) matches the package
-//! directory, and the importer's nearest `package.json` links it (`workspace:`, `*`, a
-//! `link:`/`file:`/`portal:` path to it, or the member's own version bare or behind `^`/`~`),
-//! or does not declare it under an npm/yarn manifest (root hoisting), or the importer is
-//! inside the package and the package has `exports` (self-reference).
+//! Certificate P: one `package.json` of that name in a complete inventory, its directory
+//! matched by the nearest workspace manifest, and a link: a declared member counts as linked
+//! (owner decision D2) exactly where the package manager's own table says so
+//! (`identity::links`, `routes/manager.rs`).
 //!
-//! Slice 0 makes NO resolution decision depend on this table: the call-graph build computes
-//! it after `apply_js_paths` (`CallGraph::apply_js_module_routes`) for every import specifier of a JS/TS/TSX file and keeps it as
-//! `CallGraph::js_module_routes` (read with [`CallGraph::js_module_route`](crate::call_graph::CallGraph::js_module_route)),
-//! and `nav call-stats` counts it per import binding (`js_module_routes`). Consumers: track
-//! js-calls (non-relative module step, `iq_external_specifier`), lane 9 argument following.
+//! Claims, in the order they are asked (`decide`): `#` imports; a TypeScript config that can
+//! govern the importer (`routes/configs.rs`); an exact `declare module`; a bundler, jest or
+//! babel configuration on the chain whose text declares an entry naming the package, or that
+//! cannot be read (option (b), `routes/bundler.rs`); a `browser` map; TypeScript's Classic walk;
+//! then P; then, for N only, a `declare module` pattern with `*` and an in-repo package of a
+//! builtin's name.
+//!
+//! Assumed and not refused (known limits): a base config outside the repository claims nothing
+//! (counted, `alias_external_parent`); a bundler entry whose name is computed (counted,
+//! `bundler_computed_alias`), added by a plugin or an imported file, or mapping a relative
+//! specifier; the installed tree (a registry copy nested below the root link, a package manager
+//! setting of the home directory or environment); `.mts`/`.cts` files (not indexed, they only
+//! compete); other extensions (`.vue`, `.css`) and case-folded names. A specifier prism records
+//! no import binding for (a side-effect or dynamic import) has no row.
+//!
+//! Slice 0 makes NO resolution decision depend on this table: the call-graph build computes it
+//! after `apply_js_paths` (`CallGraph::apply_js_module_routes`) and keeps it as
+//! `CallGraph::js_module_routes` (read with
+//! [`CallGraph::js_module_route`](crate::call_graph::CallGraph::js_module_route)); `nav
+//! call-stats` counts it per import binding (`js_module_routes`). Consumers: track js-calls
+//! (non-relative module step, `iq_external_specifier`), lane 9 argument following.
+mod bundler;
 mod configs;
 #[cfg(test)]
 mod coverage_tests;
 mod external;
 mod identity;
+mod manager;
 pub(crate) mod manifest;
 #[cfg(test)]
 mod round1_tests;
@@ -64,6 +69,7 @@ mod tests;
 use crate::resolution::js_ts::paths_snapshot::JsPathsSnapshot;
 use std::collections::BTreeSet;
 
+pub use manager::Manager;
 pub(crate) use stats::route_stats;
 
 /// Where a JS/TS import specifier leads, for one importer.
@@ -111,7 +117,8 @@ pub enum UnknownReason {
     /// A config on the importer's chain claims the specifier, or a config on it (or a
     /// parent it extends) could not be read; certificate A is slice 1.
     AliasMayClaim,
-    /// An indexed file declares `declare module '<specifier>'` exactly.
+    /// A TypeScript file declares `declare module '<specifier>'` exactly, or (certificate N
+    /// only) a `*` pattern that matches it.
     AmbientClaim,
     /// A bare Node builtin name that an in-repo package also carries.
     BuiltinCollision,
@@ -126,6 +133,20 @@ pub enum UnknownReason {
     ManifestUnreadable,
     PkgDeclaredElsewhere,
     PkgUndeclaredPnpm,
+    /// The package manager, or its settings, do not show that the member is linked.
+    LinkUnproven,
+    /// `workspace:<other>@<range>` installs another member under this name.
+    LinkAlias,
+    /// The declaring `package.json` is neither a workspace member nor the root.
+    LinkDeclarerNotMember,
+    /// `moduleSuffixes` in a config of the importer.
+    ModuleSuffixes,
+    /// A `browser` map in `package.json` replaces the module in some bundles.
+    BrowserMap,
+    /// A bundler configuration on the importer's chain spells an alias of the specifier.
+    BundlerAlias,
+    /// A bundler configuration on the importer's chain could not be read or parsed.
+    BundlerConfigUnread,
     InventoryIncomplete,
     Undeclared,
     DependencyNotRegistry,
@@ -168,6 +189,13 @@ pub struct RouteRecord {
     /// assumed to claim nothing (counted as `alias_external_parent`).
     #[serde(default)]
     pub external_parent: bool,
+    /// The manager that installs the workspace of a proven link.
+    #[serde(default)]
+    pub manager: Option<Manager>,
+    /// A bundler configuration on the chain computes an alias whose name it does not spell
+    /// (counted as `bundler_computed_alias` for a proven package or dependency).
+    #[serde(default)]
+    pub computed_alias: bool,
 }
 
 /// Answers routes over one snapshot and one indexed file set; memoizes config reads.
@@ -175,10 +203,11 @@ pub struct JsModuleRouter<'a> {
     snapshot: &'a JsPathsSnapshot,
     indexed: &'a BTreeSet<String>,
     configs: configs::Configs<'a>,
+    bundlers: bundler::Bundlers<'a>,
     ambient: BTreeSet<String>,
 }
 
-/// The exact (pattern-free) names of `declare module '<name>'` in indexed TS files.
+/// The names of `declare module '<name>'` in indexed TS files, `*` patterns included.
 pub fn ambient_names<'f>(
     files: impl IntoIterator<Item = (&'f String, &'f crate::ast::ParsedFile)>,
 ) -> BTreeSet<String> {
@@ -190,12 +219,7 @@ pub fn ambient_names<'f>(
             crate::languages::Language::TypeScript | crate::languages::Language::Tsx
         ) && ambient_candidate(&parsed.source)
         {
-            out.extend(
-                ambient_patterns(&parsed.source)
-                    .0
-                    .into_iter()
-                    .filter(|n| !n.contains('*')),
-            );
+            out.extend(ambient_patterns(&parsed.source).0);
         }
     }
     out
@@ -211,14 +235,72 @@ impl<'a> JsModuleRouter<'a> {
             snapshot,
             indexed,
             configs: configs::Configs::new(&snapshot.configs, &snapshot.module_inventory),
-            ambient: BTreeSet::new(),
+            bundlers: bundler::Bundlers::new(&snapshot.module_inventory),
+            // The snapshot also scanned the directories the indexing walk skips.
+            ambient: snapshot
+                .ambient
+                .iter()
+                .filter(|(p, _)| !p.split('/').any(|s| s == "node_modules"))
+                .flat_map(|(_, names)| names.iter().cloned())
+                .collect(),
         }
     }
 
-    /// The exact ambient module names of the indexed files ([`ambient_names`]).
+    /// Adds the ambient module names of the indexed files ([`ambient_names`]).
     pub fn with_ambient(mut self, ambient: BTreeSet<String>) -> Self {
-        self.ambient = ambient;
+        self.ambient.extend(ambient);
         self
+    }
+
+    /// Whether a `*` pattern of an ambient module declaration matches `spec`.
+    fn ambient_pattern(&self, spec: &str) -> bool {
+        self.ambient.iter().any(|n| {
+            n.split_once('*').is_some_and(|(pre, post)| {
+                spec.len() >= pre.len() + post.len()
+                    && spec.starts_with(pre)
+                    && spec.ends_with(post)
+            })
+        })
+    }
+
+    /// The relative route: rule F, unless a setting of the importer or of the target's
+    /// package makes some profile read another file.
+    fn relative(&self, f: &rule_f::RuleF<'_>, importer: &str, spec: &str) -> JsModuleRoute {
+        let route = f.relative(importer, spec);
+        let JsModuleRoute::File { file, .. } = &route else {
+            return route;
+        };
+        if self.configs.module_suffixes(importer) {
+            return JsModuleRoute::Unknown {
+                reason: UnknownReason::ModuleSuffixes,
+            };
+        }
+        if self.browser_map(file, |dir, key| {
+            let stem = |p: &str| p.rsplit_once('.').map_or(p, |(s, _)| s).to_owned();
+            let key = super::paths_syntax::norm(dir, key);
+            key.is_some_and(|k| k == *file || k == stem(file) || stem(&k) == stem(file))
+        }) {
+            return JsModuleRoute::Unknown {
+                reason: UnknownReason::BrowserMap,
+            };
+        }
+        route
+    }
+
+    /// Whether a `browser` map in a `package.json` above `file` has a key `hit` accepts.
+    fn browser_map(&self, file: &str, hit: impl Fn(&str, &str) -> bool) -> bool {
+        let mut d = super::paths_syntax::dir(file);
+        loop {
+            let map = self.snapshot.module_inventory.pkg(d);
+            let map = map.and_then(|p| p.get("browser")?.as_object());
+            if map.is_some_and(|m| m.keys().any(|k| hit(d, k))) {
+                return true;
+            }
+            if d.is_empty() {
+                return false;
+            }
+            d = super::paths_syntax::dir(d);
+        }
     }
 
     /// The route of `specifier` imported by `importer` (repository-relative path).
@@ -235,10 +317,12 @@ impl<'a> JsModuleRouter<'a> {
         };
         if is_relative(spec) {
             return RouteRecord {
-                route: f.relative(importer, spec),
+                route: self.relative(&f, importer, spec),
                 class: SpecClass::Relative,
                 link: None,
                 external_parent: false,
+                manager: None,
+                computed_alias: false,
             };
         }
         let inv = &self.snapshot.module_inventory;
@@ -260,24 +344,30 @@ impl<'a> JsModuleRouter<'a> {
         } else {
             SpecClass::Other
         };
-        let (route, link) = self.decide(importer, spec, &f, claim.matched, builtin, named);
+        let bundler = self.bundlers.verdict(importer, spec);
+        let (route, link) = self.decide(importer, spec, &f, claim.matched, bundler, builtin, named);
+        let proven = !matches!(route, JsModuleRoute::Unknown { .. });
         RouteRecord {
             route,
             class,
-            link,
+            link: link.map(|(l, _)| l),
             external_parent: claim.external_parent,
+            manager: link.map(|(_, m)| m),
+            computed_alias: proven && bundler == bundler::Verdict::Silent { computed: true },
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn decide(
         &self,
         importer: &str,
         spec: &str,
         f: &rule_f::RuleF<'_>,
         claim: configs::AliasMatch,
+        bundler: bundler::Verdict,
         builtin: bool,
         named: Option<(&str, Result<Option<&str>, ()>)>,
-    ) -> (JsModuleRoute, Option<LinkProof>) {
+    ) -> (JsModuleRoute, Option<(LinkProof, Manager)>) {
         let unknown = |reason| (JsModuleRoute::Unknown { reason }, None);
         let external = |kind| (JsModuleRoute::External { kind }, None);
         let inv = &self.snapshot.module_inventory;
@@ -297,6 +387,17 @@ impl<'a> JsModuleRouter<'a> {
         let Some((name, identity)) = named else {
             return unknown(UnknownReason::SpecifierOther);
         };
+        match bundler {
+            bundler::Verdict::Alias => return unknown(UnknownReason::BundlerAlias),
+            bundler::Verdict::Unread => return unknown(UnknownReason::BundlerConfigUnread),
+            bundler::Verdict::Silent { .. } => {}
+        }
+        if self.browser_map(importer, |_, key| key == name || key == spec) {
+            return unknown(UnknownReason::BrowserMap);
+        }
+        if external::classic_candidate(importer, spec, &|p| f.present(p)) {
+            return unknown(UnknownReason::ClassicCandidate);
+        }
         match identity {
             Err(()) | Ok(Some(_)) if builtin => unknown(UnknownReason::BuiltinCollision),
             Err(()) => unknown(UnknownReason::PkgNameDuplicate),
@@ -311,9 +412,7 @@ impl<'a> JsModuleRouter<'a> {
                 ),
                 Err(reason) => unknown(reason),
             },
-            Ok(None) if external::classic_candidate(importer, spec, &|p| f.present(p)) => {
-                unknown(UnknownReason::ClassicCandidate)
-            }
+            Ok(None) if self.ambient_pattern(spec) => unknown(UnknownReason::AmbientClaim),
             Ok(None) if builtin => external(ExternalKind::Builtin),
             Ok(None) => match external::certificate_n(inv, importer, name) {
                 Ok(kind) => external(kind),

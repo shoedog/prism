@@ -1,6 +1,6 @@
 //! Rule F: one indexed source file for a path, independent of extension priority (the
 //! place where `moduleResolution` modes, Node and bundlers differ).
-use super::manifest::RouteInventory;
+use super::manifest::{join, RouteInventory};
 use super::{JsModuleRoute, RouteProof, UnknownReason};
 use std::collections::BTreeSet;
 
@@ -36,14 +36,6 @@ fn substitutions(p: &str) -> (Vec<String>, Option<String>) {
     (Vec::new(), None)
 }
 
-fn join(dir: &str, name: &str) -> String {
-    if dir.is_empty() {
-        name.to_owned()
-    } else {
-        format!("{dir}/{name}")
-    }
-}
-
 /// TypeScript-family and JavaScript-family files: Node and tsc order a file against a
 /// directory index differently across the two families.
 fn ts_family(p: &str) -> bool {
@@ -58,6 +50,16 @@ pub(super) struct RuleF<'a> {
     /// not indexed still competes (it can be the file another convention loads).
     pub(super) entries: &'a std::collections::BTreeMap<String, u8>,
     pub(super) inv: &'a RouteInventory,
+}
+
+/// Suffixes React Native's and other platform bundlers put before the extension.
+const PLATFORM_SUFFIXES: [&str; 4] = [".ios", ".android", ".native", ".web"];
+/// What Node's CommonJS lookup adds to a path besides `.js`.
+const NODE_EXTS: [&str; 2] = [".json", ".node"];
+
+/// Whether `spec` ends in a directory segment: Node and TypeScript read the directory only.
+fn directory_only(spec: &str) -> bool {
+    matches!(spec, "." | "..") || ["/", "/.", "/.."].iter().any(|e| spec.ends_with(e))
 }
 
 impl RuleF<'_> {
@@ -97,11 +99,45 @@ impl RuleF<'_> {
         c.iter().any(|c| self.present(c))
     }
 
-    /// Rule F on a repository path. A candidate that exists but is not indexed competes
+    /// A file prism does not index that some profile loads for `p`: the extension-less file,
+    /// `p.json`/`p.node` (Node tries them after `p.js` and before the directory), the same in
+    /// the directory index, or a platform variant (`p.native.ts`).
+    fn unindexed_competitor(
+        &self,
+        p: &str,
+        files: &BTreeSet<String>,
+        index: &BTreeSet<String>,
+    ) -> bool {
+        if p.is_empty() {
+            return false;
+        }
+        let bare = !source(p) && !declaration(p) && self.present(p);
+        let spelled = files.contains(p);
+        let node = |stem: &str, winners: &BTreeSet<String>| {
+            !winners.contains(&format!("{stem}.js"))
+                && NODE_EXTS
+                    .iter()
+                    .any(|e| self.present(&format!("{stem}{e}")))
+        };
+        let platform = |stem: &str| {
+            PLATFORM_SUFFIXES.iter().any(|s| {
+                SOURCE_EXTS
+                    .iter()
+                    .any(|e| self.present(&format!("{stem}{s}{e}")))
+            })
+        };
+        if bare || (!spelled && (node(p, files) || platform(p))) {
+            return true;
+        }
+        let stem = join(p, "index");
+        files.is_empty() && (node(&stem, index) || platform(&stem))
+    }
+
+    /// Rule F on a repository path (`directory`: the specifier names the directory only). A candidate that exists but is not indexed competes
     /// like any other; a file beats the directory index only within one family and with no
     /// `package.json` in the directory (Node reads `button/index.js` where tsc reads
     /// `button.tsx`; a nested manifest's `main` wins in Node and in ES-format `node16`).
-    pub(super) fn path(&self, p: &str) -> Result<String, UnknownReason> {
+    pub(super) fn path(&self, p: &str, directory: bool) -> Result<String, UnknownReason> {
         let indexed_one = |set: BTreeSet<String>| -> Result<String, UnknownReason> {
             match set.len() {
                 1 => {
@@ -115,9 +151,24 @@ impl RuleF<'_> {
                 _ => Err(UnknownReason::RouteAmbiguous),
             }
         };
+        if self.inv.unread_near(p) {
+            return Err(UnknownReason::InventoryIncomplete);
+        }
         let files = self.file_candidates(p);
         let index = self.index_candidates(p);
         let manifest = self.inv.packages.contains_key(p);
+        if directory && !files.is_empty() {
+            // Classic reads `foo.ts` for `./foo/.`.
+            let both = manifest || !index.is_empty();
+            return Err(if both {
+                UnknownReason::RouteAmbiguous
+            } else {
+                UnknownReason::NoFile
+            });
+        }
+        if files.len() + index.len() > 0 && self.unindexed_competitor(p, &files, &index) {
+            return Err(UnknownReason::RouteAmbiguous);
+        }
         if !files.is_empty() {
             let family = files.iter().next().is_some_and(|f| ts_family(f));
             if files.len() == 1 && (manifest || index.iter().any(|i| ts_family(i) != family)) {
@@ -146,7 +197,7 @@ impl RuleF<'_> {
                 reason: UnknownReason::OutsideRoot,
             };
         };
-        match self.path(&p) {
+        match self.path(&p, directory_only(spec)) {
             Ok(file) => JsModuleRoute::File {
                 file,
                 proof: RouteProof::Relative,
@@ -155,14 +206,52 @@ impl RuleF<'_> {
         }
     }
 
-    /// Whether anything a module step could reach exists at `p` (any candidate of rule F,
-    /// a declaration, or a directory with a `package.json`): the alias claim test.
+    /// Whether anything a module step could reach exists at `p`: the alias claim test. True
+    /// for any candidate of rule F, a declaration, a file Node loads, a directory with a
+    /// `package.json`, and a path below a directory the indexing walk did not enter
+    /// (`node_modules` apart, which holds no source of the repository).
     pub(super) fn exists(&self, p: &str) -> bool {
-        self.entries.contains_key(p)
-            || self.indexed.contains(p)
+        use super::super::paths_syntax::dir;
+        if self.present(p)
             || !self.file_candidates(p).is_empty()
             || !self.index_candidates(p).is_empty()
             || self.declaration_exists(p)
             || self.inv.packages.contains_key(p)
+            || self.inv.unread_near(p)
+            || [p.to_owned(), join(p, "index")]
+                .iter()
+                .any(|s| NODE_EXTS.iter().any(|e| self.present(&format!("{s}{e}"))))
+        {
+            return true;
+        }
+        let mut d = dir(p);
+        while !d.is_empty() {
+            let name = d.rsplit('/').next().unwrap_or(d);
+            if name != "node_modules" && self.entries.get(d) == Some(&2) {
+                return !p.split('/').any(|s| s == "node_modules");
+            }
+            d = dir(d);
+        }
+        false
     }
+}
+
+/// Whether a file that is not indexed can change an answer of rule F or of the Classic walk:
+/// the files whose presence joins the snapshot topology.
+pub(super) fn competes(entries: &std::collections::BTreeMap<String, u8>, p: &str) -> bool {
+    if source(p) || declaration(p) {
+        return true;
+    }
+    let name = p.rsplit('/').next().unwrap_or(p);
+    let stem = match NODE_EXTS.iter().find_map(|e| p.strip_suffix(e)) {
+        Some(stem) => stem,
+        None if !name.contains('.') => p,
+        None => return false,
+    };
+    let sibling = |stem: &str| {
+        SOURCE_EXTS
+            .iter()
+            .any(|e| entries.contains_key(&format!("{stem}{e}")))
+    };
+    sibling(stem) || sibling(&join(stem, "index"))
 }
