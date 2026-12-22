@@ -881,3 +881,60 @@ fn known_limit_f3_a_match_capture_or_import_rebinding_does_not_kill_the_target()
         "def f(xs):\n    for x in xs:\n        y = 1\n        import m as x\n        use(x)\n";
     assert_eq!(label(&labels(src, "x"), 2, 5), Some("exact"));
 }
+
+// --- known limits: type-parameter defaults the pinned grammar parses only by error recovery ---
+// A backslash line continuation inside a PEP 695/696 `[..]` list makes tree-sitter-python recover
+// with an ERROR, so the default is read by spelling and not by the annotation scope CPython uses.
+// Measured on the seven Python corpora (flask, click, httpx, saleor, superset, django, mypy;
+// 12,107 files): 10 type-parameter lists, 0 defaults, 0 continued defaults
+// (`~/prism-evidence/issues-pass-2026-12-18/py-defs/S1-recovery-incidence.txt`). The rows pin
+// today's output and turn red when the recovery is handled.
+
+#[test]
+fn known_limit_recovered_type_param_default_binds_to_the_outer_name() {
+    // CPython resolves the default to the inner type parameter, so the outer formal has no flow
+    // to the default's line; the recovered default is read by spelling and draws one.
+    for (header, name) in [
+        ("def inner[T, U = \\\n        T](): pass", "T"),
+        ("class inner[T, U = \\\n        T]: pass", "T"),
+        ("type inner[T, U = \\\n        T] = int", "T"),
+        ("def inner[T, U = \\\n        list[T]](): pass", "T"),
+        ("def inner[T, **P = \\\n        [T]](): pass", "T"),
+        ("def inner[**P, **Q = \\\n        P](): pass", "P"),
+        // a forward reference to a later parameter of the same list
+        ("def inner[U = \\\n        V, V](): pass", "V"),
+    ] {
+        let src = format!("def outer(T, U, V, P, D):\n    {header}\n    return 0\n");
+        let l = labels_recovered(&src, name);
+        assert_eq!(label(&l, 1, 3), Some("incomplete"), "{header}: {l:?}");
+    }
+}
+
+#[test]
+fn known_limit_recovered_type_param_default_self_reference() {
+    // `U = U` names the type parameter itself (a lookup in the annotation scope, not outer `U`).
+    for header in [
+        "def inner[U = \\\n        U](): pass",
+        "class inner[U = \\\n        list[U]]: pass",
+    ] {
+        let src = format!("def outer(T, U, V, P, D):\n    {header}\n    return 0\n");
+        let l = labels_recovered(&src, "U");
+        assert_eq!(label(&l, 1, 3), Some("incomplete"), "{header}: {l:?}");
+    }
+}
+
+#[test]
+fn known_limit_recovered_type_param_default_loses_a_true_outer_read() {
+    // The default is evaluated in the enclosing scope, so `D` is read; the recovery absorbs the
+    // list or the splat into another node and the reference search drops it.
+    for header in [
+        "type A[S = \\\n        int, *Ts = \\\n        *D] = tuple[S, *Ts]",
+        "def inner[T = \\\n        [D]](): pass",
+        "class inner[T = \\\n        [D]]: pass",
+        "type A[T = \\\n        [D]] = int",
+    ] {
+        let src = format!("def outer(T, U, V, P, D):\n    {header}\n    return 0\n");
+        let l = labels_recovered(&src, "D");
+        assert!(l.is_empty(), "{header}: {l:?}");
+    }
+}
