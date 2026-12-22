@@ -366,7 +366,8 @@ mod stream;
 /// - #818 v203: C++ direct initialization can prove a value across a declaration-free lambda (#818 S6w).
 /// - #818 v204: a proven builtin C++ conditional assignment target no longer defines its condition (#818 S7).
 /// - v205: merge of main (v190..v204) and the #818 X-READ branch (v190..v204); both change cached DataFlow, so neither side's v204 cache is valid.
-const CACHE_VERSION: u32 = 205;
+/// - #352 v206: the JS/TS module route inventory (`js_paths_module_routes`) joins the snapshot topology and `js_module_routes` counters join the cached call-stats (js-modules slice 0).
+const CACHE_VERSION: u32 = 206;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
