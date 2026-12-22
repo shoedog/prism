@@ -190,12 +190,17 @@ fn python_read(node: Node<'_>) -> bool {
         if parent.is_error() {
             return true;
         }
-        let field = field_of(parent, child).unwrap_or("");
-        let Some(role) = SLOTS
-            .iter()
-            .find(|(kind, f, _)| *kind == parent.kind() && *f == field)
-            .map(|row| row.2)
-        else {
+        let kind = parent.kind();
+        let rows = SLOTS.iter().filter(|row| row.0 == kind);
+        // A kind whose rows are all `""` needs no field lookup (a scan of the parent's children,
+        // which a long tuple or argument list would repeat per element): the closure test shows
+        // that none of its fields can hold the climbing child.
+        let field = if rows.clone().any(|row| !row.1.is_empty()) {
+            field_of(parent, child).unwrap_or("")
+        } else {
+            ""
+        };
+        let Some(role) = rows.clone().find(|row| row.1 == field).map(|row| row.2) else {
             return false;
         };
         match role {
