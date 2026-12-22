@@ -202,6 +202,7 @@ fn a_build_without_a_manifest_snapshot_names_directories_by_tail_only() {
 
 #[test]
 fn the_trace_block_counts_m1c_plain_and_is_absent_by_default() {
+    let _guard = trace_env_lock();
     let temp = tempfile::tempdir().unwrap();
     copy_tree(&fixtures().join("m1c/plain"), temp.path());
     let cg = load_graph(temp.path());
@@ -219,4 +220,483 @@ fn the_trace_block_counts_m1c_plain_and_is_absent_by_default() {
         let stats = crate::navigation::queries::call_stats(&cg);
         assert!(stats.get("go_import_identity").is_none());
     }
+}
+
+// ---- Rows over inline repositories: the entry gate, binding kinds, the damaged-file
+// reading, the cgo pseudo package and the trace block's counters. ----
+
+use super::{GoImportClass, GoImportDrop, GoImportOutcome};
+use crate::call_graph::go::import_index::GoMemberKind;
+
+fn write_files(root: &Path, files: &[(&str, &str)]) {
+    for (rel, text) in files {
+        let full = root.join(rel);
+        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+        std::fs::write(full, text).unwrap();
+    }
+}
+
+/// The class of the one `q.F()` site spelled `call` in `file`.
+fn class_of(cg: &CallGraph, file: &str, call: &str) -> GoImportClass {
+    let mut found: Vec<GoImportClass> = cg
+        .calls
+        .values()
+        .flatten()
+        .filter(|s| {
+            s.caller.file == file
+                && format!(
+                    "{}.{}",
+                    s.qualifier.clone().unwrap_or_default(),
+                    s.callee_name
+                ) == call
+        })
+        .filter_map(|s| cg.go_import_class(s))
+        .collect();
+    assert_eq!(
+        found.len(),
+        1,
+        "{file} {call}: {} classified sites",
+        found.len()
+    );
+    found.remove(0)
+}
+
+fn write_oversize_go_file(root: &Path, rel: &str) {
+    let mut text = String::from("package big\n\n");
+    let line = format!("// {}\n", "x".repeat(100));
+    while text.len() < 2 * 1024 * 1024 + 65_536 {
+        text.push_str(&line);
+    }
+    write_files(root, &[(rel, &text)]);
+}
+
+const MODULE: &str = "module example.test/c\n\ngo 1.22\n";
+
+/// One repository holding every shape the tests below read.
+fn shapes_repo() -> tempfile::TempDir {
+    let temp = tempfile::tempdir().unwrap();
+    write_files(
+        temp.path(),
+        &[
+            ("go.mod", MODULE),
+            ("root.go", "package c\n\nfunc Root() {}\n"),
+            (
+                "lib/lib.go",
+                "package lib\n\nconst K = 1\n\nfunc F() {}\n\nfunc G() {}\n",
+            ),
+            ("lib/lib_test.go", "package lib\n\nfunc OnlyT() {}\n"),
+            (
+                "app/app.go",
+                "package app\n\nimport (\n\tf \"fmt\"\n\to \"io\"\n\t\"os\"\n\n\t\"example.test/c\"\n\t\"example.test/c/lib\"\n)\n\ntype T struct{}\n\nfunc (T) F() {}\n\nvar zed T\n\nfunc A() {\n\tc.Root()\n\tlib.K()\n\tlib.OnlyT()\n\tzed.F()\n\tos.F()\n\tf.Println()\n\to.F()\n}\n",
+            ),
+            // No default import in this file: nothing binds `nothing`.
+            ("app/plain.go", "package app\n\nfunc P() { nothing.F() }\n"),
+            (
+                "app/cgo.go",
+                "package app\n\nimport \"C\"\nimport \"example.test/c/lib\"\n\nfunc B() { lib.F() }\n",
+            ),
+            (
+                "app/dots.go",
+                "package app\n\nimport (\n\t. \"example.test/c/lib\"\n\t_ \"example.test/c/lib\"\n)\n\nfunc D() { F() }\n",
+            ),
+            (
+                "app/bad.go",
+                "package app\n\nimport (\n\tz \"example.test/c/lib\"\n\t\"example.test/c/lib\" +\n)\n\nfunc E() { z.F(); lib.F() }\n",
+            ),
+            (
+                "app/named.go",
+                "package app\n\nimport \"example.test/other/nomod/x\"\n\nfunc N() { x.G() }\n",
+            ),
+            ("nomod/go.mod", "go 1.22\n"),
+            ("nomod/x/x.go", "package x\n\nfunc G() {}\n"),
+        ],
+    );
+    write_oversize_go_file(temp.path(), "big/big.go");
+    write_files(
+        temp.path(),
+        &[("big/small.go", "package big\n\nfunc S() {}\n")],
+    );
+    temp
+}
+
+#[test]
+fn a_package_level_name_and_an_unbound_name_are_no_import_calls() {
+    let temp = shapes_repo();
+    let cg = load_graph(temp.path());
+    let package_level = class_of(&cg, "app/app.go", "zed.F");
+    assert_eq!(
+        package_level.outcome,
+        GoImportOutcome::NotImport("package_level")
+    );
+    assert_eq!(package_level.outcome_label(), "not_import");
+    assert_eq!(package_level.reason_label(), "");
+    let nothing = class_of(&cg, "app/plain.go", "nothing.F");
+    assert_eq!(nothing.outcome, GoImportOutcome::NotImport("unresolved"));
+    assert!(nothing.targets.is_empty());
+}
+
+#[test]
+fn a_module_root_package_is_an_exact_target_and_a_const_member_drops_by_kind() {
+    let temp = shapes_repo();
+    let cg = load_graph(temp.path());
+    // The module's root directory has no directory part in its file path.
+    let root = class_of(&cg, "app/app.go", "c.Root");
+    assert_eq!(root.outcome, GoImportOutcome::Exact);
+    assert_eq!(
+        root.targets
+            .iter()
+            .map(|t| (t.file.as_str(), t.start_line, t.name.as_str()))
+            .collect::<Vec<_>>(),
+        vec![("root.go", 3, "Root")]
+    );
+    assert_eq!(root.dirs, vec![String::new()]);
+    // `K` is a package-level const, not a function.
+    let konst = class_of(&cg, "app/app.go", "lib.K");
+    assert_eq!(
+        konst.outcome,
+        GoImportOutcome::Drop(GoImportDrop::MemberIs(GoMemberKind::Const))
+    );
+    assert_eq!(konst.reason_label(), "UnknownName:member_is_const");
+    assert!(konst.targets.is_empty());
+}
+
+#[test]
+fn a_member_declared_only_in_a_test_file_of_another_directory_is_flagged_for_the_trace() {
+    let temp = shapes_repo();
+    let cg = load_graph(temp.path());
+    let only_t = class_of(&cg, "app/app.go", "lib.OnlyT");
+    assert_eq!(
+        only_t.outcome,
+        GoImportOutcome::Drop(GoImportDrop::MemberNotFound)
+    );
+    assert_eq!(only_t.reason_label(), "UnknownName:member_not_found");
+    assert!(only_t.member_test_only);
+    // An alias naming no repository directory is external; the flag says whether a function
+    // of that name exists somewhere in the repository.
+    let present = class_of(&cg, "app/app.go", "o.F");
+    assert_eq!(
+        present.outcome,
+        GoImportOutcome::Drop(GoImportDrop::External)
+    );
+    assert!(
+        present.name_in_repository,
+        "F is declared in the repository"
+    );
+    assert_eq!(present.reason_label(), "ImportExternal");
+    let absent = class_of(&cg, "app/app.go", "f.Println");
+    assert_eq!(
+        absent.outcome,
+        GoImportOutcome::Drop(GoImportDrop::External)
+    );
+    assert!(!absent.name_in_repository);
+    // A default spec that no directory witnesses binds nothing: the legacy map's entry drops it.
+    let unbound = class_of(&cg, "app/app.go", "os.F");
+    assert_eq!(
+        unbound.outcome,
+        GoImportOutcome::Drop(GoImportDrop::NoBinder)
+    );
+    assert_eq!(unbound.reason_label(), "ImportExternal:no_binder");
+}
+
+#[test]
+fn the_cgo_pseudo_package_beside_a_default_spec_leaves_the_other_spec_to_bind() {
+    let temp = shapes_repo();
+    let cg = load_graph(temp.path());
+    // `import "C"` is a readable default spec of the file, but binds only the name `C`.
+    let class = class_of(&cg, "app/cgo.go", "lib.F");
+    assert_eq!(class.outcome, GoImportOutcome::Exact);
+    assert_eq!(
+        class
+            .targets
+            .iter()
+            .map(|t| (t.file.as_str(), t.start_line))
+            .collect::<Vec<_>>(),
+        vec![("lib/lib.go", 5)]
+    );
+}
+
+#[test]
+fn a_directory_without_a_module_path_is_named_by_its_tail_only() {
+    let temp = shapes_repo();
+    let cg = load_graph(temp.path());
+    let class = class_of(&cg, "app/named.go", "x.G");
+    assert_eq!(class.outcome, GoImportOutcome::NameOnly);
+    assert_eq!(class.reasons, vec!["no_module_path"]);
+    assert_eq!(class.reason_label(), "no_module_path");
+}
+
+#[test]
+fn a_damaged_file_reads_the_file_block_by_its_spec_list_and_is_never_exact() {
+    let temp = shapes_repo();
+    let cg = load_graph(temp.path());
+    let by_alias = class_of(&cg, "app/bad.go", "z.F");
+    assert_eq!(by_alias.outcome, GoImportOutcome::NameOnly);
+    assert!(by_alias.reasons.contains(&"binding_unknown"));
+    assert_eq!(by_alias.targets.len(), 1);
+    // The unnamed default spec sits in the damaged declaration: nothing binds `lib`, so the
+    // legacy map's entry (if any) drops the site, else it is no import call.
+    let by_default = class_of(&cg, "app/bad.go", "lib.F");
+    assert_ne!(by_default.outcome, GoImportOutcome::Exact);
+}
+
+/// Serializes the tests that read or write `PRISM_GO_IMPORT_TRACE`.
+fn trace_env_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[test]
+fn the_trace_block_counts_directories_specs_and_drops_of_the_shapes_repo() {
+    let _guard = trace_env_lock();
+    let temp = shapes_repo();
+    let cg = load_graph(temp.path());
+    let block = super::super::import_identity_trace::trace_block(&cg);
+    let dirs = &block["directories"];
+    // `nomod/x` has no module path (its boundary has none), every other directory has one.
+    assert_eq!(dirs["without_module_path"], 1);
+    assert_eq!(dirs["boundaries"], 2);
+    assert_eq!(dirs["boundaries_without_module_path"], 1);
+    // `big/` holds a `.go` file over the loader's size limit.
+    assert_eq!(dirs["with_skipped_go_file"], 1);
+    assert_eq!(dirs["parity_files_differ"], 0);
+    assert!(dirs["parity_files_equal"].as_u64().unwrap() > 0);
+    let specs = &block["specs"];
+    assert_eq!(specs["dot"], 1);
+    assert_eq!(specs["blank"], 1);
+    assert_eq!(specs["pseudo_c"], 1);
+    let sites = &block["sites"];
+    assert_eq!(sites["drop_member_test_only"], 1);
+    // `f.Println` names no function of the repository; `o.F` does.
+    assert_eq!(sites["drop_external_name_absent"], 1);
+    assert_eq!(sites["not_entered"]["package_level"], 1);
+    assert_eq!(sites["not_entered"]["unresolved"], 1);
+    assert_eq!(sites["drops"]["UnknownName:member_is_const"], 1);
+    assert_eq!(sites["drops"]["ImportExternal"], 2);
+    assert_eq!(sites["drops"]["ImportExternal:no_binder"], 1);
+    assert_eq!(sites["nameonly"]["no_module_path"], 1);
+}
+
+#[test]
+fn call_stats_carries_the_block_only_under_the_trace_switch() {
+    let _guard = trace_env_lock();
+    let temp = shapes_repo();
+    let cg = load_graph(temp.path());
+    let before = std::env::var(super::super::import_identity_trace::TRACE_ENV).ok();
+    std::env::remove_var(super::super::import_identity_trace::TRACE_ENV);
+    let off = crate::navigation::queries::call_stats(&cg);
+    std::env::set_var(super::super::import_identity_trace::TRACE_ENV, "1");
+    let on = crate::navigation::queries::call_stats(&cg);
+    std::env::set_var(super::super::import_identity_trace::TRACE_ENV, "0");
+    let zero = crate::navigation::queries::call_stats(&cg);
+    match before {
+        Some(value) => std::env::set_var(super::super::import_identity_trace::TRACE_ENV, value),
+        None => std::env::remove_var(super::super::import_identity_trace::TRACE_ENV),
+    }
+    assert!(off.get("go_import_identity").is_none());
+    assert!(
+        zero.get("go_import_identity").is_none(),
+        "only `1` switches it on"
+    );
+    let block = &on["go_import_identity"];
+    assert_eq!(
+        *block,
+        super::super::import_identity_trace::trace_block(&cg),
+        "the block is the trace block of the same graph"
+    );
+    // Everything else in the stats is the same with and without the switch.
+    let mut on_without = on.clone();
+    on_without
+        .as_object_mut()
+        .unwrap()
+        .remove("go_import_identity");
+    assert_eq!(on_without, off);
+}
+
+// ---- The stored per-file facts and the trace block's per-file counters. ----
+
+use crate::call_graph::go::import_sites::{compute_file_imports, GoSiteBinding};
+use crate::call_graph::{CallSite, CallSiteOrigin};
+use std::collections::BTreeSet;
+
+const STORED_SOURCE: &str =
+    "package app\n\nimport \"example.test/s/lib\"\n\nfunc A() { lib.F() }\n";
+
+fn stored_repo() -> (tempfile::TempDir, crate::repo_loader::LoadedRepo, CallGraph) {
+    let temp = tempfile::tempdir().unwrap();
+    write_files(
+        temp.path(),
+        &[
+            ("go.mod", "module example.test/s\n"),
+            ("lib/lib.go", "package lib\n\nfunc F() {}\n"),
+            ("app/app.go", STORED_SOURCE),
+        ],
+    );
+    let repo = crate::repo_loader::load_repo(temp.path()).unwrap();
+    let cg =
+        CallGraph::build_with_scope_graph_inputs(&repo.files, repo.scope_graph_inputs.as_ref());
+    (temp, repo, cg)
+}
+
+fn lib_site(cg: &CallGraph) -> (crate::call_graph::FunctionId, CallSite) {
+    let (caller, sites) = cg
+        .calls
+        .iter()
+        .find(|(c, _)| c.file == "app/app.go" && c.name == "A")
+        .unwrap();
+    let site = sites
+        .iter()
+        .find(|s| s.qualifier.as_deref() == Some("lib"))
+        .unwrap()
+        .clone();
+    (caller.clone(), site)
+}
+
+#[test]
+fn file_facts_keep_only_source_sites_of_loaded_go_files_whose_text_starts_with_the_qualifier() {
+    let (_temp, repo, cg) = stored_repo();
+    let (caller, site) = lib_site(&cg);
+    let facts = |calls: &BTreeMap<_, BTreeSet<CallSite>>| compute_file_imports(&repo.files, calls);
+    let one = |caller: &crate::call_graph::FunctionId, sites: Vec<CallSite>| {
+        BTreeMap::from([(caller.clone(), sites.into_iter().collect::<BTreeSet<_>>())])
+    };
+
+    let kept = facts(&one(&caller, vec![site.clone()]));
+    assert_eq!(kept["app/app.go"].sites.len(), 1);
+    assert_eq!(
+        kept["app/app.go"].sites[&(site.start_byte, site.end_byte)],
+        GoSiteBinding::Default(vec![0])
+    );
+    assert_eq!(kept["app/app.go"].specs.len(), 1);
+
+    // A caller whose file is not loaded names no file.
+    let mut ghost = caller.clone();
+    ghost.file = "ghost.go".into();
+    let none = facts(&one(&ghost, vec![site.clone()]));
+    assert!(!none.contains_key("ghost.go"));
+    assert!(none["app/app.go"].sites.is_empty());
+
+    // A site minted by an indirect resolution is no source site.
+    let mut indirect = site.clone();
+    indirect.origin = CallSiteOrigin::IndirectResolution;
+    assert!(facts(&one(&caller, vec![indirect]))["app/app.go"]
+        .sites
+        .is_empty());
+
+    // A site whose text does not start with its qualifier (`ib.F()` after one byte) is skipped.
+    let mut shifted = site.clone();
+    shifted.start_byte += 1;
+    assert!(facts(&one(&caller, vec![shifted]))["app/app.go"]
+        .sites
+        .is_empty());
+
+    // Two sites over the same bytes store one binding.
+    let mut twin = site.clone();
+    twin.callee_name = "G".into();
+    let both = facts(&one(&caller, vec![site.clone(), twin]));
+    assert_eq!(both["app/app.go"].sites.len(), 1);
+}
+
+#[test]
+fn every_kind_of_local_declaration_shadows_the_import_with_its_own_name() {
+    let source = "package app\n\nimport \"example.test/s/lib\"\n\ntype R struct{}\n\
+func (lib R) Recv() { lib.F() }\n\
+func Param(lib R) { lib.F() }\n\
+func Named() (lib R) { lib.F(); return }\n\
+func Closure() { _ = func(lib R) { lib.F() } }\n\
+func ClosureResult() { _ = func() (lib R) { lib.F(); return } }\n\
+func Generic[lib any]() { lib.F() }\n\
+func Short() { lib := R{}; lib.F() }\n\
+func Var() { var lib R; lib.F() }\n\
+func Const() { const lib = 1; lib.F() }\n\
+func LocalType() { type lib struct{}; lib.F() }\n\
+func Init() { if lib := f(); lib != nil { lib.F() } }\n\
+func Rng() { for _, lib := range xs { lib.F() } }\n\
+func Sel(ch chan R) { select { case lib := <-ch: lib.F() } }\n\
+func TS(v any) { switch lib := v.(type) { case R: lib.F() } }\n";
+    let temp = tempfile::tempdir().unwrap();
+    write_files(
+        temp.path(),
+        &[
+            ("go.mod", "module example.test/s\n"),
+            ("lib/lib.go", "package lib\n\nfunc F() {}\n"),
+            ("app/app.go", source),
+        ],
+    );
+    let cg = load_graph(temp.path());
+    let mut got: Vec<(usize, String)> = cg
+        .calls
+        .values()
+        .flatten()
+        .filter(|s| s.caller.file == "app/app.go" && s.qualifier.as_deref() == Some("lib"))
+        .map(|s| {
+            let class = cg.go_import_class(s).expect("a classified site");
+            let GoImportOutcome::Shadowed(kind) = class.outcome else {
+                panic!("line {}: not shadowed: {:?}", s.line, class.outcome);
+            };
+            (s.line, kind)
+        })
+        .collect();
+    got.sort();
+    got.dedup();
+    let expected = [
+        "receiver",
+        "parameter",
+        "named_result",
+        "closure_parameter",
+        "closure_result",
+        "type_parameter",
+        "short_var",
+        "var",
+        "const",
+        "local_type",
+        "init_statement",
+        "range",
+        "select_receive",
+        "type_switch",
+    ];
+    assert_eq!(
+        got.iter().map(|(_, k)| k.as_str()).collect::<Vec<_>>(),
+        expected
+    );
+    // First `lib.F()` is on line 6 and each following declaration is one line below.
+    assert_eq!(got[0].0, 6);
+    assert_eq!(got[13].0, 19);
+}
+
+#[test]
+fn the_per_file_trace_counters_follow_the_graphs_own_tables() {
+    let _guard = trace_env_lock();
+    let (_temp, _repo, mut cg) = stored_repo();
+    let base = super::super::import_identity_trace::trace_block(&cg);
+    let equal = base["directories"]["parity_files_equal"].as_u64().unwrap();
+    assert_eq!(equal, 2, "the two files of the module's directories agree");
+    assert_eq!(base["directories"]["parity_files_differ"], 0);
+    assert_eq!(base["sites"]["entered"], 1);
+    assert_eq!(base["sites"]["receiver_materialized_entered"], 0);
+
+    // A file the retained table does not name is counted in neither column.
+    let key = cg.go_file_import_paths.keys().next().cloned().unwrap();
+    let kept = cg.go_file_import_paths.remove(&key).unwrap();
+    let missing = super::super::import_identity_trace::trace_block(&cg);
+    assert_eq!(missing["directories"]["parity_files_equal"], equal - 1);
+    assert_eq!(missing["directories"]["parity_files_differ"], 0);
+
+    // A file the table names with another path is a difference.
+    cg.go_file_import_paths.insert(key, format!("{kept}/other"));
+    let differing = super::super::import_identity_trace::trace_block(&cg);
+    assert_eq!(differing["directories"]["parity_files_equal"], equal - 1);
+    assert_eq!(differing["directories"]["parity_files_differ"], 1);
+
+    // An entered site whose receiver was materialized is counted apart.
+    for sites in cg.calls.values_mut() {
+        *sites = std::mem::take(sites)
+            .into_iter()
+            .map(|mut s| {
+                s.receiver_materialized = true;
+                s
+            })
+            .collect();
+    }
+    let materialized = super::super::import_identity_trace::trace_block(&cg);
+    assert_eq!(materialized["sites"]["receiver_materialized_entered"], 1);
 }

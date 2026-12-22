@@ -152,3 +152,74 @@ fn only_the_six_reasons_of_go_files_count() {
     ];
     assert_eq!(identity(&skipped), identity(&other));
 }
+
+#[test]
+fn every_skip_reason_of_a_go_file_has_its_own_name_and_the_ignored_ones_have_none() {
+    let skip = |path: &str, reason| SkippedFile {
+        path: path.into(),
+        reason,
+    };
+    let skipped = vec![
+        skip("a/unreadable.go", SkipReason::Unreadable),
+        skip("a/link.go", SkipReason::Symlink),
+        skip("a/broken.go", SkipReason::ParseFailed),
+        skip("a/path.go", SkipReason::UnrepresentablePath),
+        skip("a/unsupported.go", SkipReason::Unsupported),
+        skip("a/ignored.go", SkipReason::Ignored),
+        skip("a/hidden.go", SkipReason::Hidden),
+    ];
+    let named: Vec<(String, String)> = records(&skipped).into_iter().collect();
+    assert_eq!(
+        named,
+        vec![
+            ("a/broken.go".to_string(), "parse_failed".to_string()),
+            ("a/link.go".to_string(), "symlink".to_string()),
+            ("a/path.go".to_string(), "unrepresentable_path".to_string()),
+            ("a/unreadable.go".to_string(), "unreadable".to_string()),
+        ]
+    );
+    // Each reason is part of the identity: changing one changes the digest.
+    let changed = vec![
+        skip("a/unreadable.go", SkipReason::Unreadable),
+        skip("a/link.go", SkipReason::Symlink),
+        skip("a/broken.go", SkipReason::NotUtf8),
+        skip("a/path.go", SkipReason::UnrepresentablePath),
+    ];
+    assert_ne!(identity(&skipped), identity(&changed));
+}
+
+#[test]
+fn the_freshness_twin_of_a_missing_root_names_nothing() {
+    let gone = tempfile::tempdir().unwrap().path().join("not-there");
+    assert_eq!(current_go_inventory_identity(&gone, &[]), BTreeMap::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_freshness_walk_records_symlinked_go_files_and_enters_only_the_loaders_directories() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let write = |rel: &str, text: &str| {
+        let full = root.join(rel);
+        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+        std::fs::write(full, text).unwrap();
+    };
+    write("a.go", "package a\n");
+    write("README.md", "not go\n");
+    write("sub/b.go", "package sub\n");
+    write("sub/notes.txt", "x\n");
+    write("vendor/dep/d.go", "package dep\n");
+    std::os::unix::fs::symlink(root.join("a.go"), root.join("link.go")).unwrap();
+    std::os::unix::fs::symlink(root.join("sub/b.go"), root.join("sub/link_b.go")).unwrap();
+    // A symlink that is not a Go file names nothing; one inside a skipped directory is not seen.
+    std::os::unix::fs::symlink(root.join("README.md"), root.join("link.md")).unwrap();
+    std::os::unix::fs::symlink(root.join("a.go"), root.join("vendor/link_v.go")).unwrap();
+
+    let current = current_go_inventory_identity(root, &[]);
+    let expected = digest(&BTreeMap::from([
+        ("link.go".to_string(), "symlink".to_string()),
+        ("sub/link_b.go".to_string(), "symlink".to_string()),
+    ]));
+    assert_eq!(current, expected);
+    assert!(current.contains_key(KEY));
+}

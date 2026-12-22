@@ -230,3 +230,54 @@ fn the_inventory_keeps_package_level_names_by_kind() {
     );
     assert_eq!(index.dirs["k"].files[0].clause.as_deref(), Some("k"));
 }
+
+#[test]
+fn a_comment_inside_a_type_group_is_no_member_and_does_not_hide_the_names() {
+    let temp = tempfile::tempdir().unwrap();
+    write(
+        temp.path(),
+        &[
+            ("go.mod", "module example.test/k\n"),
+            (
+                "k/k.go",
+                "package k\n\ntype (\n\t// A is first.\n\tA int\n\t/* B too */\n\tB = A\n)\n",
+            ),
+        ],
+    );
+    let index = graph(temp.path()).go_import_facts.index;
+    let members: Vec<(String, GoMemberKind, usize)> = index.dirs["k"].files[0]
+        .members
+        .iter()
+        .map(|m| (m.name.clone(), m.kind, m.line))
+        .collect();
+    assert_eq!(
+        members,
+        vec![
+            ("A".into(), GoMemberKind::Type, 5),
+            ("B".into(), GoMemberKind::Type, 7),
+        ]
+    );
+}
+
+#[test]
+fn member_kinds_have_their_trace_names() {
+    assert_eq!(GoMemberKind::Var.as_str(), "var");
+    assert_eq!(GoMemberKind::Const.as_str(), "const");
+    assert_eq!(GoMemberKind::Type.as_str(), "type");
+}
+
+#[test]
+fn a_directory_the_index_does_not_hold_has_no_visible_files_and_no_skips() {
+    let temp = tempfile::tempdir().unwrap();
+    write(
+        temp.path(),
+        &[("go.mod", "module example.test/v\n"), ("lib/lib.go", LIB)],
+    );
+    let index = graph(temp.path()).go_import_facts.index;
+    let (files, skipped) = index.visible("no/such/dir", "app/app.go", Some("app"));
+    assert!(files.is_empty());
+    assert!(!skipped);
+    // A directory it does hold answers.
+    let (files, _) = index.visible("lib", "app/app.go", Some("app"));
+    assert_eq!(files.len(), 1);
+}
