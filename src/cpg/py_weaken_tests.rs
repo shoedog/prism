@@ -43,6 +43,11 @@ fn label<'a>(rows: &'a BTreeMap<String, String>, row: &str) -> &'a str {
 
 const CFG: &str = "NameOnly(CfgIncomplete)";
 
+/// A control row with no edge: main's read-role certificate (#1111) removes the edge to a use that is
+/// a comprehension's own binding or a walrus target, so there is no label for S4W to keep (the base
+/// binary has no such edge either; the pass adds none).
+const ABSENT: &str = "ABSENT";
+
 /// The K1 targets (S4W-SPEC section 3, narrowed by the controller to K1): the matrix row, the probe
 /// row, and uses of the owner's value inside a comprehension that does not bind the name (`kc3` in
 /// the element, `kc4` in the first iterable, which runs in the owner's scope).
@@ -98,56 +103,16 @@ const CONTROLS: &[(&str, &str, &str)] = &[
     // K1 excludes a use bound by a `for` clause of a comprehension that holds it (another scope
     // than the def; blind rows 25 and 33): the element, the `if` clause, the target itself and a
     // nested comprehension's element keep the base label.
-    (
-        "k1_comp.py",
-        "kc1:node_id@2->node_id@8",
-        "NameOnly(Killed { kill_line: 9 })",
-    ),
-    (
-        "k1_comp.py",
-        "kc1:node_id@2->node_id@9",
-        "NameOnly(Killed { kill_line: 9 })",
-    ),
-    (
-        "k1_comp.py",
-        "kc1:node_id@2->node_id@12",
-        "NameOnly(Killed { kill_line: 13 })",
-    ),
-    (
-        "k1_comp.py",
-        "kc1:node_id@2->node_id@13",
-        "NameOnly(Killed { kill_line: 13 })",
-    ),
-    (
-        "k1_comp.py",
-        "kc2:fi@19->fi@25",
-        "NameOnly(Killed { kill_line: 26 })",
-    ),
-    (
-        "k1_comp.py",
-        "kc2:fi@19->fi@26",
-        "NameOnly(Killed { kill_line: 26 })",
-    ),
-    (
-        "k1_comp.py",
-        "kc2:fi@19->fi@28",
-        "NameOnly(Killed { kill_line: 26 })",
-    ),
-    (
-        "k1_comp.py",
-        "kc2:fi@19->fi@29",
-        "NameOnly(Killed { kill_line: 26 })",
-    ),
-    (
-        "k1_comp.py",
-        "kc5:x@60->x@67",
-        "NameOnly(Killed { kill_line: 68 })",
-    ),
-    (
-        "k1_comp.py",
-        "kc5:x@60->x@68",
-        "NameOnly(Killed { kill_line: 68 })",
-    ),
+    ("k1_comp.py", "kc1:node_id@2->node_id@8", ABSENT),
+    ("k1_comp.py", "kc1:node_id@2->node_id@9", ABSENT),
+    ("k1_comp.py", "kc1:node_id@2->node_id@12", ABSENT),
+    ("k1_comp.py", "kc1:node_id@2->node_id@13", ABSENT),
+    ("k1_comp.py", "kc2:fi@19->fi@25", ABSENT),
+    ("k1_comp.py", "kc2:fi@19->fi@26", ABSENT),
+    ("k1_comp.py", "kc2:fi@19->fi@28", ABSENT),
+    ("k1_comp.py", "kc2:fi@19->fi@29", ABSENT),
+    ("k1_comp.py", "kc5:x@60->x@67", ABSENT),
+    ("k1_comp.py", "kc5:x@60->x@68", ABSENT),
     ("cf_if.py", "if01:x@2->x@5", "Exact"),
     ("cf_if.py", "if01:x@4->x@5", "Exact"),
     ("cf_if.py", "if02:x@10->x@13", "Exact"),
@@ -271,7 +236,7 @@ const CONTROLS: &[(&str, &str, &str)] = &[
     ("sc_walrus.py", "wa02:c@8->c@10", "Exact"),
     ("sc_walrus.py", "wa02:x@10->x@11", "Exact"),
     ("sc_walrus.py", "wa02:x@10->x@12", "Exact"),
-    ("sc_walrus.py", "wa02:x@9->x@10", "Exact"),
+    ("sc_walrus.py", "wa02:x@9->x@10", ABSENT),
     (
         "sc_walrus.py",
         "wa02:x@9->x@11",
@@ -293,7 +258,7 @@ const CONTROLS: &[(&str, &str, &str)] = &[
     ("sc_walrus.py", "wa04:x@24->x@25", "Exact"),
     ("sc_walrus.py", "wa06:a@34->a@36", "Exact"),
     ("sc_walrus.py", "wa06:c@34->c@36", "Exact"),
-    ("sc_walrus.py", "wa06:x@35->x@36", "Exact"),
+    ("sc_walrus.py", "wa06:x@35->x@36", ABSENT),
     (
         "sc_walrus.py",
         "wa06:x@35->x@37",
@@ -324,7 +289,7 @@ fn controls_keep_their_labels() {
     let mut wrong = Vec::new();
     for (file, row, want) in CONTROLS {
         let rows = fixture(file);
-        let got = label(&rows, row);
+        let got = rows.get(*row).map(String::as_str).unwrap_or("ABSENT");
         if got != *want {
             wrong.push(format!("{file} {row}: {got}, want {want}"));
         }
