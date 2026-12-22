@@ -238,8 +238,16 @@ pub(super) fn call_files(name_only: bool) -> Vec<(&'static str, &'static str)> {
 
 #[test]
 fn evidence_delivery_provenance_reaches_sarif_with_all_three_grades() {
-    for (killed, expected) in [(false, "exact"), (true, "nameonly")] {
-        let (source, line) = flow_source(killed);
+    // Python provenance binds a read by scope (S1b): the killed 2->7 edge is no longer an
+    // origin, so the nameonly witness is a capture read (cfg_incomplete edge). The bridge's
+    // `query` is classified from its own line and stays unlabeled.
+    let capture = "def f(request):\n    query = request.GET['q']\n\n    def g():\n        cursor.execute(query)\n";
+    let bridge = "def source():\n    query = request.GET['q']\n\ndef consume():\n    cursor.execute(query)\n";
+    for (source, line, expected) in [
+        (flow_source(false).0, 3, "exact"),
+        (capture, 5, "nameonly"),
+        (bridge, 5, "unlabeled"),
+    ] {
         assert_delivery(
             &[("p.py", source)],
             "p.py",
@@ -250,16 +258,6 @@ fn evidence_delivery_provenance_reaches_sarif_with_all_three_grades() {
             expected,
         );
     }
-    let bridge = "def source():\n    query = request.GET['q']\n\ndef consume():\n    cursor.execute(query)\n";
-    assert_delivery(
-        &[("p.py", bridge)],
-        "p.py",
-        5,
-        "provenance",
-        "untrusted_origin",
-        (Some(5), Some("variable 'query'")),
-        "unlabeled",
-    );
 }
 
 #[test]
@@ -304,6 +302,8 @@ fn evidence_delivery_local_clean_flow_still_reaches_sink_when_d_drops_the_shortc
                 .is_some_and(|d| d.contains("variable 'query'"))
         })
         .unwrap_or_else(|| panic!("missing query finding: {doc:#}"));
+    // Python S1b: related lines are the read's reaching definition (line 3, the live hop) and,
+    // through the rebinding `query = clean(query)`, the definition its right-hand read reaches.
     assert_eq!(finding["related_lines"], json!([2, 3]), "{doc:#}");
 }
 

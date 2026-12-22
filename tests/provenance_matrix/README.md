@@ -30,9 +30,10 @@ propagation and handle hops. Their adjacent rows expose that choice to stage D.
 | `py` | S3 |
 | `js` | S4, including TypeScript and TSX |
 | `go` | S5 |
+| `s1b` | S1b (Python provenance binds a name by lexical scope and reaching definitions) |
 
 The runner in `tests/algo/novel/provenance_matrix_test.rs` selects groups through
-`ENABLED_GROUPS` and reports the ID and group of each failing row. The matrix
+`ENABLED_GROUPS` (and single rows of other groups through `ENABLED_ROWS`) and reports the ID and group of each failing row. The matrix
 checks findings. Trace reasons, evidence grade, and target hints are checks for
 the later trace and projection tests.
 

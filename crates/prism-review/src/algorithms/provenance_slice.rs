@@ -14,10 +14,16 @@ use anyhow::Result;
 use prism::cpg::CpgContext;
 use prism::diff::{DiffBlock, DiffInput, ModifyType};
 use prism::finding_confidence::{EvidenceHop, EvidencePath};
+use prism::languages::Language;
 use prism::slice::{SliceFinding, SliceResult, SlicingAlgorithm};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub use prism::frameworks::Origin;
+
+mod binding;
+mod scope;
+#[cfg(test)]
+mod scope_tests;
 
 /// Heuristic patterns for origin classification.
 const USER_INPUT_PATTERNS: &[&str] = &[
@@ -482,6 +488,7 @@ fn selected_origin_evidence(
     var_name: &str,
     origin_file: &str,
     origin_line: usize,
+    owners: Option<&BTreeSet<usize>>,
 ) -> EvidencePath {
     let mut anchors: Vec<_> = ctx
         .cpg
@@ -490,7 +497,9 @@ fn selected_origin_evidence(
         .filter_map(|node| ctx.cpg.to_var_location(node))
         .collect();
     anchors.retain(|loc| {
-        loc.kind == prism::data_flow::VarAccessKind::Use && loc.path.base == var_name
+        loc.kind == prism::data_flow::VarAccessKind::Use
+            && loc.path.base == var_name
+            && owners.is_none_or(|keys| keys.contains(&loc.function_start_line))
     });
     anchors.sort();
     for anchor in anchors {
@@ -507,6 +516,159 @@ fn selected_origin_evidence(
         }
     }
     EvidencePath::unlabeled_for("provenance")
+}
+
+/// The origin chosen for one name on one line, with what the finding and its evidence report.
+struct Picked {
+    locs: Vec<prism::data_flow::VarLocation>,
+    origin: Origin,
+    origin_file: String,
+    origin_line: usize,
+    /// Owner keys for evidence anchors (`None`: every owner).
+    owners: Option<BTreeSet<usize>>,
+    /// The DataFlow hops from the selected definition to the read, when the binding knows them.
+    path: Option<Vec<EvidenceHop>>,
+}
+
+/// Every definition of the spelling in the file, then the line itself, then the signature text
+/// (the matching used for every language but Python).
+#[allow(clippy::too_many_arguments)]
+fn spelled_origin(
+    ctx: &CpgContext,
+    parsed: &prism::ast::ParsedFile,
+    source_lines: &[&str],
+    classify_at: &dyn Fn(&str, usize) -> Origin,
+    file: &str,
+    line: usize,
+    var_name: &str,
+) -> Picked {
+    let locs = ctx.cpg.all_defs_of(file, var_name);
+    let mut origin = Origin::Unknown;
+    let mut origin_line = line;
+    let mut origin_file = file.to_string();
+    'defs: for loc in &locs {
+        let classified = classify_at(&loc.file, loc.line);
+        if classified != Origin::Unknown {
+            origin = classified;
+            origin_line = loc.line;
+            origin_file = loc.file.clone();
+            break;
+        }
+        // Also trace backward from this def
+        for r in &ctx.cpg.dfg.backward_reachable(loc) {
+            let classified = classify_at(&r.file, r.line);
+            if classified != Origin::Unknown {
+                origin = classified;
+                origin_line = r.line;
+                origin_file = r.file.clone();
+                break 'defs;
+            }
+        }
+    }
+    // If still unknown, classify the diff line itself. This catches patterns like shell `read`
+    // commands or positional parameters where the DFG doesn't model the implicit assignment.
+    if origin == Origin::Unknown {
+        let classified = classify_at(file, line);
+        if classified != Origin::Unknown {
+            origin = classified;
+            origin_line = line;
+        }
+    }
+    // If still unknown, check if it's a function parameter (rough heuristic: the var appears in
+    // the function signature).
+    if origin == Origin::Unknown {
+        if let Some(func_node) = parsed.enclosing_function(line) {
+            if parsed.node_text(&func_node).contains(var_name) {
+                let (start, _) = parsed.node_line_range(&func_node);
+                if start > 0
+                    && start <= source_lines.len()
+                    && source_lines[start - 1].contains(var_name)
+                {
+                    origin = Origin::FunctionParam;
+                    origin_line = start;
+                }
+            }
+        }
+    }
+    Picked {
+        locs,
+        origin,
+        origin_file,
+        origin_line,
+        owners: None,
+        path: None,
+    }
+}
+
+/// Python (S1b): the first untrusted origin among the bound definitions and what they reach
+/// backwards; a constant origin never hides another candidate. Then the line itself, unless a
+/// candidate is constant; then `function_param` when a read reaches a formal's Def.
+fn python_origin(
+    ctx: &CpgContext,
+    bound: binding::Binding,
+    classify_at: &dyn Fn(&str, usize) -> Origin,
+    file: &str,
+    line: usize,
+) -> Picked {
+    let mut origin = Origin::Unknown;
+    let mut origin_line = line;
+    let mut origin_file = file.to_string();
+    let mut selected = None;
+    let mut constant = false;
+    'defs: for loc in &bound.defs {
+        match classify_at(&loc.file, loc.line) {
+            Origin::Unknown => {}
+            Origin::Constant => {
+                constant = true;
+                continue;
+            }
+            classified => {
+                origin = classified;
+                origin_line = loc.line;
+                origin_file = loc.file.clone();
+                selected = Some(loc);
+                break;
+            }
+        }
+        for r in &ctx.cpg.dfg.backward_reachable(loc) {
+            match classify_at(&r.file, r.line) {
+                Origin::Unknown => {}
+                Origin::Constant => constant = true,
+                classified => {
+                    origin = classified;
+                    origin_line = r.line;
+                    origin_file = r.file.clone();
+                    break 'defs;
+                }
+            }
+        }
+    }
+    if origin == Origin::Unknown && !constant {
+        let classified = classify_at(file, line);
+        if classified != Origin::Unknown {
+            origin = classified;
+            origin_line = line;
+        }
+    }
+    if origin == Origin::Unknown {
+        if let Some(formal) = &bound.formal {
+            origin = Origin::FunctionParam;
+            origin_line = formal.line;
+            selected = formal.def.as_ref();
+        }
+    }
+    if origin == Origin::Unknown && constant {
+        origin = Origin::Constant;
+    }
+    let path = selected.and_then(|def| bound.paths.get(def).cloned());
+    Picked {
+        locs: bound.defs.clone(),
+        origin,
+        origin_file,
+        origin_line,
+        owners: bound.owners.clone(),
+        path,
+    }
 }
 
 pub fn slice(ctx: &CpgContext, diff: &DiffInput) -> Result<SliceResult> {
@@ -532,6 +694,9 @@ pub fn slice(ctx: &CpgContext, diff: &DiffInput) -> Result<SliceResult> {
         };
 
         let source_lines: Vec<&str> = parsed.source.lines().collect();
+        // Python binds a name by scope and reaching definitions (S1b); other languages by spelling.
+        let python = (parsed.language == Language::Python)
+            .then(|| binding::PyFile::new(ctx, parsed, &diff_info.file_path));
 
         for &line in &diff_info.diff_lines {
             // Get all variables referenced on this line
@@ -545,86 +710,50 @@ pub fn slice(ctx: &CpgContext, diff: &DiffInput) -> Result<SliceResult> {
                 }
                 seen_vars.insert(var_name.clone());
 
-                // Trace backward through data flow to find the origin
-                let locs = ctx.cpg.all_defs_of(&diff_info.file_path, &var_name);
-                let mut origin = Origin::Unknown;
-                let mut origin_line = line;
-                let mut origin_file = diff_info.file_path.clone();
-
-                let file_suppressed = suppression_map
-                    .get(&diff_info.file_path)
-                    .unwrap_or(&empty_suppressed);
-
-                // Check each definition site
-                for loc in &locs {
-                    if loc.line > 0 && loc.line <= source_lines.len() {
-                        let lt = source_lines[loc.line - 1];
-                        let sanitized = sanitize_line(lt, file_suppressed);
-                        let classified = classify_line(&sanitized);
-                        if classified != Origin::Unknown {
-                            origin = classified;
-                            origin_line = loc.line;
-                            origin_file = loc.file.clone();
-                            break;
-                        }
+                // Trace backward through data flow to find the origin.
+                let classify_at = |file: &str, at: usize| -> Origin {
+                    if at == 0 {
+                        return Origin::Unknown;
                     }
-
-                    // Also trace backward from this def
-                    let reachable = ctx.cpg.dfg.backward_reachable(loc);
-                    for r in &reachable {
-                        if let Some(rparsed) = ctx.files.get(&r.file) {
-                            let rlines: Vec<&str> = rparsed.source.lines().collect();
-                            if r.line > 0 && r.line <= rlines.len() {
-                                let lt = rlines[r.line - 1];
-                                let r_suppressed =
-                                    suppression_map.get(&r.file).unwrap_or(&empty_suppressed);
-                                let sanitized = sanitize_line(lt, r_suppressed);
-                                let classified = classify_line(&sanitized);
-                                if classified != Origin::Unknown {
-                                    origin = classified;
-                                    origin_line = r.line;
-                                    origin_file = r.file.clone();
-                                    break;
-                                }
-                            }
-                        }
-                    }
-
-                    if origin != Origin::Unknown {
-                        break;
-                    }
-                }
-
-                // If still unknown, classify the diff line itself.
-                // This catches patterns like shell `read` commands or positional
-                // parameters where the DFG doesn't model the implicit assignment.
-                if origin == Origin::Unknown && line > 0 && line <= source_lines.len() {
-                    let lt = source_lines[line - 1];
-                    let sanitized = sanitize_line(lt, file_suppressed);
-                    let classified = classify_line(&sanitized);
-                    if classified != Origin::Unknown {
-                        origin = classified;
-                        origin_line = line;
-                    }
-                }
-
-                // If still unknown, check if it's a function parameter
-                if origin == Origin::Unknown {
-                    if let Some(func_node) = parsed.enclosing_function(line) {
-                        let func_text = parsed.node_text(&func_node);
-                        if func_text.contains(&var_name) {
-                            // Rough heuristic: if the var appears in the function signature
-                            let (start, _) = parsed.node_line_range(&func_node);
-                            if start > 0 && start <= source_lines.len() {
-                                let sig = source_lines[start - 1];
-                                if sig.contains(&var_name) {
-                                    origin = Origin::FunctionParam;
-                                    origin_line = start;
-                                }
-                            }
-                        }
-                    }
-                }
+                    let text = if file == diff_info.file_path {
+                        source_lines.get(at - 1).copied()
+                    } else {
+                        ctx.files
+                            .get(file)
+                            .and_then(|parsed| parsed.source.lines().nth(at - 1))
+                    };
+                    let Some(text) = text else {
+                        return Origin::Unknown;
+                    };
+                    let suppressed = suppression_map.get(file).unwrap_or(&empty_suppressed);
+                    classify_line(&sanitize_line(text, suppressed))
+                };
+                let picked = match &python {
+                    Some(py) => python_origin(
+                        ctx,
+                        py.bind(line, &var_name),
+                        &classify_at,
+                        &diff_info.file_path,
+                        line,
+                    ),
+                    None => spelled_origin(
+                        ctx,
+                        parsed,
+                        &source_lines,
+                        &classify_at,
+                        &diff_info.file_path,
+                        line,
+                        &var_name,
+                    ),
+                };
+                let Picked {
+                    locs,
+                    origin,
+                    origin_file,
+                    origin_line,
+                    owners,
+                    path,
+                } = picked;
 
                 // Emit a finding for untrusted-origin variables
                 let severity = match &origin {
@@ -634,14 +763,18 @@ pub fn slice(ctx: &CpgContext, diff: &DiffInput) -> Result<SliceResult> {
                     Origin::Constant | Origin::Unknown => None,
                 };
                 if let Some(sev) = severity {
-                    let evidence = selected_origin_evidence(
-                        ctx,
-                        &diff_info.file_path,
-                        line,
-                        &var_name,
-                        &origin_file,
-                        origin_line,
-                    );
+                    let evidence = match path {
+                        Some(hops) => EvidencePath::from_hops(hops),
+                        None => selected_origin_evidence(
+                            ctx,
+                            &diff_info.file_path,
+                            line,
+                            &var_name,
+                            &origin_file,
+                            origin_line,
+                            owners.as_ref(),
+                        ),
+                    };
                     result.findings.push(SliceFinding {
                         algorithm: "provenance".to_string(),
                         file: diff_info.file_path.clone(),

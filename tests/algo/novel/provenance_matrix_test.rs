@@ -6,7 +6,19 @@ use prism_review::algorithms::provenance_slice;
 use serde::Deserialize;
 use std::path::Path;
 
-const ENABLED_GROUPS: &[&str] = &["control"];
+const ENABLED_GROUPS: &[&str] = &["control", "s1b"];
+/// Rows of a disabled group that a landed slice already decides (S1b, Python binding by scope).
+const ENABLED_ROWS: &[&str] = &[
+    "scoping-py-other-function",
+    "scoping-py-parameter-shadow",
+    "pred-py-branch-killed",
+    // Review round 1: reaching definitions as a union, and the module binding of free names.
+    "pred-py-loop-carried",
+    "pred-py-try-cfg-incomplete",
+    "eterra-r3-py-match-branch-join",
+    "pos-py-module-read",
+    "eterra-r3-py-module-closure-captured-join",
+];
 const ROWS: &str = include_str!("../../provenance_matrix/rows.jsonl");
 
 #[derive(Deserialize)]
@@ -229,7 +241,7 @@ fn test_provenance_matrix_rows() {
             .unwrap_or_else(|error| panic!("rows.jsonl:{}: {error}", index + 1));
         assert!(ids.insert(row.id.clone()), "duplicate row id: {}", row.id);
         assert!(
-            ["control", "structural", "py", "js", "go"].contains(&row.group.as_str()),
+            ["control", "structural", "py", "js", "go", "s1b"].contains(&row.group.as_str()),
             "unknown group on {}: {}",
             row.id,
             row.group
@@ -241,7 +253,8 @@ fn test_provenance_matrix_rows() {
             ));
             continue;
         }
-        if !ENABLED_GROUPS.contains(&row.group.as_str()) {
+        if !ENABLED_GROUPS.contains(&row.group.as_str()) && !ENABLED_ROWS.contains(&row.id.as_str())
+        {
             continue;
         }
         enabled += 1;
