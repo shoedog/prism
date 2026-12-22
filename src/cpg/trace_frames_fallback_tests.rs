@@ -532,7 +532,7 @@ fn v13_the_bypass_walk_derives_its_own_vetoes() {
 
 const CHILD: &str = "PRISM_FRAMES_FALLBACK_CHILD";
 
-/// The child of the ledger tests: `CHILD=<v1|fallback>:<framed|plain>`.
+/// The child of the ledger tests: `CHILD=<v1|fallback|shared_join>:<framed|plain>`.
 #[test]
 fn fallback_ledger_child() {
     let Ok(spec) = std::env::var(CHILD) else {
@@ -544,11 +544,19 @@ fn fallback_ledger_child() {
     let src = match name {
         "v1" => V1,
         "fallback" => FALLBACK,
+        "shared_join" => SHARED_JOIN,
         other => panic!("no case {other}"),
     };
     let row = Row::new(src);
     let trace = row.case.walk(mode == "framed", true, &[row.root]);
     assert!(trace.frontier_by_root.contains_key(&row.root));
+    // What the walk published, for the parent to compare with the ledger's refusal lines.
+    let cuts = trace.cuts.iter().filter(|cut| cut.root == row.root);
+    let cuts = cuts.map(|cut| (cut.reason, cut.depth));
+    let edges = trace.boundary.iter().filter(|edge| edge.root == row.root);
+    for (reason, depth) in cuts.chain(edges.map(|edge| (edge.reason, edge.depth))) {
+        eprintln!("child-published reason={reason} depth={depth}");
+    }
 }
 
 fn child_stderr(case: &str, framed: bool) -> String {
@@ -592,6 +600,29 @@ fn the_replay_logs_its_vetoed_return_and_prints_its_counts() {
         "{framed}"
     );
     assert!(lines_with(&plain, "taint-walk-frames-replay").is_empty());
+}
+
+/// The ledger of a replay that expands a node again prints only the refusals of the expansions it
+/// publishes: in `SHARED_JOIN` the first expansion of the relay's join caps the descent into
+/// `take` at two crossings, and the later one at one crossing supersedes it.
+#[test]
+fn a_re_expanding_replay_logs_only_the_refusals_it_publishes() {
+    let framed = child_stderr("shared_join", true);
+    let field = |line: &str, key: &str| {
+        let start = line.find(key).map(|at| at + key.len())?;
+        Some(line[start..].split(' ').next()?.to_string())
+    };
+    let pairs = |prefix: &str| {
+        let mut out: Vec<_> = lines_with(&framed, prefix)
+            .into_iter()
+            .map(|line| (field(line, " reason="), field(line, " depth=")))
+            .collect();
+        out.sort();
+        out
+    };
+    let published = pairs("child-published ");
+    assert!(!published.is_empty(), "{framed}");
+    assert_eq!(pairs("taint-refusal "), published, "{framed}");
 }
 
 #[test]

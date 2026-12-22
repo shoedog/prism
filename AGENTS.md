@@ -19,9 +19,12 @@ return vetoes every arrival of the framed pass agreed on: a certified return int
 arrival entered is a `return_not_entered_site` cut. A return some arrival matched or could not
 decide stays eligible for the ordinary gates. A vetoed return gets no `depth_cap` boundary, so
 `BoundaryExited` sink verdicts and boundary warnings on a fallback root can disappear. A replay
-with a vetoed return lets a later arrival with fewer crossings expand a node again and publishes
-only each node's last expansion, so such a root can also reach a node the plain node-keyed walk
-loses to first insertion. With explicit `return_flow` such a root also prints
+with a vetoed return lets a later arrival with fewer, but at least one, crossings expand a node
+again and a later depth-zero arrival expand it in a lane of its own under the depth-zero CFG gate.
+It publishes one witness expansion per node, with that expansion's cuts, boundaries and
+crossing-ledger lines, and drops a node whose witness chain would exceed the cap or cross that
+gate, so such a root can also reach a node the plain node-keyed walk loses to first insertion, or
+lose a read that a positive arrival reached past the gate. With explicit `return_flow` such a root also prints
 `taint-walk-frames-replay vetoed=<n> mixed=<m> unreached_visited=<k>` after the replay.
 
 The walk cannot follow a value that leaves in a response and comes back in a later request

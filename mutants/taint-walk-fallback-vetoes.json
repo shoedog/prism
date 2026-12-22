@@ -1,6 +1,6 @@
 {
   "lane": "taint-walk-fallback-vetoes",
-  "source": "the node-keyed replay of a fallback root keeps the unanimous return vetoes of its framed pass, and a later arrival with fewer crossings expands a node again",
+  "source": "the node-keyed replay of a fallback root keeps the unanimous return vetoes of its framed pass; a later arrival with fewer crossings, or a late depth-zero one in its own lane, expands a node again, and each node publishes one witness lane whose chain the walk could take, with that lane's records and ledger lines",
   "lib_test_prefixes": [
     "cpg::trace_frames_fallback_tests::",
     "cpg::trace_frames_rule_tests::"
@@ -32,31 +32,31 @@
     ],
     "FV05-no-re-expansion": [
       "src/cpg/trace_vetoes.rs",
-      "0 < self.depth() && self.depth() < old.depth()",
+      "self.depth() < old.depth()",
       "false",
       "cpg::trace_frames_fallback_tests::a_veto_that_reorders_arrivals_keeps_the_entered_return_past_the_join"
     ],
-    "FV06-re-expansion-at-depth-zero": [
+    "FV06-late-lane-always-witnesses": [
       "src/cpg/trace_vetoes.rs",
-      "0 < self.depth() && self.depth() < old.depth()",
-      "self.depth() < old.depth()",
+      "let zero = !self.late.contains(&node) || committed.contains(&node);",
+      "let zero = true;",
       "cpg::trace_frames_rule_tests::dropped_claim_replays_node_keyed_but_keeps_the_unanimous_return_veto"
     ],
     "FV07-superseded-cuts-kept": [
       "src/cpg/trace_vetoes.rs",
-      ".retain(|cut| cut.root != root || run.current(cut.from, cut.depth));",
+      ".retain(|cut| cut.root != root || current(cut.from, cut.depth));",
       ".retain(|_| true);",
       "cpg::trace_frames_fallback_tests::a_veto_that_reorders_arrivals_keeps_the_entered_return_past_the_join"
     ],
     "FV08-superseded-boundaries-kept": [
       "src/cpg/trace_vetoes.rs",
-      ".retain(|edge| edge.root != root || run.current(edge.from, edge.depth));",
+      ".retain(|edge| edge.root != root || current(edge.from, edge.depth));",
       ".retain(|_| true);",
       "cpg::trace_frames_fallback_tests::a_veto_that_reorders_arrivals_keeps_the_entered_return_past_the_join"
     ],
     "FV09-superseded-deferred-cuts-kept": [
       "src/cpg/trace_vetoes.rs",
-      ".retain(|(cut, _)| run.current(cut.from, cut.depth));",
+      ".retain(|(cut, _)| current(cut.from, cut.depth));",
       ".retain(|_| true);",
       "cpg::trace_frames_fallback_tests::a_veto_that_reorders_arrivals_keeps_the_entered_return_past_the_join"
     ],
@@ -65,6 +65,24 @@
       "if fallback && vetoes.any() {",
       "if false && fallback && vetoes.any() {",
       "cpg::trace_frames_fallback_tests::a_veto_that_reorders_arrivals_keeps_the_entered_return_past_the_join"
+    ],
+    "FV11-late-lane-never-witnesses": [
+      "src/cpg/trace_vetoes.rs",
+      "let zero = !self.late.contains(&node) || committed.contains(&node);",
+      "let zero = !self.late.contains(&node);",
+      "cpg::trace_frames_fallback_tests::a_late_depth_zero_arrival_keeps_the_entered_return_past_the_caller_join"
+    ],
+    "FV12-witness-gate-dropped": [
+      "src/cpg/trace_vetoes.rs",
+      "&& (!zero || l.crossed || l.gated);",
+      "&& true;",
+      "cpg::trace_frames_fallback_tests::a_late_depth_zero_arrival_never_witnesses_a_read_past_the_cfg_gate"
+    ],
+    "FV13-superseded-ledger-lines-printed": [
+      "src/cpg/trace_vetoes.rs",
+      "for line in logged.iter().filter(|line| current(line.hop.0, line.depth)) {",
+      "for line in logged.iter() {",
+      "cpg::trace_frames_fallback_tests::a_re_expanding_replay_logs_only_the_refusals_it_publishes"
     ]
   },
   "extra": {}

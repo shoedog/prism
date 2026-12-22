@@ -65,6 +65,8 @@ pub(super) struct Hop<'a> {
     /// The stack after an admitted return crossing, as the frame rule answers (`None` elsewhere,
     /// and for the node-keyed walk, which has no rule).
     pub ret: Option<StackId>,
+    /// The depth-zero CFG gate of the root's seed line, for a target node.
+    pub zero_gate: &'a dyn Fn(NodeIndex) -> bool,
 }
 
 /// What the walk loop needs of a state.
@@ -74,6 +76,8 @@ pub(super) trait WalkState: Copy {
     type Run: WalkRun<Key = Self::Key>;
     /// Diagnostics are buffered per expanded revision and published at the end (framed only).
     const FRAMED: bool = false;
+    /// Crossing lines are deduplicated per expansion, not per root (a state that buffers them).
+    const LOG_PER_EXPANSION: bool = Self::FRAMED;
     fn root(node: NodeIndex) -> Self;
     fn key(&self) -> Self::Key;
     fn node(&self) -> NodeIndex;
@@ -208,11 +212,12 @@ impl CodePropertyGraph {
 
         let mut logged_crossings = BTreeSet::new();
         let site_for = |from, to, relation| self.ledger_site(from, to, relation, ledger?.site_view);
+        let zero_gate = |n| self.cfg_valid(src_file, src_line, cfg_scope, has_cfg, n, proof_view);
         while let Some(state) = queue.pop_front() {
             if state.stale(&run) {
                 continue;
             }
-            if S::FRAMED {
+            if S::LOG_PER_EXPANSION {
                 logged_crossings.clear();
             }
             let mut scratch = Trace::default();
@@ -407,6 +412,7 @@ impl CodePropertyGraph {
                     label,
                     crossed,
                     ret,
+                    zero_gate: &zero_gate,
                 };
                 let next_state = state.advance(&mut run, &hop);
                 let first = match seen.get(&next_state.key()) {

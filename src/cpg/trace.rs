@@ -19,7 +19,8 @@ pub const MAX_TAINT_DESCENT_DEPTH: usize = 2;
 /// Runs the walk loop of the framed or the node-keyed state (`$framed`, chosen once per walk). A
 /// framed root whose projection dropped a node published nothing and is walked node-keyed, with
 /// the return vetoes its framed pass left (one set per root and walk); a replay with a vetoed hop
-/// lets a later arrival with fewer crossings expand a node again ([`ReplayState`]).
+/// lets a later arrival with fewer crossings, or a late depth-zero one, expand a node again
+/// ([`ReplayState`]).
 macro_rules! walk_root {
     ($cpg:expr, $framed:expr, $($arg:expr),+ $(,)?) => {
         let mut vetoes = ReturnVetoes::default();

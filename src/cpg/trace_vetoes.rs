@@ -11,10 +11,15 @@
 //! walk, never shared between roots or between the primary and the sanitizer-bypass walk.
 //!
 //! A veto can change which arrival reaches a node first, so a replay with a vetoed hop runs
-//! [`ReplayState`]: the node-keyed walk, except that a later arrival with fewer (but at least one)
-//! crossings than the one that took the node replaces it and expands the node again. Only the cuts and boundaries of
-//! each node's last expansion are published; what earlier expansions reached stays reached. A
-//! replay with no vetoed hop is the node-keyed walk exactly. With explicit
+//! [`ReplayState`]: the node-keyed walk in two lanes per node. In the positive lane a later arrival
+//! with fewer (but at least one) crossings replaces the node's state and expands it again; a
+//! depth-zero arrival that comes after a positive one opens the node's depth-zero lane and expands
+//! it again under the depth-zero CFG gate, beside the positive lane. Each node publishes one
+//! witness lane (the late depth-zero one only when a published entry hangs off it), with the cuts
+//! and boundaries of that lane's last expansion; a node whose witness chain would exceed the cap
+//! or cross the depth-zero gate is not published. A replay with no vetoed hop is the node-keyed
+//! walk exactly. Its crossing-ledger lines are held until then and printed only for the witness
+//! expansions of published nodes, in walk order. With explicit
 //! `PRISM_TAINT_WALK_PROOFS_REAL=return_flow` a fallback root prints
 //! `taint-walk-frames-replay vetoed=<n> mixed=<m> unreached_visited=<k>` after its replay: the
 //! vetoed hops, the hops with a mismatch and another answer, and the nodes the framed pass visited
@@ -25,9 +30,11 @@ use std::io::Write;
 
 use petgraph::graph::NodeIndex;
 
-use super::trace_cuts::{CrossingLedger, TraceCut};
+use super::trace::MAX_TAINT_DESCENT_DEPTH;
+use super::trace_cuts::{CrossingLedger, SiteEvidence, TraceCut};
+use super::trace_descent::LossReason;
 use super::trace_walk::{Hop, NodeState, ReturnStep, WalkRun, WalkState};
-use super::{CodePropertyGraph, FlowConfidence, Trace};
+use super::{CodePropertyGraph, FlowConfidence, Relation, Trace};
 
 #[cfg(test)]
 #[path = "trace_vetoes_tests.rs"]
@@ -158,40 +165,82 @@ impl ReturnVetoes {
     }
 }
 
-/// The crossing depth of each node's last expansion in a [`ReplayState`] walk.
+/// One entry of a node into a lane of a [`ReplayState`] walk.
+#[derive(Clone, Copy)]
+struct Link {
+    parent: NodeIndex,
+    relation: Relation,
+    crossed: bool,
+    /// The hop passes the depth-zero CFG gate (or is a crossing, or was taken at depth zero).
+    gated: bool,
+    /// The parent was the late depth-zero lane of its node.
+    via_late: bool,
+}
+
+/// Per lane (`(node, depth zero)`): the crossing depth and the entry of its last expansion.
 #[derive(Default)]
 pub(super) struct ReplayRun {
-    depth: BTreeMap<NodeIndex, usize>,
+    depth: BTreeMap<(NodeIndex, bool), usize>,
+    links: BTreeMap<(NodeIndex, bool), Link>,
+    /// Nodes first reached with no crossing: a later arrival with crossings joins that lane and
+    /// is refused there, as in main.
+    zero_first: BTreeSet<NodeIndex>,
+    /// Nodes whose depth-zero lane opened after their positive one.
+    late: BTreeSet<NodeIndex>,
+    /// Crossing-ledger lines in walk order, printed at the end for the published expansions.
+    logged: Vec<Logged>,
+}
+
+/// A crossing-ledger line of a [`ReplayState`] walk, held until the witness lanes are chosen.
+struct Logged {
+    hop: (NodeIndex, NodeIndex, Relation),
+    label: Option<FlowConfidence>,
+    depth: usize,
+    reason: Option<LossReason>,
 }
 
 impl WalkRun for ReplayRun {
-    type Key = NodeIndex;
+    type Key = (NodeIndex, bool);
 }
 
 impl ReplayRun {
-    /// Whether a record made while expanding `from` at `depth` belongs to its last expansion.
-    fn current(&self, from: NodeIndex, depth: usize) -> bool {
-        self.depth.get(&from) == Some(&depth)
+    /// The lane that witnesses `node`: the depth-zero one unless it opened late and nothing
+    /// published hangs off it.
+    fn witness(&self, committed: &BTreeSet<NodeIndex>, node: NodeIndex) -> Option<(bool, Link)> {
+        let zero = !self.late.contains(&node) || committed.contains(&node);
+        let lane = |z| self.links.get(&(node, z)).map(|&link| (z, link));
+        if zero {
+            lane(true).or_else(|| lane(false))
+        } else {
+            lane(false)
+        }
     }
 }
 
-/// The replay of a fallback root with a vetoed hop: the node-keyed state, except that a later
-/// arrival with fewer (but at least one) crossings replaces the node's state and expands it again,
-/// so a node expands at most twice. A vetoed hop can let an arrival with more crossings take a
-/// shared node first; keeping only it would refuse at the cap a return the walk never needed to
-/// cut. Above depth zero the only gate that reads the depth is the cap, so the later expansion
-/// admits every hop the earlier one did, and each improved node's parent is the cheaper arrival.
+/// The replay of a fallback root with a vetoed hop. A vetoed hop can let an arrival with more
+/// crossings take a shared node first; keeping only it would refuse at the cap a return the walk
+/// never needed to cut. So each node has two lanes, keyed apart. The positive lane is the
+/// node-keyed state, except that a later arrival with fewer crossings replaces it and expands the
+/// node again: above depth zero the only gate that reads the depth is the cap, so the later
+/// expansion admits every hop the earlier one did. The depth-zero lane opens on the first arrival
+/// with no crossing; one that comes after a positive arrival (late) expands the node again under
+/// the depth-zero CFG gate, without replacing the positive lane. At the end each node publishes
+/// one witness lane (its entry and the cuts and boundaries of that lane's last expansion): a late
+/// lane only when a published entry hangs off its expansion. A node whose witness chain then
+/// fails the cap or crosses the depth-zero gate (a read the positive lane reached past the gate
+/// of a node that a late lane witnesses) is not published.
 #[derive(Clone, Copy)]
-pub(super) struct ReplayState(NodeState);
+pub(super) struct ReplayState(NodeState, bool);
 
 impl WalkState for ReplayState {
-    type Key = NodeIndex;
+    type Key = (NodeIndex, bool);
     type Run = ReplayRun;
+    const LOG_PER_EXPANSION: bool = true;
     fn root(node: NodeIndex) -> Self {
-        Self(NodeState::root(node))
+        Self(NodeState::root(node), true)
     }
-    fn key(&self) -> NodeIndex {
-        self.0.key()
+    fn key(&self) -> (NodeIndex, bool) {
+        (self.0.node(), self.1)
     }
     fn node(&self) -> NodeIndex {
         self.0.node()
@@ -199,38 +248,142 @@ impl WalkState for ReplayState {
     fn depth(&self) -> usize {
         self.0.depth()
     }
-    fn advance(&self, _run: &mut ReplayRun, hop: &Hop<'_>) -> Self {
-        Self(self.0.advance(&mut (), hop))
+    fn advance(&self, run: &mut ReplayRun, hop: &Hop<'_>) -> Self {
+        let next = self.0.advance(&mut (), hop);
+        let zero = next.depth() == 0 || run.zero_first.contains(&next.node());
+        Self(next, zero)
     }
-    /// Fewer crossings, never none: an arrival at depth zero would add the depth-zero CFG gate to
-    /// a node whose earlier expansion reached past it (main keeps the first arrival there too).
+    /// Fewer crossings in the same lane (the depth-zero lane holds depth zero only).
     fn better(&self, old: &Self) -> bool {
-        0 < self.depth() && self.depth() < old.depth()
+        self.depth() < old.depth()
     }
     fn open(&self, run: &mut ReplayRun, _cpg: &CodePropertyGraph) {
-        run.depth.insert(self.node(), self.depth());
+        run.depth.insert(self.key(), 0);
+        run.zero_first.insert(self.node());
     }
-    fn record(&self, run: &mut ReplayRun, next: &Self, _hop: &Hop<'_>) {
-        run.depth.insert(next.node(), next.depth());
+    fn parent(&self, run: &ReplayRun, _: &Trace, _: NodeIndex) -> Option<(NodeIndex, Relation)> {
+        run.links.get(&self.key()).map(|l| (l.parent, l.relation))
     }
-    /// Drops the cuts and boundaries of superseded expansions, then publishes the vetoed returns.
+    fn record(&self, run: &mut ReplayRun, next: &Self, hop: &Hop<'_>) {
+        let node = next.node();
+        if next.1 {
+            if run.depth.contains_key(&(node, false)) {
+                run.late.insert(node);
+            } else {
+                run.zero_first.insert(node);
+            }
+        }
+        let link = Link {
+            parent: hop.from,
+            relation: hop.relation,
+            crossed: hop.crossed,
+            gated: hop.crossed || next.1 || (hop.zero_gate)(node),
+            via_late: self.1 && run.late.contains(&self.node()),
+        };
+        run.depth.insert(next.key(), next.depth());
+        run.links.insert(next.key(), link);
+    }
+    fn log(
+        run: &mut ReplayRun,
+        _: &CodePropertyGraph,
+        _: CrossingLedger<'_>,
+        _: NodeIndex,
+        hop: (NodeIndex, NodeIndex, Relation),
+        _: Option<&SiteEvidence>,
+        label: Option<FlowConfidence>,
+        (depth, reason): (usize, Option<LossReason>),
+    ) {
+        run.logged.push(Logged {
+            hop,
+            label,
+            depth,
+            reason,
+        });
+    }
+    /// Chooses each node's witness lane, publishes the nodes whose witness chain the walk could
+    /// take, with the records of their witness expansions, then the vetoed returns.
     fn finish(
-        run: ReplayRun,
+        mut run: ReplayRun,
         cpg: &CodePropertyGraph,
         trace: &mut Trace,
         root: NodeIndex,
         ledger: Option<CrossingLedger<'_>>,
         vetoes: &mut ReturnVetoes,
     ) -> bool {
+        let logged = std::mem::take(&mut run.logged);
+        let nodes: BTreeSet<NodeIndex> = run.links.keys().map(|&(node, _)| node).collect();
+        let mut committed = BTreeSet::new();
+        loop {
+            let need: BTreeSet<_> = (nodes.iter())
+                .filter_map(|&n| run.witness(&committed, n))
+                .filter(|(_, l)| l.via_late && !committed.contains(&l.parent))
+                .map(|(_, l)| l.parent)
+                .collect();
+            if need.is_empty() {
+                break;
+            }
+            committed.extend(need);
+        }
+        let mut children: BTreeMap<NodeIndex, Vec<(NodeIndex, Link)>> = BTreeMap::new();
+        for &n in &nodes {
+            if let Some((_, link)) = run.witness(&committed, n) {
+                children.entry(link.parent).or_default().push((n, link));
+            }
+        }
+        // Depth-first from the root: (node, chain still at depth zero, crossings).
+        let (mut valid, mut stack) = (BTreeSet::from([root]), vec![(root, true, 0)]);
+        while let Some((n, zero, crossings)) = stack.pop() {
+            for &(c, l) in children.get(&n).into_iter().flatten() {
+                let depth = crossings + usize::from(l.crossed);
+                let ok = depth <= MAX_TAINT_DESCENT_DEPTH && (!zero || l.crossed || l.gated);
+                if ok && valid.insert(c) {
+                    stack.push((c, zero && !l.crossed, depth));
+                    trace
+                        .parents_by_root
+                        .insert((root, c), (l.parent, l.relation));
+                }
+            }
+        }
+        if let Some(frontier) = trace.frontier_by_root.get_mut(&root) {
+            frontier.retain(|n| valid.contains(n));
+        }
+        trace
+            .parents_by_root
+            .retain(|&(r, n), _| r != root || valid.contains(&n));
+        let lane = |n: NodeIndex| match run.witness(&committed, n) {
+            Some((zero, _)) => zero,
+            None => true,
+        };
+        let current = |from: NodeIndex, depth: usize| {
+            valid.contains(&from) && run.depth.get(&(from, lane(from))) == Some(&depth)
+        };
         trace
             .cuts
-            .retain(|cut| cut.root != root || run.current(cut.from, cut.depth));
+            .retain(|cut| cut.root != root || current(cut.from, cut.depth));
         trace
             .boundary
-            .retain(|edge| edge.root != root || run.current(edge.from, edge.depth));
+            .retain(|edge| edge.root != root || current(edge.from, edge.depth));
         vetoes
             .deferred
-            .retain(|(cut, _)| run.current(cut.from, cut.depth));
+            .retain(|(cut, _)| current(cut.from, cut.depth));
+        // The ledger lines of the published expansions, in walk order.
+        if let Some(ledger) = ledger {
+            for line in logged.iter().filter(|line| current(line.hop.0, line.depth)) {
+                let (from, to, relation) = line.hop;
+                let site = cpg.ledger_site(from, to, relation, ledger.site_view);
+                cpg.log_trace_attempt(
+                    ledger,
+                    root,
+                    from,
+                    to,
+                    relation,
+                    site.as_ref(),
+                    line.label,
+                    line.depth,
+                    line.reason,
+                );
+            }
+        }
         vetoes.publish(cpg, trace, root, ledger);
         false
     }
