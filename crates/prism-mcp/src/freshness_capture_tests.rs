@@ -496,3 +496,20 @@ fn freshness_a_skipped_go_file_changed_after_the_probe_is_stale() {
     fs::write(&big, "package lib\n\nfunc F() {}\n").unwrap();
     assert!(probe.check().stale, "the oversize file now loads");
 }
+
+#[test]
+fn freshness_symlinked_entries_of_a_go_repository_are_stable_and_a_new_one_is_stale() {
+    // A symlink that may be a directory joins the Go inventory entry; the probe's walk finds
+    // it again, so a stable link (including a linked `Cargo.toml`, a manifest) is fresh.
+    let d = tempfile::tempdir().unwrap();
+    source(d.path(), "go.mod", "module example.test/f\n");
+    source(d.path(), "real/x/x.go", "package x\n\nfunc X() {}\n");
+    source(d.path(), "other.toml", "[package]\nname = \"x\"\n");
+    symlink("real", d.path().join("link")).unwrap();
+    symlink("other.toml", d.path().join("Cargo.toml")).unwrap();
+    let repo = load_repo(d.path()).unwrap();
+    assert!(repo.manifest_hashes.contains_key("go-inventory:skipped"));
+    assert_probe(&repo, false, "stable links");
+    symlink("real/x", d.path().join("link2")).unwrap();
+    assert_probe(&repo, true, "a new directory link");
+}

@@ -689,12 +689,16 @@ of each NameOnly or Unknown reason. PR 1b classifies CALLS only; qualified type 
 position) are classified by slice 1c. An incomplete inventory gives `Unknown` with a reason, never a
 definitive class: an unread `go.mod` (unreadable or symlinked) above a Go directory or an unreadable
 directory (`go_mod_unread`, `directory_unreadable`: any import path may name a directory it hides), a
-skipped `.go` file the caller can see in a lookup directory (`inventory_skipped`), and in a `--scoped-cpg`
-subset a visible file the build did not load (`unloaded_sibling`; the subset's index covers the whole
-repository). Identity is import-path equality with the nearest `go.mod` module path: `replace`, `go.work`,
-`vendor/` and the requirement graph are out of model (a vendor-mode repository with a replaced local copy
-binds the copy, not the vendored files the compiler builds). A `.go` file the loader skips (size limit,
-symlink, unreadable, not UTF-8, parse failure), an unread `go.mod` and an unreadable directory join the
+skipped `.go` file the caller can see in a lookup directory (`inventory_skipped`), a visible file with a
+parse error (`target_parse_error`), an entry whose file type or metadata the loader could not read in a
+lookup directory or an ancestor of it (`entry_unreadable`), for an import path that names no directory a
+symlink or such an entry at or above the directory it would name (`symlinked_directory`,
+`entry_unreadable`), and in a `--scoped-cpg` subset a visible file the build did not load
+(`unloaded_sibling`; the subset's index covers the whole repository). Identity is import-path equality with
+the nearest `go.mod` module path: `replace`, `go.work`, `vendor/` and the requirement graph are out of
+model (a vendor-mode repository with a replaced local copy binds the copy, not the vendored files the
+compiler builds). A `.go` file the loader skips (size limit, symlink, unreadable, not UTF-8, parse
+failure), an unread `go.mod`, an unreadable directory and any other symlink or unreadable entry join the
 cache topology as the aggregate `go-inventory:skipped` entry of `LoadedRepo::manifest_hashes` (absent when
 there is none; a byte-dependent skip contributes its current content hash), with a freshness twin
 `repo_loader::current_go_inventory_identity`; prism-mcp's freshness probe also stamps the skipped `.go`

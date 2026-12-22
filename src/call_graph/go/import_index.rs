@@ -67,6 +67,19 @@ pub(crate) struct GoInventoryFile {
     /// The build that holds this index loaded the file (a subset build indexes the whole
     /// repository's files but has the functions of its own only).
     pub(crate) loaded: bool,
+    /// The file's tree holds a parse error: error recovery can hide a declaration.
+    pub(crate) parse_error: bool,
+}
+
+/// A directory entry the loader did not enter and that may be a directory: a symlink, or an
+/// entry whose file type or metadata it could not read.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct GoHiddenEntry {
+    /// `symlinked_directory` or `entry_unreadable`.
+    pub(crate) reason: String,
+    /// The import path the entry would have as a directory (as P(d)), else its tail T(d).
+    pub(crate) import_path: Option<String>,
+    pub(crate) tail: Option<String>,
 }
 
 impl GoInventoryFile {
@@ -121,6 +134,8 @@ pub(crate) struct GoImportIndex {
     /// (`go_mod_unread`; its boundary has no module path) or a directory, path ending in `/`
     /// (`directory_unreadable`).
     pub(crate) unread: BTreeMap<String, String>,
+    /// Entries that may be directories the loader did not enter, by path.
+    pub(crate) hidden: BTreeMap<String, GoHiddenEntry>,
 }
 
 /// Whether `dir` is `boundary` or lies below it (`""` is the repository root).
@@ -205,6 +220,23 @@ impl GoImportIndex {
                     .insert(path.clone(), "directory_unreadable".into());
             }
         }
+        let hidden_entries: Vec<(&String, &'static str)> = skipped
+            .iter()
+            .filter(|(p, _)| {
+                !manifest_is_excluded(p)
+                    && !p.ends_with(".go")
+                    && !p.ends_with('/')
+                    && go_mod_dir(p).is_none()
+            })
+            .map(|(p, reason)| {
+                let why = if reason == "symlink" {
+                    "symlinked_directory"
+                } else {
+                    "entry_unreadable"
+                };
+                (p, why)
+            })
+            .collect();
         let modules = index.read_boundaries(snapshot, &mut unread_boundaries);
         for (path, parsed) in files {
             if parsed.language != Language::Go {
@@ -223,6 +255,7 @@ impl GoImportIndex {
                     clause,
                     members,
                     loaded: loaded.is_none_or(|loaded| loaded.contains_key(path)),
+                    parse_error: parsed.tree.root_node().has_error(),
                 });
         }
         for path in skipped.keys().filter(|p| p.ends_with(".go")) {
@@ -242,6 +275,17 @@ impl GoImportIndex {
                 };
                 index.unread.insert(go_mod, "go_mod_unread".into());
             }
+        }
+        for (path, reason) in hidden_entries {
+            let (import_path, tail) = identity_of(path, &modules);
+            index.hidden.insert(
+                path.clone(),
+                GoHiddenEntry {
+                    reason: reason.into(),
+                    import_path,
+                    tail,
+                },
+            );
         }
         let dirs: Vec<String> = index.dirs.keys().cloned().collect();
         for dir in dirs {
@@ -306,6 +350,41 @@ impl GoImportIndex {
             }
         }
         modules
+    }
+
+    /// For an import path naming no directory: the reason of an entry that may be a directory
+    /// at or above the one the path would name (`None`: no such entry).
+    pub(crate) fn hidden_naming(&self, path: &str) -> Option<&'static str> {
+        let covers = |entry: &GoHiddenEntry| match (&entry.import_path, &entry.tail) {
+            (Some(p), _) => {
+                path == p
+                    || path
+                        .strip_prefix(p.as_str())
+                        .is_some_and(|r| r.starts_with('/'))
+            }
+            (None, Some(t)) if !t.is_empty() => {
+                path == t
+                    || path.ends_with(&format!("/{t}"))
+                    || path.starts_with(&format!("{t}/"))
+                    || path.contains(&format!("/{t}/"))
+            }
+            _ => true,
+        };
+        self.hidden.values().find(|e| covers(e)).map(|e| {
+            if e.reason == "symlinked_directory" {
+                "symlinked_directory"
+            } else {
+                "entry_unreadable"
+            }
+        })
+    }
+
+    /// Whether an entry of unknown type lies in `dir` or one of its ancestors (the chain the
+    /// `go.mod` search walks).
+    pub(crate) fn entry_error_near(&self, dir: &str) -> bool {
+        self.hidden
+            .iter()
+            .any(|(path, e)| e.reason == "entry_unreadable" && at_or_below(dir, dir_of(path)))
     }
 
     /// Why the index cannot be complete for any import path: the first `unread` reason.

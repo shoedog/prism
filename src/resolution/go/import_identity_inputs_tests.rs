@@ -433,20 +433,25 @@ fn an_entry_of_unknown_type_in_a_target_package_or_on_its_chain_leaves_the_site_
             ("whole/w.go", "package whole\n\nfunc W() {}\n"),
             (
                 "app/app.go",
-                "package app\n\nimport (\n\t\"example.test/u/lib\"\n\t\"example.test/u/deep/a/b\"\n\to \"example.test/u/hid/pkg\"\n\t\"example.test/u/whole\"\n)\n\nfunc A() {\n\tlib.F()\n\tb.B()\n\to.F()\n\twhole.W()\n}\n",
+                "package app\n\nimport (\n\t\"example.test/u/lib\"\n\t\"example.test/u/deep/a/b\"\n\to \"example.test/u/x/hid/pkg\"\n)\n\nfunc A() {\n\tlib.F()\n\tb.B()\n\to.F()\n}\n",
+            ),
+            (
+                "app/w.go",
+                "package app\n\nimport \"example.test/u/whole\"\n\nfunc W() { whole.W() }\n",
             ),
         ],
     );
     let repo = crate::repo_loader::load_repo(temp.path()).unwrap();
     let mut inputs = repo.scope_graph_inputs.clone().unwrap();
-    for entry in ["lib/odd", "deep/a/odd", "hid"] {
+    for entry in ["lib/odd", "deep/a/odd", "x/hid"] {
         inputs
             .skipped_go_files
             .insert(entry.to_string(), "unreadable".to_string());
     }
     let cg = CallGraph::build_with_scope_graph_inputs(&repo.files, Some(&inputs));
     // In the target package, on its chain to the module root, and an entry that may be a
-    // directory holding the imported package.
+    // directory holding the imported package. `whole/` has none of them (an entry in the
+    // module root would be on every package's chain).
     for call in ["lib.F", "b.B", "o.F"] {
         assert_eq!(
             class_of(&cg, "app/app.go", call).outcome,
@@ -455,7 +460,7 @@ fn an_entry_of_unknown_type_in_a_target_package_or_on_its_chain_leaves_the_site_
         );
     }
     assert_eq!(
-        class_of(&cg, "app/app.go", "whole.W").outcome,
+        class_of(&cg, "app/w.go", "whole.W").outcome,
         GoImportOutcome::Exact
     );
 }

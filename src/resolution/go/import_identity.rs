@@ -21,7 +21,11 @@
 //! `directory_unreadable`: any import path may name a directory it hides), a skipped `.go`
 //! file the caller can see in a directory of a binding or unwitnessed default spec
 //! (`inventory_skipped`), and a visible file the build did not load (`unloaded_sibling`, a
-//! subset build) make the site `Unknown` with that reason.
+//! subset build), a visible file with a parse error (`target_parse_error`), an entry whose
+//! type the loader could not read in a lookup directory or one of its ancestors
+//! (`entry_unreadable`) and, for an import path naming no directory, a symlink or such an
+//! entry at or above the directory it would name (`symlinked_directory`, `entry_unreadable`)
+//! make the site `Unknown` with that reason.
 //!
 //! The class covers CALLS only (`q.F(..)` sites); qualified type keys (`q.T` in a type
 //! position) are classified by slice 1c.
@@ -211,11 +215,9 @@ impl CallGraph {
             }
             match self.go_default_spec_witness(path, caller, caller_clause, q) {
                 Witness::Binds => binders.push((Some(path), false)),
-                // A skipped file the caller can see may carry the clause `q`.
-                Witness::Unseen => {
-                    return Some(GoImportClass::of(GoImportOutcome::Unknown(
-                        "inventory_skipped",
-                    )))
+                // A file the inventory cannot read may carry the clause `q`.
+                Witness::Unseen(reason) => {
+                    return Some(GoImportClass::of(GoImportOutcome::Unknown(reason)))
                 }
                 Witness::None => {}
             }
@@ -254,6 +256,9 @@ impl CallGraph {
         for (path, aliased) in binders {
             let lookup = index.lookup(path.unwrap_or_default());
             if lookup.kind == GoLookupKind::None {
+                if let Some(reason) = index.hidden_naming(path.unwrap_or_default()) {
+                    return GoImportClass::of(GoImportOutcome::Unknown(reason));
+                }
                 let mut class = GoImportClass::of(GoImportOutcome::Drop(GoImportDrop::External));
                 class.name_in_repository = self
                     .functions
@@ -268,9 +273,15 @@ impl CallGraph {
                 if skipped {
                     incomplete.insert("inventory_skipped");
                 }
+                if index.entry_error_near(dir) {
+                    incomplete.insert("entry_unreadable");
+                }
                 for file in visible {
                     if !file.loaded {
                         incomplete.insert("unloaded_sibling");
+                    }
+                    if file.parse_error {
+                        incomplete.insert("target_parse_error");
                     }
                     if !aliased && file.clause.as_deref() != Some(q) {
                         if !file.is_test() {
@@ -345,8 +356,10 @@ impl CallGraph {
 enum Witness {
     /// A file the caller can see in a directory of the spec's lookup has package clause `q`.
     Binds,
-    /// No such file, but a directory of the lookup holds a skipped file the caller can see.
-    Unseen,
+    /// No such file, but the inventory may miss one: a skipped file the caller can see, a
+    /// file with a parse error and no clause, an entry of unknown type in a lookup
+    /// directory or on its chain, or (no directory) an entry that may hide the package.
+    Unseen(&'static str),
     None,
 }
 
@@ -369,19 +382,27 @@ impl CallGraph {
         q: &str,
     ) -> Witness {
         let index = &self.go_import_facts.index;
-        let mut unseen = false;
-        for dir in index.lookup(path).dirs {
-            let (visible, skipped) = index.visible(&dir, caller, caller_clause);
+        let lookup = index.lookup(path);
+        let mut unseen = None;
+        for dir in &lookup.dirs {
+            let (visible, skipped) = index.visible(dir, caller, caller_clause);
             if visible.iter().any(|f| f.clause.as_deref() == Some(q)) {
                 return Witness::Binds;
             }
-            unseen |= skipped;
+            if skipped {
+                unseen.get_or_insert("inventory_skipped");
+            }
+            if visible.iter().any(|f| f.parse_error && f.clause.is_none()) {
+                unseen.get_or_insert("target_parse_error");
+            }
+            if index.entry_error_near(dir) {
+                unseen.get_or_insert("entry_unreadable");
+            }
         }
-        if unseen {
-            Witness::Unseen
-        } else {
-            Witness::None
+        if lookup.dirs.is_empty() {
+            unseen = unseen.or(index.hidden_naming(path));
         }
+        unseen.map_or(Witness::None, Witness::Unseen)
     }
 
     /// Whether the qualifier of `site` spells a name an import spec of its file binds in

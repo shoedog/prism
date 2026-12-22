@@ -217,7 +217,8 @@ fn the_freshness_walk_records_symlinked_go_files_and_enters_only_the_loaders_dir
     write("vendor/dep/d.go", "package dep\n");
     std::os::unix::fs::symlink(root.join("a.go"), root.join("link.go")).unwrap();
     std::os::unix::fs::symlink(root.join("sub/b.go"), root.join("sub/link_b.go")).unwrap();
-    // A symlink that is not a Go file names nothing; one inside a skipped directory is not seen.
+    // A symlink that is not a Go file may be a directory link and is recorded too; one inside
+    // a skipped directory is not seen.
     std::os::unix::fs::symlink(root.join("README.md"), root.join("link.md")).unwrap();
     std::os::unix::fs::symlink(root.join("a.go"), root.join("vendor/link_v.go")).unwrap();
 
@@ -226,6 +227,7 @@ fn the_freshness_walk_records_symlinked_go_files_and_enters_only_the_loaders_dir
         root,
         &BTreeMap::from([
             ("link.go".to_string(), "symlink".to_string()),
+            ("link.md".to_string(), "symlink".to_string()),
             ("sub/link_b.go".to_string(), "symlink".to_string()),
         ]),
     );
@@ -234,7 +236,7 @@ fn the_freshness_walk_records_symlinked_go_files_and_enters_only_the_loaders_dir
 }
 
 #[test]
-fn an_unread_go_mod_and_an_unreadable_directory_are_records_and_other_files_are_not() {
+fn unread_go_mods_directories_and_entries_are_records_and_other_files_are_not() {
     let skip = |path: &str, reason| SkippedFile {
         path: path.into(),
         reason,
@@ -246,6 +248,8 @@ fn an_unread_go_mod_and_an_unreadable_directory_are_records_and_other_files_are_
         skip("locked/", SkipReason::Unreadable),
         skip("hidden/", SkipReason::Hidden),
         skip("notes.txt", SkipReason::Unreadable),
+        skip("Cargo.toml", SkipReason::Symlink),
+        skip("w/go.work", SkipReason::Unreadable),
         skip("a/big.go", SkipReason::TooLarge { bytes: 9 }),
         skip("a/link.go", SkipReason::Symlink),
         skip("a/bad.go", SkipReason::NotUtf8),
@@ -259,6 +263,8 @@ fn an_unread_go_mod_and_an_unreadable_directory_are_records_and_other_files_are_
             ("go.mod".to_string(), "unreadable".to_string()),
             ("locked/".to_string(), "unreadable".to_string()),
             ("n/go.mod".to_string(), "symlink".to_string()),
+            // An entry whose type the loader could not read may be a directory.
+            ("notes.txt".to_string(), "unreadable".to_string()),
         ]
     );
     // The probe stamps the `.go` records whose file can change in place, never a link.

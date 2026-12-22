@@ -33,8 +33,9 @@ fn reason_name(reason: &SkipReason) -> Option<&'static str> {
 }
 
 /// The skip records the inventory names, `path -> reason`: `.go` files (six reasons), a
-/// `go.mod` the loader could not read or refused as a symlink, and an unreadable directory
-/// (path ending in `/`).
+/// `go.mod` the loader could not read or refused as a symlink, an unreadable directory
+/// (path ending in `/`), and any other symlink or entry whose type or metadata it could not
+/// read (each may be a directory it did not enter).
 pub(crate) fn records(skipped: &[SkippedFile]) -> BTreeMap<String, String> {
     skipped
         .iter()
@@ -49,8 +50,17 @@ pub(crate) fn records(skipped: &[SkippedFile]) -> BTreeMap<String, String> {
                 }
             } else if skip.path.ends_with('/') && skip.reason == SkipReason::Unreadable {
                 "unreadable"
-            } else {
+            } else if is_manifest_name(skip.path.rsplit('/').next().unwrap_or_default()) {
+                // `Cargo.toml` and `go.work` are no directories and name no Go package.
                 return None;
+            } else {
+                // Any other entry the loader did not enter that may be a directory: a symlink,
+                // or one whose file type or metadata it could not read.
+                match skip.reason {
+                    SkipReason::Symlink => "symlink",
+                    SkipReason::Unreadable => "unreadable",
+                    _ => return None,
+                }
             };
             Some((skip.path.clone(), reason.to_string()))
         })
@@ -111,8 +121,8 @@ pub fn go_inventory_stamped_paths(skipped: &[SkippedFile]) -> Vec<String> {
 }
 
 /// The same entry recomputed from the disk, for a freshness probe to compare with the
-/// loaded `LoadedRepo::manifest_hashes` entry. The size-limit and symlink `.go` records are
-/// found again by a walk that enters the directories the loader enters (the freshness
+/// loaded `LoadedRepo::manifest_hashes` entry. The size-limit `.go` records and every
+/// symlink record but a `go.mod` are found again by a walk that enters the directories the loader enters (the freshness
 /// listing never sees those files); every other record is taken from the loaded `skipped`
 /// with its content identity read again from disk, so a byte-dependent skip whose file
 /// changed (for example became valid Go) is seen; a `go.mod` or directory that became
@@ -124,7 +134,8 @@ pub fn current_go_inventory_identity(
     let mut current: BTreeMap<String, String> = records(skipped)
         .into_iter()
         .filter(|(path, reason)| {
-            !(path.ends_with(".go") && (reason == "too_large" || reason == "symlink"))
+            !((path.ends_with(".go") && reason == "too_large")
+                || (reason == "symlink" && !is_go_mod(path)))
         })
         .collect();
     walk(root, root, &mut current);
@@ -148,10 +159,7 @@ fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, String>) {
         }
         let path = entry.path();
         if file_type.is_symlink() {
-            let relp = rel(root, &path);
-            if relp.ends_with(".go") {
-                out.insert(relp, "symlink".into());
-            }
+            out.insert(rel(root, &path), "symlink".into());
             continue;
         }
         if file_type.is_dir() {
