@@ -119,6 +119,9 @@ const KEEPS: &[Row] = &[
     ("keep.js", "e4", "x", 80, 82),
     ("keep.js", "e5-r2", "x", 87, 89),
     ("keep.js", "e5b", "x", 138, 140),
+    // `this`/`super` roots are reads of the receiver, so a property-name-only use keeps its pair.
+    ("keep.js", "this-v", "this.v", 145, 147),
+    ("keep.js", "super-v", "super.v", 150, 152),
     // Owner guard (ga, ge, gx) and the R2 strict row (gs keeps in R1: a nested target).
     ("keep.js", "ga", "x", 93, 95),
     ("keep.js", "gs-r2", "x", 99, 101),

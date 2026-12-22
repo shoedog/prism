@@ -140,3 +140,15 @@ function e5b(c) {
   const y = g5(x);
   return y;
 }
+class Ts {
+  m(c) {
+    this.v = c;
+    log();
+    return this.v;
+  }
+  n(c) {
+    super.v = c;
+    log();
+    return super.v;
+  }
+}
