@@ -17,9 +17,20 @@ fn labels(src: &str, name: &str) -> Vec<(usize, usize, &'static str)> {
 }
 
 fn labels_with(src: &str, name: &str, fields: bool) -> Vec<(usize, usize, &'static str)> {
-    use prism::cpg::{FlowConfidence, FlowDoubt};
     let parsed = ParsedFile::parse("t.py", src, Language::Python).unwrap();
     assert!(!parsed.tree.root_node().has_error(), "{src}");
+    labels_of(parsed, name, fields)
+}
+
+/// As `labels`, for a source the pinned grammar recovers with an ERROR (a PEP 695 default).
+fn labels_recovered(src: &str, name: &str) -> Vec<(usize, usize, &'static str)> {
+    let parsed = ParsedFile::parse("t.py", src, Language::Python).unwrap();
+    assert!(parsed.tree.root_node().has_error(), "{src}");
+    labels_of(parsed, name, false)
+}
+
+fn labels_of(parsed: ParsedFile, name: &str, fields: bool) -> Vec<(usize, usize, &'static str)> {
+    use prism::cpg::{FlowConfidence, FlowDoubt};
     let graph = CodePropertyGraph::build(&BTreeMap::from([("t.py".to_owned(), parsed)]));
     let mut out: Vec<_> = graph
         .dfg
@@ -671,6 +682,30 @@ fn h03_hidden_reader_keeps_main_names_as_reads() {
 }
 
 #[test]
+fn h05_a_header_def_in_a_hidden_reader_file_is_never_exact() {
+    // PR #1111 Sonnet review 2 F1: the certificate is off file-wide, so a non-read spelling of
+    // the target's name on a later line is an occurrence; the new def must not give it `exact`.
+    for line in [
+        "r = [x for x in ys]",
+        "r = sink([x for x in ys], x=0)",
+        "r = sink(o.x)",
+        "r = lambda x: 0",
+    ] {
+        let src = format!(
+            "def f(xs, ys, o):\n    for x in xs:\n        {line}\n    return r\n\ndef other():\n    return eval('1')\n"
+        );
+        let l = labels(&src, "x");
+        assert!(not_exact(&l, 2, 3), "{line}: {l:?}");
+    }
+}
+
+#[test]
+fn control_h06_a_header_def_without_the_hazard_stays_exact() {
+    let src = "def f(xs):\n    for x in xs:\n        g(x)\n    return x\n\ndef other():\n    return h('1')\n";
+    assert_eq!(label(&labels(src, "x"), 2, 3), Some("exact"));
+}
+
+#[test]
 fn control_h04_without_a_hidden_reader_the_comprehension_scope_applies() {
     let src = "def f(a, ys):\n    x = a\n    return [x for x in ys], g(\"x\")\n";
     assert_eq!(label(&labels(src, "x"), 2, 3), None);
@@ -731,6 +766,23 @@ fn t01_type_parameter_bounds_and_constraints_are_reads() {
     assert!(label(&labels(src, "A"), 1, 4).is_some());
     assert!(label(&labels(src, "B"), 1, 4).is_some());
     assert!(label(&labels(src, "Bound"), 1, 6).is_some());
+}
+
+#[test]
+fn t03_a_continued_type_parameter_default_is_a_read() {
+    // PR #1111 review 2 finding 1: `\` + newline between `=` and the default puts a
+    // `line_continuation` before the default's type; the default is still evaluated in the
+    // enclosing scope (functions, classes, ParamSpecs, TypeVarTuples).
+    for header in [
+        "def inner[T = \\\n        Default](): pass",
+        "class inner[T = \\\n        Default]: pass",
+        "def inner[**P = \\\n        Default](): pass",
+        "class inner[*Ts = \\\n        Default]: pass",
+    ] {
+        let src = format!("def outer(Default):\n    {header}\n    return inner\n");
+        let l = labels_recovered(&src, "Default");
+        assert!(label(&l, 1, 3).is_some(), "{header}: {l:?}");
+    }
 }
 
 #[test]

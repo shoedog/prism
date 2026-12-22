@@ -159,6 +159,20 @@ fn sample_identifiers_take_their_listed_role() {
             "f N T N Bound R Ts N P N C N U N A R B R X N V N Bd R int R Y N W R D R int R",
         ),
         (
+            // PR #1111 review 2 finding 1: a grammar extra (`line_continuation`) between the
+            // default's ERROR and its type keeps the default a read, for functions, classes,
+            // ParamSpecs, TypeVarTuples and a generic default.
+            "def f[T = \\\n    D](): pass\nclass C[U = \\\n    E]: pass\ndef g[**P = \\\n    F](): pass\nclass K[*Ts = \\\n    G]: pass\ndef h[V = \\\n    list[H]](): pass\n",
+            "f N T R D R C N U R E R g N P R F R K N Ts R G R h N V R list R H R",
+        ),
+        (
+            // Controls: a comment after `=` sits inside the ERROR, and an extra between two plain
+            // parameters is no default.
+            "def f[T = # c\n    D](): pass\n",
+            "f N T R D R",
+        ),
+        ("def f[T, \\\n    U](): pass\n", "f N T N U N"),
+        (
             "class C(Base, metaclass=M):\n    pass\nassert ok, msg\nraise X from Y\nwhile w:\n    pass\nif c1:\n    pass\nelif c2:\n    pass\n",
             "C N Base R metaclass N M R ok R msg R X R Y R w R c1 R c2 R",
         ),

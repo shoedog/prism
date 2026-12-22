@@ -187,3 +187,55 @@ fn test_python_taint_control_known_limit_split_tuple_first_name_loses_the_flow()
     let sinks = taint_sink_lines(SPLIT_TUPLE, &[6, 20]);
     assert!(!sinks.contains(&9) && !sinks.contains(&23), "{sinks:?}");
 }
+
+/// PR #1111 review 2 finding 2 (sol), a known limit of the statement-span track (#1093): the
+/// walk's same-line hop joins any read on a line to every def on that line, and the new header
+/// defs give it more defs to join. Each sink below is a false flow (`item` never holds `key`).
+const SAME_LINE_HEADER: &str = r#"import os
+from flask import request
+
+
+def subscript_target():
+    key = request.args.get("k")
+    box = [None, None]
+    for item, box[key] in [(0, 1)]:
+        os.system(item)
+
+
+def inline_suite():
+    key = request.args.get("k")
+    for item in (0,): note(key)
+    os.system(item)
+
+
+def destructured_sibling():
+    key = request.args.get("k")
+    for item, _ in [(0, key)]:
+        os.system(item)
+
+
+def import_sibling():
+    key = request.args.get("k")
+    import math as item; note(key)
+    os.system(item)
+"#;
+
+#[test]
+fn known_limit_same_line_header_subscript_target_joins_the_key_read() {
+    assert!(taint_sink_lines(SAME_LINE_HEADER, &[6]).contains(&9));
+}
+
+#[test]
+fn known_limit_same_line_header_inline_suite_joins_the_body_read() {
+    assert!(taint_sink_lines(SAME_LINE_HEADER, &[13]).contains(&15));
+}
+
+#[test]
+fn known_limit_same_line_header_destructured_sibling_joins_the_other_component() {
+    assert!(taint_sink_lines(SAME_LINE_HEADER, &[19]).contains(&21));
+}
+
+#[test]
+fn known_limit_same_line_header_import_sibling_joins_the_statement_beside_it() {
+    assert!(taint_sink_lines(SAME_LINE_HEADER, &[25]).contains(&27));
+}

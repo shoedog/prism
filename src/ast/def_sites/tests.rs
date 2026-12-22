@@ -205,3 +205,39 @@ fn xread_s1a_non_plain_declared_name_gain_does_not_panic() {
         let (_spans, _ledger) = collect(request, true);
     }
 }
+
+#[test]
+fn js_default_alias_discovery_ids_skip_the_python_emitter() {
+    // PR #1111 review 2 finding 3: every `emit` advances the discovery counter, so the Python
+    // header emitter must not run for another language. Base order: one id per `@assign`
+    // capture, then `query.gaps` and `query.go-header`, then `query.js-default-alias`.
+    use crate::queries::{get_query, QueryKind};
+    use tree_sitter::StreamingIterator;
+    let source = "function f(o, u = o) { return u; }\n";
+    let file = ParsedFile::parse("a.js", source, Language::JavaScript).unwrap();
+    let owner = file.tree.root_node().named_child(0).unwrap();
+    let census = CMacroCensus::of_file(&file);
+    let observed = file.observe_assignment_lvalue_spans(
+        &owner,
+        &BTreeSet::from([1]),
+        AssignmentSpanRoute::Query,
+        &census,
+    );
+    let query = get_query(Language::JavaScript, QueryKind::Assignments).unwrap();
+    let assign = query.capture_index_for_name("assign").unwrap();
+    let mut cursor = tree_sitter::QueryCursor::new();
+    cursor.set_byte_range(owner.byte_range());
+    let mut matches = cursor.matches(query, file.tree.root_node(), source.as_bytes());
+    let mut captures = 0;
+    while let Some(m) = matches.next() {
+        captures += m.captures.iter().filter(|c| c.index == assign).count();
+    }
+    let alias: Vec<_> = observed
+        .iter()
+        .filter(|c| c.baseline_id.emitter == "query.js-default-alias")
+        .collect();
+    assert!(!alias.is_empty(), "{observed:?}");
+    for c in alias {
+        assert_eq!(c.baseline_id.discovery, captures + 2, "{c:?}");
+    }
+}
