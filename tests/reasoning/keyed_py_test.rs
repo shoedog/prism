@@ -1,9 +1,10 @@
 //! K0 (design KEYED-REACH 2a): Python literal-key rows. The caller stores one literal key of a
 //! container and passes the container; the callee reads some member of it. Seed `@S`, sink `@K`.
 //!
-//! On main a subscript store taints the whole container, so every read of the bound formal is
-//! reached whatever key it names. The `known_limit_keyed_*` tests pin that (or the missed flow)
-//! and turn red when the member path is tracked (slice K1 and later).
+//! A subscript store taints the whole container in the graph. The walk's member tag (slice K1)
+//! remembers the stored literal key across a positional binding and cuts a read of another
+//! literal key. The `known_limit_keyed_*` tests pin what it does not cover yet (copies, aliases,
+//! nested keys, display stores, or a missed flow) and turn red when a later slice does.
 
 use super::keyed_common::{row, Verdict::*};
 
@@ -27,8 +28,8 @@ def f(p):
 );
 
 row!(
-    /// K02: a sibling literal key is read. Truth: NOT reached. Main reaches it (whole container).
-    known_limit_keyed_k02_sibling_key,
+    /// K02: a sibling literal key is read. Truth: NOT reached (cut by the member tag, K1).
+    k02_sibling_key_not_reached,
     "m.py",
     r#"
 def t():
@@ -40,7 +41,7 @@ def f(p):
     v = p["b"]
     sink(v)  # @K
 "#,
-    Reached
+    NotReached
 );
 
 row!(
@@ -116,8 +117,8 @@ def f(p):
 );
 
 row!(
-    /// K06: `p.get("b")` on a formal with a Def. Truth: NOT reached. Main reaches it.
-    known_limit_keyed_k06_get_sibling_key,
+    /// K06: `p.get("b")` on a formal with a Def. Truth: NOT reached (cut, K1).
+    k06_get_sibling_key_not_reached,
     "m.py",
     r#"
 def t():
@@ -130,7 +131,7 @@ def f(p):
     v = p.get("b")
     sink(v)  # @K
 "#,
-    Reached
+    NotReached
 );
 
 row!(
@@ -153,8 +154,8 @@ def f(p):
 );
 
 row!(
-    /// K06: `p.pop("b")` on a formal with a Def. Truth: NOT reached. Main reaches it.
-    known_limit_keyed_k06_pop_sibling_key,
+    /// K06: `p.pop("b")` on a formal with a Def. Truth: NOT reached (cut, K1).
+    k06_pop_sibling_key_not_reached,
     "m.py",
     r#"
 def t():
@@ -167,12 +168,12 @@ def f(p):
     v = p.pop("b")
     sink(v)  # @K
 "#,
-    Reached
+    NotReached
 );
 
 row!(
-    /// K06: `dict.get(p, "b")`. Truth: NOT reached. Main reaches it.
-    known_limit_keyed_k06_dict_get_sibling_key,
+    /// K06: `dict.get(p, "b")`. Truth: NOT reached (cut, K1).
+    k06_dict_get_sibling_key_not_reached,
     "m.py",
     r#"
 def t():
@@ -184,12 +185,12 @@ def f(p):
     v = dict.get(p, "b")
     sink(v)  # @K
 "#,
-    Reached
+    NotReached
 );
 
 row!(
-    /// K06: `"b" in p` (membership of another key). Truth: NOT reached. Main reaches it.
-    known_limit_keyed_k06_membership_sibling_key,
+    /// K06: `"b" in p` (membership of another key). Truth: NOT reached (cut, K1).
+    k06_membership_sibling_key_not_reached,
     "m.py",
     r#"
 def t():
@@ -201,7 +202,7 @@ def f(p):
     v = "b" in p
     sink(v)  # @K
 "#,
-    Reached
+    NotReached
 );
 
 // ---- K07-K11: iteration, whole reads, keyword binding, update --------------------------------
@@ -225,9 +226,8 @@ def f(p):
 );
 
 row!(
-    /// K08: `for k in p: sink(k)` reads the keys. Truth: NOT reached (labels, not values). Python
-    /// loop targets have a Def since #1111, so the whole container's taint now reaches the key.
-    known_limit_keyed_k08_key_loop,
+    /// K08: `for k in p: sink(k)` reads the keys. Truth: NOT reached (labels, not values).
+    k08_key_loop_not_reached,
     "m.py",
     r#"
 def t():
@@ -239,7 +239,7 @@ def f(p):
     for k in p:
         sink(k)  # @K
 "#,
-    Reached
+    NotReached
 );
 
 row!(
@@ -373,8 +373,8 @@ def f(p):
 
 row!(
     /// K14: two calls, `f(d)` hands its formal to `g(p)`, which reads `q["b"]`. Truth: NOT
-    /// reached. Main reaches it.
-    known_limit_keyed_k14_two_calls_sibling_key,
+    /// reached (the tag crosses both bindings; cut, K1).
+    k14_two_calls_sibling_key_not_reached,
     "m.py",
     r#"
 def t():
@@ -389,7 +389,7 @@ def g(q):
     v = q["b"]
     sink(v)  # @K
 "#,
-    Reached
+    NotReached
 );
 
 // ---- K15-K17: attribute, index, dataframe ----------------------------------------------------
@@ -618,10 +618,9 @@ def derive(merged):
 row!(
     /// K21 control for the direct form: the callee called on the formal only READS it, and a
     /// clean `defaultDataMask` was set before the seed, so the sink argument lookup runs and
-    /// nothing tainted wrote that key. Truth: NOT reached. Main reaches it (whole container).
-    /// With the tag this is the row that distinguishes a read-only callee (cut) from the
-    /// writer above (kept).
-    known_limit_keyed_k21_direct_formal_read_only_callee_sibling_read,
+    /// nothing tainted wrote that key. Truth: NOT reached (cut, K1). This is the row that
+    /// distinguishes a read-only callee (cut) from the writer above (kept).
+    k21_direct_formal_read_only_callee_sibling_read_not_reached,
     "m.py",
     r#"
 def t():
@@ -637,7 +636,7 @@ def process(cfg):
 def peek_targets(merged):
     return merged["targets"]
 "#,
-    Reached
+    NotReached
 );
 
 row!(
@@ -684,10 +683,10 @@ def derive(m):
 // ---- K22-K24 ---------------------------------------------------------------------------------
 
 row!(
-    /// K22: `x = helper(d)`, the helper reads `p["b"]` only. Truth: NOT reached. Main reaches
-    /// it (the call-result shortcut). STAYS reached after K1 to K4 (blind-40 row b40-01); it is
-    /// removable only once a certified return refuses the shortcut (py-dfg D3).
-    known_limit_keyed_k22_call_result_shortcut,
+    /// K22: `x = helper(d)`, the helper reads `p["b"]` only. Truth: NOT reached. The
+    /// certified return already refuses the call-result shortcut, so once the member tag cuts the
+    /// helper's read nothing else reaches `x`.
+    k22_call_result_not_reached,
     "m.py",
     r#"
 def t():
@@ -699,7 +698,7 @@ def t():
 def helper(p):
     return p["b"]
 "#,
-    Reached
+    NotReached
 );
 
 row!(

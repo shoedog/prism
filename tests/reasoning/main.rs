@@ -3,6 +3,7 @@ mod keyed_common;
 mod keyed_fields_test;
 mod keyed_py_test;
 mod keyed_shapes_test;
+mod keyed_writers_test;
 mod member_only_param_test;
 mod refused_hop_test;
 mod scope_honesty_test;
