@@ -3262,8 +3262,8 @@ impl CallGraph {
                 }
                 match nonstatic.len() {
                     0 => ResolutionOutcome::dropped(DropReason::UnknownName),
-                    1 => self.js_free_single_script_global(
-                        site,
+                    1 => demote_js_free_single(
+                        &caller.file,
                         self.bare_name_exact(nonstatic, ResolutionKind::FreeSingle, site),
                     ),
                     _ => ResolutionOutcome::hit(demoted(nonstatic, ResolutionKind::FreeMulti)),
@@ -4323,6 +4323,25 @@ mod scope_resolution_predicate_tests {
 // ---------------------------------------------------------------------------
 // P5 S3: gated func-value-field invocation resolution
 // ---------------------------------------------------------------------------
+
+/// #891 (D2): a cross-file R5 `free_single` hit from a JS-family caller names its target by
+/// spelling only (no import, export or scope fact), so it keeps the candidate at NameOnly
+/// (owner decision 2026-10-13: demote, do not drop). Same-file, import-proven and non-JS
+/// routes are unchanged. The caller's language is the one its path selects for parsing.
+fn demote_js_free_single<'a>(
+    caller_file: &str,
+    mut outcome: ResolutionOutcome<'a>,
+) -> ResolutionOutcome<'a> {
+    if !crate::languages::Language::from_path(caller_file).is_some_and(|l| l.is_js_family()) {
+        return outcome;
+    }
+    for callee in &mut outcome.resolved {
+        if callee.kind == ResolutionKind::FreeSingle && callee.target.file != caller_file {
+            callee.confidence = ResolutionConfidence::NameOnly;
+        }
+    }
+    outcome
+}
 
 #[cfg(test)]
 mod go_func_value_field_resolution_tests {

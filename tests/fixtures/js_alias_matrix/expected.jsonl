@@ -1171,7 +1171,7 @@
 {"id":"global.module-unbound-module-target.call.ts","verdict":"NONE+NAMEONLY","record":true,"exact":[],"nameonly":[{"file":"callee.ts","name":"f","line":1,"kind":"free_single"}],"drop":null,"origins":["Source"]}
 {"id":"global.lib-global-trap.call.ts","verdict":"NONE+NAMEONLY","record":true,"exact":[],"nameonly":[{"file":"callee.ts","name":"isNaN","line":1,"kind":"free_single"}],"drop":null,"origins":["Source"]}
 {"id":"global.module-to-script-global.call.ts","verdict":"DEMOTED","record":true,"exact":[],"nameonly":[{"file":"glob.ts","name":"f","line":1,"kind":"free_single"}],"drop":null,"origins":["Source"]}
-{"id":"global.script-to-script-global.call.ts","verdict":"CORRECT","record":true,"exact":[{"file":"glob.ts","name":"f","line":1,"kind":"free_single"}],"nameonly":[],"drop":null,"origins":["Source"]}
+{"id":"global.script-to-script-global.call.ts","verdict":"DEMOTED","record":true,"exact":[],"nameonly":[{"file":"glob.ts","name":"f","line":1,"kind":"free_single"}],"drop":null,"origins":["Source"]}
 {"id":"import.named.call.js","verdict":"CORRECT","record":true,"exact":[{"file":"callee.js","name":"f","line":1,"kind":"import_member"}],"nameonly":[],"drop":null,"origins":["Source"]}
 {"id":"import.renamed.call.js","verdict":"CORRECT","record":true,"exact":[{"file":"callee.js","name":"f","line":1,"kind":"import_member"}],"nameonly":[],"drop":null,"origins":["Source"]}
 {"id":"import.renamed-to-decoy.call.js","verdict":"CORRECT","record":true,"exact":[{"file":"callee.js","name":"f","line":1,"kind":"import_member"}],"nameonly":[],"drop":null,"origins":["Source"]}
@@ -1215,7 +1215,7 @@
 {"id":"global.module-unbound-module-target.call.js","verdict":"NONE+NAMEONLY","record":true,"exact":[],"nameonly":[{"file":"callee.js","name":"f","line":1,"kind":"free_single"}],"drop":null,"origins":["Source"]}
 {"id":"global.lib-global-trap.call.js","verdict":"NONE+NAMEONLY","record":true,"exact":[],"nameonly":[{"file":"callee.js","name":"isNaN","line":1,"kind":"free_single"}],"drop":null,"origins":["Source"]}
 {"id":"global.module-to-script-global.call.js","verdict":"DEMOTED","record":true,"exact":[],"nameonly":[{"file":"glob.js","name":"f","line":1,"kind":"free_single"}],"drop":null,"origins":["Source"]}
-{"id":"global.script-to-script-global.call.js","verdict":"CORRECT","record":true,"exact":[{"file":"glob.js","name":"f","line":1,"kind":"free_single"}],"nameonly":[],"drop":null,"origins":["Source"]}
+{"id":"global.script-to-script-global.call.js","verdict":"DEMOTED","record":true,"exact":[],"nameonly":[{"file":"glob.js","name":"f","line":1,"kind":"free_single"}],"drop":null,"origins":["Source"]}
 {"id":"import.import-equals-require.call.ts","verdict":"MISSING","record":true,"exact":[],"nameonly":[],"drop":"UnknownName","origins":["Source"]}
 {"id":"import.import-equals-exported-alias.call.ts","verdict":"DEMOTED","record":true,"exact":[],"nameonly":[{"file":"callee.ts","name":"f","line":1,"kind":"free_single"}],"drop":null,"origins":["Source"]}
 {"id":"global.namespace-body-script-global.call.ts","verdict":"DEMOTED","record":true,"exact":[],"nameonly":[{"file":"glob.ts","name":"f","line":1,"kind":"free_single"}],"drop":null,"origins":["Source"]}

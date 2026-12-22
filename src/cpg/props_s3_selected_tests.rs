@@ -143,7 +143,15 @@ fn props_s3_target_identity_alias_and_unread_controls() {
     let mut errors = Vec::new();
     for grammar in ["jsx", "tsx"] {
         for (case, import, formal, read, refusal) in [
-            ("foreign", "", "{a}", "a", Some("refused_target_identity")),
+            // #891: the foreign hit is NameOnly, so S3 refuses it before target identity
+            // (main: `refused_target_identity`); either way no hop and no guard seed.
+            (
+                "foreign",
+                "",
+                "{a}",
+                "a",
+                Some("refused_not_exact_singleton"),
+            ),
             ("imported", "import {D} from './ui';\n", "{a}", "a", None),
             (
                 "alias",
@@ -162,10 +170,7 @@ fn props_s3_target_identity_alias_and_unread_controls() {
             ),
         ] {
             let caller = format!("{import}function App(x) {{\n  return <D a={{x}}/>;\n}}\n");
-            // #891: the foreign row is a classic-script pair, so `<D/>` stays Exact FreeSingle
-            // and the S3 target-identity refusal is what keeps it out.
-            let export = if case == "foreign" { "" } else { "export " };
-            let target = format!("const defaults = read();\n{export}function D({formal}) {{\n  return use({read});\n}}\n");
+            let target = format!("const defaults = read();\nexport function D({formal}) {{\n  return use({read});\n}}\n");
             let files = parse(&BTreeMap::from([
                 (format!("app.{grammar}"), caller),
                 (format!("ui.{grammar}"), target),
@@ -190,7 +195,15 @@ fn props_s3_target_identity_alias_and_unread_controls() {
                     ResolutionKind::ImportMember
                 }
             );
-            assert_eq!(target[0].confidence, ResolutionConfidence::Exact);
+            // #891: the foreign row's cross-file `free_single` hit is NameOnly.
+            assert_eq!(
+                target[0].confidence,
+                if case == "foreign" {
+                    ResolutionConfidence::NameOnly
+                } else {
+                    ResolutionConfidence::Exact
+                }
+            );
             let expected = BTreeMap::from([
                 ("sites_jsx".to_owned(), 1),
                 (refusal.unwrap_or("edges_to_def").to_owned(), 1),

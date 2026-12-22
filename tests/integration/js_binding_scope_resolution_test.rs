@@ -248,8 +248,8 @@ fn c42_recovered_static_import_poisons_its_names_at_r5() {
 fn c41_with_reason_keeps_base_at_r5() {
     // `with` is a closed non-goal refusal (Unproven("with")), which is NOT one of the three
     // reasons SPEC §3.8 (8) narrows the R5 drop to: it must keep base (the candidate), proving
-    // the drop is reason-scoped, not blanket (C-M34's target). #891: NameOnly, since an ES
-    // module never carries the script-global certificate.
+    // the drop is reason-scoped, not blanket (C-M34's target). #891: NameOnly, as is every
+    // cross-file `free_single` hit from a JS-family caller.
     let a = (
         "a.js",
         "export function run(o) {\n  with (o) {\n    return f();\n  }\n}\n",

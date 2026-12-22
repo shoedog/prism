@@ -471,10 +471,9 @@ fn source_reaches_inferred(
         }
     );
     let target = if inferred {
-        // #891: a classic-script function declaration keeps the cross-file call Exact
-        // FreeSingle (script-global certificate), so the refusal below is what removes
-        // the path (an object Pair would not).
-        "function Array(s) {\n sink(s);\n}"
+        // #443: declarator syntax keeps the call FreeSingle (NameOnly since #891), so the
+        // refusal below is what removes the path (an object Pair would not).
+        "const Array = (s) =>\n sink(s);"
     } else {
         "export function Array(s) {\n sink(s);\n}"
     };
@@ -505,9 +504,14 @@ fn source_reaches_inferred(
         .unwrap();
     let resolved = cpg.call_graph.resolve_call_site(site);
     assert_eq!(resolved.len(), 1, "the call must stay resolved");
+    // #891: the cross-file bare-name hit is NameOnly; the import-proven one stays Exact.
     assert_eq!(
         resolved[0].confidence,
-        crate::resolution::ResolutionConfidence::Exact
+        if inferred {
+            crate::resolution::ResolutionConfidence::NameOnly
+        } else {
+            crate::resolution::ResolutionConfidence::Exact
+        }
     );
     let start = input
         .find("input =>")
@@ -634,11 +638,11 @@ fn r2_target_reached(language: Language, input: &str, target: &str, callee: &str
         assert!(resolved.is_empty());
     } else {
         assert_eq!(resolved.len(), 1);
-        // #891: a declarator target never carries the script-global certificate.
-        let confidence = if target.starts_with("const ") {
-            ResolutionConfidence::NameOnly
-        } else {
+        // #891: a cross-file bare-name (`free_single`) hit from a JS caller is NameOnly.
+        let confidence = if input.starts_with("import ") {
             ResolutionConfidence::Exact
+        } else {
+            ResolutionConfidence::NameOnly
         };
         assert_eq!(resolved[0].confidence, confidence);
         assert_eq!(
@@ -688,9 +692,9 @@ fn r2_target_reached(language: Language, input: &str, target: &str, callee: &str
 }
 
 fn r2_w2m(language: Language) {
-    // #891: a declarator target is NameOnly FreeSingle (never the script-global certificate).
-    // The demotion keeps main's argument transfer for a cross-file `free_single` hit from a
-    // JS caller (foreign guard, rest veto), so this DFG guard stays live at either grade.
+    // #891: the hit is NameOnly FreeSingle. The demotion keeps main's argument transfer for a
+    // cross-file `free_single` hit from a JS caller (foreign guard, rest veto), so this DFG
+    // guard stays live.
     let target = "const Array = (s) => {\n sink(s);\n};";
     for input in [
         "const entry = input =>\n Array(input);",
@@ -705,12 +709,11 @@ fn r2_w2m(language: Language) {
 }
 
 fn r2_w2d(language: Language) {
-    // #891: two classic scripts with a function declaration keep the call Exact FreeSingle.
-    let target = "function escape(s) {\n sink(s);\n}";
+    let target = "export function escape(s) {\n sink(s);\n}";
     for input in [
-        "const entry = input =>\n escape(input);",
-        "const entry = input => {\n const local = input;\n escape(local);\n};",
-        "function entry(...input) {\n const local = input;\n escape(local);\n}",
+        "export const entry = input =>\n escape(input);",
+        "export const entry = input => {\n const local = input;\n escape(local);\n};",
+        "export function entry(...input) {\n const local = input;\n escape(local);\n}",
     ] {
         assert!(
             !r2_target_reached(language, input, target, "escape"),

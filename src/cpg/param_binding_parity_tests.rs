@@ -307,10 +307,8 @@ fn bare_literal_leaves_respect_outgoing_free_single_reachability() {
     const MAIN: &str = "const take = p => {\n  parseInt(p.a);\n  observe(p.a);\n};\n\
                        function main(v) {\n  take({ a: v });\n}\n";
     const LIB: &str = "export function parseInt(text) {\n  use(text);\n}\n";
-    // #891: only a classic-script declaration keeps the cross-file call Exact FreeSingle.
-    const SCRIPT: &str = "function parseInt(text) {\n  use(text);\n}\n";
     for (import, lib, route, keep_first_leaf) in [
-        ("", Some(SCRIPT), Some(ResolutionKind::FreeSingle), false),
+        ("", Some(LIB), Some(ResolutionKind::FreeSingle), false),
         ("", None, None, true),
         (
             "import { parseInt } from './lib';",
@@ -336,13 +334,26 @@ fn bare_literal_leaves_respect_outgoing_free_single_reachability() {
                 .into_iter()
                 .map(|arm| (arm.target.file.as_str(), arm.kind, arm.confidence))
                 .collect();
+            // #891: the cross-file `free_single` hit is NameOnly and its fixed-slot edge carries
+            // `nameonly/call_nameonly`; the demotion keeps main's guard seeds, so the literal
+            // leaf into `p.a@3` stays removed.
+            let grade = |kind| {
+                if kind == ResolutionKind::FreeSingle {
+                    (
+                        ResolutionConfidence::NameOnly,
+                        FlowConfidence::NameOnly(FlowDoubt::CallNameOnly),
+                    )
+                } else {
+                    (ResolutionConfidence::Exact, FlowConfidence::Exact)
+                }
+            };
             let expected: Vec<_> = route
                 .into_iter()
-                .map(|kind| ("lib.js", kind, ResolutionConfidence::Exact))
+                .map(|kind| ("lib.js", kind, grade(kind).0))
                 .collect();
             assert_eq!(resolved, expected, "{context}");
             let has_outgoing = cpg.graph.edge_references().any(|edge| {
-                *edge.weight() == CpgEdge::DataFlow(FlowConfidence::Exact)
+                route.is_some_and(|kind| *edge.weight() == CpgEdge::DataFlow(grade(kind).1))
                     && spell(&cpg, edge.source()) == Some(("take:p.a@3".into(), true))
                     && spell(&cpg, edge.target()) == Some(("parseInt:text@1".into(), false))
             });
@@ -564,8 +575,7 @@ fn builtin_label_and_endpoints_are_identical_across_every_route() {
 fn builtin_route_triggers_original_guard_bucket_removal() {
     use crate::cpg::param_binding_builtin_tests::builtin_edges;
     const MAIN: &str = "const origin = arr => {\nfunction handler(v) {\n  freeSink(v);\n}\n  observe(arr);\narr.forEach(handler);\n};\n";
-    // #891: a classic-script declaration, so the call is Exact FreeSingle and the guard fires.
-    const SINK: &str = "function freeSink(p) {\n  observe(p);\n}\n";
+    const SINK: &str = "export function freeSink(p) {\n  observe(p);\n}\n";
     let build = |method: &str| {
         let sources = BTreeMap::from([
             ("m.js".into(), MAIN.replace("forEach", method)),

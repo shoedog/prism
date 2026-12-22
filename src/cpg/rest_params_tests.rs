@@ -823,8 +823,8 @@ fn rest_write_through_typescript_assertion_is_a_write() {
 
 #[test]
 fn rest_cross_file_free_single_exact_is_not_admitted() {
-    // A bare call that only a sibling file's global definition can satisfy is
-    // static-binding Exact but not import-proven, so it binds no rest element.
+    // A bare call that only a sibling file's global definition can satisfy is not
+    // import-proven (NameOnly since #891), so it binds no rest element.
     for (caller, lib, kind, expected) in [
         (
             "function main(v) { project(v); }",
@@ -855,7 +855,13 @@ fn rest_cross_file_free_single_exact_is_not_admitted() {
             let site = call_site(&cpg.call_graph, "main", "project");
             let pool = cpg.call_graph.resolve_call_site(site);
             assert_eq!(pool.len(), 1, "{pool:?}");
-            assert_eq!(pool[0].confidence, ResolutionConfidence::Exact);
+            // #891: the cross-file bare-name hit is NameOnly, the import-proven one Exact.
+            let confidence = if kind == ResolutionKind::FreeSingle {
+                ResolutionConfidence::NameOnly
+            } else {
+                ResolutionConfidence::Exact
+            };
+            assert_eq!(pool[0].confidence, confidence);
             assert_eq!(pool[0].kind, kind);
             assert_eq!(bindings(&cpg, "main", "items"), expected, "{caller}");
         }

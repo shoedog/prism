@@ -157,13 +157,10 @@ fn d12_registered_bare_and_rest_lose_cfg_incomplete_edges_with_parenthesized_con
     for ext in ["js", "ts", "tsx"] {
         for (formal, refused) in [("x", true), ("...x", true), ("(x)", false)] {
             let formal = if formal == "...x" { "(...x)" } else { formal };
-            // #891: classic scripts with a same-file bridge, so `Array(s)` stays Exact
-            // FreeSingle (the script-global certificate) and the foreign-Exact guard refuses.
-            let source = format!(
-                "function bridge(s) {{\n Array(s);\n}}\nsink({formal} => {{\n use(x);\n bridge(x);\n}});"
-            );
+            let source = format!("import {{bridge}} from './bridge';\nsink({formal} => {{\n use(x);\n bridge(x);\n}});");
             let mut fs = files(&source, ext);
             for (name, source) in [
+                ("bridge", "export function bridge(s) {\n Array(s);\n}"),
                 // Keep this parameter-timing control independent of #443's property refusal.
                 ("callee", "function Array(s) {\n sink(s)\n}"),
             ] {

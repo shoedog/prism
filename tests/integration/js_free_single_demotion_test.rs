@@ -1,10 +1,7 @@
-//! #891 (D2): a cross-file bare-name hit (R5 `free_single`) from a JS-family caller is Exact
-//! only with the script-global certificate: caller and target are classic scripts (no
-//! `import`/`export`, `require`, `module.exports` or `exports.`), the target is a top-level
-//! function declaration and the caller has no binding of the name. Every other such hit is
-//! demoted to NameOnly with the same kind (owner decision 2026-10-13: demote, do not drop).
-//! Rows `891/a..g` are the issue-pass fixtures; same-file, import-proven and non-JS
-//! resolutions are controls.
+//! #891 (D2): every cross-file bare-name hit (R5 `free_single`) from a JS-family caller is
+//! NameOnly with the same kind and target (owner decision 2026-10-13: demote, do not drop):
+//! a name match is no binding proof between JS files, whatever their shapes. Rows `891/a..g`
+//! are the issue-pass fixtures; same-file, import-proven and non-JS resolutions are controls.
 use super::js_wrapped_export_test::graph;
 use prism::call_graph::CallGraph;
 
@@ -94,13 +91,14 @@ fn row_891_c_unexported_and_unimported_helpers_are_name_only() {
 }
 
 #[test]
-fn row_891_d_control_two_classic_scripts_stay_exact() {
+fn row_891_d_two_classic_scripts_are_name_only() {
+    // Two classic scripts may share a global, but the hit is still a name match only.
     let app = "function f() { return helper(); }\n";
     let other = "function helper() { return 1; }\n";
     check(
         &[("app.js", app), ("other.js", other)],
         "app.js",
-        &["L1 helper: Exact free_single other.js:helper@1-1"],
+        &["L1 helper: NameOnly free_single other.js:helper@1-1"],
     );
 }
 
@@ -141,80 +139,45 @@ fn row_891_g_commonjs_caller_and_producer_are_name_only() {
 }
 
 #[test]
-fn each_certificate_condition_is_required() {
-    let script_helper = "function helper() { return 1; }\n";
-    let script_caller = "function f() { return helper(); }\n";
-    let exact = ["L1 helper: Exact free_single other.js:helper@1-1"];
+fn every_js_family_pair_is_name_only_whatever_the_file_shapes() {
+    let helper = "function helper() { return 1; }\n";
+    let caller = "function f() { return helper(); }\n";
     let demoted = ["L1 helper: NameOnly free_single other.js:helper@1-1"];
-    // Positive variants: a TypeScript script pair and a generator declaration.
     check(
-        &[("app.ts", script_caller), ("other.ts", script_helper)],
+        &[("app.ts", caller), ("other.ts", helper)],
         "app.ts",
-        &["L1 helper: Exact free_single other.ts:helper@1-1"],
+        &["L1 helper: NameOnly free_single other.ts:helper@1-1"],
     );
     check(
         &[
-            ("app.js", script_caller),
+            ("app.js", caller),
             ("other.js", "function* helper() { yield 1; }\n"),
         ],
         "app.js",
-        &exact,
+        &demoted,
     );
-    // The target file is not a classic script: `require`, `module.exports`, `exports.`, ESM.
     for other in [
         "function helper() { return 1; }\nconst fs = require('fs');\n",
         "function helper() { return 1; }\nmodule.exports = {};\n",
-        "function helper() { return 1; }\nexports.x = 1;\n",
         "function helper() { return 1; }\nimport './side.js';\n",
-        "function helper() { return 1; }\nexport {};\n",
+        "var helper = function () { return 1; };\n",
+        "const helper = () => 1;\n",
     ] {
         check(
-            &[("app.js", script_caller), ("other.js", other)],
+            &[("app.js", caller), ("other.js", other)],
             "app.js",
             &demoted,
         );
     }
-    // The calling file is not a classic script.
-    for app in [
-        "function f() { return helper(); }\nfunction g() { return require('x'); }\n",
-        "function f() { return helper(); }\nmodule.exports = f;\n",
-        "function f() { return helper(); }\nexports.f = f;\n",
-        "function f() { return helper(); }\nexport {};\n",
-    ] {
-        let out = sites(
-            &graph(&[("app.js", app), ("other.js", script_helper)]),
-            "app.js",
-        );
-        let helper: Vec<_> = out.iter().filter(|s| s.contains(" helper:")).collect();
-        assert_eq!(helper, demoted.iter().collect::<Vec<_>>(), "caller {app:?}");
-    }
-    // `.mjs` is a module and `.cjs` is CommonJS whatever their syntax.
     check(
-        &[("app.mjs", script_caller), ("other.js", script_helper)],
+        &[("app.mjs", caller), ("other.js", helper)],
         "app.mjs",
         &demoted,
     );
-    check(
-        &[("app.js", script_caller), ("other.cjs", script_helper)],
-        "app.js",
-        &["L1 helper: NameOnly free_single other.cjs:helper@1-1"],
-    );
-    // The target is not a top-level function declaration: the candidate stays, at NameOnly.
-    for other in [
-        "var helper = function () { return 1; };\n",
-        "const helper = () => 1;\n",
-        "{ function helper() { return 1; } }\n",
-    ] {
-        check(
-            &[("app.js", script_caller), ("other.js", other)],
-            "app.js",
-            &demoted,
-        );
-    }
 }
 
 #[test]
-fn negative_a_bound_name_never_certifies_and_an_es_module_binding_stays_unresolved() {
+fn negative_a_bound_name_is_never_exact_and_an_es_module_binding_stays_unresolved() {
     let lib = "export function helper() { return 1; }\n";
     // An ES-module caller whose name is a local binding keeps today's drop.
     check(
@@ -239,7 +202,7 @@ fn negative_a_bound_name_never_certifies_and_an_es_module_binding_stays_unresolv
         "app.js",
         &["L2 helper: drop UnknownName"],
     );
-    // A classic-script caller with any binding of the name does not certify.
+    // A caller with any binding of the name never resolves Exact.
     let other = "function helper() { return 1; }\n";
     for app in [
         "function f() { var helper = 2; return helper(); }\n",
