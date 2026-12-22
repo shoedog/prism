@@ -439,3 +439,7 @@ pub(crate) mod tests;
 #[cfg(test)]
 #[path = "import_identity_inputs_tests.rs"]
 mod inputs_tests;
+
+#[cfg(test)]
+#[path = "import_identity_narrow_tests.rs"]
+mod narrow_tests;

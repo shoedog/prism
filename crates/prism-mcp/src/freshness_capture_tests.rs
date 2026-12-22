@@ -513,3 +513,15 @@ fn freshness_symlinked_entries_of_a_go_repository_are_stable_and_a_new_one_is_st
     symlink("real/x", d.path().join("link2")).unwrap();
     assert_probe(&repo, true, "a new directory link");
 }
+
+#[test]
+fn freshness_of_a_python_repository_ignores_a_symlink_added_before_the_probe() {
+    // #1088 review round 2, finding 4: the Go import facts take no part in freshness, so a
+    // repository without Go answers as main does: a symlink added after the load and before
+    // the probe is built touches no source or manifest and is fresh.
+    let d = fixture();
+    source(d.path(), "assets/logo.txt", "logo\n");
+    let repo = load_repo(d.path()).unwrap();
+    symlink("logo.txt", d.path().join("assets/logo-link")).unwrap();
+    assert_probe(&repo, false, "a new symlink beside no Go input");
+}

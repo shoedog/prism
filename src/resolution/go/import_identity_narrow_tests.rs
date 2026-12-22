@@ -1,0 +1,225 @@
+//! Review round 2 of #1088 PR 1b, the controller's narrowing (closed by construction):
+//!
+//! - (b) the class is computed only on a full repository load: a review build (scoped or
+//!   not), a build over a subset of the loaded files and a build without the loader's
+//!   inventory give every site `Unknown(partial_build)`;
+//! - (c) any loss the loader recorded (a symlink, an unreadable entry or file, a file over the
+//!   size limit, not UTF-8 or that failed to parse, whatever its name, manifests included)
+//!   makes every site whose import path lies under the loss's module root
+//!   `Unknown(inventory_incomplete)`;
+//! - (d) `remove_files` and `merge` clear the facts.
+
+use super::tests::{class_of, load_graph, write_files};
+use super::GoImportOutcome;
+use crate::call_graph::CallGraph;
+use std::collections::{BTreeMap, BTreeSet};
+
+const MODULE: &str = "module example.test/u\n\ngo 1.22\n";
+const LIB: &str = "package lib\n\nfunc F() {}\n";
+
+// ---- (b) partial builds. ----
+
+/// Sol's scoped review case: `q.F()` in the only changed file, `lib/lib.go` unchanged.
+fn review_repo(root: &std::path::Path) {
+    write_files(
+        root,
+        &[
+            ("go.mod", MODULE),
+            ("lib/lib.go", LIB),
+            (
+                "app/app.go",
+                "package app\n\nimport q \"example.test/u/lib\"\n\nfunc A() {\n\tq.F()\n}\n",
+            ),
+        ],
+    );
+}
+
+fn review_class(scoped: bool) -> GoImportOutcome {
+    let temp = tempfile::tempdir().unwrap();
+    review_repo(temp.path());
+    let diff = serde_json::json!({"files": [{
+        "file_path": "app/app.go", "modify_type": "Modified", "diff_lines": [6]
+    }]});
+    let mut opts = crate::api::ReviewOptions::new(temp.path());
+    opts.scoped_cpg = scoped;
+    let inputs = crate::api::load_review_inputs(&opts, &diff.to_string()).unwrap();
+    let built = crate::api::build_context(&inputs, &opts).unwrap();
+    class_of(&built.ctx.cpg.call_graph, "app/app.go", "q.F").outcome
+}
+
+#[test]
+fn a_scoped_review_build_is_a_partial_build() {
+    assert_eq!(
+        review_class(true),
+        GoImportOutcome::Unknown("partial_build")
+    );
+}
+
+#[test]
+fn a_full_review_build_is_a_partial_build_too() {
+    // Review loads the diff's files only; its scope inputs carry no loader inventory.
+    assert_eq!(
+        review_class(false),
+        GoImportOutcome::Unknown("partial_build")
+    );
+}
+
+#[test]
+fn a_build_over_a_subset_of_the_loaded_files_is_a_partial_build() {
+    let temp = tempfile::tempdir().unwrap();
+    review_repo(temp.path());
+    let repo = crate::repo_loader::load_repo(temp.path()).unwrap();
+    // The complete load is the control: Exact.
+    let full =
+        CallGraph::build_with_scope_graph_inputs(&repo.files, repo.scope_graph_inputs.as_ref());
+    assert_eq!(
+        class_of(&full, "app/app.go", "q.F").outcome,
+        GoImportOutcome::Exact
+    );
+    // The loader's own inputs with the subset of files it loaded.
+    let subset: BTreeMap<_, _> = repo
+        .files
+        .iter()
+        .filter(|(path, _)| path.as_str() == "app/app.go")
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let cg = CallGraph::build_with_scope_graph_inputs(&subset, repo.scope_graph_inputs.as_ref());
+    assert_eq!(
+        class_of(&cg, "app/app.go", "q.F").outcome,
+        GoImportOutcome::Unknown("partial_build")
+    );
+    // No scope inputs at all.
+    let bare = CallGraph::build(&repo.files);
+    assert_eq!(
+        class_of(&bare, "app/app.go", "q.F").outcome,
+        GoImportOutcome::Unknown("partial_build")
+    );
+}
+
+// ---- (c) a loss of any kind under the module root. ----
+
+/// A module with `lib/` (`F`), a nested module `example.test/n` (not under the root module's
+/// path) and an app importing both.
+fn loss_repo(root: &std::path::Path) {
+    write_files(
+        root,
+        &[
+            ("go.mod", MODULE),
+            ("lib/lib.go", LIB),
+            ("nested/go.mod", "module example.test/n\n"),
+            ("nested/lib/lib.go", LIB),
+            ("real/x/x.go", "package x\n\nfunc X() {}\n"),
+            (
+                "app/app.go",
+                "package app\n\nimport (\n\t\"example.test/u/lib\"\n\tn \"example.test/n/lib\"\n\ta \"example.test/u/alias.go/x\"\n\tm \"example.test/u/missing/pkg\"\n)\n\nfunc A() {\n\tlib.F()\n\tn.F()\n\ta.X()\n\tm.F()\n}\n",
+            ),
+        ],
+    );
+}
+
+fn outcome(cg: &CallGraph, call: &str) -> GoImportOutcome {
+    class_of(cg, "app/app.go", call).outcome
+}
+
+const INCOMPLETE: GoImportOutcome = GoImportOutcome::Unknown("inventory_incomplete");
+
+#[test]
+fn without_a_loss_the_sites_have_definitive_classes() {
+    let temp = tempfile::tempdir().unwrap();
+    loss_repo(temp.path());
+    let cg = load_graph(temp.path());
+    assert_eq!(outcome(&cg, "lib.F"), GoImportOutcome::Exact);
+    assert_eq!(outcome(&cg, "n.F"), GoImportOutcome::Exact);
+    assert_ne!(outcome(&cg, "a.X"), INCOMPLETE);
+    assert_ne!(outcome(&cg, "m.F"), INCOMPLETE);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_named_like_a_go_file_hides_a_directory_under_its_module_root() {
+    let temp = tempfile::tempdir().unwrap();
+    loss_repo(temp.path());
+    std::os::unix::fs::symlink(temp.path().join("real"), temp.path().join("alias.go")).unwrap();
+    let cg = load_graph(temp.path());
+    for call in ["a.X", "lib.F", "m.F"] {
+        assert_eq!(outcome(&cg, call), INCOMPLETE, "{call}");
+    }
+    // The nested module's path is not under the root module's: its class stands.
+    assert_eq!(outcome(&cg, "n.F"), GoImportOutcome::Exact);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_skipped_go_work_leaves_its_module_root_incomplete() {
+    let temp = tempfile::tempdir().unwrap();
+    loss_repo(temp.path());
+    write_files(temp.path(), &[("other.work", "go 1.22\n\nuse .\n")]);
+    std::os::unix::fs::symlink("other.work", temp.path().join("go.work")).unwrap();
+    let cg = load_graph(temp.path());
+    assert_eq!(outcome(&cg, "lib.F"), INCOMPLETE);
+    assert_eq!(outcome(&cg, "m.F"), INCOMPLETE);
+    assert_eq!(outcome(&cg, "n.F"), GoImportOutcome::Exact);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_loss_inside_a_nested_module_leaves_only_that_module_incomplete() {
+    let temp = tempfile::tempdir().unwrap();
+    loss_repo(temp.path());
+    // Not a Go file, not UTF-8: a loss of the nested module whatever its name.
+    std::fs::write(temp.path().join("nested/logo.bin"), b"\xff\xfe\x00").unwrap();
+    let cg = load_graph(temp.path());
+    assert_eq!(outcome(&cg, "n.F"), INCOMPLETE);
+    assert_eq!(outcome(&cg, "lib.F"), GoImportOutcome::Exact);
+}
+
+/// The root directory listing failed for one entry: the loader records `.`.
+#[test]
+fn a_root_entry_read_failure_leaves_the_root_module_incomplete() {
+    use crate::repo_loader::{SkipReason, SkippedFile};
+    let temp = tempfile::tempdir().unwrap();
+    loss_repo(temp.path());
+    let repo = crate::repo_loader::load_repo(temp.path()).unwrap();
+    let mut inputs = repo.scope_graph_inputs.clone().unwrap();
+    let skipped = [SkippedFile {
+        path: ".".into(),
+        reason: SkipReason::Unreadable,
+    }];
+    inputs
+        .skipped_go_files
+        .extend(crate::repo_loader::go_skipped_records_for_tests(&skipped));
+    let cg = CallGraph::build_with_scope_graph_inputs(&repo.files, Some(&inputs));
+    for call in ["lib.F", "a.X", "m.F"] {
+        assert_eq!(outcome(&cg, call), INCOMPLETE, "{call}");
+    }
+    assert_eq!(outcome(&cg, "n.F"), GoImportOutcome::Exact);
+}
+
+// ---- (d) direct graph mutation. ----
+
+#[test]
+fn remove_files_and_merge_clear_the_import_facts() {
+    let temp = tempfile::tempdir().unwrap();
+    review_repo(temp.path());
+    let mut removed = load_graph(temp.path());
+    assert_eq!(
+        class_of(&removed, "app/app.go", "q.F").outcome,
+        GoImportOutcome::Exact
+    );
+    removed.remove_files(&BTreeSet::from(["lib/lib.go".to_string()]));
+    assert!(removed
+        .calls
+        .values()
+        .flatten()
+        .all(|site| removed.go_import_class(site).is_none()));
+
+    let mut merged = load_graph(temp.path());
+    let other = tempfile::tempdir().unwrap();
+    write_files(other.path(), &[("go.mod", MODULE), ("lib/lib.go", LIB)]);
+    merged.merge(load_graph(other.path()));
+    assert!(merged
+        .calls
+        .values()
+        .flatten()
+        .all(|site| merged.go_import_class(site).is_none()));
+}
