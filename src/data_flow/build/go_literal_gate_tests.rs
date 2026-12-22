@@ -302,3 +302,39 @@ fn truth_matrix_labels_agree_on_cold_full_and_partial_builds() {
         "partial hit"
     );
 }
+
+/// Review round 1 of #1099, F3: with the Go selector-operand descent of the capture collector off
+/// (base capture behaviour), L2 alone refuses an edge whose read lies inside the writing literal:
+/// `x := 0; return func() int { x++; return <read> }()`. The producer runs on this thread.
+#[test]
+fn l2_alone_refuses_a_read_inside_the_writing_literal() {
+    let types = "type S struct{ F int }\ntype N struct{ In S }\ntype L []S\n\nfunc (L) M() int { return 0 }\nfunc g(int) S { return S{} }\n";
+    for read in [
+        "a[x].F",
+        "g(x).F",
+        "(a[x]).F",
+        "l[x:].M()",
+        "b[x].In.F",
+        "a[(x)].F",
+    ] {
+        let source = format!(
+            "package pkg\n\n{types}\nfunc f(a [2]S, b [2]N, l L) int {{\n\tx := 0\n\treturn func() int {{\n\t\tx++\n\t\treturn {read}\n\t}}()\n}}\n"
+        );
+        let line = |marker: &str| source.lines().position(|l| l.contains(marker)).unwrap() + 1;
+        let (from, to) = (line("x := 0"), line(&format!("return {read}")));
+        let parsed = ParsedFile::parse("pkg/a.go", &source, Language::Go).unwrap();
+        let file = "pkg/a.go".to_owned();
+        let parts =
+            crate::cpg::without_go_operands(|| Producer::file_refs(&file, &parsed)).into_parts();
+        let alone = parts
+            .labels
+            .iter()
+            .find(|((f, t), _)| f.path.to_string() == "x" && f.line == from && t.line == to)
+            .map(|(_, label)| *label);
+        assert_eq!(
+            alone,
+            Some(FlowConfidence::NameOnly(FlowDoubt::CfgIncomplete)),
+            "{read}"
+        );
+    }
+}

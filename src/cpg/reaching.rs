@@ -40,6 +40,8 @@ mod go_aggregate;
 mod go_header_writes;
 mod go_literal_writes;
 #[cfg(test)]
+pub(crate) use capture::without_go_operands;
+#[cfg(test)]
 pub(crate) use go_literal_writes::without as without_go_literal_writes;
 use go_literal_writes::GoLiteralWrites;
 mod go_literal_mode;

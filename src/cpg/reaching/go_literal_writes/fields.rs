@@ -20,8 +20,12 @@ struct Field {
     ty: Option<String>,
 }
 
-/// Struct types declared in one file, by name. `None`: declared more than once, as an alias, with
-/// type parameters or as something other than a struct type.
+/// Struct types declared in one file, by name. `None`: declared more than once anywhere in the file,
+/// in any scope (a local type of a function, literal or block, a type parameter), as an alias, with
+/// type parameters or as something other than a struct type. A name declared exactly once, at the
+/// top level of this file, is the package's type for every use in this file: Go forbids a second
+/// package-block declaration of it in another file of the package, and another file's local types
+/// are not visible here, so no other file needs to be read.
 #[derive(Debug, Default)]
 pub(super) struct StructTable {
     types: BTreeMap<String, Option<Vec<Field>>>,
@@ -34,6 +38,12 @@ impl StructTable {
         while let Some(node) = stack.pop() {
             match node.kind() {
                 "type_spec" | "type_alias" => table.declare(parsed, node),
+                "type_parameter_declaration" => {
+                    let mut cursor = node.walk();
+                    for name in node.children_by_field_name("name", &mut cursor) {
+                        table.poison(parsed.node_text(&name));
+                    }
+                }
                 _ => {}
             }
             let mut cursor = node.walk();
@@ -47,6 +57,15 @@ impl StructTable {
             return;
         };
         let name = parsed.node_text(&name).to_owned();
+        let top_level = spec
+            .parent()
+            .filter(|d| d.kind() == "type_declaration")
+            .and_then(|d| d.parent())
+            .is_some_and(|f| f.kind() == "source_file");
+        if !top_level {
+            self.poison(&name);
+            return;
+        }
         let fields = (spec.kind() == "type_spec"
             && spec.child_by_field_name("type_parameters").is_none())
         .then(|| spec.child_by_field_name("type"))
@@ -59,6 +78,11 @@ impl StructTable {
                 self.types.insert(name, fields);
             }
         }
+    }
+
+    /// `name` is declared somewhere the table does not read: it proves nothing.
+    fn poison(&mut self, name: &str) {
+        self.types.insert(name.to_owned(), None);
     }
 
     fn field(&self, ty: &str, name: &str) -> Option<&Field> {
@@ -181,13 +205,13 @@ pub(super) fn root_type(
                 .then(|| {
                     let ty = match node.child_by_field_name("type") {
                         Some(ty) => plain_type(parsed, ty),
-                        None => value_type(parsed, node, name),
+                        None => value_type(parsed, facts, node, name),
                     };
                     Some((node.end_byte(), ty?))
                 })
                 .flatten(),
             "short_var_declaration" if left_names(parsed, node, name) => {
-                value_type(parsed, node, name).map(|ty| (node.end_byte(), ty))
+                value_type(parsed, facts, node, name).map(|ty| (node.end_byte(), ty))
             }
             _ => None,
         };
@@ -226,8 +250,15 @@ fn left_names(parsed: &ParsedFile, node: Node<'_>, name: &str) -> bool {
 }
 
 /// The type of the initializer of `name` in a `var` spec or `:=` statement, when it is
-/// `T{..}`, `&T{..}` or `new(T)`.
-fn value_type(parsed: &ParsedFile, node: Node<'_>, name: &str) -> Option<String> {
+/// `T{..}`, `&T{..}` or `new(T)`. `new(T)` counts only when `new` is the builtin: the file declares
+/// nothing named `new` and `T` is no local of the owner (a type then, so a package function `new` of
+/// another file could not take it as an argument).
+fn value_type(
+    parsed: &ParsedFile,
+    facts: &BindingFacts,
+    node: Node<'_>,
+    name: &str,
+) -> Option<String> {
     let names: Vec<Node<'_>> = match node.kind() {
         "var_spec" => {
             let mut cursor = node.walk();
@@ -274,11 +305,42 @@ fn value_type(parsed: &ParsedFile, node: Node<'_>, name: &str) -> Option<String>
             }
             let arguments = value.child_by_field_name("arguments")?;
             let ty = first_named(arguments)?;
-            matches!(ty.kind(), "type_identifier" | "identifier")
-                .then(|| parsed.node_text(&ty).to_owned())
+            if !matches!(ty.kind(), "type_identifier" | "identifier")
+                || file_declares_new(parsed)
+                || matches!(
+                    facts.binding_at(parsed.node_text(&ty), ty.start_byte()),
+                    BindingId::Declaration(_)
+                )
+            {
+                return None;
+            }
+            Some(parsed.node_text(&ty).to_owned())
         }
         _ => None,
     }
+}
+
+/// The file spells `new` other than as the callee of a call: a declaration of it (function,
+/// variable, parameter, type), or a use as a value, which the builtin cannot have.
+fn file_declares_new(parsed: &ParsedFile) -> bool {
+    let mut stack = vec![parsed.tree.root_node()];
+    while let Some(node) = stack.pop() {
+        if matches!(node.kind(), "identifier" | "type_identifier")
+            && parsed.node_text(&node) == "new"
+        {
+            let callee = node.parent().is_some_and(|p| {
+                p.kind() == "call_expression"
+                    && p.child_by_field_name("function")
+                        .is_some_and(|f| f.id() == node.id())
+            });
+            if !callee {
+                return true;
+            }
+        }
+        let mut cursor = node.walk();
+        stack.extend(node.named_children(&mut cursor));
+    }
+    false
 }
 
 /// The function or literal whose parameter list holds `parameter`.

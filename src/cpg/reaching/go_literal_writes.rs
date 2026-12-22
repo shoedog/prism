@@ -8,7 +8,7 @@
 //!   it is `cfg_incomplete` (`literal_source`).
 //! - L2: an `exact` edge from a def of direct code stays `exact` only when no literal write of the
 //!   inventory can run between the def and the read, by a syntactic no-interference certificate
-//!   (`refine_outer`).
+//!   (`refine_outer`); a read inside the writing literal never gets one.
 //! - R: an `exact` recall-lane edge becomes `cfg_incomplete` when a literal that does not hold the
 //!   read writes the contribution (`refine_recall`).
 //!
@@ -138,6 +138,8 @@ enum Why {
     O2,
     O3,
     Fallback,
+    /// The read lies inside the writing literal.
+    Inside,
 }
 
 impl<'a> GoLiteralWrites<'a> {
@@ -446,8 +448,10 @@ impl<'a> GoLiteralWrites<'a> {
             .find(|b| matches!(b, BindingId::Declaration(_)));
         let name = &edge.to.path.base;
         let on_use_line = self.occurrences(facts, name, edge.to.line);
-        // (i) overlap with the use or the def path; (iii) an occurrence of the name on the use line
-        // lies outside the write's innermost literal.
+        // (i) overlap with the use or the def path; (iii) the name occurs on the use line.
+        if on_use_line.is_empty() {
+            return label;
+        }
         let spelled: Vec<&Entry> = self
             .entries
             .iter()
@@ -455,7 +459,6 @@ impl<'a> GoLiteralWrites<'a> {
                 self.overlap(facts, &w.path, &edge.to.path, root)
                     || self.overlap(facts, &w.path, &edge.from.path, root)
             })
-            .filter(|w| on_use_line.iter().any(|o| !contains(w.inner, o.byte)))
             .collect();
         if spelled.is_empty() {
             return label;
@@ -472,7 +475,14 @@ impl<'a> GoLiteralWrites<'a> {
             })
             .collect();
         for w in writes {
-            if let Err(why) = self.certify(edge, candidates, defs, facts, w, &on_use_line) {
+            // A use-line occurrence inside the write's innermost literal: the literal can run its
+            // write before that read, and no certificate orders the two.
+            let verdict = if on_use_line.iter().any(|o| contains(w.inner, o.byte)) {
+                Err(Why::Inside)
+            } else {
+                self.certify(edge, candidates, defs, facts, w, &on_use_line)
+            };
+            if let Err(why) = verdict {
                 if self.trace {
                     let direct = |p: &AccessPath| super::def_buckets::affects(&w.path, p);
                     let overlap = if direct(&edge.to.path) || direct(&edge.from.path) {
@@ -738,6 +748,9 @@ pub(crate) fn without<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
 
+#[cfg(test)]
+#[path = "go_literal_writes_fold1_tests.rs"]
+mod fold1_tests;
 #[cfg(test)]
 #[path = "go_literal_writes_more_tests.rs"]
 mod more_tests;
