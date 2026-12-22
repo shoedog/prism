@@ -166,13 +166,8 @@ fn sites(cg: &CallGraph) -> Value {
                 c.shadowed += 1;
                 bump(&mut c.not_entered, format!("shadowed:{kind}"));
                 // The census population: a local that also spells one of the file's
-                // import names (the legacy map's key).
-                let q = site.qualifier.as_deref().unwrap_or_default();
-                if cg
-                    .imports
-                    .get(&site.caller.file)
-                    .is_some_and(|map| map.contains_key(q))
-                {
+                // import names.
+                if cg.go_site_spells_import_name(site) {
                     c.shadowed_import_name += 1;
                 }
                 if legacy.resolved.iter().any(|r| {
@@ -278,6 +273,8 @@ fn count_entered(
                 _ => {}
             }
         }
-        GoImportOutcome::Shadowed(_) | GoImportOutcome::NotImport(_) => {}
+        GoImportOutcome::Shadowed(_)
+        | GoImportOutcome::NotImport(_)
+        | GoImportOutcome::Unknown(_) => {}
     }
 }

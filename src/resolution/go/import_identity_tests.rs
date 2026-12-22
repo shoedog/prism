@@ -128,7 +128,7 @@ fn check_root(label: &str, rows: &[Row], failures: &mut Vec<String>) {
             continue;
         };
         // Pool and shadowed reasons are prose in the table; the outcome decides them.
-        let reason_checked = matches!(row.outcome.as_str(), "nameonly" | "drop");
+        let reason_checked = matches!(row.outcome.as_str(), "nameonly" | "drop" | "unknown");
         if outcome != &row.outcome
             || (reason_checked && reason != &row.reason)
             || targets != &row.targets
@@ -228,7 +228,7 @@ fn the_trace_block_counts_m1c_plain_and_is_absent_by_default() {
 use super::{GoImportClass, GoImportDrop, GoImportOutcome};
 use crate::call_graph::go::import_index::GoMemberKind;
 
-fn write_files(root: &Path, files: &[(&str, &str)]) {
+pub(crate) fn write_files(root: &Path, files: &[(&str, &str)]) {
     for (rel, text) in files {
         let full = root.join(rel);
         std::fs::create_dir_all(full.parent().unwrap()).unwrap();
@@ -237,7 +237,7 @@ fn write_files(root: &Path, files: &[(&str, &str)]) {
 }
 
 /// The class of the one `q.F()` site spelled `call` in `file`.
-fn class_of(cg: &CallGraph, file: &str, call: &str) -> GoImportClass {
+pub(crate) fn class_of(cg: &CallGraph, file: &str, call: &str) -> GoImportClass {
     let mut found: Vec<GoImportClass> = cg
         .calls
         .values()
@@ -261,7 +261,7 @@ fn class_of(cg: &CallGraph, file: &str, call: &str) -> GoImportClass {
     found.remove(0)
 }
 
-fn write_oversize_go_file(root: &Path, rel: &str) {
+pub(crate) fn write_oversize_go_file(root: &Path, rel: &str) {
     let mut text = String::from("package big\n\n");
     let line = format!("// {}\n", "x".repeat(100));
     while text.len() < 2 * 1024 * 1024 + 65_536 {

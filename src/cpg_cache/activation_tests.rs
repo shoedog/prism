@@ -120,3 +120,26 @@ fn old_and_future_prefixes_emit_the_existing_diagnostic_exactly_once() {
         assert!(String::from_utf8(out.stdout).unwrap().contains("1 passed"));
     }
 }
+
+#[test]
+fn a_cache_at_the_base_layout_version_never_reaches_the_payload_decoder() {
+    // #1088 PR 1b adds `CallGraph::go_import_facts` inside the positional bincode layout, so a
+    // file written by main before it (v207) holds another layout: the version prefix must
+    // reject it before the payload decoder runs.
+    const BASE_LAYOUT: u32 = 207;
+    assert!(super::super::CACHE_VERSION > BASE_LAYOUT);
+    let (graph, hashes) = fixture();
+    let mut bytes = owned_encoding(&graph, &hashes);
+    bytes[..4].copy_from_slice(&BASE_LAYOUT.to_le_bytes());
+    for mapped in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        if mapped {
+            File::create(dir.path().join(LOCK_NAME)).unwrap();
+        }
+        let path = dir.path().join(CACHE_FILE_NAME);
+        fs::write(&path, &bytes).unwrap();
+        PAYLOAD_DECODES.with(|c| c.set(0));
+        assert!(read_cache_file(&path).is_none());
+        assert_eq!(PAYLOAD_DECODES.with(|c| c.get()), 0);
+    }
+}

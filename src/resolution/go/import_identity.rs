@@ -50,6 +50,11 @@ pub(crate) enum GoImportOutcome {
     Pool,
     NameOnly,
     Drop(GoImportDrop),
+    /// The inventory the class reads is incomplete where it matters (a `go.mod` or a
+    /// directory the loader could not read, a skipped `.go` file in a lookup directory, a
+    /// file a subset build did not load): no definitive class, today's outcome stands.
+    #[allow(dead_code)] // RED stub: produced by the fix
+    Unknown(&'static str),
 }
 
 /// The class of a site, with what the trace counts.
@@ -91,12 +96,15 @@ impl GoImportClass {
             GoImportOutcome::Pool => "pool",
             GoImportOutcome::NameOnly => "nameonly",
             GoImportOutcome::Drop(_) => "drop",
+            GoImportOutcome::Unknown(_) => "unknown",
         }
     }
 
-    /// NameOnly: the reasons joined by `+`; a drop: `DropReason[:detail]`; else empty.
+    /// NameOnly: the reasons joined by `+`; a drop: `DropReason[:detail]`; Unknown: its
+    /// reason; else empty.
     pub(crate) fn reason_label(&self) -> String {
         match self.outcome {
+            GoImportOutcome::Unknown(reason) => reason.into(),
             GoImportOutcome::NameOnly => self.reasons.join("+"),
             GoImportOutcome::Drop(drop) => match drop {
                 GoImportDrop::PseudoC => "ImportExternal:pseudo_c".into(),
@@ -319,6 +327,21 @@ impl CallGraph {
     }
 }
 
+impl CallGraph {
+    /// Whether the qualifier of `site` spells an import name of its file: the census
+    /// population of `shadowed_import_name`.
+    pub(crate) fn go_site_spells_import_name(&self, site: &CallSite) -> bool {
+        let q = site.qualifier.as_deref().unwrap_or_default();
+        self.imports
+            .get(&site.caller.file)
+            .is_some_and(|map| map.contains_key(q))
+    }
+}
+
 #[cfg(test)]
 #[path = "import_identity_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "import_identity_inputs_tests.rs"]
+mod inputs_tests;

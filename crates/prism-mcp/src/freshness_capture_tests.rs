@@ -462,3 +462,37 @@ fn freshness_go_inventory_sees_skipped_go_files() {
     fs::remove_file(&big).unwrap();
     assert_probe(&with, true, "removed oversize .go file");
 }
+
+#[test]
+fn freshness_a_skipped_go_file_rewritten_before_the_probe_is_stale() {
+    // #1088 review round 1: a `.go` file skipped for its bytes (here not UTF-8) and rewritten in
+    // place as valid Go keeps its path on both sides of the source listing; its current content
+    // identity in the `go-inventory:skipped` entry marks the session stale.
+    let d = tempfile::tempdir().unwrap();
+    source(d.path(), "go.mod", "module example.test/f\n");
+    source(d.path(), "lib/lib.go", "package lib\n\nfunc G() {}\n");
+    fs::write(d.path().join("lib/f.go"), b"package lib\n\n// \xff\xfe\n").unwrap();
+    let repo = load_repo(d.path()).unwrap();
+    assert!(repo
+        .skipped
+        .iter()
+        .any(|s| s.path == "lib/f.go" && s.reason == SkipReason::NotUtf8));
+    assert_probe(&repo, false, "an unchanged skipped file");
+    fs::write(d.path().join("lib/f.go"), "package lib\n\nfunc F() {}\n").unwrap();
+    assert_probe(&repo, true, "the skipped file became readable Go");
+}
+
+#[test]
+fn freshness_a_skipped_go_file_changed_after_the_probe_is_stale() {
+    // An oversize `.go` file shrunk in place after the probe was built: its path is stamped.
+    let d = tempfile::tempdir().unwrap();
+    source(d.path(), "go.mod", "module example.test/f\n");
+    source(d.path(), "lib/lib.go", "package lib\n\nfunc G() {}\n");
+    let big = d.path().join("lib/zz_big.go");
+    fs::write(&big, vec![b' '; 2 * 1024 * 1024 + 1]).unwrap();
+    let repo = load_repo(d.path()).unwrap();
+    let probe = FreshnessProbe::from_loaded_repo(&repo);
+    assert!(!probe.check().stale, "nothing changed yet");
+    fs::write(&big, "package lib\n\nfunc F() {}\n").unwrap();
+    assert!(probe.check().stale, "the oversize file now loads");
+}
