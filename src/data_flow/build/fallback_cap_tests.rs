@@ -7,8 +7,9 @@ use crate::data_flow::{compact::CompactDfg, DataFlowGraph};
 use crate::languages::Language;
 use std::collections::BTreeMap;
 
-// #1085: a one-node Python owner is RD-available unless the certificate refuses it; `global`
-// keeps `capped` RD-unavailable and so cap-eligible.
+// #1085: a one-node Python owner is RD-available when the certificate admits it; `global` keeps
+// `capped` RD-unavailable, as these rows' availability counters assume (an admitted owner stays
+// cap-eligible: `fallback_cap_keeps_mains_drop_for_an_admitted_python_one_node_owner`).
 const SOURCE: &str =
     "def capped(x, y, z): global q; return x + y + z\n\ndef other(a):\n    b = a\n    return b\n";
 
@@ -268,7 +269,7 @@ fn fallback_cap_projection_and_synthetic_replay_keep_every_location() {
         (
             "a.py",
             Language::Python,
-            // #1085: `global` keeps this one-node Python owner RD-unavailable.
+            // #1085: `global` keeps this one-node Python owner RD-unavailable (certificate refusal).
             "def projected(obj): global q; return obj.a + obj.b\n",
         ),
         // #599: a one-node owner with distinct names and no hazard now runs reaching
@@ -370,7 +371,7 @@ fn fallback_cap_available_owner_registers_assertion_use() {
 
 #[test]
 fn fallback_cap_unavailable_replay_registers_assertion_use_once() {
-    // #1085: `global` keeps this one-node Python owner RD-unavailable.
+    // #1085: `global` keeps this one-node Python owner RD-unavailable (certificate refusal).
     let source = "def f(x):\n    global q; assert x\n";
     let parsed = ParsedFile::parse("a.py", source, Language::Python).unwrap();
     let old = Producer::file_refs_with_cap(&parsed.path, &parsed, None);

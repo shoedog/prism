@@ -84,7 +84,7 @@ pub(crate) fn pattern_one_node_refusal(
     census.cap_defs(&mut completed, limits().0);
     let count = completed.len();
     census.one_node_admits(&mut completed, |bases| {
-        crate::cfg::py_single::one_node_cfg_is_complete(parsed, owner, 1, bases)
+        crate::cfg::js_single::single_node_cfg_is_complete(parsed, 1, bases)
     }) && completed.len() != count
 }
 
@@ -122,10 +122,12 @@ pub(crate) fn unavailable_before_edges(
         });
     }
     // Join classification changes labels only; it never removes selected edges.
+    // The one-node admission here is main's (`js_single`): the producer's fallback cap asks this
+    // preflight, and a one-node Python owner the solver admits (`py_single`, #1085) stays
+    // cap-eligible, so admission never adds an edge above the cap (#1105 fold 1).
     if avail.no_edges(|lines| cfg.has_owner_edges(lines))
-        && !crate::cfg::py_single::one_node_cfg_is_complete(
+        && !crate::cfg::js_single::single_node_cfg_is_complete(
             parsed,
-            owner,
             avail.lines.len(),
             &defs
                 .iter()
