@@ -150,7 +150,10 @@ fn only_the_six_reasons_of_go_files_count() {
         skip("a/b.go", SkipReason::TooLarge { bytes: 10 }),
         skip("a/e.go", SkipReason::NotUtf8),
     ];
-    assert_eq!(identity(&skipped), identity(&other));
+    assert_eq!(
+        identity(Path::new("/nonexistent"), &skipped),
+        identity(Path::new("/nonexistent"), &other)
+    );
 }
 
 #[test]
@@ -185,7 +188,10 @@ fn every_skip_reason_of_a_go_file_has_its_own_name_and_the_ignored_ones_have_non
         skip("a/broken.go", SkipReason::NotUtf8),
         skip("a/path.go", SkipReason::UnrepresentablePath),
     ];
-    assert_ne!(identity(&skipped), identity(&changed));
+    assert_ne!(
+        identity(Path::new("/nonexistent"), &skipped),
+        identity(Path::new("/nonexistent"), &changed)
+    );
 }
 
 #[test]
@@ -216,10 +222,75 @@ fn the_freshness_walk_records_symlinked_go_files_and_enters_only_the_loaders_dir
     std::os::unix::fs::symlink(root.join("a.go"), root.join("vendor/link_v.go")).unwrap();
 
     let current = current_go_inventory_identity(root, &[]);
-    let expected = digest(&BTreeMap::from([
-        ("link.go".to_string(), "symlink".to_string()),
-        ("sub/link_b.go".to_string(), "symlink".to_string()),
-    ]));
+    let expected = digest(
+        root,
+        &BTreeMap::from([
+            ("link.go".to_string(), "symlink".to_string()),
+            ("sub/link_b.go".to_string(), "symlink".to_string()),
+        ]),
+    );
     assert_eq!(current, expected);
     assert!(current.contains_key(KEY));
+}
+
+#[test]
+fn an_unread_go_mod_and_an_unreadable_directory_are_records_and_other_files_are_not() {
+    let skip = |path: &str, reason| SkippedFile {
+        path: path.into(),
+        reason,
+    };
+    let skipped = vec![
+        skip("go.mod", SkipReason::Unreadable),
+        skip("n/go.mod", SkipReason::Symlink),
+        skip("m/go.mod", SkipReason::Unsupported),
+        skip("locked/", SkipReason::Unreadable),
+        skip("hidden/", SkipReason::Hidden),
+        skip("notes.txt", SkipReason::Unreadable),
+        skip("a/big.go", SkipReason::TooLarge { bytes: 9 }),
+        skip("a/link.go", SkipReason::Symlink),
+        skip("a/bad.go", SkipReason::NotUtf8),
+    ];
+    assert_eq!(
+        records(&skipped).into_iter().collect::<Vec<_>>(),
+        vec![
+            ("a/bad.go".to_string(), "not_utf8".to_string()),
+            ("a/big.go".to_string(), "too_large".to_string()),
+            ("a/link.go".to_string(), "symlink".to_string()),
+            ("go.mod".to_string(), "unreadable".to_string()),
+            ("locked/".to_string(), "unreadable".to_string()),
+            ("n/go.mod".to_string(), "symlink".to_string()),
+        ]
+    );
+    // The probe stamps the `.go` records whose file can change in place, never a link.
+    assert_eq!(
+        go_inventory_stamped_paths(&skipped),
+        vec!["a/bad.go".to_string(), "a/big.go".to_string()]
+    );
+}
+
+#[test]
+fn a_byte_dependent_skip_carries_its_current_content_into_the_identity() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    std::fs::create_dir_all(root.join("a")).unwrap();
+    std::fs::write(root.join("a/bad.go"), b"package a\n// \xff\n").unwrap();
+    let skipped = vec![SkippedFile {
+        path: "a/bad.go".into(),
+        reason: SkipReason::NotUtf8,
+    }];
+    let loaded = identity(root, &skipped);
+    assert!(loaded.contains_key(KEY));
+    assert_eq!(current_go_inventory_identity(root, &skipped), loaded);
+    // Still not UTF-8 but other bytes, then valid Go, then gone: each changes the entry.
+    std::fs::write(root.join("a/bad.go"), b"package a\n// \xfe\n").unwrap();
+    let other = current_go_inventory_identity(root, &skipped);
+    assert_ne!(other, loaded);
+    std::fs::write(root.join("a/bad.go"), "package a\n").unwrap();
+    let valid = current_go_inventory_identity(root, &skipped);
+    assert_ne!(valid, loaded);
+    assert_ne!(valid, other);
+    std::fs::remove_file(root.join("a/bad.go")).unwrap();
+    let gone = current_go_inventory_identity(root, &skipped);
+    assert_ne!(gone, valid);
+    assert_ne!(gone, loaded);
 }

@@ -77,8 +77,10 @@ pub(super) fn validate(repo: &LoadedRepo, tracked: &mut BTreeMap<String, PathSta
         }
     }
     // Go inventory identity (#1088): the aggregate `go-inventory:` entry over skipped `.go`
-    // files. A file over the size limit or a symlink is invisible to the source listing
-    // below, so adding or removing one is found only by recomputing the entry from disk.
+    // files (and unread `go.mod` files and directories). A file over the size limit or a
+    // symlink is invisible to the source listing below, so adding or removing one is found
+    // only by recomputing the entry from disk; a file skipped for its bytes keeps its path in
+    // the listing, so the entry carries its current content identity.
     {
         let current = current_go_inventory_identity(&repo.root, &repo.skipped);
         let loaded: BTreeMap<&String, &String> = repo
