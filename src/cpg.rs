@@ -158,6 +158,8 @@ mod trace_frames;
 #[cfg(test)]
 mod trace_frames_cov_tests;
 #[cfg(test)]
+mod trace_frames_fallback_tests;
+#[cfg(test)]
 mod trace_frames_o1_tests;
 #[cfg(test)]
 mod trace_frames_rows_tests;
@@ -170,6 +172,7 @@ mod trace_proofs;
 mod trace_proofs_tests;
 #[cfg(test)]
 mod trace_proofs_walk_tests;
+mod trace_vetoes;
 mod trace_walk;
 mod types;
 pub(crate) mod var_index;
@@ -253,6 +256,10 @@ mod recall_telemetry;
 pub(crate) use reaching::loop_plan_tests;
 #[cfg(test)]
 pub(crate) use reaching::with_recall_cap;
+#[cfg(test)]
+pub(crate) use reaching::without_go_literal_writes;
+#[cfg(test)]
+pub(crate) use reaching::without_go_operands;
 pub(crate) use reaching::{
     census_def_cap_overflow, pattern_one_node_refusal, placed_lines,
     reaching_definitions_with_exact, record_go_recall_skip, unavailable_before_edges, DefId,

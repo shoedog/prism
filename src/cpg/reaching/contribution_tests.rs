@@ -68,6 +68,7 @@ fn run_raw(flagged: bool, no_route: bool, unmapped: bool, duplicate: bool) -> Op
         &predecessors,
         &reachable,
         &bindings,
+        None,
     )
 }
 
@@ -200,6 +201,7 @@ fn run_graph(
         &predecessors,
         &reachable,
         &bindings,
+        None,
     )
 }
 

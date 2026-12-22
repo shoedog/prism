@@ -285,7 +285,7 @@ fn raw<'a>(parsed: &'a ParsedFile, query: &Query, range: Range<usize>) -> Vec<No
     let mut out = Vec::new();
     while let Some(m) = matches.next() {
         for c in m.captures {
-            if c.index == ident {
+            if c.index == ident && !parsed.is_python_non_read_name(c.node) {
                 out.push(c.node);
             }
         }

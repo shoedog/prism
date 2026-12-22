@@ -65,8 +65,8 @@ fn partial_hit_fallback_unions_persisted_and_new_function_identities() {
         (
             "a.py".to_string(),
             concat!(
-                "def u(value):\n    del value\n\n",
-                "def v(value):\n    del value\n\n",
+                "def u(value):\n    g(value); h()\n\n",
+                "def v(value):\n    g(value); h()\n\n",
                 "def f():\n    value = source()\n    sink(value)\n",
             )
             .to_string(),
@@ -140,7 +140,7 @@ fn repeated_partial_hits_do_not_accumulate_retained_missing_label_stats() {
     let sources = BTreeMap::from([
         (
             "a.py".to_string(),
-            "def retained(value):\n    del value\n".to_string(),
+            "def retained(value):\n    g(value); h()\n".to_string(),
         ),
         (
             "b.py".to_string(),

@@ -2,6 +2,20 @@
 use super::*;
 use std::cell::Cell;
 
+/// The kill-line search over statement nodes only (the shape the production search had before
+/// `py_bind` added bind nodes to it).
+fn lowest_reachable_kill(
+    def_index: usize,
+    def_node: Option<usize>,
+    use_node: usize,
+    kill: &[BitSet],
+    paths: &mut Reachability<'_>,
+    line_index: &BTreeMap<Line, usize>,
+) -> Option<Line> {
+    let nodes = line_index.iter().map(|(line, node)| (*line, *node));
+    reach_memo::lowest_kill(def_index, def_node, use_node, kill, paths, nodes)
+}
+
 thread_local! {
     static LEGACY: Cell<bool> = const { Cell::new(false) };
     static WALKS: Cell<usize> = const { Cell::new(0) };
@@ -153,8 +167,15 @@ fn random_graph_and_classification_equivalence() {
                 for candidates in [&[][..], &[0][..], &[1, 2][..], &[0, 1, 2, 3][..]] {
                     assert_eq!(
                         classify_by_reaching_sets(
-                            candidates, to, &mapped, &in_sets, &kill, &mut paths, &mut defs,
-                            &lines, None
+                            candidates,
+                            to,
+                            &mapped,
+                            &in_sets,
+                            &kill,
+                            &mut paths,
+                            &mut defs,
+                            (&lines, &[]),
+                            None
                         ),
                         legacy_classify::classify_by_reaching_sets(
                             candidates, to, &mapped, &in_sets, &kill, &graph, &lines
@@ -259,4 +280,74 @@ fn synthetic_source_every_edge_matches_reference() {
                 );
             }
         });
+}
+
+/// Go A1 L1 (#1089) on the frozen reference classifier: an edge from a literal def is never decided
+/// by the reaching sets there either, and the two classifiers agree on every label of the program.
+/// The first program resolves its name lexically; the second names a package-level variable, whose
+/// lookup is uncertain (the branch that otherwise hands the edge to the flat reaching sets).
+#[test]
+fn go_literal_source_is_cfg_incomplete_on_the_reference_classifier_too() {
+    let bound = "package p\n\nfunc use(...interface{}) {}\n\nfunc f() {\n\tx := 1\n\tg := func() {\n\t\tx = 2\n\t}\n\tx = 3\n\tg()\n\tuse(x)\n}\n";
+    let flat = "package p\n\nvar pkgX int\n\nfunc use(...interface{}) {}\nfunc run(f func()) {}\n\nfunc f() {\n\tpkgX = 1\n\trun(func() {\n\t\tpkgX = 2\n\t})\n\tuse(pkgX)\n}\n";
+    for (source, name, from, to) in [(bound, "x", 8, 12), (flat, "pkgX", 11, 13)] {
+        let labels = |legacy: bool, a1: bool| {
+            let build = || {
+                let parsed = ParsedFile::parse("lit.go", source, Language::Go).unwrap();
+                let files = BTreeMap::from([("lit.go".to_owned(), parsed)]);
+                let _mode = legacy.then(LegacyMode::begin);
+                let dfg = crate::data_flow::DataFlowGraph::build_on_current_pool(&files);
+                if legacy {
+                    assert!(LEGACY_CALLS.with(Cell::get) > 0, "reference exercised");
+                }
+                let cg = crate::call_graph::CallGraph::build(&files);
+                let graph = crate::cpg::CodePropertyGraph::assemble_graph(cg, dfg, &files, None);
+                graph
+                    .dfg
+                    .edges()
+                    .iter()
+                    .map(|e| {
+                        (
+                            e.from.path.to_string(),
+                            e.from.line,
+                            e.to.line,
+                            graph.dfg.label(e.from, e.to),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(1)
+                .build()
+                .unwrap()
+                .install(|| {
+                    if a1 {
+                        build()
+                    } else {
+                        without_go_literal_writes(build)
+                    }
+                })
+        };
+        let (reference, current) = (labels(true, true), labels(false, true));
+        assert_eq!(reference, current, "both classifiers, A1 on: {name}");
+        // The literal's def reaches the read: cfg_incomplete with A1, a reaching-set verdict without.
+        let pick = |all: &[(String, usize, usize, Option<FlowConfidence>)]| {
+            all.iter()
+                .find(|(p, f, t, _)| p == name && *f == from && *t == to)
+                .map(|e| e.3)
+                .unwrap_or_else(|| panic!("no edge {name}@{from} -> {to}"))
+        };
+        let moved = Some(FlowConfidence::NameOnly(FlowDoubt::CfgIncomplete));
+        assert_eq!(pick(&reference), moved, "{name}");
+        assert_ne!(
+            pick(&labels(true, false)),
+            moved,
+            "{name}: A1 off, reference"
+        );
+        assert_ne!(
+            pick(&labels(false, false)),
+            moved,
+            "{name}: A1 off, current"
+        );
+    }
 }

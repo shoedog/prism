@@ -24,12 +24,16 @@
 //! prunes, taken again after a descent and a return) is not projected: it is `dropped`, with the
 //! nodes reachable only through it, and `taint-walk-frames dropped=<n>` counts those nodes of
 //! the root on stderr. Such a root publishes nothing of this walk (`finish` returns `true`,
-//! stderr adds ` fallback=node-keyed`) and the caller walks it node-keyed, so the arm never
-//! reaches less than main; a root with nothing dropped keeps its framed output. A second line,
+//! stderr adds ` fallback=node-keyed`) and the caller walks it node-keyed, keeping the return
+//! vetoes every arrival of this walk agreed on (`trace_vetoes`): a certified return into a call
+//! no arrival entered is a `return_not_entered_site` cut there too, while a return some arrival
+//! matched or could not decide stays. So the arm never reaches less than main except through a
+//! unanimous veto; a root with nothing dropped keeps its framed output. A second line,
 //! `taint-walk-frames-descents framed=<n> unframed=<m> frame_lost=<k>`, counts the distinct
 //! descents the walk took with and without a frame, and `frame_lost`: the dropped nodes of a root
 //! that fell back (above) while the frame rule had cut a return in its walk, so a root that falls
-//! back for a frame reason (an equal-cost diamond: no reached node may be lost) is told apart
+//! back for a frame reason (an equal-cost diamond: no reached node may be lost, except a
+//! receiver of a unanimous return veto) is told apart
 //! from one whose claim was dropped for another reason (0 there); per root, framed state only.
 
 use std::cmp::Reverse;
@@ -40,6 +44,7 @@ use petgraph::graph::NodeIndex;
 
 use super::trace_cuts::TraceCut;
 use super::trace_cuts::{byte_span, BoundaryEdge, CrossingLedger, CrossingSite, SiteEvidence};
+use super::trace_vetoes::ReturnVetoes;
 use super::trace_walk::{Hop, ReturnStep, WalkRun, WalkState};
 use super::walk_proofs::{prove_return_flow, Verdict};
 use super::{
@@ -237,7 +242,8 @@ pub(super) struct Projection {
 /// again after a descent and a return). Revisions of one node that tie on crossings and witness
 /// length (two stacks arriving at equal cost) are claimed by position alone: there is no
 /// tie-break by what leads further, because the loser's exclusive successors are then `dropped`
-/// and the root falls back to the node-keyed walk, so no reached node is ever lost.
+/// and the root falls back to the node-keyed walk, so no reached node is lost except the receiver
+/// of a return every arrival refused (`trace_vetoes`).
 pub(super) fn project(root: NodeIndex, visits: &[Visit]) -> Projection {
     type Rank<'a> = Reverse<(usize, usize, &'a (String, usize, usize), usize)>;
     fn rank(visits: &[Visit], i: usize) -> Rank<'_> {
@@ -323,6 +329,8 @@ pub(super) struct FramedRun {
     events: Vec<Attempt>,
     /// The descents the walk took, each hop once: whether it pushed a frame.
     descents: BTreeMap<(NodeIndex, NodeIndex), bool>,
+    /// Every arrival's answer at the frame rule, handed to the replay if the root falls back.
+    vetoes: ReturnVetoes,
 }
 
 impl WalkRun for FramedRun {
@@ -335,7 +343,9 @@ impl WalkRun for FramedRun {
         hop: (NodeIndex, NodeIndex),
     ) -> Option<ReturnStep> {
         let ret = frame_for_return(cpg, view, hop);
-        Some(return_step(&mut self.stacks, key.1, ret.as_ref()))
+        let step = return_step(&mut self.stacks, key.1, ret.as_ref());
+        self.vetoes.record(hop, step);
+        Some(step)
     }
 }
 
@@ -454,6 +464,7 @@ impl WalkState for FramedState {
         trace: &mut Trace,
         root: NodeIndex,
         ledger: Option<CrossingLedger<'_>>,
+        vetoes: &mut ReturnVetoes,
     ) -> bool {
         let projection = project(root, &run.visits);
         let fallback = projection.dropped > 0;
@@ -486,7 +497,10 @@ impl WalkState for FramedState {
             );
         }
         if fallback {
-            // Nothing of this walk is published: the caller walks the root node-keyed.
+            // Nothing of this walk is published: the caller walks the root node-keyed, keeping
+            // the return vetoes every arrival of this walk agreed on.
+            *vetoes = std::mem::take(&mut run.vetoes);
+            vetoes.fell_back(run.visits.iter().map(|visit| visit.node).collect());
             return true;
         }
         let frontier = trace.frontier_by_root.entry(root).or_default();

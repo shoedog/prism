@@ -294,6 +294,9 @@ impl ParsedFile {
         line: usize,
         out: &mut Vec<(AccessPath, usize)>,
     ) {
+        if self.is_python_bare_annotation(node) {
+            return;
+        }
         if self.language.is_assignment_node(node.kind()) {
             if let Some(lhs) = self.language.assignment_target(node) {
                 if lhs.kind() == "pattern_list" || lhs.kind() == "expression_list" {
@@ -321,6 +324,9 @@ impl ParsedFile {
     }
 
     pub(super) fn extract_assignment_lvalue_spans(&self, node: &Node<'_>, out: &mut Vec<PathSpan>) {
+        if self.is_python_bare_annotation(node) {
+            return;
+        }
         if self.language.is_assignment_node(node.kind()) {
             if let Some(lhs) = self.language.assignment_target(node) {
                 self.extract_lvalue_spans_from_node(lhs, out);
@@ -336,6 +342,13 @@ impl ParsedFile {
                 self.extract_lvalue_spans_from_node(name_node, out);
             }
         }
+    }
+
+    /// A Python annotation without a value (`x: int`) binds nothing (#1085, W6).
+    fn is_python_bare_annotation(&self, node: &Node<'_>) -> bool {
+        self.language == Language::Python
+            && node.kind() == "assignment"
+            && node.child_by_field_name("right").is_none()
     }
 
     /// Handle gap patterns not covered by the Assignments query (for_in, as_pattern).

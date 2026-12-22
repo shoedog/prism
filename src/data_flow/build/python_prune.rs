@@ -13,85 +13,77 @@ pub(super) const NESTED_SCOPES: [&str; 5] = [
     "class_definition",
 ];
 
-/// Builtins that read a function's locals by name at run time (a string passed to `eval`/`exec`,
-/// the mapping `locals()`/`vars()`/`globals()` returns, `str.format(**locals())`). Prism sees no
-/// read for them, so U could take a line that reads a name this way as write-only.
-const HIDDEN_READERS: [&str; 6] = ["eval", "exec", "locals", "vars", "globals", "execfile"];
-
-/// Names through which the builtins namespace (and so every reader) is reachable:
-/// `builtins.eval(..)`, `from builtins import eval as ev`, `__builtins__["eval"]`,
-/// `__import__("builtins").eval`, `len.__self__.eval(..)`.
-const NAMESPACE_NAMES: [&str; 5] = [
-    "builtins",
-    "__builtin__",
-    "__builtins__",
-    "__import__",
-    "__self__",
-];
-
-/// Whether `node` is the member of an attribute (`model.eval`) or a keyword argument's name
-/// (`f(eval=True)`): neither is the builtin.
-fn is_member_or_keyword(node: Node<'_>) -> bool {
-    node.parent().is_some_and(|p| {
-        (p.kind() == "attribute"
-            && p.child_by_field_name("attribute")
-                .is_some_and(|a| a.id() == node.id()))
-            || (p.kind() == "keyword_argument"
-                && p.child_by_field_name("name")
-                    .is_some_and(|a| a.id() == node.id()))
-    })
-}
-
-/// File-level hazard: a reader can reach any owner of the file under another name. True when
-/// the file anywhere mentions a namespace name (any position, a member included, or as a
-/// string's whole content), a string spelling a reader (`getattr(ns, "eval")`), or a reader as a
-/// bare name in any position, a direct call included (`ev = eval`, `(eval)`, `ev = _ = eval`,
-/// `ev = eval("ev" + "al")`), or any non-ASCII identifier (NFKC normalization can spell a
-/// reader): every alias spelled in the file's source needs one of these.
-/// Out of model (#805): a reader carried in from another module, the builtins module obtained at
-/// run time without naming it (`inspect.getmodule(len)`, `sys.modules[computed]`), names or code
-/// built from or held inside strings (`"buil" + "tins"`, `"\x65val"`, `exec("ev = eval")`,
-/// `pydoc.locate("builtins.eval")`), and Python 2 semantics beyond `__builtin__`/`execfile` (the
-/// `exec` statement, `input()`).
-fn file_hidden_hazard(parsed: &ParsedFile) -> bool {
-    let mut stack = vec![parsed.tree.root_node()];
-    while let Some(node) = stack.pop() {
-        match node.kind() {
-            "identifier" => {
-                let text = parsed.node_text(&node);
-                // Python NFKC-normalizes identifiers (a fullwidth spelling is `eval`), so a
-                // non-ASCII identifier is compared with nothing and makes the file hazardous.
-                if !text.is_ascii() || NAMESPACE_NAMES.contains(&text) {
-                    return true;
-                }
-                if HIDDEN_READERS.contains(&text) && !is_member_or_keyword(node) {
-                    return true;
-                }
-            }
-            "string_content" => {
-                let text = parsed.node_text(&node);
-                if HIDDEN_READERS.contains(&text) || NAMESPACE_NAMES.contains(&text) {
-                    return true;
-                }
-            }
-            _ => {}
-        }
-        let mut cursor = node.walk();
-        stack.extend(node.named_children(&mut cursor));
-    }
-    false
-}
-
 /// Whether U and D must stay off for the owner: its file has a hidden-reader hazard
-/// (`file_hidden_hazard`, built once per file). U and D are off for every owner of such a file
+/// (`ParsedFile::python_file_hidden_hazard`, built once per file). U and D are off for every owner of such a file
 /// (#805: precise handling would let them back on).
 pub(super) fn has_hidden_reader(parsed: &ParsedFile, _owner: Node<'_>) -> bool {
-    parsed.python_hidden_hazard(file_hidden_hazard)
+    parsed.python_file_hidden_hazard()
 }
 
 /// Single-entry region: control enters a `block` only at its first statement.
 pub(super) fn is_region(kind: &str) -> bool {
     kind == "block"
+}
+
+/// Rule D's loop-body window (#1085): the target of the `for` (or `async for`) statement whose
+/// BODY is `region`, when it binds `name`. Python assigns the target before every run of the
+/// body, so the target is a dominating write of every read in the body: only the header's own
+/// def and defs inside the body reach such a read. The `else:` clause is not the body.
+pub(super) fn for_body_target<'a>(
+    region: Node<'a>,
+    parsed: &ParsedFile,
+    name: &str,
+) -> Option<Node<'a>> {
+    let header = region.parent().filter(|p| p.kind() == "for_statement")?;
+    if header.child_by_field_name("body")?.id() != region.id() {
+        return None;
+    }
+    let target = header.child_by_field_name("left")?;
+    binds(parsed, target, name).then_some(target)
+}
+
+/// The comprehension whose own scope holds `occurrence` and binds `name` in a `for` clause
+/// (#1085): a comprehension is its own scope, so no def outside it reaches such a read. The first
+/// clause's iterable is evaluated in the enclosing scope and is skipped. `nested` tells whether a
+/// node is one of the owner's nested scopes (so the walk never leaves the owner).
+pub(super) fn binding_comprehension<'a>(
+    parsed: &ParsedFile,
+    occurrence: Node<'a>,
+    name: &str,
+    nested: impl Fn(Node<'_>) -> bool,
+) -> Option<Node<'a>> {
+    let mut node = occurrence.parent();
+    while let Some(scope) = node {
+        if NESTED_SCOPES[..4].contains(&scope.kind()) && nested(scope) {
+            let mut cursor = scope.walk();
+            let clauses: Vec<_> = scope
+                .named_children(&mut cursor)
+                .filter(|c| c.kind() == "for_in_clause")
+                .collect();
+            let in_first_iterable = clauses
+                .first()
+                .and_then(|c| c.child_by_field_name("right"))
+                .is_some_and(|r| {
+                    r.start_byte() <= occurrence.start_byte()
+                        && occurrence.end_byte() <= r.end_byte()
+                });
+            let bound = clauses
+                .iter()
+                .filter_map(|c| c.child_by_field_name("left"))
+                .any(|left| binds(parsed, left, name));
+            if bound && !in_first_iterable {
+                return Some(scope);
+            }
+        }
+        node = scope.parent();
+    }
+    None
+}
+
+fn binds(parsed: &ParsedFile, target: Node<'_>, name: &str) -> bool {
+    crate::ast::python::header_defs::python_target_identifiers(target)
+        .iter()
+        .any(|ident| parsed.node_text(ident) == name)
 }
 
 /// Names declared `global`/`nonlocal` anywhere in the owner (nested defs included):

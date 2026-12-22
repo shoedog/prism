@@ -60,6 +60,28 @@ fn reachable(graph: &Graph, root: usize) -> BitSet {
     seen
 }
 
+/// The lowest line among `nodes` whose node kills `def_index` on a route from its def to
+/// `use_node` (a statement node, or a Python `for` bind node at its header line, `py_bind`).
+pub(super) fn lowest_kill(
+    def_index: usize,
+    def_node: Option<usize>,
+    use_node: usize,
+    kill: &[BitSet],
+    paths: &mut Reachability<'_>,
+    nodes: impl IntoIterator<Item = (super::Line, usize)>,
+) -> Option<super::Line> {
+    let def_node = def_node?;
+    nodes
+        .into_iter()
+        .filter(|(_, node)| {
+            kill[*node].contains(def_index)
+                && paths.path_exists(def_node, *node)
+                && paths.reaches_target(*node, use_node)
+        })
+        .map(|(line, _)| line)
+        .min()
+}
+
 /// One row per definition, not per use. Binding-aware and flat kills have
 /// separate instances; their immutable inputs cannot alias a cache key.
 pub(super) struct DefinitionReachability<'a> {

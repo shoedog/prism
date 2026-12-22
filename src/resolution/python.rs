@@ -1,7 +1,23 @@
 //! Python resolution facts.
 
+pub(crate) mod bare_import;
 pub(crate) mod local_names;
 
+#[cfg(test)]
+#[path = "python/bare_import_census_tests.rs"]
+mod bare_import_census_tests;
+#[cfg(test)]
+#[path = "python/bare_import_r2_tests.rs"]
+mod bare_import_r2_tests;
+#[cfg(test)]
+#[path = "python/bare_import_r3_tests.rs"]
+mod bare_import_r3_tests;
+#[cfg(test)]
+#[path = "python/bare_import_review_tests.rs"]
+mod bare_import_review_tests;
+#[cfg(test)]
+#[path = "python/bare_import_tests.rs"]
+mod bare_import_tests;
 #[cfg(test)]
 #[path = "python/local_names_tests.rs"]
 mod local_names_tests;

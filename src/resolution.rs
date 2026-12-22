@@ -3260,7 +3260,7 @@ impl CallGraph {
                         return ResolutionOutcome::dropped(DropReason::LocalBindingUnproven);
                     }
                 }
-                match nonstatic.len() {
+                match self.python_bare_pool_len(site, name, &nonstatic) {
                     0 => ResolutionOutcome::dropped(DropReason::UnknownName),
                     1 => self.bare_name_exact(nonstatic, ResolutionKind::FreeSingle, site),
                     _ => ResolutionOutcome::hit(demoted(nonstatic, ResolutionKind::FreeMulti)),

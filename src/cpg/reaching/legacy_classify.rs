@@ -21,6 +21,7 @@ pub(super) fn classify_edge(
     census: &census_defs::CensusFacts,
     binding_facts: &crate::cpg::binding_facts::BindingFacts,
     function_start: Line,
+    go_lits: Option<&go_literal_writes::GoLiteralWrites<'_>>,
 ) -> FlowConfidence {
     if capture::is_capture(edge, capture_facts) {
         return FlowConfidence::NameOnly(FlowDoubt::CfgIncomplete);
@@ -91,7 +92,12 @@ pub(super) fn classify_edge(
                 })
             })
         });
+    // Go A1 L1 (#1089): an edge from a literal def is never decided by the reaching sets.
+    let literal_source = go_lits.is_some_and(|g| g.literal_source(edge, candidates));
     if lookup_uncertain || construct_uncertain {
+        if literal_source {
+            return FlowConfidence::NameOnly(FlowDoubt::CfgIncomplete);
+        }
         return classify_by_reaching_sets(
             candidates,
             use_node,
@@ -117,7 +123,7 @@ pub(super) fn classify_edge(
             kill_line: u32::try_from(kill_line).unwrap_or(u32::MAX),
         });
     }
-    if same_binding.is_empty() {
+    if same_binding.is_empty() || literal_source {
         return FlowConfidence::NameOnly(FlowDoubt::CfgIncomplete);
     }
 

@@ -104,20 +104,22 @@ fn bucketed_recorded_affects_matches_the_all_pairs_scan() {
                     defs.len(),
                     Some(&writers),
                 );
-                let actual = buckets.kill_sets(&defs, &gen, &facts);
+                let actual = buckets.kill_sets(&defs, &gen, &facts, None);
                 let expected = def_buckets::legacy_kill_sets_with(
                     &defs,
                     &gen,
                     &facts,
                     defs.len(),
                     Some(&writers),
+                    None,
+                    None,
                 );
                 assert_eq!(actual, expected, "alias {alias}, together {together}");
             }
             let every = vec![true; defs.len()];
             let buckets =
                 def_buckets::DefinitionBuckets::with_kill_only(&defs, defs.len(), Some(&every));
-            let actual = buckets.kill_sets(&defs, &gen, &facts);
+            let actual = buckets.kill_sets(&defs, &gen, &facts, None);
             let equal_only = def_buckets::legacy_kill_sets(&defs, &gen, &facts);
             wider_than_equal |= actual.1 != equal_only.1;
             assert!(

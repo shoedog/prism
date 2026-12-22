@@ -135,7 +135,7 @@ fn same_family_cross_file_controls() {
         ),
         (
             "caller.py",
-            "def run():\n    len()\n",
+            "from lib import len\ndef run():\n    len()\n",
             "lib.py",
             "def len():\n    pass\n",
         ),
@@ -159,12 +159,20 @@ fn same_family_cross_file_controls() {
 
 #[test]
 fn mixed_pool_keeps_python_target_name_only() {
+    // The import binds the spelling (#1087); the import-member rung cannot place a re-export.
     let cg = graph(&[
-        ("caller.py", "def run():\n    len()\n"),
-        ("lib.py", "def len():\n    pass\n"),
+        ("caller.py", "from pkg import len\ndef run():\n    len()\n"),
+        ("pkg/__init__.py", "from .lib import len\n"),
+        ("pkg/lib.py", "def len():\n    pass\n"),
         ("lib.rs", "fn len() {}"),
     ]);
-    assert_name_only(&cg, "caller.py", "len", "lib.py", ResolutionKind::FreeMulti);
+    assert_name_only(
+        &cg,
+        "caller.py",
+        "len",
+        "pkg/lib.py",
+        ResolutionKind::FreeMulti,
+    );
 }
 
 #[test]
@@ -313,8 +321,12 @@ fn python_imported_alias_does_not_promote_unrelated_definition() {
 #[test]
 fn larger_mixed_pool_keeps_one_name_only_target() {
     let cg = graph(&[
-        ("caller.py", "def run():\n    check()\n"),
-        ("lib.py", "def check():\n    pass\n"),
+        (
+            "caller.py",
+            "from pkg import check\ndef run():\n    check()\n",
+        ),
+        ("pkg/__init__.py", "from .lib import check\n"),
+        ("pkg/lib.py", "def check():\n    pass\n"),
         ("lib.rs", "fn check() {}"),
         ("lib.js", "function check() {}"),
         ("lib.go", "package p\nfunc check() {}"),
@@ -323,7 +335,7 @@ fn larger_mixed_pool_keeps_one_name_only_target() {
         &cg,
         "caller.py",
         "check",
-        "lib.py",
+        "pkg/lib.py",
         ResolutionKind::FreeMulti,
     );
 }
@@ -423,7 +435,10 @@ fn c_field_mixed_pool_does_not_create_a_target() {
 #[test]
 fn raw_singleton_same_family_stays_exact() {
     let cg = graph(&[
-        ("caller.py", "def run():\n    check()\n"),
+        (
+            "caller.py",
+            "from lib import check\ndef run():\n    check()\n",
+        ),
         ("lib.py", "def check():\n    pass\n"),
     ]);
     assert_exact(&cg, "caller.py", "check", "lib.py");

@@ -29,6 +29,7 @@ fn legacy(p: &ParsedFile, node: Node<'_>, lines: &BTreeSet<usize>, query: bool) 
         }
         p.collect_assignment_span_gaps(node, lines, &mut out);
         p.collect_go_header_def_spans(node, lines, &mut out);
+        p.collect_python_header_def_spans(node, lines, &mut out);
         p.js_ts_param_default_alias_spans(&node, lines, &mut out);
     } else {
         writes(p, node, lines, &mut out);
