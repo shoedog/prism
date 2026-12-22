@@ -154,12 +154,15 @@ impl FileFeeds {
         }
     }
 
-    /// Graph-free counts per `<scope>.<site kind>` (brief 7.4): what DESIGN section 3 measured. A
-    /// read is a group token with `Feeds` that is not a bare callee name.
+    /// Graph-free counts per `<scope>.<site kind>` (brief 7.4): what DESIGN section 3 measured. Each
+    /// physical token of the site's values counts once, by its effective verdicts over every valued
+    /// target (`verdict`, so an ERROR site or token is Unknown): a read when some target has a
+    /// `Feeds` for it that is not a bare callee name (`mixed_unknown_reads` also counts the reads
+    /// another target is Unknown for), else a callee read, a deferred, Unknown or test-only read.
     pub(crate) fn occurrence_counts(&self, parsed: &ParsedFile) -> OccurrenceCounts {
         let root = parsed.tree.root_node();
         let mut out: OccurrenceCounts = BTreeMap::new();
-        for site in &self.sites {
+        for (si, site) in self.sites.iter().enumerate() {
             let scope = scope_of(root, site.node_span.clone());
             let row = out.entry(format!("{scope}.{}", site.kind)).or_default();
             *row.entry("sites").or_default() += 1;
@@ -172,27 +175,53 @@ impl FileFeeds {
                 .iter()
                 .map(|t| parsed.line_for_byte(t.span.start))
                 .collect();
-            let mut seen = BTreeSet::new();
+            let tokens: BTreeSet<(usize, usize)> = site
+                .groups
+                .iter()
+                .flatten()
+                .map(|r| (r.span.start, r.span.end))
+                .collect();
             let (mut on, mut off) = (0u64, 0u64);
-            for read in site.groups.iter().flatten() {
-                if !seen.insert((read.span.start, read.span.end)) {
-                    continue;
-                }
-                let key = match read.verdict {
-                    FeedVerdict::Feeds(_) if read.callee_name => "callee_reads",
-                    FeedVerdict::Feeds(_) => {
-                        if target_lines.contains(&parsed.line_for_byte(read.span.start)) {
-                            on += 1;
-                        } else {
-                            off += 1;
-                        }
-                        "reads"
+            for (start, end) in tokens {
+                let token = start..end;
+                let (mut read, mut callee, mut deferred, mut unknown, mut test) =
+                    (false, false, false, false, false);
+                for (ti, t) in site.targets.iter().enumerate() {
+                    if t.group.is_none() {
+                        continue;
                     }
-                    FeedVerdict::NotFeeds(NotFeedsReason::ControlTest) => "control_test_reads",
-                    FeedVerdict::NotFeeds(NotFeedsReason::ClosureValue) => "deferred_reads",
-                    FeedVerdict::Unknown(UNKNOWN_CALLBACK) => "deferred_reads",
-                    FeedVerdict::Unknown(_) => "unknown_reads",
-                    FeedVerdict::NotFeeds(_) => continue,
+                    let verdict = self.verdict(si as u32, ti as u32, &token);
+                    let is_callee = site.occurrence(ti, &token).is_some_and(|r| r.callee_name);
+                    match verdict {
+                        FeedVerdict::Feeds(_) if is_callee => callee = true,
+                        FeedVerdict::Feeds(_) => read = true,
+                        FeedVerdict::NotFeeds(NotFeedsReason::ControlTest) => test = true,
+                        FeedVerdict::NotFeeds(NotFeedsReason::ClosureValue)
+                        | FeedVerdict::Unknown(UNKNOWN_CALLBACK) => deferred = true,
+                        FeedVerdict::Unknown(_) => unknown = true,
+                        FeedVerdict::NotFeeds(_) => {}
+                    }
+                }
+                let key = if read {
+                    if target_lines.contains(&parsed.line_for_byte(start)) {
+                        on += 1;
+                    } else {
+                        off += 1;
+                    }
+                    if unknown || deferred {
+                        *row.entry("mixed_unknown_reads").or_default() += 1;
+                    }
+                    "reads"
+                } else if callee {
+                    "callee_reads"
+                } else if deferred {
+                    "deferred_reads"
+                } else if unknown {
+                    "unknown_reads"
+                } else if test {
+                    "control_test_reads"
+                } else {
+                    continue;
                 };
                 *row.entry(key).or_default() += 1;
             }
