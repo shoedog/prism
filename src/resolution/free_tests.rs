@@ -292,10 +292,13 @@ fn python_imported_alias_does_not_promote_unrelated_definition() {
         ("fixtures/other.py", "def aliased():\n    pass\n"),
         ("ui/other.js", "function aliased() {}"),
     ]);
-    // #1087: the import names no repository file, so the same-spelled definitions are no target.
-    let result = outcome(&cg, "caller.py", "aliased");
-    assert!(result.resolved.is_empty(), "{result:?}");
-    assert_eq!(result.drop, Some(DropReason::ImportExternal));
+    assert_name_only(
+        &cg,
+        "caller.py",
+        "aliased",
+        "fixtures/other.py",
+        ResolutionKind::FreeMulti,
+    );
 }
 
 #[test]

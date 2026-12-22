@@ -336,10 +336,7 @@ fn sol6_a_scoped_build_keeps_main_and_agrees_with_the_full_build() {
         let f = keeps_main(graph, &files, "app.py", "f() +").unwrap();
         assert!(f.iter().all(|edge| edge.0 == "pkg/impl.py"), "{f:?}");
         let _ = keeps_main(graph, &files, "app.py", "g() +");
-        assert_eq!(
-            outcome(graph, &files, "app.py", "date()"),
-            Err(Some(DropReason::ImportExternal))
-        );
+        assert!(keeps_main(graph, &files, "app.py", "date()").is_ok());
     }
 }
 
@@ -408,10 +405,7 @@ fn sol6_a_review_over_the_diffs_files_judges_modules_against_the_repository_list
             ResolutionKind::FreeSingle
         )
     );
-    assert_eq!(
-        outcome(&graph, &inputs.files, "app.py", "date()"),
-        Err(Some(DropReason::ImportExternal))
-    );
+    assert!(keeps_main(&graph, &inputs.files, "app.py", "date()").is_ok());
 }
 
 #[test]

@@ -1,8 +1,7 @@
 //! A Python bare-name call loses its cross-file candidates only when its file never binds the
-//! spelling, or binds it only by `from M import` of a module that names no repository file
-//! (#1087). Every other site keeps the ladder's outcome: `keeps_main` compares each such row
-//! with the same graph resolved with the #1087 hook off. Rows b1..b7 follow the py-calls
-//! fixture matrix.
+//! spelling (#1087). Every other site keeps the ladder's outcome: `keeps_main` compares each
+//! such row with the same graph resolved with the #1087 hook off. Rows b1..b7 follow the
+//! py-calls fixture matrix.
 
 use crate::ast::ParsedFile;
 use crate::call_graph::CallGraph;
@@ -305,71 +304,41 @@ fn a_builtin_len_never_binds_a_repository_def_len() {
     );
 }
 
-// --- Condition (ii): every binding is a `from` import of a module no repository file names. ---
+// --- A `from` import binds the spelling wherever its module lives: main's outcome stands. ---
 
 #[test]
-fn b2_a_module_level_import_from_outside_the_repository_drops() {
+fn b2_a_module_level_import_from_outside_the_repository_keeps_main() {
     let files = matrix();
     let graph = CallGraph::build(&files);
-    drops(
-        &graph,
-        &files,
-        "app/bare.py",
-        "unquote(p)",
-        DropReason::ImportExternal,
-    );
+    assert!(keeps_main(&graph, &files, "app/bare.py", "unquote(p)").is_ok());
 }
 
 #[test]
-fn a_datetime_date_import_never_binds_a_repository_def_date() {
+fn a_datetime_date_import_keeps_main() {
     let files = matrix();
     let graph = CallGraph::build(&files);
-    drops(
-        &graph,
-        &files,
-        "app/when.py",
-        "date()",
-        DropReason::ImportExternal,
-    );
+    assert!(keeps_main(&graph, &files, "app/when.py", "date()").is_ok());
 }
 
 #[test]
-fn b5_a_function_local_aliased_external_import_drops() {
+fn b5_a_function_local_aliased_external_import_keeps_main() {
     let files = matrix();
     let graph = CallGraph::build(&files);
-    drops(
-        &graph,
-        &files,
-        "app/bare.py",
-        "group(x)",
-        DropReason::ImportExternal,
-    );
+    assert!(keeps_main(&graph, &files, "app/bare.py", "group(x)").is_ok());
 }
 
 #[test]
-fn a_function_local_external_import_drops() {
+fn a_function_local_external_import_keeps_main() {
     let files = matrix();
     let graph = CallGraph::build(&files);
-    drops(
-        &graph,
-        &files,
-        "app/bare.py",
-        "getcwd()",
-        DropReason::ImportExternal,
-    );
+    assert!(keeps_main(&graph, &files, "app/bare.py", "getcwd()").is_ok());
 }
 
 #[test]
-fn a_relative_import_of_a_module_no_file_names_drops() {
+fn a_relative_import_of_a_module_no_file_names_keeps_main() {
     let files = matrix();
     let graph = CallGraph::build(&files);
-    drops(
-        &graph,
-        &files,
-        "app/native.py",
-        "fast()",
-        DropReason::ImportExternal,
-    );
+    assert!(keeps_main(&graph, &files, "app/native.py", "fast()").is_ok());
 }
 
 // --- Controls: sites that keep main's outcome. ---
@@ -594,7 +563,7 @@ fn a_non_ascii_identifier_or_a_parse_error_keeps_main() {
     assert!(keeps_main(&graph, &files, "app/broken.py", "fast()").is_ok());
 }
 
-// --- Edge cases of the module match. ---
+// --- Imports in other scopes and module spellings. ---
 
 const SCOPES: &str = "\
 from os.path import join
@@ -692,16 +661,10 @@ fn a_dotted_module_matching_a_nested_package_keeps_main() {
 }
 
 #[test]
-fn a_dotted_module_matches_only_at_a_path_segment_boundary() {
+fn a_dotted_module_matching_no_path_segment_keeps_main() {
     let files = negatives();
     let graph = CallGraph::build(&files);
-    drops(
-        &graph,
-        &files,
-        "app/scopes.py",
-        "segfn(x)",
-        DropReason::ImportExternal,
-    );
+    assert!(keeps_main(&graph, &files, "app/scopes.py", "segfn(x)").is_ok());
 }
 
 #[test]
