@@ -5,7 +5,7 @@ use super::KindClass::{
 };
 use super::{
     children_by, FeedRole, FeedVerdict, KindClass, NotFeedsReason, Pair, SiteShape, Slot, Step,
-    Table, TargetShape, ValueShape, UNKNOWN_PROJECTION,
+    Table, TargetShape, ValueShape, UNKNOWN_CALLED_IN_PLACE, UNKNOWN_PROJECTION,
 };
 use tree_sitter::Node;
 
@@ -180,6 +180,7 @@ fn shape<'t>(node: Node<'t>, pairs: Vec<Pair<'t>>) -> Option<SiteShape<'t>> {
         node,
         pairs,
         unknown: None,
+        remote: Vec::new(),
     })
 }
 
@@ -322,7 +323,17 @@ fn spec<'t>(node: Node<'t>, source: &[u8], is_const: bool) -> Option<SiteShape<'
             },
         }],
     };
-    shape(node, pairs)
+    let mut out = shape(node, pairs)?;
+    if is_const && value.is_none() {
+        // Go spec: the nearest preceding non-empty expression list of the block is repeated, so
+        // its reads may feed these names.
+        out.remote = std::iter::successors(node.prev_named_sibling(), |n| n.prev_named_sibling())
+            .filter(|n| n.kind() == "const_spec")
+            .find_map(|n| n.child_by_field_name("value"))
+            .map(|v| vec![(v, UNKNOWN_PROJECTION)])
+            .unwrap_or_default();
+    }
+    Some(out)
 }
 
 /// Positions of a map literal's keyed elements: keys (`key = true`) or values.
@@ -425,13 +436,35 @@ fn formals<'t>(node: Node<'t>, source: &[u8]) -> Option<SiteShape<'t>> {
         .filter(|n| !is_blank(*n, source))
         .map(TargetShape::name)
         .collect();
-    shape(
+    let mut out = shape(
         node,
         vec![Pair {
             targets,
             value: ValueShape::None,
         }],
-    )
+    )?;
+    let is_parameters = owner.child_by_field_name("parameters").map(|n| n.id()) == Some(list.id());
+    if owner.kind() == "func_literal" && is_parameters {
+        // A literal called where it stands: its arguments may feed its formals.
+        if let Some(args) = called_in_place(owner) {
+            out.remote = vec![(args, UNKNOWN_CALLED_IN_PLACE)];
+        }
+    }
+    Some(out)
+}
+
+/// The argument list of the call whose callee is `literal` itself (through parentheses).
+fn called_in_place(literal: Node<'_>) -> Option<Node<'_>> {
+    let mut callee = literal;
+    let mut parent = literal.parent()?;
+    while parent.kind() == "parenthesized_expression" {
+        callee = parent;
+        parent = parent.parent()?;
+    }
+    (parent.kind() == "call_expression"
+        && parent.child_by_field_name("function").map(|f| f.id()) == Some(callee.id()))
+    .then(|| parent.child_by_field_name("arguments"))
+    .flatten()
 }
 
 fn site<'t>(node: Node<'t>, source: &[u8]) -> Option<SiteShape<'t>> {

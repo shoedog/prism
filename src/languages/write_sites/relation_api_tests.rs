@@ -18,6 +18,7 @@ fn site(unknown: Option<&'static str>) -> WriteSite {
         targets: Vec::new(),
         groups: Vec::new(),
         unknown,
+        remote: Vec::new(),
     }
 }
 

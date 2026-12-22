@@ -148,11 +148,14 @@ pub(crate) const UNKNOWN_CALLBACK: &str = "callback_position";
 pub(crate) const UNKNOWN_PROJECTION: &str = "projection";
 pub(crate) const UNKNOWN_CROSS_OWNER: &str = "cross_owner";
 pub(crate) const UNKNOWN_ERROR: &str = "ERROR";
+/// A formal of a lambda or function literal called where it stands: its arguments may feed it.
+pub(crate) const UNKNOWN_CALLED_IN_PLACE: &str = "called_in_place";
 pub(crate) const UNKNOWN_TAGS: &[&str] = &[
     UNKNOWN_CALLBACK,
     UNKNOWN_PROJECTION,
     UNKNOWN_CROSS_OWNER,
     UNKNOWN_ERROR,
+    UNKNOWN_CALLED_IN_PLACE,
     "lambda_default",
     "deref_store",
     "type_switch_alias",
@@ -204,6 +207,10 @@ pub(crate) struct WriteSite {
     pub groups: Vec<Vec<ValueRead>>,
     /// `Some`: every pair of this site is Unknown (ERROR inside, unprovable pattern).
     pub unknown: Option<&'static str>,
+    /// Ranges, possibly outside the site, whose tokens may feed every target of the site through a
+    /// construct the table does not pair (a Go const repeating an earlier initializer, a `match`
+    /// subject, the arguments of a literal called in place): `Unknown(tag)` there.
+    pub remote: Vec<(Range<usize>, &'static str)>,
 }
 
 fn holds(outer: &Range<usize>, inner: &Range<usize>) -> bool {
@@ -220,7 +227,7 @@ fn find_read<'a>(reads: &'a [ValueRead], token: &Range<usize>) -> Option<&'a Val
 
 impl WriteSite {
     /// Total: any name token of the file gets a verdict against target `t`. Order: `unknown` (inside
-    /// the site, or anywhere for an ERROR site); `own`; `group == None` => NoValue; token outside
+    /// the site, or anywhere for an ERROR site); a `remote` range => its Unknown tag; `own`; `group == None` => NoValue; token outside
     /// `span` => Outside; a projection target => Unknown; in the target's group => recorded
     /// verdict; in another group => PairedElsewhere; else SiteSlot.
     pub(crate) fn verdict(&self, t: usize, token: &Range<usize>) -> FeedVerdict {
@@ -233,6 +240,9 @@ impl WriteSite {
         let Some(target) = self.targets.get(t) else {
             return FeedVerdict::Unknown("no_target");
         };
+        if let Some((_, tag)) = self.remote.iter().find(|(r, _)| holds(r, token)) {
+            return FeedVerdict::Unknown(tag);
+        }
         if let Some(read) = target.own.iter().find(|r| r.span == *token) {
             return read.verdict;
         }
@@ -262,6 +272,17 @@ impl WriteSite {
         } else {
             FeedVerdict::NotFeeds(NotFeedsReason::SiteSlot)
         }
+    }
+
+    /// The occurrence `verdict` reads for target `t`, when it reads one: the target's own read of
+    /// the token, else its group's. Its metadata (callee flag, path) belongs to that verdict.
+    pub(crate) fn occurrence(&self, t: usize, token: &Range<usize>) -> Option<&ValueRead> {
+        let target = self.targets.get(t)?;
+        if let Some(read) = target.own.iter().find(|r| r.span == *token) {
+            return Some(read);
+        }
+        let group = self.groups.get(target.group? as usize)?;
+        find_read(group, token)
     }
 }
 
@@ -341,6 +362,8 @@ pub(crate) struct SiteShape<'t> {
     pub pairs: Vec<Pair<'t>>,
     /// `Some`: the whole site is Unknown (also set by `collect` for a node with an error inside).
     pub unknown: Option<&'static str>,
+    /// Nodes, possibly outside the site, whose tokens are `Unknown(tag)` for every target.
+    pub remote: Vec<(Node<'t>, &'static str)>,
 }
 
 pub(crate) struct Pair<'t> {

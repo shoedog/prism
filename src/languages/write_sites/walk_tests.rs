@@ -18,6 +18,7 @@ fn toy_site<'t>(node: Node<'t>, _src: &[u8]) -> Option<SiteShape<'t>> {
             },
         }],
         unknown: None,
+        remote: Vec::new(),
     })
 }
 

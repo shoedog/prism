@@ -214,20 +214,18 @@ fn lower_target(
         p.insert(FeedRole::Operand);
         p
     };
-    let receiver_verdict = if target.self_read {
-        FeedVerdict::Feeds(FeedRole::Operand)
-    } else if let Some(tag) = target.unknown {
-        FeedVerdict::Unknown(tag)
-    } else {
-        FeedVerdict::NotFeeds(NotFeedsReason::OwnReceiver)
-    };
-    let receiver_path = if target.self_read {
-        operand
-    } else {
-        RoleSet::default()
+    let receiver_verdict = match target.unknown {
+        Some(tag) => FeedVerdict::Unknown(tag),
+        None => FeedVerdict::NotFeeds(NotFeedsReason::OwnReceiver),
     };
     for node in &target.receiver {
-        w.uniform(*node, receiver_verdict, receiver_path);
+        if target.self_read {
+            // The receiver is read: walk it by the value rules, so a field name, a keyword label
+            // or a type name in it stays a non-read.
+            w.walk(*node, State::root(Some(FeedRole::Operand)));
+        } else {
+            w.uniform(*node, receiver_verdict, RoleSet::default());
+        }
     }
     for key in &target.keys {
         w.walk(*key, State::root(Some(FeedRole::Key)));
@@ -307,6 +305,11 @@ pub(super) fn lower(table: &'static Table, shape: &SiteShape<'_>, source: &[u8])
         } else {
             shape.unknown
         },
+        remote: shape
+            .remote
+            .iter()
+            .map(|(n, tag)| (span(*n), *tag))
+            .collect(),
     };
     let mut end = node.start_byte();
     for pair in &shape.pairs {

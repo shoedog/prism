@@ -145,6 +145,7 @@ fn broken_site<'t>(node: Node<'t>, _: &[u8]) -> Option<SiteShape<'t>> {
             },
         }],
         unknown: None,
+        remote: Vec::new(),
     })
 }
 

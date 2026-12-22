@@ -5,7 +5,8 @@ use super::KindClass::{
 };
 use super::{
     children_by, FeedRole, FeedVerdict, KindClass, NotFeedsReason, Pair, SiteShape, Slot, Step,
-    Table, TargetShape, ValueShape, UNKNOWN_CROSS_OWNER, UNKNOWN_PROJECTION,
+    Table, TargetShape, ValueShape, UNKNOWN_CALLED_IN_PLACE, UNKNOWN_CROSS_OWNER,
+    UNKNOWN_PROJECTION,
 };
 use tree_sitter::Node;
 
@@ -157,6 +158,7 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("attribute", &["object", "attribute"]),
     ("subscript", &["value", "subscript"]),
     ("lambda", &["body", "parameters"]),
+    ("match_statement", &["subject"]),
     ("interpolation", &["expression"]),
     ("list_comprehension", &["body"]),
     ("set_comprehension", &["body"]),
@@ -188,6 +190,7 @@ fn shape<'t>(node: Node<'t>, pairs: Vec<Pair<'t>>) -> Option<SiteShape<'t>> {
         node,
         pairs,
         unknown: None,
+        remote: Vec::new(),
     })
 }
 
@@ -408,7 +411,44 @@ fn as_pattern(node: Node<'_>) -> Option<SiteShape<'_>> {
         _ if in_match => projection(subject),
         _ => ValueShape::Unknown("as_pattern"),
     };
-    shape(node, vec![Pair { targets, value }])
+    let mut out = shape(node, vec![Pair { targets, value }])?;
+    if in_match {
+        // The alias takes the owning `match` statement's subject, or a part of it.
+        if let Some(statement) = std::iter::successors(Some(parent), |n| n.parent())
+            .find(|n| n.kind() == "match_statement")
+        {
+            let mut cursor = statement.walk();
+            out.remote = statement
+                .children_by_field_name("subject", &mut cursor)
+                .map(|s| (s, UNKNOWN_PROJECTION))
+                .collect();
+        }
+    }
+    Some(out)
+}
+
+/// The argument list of the call whose callee is `lambda` itself (through parentheses).
+fn called_in_place(lambda: Node<'_>) -> Option<Node<'_>> {
+    let mut callee = lambda;
+    let mut parent = lambda.parent()?;
+    while parent.kind() == "parenthesized_expression" {
+        callee = parent;
+        parent = parent.parent()?;
+    }
+    (parent.kind() == "call"
+        && parent.child_by_field_name("function").map(|f| f.id()) == Some(callee.id()))
+    .then(|| parent.child_by_field_name("arguments"))
+    .flatten()
+}
+
+/// For the formals of a lambda called where it stands: its arguments (they may feed the formals).
+fn lambda_arguments(formals: Node<'_>) -> Vec<(Node<'_>, &'static str)> {
+    formals
+        .parent()
+        .filter(|l| l.kind() == "lambda")
+        .and_then(called_in_place)
+        .map(|args| vec![(args, UNKNOWN_CALLED_IN_PLACE)])
+        .unwrap_or_default()
 }
 
 fn formals(node: Node<'_>) -> Option<SiteShape<'_>> {
@@ -432,7 +472,11 @@ fn formals(node: Node<'_>) -> Option<SiteShape<'_>> {
             value: ValueShape::None,
         });
     }
-    shape(node, pairs)
+    let mut out = shape(node, pairs)?;
+    if node.kind() == "lambda_parameters" {
+        out.remote = lambda_arguments(node);
+    }
+    Some(out)
 }
 
 fn site<'t>(node: Node<'t>, _source: &[u8]) -> Option<SiteShape<'t>> {
@@ -506,17 +550,23 @@ fn site<'t>(node: Node<'t>, _source: &[u8]) -> Option<SiteShape<'t>> {
                 .collect(),
             )
         }
-        "default_parameter" | "typed_default_parameter" => shape(
-            node,
-            vec![Pair {
-                targets: vec![target(field("name")?, false)],
-                // The default runs in the enclosing scope; the formal belongs to the callable.
-                value: ValueShape::Uniform {
-                    roots: vec![field("value")?],
-                    verdict: FeedVerdict::Unknown(UNKNOWN_CROSS_OWNER),
-                },
-            }],
-        ),
+        "default_parameter" | "typed_default_parameter" => {
+            let mut out = shape(
+                node,
+                vec![Pair {
+                    targets: vec![target(field("name")?, false)],
+                    // The default runs in the enclosing scope; the formal belongs to the callable.
+                    value: ValueShape::Uniform {
+                        roots: vec![field("value")?],
+                        verdict: FeedVerdict::Unknown(UNKNOWN_CROSS_OWNER),
+                    },
+                }],
+            )?;
+            if let Some(list) = node.parent().filter(|p| p.kind() == "lambda_parameters") {
+                out.remote = lambda_arguments(list);
+            }
+            Some(out)
+        }
         "parameters" | "lambda_parameters" => formals(node),
         _ => None,
     }
