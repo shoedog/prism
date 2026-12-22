@@ -336,3 +336,126 @@ fn a_shadowed_site_spells_an_import_name_by_the_names_the_specs_bind() {
     let block = super::super::import_identity_trace::trace_block(&cg);
     assert_eq!(block["sites"]["shadowed_import_name"], 3);
 }
+
+// ---- Item 2, members folded after round 1: parse errors, symlinked directories, entry
+// errors. ----
+
+#[test]
+fn a_target_package_file_with_a_parse_error_leaves_the_site_unknown() {
+    let temp = tempfile::tempdir().unwrap();
+    write_files(
+        temp.path(),
+        &[
+            ("go.mod", MODULE),
+            ("lib/a.go", LIB),
+            // Error recovery can hide a declaration of `F` in this file.
+            ("lib/b.go", "package lib\n\nfunc broken( {\n"),
+            ("whole/w.go", "package whole\n\nfunc W() {}\n"),
+            (
+                "app/app.go",
+                "package app\n\nimport \"example.test/u/lib\"\n\nfunc A() { lib.F() }\n",
+            ),
+            (
+                "app/w.go",
+                "package app\n\nimport \"example.test/u/whole\"\n\nfunc W() { whole.W() }\n",
+            ),
+        ],
+    );
+    let cg = load_graph(temp.path());
+    assert_eq!(
+        class_of(&cg, "app/app.go", "lib.F").outcome,
+        GoImportOutcome::Unknown("target_parse_error")
+    );
+    assert_eq!(
+        class_of(&cg, "app/w.go", "whole.W").outcome,
+        GoImportOutcome::Exact
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_package_reached_through_a_symlinked_directory_leaves_the_site_unknown() {
+    let temp = tempfile::tempdir().unwrap();
+    write_files(
+        temp.path(),
+        &[
+            ("go.mod", MODULE),
+            ("real/x/x.go", "package x\n\nfunc X() {}\n"),
+            (
+                "app/app.go",
+                "package app\n\nimport (\n\t\"example.test/u/link/x\"\n\t\"example.test/u/real/x\"\n\to \"example.test/u/other\"\n)\n\nfunc A() {\n\tx.X()\n\to.X()\n}\n",
+            ),
+        ],
+    );
+    std::os::unix::fs::symlink(temp.path().join("real"), temp.path().join("link")).unwrap();
+    let cg = load_graph(temp.path());
+    // `x.X` has two default specs that may bind `x`: one names `real/x`, the other a package
+    // the loader never entered (through `link`).
+    assert_eq!(
+        class_of(&cg, "app/app.go", "x.X").outcome,
+        GoImportOutcome::Unknown("symlinked_directory")
+    );
+    // A path below no symlink is still external.
+    assert_eq!(
+        class_of(&cg, "app/app.go", "o.X").outcome,
+        GoImportOutcome::Drop(GoImportDrop::External)
+    );
+}
+
+#[test]
+fn an_entry_of_unknown_type_in_a_target_package_or_on_its_chain_leaves_the_site_unknown() {
+    use crate::repo_loader::{SkipReason, SkippedFile};
+    // The loader records an entry whose file type or metadata it could not read by its name.
+    let skipped = [
+        SkippedFile {
+            path: "lib/odd".into(),
+            reason: SkipReason::Unreadable,
+        },
+        SkippedFile {
+            path: "notes.md".into(),
+            reason: SkipReason::Unsupported,
+        },
+    ];
+    let records = crate::repo_loader::go_skipped_records_for_tests(&skipped);
+    assert_eq!(
+        records.get("lib/odd").map(String::as_str),
+        Some("unreadable")
+    );
+    assert!(!records.contains_key("notes.md"));
+
+    let temp = tempfile::tempdir().unwrap();
+    write_files(
+        temp.path(),
+        &[
+            ("go.mod", MODULE),
+            ("lib/lib.go", LIB),
+            ("deep/a/b/b.go", "package b\n\nfunc B() {}\n"),
+            ("whole/w.go", "package whole\n\nfunc W() {}\n"),
+            (
+                "app/app.go",
+                "package app\n\nimport (\n\t\"example.test/u/lib\"\n\t\"example.test/u/deep/a/b\"\n\to \"example.test/u/hid/pkg\"\n\t\"example.test/u/whole\"\n)\n\nfunc A() {\n\tlib.F()\n\tb.B()\n\to.F()\n\twhole.W()\n}\n",
+            ),
+        ],
+    );
+    let repo = crate::repo_loader::load_repo(temp.path()).unwrap();
+    let mut inputs = repo.scope_graph_inputs.clone().unwrap();
+    for entry in ["lib/odd", "deep/a/odd", "hid"] {
+        inputs
+            .skipped_go_files
+            .insert(entry.to_string(), "unreadable".to_string());
+    }
+    let cg = CallGraph::build_with_scope_graph_inputs(&repo.files, Some(&inputs));
+    // In the target package, on its chain to the module root, and an entry that may be a
+    // directory holding the imported package.
+    for call in ["lib.F", "b.B", "o.F"] {
+        assert_eq!(
+            class_of(&cg, "app/app.go", call).outcome,
+            GoImportOutcome::Unknown("entry_unreadable"),
+            "{call}"
+        );
+    }
+    assert_eq!(
+        class_of(&cg, "app/app.go", "whole.W").outcome,
+        GoImportOutcome::Exact
+    );
+}

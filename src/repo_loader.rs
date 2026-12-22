@@ -79,6 +79,8 @@ struct ParseOutcome {
 mod go_skipped;
 mod source_files;
 mod walk;
+#[cfg(test)]
+pub(crate) use go_skipped::records as go_skipped_records_for_tests;
 pub use go_skipped::{current_go_inventory_identity, go_inventory_stamped_paths};
 pub use source_files::{load_ast_sources, load_source_inventory, SourceInventory};
 use walk::walk;
