@@ -1,0 +1,176 @@
+//! The positive read certificate (Refs #1085): closed over tree-sitter-python's grammar, and its
+//! answer for every identifier of a sample that holds each listed position.
+use super::{Role, SLOTS};
+use crate::ast::ParsedFile;
+use crate::languages::Language;
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+fn node_types() -> Vec<Value> {
+    serde_json::from_str(tree_sitter_python::NODE_TYPES).unwrap()
+}
+
+fn named_types(spec: &Value) -> Vec<String> {
+    spec["types"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|t| t["named"].as_bool() == Some(true))
+        .filter_map(|t| t["type"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// Every slot of the grammar that can hold an identifier, directly, through a supertype, or
+/// through a node the certificate climbs (`Up`, `MemberType`), has a row: the table is closed.
+#[test]
+fn every_grammar_slot_that_can_hold_an_identifier_has_a_row() {
+    let types = node_types();
+    let supertypes: BTreeMap<String, Vec<String>> = types
+        .iter()
+        .filter(|t| t.get("subtypes").is_some())
+        .map(|t| {
+            let name = t["type"].as_str().unwrap().to_owned();
+            (
+                name,
+                named_types(&serde_json::json!({ "types": t["subtypes"] })),
+            )
+        })
+        .collect();
+    let mut reach: BTreeSet<String> = SLOTS
+        .iter()
+        .filter(|row| matches!(row.2, Role::Up | Role::MemberType))
+        .map(|row| row.0.to_owned())
+        .collect();
+    reach.insert("identifier".to_owned());
+    loop {
+        let more: Vec<String> = supertypes
+            .iter()
+            .filter(|(name, subs)| !reach.contains(*name) && subs.iter().any(|s| reach.contains(s)))
+            .map(|(name, _)| name.clone())
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        reach.extend(more);
+    }
+    let rows: BTreeSet<(&str, &str)> = SLOTS.iter().map(|row| (row.0, row.1)).collect();
+    let mut missing = Vec::new();
+    for t in types.iter().filter(|t| t.get("subtypes").is_none()) {
+        let kind = t["type"].as_str().unwrap();
+        let mut slots: Vec<(&str, &Value)> = t["fields"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(field, spec)| (field.as_str(), spec))
+            .collect();
+        if let Some(children) = t.get("children") {
+            slots.push(("", children));
+        }
+        for (field, spec) in slots {
+            if named_types(spec).iter().any(|n| reach.contains(n)) && !rows.contains(&(kind, field))
+            {
+                missing.push(format!("{kind}.{field}"));
+            }
+        }
+    }
+    assert!(missing.is_empty(), "slots without a row: {missing:?}");
+}
+
+/// Every row names a slot of the grammar (`as_pattern_target` is an alias of an expression and
+/// keeps that expression's fields, so the grammar lists no slot of its own for it).
+#[test]
+fn every_row_names_a_grammar_slot() {
+    let types = node_types();
+    let slots: BTreeSet<(String, String)> = types
+        .iter()
+        .flat_map(|t| {
+            let kind = t["type"].as_str().unwrap().to_owned();
+            let mut out: Vec<(String, String)> = t["fields"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(field, _)| (kind.clone(), field.clone()))
+                .collect();
+            if t.get("children").is_some() {
+                out.push((kind, String::new()));
+            }
+            out
+        })
+        .collect();
+    let unknown: Vec<_> = SLOTS
+        .iter()
+        .filter(|row| row.0 != "as_pattern_target")
+        .filter(|row| !slots.contains(&(row.0.to_owned(), row.1.to_owned())))
+        .collect();
+    assert!(unknown.is_empty(), "{unknown:?}");
+}
+
+/// The certificate's answer (`R` read, `N` no read) for each identifier of a sample, in order.
+#[test]
+fn sample_identifiers_take_their_listed_role() {
+    let rows: &[(&str, &str)] = &[
+        (
+            "def f(a, b: int, c=1, *args, d: int = 2, **kw):\n    pass\n",
+            "f N a N b N int R c N args N d N int R kw N",
+        ),
+        (
+            "import os.path as op, json as js\nfrom superset.models.sql_lab import Query as Q, R\nfrom . import e\nfrom .x.y import z\n",
+            "os N path N op N json N js N superset N models N sql_lab N Query N Q N R N e N x N y N z N",
+        ),
+        (
+            "with open(p) as fh, g() as (u, v.w):\n    pass\n",
+            "open R p R fh N g R u N v R w N",
+        ),
+        (
+            "try:\n    pass\nexcept E as err:\n    pass\ntry:\n    pass\nexcept* EG as eg:\n    pass\n",
+            "E R err N EG R eg N",
+        ),
+        (
+            "x = y = 1\nt: int = 3\nb: int\n(n := 4)\nacc += k\ndel dd, ee[0]\no.attr = i[j]\n",
+            "x R y R t R int R b N int R n N acc R k R dd N ee R o R attr N i R j R",
+        ),
+        (
+            "def f():\n    global gg\n    nonlocal nn\n",
+            "f N gg N nn N",
+        ),
+        (
+            "match s:\n    case Point(x=xx, y=Color.RED) as whole:\n        pass\n    case [cap, *rest]:\n        pass\n    case {\"k\": mod.V, **more}:\n        pass\n    case cls() if guard:\n        pass\n",
+            "s R Point R x N xx N y N Color R RED N whole N cap N rest N mod R V N more N cls R guard R",
+        ),
+        (
+            "lam = lambda la, lb=lc: la\n[q for q in qs if q]\nfor a.b, c in d:\n    pass\n",
+            "lam R la N lb N lc R la R q R q N qs R q R a R b N c N d R",
+        ),
+        (
+            "@dec\ndef g[T](h: mod.Cls[T]) -> T:\n    return f\"{fs}\", (yield ys), await aw\ntype Al[U] = list[U]\n",
+            "dec R g N T N h N mod R Cls N T R T R fs R ys R aw R Al N U N list R U R",
+        ),
+        (
+            "class C(Base, metaclass=M):\n    pass\nassert ok, msg\nraise X from Y\nwhile w:\n    pass\nif c1:\n    pass\nelif c2:\n    pass\n",
+            "C N Base R metaclass N M R ok R msg R X R Y R w R c1 R c2 R",
+        ),
+    ];
+    for (src, expected) in rows {
+        let parsed = ParsedFile::parse("t.py", src, Language::Python).unwrap();
+        let mut got = Vec::new();
+        let mut stack = vec![parsed.tree.root_node()];
+        let mut idents = Vec::new();
+        while let Some(node) = stack.pop() {
+            if node.kind() == "identifier" {
+                idents.push(node);
+            }
+            let mut cursor = node.walk();
+            let children: Vec<_> = node.children(&mut cursor).collect();
+            stack.extend(children.into_iter().rev());
+        }
+        for ident in idents {
+            let role = if parsed.is_python_non_read_name(ident) {
+                "N"
+            } else {
+                "R"
+            };
+            got.push(format!("{} {role}", parsed.node_text(&ident)));
+        }
+        assert_eq!(got.join(" "), *expected, "{src}");
+    }
+}

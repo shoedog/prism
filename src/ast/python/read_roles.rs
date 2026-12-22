@@ -1,60 +1,256 @@
-//! Python identifier occurrences that are no read of the variable they spell (Refs #1085, cause
-//! (b)): the DFG reference search skips them, so a def never reaches such a line through them.
+//! Python identifier occurrences that read the variable they spell (Refs #1085): a positive
+//! certificate. An identifier is a read only in a slot of `SLOTS` marked `Read`; every slot the
+//! table does not list is no read. The DFG reference search skips the others, so a def never
+//! reaches a line through a binding, a name or a module path.
+//!
+//! A slot is the parent's node kind and the child's field (`""` for a child outside every field).
+//! The table was built from tree-sitter-python's `node-types.json`: every slot that can hold an
+//! identifier, directly or through a supertype (`expression`, `primary_expression`, `pattern`,
+//! `parameter`) or through a node the walk climbs (`Up`), has a row; `read_roles_tests.rs` checks
+//! that against the grammar's `NODE_TYPES`, so a grammar bump that adds a slot fails a test.
 use crate::ast::ParsedFile;
 use crate::languages::Language;
 use tree_sitter::Node;
 
-impl ParsedFile {
-    /// Whether `node` is a Python identifier in a position that does not read the variable it
-    /// spells: the name of a `def`/`class`, the attribute after `.` (`o.name`), a keyword
-    /// argument's name (`f(name=1)`), a name a `for` target binds, a `with`/`except .. as`
-    /// target and the target of a bare annotation (`x: int`). Assignment targets are left to rule
-    /// U; every other position (a parameter, an import, a walrus name) is unchanged.
-    pub(crate) fn is_python_non_read_name(&self, node: Node<'_>) -> bool {
-        if self.language != Language::Python || node.kind() != "identifier" {
-            return false;
-        }
-        let Some(parent) = node.parent() else {
-            return false;
-        };
-        let is_field = |field: &str| {
-            parent
-                .child_by_field_name(field)
-                .is_some_and(|c| c.id() == node.id())
-        };
-        match parent.kind() {
-            "function_definition" | "class_definition" | "keyword_argument" => is_field("name"),
-            "attribute" => is_field("attribute"),
-            "as_pattern_target" => true,
-            "except_clause" | "except_group_clause" => node
-                .prev_sibling()
-                .is_some_and(|s| !s.is_named() && s.kind() == "as"),
-            "assignment" => is_field("left") && parent.child_by_field_name("right").is_none(),
-            _ => self.python_for_target_name(node),
-        }
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Role {
+    /// Evaluates the name: an operand, an argument, a call's callee, an attribute's or
+    /// subscript's object, an iterable, a condition, a returned, raised, yielded or asserted
+    /// value, a right-hand side, an augmented target, a default value, an annotation's type, a
+    /// decorator, a `with` or `except` value, a `match` subject, an f-string field.
+    Read,
+    /// Binds or names without evaluating: a `def`/`class` name, a formal, a `for`, comprehension,
+    /// walrus, `with`/`except .. as` or `match` capture target, an attribute name
+    /// after `.`, a keyword argument's or keyword pattern's name, an import's names, alias and
+    /// module path, `global`/`nonlocal`, a `del` target, a type parameter or type alias name.
+    NotRead,
+    /// A container that passes its own slot on: a tuple, list or starred element, parentheses,
+    /// a pattern list, a type expression.
+    Up,
+    /// A component of a dotted name: in an import never a read; in a `match` pattern the first
+    /// component of a value pattern (`Color.RED`) or of a class pattern's class is a read, and a
+    /// lone name is a capture.
+    Dotted,
+    /// `with a as b` and a `match` alias `case p as b`, `except* E as e`: the name after `as` is
+    /// bound, the expression before it is read.
+    AfterAs,
+    /// `a.B` in a type: the identifier child is the member name, the `type` child passes up.
+    MemberType,
+    /// An `as` target holding an attribute, subscript, tuple or list: an object or subscript
+    /// read, any other position bound.
+    AsTarget,
+    /// The target of an assignment with a value binds the name, but stays in the reference
+    /// search: rule U owns it, dropping the pair where it proves the line write-only and keeping
+    /// it where a hidden reader may read the name on that line (`x = eval("x + 1")`,
+    /// `python_prune::has_hidden_reader`). A bare annotation (`x: int`) is no read.
+    AssignTarget,
+}
 
-    /// A name that a `for` statement's target binds (`attribute`/`subscript` stores excluded).
-    fn python_for_target_name(&self, node: Node<'_>) -> bool {
-        let mut up = node;
-        while let Some(parent) = up.parent() {
-            match parent.kind() {
-                "pattern_list"
-                | "tuple_pattern"
-                | "list_pattern"
-                | "list_splat_pattern"
-                | "parenthesized_expression"
-                | "tuple"
-                | "list"
-                | "list_splat" => up = parent,
-                "for_statement" => {
-                    return parent
-                        .child_by_field_name("left")
-                        .is_some_and(|l| l.id() == up.id())
-                }
-                _ => return false,
-            }
-        }
-        false
+use Role::{AfterAs, AsTarget, AssignTarget, Dotted, MemberType, NotRead, Read, Up};
+
+/// (parent kind, field of the child, role). `""` is a child outside every field.
+pub(super) const SLOTS: &[(&str, &str, Role)] = &[
+    // Containers: the slot of the container decides.
+    ("parenthesized_expression", "", Up),
+    ("tuple", "", Up),
+    ("list", "", Up),
+    ("expression_list", "", Up),
+    ("pattern_list", "", Up),
+    ("tuple_pattern", "", Up),
+    ("list_pattern", "", Up),
+    ("list_splat", "", Up),
+    ("parenthesized_list_splat", "", Up),
+    ("type", "", Up),
+    ("type_parameter", "", Up),
+    ("generic_type", "", Up),
+    ("union_type", "", Up),
+    ("constrained_type", "", Up),
+    ("splat_type", "", Up),
+    ("member_type", "", MemberType),
+    ("dotted_name", "", Dotted),
+    ("as_pattern", "", AfterAs),
+    ("except_group_clause", "", AfterAs),
+    ("as_pattern_target", "", AsTarget),
+    ("as_pattern_target", "object", AsTarget),
+    ("as_pattern_target", "attribute", AsTarget),
+    ("as_pattern_target", "value", AsTarget),
+    ("as_pattern_target", "subscript", AsTarget),
+    // Reads.
+    ("argument_list", "", Read),
+    ("keyword_argument", "value", Read),
+    ("dictionary_splat", "", Read),
+    ("call", "function", Read),
+    ("attribute", "object", Read),
+    ("subscript", "value", Read),
+    ("subscript", "subscript", Read),
+    ("slice", "", Read),
+    ("binary_operator", "left", Read),
+    ("binary_operator", "right", Read),
+    ("boolean_operator", "left", Read),
+    ("boolean_operator", "right", Read),
+    ("comparison_operator", "", Read),
+    ("not_operator", "argument", Read),
+    ("unary_operator", "argument", Read),
+    ("conditional_expression", "", Read),
+    ("await", "", Read),
+    ("pair", "key", Read),
+    ("pair", "value", Read),
+    ("set", "", Read),
+    ("list_comprehension", "body", Read),
+    ("set_comprehension", "body", Read),
+    ("generator_expression", "body", Read),
+    ("for_in_clause", "right", Read),
+    ("if_clause", "", Read),
+    ("for_statement", "right", Read),
+    ("while_statement", "condition", Read),
+    ("if_statement", "condition", Read),
+    ("elif_clause", "condition", Read),
+    ("return_statement", "", Read),
+    ("yield", "", Read),
+    ("raise_statement", "", Read),
+    ("raise_statement", "cause", Read),
+    ("assert_statement", "", Read),
+    ("expression_statement", "", Read),
+    ("assignment", "right", Read),
+    ("assignment", "type", Read),
+    ("augmented_assignment", "left", Read),
+    ("augmented_assignment", "right", Read),
+    ("named_expression", "value", Read),
+    ("lambda", "body", Read),
+    ("default_parameter", "value", Read),
+    ("typed_default_parameter", "value", Read),
+    ("typed_default_parameter", "type", Read),
+    ("typed_parameter", "type", Read),
+    ("function_definition", "return_type", Read),
+    ("decorator", "", Read),
+    ("with_item", "value", Read),
+    ("except_clause", "value", Read),
+    ("match_statement", "subject", Read),
+    ("interpolation", "expression", Read),
+    ("format_expression", "expression", Read),
+    ("type_alias_statement", "right", Read),
+    ("print_statement", "argument", Read),
+    ("chevron", "", Read),
+    ("exec_statement", "code", Read),
+    ("exec_statement", "", Read),
+    // No reads.
+    ("function_definition", "name", NotRead),
+    ("function_definition", "type_parameters", NotRead),
+    ("class_definition", "name", NotRead),
+    ("class_definition", "type_parameters", NotRead),
+    ("type_alias_statement", "left", NotRead),
+    ("keyword_argument", "name", NotRead),
+    ("attribute", "attribute", NotRead),
+    ("assignment", "left", AssignTarget),
+    ("named_expression", "name", NotRead),
+    ("for_statement", "left", NotRead),
+    ("for_in_clause", "left", NotRead),
+    ("parameters", "", NotRead),
+    ("lambda_parameters", "", NotRead),
+    ("typed_parameter", "", NotRead),
+    ("default_parameter", "name", NotRead),
+    ("typed_default_parameter", "name", NotRead),
+    ("list_splat_pattern", "", NotRead),
+    ("dictionary_splat_pattern", "", NotRead),
+    ("splat_pattern", "", NotRead),
+    ("keyword_pattern", "", NotRead),
+    // A `match` sequence or union pattern that climbs here holds captures (value and class
+    // patterns are dotted names, `Dotted`).
+    ("case_pattern", "", NotRead),
+    ("union_pattern", "", NotRead),
+    ("dict_pattern", "key", NotRead),
+    ("except_clause", "alias", NotRead),
+    ("aliased_import", "alias", NotRead),
+    ("global_statement", "", NotRead),
+    ("nonlocal_statement", "", NotRead),
+    ("delete_statement", "", NotRead),
+];
+
+/// Pattern parents under which a dotted name is a value, class or capture pattern.
+const PATTERN_PARENTS: &[&str] = &[
+    "case_pattern",
+    "class_pattern",
+    "keyword_pattern",
+    "union_pattern",
+    "dict_pattern",
+];
+
+impl ParsedFile {
+    /// Whether `node` is a Python identifier outside every read slot of the certificate.
+    pub(crate) fn is_python_non_read_name(&self, node: Node<'_>) -> bool {
+        self.language == Language::Python && node.kind() == "identifier" && !python_read(node)
     }
 }
+
+/// The certificate: walk up through `Up` slots to the first slot that decides.
+fn python_read(node: Node<'_>) -> bool {
+    let mut child = node;
+    while let Some(parent) = child.parent() {
+        // Text the grammar gave no position keeps main's answer.
+        if parent.is_error() {
+            return true;
+        }
+        let field = field_of(parent, child).unwrap_or("");
+        let Some(role) = SLOTS
+            .iter()
+            .find(|(kind, f, _)| *kind == parent.kind() && *f == field)
+            .map(|row| row.2)
+        else {
+            return false;
+        };
+        match role {
+            Read => return true,
+            NotRead => return false,
+            Up => {}
+            MemberType if child.kind() == "identifier" => return false,
+            MemberType => {}
+            Dotted => return dotted_read(parent, child),
+            AfterAs => return !preceded_by_as(child),
+            AsTarget => return matches!(field, "object" | "value" | "subscript"),
+            AssignTarget => return parent.child_by_field_name("right").is_some(),
+        }
+        child = parent;
+    }
+    false
+}
+
+/// The field `child` sits in within `parent`.
+fn field_of(parent: Node<'_>, child: Node<'_>) -> Option<&'static str> {
+    let mut cursor = parent.walk();
+    if !cursor.goto_first_child() {
+        return None;
+    }
+    loop {
+        if cursor.node().id() == child.id() {
+            return cursor.field_name();
+        }
+        if !cursor.goto_next_sibling() {
+            return None;
+        }
+    }
+}
+
+/// A dotted name's component: a read only as the first component of a `match` value pattern
+/// (two or more components) or of a class pattern's class or a mapping key; an import's module
+/// path, names and a lone capture are no read.
+fn dotted_read(dotted: Node<'_>, ident: Node<'_>) -> bool {
+    let Some(holder) = dotted.parent() else {
+        return false;
+    };
+    if !PATTERN_PARENTS.contains(&holder.kind()) {
+        return false;
+    }
+    let first = dotted.named_child(0).is_some_and(|n| n.id() == ident.id());
+    first
+        && (dotted.named_child_count() > 1
+            || matches!(holder.kind(), "class_pattern" | "dict_pattern"))
+}
+
+fn preceded_by_as(node: Node<'_>) -> bool {
+    node.prev_sibling()
+        .is_some_and(|s| !s.is_named() && s.kind() == "as")
+}
+
+#[cfg(test)]
+#[path = "read_roles_tests.rs"]
+mod tests;

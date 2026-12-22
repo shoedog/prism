@@ -514,13 +514,17 @@ fn r08_match_captures_and_keyword_names_are_no_read() {
 }
 
 #[test]
-fn r09_plain_and_annotated_assignment_targets_are_no_read() {
-    // A decorated owner has no rule U, so only the certificate keeps these lines out.
+fn control_r09_assignment_targets_stay_rule_u() {
+    // An assignment target with a value stays in the reference search: rule U drops the pair
+    // where it proves the line write-only and keeps it where a hidden reader may read the name
+    // there (`x = eval("x + 1")`). A decorated owner has no rule U, so the pair stays.
     let src = "@d\ndef f(a):\n    x = a\n    x = 2\n    y = a\n    y: int = 3\n    return x, y\n";
     let l = labels(src, "x");
-    assert_eq!(label(&l, 3, 4), None, "{l:?}");
+    assert!(label(&l, 3, 4).is_some(), "{l:?}");
     assert!(label(&l, 4, 7).is_some(), "{l:?}");
-    assert_eq!(label(&labels(src, "y"), 5, 6), None);
+    assert!(label(&labels(src, "y"), 5, 6).is_some());
+    let src = "def f(a):\n    x = a\n    x = 2\n    return x\n";
+    assert_eq!(label(&labels(src, "x"), 2, 3), None, "rule U");
 }
 
 #[test]
