@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use petgraph::graph::{DiGraph, NodeIndex};
 
 use crate::ast::ParsedFile;
-use crate::call_graph::{CallGraph, CallSite};
+use crate::call_graph::{CallGraph, CallSite, FunctionId};
 use crate::resolution::ResolutionConfidence;
 
 use super::{CodePropertyGraph, CpgEdge, CpgNode, FlowConfidence, FlowDoubt};
@@ -39,9 +39,15 @@ impl CodePropertyGraph {
         }
     }
 
-    /// Is `from -> to` a call transfer of a demoted hit? Every candidate site of the caller
-    /// for `to`'s owner (the descent gate's own nomination) must bind that owner Exactly and
-    /// report it NameOnly, so an edge of a genuinely NameOnly call is never read as Exact.
+    /// Is `from -> to` a call transfer of a demoted hit? The contributors are the caller's
+    /// sites the descent gate's line or byte rule nominates for `from`, whatever their
+    /// spelling, that bind `to`'s owner. At least one must be a demoted hit of that owner,
+    /// and every other contributor that reports the owner NameOnly must be one too, so a
+    /// `call_nameonly` edge that a genuinely NameOnly call may have drawn (parallel edges
+    /// share their endpoints) is never read as Exact. A nominee that does not bind the owner
+    /// (`obj.id()` beside `id(x)`) draws no such edge, and one that reports the owner Exact
+    /// draws an Exact one: neither blocks, and the gate then runs on main's label and gives
+    /// main's reason (`ambiguous_site` for two nominees, `target_not_binding` at a Use).
     fn demoted_transfer(&self, from: NodeIndex, to: NodeIndex) -> bool {
         let CpgNode::Variable {
             file: to_file,
@@ -67,12 +73,18 @@ impl CodePropertyGraph {
         if (file, function, function_start_line) == (to_file, to_fn, to_start) {
             return false;
         }
-        let mut sites = self
+        let owner = |line, end_line| FunctionId {
+            file: file.clone(),
+            name: function.clone(),
+            start_line: line,
+            end_line,
+        };
+        let (mut demoted, mut genuine) = (false, false);
+        let sites = self
             .call_graph
-            .callers
-            .get(to_fn)
-            .into_iter()
-            .flatten()
+            .calls
+            .range(owner(*function_start_line, 0)..=owner(*function_start_line, usize::MAX))
+            .flat_map(|(_, sites)| sites)
             .filter(|site| {
                 Self::call_site_is_candidate(
                     site,
@@ -83,25 +95,28 @@ impl CodePropertyGraph {
                     *start_byte,
                     *end_byte,
                 )
-            })
-            .peekable();
-        sites.peek().is_some()
-            && sites.all(|site| {
-                self.call_graph
-                    .resolve_call_site_binding(site)
-                    .resolved
-                    .iter()
-                    .any(|callee| {
-                        callee.confidence == ResolutionConfidence::Exact
-                            && (
-                                &callee.target.file,
-                                &callee.target.name,
-                                callee.target.start_line,
-                            ) == (to_file, to_fn, *to_start)
-                            && self.call_graph.reported_confidence(site, callee)
-                                != callee.confidence
-                    })
-            })
+            });
+        for site in sites {
+            for callee in self.call_graph.resolve_call_site_binding_targets(site) {
+                let target = (
+                    &callee.target.file,
+                    &callee.target.name,
+                    callee.target.start_line,
+                );
+                if target != (to_file, to_fn, *to_start)
+                    || self.call_graph.reported_confidence(site, &callee)
+                        == ResolutionConfidence::Exact
+                {
+                    continue;
+                }
+                if callee.confidence == ResolutionConfidence::Exact {
+                    demoted = true;
+                } else {
+                    genuine = true;
+                }
+            }
+        }
+        demoted && !genuine
     }
 }
 
