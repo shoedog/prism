@@ -708,3 +708,137 @@ fn a_veto_that_reorders_arrivals_keeps_the_entered_return_past_the_join() {
         assert!(hops.insert((cut.from, cut.to, cut.reason)), "{cut:?}");
     }
 }
+
+/// `SHARED_JOIN` with a relay that returns its join into the caller, which merges it with a
+/// longer local alias chain from `t` before `take`. Without the veto the wrong-site `id` return
+/// claims the relay's `j` at two crossings, so the relay's return is capped and the local chain
+/// reaches the caller's `join` at depth zero. With the veto the relay's own return takes `join`
+/// at two crossings first, and the later depth-zero arrival is the only one whose descent into
+/// `take` fits under the cap: the replay must keep it, with its own witness.
+const SHARED_RETURN: &str = "function id(v) { return v; }
+function take(p) {
+  const s = id(p);
+  return p;
+}
+function entry() {
+  const t = acquire();
+  const a = id(t);
+  const b = id(t);
+  const r = relay(t);
+  const d1 = t;
+  const d2 = d1;
+  const d3 = d2;
+  const d4 = d3;
+  const join = r || d4;
+  const result = take(join);
+  exec(a);
+  exec(b);
+  exec(result);
+}
+function relay(q) {
+  const clean = id('clean');
+  const q1 = q;
+  const j = clean || q1;
+  return j;
+}
+function other() {
+  const w = take('x');
+  exec(w);
+}
+";
+
+/// Every node the root reaches has a witness chain the walk could take (`check_chain`).
+fn assert_every_chain(row: &Row, trace: &Trace) {
+    let view = AstOrderView::new(&row.case.cpg, &row.case.files);
+    for &node in &trace.frontier_by_root[&row.root] {
+        super::trace_frames_tests::check_chain(&row.case.cpg, trace, Some(&view), row.root, node)
+            .unwrap_or_else(|e| panic!("{node:?}: {e}"));
+    }
+}
+
+#[test]
+fn a_late_depth_zero_arrival_keeps_the_entered_return_past_the_caller_join() {
+    let row = Row::new(SHARED_RETURN);
+    row.assert_cut("clean = id", &["a = id", "b = id", "result = take"]);
+    let head = row.head();
+    assert!(
+        row.reached(&head, "r = relay"),
+        "the relay's entered return"
+    );
+    assert_every_chain(&row, &head);
+    assert!(
+        !row.reached(&head, "w = take"),
+        "the replay reaches the wrong-site return w"
+    );
+    let mut hops = BTreeSet::new();
+    for cut in head.cuts.iter().filter(|cut| cut.root == row.root) {
+        assert!(hops.insert((cut.from, cut.to, cut.reason)), "{cut:?}");
+    }
+}
+
+/// The control: the caller's `join` is also read inside a closure, a hop the depth-zero CFG gate
+/// prunes. The relay's return reaches that read at two crossings; a depth-zero arrival at `join`
+/// must not become the witness of the closure read (its chain would cross the gate).
+const SHARED_RETURN_CLOSURE: &str = "function id(v) { return v; }
+function take(p) {
+  const s = id(p);
+  return p;
+}
+function entry() {
+  const t = acquire();
+  const a = id(t);
+  const b = id(t);
+  const r = relay(t);
+  const d1 = t;
+  const d2 = d1;
+  const d3 = d2;
+  const d4 = d3;
+  const join = r || d4;
+  const h = () => {
+    exec(join);
+  };
+  const result = take(join);
+  exec(a);
+  exec(b);
+  exec(result);
+  h();
+}
+function relay(q) {
+  const clean = id('clean');
+  const q1 = q;
+  const j = clean || q1;
+  return j;
+}
+function other() {
+  const w = take('x');
+  exec(w);
+}
+";
+
+#[test]
+fn a_late_depth_zero_arrival_never_witnesses_a_read_past_the_cfg_gate() {
+    let row = Row::new(SHARED_RETURN_CLOSURE);
+    row.assert_falls_back();
+    let (base, head) = (row.base(), row.head());
+    assert_every_chain(&row, &head);
+    let closure_read = |t: &Trace| {
+        t.frontier_by_root[&row.root].iter().any(|&n| {
+            matches!(row.case.cpg.node(n), CpgNode::Variable { path, line: 17, .. } if path.base == "join")
+        })
+    };
+    // The depth-zero witness of `join` is the one under the cap, so the read the relay's return
+    // reached past the gate has no witness left; main does not reach it either.
+    assert!(
+        !closure_read(&base),
+        "precondition: main prunes the closure read"
+    );
+    assert!(
+        row.reached(&base, "result = take"),
+        "precondition: main reaches result"
+    );
+    assert!(
+        row.reached(&head, "result = take"),
+        "the replay lost result"
+    );
+    assert!(!closure_read(&head), "a closure read with no valid witness");
+}
