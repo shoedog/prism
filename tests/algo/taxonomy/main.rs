@@ -40,3 +40,4 @@ mod taint_sink_strength_sqla_test;
 mod taint_sink_strength_test;
 mod taint_sink_test;
 mod taint_trace_test;
+mod value_feed_test;
