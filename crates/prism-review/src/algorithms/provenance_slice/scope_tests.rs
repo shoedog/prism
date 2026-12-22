@@ -374,6 +374,17 @@ fn stores_in_body_sees_a_name_deleted_among_several() {
     for (source, name, expected) in [
         ("def f():\n    del a, b\n", "b", true),
         ("def f():\n    del a, b\n", "c", false),
+        // A parenthesised tuple or a list of targets deletes every name in it.
+        ("def f():\n    del (a, b)\n", "a", true),
+        ("def f():\n    del (a, b)\n", "b", true),
+        ("def f():\n    del [a, b]\n", "b", true),
+        ("def f():\n    del (a, [b, c])\n", "c", true),
+        ("def f():\n    del (a)\n", "a", true),
+        // A tuple or list read elsewhere stores nothing, nor does a subscript index under `del`.
+        ("def f():\n    del x[(a, b)]\n", "a", false),
+        ("def f():\n    del x[[a, b]]\n", "b", false),
+        ("def f():\n    x = (a, b)\n", "a", false),
+        ("def f():\n    g([a, b])\n", "b", false),
     ] {
         let parsed = parse(source);
         let f = callable(&parsed, "f");
