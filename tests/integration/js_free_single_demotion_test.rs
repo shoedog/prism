@@ -239,3 +239,50 @@ fn control_python_cross_file_free_function_is_unchanged() {
         &["L2 helper: Exact free_single a.py:helper@1-2"],
     );
 }
+
+/// The sites of `file` when every file is parsed as `language`, whatever its path suffix.
+fn sites_as(
+    files: &[(&str, &str)],
+    language: prism::languages::Language,
+    file: &str,
+) -> Vec<String> {
+    let parsed = files
+        .iter()
+        .map(|&(path, src)| {
+            (
+                path.to_string(),
+                prism::ast::ParsedFile::parse(path, src, language).unwrap(),
+            )
+        })
+        .collect::<std::collections::BTreeMap<_, _>>();
+    sites(&CallGraph::build(&parsed), file)
+}
+
+/// Review round 3, finding 4: the parsed caller language decides, not the path suffix. A
+/// Python pair parsed at `.js` paths keeps main's Exact hit.
+#[test]
+fn a_python_pair_parsed_at_js_paths_keeps_its_exact_hit() {
+    let got = sites_as(
+        &[
+            ("lib.js", "def helper():\n    return 1\n"),
+            ("app.js", "def main():\n    return helper()\n"),
+        ],
+        prism::languages::Language::Python,
+        "app.js",
+    );
+    assert_eq!(got, ["L2 helper: Exact free_single lib.js:helper@1-2"]);
+}
+
+/// Review round 3, finding 4: a JavaScript pair parsed at `.py` paths is NameOnly.
+#[test]
+fn a_javascript_pair_parsed_at_python_paths_is_name_only() {
+    let got = sites_as(
+        &[
+            ("lib.py", "function helper() { return 1; }\n"),
+            ("app.py", "function main() { return helper(); }\n"),
+        ],
+        prism::languages::Language::JavaScript,
+        "app.py",
+    );
+    assert_eq!(got, ["L1 helper: NameOnly free_single lib.py:helper@1-1"]);
+}
