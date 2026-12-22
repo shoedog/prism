@@ -371,6 +371,52 @@ fn control_c04_comprehension_not_binding_the_name_keeps_the_outer_def() {
     assert!(label(&labels(src, "x"), 2, 3).is_some());
 }
 
+// --- comprehension scope reaches every emitting owner (blind read A015, A048) ---
+
+#[test]
+fn c05_nested_callable_def_never_feeds_an_outer_comprehension_variable() {
+    // A015: the enclosing owner emits the nested callable's def; the comprehension binds `v`.
+    let src = "def f(keys):\n    def g(xs):\n        for v in xs:\n            h(v)\n    return [v\n            for v, _ in keys]\n";
+    let l = labels(src, "v");
+    assert_eq!(label(&l, 3, 5), None, "{l:?}");
+    assert_eq!(label(&l, 3, 4), Some("exact"), "{l:?}");
+}
+
+#[test]
+fn c06_later_for_target_never_feeds_a_comprehension_variable_in_a_nested_owner() {
+    // A048: the loop's later `for k` reaches the earlier comprehension's `k` only by name.
+    let src = "def outer():\n    def inner(hs):\n        while hs:\n            hs = [k\n                  for k in hs if k]\n            for k in hs:\n                g(k)\n    return inner\n";
+    let l = labels(src, "k");
+    assert_eq!(label(&l, 6, 4), None, "{l:?}");
+    assert_eq!(label(&l, 6, 5), None, "{l:?}");
+    assert!(label(&l, 6, 7).is_some(), "{l:?}");
+}
+
+#[test]
+fn c07_comprehension_variable_is_unreached_in_an_owner_with_a_hidden_reader() {
+    // `eval` turns rules U and D off; the comprehension's own scope does not depend on them.
+    let src =
+        "def f(a, xs):\n    x = a\n    r = [x\n         for x in xs]\n    return eval(\"r\")\n";
+    assert_eq!(label(&labels(src, "x"), 2, 3), None);
+}
+
+#[test]
+fn control_c08_later_clause_iterable_and_inner_comprehension_read_the_clause_variable() {
+    // Only the FIRST clause's iterable is in the enclosing scope; a later clause's iterable and
+    // a nested comprehension's element read the outer clause's variable.
+    let src = "def f(a, xs):\n    x = a\n    def g():\n        return [y for x in xs\n                for y in x]\n    def h():\n        return [[x\n                 for z in x] for x in xs]\n    return x\n";
+    let l = labels(src, "x");
+    assert_eq!(label(&l, 2, 5), None, "{l:?}");
+    assert_eq!(label(&l, 2, 7), None, "{l:?}");
+    assert!(label(&l, 2, 9).is_some(), "{l:?}");
+}
+
+#[test]
+fn control_c09_first_iterable_of_a_comprehension_in_a_nested_callable_keeps_the_def() {
+    let src = "def f(a):\n    def g(xs):\n        for x in xs:\n            pass\n        return [x for x in\n                x]\n    return g\n";
+    assert!(label(&labels(src, "x"), 3, 6).is_some());
+}
+
 // --- use-collector role check (cause (b)) ---
 
 #[test]
