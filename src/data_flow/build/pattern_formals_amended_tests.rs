@@ -188,11 +188,11 @@ fn assert_legacy_replay(live: FileRefs) {
     }
     // Both cap configurations produce this whole-owner snapshot from the
     // 4138d8b9f4af producer compiled with the same runtime and test limits.
-    // S4W appended a zero `py_weaken` ledger (32 bytes) to `RdFileStats`; the
+    // S4W appended a zero `py_weaken` ledger (8 bytes) to `RdFileStats`; the
     // snapshot without those bytes still hashes to 9e9b3fca...f5b93eaf7.
     assert_eq!(
         seam_digest(&live),
-        "6f45406e10457250fdcd555ad5b2484a63e213301d99ad33b860ac75de0a3737"
+        "e2eeb9d659d4dff5f20745305ee6a096d0ac42565c921190eaa4fb85483c0106"
     );
 }
 

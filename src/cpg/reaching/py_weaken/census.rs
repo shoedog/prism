@@ -2,22 +2,17 @@
 use super::named;
 use crate::access_path::AccessPath;
 use crate::ast::ParsedFile;
-use std::collections::HashMap;
 use tree_sitter::Node;
 
-/// One write of the pair's base in the owner's own syntax. `kills` is true only for a write that
-/// certainly replaces the value the use reads (a rebinding of the base, or an attribute store whose
-/// path is a prefix of both endpoints' paths); every write counts for the `clear` tests.
+/// One write of the pair's base in the owner's own syntax; every write counts for the `clear` and
+/// condition tests.
 pub(super) struct Write {
     byte: usize,
     line: usize,
-    kills: bool,
 }
 
 pub(super) struct Census {
     pub(super) writes: Vec<Write>,
-    /// `freeBreak` per trigger loop index, memoised for this path.
-    pub(super) free: HashMap<usize, bool>,
 }
 
 impl Census {
@@ -27,21 +22,10 @@ impl Census {
             .any(|w| n.start_byte() <= w.byte && w.byte < n.end_byte())
     }
 
-    pub(super) fn kills(&self, n: Node) -> bool {
-        self.kills_span(n.start_byte(), n.end_byte())
-    }
-
-    /// A killing write at a byte in `[start, end)`.
-    pub(super) fn kills_span(&self, start: usize, end: usize) -> bool {
-        self.writes
-            .iter()
-            .any(|w| w.kills && start <= w.byte && w.byte < end)
-    }
-
-    /// `(line, kills)` of every write, in census order (test rows).
+    /// The line of every write, in census order (test rows).
     #[cfg(test)]
-    pub(super) fn rows(&self) -> Vec<(usize, bool)> {
-        self.writes.iter().map(|w| (w.line, w.kills)).collect()
+    pub(super) fn rows(&self) -> Vec<usize> {
+        self.writes.iter().map(|w| w.line).collect()
     }
 
     /// No write on a line strictly between `a` and `c`.
@@ -62,51 +46,21 @@ const CONTAINERS: [&str; 9] = [
     "pattern",
 ];
 
-/// Whether `t` (an identifier, attribute or subscript) is a store target; the `bool` is whether the
-/// store binds a value (`x: int` without a value binds nothing).
-fn store(t: Node) -> Option<bool> {
+/// Whether `t` (an identifier, attribute or subscript) is a store target (`x: int` without a value
+/// counts too).
+fn store(t: Node) -> bool {
     let mut c = t;
     while let Some(p) = c.parent() {
         match p.kind() {
             k if CONTAINERS.contains(&k) => c = p,
-            "assignment" => {
-                return (p.child_by_field_name("left") == Some(c))
-                    .then(|| p.child_by_field_name("right").is_some())
+            "assignment" | "augmented_assignment" | "for_statement" => {
+                return p.child_by_field_name("left") == Some(c)
             }
-            "augmented_assignment" | "for_statement" => {
-                return (p.child_by_field_name("left") == Some(c)).then_some(true)
-            }
-            "delete_statement" | "as_pattern_target" => return Some(true),
-            _ => return None,
+            "delete_statement" | "as_pattern_target" => return true,
+            _ => return false,
         }
     }
-    None
-}
-
-/// The static attribute path of a store target (`None` through a subscript or a call).
-fn attribute_path(mut n: Node, src: &str) -> Option<AccessPath> {
-    let mut fields = Vec::new();
-    while n.kind() == "attribute" {
-        fields.push(
-            n.child_by_field_name("attribute")?
-                .utf8_text(src.as_bytes())
-                .ok()?
-                .to_string(),
-        );
-        n = n.child_by_field_name("object")?;
-    }
-    if n.kind() != "identifier" {
-        return None;
-    }
-    fields.reverse();
-    Some(AccessPath {
-        base: n.utf8_text(src.as_bytes()).ok()?.to_string(),
-        fields,
-    })
-}
-
-fn prefix_of(a: &AccessPath, b: &AccessPath) -> bool {
-    a.base == b.base && a.fields.len() <= b.fields.len() && b.fields.starts_with(&a.fields)
+    false
 }
 
 fn root(mut n: Node) -> Node {
@@ -133,8 +87,6 @@ pub(super) fn census(
     struct W<'a> {
         src: &'a str,
         base: &'a str,
-        from: &'a AccessPath,
-        to: &'a AccessPath,
         fields: bool,
         out: Vec<Write>,
     }
@@ -142,11 +94,10 @@ pub(super) fn census(
         fn is(&self, n: Node) -> bool {
             n.kind() == "identifier" && n.utf8_text(self.src.as_bytes()) == Ok(self.base)
         }
-        fn push(&mut self, n: Node, kills: bool) {
+        fn push(&mut self, n: Node) {
             self.out.push(Write {
                 byte: n.start_byte(),
                 line: n.start_position().row + 1,
-                kills,
             });
         }
         fn walrus_only(&mut self, n: Node) {
@@ -155,7 +106,7 @@ pub(super) fn census(
                     "lambda" | "function_definition" | "class_definition" => {}
                     "named_expression" => {
                         if let Some(name) = c.child_by_field_name("name").filter(|x| self.is(*x)) {
-                            self.push(name, true);
+                            self.push(name);
                         }
                         self.walrus_only(c);
                     }
@@ -167,7 +118,7 @@ pub(super) fn census(
             match n.kind() {
                 "function_definition" | "class_definition" => {
                     if let Some(name) = n.child_by_field_name("name").filter(|x| self.is(*x)) {
-                        self.push(name, true);
+                        self.push(name);
                     }
                     return;
                 }
@@ -183,8 +134,8 @@ pub(super) fn census(
                 | "dictionary_comprehension"
                 | "generator_expression" => return self.walrus_only(n),
                 "identifier" if self.is(n) => {
-                    if let Some(binds) = store(n) {
-                        self.push(n, binds);
+                    if store(n) {
+                        self.push(n);
                     }
                 }
                 "attribute" | "subscript" if self.fields => {
@@ -192,24 +143,18 @@ pub(super) fn census(
                         !(p.kind() == "attribute" && p.child_by_field_name("object") == Some(n)
                             || p.kind() == "subscript" && p.child_by_field_name("value") == Some(n))
                     });
-                    if outer && self.is(root(n)) {
-                        if let Some(binds) = store(n) {
-                            let kills = binds
-                                && attribute_path(n, self.src).is_some_and(|p| {
-                                    prefix_of(&p, self.from) && prefix_of(&p, self.to)
-                                });
-                            self.push(n, kills);
-                        }
+                    if outer && self.is(root(n)) && store(n) {
+                        self.push(n);
                     }
                 }
                 "named_expression" => {
                     if let Some(name) = n.child_by_field_name("name").filter(|x| self.is(*x)) {
-                        self.push(name, true);
+                        self.push(name);
                     }
                 }
                 "except_clause" => {
                     if let Some(a) = n.child_by_field_name("alias").filter(|x| self.is(*x)) {
-                        self.push(a, true);
+                        self.push(a);
                     }
                 }
                 "except_group_clause" => {
@@ -218,13 +163,13 @@ pub(super) fn census(
                         .filter(|c| c.kind() != "block" && c.kind() != "comment")
                         .collect();
                     if let Some(a) = exprs.last().filter(|a| exprs.len() >= 2 && self.is(**a)) {
-                        self.push(*a, true);
+                        self.push(*a);
                     }
                 }
                 "global_statement" | "nonlocal_statement" => {
                     let hits: Vec<Node> = named(n).into_iter().filter(|c| self.is(*c)).collect();
                     for c in hits {
-                        self.push(c, false);
+                        self.push(c);
                     }
                     return;
                 }
@@ -238,7 +183,7 @@ pub(super) fn census(
                             _ => named(name).into_iter().last(),
                         };
                         if let Some(b) = bound.filter(|b| self.is(*b)) {
-                            self.push(b, true);
+                            self.push(b);
                         }
                     }
                     return;
@@ -256,7 +201,7 @@ pub(super) fn census(
         /// Every identifier spelled like the base in a `case` pattern (over-inclusive: conservative).
         fn pattern(&mut self, n: Node) {
             if self.is(n) {
-                self.push(n, false);
+                self.push(n);
             }
             for c in named(n) {
                 self.pattern(c);
@@ -266,16 +211,11 @@ pub(super) fn census(
     let mut w = W {
         src: &parsed.source,
         base: &from.base,
-        from,
-        to,
         fields: !from.fields.is_empty() || !to.fields.is_empty(),
         out: Vec::new(),
     };
     if let Some(body) = owner.child_by_field_name("body") {
         w.walk(body);
     }
-    Census {
-        writes: w.out,
-        free: HashMap::new(),
-    }
+    Census { writes: w.out }
 }

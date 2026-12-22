@@ -1,21 +1,19 @@
-//! The S4W ledger: per-file counts of the label keys the pass moved, by class.
+//! The S4W ledger: per-file counts of the label keys the pass moved, by class (K1 only).
 
-/// Per-file counts of label keys the pass changed, one class per key (attribution W1, W5, K1, K2).
+/// Per-file counts of label keys the pass changed. S4W keeps class K1 alone (controller ruling
+/// after the 2026-12-22 blind read); W1, W5 and K2 are left to S4.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PyWeakenLedger {
-    pub w1: u64,
-    pub w5: u64,
     pub k1: u64,
-    pub k2: u64,
 }
 
 /// The JSON suffixes of `dfg_py_weaken_*`, in field order.
-pub(crate) const NAMES: [&str; 4] = ["w1", "w5", "k1", "k2"];
+pub(crate) const NAMES: [&str; 1] = ["k1"];
 pub(crate) const PREFIX: &str = "dfg_py_weaken_";
 
 impl PyWeakenLedger {
-    pub(crate) fn values(&self) -> [u64; 4] {
-        [self.w1, self.w5, self.k1, self.k2]
+    pub(crate) fn values(&self) -> [u64; 1] {
+        [self.k1]
     }
 
     pub fn is_zero(&self) -> bool {
@@ -23,10 +21,7 @@ impl PyWeakenLedger {
     }
 
     pub(crate) fn merge(&mut self, other: &Self) {
-        self.w1 = self.w1.saturating_add(other.w1);
-        self.w5 = self.w5.saturating_add(other.w5);
         self.k1 = self.k1.saturating_add(other.k1);
-        self.k2 = self.k2.saturating_add(other.k2);
     }
 
     /// Take the flat `dfg_py_weaken_*` keys out of a JSON stats object.
@@ -35,16 +30,13 @@ impl PyWeakenLedger {
             let n = stats.remove(&format!("{PREFIX}{name}"));
             n.and_then(|n| n.as_u64()).unwrap_or(0)
         };
-        let [w1, w5, k1, k2] = NAMES.map(&mut at);
-        PyWeakenLedger { w1, w5, k1, k2 }
+        let [k1] = NAMES.map(&mut at);
+        PyWeakenLedger { k1 }
     }
 
     pub(super) fn bump(&mut self, class: Class) {
         let n = match class {
-            Class::W1 => &mut self.w1,
-            Class::W5 => &mut self.w5,
             Class::K1 => &mut self.k1,
-            Class::K2 => &mut self.k2,
         };
         *n += 1;
     }
@@ -61,22 +53,16 @@ impl crate::cpg::DfgLabelStats {
     }
 }
 
-/// The classes in attribution order (section 2.5): the first that matches a key takes it.
+/// The classes the pass moves (the trace's class column).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Class {
-    W1,
-    W5,
     K1,
-    K2,
 }
 
 impl Class {
     pub(super) fn name(self) -> &'static str {
         match self {
-            Class::W1 => "W1",
-            Class::W5 => "W5",
             Class::K1 => "K1",
-            Class::K2 => "K2",
         }
     }
 }

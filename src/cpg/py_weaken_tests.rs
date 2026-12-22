@@ -477,21 +477,21 @@ fn counters_count_moved_keys_by_class_and_print_flat() {
         .collect();
     let cpg = CodePropertyGraph::build(&files);
     let ledger = cpg.dfg_label_stats.dfg_py_weaken;
-    assert_eq!((ledger.w1, ledger.w5, ledger.k1, ledger.k2), (5, 1, 1, 2));
+    assert_eq!(ledger.k1, 3);
     let json = serde_json::to_value(&cpg.dfg_label_stats).unwrap();
-    assert_eq!(json["dfg_py_weaken_w1"], 5);
-    assert_eq!(json["dfg_py_weaken_k2"], 2);
+    assert_eq!(json["dfg_py_weaken_k1"], 3);
+    assert!(json.get("dfg_py_weaken_w1").is_none());
     assert!(json.get("dfg_py_weaken").is_none());
     let back: DfgLabelStats = serde_json::from_value(json).unwrap();
     assert_eq!(back, cpg.dfg_label_stats);
     // The per-file JSON omits a zero ledger and keeps a nonzero one.
     let stats = cpg.dfg.rd_function_stats();
-    let loops = serde_json::to_value(&stats["cf_loops.py"]).unwrap();
-    assert_eq!(loops["py_weaken"]["w1"], 4);
+    let loops = serde_json::to_value(&stats["k1_comp.py"]).unwrap();
+    assert_eq!(loops["py_weaken"]["k1"], 2);
     let zero = serde_json::to_value(&stats["sc_global.py"]).unwrap();
     assert!(zero.get("py_weaken").is_none());
     let back: RdFileStats = serde_json::from_value(loops).unwrap();
-    assert_eq!(back, stats["cf_loops.py"]);
+    assert_eq!(back, stats["k1_comp.py"]);
 
     let js = BTreeMap::from([(
         "a.js".to_string(),

@@ -24,7 +24,7 @@ pub(super) const WINDOW_MUTATORS: [&str; 8] = [
 
 /// The truth value of a literal constant (`True`, `1`, `'x'`, `None`, `not 0`, in parentheses),
 /// or `None` for anything evaluated at run time.
-pub(in crate::cpg::reaching) fn literal_truth(n: Node, src: &str) -> Option<bool> {
+fn literal_truth(n: Node, src: &str) -> Option<bool> {
     let n = peel_down(n);
     match n.kind() {
         "true" => Some(true),

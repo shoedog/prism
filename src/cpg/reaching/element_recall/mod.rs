@@ -30,7 +30,6 @@ mod transfer_tests;
 #[cfg(test)]
 pub(crate) use publish::without_publication;
 pub(crate) use python::scan_file;
-pub(in crate::cpg::reaching) use rebind::literal_truth;
 pub use stats::ElementLedger;
 pub(crate) use trace::{FileTrace, Final};
 

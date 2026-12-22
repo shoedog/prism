@@ -1,5 +1,5 @@
-//! Unit rows for the S4W predicates (`py_weaken.rs`): the write census forms, `dominated`,
-//! `followsBreak`, `owned(L)` and the pass-only block.
+//! Unit rows for the S4W predicates (`py_weaken.rs`): the write census forms and the
+//! comprehension-bound use exclusion.
 use super::*;
 use crate::ast::ParsedFile;
 
@@ -28,7 +28,7 @@ fn owner(parsed: &ParsedFile) -> Node<'_> {
     find(parsed.tree.root_node(), "function_definition", 1).unwrap()
 }
 
-fn rows(source: &str, p: &str) -> Vec<(usize, bool)> {
+fn rows(source: &str, p: &str) -> Vec<usize> {
     let parsed = parse(source);
     census(&parsed, owner(&parsed), &path(p), &path(p)).rows()
 }
@@ -74,15 +74,14 @@ def f(v, r, t):
 ";
     let mut got = rows(source, "x");
     got.sort();
-    let kills = [2, 3, 4, 5, 6, 8, 9, 10, 14, 16, 17, 18, 19, 20, 21, 23, 30];
-    let mut want: Vec<(usize, bool)> = kills.iter().map(|l| (*l, true)).collect();
-    want.extend([(25, false), (27, false), (29, false)]);
-    want.sort();
+    let want = [
+        2, 3, 4, 5, 6, 8, 9, 10, 14, 16, 17, 18, 19, 20, 21, 23, 25, 27, 29, 30,
+    ];
     assert_eq!(got, want);
 }
 
 #[test]
-fn census_of_a_field_path_kills_only_through_its_prefixes() {
+fn census_of_a_field_path_counts_stores_rooted_at_its_base() {
     let source = "\
 def f(x):
     x.a = 1
@@ -92,142 +91,65 @@ def f(x):
     x = 1
     y.a = 1
 ";
-    assert_eq!(
-        rows(source, "x.a"),
-        [(2, true), (3, false), (4, false), (5, false), (6, true)]
-    );
+    assert_eq!(rows(source, "x.a"), [2, 3, 4, 5, 6]);
     // A plain path sees only the rebinding.
-    assert_eq!(rows(source, "x"), [(6, true)]);
+    assert_eq!(rows(source, "x"), [6]);
 }
 
-#[test]
-fn pass_only_blocks() {
-    let source = "\
-def f(c):
-    if c:
-        pass
-    if c:
-        # note
-        pass
-        pass
-    if c:
-        ...
-    if c:
-        'doc'
-    if c:
-        pass
-        x = 1
-";
+/// `comprehension_bound` for the identifier `x` on `line` (the first one on that line).
+fn bound_at(source: &str, line: usize) -> bool {
     let parsed = parse(source);
     let o = owner(&parsed);
-    let block = |line| {
-        find(o, "if_statement", line)
-            .unwrap()
-            .child_by_field_name("consequence")
+    let cx = Cx {
+        parsed: &parsed,
+        owner: o,
+        chains: Vec::new(),
     };
-    assert!(pass_only(block(2)));
-    assert!(pass_only(block(4)));
-    assert!(!pass_only(block(8)));
-    assert!(!pass_only(block(10)));
-    assert!(!pass_only(block(12)));
+    let start = parsed.line_start_byte(line);
+    let col = parsed.source[start..].find('x').unwrap();
+    cx.comprehension_bound(start + col, "x")
 }
 
 #[test]
-fn owned_breaks_skip_nested_loop_bodies_and_scopes() {
+fn comprehension_bound_uses_are_the_comprehension_scope_only() {
     let source = "\
-def f(xs, ys):
-    for v in xs:
-        if v:
-            break
-        for w in ys:
-            break
-        else:
-            break
-        def g():
-            for z in ys:
-                break
+def f(a, rows):
+    y = [x for v in a]
+    y = [v
+         for v in x]
+    y = [x
+         for x in a]
+    y = {k: x
+         for k, (x, z) in rows}
+    y = (v for v in a
+         if x)
+    y = (v for x in a
+         if x)
+    y = [[v for x in r]
+         for r in x]
+    y = [x
+         for r in a
+         for x in r]
+    y = [v for v in [w for w in a]
+         if [x for x in v]]
+    return x
 ";
-    let parsed = parse(source);
-    let l = find(owner(&parsed), "for_statement", 2).unwrap();
-    let lines: Vec<usize> = owned_breaks(l).into_iter().map(first).collect();
-    assert_eq!(lines, [4, 8]);
-}
-
-/// `dominated(B, L)` for the break on `line` of the loop on line 2, path `x`.
-fn dominated_at(source: &str, line: usize) -> bool {
-    let parsed = parse(source);
-    let o = owner(&parsed);
-    let l = find(o, "for_statement", 2)
-        .or_else(|| find(o, "while_statement", 2))
-        .unwrap();
-    let c = census(&parsed, o, &path("x"), &path("x"));
-    let b = find(o, "break_statement", line).unwrap();
-    dominated(&c, b, Some(l), None)
-}
-
-#[test]
-fn dominated_counts_earlier_writes_and_passed_headers() {
-    let before = "def f(xs):\n    for v in xs:\n        x = 1\n        if v:\n            break\n";
-    assert!(dominated_at(before, 5));
-    let after = "def f(xs):\n    for v in xs:\n        if v:\n            break\n        x = 1\n";
-    assert!(!dominated_at(after, 4));
-    let walrus = "def f(xs):\n    for v in xs:\n        if (x := v):\n            break\n";
-    assert!(dominated_at(walrus, 4));
-    let with = "def f(xs):\n    for v in xs:\n        with g() as x:\n            break\n";
-    assert!(dominated_at(with, 4));
-    let target = "def f(xs):\n    for x in xs:\n        if x:\n            break\n";
-    assert!(dominated_at(target, 4));
-    let elif = "def f(xs):\n    for v in xs:\n        if v:\n            pass\n        elif (x := v):\n            break\n";
-    assert!(dominated_at(elif, 6));
-    // A later elif's walrus does not dominate an earlier arm.
-    let later = "def f(xs):\n    for v in xs:\n        if v:\n            break\n        elif (x := v):\n            pass\n";
-    assert!(!dominated_at(later, 4));
-    // A nested loop's header is passed without counting.
-    let nested = "def f(xs):\n    for v in xs:\n        for x in v:\n            pass\n        else:\n            break\n";
-    assert!(!dominated_at(nested, 6));
-    let except = "def f(xs):\n    for v in xs:\n        try:\n            g()\n        except E as x:\n            break\n";
-    assert!(dominated_at(except, 6));
-    // A conditional write is not a domination.
-    let conditional =
-        "def f(xs):\n    for v in xs:\n        if v:\n            x = 1\n        break\n";
-    assert!(!dominated_at(conditional, 5));
-}
-
-/// `followsBreak(L, D)` for the loop on line 2 and the def statement on `def_line`, path `x`.
-fn follows_at(source: &str, def_line: usize) -> bool {
-    let parsed = parse(source);
-    let o = owner(&parsed);
-    let l = find(o, "while_statement", 2)
-        .or_else(|| find(o, "for_statement", 2))
-        .unwrap();
-    let c = census(&parsed, o, &path("x"), &path("x"));
-    let start = parsed.line_start_byte(def_line);
-    let db = start + parsed.source[start..].len() - parsed.source[start..].trim_start().len();
-    follows_break(o, &c, l, &owned_breaks(l), db)
-}
-
-#[test]
-fn follows_break_scans_later_siblings_and_climbs_if_and_with_only() {
-    let direct =
-        "def f(n):\n    while True:\n        x = n\n        if x > n:\n            break\n";
-    assert!(follows_at(direct, 3));
-    let killed = "def f(n):\n    while True:\n        x = n\n        x = 0\n        if x:\n            break\n";
-    assert!(!follows_at(killed, 3));
-    let abrupt = "def f(n):\n    while True:\n        x = n\n        return x\n        break\n";
-    assert!(!follows_at(abrupt, 3));
-    let climbed = "def f(n, c, d):\n    while True:\n        if c:\n            x = 1\n        if d:\n            break\n";
-    assert!(follows_at(climbed, 4));
-    let with =
-        "def f(n, d):\n    while True:\n        with g():\n            x = 1\n        break\n";
-    assert!(follows_at(with, 4));
-    let try_body = "def f(n):\n    while True:\n        try:\n            x = 1\n        finally:\n            pass\n        break\n";
-    assert!(!follows_at(try_body, 4));
-    // The break below `t` is dominated by a write after the def.
-    let dominated = "def f(n, d):\n    while True:\n        x = n\n        if d:\n            x = 0\n            break\n";
-    assert!(!follows_at(dominated, 3));
-    // A def outside the loop's body never follows a break.
-    let outside = "def f(n):\n    while True:\n        break\n    x = 1\n";
-    assert!(!follows_at(outside, 4));
+    // Not bound: an element of a comprehension that binds other names, the first iterable.
+    assert!(!bound_at(source, 2));
+    assert!(!bound_at(source, 4));
+    // Bound: the element, a tuple target, an `if` clause, the target itself.
+    assert!(bound_at(source, 5));
+    assert!(bound_at(source, 6));
+    assert!(bound_at(source, 7));
+    assert!(!bound_at(source, 10));
+    assert!(bound_at(source, 12));
+    // The outer first iterable is the owner's even below a comprehension that binds `x` inside.
+    assert!(!bound_at(source, 14));
+    // A later clause binds it for the element.
+    assert!(bound_at(source, 15));
+    assert!(bound_at(source, 17));
+    assert!(bound_at(source, 19));
+    assert!(!bound_at(source, 20));
 }
 
 #[test]
@@ -247,7 +169,7 @@ fn twins_keep_a_group_that_would_merge_two_cfg_incomplete_records() {
     let labels: Labels = [(key("f"), FlowConfidence::Exact), (key("g"), cfg)]
         .into_iter()
         .collect();
-    let moves = [(key("f"), Class::W1)];
+    let moves = [(key("f"), Class::K1)];
     assert_eq!(
         trace_line(false, Class::K1, "t.py", "f", &key("f"), "killed"),
         "py-weaken\tK1\tt.py\tf\tx@2:0\tx@5:0\tkilled"
