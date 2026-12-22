@@ -6,12 +6,12 @@ use super::targets::{read, reassigning_targets};
 use super::*;
 use crate::cpg::CodePropertyGraph;
 
-fn go(source: &str) -> ParsedFile {
+pub(super) fn go(source: &str) -> ParsedFile {
     ParsedFile::parse("pkg/a.go", source, Language::Go).unwrap()
 }
 
 /// `(path, plain, fallback)` of every reassigning target spelled in the file's literals.
-fn targets_of(body: &str) -> Vec<(String, bool, bool)> {
+pub(super) fn targets_of(body: &str) -> Vec<(String, bool, bool)> {
     let parsed = go(&format!(
         "package pkg\n\nfunc f() {{\n\tg(func() {{\n{body}\n\t}})\n}}\n"
     ));

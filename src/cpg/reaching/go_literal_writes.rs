@@ -739,5 +739,8 @@ pub(crate) fn without<T>(f: impl FnOnce() -> T) -> T {
 }
 
 #[cfg(test)]
+#[path = "go_literal_writes_more_tests.rs"]
+mod more_tests;
+#[cfg(test)]
 #[path = "go_literal_writes_tests.rs"]
 mod tests;

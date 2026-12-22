@@ -349,6 +349,52 @@ fn kill_alias_gen_binding_and_fields() {
     );
 }
 
+/// Go A1 (#1089): a def flagged `no_kill` (a literal def) gens but kills nothing, in the bucketed
+/// kill sets and in the frozen all-pairs scan alike; an unflagged def of the same path kills.
+#[test]
+fn a_no_kill_def_gens_but_kills_nothing_in_both_kill_set_implementations() {
+    let source = "function f() {\nlet x=0;\nx=1;\nx=2;\nconsume(x);\n}\n";
+    let parsed = ParsedFile::parse("nokill.ts", source, Language::TypeScript).unwrap();
+    let owner = parsed.all_functions()[0];
+    let spans = parsed.assignment_lvalue_spans_on_lines(&owner, &(1..=6).collect());
+    let defs: Vec<_> = spans
+        .into_iter()
+        .enumerate()
+        .map(|(i, s)| site(i as u32, s.path, s.line, s.start_byte, false))
+        .collect();
+    assert_eq!(defs.iter().map(|d| d.line).collect::<Vec<_>>(), [2, 3, 4]);
+    let facts =
+        crate::cpg::binding_facts::BindingFacts::new(&parsed, &owner, &defs, std::iter::empty());
+    let mut gen = vec![BitSet::new(defs.len()); 7];
+    for (index, def) in defs.iter().enumerate() {
+        gen[def.line].insert(index);
+    }
+    let buckets = def_buckets::DefinitionBuckets::new(&defs);
+    let kills = |no_kill: Option<&[bool]>| {
+        let actual = buckets.kill_sets(&defs, &gen, &facts, no_kill);
+        let expected = def_buckets::legacy_kill_sets_with(
+            &defs,
+            &gen,
+            &facts,
+            defs.len(),
+            None,
+            None,
+            no_kill,
+        );
+        assert_eq!(actual, expected, "bucketed == all-pairs for {no_kill:?}");
+        actual.0
+    };
+    let members = |set: &BitSet| set.members().collect::<Vec<_>>();
+    // Control: `x=1` (def 1) kills the other defs of `x`.
+    assert_eq!(members(&kills(None)[3]), [0, 2]);
+    // Flagged: it gens at its node and kills nothing; the unflagged defs still kill.
+    let flags = [false, true, false];
+    let flagged = kills(Some(&flags));
+    assert!(flagged[3].members().next().is_none());
+    assert_eq!(members(&flagged[2]), [1, 2]);
+    assert_eq!(members(&flagged[4]), [0, 1]);
+}
+
 #[test]
 fn differential_generated() {
     for n in [1, 4, 16] {
