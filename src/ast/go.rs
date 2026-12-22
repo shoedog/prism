@@ -1,11 +1,14 @@
 //! Go parts of `ParsedFile`.
 
+pub(crate) mod boundary_cert;
 pub(crate) mod import_specs;
 mod imports;
 pub(crate) mod qualifier_scope;
 mod receiver_scope;
 mod registration;
 
+#[cfg(test)]
+mod boundary_cert_tests;
 #[cfg(test)]
 mod import_specs_tests;
 #[cfg(test)]
