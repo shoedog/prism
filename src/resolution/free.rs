@@ -118,6 +118,14 @@ impl super::CallGraph {
         }
     }
 
+    /// `resolve_call_site`'s targets taken from the binding outcome (#891).
+    pub(crate) fn resolve_call_site_binding_targets(
+        &self,
+        site: &super::CallSite,
+    ) -> Vec<super::ResolvedCallee<'_>> {
+        super::filter_func_value_fanout(self.resolve_call_site_binding(site).resolved)
+    }
+
     /// The reported outcome of a binding outcome (`reported_confidence` per callee).
     pub(crate) fn report<'a>(
         &self,

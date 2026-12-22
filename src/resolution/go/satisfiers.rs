@@ -170,7 +170,7 @@ impl CpgCallResolver for CallGraph {
     }
 
     fn resolve_call_site(&self, site: &CallSite) -> Vec<ResolvedCallee<'_>> {
-        filter_func_value_fanout(self.resolve_call_site_binding(site).resolved)
+        self.resolve_call_site_binding_targets(site)
     }
 }
 
