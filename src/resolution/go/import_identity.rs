@@ -16,16 +16,13 @@
 //!    else in doubt), Pool (the same with two or more candidates), NameOnly with reasons,
 //!    or a drop.
 //!
-//! An incomplete inventory never gives a definitive class (review round 1): after the entry
-//! gate, an index with an unread `go.mod` or directory (`go_mod_unread`,
-//! `directory_unreadable`: any import path may name a directory it hides), a skipped `.go`
-//! file the caller can see in a directory of a binding or unwitnessed default spec
-//! (`inventory_skipped`), and a visible file the build did not load (`unloaded_sibling`, a
-//! subset build), a visible file with a parse error (`target_parse_error`), an entry whose
-//! type the loader could not read in a lookup directory or one of its ancestors
-//! (`entry_unreadable`) and, for an import path naming no directory, a symlink or such an
-//! entry at or above the directory it would name (`symlinked_directory`, `entry_unreadable`)
-//! make the site `Unknown` with that reason.
+//! The class is computed only over a complete repository load (review round 2, closed by
+//! construction): a build without the loader's inventory or over a subset of its files (every
+//! review build, scoped or not, and every direct subset) gives every site
+//! `Unknown(partial_build)`. Over a full load, a loss the loader recorded under the module root
+//! of an import path the site's binding or candidate default specs name (any kind and name,
+//! `repo_loader/go_inventory.rs`) gives `Unknown(inventory_incomplete)`, and a visible file
+//! with a parse error `Unknown(target_parse_error)`.
 //!
 //! The class covers CALLS only (`q.F(..)` sites); qualified type keys (`q.T` in a type
 //! position) are classified by slice 1c.
@@ -64,9 +61,9 @@ pub(crate) enum GoImportOutcome {
     Pool,
     NameOnly,
     Drop(GoImportDrop),
-    /// The inventory the class reads is incomplete where it matters (a `go.mod` or a
-    /// directory the loader could not read, a skipped `.go` file in a lookup directory, a
-    /// file a subset build did not load): no definitive class, today's outcome stands.
+    /// No definitive class, today's outcome stands: a partial build (`partial_build`), a loss
+    /// under the module root of a named import path (`inventory_incomplete`), a visible file
+    /// with a parse error (`target_parse_error`).
     Unknown(&'static str),
 }
 
@@ -85,6 +82,9 @@ pub(crate) struct GoImportClass {
     pub(crate) member_test_only: bool,
     /// For an `External` drop: some function named `F` exists in the repository.
     pub(crate) name_in_repository: bool,
+    /// For `Unknown(inventory_incomplete)`: every covering loss is a type-known non-Go file
+    /// (`GoInventoryLoss::type_known_non_go`).
+    pub(crate) type_known_losses_only: bool,
 }
 
 impl GoImportClass {
@@ -96,6 +96,7 @@ impl GoImportClass {
             dirs: Vec::new(),
             member_test_only: false,
             name_in_repository: false,
+            type_known_losses_only: false,
         }
     }
 
@@ -156,6 +157,9 @@ impl CallGraph {
         let caller = site.caller.file.as_str();
         let specs = &facts.files.get(caller)?.specs;
         let index = &facts.index;
+        if !index.full {
+            return Some(GoImportClass::of(GoImportOutcome::Unknown("partial_build")));
+        }
         let caller_clause = self.go_caller_clause(caller);
         let caller_clause = caller_clause.as_deref();
         let pseudo_c = || q == "C" && specs.iter().any(|s| s.is_pseudo_c());
@@ -203,8 +207,26 @@ impl CallGraph {
                 GoImportDrop::SpecUnreadable,
             )));
         }
-        if let Some(reason) = index.unread_reason() {
-            return Some(GoImportClass::of(GoImportOutcome::Unknown(reason)));
+        // Every import path the site may bind: the binding specs and the readable default
+        // specs (before any witness is read).
+        let named = binders.iter().filter_map(|(path, _)| *path).chain(
+            defaults
+                .iter()
+                .filter_map(|n| specs.get(*n))
+                .filter(|spec| spec.name == GoStoredName::Default)
+                .filter_map(|spec| spec.path.as_deref())
+                .filter(|path| *path != "C"),
+        );
+        let mut covered: Option<bool> = None;
+        for path in named {
+            if let Some(type_known) = index.losses_covering(path) {
+                covered = Some(covered.unwrap_or(true) && type_known);
+            }
+        }
+        if let Some(type_known_only) = covered {
+            let mut class = GoImportClass::of(GoImportOutcome::Unknown("inventory_incomplete"));
+            class.type_known_losses_only = type_known_only;
+            return Some(class);
         }
         for n in defaults {
             let Some(path) = specs.get(*n).and_then(|s| s.path.as_deref()) else {
@@ -215,7 +237,7 @@ impl CallGraph {
             }
             match self.go_default_spec_witness(path, caller, caller_clause, q) {
                 Witness::Binds => binders.push((Some(path), false)),
-                // A file the inventory cannot read may carry the clause `q`.
+                // A damaged file may carry the clause `q`.
                 Witness::Unseen(reason) => {
                     return Some(GoImportClass::of(GoImportOutcome::Unknown(reason)))
                 }
@@ -256,9 +278,6 @@ impl CallGraph {
         for (path, aliased) in binders {
             let lookup = index.lookup(path.unwrap_or_default());
             if lookup.kind == GoLookupKind::None {
-                if let Some(reason) = index.hidden_naming(path.unwrap_or_default()) {
-                    return GoImportClass::of(GoImportOutcome::Unknown(reason));
-                }
                 let mut class = GoImportClass::of(GoImportOutcome::Drop(GoImportDrop::External));
                 class.name_in_repository = self
                     .functions
@@ -269,17 +288,7 @@ impl CallGraph {
             named |= lookup.kind == GoLookupKind::Named;
             for dir in &lookup.dirs {
                 all_dirs.push(dir.clone());
-                let (visible, skipped) = index.visible(dir, caller, caller_clause);
-                if skipped {
-                    incomplete.insert("inventory_skipped");
-                }
-                if index.entry_error_near(dir) {
-                    incomplete.insert("entry_unreadable");
-                }
-                for file in visible {
-                    if !file.loaded {
-                        incomplete.insert("unloaded_sibling");
-                    }
+                for file in index.visible(dir, caller, caller_clause) {
                     if file.parse_error {
                         incomplete.insert("target_parse_error");
                     }
@@ -356,9 +365,7 @@ impl CallGraph {
 enum Witness {
     /// A file the caller can see in a directory of the spec's lookup has package clause `q`.
     Binds,
-    /// No such file, but the inventory may miss one: a skipped file the caller can see, a
-    /// file with a parse error and no clause, an entry of unknown type in a lookup
-    /// directory or on its chain, or (no directory) an entry that may hide the package.
+    /// No such file, but a visible file with a parse error and no clause may be one.
     Unseen(&'static str),
     None,
 }
@@ -385,22 +392,13 @@ impl CallGraph {
         let lookup = index.lookup(path);
         let mut unseen = None;
         for dir in &lookup.dirs {
-            let (visible, skipped) = index.visible(dir, caller, caller_clause);
+            let visible = index.visible(dir, caller, caller_clause);
             if visible.iter().any(|f| f.clause.as_deref() == Some(q)) {
                 return Witness::Binds;
-            }
-            if skipped {
-                unseen.get_or_insert("inventory_skipped");
             }
             if visible.iter().any(|f| f.parse_error && f.clause.is_none()) {
                 unseen.get_or_insert("target_parse_error");
             }
-            if index.entry_error_near(dir) {
-                unseen.get_or_insert("entry_unreadable");
-            }
-        }
-        if lookup.dirs.is_empty() {
-            unseen = unseen.or(index.hidden_naming(path));
         }
         unseen.map_or(Witness::None, Witness::Unseen)
     }

@@ -349,10 +349,11 @@ pub struct ScopeGraphBuildInputs {
     pub js_paths_snapshot: crate::resolution::js_ts::paths_snapshot::JsPathsSnapshot,
     #[serde(default)]
     pub skipped_go_testdata_files: usize,
-    /// `.go` files the loader skipped (size limit, symlink, unreadable, not UTF-8, parse
-    /// failure, unrepresentable path), `path -> reason`: the Go directory inventory (#1088).
+    /// What a full repository load could not read, `path -> reason` (#1088 PR 1b,
+    /// `repo_loader/go_inventory.rs`). `None` for every other builder of the inputs: the Go
+    /// import class then treats the build as a partial one.
     #[serde(default)]
-    pub skipped_go_files: BTreeMap<String, String>,
+    pub go_inventory_losses: Option<BTreeMap<String, String>>,
     pub cfg: RustCrateConfig,
     pub complete: bool,
 }
@@ -366,7 +367,7 @@ impl ScopeGraphBuildInputs {
             manifest_snapshot: crate::ManifestSnapshot::default(),
             js_paths_snapshot: Default::default(),
             skipped_go_testdata_files: 0,
-            skipped_go_files: BTreeMap::new(),
+            go_inventory_losses: None,
             cfg: RustCrateConfig::from_convention(files),
             complete: true,
         }
@@ -2110,6 +2111,9 @@ impl CallGraph {
         self.param_slots_unknown.clear();
         self.level3_indirect_resolved = 0;
         self.go_level3_b1_telemetry = Default::default();
+        // #1088 PR 1b: the Go import facts are a whole-program product of the complete file
+        // map; `apply_go_interface_dispatch` recomputes them.
+        self.go_import_facts = Default::default();
         // functions: remove FunctionId entries from excluded files.
         for func_ids in self.functions.values_mut() {
             func_ids.retain(|fid| !exclude.contains(&fid.file));
@@ -2268,6 +2272,8 @@ impl CallGraph {
         // retained dot-import proof survives a merge; `apply_go_receiver_indices`
         // re-proves every Go file on the merged graph.
         self.go_dot_import_facts_files.clear();
+        // #1088 PR 1b: neither graph's Go import facts describe the merged file map.
+        self.go_import_facts = Default::default();
         self.owner_ephemeral |= other.owner_ephemeral;
         self.param_slots_unknown = other.param_slots_unknown;
         self.level3_indirect_resolved = other.level3_indirect_resolved;

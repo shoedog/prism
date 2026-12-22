@@ -74,8 +74,9 @@ pub(crate) struct GoImportFacts {
 }
 
 impl GoImportFacts {
-    /// The index over `files` and the scope inputs' manifest snapshot and skip records, and
-    /// the per-file facts of every Go file and source site of `calls`.
+    /// The index over `files` and the scope inputs' manifest snapshot (`full`, with the
+    /// loader's losses, only over a complete repository load), and the per-file facts of
+    /// every Go file and source site of `calls`.
     pub(crate) fn compute(
         files: &BTreeMap<String, ParsedFile>,
         scope_inputs: Option<&crate::call_graph::ScopeGraphBuildInputs>,
@@ -84,21 +85,6 @@ impl GoImportFacts {
         Self {
             index: GoImportIndex::build(files, scope_inputs),
             files: compute_file_imports(files, calls),
-        }
-    }
-
-    /// `compute` for a build over `subset` of the repository's `all_files`: the index covers
-    /// every file (so a directory outside the subset is still a repository directory) and
-    /// marks the files this build did not load; the per-file facts cover the subset.
-    pub(crate) fn compute_subset(
-        subset: &BTreeMap<String, ParsedFile>,
-        all_files: &BTreeMap<String, ParsedFile>,
-        scope_inputs: Option<&crate::call_graph::ScopeGraphBuildInputs>,
-        calls: &BTreeMap<FunctionId, BTreeSet<CallSite>>,
-    ) -> Self {
-        Self {
-            index: GoImportIndex::build_over(all_files, Some(subset), scope_inputs),
-            files: compute_file_imports(subset, calls),
         }
     }
 

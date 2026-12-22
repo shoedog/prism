@@ -1,0 +1,102 @@
+//! The loader's losses for the Go import index (#1088 PR 1b, review round 2): which records
+//! are losses, that only the full load carries them, and that they take no part in the
+//! cache topology (navigation and MCP freshness are main's).
+
+use super::*;
+use crate::repo_loader::{load_repo, scope_graph_build_inputs, SkipReason, SkippedFile};
+
+fn skip(path: &str, reason: SkipReason) -> SkippedFile {
+    SkippedFile {
+        path: path.into(),
+        reason,
+    }
+}
+
+#[test]
+fn every_loader_refusal_is_a_loss_whatever_its_name_and_deliberate_exclusions_are_not() {
+    let skipped = [
+        skip("alias.go", SkipReason::Symlink),
+        skip("go.work", SkipReason::Symlink),
+        skip("Cargo.toml", SkipReason::Unreadable),
+        skip("assets/logo.png", SkipReason::NotUtf8),
+        skip("big.bin", SkipReason::TooLarge { bytes: 9 }),
+        skip("lib/odd", SkipReason::Unreadable),
+        skip("locked/", SkipReason::Unreadable),
+        skip(".", SkipReason::Unreadable),
+        skip("x/broken.py", SkipReason::ParseFailed),
+        skip("x/\u{fffd}.go", SkipReason::UnrepresentablePath),
+        skip("node_modules/", SkipReason::Ignored),
+        // Not losses: a fully read file of no supported language (or a manifest read into
+        // the snapshot), and trees Go never builds or the model leaves out.
+        skip("README.md", SkipReason::Unsupported),
+        skip("go.mod", SkipReason::Unsupported),
+        skip(".git/", SkipReason::Ignored),
+        skip("vendor/", SkipReason::Ignored),
+        skip(".github/", SkipReason::Hidden),
+        skip("lib/testdata/t.go", SkipReason::GoTestdata),
+        skip("_tools/link", SkipReason::Symlink),
+        skip("lib/.cache/x.go", SkipReason::Unreadable),
+        skip("a/vendor/b/c.go", SkipReason::TooLarge { bytes: 9 }),
+    ];
+    let got = losses(&skipped);
+    let expected: BTreeMap<String, String> = [
+        ("alias.go", "symlink"),
+        ("go.work", "symlink"),
+        ("Cargo.toml", "unreadable"),
+        ("assets/logo.png", "not_utf8"),
+        ("big.bin", "too_large"),
+        ("lib/odd", "unreadable"),
+        ("locked/", "unreadable"),
+        (".", "unreadable"),
+        ("x/broken.py", "parse_failed"),
+        ("x/\u{fffd}.go", "unrepresentable_path"),
+        ("node_modules/", "ignored"),
+    ]
+    .into_iter()
+    .map(|(p, r)| (p.to_string(), r.to_string()))
+    .collect();
+    assert_eq!(got, expected);
+}
+
+#[cfg(unix)]
+#[test]
+fn only_the_full_load_carries_its_losses_and_the_topology_ignores_them() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let write = |rel: &str, text: &[u8]| {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write("go.mod", b"module example.test/l\n");
+    write("lib/lib.go", b"package lib\n\nfunc F() {}\n");
+    let clean = load_repo(root).unwrap();
+    let inputs = clean.scope_graph_inputs.as_ref().unwrap();
+    assert_eq!(inputs.go_inventory_losses, Some(BTreeMap::new()));
+
+    write("assets/logo.png", b"\x89PNG\xff\x00");
+    std::os::unix::fs::symlink("lib", root.join("link")).unwrap();
+    let lossy = load_repo(root).unwrap();
+    let losses = lossy
+        .scope_graph_inputs
+        .as_ref()
+        .unwrap()
+        .go_inventory_losses
+        .clone()
+        .unwrap();
+    assert_eq!(
+        losses.into_iter().collect::<Vec<_>>(),
+        vec![
+            ("assets/logo.png".to_string(), "not_utf8".to_string()),
+            ("link".to_string(), "symlink".to_string()),
+        ]
+    );
+    // No cache-topology entry: the facts feed nothing yet (slice 1c owns their freshness).
+    assert_eq!(lossy.manifest_hashes, clean.manifest_hashes);
+    assert!(!lossy.manifest_hashes.keys().any(|k| k.starts_with("go-")));
+    // Inputs built for any other caller (review) carry none.
+    assert_eq!(
+        scope_graph_build_inputs(root, &lossy.files).go_inventory_losses,
+        None
+    );
+}

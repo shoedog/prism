@@ -186,8 +186,10 @@ fn a_root_entry_read_failure_leaves_the_root_module_incomplete() {
         reason: SkipReason::Unreadable,
     }];
     inputs
-        .skipped_go_files
-        .extend(crate::repo_loader::go_skipped_records_for_tests(&skipped));
+        .go_inventory_losses
+        .as_mut()
+        .expect("a full load carries its losses")
+        .extend(crate::repo_loader::go_inventory_losses_for_tests(&skipped));
     let cg = CallGraph::build_with_scope_graph_inputs(&repo.files, Some(&inputs));
     for call in ["lib.F", "a.X", "m.F"] {
         assert_eq!(outcome(&cg, call), INCOMPLETE, "{call}");

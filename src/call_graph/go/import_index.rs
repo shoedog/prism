@@ -9,13 +9,15 @@
 //! build line or a file-name suffix.
 //!
 //! Per directory it also keeps an inventory: every loaded Go file directly in it (base
-//! name, package clause, package-level `var`, `const` and `type` names, and whether this
-//! build loaded it) and the base names of `.go` files the loader skipped there; a directory
-//! holding only skipped files is indexed too. Functions come from `CallGraph.functions`.
-//! What the loader could not read at all is kept as `unread`: a `go.mod` it could not read
-//! (or refused as a symlink) above some Go directory, and an unreadable directory. Either can
-//! hide a directory of any import path, so the class reads such an index as incomplete.
-//! Facts only: no resolution rung reads the index in PR 1b.
+//! name, package clause, package-level `var`, `const` and `type` names). Functions come from
+//! `CallGraph.functions`.
+//!
+//! The index is `full` only when its build holds a complete repository load: the scope
+//! inputs carry the loader's losses (`ScopeGraphBuildInputs::go_inventory_losses`, set by
+//! the full loader alone) and the build's file map is exactly the loaded one. Every loss is
+//! kept with its module root (the module path of the nearest `go.mod` boundary at or above
+//! it; none when that boundary has no module path or there is no boundary, so the loss may
+//! name any import path). Facts only: no resolution rung reads the index in PR 1b.
 
 use crate::ast::ParsedFile;
 use crate::call_graph::go::go_mod::{parse_module_path, PathKind};
@@ -64,22 +66,37 @@ pub(crate) struct GoInventoryFile {
     /// The package clause; `None` when the file has none.
     pub(crate) clause: Option<String>,
     pub(crate) members: Vec<GoMember>,
-    /// The build that holds this index loaded the file (a subset build indexes the whole
-    /// repository's files but has the functions of its own only).
-    pub(crate) loaded: bool,
     /// The file's tree holds a parse error: error recovery can hide a declaration.
     pub(crate) parse_error: bool,
 }
 
-/// A directory entry the loader did not enter and that may be a directory: a symlink, or an
-/// entry whose file type or metadata it could not read.
+/// One loss of the full load (`repo_loader/go_inventory.rs`).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct GoHiddenEntry {
-    /// `symlinked_directory` or `entry_unreadable`.
+pub(crate) struct GoInventoryLoss {
+    /// The loader's reason (`symlink`, `unreadable`, `too_large`, ...).
     pub(crate) reason: String,
-    /// The import path the entry would have as a directory (as P(d)), else its tail T(d).
-    pub(crate) import_path: Option<String>,
-    pub(crate) tail: Option<String>,
+    /// The module path of the loss's module root; `None`: any import path.
+    pub(crate) module_root: Option<String>,
+    /// A file whose type the loader knew as neither a directory nor a symlink (`too_large`,
+    /// `not_utf8`, `parse_failed`) and whose name is no `.go` file: it cannot hide a Go
+    /// declaration or a directory. Still a loss; the trace counts the sites only such losses
+    /// leave unknown.
+    pub(crate) type_known_non_go: bool,
+}
+
+impl GoInventoryLoss {
+    /// Whether the loss may hide a directory the import path `path` names.
+    pub(crate) fn covers(&self, path: &str) -> bool {
+        match &self.module_root {
+            None => true,
+            Some(root) => {
+                path == root
+                    || path
+                        .strip_prefix(root.as_str())
+                        .is_some_and(|rest| rest.starts_with('/'))
+            }
+        }
+    }
 }
 
 impl GoInventoryFile {
@@ -97,8 +114,6 @@ pub(crate) struct GoDirFacts {
     pub(crate) tail: Option<String>,
     /// Loaded Go files directly in the directory, by base name.
     pub(crate) files: Vec<GoInventoryFile>,
-    /// Base names of `.go` files directly in the directory that the loader skipped.
-    pub(crate) skipped: Vec<String>,
 }
 
 /// How an import literal names directories.
@@ -124,27 +139,17 @@ pub(crate) struct GoLookup {
 pub(crate) struct GoImportIndex {
     /// The pass ran over this graph's file map (a direct subset leaves it false).
     pub(crate) computed: bool,
+    /// The build held a complete repository load (see the module doc); otherwise the class
+    /// of every site is `Unknown(partial_build)`.
+    pub(crate) full: bool,
+    /// The full load's losses by the loader's path (empty unless `full`).
+    pub(crate) losses: BTreeMap<String, GoInventoryLoss>,
     pub(crate) dirs: BTreeMap<String, GoDirFacts>,
     pub(crate) by_path: BTreeMap<String, Vec<String>>,
     pub(crate) by_tail: BTreeMap<String, Vec<String>>,
     /// `go.mod` boundaries (not under `vendor` or `testdata`), and those without a module path.
     pub(crate) boundaries: usize,
     pub(crate) boundaries_without_module_path: usize,
-    /// What the loader could not read, `path -> reason`: a `go.mod` above some Go directory
-    /// (`go_mod_unread`; its boundary has no module path) or a directory, path ending in `/`
-    /// (`directory_unreadable`).
-    pub(crate) unread: BTreeMap<String, String>,
-    /// Entries that may be directories the loader did not enter, by path.
-    pub(crate) hidden: BTreeMap<String, GoHiddenEntry>,
-}
-
-/// Whether `dir` is `boundary` or lies below it (`""` is the repository root).
-fn at_or_below(dir: &str, boundary: &str) -> bool {
-    boundary.is_empty()
-        || dir == boundary
-        || dir
-            .strip_prefix(boundary)
-            .is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// The module path of one `go.mod`, read from its `module` directive only (single-line or
@@ -180,64 +185,50 @@ pub(crate) fn base_of(path: &str) -> &str {
     path.rsplit_once('/').map(|(_, b)| b).unwrap_or(path)
 }
 
-/// What the loader skipped that the inventory names, `path -> reason`, as carried by the
-/// scope inputs: `.go` files, `go.mod` files it could not read and unreadable directories
-/// (path ending in `/`).
-pub(crate) type SkippedGoFiles = BTreeMap<String, String>;
-
 impl GoImportIndex {
-    /// Builds the index over `files` (every loaded Go file), the manifest snapshot of
-    /// `scope_inputs` (none: every directory is without a module path) and its skip records.
+    /// Builds the index over `files` (every loaded Go file) and the manifest snapshot of
+    /// `scope_inputs` (none: every directory is without a module path). It is `full`, with
+    /// the loader's losses, only when `scope_inputs` carries them and `files` is exactly the
+    /// loaded file map.
     pub(crate) fn build(
         files: &BTreeMap<String, ParsedFile>,
         scope_inputs: Option<&ScopeGraphBuildInputs>,
     ) -> Self {
-        Self::build_over(files, None, scope_inputs)
-    }
-
-    /// `build` over the whole repository's `files` for a build that loaded only `loaded`
-    /// (`None`: every file): each inventory file records whether this build loaded it.
-    pub(crate) fn build_over(
-        files: &BTreeMap<String, ParsedFile>,
-        loaded: Option<&BTreeMap<String, ParsedFile>>,
-        scope_inputs: Option<&ScopeGraphBuildInputs>,
-    ) -> Self {
         let empty = ManifestSnapshot::default();
         let snapshot = scope_inputs.map_or(&empty, |inputs| &inputs.manifest_snapshot);
-        let empty_skips = SkippedGoFiles::new();
-        let skipped = scope_inputs.map_or(&empty_skips, |inputs| &inputs.skipped_go_files);
+        let losses = scope_inputs.and_then(|inputs| {
+            let complete = inputs.all_file_paths.len() == files.len()
+                && inputs.all_file_paths.iter().eq(files.keys());
+            inputs.go_inventory_losses.as_ref().filter(|_| complete)
+        });
         let mut index = Self {
             computed: true,
+            full: losses.is_some(),
             ..Self::default()
         };
-        let mut unread_boundaries = BTreeSet::new();
-        for (path, _) in skipped.iter().filter(|(p, _)| !manifest_is_excluded(p)) {
-            if let Some(dir) = go_mod_dir(path) {
-                unread_boundaries.insert(dir);
-            } else if path.ends_with('/') {
-                index
-                    .unread
-                    .insert(path.clone(), "directory_unreadable".into());
-            }
-        }
-        let hidden_entries: Vec<(&String, &'static str)> = skipped
-            .iter()
-            .filter(|(p, _)| {
-                !manifest_is_excluded(p)
-                    && !p.ends_with(".go")
-                    && !p.ends_with('/')
-                    && go_mod_dir(p).is_none()
-            })
-            .map(|(p, reason)| {
-                let why = if reason == "symlink" {
-                    "symlinked_directory"
-                } else {
-                    "entry_unreadable"
-                };
-                (p, why)
-            })
+        let empty_losses = BTreeMap::new();
+        let losses = losses.unwrap_or(&empty_losses);
+        // A `go.mod` the loader could not read (or refused as a symlink) is a boundary
+        // without a module path.
+        let mut unread_boundaries: BTreeSet<String> = losses
+            .keys()
+            .filter(|p| !manifest_is_excluded(p))
+            .filter_map(|p| go_mod_dir(p))
             .collect();
         let modules = index.read_boundaries(snapshot, &mut unread_boundaries);
+        for (path, reason) in losses {
+            let at = path.trim_end_matches('/');
+            let at = if at == "." { "" } else { at };
+            index.losses.insert(
+                path.clone(),
+                GoInventoryLoss {
+                    reason: reason.clone(),
+                    module_root: module_root_of(at, &modules),
+                    type_known_non_go: !path.ends_with(".go")
+                        && matches!(reason.as_str(), "too_large" | "not_utf8" | "parse_failed"),
+                },
+            );
+        }
         for (path, parsed) in files {
             if parsed.language != Language::Go {
                 continue;
@@ -254,38 +245,8 @@ impl GoImportIndex {
                     base: base_of(path).to_string(),
                     clause,
                     members,
-                    loaded: loaded.is_none_or(|loaded| loaded.contains_key(path)),
                     parse_error: parsed.tree.root_node().has_error(),
                 });
-        }
-        for path in skipped.keys().filter(|p| p.ends_with(".go")) {
-            index
-                .dirs
-                .entry(dir_of(path).to_string())
-                .or_default()
-                .skipped
-                .push(base_of(path).to_string());
-        }
-        for boundary in &unread_boundaries {
-            if index.dirs.keys().any(|dir| at_or_below(dir, boundary)) {
-                let go_mod = if boundary.is_empty() {
-                    "go.mod".to_string()
-                } else {
-                    format!("{boundary}/go.mod")
-                };
-                index.unread.insert(go_mod, "go_mod_unread".into());
-            }
-        }
-        for (path, reason) in hidden_entries {
-            let (import_path, tail) = identity_of(path, &modules);
-            index.hidden.insert(
-                path.clone(),
-                GoHiddenEntry {
-                    reason: reason.into(),
-                    import_path,
-                    tail,
-                },
-            );
         }
         let dirs: Vec<String> = index.dirs.keys().cloned().collect();
         for dir in dirs {
@@ -308,6 +269,18 @@ impl GoImportIndex {
             facts.tail = tail;
         }
         index
+    }
+
+    /// The losses that may hide a directory the import path `path` names: `None` without
+    /// one; `Some(true)` when every such loss is a type-known non-Go file.
+    pub(crate) fn losses_covering(&self, path: &str) -> Option<bool> {
+        let mut covering = self
+            .losses
+            .values()
+            .filter(|loss| loss.covers(path))
+            .peekable();
+        covering.peek()?;
+        Some(covering.all(|loss| loss.type_known_non_go))
     }
 
     /// Reads every boundary: `dir -> Some(module path)`, or `None` for a boundary without one
@@ -352,52 +325,6 @@ impl GoImportIndex {
         modules
     }
 
-    /// For an import path naming no directory: the reason of an entry that may be a directory
-    /// at or above the one the path would name (`None`: no such entry).
-    pub(crate) fn hidden_naming(&self, path: &str) -> Option<&'static str> {
-        let covers = |entry: &GoHiddenEntry| match (&entry.import_path, &entry.tail) {
-            (Some(p), _) => {
-                path == p
-                    || path
-                        .strip_prefix(p.as_str())
-                        .is_some_and(|r| r.starts_with('/'))
-            }
-            (None, Some(t)) if !t.is_empty() => {
-                path == t
-                    || path.ends_with(&format!("/{t}"))
-                    || path.starts_with(&format!("{t}/"))
-                    || path.contains(&format!("/{t}/"))
-            }
-            _ => true,
-        };
-        self.hidden.values().find(|e| covers(e)).map(|e| {
-            if e.reason == "symlinked_directory" {
-                "symlinked_directory"
-            } else {
-                "entry_unreadable"
-            }
-        })
-    }
-
-    /// Whether an entry of unknown type lies in `dir` or one of its ancestors (the chain the
-    /// `go.mod` search walks).
-    pub(crate) fn entry_error_near(&self, dir: &str) -> bool {
-        self.hidden
-            .iter()
-            .any(|(path, e)| e.reason == "entry_unreadable" && at_or_below(dir, dir_of(path)))
-    }
-
-    /// Why the index cannot be complete for any import path: the first `unread` reason.
-    pub(crate) fn unread_reason(&self) -> Option<&'static str> {
-        self.unread
-            .values()
-            .next()
-            .map(|reason| match reason.as_str() {
-                "go_mod_unread" => "go_mod_unread",
-                _ => "directory_unreadable",
-            })
-    }
-
     /// Which directories the import literal `path` names.
     pub(crate) fn lookup(&self, path: &str) -> GoLookup {
         if let Some(dirs) = self.by_path.get(path).filter(|d| !d.is_empty()) {
@@ -426,30 +353,43 @@ impl GoImportIndex {
         }
     }
 
-    /// V(c, D): the files of `dir` the Go caller file `caller` (clause `caller_clause`) can see,
-    /// and whether a skipped file of `dir` is visible to it by name.
+    /// V(c, D): the files of `dir` the Go caller file `caller` (clause `caller_clause`) can see.
     pub(crate) fn visible<'a>(
         &'a self,
         dir: &str,
         caller: &str,
         caller_clause: Option<&str>,
-    ) -> (Vec<&'a GoInventoryFile>, bool) {
+    ) -> Vec<&'a GoInventoryFile> {
         let Some(facts) = self.dirs.get(dir) else {
-            return (Vec::new(), false);
+            return Vec::new();
         };
         let same_dir_test = caller.ends_with("_test.go") && dir_of(caller) == dir;
         let by_name = |base: &str| {
             !(base.starts_with('_') || base.starts_with('.'))
                 && (!base.ends_with("_test.go") || same_dir_test)
         };
-        let files = facts
+        facts
             .files
             .iter()
             .filter(|file| by_name(&file.base))
             .filter(|file| !(file.is_test() && file.clause.as_deref() == caller_clause))
-            .collect();
-        let skipped = facts.skipped.iter().any(|base| by_name(base));
-        (files, skipped)
+            .collect()
+    }
+}
+
+/// The module root of a loss at `at` (`""` is the repository root): the module path of the
+/// nearest boundary at or above it; `None` when that boundary has no module path or there is
+/// none (a directory there is named by its tail, so any import path may name it).
+fn module_root_of(at: &str, modules: &BTreeMap<String, Option<String>>) -> Option<String> {
+    let mut boundary = at;
+    loop {
+        if let Some(module) = modules.get(boundary) {
+            return module.clone();
+        }
+        if boundary.is_empty() {
+            return None;
+        }
+        boundary = dir_of(boundary);
     }
 }
 

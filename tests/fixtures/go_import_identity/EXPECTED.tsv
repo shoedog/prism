@@ -1,7 +1,7 @@
 # The identity cut (go-calls slice 1, rule 6d.1; issue #1088): the class of every q.F() row of the m1c and m1e
 # roots. columns: root, caller file, line, caller, q.F, outcome, reason, targets (file:start_line:name).
 # Root "m1e/sk1+big" is m1e/sk1 with lib/zz_big.go (over the loader size limit) written by the test.
-# outcome `unknown`: the inventory is incomplete where it matters (review round 1 of PR 1b), no targets.
+# outcome `unknown`: a loss of the full load lies under the module root of the import path (review round 2 of PR 1b), no targets.
 m1c/plain	app/cg.go	8	CG01	cg.F	nameonly	kind_conflict	cg/f_cgo.go:5:F
 m1c/plain	app/cg.go	10	CG03	cg3.F	exact		cg3/f.go:3:F
 m1c/plain	app/default.go	5	BN01	realname.F	exact		misnamed/f.go:4:F
@@ -96,5 +96,5 @@ m1e/inv1/outer/repo	app/app.go	5	IV01	lib.F	exact		lib/lib.go:9:F
 m1e/inv1/outer/repo	app/app.go	7	IV03	lib.New	exact		lib/lib.go:7:New
 m1e/inv1/outer	repo/app/app.go	5	IV01	lib.F	nameonly	several_directories+several_declarations	otherlib/lib.go:9:F repo/lib/lib.go:9:F
 m1e/inv1/outer	repo/app/app.go	7	IV03	lib.New	nameonly	several_directories+several_declarations	otherlib/lib.go:7:New repo/lib/lib.go:7:New
-m1e/sk1+big	app/app.go	5	SK01	lib.F	unknown	inventory_skipped	
-m1e/sk1+big	app/app.go	7	SK02	lib.Inv	unknown	inventory_skipped	
+m1e/sk1+big	app/app.go	5	SK01	lib.F	unknown	inventory_incomplete	
+m1e/sk1+big	app/app.go	7	SK02	lib.Inv	unknown	inventory_incomplete	

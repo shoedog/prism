@@ -60,16 +60,12 @@ impl FreshnessProbe {
         // Census-only text includes are real files the census read: stamp them. The
         // `c-census:` identity keys themselves are logical, not paths.
         let census_texts = prism::repo_loader::c_census_input_paths(&repo.files);
-        // Skipped `.go` files the Go inventory names (#1088): stamped, so a change after the
-        // probe is built (an oversize file shrunk, a file made valid) is seen.
-        let go_skips = prism::repo_loader::go_inventory_stamped_paths(&repo.skipped);
         let mut real_paths = BTreeSet::from([".".to_string()]);
         for rel in repo
             .files
             .keys()
             .chain(repo.manifest_snapshot.entries().map(|(path, _)| path))
             .chain(census_texts.iter())
-            .chain(go_skips.iter())
         {
             real_paths.insert(rel.clone());
             add_ancestors(rel, &mut real_paths);
@@ -82,7 +78,6 @@ impl FreshnessProbe {
             .keys()
             .chain(repo.manifest_hashes.keys())
             .chain(census_texts.iter())
-            .chain(go_skips.iter())
         {
             paths.insert(rel.clone());
             add_ancestors(rel, &mut paths);

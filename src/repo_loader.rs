@@ -76,12 +76,11 @@ struct ParseOutcome {
     hash: String,
 }
 
-mod go_skipped;
+mod go_inventory;
 mod source_files;
 mod walk;
 #[cfg(test)]
-pub(crate) use go_skipped::records as go_skipped_records_for_tests;
-pub use go_skipped::{current_go_inventory_identity, go_inventory_stamped_paths};
+pub(crate) use go_inventory::losses as go_inventory_losses_for_tests;
 pub use source_files::{load_ast_sources, load_source_inventory, SourceInventory};
 use walk::walk;
 
@@ -229,16 +228,14 @@ fn merge_walk_items(
         js_paths_snapshot,
     );
     scope_graph_inputs.skipped_go_testdata_files = skipped_go_testdata_files;
-    scope_graph_inputs.skipped_go_files = go_skipped::records(&skipped);
+    // #1088 PR 1b: only a full load carries the loader's losses, so only it can give the Go
+    // import class a complete inventory (every other build is a partial one).
+    scope_graph_inputs.go_inventory_losses = Some(go_inventory::losses(&skipped));
     // The census identity joins the cache topology (`LoadedRepo.manifest_hashes`) only:
     // prism-mcp's freshness probe rebuilds `scope_graph_inputs` without it, so adding it
     // there would make every such repository look stale on load.
     let mut manifest_hashes = scope_graph_inputs.manifest_hashes.clone();
     manifest_hashes.extend(c_census.identity.clone());
-    // #1088: a skipped `.go` file (or an unread `go.mod` or directory) changes the Go
-    // directory inventory while every loaded hash stays the same; like the census entry,
-    // the key joins the topology only.
-    manifest_hashes.extend(go_skipped::identity(root, &skipped));
 
     LoadedRepo {
         root: root.to_path_buf(),
@@ -347,7 +344,7 @@ fn scope_graph_build_inputs_from_snapshot(
         manifest_hashes,
         manifest_snapshot,
         skipped_go_testdata_files: 0,
-        skipped_go_files: BTreeMap::new(),
+        go_inventory_losses: None,
         js_paths_snapshot,
         cfg,
         complete,

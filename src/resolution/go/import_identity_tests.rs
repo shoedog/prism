@@ -185,9 +185,9 @@ fn a_graph_without_the_pass_classes_nothing() {
 }
 
 #[test]
-fn a_build_without_a_manifest_snapshot_names_directories_by_tail_only() {
-    // `CallGraph::build` has no manifest snapshot: no directory has an import path, so a
-    // site of a module repository is NameOnly(no_module_path), never Exact.
+fn a_build_without_the_loaders_inputs_is_a_partial_build() {
+    // `CallGraph::build` has no scope inputs, so no loader inventory: every site is
+    // `Unknown(partial_build)` (review round 2), never a class read off a guessed inventory.
     let temp = tempfile::tempdir().unwrap();
     copy_tree(&fixtures().join("m1e/tr1"), temp.path());
     let repo = crate::repo_loader::load_repo(temp.path()).unwrap();
@@ -196,8 +196,9 @@ fn a_build_without_a_manifest_snapshot_names_directories_by_tail_only() {
     let (outcome, reason, _) = &got[&("app/app.go".to_string(), 12, "one.Run".to_string())];
     assert_eq!(
         (outcome.as_str(), reason.as_str()),
-        ("nameonly", "no_module_path")
+        ("unknown", "partial_build")
     );
+    assert!(got.values().all(|(_, reason, _)| reason == "partial_build"));
 }
 
 #[test]
@@ -310,10 +311,15 @@ fn shapes_repo() -> tempfile::TempDir {
             ("nomod/x/x.go", "package x\n\nfunc G() {}\n"),
         ],
     );
+    // `big/` is a module of its own holding a `.go` file over the loader's size limit: a loss
+    // whose module root no site of the other modules imports from.
     write_oversize_go_file(temp.path(), "big/big.go");
     write_files(
         temp.path(),
-        &[("big/small.go", "package big\n\nfunc S() {}\n")],
+        &[
+            ("big/go.mod", "module example.test/big\n"),
+            ("big/small.go", "package big\n\nfunc S() {}\n"),
+        ],
     );
     temp
 }
@@ -446,10 +452,14 @@ fn the_trace_block_counts_directories_specs_and_drops_of_the_shapes_repo() {
     let dirs = &block["directories"];
     // `nomod/x` has no module path (its boundary has none), every other directory has one.
     assert_eq!(dirs["without_module_path"], 1);
-    assert_eq!(dirs["boundaries"], 2);
+    assert_eq!(dirs["boundaries"], 3);
     assert_eq!(dirs["boundaries_without_module_path"], 1);
-    // `big/` holds a `.go` file over the loader's size limit.
-    assert_eq!(dirs["with_skipped_go_file"], 1);
+    // `big/` holds a `.go` file over the loader's size limit, a loss of its own module.
+    let inventory = &block["inventory"];
+    assert_eq!(inventory["full"], true);
+    assert_eq!(inventory["losses"]["too_large"], 1);
+    assert_eq!(inventory["loss_module_roots"], 1);
+    assert_eq!(block["sites"]["unknown_sites"], 0);
     assert_eq!(dirs["parity_files_differ"], 0);
     assert!(dirs["parity_files_equal"].as_u64().unwrap() > 0);
     let specs = &block["specs"];

@@ -96,13 +96,14 @@ fn u09_a_symlinked_go_mod_is_a_boundary_without_a_module_path() {
     )
     .unwrap();
     let index = graph(temp.path()).go_import_facts.index;
-    // The loader refused to read it: the index is incomplete for every import path.
-    assert_eq!(
-        index.unread.get("nested/go.mod").map(String::as_str),
-        Some("go_mod_unread")
-    );
-    assert!(!index.unread.contains_key("docs/go.mod"));
-    assert_eq!(index.unread_reason(), Some("go_mod_unread"));
+    // The loader refused to read it: a loss that may name any import path (its boundary has
+    // no module path), like the one under `docs/`.
+    for go_mod in ["nested/go.mod", "docs/go.mod"] {
+        let loss = &index.losses[go_mod];
+        assert_eq!(loss.reason, "symlink");
+        assert_eq!(loss.module_root, None, "{go_mod}");
+    }
+    assert_eq!(index.losses_covering("example.test/elsewhere"), Some(false));
     let facts = &index.dirs["nested/lib"];
     assert_eq!(
         facts.import_path, None,
@@ -194,7 +195,6 @@ fn visibility_by_name_and_external_test_clause() {
     let names = |caller: &str, clause: &str| -> Vec<String> {
         let mut v: Vec<String> = index
             .visible("lib", caller, Some(clause))
-            .0
             .iter()
             .map(|f| f.base.clone())
             .collect();
@@ -281,56 +281,77 @@ fn member_kinds_have_their_trace_names() {
 }
 
 #[test]
-fn a_directory_the_index_does_not_hold_has_no_visible_files_and_no_skips() {
+fn a_directory_the_index_does_not_hold_has_no_visible_files() {
     let temp = tempfile::tempdir().unwrap();
     write(
         temp.path(),
         &[("go.mod", "module example.test/v\n"), ("lib/lib.go", LIB)],
     );
     let index = graph(temp.path()).go_import_facts.index;
-    let (files, skipped) = index.visible("no/such/dir", "app/app.go", Some("app"));
-    assert!(files.is_empty());
-    assert!(!skipped);
+    assert!(index
+        .visible("no/such/dir", "app/app.go", Some("app"))
+        .is_empty());
     // A directory it does hold answers.
-    let (files, _) = index.visible("lib", "app/app.go", Some("app"));
-    assert_eq!(files.len(), 1);
+    assert_eq!(index.visible("lib", "app/app.go", Some("app")).len(), 1);
 }
 
 #[test]
-fn unread_records_hide_every_path_only_where_they_cover_go_directories() {
-    assert!(at_or_below("a/b", ""));
-    assert!(at_or_below("a", "a"));
-    assert!(at_or_below("a/b", "a"));
-    assert!(!at_or_below("ab", "a"));
+fn losses_are_kept_with_their_module_roots_only_over_the_loaded_file_map() {
     let parse = |path: &str, text: &str| {
         (
             path.to_string(),
             ParsedFile::parse(path, text, Language::Go).unwrap(),
         )
     };
-    let files: BTreeMap<String, ParsedFile> = [parse("lib/lib.go", LIB)].into_iter().collect();
+    let files: BTreeMap<String, ParsedFile> =
+        [parse("lib/lib.go", LIB), parse("n/x/x.go", "package x\n")]
+            .into_iter()
+            .collect();
     let mut inputs = ScopeGraphBuildInputs::from_files_convention(&files);
-    inputs.skipped_go_files = BTreeMap::from([
-        ("go.mod".to_string(), "unreadable".to_string()),
-        ("vendor/go.mod".to_string(), "unreadable".to_string()),
-        ("testdata/x/".to_string(), "unreadable".to_string()),
+    inputs
+        .manifest_snapshot
+        .insert_regular("go.mod".to_string(), b"module example.test/r\n".to_vec());
+    inputs
+        .manifest_snapshot
+        .insert_regular("n/go.mod".to_string(), b"module example.test/n\n".to_vec());
+    inputs
+        .manifest_snapshot
+        .insert_regular("q/go.mod".to_string(), b"no module line\n".to_vec());
+    // No losses carried (any builder but the full loader): not full, no losses.
+    let partial = GoImportIndex::build(&files, Some(&inputs));
+    assert!(partial.computed && !partial.full);
+    assert!(partial.losses.is_empty());
+    assert_eq!(partial.losses_covering("example.test/r/lib"), None);
+    inputs.go_inventory_losses = Some(BTreeMap::from([
         ("lib/zz.go".to_string(), "too_large".to_string()),
-    ]);
+        ("n/x/logo.png".to_string(), "not_utf8".to_string()),
+        ("q/y/".to_string(), "unreadable".to_string()),
+        (".".to_string(), "unreadable".to_string()),
+        ("vendor/go.mod".to_string(), "unreadable".to_string()),
+    ]));
     let index = GoImportIndex::build(&files, Some(&inputs));
-    // The root `go.mod` covers `lib`; `vendor` and `testdata` records are outside the model.
-    assert_eq!(
-        index.unread,
-        BTreeMap::from([("go.mod".to_string(), "go_mod_unread".to_string())])
-    );
-    assert_eq!(index.boundaries, 1);
-    assert_eq!(index.boundaries_without_module_path, 1);
-    assert_eq!(index.dirs["lib"].import_path, None);
-    assert_eq!(index.dirs["lib"].skipped, vec!["zz.go".to_string()]);
-    assert!(index.dirs["lib"].files.iter().all(|f| f.loaded));
-    // Without the unread `go.mod` the same index is complete.
-    inputs.skipped_go_files.remove("go.mod");
-    assert_eq!(
-        GoImportIndex::build(&files, Some(&inputs)).unread_reason(),
-        None
-    );
+    assert!(index.full);
+    let root = |p: &str| index.losses[p].module_root.clone();
+    assert_eq!(root("lib/zz.go").as_deref(), Some("example.test/r"));
+    assert_eq!(root("n/x/logo.png").as_deref(), Some("example.test/n"));
+    assert_eq!(root("."), Some("example.test/r".to_string()));
+    // Below a boundary without a module path: any import path.
+    assert_eq!(root("q/y/"), None);
+    assert!(index.losses["n/x/logo.png"].type_known_non_go);
+    assert!(!index.losses["lib/zz.go"].type_known_non_go);
+    // A `vendor` `go.mod` is no boundary, read or not.
+    assert_eq!(index.boundaries, 3);
+    // Module-root coverage is by whole path segments.
+    let n_only = GoInventoryLoss {
+        reason: "not_utf8".into(),
+        module_root: Some("example.test/n".into()),
+        type_known_non_go: true,
+    };
+    assert!(n_only.covers("example.test/n"));
+    assert!(n_only.covers("example.test/n/x"));
+    assert!(!n_only.covers("example.test/nx"));
+    assert!(!n_only.covers("example.test/r/lib"));
+    // A file map other than the loaded one is a partial build.
+    let fewer: BTreeMap<String, ParsedFile> = [parse("lib/lib.go", LIB)].into_iter().collect();
+    assert!(!GoImportIndex::build(&fewer, Some(&inputs)).full);
 }

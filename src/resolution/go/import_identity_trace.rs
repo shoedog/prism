@@ -48,6 +48,7 @@ fn bump(map: &mut BTreeMap<String, usize>, key: impl Into<String>) {
 pub(crate) fn trace_block(cg: &CallGraph) -> Value {
     json!({
         "directories": directories(cg),
+        "inventory": inventory(cg),
         "specs": specs(cg),
         "sites": sites(cg),
     })
@@ -55,7 +56,7 @@ pub(crate) fn trace_block(cg: &CallGraph) -> Value {
 
 fn directories(cg: &CallGraph) -> Value {
     let index = &cg.go_import_facts.index;
-    let (mut with_path, mut without, mut mixed, mut skipped) = (0usize, 0usize, 0usize, 0usize);
+    let (mut with_path, mut without, mut mixed) = (0usize, 0usize, 0usize);
     let (mut parity_equal, mut parity_differ) = (0usize, 0usize);
     for (dir, facts) in &index.dirs {
         if facts.import_path.is_some() {
@@ -71,9 +72,6 @@ fn directories(cg: &CallGraph) -> Value {
             .collect();
         if clauses.len() > 1 {
             mixed += 1;
-        }
-        if !facts.skipped.is_empty() {
-            skipped += 1;
         }
         let Some(path) = &facts.import_path else {
             continue;
@@ -91,21 +89,43 @@ fn directories(cg: &CallGraph) -> Value {
             }
         }
     }
-    let mut unread: BTreeMap<String, usize> = BTreeMap::new();
-    for reason in index.unread.values() {
-        bump(&mut unread, reason.clone());
-    }
     json!({
         "with_import_path": with_path,
         "without_module_path": without,
         "paths_with_several_directories": index.by_path.values().filter(|d| d.len() > 1).count(),
         "clause_mixed": mixed,
-        "with_skipped_go_file": skipped,
         "boundaries": index.boundaries,
         "boundaries_without_module_path": index.boundaries_without_module_path,
-        "unread": unread,
         "parity_files_equal": parity_equal,
         "parity_files_differ": parity_differ,
+    })
+}
+
+/// Whether the build held a complete load, and its losses: by reason, those that may name
+/// any import path, the module roots the others cover, and the type-known non-Go files.
+fn inventory(cg: &CallGraph) -> Value {
+    let index = &cg.go_import_facts.index;
+    let mut by_reason: BTreeMap<String, usize> = BTreeMap::new();
+    let mut roots: BTreeSet<&str> = BTreeSet::new();
+    let (mut any_path, mut type_known) = (0usize, 0usize);
+    for loss in index.losses.values() {
+        bump(&mut by_reason, loss.reason.clone());
+        match &loss.module_root {
+            Some(root) => {
+                roots.insert(root);
+            }
+            None => any_path += 1,
+        }
+        if loss.type_known_non_go {
+            type_known += 1;
+        }
+    }
+    json!({
+        "full": index.full,
+        "losses": by_reason,
+        "losses_any_import_path": any_path,
+        "loss_module_roots": roots.len(),
+        "losses_type_known_non_go": type_known,
     })
 }
 
@@ -158,6 +178,7 @@ struct SiteCounts {
     receiver_materialized_entered: usize,
     unknown_sites: usize,
     unknown: BTreeMap<String, usize>,
+    unknown_type_known_losses_only: usize,
     legacy_exact_at_unknown: usize,
 }
 
@@ -224,6 +245,7 @@ fn sites(cg: &CallGraph) -> Value {
         "receiver_materialized_entered": c.receiver_materialized_entered,
         "unknown_sites": c.unknown_sites,
         "unknown": c.unknown,
+        "unknown_type_known_losses_only": c.unknown_type_known_losses_only,
         "legacy_exact_at_unknown": c.legacy_exact_at_unknown,
     })
 }
@@ -238,6 +260,9 @@ fn count_entered(
         // No definitive class: today's outcome stands, so no edge moves.
         c.unknown_sites += 1;
         bump(&mut c.unknown, reason);
+        if class.type_known_losses_only {
+            c.unknown_type_known_losses_only += 1;
+        }
         c.legacy_exact_at_unknown += legacy_exact.len();
         tripwire(reason, &site.caller.file, site.line);
         return;

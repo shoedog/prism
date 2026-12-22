@@ -332,11 +332,10 @@ pub fn build_context<'a>(
                 }
                 CacheResult::Miss => {
                     let ctx = if opts.scoped_cpg {
-                        CpgContext::build_scoped_with_index_inputs(
+                        CpgContext::build_scoped(
                             &inputs.files,
                             &inputs.diff,
                             inputs.type_db.as_ref(),
-                            Some(&inputs.scope_graph_inputs),
                         )
                     } else {
                         CpgContext::build_with_scope_graph_inputs(
