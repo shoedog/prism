@@ -127,8 +127,9 @@ impl FramedState {
 }
 
 /// The frame an admitted descent pushes; `None` is an unframed (unknown) descent. It needs the
-/// parsed view (never the ledger), an Exact edge and the gate's call site (one source call node of
-/// its exact span) that resolves to exactly one Exact callee; the slot is not required.
+/// parsed view (never the ledger), an Exact edge (by the walk's label, `walk_label`: a demoted
+/// #891 hit's edge is main's Exact) and the gate's call site (one source call node of its exact
+/// span) that resolves to exactly one Exact callee; the slot is not required.
 pub(super) fn frame_for_descent(
     cpg: &CodePropertyGraph,
     view: Option<&dyn SameLineOrderView>,
@@ -149,16 +150,6 @@ pub(super) fn frame_for_descent(
     }
     let resolved = cpg.call_graph.resolve_call_site_binding(site);
     let callee = super::build::singleton_exact(&resolved)?;
-    // #891 is label-only: a hit whose binding is Exact but reports NameOnly labels its edges
-    // `call_nameonly`, and frames as main framed it.
-    let label = match label {
-        Some(FlowConfidence::NameOnly(super::FlowDoubt::CallNameOnly))
-            if cpg.call_graph.reported_confidence(site, callee) != callee.confidence =>
-        {
-            Some(FlowConfidence::Exact)
-        }
-        label => label,
-    };
     (label == Some(FlowConfidence::Exact)).then(|| Frame {
         caller: site.caller.clone(),
         site: CrossingSite {

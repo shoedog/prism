@@ -7,7 +7,7 @@ use super::*;
 use crate::ast::ParsedFile;
 use crate::languages::Language;
 use crate::resolution::ResolutionConfidence;
-use petgraph::graph::NodeIndex;
+use petgraph::graph::{DiGraph, NodeIndex};
 
 fn build(files: &[(&str, &str)]) -> CodePropertyGraph {
     let parsed = files
@@ -394,5 +394,74 @@ fn a_cha_seed_reads_the_binding_grade() {
         weights(function("shape.cpp", 2)),
         [CpgEdge::Call(ResolutionConfidence::NameOnly)],
         "the CHA override edge main minted from the hit"
+    );
+}
+
+/// `walk_label` reads Exact only at an edge a demoted hit transfers: a published Exact label,
+/// a `call_nameonly` label inside one owner, one with no candidate call site and one into a
+/// Function node keep their own label.
+#[test]
+fn the_walk_label_is_exact_only_at_a_demoted_transfer() {
+    let case = Case::js(&[("lib", ID_LIB), ("app", ID_APP)]);
+    let cpg = &case.cpg;
+    let call = Some(FlowConfidence::NameOnly(FlowDoubt::CallNameOnly));
+    let a_use = var(cpg, "app.js", 3, "a", VarAccess::Use);
+    let v_def = var(cpg, "lib.js", 1, "v", VarAccess::Def);
+    let v_use = var(cpg, "lib.js", 2, "v", VarAccess::Use);
+    let x_use = var(cpg, "app.js", 4, "x", VarAccess::Use);
+    let id_fn = cpg.func_index[&("lib.js".to_string(), "id".to_string(), 1)];
+    assert_eq!(
+        cpg.walk_label(a_use, v_def, call),
+        Some(FlowConfidence::Exact)
+    );
+    let exact = Some(FlowConfidence::Exact);
+    let killed = Some(FlowConfidence::NameOnly(FlowDoubt::SameLine));
+    assert_eq!(cpg.walk_label(a_use, v_def, killed), killed);
+    assert_eq!(cpg.walk_label(a_use, v_def, exact), exact);
+    assert_eq!(cpg.walk_label(v_def, v_use, call), call, "one owner");
+    assert_eq!(cpg.walk_label(x_use, v_def, call), call, "no call site");
+    assert_eq!(cpg.walk_label(a_use, id_fn, call), call, "not a variable");
+    assert_eq!(cpg.walk_label(id_fn, v_def, call), call, "not a variable");
+}
+
+/// The CHA helpers on a synthetic graph: a demoted NameOnly Call edge seeds as many times as
+/// it was counted, and an override pair is added once, skipped when main had an Exact edge
+/// (directly or as a demoted hit's edge), and reports Exact when an Exact seed reaches it.
+#[test]
+fn the_cha_helpers_follow_mains_seeds_and_guard() {
+    use super::free_single_walk::{cha_edges, cha_seeds, DemotedCalls};
+    use ResolutionConfidence::{Exact, NameOnly};
+    let mut graph = DiGraph::new();
+    let [a, b, c, d, e] = ["a", "b", "c", "d", "e"].map(|name| {
+        graph.add_node(CpgNode::Function {
+            name: name.to_string(),
+            file: "f.js".to_string(),
+            start_line: 1,
+            end_line: 1,
+            start_byte: 0,
+            end_byte: 0,
+        })
+    });
+    graph.add_edge(a, b, CpgEdge::Call(Exact));
+    graph.add_edge(a, c, CpgEdge::Call(NameOnly));
+    graph.add_edge(a, c, CpgEdge::Call(NameOnly));
+    graph.add_edge(a, e, CpgEdge::Call(NameOnly));
+    let demoted = DemotedCalls::from([((a, c), 1)]);
+    let mut remaining = demoted.clone();
+    let mut seeds = cha_seeds(&graph, a, &mut remaining);
+    seeds.sort();
+    assert_eq!(seeds, [(b, Exact), (c, NameOnly)]);
+    assert_eq!(remaining[&(a, c)], 0);
+    let virtual_edges = [
+        (a, b, Exact),
+        (a, c, Exact),
+        (a, d, NameOnly),
+        (a, d, Exact),
+        (a, d, Exact),
+        (a, e, NameOnly),
+    ];
+    assert_eq!(
+        cha_edges(&graph, &virtual_edges, &demoted),
+        [(a, d, Exact), (a, e, NameOnly)]
     );
 }

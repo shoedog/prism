@@ -1300,7 +1300,7 @@ impl CodePropertyGraph {
         profile.next("cpg.step9");
         // --- Step 9: Virtual dispatch enrichment ---
         if let Some(ref tdb) = type_db {
-            let mut virtual_edges: Vec<(NodeIndex, NodeIndex)> = Vec::new();
+            let mut virtual_edges: Vec<(NodeIndex, NodeIndex, ResolutionConfidence)> = Vec::new();
             let live_classes = TypeDatabase::collect_live_classes(files);
             // §17: restrict CHA enrichment to type_db-owned (C/C++) functions so a
             // same-named function in another language (e.g. Go `Handle`) can never be
@@ -1331,18 +1331,17 @@ impl CodePropertyGraph {
                     }
                 }
             }
+            let demoted = super::free_single_walk::demoted_calls(&cg, files, &func_index);
+            let mut seeds = demoted.clone();
             for ((caller_file, _name, _start_line), &caller_idx) in &func_index {
                 if !owned.is_empty() && !owned.contains(caller_file.as_str()) {
                     continue;
                 }
-                let callees: Vec<_> = graph
-                    .edges(caller_idx)
-                    // EFT: only Exact call edges seed CHA expansion. A NameOnly
-                    // edge must not launder into freshly minted Exact CHA edges.
-                    .filter(|e| matches!(e.weight(), CpgEdge::Call(ResolutionConfidence::Exact)))
-                    .map(|e| e.target())
-                    .collect();
-                for callee_idx in callees {
+                // EFT: only Exact call edges seed CHA expansion. A NameOnly edge must not
+                // launder into freshly minted Exact CHA edges. A demoted #891 hit seeds by its
+                // binding grade, as on main, and its override edges report NameOnly.
+                let callees = super::free_single_walk::cha_seeds(&graph, caller_idx, &mut seeds);
+                for (callee_idx, seed) in callees {
                     if let CpgNode::Function { name, .. } = &graph[callee_idx] {
                         if let Some(override_entries) = virtual_method_nodes.get(name) {
                             for (class_name, override_idx) in override_entries {
@@ -1352,23 +1351,19 @@ impl CodePropertyGraph {
                                 if !live_classes.is_empty() && !live_classes.contains(class_name) {
                                     continue;
                                 }
-                                virtual_edges.push((caller_idx, *override_idx));
+                                virtual_edges.push((caller_idx, *override_idx, seed));
                             }
                         }
                     }
                 }
             }
-            for (from, to) in &virtual_edges {
-                // CHA dispatch is type-confirmed = Exact. Guard only on an
-                // existing Exact edge so a NameOnly pair is upgraded.
-                let already_exists = graph.edges(*from).any(|e| {
-                    e.target() == *to
-                        && matches!(e.weight(), CpgEdge::Call(ResolutionConfidence::Exact))
-                });
-                if !already_exists {
-                    graph.add_edge(*from, *to, CpgEdge::Call(ResolutionConfidence::Exact));
-                    graph.add_edge(*to, *from, CpgEdge::Return(ResolutionConfidence::Exact));
-                }
+            // CHA dispatch is type-confirmed = Exact. Guard only on an existing Exact edge
+            // (main's grade of a demoted hit's edge too) so a NameOnly pair is upgraded.
+            for (from, to, grade) in
+                super::free_single_walk::cha_edges(&graph, &virtual_edges, &demoted)
+            {
+                graph.add_edge(from, to, CpgEdge::Call(grade));
+                graph.add_edge(to, from, CpgEdge::Return(grade));
             }
         }
 
