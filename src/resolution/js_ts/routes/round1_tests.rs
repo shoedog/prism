@@ -773,6 +773,48 @@ fn workspace_protocol_shapes_and_the_walk_up() {
     );
 }
 
+/// `file:` on the member's own directory is a link only under npm (its `install-links`
+/// setting has no effect on workspaces). yarn 1 and Yarn 2+ copy the folder and pnpm
+/// hard-links its files, so the installed files are not the workspace's.
+#[test]
+fn a_file_dependency_links_only_under_npm() {
+    let (file, link) = ("file:../../packages/ui", "link:../../packages/ui");
+    let portal = "portal:../../packages/ui";
+    let (yes, no) = ("package:packages/ui", "unknown:link_unproven");
+    let rows: Vec<(&str, &str, &[File<'static>], &str)> = vec![
+        ("npm, control", file, &[NPM], yes),
+        ("yarn 1", file, &[YARN1], no),
+        ("yarn 2+, Plug'n'Play", file, &[YARN2, PNP], no),
+        ("yarn 2+, node-modules", file, &[YARN2, NM], no),
+        ("pnpm", file, &[PNPM], no),
+        ("no manager", file, &[], no),
+        // The other two path protocols, where the manager has them.
+        ("yarn 1 link, control", link, &[YARN1], yes),
+        ("yarn 2+ link, control", link, &[YARN2, NM], yes),
+        ("pnpm link, control", link, &[PNPM], yes),
+        ("yarn 2+ portal, control", portal, &[YARN2, NM], yes),
+        ("npm link", link, &[NPM], no),
+        ("npm portal", portal, &[NPM], no),
+        ("yarn 1 portal", portal, &[YARN1], no),
+        ("pnpm portal", portal, &[PNPM], no),
+        // Another directory stays the declaration's own refusal.
+        (
+            "pnpm, elsewhere",
+            "file:../other",
+            &[PNPM],
+            "unknown:pkg_declared_elsewhere",
+        ),
+    ];
+    let misses: Vec<String> = rows
+        .into_iter()
+        .filter_map(|(what, decl, extra, want)| {
+            let got = web(WS, decl, extra);
+            (got != want).then(|| format!("{what}: got {got}, want {want}"))
+        })
+        .collect();
+    assert!(misses.is_empty(), "\n{}", misses.join("\n"));
+}
+
 #[test]
 fn a_computed_bundler_alias_is_counted_not_refused() {
     let files = [

@@ -685,7 +685,7 @@ fn a_negated_workspace_glob_excludes_a_member() {
 
 #[test]
 fn a_path_link_must_name_the_member_directory() {
-    let base = [MAIN, ROOT_WS, UI_PKG, UI_SRC];
+    let base = [MAIN, ROOT_WS, NPM_LOCK, UI_PKG, UI_SRC];
     let mut good = base.to_vec();
     good.push((
         "apps/web/package.json",
