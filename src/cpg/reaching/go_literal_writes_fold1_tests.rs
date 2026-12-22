@@ -55,11 +55,11 @@ fn edge_in(
 
 const B_GO: &str = "package pkg\n\ntype Inner struct{ F int }\ntype T struct{ Inner }\n";
 
-/// a.go: `var s T; s.F = 1; func() { s.Inner.F = 2 }(); return s.F` under `head`, the package's
+/// a.go: `var s T; s.F = 1; go func() { s.Inner.F = 2 }(); return s.F` under `head`, the package's
 /// `T` (in b.go) embedding `Inner`, so `s.F` is `s.Inner.F`.
 fn promoted(head: &str) -> String {
     format!(
-        "package pkg\n\n{head}\nfunc f() int {{\n\tvar s T\n\ts.F = 1\n\tfunc() {{\n\t\ts.Inner.F = 2\n\t}}()\n\treturn s.F\n}}\n"
+        "package pkg\n\n{head}\nfunc f() int {{\n\tvar s T\n\ts.F = 1\n\tgo func() {{\n\t\ts.Inner.F = 2\n\t}}()\n\treturn s.F\n}}\n"
     )
 }
 
@@ -125,7 +125,7 @@ fn f2_the_table_reads_top_level_types_only() {
 /// under `prelude`, where `new` may be a user function returning `*U`.
 fn new_route(prelude: &str, file_tail: &str) -> String {
     format!(
-        "package pkg\n\ntype Inner struct{{ F int }}\ntype T struct {{\n\tF     int\n\tInner Inner\n}}\ntype U struct{{ Inner }}\n{file_tail}\nfunc f() int {{\n{prelude}\n\ts := new(T)\n\ts.F = 1\n\tfunc() {{\n\t\ts.Inner.F = 2\n\t}}()\n\treturn s.F\n}}\n"
+        "package pkg\n\ntype Inner struct{{ F int }}\ntype T struct {{\n\tF     int\n\tInner Inner\n}}\ntype U struct{{ Inner }}\n{file_tail}\nfunc f() int {{\n{prelude}\n\ts := new(T)\n\ts.F = 1\n\tgo func() {{\n\t\ts.Inner.F = 2\n\t}}()\n\treturn s.F\n}}\n"
     )
 }
 

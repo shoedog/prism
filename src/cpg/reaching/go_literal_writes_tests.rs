@@ -336,7 +336,7 @@ fn rule_r_downgrades_a_recall_edge_written_by_a_literal_that_does_not_hold_the_r
     // moves: `s.f@2 -> use(s)@6` is a recall edge; the literal writes the contribution.
     assert_eq!(
         label(
-            "\tvar s T\n\ts.f = 1\n\tfunc() {\n\t\ts.f = 2\n\t}()\n\tuse(s)",
+            "\tvar s T\n\ts.f = 1\n\tgo func() {\n\t\ts.f = 2\n\t}()\n\tuse(s)",
             "s.f",
             2,
             6
@@ -348,7 +348,7 @@ fn rule_r_downgrades_a_recall_edge_written_by_a_literal_that_does_not_hold_the_r
     // keeps: a sibling field proved disjoint.
     assert_eq!(
         label(
-            "\tvar s T\n\ts.f = 1\n\tfunc() {\n\t\ts.g = 2\n\t}()\n\tuse(s)",
+            "\tvar s T\n\ts.f = 1\n\tgo func() {\n\t\ts.g = 2\n\t}()\n\tuse(s)",
             "s.f",
             2,
             6
