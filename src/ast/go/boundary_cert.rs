@@ -33,8 +33,8 @@
 //! first does not compile; the second is refused, whatever Tree-sitter made of it).
 //!
 //! The scan reads Tree-sitter's tokens (its leaves, a string or rune literal as one token,
-//! comments, zero-width and whitespace-only leaves such as the `\n` terminator skipped) and
-//! decides from each token's text whether Go inserts a semicolon after it. The gap after
+//! comments and zero-width or whitespace-only leaves skipped; the `\n` terminator is a
+//! regex token, which leaves no node) and decides from each token's text whether Go inserts a semicolon after it. The gap after
 //! such a token, up to the next one, is read as Go's scanner reads it: spaces, tabs,
 //! carriage returns, newlines and comments; any other character there (form feed, vertical
 //! tab, a Unicode space: Tree-sitter's `\s`, illegal in Go) makes the file not agreed. A token inside a top-level declaration with a parse error

@@ -139,8 +139,10 @@ fn a_split_inside_a_declaration_with_a_parse_error_is_not_read() {
 /// The dump of the corpus gate of PR #1094, which compares it with go/scanner and go/parser:
 /// with `PRISM_GO_BOUNDARY_ROOT` and `PRISM_GO_BOUNDARY_OUT` set, one JSON line per `.go`
 /// file under the root (`.git` and symbolic links skipped): the certificate's verdict, its
-/// semicolons, the spans of the Tree-sitter nodes a reference compares with go/parser's, each
-/// `\n` terminator with the token before it, and the top-level nodes with a parse error.
+/// semicolons, the spans of the Tree-sitter nodes a reference compares with go/parser's, the
+/// end of each list element Tree-sitter ends by a hidden terminator (two consecutive elements
+/// of a `LISTS` node with no `;` between them: the `\n` terminator is a regex token, so no
+/// leaf), and the top-level nodes with a parse error.
 #[test]
 #[ignore = "corpus gate dump; needs PRISM_GO_BOUNDARY_ROOT and PRISM_GO_BOUNDARY_OUT"]
 fn go_boundary_gate_dump() {
@@ -179,14 +181,7 @@ fn go_boundary_gate_dump() {
         let tree_root = file.tree.root_node();
         let mut nodes = Vec::new();
         let mut terminators = Vec::new();
-        let mut previous: Option<usize> = None;
-        dump_walk(
-            &file,
-            tree_root,
-            &mut nodes,
-            &mut terminators,
-            &mut previous,
-        );
+        dump_walk(&file, tree_root, &mut nodes, &mut terminators);
         let mut cursor = tree_root.walk();
         let error_tops: Vec<(usize, usize)> = tree_root
             .children(&mut cursor)
@@ -252,34 +247,42 @@ const GATE_KINDS: &[&str] = &[
     "empty_statement",
 ];
 
+/// The lists whose elements Tree-sitter separates with its terminator (`boundary_cert`).
+const GATE_LISTS: &[&str] = &[
+    "source_file",
+    "statement_list",
+    "import_spec_list",
+    "const_declaration",
+    "var_spec_list",
+    "type_declaration",
+    "field_declaration_list",
+    "interface_type",
+];
+
 fn dump_walk(
     file: &ParsedFile,
     node: tree_sitter::Node<'_>,
     nodes: &mut Vec<(String, usize, usize)>,
-    terminators: &mut Vec<(Option<usize>, usize)>,
-    previous: &mut Option<usize>,
+    terminators: &mut Vec<(usize, String)>,
 ) {
     let kind = node.kind();
     if node.is_named() && GATE_KINDS.contains(&kind) {
         nodes.push((kind.to_string(), node.start_byte(), node.end_byte()));
     }
-    if kind == "comment" || node.start_byte() == node.end_byte() {
-        return;
-    }
-    let literal = matches!(
-        kind,
-        "interpreted_string_literal" | "raw_string_literal" | "rune_literal"
-    );
-    if node.child_count() == 0 || literal {
-        if file.node_text(&node) == "\n" {
-            terminators.push((*previous, node.start_byte()));
-        } else if !file.node_text(&node).trim().is_empty() {
-            *previous = Some(node.start_byte());
-        }
-        return;
-    }
+    let list = GATE_LISTS.contains(&kind);
+    let mut previous: Option<tree_sitter::Node<'_>> = None;
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        dump_walk(file, child, nodes, terminators, previous);
+        if list && child.kind() == ";" {
+            previous = None;
+        } else if list && child.is_named() && child.kind() != "comment" {
+            if let Some(element) = previous {
+                let text = file.node_text(&element);
+                let last = text.chars().last().map(String::from).unwrap_or_default();
+                terminators.push((element.end_byte(), last));
+            }
+            previous = Some(child);
+        }
+        dump_walk(file, child, nodes, terminators);
     }
 }
