@@ -250,6 +250,10 @@ mod recall_telemetry;
 pub(crate) use reaching::loop_plan_tests;
 #[cfg(test)]
 pub(crate) use reaching::with_recall_cap;
+#[cfg(test)]
+pub(crate) use reaching::without_go_literal_writes;
+#[cfg(test)]
+pub(crate) use reaching::without_go_operands;
 pub(crate) use reaching::{
     census_def_cap_overflow, pattern_one_node_refusal, placed_lines,
     reaching_definitions_with_exact, record_go_recall_skip, unavailable_before_edges, DefId,

@@ -3,6 +3,7 @@ use super::census_trace;
 use crate::access_path::AccessPath;
 use crate::ast::ParsedFile;
 use crate::data_flow::FlowEdge;
+use crate::languages::Language;
 use std::collections::BTreeSet;
 use tree_sitter::Node;
 
@@ -175,6 +176,13 @@ fn collect_reference_identities(
                 base.start_position().row + 1,
             ));
         }
+        // Go (A1 #1089 review fold 1): a selector's operand can read other names (`a[x].F`,
+        // `g(x).F`, `(a[x]).F`, `l[x:].M()`, `b[x].In.F`); they are reads of the nested body too.
+        if parsed.language == Language::Go && go_operands_on() {
+            if let Some(operand) = node.child_by_field_name("operand") {
+                collect_reference_identities(parsed, operand, references);
+            }
+        }
         return;
     }
 
@@ -188,6 +196,35 @@ fn collect_reference_identities(
     for child in node.children(&mut cursor) {
         collect_reference_identities(parsed, child, references);
     }
+}
+
+#[cfg(not(test))]
+fn go_operands_on() -> bool {
+    true
+}
+
+#[cfg(test)]
+thread_local! {
+    static GO_OPERANDS_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn go_operands_on() -> bool {
+    !GO_OPERANDS_OFF.with(|off| off.get())
+}
+
+/// Run `f` with the Go selector-operand descent switched off on this thread, so a test can show what
+/// L2 decides alone. The producer must run on this thread.
+#[cfg(test)]
+pub(crate) fn without_go_operands<T>(f: impl FnOnce() -> T) -> T {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            GO_OPERANDS_OFF.with(|off| off.set(self.0));
+        }
+    }
+    let _reset = Reset(GO_OPERANDS_OFF.with(|off| off.replace(true)));
+    f()
 }
 
 fn leftmost_receiver_identifier<'a>(parsed: &ParsedFile, mut node: Node<'a>) -> Option<Node<'a>> {
@@ -228,7 +265,37 @@ fn is_nested_callable_kind(boundary_kinds: &[&str], kind: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::languages::Language;
+
+    /// A Go read in the operand of a selector inside a nested body is a reference of that body,
+    /// whatever the operand's shape (index, call, parentheses, slice, nested selector).
+    #[test]
+    fn go_selector_operands_are_references_of_the_nested_body() {
+        for read in [
+            "a[x].F",
+            "g(x).F",
+            "(a[x]).F",
+            "l[x:].M()",
+            "b[x].In.F",
+            "a[(x)].F",
+        ] {
+            let source = format!(
+                "package pkg\n\nfunc f() int {{\n\tx := 0\n\treturn func() int {{\n\t\treturn {read}\n\t}}()\n}}\n"
+            );
+            let parsed = ParsedFile::parse("pkg/a.go", &source, Language::Go).unwrap();
+            let root = parsed.tree.root_node();
+            let mut cursor = root.walk();
+            let owner = root
+                .children(&mut cursor)
+                .find(|n| n.kind() == "function_declaration")
+                .unwrap();
+            let facts = capture_facts_with(&parsed, owner, false);
+            assert!(
+                facts.references.contains(&(AccessPath::simple("x"), 6)),
+                "{read}: {:?}",
+                facts.references
+            );
+        }
+    }
 
     #[test]
     fn capture_boundaries_match_every_language_callable_boundary() {

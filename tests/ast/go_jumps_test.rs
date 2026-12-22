@@ -91,7 +91,8 @@ fn go_jump_labels_and_edge_keys() {
     let changes = read("label_changes.jsonl");
     let changed_stats = read("expected_stats.jsonl");
     assert_eq!(actual.len(), base.len());
-    assert_eq!(changes.len(), 54, "audit every expected label change");
+    // 54 from the jump slice, 2 from Go A1 (#1089: a literal write in `09_closure_writer_before.go`).
+    assert_eq!(changes.len(), 56, "audit every expected label change");
     let mut failures = Vec::new();
     for (a, b) in actual.iter().zip(&base) {
         assert_eq!(a["file"], b["file"]);

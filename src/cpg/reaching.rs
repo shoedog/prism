@@ -38,6 +38,12 @@ mod compact_wire;
 mod contribution;
 mod go_aggregate;
 mod go_header_writes;
+mod go_literal_writes;
+#[cfg(test)]
+pub(crate) use capture::without_go_operands;
+#[cfg(test)]
+pub(crate) use go_literal_writes::without as without_go_literal_writes;
+use go_literal_writes::GoLiteralWrites;
 mod go_literal_mode;
 mod go_recall_scope;
 mod recall_stats;
@@ -439,6 +445,8 @@ fn reaching_definitions_impl(
         dfg_edges.iter().chain(exact_edges),
     );
     binding_facts.extend_kill_only(&defs[n_recorded..]);
+    // Go A1 (#1089): writes inside function literals (`go_literal_writes`); `None` otherwise.
+    let go_lits = GoLiteralWrites::build(parsed, *func_node, &defs, n_recorded, &binding_facts);
     census.refuse_unmapped(&defs, &mapped_defs);
     census.certify_aliases(
         &defs[..n_recorded],
@@ -471,7 +479,8 @@ fn reaching_definitions_impl(
     let buckets =
         def_buckets::DefinitionBuckets::with_kill_only(&defs, n_recorded, writers.as_deref())
             .with_gen_only(gen_only.as_deref());
-    let (kill, flat_kill) = buckets.kill_sets(&defs, &gen, &binding_facts);
+    let no_kill = go_lits.as_ref().map(|g| g.no_kill());
+    let (kill, flat_kill) = buckets.kill_sets(&defs, &gen, &binding_facts, no_kill);
 
     let (in_sets, entry_reachable) = solve_reaching_sets(
         &gen,
@@ -524,6 +533,13 @@ fn reaching_definitions_impl(
     let mut go_components = None;
     // Kill-only defs are never edge sources, so they never make a line's recorded defs ambiguous (E1).
     let collapsed = collapsed_groups(&defs[..n_recorded]);
+    let go_l2 = go_literal_writes::L2::new(
+        go_lits.as_ref(),
+        &defs,
+        &mapped_defs,
+        &binding_facts,
+        &line_index,
+    );
     let mut labels: BTreeMap<(VarLocation, VarLocation), FlowConfidence> = BTreeMap::new();
     let mut exact_labels = BTreeMap::new();
     let mut loop_carried_edges = BTreeSet::new();
@@ -567,6 +583,7 @@ fn reaching_definitions_impl(
             &binding_facts,
             function_start,
             &binds.nodes,
+            go_lits.as_ref(),
         );
         let label = census.refine(
             label,
@@ -585,6 +602,7 @@ fn reaching_definitions_impl(
             &mut statements,
         );
         let label = py_bind::withhold(label, &candidates, binds.withheld.as_deref());
+        let label = go_l2.refine(label, edge, &candidates, &mut statements, &mut paths);
         if label.is_exact()
             && edge.to.line < edge.from.line
             && (parsed.language != Language::Go || {
@@ -634,6 +652,7 @@ fn reaching_definitions_impl(
             &binding_facts,
             function_start,
             &binds.nodes,
+            go_lits.as_ref(),
         );
         let label = census.refine(
             label,
@@ -652,6 +671,7 @@ fn reaching_definitions_impl(
             &mut statements,
         );
         let label = py_bind::withhold(label, &candidates, binds.withheld.as_deref());
+        let label = go_l2.refine(label, edge, &candidates, &mut statements, &mut paths);
         exact_labels
             .entry(key)
             .and_modify(|stored: &mut FlowConfidence| *stored = stored.worst(label))
@@ -670,6 +690,7 @@ fn reaching_definitions_impl(
         lane_graph.as_ref().map_or(&predecessors, |g| &g.1),
         &entry_reachable,
         &binding_facts,
+        go_lits.as_ref(),
     );
     RdOutcome::Available(RdResult {
         labels,
@@ -745,6 +766,7 @@ fn classify_edge(
     binding_facts: &crate::cpg::binding_facts::BindingFacts,
     function_start: Line,
     binds: &[(Line, usize)],
+    go_lits: Option<&GoLiteralWrites<'_>>,
 ) -> FlowConfidence {
     #[cfg(test)]
     if reach_memo_tests::legacy_enabled() {
@@ -766,6 +788,7 @@ fn classify_edge(
             census,
             binding_facts,
             function_start,
+            go_lits,
         );
     }
     if capture::is_capture_traced(edge, capture_facts) {
@@ -836,7 +859,13 @@ fn classify_edge(
                 })
             })
         });
+    // Go A1 L1: the reaching sets never decide an edge from a literal def.
+    let literal_source =
+        |candidates: &[usize]| go_lits.is_some_and(|g| g.literal_source(edge, candidates));
     if lookup_uncertain || construct_uncertain {
+        if literal_source(candidates) {
+            return FlowConfidence::NameOnly(FlowDoubt::CfgIncomplete);
+        }
         return classify_by_reaching_sets(
             candidates,
             use_node,
@@ -864,7 +893,7 @@ fn classify_edge(
             kill_line: u32::try_from(kill_line).unwrap_or(u32::MAX),
         });
     }
-    if same_binding.is_empty() {
+    if same_binding.is_empty() || literal_source(candidates) {
         return FlowConfidence::NameOnly(FlowDoubt::CfgIncomplete);
     }
 
