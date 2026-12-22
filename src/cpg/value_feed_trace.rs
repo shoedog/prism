@@ -16,6 +16,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
 #[cfg(test)]
+mod cert_trace_tests;
+#[cfg(test)]
 mod forms_tests;
 mod join;
 mod nodes;

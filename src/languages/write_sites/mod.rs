@@ -28,6 +28,8 @@ mod census_negative_tests;
 #[cfg(test)]
 mod census_tests;
 #[cfg(test)]
+mod cert_tests;
+#[cfg(test)]
 mod go_forms_tests;
 #[cfg(test)]
 mod go_tests;
