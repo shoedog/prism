@@ -4,6 +4,9 @@ pub(crate) mod bare_import;
 pub(crate) mod local_names;
 
 #[cfg(test)]
+#[path = "python/bare_import_census_tests.rs"]
+mod bare_import_census_tests;
+#[cfg(test)]
 #[path = "python/bare_import_review_tests.rs"]
 mod bare_import_review_tests;
 #[cfg(test)]
