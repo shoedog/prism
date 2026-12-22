@@ -43,20 +43,14 @@ fn label<'a>(rows: &'a BTreeMap<String, String>, row: &str) -> &'a str {
 
 const CFG: &str = "NameOnly(CfgIncomplete)";
 
-/// The nine matrix targets and the three probe targets (S4W-SPEC section 3).
+/// The K1 targets (S4W-SPEC section 3, narrowed by the controller to K1): the matrix row, the probe
+/// row, and uses of the owner's value inside a comprehension that does not bind the name (`kc3` in
+/// the element, `kc4` in the first iterable, which runs in the owner's scope).
 const TARGETS: &[(&str, &str)] = &[
-    ("cf_loops.py", "lp03:r@16->r@23"),
-    ("cf_loops.py", "lp05:r@35->r@43"),
-    ("cf_loops.py", "lp10:r@82->r@87"),
-    ("cf_loops.py", "lp10:r@84->r@87"),
-    ("st_misc.py", "mi16:x@103->x@108"),
-    ("cf_loops.py", "lp11:r@91->r@96"),
-    ("probe.py", "p09:i@84->i@89"),
     ("cf_if.py", "if03:x@17->x@24"),
     ("probe.py", "p01:x@2->x@7"),
-    ("cf_if.py", "if11:x@85->x@90"),
-    ("probe.py", "p06:x@53->x@58"),
-    ("cf_try.py", "tr09:x@118->x@123"),
+    ("k1_comp.py", "kc3:x@36->x@42"),
+    ("k1_comp.py", "kc4:x@48->x@55"),
 ];
 
 #[test]
@@ -77,6 +71,83 @@ fn targets_move_to_cfg_incomplete() {
 /// whole (`lp08`, `tr01`, `tr04`, `tr07`, `tr10`, `tr12`, `wa02`, `wa04`, `wa06`, `co13`) has
 /// every key here.
 const CONTROLS: &[(&str, &str, &str)] = &[
+    // The W1, W5 and K2 rows of the first S4W cut keep their base label: those classes are left to
+    // the S4 design (blind read 2026-12-22: W1 7/10, W5 3/10, K2 3/6 wrong before).
+    ("cf_loops.py", "lp03:r@16->r@23", "Exact"),
+    ("cf_loops.py", "lp05:r@35->r@43", "Exact"),
+    ("cf_loops.py", "lp10:r@82->r@87", "Exact"),
+    ("cf_loops.py", "lp10:r@84->r@87", "Exact"),
+    ("st_misc.py", "mi16:x@103->x@108", "Exact"),
+    ("cf_loops.py", "lp11:r@91->r@96", "Exact"),
+    ("probe.py", "p09:i@84->i@89", "Exact"),
+    (
+        "cf_if.py",
+        "if11:x@85->x@90",
+        "NameOnly(Killed { kill_line: 89 })",
+    ),
+    (
+        "probe.py",
+        "p06:x@53->x@58",
+        "NameOnly(Killed { kill_line: 55 })",
+    ),
+    (
+        "cf_try.py",
+        "tr09:x@118->x@123",
+        "NameOnly(Killed { kill_line: 120 })",
+    ),
+    // K1 excludes a use bound by a `for` clause of a comprehension that holds it (another scope
+    // than the def; blind rows 25 and 33): the element, the `if` clause, the target itself and a
+    // nested comprehension's element keep the base label.
+    (
+        "k1_comp.py",
+        "kc1:node_id@2->node_id@8",
+        "NameOnly(Killed { kill_line: 9 })",
+    ),
+    (
+        "k1_comp.py",
+        "kc1:node_id@2->node_id@9",
+        "NameOnly(Killed { kill_line: 9 })",
+    ),
+    (
+        "k1_comp.py",
+        "kc1:node_id@2->node_id@12",
+        "NameOnly(Killed { kill_line: 13 })",
+    ),
+    (
+        "k1_comp.py",
+        "kc1:node_id@2->node_id@13",
+        "NameOnly(Killed { kill_line: 13 })",
+    ),
+    (
+        "k1_comp.py",
+        "kc2:fi@19->fi@25",
+        "NameOnly(Killed { kill_line: 26 })",
+    ),
+    (
+        "k1_comp.py",
+        "kc2:fi@19->fi@26",
+        "NameOnly(Killed { kill_line: 26 })",
+    ),
+    (
+        "k1_comp.py",
+        "kc2:fi@19->fi@28",
+        "NameOnly(Killed { kill_line: 26 })",
+    ),
+    (
+        "k1_comp.py",
+        "kc2:fi@19->fi@29",
+        "NameOnly(Killed { kill_line: 26 })",
+    ),
+    (
+        "k1_comp.py",
+        "kc5:x@60->x@67",
+        "NameOnly(Killed { kill_line: 68 })",
+    ),
+    (
+        "k1_comp.py",
+        "kc5:x@60->x@68",
+        "NameOnly(Killed { kill_line: 68 })",
+    ),
     ("cf_if.py", "if01:x@2->x@5", "Exact"),
     ("cf_if.py", "if01:x@4->x@5", "Exact"),
     ("cf_if.py", "if02:x@10->x@13", "Exact"),
@@ -290,7 +361,7 @@ fn snapshot(name: &str, source: &str, language: Language, off: bool) -> Snapshot
         })
 }
 
-const MATRIX: [&str; 8] = [
+const MATRIX: [&str; 9] = [
     "cf_if.py",
     "cf_loops.py",
     "cf_match.py",
@@ -299,6 +370,7 @@ const MATRIX: [&str; 8] = [
     "sc_global.py",
     "sc_walrus.py",
     "st_misc.py",
+    "k1_comp.py",
 ];
 
 #[test]
@@ -337,8 +409,7 @@ fn every_python_fixture_moves_only_exact_or_killed_to_cfg_incomplete() {
             ));
         }
     }
-    // The matrix prediction (S4W-SPEC section 3): exactly the nine matrix targets and the three
-    // probe targets move in those files.
+    // The matrix prediction (S4W-SPEC section 3, K1 only): exactly the targets move in those files.
     for file in MATRIX.iter().chain(["probe.py"].iter()) {
         let mut want: Vec<String> = TARGETS
             .iter()
@@ -483,6 +554,7 @@ fn dump_fixture_labels() {
         "cf_match.py",
         "sc_walrus.py",
         "sc_comp.py",
+        "k1_comp.py",
     ] {
         for (row, label) in fixture(name) {
             eprintln!("{name}\t{row}\t{label}");
