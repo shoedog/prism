@@ -564,3 +564,56 @@ fn segment_match(p: &str, s: &str) -> bool {
     }
     true
 }
+
+#[cfg(test)]
+mod scan_tests {
+    use super::*;
+
+    fn dir_with(files: &[&str]) -> tempfile::TempDir {
+        let d = tempfile::TempDir::new().unwrap();
+        for f in files {
+            let full = d.path().join(f);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(full, "{}").unwrap();
+        }
+        d
+    }
+
+    #[test]
+    fn the_scan_budget_counts_entries_and_fails_closed() {
+        let d = dir_with(&[".hid/a.txt", ".hid/b.txt", ".hid/c.txt"]);
+        let mut inv = RouteInventory::default();
+        // Three entries do not fit a budget of two.
+        let mut budget = 2;
+        assert!(!inv.scan_blocked(d.path(), ".hid", &mut budget));
+        // Nor a budget of zero; with room, every entry is charged once.
+        assert!(!inv.scan_blocked(d.path(), ".hid", &mut 0));
+        let mut budget = 10;
+        assert!(inv.scan_blocked(d.path(), ".hid", &mut budget));
+        assert_eq!(budget, 7);
+    }
+
+    #[test]
+    fn a_missing_directory_fails_the_scan() {
+        let d = dir_with(&[]);
+        assert!(!RouteInventory::default().scan_blocked(d.path(), ".gone", &mut 10));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_non_utf8_entry_name_is_skipped_not_fatal() {
+        use std::os::unix::ffi::OsStrExt;
+        let d = dir_with(&[".hid/package.json"]);
+        let bad = d
+            .path()
+            .join(".hid")
+            .join(std::ffi::OsStr::from_bytes(b"\xff.txt"));
+        if std::fs::write(&bad, b"x").is_err() {
+            return; // the filesystem refuses such names (APFS): nothing to observe
+        }
+        let mut inv = RouteInventory::default();
+        assert!(inv.scan_blocked(d.path(), ".hid", &mut 10));
+        assert!(inv.packages.contains_key(".hid"));
+        assert_eq!(inv.packages.len(), 1);
+    }
+}
