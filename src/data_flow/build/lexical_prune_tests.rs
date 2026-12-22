@@ -15,6 +15,44 @@ fn without_recall(mut refs: super::FileRefs) -> super::FileRefs {
     refs
 }
 
+/// Rule R (#1090) is removal-only on labels: `head` (R on) and `base` (R off) are the same build
+/// otherwise. Every surviving edge has the base's label and supplemental exact label, presence and
+/// value, and every label or exact label of `head` is the base's.
+fn assert_rule_r_labels(file: &str, head: &super::FileRefs, base: &super::FileRefs, arm: &str) {
+    for edge in &head.edges {
+        assert!(
+            base.edges.contains(edge),
+            "rule R added an edge in {file} ({arm}): {edge:?}"
+        );
+        let key = (edge.from.clone(), edge.to.clone());
+        assert_eq!(
+            head.labels.get(&key),
+            base.labels.get(&key),
+            "rule R moved a surviving edge's label in {file} ({arm}): {key:?}"
+        );
+        let exact = crate::data_flow::ExactFlowEdge::from_refs(&edge.from, &edge.to);
+        assert_eq!(
+            head.exact_labels.get(&exact),
+            base.exact_labels.get(&exact),
+            "rule R moved a surviving edge's exact label in {file} ({arm}): {exact:?}"
+        );
+    }
+    for (key, label) in &head.labels {
+        assert_eq!(
+            base.labels.get(key),
+            Some(label),
+            "rule R moved a label in {file} ({arm}): {key:?}"
+        );
+    }
+    for (key, label) in &head.exact_labels {
+        assert_eq!(
+            base.exact_labels.get(key),
+            Some(label),
+            "rule R moved an exact label in {file} ({arm}): {key:?}"
+        );
+    }
+}
+
 fn fixtures() -> Vec<PathBuf> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/dfg_prune/go");
     let mut paths: Vec<_> = std::fs::read_dir(root)
@@ -193,6 +231,14 @@ fn prune_subset_and_labels_across_fixture_tree() {
                     | Language::TypeScript
                     | Language::Tsx
             );
+            // Rule R (#1090) with the production alias policy on: every surviving edge keeps its
+            // label and its supplemental exact label (presence and value).
+            if language.is_js_family() {
+                let base_on = without_recall(super::js_roles::without_rule(|| {
+                    Producer::file_refs(&file, &parsed)
+                }));
+                assert_rule_r_labels(&file, &policy_on, &base_on, "policy on");
+            }
             // Alias-twin lane (Java slice 1; Go, Rust, Python slice 2a; C, C++ slice 2b; JS, TS, TSX slice 4c): the policy removes twins at
             // binding writes, so for these languages the strict differential below runs with the
             // policy off; the policy-on result must stay removal-only (edges and uses).
@@ -227,6 +273,7 @@ fn prune_subset_and_labels_across_fixture_tree() {
                         "rule R moved a label in {file}: {key:?}"
                     );
                 }
+                assert_rule_r_labels(&file, &with_r, &after, "policy off");
             }
             // C and C++ promote and add edges where a removed twin was a dominating write of the
             // pruning rules (rules U and D, #811): their policy-on additions are attributed by the
