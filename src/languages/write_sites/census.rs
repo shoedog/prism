@@ -19,6 +19,12 @@ impl Schema {
         Self { nodes }
     }
 
+    /// A schema from a `node-types.json` text (the census's own negative rows).
+    pub(crate) fn from_json(text: &str) -> Self {
+        let nodes: Vec<Value> = serde_json::from_str(text).expect("schema parses");
+        Self { nodes }
+    }
+
     fn named(&self) -> impl Iterator<Item = &Value> {
         self.nodes.iter().filter(|n| n["named"] == true)
     }

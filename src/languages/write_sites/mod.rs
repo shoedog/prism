@@ -24,13 +24,21 @@ pub(crate) use walk::children_by;
 #[cfg(test)]
 pub(crate) mod census;
 #[cfg(test)]
+mod census_negative_tests;
+#[cfg(test)]
 mod census_tests;
+#[cfg(test)]
+mod go_forms_tests;
 #[cfg(test)]
 mod go_tests;
 #[cfg(test)]
 mod js_ts_tests;
 #[cfg(test)]
+mod python_forms_tests;
+#[cfg(test)]
 mod python_tests;
+#[cfg(test)]
+mod relation_api_tests;
 #[cfg(test)]
 mod walk_tests;
 
