@@ -216,6 +216,8 @@ fn unknown_reason(reason: GoUnknownReason) -> &'static str {
         GoUnknownReason::ParseError => "parse_error",
         GoUnknownReason::ImportParseError => "import_parse_error",
         GoUnknownReason::Conflict => "conflict",
+        GoUnknownReason::UnreadableImport => "unreadable_import",
+        GoUnknownReason::LineBreak => "line_break",
     }
 }
 
