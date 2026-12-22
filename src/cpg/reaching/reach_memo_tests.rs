@@ -2,6 +2,20 @@
 use super::*;
 use std::cell::Cell;
 
+/// The kill-line search over statement nodes only (the shape the production search had before
+/// `py_bind` added bind nodes to it).
+fn lowest_reachable_kill(
+    def_index: usize,
+    def_node: Option<usize>,
+    use_node: usize,
+    kill: &[BitSet],
+    paths: &mut Reachability<'_>,
+    line_index: &BTreeMap<Line, usize>,
+) -> Option<Line> {
+    let nodes = line_index.iter().map(|(line, node)| (*line, *node));
+    reach_memo::lowest_kill(def_index, def_node, use_node, kill, paths, nodes)
+}
+
 thread_local! {
     static LEGACY: Cell<bool> = const { Cell::new(false) };
     static WALKS: Cell<usize> = const { Cell::new(0) };
@@ -153,8 +167,15 @@ fn random_graph_and_classification_equivalence() {
                 for candidates in [&[][..], &[0][..], &[1, 2][..], &[0, 1, 2, 3][..]] {
                     assert_eq!(
                         classify_by_reaching_sets(
-                            candidates, to, &mapped, &in_sets, &kill, &mut paths, &mut defs,
-                            &lines, None
+                            candidates,
+                            to,
+                            &mapped,
+                            &in_sets,
+                            &kill,
+                            &mut paths,
+                            &mut defs,
+                            (&lines, &[]),
+                            None
                         ),
                         legacy_classify::classify_by_reaching_sets(
                             candidates, to, &mapped, &in_sets, &kill, &graph, &lines
