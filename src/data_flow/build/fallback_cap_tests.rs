@@ -96,6 +96,40 @@ fn fallback_cap_boundary_is_strict_and_available_owner_is_exempt() {
 }
 
 #[test]
+fn fallback_cap_keeps_mains_drop_for_an_admitted_python_one_node_owner() {
+    // #1105 fold 1 (review finding 4): the producer's cap preflight keeps main's availability for a
+    // one-node Python owner, so admitting it to reaching definitions never adds edges above the cap.
+    let source =
+        "def capped(x, y, z): return x + y + z\n\ndef other(a):\n    b = a\n    return b\n";
+    let old = refs(source, "a.py", Language::Python, None);
+    let count = old
+        .edges
+        .iter()
+        .filter(|e| e.from.function == "capped")
+        .count();
+    assert_eq!(count, 3);
+    // Uncapped, the owner is admitted and labelled (`SameLine`: the formals share the line).
+    assert_eq!(old.rd_function_stats.functions_without_cfg, 0);
+    assert!(old
+        .labels
+        .iter()
+        .filter(|((f, _), _)| f.function == "capped")
+        .all(|(_, c)| *c == FlowConfidence::NameOnly(crate::cpg::FlowDoubt::SameLine)));
+    let new = refs(source, "a.py", Language::Python, Some(count - 1));
+    assert!(new.edges.iter().all(|e| e.from.function != "capped"));
+    assert_eq!(new.defs, old.defs);
+    assert_eq!(new.uses, old.uses);
+    assert_eq!(new.rd_function_stats.fallback_functions_capped, 1);
+    assert_eq!(new.rd_function_stats.fallback_edges_capped, count);
+    assert_eq!(new.rd_function_stats.functions_without_cfg, 1);
+    // At the cap nothing is dropped and the graph is the uncapped one.
+    assert_eq!(
+        bytes(refs(source, "a.py", Language::Python, Some(count))),
+        bytes(old)
+    );
+}
+
+#[test]
 fn fallback_cap_defs_and_statement_limits_keep_locations() {
     let mut defs = String::from("package p\nfunc capped() {\n");
     for i in 0..2050 {

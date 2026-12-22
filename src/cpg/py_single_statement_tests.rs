@@ -58,10 +58,11 @@ fn one_line_def_keeps_a_doubt_but_not_cfg_incomplete() {
 }
 
 #[test]
-fn semicolon_statements_on_one_line_are_one_node() {
-    let (rows, without_cfg) = py("def f(v):\n    y = g(v); return y\n");
-    assert_eq!(rows, [exact("f:v@1->v@2")]);
-    assert_eq!(without_cfg, 0);
+fn semicolon_statements_on_one_line_keep_the_fallback() {
+    // #1105 fold 1: the certificate admits exactly one simple statement (rule a); a second
+    // statement on the line can rebind or never run (`return; g(v)`, below).
+    assert_refused("semicolon", "def f(v):\n    y = g(v); return y\n", "f");
+    assert_refused("trailing-semicolon", "def f(v):\n    return g(v);\n", "f");
 }
 
 /// Controls: each stays `NameOnly(CfgIncomplete)` and the owner stays without a CFG.
@@ -185,27 +186,190 @@ fn without_cfg_counter_falls_by_the_admitted_owners_only() {
 }
 
 #[test]
-fn methods_and_inline_if_are_one_node() {
+fn methods_are_one_node_and_inline_if_is_unchanged() {
     let (rows, without_cfg) = py("class C:\n    def m(self, v):\n        return v\n");
     assert_eq!(rows, [exact("m:v@2->v@3")]);
     assert_eq!(without_cfg, 0);
-    // No back edge: an inline `if` only skips; the formal is the only def of `v`.
+    // An inline `if` has a CFG edge on the base already (RD-available, `exact` there): it never
+    // reaches the one-node certificate, which would refuse the compound statement (rule a).
     let (rows, without_cfg) = py("def f(v):\n    if v: return g(v)\n");
     assert_eq!(rows, [exact("f:v@1->v@2")]);
     assert_eq!(without_cfg, 0);
 }
 
 #[test]
-fn decorated_owner_is_admitted_but_its_formal_edge_keeps_cfg_incomplete() {
+fn decorated_owner_keeps_the_fallback() {
     // A decorated owner's formal edge is `cfg_incomplete` with RD available on the base too, for a
-    // two-statement body (`f:v@1->v@3`, the def sits on the decorator line); the one-node admission
-    // moves only the availability counter here, never to a wrong `exact` on a decorator read.
+    // two-statement body (`f:v@1->v@3`, the def sits on the decorator line), so admitting it gains no
+    // `exact`; #1105 fold 1 admits a plain `function_definition` owner only.
     let (rows, without_cfg) = py("@deco(v)\ndef f(v):\n    return v\n");
     assert_eq!(
         rows,
         [cfg_incomplete("f:v@1->v@1"), cfg_incomplete("f:v@1->v@3")]
     );
-    assert_eq!(without_cfg, 0);
+    assert_eq!(without_cfg, 1);
     let (rows, _) = py("@deco\ndef f(v):\n    w = g(v)\n    return w\n");
     assert_eq!(rows, [cfg_incomplete("f:v@1->v@3"), exact("f:w@3->w@4")]);
+}
+
+/// Review round 1 of #1105, finding class 1: a binding the producer records no def for. Every row
+/// was a wrong `exact` on 6a75982fe (CPython reads the rebound value).
+#[test]
+fn review_unrecorded_binders_keep_the_fallback() {
+    for (name, source) in [
+        (
+            "with-tuple",
+            "def f(a):\n    with g() as (a, b): return a\n",
+        ),
+        ("with-list", "def f(a):\n    with g() as [a, b]: return a\n"),
+        (
+            "with-second-item",
+            "def f(a):\n    with x() as x, h() as (a, b): return a\n",
+        ),
+        (
+            "with-parenthesized",
+            "def f(a):\n    with (g() as (a, b)): return a\n",
+        ),
+        (
+            "async-with",
+            "async def f(a):\n    async with g() as (a, b): return a\n",
+        ),
+        (
+            "with-nested",
+            "def f(a):\n    with g() as (b, (a, c)): return a\n",
+        ),
+        (
+            "with-star",
+            "def f(a):\n    with g() as (b, *a): return a\n",
+        ),
+        (
+            "with-two-reads",
+            "def f(a):\n    with g() as (a, b): return a, b\n",
+        ),
+        ("type-semicolon", "def f(a):\n    type a = int; return a\n"),
+        (
+            "type-own-line",
+            "def f(v):\n    type v = int\n    return v\n",
+        ),
+        (
+            "match-capture",
+            "def f(v):\n    match g():\n        case v if v: pass\n",
+        ),
+        ("nfkc", "def f(v):\n    \u{ff56} = 0; return v\n"),
+        (
+            "mangled",
+            "class C:\n    def m(self, __v):\n        _C__v = 0; return __v\n",
+        ),
+    ] {
+        let owner = if name == "mangled" { "m" } else { "f" };
+        assert_refused(name, source, owner);
+    }
+}
+
+/// Review round 1 of #1105, finding class 2: an identifier spelled like a formal that never loads
+/// it (a keyword-argument name, an attribute name, an annotation). Wrong `exact` on 6a75982fe.
+#[test]
+fn review_non_read_spellings_keep_the_fallback() {
+    assert_refused("keyword-name", "def f(v):\n    return g(v=0)\n", "f");
+    assert_refused(
+        "attribute-name",
+        "def f(v):\n    return g(v=0,\n             o.v)\n",
+        "f",
+    );
+    assert_refused("annotation", "def f(v):\n    x: v\n", "f");
+    assert_refused("annotated-value", "def f(v):\n    x: v = 1\n", "f");
+}
+
+/// Review round 1 of #1105, finding class 3: code after `return` or `raise` on the line never runs.
+/// Wrong `exact` on 6a75982fe.
+#[test]
+fn review_dead_code_on_the_line_keeps_the_fallback() {
+    assert_refused("after-return", "def f(v):\n    return; g(v)\n", "f");
+    assert_refused("after-raise", "def f(v):\n    raise E; g(v)\n", "f");
+}
+
+/// Refusals the certificate makes although the base edge is right: the recall cost of a closed
+/// certificate (#1105 fold 1). `exact` on 6a75982fe, `cfg_incomplete` on the base and here.
+#[test]
+fn conservative_refusals_keep_the_fallback() {
+    for (name, source) in [
+        // Rule a: a compound statement, although the bound names are other names or no names.
+        (
+            "with-other-names",
+            "def f(a):\n    with g() as (x, y): return a\n",
+        ),
+        (
+            "with-attribute",
+            "def f(a):\n    with g() as a.b: return a\n",
+        ),
+        // Rule b: an annotated assignment.
+        ("annotated-int", "def f(v):\n    x: int = g(v)\n"),
+        // Rule d: a value spelling that also has a non-read occurrence.
+        ("keyword-same-name", "def f(v):\n    return g(v=v)\n"),
+        (
+            "attribute-same-name",
+            "def f(self, client):\n    self.client = client\n",
+        ),
+        (
+            "annotation-read",
+            "def f(v: int) -> int:\n    return int(v)\n",
+        ),
+        ("default-reads-outer", "def f(v, w=v):\n    return w\n"),
+        (
+            "default-other-line",
+            "def f(v,\n      w=v):\n    return w\n",
+        ),
+    ] {
+        assert_refused(name, source, "f");
+    }
+    // The recursive call's argument -> formal edge is the call graph's (`exact` on the base); only
+    // the owner's own formal edge keeps the fallback (the function name is a non-read spelling).
+    let (rows, without_cfg) = py("def f(v):\n    return f(v)\n");
+    assert!(rows.contains(&cfg_incomplete("f:v@1->v@2")), "{rows:?}");
+    assert_eq!(without_cfg, 1);
+}
+
+/// The ordinary shapes the corpora's promotions are made of stay `exact` (#1105 fold 1 controls).
+#[test]
+fn ordinary_single_statements_are_exact() {
+    for (source, row) in [
+        ("def f(v):\n    g(v)\n", "f:v@1->v@2"),
+        ("def f(v):\n    y = g(v)\n", "f:v@1->v@2"),
+        ("def f(self, v):\n    self.x = v\n", "f:v@1->v@2"),
+        ("def f(self, k, v):\n    self.d[k] = v\n", "f:v@1->v@2"),
+        ("def f(v):\n    raise E(v)\n", "f:v@1->v@2"),
+        ("def f(v):\n    raise E() from v\n", "f:v@1->v@2"),
+        ("def f(v):\n    assert v, \"m\"\n", "f:v@1->v@2"),
+        ("async def f(v):\n    return await g(v)\n", "f:v@1->v@2"),
+        ("def f(v):\n    yield v\n", "f:v@1->v@2"),
+        ("def f(v, w=1):\n    return g(v, w)\n", "f:v@1->v@2"),
+        (
+            "def f(v: int, *a: str, k=None, **kw) -> str:\n    return g(v, *a, key=k, **kw)\n",
+            "f:v@1->v@2",
+        ),
+        ("def f(v):\n    return g(x=v)\n", "f:v@1->v@2"),
+        ("def f(v):\n    return f\"{v!r}\" \"s\"\n", "f:v@1->v@2"),
+        (
+            "def f(v, d):\n    return {v: d[1:2], 'k': [v, (v,)], **d}\n",
+            "f:v@1->v@2",
+        ),
+        (
+            "def f(v):\n    return -v if not v else v ** 2\n",
+            "f:v@1->v@2",
+        ),
+        // Path-insensitive inside an expression, as in a multi-statement owner (base `exact` there):
+        // a read in a short-circuit operand, a conditional arm, a chained comparison or an assert
+        // message.
+        ("def f(v):\n    return False and g(v)\n", "f:v@1->v@2"),
+        ("def f(v):\n    assert True, g(v)\n", "f:v@1->v@2"),
+        ("def f(v):\n    return 1 < 0 < g(v)\n", "f:v@1->v@2"),
+        (
+            "def f(v):  # c\n    return g(  # c\n        v)\n",
+            "f:v@1->v@3",
+        ),
+    ] {
+        let (rows, without_cfg) = py(source);
+        assert!(rows.contains(&exact(row)), "{source}: {rows:?}");
+        assert_eq!(without_cfg, 0, "{source}");
+    }
 }
