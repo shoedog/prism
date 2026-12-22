@@ -77,11 +77,6 @@ pub(crate) struct GoInventoryLoss {
     pub(crate) reason: String,
     /// The module path of the loss's module root; `None`: any import path.
     pub(crate) module_root: Option<String>,
-    /// A file whose type the loader knew as neither a directory nor a symlink (`too_large`,
-    /// `not_utf8`, `parse_failed`) and whose name is no `.go` file: it cannot hide a Go
-    /// declaration or a directory. Still a loss; the trace counts the sites only such losses
-    /// leave unknown.
-    pub(crate) type_known_non_go: bool,
 }
 
 impl GoInventoryLoss {
@@ -224,8 +219,6 @@ impl GoImportIndex {
                 GoInventoryLoss {
                     reason: reason.clone(),
                     module_root: module_root_of(at, &modules),
-                    type_known_non_go: !path.ends_with(".go")
-                        && matches!(reason.as_str(), "too_large" | "not_utf8" | "parse_failed"),
                 },
             );
         }
@@ -271,16 +264,9 @@ impl GoImportIndex {
         index
     }
 
-    /// The losses that may hide a directory the import path `path` names: `None` without
-    /// one; `Some(true)` when every such loss is a type-known non-Go file.
-    pub(crate) fn losses_covering(&self, path: &str) -> Option<bool> {
-        let mut covering = self
-            .losses
-            .values()
-            .filter(|loss| loss.covers(path))
-            .peekable();
-        covering.peek()?;
-        Some(covering.all(|loss| loss.type_known_non_go))
+    /// Whether a loss may hide a directory the import path `path` names.
+    pub(crate) fn incomplete_for(&self, path: &str) -> bool {
+        self.losses.values().any(|loss| loss.covers(path))
     }
 
     /// Reads every boundary: `dir -> Some(module path)`, or `None` for a boundary without one

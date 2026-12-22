@@ -689,15 +689,17 @@ type keys (`q.T` in a type position) are classified by slice 1c. The class is co
 repository load: a build whose scope inputs carry no loader inventory
 (`ScopeGraphBuildInputs::go_inventory_losses`, set by `load_repo` alone) or whose file map is not exactly
 the loaded one (every review build, scoped or not, `CallGraph::build`, a direct or scoped subset) gives
-every site `Unknown(partial_build)`. On a full load, any loss the loader recorded
-(`src/repo_loader/go_inventory.rs`: a symlink, an unreadable file, directory or entry, the root's `.`
-included, a file over the size limit, not UTF-8 or that failed to parse, an unrepresentable path, a skipped
-`node_modules`/`target`/root `build`/`dist` directory; whatever its name or extension, manifests included;
-not a fully read `Unsupported` file and not a path under a `.`/`_`-prefixed, `testdata` or `vendor`
-component) is kept with its module root, the module path of the nearest `go.mod` boundary at or above it
-(none when that boundary has no module path or there is none: then it covers every import path), and makes
-every site that may bind an import path under that root (its alias spec, or every readable default spec of
-its file before any witness) `Unknown(inventory_incomplete)`; a visible target file with a parse error gives
+every site `Unknown(partial_build)`. On a full load, any loss the loader recorded that could hide Go input
+(`src/repo_loader/go_inventory.rs`: a symlink, an unreadable file, directory or entry of any name, the
+root's `.` included, an unrepresentable path, a skipped `node_modules`/`target`/root `build`/`dist`
+directory, and a file over the size limit, not UTF-8 or that failed to parse when named `*.go`, `go.mod` or
+`go.work` in any case; not such a regular file under any other name, such as an image, since the loader
+gives those reasons only after `file_type()` reported neither a directory nor a symlink; not a fully read
+`Unsupported` file; not a path under a `.`/`_`-prefixed, `testdata` or `vendor` component) is kept with its
+module root, the module path of the nearest `go.mod` boundary at or above it (none when that boundary has no
+module path or there is none: then it covers every import path), and makes every site that may bind an
+import path under that root (its alias spec, or every readable default spec of its file before any witness)
+`Unknown(inventory_incomplete)`; a visible target file with a parse error gives
 `Unknown(target_parse_error)`. Known limit: a loss that hides a directory holding its own `go.mod` with a
 module path outside the loss's module root is not seen for that path. `remove_files` and `merge` clear the
 facts (`apply_go_interface_dispatch` recomputes them). Identity is import-path equality with the nearest

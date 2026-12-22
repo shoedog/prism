@@ -102,12 +102,12 @@ fn directories(cg: &CallGraph) -> Value {
 }
 
 /// Whether the build held a complete load, and its losses: by reason, those that may name
-/// any import path, the module roots the others cover, and the type-known non-Go files.
+/// any import path, and the module roots the others cover.
 fn inventory(cg: &CallGraph) -> Value {
     let index = &cg.go_import_facts.index;
     let mut by_reason: BTreeMap<String, usize> = BTreeMap::new();
     let mut roots: BTreeSet<&str> = BTreeSet::new();
-    let (mut any_path, mut type_known) = (0usize, 0usize);
+    let mut any_path = 0usize;
     for loss in index.losses.values() {
         bump(&mut by_reason, loss.reason.clone());
         match &loss.module_root {
@@ -116,16 +116,12 @@ fn inventory(cg: &CallGraph) -> Value {
             }
             None => any_path += 1,
         }
-        if loss.type_known_non_go {
-            type_known += 1;
-        }
     }
     json!({
         "full": index.full,
         "losses": by_reason,
         "losses_any_import_path": any_path,
         "loss_module_roots": roots.len(),
-        "losses_type_known_non_go": type_known,
     })
 }
 
@@ -178,7 +174,6 @@ struct SiteCounts {
     receiver_materialized_entered: usize,
     unknown_sites: usize,
     unknown: BTreeMap<String, usize>,
-    unknown_type_known_losses_only: usize,
     legacy_exact_at_unknown: usize,
 }
 
@@ -245,7 +240,6 @@ fn sites(cg: &CallGraph) -> Value {
         "receiver_materialized_entered": c.receiver_materialized_entered,
         "unknown_sites": c.unknown_sites,
         "unknown": c.unknown,
-        "unknown_type_known_losses_only": c.unknown_type_known_losses_only,
         "legacy_exact_at_unknown": c.legacy_exact_at_unknown,
     })
 }
@@ -260,9 +254,6 @@ fn count_entered(
         // No definitive class: today's outcome stands, so no edge moves.
         c.unknown_sites += 1;
         bump(&mut c.unknown, reason);
-        if class.type_known_losses_only {
-            c.unknown_type_known_losses_only += 1;
-        }
         c.legacy_exact_at_unknown += legacy_exact.len();
         tripwire(reason, &site.caller.file, site.line);
         return;

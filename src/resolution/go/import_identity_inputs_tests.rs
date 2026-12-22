@@ -210,8 +210,6 @@ fn skipped_go_files_leave_their_module_root_incomplete() {
             "{call}"
         );
         assert_eq!(class.outcome_label(), "unknown");
-        // Both losses are `.go` files: not type-known non-Go files.
-        assert!(!class.type_known_losses_only, "{call}");
     }
     // Another module root keeps its class.
     assert_eq!(
@@ -227,22 +225,20 @@ fn skipped_go_files_leave_their_module_root_incomplete() {
 #[test]
 fn the_trace_block_counts_unknown_sites_and_losses() {
     let temp = skipped_repo();
-    std::fs::write(temp.path().join("whole/logo.bin"), b"\xff\x00").unwrap();
+    // A not-UTF-8 image is no loss (it cannot hide Go input).
+    std::fs::write(temp.path().join("whole/logo.png"), b"\xff\x00").unwrap();
     let cg = load_graph(temp.path());
     let block = super::super::import_identity_trace::trace_block(&cg);
     let sites = &block["sites"];
-    assert_eq!(sites["unknown_sites"], 4);
-    assert_eq!(sites["unknown"]["inventory_incomplete"], 4);
-    // `whole.W` is unknown only through a not-UTF-8 non-Go file.
-    assert_eq!(sites["unknown_type_known_losses_only"], 1);
-    assert_eq!(sites["exact"], 0);
+    assert_eq!(sites["unknown_sites"], 3);
+    assert_eq!(sites["unknown"]["inventory_incomplete"], 3);
+    assert_eq!(sites["exact"], 1);
     let inventory = &block["inventory"];
     assert_eq!(inventory["full"], true);
     assert_eq!(inventory["losses"]["too_large"], 2);
-    assert_eq!(inventory["losses"]["not_utf8"], 1);
-    assert_eq!(inventory["loss_module_roots"], 2);
+    assert!(inventory["losses"].get("not_utf8").is_none());
+    assert_eq!(inventory["loss_module_roots"], 1);
     assert_eq!(inventory["losses_any_import_path"], 0);
-    assert_eq!(inventory["losses_type_known_non_go"], 1);
 }
 
 #[test]
@@ -386,7 +382,6 @@ fn a_package_reached_through_a_symlinked_directory_leaves_its_module_root_incomp
             GoImportOutcome::Unknown("inventory_incomplete"),
             "{call}"
         );
-        assert!(!class.type_known_losses_only);
     }
     assert_eq!(
         class_of(&cg, "app/app.go", "zz.Z").outcome,

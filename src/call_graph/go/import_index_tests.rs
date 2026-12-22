@@ -103,7 +103,7 @@ fn u09_a_symlinked_go_mod_is_a_boundary_without_a_module_path() {
         assert_eq!(loss.reason, "symlink");
         assert_eq!(loss.module_root, None, "{go_mod}");
     }
-    assert_eq!(index.losses_covering("example.test/elsewhere"), Some(false));
+    assert!(index.incomplete_for("example.test/elsewhere"));
     let facts = &index.dirs["nested/lib"];
     assert_eq!(
         facts.import_path, None,
@@ -321,7 +321,7 @@ fn losses_are_kept_with_their_module_roots_only_over_the_loaded_file_map() {
     let partial = GoImportIndex::build(&files, Some(&inputs));
     assert!(partial.computed && !partial.full);
     assert!(partial.losses.is_empty());
-    assert_eq!(partial.losses_covering("example.test/r/lib"), None);
+    assert!(!partial.incomplete_for("example.test/r/lib"));
     inputs.go_inventory_losses = Some(BTreeMap::from([
         ("lib/zz.go".to_string(), "too_large".to_string()),
         ("n/x/logo.png".to_string(), "not_utf8".to_string()),
@@ -337,15 +337,12 @@ fn losses_are_kept_with_their_module_roots_only_over_the_loaded_file_map() {
     assert_eq!(root("."), Some("example.test/r".to_string()));
     // Below a boundary without a module path: any import path.
     assert_eq!(root("q/y/"), None);
-    assert!(index.losses["n/x/logo.png"].type_known_non_go);
-    assert!(!index.losses["lib/zz.go"].type_known_non_go);
     // A `vendor` `go.mod` is no boundary, read or not.
     assert_eq!(index.boundaries, 3);
     // Module-root coverage is by whole path segments.
     let n_only = GoInventoryLoss {
         reason: "not_utf8".into(),
         module_root: Some("example.test/n".into()),
-        type_known_non_go: true,
     };
     assert!(n_only.covers("example.test/n"));
     assert!(n_only.covers("example.test/n/x"));

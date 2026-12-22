@@ -20,8 +20,8 @@
 //! construction): a build without the loader's inventory or over a subset of its files (every
 //! review build, scoped or not, and every direct subset) gives every site
 //! `Unknown(partial_build)`. Over a full load, a loss the loader recorded under the module root
-//! of an import path the site's binding or candidate default specs name (any kind and name,
-//! `repo_loader/go_inventory.rs`) gives `Unknown(inventory_incomplete)`, and a visible file
+//! of an import path the site's binding or candidate default specs name (any loss that could
+//! hide Go input, `repo_loader/go_inventory.rs`) gives `Unknown(inventory_incomplete)`, and a visible file
 //! with a parse error `Unknown(target_parse_error)`.
 //!
 //! The class covers CALLS only (`q.F(..)` sites); qualified type keys (`q.T` in a type
@@ -82,9 +82,6 @@ pub(crate) struct GoImportClass {
     pub(crate) member_test_only: bool,
     /// For an `External` drop: some function named `F` exists in the repository.
     pub(crate) name_in_repository: bool,
-    /// For `Unknown(inventory_incomplete)`: every covering loss is a type-known non-Go file
-    /// (`GoInventoryLoss::type_known_non_go`).
-    pub(crate) type_known_losses_only: bool,
 }
 
 impl GoImportClass {
@@ -96,7 +93,6 @@ impl GoImportClass {
             dirs: Vec::new(),
             member_test_only: false,
             name_in_repository: false,
-            type_known_losses_only: false,
         }
     }
 
@@ -217,16 +213,10 @@ impl CallGraph {
                 .filter_map(|spec| spec.path.as_deref())
                 .filter(|path| *path != "C"),
         );
-        let mut covered: Option<bool> = None;
-        for path in named {
-            if let Some(type_known) = index.losses_covering(path) {
-                covered = Some(covered.unwrap_or(true) && type_known);
-            }
-        }
-        if let Some(type_known_only) = covered {
-            let mut class = GoImportClass::of(GoImportOutcome::Unknown("inventory_incomplete"));
-            class.type_known_losses_only = type_known_only;
-            return Some(class);
+        if named.into_iter().any(|path| index.incomplete_for(path)) {
+            return Some(GoImportClass::of(GoImportOutcome::Unknown(
+                "inventory_incomplete",
+            )));
         }
         for n in defaults {
             let Some(path) = specs.get(*n).and_then(|s| s.path.as_deref()) else {
