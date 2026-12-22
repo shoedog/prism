@@ -9,11 +9,11 @@ use super::escape_rules::{escape_case, unproven, DIRECT, ESCAPED};
 use super::*;
 use serde_json::json;
 
-const MAIN: &str = "if __name__ == '__main__':\n";
+pub(super) const MAIN: &str = "if __name__ == '__main__':\n";
 const LOCAL: &str = "def local_run(target):\n    target.router.routes.clear()\n";
 
 /// Rows whose handoff is not the escape record at `anchor`, by row source.
-fn escapes_at(rows: &[(&str, String)], anchor: &str) -> Vec<String> {
+pub(super) fn escapes_at(rows: &[(&str, String)], anchor: &str) -> Vec<String> {
     rows.iter()
         .filter(|(prelude, use_app)| {
             escape_case("entry.py", prelude, use_app, Some((anchor, "app")), &[]).is_some()
@@ -28,7 +28,7 @@ fn escapes(rows: &[(&str, String)]) -> Vec<String> {
 }
 
 /// Rows whose handoff is not exempt, by row source.
-fn exempt(rows: &[(&str, String)]) -> Vec<String> {
+pub(super) fn exempt(rows: &[(&str, String)]) -> Vec<String> {
     rows.iter()
         .filter(|(prelude, use_app)| escape_case("entry.py", prelude, use_app, None, &[]).is_some())
         .map(|(prelude, use_app)| format!("not exempt:\n{prelude}{use_app}"))
@@ -37,7 +37,7 @@ fn exempt(rows: &[(&str, String)]) -> Vec<String> {
 
 /// Rows whose application does not escape at exactly the two `app` reads of `first` and then
 /// `second`, with `/direct` withheld as `receiver_unproven`, by row source.
-fn escapes_twice(rows: &[(&str, String)], first: &str, second: &str) -> Vec<String> {
+pub(super) fn escapes_twice(rows: &[(&str, String)], first: &str, second: &str) -> Vec<String> {
     rows.iter()
         .filter_map(|(prelude, use_app)| {
             let source =
@@ -84,7 +84,7 @@ fn refused_before_escape(rows: &[(&str, String)]) -> Vec<String> {
         .collect()
 }
 
-fn assert_empty(differences: Vec<String>) {
+pub(super) fn assert_empty(differences: Vec<String>) {
     assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
 
@@ -109,7 +109,7 @@ fn main_guard_idiom_exempts_the_handoff() {
         ),
         // The census shape: double quotes, a blank line, a comment, a computed keyword.
         (
-            "",
+            "import os\n",
             "if __name__ == \"__main__\":\n    import uvicorn\n\n    # serve\n    uvicorn.run(app, host=\"0.0.0.0\", port=int(os.getenv(\"PORT\", \"8000\")))\n"
                 .to_owned(),
         ),
@@ -568,9 +568,12 @@ fn block_local_import_of_an_in_repo_terminal_module_escapes() {
     ];
     let table = query(&sources, None).unwrap();
     let app = app_id("entry.py", &source, "app");
+    let direct = row(&table, "/direct");
+    assert_eq!(direct.receiver, unproven(Reason::ReceiverUnproven));
+    // No path: the in-repo import also leaves setup order unproven.
     assert_eq!(
-        row(&table, "/direct").receiver,
-        unproven(Reason::ReceiverUnproven)
+        row_result(direct),
+        json!([true, "unsupported_registration", []])
     );
     assert_eq!(
         incomplete(&table),
