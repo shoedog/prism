@@ -31,6 +31,7 @@ const FORMS: &[(&str, &str)] = &[
     ("import-dotted", "import fast.sub"),
     ("import-as", "import os as fast"),
     ("future", "from __future__ import fast"),
+    ("from-dotted-name", "from ext import fast.sub"),
     ("def", "def fast():\n        pass"),
     ("class", "class fast:\n        pass"),
     ("param", "def g(fast):\n        pass"),
@@ -123,7 +124,7 @@ fn every_binding_form_keeps_main() {
 fn a_graph_without_binding_facts_makes_no_claim() {
     let files = census();
     let mut graph = CallGraph::build(&files);
-    graph.python_bare_imports = Default::default();
+    graph.python_bare_imports = CallGraph::empty().python_bare_imports;
     assert!(keeps_main(&graph, &files, "app/unbound.py", "fast()").is_ok());
 }
 

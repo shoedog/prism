@@ -343,6 +343,30 @@ fn sol6_a_scoped_build_keeps_main_and_agrees_with_the_full_build() {
     }
 }
 
+#[test]
+fn a_scoped_build_widens_with_the_listing_stamped_on_its_repository_files() {
+    let subset = sources(&[
+        (
+            "app.py",
+            "from shim import f\n\n\ndef use():\n    return f()  # row:stamped-scope\n",
+        ),
+        ("impl.py", "def f():\n    return 1\n"),
+    ]);
+    let mut all = subset.clone();
+    let listing = ["shim.py".to_string()];
+    assert!(super::bare_import::stamp_unparsed(&mut all, Some(listing.iter())).is_some());
+    let mut graph = CallGraph::build(&subset);
+    assert_eq!(
+        outcome(&graph, &subset, "app.py", "f()"),
+        Err(Some(DropReason::ImportExternal))
+    );
+    graph.python_bare_imports.widen(&all);
+    assert_eq!(
+        keeps_main(&graph, &subset, "app.py", "f()"),
+        exact(&subset, "impl.py", "def f", ResolutionKind::FreeSingle)
+    );
+}
+
 fn write_repo(root: &std::path::Path, rows: &[(&str, &str)]) {
     for (name, text) in rows {
         let path = root.join(name);

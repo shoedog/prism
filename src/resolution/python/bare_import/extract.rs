@@ -178,20 +178,12 @@ impl Census<'_> {
         for name in node.children_by_field_name("name", &mut cursor) {
             let bound = match name.kind() {
                 "aliased_import" => name.child_by_field_name("alias"),
-                _ => name.named_child(0).or(Some(name)),
+                _ => name.named_child(0),
             };
-            if let Some(bound) = bound {
-                self.identifiers_first(bound);
+            if let Some(bound) = bound.filter(|b| b.kind() == "identifier") {
+                let bound = self.text(bound);
+                self.bind(bound);
             }
-        }
-    }
-
-    fn identifiers_first(&mut self, node: Node<'_>) {
-        if node.kind() == "identifier" {
-            let name = self.text(node);
-            self.bind(name);
-        } else if let Some(first) = node.named_child(0) {
-            self.identifiers_first(first);
         }
     }
 
@@ -231,17 +223,11 @@ impl Census<'_> {
     /// The dotted path of a module, rebuilt from its identifiers so spacing, comments and line
     /// continuations do not change it; `None` for a bare relative module or an unreadable one.
     fn module(&self, node: Node<'_>) -> Module {
-        let dotted = match node.kind() {
-            "dotted_name" => Some(node),
-            "relative_import" => {
-                let mut cursor = node.walk();
-                let found = node
-                    .named_children(&mut cursor)
-                    .find(|c| c.kind() == "dotted_name");
-                found
-            }
-            _ => None,
-        };
+        // A `relative_import` holds its dotted path, if any, as a child.
+        let mut cursor = node.walk();
+        let dotted = std::iter::once(node)
+            .chain(node.named_children(&mut cursor))
+            .find(|c| c.kind() == "dotted_name");
         let path = dotted.and_then(|d| {
             let mut cursor = d.walk();
             let parts: Vec<String> = d
@@ -254,13 +240,14 @@ impl Census<'_> {
     }
 
     fn namespace_call(&mut self, node: Node<'_>) {
-        let Some(function) = node.child_by_field_name("function") else {
+        let function = node.child_by_field_name("function");
+        let Some(name) = function
+            .filter(|f| f.kind() == "identifier")
+            .map(|f| self.text(f))
+            .filter(|name| NAMESPACE_CALLS.contains(&name.as_str()))
+        else {
             return;
         };
-        let name = self.text(function);
-        if function.kind() != "identifier" || !NAMESPACE_CALLS.contains(&name.as_str()) {
-            return;
-        }
         // `vars(x)` reads `x`'s attributes; only `vars()` is the calling namespace.
         let no_arguments = node
             .child_by_field_name("arguments")
