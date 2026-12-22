@@ -13,6 +13,7 @@ use super::*;
 use crate::{ast::ParsedFile, languages::Language};
 
 mod binding;
+mod block_local_terminals;
 mod constructor_escape_coverage;
 mod constructor_escape_edges;
 mod constructor_rules;

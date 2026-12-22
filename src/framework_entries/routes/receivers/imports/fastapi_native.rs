@@ -1,4 +1,4 @@
-use super::super::certificate::Clause;
+use super::super::{certificate::Clause, writes::write_targets};
 use super::*;
 
 impl<'a> PythonBindings<'a> {
@@ -54,10 +54,14 @@ impl<'a> PythonBindings<'a> {
         {
             return false;
         }
-        let block_import =
-            block_local && block_import(path.statement, chain_root(ungroup(expression)));
+        // A direct module or function-body import keeps `certify_import` unchanged.
+        let block_import = block_local
+            && !direct(path.statement, python_scope(path.statement))
+            && block_import(path.statement, chain_root(ungroup(expression)));
         if block_import {
             // `certify_import` without clause (b): the import need not be a direct statement.
+            // The module certificate does not see a wildcard from an external module or a
+            // write of the selected member, so this relaxation refuses both itself.
             let scope =
                 self.writes[file.path.as_str()].binding_scope_of_write(path.statement, &path.key);
             if path.private
@@ -67,6 +71,8 @@ impl<'a> PythonBindings<'a> {
                         Ok(()) | Err(Clause::Kind)
                     )
                 })
+                || self.later_wildcard(file, path.statement)
+                || self.member_chain_written(file, expression)
             {
                 return false;
             }
@@ -94,6 +100,35 @@ impl<'a> PythonBindings<'a> {
                 .split('.')
                 .next()
                 .is_some_and(|root| self.unshadowed_external(file, root))
+    }
+
+    /// A wildcard import of the import's scope after it, from any source (an external or
+    /// unresolved module is never indexed): on some route it can rebind the read name before
+    /// the call, a loop included. A wildcard before the import is displaced by it, since the
+    /// import's block encloses the call. (Outside a module a wildcard is a Python 3 error.)
+    fn later_wildcard(&self, file: &'a ParsedFile, import: Node<'a>) -> bool {
+        self.writes[file.path.as_str()]
+            .wildcard(python_scope(import))
+            .iter()
+            .any(|star| star.start_byte() >= import.end_byte())
+    }
+
+    /// A write or deletion anywhere in the file whose target is the callee's member chain or
+    /// a prefix of it with the same root spelling (`uvicorn.run = f`, `del uvicorn.run`,
+    /// `for uvicorn.run in ..`, `starlette.testclient = m`), whatever binding the root
+    /// resolves to there. A write through another holder of the module is out of model.
+    fn member_chain_written(&self, file: &'a ParsedFile, callee: Node<'a>) -> bool {
+        let Some((root, steps)) = member_chain(file, callee) else {
+            return true;
+        };
+        !steps.is_empty()
+            && self.nodes[file.path.as_str()].iter().any(|&node| {
+                write_targets(node).into_iter().any(|target| {
+                    member_chain(file, target).is_some_and(|(written, members)| {
+                        written == root && !members.is_empty() && steps.starts_with(&members)
+                    })
+                })
+            })
     }
 
     /// The regular trace only verifies assignment aliases after mutation indexing.
@@ -187,6 +222,23 @@ fn block_import(binding: Node<'_>, read: Node<'_>) -> bool {
         && binding.parent().is_some_and(|block| {
             std::iter::successors(read.parent(), Node::parent).any(|node| node == block)
         })
+}
+
+/// An attribute chain as its root spelling and member names (`uvicorn`, [`run`]), or `None`
+/// when it is not rooted at an identifier.
+fn member_chain(file: &ParsedFile, expression: Node<'_>) -> Option<(String, Vec<String>)> {
+    let expression = ungroup(expression);
+    if let Some((object, name)) = attribute(expression) {
+        let (root, mut steps) = member_chain(file, object)?;
+        steps.push(normalized(file.node_text(&name)).into_owned());
+        return Some((root, steps));
+    }
+    (expression.kind() == "identifier").then(|| {
+        (
+            normalized(file.node_text(&expression)).into_owned(),
+            Vec::new(),
+        )
+    })
 }
 
 /// The identifier an attribute chain is read from (`uvicorn` in `uvicorn.run`).
