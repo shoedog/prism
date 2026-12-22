@@ -700,12 +700,9 @@ fn has_unproven_default_import(
     parsed: &ParsedFile,
     packages_by_import_path: &BTreeMap<String, BTreeSet<(String, String)>>,
 ) -> bool {
-    let root = parsed.tree.root_node();
-    let mut cursor = root.walk();
-    let found = root
-        .children(&mut cursor)
-        .filter(|node| node.kind() == "import_declaration")
-        .flat_map(|node| import_specs(parsed, node))
+    let found = parsed
+        .go_import_legacy_pairs()
+        .into_iter()
         .any(|(alias, path)| {
             alias.is_none()
                 && packages_by_import_path
@@ -1000,40 +997,25 @@ fn strict_signature_imports(
             {
                 imports.insert(String::new(), local_path.clone());
             }
-            let root = parsed.tree.root_node();
-            let mut cursor = root.walk();
-            for declaration in root.children(&mut cursor) {
-                if declaration.kind() != "import_declaration" {
-                    continue;
-                }
-                for (alias, import_path) in import_specs(parsed, declaration) {
-                    match alias.as_deref() {
-                        Some("_") => continue,
-                        Some(".") => {
-                            imports.insert(".".to_string(), String::new());
+            for (alias, import_path) in parsed.go_import_legacy_pairs() {
+                match alias.as_deref() {
+                    Some("_") => continue,
+                    Some(".") => {
+                        imports.insert(".".to_string(), String::new());
+                        continue;
+                    }
+                    Some(alias) => {
+                        insert_import(&mut imports, &mut ambiguous, alias.to_string(), import_path)
+                    }
+                    None => {
+                        let Some(packages) = packages_by_import_path.get(&import_path) else {
+                            continue;
+                        };
+                        if packages.len() != 1 {
                             continue;
                         }
-                        Some(alias) => insert_import(
-                            &mut imports,
-                            &mut ambiguous,
-                            alias.to_string(),
-                            import_path,
-                        ),
-                        None => {
-                            let Some(packages) = packages_by_import_path.get(&import_path) else {
-                                continue;
-                            };
-                            if packages.len() != 1 {
-                                continue;
-                            }
-                            let (_, clause) = packages.iter().next().expect("one package");
-                            insert_import(
-                                &mut imports,
-                                &mut ambiguous,
-                                clause.clone(),
-                                import_path,
-                            );
-                        }
+                        let (_, clause) = packages.iter().next().expect("one package");
+                        insert_import(&mut imports, &mut ambiguous, clause.clone(), import_path);
                     }
                 }
             }
@@ -1061,51 +1043,6 @@ fn insert_import(
             ambiguous.insert(alias);
         }
     }
-}
-
-fn import_specs(
-    parsed: &ParsedFile,
-    declaration: tree_sitter::Node<'_>,
-) -> Vec<(Option<String>, String)> {
-    fn collect<'a>(node: tree_sitter::Node<'a>, out: &mut Vec<tree_sitter::Node<'a>>) {
-        if node.kind() == "import_spec" {
-            out.push(node);
-            return;
-        }
-        let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            collect(child, out);
-        }
-    }
-
-    let mut specs = Vec::new();
-    collect(declaration, &mut specs);
-    specs
-        .into_iter()
-        .filter_map(|spec| {
-            let mut alias = None;
-            let mut path = None;
-            let mut cursor = spec.walk();
-            for child in spec.children(&mut cursor) {
-                match child.kind() {
-                    "package_identifier" | "blank_identifier" | "dot" => {
-                        alias = Some(parsed.node_text(&child).trim().to_string());
-                    }
-                    "interpreted_string_literal" | "raw_string_literal" => {
-                        path = Some(
-                            parsed
-                                .node_text(&child)
-                                .trim_matches(['\"', '`'])
-                                .to_string(),
-                        );
-                    }
-                    _ => {}
-                }
-            }
-            path.filter(|path| !path.is_empty())
-                .map(|path| (alias, path))
-        })
-        .collect()
 }
 
 fn named_type_declarations(

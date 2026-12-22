@@ -501,6 +501,9 @@ pub struct ParsedFile {
     python_hidden_hazard: std::sync::OnceLock<bool>,
     /// First Java escape whose original-byte token boundaries are uncertain.
     java_spelling_limit: std::sync::OnceLock<usize>,
+    /// Lazily-built: whether Tree-sitter ends a list element at every semicolon Go inserts
+    /// (`go::boundary_cert`, #1088).
+    go_boundary_agreed: std::sync::OnceLock<bool>,
     /// Lazily-built: every `identifier` spelling of a C file, the objects a `T * x;` statement's
     /// `T` can name (#630 slice 6c fold 7, `c_phantom`).
     c_object_names: std::sync::OnceLock<std::collections::BTreeSet<String>>,
@@ -630,6 +633,7 @@ impl ParsedFile {
             js_loop_plan: std::sync::OnceLock::new(),
             python_hidden_hazard: std::sync::OnceLock::new(),
             java_spelling_limit: std::sync::OnceLock::new(),
+            go_boundary_agreed: std::sync::OnceLock::new(),
             c_object_names: std::sync::OnceLock::new(),
             c_family_skipped_in_repo: false,
             c_census_texts: None,
