@@ -628,3 +628,142 @@ func f(a, b int, s S, p *S, c chan int, xs []int, src int, x any) {
     assert_eq!(sole(&f, "p", 15), Unknown("deref_store"));
     assert_eq!(f.verdict("p", 16, "p", 16), NotFeeds(OwnReceiver));
 }
+
+// ---- Branch rows of the certificate's helpers (Go identity, literal elision, Python sites) ----
+
+/// Scope forms of the identity: type parameters, local types, a blank formal, a dot import, a
+/// constant spelling declared elsewhere in the file.
+#[test]
+fn go_identity_scope_forms() {
+    let f = go("package p
+
+import . \"strings\"
+import _ \"embed\"
+
+func g[T any](x T, _ int) {
+\tv := T(x)
+\ttype L struct{ F int }
+\tl := L{F: 1}
+\tu := ToUpper(s)
+\tvar p *int
+\tp = nil
+\t_, _, _, _ = v, l, u, p
+}
+
+func h(a []int) {
+\tnil := 1
+\ttrue, false := 2, 3
+\ta[nil] = true + false
+}
+");
+    assert_eq!(
+        f.verdict("T", 7, "v", 7),
+        NotFeeds(NotARead),
+        "a type parameter"
+    );
+    assert_eq!(
+        f.verdict("F", 9, "l", 9),
+        NotFeeds(NotARead),
+        "a local struct type"
+    );
+    assert_eq!(
+        f.verdict("ToUpper", 10, "u", 10),
+        Unknown("ident"),
+        "an exported name a dot import may supply"
+    );
+    assert_eq!(
+        f.verdict("nil", 12, "p", 12),
+        NotFeeds(NotARead),
+        "`nil` outside the scope that declares it is the constant"
+    );
+    assert_eq!(
+        f.verdict("nil", 19, "a", 19),
+        Feeds(Key),
+        "a constant spelling declared by `:=` is a read in its scope"
+    );
+    assert_eq!(f.verdict("true", 19, "a", 19), Feeds(Operand));
+    assert_eq!(f.verdict("false", 19, "a", 19), Feeds(Operand));
+}
+
+/// Elided literals take the element type of the enclosing one: through a pointer, a map value and
+/// a generic struct.
+#[test]
+fn go_literal_keys_through_elision() {
+    let f = go("package p
+
+type S struct{ F int }
+type G[T any] struct{ F T }
+type N []int
+
+func f(src int) {
+\ta := []*S{{F: src}}
+\tb := map[string]S{\"k\": {F: src}}
+\tc := G[int]{F: src}
+\td := []int{int(src)}
+\tfor i := range (N{src}) {
+\t\t_ = i
+\t}
+\t_, _, _, _ = a, b, c, d
+}
+");
+    assert_eq!(f.verdict("F", 8, "a", 8), NotFeeds(NotARead));
+    assert_eq!(f.verdict("F", 9, "b", 9), NotFeeds(NotARead));
+    assert_eq!(f.verdict("F", 10, "c", 10), NotFeeds(NotARead));
+    assert_eq!(f.verdict("src", 10, "c", 10), Feeds(Element));
+    assert_eq!(
+        f.verdict("src", 12, "i", 12),
+        Unknown("projection"),
+        "the index of a literal of a named type"
+    );
+}
+
+/// Method expressions, parenthesized callees and conversions, `new` of a parenthesized name,
+/// explicit type arguments of a call.
+#[test]
+fn go_ambiguous_callee_forms() {
+    let f = go("package p
+
+type T struct{}
+
+func (*T) M() {}
+
+func f(x int, s string, k func() int, i int) {
+\ta := (*T).M
+\tb := (T)(x)
+\tc := ([]byte)(s)
+\td := new((x))
+\te := k[i, i]()
+\t_, _, _, _, _ = a, b, c, d, e
+}
+");
+    assert_eq!(f.verdict("T", 8, "a", 8), NotFeeds(NotARead));
+    assert_eq!(f.verdict("T", 9, "b", 9), NotFeeds(NotARead));
+    assert_eq!(
+        f.verdict("s", 10, "c", 10),
+        Feeds(Copy),
+        "a conversion to a type literal"
+    );
+    assert_eq!(f.verdict("x", 11, "d", 11), Feeds(Argument));
+    assert_eq!(
+        f.verdict("i", 12, "e", 12),
+        Unknown("structural"),
+        "a value in a call's type arguments"
+    );
+}
+
+/// A decorated method's formals are bound by member reads too; `except*` aliases abstain on the
+/// try body like `except`.
+#[test]
+fn python_decorated_method_and_except_group() {
+    let p = py("class K:
+    @staticmethod
+    def m(x): return x.n
+def g(src):
+    try:
+        raise E(src)
+    except* E as e:
+        pass
+");
+    assert_eq!(p.verdict_nth("x", 3, 1, "x", 3), Unknown("call_argument"));
+    assert_eq!(p.verdict("src", 6, "e", 7), Unknown("exception_transfer"));
+}

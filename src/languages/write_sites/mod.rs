@@ -533,14 +533,7 @@ pub(crate) fn file_cx(table: &'static Table, root: Node<'_>, source: &[u8]) -> F
     }
 }
 
-/// Every write site of the file in source order; `None` when the language has no table.
-#[cfg(test)]
-pub(crate) fn collect(language: Language, root: Node<'_>, source: &[u8]) -> Option<Vec<WriteSite>> {
-    let table = table(language)?;
-    let cx = file_cx(table, root, source);
-    Some(walk::collect_sites(table, root, source, &cx))
-}
-
+/// Every write site of the file in source order.
 pub(crate) fn collect_with(
     table: &'static Table,
     root: Node<'_>,

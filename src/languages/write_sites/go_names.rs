@@ -107,14 +107,23 @@ fn fields<'t>(node: Node<'t>, field: &str) -> Vec<Node<'t>> {
     node.children_by_field_name(field, &mut cursor).collect()
 }
 
-/// Identifiers of an `expression_list` (or one identifier).
+/// A name a declaration's left side may hold: an identifier, or a predeclared constant spelling
+/// the parser gives its own kind (`nil := 1` declares `nil`).
+fn is_declared_name(node: Node<'_>) -> bool {
+    matches!(
+        node.kind(),
+        "identifier" | "true" | "false" | "nil" | "iota"
+    )
+}
+
+/// The names of an `expression_list` (or one name).
 fn list_names(node: Option<Node<'_>>) -> Vec<Node<'_>> {
     match node {
         Some(n) if n.kind() == "expression_list" => named(n)
             .into_iter()
-            .filter(|c| c.kind() == "identifier")
+            .filter(|c| is_declared_name(*c))
             .collect(),
-        Some(n) if n.kind() == "identifier" => vec![n],
+        Some(n) if is_declared_name(n) => vec![n],
         _ => Vec::new(),
     }
 }
