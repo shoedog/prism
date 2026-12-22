@@ -1230,15 +1230,18 @@ pub fn assert_finding_evidence_provenance_cases() {
     use prism::cpg::{FlowConfidence, FlowDoubt};
     use prism::finding_confidence::{EvidenceHop, FindingConfidence};
     // Python provenance binds a read to its reaching, unkilled definitions in scope (S1b).
-    let cases = [
-        ("def f():\n    query = request.GET['q']\n    cursor.execute(query)\n", 3, 2, FindingConfidence::Exact),
-        // Writes in both arms of an `if`/`else`: the killed 2->7 edge is no origin; the arm
-        // write on line 4 classifies (`query`) and reaches line 7 exactly.
-        ("def f(c):\n    query = request.GET['q']\n    if c:\n        query = clean(query)\n    else:\n        query = clean(query)\n    cursor.execute(query)\n", 7, 4, FindingConfidence::Exact),
+    // Each case lists the (from, to) lines of the hops the evidence must hold.
+    let cases: [(&str, usize, &[(usize, usize)], FindingConfidence); 3] = [
+        ("def f():\n    query = request.GET['q']\n    cursor.execute(query)\n", 3, &[(2, 3)], FindingConfidence::Exact),
+        // Writes in both arms of an `if`/`else`: the killed 6->11 edge is no origin. The arm
+        // write `query = clean(query)` rebinds the name, so the origin is followed through
+        // its right-hand read to line 6 (`clean` returns a constant, so neither the arm
+        // line's spelling nor a return flow through `clean` can supply the hop 6->8).
+        ("def clean(s):\n    return \"fixed\"\n\n\ndef f(c):\n    query = request.GET['q']\n    if c:\n        query = clean(query)\n    else:\n        query = clean(query)\n    cursor.execute(query)\n", 11, &[(6, 8), (8, 11)], FindingConfidence::Exact),
         // A capture read in a nested function: the enclosing owner's edge is cfg_incomplete.
-        ("def f(request):\n    query = request.GET['q']\n\n    def g():\n        cursor.execute(query)\n", 5, 2, FindingConfidence::NameOnly),
+        ("def f(request):\n    query = request.GET['q']\n\n    def g():\n        cursor.execute(query)\n", 5, &[(2, 5)], FindingConfidence::NameOnly),
     ];
-    for (source, line, from_line, expected) in cases {
+    for (source, line, hops, expected) in cases {
         let files = evidence_parsed_files(&[("p.py", source)]);
         let result = evidence_run(
             &files,
@@ -1253,9 +1256,14 @@ pub fn assert_finding_evidence_provenance_cases() {
             FindingConfidence::NameOnly => FlowConfidence::NameOnly(FlowDoubt::CfgIncomplete),
             _ => unreachable!(),
         };
-        assert!(evidence.hops.iter().any(|hop| matches!(hop,
-            EvidenceHop::DataFlow { from, to, confidence }
-                if from.line == from_line && to.line == line && *confidence == expected_hop)));
+        for &(from_line, to_line) in hops {
+            assert!(
+                evidence.hops.iter().any(|hop| matches!(hop,
+                    EvidenceHop::DataFlow { from, to, confidence }
+                        if from.line == from_line && to.line == to_line && *confidence == expected_hop)),
+                "missing hop {from_line}->{to_line}: {evidence:?}"
+            );
+        }
     }
 
     // Another function's definition is no origin of `query` (S1b): the read's own line
