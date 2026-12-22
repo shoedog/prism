@@ -229,14 +229,39 @@ fn negative_a_bound_name_is_never_exact_and_an_es_module_binding_stays_unresolve
     );
 }
 
+/// A Python bare name with no import evidence is dropped by main's own rule (#1106), not by the
+/// demotion; the imported form keeps its Exact import route.
 #[test]
-fn control_python_cross_file_free_function_is_unchanged() {
+fn control_python_cross_file_bare_name_is_mains_answer() {
     let a = "def helper():\n    return 1\n";
-    let b = "def main():\n    return helper()\n";
     check(
-        &[("a.py", a), ("b.py", b)],
+        &[("a.py", a), ("b.py", "def main():\n    return helper()\n")],
         "b.py",
-        &["L2 helper: Exact free_single a.py:helper@1-2"],
+        &["L2 helper: drop UnknownName"],
+    );
+    check(
+        &[
+            ("a.py", a),
+            (
+                "b.py",
+                "from a import helper\n\ndef main():\n    return helper()\n",
+            ),
+        ],
+        "b.py",
+        &["L4 helper: Exact import_member a.py:helper@1-2"],
+    );
+}
+
+/// A language that still reaches the repository-wide rung keeps its Exact `free_single` hit.
+#[test]
+fn control_c_cross_file_free_function_keeps_its_exact_hit() {
+    check(
+        &[
+            ("a.c", "int helper(void) {\n    return 1;\n}\n"),
+            ("b.c", "int run(void) {\n    return helper();\n}\n"),
+        ],
+        "b.c",
+        &["L2 helper: Exact free_single a.c:helper@1-3"],
     );
 }
 
