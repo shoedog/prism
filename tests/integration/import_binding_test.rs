@@ -152,8 +152,8 @@ fn clean_module_import_is_eligible_without_triggering_r4c() {
     let binding = &cg.import_bindings["app.py"][0];
 
     assert!(binding.eligible);
-    let (_, kind) = resolve_kind(&cg, "app.py", "run", "process");
-    assert_ne!(kind, ResolutionKind::ImportMember);
+    // `import models` binds `models`, not `process`: no import evidence for the bare call (#1087).
+    assert_eq!(resolve_count(&cg, "app.py", "run", "process"), 0);
 }
 
 #[test]
@@ -402,9 +402,8 @@ fn module_import_does_not_trigger_r4c() {
         ),
     ]);
     let cg = CallGraph::build(&fs);
-    let (_, kind) = resolve_kind(&cg, "app.py", "run", "process");
-    // Should fall through to R5 (module import, not member import)
-    assert_ne!(kind, ResolutionKind::ImportMember);
+    // A module import binds `utils`, not `process`: no import evidence for the bare call (#1087).
+    assert_eq!(resolve_count(&cg, "app.py", "run", "process"), 0);
 }
 
 #[test]

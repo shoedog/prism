@@ -369,7 +369,8 @@ mod stream;
 /// - v206: a Go bare call never binds a function of another package (#1088 PR 0x); cached call edges change.
 /// - v207: JS-family rule R1 (#1090) removes pairs whose use line holds no read of the name.
 /// - v208: Python single-statement owners are admitted to reaching definitions (#1085), so cached DataFlow labels change.
-const CACHE_VERSION: u32 = 208;
+/// - v209: Python bare-name calls lose cross-file candidates when the file never binds the spelling (#1087); cached call edges change.
+const CACHE_VERSION: u32 = 209;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -902,7 +903,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 208);
+        assert_eq!(super::CACHE_VERSION, 209);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

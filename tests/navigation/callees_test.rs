@@ -175,7 +175,11 @@ fn callees_emits_each_resolved_definition_for_one_call_site() {
     let s = session(&[
         ("a.py", "def helper():\n    return 1\n"),
         ("b.py", "def helper():\n    return 2\n"),
-        ("main.py", "def run():\n    return helper()\n"),
+        // A star import keeps the cross-file spelling route for a Python caller (#1087).
+        (
+            "main.py",
+            "from a import *\ndef run():\n    return helper()\n",
+        ),
     ]);
     let ev = queries::callees(&s, Some("run"), None, None, 1).unwrap();
     let mut helper_files: Vec<_> = ev
@@ -192,7 +196,7 @@ fn callees_emits_each_resolved_definition_for_one_call_site() {
         ev.items
             .iter()
             .filter(|i| i.why.iter().any(
-                |r| matches!(r, Reason::Calls { callee, call_site_line, .. } if callee == "helper" && *call_site_line == 2)
+                |r| matches!(r, Reason::Calls { callee, call_site_line, .. } if callee == "helper" && *call_site_line == 3)
             ))
             .count(),
         2
