@@ -1,7 +1,8 @@
-//! Python binding forms with no Assignments-query node (Refs #1085, design D2a): `for` targets
-//! (`async for` too), `import`/`from .. import` names, `def`/`class` names and match captures get
-//! a Def at their identifier; a bare annotation `x: int` binds nothing and is no Def.
-//! A `for` target (and a match capture) gens without killing: the header also exits on exhaustion.
+//! Python binding forms with no Assignments-query node (Refs #1085, design D2a, narrowed S1):
+//! `for` targets (`async for` too) and `import`/`from .. import` names get a Def at their
+//! identifier; `def`/`class` names and match captures do not (controls); a bare annotation
+//! `x: int` binds nothing and is no Def. A `for` target gens without killing: the header also
+//! exits on exhaustion.
 //! Rows marked `control` pass on the base too; `known_limit` rows pin behaviour this slice keeps.
 use crate::common::*;
 
@@ -100,18 +101,12 @@ fn mi11_bare_annotation_is_no_def() {
 }
 
 #[test]
-fn mi14_nested_def_name_is_a_def() {
+fn control_mi14_nested_def_name_is_no_def() {
+    // Narrowed S1: a nested `def` name gets no def, as on the base; the old def reaches the read.
     let src = "def mi14(a):\n    x = a\n    def x():\n        return 1\n    return x\n";
     let l = labels(src, "x");
-    assert!(label(&l, 3, 5).is_some(), "{l:?}");
-}
-
-#[test]
-fn control_mi14_known_limit_header_defs_do_not_kill() {
-    // A header def gens without killing, and a `def` line is no statement of the generic Python
-    // CFG: the old def stays `exact` past the rebinding, as on the base (W2).
-    let src = "def mi14(a):\n    x = a\n    def x():\n        return 1\n    return x\n";
-    assert_eq!(label(&labels(src, "x"), 2, 5), Some("exact"));
+    assert!(!has_def_at(&l, 3), "{l:?}");
+    assert_eq!(label(&l, 2, 5), Some("exact"), "{l:?}");
 }
 
 #[test]
@@ -127,10 +122,12 @@ fn control_import_in_a_try_or_if_arm_does_not_kill_the_old_def() {
 }
 
 #[test]
-fn mi15_nested_class_name_is_a_def() {
+fn control_mi15_nested_class_name_is_no_def() {
+    // Narrowed S1: a nested `class` name gets no def, as on the base.
     let src = "def mi15(a):\n    x = a\n    class x:\n        pass\n    return x\n";
     let l = labels(src, "x");
-    assert!(label(&l, 3, 5).is_some(), "{l:?}");
+    assert!(!has_def_at(&l, 3), "{l:?}");
+    assert_eq!(label(&l, 2, 5), Some("exact"), "{l:?}");
 }
 
 #[test]
@@ -153,29 +150,20 @@ fn import_forms_bind_their_names() {
 }
 
 #[test]
-fn ma02_match_capture_is_a_def_without_kill() {
+fn control_ma02_match_capture_is_no_def() {
+    // Narrowed S1: match captures get no def, as on the base; the old def reaches every read.
     let src = "def ma02(v):\n    x = 0\n    match v:\n        case [x, y]:\n            z = x\n        case _:\n            z = x\n    return x\n";
     let l = labels(src, "x");
-    assert!(label(&l, 4, 5).is_some(), "{l:?}");
-    assert_ne!(
-        label(&l, 2, 7),
-        Some("killed"),
-        "a failed match leaves x: {l:?}"
-    );
+    assert!(!has_def_at(&l, 4), "{l:?}");
+    assert!(label(&l, 2, 7).is_some_and(|x| x != "killed"), "{l:?}");
 }
 
 #[test]
-fn ma04_class_pattern_capture_and_case_as_name() {
+fn control_ma04_class_pattern_and_case_as_captures_are_no_def() {
     let src = "def ma04(v):\n    match v:\n        case int(n) if n > 5:\n            r = n\n        case [1, *rest] as whole:\n            r = (rest, whole)\n        case {\"k\": w, **more}:\n            r = (w, more)\n    return r\n";
-    assert!(label(&labels(src, "n"), 3, 4).is_some());
-    assert!(label(&labels(src, "rest"), 5, 6).is_some());
-    assert!(label(&labels(src, "whole"), 5, 6).is_some());
-    assert!(label(&labels(src, "w"), 7, 8).is_some());
-    assert!(label(&labels(src, "more"), 7, 8).is_some());
-    assert!(
-        labels(src, "int").is_empty(),
-        "a class pattern's class is no capture"
-    );
+    for name in ["n", "rest", "whole", "w", "more", "int"] {
+        assert!(labels(src, name).is_empty(), "{name}");
+    }
 }
 
 // --- fixtures/for-rebind (W2) ---

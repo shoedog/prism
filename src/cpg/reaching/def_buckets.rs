@@ -305,8 +305,8 @@ pub(super) fn affects(w: &AccessPath, q: &AccessPath) -> bool {
 }
 
 /// #1085: per def, whether it gens without killing: a recorded, non-alias def of a plain name at
-/// an identifier of a Python header def (`for` target, match capture, `import`/`def`/`class`
-/// name; `ast/python/header_defs.rs`). `None` when no def is one.
+/// an identifier of a Python header def (a `for` target or an `import` name;
+/// `ast/python/header_defs.rs`). `None` when no def is one.
 pub(super) fn python_gen_only(
     parsed: &crate::ast::ParsedFile,
     owner: tree_sitter::Node<'_>,
