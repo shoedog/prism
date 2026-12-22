@@ -3260,12 +3260,7 @@ impl CallGraph {
                         return ResolutionOutcome::dropped(DropReason::LocalBindingUnproven);
                     }
                 }
-                // #1087: a Python bare name its file never binds, or binds only by importing a
-                // module no repository file names, has no repository target.
-                if let Some(reason) = self.python_bare_drop(site, name, &nonstatic) {
-                    return ResolutionOutcome::dropped(reason);
-                }
-                match nonstatic.len() {
+                match self.python_bare_pool_len(site, name, &nonstatic) {
                     0 => ResolutionOutcome::dropped(DropReason::UnknownName),
                     1 => self.bare_name_exact(nonstatic, ResolutionKind::FreeSingle, site),
                     _ => ResolutionOutcome::hit(demoted(nonstatic, ResolutionKind::FreeMulti)),

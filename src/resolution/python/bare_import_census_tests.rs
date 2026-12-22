@@ -1,8 +1,8 @@
-//! The binding census of condition (i) (#1087): each binding form, written in another function
+//! The binding census (#1087): each binding form, written in another function
 //! than the call so the ladder still reaches R5, keeps main's edge; without it the site would
 //! drop as an unbound name.
 
-use super::bare_import_tests::{drops, keeps_main, parsed, sources};
+use super::bare_import_tests::{drops, keeps_main, sources};
 use crate::call_graph::CallGraph;
 use crate::resolution::{DropReason, ResolutionConfidence, ResolutionKind};
 
@@ -124,48 +124,9 @@ fn every_binding_form_keeps_main() {
 fn a_graph_without_binding_facts_makes_no_claim() {
     let files = census();
     let mut graph = CallGraph::build(&files);
-    graph.python_bare_imports = CallGraph::empty().python_bare_imports;
+    // A graph whose scope facts predate the census (deserialized defaults) makes no claim.
+    for facts in graph.python_local_names.values_mut() {
+        facts.bare = Default::default();
+    }
     assert!(keeps_main(&graph, &files, "app/unbound.py", "fast()").is_ok());
-}
-
-#[test]
-fn a_failed_repository_listing_turns_condition_ii_off_but_not_condition_i() {
-    let mut files = sources(&[
-        ("lib/dates.py", "def date():\n    return 0\n"),
-        (
-            "app/when.py",
-            "from datetime import date\n\n\ndef today():\n    return date() + len([])\n",
-        ),
-        ("lib/util.py", "def len(x):\n    return 0\n"),
-    ]);
-    let none: Option<std::iter::Empty<&String>> = None;
-    assert_eq!(
-        super::bare_import::stamp_unparsed(&mut files, none).as_deref(),
-        Some("unknown")
-    );
-    let graph = CallGraph::build(&files);
-    assert!(keeps_main(&graph, &files, "app/when.py", "date()").is_ok());
-    drops(
-        &graph,
-        &files,
-        "app/when.py",
-        "len([])",
-        DropReason::UnknownName,
-    );
-    // A listing that holds only parsed files stamps nothing; non-Python files are never stamped.
-    let listed: Vec<String> = files.keys().cloned().collect();
-    let mut fresh = sources(&[("lib/dates.py", "def date():\n    return 0\n")]);
-    let own: Vec<String> = fresh.keys().cloned().collect();
-    assert_eq!(
-        super::bare_import::stamp_unparsed(&mut fresh, Some(own.iter())),
-        None
-    );
-    let mut js = std::collections::BTreeMap::from([(
-        "web/a.js".to_string(),
-        parsed("web/a.js", "function a() {}\n"),
-    )]);
-    assert_eq!(
-        super::bare_import::stamp_unparsed(&mut js, Some(listed.iter())),
-        None
-    );
 }

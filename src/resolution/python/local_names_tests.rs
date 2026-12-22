@@ -253,7 +253,13 @@ fn languages_and_identifier_normalization_bound_the_facts() {
         ),
     ]);
     let all = extract(&sources);
-    assert_eq!(all.keys().map(String::as_str).collect::<Vec<_>>(), [PATH]);
+    // Every Python file carries its #1087 census; only `m.py` has scope facts.
+    assert_eq!(
+        all.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["m.py", "module.py", "unicode.py"]
+    );
+    assert_eq!(all["unicode.py"].verdict(17, "a"), None);
+    assert_eq!(all["module.py"].verdict(17, "cb"), None);
     assert_eq!(all[PATH].verdict(0, "a"), None);
     assert_eq!(all[PATH].verdict(sources[PATH].source.len(), "a"), None);
     assert_eq!(

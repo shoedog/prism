@@ -15,6 +15,9 @@ pub(crate) struct FileScopes {
     // Ordered byte boundaries. Each scope applies until the next boundary.
     positions: Vec<(usize, Option<ScopeId>)>,
     scopes: Vec<Scope>,
+    /// The file's binding census for R5 (#1087, `bare_import`).
+    #[serde(default)]
+    pub(super) bare: super::bare_import::FileBindings,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -73,7 +76,12 @@ pub(crate) fn extract<'a>(
     files
         .into_iter()
         .filter(|(_, parsed)| parsed.language == Language::Python)
-        .filter_map(|(path, parsed)| extract::file(path, parsed).map(|facts| (path.clone(), facts)))
+        .map(|(path, parsed)| {
+            // A file without scope facts still carries its census; its verdicts are `None`.
+            let mut facts = extract::file(path, parsed).unwrap_or_default();
+            facts.bare = super::bare_import::file(parsed);
+            (path.clone(), facts)
+        })
         .collect()
 }
 

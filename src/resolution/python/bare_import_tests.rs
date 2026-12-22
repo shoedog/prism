@@ -703,29 +703,32 @@ fn a_python_import_of_a_javascript_only_spelling_keeps_main() {
 }
 
 #[test]
-fn binding_facts_survive_roundtrip_and_the_module_set_follows_removal_and_merge() {
+fn binding_facts_survive_roundtrip_removal_and_merge() {
     let files = sources(&[
         ("impl.py", "def f2():\n    return 1\n"),
-        ("shim2.py", "from impl import f2\n"),
-        (
-            "app/sh.py",
-            "from shim2 import f2\n\n\ndef use():\n    return f2()  # row:shim\n",
-        ),
+        ("other.py", "def f3():\n    return 1\n"),
+        ("app/sh.py", "def use():\n    return f2()  # row:unbound\n"),
     ]);
     let full = CallGraph::build(&files);
     let bytes = bincode::serialize(&full).unwrap();
     let mut restored: CallGraph = bincode::deserialize(&bytes).unwrap();
-    assert_eq!(restored.python_bare_imports, full.python_bare_imports);
-    let kept = exact(&files, "impl.py", "def f2", ResolutionKind::FreeSingle);
-    assert_eq!(keeps_main(&restored, &files, "app/sh.py", "f2()"), kept);
-    // Without `shim2.py` no file can be the module `shim2`; merging it back restores the match.
-    let changed = std::collections::BTreeSet::from(["shim2.py".to_string()]);
-    restored.remove_files(&changed);
-    assert_eq!(
-        outcome(&restored, &files, "app/sh.py", "f2()"),
-        Err(Some(DropReason::ImportExternal))
+    assert_eq!(restored.python_local_names, full.python_local_names);
+    drops(
+        &restored,
+        &files,
+        "app/sh.py",
+        "f2()",
+        DropReason::UnknownName,
     );
+    let changed = std::collections::BTreeSet::from(["other.py".to_string()]);
+    restored.remove_files(&changed);
     restored.merge(CallGraph::build_direct_subset(&files, &changed));
-    assert_eq!(restored.python_bare_imports, full.python_bare_imports);
-    assert_eq!(keeps_main(&restored, &files, "app/sh.py", "f2()"), kept);
+    assert_eq!(restored.python_local_names, full.python_local_names);
+    drops(
+        &restored,
+        &files,
+        "app/sh.py",
+        "f2()",
+        DropReason::UnknownName,
+    );
 }

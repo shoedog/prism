@@ -30,6 +30,12 @@ fn mangled() -> std::collections::BTreeMap<String, crate::ast::ParsedFile> {
              \x20       return _Runner__relay()  # row:mangled-binding\n",
         ),
         (
+            "app/nested.py",
+            "class Outer:\n    class Runner:\n        def run(self):\n\
+             \x20           from donor import _Runner__relay as __relay\n\
+             \x20           return _Runner__relay()  # row:nested-class\n",
+        ),
+        (
             "app/plain.py",
             "def run():\n    return __relay() + __probe__()  # row:outside-class\n\n\n\
              class Runner:\n    def run(self):\n        return __probe__()  # row:dunder\n",
@@ -70,6 +76,8 @@ fn sol1_a_private_binding_inside_a_class_counts_under_its_mangled_spelling() {
             ResolutionKind::FreeSingle
         )
     );
+    // A nested class: the innermost class's spelling is among those recorded.
+    assert!(keeps_main(&graph, &files, "app/nested.py", "_Runner__relay()").is_ok());
 }
 
 #[test]
@@ -155,5 +163,39 @@ fn known_limit_a_reflective_namespace_write_the_census_cannot_spell_drops() {
     ]);
     let graph = CallGraph::build(&files);
     // CPython binds `relay` to `donor.relay` at run time; the rule drops it, as documented.
+    drops(&graph, &files, "app.py", "relay()", DropReason::UnknownName);
+}
+
+#[test]
+fn a_class_named_only_by_underscores_mangles_nothing() {
+    let files = sources(&[
+        ("donor.py", "def ___relay():\n    return 1\n"),
+        (
+            "app.py",
+            "class _:\n    from donor import x as __relay\n\n\n\
+             def run():\n    return ___relay()  # row:underscore-class\n",
+        ),
+    ]);
+    let graph = CallGraph::build(&files);
+    // CPython strips the class name's leading underscores; nothing is left to mangle with.
+    drops(
+        &graph,
+        &files,
+        "app.py",
+        "___relay()",
+        DropReason::UnknownName,
+    );
+}
+
+#[test]
+fn a_vars_call_with_an_argument_reads_another_namespace_and_stays_eligible() {
+    let files = sources(&[
+        ("donor.py", "def relay():\n    return 1\n"),
+        (
+            "app.py",
+            "def run(obj):\n    return vars(obj), relay()  # row:vars-arg\n",
+        ),
+    ]);
+    let graph = CallGraph::build(&files);
     drops(&graph, &files, "app.py", "relay()", DropReason::UnknownName);
 }

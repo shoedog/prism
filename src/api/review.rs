@@ -191,16 +191,6 @@ pub fn load_review_inputs(opts: &ReviewOptions, diff_text: &str) -> Result<Revie
                 .manifest_hashes
                 .insert("c-census:review-incomplete".into(), gap);
         }
-        // #1087: review parses only the diff's files; a Python module is matched against the
-        // repository listing, which joins the review topology key.
-        if let Some(identity) = crate::resolution::python::bare_import::stamp_unparsed(
-            &mut files,
-            source_listing.as_ref().ok().map(|listing| listing.iter()),
-        ) {
-            scope_graph_inputs
-                .manifest_hashes
-                .insert("python:repo-paths".into(), identity);
-        }
         // Taken after the census block so the private manifest hashes equal the published ones.
         let context_capture = super::review_loading::capture(
             &repo_root,

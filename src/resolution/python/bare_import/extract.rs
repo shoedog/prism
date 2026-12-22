@@ -1,20 +1,25 @@
 //! The binding census of one Python file (#1087): every spelling any binding form in any scope
-//! names, with the `from` imports kept apart by module.
+//! names.
 //!
 //! Binding forms: assignment, annotated and augmented targets (with unpacking), `for` and
 //! comprehension targets, `with`/`except`/`case` `as` aliases, walrus, `import` and `from`
 //! imports and their aliases (`from __future__` too), `def` and `class` names, function and
 //! lambda parameters, `global` and `nonlocal` names, `del` targets, type aliases and type
 //! parameters, and every identifier of a `case` pattern (a superset of its captures). The
-//! census over-approximates where a form is unclear, which only keeps more sites.
+//! census over-approximates where a form is unclear, which only keeps more sites. A private
+//! name (`__x`) bound inside a class is also recorded under its mangled spelling for every
+//! enclosing class (`_Class__x`), a superset of the one the compiler uses.
 
-use super::{FileBindings, Module};
+use super::{private, FileBindings};
 use crate::ast::ParsedFile;
 use tree_sitter::Node;
 
 pub(super) fn file(parsed: &ParsedFile) -> FileBindings {
     let root = parsed.tree.root_node();
-    let mut out = FileBindings::default();
+    let mut out = FileBindings {
+        read: true,
+        ..FileBindings::default()
+    };
     if root.has_error() {
         out.opaque = true;
         return out;
@@ -22,6 +27,7 @@ pub(super) fn file(parsed: &ParsedFile) -> FileBindings {
     let mut census = Census {
         src: parsed.source.as_bytes(),
         out: &mut out,
+        classes: Vec::new(),
     };
     census.visit(root);
     out
@@ -34,6 +40,8 @@ const NAMESPACE_CALLS: &[&str] = &["exec", "execfile", "globals", "locals", "var
 struct Census<'a> {
     src: &'a [u8],
     out: &'a mut FileBindings,
+    /// The names of the class definitions around the node being visited.
+    classes: Vec<String>,
 }
 
 impl Census<'_> {
@@ -54,9 +62,10 @@ impl Census<'_> {
                 self.out.opaque = true;
                 return;
             }
-            "import_from_statement" => self.from_import(node),
+            "import_from_statement" => self.import_from(node),
             "import_statement" | "future_import_statement" => self.import(node),
-            "function_definition" | "class_definition" => self.field(node, "name"),
+            "function_definition" => self.field(node, "name"),
+            "class_definition" => return self.class(node),
             "parameters" | "lambda_parameters" => self.parameters(node),
             "assignment" | "augmented_assignment" | "for_statement" | "for_in_clause" => {
                 self.field(node, "left")
@@ -81,7 +90,33 @@ impl Census<'_> {
     }
 
     fn bind(&mut self, name: String) {
+        if private(&name) {
+            for class in &self.classes {
+                let class = class.trim_start_matches('_');
+                if !class.is_empty() {
+                    self.out.bound.insert(format!("_{class}{name}"));
+                }
+            }
+        }
         self.out.bound.insert(name);
+    }
+
+    /// A class binds its name where it stands; inside it private names are mangled.
+    fn class(&mut self, node: Node<'_>) {
+        self.field(node, "name");
+        if self.classes.is_empty() {
+            self.out.classes.push((node.start_byte(), node.end_byte()));
+        }
+        let name = node
+            .child_by_field_name("name")
+            .map(|n| self.text(n))
+            .unwrap_or_default();
+        self.classes.push(name);
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            self.visit(child);
+        }
+        self.classes.pop();
     }
 
     fn field(&mut self, node: Node<'_>, field: &str) {
@@ -187,7 +222,7 @@ impl Census<'_> {
         }
     }
 
-    fn from_import(&mut self, node: Node<'_>) {
+    fn import_from(&mut self, node: Node<'_>) {
         let mut cursor = node.walk();
         if node
             .named_children(&mut cursor)
@@ -196,47 +231,15 @@ impl Census<'_> {
             self.out.opaque = true; // A star import can bind any name.
             return;
         }
-        let module = node
-            .child_by_field_name("module_name")
-            .map_or(Module { path: None }, |m| self.module(m));
         let mut cursor = node.walk();
         let names: Vec<_> = node.children_by_field_name("name", &mut cursor).collect();
         for name in names {
-            let local = match name.kind() {
-                "aliased_import" => name.child_by_field_name("alias").map(|a| self.text(a)),
-                "dotted_name" if name.named_child_count() == 1 => Some(self.text(name)),
-                _ => None,
-            };
-            match local {
-                Some(local) => self
-                    .out
-                    .from_imports
-                    .entry(local)
-                    .or_default()
-                    .push(module.clone()),
-                // An unreadable name: the import's identifiers bind as ordinary names.
-                None => self.identifiers(name),
+            match name.kind() {
+                "aliased_import" => self.field(name, "alias"),
+                // `from m import a`; an unreadable name binds all its identifiers.
+                _ => self.identifiers(name),
             }
         }
-    }
-
-    /// The dotted path of a module, rebuilt from its identifiers so spacing, comments and line
-    /// continuations do not change it; `None` for a bare relative module or an unreadable one.
-    fn module(&self, node: Node<'_>) -> Module {
-        // A `relative_import` holds its dotted path, if any, as a child.
-        let mut cursor = node.walk();
-        let dotted = std::iter::once(node)
-            .chain(node.named_children(&mut cursor))
-            .find(|c| c.kind() == "dotted_name");
-        let path = dotted.and_then(|d| {
-            let mut cursor = d.walk();
-            let parts: Vec<String> = d
-                .named_children(&mut cursor)
-                .map(|part| (part.kind() == "identifier").then(|| self.text(part)))
-                .collect::<Option<_>>()?;
-            (!parts.is_empty()).then(|| parts.join("."))
-        });
-        Module { path }
     }
 
     fn namespace_call(&mut self, node: Node<'_>) {

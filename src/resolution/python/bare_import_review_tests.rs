@@ -2,9 +2,9 @@
 //! Sol's findings 1 to 6 and Sonnet's finding 1 each have a row; partial repository views
 //! (a scoped build, a review over the diff's files, a loader-skipped module) keep main too.
 
-use super::bare_import_tests::{exact, keeps_main, outcome, sources};
+use super::bare_import_tests::{exact, keeps_main, sources};
 use crate::call_graph::CallGraph;
-use crate::resolution::{DropReason, ResolutionKind};
+use crate::resolution::ResolutionKind;
 
 // --- Sol 1: a module variable bound to a repository function. ---
 
@@ -293,7 +293,7 @@ fn sol5_global_nonlocal_spaced_class_and_match_bindings_keep_main() {
     );
 }
 
-// --- Sol 6: partial repository views judge module paths against the whole repository. ---
+// --- Sol 6: partial repository views keep main (the rule reads only the caller's file). ---
 
 fn scoped_repo() -> std::collections::BTreeMap<String, crate::ast::ParsedFile> {
     let mut rows = vec![
@@ -340,30 +340,6 @@ fn sol6_a_scoped_build_keeps_main_and_agrees_with_the_full_build() {
     }
 }
 
-#[test]
-fn a_scoped_build_widens_with_the_listing_stamped_on_its_repository_files() {
-    let subset = sources(&[
-        (
-            "app.py",
-            "from shim import f\n\n\ndef use():\n    return f()  # row:stamped-scope\n",
-        ),
-        ("impl.py", "def f():\n    return 1\n"),
-    ]);
-    let mut all = subset.clone();
-    let listing = ["shim.py".to_string()];
-    assert!(super::bare_import::stamp_unparsed(&mut all, Some(listing.iter())).is_some());
-    let mut graph = CallGraph::build(&subset);
-    assert_eq!(
-        outcome(&graph, &subset, "app.py", "f()"),
-        Err(Some(DropReason::ImportExternal))
-    );
-    graph.python_bare_imports.widen(&all);
-    assert_eq!(
-        keeps_main(&graph, &subset, "app.py", "f()"),
-        exact(&subset, "impl.py", "def f", ResolutionKind::FreeSingle)
-    );
-}
-
 fn write_repo(root: &std::path::Path, rows: &[(&str, &str)]) {
     for (name, text) in rows {
         let path = root.join(name);
@@ -383,7 +359,7 @@ const SHIM_REPO: &[(&str, &str)] = &[
 ];
 
 #[test]
-fn sol6_a_review_over_the_diffs_files_judges_modules_against_the_repository_listing() {
+fn sol6_a_review_over_the_diffs_files_keeps_main() {
     let dir = tempfile::tempdir().unwrap();
     write_repo(dir.path(), SHIM_REPO);
     write_repo(dir.path(), &[("shim.py", "from impl import f\n")]);

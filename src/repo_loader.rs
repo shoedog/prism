@@ -213,11 +213,6 @@ fn merge_walk_items(
     // and carries the cache identity of those inputs.
     let c_census = c_census::gather(root, &files, &skipped);
     c_census.apply(&mut files);
-    // #1087: a skipped Python file is still a module a `from` import can name.
-    crate::resolution::python::bare_import::stamp_unparsed(
-        &mut files,
-        Some(skipped.iter().map(|skip| &skip.path)),
-    );
 
     let skipped_go_testdata_files = skipped
         .iter()

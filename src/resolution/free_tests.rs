@@ -142,7 +142,7 @@ fn same_family_cross_file_controls() {
 
 #[test]
 fn mixed_pool_keeps_python_target_name_only() {
-    // A package re-export (#1087 import evidence) that the import-member rung cannot place.
+    // The import binds the spelling (#1087); the import-member rung cannot place a re-export.
     let cg = graph(&[
         ("caller.py", "from pkg import len\ndef run():\n    len()\n"),
         ("pkg/__init__.py", "from .lib import len\n"),
