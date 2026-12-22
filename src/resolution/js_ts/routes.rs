@@ -55,6 +55,8 @@ pub(crate) mod manifest;
 mod rule_f;
 mod stats;
 #[cfg(test)]
+mod subpath_tests;
+#[cfg(test)]
 mod tests;
 
 use crate::resolution::js_ts::paths_snapshot::JsPathsSnapshot;
