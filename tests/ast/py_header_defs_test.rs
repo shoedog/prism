@@ -418,3 +418,125 @@ fn control_b06_the_same_names_in_read_positions_are_reads() {
         assert!(label(&l, 2, line).is_some(), "{line}: {l:?}");
     }
 }
+
+// --- positive read certificate (fold A): only listed positions read the name ---
+
+/// Whether some labelled pair of `name` ends on `line`.
+fn read_at(l: &[(usize, usize, &'static str)], line: usize) -> bool {
+    l.iter().any(|x| x.1 == line)
+}
+
+#[test]
+fn g01_import_alias_name_is_no_read() {
+    // Gate row R038 (`from superset.utils import json as utils_json` twice in one function).
+    let src = "def f(s, c):\n    utils_json = None\n    from m import json as utils_json\n    a = utils_json.loads(s)\n    if c:\n        from m import json as utils_json\n        return utils_json.loads(a)\n";
+    let l = labels(src, "utils_json");
+    assert_eq!(label(&l, 2, 3), None, "{l:?}");
+    assert_eq!(label(&l, 6, 3), None, "{l:?}");
+    assert!(label(&l, 3, 4).is_some(), "{l:?}");
+}
+
+#[test]
+fn g02_import_module_path_component_is_no_read() {
+    // Gate row R101 (`from superset.models.sql_lab import Query` after `from superset import sql_lab`).
+    let src = "def f():\n    from superset import sql_lab\n    from superset.models.sql_lab import Query\n    return sql_lab, Query\n";
+    let l = labels(src, "sql_lab");
+    assert_eq!(label(&l, 2, 3), None, "{l:?}");
+    assert!(label(&l, 2, 4).is_some(), "{l:?}");
+}
+
+#[test]
+fn g03_parameter_list_formal_is_no_read() {
+    // Gate row R105 (`def has_changed(self, initial, data)`, then `for field, initial, data in ..`).
+    let src = "def has_changed(self, initial, data):\n    for field, initial, data in zip(self.fields, initial, data):\n        g(data)\n";
+    for name in ["initial", "data"] {
+        let l = labels(src, name);
+        assert_eq!(label(&l, 2, 1), None, "{name}: {l:?}");
+    }
+}
+
+#[test]
+fn r01_imported_names_are_no_read() {
+    let src =
+        "def f():\n    a = 1\n    from m import a\n    b = 2\n    import b.c\n    return a, b\n";
+    assert_eq!(label(&labels(src, "a"), 2, 3), None);
+    assert_eq!(label(&labels(src, "b"), 4, 5), None);
+}
+
+#[test]
+fn r02_typed_default_and_star_formals_are_no_read() {
+    let src = "def f(b: int, c=1, *args, d: int = 2, **kw):\n    for b, c, args, d, kw in g():\n        h(b, c, args, d, kw)\n";
+    for name in ["b", "c", "args", "d", "kw"] {
+        let l = labels(src, name);
+        assert_eq!(label(&l, 2, 1), None, "{name}: {l:?}");
+    }
+}
+
+#[test]
+fn r03_lambda_formals_are_no_read() {
+    let src = "def f(xs):\n    la = 1\n    lb = 2\n    return map(lambda la, lb=3:\n               la + lb, xs)\n";
+    assert_eq!(label(&labels(src, "la"), 2, 4), None);
+    assert_eq!(label(&labels(src, "lb"), 3, 4), None);
+}
+
+#[test]
+fn r04_walrus_name_is_no_read() {
+    let src = "def f(g):\n    n = 1\n    if (n := g()):\n        return n\n";
+    assert_eq!(label(&labels(src, "n"), 2, 3), None);
+}
+
+#[test]
+fn r05_global_name_is_no_read() {
+    let src = "def f(xs):\n    for x in xs:\n        global gg\n        gg = x\n";
+    assert_eq!(label(&labels(src, "gg"), 4, 3), None);
+}
+
+#[test]
+fn r06_del_target_is_no_read() {
+    let src = "def f(a):\n    d = a\n    del d\n";
+    assert_eq!(label(&labels(src, "d"), 2, 3), None);
+}
+
+#[test]
+fn r07_comprehension_target_is_no_read() {
+    // `eval` turns rule D's comprehension window off; the target itself is still no read.
+    let src = "def f(xs):\n    q = 1\n    r = [1\n         for q in xs]\n    return eval(\"r\")\n";
+    assert_eq!(label(&labels(src, "q"), 2, 4), None);
+}
+
+#[test]
+fn r08_match_captures_and_keyword_names_are_no_read() {
+    let src = "def f(v):\n    cap = 1\n    kw = 2\n    rest = 3\n    whole = 4\n    match v:\n        case P(kw=cap):\n            pass\n        case [*rest] as whole:\n            pass\n";
+    assert_eq!(label(&labels(src, "cap"), 2, 7), None);
+    assert_eq!(label(&labels(src, "kw"), 3, 7), None);
+    assert_eq!(label(&labels(src, "rest"), 4, 9), None);
+    assert_eq!(label(&labels(src, "whole"), 5, 9), None);
+}
+
+#[test]
+fn r09_plain_and_annotated_assignment_targets_are_no_read() {
+    // A decorated owner has no rule U, so only the certificate keeps these lines out.
+    let src = "@d\ndef f(a):\n    x = a\n    x = 2\n    y = a\n    y: int = 3\n    return x, y\n";
+    let l = labels(src, "x");
+    assert_eq!(label(&l, 3, 4), None, "{l:?}");
+    assert!(label(&l, 4, 7).is_some(), "{l:?}");
+    assert_eq!(label(&labels(src, "y"), 5, 6), None);
+}
+
+#[test]
+fn r10_type_parameter_is_no_read() {
+    let src = "def f():\n    T = 1\n    def g[T](h):\n        pass\n";
+    assert_eq!(label(&labels(src, "T"), 2, 3), None);
+}
+
+#[test]
+fn control_r11_read_positions_stay_reads() {
+    // Decorator, annotation and default (evaluated where the `def` runs), `del` through an
+    // attribute or subscript, an augmented target, an f-string, a `with` and `except` value, and
+    // the value and class patterns of `match` all read the name.
+    let src = "def f(v):\n    name = g()\n    @name\n    def h(p: name = name):\n        pass\n    del name.attr\n    del name[0]\n    name += 1\n    s = f\"{name}\"\n    with name:\n        pass\n    try:\n        pass\n    except name as err:\n        pass\n    match v:\n        case name.RED:\n            pass\n        case name():\n            pass\n    return h\n";
+    let l = labels(src, "name");
+    for line in [3, 4, 6, 7, 8, 9, 10, 14, 17, 19] {
+        assert!(read_at(&l, line), "{line}: {l:?}");
+    }
+}
