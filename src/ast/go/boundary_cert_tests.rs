@@ -286,3 +286,64 @@ fn dump_walk(
         dump_walk(file, child, nodes, terminators);
     }
 }
+
+/// Clean sibling queried at its `q` parameter (the last `_ = q`).
+fn sibling_answer(source: &str) -> (bool, bool, GoBindingKind) {
+    let file = parse(source);
+    let at = source.rfind("_ = q").unwrap() + 4;
+    (
+        file.tree.root_node().has_error(),
+        file.go_boundary_agreed(),
+        binding_at(&file, "q", at).kind,
+    )
+}
+
+/// Error recovery inside one top-level declaration can read through a separator Go inserts,
+/// so a file whose tree holds any error is not agreed and answers nothing, the clean
+/// declarations next to the damaged one included. Every source compiles with go 1.26.2
+/// (the `if`, `for` and `switch` headers take the semicolon Go inserts after `1`; the `var`
+/// group ends a spec at the comment holding a newline).
+#[test]
+fn a_parse_error_anywhere_refuses_the_whole_file() {
+    let rows: &[(&str, &str)] = &[
+        (
+            "if header",
+            "func F() {\n\tif q := 1\n\t(q > 0) {}\n}\n",
+        ),
+        (
+            "for header",
+            "func F() {\n\tfor q := 1\n\t(q > 0); {\n\t}\n}\n",
+        ),
+        (
+            "expression switch header",
+            "func F() {\n\tswitch q := 1\n\t(q) {\n\t}\n}\n",
+        ),
+        (
+            "compact var group beside an if header",
+            "func F() {\n\tvar (x = 1; b func() /*\n\t*/ q = T(0))\n\t_, _, _ = x, b, q\n\tif y := 1\n\t(y > 0) {}\n}\n",
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (label, decl) in rows {
+        let source = format!("{HEADER}{decl}\nfunc Check(q int) {{ _ = q }}\n");
+        let (error, agreed, kind) = sibling_answer(&source);
+        if !error || agreed || !matches!(kind, GoBindingKind::Unknown(_)) {
+            failures.push(format!(
+                "{label}: error {error}, agreed {agreed}, sibling answer {kind:?}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The verdict is computed once per `ParsedFile`; a fresh one recomputes.
+#[test]
+fn a_fresh_parsed_file_recomputes_the_verdict() {
+    let clean = format!("{HEADER}var x = 1\n");
+    let form_feed = format!("{HEADER}var x = 1\x0c\nvar y = 2\n");
+    assert!(parse(&clean).go_boundary_agreed());
+    assert!(!parse(&form_feed).go_boundary_agreed());
+    let first = parse(&clean);
+    assert!(first.go_boundary_agreed());
+    assert!(first.go_boundary_agreed());
+}
