@@ -10,8 +10,10 @@ use petgraph::graph::NodeIndex;
 
 use super::trace::MAX_TAINT_DESCENT_DEPTH;
 use super::trace_frames::FramedState;
+use super::trace_frames_fallback_tests::framed_pass_falls_back;
 use super::trace_frames_tests::{check_chain, check_returns_enter_their_site, framed_proofs, Case};
 use super::trace_proofs::with_walk_proofs;
+use super::trace_vetoes::ReturnVetoes;
 use super::trace_walk::NodeState;
 use super::walk_proofs::ProofCache;
 use super::{CpgNode, ReturnFlowMode, SameLineOrderView, Trace};
@@ -119,7 +121,9 @@ fn child_stderr(case: &str, framed: bool, view: bool) -> String {
 fn ledger(case: &str, framed: bool, view: bool) -> (Vec<String>, Vec<String>) {
     let (mut lines, mut diagnostics) = (Vec::new(), Vec::new());
     for line in child_stderr(case, framed, view).lines() {
-        if line.starts_with("taint-walk-frames-descents") {
+        if line.starts_with("taint-walk-frames-descents")
+            || line.starts_with("taint-walk-frames-replay")
+        {
             continue;
         } else if line.starts_with("taint-walk-frames") {
             diagnostics.push(line.to_owned());
@@ -346,6 +350,7 @@ fn walk_root_direct<S: super::trace_walk::WalkState>(case: &Case, root: NodeInde
         ReturnFlowMode::On,
         None,
         None,
+        &mut ReturnVetoes::default(),
     );
     trace
 }
@@ -526,9 +531,20 @@ fn a_fallback_root_prints_it_and_logs_the_node_keyed_ledger() {
     );
     assert!(!plain.is_empty(), "the ledger is on");
     assert_eq!(sorted(framed), sorted(plain), "nothing of the framed walk");
+    // The replay keeps no veto here (one entered call) and says so after its walk.
+    let replay: Vec<_> = child_stderr("fallback", true, true)
+        .lines()
+        .filter(|l| l.starts_with("taint-walk-frames-replay"))
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        replay,
+        ["taint-walk-frames-replay vetoed=0 mixed=0 unreached_visited=0"]
+    );
 }
 
-/// The ruling "no reached line may be lost by the projection": the equal-cost diamond (two calls of
+/// The ruling "no reached line may be lost by the projection" (except the receiver of a unanimous
+/// return veto; there is none here): the equal-cost diamond (two calls of
 /// one callee, both entered, one result each) is a root whose single-parent projection cannot give
 /// every reached node a witness consistent with its frames. It takes the node-keyed fallback: no
 /// `return_not_entered_site` cut is recorded at it, it publishes exactly the node-keyed output, and
@@ -566,8 +582,8 @@ fn a_root_the_projection_cannot_witness_takes_the_node_keyed_fallback() {
 /// needs per-state parents: the callee's own nodes are shared by both calls, so a chain from the
 /// second result walks back through the callee to ONE call site whatever is claimed, and the
 /// published one-parent-per-node structure cannot hold both. The root falls back to the node-keyed
-/// walk; reach is kept (controller ruling of 2026-12-05: no reached line is lost by the projection;
-/// reach before witness). This pins the fallback exactly, not "anything goes".
+/// walk; reach is kept (controller ruling of 2026-12-05: no reached line is lost by the projection,
+/// except the receiver of a unanimous return veto; reach before witness). This pins the fallback exactly, not "anything goes".
 #[test]
 fn equal_budget_return_sites_fall_back_to_the_node_keyed_witness() {
     let case = Case::js(&[("a", TWO_SITES)]);
@@ -639,9 +655,14 @@ fn every_return_on_a_non_fallback_chain_goes_to_its_entered_site() {
     ] {
         let case = Case::js(&[("a", source)]);
         let t = case.def(source, root_text, 0);
-        let (base, framed) = (case.walk(false, true, &[t]), case.walk(true, true, &[t]));
+        let framed = case.walk(true, true, &[t]);
         let view = AstOrderView::new(&case.cpg, &case.files);
-        let fallback = published(&framed) == published(&base);
+        let fallback = framed_pass_falls_back(&case.cpg, Some(&view), t, &BTreeSet::new());
+        assert_eq!(
+            fallback,
+            source == TWO_SITES || source == FALLBACK,
+            "the roots that fall back"
+        );
         if let Some(exec) = exec {
             let sink = case.use_(source, exec, 5);
             assert!(framed.frontier_by_root[&t].contains(&sink), "{exec}");
@@ -691,6 +712,7 @@ fn a_discarded_framed_pass_leaves_the_shared_frontier_untouched() {
             ReturnFlowMode::On,
             None,
             None,
+            &mut ReturnVetoes::default(),
         )
     });
     assert!(fallback, "precondition: the projection dropped a claim");

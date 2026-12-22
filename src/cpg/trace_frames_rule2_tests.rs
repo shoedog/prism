@@ -109,8 +109,9 @@ impl WalkState for Observed {
         trace: &mut Trace,
         root: NodeIndex,
         ledger: Option<CrossingLedger<'_>>,
+        vetoes: &mut ReturnVetoes,
     ) -> bool {
-        FramedState::finish(run, cpg, trace, root, ledger)
+        FramedState::finish(run, cpg, trace, root, ledger, vetoes)
     }
 }
 
@@ -213,6 +214,7 @@ fn observe(case: &Case, root: NodeIndex, seed: Seed, parsed: bool) -> Observatio
             ReturnFlowMode::On,
             None,
             None,
+            &mut ReturnVetoes::default(),
         )
     });
     let expansions = PROBE.with_borrow_mut(|probe| std::mem::take(probe).expansions);
@@ -620,7 +622,14 @@ fn a_reached_target_suppresses_only_its_own_roots_refusals() {
         boundary: BTreeSet::from([other_boundary.clone()]),
         ..Trace::default()
     };
-    assert!(!FramedState::finish(run, cpg, &mut trace, root, None));
+    assert!(!FramedState::finish(
+        run,
+        cpg,
+        &mut trace,
+        root,
+        None,
+        &mut ReturnVetoes::default()
+    ));
     assert!(trace.frontier_by_root[&root].contains(&r.entered));
     assert_eq!(
         trace.cuts,
