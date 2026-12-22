@@ -22,6 +22,32 @@ mod stdlib;
 /// Re-export hops followed from the imported module towards the defining file.
 const MAX_HOPS: usize = 4;
 
+#[cfg(test)]
+thread_local! {
+    static MAIN_LADDER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Test seam: run `f` with this module's resolution hooks off, so a resolution inside it is
+/// the ladder's outcome before #1087 on the same graph.
+#[cfg(test)]
+pub(crate) fn main_ladder<R>(f: impl FnOnce() -> R) -> R {
+    MAIN_LADDER.with(|on| on.set(true));
+    let out = f();
+    MAIN_LADDER.with(|on| on.set(false));
+    out
+}
+
+fn hooks_off() -> bool {
+    #[cfg(test)]
+    {
+        MAIN_LADDER.with(std::cell::Cell::get)
+    }
+    #[cfg(not(test))]
+    {
+        false
+    }
+}
+
 /// Per-file import facts of every Python file, keyed by path.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ImportFacts {
@@ -333,6 +359,9 @@ impl CallGraph {
         caller: &FunctionId,
         name: &str,
     ) -> Option<ResolutionOutcome<'a>> {
+        if hooks_off() {
+            return None;
+        }
         let renamed = self
             .python_bare_imports
             .files
@@ -371,7 +400,7 @@ impl CallGraph {
         name: &str,
         candidates: &[&FunctionId],
     ) -> Option<DropReason> {
-        if candidates.is_empty() {
+        if candidates.is_empty() || hooks_off() {
             return None;
         }
         match self.python_bare_gate(site, name) {
@@ -404,7 +433,7 @@ pub(crate) fn r4c_restrict<'a>(
     caller_file: &str,
 ) -> Vec<&'a FunctionId> {
     let module = module.trim();
-    if module.starts_with('.') || !stdlib_rooted(module) {
+    if hooks_off() || module.starts_with('.') || !stdlib_rooted(module) {
         return matched;
     }
     let rel = module.replace('.', "/");

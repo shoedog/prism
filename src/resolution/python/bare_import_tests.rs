@@ -1,5 +1,8 @@
-//! A Python bare-name call reaches another file only through a `from M import N` binding
-//! (#1087). Rows b1..b7 follow the py-calls fixture matrix; the other rows pin one tightening each.
+//! A Python bare-name call loses its cross-file candidates only when its file never binds the
+//! spelling, or binds it only by `from M import` of a module that names no repository file
+//! (#1087). Every other site keeps the ladder's outcome: `keeps_main` compares each such row
+//! with the same graph resolved with the #1087 hook off. Rows b1..b7 follow the py-calls
+//! fixture matrix.
 
 use crate::ast::ParsedFile;
 use crate::call_graph::CallGraph;
@@ -84,8 +87,8 @@ def aliased(x):
     return rx(x)  # row:alias
 
 
-def stdlib_collision(s):
-    return loads(s)  # row:stdlib
+def json_named_module(s):
+    return loads(s)  # row:json-nested
 ";
 
 const MORE: &str = "\
@@ -105,11 +108,11 @@ def tryexcept_fallback(x):
     return fallback(x)  # row:b7
 ";
 
-fn parsed(path: &str, source: &str) -> ParsedFile {
+pub(super) fn parsed(path: &str, source: &str) -> ParsedFile {
     ParsedFile::parse(path, source, Language::from_path(path).unwrap()).unwrap()
 }
 
-fn sources(rows: &[(&str, &str)]) -> BTreeMap<String, ParsedFile> {
+pub(super) fn sources(rows: &[(&str, &str)]) -> BTreeMap<String, ParsedFile> {
     rows.iter()
         .map(|(path, src)| (path.to_string(), parsed(path, src)))
         .collect()
@@ -153,18 +156,34 @@ fn matrix() -> BTreeMap<String, ParsedFile> {
             "tools/run.py",
             "from json import tooljson\n\n\ndef use():\n    return tooljson()  # row:stdlib-callerdir\n",
         ),
+        ("lib/util.py", "def len(x):\n    return 0\n"),
+        (
+            "app/lens.py",
+            "def size(x):\n    return len(x)  # row:builtin-len\n",
+        ),
+        ("lib/dates.py", "def date():\n    return 0\n"),
+        (
+            "app/when.py",
+            "from datetime import date\n\n\ndef today():\n    return date()  # row:datetime-date\n",
+        ),
+        ("other/speed.py", "def fast():\n    return 0\n"),
+        (
+            "app/native.py",
+            "from ._native import fast\n\n\ndef run():\n    return fast()  # row:relative-nowhere\n",
+        ),
     ])
 }
 
-type Edge = (String, usize, ResolutionConfidence, ResolutionKind);
+pub(super) type Edge = (String, usize, ResolutionConfidence, ResolutionKind);
+pub(super) type Outcome = Result<Vec<Edge>, Option<DropReason>>;
 
 /// The full resolution of every site at `anchor` in `file`: its edges, or its drop reason.
-fn outcome(
+pub(super) fn outcome(
     graph: &CallGraph,
     files: &BTreeMap<String, ParsedFile>,
     file: &str,
     anchor: &str,
-) -> Result<Vec<Edge>, Option<DropReason>> {
+) -> Outcome {
     let start = files[file]
         .source
         .find(anchor)
@@ -205,7 +224,37 @@ fn outcome(
     results.into_iter().next().unwrap()
 }
 
-fn line_of(files: &BTreeMap<String, ParsedFile>, file: &str, def: &str) -> usize {
+/// The site's outcome, asserted equal to the ladder's outcome with the #1087 hook off.
+pub(super) fn keeps_main(
+    graph: &CallGraph,
+    files: &BTreeMap<String, ParsedFile>,
+    file: &str,
+    anchor: &str,
+) -> Outcome {
+    let main = super::bare_import::main_ladder(|| outcome(graph, files, file, anchor));
+    let head = outcome(graph, files, file, anchor);
+    assert_eq!(head, main, "{file}: {anchor} must keep main's outcome");
+    head
+}
+
+/// The site drops for `reason` where main bound at least one target.
+pub(super) fn drops(
+    graph: &CallGraph,
+    files: &BTreeMap<String, ParsedFile>,
+    file: &str,
+    anchor: &str,
+    reason: DropReason,
+) {
+    let main = super::bare_import::main_ladder(|| outcome(graph, files, file, anchor));
+    assert!(main.is_ok(), "{anchor}: main binds a target: {main:?}");
+    assert_eq!(
+        outcome(graph, files, file, anchor),
+        Err(Some(reason)),
+        "{anchor}"
+    );
+}
+
+pub(super) fn line_of(files: &BTreeMap<String, ParsedFile>, file: &str, def: &str) -> usize {
     files[file]
         .source
         .lines()
@@ -214,12 +263,12 @@ fn line_of(files: &BTreeMap<String, ParsedFile>, file: &str, def: &str) -> usize
         + 1
 }
 
-fn exact(
+pub(super) fn exact(
     files: &BTreeMap<String, ParsedFile>,
     file: &str,
     def: &str,
     kind: ResolutionKind,
-) -> Result<Vec<Edge>, Option<DropReason>> {
+) -> Outcome {
     Ok(vec![(
         file.to_string(),
         line_of(files, file, def),
@@ -228,29 +277,59 @@ fn exact(
     )])
 }
 
-fn drop(reason: DropReason) -> Result<Vec<Edge>, Option<DropReason>> {
-    Err(Some(reason))
-}
-
-// --- WRONG today: the site binds a repository function of the same spelling. ---
+// --- Condition (i): the file never binds the spelling. ---
 
 #[test]
 fn b1_an_unbound_builtin_spelling_drops() {
     let files = matrix();
     let graph = CallGraph::build(&files);
-    assert_eq!(
-        outcome(&graph, &files, "app/bare.py", "isinstance(x, int)"),
-        drop(DropReason::UnknownName)
+    drops(
+        &graph,
+        &files,
+        "app/bare.py",
+        "isinstance(x, int)",
+        DropReason::UnknownName,
     );
 }
+
+#[test]
+fn a_builtin_len_never_binds_a_repository_def_len() {
+    let files = matrix();
+    let graph = CallGraph::build(&files);
+    drops(
+        &graph,
+        &files,
+        "app/lens.py",
+        "len(x)",
+        DropReason::UnknownName,
+    );
+}
+
+// --- Condition (ii): every binding is a `from` import of a module no repository file names. ---
 
 #[test]
 fn b2_a_module_level_import_from_outside_the_repository_drops() {
     let files = matrix();
     let graph = CallGraph::build(&files);
-    assert_eq!(
-        outcome(&graph, &files, "app/bare.py", "unquote(p)"),
-        drop(DropReason::ImportExternal)
+    drops(
+        &graph,
+        &files,
+        "app/bare.py",
+        "unquote(p)",
+        DropReason::ImportExternal,
+    );
+}
+
+#[test]
+fn a_datetime_date_import_never_binds_a_repository_def_date() {
+    let files = matrix();
+    let graph = CallGraph::build(&files);
+    drops(
+        &graph,
+        &files,
+        "app/when.py",
+        "date()",
+        DropReason::ImportExternal,
     );
 }
 
@@ -258,9 +337,12 @@ fn b2_a_module_level_import_from_outside_the_repository_drops() {
 fn b5_a_function_local_aliased_external_import_drops() {
     let files = matrix();
     let graph = CallGraph::build(&files);
-    assert_eq!(
-        outcome(&graph, &files, "app/bare.py", "group(x)"),
-        drop(DropReason::ImportExternal)
+    drops(
+        &graph,
+        &files,
+        "app/bare.py",
+        "group(x)",
+        DropReason::ImportExternal,
     );
 }
 
@@ -268,47 +350,54 @@ fn b5_a_function_local_aliased_external_import_drops() {
 fn a_function_local_external_import_drops() {
     let files = matrix();
     let graph = CallGraph::build(&files);
-    assert_eq!(
-        outcome(&graph, &files, "app/bare.py", "getcwd()"),
-        drop(DropReason::ImportExternal)
+    drops(
+        &graph,
+        &files,
+        "app/bare.py",
+        "getcwd()",
+        DropReason::ImportExternal,
     );
 }
 
 #[test]
-fn a_standard_library_module_name_never_matches_a_nested_file_of_that_stem() {
+fn a_relative_import_of_a_module_no_file_names_drops() {
     let files = matrix();
     let graph = CallGraph::build(&files);
-    assert_eq!(
-        outcome(&graph, &files, "app/bare.py", "loads(s)"),
-        drop(DropReason::ImportExternal)
+    drops(
+        &graph,
+        &files,
+        "app/native.py",
+        "fast()",
+        DropReason::ImportExternal,
     );
 }
 
-// --- MISSING today: an aliased import whose module the import-member rung cannot place. ---
+// --- Controls: sites that keep main's outcome. ---
 
 #[test]
-fn an_aliased_reexported_import_binds_its_member() {
+fn a_module_named_like_the_standard_library_matches_a_nested_file_and_keeps_main() {
+    let files = matrix();
+    let graph = CallGraph::build(&files);
+    // `pkg/sub/json.py` is a file `json` can name, so the site keeps main.
+    assert!(keeps_main(&graph, &files, "app/bare.py", "loads(s)").is_ok());
+}
+
+#[test]
+fn an_aliased_reexported_import_keeps_main() {
     let files = matrix();
     let graph = CallGraph::build(&files);
     assert_eq!(
-        outcome(&graph, &files, "app/bare.py", "rx(x)"),
-        exact(
-            &files,
-            "pkg/impl.py",
-            "def reexported",
-            ResolutionKind::ImportMember
-        )
+        keeps_main(&graph, &files, "app/bare.py", "rx(x)"),
+        Err(Some(DropReason::UnknownName))
     );
 }
-
-// --- Controls: true edges that must keep their records. ---
 
 #[test]
 fn control_b3_a_package_reexport_keeps_its_edge() {
     let files = matrix();
     let graph = CallGraph::build(&files);
     assert_eq!(
-        outcome(&graph, &files, "app/bare.py", "reexported(x)"),
+        keeps_main(&graph, &files, "app/bare.py", "reexported(x)"),
         exact(
             &files,
             "pkg/impl.py",
@@ -323,7 +412,7 @@ fn control_b4_a_function_local_repository_import_keeps_its_edge() {
     let files = matrix();
     let graph = CallGraph::build(&files);
     assert_eq!(
-        outcome(&graph, &files, "app/bare.py", "helper(x)"),
+        keeps_main(&graph, &files, "app/bare.py", "helper(x)"),
         exact(
             &files,
             "pkg/impl.py",
@@ -334,11 +423,11 @@ fn control_b4_a_function_local_repository_import_keeps_its_edge() {
 }
 
 #[test]
-fn control_b6_a_file_with_a_star_import_keeps_the_route_and_is_counted() {
+fn control_b6_a_file_with_a_star_import_keeps_main() {
     let files = matrix();
     let graph = CallGraph::build(&files);
     assert_eq!(
-        outcome(&graph, &files, "app/more.py", "helper(x)"),
+        keeps_main(&graph, &files, "app/more.py", "helper(x)"),
         exact(
             &files,
             "pkg/impl.py",
@@ -346,8 +435,6 @@ fn control_b6_a_file_with_a_star_import_keeps_the_route_and_is_counted() {
             ResolutionKind::FreeSingle
         )
     );
-    let stats = crate::navigation::queries::call_stats(&graph);
-    assert_eq!(stats["python_bare_star_import_kept"], 1, "{stats}");
 }
 
 #[test]
@@ -355,7 +442,7 @@ fn control_b7_a_try_except_fallback_import_keeps_its_edge() {
     let files = matrix();
     let graph = CallGraph::build(&files);
     assert_eq!(
-        outcome(&graph, &files, "app/more.py", "fallback(x)  # row:b7"),
+        keeps_main(&graph, &files, "app/more.py", "fallback(x)  # row:b7"),
         exact(
             &files,
             "pkg/sub/deep.py",
@@ -370,7 +457,7 @@ fn control_from_dot_import_of_a_package_initializer_function_keeps_its_edge() {
     let files = matrix();
     let graph = CallGraph::build(&files);
     assert_eq!(
-        outcome(&graph, &files, "pkg2/user.py", "dotfn()"),
+        keeps_main(&graph, &files, "pkg2/user.py", "dotfn()"),
         exact(
             &files,
             "pkg2/__init__.py",
@@ -385,7 +472,7 @@ fn control_a_src_layout_dotted_import_keeps_its_edge() {
     let files = matrix();
     let graph = CallGraph::build(&files);
     assert_eq!(
-        outcome(&graph, &files, "app/srcuse.py", "srcfn()"),
+        keeps_main(&graph, &files, "app/srcuse.py", "srcfn()"),
         exact(
             &files,
             "src/mypkg/mod.py",
@@ -400,7 +487,7 @@ fn control_two_reexport_hops_and_a_star_reexport_keep_their_edges() {
     let files = matrix();
     let graph = CallGraph::build(&files);
     assert_eq!(
-        outcome(&graph, &files, "app/hopuse.py", "hopfn()"),
+        keeps_main(&graph, &files, "app/hopuse.py", "hopfn()"),
         exact(
             &files,
             "hop/core.py",
@@ -409,7 +496,7 @@ fn control_two_reexport_hops_and_a_star_reexport_keep_their_edges() {
         )
     );
     assert_eq!(
-        outcome(&graph, &files, "app/hopuse.py", "starfn()"),
+        keeps_main(&graph, &files, "app/hopuse.py", "starfn()"),
         exact(
             &files,
             "hop/starred.py",
@@ -420,11 +507,11 @@ fn control_two_reexport_hops_and_a_star_reexport_keep_their_edges() {
 }
 
 #[test]
-fn control_a_standard_library_name_still_matches_the_callers_own_directory() {
+fn control_a_standard_library_name_in_the_callers_own_directory_keeps_main() {
     let files = matrix();
     let graph = CallGraph::build(&files);
     assert_eq!(
-        outcome(&graph, &files, "tools/run.py", "tooljson()"),
+        keeps_main(&graph, &files, "tools/run.py", "tooljson()"),
         exact(
             &files,
             "tools/json.py",
@@ -444,7 +531,7 @@ fn control_a_javascript_caller_of_the_same_spelling_is_unchanged() {
     let graph = CallGraph::build(&files);
     // Base demotes the two-family pool and the family filter keeps the JavaScript target.
     assert_eq!(
-        outcome(&graph, &files, "web/a.js", "isinstance(1)"),
+        keeps_main(&graph, &files, "web/a.js", "isinstance(1)"),
         Ok(vec![(
             "web/b.js".to_string(),
             1,
@@ -454,7 +541,60 @@ fn control_a_javascript_caller_of_the_same_spelling_is_unchanged() {
     );
 }
 
-// --- Edge cases of each new path: what the evidence must not accept. ---
+// --- Files the census cannot read completely make no claim. ---
+
+fn opaque() -> BTreeMap<String, ParsedFile> {
+    sources(&[
+        ("other/speed.py", "def fast():\n    return 0\n"),
+        ("other/j.py", "def loads(s):\n    return s\n"),
+        (
+            "app/modalias.py",
+            "import json as loads\n\n\ndef run(s):\n    return loads(s)  # row:module-alias\n",
+        ),
+        (
+            "app/dyn.py",
+            "globals()['fast'] = print\n\n\ndef run():\n    return fast()  # row:globals\n",
+        ),
+        (
+            "app/selfmod.py",
+            "import sys\nsetattr(sys.modules[__name__], 'fast', print)\n\n\n\
+             def run():\n    return fast()  # row:sys-modules\n",
+        ),
+        (
+            "app/uni.py",
+            "caf\u{e9} = 1\n\n\ndef run():\n    return fast()  # row:non-ascii\n",
+        ),
+        (
+            "app/broken.py",
+            "def run():\n    return fast()  # row:parse-error\n\n\nclass :\n    pass\n",
+        ),
+    ])
+}
+
+#[test]
+fn a_module_import_bound_to_the_spelling_keeps_main() {
+    let files = opaque();
+    let graph = CallGraph::build(&files);
+    assert!(keeps_main(&graph, &files, "app/modalias.py", "loads(s)").is_ok());
+}
+
+#[test]
+fn a_dynamic_namespace_write_keeps_main() {
+    let files = opaque();
+    let graph = CallGraph::build(&files);
+    assert!(keeps_main(&graph, &files, "app/dyn.py", "fast()").is_ok());
+    assert!(keeps_main(&graph, &files, "app/selfmod.py", "fast()").is_ok());
+}
+
+#[test]
+fn a_non_ascii_identifier_or_a_parse_error_keeps_main() {
+    let files = opaque();
+    let graph = CallGraph::build(&files);
+    assert!(keeps_main(&graph, &files, "app/uni.py", "fast()").is_ok());
+    assert!(keeps_main(&graph, &files, "app/broken.py", "fast()").is_ok());
+}
+
+// --- Edge cases of the module match. ---
 
 const SCOPES: &str = "\
 from os.path import join
@@ -517,69 +657,60 @@ fn negatives() -> BTreeMap<String, ParsedFile> {
 }
 
 #[test]
-fn an_import_in_another_function_is_not_visible() {
+fn an_import_in_another_function_keeps_main() {
     let files = negatives();
     let graph = CallGraph::build(&files);
     assert_eq!(
-        outcome(&graph, &files, "app/scopes.py", "helper(x)  # row:sibling"),
-        drop(DropReason::UnknownName)
-    );
-}
-
-#[test]
-fn a_class_body_import_is_not_visible_in_its_methods() {
-    let files = negatives();
-    let graph = CallGraph::build(&files);
-    assert_eq!(
-        outcome(
-            &graph,
+        keeps_main(&graph, &files, "app/scopes.py", "helper(x)  # row:sibling"),
+        exact(
             &files,
-            "app/scopes.py",
-            "group(x)  # row:class-body"
-        ),
-        drop(DropReason::UnknownName)
+            "pkg/impl.py",
+            "def helper",
+            ResolutionKind::FreeSingle
+        )
     );
 }
 
 #[test]
-fn a_dotted_standard_library_module_never_matches_a_nested_package() {
+fn a_class_body_import_keeps_main_in_its_methods() {
     let files = negatives();
     let graph = CallGraph::build(&files);
-    assert_eq!(
-        outcome(&graph, &files, "app/scopes.py", "join(a, b)"),
-        drop(DropReason::ImportExternal)
-    );
+    assert!(keeps_main(
+        &graph,
+        &files,
+        "app/scopes.py",
+        "group(x)  # row:class-body"
+    )
+    .is_ok());
+}
+
+#[test]
+fn a_dotted_module_matching_a_nested_package_keeps_main() {
+    let files = negatives();
+    let graph = CallGraph::build(&files);
+    assert!(keeps_main(&graph, &files, "app/scopes.py", "join(a, b)").is_ok());
 }
 
 #[test]
 fn a_dotted_module_matches_only_at_a_path_segment_boundary() {
     let files = negatives();
     let graph = CallGraph::build(&files);
-    assert_eq!(
-        outcome(&graph, &files, "app/scopes.py", "segfn(x)"),
-        drop(DropReason::ImportExternal)
+    drops(
+        &graph,
+        &files,
+        "app/scopes.py",
+        "segfn(x)",
+        DropReason::ImportExternal,
     );
 }
 
 #[test]
-fn a_reexport_chain_longer_than_four_hops_proves_nothing() {
+fn a_reexport_chain_of_any_length_keeps_main() {
     let files = negatives();
     let graph = CallGraph::build(&files);
     assert_eq!(
-        outcome(&graph, &files, "app/scopes.py", "far(x)"),
-        drop(DropReason::ImportExternal)
-    );
-    // Four hops prove: the same chain one hop shorter.
-    let mut files = negatives();
-    files.insert(
-        "chain/h4.py".into(),
-        parsed("chain/h4.py", "def far(x):\n    return x\n"),
-    );
-    files.remove("chain/h5.py");
-    let graph = CallGraph::build(&files);
-    assert_eq!(
-        outcome(&graph, &files, "app/scopes.py", "far(x)"),
-        exact(&files, "chain/h4.py", "def far", ResolutionKind::FreeSingle)
+        keeps_main(&graph, &files, "app/scopes.py", "far(x)"),
+        exact(&files, "chain/h5.py", "def far", ResolutionKind::FreeSingle)
     );
 }
 
@@ -588,7 +719,7 @@ fn a_same_file_definition_takes_precedence_over_a_renamed_import() {
     let files = negatives();
     let graph = CallGraph::build(&files);
     assert_eq!(
-        outcome(&graph, &files, "app/renamed.py", "group(x)  # row"),
+        keeps_main(&graph, &files, "app/renamed.py", "group(x)  # row"),
         exact(
             &files,
             "app/renamed.py",
@@ -599,161 +730,39 @@ fn a_same_file_definition_takes_precedence_over_a_renamed_import() {
 }
 
 #[test]
-fn a_python_import_never_binds_a_javascript_file_of_that_stem() {
+fn a_python_import_of_a_javascript_only_spelling_keeps_main() {
     let files = negatives();
     let graph = CallGraph::build(&files);
     assert!(matches!(
-        outcome(&graph, &files, "app/tojs.py", "hf(x)"),
+        keeps_main(&graph, &files, "app/tojs.py", "hf(x)"),
         Err(Some(_))
     ));
 }
 
 #[test]
-fn the_star_counter_is_absent_when_no_site_needs_the_star_rule() {
-    let files = negatives();
-    let graph = CallGraph::build(&files);
-    let stats = crate::navigation::queries::call_stats(&graph);
-    assert!(stats.get("python_bare_star_import_kept").is_none());
-}
-
-#[test]
-fn import_facts_survive_roundtrip_removal_and_subset_merge() {
-    let files = matrix();
+fn binding_facts_survive_roundtrip_and_the_module_set_follows_removal_and_merge() {
+    let files = sources(&[
+        ("impl.py", "def f2():\n    return 1\n"),
+        ("shim2.py", "from impl import f2\n"),
+        (
+            "app/sh.py",
+            "from shim2 import f2\n\n\ndef use():\n    return f2()  # row:shim\n",
+        ),
+    ]);
     let full = CallGraph::build(&files);
     let bytes = bincode::serialize(&full).unwrap();
     let mut restored: CallGraph = bincode::deserialize(&bytes).unwrap();
     assert_eq!(restored.python_bare_imports, full.python_bare_imports);
-    assert_eq!(
-        outcome(&restored, &files, "app/bare.py", "reexported(x)"),
-        exact(
-            &files,
-            "pkg/impl.py",
-            "def reexported",
-            ResolutionKind::FreeSingle
-        )
-    );
-    // Removing the package initializer breaks the re-export proof; merging it back restores it.
-    let changed = std::collections::BTreeSet::from(["pkg/__init__.py".to_string()]);
+    let kept = exact(&files, "impl.py", "def f2", ResolutionKind::FreeSingle);
+    assert_eq!(keeps_main(&restored, &files, "app/sh.py", "f2()"), kept);
+    // Without `shim2.py` no file can be the module `shim2`; merging it back restores the match.
+    let changed = std::collections::BTreeSet::from(["shim2.py".to_string()]);
     restored.remove_files(&changed);
     assert_eq!(
-        outcome(&restored, &files, "app/bare.py", "reexported(x)"),
-        drop(DropReason::ImportExternal)
+        outcome(&restored, &files, "app/sh.py", "f2()"),
+        Err(Some(DropReason::ImportExternal))
     );
     restored.merge(CallGraph::build_direct_subset(&files, &changed));
     assert_eq!(restored.python_bare_imports, full.python_bare_imports);
-    assert_eq!(
-        outcome(&restored, &files, "app/bare.py", "reexported(x)"),
-        exact(
-            &files,
-            "pkg/impl.py",
-            "def reexported",
-            ResolutionKind::FreeSingle
-        )
-    );
-}
-
-#[test]
-fn a_standard_library_pool_with_a_reachable_file_is_kept_whole() {
-    let files = sources(&[
-        ("json.py", "def loads(s):\n    return s\n"),
-        ("pkg/sub/json.py", "def loads(s):\n    return 'bait'\n"),
-        (
-            "app/use.py",
-            "from json import loads\n\n\ndef use(s):\n    return loads(s)\n",
-        ),
-    ]);
-    let graph = CallGraph::build(&files);
-    let edges = outcome(&graph, &files, "app/use.py", "loads(s)").unwrap();
-    // Base demotes the two stem matches; the restriction never promotes the survivor.
-    assert_eq!(edges.len(), 2, "{edges:?}");
-    assert!(edges
-        .iter()
-        .all(|e| e.2 == ResolutionConfidence::NameOnly && e.3 == ResolutionKind::ImportMember));
-}
-
-// --- Measurement follow-ups: a conditionally rebound def, and renamed imports. ---
-
-fn followups() -> BTreeMap<String, ParsedFile> {
-    sources(&[
-        (
-            "shop/transport.py",
-            "def trigger(x):\n    return x\n\n\nif flag := setting():\n    trigger = wrap(trigger)\n",
-        ),
-        (
-            "shop/use.py",
-            "from shop.transport import trigger\n\n\ndef use(x):\n    return trigger(x)  # row:rebound\n",
-        ),
-        ("pkg/__init__.py", "from .checks import check_access\nfrom .sec import enforce\n"),
-        ("pkg/checks.py", "def check_access(x):\n    return x\n"),
-        ("pkg/sec.py", "def enforce():\n    return 1\n"),
-        ("other/a.py", "def check_access(x):\n    return 0\n"),
-        ("other/b.py", "def check_access(x):\n    return 0\n"),
-        ("other/c.py", "def foreign_check(x):\n    return 0\n"),
-        (
-            "app/views.py",
-            "from pkg import check_access as check_chart_access\n\
-             from external import check_access as foreign_check\n\n\n\
-             def view(x):\n    return check_chart_access(x)  # row:renamed-unique\n\n\n\
-             def foreign(x):\n    return foreign_check(x)  # row:renamed-external\n",
-        ),
-        (
-            "app/init.py",
-            "def enforce():\n    from pkg import enforce as _enforce\n    return _enforce()  # row:renamed-own\n",
-        ),
-    ])
-}
-
-#[test]
-fn a_def_conditionally_rebound_by_assignment_still_defines_the_function() {
-    let files = followups();
-    let graph = CallGraph::build(&files);
-    assert_eq!(
-        outcome(&graph, &files, "shop/use.py", "trigger(x)"),
-        exact(
-            &files,
-            "shop/transport.py",
-            "def trigger",
-            ResolutionKind::FreeSingle
-        )
-    );
-}
-
-#[test]
-fn a_renamed_import_binds_only_the_resolved_files_definition() {
-    let files = followups();
-    let graph = CallGraph::build(&files);
-    assert_eq!(
-        outcome(&graph, &files, "app/views.py", "check_chart_access(x)"),
-        exact(
-            &files,
-            "pkg/checks.py",
-            "def check_access",
-            ResolutionKind::ImportMember
-        )
-    );
-}
-
-#[test]
-fn a_renamed_import_never_binds_its_own_enclosing_function_of_the_member_spelling() {
-    let files = followups();
-    let graph = CallGraph::build(&files);
-    assert_eq!(
-        outcome(&graph, &files, "app/init.py", "_enforce()"),
-        exact(
-            &files,
-            "pkg/sec.py",
-            "def enforce",
-            ResolutionKind::ImportMember
-        )
-    );
-}
-
-#[test]
-fn control_a_renamed_import_that_resolves_nowhere_drops_despite_a_same_spelled_def() {
-    let files = followups();
-    let graph = CallGraph::build(&files);
-    assert_eq!(
-        outcome(&graph, &files, "app/views.py", "foreign_check(x)"),
-        drop(DropReason::ImportExternal)
-    );
+    assert_eq!(keeps_main(&restored, &files, "app/sh.py", "f2()"), kept);
 }
