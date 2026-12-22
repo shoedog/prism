@@ -376,3 +376,67 @@ fn known_limit_module_level_import_keeps_its_certificate() {
     let differences = exempt(&rows);
     assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
+
+/// A binding construct the scan does not classify withholds the block-local exemption: a
+/// starred `with` target (`list_splat`, which can rebind the name or write the member chain)
+/// and a PEP 695 type parameter (an annotation scope whose parameter shadows the import).
+#[test]
+fn block_local_import_refuses_an_unclassified_binding_construct() {
+    let rows = [
+        (
+            "",
+            format!("{MAIN}    import uvicorn\n    with cm as (*[uvicorn], _):\n        uvicorn.run(app)\n"),
+        ),
+        (
+            "",
+            format!("{MAIN}    import uvicorn\n    with cm as (_, *uvicorn):\n        uvicorn.run(app)\n"),
+        ),
+        (
+            "",
+            format!("{MAIN}    import uvicorn\n    with cm as (*[uvicorn.run], _):\n        pass\n    uvicorn.run(app)\n"),
+        ),
+        (
+            "",
+            format!("{MAIN}    from uvicorn import run\n    class Server[run](run(app)):\n        pass\n"),
+        ),
+    ];
+    let differences = escapes(&rows);
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+/// CONTROL: classified `with` targets and a type parameter of another name keep the exemption.
+#[test]
+fn block_local_import_keeps_the_exemption_beside_classified_constructs() {
+    let rows = [
+        (
+            "",
+            format!("{MAIN}    import uvicorn\n    with cm as (left, *rest):\n        uvicorn.run(app)\n"),
+        ),
+        (
+            "class Box[T]:\n    pass\n",
+            format!("{MAIN}    import uvicorn\n    uvicorn.run(app)\n"),
+        ),
+    ];
+    let differences = exempt(&rows);
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+/// Known limit, out of model by the static-binding contract (runtime mutation of a module
+/// object): a patch of the terminal's module seen through another binding of it is not seen,
+/// so these rows pin today's exemption.
+#[test]
+fn known_limit_block_local_import_does_not_see_a_module_patch_through_another_holder() {
+    let local = "def local_run(target):\n    target.router.routes.clear()\n";
+    let rows = [
+        (
+            local,
+            format!("{MAIN}    import uvicorn\n    uvicorn.run = local_run\n    from uvicorn import run\n    run(app)\n"),
+        ),
+        (
+            local,
+            format!("{MAIN}    import uvicorn as server\n    import uvicorn\n    uvicorn.run = local_run\n    server.run(app)\n"),
+        ),
+    ];
+    let differences = exempt(&rows);
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
