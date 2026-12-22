@@ -465,6 +465,10 @@ Diff-aware patterns that don't map cleanly onto the established taxonomy. These 
   - `Constant` / `Unknown` → no finding.
   Category: `untrusted_origin`.
 
+**FastAPI request reads (Python).** On a changed line, a whole-value read of an unmarked builtin-scalar path or query parameter of a certified module-level FastAPI handler is reported as `UserInput` / `concern`, whatever the keyword tables and the signature heuristic say: `variable 'q' has user_input origin: HIGH — requires validation/sanitization (FastAPI query parameter of handler 'f')`. The related lines are the parameter and the route registration. The finding is ungraded, so `--min-confidence exact` drops it. No such finding means "not proved", never "not request data". The claim reads the working tree on disk under the review root (no git call) and assumes files Python accepts.
+
+**Cost and opt-out.** A diff that holds a candidate read makes the review parse every `.py` file under the root once. Measured on a loaded host: median 10.3 s of added wall time over three diffs, about 87 s on one run over 3,696 files. A load over 2 s prints one stderr line. `PRISM_REQUEST_READS=off` skips it and restores the previous output byte for byte.
+
 **Limitations.** Keyword-based classification is conservative — `request` matches anywhere unless suppressed (Python web-framework suppression handles the most common false positives). `~`-prefixed patterns require a word boundary (`~form` doesn't match `transform`). HCL `var.` and `data.` are treated as user input and database respectively, which fits Terraform but may surprise users from other contexts.
 
 **Source.** `crates/prism-review/src/algorithms/provenance_slice.rs`
