@@ -252,3 +252,36 @@ fn formal_definition_callable_names_the_parameter_list_owner() {
         "a default of a module-level def is evaluated at module level"
     );
 }
+
+#[test]
+fn a_destructuring_write_dominates_and_an_attribute_write_does_not() {
+    let parsed = parse(
+        "def f():\n    a.v = 0\n    (v, w) = 1, 2\n    return v\n\ndef g():\n    a.v = 1\n    [w, *v] = x\n    return v\n\ndef h():\n    a.v = 1\n    return v\n",
+    );
+    for (name, expected) in [("f", true), ("g", true), ("h", false)] {
+        let f = callable(&parsed, name);
+        let read = ids(&parsed, "v")
+            .into_iter()
+            .filter(|id| id.start_byte() > f.start_byte() && id.end_byte() <= f.end_byte())
+            .find(|id| id.parent().is_some_and(|p| p.kind() == "return_statement"))
+            .unwrap();
+        assert_eq!(
+            scope::dominating_write(&f, &parsed, read.start_byte(), "v"),
+            expected,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn module_walrus_binds_and_lambdas_hold_no_directive() {
+    let parsed = parse("(v := 1)\nfrom m import *\nf = lambda: v\n");
+    let lines: Vec<usize> = scope::module_bindings(&parsed, "v")
+        .iter()
+        .map(|id| id.start_position().row + 1)
+        .collect();
+    assert_eq!(lines, [1]);
+    let lambda = ids(&parsed, "v")[1].parent().unwrap();
+    assert_eq!(lambda.kind(), "lambda");
+    assert_eq!(scope::directive(&lambda, &parsed, "v"), Directive::None);
+}
