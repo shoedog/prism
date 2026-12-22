@@ -2,8 +2,9 @@
 //! only under `PRISM_GO_IMPORT_TRACE=1`, so default output is unchanged. It counts the index
 //! (directories, specs) and the class of every Go `q.F()` site against the legacy matcher's
 //! outcome on the same site, so the movement PR 1c will make is known before it is made.
-//! Under the same switch, the first site of each NameOnly reason, and the first unreadable
-//! alias literal, writes one stderr line naming #1088 per process (6a.8's tripwire rule).
+//! Under the same switch, the first site of each NameOnly or Unknown reason, and the first
+//! unreadable alias literal, writes one stderr line naming #1088 per process (6a.8's tripwire
+//! rule).
 
 use super::import_identity::{GoImportClass, GoImportDrop, GoImportOutcome};
 use crate::call_graph::go::import_sites::GoStoredName;
@@ -17,7 +18,12 @@ use std::sync::Mutex;
 pub(crate) const TRACE_ENV: &str = "PRISM_GO_IMPORT_TRACE";
 
 pub(crate) fn trace_enabled() -> bool {
-    std::env::var(TRACE_ENV).as_deref() == Ok("1")
+    trace_switch(std::env::var(TRACE_ENV).ok().as_deref())
+}
+
+/// The switch's reading of a value of `PRISM_GO_IMPORT_TRACE`: exactly `1` is on.
+pub(crate) fn trace_switch(value: Option<&str>) -> bool {
+    value == Some("1")
 }
 
 static TRIPPED: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
@@ -85,6 +91,10 @@ fn directories(cg: &CallGraph) -> Value {
             }
         }
     }
+    let mut unread: BTreeMap<String, usize> = BTreeMap::new();
+    for reason in index.unread.values() {
+        bump(&mut unread, reason.clone());
+    }
     json!({
         "with_import_path": with_path,
         "without_module_path": without,
@@ -93,6 +103,7 @@ fn directories(cg: &CallGraph) -> Value {
         "with_skipped_go_file": skipped,
         "boundaries": index.boundaries,
         "boundaries_without_module_path": index.boundaries_without_module_path,
+        "unread": unread,
         "parity_files_equal": parity_equal,
         "parity_files_differ": parity_differ,
     })
@@ -145,7 +156,9 @@ struct SiteCounts {
     legacy_exact_demoted: usize,
     exact_added: usize,
     receiver_materialized_entered: usize,
-    certified_with_unloaded_siblings: usize,
+    unknown_sites: usize,
+    unknown: BTreeMap<String, usize>,
+    legacy_exact_at_unknown: usize,
 }
 
 fn sites(cg: &CallGraph) -> Value {
@@ -188,7 +201,7 @@ fn sites(cg: &CallGraph) -> Value {
         if site.receiver_materialized {
             c.receiver_materialized_entered += 1;
         }
-        count_entered(&mut c, cg, site, &class, &legacy_exact);
+        count_entered(&mut c, site, &class, &legacy_exact);
     }
     json!({
         "entered": c.entered,
@@ -209,17 +222,26 @@ fn sites(cg: &CallGraph) -> Value {
         "legacy_exact_demoted": c.legacy_exact_demoted,
         "exact_added": c.exact_added,
         "receiver_materialized_entered": c.receiver_materialized_entered,
-        "certified_with_unloaded_siblings": c.certified_with_unloaded_siblings,
+        "unknown_sites": c.unknown_sites,
+        "unknown": c.unknown,
+        "legacy_exact_at_unknown": c.legacy_exact_at_unknown,
     })
 }
 
 fn count_entered(
     c: &mut SiteCounts,
-    cg: &CallGraph,
     site: &crate::call_graph::CallSite,
     class: &GoImportClass,
     legacy_exact: &BTreeSet<crate::call_graph::FunctionId>,
 ) {
+    if let GoImportOutcome::Unknown(reason) = class.outcome {
+        // No definitive class: today's outcome stands, so no edge moves.
+        c.unknown_sites += 1;
+        bump(&mut c.unknown, reason);
+        c.legacy_exact_at_unknown += legacy_exact.len();
+        tripwire(reason, &site.caller.file, site.line);
+        return;
+    }
     let (exact_grade, nameonly_grade): (BTreeSet<_>, BTreeSet<_>) = match class.outcome {
         GoImportOutcome::Exact | GoImportOutcome::Pool => {
             (class.targets.iter().cloned().collect(), BTreeSet::new())
@@ -237,19 +259,11 @@ fn count_entered(
         }
     }
     c.exact_added += exact_grade.difference(legacy_exact).count();
-    let unloaded = class
-        .dirs
-        .iter()
-        .any(|d| cg.go_import_facts.index.unloaded_siblings.contains_key(d));
     match class.outcome {
-        GoImportOutcome::Exact => {
-            c.exact += 1;
-            c.certified_with_unloaded_siblings += usize::from(unloaded);
-        }
+        GoImportOutcome::Exact => c.exact += 1,
         GoImportOutcome::Pool => {
             c.pool_sites += 1;
             c.pool_members += class.targets.len();
-            c.certified_with_unloaded_siblings += usize::from(unloaded);
         }
         GoImportOutcome::NameOnly => {
             c.nameonly_sites += 1;

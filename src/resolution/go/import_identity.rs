@@ -15,6 +15,16 @@
 //! 4. GRADE: Exact (one spec, an IDENTITY lookup of one directory, one candidate, nothing
 //!    else in doubt), Pool (the same with two or more candidates), NameOnly with reasons,
 //!    or a drop.
+//!
+//! An incomplete inventory never gives a definitive class (review round 1): after the entry
+//! gate, an index with an unread `go.mod` or directory (`go_mod_unread`,
+//! `directory_unreadable`: any import path may name a directory it hides), a skipped `.go`
+//! file the caller can see in a directory of a binding or unwitnessed default spec
+//! (`inventory_skipped`), and a visible file the build did not load (`unloaded_sibling`, a
+//! subset build) make the site `Unknown` with that reason.
+//!
+//! The class covers CALLS only (`q.F(..)` sites); qualified type keys (`q.T` in a type
+//! position) are classified by slice 1c.
 
 use crate::call_graph::go::import_index::{base_of, dir_of, GoLookupKind, GoMemberKind};
 use crate::call_graph::go::import_sites::{GoSiteBinding, GoStoredName};
@@ -53,7 +63,6 @@ pub(crate) enum GoImportOutcome {
     /// The inventory the class reads is incomplete where it matters (a `go.mod` or a
     /// directory the loader could not read, a skipped `.go` file in a lookup directory, a
     /// file a subset build did not load): no definitive class, today's outcome stands.
-    #[allow(dead_code)] // RED stub: produced by the fix
     Unknown(&'static str),
 }
 
@@ -143,12 +152,7 @@ impl CallGraph {
         let caller = site.caller.file.as_str();
         let specs = &facts.files.get(caller)?.specs;
         let index = &facts.index;
-        let caller_clause = index.dirs.get(dir_of(caller)).and_then(|d| {
-            d.files
-                .iter()
-                .find(|f| f.base == base_of(caller))
-                .and_then(|f| f.clause.clone())
-        });
+        let caller_clause = self.go_caller_clause(caller);
         let caller_clause = caller_clause.as_deref();
         let pseudo_c = || q == "C" && specs.iter().any(|s| s.is_pseudo_c());
         let mut unknown = false;
@@ -195,6 +199,9 @@ impl CallGraph {
                 GoImportDrop::SpecUnreadable,
             )));
         }
+        if let Some(reason) = index.unread_reason() {
+            return Some(GoImportClass::of(GoImportOutcome::Unknown(reason)));
+        }
         for n in defaults {
             let Some(path) = specs.get(*n).and_then(|s| s.path.as_deref()) else {
                 continue;
@@ -202,16 +209,15 @@ impl CallGraph {
             if path == "C" || specs[*n].name != GoStoredName::Default {
                 continue;
             }
-            let lookup = index.lookup(path);
-            let witnessed = lookup.dirs.iter().any(|dir| {
-                index
-                    .visible(dir, caller, caller_clause)
-                    .0
-                    .iter()
-                    .any(|f| f.clause.as_deref() == Some(q))
-            });
-            if witnessed {
-                binders.push((Some(path), false));
+            match self.go_default_spec_witness(path, caller, caller_clause, q) {
+                Witness::Binds => binders.push((Some(path), false)),
+                // A skipped file the caller can see may carry the clause `q`.
+                Witness::Unseen => {
+                    return Some(GoImportClass::of(GoImportOutcome::Unknown(
+                        "inventory_skipped",
+                    )))
+                }
+                Witness::None => {}
             }
         }
         if binders.is_empty() {
@@ -244,6 +250,7 @@ impl CallGraph {
         let mut why: BTreeSet<&'static str> = BTreeSet::new();
         let mut all_dirs = Vec::new();
         let mut named = false;
+        let mut incomplete: BTreeSet<&'static str> = BTreeSet::new();
         for (path, aliased) in binders {
             let lookup = index.lookup(path.unwrap_or_default());
             if lookup.kind == GoLookupKind::None {
@@ -259,9 +266,12 @@ impl CallGraph {
                 all_dirs.push(dir.clone());
                 let (visible, skipped) = index.visible(dir, caller, caller_clause);
                 if skipped {
-                    why.insert("inventory_skipped");
+                    incomplete.insert("inventory_skipped");
                 }
                 for file in visible {
+                    if !file.loaded {
+                        incomplete.insert("unloaded_sibling");
+                    }
                     if !aliased && file.clause.as_deref() != Some(q) {
                         if !file.is_test() {
                             why.insert("clause_mixed");
@@ -282,6 +292,10 @@ impl CallGraph {
         }
         let mut class = GoImportClass::of(GoImportOutcome::Exact);
         class.dirs = all_dirs;
+        if let Some(reason) = incomplete.into_iter().next() {
+            class.outcome = GoImportOutcome::Unknown(reason);
+            return class;
+        }
         if funcs.is_empty() {
             class.outcome = GoImportOutcome::Drop(match others.iter().next() {
                 Some((_, kind)) => GoImportDrop::MemberIs(*kind),
@@ -327,14 +341,73 @@ impl CallGraph {
     }
 }
 
+/// Whether a readable default spec binds `q` at a caller.
+enum Witness {
+    /// A file the caller can see in a directory of the spec's lookup has package clause `q`.
+    Binds,
+    /// No such file, but a directory of the lookup holds a skipped file the caller can see.
+    Unseen,
+    None,
+}
+
 impl CallGraph {
-    /// Whether the qualifier of `site` spells an import name of its file: the census
-    /// population of `shadowed_import_name`.
+    /// The package clause of the Go file `caller`, from the index.
+    fn go_caller_clause(&self, caller: &str) -> Option<String> {
+        let facts = self.go_import_facts.index.dirs.get(dir_of(caller))?;
+        facts
+            .files
+            .iter()
+            .find(|f| f.base == base_of(caller))
+            .and_then(|f| f.clause.clone())
+    }
+
+    fn go_default_spec_witness(
+        &self,
+        path: &str,
+        caller: &str,
+        caller_clause: Option<&str>,
+        q: &str,
+    ) -> Witness {
+        let index = &self.go_import_facts.index;
+        let mut unseen = false;
+        for dir in index.lookup(path).dirs {
+            let (visible, skipped) = index.visible(&dir, caller, caller_clause);
+            if visible.iter().any(|f| f.clause.as_deref() == Some(q)) {
+                return Witness::Binds;
+            }
+            unseen |= skipped;
+        }
+        if unseen {
+            Witness::Unseen
+        } else {
+            Witness::None
+        }
+    }
+
+    /// Whether the qualifier of `site` spells a name an import spec of its file binds in
+    /// source: an explicit alias (whatever its literal), `C` for `import "C"`, or the package
+    /// clause a readable default spec's directory witnesses. The census population of
+    /// `shadowed_import_name`; the last path segment of a literal is never read.
     pub(crate) fn go_site_spells_import_name(&self, site: &CallSite) -> bool {
-        let q = site.qualifier.as_deref().unwrap_or_default();
-        self.imports
-            .get(&site.caller.file)
-            .is_some_and(|map| map.contains_key(q))
+        let Some(q) = site.qualifier.as_deref() else {
+            return false;
+        };
+        let caller = site.caller.file.as_str();
+        let Some(file) = self.go_import_facts.files.get(caller) else {
+            return false;
+        };
+        let caller_clause = self.go_caller_clause(caller);
+        file.specs.iter().any(|spec| match &spec.name {
+            GoStoredName::Alias(alias) => alias == q,
+            GoStoredName::Default if spec.is_pseudo_c() => q == "C",
+            GoStoredName::Default => spec.path.as_deref().is_some_and(|path| {
+                matches!(
+                    self.go_default_spec_witness(path, caller, caller_clause.as_deref(), q),
+                    Witness::Binds
+                )
+            }),
+            GoStoredName::Dot | GoStoredName::Blank => false,
+        })
     }
 }
 

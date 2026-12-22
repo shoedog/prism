@@ -74,8 +74,8 @@ pub(crate) struct GoImportFacts {
 }
 
 impl GoImportFacts {
-    /// The index over `files` and the scope inputs' manifest snapshot and skipped `.go`
-    /// records, and the per-file facts of every Go file and source site of `calls`.
+    /// The index over `files` and the scope inputs' manifest snapshot and skip records, and
+    /// the per-file facts of every Go file and source site of `calls`.
     pub(crate) fn compute(
         files: &BTreeMap<String, ParsedFile>,
         scope_inputs: Option<&crate::call_graph::ScopeGraphBuildInputs>,
@@ -84,6 +84,21 @@ impl GoImportFacts {
         Self {
             index: GoImportIndex::build(files, scope_inputs),
             files: compute_file_imports(files, calls),
+        }
+    }
+
+    /// `compute` for a build over `subset` of the repository's `all_files`: the index covers
+    /// every file (so a directory outside the subset is still a repository directory) and
+    /// marks the files this build did not load; the per-file facts cover the subset.
+    pub(crate) fn compute_subset(
+        subset: &BTreeMap<String, ParsedFile>,
+        all_files: &BTreeMap<String, ParsedFile>,
+        scope_inputs: Option<&crate::call_graph::ScopeGraphBuildInputs>,
+        calls: &BTreeMap<FunctionId, BTreeSet<CallSite>>,
+    ) -> Self {
+        Self {
+            index: GoImportIndex::build_over(all_files, Some(subset), scope_inputs),
+            files: compute_file_imports(subset, calls),
         }
     }
 
@@ -104,14 +119,24 @@ pub(crate) fn is_bare_identifier(text: &str) -> bool {
         && chars.all(|c| c == '_' || c.is_alphanumeric())
 }
 
-/// The byte of `q` in a `q.F(..)` site: the site starts with the qualifier, then optional
-/// blanks and a dot. `None` for any other shape (a parenthesized callee, a chain).
+/// The byte of `q` in a `q.F(..)` site: the start of the selector's operand, found by the
+/// call expression's syntax node, so comments between the operand and the dot are allowed.
+/// `None` when the site's bytes are no call expression of the file or its operand is no bare
+/// identifier spelled `q` (a parenthesized callee, a chain).
 pub(crate) fn qualifier_byte(parsed: &ParsedFile, site: &CallSite, q: &str) -> Option<usize> {
-    let text = parsed.source.get(site.start_byte..site.end_byte)?;
-    let rest = text.strip_prefix(q)?;
-    rest.trim_start()
-        .starts_with('.')
-        .then_some(site.start_byte)
+    let mut call = parsed
+        .tree
+        .root_node()
+        .descendant_for_byte_range(site.start_byte, site.end_byte)?;
+    while call.kind() != "call_expression" {
+        call = call.parent()?;
+    }
+    if call.start_byte() != site.start_byte || call.end_byte() != site.end_byte {
+        return None;
+    }
+    let operand = parsed.call_function_qualifier(&call)?;
+    (operand.kind() == "identifier" && parsed.node_text(&operand) == q)
+        .then_some(operand.start_byte())
 }
 
 /// Computes the per-file facts for every Go file of `files` and every source site of

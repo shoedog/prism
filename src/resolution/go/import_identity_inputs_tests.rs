@@ -165,7 +165,12 @@ fn skipped_repo() -> tempfile::TempDir {
             ("whole/w.go", "package whole\n\nfunc W() {}\n"),
             (
                 "app/app.go",
-                "package app\n\nimport (\n\ts \"example.test/u/skip\"\n\t\"example.test/u/half\"\n\t\"example.test/u/whole\"\n)\n\nfunc A() {\n\ts.F()\n\thalf.F()\n\twhole.W()\n}\n",
+                "package app\n\nimport (\n\ts \"example.test/u/skip\"\n\t\"example.test/u/half\"\n)\n\nfunc A() {\n\ts.F()\n\thalf.F()\n}\n",
+            ),
+            // A file importing no directory with a skipped file keeps a definitive class.
+            (
+                "app/w.go",
+                "package app\n\nimport \"example.test/u/whole\"\n\nfunc W() { whole.W() }\n",
             ),
             (
                 "app/def.go",
@@ -207,7 +212,7 @@ fn a_skipped_file_beside_a_readable_sibling_is_unknown_not_member_not_found() {
     assert_eq!(class.outcome, GoImportOutcome::Unknown("inventory_skipped"));
     // A package without a skipped file keeps its class.
     assert_eq!(
-        class_of(&cg, "app/app.go", "whole.W").outcome,
+        class_of(&cg, "app/w.go", "whole.W").outcome,
         GoImportOutcome::Exact
     );
 }
@@ -219,6 +224,14 @@ fn an_unwitnessed_default_spec_over_a_skipped_file_is_unknown_not_no_binder() {
     let cg = load_graph(temp.path());
     let class = class_of(&cg, "app/def.go", "skip.F");
     assert_eq!(class.outcome, GoImportOutcome::Unknown("inventory_skipped"));
+    // A skipped file's clause is unread, so it may be the qualifier of any default-bound site
+    // of a file importing its directory: `half.F` sits beside `s.F`, whose `skip/` spec is
+    // unwitnessed for `half` too.
+    let beside = class_of(&cg, "app/app.go", "half.F");
+    assert_eq!(
+        beside.outcome,
+        GoImportOutcome::Unknown("inventory_skipped")
+    );
 }
 
 #[test]
@@ -294,7 +307,7 @@ fn a_shadowed_site_spells_an_import_name_by_the_names_the_specs_bind() {
             ("v2/v.go", "package m\n\nfunc F() {}\n"),
             (
                 "app/app.go",
-                "package app\n\nimport (\n\t\"example.test/m/v2\"\n\tx `example.test/m/v2`\n)\n\nfunc A() { m := 1; m.F() }\n\nfunc B() { v2 := 1; v2.F() }\n\nfunc C() { x := 1; x.F() }\n",
+                "package app\n\nimport (\n\t. \"example.test/m/v2\"\n\t_ \"example.test/m/v2\"\n\t\"example.test/m/v2\"\n\tx `example.test/m/v2`\n\t\"C\"\n)\n\nfunc A() { m := 1; m.F() }\n\nfunc B() { v2 := 1; v2.F() }\n\nfunc C() { x := 1; x.F() }\n\nfunc D() { C := 1; C.F() }\n\nfunc E() { z := 1; z.F() }\n",
             ),
         ],
     );
@@ -317,6 +330,9 @@ fn a_shadowed_site_spells_an_import_name_by_the_names_the_specs_bind() {
     assert!(!spelled("v2"), "the last path segment is no import name");
     // An explicit alias on a raw-string literal.
     assert!(spelled("x"), "a raw-literal alias");
+    // `import "C"` binds `C`; a dot or blank spec binds no name.
+    assert!(spelled("C"), "the cgo pseudo package");
+    assert!(!spelled("z"), "no spec binds `z`");
     let block = super::super::import_identity_trace::trace_block(&cg);
-    assert_eq!(block["sites"]["shadowed_import_name"], 2);
+    assert_eq!(block["sites"]["shadowed_import_name"], 3);
 }

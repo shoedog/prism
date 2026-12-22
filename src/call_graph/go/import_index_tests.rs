@@ -88,7 +88,21 @@ fn u09_a_symlinked_go_mod_is_a_boundary_without_a_module_path() {
         temp.path().join("nested/go.mod"),
     )
     .unwrap();
+    // A symlinked `go.mod` with no Go directory at or below it hides nothing.
+    std::fs::create_dir_all(temp.path().join("docs")).unwrap();
+    std::os::unix::fs::symlink(
+        temp.path().join("real.mod"),
+        temp.path().join("docs/go.mod"),
+    )
+    .unwrap();
     let index = graph(temp.path()).go_import_facts.index;
+    // The loader refused to read it: the index is incomplete for every import path.
+    assert_eq!(
+        index.unread.get("nested/go.mod").map(String::as_str),
+        Some("go_mod_unread")
+    );
+    assert!(!index.unread.contains_key("docs/go.mod"));
+    assert_eq!(index.unread_reason(), Some("go_mod_unread"));
     let facts = &index.dirs["nested/lib"];
     assert_eq!(
         facts.import_path, None,
@@ -280,4 +294,43 @@ fn a_directory_the_index_does_not_hold_has_no_visible_files_and_no_skips() {
     // A directory it does hold answers.
     let (files, _) = index.visible("lib", "app/app.go", Some("app"));
     assert_eq!(files.len(), 1);
+}
+
+#[test]
+fn unread_records_hide_every_path_only_where_they_cover_go_directories() {
+    assert!(at_or_below("a/b", ""));
+    assert!(at_or_below("a", "a"));
+    assert!(at_or_below("a/b", "a"));
+    assert!(!at_or_below("ab", "a"));
+    let parse = |path: &str, text: &str| {
+        (
+            path.to_string(),
+            ParsedFile::parse(path, text, Language::Go).unwrap(),
+        )
+    };
+    let files: BTreeMap<String, ParsedFile> = [parse("lib/lib.go", LIB)].into_iter().collect();
+    let mut inputs = ScopeGraphBuildInputs::from_files_convention(&files);
+    inputs.skipped_go_files = BTreeMap::from([
+        ("go.mod".to_string(), "unreadable".to_string()),
+        ("vendor/go.mod".to_string(), "unreadable".to_string()),
+        ("testdata/x/".to_string(), "unreadable".to_string()),
+        ("lib/zz.go".to_string(), "too_large".to_string()),
+    ]);
+    let index = GoImportIndex::build(&files, Some(&inputs));
+    // The root `go.mod` covers `lib`; `vendor` and `testdata` records are outside the model.
+    assert_eq!(
+        index.unread,
+        BTreeMap::from([("go.mod".to_string(), "go_mod_unread".to_string())])
+    );
+    assert_eq!(index.boundaries, 1);
+    assert_eq!(index.boundaries_without_module_path, 1);
+    assert_eq!(index.dirs["lib"].import_path, None);
+    assert_eq!(index.dirs["lib"].skipped, vec!["zz.go".to_string()]);
+    assert!(index.dirs["lib"].files.iter().all(|f| f.loaded));
+    // Without the unread `go.mod` the same index is complete.
+    inputs.skipped_go_files.remove("go.mod");
+    assert_eq!(
+        GoImportIndex::build(&files, Some(&inputs)).unread_reason(),
+        None
+    );
 }

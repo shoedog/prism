@@ -26,8 +26,9 @@ impl CodePropertyGraph {
     }
 
     /// `build_scoped_subset`, with the review's scope inputs handed to the Go import index
-    /// only (#1088): its manifest snapshot gives the subset's directories their import paths.
-    /// The call graph itself is built with no scope inputs, as before.
+    /// only (#1088): its manifest snapshot gives the directories their import paths. The index
+    /// covers `all_files` and marks the files outside the subset, whose functions the graph
+    /// does not hold. The call graph itself is built with no scope inputs, as before.
     pub(crate) fn build_scoped_subset_with_index_inputs(
         subset: &BTreeMap<String, ParsedFile>,
         all_files: &BTreeMap<String, ParsedFile>,
@@ -38,14 +39,12 @@ impl CodePropertyGraph {
         crate::build_pool::install(|| {
             let dfg = DataFlowGraph::build_with_census_files(subset, all_files);
             let mut cg = CallGraph::build_with_scope_graph_inputs(subset, None);
-            cg.go_import_facts = crate::call_graph::go::import_sites::GoImportFacts::compute(
+            cg.go_import_facts = crate::call_graph::go::import_sites::GoImportFacts::compute_subset(
                 subset,
+                all_files,
                 index_inputs,
                 &cg.calls,
             );
-            cg.go_import_facts
-                .index
-                .note_unloaded_siblings(subset, all_files.keys());
             Self::assemble_graph_in(cg, dfg, subset, type_db, Some(all_files))
         })
     }
