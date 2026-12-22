@@ -49,8 +49,8 @@ name anywhere in the repository (`free_single`). From a caller parsed as JS/TS/T
 cross-file hit reports NameOnly with the same kind and target, never dropped (#891,
 `CallGraph::reported_confidence` in `src/resolution/free.rs`): a name match is no binding proof
 between JS files. The demotion changes only the reported call-resolution grade: the public resolution
-(`resolve_call_site_full`), the navigation score and grade of the call edge (callers, callees,
-ego, evidence), the `call-stats` grade counters, the CPG Call/Return edges (and a CHA override
+(`resolve_call_site_full`), the navigation score and grade of the call edge (callers, callees
+and their evidence; `ego` prints its edges without a grade), the `call-stats` grade counters, the CPG Call/Return edges (and a CHA override
 edge minted from such a hit) and the confidence of review findings that come from the call
 edge's own grade. Every DataFlow edge and its label (an argument edge stays `exact`), Step 5b
 with its guards and seeds, rest and literal transfers, Step 5c, argument-follow, props and every

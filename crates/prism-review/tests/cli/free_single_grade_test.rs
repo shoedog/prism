@@ -210,3 +210,64 @@ fn a_demoted_literal_leaf_keeps_mains_label() {
         edges(dir.path())
     );
 }
+
+const BOTH_CHANGED: &str = "\
+diff --git a/lib.js b/lib.js
+--- a/lib.js
++++ b/lib.js
+@@ -1,3 +1,3 @@
+ function id(v) {
+-  return v;
++  sink(v);
+ }
+diff --git a/app.js b/app.js
+--- a/app.js
++++ b/app.js
+@@ -1,3 +1,3 @@
+ function run(input) {
+-  id(0);
++  id(input);
+ }
+";
+
+/// The callers of the Membrane findings of a scoped review at `floor`.
+fn membrane_callers(repo: &Path, floor: &str) -> Vec<String> {
+    let diff = repo.join("change.patch");
+    std::fs::write(&diff, BOTH_CHANGED).unwrap();
+    let out = crate::prism_bin()
+        .unwrap()
+        .arg("--repo")
+        .arg(repo)
+        .arg("--diff")
+        .arg(&diff)
+        .args(["--algorithm", "membraneslice", "--resolution", "scoped"])
+        .args(["--min-confidence", floor, "--format", "json"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    json["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|finding| finding["function_name"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// A review finding whose evidence is the demoted call edge is NameOnly: kept by default and
+/// dropped by `--min-confidence exact`. The import-proven call keeps its finding at both floors.
+#[test]
+fn a_finding_from_a_demoted_call_is_name_only_in_review() {
+    let dir = repo(&[("lib.js", LIB), ("app.js", APP)]);
+    assert_eq!(membrane_callers(dir.path(), "nameonly"), ["run"]);
+    assert!(membrane_callers(dir.path(), "exact").is_empty());
+
+    let lib = "export function id(v) {\n  sink(v);\n}\n";
+    let app = "import { id } from './lib.js';\nexport function run(input) {\n  id(input);\n}\n";
+    let dir = repo(&[("lib.js", lib), ("app.js", app)]);
+    assert_eq!(membrane_callers(dir.path(), "exact"), ["run"]);
+}

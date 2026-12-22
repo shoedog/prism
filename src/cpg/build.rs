@@ -1505,7 +1505,7 @@ impl CodePropertyGraph {
         for site in sites {
             // S3: Exact + NameOnly included; drops excluded. The edges carry the reported
             // grade (#891), like the reference's public resolution.
-            for resolved in cg.resolve_call_site(site) {
+            for resolved in cg.resolve_site_binding(site) {
                 let callee_id = resolved.target;
                 let callee_key = (
                     callee_id.file.clone(),

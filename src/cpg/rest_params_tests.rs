@@ -24,7 +24,7 @@ impl CpgCallResolver for FixedPool<'_> {
         self.cg
     }
 
-    fn resolve_call_site(&self, _: &CallSite) -> Vec<ResolvedCallee<'_>> {
+    fn resolve_site_binding(&self, _: &CallSite) -> Vec<ResolvedCallee<'_>> {
         self.pool.clone()
     }
 }
