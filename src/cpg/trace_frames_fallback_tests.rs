@@ -873,3 +873,195 @@ fn a_late_depth_zero_arrival_never_witnesses_a_read_past_the_cfg_gate() {
     );
     assert!(!closure_read(&head), "a closure read with no valid witness");
 }
+
+/// `SHARED_RETURN` plus a sink `exec(s)` (`known_limit_replay_lane_publication_drops_recorded_sink`). The caller's `join` is first reached by the relay's
+/// return at two crossings, and through it the closure's write `s = join`, a local hop the
+/// depth-zero CFG gate prunes, reaches the sink. A longer chain `e1..e8` from `t` records the
+/// sink at depth zero, but only after the positive arrival. `take(join)` needs the join's late
+/// depth-zero lane, so publication chooses that lane for `join` and the sink's chain through the
+/// closure write fails the gate.
+const LATE_LANE_SINK: &str = "function id(v) { return v; }
+function take(p) {
+  const s = id(p);
+  return p;
+}
+function entry() {
+  const t = acquire();
+  const a = id(t);
+  const b = id(t);
+  const r = relay(t);
+  const d1 = t;
+  const d2 = d1;
+  const d3 = d2;
+  const d4 = d3;
+  const e1 = d4;
+  const e2 = e1;
+  const e3 = e2;
+  const e4 = e3;
+  const e5 = e4;
+  const e6 = e5;
+  const e7 = e6;
+  const e8 = e7;
+  let s = e8;
+  const join = r || d4;
+  const h = () => {
+    s = join;
+  };
+  const result = take(join);
+  exec(a);
+  exec(b);
+  exec(result);
+  exec(s);
+  h();
+}
+function relay(q) {
+  const clean = id('clean');
+  const q1 = q;
+  const j = clean || q1;
+  return j;
+}
+function other() {
+  const w = take('x');
+  exec(w);
+}
+";
+
+/// `SHARED_RETURN` with a second call `take2(join)` whose callee the walk reaches earlier through
+/// `take2(d1)` (`known_limit_retained_refusal_route`).
+const LATE_LANE_ARG: &str = "function id(v) { return v; }
+function take(p) {
+  const s = id(p);
+  return p;
+}
+function take2(p2) {
+  return p2;
+}
+function entry() {
+  const t = acquire();
+  const a = id(t);
+  const b = id(t);
+  const r = relay(t);
+  const d1 = t;
+  const early = take2(d1);
+  const d2 = d1;
+  const d3 = d2;
+  const d4 = d3;
+  const join = r || d4;
+  const result = take(join);
+  const late = take2(join);
+  exec(a);
+  exec(b);
+  exec(result);
+  exec(early);
+  exec(late);
+}
+function relay(q) {
+  const clean = id('clean');
+  const q1 = q;
+  const j = clean || q1;
+  return j;
+}
+function other() {
+  const w = take('x');
+  exec(w);
+}
+";
+
+/// KNOWN LIMIT (#1113, owner decision on #1097): publication selects each node's witness lane
+/// before it validates the chains. Here `take(join)` needs the join's late depth-zero lane, so the
+/// join is published at depth zero; the sink `exec(s)` was first reached through the closure write
+/// `s = join` (a hop the depth-zero CFG gate prunes), has no dependent that asks for its own late
+/// lane, and so keeps that positive-lane parent, which now fails the gate. The sink is dropped
+/// although the walk recorded a valid depth-zero route to it (`let s = e8`, a longer chain that
+/// arrives after the positive one). Main's node-keyed walk and the same fixture without the
+/// `take(join)` call both reach the sink. This test pins today's drop and turns red when #1113
+/// is fixed.
+#[test]
+fn known_limit_replay_lane_publication_drops_recorded_sink() {
+    let src = LATE_LANE_SINK;
+    let row = Row::new(src);
+    row.assert_falls_back();
+    let sink = row.case.use_(src, "exec(s)", 5);
+    let reaches = |t: &Trace, n| t.frontier_by_root[&row.root].contains(&n);
+    let (base, head) = (row.base(), row.head());
+    assert!(reaches(&base, sink), "precondition: main reaches the sink");
+    assert!(
+        row.reached(&head, "result = take"),
+        "precondition: the late depth-zero lane is published"
+    );
+    assert!(
+        row.reached(&head, "s = e8"),
+        "precondition: the depth-zero route's source is reached"
+    );
+    // The control: without the call that needs the join's late lane the replay keeps the sink.
+    let ctl: &'static str = Box::leak(
+        src.replace("  const result = take(join);\n", "")
+            .replace("  exec(result);\n", "")
+            .into_boxed_str(),
+    );
+    let ctl_row = Row::new(ctl);
+    ctl_row.assert_falls_back();
+    let ctl_sink = ctl_row.case.use_(ctl, "exec(s)", 5);
+    assert!(
+        reaches_in(&ctl_row, &ctl_row.head(), ctl_sink),
+        "precondition: the control keeps the sink"
+    );
+    // Today's behaviour: the sink is dropped.
+    assert!(
+        !reaches(&head, sink),
+        "the replay now keeps the sink: #1113 is fixed"
+    );
+}
+
+fn reaches_in(row: &Row, trace: &Trace, node: NodeIndex) -> bool {
+    trace.frontier_by_root[&row.root].contains(&node)
+}
+
+/// KNOWN LIMIT (#1113, immaterial): a retained refusal can describe a different route from the
+/// published witness. The late arrival at `join` switches it to depth zero; its argument use in
+/// `take2(join)` is CFG-valid, its depth-zero expansion only enters `take2`'s formal, which the
+/// walk already reached through `early`, so the argument keeps its positive-depth expansion. The
+/// published chain to the argument has no crossing, while the boundary still says `depth_cap` at
+/// depth two for the descent into `p2`. This test pins today's mismatch.
+#[test]
+fn known_limit_retained_refusal_route() {
+    let src = LATE_LANE_ARG;
+    let row = Row::new(src);
+    row.assert_falls_back();
+    let head = row.head();
+    // The argument of `take2(join)`: the use of `join` on the line of `late = take2(join)`.
+    let arg = {
+        let line = src[..src.find("late = take2(join)").unwrap()]
+            .matches('\n')
+            .count()
+            + 1;
+        *head.frontier_by_root[&row.root]
+            .iter()
+            .find(|&&n| {
+                matches!(row.case.cpg.node(n), CpgNode::Variable { path, line: l, access, .. }
+                    if path.base == "join" && *l == line && *access == super::VarAccess::Use)
+            })
+            .expect("the argument is published")
+    };
+    let p2 = row.def("p2) {");
+    assert!(
+        row.reached(&head, "p2) {"),
+        "precondition: p2 is reached through early"
+    );
+    let chain = super::trace_frames::chain_of(&head, row.root, arg);
+    assert!(
+        chain.iter().all(|(_, rel)| !matches!(
+            rel,
+            super::Relation::CallDescent | super::Relation::ReturnFlow
+        )),
+        "the published chain to the argument crosses nothing: {chain:?}"
+    );
+    let refusal: Vec<_> = head
+        .boundary
+        .iter()
+        .filter(|e| e.root == row.root && e.from == arg && e.to == p2)
+        .map(|e| (e.reason, e.depth))
+        .collect();
+    // Today's behaviour: a depth-two `depth_cap` boundary beside a zero-crossing chain.
+    assert_eq!(refusal, [(LossReason::DepthCap, 2)]);
+}

@@ -24,7 +24,7 @@ again and a later depth-zero arrival expand it in a lane of its own under the de
 It publishes one witness expansion per node, with that expansion's cuts, boundaries and
 crossing-ledger lines, and drops a node whose witness chain would exceed the cap or cross that
 gate, so such a root can also reach a node the plain node-keyed walk loses to first insertion, or
-lose a read that a positive arrival reached past the gate. With explicit `return_flow` such a root also prints
+lose a read that a positive arrival reached past the gate. Known limit (#1113, constructed): publication chooses each node's witness lane before it validates the chains, so a sink whose only published parent hangs off a hop the depth-zero gate prunes can be dropped although the walk recorded a valid depth-zero route to it, and a retained boundary or ledger refusal can describe a different route from the published witness (immaterial); the 17 corpus walk runs showed no instance (`known_limit_replay_lane_publication_drops_recorded_sink`, `known_limit_retained_refusal_route`). With explicit `return_flow` such a root also prints
 `taint-walk-frames-replay vetoed=<n> mixed=<m> unreached_visited=<k>` after the replay.
 
 The walk cannot follow a value that leaves in a response and comes back in a later request
