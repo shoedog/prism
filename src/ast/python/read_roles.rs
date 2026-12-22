@@ -50,7 +50,8 @@ pub(super) enum Role {
     /// the bound and the constraints are evaluated in the enclosing scope (review 1 finding 3).
     Constrained,
     /// A type parameter list's (or a generic subscript's) element: passes up, except a default
-    /// (`[T = D]`), which the pinned grammar parses as an ERROR followed by the default's type.
+    /// (`[T = D]`), which the pinned grammar parses as an ERROR followed by the default's type
+    /// (grammar extras between them skipped).
     TypeParam,
 }
 
@@ -260,7 +261,7 @@ fn python_role(node: Node<'_>) -> Verdict {
             AssignTarget => return Verdict::NotRead,
             Constrained if parent.named_child(0).is_some_and(|n| n.id() == child.id()) => {}
             Constrained => return Verdict::Read,
-            TypeParam if child.prev_named_sibling().is_some_and(|n| n.is_error()) => {
+            TypeParam if prev_non_extra(child).is_some_and(|n| n.is_error()) => {
                 return Verdict::Read
             }
             TypeParam => {}
@@ -268,6 +269,18 @@ fn python_role(node: Node<'_>) -> Verdict {
         child = parent;
     }
     Verdict::NotRead
+}
+
+/// The previous named sibling that is no grammar extra (a comment or `line_continuation`): a
+/// `\` + newline between a default's `=` and its type sits between the ERROR and the type
+/// (PR #1111 review 2 finding 1). A recovery ERROR can itself be marked extra; it is never
+/// skipped.
+fn prev_non_extra(node: Node<'_>) -> Option<Node<'_>> {
+    let mut prev = node.prev_named_sibling();
+    while let Some(n) = prev.filter(|n| n.is_extra() && !n.is_error()) {
+        prev = n.prev_named_sibling();
+    }
+    prev
 }
 
 /// The field `child` sits in within `parent`.

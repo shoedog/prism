@@ -615,8 +615,13 @@ fn e01_next_loop_target_kills_an_earlier_loop_def_in_its_body() {
     for (d, u) in [(2, 5), (2, 7), (6, 5)] {
         assert_eq!(label(&l, d, u), Some("killed"), "{d}->{u}: {l:?}");
     }
-    for (d, u) in [(4, 5), (4, 7), (6, 7), (2, 8), (4, 8), (6, 8)] {
+    for (d, u) in [(6, 7), (6, 8)] {
         assert_eq!(label(&l, d, u), Some("exact"), "{d}->{u}: {l:?}");
+    }
+    // The file has the hidden-reader hazard, so the header defs never take `exact`
+    // (PR #1111 Sonnet review 2 F1).
+    for (d, u) in [(4, 5), (4, 7), (2, 8), (4, 8)] {
+        assert_eq!(label(&l, d, u), Some("incomplete"), "{d}->{u}: {l:?}");
     }
 }
 
@@ -625,10 +630,14 @@ fn e02_the_else_clause_and_an_inner_loop_keep_their_routes() {
     let src = "def f(a, xs, c):\n    x = a\n    for x in xs:\n        while c:\n            g(x)\n            x = 2\n    else:\n        h(x)\n    return eval(\"x\")\n";
     let l = labels(src, "x");
     assert_eq!(label(&l, 2, 5), Some("killed"), "{l:?}");
-    assert_eq!(label(&l, 3, 5), Some("exact"), "{l:?}");
     assert_eq!(label(&l, 6, 5), Some("exact"), "{l:?}");
-    for d in [2, 3, 6] {
+    for d in [2, 6] {
         assert_eq!(label(&l, d, 8), Some("exact"), "{d}->8: {l:?}");
+    }
+    // `eval` gives the file the hidden-reader hazard: the header def never takes `exact`
+    // (PR #1111 Sonnet review 2 F1).
+    for u in [5, 8] {
+        assert_eq!(label(&l, 3, u), Some("incomplete"), "3->{u}: {l:?}");
     }
 }
 

@@ -98,7 +98,7 @@ pub(super) fn insert(
     }
     Binds {
         nodes: out,
-        withheld: withheld(parsed, owner, &header, gen_only),
+        withheld: withheld(parsed, &header, gen_only),
     }
 }
 
@@ -106,17 +106,15 @@ pub(super) fn insert(
 /// (`header`, the gen-only mask before the moves) is withheld when it still gens only on a node
 /// shared with what can skip it (`after[i]`: an import on the node of an enclosing `if`/`try`/`for`
 /// header or of a one-line compound statement, a `for` target with no bind node, whose header
-/// exits on zero iterations), or when the owner spells a non-ASCII identifier (Python
-/// NFKC-normalizes identifiers; prism compares raw spellings). `None` when none is withheld.
-fn withheld(
-    parsed: &ParsedFile,
-    owner: Node<'_>,
-    header: &[bool],
-    after: &[bool],
-) -> Option<Vec<bool>> {
-    let non_ascii = non_ascii_identifier(parsed, owner);
+/// exits on zero iterations), or when the file has the hidden-reader hazard
+/// (`python_file_hidden_hazard`: the read certificate is off there, so a non-read spelling of the
+/// name is an occurrence, PR #1111 Sonnet review 2 F1; it includes any non-ASCII identifier,
+/// since Python NFKC-normalizes identifiers and prism compares raw spellings, review 1 finding 5).
+/// `None` when none is withheld.
+fn withheld(parsed: &ParsedFile, header: &[bool], after: &[bool]) -> Option<Vec<bool>> {
+    let hazard = parsed.python_file_hidden_hazard();
     let mask: Vec<bool> = (0..header.len())
-        .map(|i| header[i] && (non_ascii || after[i]))
+        .map(|i| header[i] && (hazard || after[i]))
         .collect();
     mask.contains(&true).then_some(mask)
 }
@@ -133,18 +131,6 @@ pub(super) fn withhold(
         }
         _ => label,
     }
-}
-
-fn non_ascii_identifier(parsed: &ParsedFile, owner: Node<'_>) -> bool {
-    let mut stack = vec![owner];
-    while let Some(node) = stack.pop() {
-        if node.kind() == "identifier" && !parsed.node_text(&node).is_ascii() {
-            return true;
-        }
-        let mut cursor = node.walk();
-        stack.extend(node.named_children(&mut cursor));
-    }
-    false
 }
 
 /// Put a new node on every `h -> b` edge and return it. The route `h -> bind -> b` is flagged
