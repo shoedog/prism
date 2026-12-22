@@ -11,9 +11,11 @@
 //! operand order, one plain single- or double-quoted string and nothing else among the test's
 //! tokens (a backslash line continuation inside it refuses). Its block holds only those imports
 //! and one expression statement, the handoff: a call of a name one of them bound earlier, with
-//! no lambda, comprehension, walrus, `await` or `yield` in it. Between the import and the
-//! call's lookup only external `uvicorn` imports run, so no in-repo code can rebind the name or
-//! patch the member. The module must hold no `global` statement naming an imported name, nor
+//! no lambda, comprehension, walrus, `await` or `yield` in it. Its first positional argument
+//! is the application's plain name and every other argument is one of the closed shapes of
+//! [`Arguments`], so no argument runs in-repo code before Uvicorn receives the app. Between the
+//! import and the call's lookup only external `uvicorn` imports run, so no in-repo code can
+//! rebind the name or patch the member. The module must hold no `global` statement naming an imported name, nor
 //! one naming a class-private spelling `__x` when an imported name starts with `_` and ends
 //! with `__x`, in whatever scope the statement stands (a module-level function included). The
 //! caller also requires the module to hold no wildcard import, the name's census and the
@@ -31,38 +33,183 @@ enum Bound {
     Run,
 }
 
-/// True when `binding` is an import of the idiom's guard block and `read` is the callee root
-/// of that block's one call statement, with every other statement of the block an idiom import.
-pub(super) fn main_guard_idiom(file: &ParsedFile, binding: Node<'_>, read: Node<'_>) -> bool {
-    let Some(block) = binding.parent().filter(|block| main_guard(file, *block)) else {
-        return false;
-    };
-    let Some(statement) = call_statement(read).filter(|s| s.parent() == Some(block)) else {
-        return false;
-    };
-    let imported: BTreeSet<String> = children(block)
-        .into_iter()
-        .filter_map(|child| import_form(file, child).map(|(name, _)| name))
-        .collect();
-    if block
-        .parent()
-        .and_then(|guard| guard.parent())
-        .is_some_and(|module| global_names(file, module, &imported))
-    {
-        return false;
-    }
+/// What the handoff's arguments need proved beyond their syntax, which the caller decides
+/// with the binding census. Every argument but the first is one of:
+///
+/// - a literal: a number, a string without interpolation, `True`, `False`, `None`;
+/// - a plain name other than the application's and the block's imported names, or an
+///   attribute chain of plain names rooted at such a name (`settings.port`);
+/// - an environment read `os.getenv(<literal>[, <literal>])`, `os.environ.get(<literal>[,
+///   <literal>])` or `os.environ[<literal>]`, each optionally wrapped once in `int(..)`,
+///   `str(..)` or `float(..)` with that read as its one argument.
+///
+/// `*args`, `**kwargs` and every other expression refuse.
+#[derive(Default)]
+pub(super) struct Arguments<'t> {
+    /// Per environment read: the expression that must be the `os` module's member (`os.getenv`
+    /// or `os.environ`), that member's name, and the member chain no write may touch.
+    pub(super) environment: Vec<(Node<'t>, &'static str, Node<'t>)>,
+    /// The `int`, `str` and `float` wrapper names, which must keep their builtin meaning.
+    pub(super) wrappers: Vec<Node<'t>>,
+}
+
+/// The handoff's arguments when `binding` is an import of the idiom's guard block and `read`
+/// is the callee root of that block's one call statement, with every other statement of the
+/// block an idiom import and the call's arguments of the closed shapes.
+pub(super) fn main_guard_idiom<'t>(
+    file: &ParsedFile,
+    binding: Node<'t>,
+    read: Node<'t>,
+) -> Option<Arguments<'t>> {
+    let block = binding.parent().filter(|block| main_guard(file, *block))?;
+    let statement = call_statement(read).filter(|s| s.parent() == Some(block))?;
     let mut bound = BTreeMap::new();
-    let mut called = false;
+    let mut called = None;
     for child in children(block) {
         if let Some((name, kind)) = import_form(file, child) {
             bound.insert(name, kind);
         } else if child == statement && terminal_call(file, child, &bound) {
-            called = true;
+            called = Some(child);
         } else {
-            return false;
+            return None;
         }
     }
-    called && import_form(file, binding).is_some()
+    import_form(file, binding)?;
+    let call = children(called?).into_iter().next()?;
+    let names: BTreeSet<String> = bound.keys().cloned().collect();
+    let arguments = handoff_arguments(file, call, &names)?;
+    let mut directed = names;
+    directed.extend(
+        arguments
+            .wrappers
+            .iter()
+            .map(|wrapper| normalized(file.node_text(wrapper)).into_owned()),
+    );
+    let module = block.parent().and_then(|guard| guard.parent())?;
+    (!global_names(file, module, &directed)).then_some(arguments)
+}
+
+/// The closed argument shapes of [`Arguments`], with `names` the block's imported names.
+fn handoff_arguments<'t>(
+    file: &ParsedFile,
+    call: Node<'t>,
+    names: &BTreeSet<String>,
+) -> Option<Arguments<'t>> {
+    let list = call
+        .child_by_field_name("arguments")
+        .filter(|list| list.kind() == "argument_list" && !list.has_error())?;
+    let arguments = children(list);
+    let (app, rest) = arguments.split_first()?;
+    if app.kind() != "identifier" {
+        return None;
+    }
+    let mut excluded = names.clone();
+    excluded.insert(normalized(file.node_text(app)).into_owned());
+    let mut needs = Arguments::default();
+    for argument in rest {
+        let value = if argument.kind() == "keyword_argument" {
+            argument.child_by_field_name("value")?
+        } else {
+            *argument
+        };
+        if !(literal(value) || plain_chain(file, value, &excluded)) {
+            wrapped_environment(file, value, &mut needs)?;
+        }
+    }
+    Some(needs)
+}
+
+/// A number, a string without interpolation, `True`, `False` or `None`.
+fn literal(node: Node<'_>) -> bool {
+    match node.kind() {
+        "integer" | "float" | "true" | "false" | "none" => true,
+        "string" => !walk(node)
+            .into_iter()
+            .any(|part| part.kind() == "interpolation"),
+        _ => false,
+    }
+}
+
+/// A plain name outside `excluded`, or an attribute chain of plain names rooted at one.
+fn plain_chain(file: &ParsedFile, node: Node<'_>, excluded: &BTreeSet<String>) -> bool {
+    match node.kind() {
+        "identifier" => !excluded.contains(normalized(file.node_text(&node)).as_ref()),
+        "attribute" => attribute(node).is_some_and(|(object, member)| {
+            member.kind() == "identifier" && plain_chain(file, object, excluded)
+        }),
+        _ => false,
+    }
+}
+
+/// An environment read, optionally wrapped once in `int`, `str` or `float`.
+fn wrapped_environment<'t>(
+    file: &ParsedFile,
+    node: Node<'t>,
+    needs: &mut Arguments<'t>,
+) -> Option<()> {
+    if let Some(callee) = node.child_by_field_name("function").filter(|callee| {
+        callee.kind() == "identifier"
+            && matches!(
+                normalized(file.node_text(callee)).as_ref(),
+                "int" | "str" | "float"
+            )
+    }) {
+        let [read] = call_arguments(node)?[..] else {
+            return None;
+        };
+        needs.wrappers.push(callee);
+        return environment(file, read, needs);
+    }
+    environment(file, node, needs)
+}
+
+/// `os.getenv(<literal>[, <literal>])`, `os.environ.get(<literal>[, <literal>])` or
+/// `os.environ[<literal>]`, spelled with a plain `os`.
+fn environment<'t>(file: &ParsedFile, node: Node<'t>, needs: &mut Arguments<'t>) -> Option<()> {
+    let text = |node: Node<'_>| normalized(file.node_text(&node)).into_owned();
+    // `os.<member>` with a plain `os`: the attribute node.
+    let member = |node: Node<'t>, name: &str| {
+        attribute(node).is_some_and(|(object, member)| {
+            object.kind() == "identifier" && text(object) == "os" && text(member) == name
+        })
+    };
+    match node.kind() {
+        "call" => {
+            let callee = node.child_by_field_name("function")?;
+            let arguments = call_arguments(node)?;
+            if !(1..=2).contains(&arguments.len())
+                || !arguments.iter().all(|argument| literal(*argument))
+            {
+                return None;
+            }
+            if callee.kind() == "attribute" && member(callee, "getenv") {
+                needs.environment.push((callee, "getenv", callee));
+                return Some(());
+            }
+            let (object, get) = attribute(callee).filter(|_| callee.kind() == "attribute")?;
+            (object.kind() == "attribute" && member(object, "environ") && text(get) == "get")
+                .then(|| needs.environment.push((object, "environ", callee)))
+        }
+        "subscript" => {
+            let value = node.child_by_field_name("value")?;
+            let keys: Vec<_> = node
+                .children_by_field_name("subscript", &mut node.walk())
+                .collect();
+            let [key] = keys[..] else {
+                return None;
+            };
+            (value.kind() == "attribute" && member(value, "environ") && literal(key))
+                .then(|| needs.environment.push((value, "environ", value)))
+        }
+        _ => None,
+    }
+}
+
+/// A call's argument nodes, or `None` for a damaged or generator argument list.
+fn call_arguments(call: Node<'_>) -> Option<Vec<Node<'_>>> {
+    call.child_by_field_name("arguments")
+        .filter(|list| list.kind() == "argument_list" && !list.has_error())
+        .map(children)
 }
 
 /// A wildcard import anywhere in the module (`from x import *`).

@@ -1,5 +1,5 @@
 use super::super::{certificate::Clause, writes::write_targets};
-use super::main_guard::{main_guard_idiom, module_wildcard};
+use super::main_guard::{main_guard_idiom, module_wildcard, Arguments};
 use super::*;
 
 impl<'a> PythonBindings<'a> {
@@ -55,10 +55,12 @@ impl<'a> PythonBindings<'a> {
             return false;
         }
         // A direct module or function-body import keeps `certify_import` unchanged.
-        let guarded = block_local
-            && !direct(path.statement, python_scope(path.statement))
-            && main_guard_idiom(file, path.statement, chain_root(ungroup(expression)));
-        if guarded {
+        let guarded = (block_local && !direct(path.statement, python_scope(path.statement)))
+            .then(|| main_guard_idiom(file, path.statement, chain_root(ungroup(expression))));
+        if let Some(arguments) = guarded {
+            if !arguments.is_some_and(|arguments| self.handoff_arguments_proved(file, &arguments)) {
+                return false;
+            }
             // `certify_import` without clause (b): the import need not be a direct statement.
             // The module certificate does not see a wildcard from an external module or a
             // write of the selected member, so the idiom refuses both itself.
@@ -100,6 +102,24 @@ impl<'a> PythonBindings<'a> {
                 .split('.')
                 .next()
                 .is_some_and(|root| self.unshadowed_external(file, root))
+    }
+
+    /// The census half of the main-guard handoff's closed argument shapes: each environment
+    /// read's `os.getenv` or `os.environ` is that member of the standard `os` module, by the
+    /// terminal proof (one direct `import os` that nothing rebinds, no in-repo `os` module),
+    /// with no write of its member chain in the file, and each `int`, `str` or `float` wrapper
+    /// has no module binding (the idiom refuses a `global` naming it and a wildcard import).
+    fn handoff_arguments_proved(&self, file: &'a ParsedFile, arguments: &Arguments<'a>) -> bool {
+        let root = file.tree.root_node();
+        let writes = &self.writes[file.path.as_str()];
+        arguments.environment.iter().all(|&(member, name, chain)| {
+            self.native_terminal(file, member, false, |module, terminal| {
+                (module, terminal) == ("os", name)
+            }) && !self.member_chain_written(file, chain)
+        }) && arguments.wrappers.iter().all(|wrapper| {
+            let key = self.effective_key(file, root, file.node_text(wrapper));
+            writes.binding_sites(root, &key).is_empty()
+        })
     }
 
     /// A write or deletion anywhere in the file whose target is the callee's member chain or
@@ -149,7 +169,7 @@ impl<'a> PythonBindings<'a> {
         let certified = match self.certify(file, scope, &name) {
             Ok(()) if direct(binding, scope) => true,
             Ok(()) | Err(Clause::Kind) => {
-                block_local && main_guard_idiom(file, binding, expression)
+                block_local && main_guard_idiom(file, binding, expression).is_some()
             }
             Err(_) => false,
         };
