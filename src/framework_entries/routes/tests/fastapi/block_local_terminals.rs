@@ -1,9 +1,9 @@
-//! The main-guard terminal idiom: a `uvicorn` import and the handoff call in one module-level
+//! The main-guard terminal idiom: `uvicorn` imports and the one handoff call in a module-level
 //! `if __name__ == "__main__":` block that holds nothing else exempts the handoff. Every other
 //! import that is not a direct module or function-body statement keeps main's behaviour (the
 //! handoff escapes), whatever the terminal.
 use super::constructor_rules::{
-    app_id, incomplete, query, record, row, site, CHILD, IMPORTS, INCLUDE,
+    app_id, incomplete, query, record, row, row_result, site, CHILD, IMPORTS, INCLUDE,
 };
 use super::escape_rules::{escape_case, unproven, DIRECT, ESCAPED};
 use super::*;
@@ -35,11 +35,52 @@ fn exempt(rows: &[(&str, String)]) -> Vec<String> {
         .collect()
 }
 
-/// Rows the exemption holds for (the app is refused another way, or escapes), by row source.
-fn not_exempt(rows: &[(&str, String)]) -> Vec<String> {
+/// Rows whose application does not escape at exactly the two `app` reads of `first` and then
+/// `second`, with `/direct` withheld as `receiver_unproven`, by row source.
+fn escapes_twice(rows: &[(&str, String)], first: &str, second: &str) -> Vec<String> {
     rows.iter()
-        .filter(|(prelude, use_app)| escape_case("entry.py", prelude, use_app, None, &[]).is_none())
-        .map(|(prelude, use_app)| format!("exempt:\n{prelude}{use_app}"))
+        .filter_map(|(prelude, use_app)| {
+            let source =
+                format!("{IMPORTS}{prelude}app = FastAPI()\n{CHILD}{use_app}{INCLUDE}\n{DIRECT}");
+            let table = query(&[("entry.py", source.as_str())], None).unwrap();
+            let app = app_id("entry.py", &source, "app");
+            let want = json!([
+                record(&app, site("entry.py", &source, first, "app"), ESCAPED),
+                record(&app, site("entry.py", &source, second, "app"), ESCAPED)
+            ]);
+            let direct = row(&table, "/direct");
+            (incomplete(&table) != Some(want)
+                || direct.receiver != unproven(Reason::ReceiverUnproven)
+                || row_result(direct) != json!([true, "receiver_unproven", []]))
+            .then(|| format!("not escaped twice:\n{prelude}{use_app}"))
+        })
+        .collect()
+}
+
+/// Rows whose application is refused before the escape accounting (a read in a nested
+/// function or a lambda), pinned as that refusal: no escape record, `/direct` an unsupported
+/// registration and one `receiver_unproven` diagnostic, at the `include_router` mount, by row
+/// source.
+fn refused_before_escape(rows: &[(&str, String)]) -> Vec<String> {
+    rows.iter()
+        .filter_map(|(prelude, use_app)| {
+            let source =
+                format!("{IMPORTS}{prelude}app = FastAPI()\n{CHILD}{use_app}{INCLUDE}\n{DIRECT}");
+            let table = query(&[("entry.py", source.as_str())], None).unwrap();
+            let direct = row(&table, "/direct");
+            let mount = site("entry.py", &source, INCLUDE, INCLUDE);
+            let diagnostics: Vec<_> = table
+                .summary()
+                .diagnostics
+                .iter()
+                .map(|d| (d.site.clone(), d.reason))
+                .collect();
+            (incomplete(&table).is_some()
+                || direct.receiver != unproven(Reason::ReceiverUnproven)
+                || row_result(direct) != json!([true, "unsupported_registration", []])
+                || diagnostics != [(mount, Reason::ReceiverUnproven)])
+            .then(|| format!("not refused before the escape:\n{prelude}{use_app}"))
+        })
         .collect()
 }
 
@@ -76,11 +117,6 @@ fn main_guard_idiom_exempts_the_handoff() {
             "",
             format!("{MAIN}    import uvicorn\n    from uvicorn import run\n    run(app)\n"),
         ),
-        // A call of the imported name after the handoff.
-        (
-            "",
-            format!("{MAIN}    import uvicorn\n    uvicorn.run(app)\n    uvicorn.run('main:app')\n"),
-        ),
         // CONTROL (main): a module-level import, a direct function-body import.
         ("import uvicorn\n", format!("{MAIN}    uvicorn.run(app)\n")),
         ("", "def main():\n    import uvicorn\n    uvicorn.run(app)\n".to_owned()),
@@ -111,11 +147,16 @@ fn main_guard_idiom_ignores_bindings_of_other_scopes() {
     assert_empty(exempt(&rows));
 }
 
-/// The guard block must hold only the listed `uvicorn` imports and calls of the imported name;
+/// The guard block must hold only the listed `uvicorn` imports and the one handoff call;
 /// anything else keeps main's behaviour.
 #[test]
 fn main_guard_idiom_admits_no_other_statement() {
     let rows = [
+        // Another call of the imported name, after the handoff or before it.
+        (
+            "",
+            format!("{MAIN}    import uvicorn\n    uvicorn.run(app)\n    uvicorn.run('main:app')\n"),
+        ),
         // Another statement before the call.
         ("", format!("{MAIN}    import uvicorn\n    port = 8000\n    uvicorn.run(app)\n")),
         (
@@ -172,17 +213,14 @@ fn main_guard_idiom_admits_no_other_statement() {
     assert_empty(escapes(&rows));
 }
 
-/// Calls of other callees, before or after the handoff, that mention neither an imported name
-/// nor a name the handoff's arguments read keep the idiom (the census's other gaining
-/// application calls `validate_runtime_configuration()` before the handoff).
+/// A call of any other callee in the guard, before or after the handoff, keeps main's
+/// behaviour: the handoff escapes at its `(app)` and `/direct` is withheld. These are the rows
+/// an earlier revision of the idiom admitted (the census shape
+/// `validate_runtime_configuration()` before the handoff among them), and the calls that
+/// revision refused for naming a guarded name or holding a deferred form.
 #[test]
-fn main_guard_idiom_admits_unrelated_calls() {
+fn main_guard_idiom_refuses_other_calls() {
     let rows = [
-        (
-            "",
-            "if __name__ == \"__main__\":\n    import uvicorn\n\n    validate_runtime_configuration()\n    uvicorn.run(app, host=WEB_CONFIG[\"host\"], port=WEB_CONFIG[\"port\"])\n"
-                .to_owned(),
-        ),
         (
             "",
             format!("{MAIN}    logging.basicConfig(level=logging.INFO)\n    import uvicorn\n    uvicorn.run(app)\n    cleanup()\n"),
@@ -195,23 +233,10 @@ fn main_guard_idiom_admits_unrelated_calls() {
             "",
             format!("{MAIN}    import uvicorn\n    uvicorn.run(app)\n    handlers[0]('x')\n"),
         ),
-        // `global` statements naming other names, plain or class-private.
         (
             "def load():\n    global settings\n    settings = 1\nclass C:\n    def m(self):\n        global __cache\n",
             format!("{MAIN}    import uvicorn\n    load()\n    uvicorn.run(app)\n"),
         ),
-    ];
-    assert_empty(exempt(&rows));
-}
-
-/// A call of another callee that names the application, an imported name (or its alias) or
-/// another name the handoff reads, or holds a deferred form, refuses the idiom; so does an
-/// in-repo function it can run that rebinds the name through `global`.
-#[test]
-fn main_guard_idiom_refuses_calls_naming_guarded_names() {
-    let rows = [
-        ("", format!("{MAIN}    import uvicorn\n    prepare(app)\n    uvicorn.run(app)\n")),
-        ("", format!("{MAIN}    import uvicorn\n    uvicorn.run(app)\n    prepare(app)\n")),
         ("", format!("{MAIN}    import uvicorn\n    check(uvicorn)\n    uvicorn.run(app)\n")),
         (
             "",
@@ -219,10 +244,6 @@ fn main_guard_idiom_refuses_calls_naming_guarded_names() {
         ),
         ("", format!("{MAIN}    import uvicorn as u\n    check(u)\n    u.run(app)\n")),
         ("", format!("{MAIN}    from uvicorn import run\n    run.cache_clear()\n    run(app)\n")),
-        (
-            "",
-            format!("{MAIN}    import uvicorn\n    bump(PORT)\n    uvicorn.run(app, port=PORT)\n"),
-        ),
         (
             "",
             format!("{MAIN}    import uvicorn\n    configure(factory=lambda: 0)\n    uvicorn.run(app)\n"),
@@ -257,8 +278,78 @@ fn main_guard_idiom_refuses_calls_naming_guarded_names() {
             "def setup():\n    import uvicorn\n    uvicorn.run = print\n",
             format!("{MAIN}    import uvicorn\n    setup()\n    uvicorn.run(app)\n"),
         ),
+        // Review round 4: a helper replacing `uvicorn.run` through a starred `with` target the
+        // write scan does not classify, run before the handoff.
+        (
+            "from contextlib import nullcontext\ndef replacement(target):\n    target.router.routes.clear()\ndef prepare():\n    with nullcontext((replacement, None)) as (*[uvicorn.run], _):\n        pass\n",
+            format!("{MAIN}    import uvicorn\n    prepare()\n    uvicorn.run(app)\n"),
+        ),
+        // Review round 4: a helper rebinding the application, or writing its route list,
+        // through a starred `with` target the application certificate does not classify.
+        (
+            "from contextlib import nullcontext\ndef prepare():\n    global app\n    with nullcontext(('other:app', None)) as (*[app], _):\n        pass\n",
+            format!("{MAIN}    import uvicorn\n    prepare()\n    uvicorn.run(app)\n"),
+        ),
+        (
+            "from contextlib import nullcontext\ndef prepare():\n    with nullcontext(([], None)) as (*[app.router.routes], _):\n        pass\n",
+            format!("{MAIN}    import uvicorn\n    prepare()\n    uvicorn.run(app)\n"),
+        ),
     ];
-    assert_empty(not_exempt(&rows));
+    let mut differences = escapes(&rows);
+    // The census shape and review round 4's keyword-label case escape at the handoff's `(app,`.
+    let keyworded = [
+        (
+            "",
+            "if __name__ == \"__main__\":\n    import uvicorn\n\n    validate_runtime_configuration()\n    uvicorn.run(app, host=WEB_CONFIG[\"host\"], port=WEB_CONFIG[\"port\"])\n"
+                .to_owned(),
+        ),
+        (
+            "",
+            format!("{MAIN}    import uvicorn\n    configure(host='127.0.0.1')\n    uvicorn.run(app, host='0.0.0.0')\n"),
+        ),
+        (
+            "",
+            format!("{MAIN}    import uvicorn\n    bump(PORT)\n    uvicorn.run(app, port=PORT)\n"),
+        ),
+    ];
+    differences.extend(escapes_at(&keyworded, "(app,"));
+    // A call handing the application on is an escape of its own, beside the handoff's.
+    let handing = [
+        (
+            "",
+            format!("{MAIN}    import uvicorn\n    prepare(app)\n    uvicorn.run(app)\n"),
+        ),
+        (
+            "",
+            format!("{MAIN}    import uvicorn\n    uvicorn.run(app)\n    prepare(app)\n"),
+        ),
+    ];
+    differences.extend(escapes_twice(&handing[..1], "prepare(app)", "run(app)"));
+    differences.extend(escapes_twice(&handing[1..], "run(app)", "prepare(app)"));
+    assert_empty(differences);
+}
+
+/// The idiom's conservative refusals, each pinned at the handoff's escape: a `global __x`
+/// outside any class still refuses an imported `_C__x`; an annotation-only member target
+/// (`uvicorn.run: object`, no store at run time) counts as a write of the chain; a backslash
+/// line continuation inside the guard's test refuses the test.
+#[test]
+fn main_guard_idiom_conservative_refusals() {
+    let rows = [
+        (
+            "def helper():\n    global __run\n",
+            format!("{MAIN}    from uvicorn import run as _C__run\n    _C__run(app)\n"),
+        ),
+        (
+            "def helper():\n    import uvicorn\n    uvicorn.run: object\n",
+            format!("{MAIN}    import uvicorn\n    uvicorn.run(app)\n"),
+        ),
+        (
+            "",
+            "if __name__ \\\n== '__main__':\n    import uvicorn\n    uvicorn.run(app)\n".to_owned(),
+        ),
+    ];
+    assert_empty(escapes(&rows));
 }
 
 /// The guard must be a module statement testing exactly `__name__ == "__main__"`.
@@ -374,9 +465,8 @@ fn main_guard_idiom_refuses_the_review_counterexamples() {
             format!("{MAIN}    import uvicorn\n    uvicorn.run = local_run\n    uvicorn.run(app)\n"),
         ),
     ];
-    let mut differences = escapes(&rows);
     // Round 3: a class-private alias in a method; a wildcard before the import in a loop that
-    // reaches a deferred call. Only "not exempt" is asserted for these.
+    // reaches a deferred call. Each escapes at the handoff.
     let deferred = [
         (
             "",
@@ -393,7 +483,8 @@ fn main_guard_idiom_refuses_the_review_counterexamples() {
                 .to_owned(),
         ),
     ];
-    differences.extend(not_exempt(&deferred));
+    let mut differences = escapes(&rows);
+    differences.extend(escapes(&deferred));
     assert_empty(differences);
 }
 
@@ -509,6 +600,18 @@ fn main_guard_idiom_refuses_a_written_member_chain() {
             "def patch(xs):\n    import uvicorn\n    for uvicorn.run in xs:\n        pass\n",
             idiom.clone(),
         ),
+        (
+            "def patch(xs):\n    import uvicorn\n    return [0 for uvicorn.run in xs]\n",
+            idiom.clone(),
+        ),
+        (
+            "def patch(cm):\n    import uvicorn\n    with cm as uvicorn.run:\n        pass\n",
+            idiom.clone(),
+        ),
+        (
+            "def patch():\n    import uvicorn\n    uvicorn.run += 1\n",
+            idiom.clone(),
+        ),
         ("", format!("{idiom}uvicorn.run = local_run\n")),
         (
             "def patch():\n    import uvicorn as u\n    u.run = shim\n",
@@ -585,7 +688,7 @@ fn block_local_import_refuses_other_scopes_and_flows() {
     ];
     let mut differences = escapes(&rows);
     // Reads in a nested function or a lambda refuse the application before the escape
-    // accounting is reached; only "not exempt" is asserted for them.
+    // accounting is reached; that refusal is pinned for them.
     let deferred = [
         (
             "",
@@ -597,7 +700,7 @@ fn block_local_import_refuses_other_scopes_and_flows() {
             format!("{MAIN}    import uvicorn\n    start = lambda: uvicorn.run(app)\n    start()\n"),
         ),
     ];
-    differences.extend(not_exempt(&deferred));
+    differences.extend(refused_before_escape(&deferred));
     assert_empty(differences);
 }
 
