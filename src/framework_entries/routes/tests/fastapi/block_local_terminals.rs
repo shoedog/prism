@@ -195,6 +195,11 @@ fn main_guard_idiom_admits_unrelated_calls() {
             "",
             format!("{MAIN}    import uvicorn\n    uvicorn.run(app)\n    handlers[0]('x')\n"),
         ),
+        // `global` statements naming other names, plain or class-private.
+        (
+            "def load():\n    global settings\n    settings = 1\nclass C:\n    def m(self):\n        global __cache\n",
+            format!("{MAIN}    import uvicorn\n    load()\n    uvicorn.run(app)\n"),
+        ),
     ];
     assert_empty(exempt(&rows));
 }
