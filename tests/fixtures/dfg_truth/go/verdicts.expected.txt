@@ -275,10 +275,10 @@ MISSING            m_lit2.go:lit2RecallFieldIIFE              s.f      d2>u1 (11
 false-edge         m_lit2.go:lit2RecallReceiver               t.f      d1>u1 (122->126) truth -  prism ['cfg_incomplete']
 MISSING            m_lit2.go:lit2RecallReceiver               t.f      d2>u1 (124->126) truth +  prism none
 doubt              m_lit2.go:lit2RecallBeforeCreation         s.f      d1>u1 (132->133) truth +  prism ['cfg_incomplete']
-ok-killed          m_lit2.go:lit2IIFEUnconditional            x        d1>u1 (143->147) truth -  prism ['killed@144']
-ok                 m_lit2.go:lit2IIFEUnconditional            x        d2>u1 (145->147) truth +  prism ['exact']
-ok-killed          m_lit2.go:lit2IIFEParenthesized            x        d1>u1 (152->156) truth -  prism ['killed@153']
-ok                 m_lit2.go:lit2IIFEParenthesized            x        d2>u1 (154->156) truth +  prism ['exact']
+false-edge         m_lit2.go:lit2IIFEUnconditional            x        d1>u1 (143->147) truth -  prism ['cfg_incomplete']
+doubt              m_lit2.go:lit2IIFEUnconditional            x        d2>u1 (145->147) truth +  prism ['cfg_incomplete']
+false-edge         m_lit2.go:lit2IIFEParenthesized            x        d1>u1 (152->156) truth -  prism ['cfg_incomplete']
+doubt              m_lit2.go:lit2IIFEParenthesized            x        d2>u1 (154->156) truth +  prism ['cfg_incomplete']
 doubt              m_lit2.go:lit2CallbackIgnored              x        d1>u1 (161->165) truth +  prism ['cfg_incomplete']
 false-edge         m_lit2.go:lit2CallbackIgnored              x        d2>u1 (163->165) truth -  prism ['cfg_incomplete']
 doubt              m_lit2.go:lit2CallbackRetained             x        d1>u1 (170->174) truth +  prism ['cfg_incomplete']
@@ -399,8 +399,8 @@ doubt              m_lit2.go:lit2BodyOverwrite                a        d2>u2 (62
 false-edge         m_lit2.go:lit2BodyOverwrite                a        d1>u2 (623->626) truth -  prism ['cfg_incomplete']
 false-edge         m_lit2.go:lit2IncParenInLiteral            x        d1>u1 (643->647) truth -  prism ['cfg_incomplete']
 false-edge         m_lit2.go:lit2IncParenCommentInLiteral     x        d1>u1 (652->656) truth -  prism ['cfg_incomplete']
-ok-killed          m_lit2.go:lit2AssignParenCommentInLiteral  x        d1>u1 (661->665) truth -  prism ['killed@662']
-ok                 m_lit2.go:lit2AssignParenCommentInLiteral  x        d2>u1 (663->665) truth +  prism ['exact']
+false-edge         m_lit2.go:lit2AssignParenCommentInLiteral  x        d1>u1 (661->665) truth -  prism ['cfg_incomplete']
+doubt              m_lit2.go:lit2AssignParenCommentInLiteral  x        d2>u1 (663->665) truth +  prism ['cfg_incomplete']
 false-edge         m_lit2.go:lit2UnclassifiedTargetInLiteral  x        d1>u1 (670->674) truth -  prism ['cfg_incomplete']
 report             m_lit2.go:lit2PtrTakenInsideLiteral        x        d1>u1 (679->684) truth ?  prism ['exact']
 false-edge         m_lit2.go:lit2IncIndexedFieldInLiteral     ts.[]    d1>u1 (690->694) truth -  prism ['cfg_incomplete']
@@ -662,4 +662,4 @@ ok                 m_typeswitch.go:typeSwitchDefault                r        d3>
 ok                 m_typeswitch.go:typeSwitchDefault                v        d4>u2 (47->49) truth +  prism ['exact']
 ok                 m_typeswitch.go:typeSwitchDefault                v        d4>u3 (47->51) truth +  prism ['exact']
 UNLISTED           m_typeswitch.go:typeSwitchSelf                   v        (15->14) prism ['cfg_incomplete'] to=['v']
---- FALSE-KILLED=6 MISSING=20 UNLISTED=93 WRONG-EXACT=13 WRONG-EXACT(model)=2 doubt=102 false-edge=79 indirect:edge=1 indirect:none=1 ok=323 ok-killed=21 report=3
+--- FALSE-KILLED=6 MISSING=20 UNLISTED=93 WRONG-EXACT=13 WRONG-EXACT(model)=2 doubt=105 false-edge=82 indirect:edge=1 indirect:none=1 ok=320 ok-killed=18 report=3

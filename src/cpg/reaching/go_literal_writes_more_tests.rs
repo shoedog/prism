@@ -196,7 +196,7 @@ fn s1_a_use_line_the_certificate_cannot_read_moves_the_label() {
 }
 
 /// Programs that hit each trace line: an L1 (literal def), an L2 per overlap kind, an R.
-const TRACE_SOURCE: &str = "package pkg\n\ntype T struct{ f, g int }\n\nvar pkgS T\n\nfunc use(...interface{}) {}\nfunc run(f func()) {}\nfunc mk() T { return T{} }\n\nfunc l1(c bool) {\n\tx := 1\n\trun(func() {\n\t\tx = 2\n\t})\n\tuse(x)\n}\n\nfunc o2(c bool) {\n\tx := 1\n\trun(func() {\n\t\tx++\n\t})\n\tuse(x)\n}\n\nfunc s2() {\n\ts := mk()\n\ts.f = 1\n\trun(func() {\n\t\ts.g = 2\n\t})\n\tuse(s.f)\n}\n\nfunc r() {\n\tvar s T\n\ts.f = 1\n\tgo func() {\n\t\ts.f = 2\n\t}()\n\tuse(s)\n}\n";
+const TRACE_SOURCE: &str = "package pkg\n\ntype T struct{ f, g int }\n\nvar pkgS T\n\nfunc use(...interface{}) {}\nfunc run(f func()) {}\nfunc mk() T { return T{} }\n\nfunc l1(c bool) {\n\tx := 1\n\trun(func() {\n\t\tx = 2\n\t})\n\tuse(x)\n}\n\nfunc o2(c bool) {\n\tx := 1\n\trun(func() {\n\t\tx++\n\t})\n\tuse(x)\n}\n\nfunc s2() {\n\ts := mk()\n\ts.f = 1\n\trun(func() {\n\t\ts.g = 2\n\t})\n\tuse(s.f)\n}\n\nfunc r() {\n\tvar s T\n\ts.f = 1\n\tfunc() {\n\t\ts.f = 2\n\t}()\n\tuse(s)\n}\n";
 
 const TRACE_CHILD: &str = "PRISM_GO_LITERAL_TEST_CHILD";
 

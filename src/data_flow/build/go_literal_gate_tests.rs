@@ -136,7 +136,7 @@ fn a1_changes_no_file_without_a_function_literal() {
 }
 
 const RECEIVER_MAIN: &str =
-    "package pkg\n\nfunc use(p *B, x string) {\n\tp.f = x\n\tgo func() {\n\t\tp.f = \"\"\n\t}()\n\tp.run()\n}\n";
+    "package pkg\n\nfunc use(p *B, x string) {\n\tp.f = x\n\tfunc() {\n\t\tp.f = \"\"\n\t}()\n\tp.run()\n}\n";
 const FUNC_FIELD: &str = "package pkg\n\ntype A struct{ run func() }\n";
 const INT_FIELD: &str = "package pkg\n\ntype A struct{ run int }\n";
 
@@ -276,7 +276,7 @@ fn truth_matrix_labels_agree_on_cold_full_and_partial_builds() {
     let mut edited_sources = sources.clone();
     let lit2 = edited_sources.get_mut("m_lit2.go").unwrap();
     *lit2 = lit2.replacen("package matrix\n", "package matrix\n\n// shifted\n", 1)
-        + "\nfunc lit2Added() {\n\tx := 1\n\tgo func() {\n\t\tx = 2\n\t}()\n\tuse(x)\n}\n";
+        + "\nfunc lit2Added() {\n\tx := 1\n\tfunc() {\n\t\tx = 2\n\t}()\n\tuse(x)\n}\n";
     let edited: BTreeMap<String, ParsedFile> = edited_sources
         .iter()
         .map(|(p, s)| (p.clone(), ParsedFile::parse(p, s, Language::Go).unwrap()))
@@ -307,8 +307,7 @@ fn truth_matrix_labels_agree_on_cold_full_and_partial_builds() {
 
 /// Review round 1 of #1099, F3: with the Go selector-operand descent of the capture collector off
 /// (base capture behaviour), L2 alone refuses an edge whose read lies inside the writing literal:
-/// `x := 0; f := func() int { x++; return <read> }; return f()` (a bound and called literal: one
-/// that runs in place keeps the base labels). The producer runs on this thread.
+/// `x := 0; return func() int { x++; return <read> }()`. The producer runs on this thread.
 #[test]
 fn l2_alone_refuses_a_read_inside_the_writing_literal() {
     let types = "type S struct{ F int }\ntype N struct{ In S }\ntype L []S\n\nfunc (L) M() int { return 0 }\nfunc g(int) S { return S{} }\n";
@@ -321,7 +320,7 @@ fn l2_alone_refuses_a_read_inside_the_writing_literal() {
         "a[(x)].F",
     ] {
         let source = format!(
-            "package pkg\n\n{types}\nfunc f(a [2]S, b [2]N, l L) int {{\n\tx := 0\n\tf := func() int {{\n\t\tx++\n\t\treturn {read}\n\t}}\n\treturn f()\n}}\n"
+            "package pkg\n\n{types}\nfunc f(a [2]S, b [2]N, l L) int {{\n\tx := 0\n\treturn func() int {{\n\t\tx++\n\t\treturn {read}\n\t}}()\n}}\n"
         );
         let line = |marker: &str| source.lines().position(|l| l.contains(marker)).unwrap() + 1;
         let (from, to) = (line("x := 0"), line(&format!("return {read}")));

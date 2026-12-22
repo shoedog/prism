@@ -1,24 +1,14 @@
 //! A1 (#1089), Go only: labels for writes spelled inside the function literals of an owner.
 //!
 //! A def recorded inside a `func_literal` is placed on the owner statement that holds the literal,
-//! as if the literal's body ran there. That placement is trusted only for a write that runs in
-//! place (`in_place`): its literal, and every literal around it, is immediately invoked outside
-//! `go`/`defer` (the recall lane's run-site rule, `go_literal_mode::immediately_invoked`) and is in
-//! no case header or short-circuit operand; the write runs on every run of the creation statement;
-//! it is the one write of its spelling in the literal, the creation statement spells it nowhere
-//! else, and it lies on an interior line of the literal. Such a recorded def kills and is labelled
-//! as in the base. Every other literal def (stored, escaping, under `go`/`defer`, passed as an
-//! argument, bound and called, or never called, which is not modelled) loses that trust, and this
-//! module gives the reaching-definitions pass the facts it needs (label-only: no edge, def or use
-//! changes):
+//! as if the literal's body ran there. This module gives the reaching-definitions pass the facts it
+//! needs to stop trusting that placement (label-only: no edge, def or use changes):
 //! - Step 0: a literal def kills nothing (`no_kill`, read by `DefinitionBuckets::kill_sets`).
 //! - L1: an edge whose candidate defs include a literal def is never decided by the reaching sets;
 //!   it is `cfg_incomplete` (`literal_source`).
 //! - L2: an `exact` edge from a def of direct code stays `exact` only when no literal write of the
 //!   inventory can run between the def and the read, by a syntactic no-interference certificate
-//!   (`refine_outer`); a read inside the writing literal never gets one. The inventory holds every
-//!   literal write, in place or not; a trusted recorded def (and its syntactic target) is skipped
-//!   for an edge of its own path, which the reaching sets decide.
+//!   (`refine_outer`); a read inside the writing literal never gets one.
 //! - R: an `exact` recall-lane edge becomes `cfg_incomplete` when a literal that does not hold the
 //!   read writes the contribution (`refine_recall`).
 //!
@@ -47,7 +37,6 @@ use std::sync::OnceLock;
 use tree_sitter::Node;
 
 mod fields;
-mod in_place;
 mod targets;
 
 type Span = (usize, usize);
@@ -69,9 +58,6 @@ struct Entry {
     def: Option<usize>,
     /// The binding a syntactic target reassigns (`binding_at` its root).
     binding: Option<BindingId>,
-    /// A recorded def whose base placement stands (`in_place`), or its syntactic target: the
-    /// reaching sets decide an edge of its own path.
-    modelled: bool,
 }
 
 /// One occurrence of a name on a line of the owner.
@@ -216,49 +202,20 @@ impl<'a> GoLiteralWrites<'a> {
                 .filter(|span| contains(*span, byte))
                 .max_by_key(|span| span.1 - span.0)
         };
-        // Every reassigning write target inside a literal, read from syntax (source 2).
-        let mut sites = Vec::new();
-        for literal in &outermost {
-            targets::reassigning_targets(*literal, &mut sites);
-        }
-        let targets: Vec<targets::Target> = sites
-            .into_iter()
-            .flat_map(|site| targets::read(parsed, site))
-            .filter(|t| innermost(t.root_byte).is_some())
-            .collect();
-        // The writes whose base placement stands (`in_place`): every literal def and target.
-        let in_literal: Vec<usize> = (0..defs.len())
-            .filter(|&i| innermost(defs[i].start_byte).is_some())
-            .collect();
-        let writes: Vec<in_place::Write<'_>> = in_literal
+        let no_kill: Vec<bool> = defs
             .iter()
-            .map(|&i| (defs[i].start_byte, &defs[i].path.base))
-            .chain(targets.iter().map(|t| (t.root_byte, &t.path.base)))
-            .filter_map(|(byte, base)| {
-                Some(in_place::Write {
-                    byte,
-                    base,
-                    outer: outer_of(byte)?,
-                })
-            })
+            .map(|def| innermost(def.start_byte).is_some())
             .collect();
-        let trusted = in_place::trusted(parsed, &writes);
-        let (def_trusted, target_trusted) = trusted.split_at(in_literal.len());
-        let mut no_kill = vec![false; defs.len()];
-        for (&i, &kept) in in_literal.iter().zip(def_trusted) {
-            no_kill[i] = !kept;
-        }
         let mut entries = Vec::new();
         // Source 1: every literal def, with the path the producer recorded.
-        for (&index, &modelled) in in_literal.iter().zip(def_trusted) {
-            let def = &defs[index];
-            if index >= n_recorded || def.alias_derived {
-                continue;
-            }
+        for (index, def) in defs.iter().enumerate().take(n_recorded) {
             let (Some(inner), Some(outer)) = (innermost(def.start_byte), outer_of(def.start_byte))
             else {
                 continue;
             };
+            if def.alias_derived {
+                continue;
+            }
             let plain = !def.path.has_fields()
                 && parsed
                     .tree
@@ -277,34 +234,33 @@ impl<'a> GoLiteralWrites<'a> {
                 fallback: false,
                 def: Some(index),
                 binding: None,
-                modelled,
             });
         }
-        // Source 2: the targets; one at the byte and path of a recorded def it shares that def's
-        // trust.
-        for (target, &kept) in targets.into_iter().zip(target_trusted) {
-            let (Some(inner), Some(outer)) =
-                (innermost(target.root_byte), outer_of(target.root_byte))
-            else {
-                continue;
-            };
-            let modelled = kept
-                && defs[..n_recorded].iter().any(|d| {
-                    !d.alias_derived && d.start_byte == target.root_byte && d.path == target.path
+        // Source 2: every reassigning write target inside a literal, read from syntax.
+        let mut sites = Vec::new();
+        for literal in &outermost {
+            targets::reassigning_targets(*literal, &mut sites);
+        }
+        for site in sites {
+            for target in targets::read(parsed, site) {
+                let (Some(inner), Some(outer)) =
+                    (innermost(target.root_byte), outer_of(target.root_byte))
+                else {
+                    continue;
+                };
+                // A reassignment resolves at its root: a Go function body has no use before its
+                // declaration, and a `:=` declaration is visible only after its statement.
+                let binding = facts.binding_at(&target.path.base, target.root_byte);
+                entries.push(Entry {
+                    path: target.path,
+                    inner,
+                    outer,
+                    plain: target.plain,
+                    fallback: target.fallback,
+                    def: None,
+                    binding: Some(binding),
                 });
-            // A reassignment resolves at its root: a Go function body has no use before its
-            // declaration, and a `:=` declaration is visible only after its statement.
-            let binding = facts.binding_at(&target.path.base, target.root_byte);
-            entries.push(Entry {
-                path: target.path,
-                inner,
-                outer,
-                plain: target.plain,
-                fallback: target.fallback,
-                def: None,
-                binding: Some(binding),
-                modelled,
-            });
+            }
         }
         if entries.is_empty() {
             return None;
@@ -500,9 +456,8 @@ impl<'a> GoLiteralWrites<'a> {
             .entries
             .iter()
             .filter(|w| {
-                !(w.modelled && w.path == edge.to.path && w.path == edge.from.path)
-                    && (self.overlap(facts, &w.path, &edge.to.path, root)
-                        || self.overlap(facts, &w.path, &edge.from.path, root))
+                self.overlap(facts, &w.path, &edge.to.path, root)
+                    || self.overlap(facts, &w.path, &edge.from.path, root)
             })
             .collect();
         if spelled.is_empty() {
@@ -653,20 +608,30 @@ impl<'a> GoLiteralWrites<'a> {
 /// `switch` when the literal lies in a case header (its operands are evaluated on entry, before any
 /// arm, whatever the source order of the arms).
 fn creation_statement(literal: Node<'_>) -> Node<'_> {
-    if let Some(statement) = in_place::case_header_statement(literal) {
-        return statement;
-    }
+    let mut nearest = None;
     let mut node = literal;
     while let Some(parent) = node.parent() {
-        if is_statement(parent.kind()) {
-            return parent;
+        let header = match parent.kind() {
+            "communication_case" => parent.child_by_field_name("communication"),
+            "expression_case" => parent.child_by_field_name("value"),
+            _ => None,
+        };
+        if header.is_some_and(|h| {
+            h.start_byte() <= literal.start_byte() && literal.end_byte() <= h.end_byte()
+        }) {
+            if let Some(statement) = parent.parent() {
+                return statement;
+            }
+        }
+        if nearest.is_none() && is_statement(parent.kind()) {
+            nearest = Some(parent);
         }
         if matches!(parent.kind(), "function_declaration" | "method_declaration") {
             break;
         }
         node = parent;
     }
-    node
+    nearest.unwrap_or(node)
 }
 
 /// The edge was classified on the flat reaching sets (`classify_edge`'s `lookup_uncertain ||
@@ -789,8 +754,8 @@ pub(crate) fn without<T>(f: impl FnOnce() -> T) -> T {
 #[path = "go_literal_writes_fold1_tests.rs"]
 mod fold1_tests;
 #[cfg(test)]
-#[path = "go_literal_writes_fold2_tests.rs"]
-mod fold2_tests;
+#[path = "go_literal_writes_known_limit_tests.rs"]
+mod known_limit_tests;
 #[cfg(test)]
 #[path = "go_literal_writes_more_tests.rs"]
 mod more_tests;

@@ -56,23 +56,6 @@ impl Idents {
     }
 }
 
-/// `node` is the function of the call `call`.
-fn is_callee(node: Node<'_>, call: Node<'_>) -> bool {
-    call.kind() == "call_expression"
-        && call
-            .child_by_field_name("function")
-            .is_some_and(|f| f.id() == node.id())
-}
-
-/// The literal is called where it stands (`func(){..}()`, outer parentheses allowed) and the call
-/// is not the call of a `go` or `defer` statement: the `AtCreation` mode `mode` gives a callee, so
-/// its body runs synchronously at that call (read by A1, `go_literal_writes`).
-pub(super) fn immediately_invoked(literal: Node<'_>) -> bool {
-    let node = peel(literal);
-    node.parent()
-        .is_some_and(|call| is_callee(node, call) && !under_go_or_defer(call))
-}
-
 fn under_go_or_defer(call: Node<'_>) -> bool {
     call.parent()
         .is_some_and(|p| matches!(p.kind(), "go_statement" | "defer_statement"))
@@ -126,11 +109,15 @@ pub(super) fn mode(
         return (Mode::Escaping, None);
     };
     match parent.kind() {
-        "call_expression" if is_callee(node, parent) => {
-            let at = if immediately_invoked(literal) {
-                Mode::AtCreation
-            } else {
+        "call_expression"
+            if parent
+                .child_by_field_name("function")
+                .is_some_and(|f| f.id() == node.id()) =>
+        {
+            let at = if under_go_or_defer(parent) {
                 Mode::Escaping
+            } else {
+                Mode::AtCreation
             };
             (at, None)
         }
