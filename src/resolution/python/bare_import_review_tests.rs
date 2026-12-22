@@ -76,7 +76,8 @@ fn renamed() -> std::collections::BTreeMap<String, crate::ast::ParsedFile> {
         ),
         (
             "app/classcomp.py",
-            "class Holder:\n    from worker import f as h\n    vals = [h(x) for x in range(3)]\n",
+            "def build():\n    class Holder:\n        from worker import f as h\n\
+             \x20       vals = [h(x) for x in range(3)]\n\n    return Holder\n",
         ),
         ("lenmod.py", "def lf(x):\n    return x\n\n\nlf = len\n"),
         (

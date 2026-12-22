@@ -466,6 +466,18 @@ pub(crate) struct PythonAttributeLoadScan {
     pub store_skips: usize,
 }
 
+/// The repository's Python paths beyond those a graph indexes (#1087).
+#[derive(Debug, Clone, Default)]
+pub(crate) enum PythonRepoPaths {
+    /// The loader parsed every Python file it found (or there is no loader).
+    #[default]
+    Indexed,
+    /// Python paths the loader listed or skipped without parsing.
+    Listed(std::sync::Arc<std::collections::BTreeSet<String>>),
+    /// The repository listing failed.
+    Unknown,
+}
+
 /// Wraps a tree-sitter parse tree with helpers for slicing analysis.
 #[derive(Clone)]
 pub struct ParsedFile {
@@ -519,6 +531,9 @@ pub struct ParsedFile {
     /// Stamped with the texts: the census inputs the loader could not read (an unreadable
     /// file, a symlink out of the repository, an oversize non-C input with a directive leader), so a freshness probe can stamp them too.
     c_census_lost: Option<std::sync::Arc<std::collections::BTreeSet<String>>>,
+    /// Stamped by a loader that parsed part of the repository (#1087): the Python paths it
+    /// listed or skipped without parsing, which a `from` import can still name.
+    python_repo_paths: PythonRepoPaths,
     /// File-local extraction census, invalidated with loader stamps; never persisted.
     assignment_census: std::sync::OnceLock<crate::call_graph::c::macro_census::CMacroCensus>,
 }
@@ -557,6 +572,14 @@ impl ParsedFile {
 
     pub(crate) fn c_family_skipped_in_repo(&self) -> bool {
         self.c_family_skipped_in_repo
+    }
+
+    pub(crate) fn python_repo_paths(&self) -> &PythonRepoPaths {
+        &self.python_repo_paths
+    }
+
+    pub(crate) fn set_python_repo_paths(&mut self, paths: PythonRepoPaths) {
+        self.python_repo_paths = paths;
     }
 
     pub(crate) fn set_c_census_texts(
@@ -638,6 +661,7 @@ impl ParsedFile {
             c_family_skipped_in_repo: false,
             c_census_texts: None,
             c_census_lost: None,
+            python_repo_paths: PythonRepoPaths::Indexed,
             assignment_census: std::sync::OnceLock::new(),
         };
         pf.functions = pf.build_function_table();

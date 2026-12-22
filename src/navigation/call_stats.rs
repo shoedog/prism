@@ -234,8 +234,6 @@ pub fn call_stats(cg: &CallGraph) -> serde_json::Value {
     let mut jsx_intrinsic = 0usize;
     let mut local_binding_unproven = 0usize;
     let mut arg_fanout = 0usize;
-    // #1087: Python bare-name sites kept on R5 only by a star import in their file.
-    let mut python_bare_star_import_kept = 0usize;
     // S1b-3b (SPEC §5): bindings kept at base behavior, by reason, observable regardless of
     // the resolution outcome a site lands on (a `MayCall`/`Position` site can still drop for
     // an unrelated reason downstream, for example `UnknownName`).
@@ -290,7 +288,6 @@ pub fn call_stats(cg: &CallGraph) -> serde_json::Value {
                 _ => {}
             }
             let out = cg.resolve_call_site_full(site);
-            python_bare_star_import_kept += usize::from(cg.python_bare_star_kept(site, &out));
             match out.drop {
                 Some(DropReason::MultiOwnerCollision) => multi += 1,
                 Some(DropReason::ExternalReceiver) => external += 1,
@@ -710,15 +707,6 @@ pub fn call_stats(cg: &CallGraph) -> serde_json::Value {
             "go_owner_identity_partition_affected_edges".to_string(),
             go_owner_identity_partition.affected_edges.into(),
         );
-    }
-    // Present only when nonzero, so the output of a repository without such sites is unchanged.
-    if python_bare_star_import_kept > 0 {
-        if let Some(object) = stats.as_object_mut() {
-            object.insert(
-                "python_bare_star_import_kept".to_string(),
-                python_bare_star_import_kept.into(),
-            );
-        }
     }
     stats
 }

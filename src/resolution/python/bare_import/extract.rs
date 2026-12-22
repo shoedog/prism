@@ -1,150 +1,283 @@
-//! Every `from M import N [as n]` of one Python file, with the source region where its name is visible.
+//! The binding census of one Python file (#1087): every spelling any binding form in any scope
+//! names, with the `from` imports kept apart by module.
+//!
+//! Binding forms: assignment, annotated and augmented targets (with unpacking), `for` and
+//! comprehension targets, `with`/`except`/`case` `as` aliases, walrus, `import` and `from`
+//! imports and their aliases (`from __future__` too), `def` and `class` names, function and
+//! lambda parameters, `global` and `nonlocal` names, `del` targets, type aliases and type
+//! parameters, and every identifier of a `case` pattern (a superset of its captures). The
+//! census over-approximates where a form is unclear, which only keeps more sites.
 
-use super::{FileImports, MemberImport, Visible};
+use super::{FileBindings, Module};
 use crate::ast::ParsedFile;
 use tree_sitter::Node;
 
-pub(super) fn file(path: &str, parsed: &ParsedFile) -> FileImports {
-    let mut out = FileImports::default();
-    let mut walk = Walk {
-        path,
-        parsed,
+pub(super) fn file(parsed: &ParsedFile) -> FileBindings {
+    let root = parsed.tree.root_node();
+    let mut out = FileBindings::default();
+    if root.has_error() {
+        out.opaque = true;
+        return out;
+    }
+    let mut census = Census {
         src: parsed.source.as_bytes(),
         out: &mut out,
     };
-    walk.visit(parsed.tree.root_node(), true);
+    census.visit(root);
     out
 }
 
-struct Walk<'a> {
-    path: &'a str,
-    parsed: &'a ParsedFile,
+/// Builtins that read or write a namespace by name: a call of one hides bindings (`vars` only
+/// without arguments; a Python 2 `exec` statement too).
+const NAMESPACE_CALLS: &[&str] = &["exec", "execfile", "globals", "locals", "vars"];
+
+struct Census<'a> {
     src: &'a [u8],
-    out: &'a mut FileImports,
+    out: &'a mut FileBindings,
 }
 
-impl Walk<'_> {
-    /// `module` is true outside every function and class body.
-    fn visit(&mut self, node: Node<'_>, module: bool) {
+impl Census<'_> {
+    fn visit(&mut self, node: Node<'_>) {
+        if self.out.opaque {
+            return;
+        }
         match node.kind() {
-            "import_from_statement" => {
-                record(node, self.src, self.out);
+            "identifier" => {
+                // Python NFKC-normalizes identifiers; the census compares raw spelling.
+                if !self.src[node.byte_range()].is_ascii() {
+                    self.out.opaque = true;
+                }
                 return;
             }
-            "function_definition" if module => {
-                // A module-level def, possibly under `if`/`try`: the function a `from` import
-                // of its name reaches, by the identity the call graph registers.
-                let owner = node
-                    .parent()
-                    .filter(|p| p.kind() == "decorated_definition")
-                    .unwrap_or(node);
-                if let (Some(name), Some(id)) = (
-                    node.child_by_field_name("name"),
-                    crate::anon_owner::emitted_identity(self.parsed, &owner, self.path),
-                ) {
-                    self.out
-                        .module_defs
-                        .entry(text(&name, self.src))
-                        .or_default()
-                        .push(id);
-                }
+            // A Python 2 `exec` statement binds what its code binds.
+            "exec_statement" => {
+                self.out.opaque = true;
+                return;
             }
+            "import_from_statement" => self.from_import(node),
+            "import_statement" | "future_import_statement" => self.import(node),
+            "function_definition" | "class_definition" => self.field(node, "name"),
+            "parameters" | "lambda_parameters" => self.parameters(node),
+            "assignment" | "augmented_assignment" | "for_statement" | "for_in_clause" => {
+                self.field(node, "left")
+            }
+            "named_expression" => self.field(node, "name"),
+            "as_pattern" | "except_clause" | "except_group_clause" => self.alias(node),
+            "global_statement" | "nonlocal_statement" | "delete_statement" => self.children(node),
+            "type_alias_statement" => self.field_identifiers(node, "left"),
+            "type_parameter" | "case_pattern" => self.identifiers(node),
+            "call" => self.namespace_call(node),
+            "subscript" => self.module_self_access(node),
             _ => {}
         }
-        let module = module && !matches!(node.kind(), "function_definition" | "class_definition");
         let mut cursor = node.walk();
         for child in node.named_children(&mut cursor) {
-            self.visit(child, module);
+            self.visit(child);
         }
     }
-}
 
-fn record(node: Node<'_>, src: &[u8], out: &mut FileImports) {
-    let Some(module) = node.child_by_field_name("module_name") else {
-        return;
-    };
-    let module = text(&module, src);
-    let scope = visibility(node);
-    let mut cursor = node.walk();
-    if node
-        .named_children(&mut cursor)
-        .any(|c| c.kind() == "wildcard_import")
-    {
-        out.star = true;
-        if scope == Visible::Module {
-            out.module_stars.push(module.clone());
+    fn text(&self, node: Node<'_>) -> String {
+        node.utf8_text(self.src).unwrap_or_default().to_string()
+    }
+
+    fn bind(&mut self, name: String) {
+        self.out.bound.insert(name);
+    }
+
+    fn field(&mut self, node: Node<'_>, field: &str) {
+        if let Some(target) = node.child_by_field_name(field) {
+            self.targets(target);
         }
     }
-    let mut cursor = node.walk();
-    for name in node.children_by_field_name("name", &mut cursor) {
-        let (member, local) = match name.kind() {
-            "aliased_import" => {
-                let (Some(member), Some(alias)) = (
-                    name.child_by_field_name("name"),
-                    name.child_by_field_name("alias"),
-                ) else {
-                    continue;
-                };
-                (text(&member, src), text(&alias, src))
-            }
-            _ => (text(&name, src), text(&name, src)),
-        };
-        out.members.push(MemberImport {
-            module: module.clone(),
-            member,
-            local,
-            scope: scope.clone(),
-        });
-    }
-}
 
-/// Python binds an import in the innermost function or class scope around it. A function's names
-/// are visible in its whole body, nested functions included; a class body's names are not visible
-/// inside the functions and lambdas nested in it.
-fn visibility(node: Node<'_>) -> Visible {
-    let mut up = node.parent();
-    while let Some(n) = up {
-        match n.kind() {
-            "function_definition" => {
-                if let Some(body) = n.child_by_field_name("body") {
-                    return Visible::Region {
-                        start: body.start_byte(),
-                        end: body.end_byte(),
-                        holes: Vec::new(),
-                    };
-                }
+    fn field_identifiers(&mut self, node: Node<'_>, field: &str) {
+        if let Some(target) = node.child_by_field_name(field) {
+            self.identifiers(target);
+        }
+    }
+
+    fn children(&mut self, node: Node<'_>) {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            self.targets(child);
+        }
+    }
+
+    /// Names a target binds: identifiers through tuple, list, star and parenthesized forms,
+    /// never an attribute or a subscript.
+    fn targets(&mut self, node: Node<'_>) {
+        match node.kind() {
+            "identifier" => {
+                let name = self.text(node);
+                self.bind(name);
             }
-            "class_definition" => {
-                if let Some(body) = n.child_by_field_name("body") {
-                    let mut holes = Vec::new();
-                    nested_bodies(body, &mut holes);
-                    return Visible::Region {
-                        start: body.start_byte(),
-                        end: body.end_byte(),
-                        holes,
-                    };
-                }
-            }
+            "pattern_list"
+            | "tuple_pattern"
+            | "list_pattern"
+            | "list_splat_pattern"
+            | "splat_pattern"
+            | "dictionary_splat_pattern"
+            | "as_pattern_target"
+            | "tuple"
+            | "list"
+            | "list_splat"
+            | "expression_list"
+            | "parenthesized_expression" => self.children(node),
             _ => {}
         }
-        up = n.parent();
     }
-    Visible::Module
-}
 
-fn nested_bodies(node: Node<'_>, out: &mut Vec<(usize, usize)>) {
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        if matches!(child.kind(), "function_definition" | "lambda") {
-            if let Some(body) = child.child_by_field_name("body") {
-                out.push((body.start_byte(), body.end_byte()));
-                continue;
+    /// Every identifier under `node` (a superset of the names it binds).
+    fn identifiers(&mut self, node: Node<'_>) {
+        if node.kind() == "identifier" {
+            let name = self.text(node);
+            self.bind(name);
+            return;
+        }
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            self.identifiers(child);
+        }
+    }
+
+    fn alias(&mut self, node: Node<'_>) {
+        if let Some(alias) = node.child_by_field_name("alias") {
+            self.targets(alias);
+            return;
+        }
+        // Some grammar forms expose the alias only as the child after `as`.
+        let mut cursor = node.walk();
+        let aliases: Vec<_> = node
+            .named_children(&mut cursor)
+            .filter(|child| child.prev_sibling().is_some_and(|prev| prev.kind() == "as"))
+            .collect();
+        for alias in aliases {
+            self.targets(alias);
+        }
+    }
+
+    fn parameters(&mut self, node: Node<'_>) {
+        let mut cursor = node.walk();
+        for param in node.named_children(&mut cursor) {
+            match param.kind() {
+                "default_parameter" | "typed_default_parameter" => self.field(param, "name"),
+                // `name: type`: the first child is the name, the rest the annotation.
+                "typed_parameter" => {
+                    if let Some(first) = param.named_child(0) {
+                        self.targets(first);
+                    }
+                }
+                _ => self.targets(param),
             }
         }
-        nested_bodies(child, out);
     }
-}
 
-fn text(n: &Node<'_>, src: &[u8]) -> String {
-    n.utf8_text(src).unwrap_or_default().to_string()
+    /// `import a.b` binds `a`, `import a.b as c` binds `c`; `from __future__ import x` binds `x`.
+    fn import(&mut self, node: Node<'_>) {
+        let mut cursor = node.walk();
+        for name in node.children_by_field_name("name", &mut cursor) {
+            let bound = match name.kind() {
+                "aliased_import" => name.child_by_field_name("alias"),
+                _ => name.named_child(0).or(Some(name)),
+            };
+            if let Some(bound) = bound {
+                self.identifiers_first(bound);
+            }
+        }
+    }
+
+    fn identifiers_first(&mut self, node: Node<'_>) {
+        if node.kind() == "identifier" {
+            let name = self.text(node);
+            self.bind(name);
+        } else if let Some(first) = node.named_child(0) {
+            self.identifiers_first(first);
+        }
+    }
+
+    fn from_import(&mut self, node: Node<'_>) {
+        let mut cursor = node.walk();
+        if node
+            .named_children(&mut cursor)
+            .any(|c| c.kind() == "wildcard_import")
+        {
+            self.out.opaque = true; // A star import can bind any name.
+            return;
+        }
+        let module = node
+            .child_by_field_name("module_name")
+            .map_or(Module { path: None }, |m| self.module(m));
+        let mut cursor = node.walk();
+        let names: Vec<_> = node.children_by_field_name("name", &mut cursor).collect();
+        for name in names {
+            let local = match name.kind() {
+                "aliased_import" => name.child_by_field_name("alias").map(|a| self.text(a)),
+                "dotted_name" if name.named_child_count() == 1 => Some(self.text(name)),
+                _ => None,
+            };
+            match local {
+                Some(local) => self
+                    .out
+                    .from_imports
+                    .entry(local)
+                    .or_default()
+                    .push(module.clone()),
+                // An unreadable name: the import's identifiers bind as ordinary names.
+                None => self.identifiers(name),
+            }
+        }
+    }
+
+    /// The dotted path of a module, rebuilt from its identifiers so spacing, comments and line
+    /// continuations do not change it; `None` for a bare relative module or an unreadable one.
+    fn module(&self, node: Node<'_>) -> Module {
+        let dotted = match node.kind() {
+            "dotted_name" => Some(node),
+            "relative_import" => {
+                let mut cursor = node.walk();
+                let found = node
+                    .named_children(&mut cursor)
+                    .find(|c| c.kind() == "dotted_name");
+                found
+            }
+            _ => None,
+        };
+        let path = dotted.and_then(|d| {
+            let mut cursor = d.walk();
+            let parts: Vec<String> = d
+                .named_children(&mut cursor)
+                .map(|part| (part.kind() == "identifier").then(|| self.text(part)))
+                .collect::<Option<_>>()?;
+            (!parts.is_empty()).then(|| parts.join("."))
+        });
+        Module { path }
+    }
+
+    fn namespace_call(&mut self, node: Node<'_>) {
+        let Some(function) = node.child_by_field_name("function") else {
+            return;
+        };
+        let name = self.text(function);
+        if function.kind() != "identifier" || !NAMESPACE_CALLS.contains(&name.as_str()) {
+            return;
+        }
+        // `vars(x)` reads `x`'s attributes; only `vars()` is the calling namespace.
+        let no_arguments = node
+            .child_by_field_name("arguments")
+            .is_some_and(|a| a.named_child_count() == 0);
+        if name != "vars" || no_arguments {
+            self.out.opaque = true;
+        }
+    }
+
+    /// `sys.modules[__name__]`: the module's own namespace, written by attribute or `setattr`.
+    fn module_self_access(&mut self, node: Node<'_>) {
+        let value = node.child_by_field_name("value");
+        let key = node.child_by_field_name("subscript");
+        if value.is_some_and(|v| self.text(v).replace(char::is_whitespace, "") == "sys.modules")
+            && key.is_some_and(|k| self.text(k) == "__name__")
+        {
+            self.out.opaque = true;
+        }
+    }
 }

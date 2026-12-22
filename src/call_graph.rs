@@ -653,7 +653,7 @@ pub struct CallGraph {
     #[serde(default)]
     pub(crate) python_local_names:
         BTreeMap<String, crate::resolution::python::local_names::FileScopes>,
-    /// Python `from M import N` bindings with their visible regions, keyed by file (#1087).
+    /// Python binding census per file and the repository's module paths (#1087).
     #[serde(default)]
     pub(crate) python_bare_imports: crate::resolution::python::bare_import::ImportFacts,
     /// Source-backed anonymous proof evidence; partial builds refresh it from all current files.
