@@ -582,8 +582,8 @@ def observations(row, case):
             labels = ("exact",) if row["lang"] == "js" and receiver == receivers[1] else ()
             edges.append(edge(endpoint("Use", receiver), q_def, *labels))
             edges.append(edge(endpoint("Use", receiver), p_def))
-        formal_label = "exact" if row["lang"] == "js" else "nameonly_cfg_incomplete"
-        edges.append(edge(q_def, sink_use, formal_label))
+        # The one-node callee `f` is RD-labelled in both languages (Python since #1085).
+        edges.append(edge(q_def, sink_use, "exact"))
     counts = BOUNDARY_ENDPOINT_COUNTS.get(ident, {})
     for pair in edges:
         if not pair["labels"]:

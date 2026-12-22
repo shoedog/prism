@@ -118,6 +118,8 @@ mod props_s3_generated_tests;
 mod props_s3_replay_tests;
 #[cfg(test)]
 mod props_s3_selected_tests;
+#[cfg(test)]
+mod py_single_statement_tests;
 pub mod query;
 mod reaching;
 #[cfg(test)]

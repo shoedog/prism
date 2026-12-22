@@ -294,7 +294,8 @@ fn cache_cold_full_hit_and_partial_hit_agree_on_every_label() {
             "b.py".to_string(),
             "from a import target\n\ndef b():\n    y = source()\n    target(y)\n".to_string(),
         ),
-        ("c.py".to_string(), "def c(q):\n    return q\n".to_string()),
+        // `del` keeps this one-node owner RD-unavailable (#1085), so the fixture holds a NameOnly label.
+        ("c.py".to_string(), "def c(q):\n    del q\n".to_string()),
     ]);
     let files = parse_python_sources(&sources);
     let cold = CodePropertyGraph::build(&files);

@@ -7,8 +7,11 @@ use crate::data_flow::{compact::CompactDfg, DataFlowGraph};
 use crate::languages::Language;
 use std::collections::BTreeMap;
 
+// #1085: a one-node Python owner is RD-available when the certificate admits it; `global` keeps
+// `capped` RD-unavailable, as these rows' availability counters assume (an admitted owner stays
+// cap-eligible: `fallback_cap_keeps_mains_drop_for_an_admitted_python_one_node_owner`).
 const SOURCE: &str =
-    "def capped(x, y, z): return x + y + z\n\ndef other(a):\n    b = a\n    return b\n";
+    "def capped(x, y, z): global q; return x + y + z\n\ndef other(a):\n    b = a\n    return b\n";
 
 fn refs(source: &str, file: &str, lang: Language, cap: Option<usize>) -> FileRefs {
     let parsed = ParsedFile::parse(file, source, lang).unwrap();
@@ -89,6 +92,40 @@ fn fallback_cap_boundary_is_strict_and_available_owner_is_exempt() {
     assert!(old.labels.values().any(|c| *c == FlowConfidence::Exact));
     assert_eq!(
         bytes(refs(source, "a.py", Language::Python, Some(0))),
+        bytes(old)
+    );
+}
+
+#[test]
+fn fallback_cap_keeps_mains_drop_for_an_admitted_python_one_node_owner() {
+    // #1105 fold 1 (review finding 4): the producer's cap preflight keeps main's availability for a
+    // one-node Python owner, so admitting it to reaching definitions never adds edges above the cap.
+    let source =
+        "def capped(x, y, z): return x + y + z\n\ndef other(a):\n    b = a\n    return b\n";
+    let old = refs(source, "a.py", Language::Python, None);
+    let count = old
+        .edges
+        .iter()
+        .filter(|e| e.from.function == "capped")
+        .count();
+    assert_eq!(count, 3);
+    // Uncapped, the owner is admitted and labelled (`SameLine`: the formals share the line).
+    assert_eq!(old.rd_function_stats.functions_without_cfg, 0);
+    assert!(old
+        .labels
+        .iter()
+        .filter(|((f, _), _)| f.function == "capped")
+        .all(|(_, c)| *c == FlowConfidence::NameOnly(crate::cpg::FlowDoubt::SameLine)));
+    let new = refs(source, "a.py", Language::Python, Some(count - 1));
+    assert!(new.edges.iter().all(|e| e.from.function != "capped"));
+    assert_eq!(new.defs, old.defs);
+    assert_eq!(new.uses, old.uses);
+    assert_eq!(new.rd_function_stats.fallback_functions_capped, 1);
+    assert_eq!(new.rd_function_stats.fallback_edges_capped, count);
+    assert_eq!(new.rd_function_stats.functions_without_cfg, 1);
+    // At the cap nothing is dropped and the graph is the uncapped one.
+    assert_eq!(
+        bytes(refs(source, "a.py", Language::Python, Some(count))),
         bytes(old)
     );
 }
@@ -232,7 +269,8 @@ fn fallback_cap_projection_and_synthetic_replay_keep_every_location() {
         (
             "a.py",
             Language::Python,
-            "def projected(obj): return obj.a + obj.b\n",
+            // #1085: `global` keeps this one-node Python owner RD-unavailable (certificate refusal).
+            "def projected(obj): global q; return obj.a + obj.b\n",
         ),
         // #599: a one-node owner with distinct names and no hazard now runs reaching
         // definitions; owners that overwrite a name stay RD-unavailable and cap-eligible.
@@ -333,7 +371,8 @@ fn fallback_cap_available_owner_registers_assertion_use() {
 
 #[test]
 fn fallback_cap_unavailable_replay_registers_assertion_use_once() {
-    let source = "def f(x):\n    assert x\n";
+    // #1085: `global` keeps this one-node Python owner RD-unavailable (certificate refusal).
+    let source = "def f(x):\n    global q; assert x\n";
     let parsed = ParsedFile::parse("a.py", source, Language::Python).unwrap();
     let old = Producer::file_refs_with_cap(&parsed.path, &parsed, None);
     assert_anchor(&old, &parsed, 2);

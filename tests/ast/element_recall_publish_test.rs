@@ -133,7 +133,8 @@ fn element_recall_never_merges_an_existing_exact_label() {
     // line-and-path key. Nothing is published and the legacy weak label is left alone.
     let same = "def case(t):\n    d = {}\n    d[\"a\"] = t; d[\"b\"] = t\n    sink(d)\n";
     let dup = "def case(t):\n    d = {}\n    d[\"a\"] = t\n    take(d, d)\n\ndef take(p, q):\n    sink(q)\n";
-    for (src, weak) in [(same, 0), (dup, 1)] {
+    // `dup`'s one weak label was `take`'s formal edge; the one-node `take` is RD-labelled since #1085.
+    for (src, weak) in [(same, 0), (dup, 0)] {
         let c = build(&[("case.py", src)]);
         assert_eq!(
             stats(c.cpg())["dfg_label_nameonly_cfg_incomplete"],

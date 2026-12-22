@@ -332,7 +332,7 @@ fn reaching_definitions_impl(
     }
     if avail.no_edges(|_| !cfg_edges.is_empty())
         && !census.one_node_admits(&mut defs, |bases| {
-            cfg::js_single::single_node_cfg_is_complete(parsed, avail.lines.len(), bases)
+            cfg::py_single::one_node_cfg_is_complete(parsed, func_node, avail.lines.len(), bases)
         })
     {
         return RdOutcome::Unavailable(RdUnavailable::NoCfgEdges);

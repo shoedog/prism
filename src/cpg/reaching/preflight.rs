@@ -122,6 +122,9 @@ pub(crate) fn unavailable_before_edges(
         });
     }
     // Join classification changes labels only; it never removes selected edges.
+    // The one-node admission here is main's (`js_single`): the producer's fallback cap asks this
+    // preflight, and a one-node Python owner the solver admits (`py_single`, #1085) stays
+    // cap-eligible, so admission never adds an edge above the cap (#1105 fold 1).
     if avail.no_edges(|lines| cfg.has_owner_edges(lines))
         && !crate::cfg::js_single::single_node_cfg_is_complete(
             parsed,

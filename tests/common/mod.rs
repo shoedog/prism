@@ -1152,7 +1152,8 @@ pub fn assert_name_based_fallback_records_unlabeled_evidence() {
         classify_with_evidence, FindingConfidence, FindingTier, ParseQuality,
     };
 
-    let source = "def f():\n    value = source()\n";
+    // `global` keeps this one-node owner RD-unavailable (#1085 certificate refusal).
+    let source = "def f():\n    global q; value = source()\n";
     let files = BTreeMap::from([(
         "fallback.py".to_string(),
         ParsedFile::parse("fallback.py", source, Language::Python).unwrap(),
