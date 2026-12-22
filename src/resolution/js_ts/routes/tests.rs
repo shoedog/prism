@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Files<'a> = &'a [(&'a str, &'a str)];
 
-fn tree(files: Files<'_>) -> tempfile::TempDir {
+pub(super) fn tree(files: Files<'_>) -> tempfile::TempDir {
     let d = tempfile::TempDir::new().unwrap();
     for (path, text) in files {
         let full = d.path().join(path);
@@ -15,7 +15,7 @@ fn tree(files: Files<'_>) -> tempfile::TempDir {
     d
 }
 
-fn route_in(d: &tempfile::TempDir, importer: &str, spec: &str) -> JsModuleRoute {
+pub(super) fn route_in(d: &tempfile::TempDir, importer: &str, spec: &str) -> JsModuleRoute {
     let repo = crate::repo_loader::load_repo(d.path()).unwrap();
     let inputs = repo.scope_graph_inputs.as_ref().unwrap();
     let indexed = repo.files.keys().cloned().collect();
@@ -24,7 +24,7 @@ fn route_in(d: &tempfile::TempDir, importer: &str, spec: &str) -> JsModuleRoute 
         .js_module_route(importer, spec)
 }
 
-fn route(files: Files<'_>, importer: &str, spec: &str) -> JsModuleRoute {
+pub(super) fn route(files: Files<'_>, importer: &str, spec: &str) -> JsModuleRoute {
     route_in(&tree(files), importer, spec)
 }
 
@@ -34,16 +34,16 @@ fn file(f: &str) -> JsModuleRoute {
         proof: RouteProof::Relative,
     }
 }
-fn unknown(reason: UnknownReason) -> JsModuleRoute {
+pub(super) fn unknown(reason: UnknownReason) -> JsModuleRoute {
     JsModuleRoute::Unknown { reason }
 }
-fn package(dir: &str) -> JsModuleRoute {
+pub(super) fn package(dir: &str) -> JsModuleRoute {
     JsModuleRoute::InRepoPackage {
         dir: dir.into(),
         reason: PackageReason::EntryUncertified,
     }
 }
-fn external(kind: ExternalKind) -> JsModuleRoute {
+pub(super) fn external(kind: ExternalKind) -> JsModuleRoute {
     JsModuleRoute::External { kind }
 }
 
@@ -529,7 +529,7 @@ fn a_repository_without_js_sources_keeps_its_topology() {
     assert!(!topology(&d).keys().any(|k| k.starts_with("js_paths")));
 }
 
-fn stats(d: &tempfile::TempDir) -> serde_json::Value {
+pub(super) fn stats(d: &tempfile::TempDir) -> serde_json::Value {
     let repo = crate::repo_loader::load_repo(d.path()).unwrap();
     let cg = crate::call_graph::CallGraph::build_with_scope_graph_inputs(
         &repo.files,
