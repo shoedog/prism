@@ -580,6 +580,20 @@ fn rule_r1_role_function_rows() {
         ("@dec class K { m(a: X) {} }", ts, "X", 0, Erased),
         ("class K { constructor(a: X) {} }", ts, "X", 0, Erased),
         ("class Y { @dec f: X; }", ts, "X", 0, Read),
+        // A comment between the decorator and the member does not hide the decorator; without a
+        // decorator it changes nothing (the annotation stays erased).
+        (
+            "class Y { @dec /* c */ m(arg: X.Foo) {} }",
+            ts,
+            "X",
+            0,
+            Read,
+        ),
+        ("class Y { @dec\n// c\nm(arg: X.Foo) {} }", ts, "X", 0, Read),
+        ("class Y { @dec /* c */ f: X; }", ts, "X", 0, Read),
+        ("class Y { /* c */ m(arg: X.Foo) {} }", ts, "X", 0, Erased),
+        // A member without a parameter list (a plain field) has no decorated parameter.
+        ("class Y { f: X = 1; }", ts, "X", 0, Erased),
     ];
     let mut failures = Vec::new();
     for (source, lang, name, nth, expect) in rows {
@@ -611,4 +625,37 @@ fn rule_r1_role_function_rows() {
         failures.len(),
         failures.join("\n")
     );
+}
+
+/// A name outside `owner` whose ancestors hold no erased boundary runs the erased walk out of
+/// ancestors and answers "not erased": it keeps its ordinary role (a boundary on the way still wins).
+#[test]
+fn rule_r1_role_outside_owner_is_not_erased() {
+    use super::js_roles::Role::*;
+    let source = "function f() {}\nlet v: typeof x = 1;\nlet w = x;\n";
+    let parsed = ParsedFile::parse("r.ts", source, Language::TypeScript).unwrap();
+    let root = parsed.tree.root_node();
+    let owner = root.named_child(0).expect("function f");
+    assert_eq!(owner.kind(), "function_declaration");
+    let tables = crate::js_write_census::tables::Tables::shared();
+    let mut leaves = Vec::new();
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        if node.child_count() == 0
+            && tables.is_name_token(node.kind())
+            && parsed.node_text(&node) == "x"
+        {
+            leaves.push(node);
+        }
+        let mut cursor = node.walk();
+        let children: Vec<_> = node.children(&mut cursor).collect();
+        stack.extend(children.into_iter().rev());
+    }
+    assert_eq!(leaves.len(), 2);
+    // Under the program as owner the first `x` is in a type query: erased.
+    assert_eq!(super::js_roles::role(&parsed, leaves[0], root), Erased);
+    // A type-query boundary is found before the walk runs out of ancestors.
+    assert_eq!(super::js_roles::role(&parsed, leaves[0], owner), Erased);
+    // No boundary and no owner on the way: not erased, the value read stays a read.
+    assert_eq!(super::js_roles::role(&parsed, leaves[1], owner), Read);
 }
