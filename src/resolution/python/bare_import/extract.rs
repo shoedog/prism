@@ -28,20 +28,41 @@ pub(super) fn file(parsed: &ParsedFile) -> FileBindings {
         src: parsed.source.as_bytes(),
         out: &mut out,
         classes: Vec::new(),
+        sys: false,
+        modules: false,
     };
     census.visit(root);
+    if census.sys && census.modules {
+        census.out.opaque = true;
+    }
+    out.bare_calls.sort_unstable();
     out
 }
 
-/// Builtins that read or write a namespace by name: a call of one hides bindings (`vars` only
-/// without arguments; a Python 2 `exec` statement too).
-const NAMESPACE_CALLS: &[&str] = &["exec", "execfile", "globals", "locals", "vars"];
+/// Identifier tokens that can name a namespace read or write the census cannot follow: any one
+/// of them anywhere in the file makes it claim nothing, whatever surrounds it (a conservative
+/// belt, not a model of reflection). `sys` and `modules` count only together.
+const REFLECTIVE_TOKENS: &[&str] = &[
+    "globals",
+    "locals",
+    "vars",
+    "exec",
+    "execfile",
+    "eval",
+    "__import__",
+    "__builtins__",
+    "builtins",
+    "__dict__",
+];
 
 struct Census<'a> {
     src: &'a [u8],
     out: &'a mut FileBindings,
     /// The names of the class definitions around the node being visited.
     classes: Vec<String>,
+    /// Identifier tokens `sys` and `modules` seen so far.
+    sys: bool,
+    modules: bool,
 }
 
 impl Census<'_> {
@@ -52,9 +73,12 @@ impl Census<'_> {
         match node.kind() {
             "identifier" => {
                 // Python NFKC-normalizes identifiers; the census compares raw spelling.
-                if !self.src[node.byte_range()].is_ascii() {
+                let text = &self.src[node.byte_range()];
+                if !text.is_ascii() || REFLECTIVE_TOKENS.iter().any(|t| t.as_bytes() == text) {
                     self.out.opaque = true;
                 }
+                self.sys |= text == b"sys";
+                self.modules |= text == b"modules";
                 return;
             }
             // A Python 2 `exec` statement binds what its code binds.
@@ -75,8 +99,7 @@ impl Census<'_> {
             "global_statement" | "nonlocal_statement" | "delete_statement" => self.children(node),
             "type_alias_statement" => self.field_identifiers(node, "left"),
             "type_parameter" | "case_pattern" => self.identifiers(node),
-            "call" => self.namespace_call(node),
-            "subscript" => self.module_self_access(node),
+            "call" => self.bare_call(node),
             _ => {}
         }
         let mut cursor = node.walk();
@@ -242,32 +265,16 @@ impl Census<'_> {
         }
     }
 
-    fn namespace_call(&mut self, node: Node<'_>) {
-        let function = node.child_by_field_name("function");
-        let Some(name) = function
+    /// A call whose function is a bare identifier: the source witness R5 requires.
+    fn bare_call(&mut self, node: Node<'_>) {
+        if let Some(function) = node
+            .child_by_field_name("function")
             .filter(|f| f.kind() == "identifier")
-            .map(|f| self.text(f))
-            .filter(|name| NAMESPACE_CALLS.contains(&name.as_str()))
-        else {
-            return;
-        };
-        // `vars(x)` reads `x`'s attributes; only `vars()` is the calling namespace.
-        let no_arguments = node
-            .child_by_field_name("arguments")
-            .is_some_and(|a| a.named_child_count() == 0);
-        if name != "vars" || no_arguments {
-            self.out.opaque = true;
-        }
-    }
-
-    /// `sys.modules[__name__]`: the module's own namespace, written by attribute or `setattr`.
-    fn module_self_access(&mut self, node: Node<'_>) {
-        let value = node.child_by_field_name("value");
-        let key = node.child_by_field_name("subscript");
-        if value.is_some_and(|v| self.text(v).replace(char::is_whitespace, "") == "sys.modules")
-            && key.is_some_and(|k| self.text(k) == "__name__")
         {
-            self.out.opaque = true;
+            let name = self.text(function);
+            self.out
+                .bare_calls
+                .push((node.start_byte(), node.end_byte(), name));
         }
     }
 }
