@@ -199,17 +199,13 @@ fn check_foreign_free_single(leaf: bool) {
         let site = site(&cpg, caller, &call, callee);
         let actual = cpg.call_graph.resolve_call_site(site);
         assert_eq!(actual.len(), 1, "{call}: {actual:?}");
-        // #891 (label-only): an ES-module caller's cross-file `free_single` hit reports
-        // NameOnly, while Step 5b binds it at its binding grade (Exact) as main does: the bare
-        // formal stays refused and the fixed formal and the literal leaf keep main's endpoints,
-        // labelled `call_nameonly`.
-        let (resolved, label) = if route == ResolutionKind::FreeSingle {
-            (
-                ResolutionConfidence::NameOnly,
-                Some(FlowConfidence::NameOnly(FlowDoubt::CallNameOnly)),
-            )
+        // #891: an ES-module caller's cross-file `free_single` hit reports NameOnly, while
+        // Step 5b binds it at its binding grade (Exact) as main does: the bare formal stays
+        // refused and the fixed formal and the literal leaf keep main's endpoints and labels.
+        let resolved = if route == ResolutionKind::FreeSingle {
+            ResolutionConfidence::NameOnly
         } else {
-            (ResolutionConfidence::Exact, None)
+            ResolutionConfidence::Exact
         };
         assert_eq!(
             (actual[0].target, actual[0].kind, actual[0].confidence),
@@ -225,12 +221,12 @@ fn check_foreign_free_single(leaf: bool) {
                 (start + 1, start + 2)
             };
             let access = if leaf { VarAccess::Use } else { VarAccess::Def };
-            let main = if leaf {
+            let label = if leaf {
                 FlowConfidence::NameOnly(FlowDoubt::SameLine)
             } else {
                 FlowConfidence::Exact
             };
-            expected.push((fixed, "p", bytes, access, label.unwrap_or(main)));
+            expected.push((fixed, "p", bytes, access, label));
         } else if admitted {
             expected.push(endpoint(lib, bare, leaf));
         }

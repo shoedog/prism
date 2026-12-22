@@ -702,7 +702,7 @@ fn refuses_foreign_or_unwitnessed_holder() {
             .collect::<Vec<_>>(),
         [("caller.js", "valid"), ("holder.js", "localTarget")]
     );
-    // #891 (label-only): the foreign caller's hit reports NameOnly, but argument-follow grounds
+    // #891: the foreign caller's hit reports NameOnly, but argument-follow grounds
     // by its binding grade (Exact), so holder identity refuses it as on main.
     assert_eq!(
         graph

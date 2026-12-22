@@ -36,20 +36,18 @@ The resolution ladder's R5 rung binds an unqualified call to the one free functi
 name anywhere in the repository (`free_single`). From a caller parsed as JS/TS/TSX every
 cross-file hit reports NameOnly with the same kind and target, never dropped (#891,
 `CallGraph::reported_confidence` in `src/resolution/free.rs`): a name match is no binding proof
-between JS files. The demotion is label-only: only the reported grade and the labels change.
-The public resolution (`resolve_call_site_full`), navigation score, call-stats, CPG Call/Return
-edges, the label of every DataFlow edge the call transfers (`call_nameonly`, also for a literal
-leaf whose read had a weaker doubt, since the label is the join) and review confidence report
-NameOnly. Every data-flow construction decision and every walk decision is main's. The CPG
-decides by the binding grade (`resolve_call_site_binding`, main's Exact): Step 5b with its
-guards and seeds, rest and literal transfers, Step 5c, argument-follow and CHA seeds (an
-override edge minted from such a hit reports NameOnly). The taint walk reads main's label at an
-edge such a call transfers (`CodePropertyGraph::walk_label`, `src/cpg/free_single_walk.rs`), so
-its descent, frames and filed proofs are main's; a genuinely NameOnly call keeps its cut.
-Readers of the reported grade by design: `--taint-context-edges exact` refuses such a hop into
-a context file (`policy_ceiling`), `--min-confidence exact` drops findings it grades, and the
-Exact-only slice algorithms (`barrier_slice`, `spiral_slice`, `threed_slice`,
-`vertical_slice`) no longer follow these calls. Same-file, import-proven and non-JS
+between JS files. The demotion changes only the reported call-resolution grade: the public resolution
+(`resolve_call_site_full`), the navigation score and grade of the call edge (callers, callees,
+ego, evidence), the `call-stats` grade counters, the CPG Call/Return edges (and a CHA override
+edge minted from such a hit) and the confidence of review findings that come from the call
+edge's own grade. Every DataFlow edge and its label (an argument edge stays `exact`), Step 5b
+with its guards and seeds, rest and literal transfers, Step 5c, argument-follow, props and every
+taint-walk decision are main's: the CPG decides by the binding grade
+(`resolve_call_site_binding`, main's Exact). Labelling the data-flow edges of demoted calls is
+left to a later slice that carries the grade on each edge. Readers of the call edge's grade by
+design: `--min-confidence exact` drops findings graded by it, and the Exact-only slice
+algorithms (`barrier_slice`, `spiral_slice`, `threed_slice`, `vertical_slice`) no longer
+follow these calls. Same-file, import-proven and non-JS
 resolutions are unchanged. See `docs/features/language-coverage/js-ts-known-gaps.md` §1.3.
 
 ## Accuracy Harness (Tier-A)

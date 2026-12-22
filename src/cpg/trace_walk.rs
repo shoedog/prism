@@ -208,8 +208,6 @@ impl CodePropertyGraph {
                 if excluded_hops.contains(&(node, next)) {
                     continue;
                 }
-                // #891 label-only: the walk decides by main's label; the ledger reports `label`.
-                let walk = self.walk_label(node, next, label);
                 let record_cut = |trace: &mut Trace, run: &mut S::Run, reason| {
                     let site = site_for(node, next, rel);
                     let first = trace.cuts.insert(TraceCut {
@@ -248,7 +246,7 @@ impl CodePropertyGraph {
                 }
                 let mut relation = rel;
                 let mut crossed = false;
-                let kind = self.crossing_kind(node, next, rel, walk).or_else(|| {
+                let kind = self.crossing_kind(node, next, rel, label).or_else(|| {
                     // OFF (no real rule): None, so the walk is main's. At depth zero only a hop
                     // that survives the CFG test is fenced: a CFG-impossible one keeps main's
                     // `CfgPruned` cut, so no sink boundary lands on an earlier read.
@@ -280,7 +278,7 @@ impl CodePropertyGraph {
                         relation,
                         node,
                         next,
-                        walk,
+                        label,
                         depth,
                         descent_gate_cache,
                         policy,
@@ -288,7 +286,7 @@ impl CodePropertyGraph {
                     // Walk proofs, OFF by default; never enter the gate cache.
                     let mut proofs = ProofCtx {
                         view: proof_view,
-                        label: walk,
+                        label,
                         parent: state.parent(&run, out, root),
                         cache: &mut *proof_cache,
                     };
@@ -349,7 +347,7 @@ impl CodePropertyGraph {
                     .then(|| {
                         let mut proofs = ProofCtx {
                             view: proof_view,
-                            label: walk,
+                            label,
                             parent: state.parent(&run, out, root),
                             cache: &mut *proof_cache,
                         };
@@ -376,7 +374,7 @@ impl CodePropertyGraph {
                     from: node,
                     to: next,
                     relation,
-                    label: walk,
+                    label,
                     crossed,
                     ret,
                 };

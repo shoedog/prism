@@ -101,8 +101,9 @@ impl super::CallGraph {
     /// #891 (D2): the grade a resolved callee reports. A cross-file R5 `free_single` hit from
     /// a caller parsed as JS/TS/TSX names its target by spelling only (another script's global
     /// of the name can be the real target), so it reports NameOnly with the same kind and
-    /// target (owner decision 2026-10-13: demote, do not drop). The demotion is label-only:
-    /// the data-flow builder decides by the binding grade (`resolve_call_site_binding`).
+    /// target (owner decision 2026-10-13: demote, do not drop). Only the reported call grade
+    /// changes: the data-flow builder decides by the binding grade (`resolve_call_site_binding`)
+    /// and every DataFlow edge keeps main's label.
     pub(crate) fn reported_confidence(
         &self,
         site: &super::CallSite,

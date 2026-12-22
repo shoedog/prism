@@ -133,7 +133,6 @@ impl CodePropertyGraph {
                         exact_var_index: exact_var_index,
                         graph,
                         cross_file_free_single_exact,
-                        call_label: cg.reported_confidence(site, &resolved).into(),
                     };
                     let bare = param_nodes
                         .first()
@@ -209,7 +208,11 @@ impl CodePropertyGraph {
                             .collect();
                         for from in arg_idxs {
                             caller_output.flows.push(PendingArgumentFlow {
-                                edge: (from, param.node, CpgEdge::DataFlow(inputs.call_label)),
+                                edge: (
+                                    from,
+                                    param.node,
+                                    CpgEdge::DataFlow(FlowConfidence::from(resolved.confidence)),
+                                ),
                                 cross_file_free_single_exact,
                                 bare_literal: false,
                             });

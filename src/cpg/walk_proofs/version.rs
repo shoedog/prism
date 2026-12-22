@@ -34,8 +34,7 @@ pub(in crate::cpg) fn prove_version(
         .edges(parent)
         .filter(|edge| edge.target() == from)
         .filter_map(|edge| match edge.weight() {
-            // #891 label-only: the walk's label (main's Exact at a demoted hit's edge).
-            CpgEdge::DataFlow(label) => cpg.walk_label(parent, from, Some(*label)),
+            CpgEdge::DataFlow(label) => Some(*label),
             _ => None,
         })
         .collect();

@@ -73,9 +73,6 @@ pub(super) struct SiteInputs<'a> {
     pub exact_var_index: &'a ExactVarIndex,
     pub graph: &'a DiGraph<CpgNode, CpgEdge>,
     pub cross_file_free_single_exact: bool,
-    /// The call's reported grade as a label (#891: NameOnly for a spelling-only hit whose
-    /// binding grade is Exact). Every edge this site transfers carries it; nothing decides by it.
-    pub call_label: FlowConfidence,
 }
 
 fn plain_identifier(text: &str) -> bool {
@@ -490,7 +487,6 @@ pub(super) fn collect<T, P, F>(
                 graph: site.graph,
                 callee: site.callee_parsed,
                 cross_file_free_single_exact: site.cross_file_free_single_exact,
-                call_label: site.call_label,
             },
             target,
             leaves,

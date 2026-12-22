@@ -1,7 +1,9 @@
-//! #891, label-only: a cross-file `free_single` hit from a JS-family caller reports NameOnly,
-//! while the data-flow builder decides exactly as main does for the site (Step 5b and its
-//! guards, rest and literal transfers, Step 5c and the walk's shortcut suppression). Each row
-//! is a review finding of PR #1095 whose fixture main builds as asserted here.
+//! #891: a cross-file `free_single` hit from a JS-family caller reports NameOnly. Only the
+//! reported call grade changes (the resolution outcome and the CPG Call and Return edges): the
+//! data-flow builder decides exactly as main does for the site (Step 5b and its guards, rest
+//! and literal transfers, Step 5c and the walk's shortcut suppression), and every DataFlow edge
+//! keeps main's label. Each row is a review finding of PR #1095 whose fixture main builds as
+//! asserted here.
 use super::trace_frames_tests::Case;
 use super::*;
 use crate::ast::ParsedFile;
@@ -125,8 +127,9 @@ fn an_anonymous_same_realm_callback_keeps_its_rest_edge() {
 }
 
 /// Finding 2: main models the constant return (Step 5c), which suppresses the caller-local
-/// shortcut from `input` to `result` in a return-flow walk. The hit reports NameOnly and the
-/// return flow, its certificate and the suppression stay.
+/// shortcut from `input` to `result` in a return-flow walk. The hit reports NameOnly; the
+/// argument edge keeps main's Exact label and the return flow, its certificate and the
+/// suppression stay.
 #[test]
 fn a_constant_return_keeps_step5c_and_the_shortcut_suppression() {
     let cpg = build(&[
@@ -145,7 +148,7 @@ fn a_constant_return_keeps_step5c_and_the_shortcut_suppression() {
     );
     assert_eq!(
         cross_file(&cpg, "app.js", "lib.js"),
-        ["input@2->ignored@1 call_nameonly"]
+        ["input@2->ignored@1 exact"]
     );
     assert_eq!(cpg.return_flow_stats.return_flow_edges, 1);
     assert_eq!(cpg.return_flow_stats.return_flow_suppression_certified, 1);
@@ -180,9 +183,9 @@ fn a_constant_return_keeps_step5c_and_the_shortcut_suppression() {
 }
 
 /// Finding 3: main transfers the literal leaf `type` into the callee's `opts.type` read (the
-/// Excalidraw and cal.com rows). The transfer stays, at the call's NameOnly label.
+/// Excalidraw and cal.com rows). The transfer stays, at main's label.
 #[test]
-fn a_literal_leaf_transfer_stays_at_the_call_label() {
+fn a_literal_leaf_transfer_keeps_mains_label() {
     let cpg = build(&[
         (
             "lib.js",
@@ -199,7 +202,7 @@ fn a_literal_leaf_transfer_stays_at_the_call_label() {
     );
     assert_eq!(
         cross_file(&cpg, "app.js", "lib.js"),
-        ["type@2->opts.type@2 call_nameonly"]
+        ["type@2->opts.type@2 exact"]
     );
 }
 
@@ -304,16 +307,15 @@ fn a_genuinely_nameonly_descent_still_cuts() {
 }
 
 /// The explicit Exact context ceiling (`--taint-context-edges exact`) admits a context entry
-/// by the edge's own published label: the demoted hop into the context file `lib.js` reports
-/// `call_nameonly`, so the ceiling cuts it (`policy_ceiling`, after the descent gate admitted
-/// it). The NameOnly ceiling admits it and the walk descends.
+/// by the edge's label, which is main's Exact at the demoted hop into the context file
+/// `lib.js`: both ceilings admit it and the walk descends, as on main.
 #[test]
-fn an_explicit_exact_ceiling_still_cuts_the_demoted_descent() {
+fn an_explicit_exact_ceiling_admits_the_demoted_descent_as_main() {
     let case = Case::js(&[("lib", ID_LIB), ("app", ID_APP)]);
     let v = var(&case.cpg, "lib.js", 1, "v", VarAccess::Def);
     let context = BTreeSet::from(["lib.js".to_string()]);
     for (ceiling, admitted) in [
-        (CrossingCeiling::Exact, false),
+        (CrossingCeiling::Exact, true),
         (CrossingCeiling::NameOnly, true),
     ] {
         let policy = TaintCrossingPolicy::new(&context, ceiling);
@@ -336,6 +338,34 @@ fn an_explicit_exact_ceiling_still_cuts_the_demoted_descent() {
             trace.boundary
         );
     }
+}
+
+/// The demoted hit's CPG Call and Return edges report NameOnly, while its argument edge keeps
+/// main's Exact label.
+#[test]
+fn a_demoted_call_edge_is_name_only_and_its_argument_edge_is_mains() {
+    let cpg = build(&[("lib.js", ID_LIB), ("app.js", ID_APP)]);
+    let caller = cpg.func_index[&("app.js".to_string(), "main".to_string(), 1)];
+    let callee = cpg.func_index[&("lib.js".to_string(), "id".to_string(), 1)];
+    let weights = |from, to| {
+        cpg.graph
+            .edges_connecting(from, to)
+            .map(|edge| edge.weight().clone())
+            .collect::<Vec<_>>()
+    };
+    let nameonly = ResolutionConfidence::NameOnly;
+    assert_eq!(
+        weights(caller, callee),
+        [CpgEdge::Call(nameonly), CpgEdge::Call(nameonly)]
+    );
+    assert_eq!(
+        weights(callee, caller),
+        [CpgEdge::Return(nameonly), CpgEdge::Return(nameonly)]
+    );
+    assert_eq!(
+        cross_file(&cpg, "app.js", "lib.js"),
+        ["a@3->v@1 exact", "b@6->v@1 exact"]
+    );
 }
 
 /// Sonnet round 4, finding 4: CHA expansion is seeded from the binding grade, so a demoted
@@ -397,39 +427,12 @@ fn a_cha_seed_reads_the_binding_grade() {
     );
 }
 
-/// `walk_label` reads Exact only at an edge a demoted hit transfers: a published Exact label,
-/// a `call_nameonly` label inside one owner, one with no candidate call site and one into a
-/// Function node keep their own label.
-#[test]
-fn the_walk_label_is_exact_only_at_a_demoted_transfer() {
-    let case = Case::js(&[("lib", ID_LIB), ("app", ID_APP)]);
-    let cpg = &case.cpg;
-    let call = Some(FlowConfidence::NameOnly(FlowDoubt::CallNameOnly));
-    let a_use = var(cpg, "app.js", 3, "a", VarAccess::Use);
-    let v_def = var(cpg, "lib.js", 1, "v", VarAccess::Def);
-    let v_use = var(cpg, "lib.js", 2, "v", VarAccess::Use);
-    let x_use = var(cpg, "app.js", 4, "x", VarAccess::Use);
-    let id_fn = cpg.func_index[&("lib.js".to_string(), "id".to_string(), 1)];
-    assert_eq!(
-        cpg.walk_label(a_use, v_def, call),
-        Some(FlowConfidence::Exact)
-    );
-    let exact = Some(FlowConfidence::Exact);
-    let killed = Some(FlowConfidence::NameOnly(FlowDoubt::SameLine));
-    assert_eq!(cpg.walk_label(a_use, v_def, killed), killed);
-    assert_eq!(cpg.walk_label(a_use, v_def, exact), exact);
-    assert_eq!(cpg.walk_label(v_def, v_use, call), call, "one owner");
-    assert_eq!(cpg.walk_label(x_use, v_def, call), call, "no call site");
-    assert_eq!(cpg.walk_label(a_use, id_fn, call), call, "not a variable");
-    assert_eq!(cpg.walk_label(id_fn, v_def, call), call, "not a variable");
-}
-
 /// The CHA helpers on a synthetic graph: a demoted NameOnly Call edge seeds as many times as
 /// it was counted, and an override pair is added once, skipped when main had an Exact edge
 /// (directly or as a demoted hit's edge), and reports Exact when an Exact seed reaches it.
 #[test]
 fn the_cha_helpers_follow_mains_seeds_and_guard() {
-    use super::free_single_walk::{cha_edges, cha_seeds, DemotedCalls};
+    use super::free_single_cha::{cha_edges, cha_seeds, DemotedCalls};
     use ResolutionConfidence::{Exact, NameOnly};
     let mut graph = DiGraph::new();
     let [a, b, c, d, e] = ["a", "b", "c", "d", "e"].map(|name| {

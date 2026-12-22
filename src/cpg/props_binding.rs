@@ -564,8 +564,6 @@ pub(super) struct BindingSite<'a> {
     pub(super) graph: &'a DiGraph<CpgNode, CpgEdge>,
     pub(super) callee: &'a ParsedFile,
     pub(super) cross_file_free_single_exact: bool,
-    /// The call's reported grade as a label (`SiteInputs::call_label`).
-    pub(super) call_label: FlowConfidence,
 }
 
 pub(super) fn bind<T>(
@@ -618,7 +616,7 @@ pub(super) fn bind<T>(
                             (from, read.node),
                             class,
                             false,
-                            site.call_label.worst(read.label),
+                            FlowConfidence::Exact.worst(read.label),
                             bare_literal,
                         );
                     }
@@ -702,7 +700,7 @@ fn bind_pattern<T>(
                     (from, to),
                     class,
                     container,
-                    site.call_label,
+                    FlowConfidence::Exact,
                     false,
                 );
             }

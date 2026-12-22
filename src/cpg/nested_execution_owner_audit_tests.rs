@@ -471,9 +471,10 @@ fn call_execution_owner_complete_site_and_edge_metadata() {
         assert_eq!(
             ownership_edge_rows(&cpg),
             vec![
-                // #891: `origin` is an ES module, so the cross-file call is NameOnly.
+                // #891: `origin` is an ES module, so the cross-file call is NameOnly; its
+                // argument edge keeps main's label.
                 format!("Call(NameOnly)|F:{app}:inner:1-1:39-76|F:{origin}:item:1-1:7-42"),
-                format!("DataFlow(NameOnly(CallNameOnly))|V:{app}:inner:1:1:token:Use:68-73|V:{origin}:item:1:1:input:Def:21-26"),
+                format!("DataFlow(Exact)|V:{app}:inner:1:1:token:Use:68-73|V:{origin}:item:1:1:input:Def:21-26"),
                 format!("DataFlow(NameOnly(SameLine))|V:{origin}:item:1:1:input:Def:21-26|V:{origin}:item:1:1:input:Use:35-40"),
                 format!("Return(NameOnly)|F:{origin}:item:1-1:7-42|F:{app}:inner:1-1:39-76"),
             ],

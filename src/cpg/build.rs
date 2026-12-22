@@ -1331,7 +1331,7 @@ impl CodePropertyGraph {
                     }
                 }
             }
-            let demoted = super::free_single_walk::demoted_calls(&cg, files, &func_index);
+            let demoted = super::free_single_cha::demoted_calls(&cg, files, &func_index);
             let mut seeds = demoted.clone();
             for ((caller_file, _name, _start_line), &caller_idx) in &func_index {
                 if !owned.is_empty() && !owned.contains(caller_file.as_str()) {
@@ -1340,7 +1340,7 @@ impl CodePropertyGraph {
                 // EFT: only Exact call edges seed CHA expansion. A NameOnly edge must not
                 // launder into freshly minted Exact CHA edges. A demoted #891 hit seeds by its
                 // binding grade, as on main, and its override edges report NameOnly.
-                let callees = super::free_single_walk::cha_seeds(&graph, caller_idx, &mut seeds);
+                let callees = super::free_single_cha::cha_seeds(&graph, caller_idx, &mut seeds);
                 for (callee_idx, seed) in callees {
                     if let CpgNode::Function { name, .. } = &graph[callee_idx] {
                         if let Some(override_entries) = virtual_method_nodes.get(name) {
@@ -1360,7 +1360,7 @@ impl CodePropertyGraph {
             // CHA dispatch is type-confirmed = Exact. Guard only on an existing Exact edge
             // (main's grade of a demoted hit's edge too) so a NameOnly pair is upgraded.
             for (from, to, grade) in
-                super::free_single_walk::cha_edges(&graph, &virtual_edges, &demoted)
+                super::free_single_cha::cha_edges(&graph, &virtual_edges, &demoted)
             {
                 graph.add_edge(from, to, CpgEdge::Call(grade));
                 graph.add_edge(to, from, CpgEdge::Return(grade));
@@ -1764,7 +1764,6 @@ impl CodePropertyGraph {
                     exact_var_index,
                     graph,
                     cross_file_free_single_exact,
-                    call_label: cg.call_graph().reported_confidence(site, &resolved).into(),
                 };
                 let bare = param_nodes
                     .first()
@@ -1821,7 +1820,11 @@ impl CodePropertyGraph {
                                 super::s1_trace::argument(graph, site, arg_span, slot, from, to);
                             }
                             output.flows.push(PendingArgumentFlow {
-                                edge: (from, to, CpgEdge::DataFlow(inputs.call_label)),
+                                edge: (
+                                    from,
+                                    to,
+                                    CpgEdge::DataFlow(FlowConfidence::from(resolved.confidence)),
+                                ),
                                 cross_file_free_single_exact,
                                 bare_literal: false,
                             });

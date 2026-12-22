@@ -315,10 +315,8 @@ fn collect<T>(
         bytes: (site.call.start_byte, site.call.end_byte),
         graph: site.graph,
         callee,
-        // A JSX edge needs positive identity, which excludes cross-file spelling fallback
-        // (#891 reports those NameOnly), so the selected Exact singleton's label is Exact.
+        // A JSX edge needs positive identity, which excludes cross-file spelling fallback.
         cross_file_free_single_exact: false,
-        call_label: FlowConfidence::Exact,
     };
     let leaves = props_binding::rich_leaves(entries, &mut output.props);
     let mut refusals = SiteReadRefusals::default();

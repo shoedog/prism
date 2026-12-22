@@ -368,19 +368,16 @@ when the qualifier is itself an owner key; unqualified calls prefer a local free
 definition, then Java/C++ implicit-`this`, then cross-file free functions
 (methods excluded — a method needs a receiver; from a caller parsed as JS/TS/TSX, every
 cross-file `free_single` hit reports NameOnly with the same kind and target, never dropped
-(#891): a name match is no binding proof between JS files. The demotion is label-only
-(`CallGraph::reported_confidence`, `src/resolution/free.rs`). Only the reported grade and the
-labels change: the public resolution, navigation score, call-stats, CPG Call/Return edges, the
-label of every DataFlow edge the call transfers (`call_nameonly`, also for a literal leaf whose
-read had a weaker doubt, since the label is the join) and review confidence. Every data-flow
-construction decision and every walk decision is main's: the CPG decides by the binding grade
-(`resolve_call_site_binding`, main's Exact: Step 5b with its guards and seeds, rest and literal
-transfers, Step 5c, argument-follow, CHA seeds), and the taint walk reads main's label at an
-edge such a call transfers (`CodePropertyGraph::walk_label`, `src/cpg/free_single_walk.rs`:
-descent, frames, filed proofs), while a genuinely NameOnly call keeps its cut. Readers of the
-reported grade by design: `--taint-context-edges exact` refuses such a hop into a context file,
-and the Exact-only slice algorithms (barrier, spiral, 3-D, vertical) no longer follow these
-calls; see `js-ts-known-gaps.md` §1.3); unknown-receiver `x.m()` uses
+(#891): a name match is no binding proof between JS files. The demotion changes only the
+reported call-resolution grade (`CallGraph::reported_confidence`, `src/resolution/free.rs`): the
+public resolution, the navigation score and grade of the call edge, the `call-stats` grade
+counters, the CPG Call/Return edges (and CHA override edges minted from such a hit,
+`src/cpg/free_single_cha.rs`) and the confidence of review findings that come from the call
+edge's own grade. Every DataFlow edge and its label (an argument edge stays `exact`), Step 5b,
+Step 5c, argument-follow, guards, props and every walk decision are main's: the CPG decides by
+the binding grade (`resolve_call_site_binding`, main's Exact). Labelling the data-flow edges of
+demoted calls is left to a later slice that carries the grade on each edge. The Exact-only
+slice algorithms (barrier, spiral, 3-D, vertical) no longer follow these calls; see `js-ts-known-gaps.md` §1.3); unknown-receiver `x.m()` uses
 **P6-lite** syntactic receiver typing behind a swappable `ReceiverClassifier` seam
 (`resolution.rs`, `legacy ↔ expanded`): Rust/Go typed params + constructor locals,
 plus Phase-IP PR-2's Go type-assertion (`x.(Module).M()`) and `var`-declared
