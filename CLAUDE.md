@@ -270,7 +270,7 @@ copies must be updated or the matrix will under-report coverage. Run
 - `resonance_slice.rs` → Git co-change coupling (requires git history)
 - `symmetry_slice.rs` → Broken symmetry detection (serialize/deserialize, encode/decode)
 - `gradient_slice.rs` → Continuous relevance scoring (decaying scores)
-- `provenance_slice.rs` → Data origin tracing (user_input, config, database, etc.)
+- `provenance_slice.rs` → Data origin tracing (user_input, config, database, etc.). In Python files a read is matched to its binding (S1b, #1085, `provenance_slice/binding.rs`): the innermost enclosing `def` or `lambda` that has a Def of the name on the read's line, an unkilled reaching Def of it, a Def directly in it or a formal of that name decides, outwards through the enclosing callables (never class bodies or sibling callables); another function's definition, a `NameOnly(Killed)` edge and a name-keyed capture edge into a shadowing scope are no origin, `function_param` needs an exact formal, and `related_lines`, blocks and evidence anchors keep the binding's level only. Other languages still match every definition in the file by spelling.
 - `phantom_slice.rs` → Recently deleted code surfacing (requires git history)
 - `membrane_slice.rs` → Module boundary impact (cross-file callers of changed APIs)
 - `echo_slice.rs` → Ripple effect modeling (callers missing error handling)

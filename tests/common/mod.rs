@@ -1229,12 +1229,16 @@ fn assert_evidence_grade(
 pub fn assert_finding_evidence_provenance_cases() {
     use prism::cpg::{FlowConfidence, FlowDoubt};
     use prism::finding_confidence::{EvidenceHop, FindingConfidence};
+    // Python provenance binds a read to its reaching, unkilled definitions in scope (S1b).
     let cases = [
-        ("def f():\n    query = request.GET['q']\n    cursor.execute(query)\n", 3, FindingConfidence::Exact),
-        // Writes in both arms of an `if`/`else`: Python rule D cannot prove this kill, RD labels it.
-        ("def f(c):\n    query = request.GET['q']\n    if c:\n        query = clean(query)\n    else:\n        query = clean(query)\n    cursor.execute(query)\n", 7, FindingConfidence::NameOnly),
+        ("def f():\n    query = request.GET['q']\n    cursor.execute(query)\n", 3, 2, FindingConfidence::Exact),
+        // Writes in both arms of an `if`/`else`: the killed 2->7 edge is no origin; the arm
+        // write on line 4 classifies (`query`) and reaches line 7 exactly.
+        ("def f(c):\n    query = request.GET['q']\n    if c:\n        query = clean(query)\n    else:\n        query = clean(query)\n    cursor.execute(query)\n", 7, 4, FindingConfidence::Exact),
+        // A capture read in a nested function: the enclosing owner's edge is cfg_incomplete.
+        ("def f(request):\n    query = request.GET['q']\n\n    def g():\n        cursor.execute(query)\n", 5, 2, FindingConfidence::NameOnly),
     ];
-    for (source, line, expected) in cases {
+    for (source, line, from_line, expected) in cases {
         let files = evidence_parsed_files(&[("p.py", source)]);
         let result = evidence_run(
             &files,
@@ -1246,23 +1250,29 @@ pub fn assert_finding_evidence_provenance_cases() {
         assert_evidence_grade("provenance", evidence, expected);
         let expected_hop = match expected {
             FindingConfidence::Exact => FlowConfidence::Exact,
-            FindingConfidence::NameOnly => {
-                FlowConfidence::NameOnly(FlowDoubt::Killed { kill_line: 4 })
-            }
+            FindingConfidence::NameOnly => FlowConfidence::NameOnly(FlowDoubt::CfgIncomplete),
             _ => unreachable!(),
         };
         assert!(evidence.hops.iter().any(|hop| matches!(hop,
             EvidenceHop::DataFlow { from, to, confidence }
-                if from.line == 2 && to.line == line && *confidence == expected_hop)));
+                if from.line == from_line && to.line == line && *confidence == expected_hop)));
     }
 
-    let source = "def source():\n    query = request.GET['q']\n\ndef consume():\n    cursor.execute(query)\n";
-    let files = evidence_parsed_files(&[("p.py", source)]);
+    // Another function's definition is no origin of `query` (S1b): the read's own line
+    // (`~query`) classifies it, so the finding stays unlabeled with no related definition.
+    let bridge = "def source():\n    query = request.GET['q']\n\ndef consume():\n    cursor.execute(query)\n";
+    let files = evidence_parsed_files(&[("p.py", bridge)]);
     let result = evidence_run(
         &files,
         &evidence_diff("p.py", 5),
         SlicingAlgorithm::ProvenanceSlice,
     );
+    let finding = result
+        .findings
+        .iter()
+        .find(|finding| finding.description.contains("variable 'query'"))
+        .expect("bridge finding");
+    assert!(finding.related_lines.is_empty(), "{finding:?}");
     let evidence = evidence_at(&result, "untrusted_origin", "variable 'query'", Some(5));
     assert!(evidence.crossed_unlabeled && evidence.hops.is_empty());
     assert_evidence_grade("provenance", evidence, FindingConfidence::Unlabeled);

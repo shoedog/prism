@@ -14,10 +14,13 @@ use anyhow::Result;
 use prism::cpg::CpgContext;
 use prism::diff::{DiffBlock, DiffInput, ModifyType};
 use prism::finding_confidence::{EvidenceHop, EvidencePath};
+use prism::languages::Language;
 use prism::slice::{SliceFinding, SliceResult, SlicingAlgorithm};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub use prism::frameworks::Origin;
+
+mod binding;
 
 /// Heuristic patterns for origin classification.
 const USER_INPUT_PATTERNS: &[&str] = &[
@@ -482,6 +485,7 @@ fn selected_origin_evidence(
     var_name: &str,
     origin_file: &str,
     origin_line: usize,
+    owner: Option<usize>,
 ) -> EvidencePath {
     let mut anchors: Vec<_> = ctx
         .cpg
@@ -490,7 +494,9 @@ fn selected_origin_evidence(
         .filter_map(|node| ctx.cpg.to_var_location(node))
         .collect();
     anchors.retain(|loc| {
-        loc.kind == prism::data_flow::VarAccessKind::Use && loc.path.base == var_name
+        loc.kind == prism::data_flow::VarAccessKind::Use
+            && loc.path.base == var_name
+            && owner.is_none_or(|key| loc.function_start_line == key)
     });
     anchors.sort();
     for anchor in anchors {
@@ -545,8 +551,22 @@ pub fn slice(ctx: &CpgContext, diff: &DiffInput) -> Result<SliceResult> {
                 }
                 seen_vars.insert(var_name.clone());
 
-                // Trace backward through data flow to find the origin
-                let locs = ctx.cpg.all_defs_of(&diff_info.file_path, &var_name);
+                // Trace backward through data flow to find the origin. Python binds the
+                // name by scope and reaching definitions (S1b); other languages by spelling.
+                let python = parsed.language == Language::Python;
+                let (locs, owner) = if python {
+                    let bound = binding::python_bound_defs(
+                        ctx,
+                        parsed,
+                        &diff_info.file_path,
+                        line,
+                        id_node,
+                        &var_name,
+                    );
+                    (bound.defs, bound.owner)
+                } else {
+                    (ctx.cpg.all_defs_of(&diff_info.file_path, &var_name), None)
+                };
                 let mut origin = Origin::Unknown;
                 let mut origin_line = line;
                 let mut origin_file = diff_info.file_path.clone();
@@ -611,8 +631,16 @@ pub fn slice(ctx: &CpgContext, diff: &DiffInput) -> Result<SliceResult> {
                 // If still unknown, check if it's a function parameter
                 if origin == Origin::Unknown {
                     if let Some(func_node) = parsed.enclosing_function(line) {
-                        let func_text = parsed.node_text(&func_node);
-                        if func_text.contains(&var_name) {
+                        if python {
+                            // Python: an exact formal of the innermost function only.
+                            if parsed
+                                .function_parameter_names(&func_node)
+                                .contains(&var_name)
+                            {
+                                origin = Origin::FunctionParam;
+                                origin_line = parsed.node_line_range(&func_node).0;
+                            }
+                        } else if parsed.node_text(&func_node).contains(&var_name) {
                             // Rough heuristic: if the var appears in the function signature
                             let (start, _) = parsed.node_line_range(&func_node);
                             if start > 0 && start <= source_lines.len() {
@@ -641,6 +669,7 @@ pub fn slice(ctx: &CpgContext, diff: &DiffInput) -> Result<SliceResult> {
                         &var_name,
                         &origin_file,
                         origin_line,
+                        owner,
                     );
                     result.findings.push(SliceFinding {
                         algorithm: "provenance".to_string(),
