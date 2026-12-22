@@ -440,3 +440,90 @@ fn known_limit_block_local_import_does_not_see_a_module_patch_through_another_ho
     let differences = exempt(&rows);
     assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
+
+/// CONTROL: every binding construct the write scan classifies, in a scope other than the
+/// import's, leaves the block-local exemption (the certificate reads each construct kind).
+#[test]
+fn block_local_import_keeps_the_exemption_beside_each_classified_construct() {
+    let others = [
+        "def other():\n    uvicorn = 1\n",
+        "def other():\n    uvicorn = 0\n    uvicorn += 1\n",
+        "def other(xs):\n    for uvicorn in xs:\n        pass\n",
+        "def other(xs):\n    return [0 for uvicorn in xs]\n",
+        "def other():\n    return (uvicorn := 1)\n",
+        "def other(cm):\n    with cm as uvicorn:\n        pass\n",
+        "def other(cm):\n    with cm as (uvicorn, *rest):\n        pass\n",
+        "def other():\n    try:\n        pass\n    except ValueError as uvicorn:\n        pass\n",
+        "def other():\n    try:\n        pass\n    except* ValueError as uvicorn:\n        pass\n",
+        "def other():\n    uvicorn = 1\n    del uvicorn\n",
+        "def other():\n    global uvicorn\n",
+        "def other():\n    def inner():\n        nonlocal uvicorn\n    uvicorn = 1\n",
+        "def other(uvicorn, a=1, *args, **kwargs):\n    pass\n",
+        "def other(a, uvicorn=1, b: int = 2):\n    pass\n",
+        "def other(a, uvicorn: int = 3):\n    pass\n",
+        "def other(a, uvicorn: int):\n    pass\n",
+        "def other(*uvicorn):\n    pass\n",
+        "def other(**uvicorn):\n    pass\n",
+        "other = lambda uvicorn, d=1: 0\n",
+    ];
+    let mut rows: Vec<(&str, String)> = others
+        .iter()
+        .map(|other| {
+            (
+                *other,
+                format!("{MAIN}    import uvicorn\n    uvicorn.run(app)\n"),
+            )
+        })
+        .collect();
+    // Case-pattern captures and value reads of the name, in a function of their own.
+    for pattern in [
+        "uvicorn",
+        "[uvicorn, *rest]",
+        "[first, *uvicorn]",
+        "{'k': uvicorn}",
+        "{'k': 1, **uvicorn}",
+        "Point(x=uvicorn)",
+        "Point(uvicorn)",
+        "1 as uvicorn",
+        "uvicorn.RED",
+        "uvicorn()",
+        "uvicorn(x=1)",
+        "Point(uvicorn=1)",
+        "Point(x=uvicorn.RED)",
+        "'a' | 'b'",
+    ] {
+        rows.push((
+            "",
+            format!("def other(x):\n    match x:\n        case {pattern}:\n            pass\n{MAIN}    import uvicorn\n    uvicorn.run(app)\n"),
+        ));
+    }
+    let differences = exempt(&rows);
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+/// A PEP 695 type parameter of a `type` alias, a `def` or a `class` spelled like the name is an
+/// annotation scope of its own the write scan does not classify; the same declarations with
+/// another parameter name, or an alias with no parameter list, keep the exemption.
+#[test]
+fn block_local_import_refuses_a_type_parameter_of_each_declaration_kind() {
+    let call = format!("{MAIN}    import uvicorn\n    uvicorn.run(app)\n");
+    let refused = [
+        "type Alias[uvicorn] = list[uvicorn]\n",
+        "type Alias[T, uvicorn] = dict[T, uvicorn]\n",
+        "def other[uvicorn](x: uvicorn) -> uvicorn:\n    return x\n",
+        "class Box[uvicorn]:\n    pass\n",
+    ];
+    let kept = [
+        "type Alias[T] = list[T]\n",
+        "type Plain = int\n",
+        "def other[T](x: T) -> T:\n    return x\n",
+        "class Box[T]:\n    pass\n",
+    ];
+    let refused_rows: Vec<(&str, String)> =
+        refused.iter().map(|decl| (*decl, call.clone())).collect();
+    let kept_rows: Vec<(&str, String)> = kept.iter().map(|decl| (*decl, call.clone())).collect();
+    let differences = escapes(&refused_rows);
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+    let differences = exempt(&kept_rows);
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
