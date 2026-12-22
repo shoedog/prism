@@ -8,6 +8,9 @@
 //!   makes every site whose import path lies under the loss's module root
 //!   `Unknown(inventory_incomplete)`;
 //! - (d) `remove_files` and `merge` clear the facts.
+//! - (c, controller fold) a regular file whose type the loader knew and whose name is no
+//!   `*.go`, `go.mod` or `go.work` (an image, a large or non-UTF-8 non-Go file) cannot hide
+//!   Go input and is no loss.
 
 use super::tests::{class_of, load_graph, write_files};
 use super::GoImportOutcome;
@@ -166,8 +169,8 @@ fn a_skipped_go_work_leaves_its_module_root_incomplete() {
 fn a_loss_inside_a_nested_module_leaves_only_that_module_incomplete() {
     let temp = tempfile::tempdir().unwrap();
     loss_repo(temp.path());
-    // Not a Go file, not UTF-8: a loss of the nested module whatever its name.
-    std::fs::write(temp.path().join("nested/logo.bin"), b"\xff\xfe\x00").unwrap();
+    // A `.go` file over the size limit: a loss of the nested module only.
+    super::tests::write_oversize_go_file(temp.path(), "nested/lib/zz_big.go");
     let cg = load_graph(temp.path());
     assert_eq!(outcome(&cg, "n.F"), INCOMPLETE);
     assert_eq!(outcome(&cg, "lib.F"), GoImportOutcome::Exact);
@@ -224,4 +227,46 @@ fn remove_files_and_merge_clear_the_import_facts() {
         .values()
         .flatten()
         .all(|site| merged.go_import_class(site).is_none()));
+}
+
+// ---- (c) controller fold: only a loss that could hide Go input counts. ----
+
+#[test]
+fn a_non_utf8_image_beside_a_package_keeps_the_class_definitive() {
+    let temp = tempfile::tempdir().unwrap();
+    loss_repo(temp.path());
+    std::fs::write(temp.path().join("lib/logo.png"), b"\x89PNG\xff\x00").unwrap();
+    std::fs::write(temp.path().join("assets.BIN"), b"\xff\xfe\x00").unwrap();
+    let cg = load_graph(temp.path());
+    assert_eq!(outcome(&cg, "lib.F"), GoImportOutcome::Exact);
+    assert_ne!(outcome(&cg, "m.F"), INCOMPLETE);
+    assert!(cg.go_import_facts.index.losses.is_empty());
+}
+
+#[test]
+fn a_too_large_go_file_still_leaves_its_module_root_incomplete() {
+    let temp = tempfile::tempdir().unwrap();
+    loss_repo(temp.path());
+    super::tests::write_oversize_go_file(temp.path(), "lib/x.go");
+    let cg = load_graph(temp.path());
+    assert_eq!(outcome(&cg, "lib.F"), INCOMPLETE);
+    assert_eq!(outcome(&cg, "n.F"), GoImportOutcome::Exact);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_go_work_still_leaves_its_module_root_incomplete() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    loss_repo(temp.path());
+    let work = temp.path().join("go.work");
+    std::fs::write(&work, "go 1.22\n\nuse .\n").unwrap();
+    std::fs::set_permissions(&work, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&work).is_ok() {
+        return; // running as root: nothing is unreadable
+    }
+    let cg = load_graph(temp.path());
+    std::fs::set_permissions(&work, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(outcome(&cg, "lib.F"), INCOMPLETE);
+    assert_eq!(outcome(&cg, "n.F"), GoImportOutcome::Exact);
 }
