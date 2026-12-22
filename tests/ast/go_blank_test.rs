@@ -140,8 +140,12 @@ fn check(name: &str) {
         }
         // The stored bytes were re-captured with the recall stats row present (empty for non-Go).
         let encoded = bincode::serialize(&dfg).unwrap();
-        let expected: Vec<u8> =
+        let mut expected: Vec<u8> =
             serde_json::from_value(baseline[format!("{name}_bytes")].clone()).unwrap();
+        // S4W appends a zero `py_weaken` ledger (four u64) to the file's RD stats, which end just
+        // before the two empty macro-census digests (16 bytes) that close the stored graph.
+        let at = expected.len() - 16;
+        expected.splice(at..at, [0u8; 32]);
         assert_eq!(encoded, expected, "{name}: serialized graph changed");
         let decoded: DataFlowGraph = bincode::deserialize(&encoded).unwrap();
         assert_eq!(

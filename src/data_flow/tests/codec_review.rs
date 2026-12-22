@@ -34,6 +34,8 @@ fn raw_rd(rows: Vec<(&str, Stats)>) -> Vec<u8> {
         bytes.extend([0u8; 9 * 8]);
         // Loop-plan counter map (#693 slice 2): empty.
         bytes.extend(bincode::serialize(&0usize).unwrap());
+        // Python weaken-only ledger (S4W): four zero u64 counters.
+        bytes.extend([0u8; 4 * 8]);
     }
     // Macro census digests (fold 3 Rust, #630 slice 6a C/C++): both empty.
     bytes.extend(bincode::serialize("").unwrap());
@@ -294,13 +296,15 @@ fn go_field_recall_codec_rejects_raw_duplicates_order_and_overflow() {
         ),
     ] {
         let mut raw = raw_rd(vec![("a.go", stats(vec![]))]);
-        // Drop the recall rows, the receiver ledger, the element ledger (72 bytes), the loop-plan map and
-        // the two empty census digests (112 bytes), then re-append them.
-        raw.truncate(raw.len() - 112);
+        // Drop the recall rows, the receiver ledger, the element ledger (72 bytes), the loop-plan map,
+        // the py-weaken ledger (32 bytes) and the two empty census digests (144 bytes), then re-append
+        // them.
+        raw.truncate(raw.len() - 144);
         raw.extend(bincode::serialize(&keys).unwrap());
         raw.extend(bincode::serialize(&0usize).unwrap());
         raw.extend([0u8; 9 * 8]);
         raw.extend(bincode::serialize(&0usize).unwrap());
+        raw.extend([0u8; 4 * 8]);
         raw.extend(bincode::serialize("").unwrap());
         raw.extend(bincode::serialize("").unwrap());
         let error = bincode::deserialize::<CompactDfg>(&raw)
