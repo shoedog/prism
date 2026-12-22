@@ -14,17 +14,21 @@
 //! A pair is dropped only when all of these hold (otherwise R abstains and the pair keeps):
 //! * the owner is a named, non-synthetic JS-family owner and `js_prune::owner_enabled` holds (no
 //!   parse error, direct eval, mapped `arguments`, `with`, or escaped identifier spelling);
-//! * the base is not `this` or `super`, and N is not a classic-runtime JSX factory name (`React`
-//!   or the root of a `@jsx`/`@jsxFrag` pragma) in a file that holds JSX;
+//! * the base is not `this` or `super`, and N is not `React` (the default classic-runtime JSX
+//!   factory root) in a file that holds JSX; in a file that holds JSX and has a comment holding
+//!   `@jsx` (ASCII case-insensitive, so every `@jsx`/`@jsxFrag` pragma spelling) or an
+//!   identifier spelled `React` (a possible factory binding), R abstains for every pair;
 //! * L has an inventoried occurrence of N, none of them inside a nested callable or a class
 //!   field (R4 decides those lines), and no member expression starting on L has receiver N (the
 //!   producer keys a multi-line member read to the line of its first byte);
 //! * every occurrence of N on L has a non-read role (`role`).
 //!
 //! R1's non-read roles: property name, object key, method or field name, private name, label,
-//! JSX attribute name, a remote or exported name of an import/export specifier (not a reference);
-//! a `variable_declarator` name and the left side of a plain `=` that is a whole expression
-//! statement (the writes rule U itself proves); any position under an erased TypeScript type
+//! JSX attribute name, the remote name of an aliased import (`mx` in `import { mx as mw }`; the
+//! local `mw` is a read), the exported name of an export specifier, either name of a re-export;
+//! a `variable_declarator` name and the left side of a plain `=` whose assignment is the whole
+//! expression statement (wrappers may wrap the target, `(x) = 1;`, not the assignment, so
+//! `(x = 1);` keeps; the writes rule U itself proves); any position under an erased TypeScript type
 //! boundary (`ERASED`, plus the `as`/`satisfies` type operand). Anything else is a read; the list
 //! is closed and fails open. Decorator metadata (legacy `emitDecoratorMetadata`) can turn a
 //! signature annotation into a value read, so an annotation outside the body of a decorated class
@@ -72,53 +76,66 @@ pub(super) enum Role {
     Read,
 }
 
-/// Per-file facts: the JSX factory names R abstains for (empty when the file holds no JSX).
+/// The default classic-runtime factory root.
+const DEFAULT_FACTORY: &str = "React";
+
+/// Per-file facts. In a file that holds JSX, R abstains for the whole file when a comment holds
+/// `@jsx` (ASCII case-insensitive, whatever follows: `@JSX`, `@jsxFrag`, `@jsxfrag ..`) or the
+/// default factory root occurs as an identifier (a possible binding of the factory); otherwise it
+/// abstains for the default factory name only. A file without JSX has no factory read.
 #[derive(Default)]
 pub(super) struct FileFacts {
+    abstain: bool,
     factories: BTreeSet<String>,
 }
 
 impl FileFacts {
     fn of(parsed: &ParsedFile) -> Self {
-        let mut jsx = false;
+        let (mut jsx, mut pragma, mut factory_name) = (false, false, false);
         let mut stack = vec![parsed.tree.root_node()];
         while let Some(node) = stack.pop() {
-            if matches!(node.kind(), "jsx_element" | "jsx_self_closing_element") {
+            let kind = node.kind();
+            if matches!(
+                kind,
+                "jsx_element" | "jsx_self_closing_element" | "jsx_fragment"
+            ) {
                 jsx = true;
-                break;
+            } else if kind.ends_with("comment") {
+                pragma |= pragma_comment(parsed.node_text(&node));
+            } else if node.child_count() == 0
+                && !matches!(
+                    kind,
+                    "property_identifier" | "private_property_identifier" | "statement_identifier"
+                )
+                && kind.ends_with("identifier")
+                && parsed.node_text(&node) == DEFAULT_FACTORY
+            {
+                factory_name = true;
             }
             let mut cursor = node.walk();
-            stack.extend(node.named_children(&mut cursor));
+            stack.extend(node.children(&mut cursor));
         }
-        let mut factories = BTreeSet::new();
-        if jsx {
-            factories.insert("React".to_owned());
-            factories.extend(pragma_roots(&parsed.source));
+        if !jsx {
+            return Self::default();
         }
-        Self { factories }
+        Self {
+            abstain: pragma || factory_name,
+            factories: BTreeSet::from([DEFAULT_FACTORY.to_owned()]),
+        }
+    }
+
+    fn abstains_for(&self, name: &str) -> bool {
+        self.abstain || self.factories.contains(name)
     }
 }
 
-/// Root identifiers named by `@jsx` and `@jsxFrag` pragmas anywhere in the source (over-inclusive:
-/// an abstention for an extra name only keeps pairs).
-fn pragma_roots(source: &str) -> Vec<String> {
-    let mut roots = Vec::new();
-    for (at, _) in source.match_indices("@jsx") {
-        let rest = &source[at + 4..];
-        let rest = rest.strip_prefix("Frag").unwrap_or(rest);
-        if !rest.starts_with([' ', '\t']) {
-            continue;
-        }
-        let name: String = rest
-            .trim_start_matches([' ', '\t'])
-            .chars()
-            .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '$')
-            .collect();
-        if !name.is_empty() {
-            roots.push(name);
-        }
-    }
-    roots
+/// A comment that holds `@jsx` under ASCII case folding. Any comment with that text may be a
+/// factory pragma (`@jsx`, `@jsxFrag`, any case, any separator and root spelling), so it is not
+/// parsed: the file abstains.
+fn pragma_comment(text: &str) -> bool {
+    text.as_bytes()
+        .windows(4)
+        .any(|w| w[0] == b'@' && w[1..].eq_ignore_ascii_case(b"jsx"))
 }
 
 struct Inventory<'a> {
@@ -182,8 +199,7 @@ impl<'a> JsRoles<'a> {
         if self
             .file
             .get_or_init(|| FileFacts::of(self.parsed))
-            .factories
-            .contains(name)
+            .abstains_for(name)
         {
             return true;
         }
