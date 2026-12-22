@@ -266,13 +266,12 @@ fn go_local_closure_does_not_promote_cross_directory_main() {
         ("gen/main.go", "package main\nfunc run() {}"),
         ("ui/run.tsx", "function run() {}"),
     ]);
-    assert_name_only(
-        &cg,
-        "app/test.go",
-        "run",
-        "gen/main.go",
-        ResolutionKind::FreeMulti,
-    );
+    // #1088 PR 0x: a Go bare call never leaves its package, so the cross-directory
+    // `main.run` (and the TSX `run`) give no target at all: nothing is promoted.
+    let result = outcome(&cg, "app/test.go", "run");
+    assert!(result.resolved.is_empty(), "{result:?}");
+    assert_eq!(result.drop, Some(DropReason::UnknownName));
+    assert_eq!(result.telemetry.go_bare_call_outside_package_drop, 1);
 }
 
 #[test]

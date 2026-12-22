@@ -22,6 +22,7 @@ mod dfg_label_store_test;
 mod esm_forwarding_state_test;
 mod esm_forwarding_test;
 mod executable_owner_design_test;
+mod go_bare_call_package_test;
 mod hapi_regression_test;
 mod import_binding_test;
 mod imported_class_receiver_test;

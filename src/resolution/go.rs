@@ -1,5 +1,6 @@
 //! Go resolution facts: build profiles, owner partitions, promoted selectors, receivers, satisfiers.
 
+pub(crate) mod bare_call;
 pub mod build_profile;
 pub(crate) mod concrete_receiver;
 pub(crate) mod func_type;

@@ -848,6 +848,15 @@ pub struct CallGraph {
     /// supplied, not a qualifier that can be resolved by name.
     #[serde(default)]
     pub go_dot_import_files: BTreeSet<String>,
+    /// PR 0x (#1088): Go files whose dot-import facts were collected into
+    /// `go_dot_import_files` for this graph (set by `apply_go_receiver_indices`
+    /// for every Go file of its files map, cleared with it). Absence means
+    /// "not known", never "no dot import": the lightweight graphs
+    /// (`build_skeleton`, `build_direct_subset`) and a graph after
+    /// `remove_files` or `merge` hold no proof, so the bare-call drop of an
+    /// exported name keeps the earlier route there.
+    #[serde(default)]
+    pub go_dot_import_facts_files: BTreeSet<String>,
     /// Terminal receiver-prerequisite drops, grouped by stable reason. This is
     /// rebuilt alongside receiver rematerialization and is diagnostic only.
     #[serde(default)]
@@ -1012,6 +1021,7 @@ impl CallGraph {
             framework_entry_unresolved_handlers: 0,
             go_return_types: BTreeMap::new(),
             go_dot_import_files: BTreeSet::new(),
+            go_dot_import_facts_files: BTreeSet::new(),
             go_receiver_prereq_drops: BTreeMap::new(),
             go_field_types: BTreeMap::new(),
             go_declaration_kind_index: BTreeMap::new(),
@@ -1308,6 +1318,7 @@ impl CallGraph {
             framework_entry_unresolved_handlers: 0,
             go_return_types: BTreeMap::new(),
             go_dot_import_files: BTreeSet::new(),
+            go_dot_import_facts_files: BTreeSet::new(),
             go_receiver_prereq_drops: BTreeMap::new(),
             go_field_types: BTreeMap::new(),
             go_declaration_kind_index: BTreeMap::new(),
@@ -1753,6 +1764,7 @@ impl CallGraph {
             framework_entry_unresolved_handlers: 0,
             go_return_types: BTreeMap::new(),
             go_dot_import_files: BTreeSet::new(),
+            go_dot_import_facts_files: BTreeSet::new(),
             go_receiver_prereq_drops: BTreeMap::new(),
             go_field_types: BTreeMap::new(),
             go_declaration_kind_index: BTreeMap::new(),
@@ -2240,6 +2252,10 @@ impl CallGraph {
     /// after `remove_files` to splice in freshly-built data for changed files.
     pub fn merge(&mut self, other: CallGraph) {
         self.executable_owner = None;
+        // PR 0x (#1088): a merged-in file may replace a retained one, so no
+        // retained dot-import proof survives a merge; `apply_go_receiver_indices`
+        // re-proves every Go file on the merged graph.
+        self.go_dot_import_facts_files.clear();
         self.owner_ephemeral |= other.owner_ephemeral;
         self.param_slots_unknown = other.param_slots_unknown;
         self.level3_indirect_resolved = other.level3_indirect_resolved;
@@ -3724,6 +3740,7 @@ impl CallGraph {
         self.go_return_types.clear();
         self.go_package_vars.clear();
         self.go_dot_import_files.clear();
+        self.go_dot_import_facts_files.clear();
         self.go_receiver_prereq_drops.clear();
         self.go_owner_identity_partition = Default::default();
         self.go_owner_identity_partition_sites.clear();
@@ -3781,6 +3798,11 @@ impl CallGraph {
             .filter(|(_, parsed)| {
                 parsed.language == crate::languages::Language::Go && parsed.go_has_dot_import()
             })
+            .map(|(path, _)| path.clone())
+            .collect();
+        self.go_dot_import_facts_files = files
+            .iter()
+            .filter(|(_, parsed)| parsed.language == crate::languages::Language::Go)
             .map(|(path, _)| path.clone())
             .collect();
         let owned;
@@ -4762,6 +4784,7 @@ impl CallGraph {
             framework_entry_unresolved_handlers: 0,
             go_return_types: BTreeMap::new(),
             go_dot_import_files: BTreeSet::new(),
+            go_dot_import_facts_files: BTreeSet::new(),
             go_receiver_prereq_drops: BTreeMap::new(),
             go_field_types: BTreeMap::new(),
             go_declaration_kind_index: BTreeMap::new(),
