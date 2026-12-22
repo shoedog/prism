@@ -53,6 +53,7 @@ mod graph;
 pub(super) mod join_kind;
 #[cfg(test)]
 mod legacy_classify;
+mod py_bind;
 mod reach_memo;
 #[cfg(test)]
 mod reach_memo_tests;
@@ -400,7 +401,7 @@ fn reaching_definitions_impl(
     work_tests::bump(|counts| counts.statement_span_entries = spans.len());
     let mut statements = statement_lookup::StatementLookup::new(&spans);
     let (function_start, _) = parsed.node_line_range(func_node);
-    let mapped_defs: Vec<Option<usize>> = defs
+    let mut mapped_defs: Vec<Option<usize>> = defs
         .iter()
         .map(|def| {
             if def.s1_entry {
@@ -414,6 +415,23 @@ fn reaching_definitions_impl(
             }
         })
         .collect();
+    // #1085: a Python header def (a `for` target or an import name) never kills, except at its
+    // loop's iteration-entry bind node (`py_bind`).
+    let mut gen_only = def_buckets::python_gen_only(parsed, *func_node, &defs, n_recorded);
+    let graph = py_bind::Graph {
+        successors: &mut successors,
+        predecessors: &mut predecessors,
+        mapped_defs: &mut mapped_defs,
+    };
+    let binds = py_bind::insert(
+        parsed,
+        *func_node,
+        &mut statements,
+        &line_index,
+        &defs,
+        gen_only.as_deref_mut(),
+        graph,
+    );
     let mut binding_facts = crate::cpg::binding_facts::BindingFacts::new(
         parsed,
         func_node,
@@ -429,7 +447,7 @@ fn reaching_definitions_impl(
     );
     *facts_out = Some(census.clone());
 
-    let mut gen = vec![BitSet::new(defs.len()); node_count];
+    let mut gen = vec![BitSet::new(defs.len()); successors.len()];
     for (index, mapped) in mapped_defs.iter().enumerate() {
         if let Some(node) = mapped {
             gen[*node].insert(index);
@@ -451,7 +469,8 @@ fn reaching_definitions_impl(
         )
     });
     let buckets =
-        def_buckets::DefinitionBuckets::with_kill_only(&defs, n_recorded, writers.as_deref());
+        def_buckets::DefinitionBuckets::with_kill_only(&defs, n_recorded, writers.as_deref())
+            .with_gen_only(gen_only.as_deref());
     let (kill, flat_kill) = buckets.kill_sets(&defs, &gen, &binding_facts);
 
     let (in_sets, entry_reachable) = solve_reaching_sets(
@@ -547,6 +566,7 @@ fn reaching_definitions_impl(
             &census,
             &binding_facts,
             function_start,
+            &binds.nodes,
         );
         let label = census.refine(
             label,
@@ -564,6 +584,7 @@ fn reaching_definitions_impl(
             &candidates,
             &mut statements,
         );
+        let label = py_bind::withhold(label, &candidates, binds.withheld.as_deref());
         if label.is_exact()
             && edge.to.line < edge.from.line
             && (parsed.language != Language::Go || {
@@ -612,6 +633,7 @@ fn reaching_definitions_impl(
             &census,
             &binding_facts,
             function_start,
+            &binds.nodes,
         );
         let label = census.refine(
             label,
@@ -629,6 +651,7 @@ fn reaching_definitions_impl(
             &candidates,
             &mut statements,
         );
+        let label = py_bind::withhold(label, &candidates, binds.withheld.as_deref());
         exact_labels
             .entry(key)
             .and_modify(|stored: &mut FlowConfidence| *stored = stored.worst(label))
@@ -721,6 +744,7 @@ fn classify_edge(
     census: &census_defs::CensusFacts,
     binding_facts: &crate::cpg::binding_facts::BindingFacts,
     function_start: Line,
+    binds: &[(Line, usize)],
 ) -> FlowConfidence {
     #[cfg(test)]
     if reach_memo_tests::legacy_enabled() {
@@ -821,7 +845,7 @@ fn classify_edge(
             flat_kill,
             paths,
             flat_reach,
-            line_index,
+            (line_index, binds),
             go_reachable,
         );
     }
@@ -852,7 +876,7 @@ fn classify_edge(
         kill,
         paths,
         bound_reach,
-        line_index,
+        (line_index, binds),
         go_reachable,
     )
 }
@@ -866,7 +890,7 @@ fn classify_by_reaching_sets(
     kill: &[BitSet],
     paths: &mut Reachability<'_>,
     def_reach: &mut DefinitionReachability<'_>,
-    line_index: &BTreeMap<Line, usize>,
+    (line_index, binds): (&BTreeMap<Line, usize>, &[(Line, usize)]),
     go_reachable: Option<&BitSet>,
 ) -> FlowConfidence {
     let reaching_candidates: Vec<usize> = candidates
@@ -897,14 +921,9 @@ fn classify_by_reaching_sets(
     let Some(kill_line) = candidates
         .iter()
         .filter_map(|index| {
-            lowest_reachable_kill(
-                *index,
-                mapped_defs[*index],
-                use_node,
-                kill,
-                paths,
-                line_index,
-            )
+            let nodes = line_index.iter().map(|(line, node)| (*line, *node));
+            let nodes = nodes.chain(binds.iter().copied());
+            reach_memo::lowest_kill(*index, mapped_defs[*index], use_node, kill, paths, nodes)
         })
         .min()
     else {
@@ -946,26 +965,6 @@ fn matching_defs(edge: &FlowEdge, defs: &[DefSite]) -> Vec<usize> {
     #[cfg(test)]
     work_tests::bump(|counts| counts.projected_matching_defs_items += matches.len());
     matches
-}
-
-fn lowest_reachable_kill(
-    def_index: usize,
-    def_node: Option<usize>,
-    use_node: usize,
-    kill: &[BitSet],
-    paths: &mut Reachability<'_>,
-    line_index: &BTreeMap<Line, usize>,
-) -> Option<Line> {
-    let def_node = def_node?;
-    line_index
-        .iter()
-        .filter_map(|(line, node)| {
-            (kill[*node].contains(def_index)
-                && paths.path_exists(def_node, *node)
-                && paths.reaches_target(*node, use_node))
-            .then_some(*line)
-        })
-        .min()
 }
 
 #[derive(Clone, Copy)]

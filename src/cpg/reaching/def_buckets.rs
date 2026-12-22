@@ -18,6 +18,9 @@ pub(super) struct DefinitionBuckets<'a> {
     /// JS/TS/TSX owners (#674): per recorded def, whether it kills by `affects` (`affects_writers.rs`);
     /// the others, and every def of other languages (`None`), keep main's path equality.
     affects_writers: Option<&'a [bool]>,
+    /// Python owners (#1085): per def, whether it gens without killing (a header def such as a
+    /// `for` target: the header also exits on exhaustion). `None`: every def kills as on main.
+    gen_only: Option<&'a [bool]>,
     exact: BTreeMap<(&'a AccessPath, Line, usize), Vec<usize>>,
     fallback: BTreeMap<(&'a AccessPath, Line), Vec<usize>>,
 }
@@ -41,6 +44,7 @@ impl<'a> DefinitionBuckets<'a> {
             kill_paths: BTreeMap::new(),
             tries: BTreeMap::new(),
             affects_writers,
+            gen_only: None,
             exact: BTreeMap::new(),
             fallback: BTreeMap::new(),
         };
@@ -104,6 +108,16 @@ impl<'a> DefinitionBuckets<'a> {
         matches.to_vec()
     }
 
+    /// Mark the defs that gen without killing (`python_gen_only`).
+    pub(super) fn with_gen_only(mut self, gen_only: Option<&'a [bool]>) -> Self {
+        self.gen_only = gen_only;
+        self
+    }
+
+    fn kills(&self, defs: &[DefSite], new_def: usize) -> bool {
+        !defs[new_def].alias_derived && !self.gen_only.is_some_and(|mask| mask[new_def])
+    }
+
     pub(super) fn kill_sets(
         &self,
         defs: &[DefSite],
@@ -118,13 +132,14 @@ impl<'a> DefinitionBuckets<'a> {
                 binding_facts,
                 self.n_recorded,
                 self.affects_writers,
+                self.gen_only,
             );
         }
         let mut kill = vec![BitSet::new(defs.len()); gen.len()];
         let mut flat_kill = vec![BitSet::new(defs.len()); gen.len()];
         for node in 0..gen.len() {
             for new_def in gen[node].members() {
-                if defs[new_def].alias_derived {
+                if !self.kills(defs, new_def) {
                     continue;
                 }
                 if new_def >= self.n_recorded {
@@ -289,6 +304,32 @@ pub(super) fn affects(w: &AccessPath, q: &AccessPath) -> bool {
         })
 }
 
+/// #1085: per def, whether it gens without killing: a recorded, non-alias def of a plain name at
+/// an identifier of a Python header def (a `for` target or an `import` name;
+/// `ast/python/header_defs.rs`). `None` when no def is one.
+pub(super) fn python_gen_only(
+    parsed: &crate::ast::ParsedFile,
+    owner: tree_sitter::Node<'_>,
+    defs: &[DefSite],
+    n_recorded: usize,
+) -> Option<Vec<bool>> {
+    let bytes = parsed.python_header_target_bytes(owner);
+    if bytes.is_empty() {
+        return None;
+    }
+    let mask: Vec<bool> = defs
+        .iter()
+        .enumerate()
+        .map(|(index, def)| {
+            index < n_recorded
+                && !def.alias_derived
+                && def.path.is_simple()
+                && bytes.contains(&def.start_byte)
+        })
+        .collect();
+    mask.contains(&true).then_some(mask)
+}
+
 // Frozen main scanner: independent of all bucket keys and construction.
 #[cfg(test)]
 pub(super) fn legacy_kill_sets(
@@ -296,7 +337,7 @@ pub(super) fn legacy_kill_sets(
     gen: &[BitSet],
     binding_facts: &crate::cpg::binding_facts::BindingFacts,
 ) -> (Vec<BitSet>, Vec<BitSet>) {
-    legacy_kill_sets_with(defs, gen, binding_facts, defs.len(), None)
+    legacy_kill_sets_with(defs, gen, binding_facts, defs.len(), None, None)
 }
 
 /// The all-pairs scan with census kill-only defs (`n_recorded..`): equal-path kills among recorded
@@ -309,13 +350,14 @@ pub(super) fn legacy_kill_sets_with(
     binding_facts: &crate::cpg::binding_facts::BindingFacts,
     n_recorded: usize,
     affects_writers: Option<&[bool]>,
+    gen_only: Option<&[bool]>,
 ) -> (Vec<BitSet>, Vec<BitSet>) {
     let mut kill = vec![BitSet::new(defs.len()); gen.len()];
     let mut flat_kill = vec![BitSet::new(defs.len()); gen.len()];
     for node in 0..gen.len() {
         let generated: Vec<usize> = gen[node].members().collect();
         for &new_def in &generated {
-            if defs[new_def].alias_derived {
+            if defs[new_def].alias_derived || gen_only.is_some_and(|mask| mask[new_def]) {
                 continue;
             }
             for old_def in 0..n_recorded {

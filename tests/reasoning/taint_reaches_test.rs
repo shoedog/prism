@@ -1093,8 +1093,9 @@ fn go_cross_language_recognizer_name_does_not_produce_cleansed_advisory() {
 fn python_keyword_label_use_is_not_a_sanitizer_transition() {
     // The tainted variable is named `s` — the SAME text as `html.escape`'s data-parameter name.
     // `html.escape(s=other)` passes untainted `other` as the data value; the only "s"-shaped Use
-    // near the call is the keyword LABEL itself, not a reference to the tainted variable. Must stay
-    // Reached.
+    // near the call is the keyword LABEL itself, not a reference to the tainted variable. Never
+    // Sanitized. Since #1085 (Python use-role check) the label is no Use at all, so `s` has no
+    // path to the sink: NotReached (it was Reached only through the label's false edge).
     let fixture = fixture(&[(
         "app.py",
         "def f():\n    s = input()\n    other = 'x'\n    safe = html.escape(s=other)\n    sink(safe)\n",
@@ -1113,7 +1114,7 @@ fn python_keyword_label_use_is_not_a_sanitizer_transition() {
     .expect("taint_reaches");
 
     let source = sink_source(&evidence);
-    assert_eq!(source.reachability, Reachability::Reached);
+    assert_eq!(source.reachability, Reachability::NotReached);
     assert!(source.sanitized_by.is_empty(), "{:?}", source.sanitized_by);
 }
 

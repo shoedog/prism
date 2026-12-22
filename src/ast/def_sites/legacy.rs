@@ -122,6 +122,13 @@ pub(super) fn discover(
         c.emit("query.go-header", owner, |out| {
             p.collect_go_header_def_spans(owner, lines, out)
         });
+        // Only for Python: every `emit` advances the discovery counter, so running it for another
+        // language would shift the later emitters' contribution ids (PR #1111 review 2).
+        if p.language == Language::Python {
+            c.emit("query.py-header", owner, |out| {
+                p.collect_python_header_def_spans(owner, lines, out)
+            });
+        }
         c.emit("query.js-default-alias", owner, |out| {
             p.js_ts_param_default_alias_spans(&owner, lines, out)
         });

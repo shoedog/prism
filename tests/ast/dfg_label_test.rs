@@ -74,8 +74,9 @@ fn labels_carry_reaching_definition_results_for_existing_edges() {
 fn labels_use_cfg_incomplete_when_rd_has_no_cfg_edges() {
     use prism::cpg::{FlowConfidence, FlowDoubt};
 
-    // A `del` keeps a one-node Python owner on the NoCfgEdges path (#1085 certificate refusal).
-    let files = parsed_python_files(&[("a.py", "def f(x):\n    del x\n")]);
+    // A second statement on the line keeps a one-node Python owner on the NoCfgEdges path
+    // (#1105 certificate refusal). A `del` target is no read under #1085 S1, so it has no edge.
+    let files = parsed_python_files(&[("a.py", "def f(x):\n    g(x); h()\n")]);
     let dfg = DataFlowGraph::build(&files);
     assert_eq!(
         dfg_labels(&dfg).len(),

@@ -106,6 +106,7 @@ pub(crate) fn scoped_refs<const COUNT: bool>(
                 if capture.index == ident_idx
                     && parsed.node_text(&capture.node) == var_name
                     && !parsed.is_go_legacy_type_context(capture.node)
+                    && !parsed.is_python_non_read_name(capture.node)
                 {
                     // Bottom-up scope check: walk from the capture node up to the
                     // function boundary. If any enclosing scope block re-declares

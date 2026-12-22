@@ -111,6 +111,7 @@ fn bucketed_recorded_affects_matches_the_all_pairs_scan() {
                     &facts,
                     defs.len(),
                     Some(&writers),
+                    None,
                 );
                 assert_eq!(actual, expected, "alias {alias}, together {together}");
             }

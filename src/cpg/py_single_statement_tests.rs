@@ -101,26 +101,33 @@ fn control_lambda_keeps_the_fallback() {
     assert_refused("lambda-arg", "def f(v):\n    return g(v, lambda: 0)\n", "f");
 }
 
+/// A spelling the Python read certificate (#1085 S1, `ast/python/read_roles.rs`) counts as no
+/// read gets no edge at all: there is no label left to keep at the fallback.
+fn assert_no_edge(name: &str, source: &str, owner: &str) {
+    let (rows, _) = py(source);
+    assert!(
+        rows.iter()
+            .all(|row| !row.starts_with(&format!("{owner}:"))),
+        "{name}: {rows:?}"
+    );
+}
+
 #[test]
 fn control_del_keeps_the_fallback() {
-    assert_refused("del", "def f(v):\n    del v\n", "f");
+    // A `del` target is no read (#1085 S1): the formal has no edge to it.
+    assert_no_edge("del", "def f(v):\n    del v\n", "f");
     assert_refused("del-other", "def f(v, w):\n    g(v); del w\n", "f");
 }
 
 #[test]
 fn control_rebinding_the_formal_keeps_the_fallback() {
     // Two defs of base `v` on one node (the formal's and the body's): distinctness refuses.
+    // The formal is no read (#1085 S1), so the body def has no edge back to line 1.
     let (rows, without_cfg) = py("def f(v):\n    v = g(v)\n");
-    assert_eq!(
-        rows,
-        [cfg_incomplete("f:v@1->v@2"), cfg_incomplete("f:v@2->v@1")]
-    );
+    assert_eq!(rows, [cfg_incomplete("f:v@1->v@2")]);
     assert_eq!(without_cfg, 1);
     let (rows, without_cfg) = py("def f(v):\n    v += 1\n");
-    assert_eq!(
-        rows,
-        [cfg_incomplete("f:v@1->v@2"), cfg_incomplete("f:v@2->v@1")]
-    );
+    assert_eq!(rows, [cfg_incomplete("f:v@1->v@2")]);
     assert_eq!(without_cfg, 1);
 }
 
@@ -270,8 +277,9 @@ fn review_unrecorded_binders_keep_the_fallback() {
 /// it (a keyword-argument name, an attribute name, an annotation). Wrong `exact` on 6a75982fe.
 #[test]
 fn review_non_read_spellings_keep_the_fallback() {
-    assert_refused("keyword-name", "def f(v):\n    return g(v=0)\n", "f");
-    assert_refused(
+    // A keyword name and the attribute after `.` are no reads (#1085 S1): no edge is left.
+    assert_no_edge("keyword-name", "def f(v):\n    return g(v=0)\n", "f");
+    assert_no_edge(
         "attribute-name",
         "def f(v):\n    return g(v=0,\n             o.v)\n",
         "f",

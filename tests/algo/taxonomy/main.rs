@@ -14,6 +14,7 @@ mod taint_jsx_props_test;
 mod taint_lang_test;
 mod taint_member_only_param_test;
 mod taint_parity_test;
+mod taint_python_for_target_test;
 mod taint_sink_go_test;
 mod taint_sink_js_ts_test;
 mod taint_sink_modules_js_test;
