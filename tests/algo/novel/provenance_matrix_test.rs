@@ -12,6 +12,12 @@ const ENABLED_ROWS: &[&str] = &[
     "scoping-py-other-function",
     "scoping-py-parameter-shadow",
     "pred-py-branch-killed",
+    // Review round 1: reaching definitions as a union, and the module binding of free names.
+    "pred-py-loop-carried",
+    "pred-py-try-cfg-incomplete",
+    "eterra-r3-py-match-branch-join",
+    "pos-py-module-read",
+    "eterra-r3-py-module-closure-captured-join",
 ];
 const ROWS: &str = include_str!("../../provenance_matrix/rows.jsonl");
 

@@ -302,8 +302,9 @@ fn evidence_delivery_local_clean_flow_still_reaches_sink_when_d_drops_the_shortc
                 .is_some_and(|d| d.contains("variable 'query'"))
         })
         .unwrap_or_else(|| panic!("missing query finding: {doc:#}"));
-    // Python S1b: related lines are the read's reaching definitions only (line 3, the live hop).
-    assert_eq!(finding["related_lines"], json!([3]), "{doc:#}");
+    // Python S1b: related lines are the read's reaching definition (line 3, the live hop) and,
+    // through the rebinding `query = clean(query)`, the definition its right-hand read reaches.
+    assert_eq!(finding["related_lines"], json!([2, 3]), "{doc:#}");
 }
 
 #[test]
