@@ -73,6 +73,9 @@ pub(super) struct LexicalFacts<'a> {
     /// Python `decorated_definition` owner (#1085): only the loop-body and comprehension windows
     /// apply (no write is recorded, so U and the ordinary D stay off as before).
     loop_windows_only: bool,
+    /// Python owner without parse errors (#1085): its comprehension scopes are collected even
+    /// when U and D are off (`comprehension_scoped`).
+    py_scopes: bool,
     cache: RefCell<BTreeMap<(AccessPath, usize), UseProof>>,
     /// C/C++ D: the variable-write certificate per raw def span (`certified_candidate`
     /// resolves the declaration, linear in the block, so it is computed once per span).
@@ -135,10 +138,15 @@ impl<'a> LexicalFacts<'a> {
             template_inner: None,
             loop_windows_only: parsed.language == Language::Python
                 && owner.kind() == "decorated_definition",
+            py_scopes: parsed.language == Language::Python && !owner.has_error(),
             cache: RefCell::new(BTreeMap::new()),
             c_cert: RefCell::new(BTreeMap::new()),
         };
         if !facts.enabled {
+            if facts.py_scopes {
+                // Only the comprehension scopes: no write is recorded, so U and D stay off.
+                facts.collect(owner, owner.id(), &python_boundaries(parsed));
+            }
             return facts;
         }
         if parsed.language == Language::Python {
@@ -167,7 +175,7 @@ impl<'a> LexicalFacts<'a> {
             boundaries.extend(super::js_prune::EXTRA_BOUNDARIES);
         }
         if parsed.language == Language::Python {
-            boundaries.extend(super::python_prune::NESTED_SCOPES);
+            boundaries = python_boundaries(parsed);
         }
         if parsed.language == Language::Rust {
             boundaries.extend(super::rust_prune::NESTED_ITEMS);
@@ -621,6 +629,39 @@ impl<'a> LexicalFacts<'a> {
         }
     }
 
+    /// #1085: when every occurrence of the name on the use line is bound by a `for` clause of a
+    /// comprehension around it (outside that comprehension's first iterable), the use reads the
+    /// comprehension's own variable, so a def outside the comprehension never feeds it. This holds
+    /// whichever owner emits the pair (a def in a nested callable) and with U and D off.
+    fn comprehension_scoped(
+        &self,
+        path: &AccessPath,
+        start: usize,
+        end: usize,
+        line: usize,
+        stats: &mut RdFileStats,
+    ) -> bool {
+        if !self.py_scopes || !path.is_simple() {
+            return false;
+        }
+        let Some(occurrences) = self
+            .occurrences
+            .get(&(path.base.clone(), line))
+            .filter(|o| !o.is_empty())
+        else {
+            return false;
+        };
+        let nested = |n: Node<'_>| self.nested.contains(&(n.start_byte(), n.end_byte()));
+        let drop = occurrences.iter().all(|node| {
+            super::python_prune::binding_comprehension(self.parsed, *node, &path.base, nested)
+                .is_some_and(|scope| !(scope.start_byte() <= start && end <= scope.end_byte()))
+        });
+        if drop {
+            stats.dfg_pruned_dominated += 1;
+        }
+        drop
+    }
+
     /// U runs before get_use, so a proven write-only anchor is never minted.
     pub(super) fn drop_write_only(
         &self,
@@ -651,7 +692,7 @@ impl<'a> LexicalFacts<'a> {
         stats: &mut RdFileStats,
     ) -> bool {
         if !self.enabled || self.nested_at(start) {
-            return true;
+            return !self.comprehension_scoped(path, start, end, line, stats);
         }
         // Python: D proves plain names and the attribute paths of a stable `self`/`cls`
         // parameter; any other base (a rebound name, `o.x`) may alias elsewhere.
@@ -723,6 +764,13 @@ impl<'a> LexicalFacts<'a> {
         }
         !drop
     }
+}
+
+/// A Python owner's nested scopes: its callables and the comprehension and class scopes.
+fn python_boundaries(parsed: &ParsedFile) -> Vec<&'static str> {
+    let mut boundaries = parsed.language.callable_boundary_node_types();
+    boundaries.extend(super::python_prune::NESTED_SCOPES);
+    boundaries
 }
 
 /// Statement kinds whose write only declares a name and is never a dominating write (rule D).
