@@ -286,10 +286,9 @@ fn j14_go_composite_literal() {
         across(&g, "m.go", 165, "src", 164, "t"),
         Some(FeedRole::Element)
     );
-    assert_eq!(
-        across(&g, "m.go", 165, "Name", 164, "t"),
-        Some(FeedRole::Element)
-    );
+    // `T` is not declared in the file: `Name` may be a struct label or a map key (certificate
+    // rebuild), so it is Unknown and maps to no feed.
+    assert_eq!(across(&g, "m.go", 165, "Name", 164, "t"), None);
 }
 
 #[test]
@@ -439,22 +438,29 @@ fn j18_kept_keys_of_the_matrix_files() {
             .map(|k| k.keys().cloned().collect())
             .unwrap_or_default()
     };
-    // Python: alias twins at a target's bytes (pa05, pa27), callbacks (pa08, pa09, pa10, pa26) and a
-    // Use whose path base is a dictionary display, not a name (pa13, pa14).
+    // Python: alias twins at a target's bytes (pa05, pa27), callbacks (pa08, pa09, pa10, pa26), a
+    // formal beside a call that may bind it (certificate rebuild) and a Use whose path base is a
+    // dictionary display, not a name (pa13, pa14).
     assert_eq!(
         keys(&py(), "m.py"),
         [
             "unexplained:text_mismatch",
+            "unknown:call_argument",
             "unknown:callback_position",
             "unmapped_use"
         ]
     );
-    // Go: callbacks (ga10, ga15), a `range` first slot over a variable (ga01v), the type-switch
-    // alias (ga17).
+    // Go: a formal beside a call that may bind it, callbacks (ga10, ga15), names the file does
+    // not declare in a type-ambiguous position (`source()`, `wrap(..)`: certificate rebuild), the
+    // predeclared `len`, a `range` first slot over a variable (ga01v), the type-switch alias
+    // (ga17).
     assert_eq!(
         keys(&go(), "m.go"),
         [
+            "unknown:call_argument",
             "unknown:callback_position",
+            "unknown:ident",
+            "unknown:predeclared",
             "unknown:projection",
             "unknown:type_switch_alias"
         ]

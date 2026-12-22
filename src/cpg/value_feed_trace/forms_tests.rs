@@ -138,17 +138,9 @@ fn unlisted_kinds_and_closures_across_lines() {
         ("u.py", UNLISTED_PY, Language::Python),
         ("u.go", UNLISTED_GO, Language::Go),
     ]);
+    assert_eq!(pair(&b, "u.py", 2, "x", "t"), "kept:unknown:as_pattern");
     assert_eq!(
-        pair(&b, "u.py", 2, "x", "t"),
-        "kept:unknown:unlisted_kind:as_pattern"
-    );
-    assert_eq!(
-        count(
-            &b,
-            "u.py",
-            "cross_line_occurrences",
-            "unknown:unlisted_kind:as_pattern"
-        ),
+        count(&b, "u.py", "cross_line_occurrences", "unknown:as_pattern"),
         2,
         "x and y below the wrapped call"
     );
@@ -163,14 +155,14 @@ fn unlisted_kinds_and_closures_across_lines() {
     );
     assert_eq!(
         pair(&b, "u.go", 4, "F", "u"),
-        "kept:unknown:unlisted_kind:type_instantiation_expression"
+        "kept:unknown:type_instantiation"
     );
     assert!(
         count(
             &b,
             "u.go",
             "cross_line_occurrences",
-            "unknown:unlisted_kind:type_instantiation_expression"
+            "unknown:type_instantiation"
         ) >= 1
     );
 }

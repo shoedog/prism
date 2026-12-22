@@ -49,7 +49,8 @@ rows! {
         ("With", 42, "t", 41, NotFeeds(NotARead)),
     ],
     row_g05x: [("src", 49, "t", 49, Feeds(Argument)), ("b", 49, "t", 49, Feeds(Receiver))],
-    row_g06: [("src", 57, "t", 55, Feeds(Argument)), ("fmt", 55, "t", 55, Feeds(Receiver))],
+    // The matrix file imports nothing: `fmt` is not a proved package (certificate rebuild).
+    row_g06: [("src", 57, "t", 55, Feeds(Argument)), ("fmt", 55, "t", 55, Unknown("ident"))],
     row_g07a: [("src", 64, "u", 64, NotFeeds(PairedElsewhere)), ("src", 64, "t", 64, Feeds(Copy))],
     row_g07b: [("src", 72, "u", 71, Feeds(Argument)), ("src", 72, "t", 71, Feeds(Argument))],
     row_g08: [
@@ -62,7 +63,7 @@ rows! {
     row_g10x: [("src", 112, "t", 112, Feeds(Argument))],
     row_g11b: [("src", 135, "t", 134, Feeds(Argument))],
     row_g12a: [("src", 143, "t", 143, NotFeeds(ClosureValue))],
-    row_g12b: [("src", 150, "t", 149, CALLBACK), ("run", 149, "t", 149, Feeds(Receiver), callee)],
+    row_g12b: [("src", 150, "t", 149, CALLBACK), ("run", 149, "t", 149, Unknown("ident"), callee)],
     row_g13: [("src", 157, "a", 157, Feeds(Argument)), ("src", 157, "t", 157, NotFeeds(Outside))],
     row_g14: [("src", 165, "t", 164, Feeds(Element)), ("T", 164, "t", 164, NotFeeds(NotARead))],
     row_g15: [("src", 173, "t", 172, Feeds(Argument))],
@@ -91,7 +92,7 @@ rows! {
     row_ga15: [
         ("src", 344, "t", 344, CALLBACK),
         ("x", 344, "t", 344, CALLBACK),
-        ("apply", 344, "t", 344, Feeds(Receiver), callee),
+        ("apply", 344, "t", 344, Unknown("ident"), callee),
     ],
     row_ga16: [("d", 351, "d", 351, NotFeeds(OwnReceiver))],
     row_ga17: [("src", 357, "z", 357, Unknown("type_switch_alias"))],

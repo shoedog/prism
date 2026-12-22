@@ -1,13 +1,17 @@
-//! Python write-site table (tree-sitter-python 0.23.6; DESIGN 4.4, brief 5.2).
+//! Python write-site table (tree-sitter-python 0.23.6; DESIGN 4.4, brief 5.2). The value slots
+//! are the generated `slots::python_table`; this file holds the sites, the two slots classified
+//! by position (a conditional's test, `yield` against `yield from`) and the leaf certificate.
+use super::invocations::called_with;
+use super::slots::python_table::{LEAVES, SLOTS};
 use super::walk::named_children;
 use super::KindClass::{
     BindingUnmodelled, Deferred, Leaf, Site, Statement, TargetPart, TypeLevel, UnknownValue, Value,
 };
 use super::{
-    children_by, FeedRole, FeedVerdict, KindClass, NotFeedsReason, Pair, SiteShape, Slot, Step,
-    Table, TargetShape, ValueShape, UNKNOWN_CALLED_IN_PLACE, UNKNOWN_CROSS_OWNER,
-    UNKNOWN_PROJECTION,
+    FeedRole, FeedVerdict, FileCx, KindClass, LeafClass, LeafVerdict, Pair, SiteShape, SlotClass,
+    Table, TargetShape, ValueShape, UNKNOWN_CALL_ARGUMENT, UNKNOWN_CROSS_OWNER, UNKNOWN_PROJECTION,
 };
+use std::ops::Range;
 use tree_sitter::Node;
 
 /// Every concrete named kind of the grammar (census Z1). Dispositions DESIGN 4.4 gives in prose:
@@ -168,7 +172,8 @@ const FIELDS: &[(&str, &[&str])] = &[
 
 static TABLE: Table = Table {
     kinds: KINDS,
-    name_leaves: &["identifier"],
+    slots: SLOTS,
+    leaves: LEAVES,
     non_write_pairs: &[
         "binary_operator",
         "boolean_operator",
@@ -177,8 +182,14 @@ static TABLE: Table = Table {
         "type_alias_statement",
     ],
     fields: FIELDS,
+    calls: &[("call", "function", "arguments")],
+    literals: &["lambda"],
+    members: &[("attribute", "object")],
+    implicit_calls: &["decorator"],
+    cx: |_, _| None,
     site,
-    step,
+    rule,
+    leaf,
 };
 
 pub(super) fn table() -> Option<&'static Table> {
@@ -191,7 +202,59 @@ fn shape<'t>(node: Node<'t>, pairs: Vec<Pair<'t>>) -> Option<SiteShape<'t>> {
         pairs,
         unknown: None,
         remote: Vec::new(),
+        candidates: Vec::new(),
+        region: None,
     })
+}
+
+fn span(node: Node<'_>) -> Range<usize> {
+    node.start_byte()..node.end_byte()
+}
+
+/// The range of the owner of a node: the innermost enclosing `def` (itself for a `def`), else the
+/// module.
+fn owner_range(node: Node<'_>) -> Range<usize> {
+    std::iter::successors(Some(node), |n| n.parent())
+        .find(|n| n.kind() == "function_definition")
+        .or_else(|| std::iter::successors(Some(node), |n| n.parent()).last())
+        .map_or(0..0, span)
+}
+
+/// A formal list's callable: the `def` or `lambda` holding it.
+fn callable_of(list: Node<'_>) -> Option<Node<'_>> {
+    list.parent()
+        .filter(|p| matches!(p.kind(), "function_definition" | "lambda"))
+}
+
+/// The formals of `callable` are bound by the calls that may invoke it: candidates in its owner
+/// (a `def` is its own owner; a lambda's formals belong to the enclosing one), and the arguments
+/// of a call whose callee holds the lambda.
+fn bind_formals<'t>(out: &mut SiteShape<'t>, callable: Node<'t>, cx: &FileCx) {
+    let region = if callable.kind() == "lambda" {
+        callable.parent().map_or(0..0, owner_range)
+    } else {
+        span(callable)
+    };
+    let method = callable.kind() == "function_definition"
+        && callable
+            .parent()
+            .map(|p| {
+                if p.kind() == "decorated_definition" {
+                    p.parent()
+                } else {
+                    Some(p)
+                }
+            })
+            .flatten()
+            .and_then(|block| block.parent())
+            .is_some_and(|c| c.kind() == "class_definition");
+    out.candidates = cx.invocations.candidates(&region, callable.id(), method);
+    out.region = Some(region);
+    if callable.kind() == "lambda" {
+        if let Some(args) = called_with(&TABLE, callable) {
+            out.remote = vec![(args, UNKNOWN_CALL_ARGUMENT)];
+        }
+    }
 }
 
 fn expr(root: Node<'_>, imposed: Option<FeedRole>) -> ValueShape<'_> {
@@ -387,6 +450,20 @@ fn assignment(node: Node<'_>) -> Option<SiteShape<'_>> {
     shape(node, pairs)
 }
 
+/// An `except` alias takes the exception its `try` body raises (a `raise`, or any expression or
+/// call that fails): the body is a candidate range, and a token of another owner (a callee's
+/// `raise`) is Unknown `cross_owner`.
+fn raised_into(out: &mut SiteShape<'_>, clause: Node<'_>) {
+    if let Some(body) = clause
+        .parent()
+        .filter(|t| t.kind() == "try_statement")
+        .and_then(|t| t.child_by_field_name("body"))
+    {
+        out.candidates = vec![(span(body), "exception_transfer")];
+    }
+    out.region = Some(owner_range(clause));
+}
+
 /// The alias of an `as_pattern`: its `alias` field, or (in a `match` case) its last child.
 fn as_alias(node: Node<'_>) -> Option<Node<'_>> {
     node.child_by_field_name("alias").or_else(|| {
@@ -405,13 +482,17 @@ fn as_pattern(node: Node<'_>) -> Option<SiteShape<'_>> {
     let in_match = std::iter::successors(Some(parent), |n| n.parent())
         .take_while(|n| n.kind() != "block" && n.kind() != "module")
         .any(|n| matches!(n.kind(), "case_pattern" | "case_clause"));
+    let except = matches!(parent.kind(), "except_clause" | "except_group_clause");
     let value = match parent.kind() {
         "with_item" => expr(subject, None),
-        "except_clause" | "except_group_clause" => ValueShape::None,
+        _ if except => ValueShape::None,
         _ if in_match => projection(subject),
         _ => ValueShape::Unknown("as_pattern"),
     };
     let mut out = shape(node, vec![Pair { targets, value }])?;
+    if except {
+        raised_into(&mut out, parent);
+    }
     if in_match {
         // The alias takes the owning `match` statement's subject, or a part of it.
         if let Some(statement) = std::iter::successors(Some(parent), |n| n.parent())
@@ -427,31 +508,7 @@ fn as_pattern(node: Node<'_>) -> Option<SiteShape<'_>> {
     Some(out)
 }
 
-/// The argument list of the call whose callee is `lambda` itself (through parentheses).
-fn called_in_place(lambda: Node<'_>) -> Option<Node<'_>> {
-    let mut callee = lambda;
-    let mut parent = lambda.parent()?;
-    while parent.kind() == "parenthesized_expression" {
-        callee = parent;
-        parent = parent.parent()?;
-    }
-    (parent.kind() == "call"
-        && parent.child_by_field_name("function").map(|f| f.id()) == Some(callee.id()))
-    .then(|| parent.child_by_field_name("arguments"))
-    .flatten()
-}
-
-/// For the formals of a lambda called where it stands: its arguments (they may feed the formals).
-fn lambda_arguments(formals: Node<'_>) -> Vec<(Node<'_>, &'static str)> {
-    formals
-        .parent()
-        .filter(|l| l.kind() == "lambda")
-        .and_then(called_in_place)
-        .map(|args| vec![(args, UNKNOWN_CALLED_IN_PLACE)])
-        .unwrap_or_default()
-}
-
-fn formals(node: Node<'_>) -> Option<SiteShape<'_>> {
+fn formals<'t>(node: Node<'t>, cx: &FileCx) -> Option<SiteShape<'t>> {
     let mut pairs = Vec::new();
     for child in named_children(node) {
         let targets = match child.kind() {
@@ -473,13 +530,13 @@ fn formals(node: Node<'_>) -> Option<SiteShape<'_>> {
         });
     }
     let mut out = shape(node, pairs)?;
-    if node.kind() == "lambda_parameters" {
-        out.remote = lambda_arguments(node);
+    if let Some(callable) = callable_of(node) {
+        bind_formals(&mut out, callable, cx);
     }
     Some(out)
 }
 
-fn site<'t>(node: Node<'t>, _source: &[u8]) -> Option<SiteShape<'t>> {
+fn site<'t>(node: Node<'t>, _source: &[u8], cx: &FileCx) -> Option<SiteShape<'t>> {
     let field = |name: &str| node.child_by_field_name(name);
     match node.kind() {
         "assignment" => assignment(node),
@@ -520,13 +577,15 @@ fn site<'t>(node: Node<'t>, _source: &[u8]) -> Option<SiteShape<'t>> {
         "except_clause" => {
             // An alias in the `alias` field itself (an `as_pattern` value is its own site).
             let alias = field("alias")?;
-            shape(
+            let mut out = shape(
                 node,
                 vec![Pair {
                     targets: all_names(alias),
                     value: ValueShape::None,
                 }],
-            )
+            )?;
+            raised_into(&mut out, node);
+            Some(out)
         }
         "except_group_clause" => {
             // An alias spelled after a bare `as` token, outside an `as_pattern`.
@@ -539,7 +598,7 @@ fn site<'t>(node: Node<'t>, _source: &[u8]) -> Option<SiteShape<'t>> {
                 }
                 after_as = !child.is_named() && child.kind() == "as";
             }
-            shape(
+            let mut out = shape(
                 node,
                 vec![Pair {
                     targets,
@@ -548,7 +607,9 @@ fn site<'t>(node: Node<'t>, _source: &[u8]) -> Option<SiteShape<'t>> {
                 .into_iter()
                 .filter(|p| !p.targets.is_empty())
                 .collect(),
-            )
+            )?;
+            raised_into(&mut out, node);
+            Some(out)
         }
         "default_parameter" | "typed_default_parameter" => {
             let mut out = shape(
@@ -562,110 +623,51 @@ fn site<'t>(node: Node<'t>, _source: &[u8]) -> Option<SiteShape<'t>> {
                     },
                 }],
             )?;
-            if let Some(list) = node.parent().filter(|p| p.kind() == "lambda_parameters") {
-                out.remote = lambda_arguments(list);
+            if let Some(callable) = node.parent().and_then(callable_of) {
+                bind_formals(&mut out, callable, cx);
             }
             Some(out)
         }
-        "parameters" | "lambda_parameters" => formals(node),
+        "parameters" | "lambda_parameters" => formals(node, cx),
         _ => None,
     }
 }
 
-fn step<'t>(node: Node<'t>, _source: &[u8]) -> Step<'t> {
-    use NotFeedsReason::{ControlTest, DiscardedSlot, NotARead, SiteSlot};
-    use Slot::{Arguments, Callee, Object, Role, Same, Stop};
-    match node.kind() {
-        "identifier" => Step::Read,
-        "parenthesized_expression"
-        | "await"
-        | "list_splat"
-        | "dictionary_splat"
-        | "parenthesized_list_splat"
-        | "concatenated_string"
-        | "argument_list"
-        | "pair"
-        | "slice"
-        | "format_specifier"
-        | "string" => children_by(node, |_, _, _| Same),
-        "binary_operator"
-        | "boolean_operator"
-        | "comparison_operator"
-        | "not_operator"
-        | "unary_operator"
-        | "format_expression" => children_by(node, |_, _, _| Role(FeedRole::Operand)),
-        "interpolation" => children_by(node, |f, _, _| match f {
-            Some("expression") => Role(FeedRole::Operand),
-            _ => Same,
-        }),
-        "conditional_expression" => children_by(node, |_, _, i| match i {
-            1 => Stop(ControlTest),
-            _ => Role(FeedRole::Operand),
-        }),
-        "call" => children_by(node, |f, _, _| match f {
-            Some("function") => Callee,
-            _ => Arguments,
-        }),
-        "keyword_argument" => children_by(node, |f, _, _| match f {
-            Some("name") => Stop(NotARead),
-            _ => Same,
-        }),
-        "attribute" => children_by(node, |f, _, _| match f {
-            Some("object") => Object,
-            _ => Stop(NotARead),
-        }),
-        "subscript" => children_by(node, |f, _, _| match f {
-            Some("value") => Object,
-            _ => Role(FeedRole::Key),
-        }),
-        "list" | "tuple" | "set" | "dictionary" | "expression_list" => {
-            children_by(node, |_, _, _| Role(FeedRole::Element))
+/// The slots the generated table classifies by position: a conditional's test (its second
+/// operand), and a `yield` operand (dropped, unless `yield from`, whose value is the
+/// subgenerator's return value).
+fn rule(
+    name: &'static str,
+    parent: Node<'_>,
+    _child: Node<'_>,
+    index: usize,
+    _source: &[u8],
+    _cx: &FileCx,
+) -> SlotClass {
+    match name {
+        "conditional" if index == 1 => SlotClass::Test,
+        "conditional" => SlotClass::Role(FeedRole::Operand),
+        "yield" => {
+            let mut cursor = parent.walk();
+            let from = parent
+                .children(&mut cursor)
+                .any(|c| !c.is_named() && c.kind() == "from");
+            if from {
+                SlotClass::Undecided("yield_from")
+            } else {
+                SlotClass::Discarded
+            }
         }
-        "list_comprehension"
-        | "set_comprehension"
-        | "dictionary_comprehension"
-        | "generator_expression" => children_by(node, |f, c, _| match (f, c.kind()) {
-            (Some("body"), _) => Role(FeedRole::Element),
-            (_, "if_clause") => Stop(ControlTest),
-            _ => Same,
-        }),
-        "for_in_clause" => children_by(node, |f, _, _| match f {
-            Some("left") => Stop(SiteSlot),
-            _ => Role(FeedRole::Element),
-        }),
-        "named_expression" => children_by(node, |f, _, _| match f {
-            Some("name") => Stop(SiteSlot),
-            _ => Same,
-        }),
-        "lambda" => children_by(node, |f, _, _| match f {
-            Some("body") => Slot::Deferred,
-            _ => Same,
-        }),
-        "lambda_parameters" => children_by(node, |_, c, _| match c.kind() {
-            "default_parameter" | "typed_default_parameter" => Same,
-            _ => Slot::Deferred,
-        }),
-        // Only met inside `lambda_parameters`: the default runs eagerly, the name is the lambda's.
-        "default_parameter" | "typed_default_parameter" => children_by(node, |f, _, _| match f {
-            Some("value") => Slot::Unknown("lambda_default"),
-            Some("type") => Stop(NotARead),
-            _ => Slot::Deferred,
-        }),
-        // DESIGN 4.1: a `yield` operand is a discarded slot (the expression is the sent value).
-        "yield" => children_by(node, |_, _, _| Stop(DiscardedSlot)),
-        "type" => children_by(node, |_, _, _| Stop(NotARead)),
-        "integer"
-        | "float"
-        | "true"
-        | "false"
-        | "none"
-        | "ellipsis"
-        | "string_start"
-        | "string_content"
-        | "string_end"
-        | "escape_sequence"
-        | "escape_interpolation"
-        | "type_conversion" => Step::Opaque,
-        _ => Step::Unknown,
+        _ => SlotClass::Undecided(name),
+    }
+}
+
+/// Python names: an `identifier` reads its binding; `True`, `False` and `None` are keywords
+/// (Python 3), never a token.
+fn leaf(_node: Node<'_>, class: LeafClass, _source: &[u8], _cx: &FileCx) -> LeafVerdict {
+    match class {
+        LeafClass::Read => LeafVerdict::Read,
+        LeafClass::Constant => LeafVerdict::Skip,
+        _ => LeafVerdict::NotRead,
     }
 }

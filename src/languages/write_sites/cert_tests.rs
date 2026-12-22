@@ -424,6 +424,30 @@ func f(v int, n int) {
     assert_eq!(f.verdict("T", 8, "c", 8), NotFeeds(NotARead));
     assert_eq!(f.verdict("T", 9, "d", 9), NotFeeds(NotARead));
     assert_eq!(f.verdict("n", 9, "d", 9), Feeds(Argument));
+    let g = go("package p
+
+func f(n int) {
+	a := make(Undeclared, n, N)
+	make := func(x, y int) int { return x }
+	b := make(n, 1)
+	_, _ = a, b
+}
+");
+    assert_eq!(
+        g.verdict("Undeclared", 4, "a", 4),
+        NotFeeds(NotARead),
+        "`make` takes a type first"
+    );
+    assert_eq!(
+        g.verdict("N", 4, "a", 4),
+        Feeds(Argument),
+        "then values, wherever they are declared"
+    );
+    assert_eq!(
+        g.verdict("n", 6, "b", 6),
+        Feeds(Argument),
+        "a shadowed `make` is a call of a value"
+    );
     assert_eq!(f.verdict("new", 6, "a", 6), Unknown("predeclared"));
 }
 

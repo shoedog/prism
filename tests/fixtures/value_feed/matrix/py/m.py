@@ -518,4 +518,3 @@ def r_pa27(p0, delta):
     t += delta; src = clean()
     sink(src)
     pass
-

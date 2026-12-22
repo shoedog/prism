@@ -7,13 +7,14 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 /// `text` spells the name `base` itself, or `base` followed by a field or index (`o.f`, `d[k]`):
-/// never a longer name (`prompt_text` does not spell `prompt`).
+/// never a longer name (`prompt_text` does not spell `prompt`; a name continued by a character
+/// outside ASCII, a combining accent say, is longer too).
 pub(super) fn spells(text: &str, base: &str) -> bool {
     text.strip_prefix(base).is_some_and(|rest| {
         !rest
             .chars()
             .next()
-            .is_some_and(|c| c.is_alphanumeric() || c == '_')
+            .is_some_and(|c| c.is_alphanumeric() || c == '_' || !c.is_ascii())
     })
 }
 

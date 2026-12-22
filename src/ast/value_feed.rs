@@ -50,7 +50,9 @@ impl ParsedFile {
     pub(crate) fn value_feeds(&self) -> Option<FileFeeds> {
         let table = write_sites::table(self.language)?;
         let root = self.tree.root_node();
-        let sites = write_sites::collect(self.language, root, self.source.as_bytes())?;
+        let source = self.source.as_bytes();
+        let cx = write_sites::file_cx(table, root, source);
+        let sites = write_sites::collect_with(table, root, source, &cx);
         let mut targets_by_line: BTreeMap<usize, Vec<(u32, u32)>> = BTreeMap::new();
         for (s, site) in sites.iter().enumerate() {
             for (t, target) in site.targets.iter().enumerate() {
@@ -62,7 +64,7 @@ impl ParsedFile {
         }
         let mut tokens_by_line = BTreeMap::new();
         let mut errors = Vec::new();
-        let names = |n: Node<'_>| table.is_name_leaf(n);
+        let names = |n: Node<'_>| table.is_name_leaf(n, source, &cx);
         collect_tokens(self, &names, root, &mut tokens_by_line, &mut errors);
         Some(FileFeeds {
             sites,
@@ -104,6 +106,20 @@ impl FileFeeds {
     /// Name tokens starting on `line`.
     pub(crate) fn tokens_on_line(&self, line: usize) -> &[Range<usize>] {
         self.tokens_by_line.get(&line).map_or(&[], Vec::as_slice)
+    }
+
+    /// Name tokens inside `range`.
+    pub(crate) fn tokens_in(&self, parsed: &ParsedFile, range: &Range<usize>) -> Vec<Range<usize>> {
+        let (first, last) = (
+            parsed.line_for_byte(range.start),
+            parsed.line_for_byte(range.end.max(range.start + 1) - 1),
+        );
+        self.tokens_by_line
+            .range(first..=last)
+            .flat_map(|(_, tokens)| tokens)
+            .filter(|t| range.start <= t.start && t.end <= range.end)
+            .cloned()
+            .collect()
     }
 
     pub(crate) fn site(&self, site: u32) -> Option<&WriteSite> {

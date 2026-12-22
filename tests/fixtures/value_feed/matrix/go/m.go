@@ -366,4 +366,3 @@ func r_ga18(p0 string) {
 	sink(ok)
 	use(v)
 }
-

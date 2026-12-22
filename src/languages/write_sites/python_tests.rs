@@ -72,7 +72,8 @@ rows! {
     row_p22b: [("src", 220, "t", 219, CALLBACK)],
     row_p22c: [
         ("src", 229, "t", 228, Feeds(Argument)),
-        ("v", 230, "t", 228, CALLBACK),
+        // The first `v` is the lambda's formal: a declared name (certificate rebuild).
+        ("v", 230, "t", 228, NotFeeds(NotARead)),
         ("key", 230, "t", 228, NotFeeds(NotARead)),
     ],
     row_p23a: [
@@ -110,7 +111,7 @@ rows! {
     row_pa05: [("t", 396, "t", 396, Feeds(Operand))],
     row_pa06: [("src", 402, "i", 402, Feeds(Element)), ("src", 402, "v", 402, Feeds(Element))],
     row_pa08: [
-        ("q", 408, "t", 408, CALLBACK),
+        ("q", 408, "t", 408, NotFeeds(NotARead)),
         ("src", 408, "t", 408, CALLBACK),
         ("xs", 408, "t", 408, Feeds(Argument)),
         ("map", 408, "t", 408, Feeds(Argument), callee),

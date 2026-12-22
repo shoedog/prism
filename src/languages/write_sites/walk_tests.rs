@@ -2,7 +2,7 @@
 use super::*;
 use crate::ast::ParsedFile;
 
-fn toy_site<'t>(node: Node<'t>, _src: &[u8]) -> Option<SiteShape<'t>> {
+fn toy_site<'t>(node: Node<'t>, _src: &[u8], _cx: &FileCx) -> Option<SiteShape<'t>> {
     if node.kind() != "assignment" {
         return None;
     }
@@ -19,39 +19,61 @@ fn toy_site<'t>(node: Node<'t>, _src: &[u8]) -> Option<SiteShape<'t>> {
         }],
         unknown: None,
         remote: Vec::new(),
+        candidates: Vec::new(),
+        region: None,
     })
 }
 
-fn toy_step<'t>(node: Node<'t>, _src: &[u8]) -> Step<'t> {
-    match node.kind() {
-        "identifier" => Step::Read,
-        "call" => children_by(node, |f, _, _| match f {
-            Some("function") => Slot::Callee,
-            _ => Slot::Arguments,
-        }),
-        "argument_list" | "parenthesized_expression" => children_by(node, |_, _, _| Slot::Same),
-        "lambda" => children_by(node, |_, _, _| Slot::Deferred),
-        "attribute" => children_by(node, |f, _, _| match f {
-            Some("object") => Slot::Object,
-            _ => Slot::Stop(NotFeedsReason::NotARead),
-        }),
-        "integer" => Step::Opaque,
-        _ => Step::Unknown,
+fn toy_rule(
+    name: &'static str,
+    _: Node<'_>,
+    _: Node<'_>,
+    _: usize,
+    _: &[u8],
+    _: &FileCx,
+) -> SlotClass {
+    SlotClass::Undecided(name)
+}
+
+fn toy_leaf(_: Node<'_>, class: LeafClass, _: &[u8], _: &FileCx) -> LeafVerdict {
+    match class {
+        LeafClass::Read => LeafVerdict::Read,
+        _ => LeafVerdict::Skip,
     }
 }
 
 static TOY: Table = Table {
     kinds: &[],
-    name_leaves: &["identifier"],
+    slots: &[
+        ("argument_list", "*", "*", SlotClass::Same),
+        ("attribute", "attribute", "*", SlotClass::Label),
+        ("attribute", "object", "*", SlotClass::Object),
+        ("call", "arguments", "*", SlotClass::Arguments),
+        ("call", "function", "*", SlotClass::Callee),
+        ("lambda", "body", "*", SlotClass::Deferred),
+        ("lambda", "parameters", "*", SlotClass::Deferred),
+        ("parenthesized_expression", "*", "*", SlotClass::Same),
+    ],
+    leaves: &[
+        ("identifier", LeafClass::Read),
+        ("integer", LeafClass::Constant),
+    ],
     non_write_pairs: &[],
     fields: &[],
+    calls: &[],
+    literals: &[],
+    members: &[],
+    implicit_calls: &[],
+    cx: |_, _| None,
     site: toy_site,
-    step: toy_step,
+    rule: toy_rule,
+    leaf: toy_leaf,
 };
 
 fn sites(src: &str) -> (Vec<WriteSite>, String) {
     let parsed = ParsedFile::parse("t.py", src, Language::Python).unwrap();
-    let out = walk::collect_sites(&TOY, parsed.tree.root_node(), src.as_bytes());
+    let cx = FileCx::default();
+    let out = walk::collect_sites(&TOY, parsed.tree.root_node(), src.as_bytes(), &cx);
     (out, src.to_string())
 }
 

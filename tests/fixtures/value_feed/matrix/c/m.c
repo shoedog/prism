@@ -30,4 +30,3 @@ void r_c05(char *p0) {
   char *a = wrap(src, 1), *t = clean();
   sink(t);
 }
-

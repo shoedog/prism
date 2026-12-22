@@ -505,20 +505,25 @@ impl<'a> FileJoin<'a> {
                 }
                 let group = target.group.and_then(|g| site.groups.get(g as usize));
                 // One occurrence per token for this target (a Go `a[k]++` holds `k` in the operand
-                // group and in the target's own reads), with the metadata of the occurrence the
-                // verdict reads.
+                // group and in the target's own reads; a remote range may hold a group token too),
+                // with the metadata of the occurrence the verdict reads. Remote producers (an
+                // inherited const initializer, a `match` subject, the arguments of a call whose
+                // callee holds the literal, an array length) count by their effective verdict.
+                let remote = site
+                    .remote
+                    .iter()
+                    .flat_map(|(r, _)| ctx.feeds.tokens_in(ctx.parsed, r));
                 let spans: BTreeSet<(usize, usize)> = group
                     .into_iter()
                     .flatten()
                     .chain(&target.own)
                     .map(|r| (r.span.start, r.span.end))
+                    .chain(remote.map(|r| (r.start, r.end)))
                     .collect();
                 for (start, end) in spans {
-                    let Some(read) = site.occurrence(t, &(start..end)) else {
-                        continue;
-                    };
-                    let line = ctx.parsed.line_for_byte(read.span.start);
-                    let v = ctx.feeds.verdict(s as u32, t as u32, &read.span);
+                    let token = start..end;
+                    let line = ctx.parsed.line_for_byte(start);
+                    let v = ctx.feeds.verdict(s as u32, t as u32, &token);
                     if line != target_line {
                         let key = match v {
                             FeedVerdict::Unknown(UNKNOWN_CALLBACK) => {
@@ -532,6 +537,10 @@ impl<'a> FileJoin<'a> {
                         bump(&mut self.summary, "cross_line_occurrences", key, 1);
                     }
                     let FeedVerdict::Feeds(role) = v else {
+                        continue;
+                    };
+                    // A feed is always a group or own occurrence (remote ranges are Unknown).
+                    let Some(read) = site.occurrence(t, &token) else {
                         continue;
                     };
                     let name = self.text(&read.span);

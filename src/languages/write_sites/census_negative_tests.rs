@@ -1,10 +1,13 @@
-//! Negative rows of the census (DESIGN 4.4, Z1 to Z5): each check reports the violation it exists
+//! Negative rows of the census (DESIGN 4.4, Z1 to Z6): each check reports the violation it exists
 //! for, on a toy schema or a deliberately broken table, and the relation fixture refuses what it
 //! cannot answer.
 use super::census::{
-    z1_closed, z2_fields, z3_field_pairs, z4_expressions, z5_totality, Fixture, Schema,
+    z1_closed, z2_fields, z3_field_pairs, z4_expressions, z5_totality, z6_slots, Fixture, Schema,
 };
-use super::{KindClass, Pair, SiteShape, Step, Table, TargetShape, ValueShape};
+use super::{
+    FileCx, KindClass, LeafClass, LeafVerdict, Pair, SiteShape, SlotClass, Table, TargetShape,
+    ValueShape,
+};
 use crate::ast::ParsedFile;
 use crate::languages::Language;
 use std::collections::BTreeSet;
@@ -25,12 +28,23 @@ const TOY: &str = r#"[
   {"named": true}
 ]"#;
 
-fn no_site<'t>(_: Node<'t>, _: &[u8]) -> Option<SiteShape<'t>> {
+fn no_site<'t>(_: Node<'t>, _: &[u8], _: &FileCx) -> Option<SiteShape<'t>> {
     None
 }
 
-fn opaque<'t>(_: Node<'t>, _: &[u8]) -> Step<'t> {
-    Step::Opaque
+fn no_rule(
+    name: &'static str,
+    _: Node<'_>,
+    _: Node<'_>,
+    _: usize,
+    _: &[u8],
+    _: &FileCx,
+) -> SlotClass {
+    SlotClass::Undecided(name)
+}
+
+fn read_leaf(_: Node<'_>, _: LeafClass, _: &[u8], _: &FileCx) -> LeafVerdict {
+    LeafVerdict::Read
 }
 
 static TOY_TABLE: Table = Table {
@@ -39,11 +53,21 @@ static TOY_TABLE: Table = Table {
         ("leaf", KindClass::Leaf),
         ("extra", KindClass::Leaf),
     ],
-    name_leaves: &["leaf"],
+    slots: &[
+        ("pair", "left", "*", SlotClass::Same),
+        ("pair", "middle", "*", SlotClass::Same),
+    ],
+    leaves: &[("leaf", LeafClass::Read)],
     non_write_pairs: &["leaf"],
     fields: &[("pair", &["left", "middle"])],
+    calls: &[],
+    literals: &[],
+    members: &[],
+    implicit_calls: &[],
+    cx: |_, _| None,
     site: no_site,
-    step: opaque,
+    rule: no_rule,
+    leaf: read_leaf,
 };
 
 fn set(items: &[&str]) -> BTreeSet<String> {
@@ -116,8 +140,51 @@ fn z4_reports_an_expression_kind_without_a_rule() {
     );
 }
 
-/// A Python-shaped site for `t = v` and `d[k] = v`, walked by a step that breaks Z5 three ways.
-fn broken_site<'t>(node: Node<'t>, _: &[u8]) -> Option<SiteShape<'t>> {
+#[test]
+fn z6_reports_a_missing_row_a_stale_row_and_a_stop_over_a_non_leaf() {
+    let errors = z6_slots(&TOY_TABLE, &Schema::from_json(TOY));
+    assert!(
+        has(&errors, "slot without a row: pair.right -> leaf"),
+        "{errors:?}"
+    );
+    assert!(has(&errors, "stale row: pair.middle -> *"), "{errors:?}");
+    const CALLS: &str = r#"[
+      {"type": "call", "named": true, "fields": {
+        "function": {"types": [{"type": "name", "named": true}]},
+        "arguments": {"types": [{"type": "args", "named": true}]}}},
+      {"type": "args", "named": true, "children": {"types": [{"type": "name", "named": true}]}},
+      {"type": "name", "named": true}
+    ]"#;
+    static LABELS: Table = Table {
+        slots: &[
+            ("call", "arguments", "*", SlotClass::Label),
+            ("call", "function", "*", SlotClass::Callee),
+        ],
+        leaves: &[("name", LeafClass::Read)],
+        ..TOY_TABLE_PARTS
+    };
+    let errors = z6_slots(&LABELS, &Schema::from_json(CALLS));
+    assert!(
+        has(
+            &errors,
+            "a NOT-A-READ stop over a non-leaf: call.arguments -> args"
+        ),
+        "{errors:?}"
+    );
+    assert!(
+        has(&errors, "slot without a row: args.* -> name"),
+        "{errors:?}"
+    );
+    assert!(
+        z6_slots(&TOY_TABLE, &Schema::from_json(TOY))
+            .iter()
+            .all(|e| !e.contains("pair.left")),
+        "a covered slot reports nothing"
+    );
+}
+
+/// A Python-shaped site for `t = v` and `d[k] = v`, walked by a leaf rule that loses every name.
+fn broken_site<'t>(node: Node<'t>, _: &[u8], _: &FileCx) -> Option<SiteShape<'t>> {
     if node.kind() != "assignment" {
         return None;
     }
@@ -146,45 +213,46 @@ fn broken_site<'t>(node: Node<'t>, _: &[u8]) -> Option<SiteShape<'t>> {
         }],
         unknown: None,
         remote: Vec::new(),
+        candidates: Vec::new(),
+        region: None,
     })
 }
 
-fn broken_step<'t>(node: Node<'t>, _: &[u8]) -> Step<'t> {
-    match node.kind() {
-        "call" => Step::Read,
-        "identifier" => Step::Opaque,
-        "parenthesized_expression" => Step::Children(Vec::new()),
-        _ => Step::Unknown,
-    }
+fn skip_leaf(_: Node<'_>, _: LeafClass, _: &[u8], _: &FileCx) -> LeafVerdict {
+    LeafVerdict::Skip
 }
 
-static BROKEN: Table = Table {
+/// Every field a test table shares with the toy one.
+const TOY_TABLE_PARTS: Table = Table {
     kinds: &[],
-    name_leaves: &["identifier"],
+    slots: &[],
+    leaves: &[("identifier", LeafClass::Read)],
     non_write_pairs: &[],
     fields: &[],
-    site: broken_site,
-    step: broken_step,
+    calls: &[],
+    literals: &[],
+    members: &[],
+    implicit_calls: &[],
+    cx: |_, _| None,
+    site: no_site,
+    rule: no_rule,
+    leaf: read_leaf,
 };
 
-static SITELESS: Table = Table {
-    kinds: &[],
-    name_leaves: &["identifier"],
-    non_write_pairs: &[],
-    fields: &[],
-    site: no_site,
-    step: opaque,
+static BROKEN: Table = Table {
+    site: broken_site,
+    leaf: skip_leaf,
+    ..TOY_TABLE_PARTS
 };
+
+static SITELESS: Table = Table { ..TOY_TABLE_PARTS };
 
 #[test]
-fn z5_reports_each_broken_step_and_lost_token() {
-    let src = "x = f(a)\nd[k] = 1\ny = (b)\n";
+fn z5_reports_each_lost_token() {
+    let src = "x = a\nd[k] = 1\ny = (b)\n";
     let parsed = ParsedFile::parse("b.py", src, Language::Python).unwrap();
     let errors = z5_totality(&BROKEN, parsed.tree.root_node(), src.as_bytes());
     for needle in [
-        "call read as a token but is no name leaf",
-        "Opaque identifier holds a name leaf",
-        "Children of parenthesized_expression omit a child",
         "assignment at 0: group tokens",
         "assignment target 0: own tokens",
     ] {

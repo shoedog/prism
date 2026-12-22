@@ -1,7 +1,7 @@
-//! Census of a write-site table against its grammar (DESIGN 4.4; brief section 6, Z1 to Z5).
+//! Census of a write-site table against its grammar (DESIGN 4.4; brief section 6, Z1 to Z6).
 //! Test-only: every function returns the list of violations, empty when the table is closed.
-use super::walk::{lower, named_children};
-use super::{KindClass, Step, Table, ValueShape};
+use super::walk::lower;
+use super::{file_cx, FileCx, KindClass, SlotClass, Table, ValueShape};
 use crate::languages::Language;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -76,6 +76,74 @@ impl Schema {
             .filter_map(|n| n.get("fields").and_then(Value::as_object))
             .flat_map(|f| f.keys().cloned())
             .collect()
+    }
+
+    /// Every (parent kind, slot) with its concrete child kinds: a field name, or `*` for the
+    /// unnamed children; supertypes expanded.
+    pub(crate) fn slots(&self) -> BTreeMap<(String, String), BTreeSet<String>> {
+        let supers = self.supertypes();
+        let expand = |types: &Value| -> BTreeSet<String> {
+            let mut out = BTreeSet::new();
+            for t in types.as_array().into_iter().flatten() {
+                if t["named"] != true {
+                    continue;
+                }
+                let Some(k) = t["type"].as_str() else {
+                    continue;
+                };
+                if supers.contains(k) {
+                    out.extend(self.subtypes(k));
+                } else {
+                    out.insert(k.to_string());
+                }
+            }
+            out
+        };
+        let mut out = BTreeMap::new();
+        for n in self.named() {
+            let Some(kind) = n["type"].as_str() else {
+                continue;
+            };
+            if supers.contains(kind) {
+                continue;
+            }
+            if let Some(fields) = n.get("fields").and_then(Value::as_object) {
+                for (f, spec) in fields {
+                    out.insert((kind.to_string(), f.clone()), expand(&spec["types"]));
+                }
+            }
+            if let Some(children) = n.get("children") {
+                out.insert(
+                    (kind.to_string(), "*".to_string()),
+                    expand(&children["types"]),
+                );
+            }
+        }
+        out
+    }
+
+    /// Kinds whose subtree can hold one of `leaves` (a referenced but undeclared kind can).
+    pub(crate) fn holding(&self, leaves: &[&str]) -> BTreeSet<String> {
+        let slots = self.slots();
+        let declared: BTreeSet<String> = self
+            .named()
+            .filter_map(|n| n["type"].as_str().map(str::to_string))
+            .collect();
+        let mut holds: BTreeSet<String> = leaves.iter().map(|k| k.to_string()).collect();
+        for children in slots.values() {
+            holds.extend(children.iter().filter(|c| !declared.contains(*c)).cloned());
+        }
+        loop {
+            let before = holds.len();
+            for ((parent, _), children) in &slots {
+                if children.iter().any(|c| holds.contains(c)) {
+                    holds.insert(parent.clone());
+                }
+            }
+            if holds.len() == before {
+                return holds;
+            }
+        }
     }
 
     /// Transitive named subtypes of a supertype.
@@ -194,69 +262,87 @@ pub(crate) fn z4_expressions(table: &Table, schema: &Schema, supertypes: &[&str]
     errors
 }
 
-fn name_leaves(table: &Table, node: Node<'_>, out: &mut Vec<std::ops::Range<usize>>) {
+/// Z6: every (parent, slot, child) an identifier-like leaf can occupy has a row of the generated
+/// table; every row matches such a slot; a NOT-A-READ stop (`Label`, `Declared`) sits only over
+/// leaf children; the leaf list is the table's leaf classes.
+pub(crate) fn z6_slots(table: &Table, schema: &Schema) -> Vec<String> {
+    let mut errors = Vec::new();
+    if !table
+        .slots
+        .windows(2)
+        .all(|w| (w[0].0, w[0].1, w[0].2) < (w[1].0, w[1].1, w[1].2))
+    {
+        errors.push("slot rows are not sorted and unique".to_string());
+    }
+    let leaves: Vec<&str> = table.leaves.iter().map(|(k, _)| *k).collect();
+    let holds = schema.holding(&leaves);
+    let slots = schema.slots();
+    for ((parent, field), children) in &slots {
+        for child in children.iter().filter(|c| holds.contains(*c)) {
+            match table.slot(parent, field, child) {
+                None => errors.push(format!("slot without a row: {parent}.{field} -> {child}")),
+                Some(SlotClass::Label | SlotClass::Declared)
+                    if !leaves.contains(&child.as_str()) =>
+                {
+                    errors.push(format!(
+                        "a NOT-A-READ stop over a non-leaf: {parent}.{field} -> {child}"
+                    ))
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    for (parent, field, child, _) in table.slots {
+        let live = slots
+            .get(&(parent.to_string(), field.to_string()))
+            .is_some_and(|children| {
+                children
+                    .iter()
+                    .any(|c| holds.contains(c) && (*child == "*" || c == child))
+            });
+        if !live {
+            errors.push(format!("stale row: {parent}.{field} -> {child}"));
+        }
+    }
+    errors
+}
+
+fn name_leaves(
+    table: &Table,
+    cx: &FileCx,
+    source: &[u8],
+    node: Node<'_>,
+    out: &mut Vec<std::ops::Range<usize>>,
+) {
     if node.is_extra() {
         return;
     }
-    if table.is_name_leaf(node) {
+    if table.is_name_leaf(node, source, cx) {
         out.push(node.start_byte()..node.end_byte());
         return;
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        name_leaves(table, child, out);
+        name_leaves(table, cx, source, child, out);
     }
 }
 
-/// Z5 (part): every step over the value tree below `node` is total.
-fn steps_total(table: &Table, node: Node<'_>, source: &[u8], errors: &mut Vec<String>) {
-    if node.is_extra() || !node.is_named() || node.is_error() {
-        return;
-    }
-    match (table.step)(node, source) {
-        Step::Read | Step::Token(_) => {
-            if !table.is_name_leaf(node) {
-                errors.push(format!(
-                    "{} read as a token but is no name leaf",
-                    node.kind()
-                ));
-            }
-        }
-        Step::Opaque => {
-            let mut names = Vec::new();
-            name_leaves(table, node, &mut names);
-            if !names.is_empty() {
-                errors.push(format!("Opaque {} holds a name leaf", node.kind()));
-            }
-        }
-        Step::Unknown => {}
-        Step::Children(list) => {
-            let listed: Vec<usize> = list.iter().map(|(c, _)| c.id()).collect();
-            let all: Vec<usize> = named_children(node).iter().map(|c| c.id()).collect();
-            if listed != all {
-                errors.push(format!("Children of {} omit a child", node.kind()));
-            }
-            for (child, _) in list {
-                steps_total(table, child, source, errors);
-            }
-        }
-    }
-}
-
-/// Z5: on a real tree, every name token under a value root is recorded exactly once in its group,
-/// every receiver and key token exactly once in `own`, and every step is total.
+/// Z5: on a real tree, every name token under a value root is recorded exactly once in its group
+/// and every receiver and key token exactly once in `own` (the walk visits every named child: a
+/// slot without a row abstains instead of skipping).
 pub(crate) fn z5_totality(table: &'static Table, root: Node<'_>, source: &[u8]) -> Vec<String> {
     let mut errors = Vec::new();
+    let cx = file_cx(table, root, source);
     let mut stack = vec![root];
     let mut sites = 0;
     while let Some(node) = stack.pop() {
         let mut cursor = node.walk();
         stack.extend(node.children(&mut cursor));
-        let Some(shape) = (table.site)(node, source) else {
+        let Some(shape) = (table.site)(node, source, &cx) else {
             continue;
         };
         sites += 1;
-        let site = lower(table, &shape, source);
+        let site = lower(table, &shape, source, &cx);
         let mut group = 0usize;
         let mut target = 0usize;
         for pair in &shape.pairs {
@@ -275,13 +361,7 @@ pub(crate) fn z5_totality(table: &'static Table, root: Node<'_>, source: &[u8]) 
             if !matches!(pair.value, ValueShape::None) {
                 let mut want = Vec::new();
                 for r in &roots {
-                    name_leaves(table, *r, &mut want);
-                    if matches!(
-                        pair.value,
-                        ValueShape::Expr { .. } | ValueShape::Parts { .. }
-                    ) {
-                        steps_total(table, *r, source, &mut errors);
-                    }
+                    name_leaves(table, &cx, source, *r, &mut want);
                 }
                 want.sort_by_key(|r| (r.start, r.end));
                 let got: Vec<_> = site.groups[group].iter().map(|r| r.span.clone()).collect();
@@ -296,11 +376,10 @@ pub(crate) fn z5_totality(table: &'static Table, root: Node<'_>, source: &[u8]) 
             for t in &pair.targets {
                 let mut want = Vec::new();
                 for r in &t.receiver {
-                    name_leaves(table, *r, &mut want);
+                    name_leaves(table, &cx, source, *r, &mut want);
                 }
                 for k in &t.keys {
-                    name_leaves(table, *k, &mut want);
-                    steps_total(table, *k, source, &mut errors);
+                    name_leaves(table, &cx, source, *k, &mut want);
                 }
                 if t.self_read {
                     if let Some(b) = t.base {

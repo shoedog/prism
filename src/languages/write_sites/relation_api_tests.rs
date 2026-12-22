@@ -1,10 +1,10 @@
 //! The relation's API edges (track stmt-span S0a): `WriteSite::verdict` on a site-wide Unknown and
 //! on a missing target, the reason names, the tables of the JavaScript family (none until S0b),
-//! `children_by` on a leaf, and `FileFeeds`' error, missing-site and occurrence-count arms.
+//! a slot the table does not hold, and `FileFeeds`' error, missing-site and occurrence-count arms.
 use super::census::Fixture;
 use super::FeedVerdict::{Feeds, Unknown};
 use super::{
-    children_by, table, FeedRole, NotFeedsReason, Slot, Step, WriteSite, UNKNOWN_ERROR,
+    table, FeedRole, NotFeedsReason, SlotClass, WriteSite, UNKNOWN_CROSS_OWNER, UNKNOWN_ERROR,
     UNKNOWN_PROJECTION,
 };
 use crate::languages::Language;
@@ -19,6 +19,8 @@ fn site(unknown: Option<&'static str>) -> WriteSite {
         groups: Vec::new(),
         unknown,
         remote: Vec::new(),
+        candidates: Vec::new(),
+        region: None,
     }
 }
 
@@ -70,15 +72,40 @@ fn javascript_family_has_no_table_until_s0b() {
 }
 
 #[test]
-fn children_by_on_a_leaf_lists_nothing() {
-    let parsed = crate::ast::ParsedFile::parse("a.py", "x\n", Language::Python).unwrap();
-    let root = parsed.tree.root_node();
-    let leaf = root.descendant_for_byte_range(0, 1).unwrap();
-    assert_eq!(leaf.kind(), "identifier");
-    match children_by(leaf, |_, _, _| Slot::Same) {
-        Step::Children(list) => assert!(list.is_empty()),
-        _ => panic!("children_by returns Children"),
-    }
+fn slot_lookup_prefers_the_child_row_then_the_wildcard() {
+    let py = table(Language::Python).unwrap();
+    assert_eq!(
+        py.slot("lambda_parameters", "*", "identifier"),
+        Some(SlotClass::Declared)
+    );
+    assert_eq!(
+        py.slot("lambda_parameters", "*", "default_parameter"),
+        Some(SlotClass::Structural)
+    );
+    assert_eq!(py.slot("no_such_kind", "*", "identifier"), None);
+}
+
+/// A slot without a row (a runtime shape the grammar does not list) makes the tokens below it
+/// Unknown, tagged by the parent kind.
+#[test]
+fn a_slot_without_a_row_abstains() {
+    let mut s = site(None);
+    s.candidates = vec![(12..13, "call_argument"), (14..16, "exception_transfer")];
+    s.region = Some(10..20);
+    s.targets.push(super::SiteTarget {
+        span: 10..11,
+        base: Some(10..11),
+        group: None,
+        own: Vec::new(),
+        unknown: None,
+    });
+    assert_eq!(s.verdict(0, &(12..13)), Unknown("call_argument"));
+    assert_eq!(s.verdict(0, &(15..16)), Unknown("exception_transfer"));
+    assert_eq!(s.verdict(0, &(30..31)), Unknown(UNKNOWN_CROSS_OWNER));
+    assert_eq!(
+        s.verdict(0, &(17..18)),
+        super::FeedVerdict::NotFeeds(NotFeedsReason::NoValue)
+    );
 }
 
 #[test]

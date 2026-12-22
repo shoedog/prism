@@ -203,6 +203,7 @@ def main(out):
             assert src and sink,(lang,rid)
             rows.append((lang,rid,fname,src,sink,truth,cls))
         if tail: lines+=tail.split("\n")[:-1]
+        while lines and lines[-1]=="": lines.pop()  # no blank line at the end of the file
         open(os.path.join(out,lang,fname),"w").write("\n".join(lines)+"\n")
     with open(os.path.join(out,"rows.tsv"),"w") as f:
         f.write("lang\trow\tfile\tsrc_line\tsink_line\ttruth\tclass\n")

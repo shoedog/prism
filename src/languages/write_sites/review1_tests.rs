@@ -156,7 +156,9 @@ fn python_match_alias_abstains_on_the_subject() {
     assert_eq!(f.verdict("other", 5, "t", 3), NotFeeds(Outside));
 }
 
-/// Sonnet's SMELL: the argument of an immediately invoked literal may feed its formal.
+/// Sonnet's SMELL: the argument of an immediately invoked literal may feed its formal. Since the
+/// certificate rebuild every call that may invoke the literal abstains, a callback's beside it
+/// included (`run` may call its first argument with its second).
 #[test]
 fn literal_called_in_place_abstains_on_its_arguments() {
     let f = go("package p
@@ -169,19 +171,19 @@ func f(a int, run func(func(int), int)) {
 \t_ = y
 }
 ");
-    assert_eq!(f.verdict("a", 5, "c", 5), Unknown("called_in_place"));
-    assert_eq!(f.verdict("a", 6, "c", 6), Unknown("called_in_place"));
+    assert_eq!(f.verdict("a", 5, "c", 5), Unknown("call_argument"));
+    assert_eq!(f.verdict("a", 6, "c", 6), Unknown("call_argument"));
     assert_eq!(
         f.verdict("a", 7, "c", 7),
-        NotFeeds(NoValue),
-        "control: a literal passed as an argument is not called here"
+        Unknown("call_argument"),
+        "a callback's sibling argument"
     );
     let p = py("def g(a, k):
     (lambda c: c)(a)
     (lambda c=1: c)(c=a)
     k = lambda c: c
 ");
-    assert_eq!(p.verdict("a", 2, "c", 2), Unknown("called_in_place"));
-    assert_eq!(p.verdict("a", 3, "c", 3), Unknown("called_in_place"));
+    assert_eq!(p.verdict("a", 2, "c", 2), Unknown("call_argument"));
+    assert_eq!(p.verdict("a", 3, "c", 3), Unknown("call_argument"));
     assert_eq!(p.verdict("a", 2, "c", 4), NotFeeds(NoValue), "control");
 }

@@ -1,12 +1,20 @@
-//! Go write-site table (vendored tree-sitter-go 0.25.0 + PR #193; DESIGN 4.4, brief 5.3).
+//! Go write-site table (vendored tree-sitter-go 0.25.0 + PR #193; DESIGN 4.4, brief 5.3). The
+//! value slots are the generated `slots::go_table`; this file holds the sites, the slots classified
+//! by context (an operator, a composite literal's key, a conversion) and the leaf certificate,
+//! which answers a type-ambiguous position from the file's declarations (`go_names`).
+use super::go_names::{GoNames, Identity, Shape};
+use super::invocations::called_with;
+use super::slots::go_table::{LEAVES, SLOTS};
 use super::walk::named_children;
 use super::KindClass::{
     BindingUnmodelled, Deferred, Leaf, Site, Statement, TypeLevel, UnknownValue, Value,
 };
 use super::{
-    children_by, FeedRole, FeedVerdict, KindClass, NotFeedsReason, Pair, SiteShape, Slot, Step,
-    Table, TargetShape, ValueShape, UNKNOWN_CALLED_IN_PLACE, UNKNOWN_PROJECTION,
+    FeedRole, FeedVerdict, FileCx, KindClass, LeafClass, LeafVerdict, NotFeedsReason, Pair,
+    SiteShape, SlotClass, Table, TargetShape, ValueShape, UNKNOWN_CALL_ARGUMENT,
+    UNKNOWN_PROJECTION,
 };
+use std::ops::Range;
 use tree_sitter::Node;
 
 /// Every concrete named kind of the grammar (census Z1). Dispositions DESIGN 4.4 gives in prose:
@@ -150,21 +158,27 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("unary_expression", &["operator", "operand"]),
 ];
 
-const NAME_LEAVES: &[&str] = &[
-    "identifier",
-    "field_identifier",
-    "type_identifier",
-    "package_identifier",
-    "label_name",
-];
-
 static TABLE: Table = Table {
     kinds: KINDS,
-    name_leaves: NAME_LEAVES,
+    slots: SLOTS,
+    leaves: LEAVES,
     non_write_pairs: &["binary_expression"],
     fields: FIELDS,
+    // tree-sitter-go parses some calls as conversions (`xs[i](y)`): those may bind a formal too.
+    calls: &[
+        ("call_expression", "function", "arguments"),
+        ("type_conversion_expression", "type", "operand"),
+    ],
+    literals: &["func_literal"],
+    members: &[
+        ("selector_expression", "operand"),
+        ("qualified_type", "package"),
+    ],
+    implicit_calls: &[],
+    cx: |root, source| Some(GoNames::of(root, source)),
     site,
-    step,
+    rule,
+    leaf,
 };
 
 pub(super) fn table() -> Option<&'static Table> {
@@ -181,7 +195,26 @@ fn shape<'t>(node: Node<'t>, pairs: Vec<Pair<'t>>) -> Option<SiteShape<'t>> {
         pairs,
         unknown: None,
         remote: Vec::new(),
+        candidates: Vec::new(),
+        region: None,
     })
+}
+
+fn span(node: Node<'_>) -> Range<usize> {
+    node.start_byte()..node.end_byte()
+}
+
+/// The array lengths inside a type: a target typed by it takes its length from them.
+fn array_lengths<'t>(ty: Option<Node<'t>>, out: &mut Vec<(Node<'t>, &'static str)>) {
+    let Some(ty) = ty else { return };
+    if ty.kind() == "array_type" {
+        if let Some(length) = ty.child_by_field_name("length") {
+            out.push((length, "array_length"));
+        }
+    }
+    for child in named_children(ty) {
+        array_lengths(Some(child), out);
+    }
 }
 
 fn peel(mut node: Node<'_>) -> Node<'_> {
@@ -194,7 +227,9 @@ fn peel(mut node: Node<'_>) -> Node<'_> {
     node
 }
 
+/// The blank identifier, after peeling parentheses (`(_) = v` writes nothing).
 fn is_blank(node: Node<'_>, source: &[u8]) -> bool {
+    let node = peel(node);
     node.kind() == "blank_identifier"
         || (node.kind() == "identifier" && node.utf8_text(source).is_ok_and(|t| t == "_"))
 }
@@ -324,14 +359,19 @@ fn spec<'t>(node: Node<'t>, source: &[u8], is_const: bool) -> Option<SiteShape<'
         }],
     };
     let mut out = shape(node, pairs)?;
+    if value.is_none() {
+        array_lengths(node.child_by_field_name("type"), &mut out.remote);
+    }
     if is_const && value.is_none() {
         // Go spec: the nearest preceding non-empty expression list of the block is repeated, so
         // its reads may feed these names.
         out.remote = std::iter::successors(node.prev_named_sibling(), |n| n.prev_named_sibling())
             .filter(|n| n.kind() == "const_spec")
             .find_map(|n| n.child_by_field_name("value"))
-            .map(|v| vec![(v, UNKNOWN_PROJECTION)])
-            .unwrap_or_default();
+            .map(|v| (v, UNKNOWN_PROJECTION))
+            .into_iter()
+            .chain(std::mem::take(&mut out.remote))
+            .collect();
     }
     Some(out)
 }
@@ -356,16 +396,29 @@ fn map_positions(literal: Node<'_>, key: bool) -> Option<Vec<Node<'_>>> {
     )
 }
 
+/// A literal whose index slot takes positions no token determines: a string, or a slice or array
+/// literal without keys whose length (if spelled) is a number.
 fn is_indexed_literal(node: Node<'_>) -> bool {
     let node = peel(node);
     match node.kind() {
         "interpreted_string_literal" | "raw_string_literal" => true,
-        "composite_literal" => node.child_by_field_name("type").is_some_and(|t| {
-            matches!(
-                t.kind(),
-                "slice_type" | "array_type" | "implicit_length_array_type"
-            )
-        }),
+        "composite_literal" => {
+            let sized = node
+                .child_by_field_name("type")
+                .is_some_and(|t| match t.kind() {
+                    "slice_type" | "implicit_length_array_type" => true,
+                    "array_type" => t
+                        .child_by_field_name("length")
+                        .is_some_and(|l| l.kind() == "int_literal"),
+                    _ => false,
+                });
+            let keyed = node.child_by_field_name("body").is_some_and(|b| {
+                named_children(b)
+                    .iter()
+                    .any(|e| e.kind() == "keyed_element")
+            });
+            sized && !keyed
+        }
         _ => false,
     }
 }
@@ -416,7 +469,10 @@ fn range<'t>(node: Node<'t>, source: &[u8]) -> Option<SiteShape<'t>> {
 }
 
 /// Formals of a function, method or function literal (not of a `function_type` or `method_elem`).
-fn formals<'t>(node: Node<'t>, source: &[u8]) -> Option<SiteShape<'t>> {
+/// A parameter or receiver is bound by the calls that may invoke its callable (candidates in its
+/// owner; a literal's formals belong to the enclosing function), a receiver also by a method value;
+/// a named result's entry value is the zero value. An array length in the type is Unknown.
+fn formals<'t>(node: Node<'t>, source: &[u8], cx: &FileCx) -> Option<SiteShape<'t>> {
     let list = node.parent().filter(|p| p.kind() == "parameter_list")?;
     let owner = list.parent()?;
     let fields: &[&str] = match owner.kind() {
@@ -424,12 +480,9 @@ fn formals<'t>(node: Node<'t>, source: &[u8]) -> Option<SiteShape<'t>> {
         "method_declaration" => &["parameters", "result", "receiver"],
         _ => return None,
     };
-    if !fields
+    let which = *fields
         .iter()
-        .any(|f| owner.child_by_field_name(f).map(|n| n.id()) == Some(list.id()))
-    {
-        return None;
-    }
+        .find(|f| owner.child_by_field_name(f).map(|n| n.id()) == Some(list.id()))?;
     let mut cursor = node.walk();
     let targets = node
         .children_by_field_name("name", &mut cursor)
@@ -443,31 +496,31 @@ fn formals<'t>(node: Node<'t>, source: &[u8]) -> Option<SiteShape<'t>> {
             value: ValueShape::None,
         }],
     )?;
-    let is_parameters = owner.child_by_field_name("parameters").map(|n| n.id()) == Some(list.id());
-    if owner.kind() == "func_literal" && is_parameters {
-        // A literal called where it stands: its arguments may feed its formals.
-        if let Some(args) = called_in_place(owner) {
-            out.remote = vec![(args, UNKNOWN_CALLED_IN_PLACE)];
+    array_lengths(node.child_by_field_name("type"), &mut out.remote);
+    if which == "result" {
+        return Some(out);
+    }
+    let region = if owner.kind() == "func_literal" {
+        std::iter::successors(owner.parent(), |n| n.parent())
+            .find(|n| matches!(n.kind(), "function_declaration" | "method_declaration"))
+            .or_else(|| std::iter::successors(Some(owner), |n| n.parent()).last())
+            .map_or(0..0, span)
+    } else {
+        span(owner)
+    };
+    out.candidates = cx
+        .invocations
+        .candidates(&region, owner.id(), which == "receiver");
+    out.region = Some(region);
+    if owner.kind() == "func_literal" {
+        if let Some(args) = called_with(&TABLE, owner) {
+            out.remote.push((args, UNKNOWN_CALL_ARGUMENT));
         }
     }
     Some(out)
 }
 
-/// The argument list of the call whose callee is `literal` itself (through parentheses).
-fn called_in_place(literal: Node<'_>) -> Option<Node<'_>> {
-    let mut callee = literal;
-    let mut parent = literal.parent()?;
-    while parent.kind() == "parenthesized_expression" {
-        callee = parent;
-        parent = parent.parent()?;
-    }
-    (parent.kind() == "call_expression"
-        && parent.child_by_field_name("function").map(|f| f.id()) == Some(callee.id()))
-    .then(|| parent.child_by_field_name("arguments"))
-    .flatten()
-}
-
-fn site<'t>(node: Node<'t>, source: &[u8]) -> Option<SiteShape<'t>> {
+fn site<'t>(node: Node<'t>, source: &[u8], cx: &FileCx) -> Option<SiteShape<'t>> {
     let field = |name: &str| node.child_by_field_name(name);
     match node.kind() {
         "short_var_declaration" | "assignment_statement" => {
@@ -529,92 +582,281 @@ fn site<'t>(node: Node<'t>, source: &[u8]) -> Option<SiteShape<'t>> {
                 }],
             )
         }
-        "parameter_declaration" | "variadic_parameter_declaration" => formals(node, source),
+        "parameter_declaration" | "variadic_parameter_declaration" => formals(node, source, cx),
         _ => None,
     }
 }
 
-fn step<'t>(node: Node<'t>, _source: &[u8]) -> Step<'t> {
-    use NotFeedsReason::NotARead;
-    use Slot::{Arguments, Callee, Object, Role, Same, Stop};
-    match node.kind() {
-        "identifier" => Step::Read,
-        "field_identifier" | "type_identifier" | "package_identifier" | "label_name" => {
-            Step::Token(NotARead)
+/// The field `child` occupies in `parent`.
+fn field_of<'t>(parent: Node<'t>, child: Node<'t>) -> Option<&'static str> {
+    let mut cursor = parent.walk();
+    if cursor.goto_first_child() {
+        loop {
+            if cursor.node().id() == child.id() {
+                return cursor.field_name();
+            }
+            if !cursor.goto_next_sibling() {
+                break;
+            }
         }
-        "parenthesized_expression"
-        | "argument_list"
-        | "variadic_argument"
-        | "literal_value"
-        | "keyed_element"
-        | "literal_element"
-        | "expression_list" => children_by(node, |_, _, _| Same),
-        "unary_expression" => {
-            let address = node
+    }
+    None
+}
+
+/// `node` through parentheses is the callee of a call.
+fn is_callee(node: Node<'_>) -> bool {
+    let mut top = node;
+    while let Some(p) = top
+        .parent()
+        .filter(|p| p.kind() == "parenthesized_expression")
+    {
+        top = p;
+    }
+    top.parent()
+        .is_some_and(|p| p.kind() == "call_expression" && field_of(p, top) == Some("function"))
+}
+
+/// `node` through parentheses is a selector's operand (`(*T).M`).
+fn is_selector_operand(node: Node<'_>) -> bool {
+    let mut top = node;
+    while let Some(p) = top
+        .parent()
+        .filter(|p| p.kind() == "parenthesized_expression")
+    {
+        top = p;
+    }
+    top.parent()
+        .is_some_and(|p| p.kind() == "selector_expression" && field_of(p, top) == Some("operand"))
+}
+
+/// The builtin whose argument list `list` is: `new` takes a type or (Go 1.26) an expression,
+/// `make` a type then values. A spelling the file shadows with a value is no builtin: the parser,
+/// which prefers a type in these lists, may then have read a value as a type.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Special {
+    New,
+    Make,
+    Shadowed,
+}
+
+fn special_arguments(list: Node<'_>, source: &[u8], cx: &FileCx) -> Option<Special> {
+    if list.kind() != "argument_list" {
+        return None;
+    }
+    let callee = list
+        .parent()
+        .filter(|call| call.kind() == "call_expression")?
+        .child_by_field_name("function")
+        .map(peel)
+        .filter(|f| f.kind() == "identifier")?;
+    let name = callee.utf8_text(source).ok()?;
+    if !matches!(name, "new" | "make") {
+        return None;
+    }
+    let shadowed = cx
+        .go
+        .as_ref()
+        .is_some_and(|n| n.identity(name, callee.start_byte()) == Identity::Value);
+    Some(match (shadowed, name) {
+        (true, _) => Special::Shadowed,
+        (false, "new") => Special::New,
+        _ => Special::Make,
+    })
+}
+
+/// A position where tree-sitter-go cannot tell a type, a package and a value apart, for an
+/// `identifier`: `Some(package_allowed)`, or `None` for a plain value position.
+fn ambiguous_value_position(node: Node<'_>, source: &[u8], cx: &FileCx) -> Option<bool> {
+    let mut top = node;
+    while let Some(p) = top
+        .parent()
+        .filter(|p| p.kind() == "parenthesized_expression")
+    {
+        top = p;
+    }
+    let parent = top.parent()?;
+    match (parent.kind(), field_of(parent, top)) {
+        ("call_expression", Some("function")) => Some(false),
+        ("selector_expression", Some("operand")) => Some(true),
+        ("index_expression", Some("index")) => Some(false),
+        ("index_expression", Some("operand")) => is_callee(parent).then_some(false),
+        ("unary_expression", Some("operand")) => {
+            let deref = parent
                 .child_by_field_name("operator")
-                .is_some_and(|o| matches!(o.kind(), "&" | "*"));
-            children_by(node, move |_, _, _| {
-                if address {
-                    Same
-                } else {
-                    Role(FeedRole::Operand)
-                }
-            })
+                .is_some_and(|o| o.kind() == "*");
+            (deref && (is_callee(parent) || is_selector_operand(parent))).then_some(false)
         }
-        "binary_expression" => children_by(node, |_, _, _| Role(FeedRole::Operand)),
-        "call_expression" => children_by(node, |f, _, _| match f {
-            Some("function") => Callee,
-            Some("type_arguments") => Stop(NotARead),
-            _ => Arguments,
-        }),
-        "selector_expression" => children_by(node, |f, _, _| match f {
-            Some("operand") => Object,
-            _ => Stop(NotARead),
-        }),
-        "index_expression" | "slice_expression" => children_by(node, |f, _, _| match f {
-            Some("operand") => Object,
-            _ => Role(FeedRole::Key),
-        }),
-        "type_assertion_expression" | "type_conversion_expression" => {
-            children_by(node, |f, _, _| match f {
-                Some("operand") => Same,
-                _ => Stop(NotARead),
-            })
+        ("argument_list", _) if special_arguments(parent, source, cx) == Some(Special::New) => {
+            Some(false)
         }
-        // Pin C2: a key that is an identifier is read (a struct field and a map key look alike).
-        "composite_literal" => children_by(node, |f, _, _| match f {
-            Some("type") => Stop(NotARead),
-            _ => Role(FeedRole::Element),
-        }),
-        "func_literal" => children_by(node, |_, _, _| Slot::Deferred),
+        _ => None,
+    }
+}
+
+/// A type-kind leaf (`type_identifier`, `package_identifier`) where tree-sitter-go may have parsed
+/// a value as a type: the type of a conversion (`xs[i](y)`, `s.f[i](y)`), a call's explicit type
+/// arguments, the argument of `new`, or an argument of a shadowed `new` or `make`. Elsewhere
+/// (`make`'s type included) it is a type.
+fn ambiguous_type_position(node: Node<'_>, source: &[u8], cx: &FileCx) -> bool {
+    let mut top = node;
+    while let Some(p) = top.parent().filter(|p| {
+        matches!(
+            p.kind(),
+            "generic_type"
+                | "type_arguments"
+                | "type_elem"
+                | "qualified_type"
+                | "parenthesized_type"
+                | "pointer_type"
+        )
+    }) {
+        top = p;
+    }
+    let Some(parent) = top.parent() else {
+        return false;
+    };
+    let field = field_of(parent, top);
+    (parent.kind() == "type_conversion_expression" && field == Some("type"))
+        || (parent.kind() == "call_expression" && field == Some("type_arguments"))
+        || matches!(
+            special_arguments(parent, source, cx),
+            Some(Special::New | Special::Shadowed)
+        )
+}
+
+fn by_identity(names: Option<&GoNames>, text: &str, at: usize, package_ok: bool) -> LeafVerdict {
+    match names.map_or(Identity::Unknown, |n| n.identity(text, at)) {
+        Identity::Value => LeafVerdict::Read,
+        Identity::Type(_) | Identity::PredeclaredType => LeafVerdict::NotRead,
+        Identity::Package if package_ok => LeafVerdict::NotRead,
+        Identity::PredeclaredFunc => LeafVerdict::Unknown("predeclared"),
+        Identity::Package | Identity::Unknown => LeafVerdict::Unknown("ident"),
+    }
+}
+
+/// Go names. An `identifier` reads its binding, except where a type or a package may stand in its
+/// place: there the file's declarations decide (a value: read; a type, a proved import, a
+/// predeclared type: not a read; else Unknown). A type-kind leaf is a type, except where
+/// tree-sitter-go parses a value as a type. A field or statement label and the blank identifier
+/// are not reads. `true`, `false`, `nil`, `iota` are constants unless the file declares the
+/// spelling and the occurrence binds that declaration.
+fn leaf(node: Node<'_>, class: LeafClass, source: &[u8], cx: &FileCx) -> LeafVerdict {
+    let names = cx.go.as_ref();
+    let text = node.utf8_text(source).unwrap_or("");
+    let at = node.start_byte();
+    match class {
+        LeafClass::Read => match ambiguous_value_position(node, source, cx) {
+            None => LeafVerdict::Read,
+            Some(package_ok) => by_identity(names, text, at, package_ok),
+        },
+        LeafClass::TypeName | LeafClass::Package => {
+            if ambiguous_type_position(node, source, cx) {
+                by_identity(names, text, at, class == LeafClass::Package)
+            } else {
+                LeafVerdict::NotRead
+            }
+        }
+        LeafClass::Label | LeafClass::Blank => LeafVerdict::NotRead,
+        LeafClass::Constant => match names {
+            Some(n) if n.declares(text) => match n.identity(text, at) {
+                Identity::Value => LeafVerdict::Read,
+                _ => LeafVerdict::NotRead,
+            },
+            _ => LeafVerdict::Skip,
+        },
+    }
+}
+
+/// A conversion whose type is surely a type (a type literal, or a name the file proves a type).
+fn proven_type(ty: Node<'_>, source: &[u8], cx: &FileCx) -> bool {
+    match ty.kind() {
         "array_type"
         | "implicit_length_array_type"
         | "slice_type"
         | "map_type"
         | "channel_type"
-        | "pointer_type"
         | "function_type"
         | "struct_type"
         | "interface_type"
-        | "generic_type"
-        | "qualified_type"
-        | "parenthesized_type"
-        | "negated_type"
-        | "type_arguments"
-        | "type_constraint"
-        | "type_elem" => children_by(node, |_, _, _| Stop(NotARead)),
-        "int_literal"
-        | "float_literal"
-        | "imaginary_literal"
-        | "rune_literal"
-        | "interpreted_string_literal"
-        | "raw_string_literal"
-        | "nil"
-        | "true"
-        | "false"
-        | "iota"
-        | "blank_identifier"
-        | "dot" => Step::Opaque,
-        _ => Step::Unknown,
+        | "negated_type" => true,
+        "type_identifier" => cx.go.as_ref().is_some_and(|n| {
+            matches!(
+                n.identity(ty.utf8_text(source).unwrap_or(""), ty.start_byte()),
+                Identity::Type(_) | Identity::PredeclaredType
+            )
+        }),
+        "generic_type" => ty
+            .child_by_field_name("type")
+            .is_some_and(|t| proven_type(t, source, cx)),
+        "parenthesized_type" | "pointer_type" => named_children(ty)
+            .first()
+            .is_some_and(|t| proven_type(*t, source, cx)),
+        _ => false,
+    }
+}
+
+/// The slots the generated table classifies by context.
+/// - `unary`: `&x` and `*p` are the value of `x` and `*p` (Same); other operators (`-`, `!`, `^`,
+///   `<-`) build a new value (Operand).
+/// - `literal_key`: a bare identifier key is a field label under a proven struct type, an
+///   expression under a map, array or slice type, and Unknown under a type the file cannot see; a
+///   key that is no bare identifier is an expression (a struct key must be a field name).
+/// - `conversion_type`: a type literal is a type (Structural); a name or a generic or qualified
+///   name may be a callee tree-sitter-go parsed as a type, so it is walked as a callee whose leaves
+///   the identity certifies.
+/// - `conversion_operand`: a copy under a proven type, else an argument of a possible call.
+fn rule(
+    name: &'static str,
+    parent: Node<'_>,
+    child: Node<'_>,
+    _index: usize,
+    source: &[u8],
+    cx: &FileCx,
+) -> SlotClass {
+    match name {
+        "unary" => {
+            let address = parent
+                .child_by_field_name("operator")
+                .is_some_and(|o| matches!(o.kind(), "&" | "*"));
+            if address {
+                SlotClass::Same
+            } else {
+                SlotClass::Role(FeedRole::Operand)
+            }
+        }
+        "literal_key" => {
+            let bare = match named_children(child).as_slice() {
+                [only] => only.kind() == "identifier",
+                _ => false,
+            };
+            if !bare {
+                return SlotClass::Same;
+            }
+            let shape = parent
+                .parent()
+                .zip(cx.go.as_ref())
+                .map_or(Shape::Other, |(lv, n)| n.literal_shape(lv, source));
+            match shape {
+                Shape::Struct => SlotClass::Label,
+                Shape::Map | Shape::Indexed => SlotClass::Same,
+                Shape::Other => SlotClass::Undecided("literal_key"),
+            }
+        }
+        "conversion_type" => match child.kind() {
+            "type_identifier" | "generic_type" | "qualified_type" | "parenthesized_type"
+            | "pointer_type" => SlotClass::Callee,
+            _ => SlotClass::Structural,
+        },
+        "conversion_operand" => {
+            let proven = parent
+                .child_by_field_name("type")
+                .is_some_and(|t| proven_type(t, source, cx));
+            if proven {
+                SlotClass::Same
+            } else {
+                SlotClass::Arguments
+            }
+        }
+        _ => SlotClass::Undecided(name),
     }
 }

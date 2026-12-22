@@ -216,17 +216,33 @@ fn b3_cache_bytes_and_warm_runs_identical() {
         );
     }
     assert!(cold_one.stdout == cold_unset.stdout, "cold stdout differs");
+    assert!(
+        !records(&cold_one).is_empty(),
+        "the cold run with the trace on prints records"
+    );
     if tree(caches[1].path()) == tree(caches[2].path()) {
         assert!(
             tree(caches[0].path()) == tree(caches[1].path()),
             "cache bytes differ with the trace on"
         );
+    } else {
+        eprintln!(
+            "B3: cache byte parity INCONCLUSIVE: two cold runs without the trace already differ"
+        );
     }
-    let warm_one = stats(caches[0].path(), None);
-    let warm_unset = stats(caches[1].path(), Some("1"));
-    succeeded(&warm_one, "warm, unset");
-    succeeded(&warm_unset, "warm, trace on");
-    assert!(warm_one.stdout == warm_unset.stdout && warm_one.stdout == cold_unset.stdout);
+    // Warm runs with the trace on: a cache hit assembles no graph and prints no record, so an
+    // empty trace proves the hit (a miss would rebuild and print).
+    let warm_traced_cache = stats(caches[0].path(), Some("1"));
+    let warm_plain_cache = stats(caches[1].path(), Some("1"));
+    succeeded(&warm_traced_cache, "warm on the trace-on cache");
+    succeeded(&warm_plain_cache, "warm on the unset cache");
+    for (out, what) in [
+        (&warm_traced_cache, "the trace-on cache"),
+        (&warm_plain_cache, "the unset cache"),
+    ] {
+        assert!(records(out).is_empty(), "a warm run misses {what}");
+        assert!(out.stdout == cold_unset.stdout, "warm stdout on {what}");
+    }
 }
 
 /// B4: the records do not depend on the thread count.

@@ -1,6 +1,8 @@
 //! Census of the Python and Go tables against their grammars (brief section 6, Z1 to Z6) and the
 //! cross-check against the binding census `src/ast/value_bindings.rs` (DESIGN 4.4).
-use super::census::{z1_closed, z2_fields, z3_field_pairs, z4_expressions, z5_totality, Schema};
+use super::census::{
+    z1_closed, z2_fields, z3_field_pairs, z4_expressions, z5_totality, z6_slots, Schema,
+};
 use super::{table, KindClass, Table};
 use crate::ast::ParsedFile;
 use crate::languages::Language;
@@ -61,6 +63,15 @@ fn z4_expression_kinds_have_rules() {
         &Schema::of(Language::Go),
         &["_expression"],
     ));
+}
+
+/// Z6: the generated slot tables classify every slot an identifier-like leaf can occupy in the
+/// pinned grammars, and hold no stale row.
+#[test]
+fn z6_slot_tables_cover_the_grammars() {
+    for language in [Language::Python, Language::Go] {
+        check(z6_slots(tab(language), &Schema::of(language)));
+    }
 }
 
 #[test]

@@ -3,7 +3,7 @@
 //! commented call, an explicitly instantiated generic call and a missing right side. Each row pins
 //! the verdict the relation gives today (track stmt-span S0a).
 use super::census::{z5_totality, Fixture};
-use super::FeedRole::{Copy, Receiver};
+use super::FeedRole::Copy;
 use super::FeedVerdict::{self, Feeds, NotFeeds, Unknown};
 use super::NotFeedsReason::{NotARead, OwnReceiver};
 use super::{table, UNKNOWN_ERROR, UNKNOWN_PROJECTION};
@@ -113,10 +113,11 @@ fn range_over_a_literal_or_a_commented_call() {
     );
 }
 
+/// `k` is declared nowhere in the file: a generic function or a generic type (certificate rebuild).
 #[test]
 fn explicit_type_arguments_are_not_reads() {
     let f = forms();
-    assert_eq!(f.verdict("k", 18, "t", 18), Feeds(Receiver));
+    assert_eq!(f.verdict("k", 18, "t", 18), Unknown("ident"));
     assert!(f.callee("k", 18, "t", 18));
     assert_eq!(f.verdict("int", 18, "t", 18), NotFeeds(NotARead));
     assert_eq!(f.verdict("string", 18, "t", 18), NotFeeds(NotARead));

@@ -1,34 +1,13 @@
-//! The grammar-generic value walk and the lowering of a [`SiteShape`] into a [`WriteSite`].
+//! The grammar-generic value walk and the lowering of a [`SiteShape`] into a [`WriteSite`]. The
+//! walk enters each child through its slot's class in the generated table (or the language's
+//! `rule` for a slot classified by position or context) and asks the language's `leaf` function
+//! for each name token; a slot the table does not hold makes every token below `Unknown`.
 use super::{
-    FeedRole, FeedVerdict, NotFeedsReason, Pair, RoleSet, SiteShape, SiteTarget, Slot, Step, Table,
-    TargetShape, ValueRead, ValueShape, WriteSite, UNKNOWN_CALLBACK, UNKNOWN_ERROR,
+    FeedRole, FeedVerdict, FileCx, LeafVerdict, NotFeedsReason, Pair, RoleSet, SiteShape,
+    SiteTarget, SlotClass, Table, TargetShape, ValueRead, ValueShape, WriteSite, UNKNOWN_CALLBACK,
+    UNKNOWN_ERROR,
 };
 use tree_sitter::Node;
-
-/// `Step::Children` over every named non-extra child of `node`, in order, with the slot `slot`
-/// gives it from its field name (`None` for a field-less child) and its index among those
-/// children. Building every list through this helper keeps the walk total (census Z5).
-pub(crate) fn children_by<'t>(
-    node: Node<'t>,
-    slot: impl Fn(Option<&str>, Node<'t>, usize) -> Slot,
-) -> Step<'t> {
-    let mut out = Vec::new();
-    let mut cursor = node.walk();
-    if cursor.goto_first_child() {
-        let mut index = 0;
-        loop {
-            let child = cursor.node();
-            if child.is_named() && !child.is_extra() {
-                out.push((child, slot(cursor.field_name(), child, index)));
-                index += 1;
-            }
-            if !cursor.goto_next_sibling() {
-                break;
-            }
-        }
-    }
-    Step::Children(out)
-}
 
 /// Named non-extra children of `node`, in order.
 pub(crate) fn named_children(node: Node<'_>) -> Vec<Node<'_>> {
@@ -48,6 +27,8 @@ struct State {
     call: bool,
     /// This node is the direct callee of a call.
     direct_callee: bool,
+    /// A structural (non-value) slot lies on the path.
+    structural: bool,
     stop: Option<FeedVerdict>,
 }
 
@@ -63,6 +44,7 @@ impl State {
             chain: false,
             call: false,
             direct_callee: false,
+            structural: false,
             stop: None,
         }
     }
@@ -89,35 +71,43 @@ impl State {
         self.path.insert(role);
     }
 
-    fn enter(self, slot: Slot) -> Self {
+    fn enter(self, class: SlotClass) -> Self {
+        use NotFeedsReason::{ControlTest, DiscardedSlot, NotARead, SiteSlot};
         let mut s = self;
         s.direct_callee = false;
-        match slot {
-            Slot::Same => {}
-            Slot::Role(role) => s.set_role(role),
-            Slot::Arguments => {
+        let stop = |reason| Some(FeedVerdict::NotFeeds(reason));
+        match class {
+            SlotClass::Same => {}
+            SlotClass::Role(role) => s.set_role(role),
+            SlotClass::Arguments => {
                 s.set_role(FeedRole::Argument);
                 s.call = true;
             }
-            Slot::Callee => {
+            SlotClass::Callee => {
                 s.chain = s.role.is_none();
                 s.call = true;
                 s.direct_callee = true;
             }
-            Slot::Object => {
+            SlotClass::Object => {
                 if !s.chain {
                     s.set_role(FeedRole::Member);
                 }
             }
-            Slot::Deferred => {
+            SlotClass::Structural => s.structural = true,
+            SlotClass::Deferred => {
                 s.stop = Some(if s.call || s.chain {
                     FeedVerdict::Unknown(UNKNOWN_CALLBACK)
                 } else {
                     FeedVerdict::NotFeeds(NotFeedsReason::ClosureValue)
                 });
             }
-            Slot::Stop(reason) => s.stop = Some(FeedVerdict::NotFeeds(reason)),
-            Slot::Unknown(tag) => s.stop = Some(FeedVerdict::Unknown(tag)),
+            SlotClass::Label | SlotClass::Declared => s.stop = stop(NotARead),
+            SlotClass::Test => s.stop = stop(ControlTest),
+            SlotClass::Discarded => s.stop = stop(DiscardedSlot),
+            SlotClass::NestedTarget => s.stop = stop(SiteSlot),
+            SlotClass::Undecided(tag) | SlotClass::Rule(tag) => {
+                s.stop = Some(FeedVerdict::Unknown(tag))
+            }
         }
         s
     }
@@ -126,6 +116,7 @@ impl State {
 struct Walker<'a> {
     table: &'static Table,
     source: &'a [u8],
+    cx: &'a FileCx,
     out: Vec<ValueRead>,
 }
 
@@ -144,7 +135,7 @@ impl Walker<'_> {
         if node.is_extra() {
             return;
         }
-        if self.table.is_name_leaf(node) {
+        if self.table.is_name_leaf(node, self.source, self.cx) {
             self.push(node, verdict, path, false);
             return;
         }
@@ -167,8 +158,50 @@ impl Walker<'_> {
         if !node.is_named() {
             return;
         }
-        match (self.table.step)(node, self.source) {
-            Step::Read => {
+        if let Some(class) = self.table.leaf_class(node.kind()) {
+            return self.leaf(node, class, st);
+        }
+        let mut cursor = node.walk();
+        if !cursor.goto_first_child() {
+            return;
+        }
+        let mut index = 0;
+        loop {
+            let child = cursor.node();
+            if child.is_named() && !child.is_extra() {
+                let field = cursor.field_name().unwrap_or("*");
+                let class = match self.table.slot(node.kind(), field, child.kind()) {
+                    Some(SlotClass::Rule(name)) => {
+                        (self.table.rule)(name, node, child, index, self.source, self.cx)
+                    }
+                    Some(class) => class,
+                    // No row: the walk abstains below (a runtime shape the grammar does not list).
+                    None => SlotClass::Undecided(node.kind()),
+                };
+                self.walk(child, st.enter(class));
+                index += 1;
+            }
+            if !cursor.goto_next_sibling() {
+                break;
+            }
+        }
+    }
+
+    fn leaf(&mut self, node: Node<'_>, class: super::LeafClass, st: State) {
+        let callee = st.direct_callee;
+        match (self.table.leaf)(node, class, self.source, self.cx) {
+            LeafVerdict::Skip => {}
+            LeafVerdict::NotRead => {
+                let verdict = FeedVerdict::NotFeeds(NotFeedsReason::NotARead);
+                self.push(node, verdict, st.path, callee)
+            }
+            LeafVerdict::Unknown(tag) => {
+                self.push(node, FeedVerdict::Unknown(tag), st.path, callee)
+            }
+            LeafVerdict::Read if st.structural => {
+                self.push(node, FeedVerdict::Unknown("structural"), st.path, callee)
+            }
+            LeafVerdict::Read => {
                 let role = st.role.unwrap_or(if st.chain {
                     FeedRole::Receiver
                 } else {
@@ -177,16 +210,6 @@ impl Walker<'_> {
                 let mut path = st.path;
                 path.insert(role);
                 self.push(node, FeedVerdict::Feeds(role), path, st.direct_callee);
-            }
-            Step::Token(reason) => {
-                self.push(node, FeedVerdict::NotFeeds(reason), st.path, false);
-            }
-            Step::Opaque => {}
-            Step::Unknown => self.uniform(node, FeedVerdict::Unknown(node.kind()), st.path),
-            Step::Children(children) => {
-                for (child, slot) in children {
-                    self.walk(child, st.enter(slot));
-                }
             }
         }
     }
@@ -287,11 +310,17 @@ fn lower_pair(w: &mut Walker<'_>, pair: &Pair<'_>, site: &mut WriteSite, end: &m
 }
 
 /// Lower a shape into owned data.
-pub(super) fn lower(table: &'static Table, shape: &SiteShape<'_>, source: &[u8]) -> WriteSite {
+pub(super) fn lower(
+    table: &'static Table,
+    shape: &SiteShape<'_>,
+    source: &[u8],
+    cx: &FileCx,
+) -> WriteSite {
     let node = shape.node;
     let mut w = Walker {
         table,
         source,
+        cx,
         out: Vec::new(),
     };
     let mut site = WriteSite {
@@ -310,6 +339,8 @@ pub(super) fn lower(table: &'static Table, shape: &SiteShape<'_>, source: &[u8])
             .iter()
             .map(|(n, tag)| (span(*n), *tag))
             .collect(),
+        candidates: shape.candidates.clone(),
+        region: shape.region.clone(),
     };
     let mut end = node.start_byte();
     for pair in &shape.pairs {
@@ -324,12 +355,13 @@ pub(super) fn collect_sites(
     table: &'static Table,
     root: Node<'_>,
     source: &[u8],
+    cx: &FileCx,
 ) -> Vec<WriteSite> {
     let mut out = Vec::new();
     let mut stack = vec![root];
     while let Some(node) = stack.pop() {
-        if let Some(shape) = (table.site)(node, source) {
-            out.push(lower(table, &shape, source));
+        if let Some(shape) = (table.site)(node, source, cx) {
+            out.push(lower(table, &shape, source, cx));
         }
         let mut cursor = node.walk();
         let children: Vec<Node<'_>> = node.children(&mut cursor).collect();
