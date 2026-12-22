@@ -393,11 +393,12 @@ fn c06_later_for_target_never_feeds_a_comprehension_variable_in_a_nested_owner()
 }
 
 #[test]
-fn c07_comprehension_variable_is_unreached_in_an_owner_with_a_hidden_reader() {
-    // `eval` turns rules U and D off; the comprehension's own scope does not depend on them.
+fn c07_comprehension_scope_keeps_main_in_a_file_with_a_hidden_reader() {
+    // Review 1 finding 1: a hidden reader can read the outer name on the line, so in a file with
+    // the U/D hazard the comprehension scope removes nothing (main's edges stand).
     let src =
         "def f(a, xs):\n    x = a\n    r = [x\n         for x in xs]\n    return eval(\"r\")\n";
-    assert_eq!(label(&labels(src, "x"), 2, 3), None);
+    assert!(label(&labels(src, "x"), 2, 3).is_some());
 }
 
 #[test]
@@ -545,9 +546,11 @@ fn r06_del_target_is_no_read() {
 
 #[test]
 fn r07_comprehension_target_is_no_read() {
-    // `eval` turns rule D's comprehension window off; the target itself is still no read.
-    let src = "def f(xs):\n    q = 1\n    r = [1\n         for q in xs]\n    return eval(\"r\")\n";
-    assert_eq!(label(&labels(src, "q"), 2, 4), None);
+    // A later read of `q` keeps rule U off for line 2; the clause target itself is no read.
+    let src = "def f(xs):\n    q = 1\n    r = [1\n         for q in xs]\n    return r, q\n";
+    let l = labels(src, "q");
+    assert_eq!(label(&l, 2, 4), None, "{l:?}");
+    assert!(label(&l, 2, 5).is_some(), "{l:?}");
 }
 
 #[test]
@@ -623,4 +626,187 @@ fn known_limit_e03_a_one_line_loop_has_no_bind_point() {
     // The body shares the header's node: no edge enters it, so the target still gens only.
     let src = "def f(a, xs):\n    x = a\n    for x in xs: g(x)\n    return eval(\"x\")\n";
     assert_eq!(label(&labels(src, "x"), 2, 3), Some("exact"));
+}
+
+// --- review 1 fold (PR #1111) ---
+
+/// The pair's label is anything but `exact` (an absent pair passes too).
+fn not_exact(l: &[(usize, usize, &'static str)], d: usize, u: usize) -> bool {
+    label(l, d, u) != Some("exact")
+}
+
+#[test]
+fn h01_hidden_reader_keeps_the_comprehension_line_edge() {
+    // Finding 1: `eval("x")` reads the OUTER `x` on the comprehension's line.
+    for reader in [
+        "eval(\"x\")",
+        "locals()[\"x\"]",
+        "vars()[\"x\"]",
+        "exec(\"g(x)\")",
+    ] {
+        let src = format!("def f(a, ys):\n    x = a\n    return [x for x in ys], {reader}\n");
+        let l = labels(&src, "x");
+        assert!(label(&l, 2, 3).is_some(), "{reader}: {l:?}");
+    }
+}
+
+#[test]
+fn h02_hidden_reader_keeps_the_target_anchor_of_a_header() {
+    // Finding 1: the certificate would remove the only anchor of a true hidden read.
+    for header in ["for x in eval(\"x\"):", "with eval(\"x\") as x:"] {
+        let src = format!("def f(a):\n    x = a\n    {header}\n        pass\n");
+        let l = labels(&src, "x");
+        assert!(label(&l, 2, 3).is_some(), "{header}: {l:?}");
+    }
+}
+
+#[test]
+fn h03_hidden_reader_keeps_main_names_as_reads() {
+    // The certificate is off file-wide: a keyword name and an attribute suffix stay reads, as on
+    // main.
+    let src = "def f(g, o):\n    name = 1\n    g(name=2)\n    o.name\n    return eval(\"1\")\n";
+    let l = labels(src, "name");
+    assert!(label(&l, 2, 3).is_some(), "{l:?}");
+    assert!(label(&l, 2, 4).is_some(), "{l:?}");
+}
+
+#[test]
+fn control_h04_without_a_hidden_reader_the_comprehension_scope_applies() {
+    let src = "def f(a, ys):\n    x = a\n    return [x for x in ys], g(\"x\")\n";
+    assert_eq!(label(&labels(src, "x"), 2, 3), None);
+}
+
+#[test]
+fn d01_non_read_names_do_not_keep_a_comprehension_line_for_rule_d() {
+    // Finding 2: a keyword name, an attribute suffix, a lambda formal and an assignment target
+    // read nothing; the line's only reads are the comprehension's own variable.
+    for line in [
+        "sink([x for x in ys], x=0)",
+        "sink([x for x in ys], obj.x)",
+        "sink([x for x in ys], lambda x: 0)",
+        "x = [x for x in ys]",
+    ] {
+        let src = format!("def f(xs, ys, obj):\n    for x in xs:\n        {line}\n");
+        let l = labels(&src, "x");
+        assert_eq!(label(&l, 2, 3), None, "{line}: {l:?}");
+    }
+}
+
+#[test]
+fn d02_non_read_names_do_not_keep_a_comprehension_line_in_another_owner() {
+    // Finding 2 with rule D off for the pair: the def sits in a nested callable.
+    let src = "def f(keys):\n    def g(xs):\n        for v in xs:\n            h(v)\n    return [v for v, _ in keys], k(v=1)\n";
+    let l = labels(src, "v");
+    assert_eq!(label(&l, 3, 5), None, "{l:?}");
+}
+
+#[test]
+fn control_d03_a_genuine_outer_read_keeps_the_comprehension_line() {
+    for line in [
+        "sink([x for x in ys], x)",
+        "sink([y for y in x], x=0)",
+        "x = [y for y in x]",
+    ] {
+        let src = format!("def f(xs, ys, obj):\n    for x in xs:\n        {line}\n");
+        let l = labels(&src, "x");
+        assert!(label(&l, 2, 3).is_some(), "{line}: {l:?}");
+    }
+}
+
+#[test]
+fn t01_type_parameter_bounds_and_constraints_are_reads() {
+    // Finding 3: a PEP 695 bound or constraint is evaluated in the enclosing scope.
+    let src = "def outer(Bound, A, B):\n    def inner[T: Bound]():\n        pass\n    class C[U: (A, B)]:\n        pass\n    type X[V: Bound] = int\n    return inner, C, X\n";
+    assert!(label(&labels(src, "Bound"), 1, 2).is_some());
+    assert!(label(&labels(src, "A"), 1, 4).is_some());
+    assert!(label(&labels(src, "B"), 1, 4).is_some());
+    assert!(label(&labels(src, "Bound"), 1, 6).is_some());
+}
+
+#[test]
+fn control_t02_a_type_parameter_name_stays_no_read() {
+    let src = "def f(T, U):\n    def g[T: int, *U]():\n        pass\n    return g\n";
+    assert_eq!(label(&labels(src, "T"), 1, 2), None);
+    assert_eq!(label(&labels(src, "U"), 1, 2), None);
+}
+
+#[test]
+fn p01_an_import_on_a_compound_header_node_is_never_exact() {
+    // Finding 4: the import's def sits on the `if` node, whose false edge skips it.
+    for body in [
+        "    if c:\n        import math as x\n        return\n",
+        "    if c: import math as x; return\n",
+        "    try:\n        import math as x\n        return\n    except ImportError:\n        pass\n",
+    ] {
+        let src = format!("def f(c, x):\n{body}    return x\n");
+        let l = labels(&src, "x");
+        let def = l.iter().find(|p| p.0 >= 2).map(|p| p.0);
+        let last = src.lines().count();
+        assert!(def.is_some(), "{body}: {l:?}");
+        assert!(not_exact(&l, def.unwrap(), last), "{body}: {l:?}");
+    }
+}
+
+#[test]
+fn p02_a_loop_target_without_a_bind_point_is_never_exact() {
+    // Finding 4: no CFG node starts the body, so the target gens on the header, whose
+    // zero-iteration exit skips the binding.
+    for body in [
+        "        import math\n        return\n",
+        "        pass\n        return\n",
+    ] {
+        let src = format!("def f(xs, x):\n    for x in xs:\n{body}    return x\n");
+        let l = labels(&src, "x");
+        let last = src.lines().count();
+        assert!(not_exact(&l, 2, last), "{body}: {l:?}");
+    }
+    let src = "def f(xs, x):\n    for x in xs: return\n    return x\n";
+    assert!(not_exact(&labels(src, "x"), 2, 3));
+}
+
+#[test]
+fn control_p03_a_bind_point_target_stays_exact() {
+    let src = "def f(xs):\n    for x in xs:\n        g(x)\n    return x\n";
+    let l = labels(src, "x");
+    assert_eq!(label(&l, 2, 3), Some("exact"), "{l:?}");
+    assert_eq!(label(&l, 2, 4), Some("exact"), "{l:?}");
+}
+
+#[test]
+fn n01_a_non_ascii_identifier_withholds_exact_from_header_defs() {
+    // Finding 5: Python NFKC-normalizes identifiers (U+212A KELVIN SIGN is `K`), so the
+    // comprehension binds the name its element reads.
+    let src = "def f(xs, ys):\n    for \u{212A} in xs:\n        return [\u{212A} for K in ys]\n";
+    let l = labels(src, "\u{212A}");
+    assert!(not_exact(&l, 2, 3), "{l:?}");
+}
+
+#[test]
+fn known_limit_f1_an_assigning_loop_else_leaves_the_target_exact() {
+    // Sonnet review F1: the CFG draws body end -> after loop past the `else`, a base defect.
+    let src =
+        "def f(xs):\n    for x in xs:\n        g(x)\n    else:\n        x = 5\n    return x\n";
+    assert_eq!(label(&labels(src, "x"), 2, 6), Some("exact"));
+}
+
+#[test]
+fn known_limit_f2_a_with_as_rebinding_in_the_body() {
+    // Sonnet review F2: a `with` header and its body are one RD node, so the with-def does not
+    // reach its own body read through IN and the target def is not killed there.
+    let src = "def c(xs):\n    for x in xs:\n        y = 1\n        with ctx() as x:\n            use(x)\n";
+    let l = labels(src, "x");
+    assert_eq!(label(&l, 2, 5), Some("exact"), "{l:?}");
+    assert_eq!(label(&l, 4, 5), Some("killed"), "{l:?}");
+}
+
+#[test]
+fn known_limit_f3_a_match_capture_or_import_rebinding_does_not_kill_the_target() {
+    // Sonnet review F3: match captures get no def and import defs gen without killing.
+    let src = "def f(xs, z):\n    for x in xs:\n        match z:\n            case x:\n                use(x)\n        use(x)\n";
+    let l = labels(src, "x");
+    assert_eq!(label(&l, 2, 5), Some("exact"), "{l:?}");
+    assert_eq!(label(&l, 2, 6), Some("exact"), "{l:?}");
+    let src =
+        "def f(xs):\n    for x in xs:\n        y = 1\n        import m as x\n        use(x)\n";
+    assert_eq!(label(&labels(src, "x"), 2, 5), Some("exact"));
 }

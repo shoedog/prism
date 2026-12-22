@@ -146,6 +146,13 @@ fn sample_identifiers_take_their_listed_role() {
             "dec R g N T N h N mod R Cls N T R T R fs R ys R aw R Al N U N list R U R",
         ),
         (
+            // PEP 695: a bound, a constraint and a default are reads of the enclosing scope; the
+            // parameter names are not (review 1 finding 3; the grammar parses a default as an
+            // ERROR, so `W` keeps main's answer).
+            "def f[T: Bound, *Ts, **P](): pass\nclass C[U: (A, B)]: pass\ntype X[V: Bd] = int\ntype Y[W = D] = int\n",
+            "f N T N Bound R Ts N P N C N U N A R B R X N V N Bd R int R Y N W R D R int R",
+        ),
+        (
             "class C(Base, metaclass=M):\n    pass\nassert ok, msg\nraise X from Y\nwhile w:\n    pass\nif c1:\n    pass\nelif c2:\n    pass\n",
             "C N Base R metaclass N M R ok R msg R X R Y R w R c1 R c2 R",
         ),
