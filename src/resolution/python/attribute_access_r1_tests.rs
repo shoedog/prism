@@ -461,8 +461,10 @@ fn a_starred_target_writes_the_attribute() {
         format!("{HEAD}{OTHER}class K:\n{GET}{SET}    def run(self, v):\n        {code}\n")
     };
     let writes: &[&str] = &["run: self.x writes K @x.setter"];
+    // The grammar takes the star into the attribute.
+    let starred: &[&str] = &["run: *self.x writes K @x.setter"];
     check(&[
-        ("first", write("*self.x, b = v"), writes),
+        ("first", write("*self.x, b = v"), starred),
         ("last", write("b, *self.x = v"), writes),
     ]);
 }

@@ -7,8 +7,12 @@ use tree_sitter::Node;
 /// One binding of a name in the scope of a function.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PythonBinding {
+    /// From here on the binding can hold.
     start: usize,
-    end: usize,
+    /// A `def`, a `class` or an assignment.
+    plain: bool,
+    /// `o: T` without a value: binds nothing, but the classifier reads the class of a local off it.
+    declares: bool,
     /// `global`, or `nonlocal` here or in a function below: the name is not this scope's alone.
     shared: bool,
 }
@@ -77,7 +81,8 @@ impl ParsedFile {
                 "class_definition"
                     if !from_function && parent.child_by_field_name("body") == Some(child) =>
                 {
-                    if !self.python_bindings(child, name).is_empty() {
+                    let bindings = self.python_bindings(child, name);
+                    if !bindings.iter().all(PythonBinding::declares) {
                         return true;
                     }
                 }
@@ -98,7 +103,18 @@ impl ParsedFile {
     /// Whether a function or lambda has a formal of the name.
     pub(crate) fn python_has_formal(&self, function: &Node<'_>, name: &str) -> bool {
         let formals = self.function_parameter_occurrences(function);
-        formals.iter().any(|(formal, _, _)| formal == name)
+        // `*o: T` is no occurrence there.
+        let starred = || {
+            let parameters = function.child_by_field_name("parameters")?;
+            let mut cursor = parameters.walk();
+            let found = parameters
+                .named_children(&mut cursor)
+                .filter(|formal| formal.kind() == "typed_parameter")
+                .filter_map(|formal| formal.named_child(0)?.named_child(0))
+                .any(|formal| self.node_text(&formal) == name);
+            Some(found)
+        };
+        formals.iter().any(|(formal, _, _)| formal == name) || starred() == Some(true)
     }
 
     fn collect_python_bindings(
@@ -134,8 +150,7 @@ impl ParsedFile {
         let bound = match kind {
             _ if below => false,
             "function_definition" | "class_definition" | "named_expression" => target("name"),
-            "assignment" => node.child_by_field_name("right").is_some() && target("left"),
-            "augmented_assignment" | "for_statement" => target("left"),
+            "assignment" | "augmented_assignment" | "for_statement" => target("left"),
             "as_pattern" | "except_clause" => target("alias"),
             // The grammar gives the alias of `except*` no field, a pattern no clear captures and
             // an import several names: any mention counts.
@@ -163,35 +178,43 @@ impl ParsedFile {
             _ => false,
         };
         if bound || shared {
-            // The value of an assignment runs before it binds; other statements hold their body.
-            let binding = match kind {
+            // An alias and a walrus bind after their value has run. A statement that binds the name
+            // and holds the access in another place is not ordered here: it counts as bound.
+            let start = match kind {
                 "for_statement" => node.child_by_field_name("left"),
-                "except_clause" => node.child_by_field_name("alias"),
+                "as_pattern" | "except_clause" => node.child_by_field_name("alias"),
                 "function_definition" | "class_definition" => node.child_by_field_name("name"),
-                "except_group_clause" => node.named_child(0),
                 _ => None,
             };
-            let binding = binding.unwrap_or(node);
+            let start = start.map_or(node.start_byte(), |node| node.start_byte());
             found.push(PythonBinding {
-                start: binding.start_byte(),
-                end: binding.end_byte(),
+                start: if kind == "named_expression" {
+                    node.end_byte()
+                } else {
+                    start
+                },
+                plain: definition || kind == "assignment",
+                declares: kind == "assignment" && node.child_by_field_name("right").is_none(),
                 shared,
             });
         }
-        if kind == "lambda" {
-            return;
-        }
+        // Defaults, annotations and the header of a class run here, only the body does not.
+        let body = node.child_by_field_name("body");
         let mut cursor = node.walk();
         for child in node.named_children(&mut cursor) {
-            self.collect_python_bindings(child, name, below || definition, found);
+            let is_body = body == Some(child);
+            if kind != "lambda" || !is_body {
+                let below = below || definition && is_body;
+                self.collect_python_bindings(child, name, below, found);
+            }
         }
     }
 
     /// The part of `bindings` that can hold when `site` runs: those that start before it and
     /// those in a loop around both. A site in a function below runs at any time.
-    pub(crate) fn python_bindings_reaching(
+    pub(crate) fn python_bindings_reaching<'b>(
         &self,
-        bindings: &[PythonBinding],
+        bindings: impl Iterator<Item = &'b PythonBinding>,
         site: Node<'_>,
         scope: Node<'_>,
         below: bool,
@@ -205,17 +228,23 @@ impl ParsedFile {
             current = node.parent();
         }
         let until = outer_loop.map_or(site.start_byte(), |node| node.end_byte());
-        let reaches = |binding: &&PythonBinding| {
-            let holds_site = binding.start <= site.start_byte() && site.end_byte() <= binding.end;
-            below || (binding.start < until && (outer_loop.is_some() || !holds_site))
-        };
-        bindings.iter().filter(reaches).count()
+        let reaches = |binding: &&PythonBinding| below || binding.start < until;
+        bindings.filter(reaches).count()
     }
 }
 
 impl PythonBinding {
+    pub(crate) fn declares(&self) -> bool {
+        self.declares
+    }
+
     pub(crate) fn is_shared(&self) -> bool {
         self.shared
+    }
+
+    /// Whether a reader that follows definitions and assignments sees this binding.
+    pub(crate) fn is_plain(&self) -> bool {
+        self.plain && !self.shared
     }
 }
 

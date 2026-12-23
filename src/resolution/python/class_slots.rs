@@ -2,9 +2,12 @@
 //!
 //! The body is read top to bottom as Python runs it: a later binding replaces an earlier one, and
 //! `@x.setter def x` replaces the property `x` by a copy with one more role. Branches that leave
-//! different objects behind leave them all.
+//! different objects behind leave them all. A definition and an assignment are followed; where any
+//! other statement binds or deletes the name (`for`, `with`, `import`, `del`, `x += ..`, a walrus,
+//! a capture, `except .. as`, `type`, `global`) the slot is not known.
 
 use super::accessors::{accessor_decorator, function_id, Accessor};
+use crate::ast::python::scopes::PythonBinding;
 use crate::ast::ParsedFile;
 use crate::call_graph::FunctionId;
 use std::collections::BTreeSet;
@@ -90,10 +93,16 @@ pub(super) struct SlotReader<'a> {
 
 impl SlotReader<'_> {
     pub(super) fn read(&self, class: Node<'_>) -> Slot {
-        match class.child_by_field_name("body") {
-            Some(body) => self.block(body, Slot::unbound()),
-            None => Slot::unbound(),
+        let Some(body) = class.child_by_field_name("body") else {
+            return Slot::unbound();
+        };
+        let mut slot = self.block(body, Slot::unbound());
+        let bindings = self.parsed.python_bindings(body, self.name);
+        if !bindings.iter().all(PythonBinding::is_plain) {
+            slot.objects.insert(UNRESOLVED);
+            slot.maybe_unbound = true;
         }
+        slot
     }
 
     fn block(&self, block: Node<'_>, mut slot: Slot) -> Slot {
@@ -164,8 +173,11 @@ impl SlotReader<'_> {
             }
             "with_statement" => self.body(node, "body", slot),
             "for_statement" | "while_statement" => {
-                let once = self.body(node, "body", slot.clone());
-                once.or(slot)
+                let done = self.body(node, "body", slot.clone()).or(slot);
+                match node.child_by_field_name("alternative") {
+                    Some(otherwise) => self.body(otherwise, "body", done.clone()).or(done),
+                    None => done,
+                }
             }
             "match_statement" => {
                 let mut joined = slot.clone();
@@ -177,7 +189,12 @@ impl SlotReader<'_> {
                 }
                 joined
             }
-            _ => slot,
+            _ => {
+                if !self.parsed.python_bindings(node, self.name).is_empty() {
+                    slot.objects.insert(UNRESOLVED);
+                }
+                slot
+            }
         }
     }
 
@@ -203,12 +220,29 @@ impl SlotReader<'_> {
         match node.child_by_field_name("right") {
             Some(right) => {
                 self.assign(right, slot);
-                if binds {
+                if binds || self.is_slots(node) && self.holds_string(right) {
                     slot.bind([Object::Plain]);
                 }
             }
             None => slot.annotated |= binds,
         }
+    }
+
+    /// `__slots__ = ..` puts a descriptor of its own under every name it lists.
+    fn is_slots(&self, assignment: Node<'_>) -> bool {
+        let left = assignment.child_by_field_name("left");
+        left.is_some_and(|left| self.parsed.node_text(&left) == "__slots__")
+    }
+
+    fn holds_string(&self, value: Node<'_>) -> bool {
+        if value.kind() == "string_content" {
+            return self.parsed.node_text(&value) == self.name;
+        }
+        let mut cursor = value.walk();
+        let found = value
+            .named_children(&mut cursor)
+            .any(|child| self.holds_string(child));
+        found
     }
 
     fn target_names(&self, target: Node<'_>) -> bool {
