@@ -900,6 +900,19 @@ fn every_input_of_the_table_joins_the_topology() {
         same.push("vite.config.mts bytes");
     }
     assert!(same.is_empty(), "topology did not change for {same:?}");
+    // Control: a file that is no input leaves the topology, and so the cache, alone.
+    let before = topology(&d);
+    for path in [
+        "README.md",
+        "src/notes.txt",
+        "src/data.json",
+        "docs/logo.svg",
+    ] {
+        let path = d.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "{}").unwrap();
+        assert_eq!(before, topology(&d), "{path:?} is no input");
+    }
 }
 
 #[test]
