@@ -50,9 +50,9 @@ pub(super) fn exclude(
 }
 
 /// Absence supplies no additional exclusions. Anything except an entirely understood
-/// regular file withholds the whole inventory. Never follow a manifest symlink: the file is
-/// opened without following a link and judged through its descriptor, so a path swapped after
-/// any earlier look cannot change what is read (#1079).
+/// regular file withholds the whole inventory. A manifest that is a symlink at the time of the
+/// check is refused (#1079): on Unix the open itself refuses it and the descriptor is judged;
+/// elsewhere the path is checked before the open.
 pub(super) fn declared(root: &Path) -> Option<BTreeSet<String>> {
     const LIMIT: u64 = 2 * 1024 * 1024;
     let file = match open_manifest(&root.join(".gitmodules")) {

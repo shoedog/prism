@@ -9,13 +9,18 @@
 //! binds each candidate file to the bytes the review parsed and certifies the listing.
 //!
 //! Input contract: the working tree on disk under the captured review root, not git's tracked
-//! tree, and no git call; files Python accepts (a file Python 3.13 refuses while the grammar
+//! tree, and no git call; an entry's file type is the one at the time of the check; files Python accepts (a file Python 3.13 refuses while the grammar
 //! accepts it is out of model, #1079). `PRISM_REQUEST_READS=off` skips both stages and yields no
 //! facts. `PRISM_REQUEST_READS_TRACE=1` writes one `request-reads:` line and one
-//! `request-reads-fact` line per fact to stderr.
+//! `request-reads-fact` line per fact to stderr. Writes to stderr are best effort.
+//!
+//! A file's facts carry a digest of the bytes they were certified for and are handed out only
+//! for a source with that digest.
 use super::ReviewInputs;
 use crate::framework_entries::request_reads::{candidate_roots, facts, Inventory};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write;
 use std::time::{Duration, Instant};
 
 const OPT_OUT: &str = "PRISM_REQUEST_READS";
@@ -28,7 +33,8 @@ const SLOW: Duration = Duration::from_secs(2);
 pub struct RequestRead {
     /// The read's root identifier.
     pub root: (usize, usize),
-    /// `"path"` or `"query"`.
+    /// `"path"` when the registration's own template captures the name, else `"request"` (a
+    /// prefix added where the router is included can still capture it).
     pub channel: &'static str,
     /// The handler's name.
     pub handler: String,
@@ -47,15 +53,32 @@ struct Report {
     byte_mismatch: usize,
     not_inventoried: usize,
     formals_dropped: usize,
+    options_refused: usize,
     stage1_missing: usize,
     ms: u128,
+}
+
+/// The reads of one file and the digest of the source they were certified for.
+#[derive(Debug)]
+struct FileReads {
+    digest: [u8; 32],
+    reads: Vec<RequestRead>,
+}
+
+fn digest(source: &str) -> [u8; 32] {
+    Sha256::digest(source.as_bytes()).into()
+}
+
+/// One best-effort line on stderr: a stderr nobody reads loses the line and nothing else.
+fn stderr_line(line: std::fmt::Arguments<'_>) {
+    let _ = writeln!(std::io::stderr(), "{line}");
 }
 
 /// The facts of one review, by repository-relative path.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct RequestReadFacts {
-    reads: BTreeMap<String, Vec<RequestRead>>,
+    reads: BTreeMap<String, FileReads>,
     report: Report,
 }
 
@@ -69,6 +92,7 @@ static NONE: RequestReadFacts = RequestReadFacts {
         byte_mismatch: 0,
         not_inventoried: 0,
         formals_dropped: 0,
+        options_refused: 0,
         stage1_missing: 0,
         ms: 0,
     },
@@ -80,9 +104,13 @@ impl RequestReadFacts {
         &NONE
     }
 
-    /// The facts of `path`, in source order.
-    pub fn reads_in(&self, path: &str) -> &[RequestRead] {
-        self.reads.get(path).map_or(&[], Vec::as_slice)
+    /// The facts of `path`, in source order, if `source` is what they were certified for;
+    /// none for any other bytes.
+    pub fn reads_in(&self, path: &str, source: &str) -> &[RequestRead] {
+        match self.reads.get(path) {
+            Some(file) if file.digest == digest(source) => &file.reads,
+            _ => &[],
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -93,16 +121,17 @@ impl RequestReadFacts {
     pub fn trace_line(&self) -> String {
         let r = &self.report;
         format!(
-            "request-reads: outcome={} candidates={} files={} facts={} byte_mismatch={} not_inventoried={} formals_dropped={} stage1_missing={} ms={}",
+            "request-reads: outcome={} candidates={} files={} facts={} byte_mismatch={} not_inventoried={} formals_dropped={} options_refused={} stage1_missing={} ms={}",
             r.outcome, r.candidates, r.files, r.facts, r.byte_mismatch, r.not_inventoried,
-            r.formals_dropped, r.stage1_missing, r.ms
+            r.formals_dropped, r.options_refused, r.stage1_missing, r.ms
         )
     }
 }
 
 /// The request-read facts of `inputs`' review, computed on first use and kept.
 pub fn request_read_facts(inputs: &ReviewInputs) -> &RequestReadFacts {
-    inputs.request_reads.get_or_init(|| compute(inputs))
+    // On the large-stack pool like the other facade entries: the census and the listing recurse.
+    (inputs.request_reads).get_or_init(|| crate::build_pool::install(|| compute(inputs)))
 }
 
 /// Only the exact spelling `off` opts out.
@@ -124,24 +153,24 @@ fn compute(inputs: &ReviewInputs) -> RequestReadFacts {
     let started = Instant::now();
     let mut report = Report::default();
     let reads = run(inputs, &mut report);
-    report.facts = reads.values().map(Vec::len).sum();
+    report.facts = reads.values().map(|file| file.reads.len()).sum();
     report.ms = started.elapsed().as_millis();
     let found = RequestReadFacts { reads, report };
     if std::env::var(TRACE).is_ok_and(|value| value == "1") {
-        eprintln!("{}", found.trace_line());
-        for (path, reads) in &found.reads {
-            for read in reads {
-                eprintln!(
+        stderr_line(format_args!("{}", found.trace_line()));
+        for (path, file) in &found.reads {
+            for read in &file.reads {
+                stderr_line(format_args!(
                     "request-reads-fact\t{path}\t{}\t{}\t{}",
                     read.root.0, read.root.1, read.channel
-                );
+                ));
             }
         }
     }
     found
 }
 
-fn run(inputs: &ReviewInputs, report: &mut Report) -> BTreeMap<String, Vec<RequestRead>> {
+fn run(inputs: &ReviewInputs, report: &mut Report) -> BTreeMap<String, FileReads> {
     let none = BTreeMap::new();
     if opted_out(std::env::var(OPT_OUT).ok().as_deref()) {
         report.outcome = "off";
@@ -183,7 +212,7 @@ fn run(inputs: &ReviewInputs, report: &mut Report) -> BTreeMap<String, Vec<Reque
     let timer = Instant::now();
     let reads = load(inputs, &candidates, &diff, report);
     if let Some(line) = slow_line(timer.elapsed(), report.files, report.candidates) {
-        eprintln!("{line}");
+        stderr_line(format_args!("{line}"));
     }
     reads
 }
@@ -193,7 +222,7 @@ fn load(
     candidates: &BTreeMap<String, BTreeSet<(usize, usize)>>,
     diff: &BTreeMap<String, BTreeSet<usize>>,
     report: &mut Report,
-) -> BTreeMap<String, Vec<RequestRead>> {
+) -> BTreeMap<String, FileReads> {
     let none = BTreeMap::new();
     let Ok(capsule) = &inputs.context_capture else {
         report.outcome = "refused:capture";
@@ -226,11 +255,14 @@ fn load(
     report.byte_mismatch = found.counts.byte_mismatch;
     report.not_inventoried = found.counts.not_inventoried;
     report.formals_dropped = found.counts.formals_dropped;
+    report.options_refused = found.counts.options_refused;
     report.stage1_missing = found.counts.stage1_missing;
     found
         .reads
         .into_iter()
-        .map(|(path, reads)| {
+        .filter_map(|(path, reads)| {
+            // `facts` bound this file's parse to the loaded bytes, so it is there.
+            let digest = digest(&inputs.files.get(&path)?.source);
             let reads = (reads.into_iter())
                 .map(|read| RequestRead {
                     root: read.root,
@@ -240,7 +272,7 @@ fn load(
                     site_start: read.site_start,
                 })
                 .collect();
-            (path, reads)
+            Some((path, FileReads { digest, reads }))
         })
         .collect()
 }

@@ -518,7 +518,7 @@ pub fn slice(ctx: &CpgContext, diff: &DiffInput) -> Result<SliceResult> {
 
 /// `slice` with the certified request reads of the review: a spelling that is a fact on its line
 /// is reported as `user_input` with the proof of the registration (`request_reads.rs`).
-pub fn slice_with_reads(
+pub(crate) fn slice_with_reads(
     ctx: &CpgContext,
     diff: &DiffInput,
     facts: &RequestReadFacts,
@@ -545,13 +545,14 @@ pub fn slice_with_reads(
         };
 
         let source_lines: Vec<&str> = parsed.source.lines().collect();
+        // Only the reads certified for exactly these bytes.
+        let reads = facts.reads_in(&diff_info.file_path, &parsed.source);
 
         for &line in &diff_info.diff_lines {
             // Get all variables referenced on this line
             let identifiers = parsed.identifiers_on_line(line);
             let mut seen_vars: BTreeSet<String> = BTreeSet::new();
-            let line_facts =
-                request_reads::on_line(parsed, &identifiers, facts.reads_in(&diff_info.file_path));
+            let line_facts = request_reads::on_line(parsed, &identifiers, reads);
 
             for id_node in &identifiers {
                 let var_name = parsed.node_text(id_node).to_string();

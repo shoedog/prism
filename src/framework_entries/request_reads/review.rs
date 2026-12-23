@@ -11,7 +11,7 @@
 use super::field::Channel;
 use super::inventory::Inventory;
 use super::reads::{reads, reads_with};
-use super::registration::{assumed, certify_files, Registration};
+use super::registration::{assumed, certify_files, OptionRuling, Registration};
 use crate::ast::ParsedFile;
 use crate::framework_entries::routes::EntryError;
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,7 +21,9 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct FactRead {
     /// The read's root identifier (byte offsets in the file).
     pub root: (usize, usize),
-    /// `"path"` or `"query"`.
+    /// `"path"` when the registration's own template (router prefix and decorator or install
+    /// path) captures the name, else `"request"`: a prefix added where the router is included can
+    /// still capture it, so a query parameter is not proved.
     pub channel: &'static str,
     /// The handler's name.
     pub handler: String,
@@ -41,6 +43,8 @@ pub struct Counts {
     pub not_inventoried: usize,
     /// Reads of a candidate root whose cited row has an unclassified formal.
     pub formals_dropped: usize,
+    /// Reads of a candidate root whose cited row's options are not proved inert.
+    pub options_refused: usize,
     /// Reads on a diff line that stage one lacks.
     pub stage1_missing: usize,
 }
@@ -80,8 +84,9 @@ pub fn row_of(source: &str, byte: usize) -> usize {
 
 /// The facts of a review: the candidate files of `candidates` (stage-one roots on `diff` lines)
 /// bound to the bytes the review parsed (`review`), certified over the whole `inventory`, and the
-/// reads of those files whose root is a candidate and whose cited row classifies every formal,
-/// whatever its option ruling or `candidate` flag.
+/// reads of those files whose root is a candidate and whose cited row classifies every formal
+/// and has options the native ruling proves inert (a refused option can replace the function the
+/// framework calls), whatever its `candidate` flag.
 pub fn facts(
     inventory: &Inventory,
     review: &BTreeMap<String, ParsedFile>,
@@ -116,13 +121,20 @@ pub fn facts(
             }
             continue;
         }
-        if !classified(&registrations, &read) {
+        let rows: Vec<&Registration> = (registrations.iter())
+            .filter(|row| cites(&read, row))
+            .collect();
+        if !rows.iter().any(|row| row.formals_classified) {
             out.counts.formals_dropped += 1;
+            continue;
+        }
+        if !rows.iter().all(|row| row.option_ruling == OptionRuling::Ok) {
+            out.counts.options_refused += 1;
             continue;
         }
         let channel = match read.channel {
             Channel::Path => "path",
-            Channel::Query => "query",
+            Channel::Query => "request",
         };
         out.reads
             .entry(read.file.clone())
@@ -138,18 +150,15 @@ pub fn facts(
     Ok(out)
 }
 
-/// Whether the registration row a read cites classifies every formal of its handler.
-fn classified(registrations: &[Registration], read: &super::Read) -> bool {
-    registrations.iter().any(|row| {
-        row.formals_classified
-            && row.file == read.file
-            && row.callback == read.callback
-            && row.site == read.site
-            && (row.line, row.column, row.order)
-                == (
-                    read.registration.line,
-                    read.registration.column,
-                    read.registration.order,
-                )
-    })
+/// Whether `row` is the registration `read` cites.
+fn cites(read: &super::Read, row: &Registration) -> bool {
+    row.file == read.file
+        && row.callback == read.callback
+        && row.site == read.site
+        && (row.line, row.column, row.order)
+            == (
+                read.registration.line,
+                read.registration.column,
+                read.registration.order,
+            )
 }
