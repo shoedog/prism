@@ -1129,6 +1129,34 @@ mod tests {
         )));
     }
 
+    /// #1133: the accessor index is whole-program state too. The getter is declared in the
+    /// unchanged file and the edited file calls through it.
+    #[test]
+    fn incremental_from_previous_refuses_calls_of_python_accessors() {
+        let dir = tempfile::tempdir().unwrap();
+        let getter = "class R:\n    @property\n    def ex(self):\n        return self._ex\n";
+        let user = |n: u8| {
+            format!("from resp import R\n\n\ndef f(r: R, x):\n    r.ex(x)\n    return {n}\n")
+        };
+        write_files(dir.path(), &[("resp.py", getter), ("main.py", &user(1))]);
+        let v1 = full_session(dir.path());
+        write_files(dir.path(), &[("main.py", &user(2))]);
+        let incremental = incremental_session(&v1, dir.path(), &["main.py"]);
+        let full = full_session(dir.path());
+        let callers = |s| queries::callers(s, Some("ex"), None, None, 1).unwrap();
+        assert_eq!(callers(&full), callers(&incremental));
+        let kinds: Vec<_> = callers(&incremental)
+            .items
+            .iter()
+            .flat_map(|item| item.why.clone())
+            .filter_map(|why| match why {
+                Reason::Resolution { kind } => Some(kind),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(kinds, ["property_access"]);
+    }
+
     /// P9 plumbing: framework-entry state (Flask/FastAPI/Express route
     /// registrations) is whole-program derived exactly like the P5/P7 state
     /// above, so `build_incremental_with_scope_graph_inputs` must explicitly

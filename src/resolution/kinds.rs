@@ -39,9 +39,11 @@ pub enum ResolutionKind {
     /// gated inside the interface-consult miss path. NameOnly — the target is
     /// one of 1..=3 distinct registration targets recorded for the field.
     FuncValueField,
-    /// P7 S2: a Python `@property`/`@cached_property` LOAD access
-    /// (`self.attr` same-class/single-base narrowed, or an unknown/`cls`
-    /// receiver capped fanout) surfaced as a NameOnly nav edge. Never
+    /// P7 S2: a Python read of a property, surfaced as a NameOnly nav edge: a
+    /// LOAD of an `@property`/`@cached_property` (`self.attr` same-class/
+    /// single-base narrowed, or an unknown/`cls` receiver capped fanout), or
+    /// the called attribute of `x.prop(..)` at a receiver of known class, for
+    /// any getter spelling of `resolution::python::accessors`. Never
     /// produced by `resolve_call_site_full` — mirrors `CallbackRegistration`:
     /// property accesses are not `CallSite`s (a synthetic CallSite here could
     /// mint a wrong-kind/Exact edge through the ordinary call ladder); this
@@ -134,6 +136,9 @@ pub enum DropReason {
     ExternalReceiver,
     /// R3: qualifier is an import that narrows to no in-repo candidate.
     ImportExternal,
+    /// #1088: only a file outside the graph declares the function of the imported Go package
+    /// (one a review did not load).
+    ImportOutsideGraph,
     /// Name not defined in-repo at all (ordinary unresolved call).
     UnknownName,
     /// P5 S3: `(recovered_recv_type, call_name)` is a known Go func-typed
@@ -158,6 +163,8 @@ pub enum DropReason {
     LocalBindingUnproven,
     /// E2: the argument-follow target set of a parameter call exceeds the cap of eight.
     ArgFanout,
+    /// #1133: every candidate of a Python call is a property getter, setter or deleter.
+    PythonAccessor,
 }
 
 #[cfg(test)]

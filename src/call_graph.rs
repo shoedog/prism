@@ -19,6 +19,7 @@ mod anon_prep_tests;
 mod boundary;
 pub mod c;
 pub(crate) mod go;
+use go::import_sites::GoImportInputs;
 mod indirect;
 #[path = "call_graph/profile_initializers.rs"]
 mod init_profile;
@@ -353,6 +354,9 @@ pub struct ScopeGraphBuildInputs {
     /// `None` for every other builder: the Go import class then has a partial build.
     #[serde(skip)]
     pub go_inventory: Option<crate::repo_loader::GoInventory>,
+    /// The unloaded `.go` siblings a review build read for their inventory (#1088 PR 1c).
+    #[serde(skip)]
+    pub go_siblings: Option<crate::repo_loader::go_siblings::GoSiblings>,
     pub cfg: RustCrateConfig,
     pub complete: bool,
 }
@@ -367,6 +371,7 @@ impl ScopeGraphBuildInputs {
             js_paths_snapshot: Default::default(),
             skipped_go_testdata_files: 0,
             go_inventory: None,
+            go_siblings: None,
             cfg: RustCrateConfig::from_convention(files),
             complete: true,
         }
@@ -431,8 +436,7 @@ pub struct RegistrationRecord {
     pub field_key: Option<(crate::resolution::GoOwnerIdentity, String)>,
 }
 
-/// P7 S2: the source location of a recognized Python `@property`/
-/// `@cached_property` LOAD access (mirrors `RegistrationSite`, kept as a
+/// P7 S2: the source location of a recognized Python read of a property (mirrors `RegistrationSite`, kept as a
 /// separate type so the two features' wire shapes can evolve independently).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct PropertyAccessSite {
@@ -442,7 +446,9 @@ pub struct PropertyAccessSite {
     pub end_byte: usize,
 }
 
-/// P7 S2: one recognized Python `@property`/`@cached_property` LOAD access.
+/// P7 S2: one recognized Python read of a property: a LOAD of an `@property`/
+/// `@cached_property`, or the called attribute `x.prop` of `x.prop(..)`, which
+/// runs any getter spelling of `resolution::python::accessors`.
 ///
 /// Deliberately NOT a `CallSite` — mirrors the architecture note on
 /// `CallGraph::go_registrations`: minting a synthetic CallSite here would
@@ -455,9 +461,9 @@ pub struct PropertyAccessSite {
 /// consult path at all, unlike Go func-field snapshots/`FuncValueField`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct PropertyAccessRecord {
-    /// The function whose body contains the access.
+    /// The innermost function that runs the access.
     pub enclosing: FunctionId,
-    /// The `@property`/`@cached_property`-decorated getter.
+    /// The decorated getter.
     pub getter: FunctionId,
     pub site: PropertyAccessSite,
 }
@@ -618,16 +624,17 @@ pub struct CallGraph {
     pub indexed_files: BTreeSet<String>,
     /// P1 proven non-relative modules; empty for convention-only builds.
     #[serde(default)]
-    pub js_ts_path_modules: BTreeMap<(String, String), (String, String)>,
-    /// Alias-only export tables. Every hop uses P1 occupancy/Node10 proof;
-    /// the config path partitions callers by their owning project's options.
+    pub js_ts_path_modules:
+        BTreeMap<(String, String), crate::resolution::js_ts::path_modules::PathModule>,
+    /// Alias-only export tables by proof: every hop uses P1 occupancy/Node10 proof under the
+    /// owning project's options, or the strict step of a certified row.
     #[serde(default)]
     pub js_ts_path_exports: BTreeMap<
-        String,
-        BTreeMap<String, BTreeMap<String, crate::ast::js_ts::exports::ResolvedJsExport>>,
+        crate::resolution::js_ts::path_modules::PathVia,
+        crate::resolution::js_ts::path_modules::ExportTable,
     >,
     /// js-modules slice 0: the module route of every `(JS-family importer, specifier)`
-    /// import pair (`resolution::js_ts::routes`). Recorded only; no resolution reads it.
+    /// import pair (`resolution::js_ts::routes`); its alias rows feed `js_ts_path_modules`.
     #[serde(default)]
     pub js_module_routes: crate::resolution::js_ts::routes::JsModuleRoutes,
     /// P4: JS/TS raw (per-file, un-resolved) export facts — default exports,
@@ -784,6 +791,9 @@ pub struct CallGraph {
     /// attributed to a cached_property getter separately.
     #[serde(default)]
     pub cached_property_getters: BTreeSet<FunctionId>,
+    /// #1133: every class-owned Python accessor `def`; never the target of a call.
+    #[serde(default)]
+    pub(crate) python_accessors: crate::resolution::python::accessors::Accessors,
     /// P7 S2: recognized Python property/cached_property LOAD access sites.
     /// Whole-program derived (unknown-receiver fanout needs the complete S1
     /// index across every file); recomputed from scratch, never
@@ -1027,6 +1037,7 @@ impl CallGraph {
             go_bare_value_ref_ambiguous: 0,
             property_getters: BTreeMap::new(),
             cached_property_getters: BTreeSet::new(),
+            python_accessors: BTreeMap::new(),
             property_accesses: BTreeSet::new(),
             property_access_fanout_skips: 0,
             property_access_store_skips: 0,
@@ -1321,6 +1332,7 @@ impl CallGraph {
             go_bare_value_ref_ambiguous: 0,
             property_getters: BTreeMap::new(),
             cached_property_getters: BTreeSet::new(),
+            python_accessors: BTreeMap::new(),
             property_accesses: BTreeSet::new(),
             property_access_fanout_skips: 0,
             property_access_store_skips: 0,
@@ -1355,6 +1367,7 @@ impl CallGraph {
         files: &BTreeMap<String, ParsedFile>,
         receiver_config: &crate::resolution::ReceiverRecoveryConfig,
         scope_inputs: Option<&ScopeGraphBuildInputs>,
+        go_inputs: GoImportInputs<'_>,
     ) -> Self {
         let mut profile = crate::profile::Stages::new("call_graph", "call_graph.prelude");
         let classifier = receiver_config.classifier();
@@ -1770,6 +1783,7 @@ impl CallGraph {
             go_bare_value_ref_ambiguous: 0,
             property_getters: BTreeMap::new(),
             cached_property_getters: BTreeSet::new(),
+            python_accessors: BTreeMap::new(),
             property_accesses: BTreeSet::new(),
             property_access_fanout_skips: 0,
             property_access_store_skips: 0,
@@ -1808,7 +1822,7 @@ impl CallGraph {
         // (the plain one is built only after the dispatch construction has
         // been dropped).
         profile.next("call_graph.go_dispatch_embedding");
-        cg.apply_go_interface_dispatch_with_scope_inputs(files, scope_inputs);
+        cg.apply_go_interface_dispatch_in(files, scope_inputs, go_inputs);
         // P15a: extract the plain Go type data ONCE per build and share it
         // between embedding promotion and receiver rematerialization (both use
         // the import-path-free `from_parsed_files` extraction). A cheap
@@ -1931,80 +1945,6 @@ impl CallGraph {
     /// `apply_go_registrations`/`apply_go_interface_dispatch`: a barrel's
     /// resolution can depend on an unchanged file elsewhere, so it can't be
     /// incrementally patched per changed file.
-    pub(crate) fn apply_js_paths(&mut self, inputs: Option<&ScopeGraphBuildInputs>) {
-        self.js_ts_path_modules.clear();
-        self.js_ts_path_exports.clear();
-        let Some(inputs) = inputs else {
-            return;
-        };
-        let mut resolver =
-            crate::resolution::js_ts::paths::Resolver::new(&inputs.js_paths_snapshot);
-        for (file, bindings) in &self.import_bindings {
-            if !matches!(
-                crate::languages::Language::from_path(file),
-                Some(
-                    crate::languages::Language::JavaScript
-                        | crate::languages::Language::TypeScript
-                        | crate::languages::Language::Tsx
-                )
-            ) {
-                continue;
-            }
-            for b in bindings {
-                if b.eligible
-                    && b.kind == ImportBindingKind::MemberImport
-                    && self
-                        .js_ts_exports
-                        .get(file)
-                        .is_some_and(|exports| exports.esm_named_imports.contains(&b.local))
-                {
-                    if let Some(target) =
-                        resolver.resolve(file, &b.module_path, &self.indexed_files)
-                    {
-                        self.js_ts_path_modules.insert(
-                            (file.clone(), b.module_path.clone()),
-                            (
-                                target,
-                                resolver.project(file).expect("resolved caller project"),
-                            ),
-                        );
-                    }
-                }
-            }
-        }
-        for project in self
-            .js_ts_path_modules
-            .values()
-            .map(|(_, project)| project.clone())
-            .collect::<BTreeSet<_>>()
-        {
-            let resolve_module =
-                |from: &str, spec: &str| resolver.hop(&project, from, spec, &self.indexed_files);
-            let roots = self
-                .js_ts_path_modules
-                .values()
-                .filter_map(|(file, owner)| (*owner == project).then_some(file))
-                .collect::<BTreeSet<_>>();
-            let resolution = crate::ast::js_ts::exports::resolve_js_exports_for(
-                &self.js_ts_exports,
-                &resolve_module,
-                roots,
-            );
-            self.js_ts_path_exports.insert(project, resolution.resolved);
-        }
-    }
-
-    pub(crate) fn resolve_js_ts_member_module(&self, module: &str, caller: &str) -> Option<String> {
-        let relative = module.trim();
-        if is_js_ts_relative_specifier(relative) {
-            resolve_js_ts_relative_module(relative, caller, &self.indexed_files)
-        } else {
-            self.js_ts_path_modules
-                .get(&(caller.into(), module.into()))
-                .map(|(target, _)| target.clone())
-        }
-    }
-
     pub fn apply_js_export_resolution(&mut self) {
         self.clear_js_export_resolution();
         let indexed_files = &self.indexed_files;
@@ -3349,6 +3289,19 @@ impl CallGraph {
         files: &BTreeMap<String, ParsedFile>,
         scope_inputs: Option<&ScopeGraphBuildInputs>,
     ) {
+        let go_inputs = GoImportInputs {
+            all_files: None,
+            scope_inputs,
+        };
+        self.apply_go_interface_dispatch_in(files, scope_inputs, go_inputs);
+    }
+
+    fn apply_go_interface_dispatch_in(
+        &mut self,
+        files: &BTreeMap<String, ParsedFile>,
+        scope_inputs: Option<&ScopeGraphBuildInputs>,
+        go_inputs: GoImportInputs<'_>,
+    ) {
         self.clear_interface_dispatch();
         self.skipped_go_testdata_files = scope_inputs
             .map(|inputs| inputs.skipped_go_testdata_files)
@@ -3357,7 +3310,7 @@ impl CallGraph {
         // build_direct_subset graph leaves this false (review MINOR 6 signal).
         self.interface_dispatch_computed = true;
         self.go_import_facts =
-            go::import_sites::GoImportFacts::compute(files, scope_inputs, &self.calls);
+            go::import_sites::GoImportFacts::compute(files, go_inputs, &self.calls);
         if !files
             .values()
             .any(|p| p.language == crate::languages::Language::Go)
@@ -4114,6 +4067,7 @@ impl CallGraph {
     fn clear_python_property_accesses(&mut self) {
         self.property_getters.clear();
         self.cached_property_getters.clear();
+        self.python_accessors.clear();
         self.property_accesses.clear();
         self.property_access_fanout_skips = 0;
         self.property_access_store_skips = 0;
@@ -4136,6 +4090,7 @@ impl CallGraph {
         }
         self.apply_python_property_getters(files);
         self.apply_python_property_access_sites(files);
+        self.apply_python_called_accessors(files);
     }
 
     fn clear_framework_entries(&mut self) {
@@ -4795,6 +4750,7 @@ impl CallGraph {
             // merged graph.
             property_getters: BTreeMap::new(),
             cached_property_getters: BTreeSet::new(),
+            python_accessors: BTreeMap::new(),
             property_accesses: BTreeSet::new(),
             property_access_fanout_skips: 0,
             property_access_store_skips: 0,

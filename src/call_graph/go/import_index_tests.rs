@@ -120,9 +120,9 @@ fn u09_a_symlinked_go_mod_is_a_boundary_without_a_module_path() {
     for go_mod in ["nested/go.mod", "docs/go.mod"] {
         let loss = &index.losses[go_mod];
         assert_eq!(loss.reason, "symlink");
-        assert_eq!(loss.module_root, None, "{go_mod}");
+        assert_eq!(loss.reach, [GoReach::Everywhere], "{go_mod}");
     }
-    assert!(index.incomplete_for("example.test/elsewhere"));
+    assert!(index.incomplete_for("example.test/elsewhere", "app/a.go"));
     let facts = &index.dirs["nested/lib"];
     assert_eq!(
         facts.import_path, None,
@@ -315,7 +315,7 @@ fn a_directory_the_index_does_not_hold_has_no_visible_files() {
 }
 
 #[test]
-fn losses_are_kept_with_their_module_roots_only_over_the_loaded_file_map() {
+fn losses_are_kept_with_their_reach_only_over_the_loaded_file_map() {
     let temp = tempfile::tempdir().unwrap();
     write(
         temp.path(),
@@ -330,13 +330,14 @@ fn losses_are_kept_with_their_module_roots_only_over_the_loaded_file_map() {
     let repo = crate::repo_loader::load_repo(temp.path()).unwrap();
     let conventional = ScopeGraphBuildInputs::from_files_convention(&repo.files);
     // No loader record (any builder but the full loader): not full, no losses.
-    let partial = GoImportIndex::build(&repo.files, Some(&conventional));
-    assert!(partial.computed && !partial.full);
+    let partial = GoImportIndex::build(&repo.files, &repo.files, Some(&conventional));
+    assert!(partial.computed && partial.coverage == GoCoverage::Partial);
     assert!(partial.losses.is_empty());
-    assert!(!partial.incomplete_for("example.test/r/lib"));
+    assert!(!partial.incomplete_for("example.test/r/lib", "a.go"));
     let mut inputs = repo.scope_graph_inputs.clone().unwrap();
     let skipped: Vec<SkippedFile> = [
         "lib/zz.go",
+        "lib/zz_test.go",
         "n/x/odd",
         ".",
         "_ex/y/",
@@ -351,39 +352,68 @@ fn losses_are_kept_with_their_module_roots_only_over_the_loaded_file_map() {
         reason: SkipReason::Unreadable,
     })
     .collect();
-    inputs.go_inventory.as_mut().unwrap().add_skipped(&skipped);
-    let index = GoImportIndex::build(&repo.files, Some(&inputs));
-    assert!(index.full);
-    let roots: Vec<(&str, Option<&str>)> = index
+    inputs
+        .go_inventory
+        .as_mut()
+        .unwrap()
+        .add_skipped(&repo.root, &skipped);
+    let index = GoImportIndex::build(&repo.files, &repo.files, Some(&inputs));
+    assert_eq!(index.coverage, GoCoverage::Full);
+    let reach: Vec<(&str, &[GoReach])> = index
         .losses
         .iter()
-        .map(|(path, loss)| (path.as_str(), loss.module_root.as_deref()))
+        .map(|(path, loss)| (path.as_str(), loss.reach.as_slice()))
         .collect();
     // No plain import path reaches a place below a `_`, `.`, `testdata` or `vendor` segment of
-    // its module; the module rooted in `_ex` has plain import paths of its own.
+    // its module; the module rooted in `_ex` has plain import paths of its own. An entry that
+    // cannot be read may be a directory or, by its name, a Go file.
+    let tree = |path: &str| GoReach::Tree(path.into());
+    let package =
+        |dir: Option<&str>| GoReach::Package("example.test/r/lib".into(), dir.map(str::to_string));
     assert_eq!(
-        roots,
-        vec![
-            (".", Some("example.test/r")),
-            ("_ex/y/", Some("example.test/ex")),
-            ("lib/zz.go", Some("example.test/r")),
-            ("n/x/odd", Some("example.test/n")),
+        reach,
+        [
+            (".", &[tree("example.test/r")][..]),
+            ("_ex/y/", &[tree("example.test/ex/y")]),
+            (
+                "lib/zz.go",
+                &[tree("example.test/r/lib/zz.go"), package(None)]
+            ),
+            (
+                "lib/zz_test.go",
+                &[tree("example.test/r/lib/zz_test.go"), package(Some("lib"))]
+            ),
+            ("n/x/odd", &[tree("example.test/n/x/odd")]),
         ]
     );
-    // Module-root coverage is by whole path segments.
-    let n_only = &index.losses["n/x/odd"];
-    assert!(n_only.covers("example.test/n"));
-    assert!(n_only.covers("example.test/n/x"));
-    assert!(!n_only.covers("example.test/nx"));
-    assert!(!n_only.covers("example.test/r/lib"));
+    // Coverage is by whole path segments, and a test file's by its directory's test callers.
+    let covers = |loss: &str, path: &str, caller: &str| {
+        let reach = &index.losses[loss].reach;
+        reach.iter().any(|r| r.covers(path, caller))
+    };
+    assert!(covers("n/x/odd", "example.test/n/x/odd/y", "a.go"));
+    assert!(!covers("n/x/odd", "example.test/n/x/oddly", "a.go"));
+    assert!(!covers("n/x/odd", "example.test/n/x", "a.go"));
+    assert!(covers(
+        "lib/zz_test.go",
+        "example.test/r/lib",
+        "lib/a_test.go"
+    ));
+    assert!(!covers("lib/zz_test.go", "example.test/r/lib", "lib/a.go"));
+    assert!(!covers(
+        "lib/zz_test.go",
+        "example.test/r/lib",
+        "app/a_test.go"
+    ));
     // A file map other than the loaded one is a partial build.
     let mut fewer = repo.files.clone();
     fewer.remove("n/x/x.go");
-    assert!(!GoImportIndex::build(&fewer, Some(&inputs)).full);
+    let fewer = GoImportIndex::build(&fewer, &fewer, Some(&inputs));
+    assert_eq!(fewer.coverage, GoCoverage::Partial);
 }
 
 #[test]
-fn a_go_mod_without_a_module_path_is_counted_wherever_the_loader_saw_it() {
+fn a_go_mod_without_a_module_path_is_counted_where_an_import_can_reach_it() {
     let temp = tempfile::tempdir().unwrap();
     write(
         temp.path(),
@@ -392,11 +422,37 @@ fn a_go_mod_without_a_module_path_is_counted_wherever_the_loader_saw_it() {
             ("lib/lib.go", LIB),
             ("lib/testdata/bad/go.mod", "go 1.22\n"),
             ("lib/testdata/good/go.mod", "module example.test/g\n"),
+            ("odd/go.mod", "go 1.22\n"),
         ],
     );
     let index = graph(temp.path()).go_import_facts.index;
     assert_eq!(index.unread_go_mods, 1);
     // A `testdata` `go.mod` is no boundary, read or not.
-    assert_eq!(index.boundaries, 1);
-    assert_eq!(index.boundaries_without_module_path, 0);
+    assert_eq!(index.boundaries, 2);
+    assert_eq!(index.boundaries_without_module_path, 1);
+}
+
+#[test]
+fn a_loss_without_a_module_path_reaches_the_paths_that_end_in_its_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    write(
+        temp.path(),
+        &[("a/b/x.go", LIB), ("a/b/big.go", "\u{0}"), ("top.go", LIB)],
+    );
+    std::fs::write(temp.path().join("a/b/big.go"), b"package b\n\xff").unwrap();
+    std::fs::create_dir_all(temp.path().join("a/node_modules")).unwrap();
+    let index = graph(temp.path()).go_import_facts.index;
+    assert_eq!(
+        index.losses["a/b/big.go"].reach,
+        [GoReach::PackageTail("a/b".into(), None)]
+    );
+    assert_eq!(
+        index.losses["a/node_modules/"].reach,
+        [GoReach::TreeTail("a/node_modules".into())]
+    );
+    let hidden = |path: &str| index.incomplete_for(path, "top.go");
+    assert!(hidden("example.test/a/b") && hidden("a/b"));
+    assert!(!hidden("example.test/xa/b") && !hidden("example.test/a/b/c"));
+    assert!(hidden("example.test/a/node_modules/p"));
+    assert!(!hidden("example.test/a/node_modules_x"));
 }

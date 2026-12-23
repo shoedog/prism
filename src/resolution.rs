@@ -2041,14 +2041,23 @@ impl CallGraph {
             };
         }
 
-        let name = site.callee_name.as_str();
-        let caller = &site.caller;
         if let Some(outcome) = self.rust_authoritative_resolution(site) {
             return outcome;
         }
         if let Some(outcome) = self.js_ts_cjs_route(site) {
             return outcome;
         }
+        self.resolve_after_routes(site, memo)
+    }
+
+    /// The shared ladder, after the pre-resolved routes and the Go import-identity route
+    /// (`go/import_route.rs`).
+    pub(crate) fn resolve_call_site_ladder<'a>(
+        &'a self,
+        site: &CallSite,
+        memo: Option<&GoSatisfierMemo<'a>>,
+    ) -> ResolutionOutcome<'a> {
+        let (name, caller) = (site.callee_name.as_str(), &site.caller);
 
         // R1/R2/R7: Rust/C++ `::` path shapes where the raw name carries the path.
         if name.contains("::") {
@@ -3407,24 +3416,10 @@ impl CallGraph {
         {
             return Ok(Vec::new());
         }
-        let Some(candidate_file) =
-            self.resolve_js_ts_member_module(&binding.module_path, &caller.file)
+        let Some((candidate_file, exports)) =
+            self.js_ts_import_module(&binding.module_path, &caller.file)
         else {
             return Ok(Vec::new());
-        };
-        let exports = if binding.module_path.trim().starts_with('.') {
-            &self.js_ts_resolved_exports
-        } else {
-            let Some((_, project)) = self
-                .js_ts_path_modules
-                .get(&(caller.file.clone(), binding.module_path.clone()))
-            else {
-                return Ok(Vec::new());
-            };
-            let Some(exports) = self.js_ts_path_exports.get(project) else {
-                return Ok(Vec::new());
-            };
-            exports
         };
         let Some(resolved) = exports
             .get(&candidate_file)
