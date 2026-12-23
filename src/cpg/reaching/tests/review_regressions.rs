@@ -501,6 +501,26 @@ fn javascript_and_typescript_destructuring_uncertainty_use_flat_path_fallback() 
     }
 }
 
+/// #1118 review 1: the list of unclassified binders of a decorated owner is that of its own
+/// definition; from the wrapper the walk stops at the definition and the list is empty.
+#[test]
+fn python_decorated_owner_lists_its_unclassified_binders() {
+    let def = "def f(flag):\n    value = source()\n    with resource() as value:\n        if flag:\n            value = clean()\n        sink(value)\n    try:\n        may_throw()\n    except E as other:\n        consume(other)\n";
+    let lists = |decorator: &str| {
+        let parsed = parsed(&format!("{decorator}\n{def}"), Language::Python);
+        let facts = crate::cpg::binding_facts::BindingFacts::new(
+            &parsed,
+            &function(&parsed),
+            &collect_defs(&parsed),
+            std::iter::empty(),
+        );
+        ["value", "other"].map(|name| facts.unclassified_binding_lines(name))
+    };
+    let plain = lists("");
+    assert_eq!(plain, [vec![4, 5, 6, 7], vec![10]]);
+    assert_eq!(lists("@deco"), plain);
+}
+
 #[test]
 fn python_except_and_with_alias_uncertainty_use_flat_path_fallback() {
     let except_parsed = parsed(
