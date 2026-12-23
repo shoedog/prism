@@ -560,6 +560,13 @@ fn a_qualifier_no_declaration_binds_is_an_external_package() {
             "{name}, review: a file it did not load"
         );
     }
+    // A test caller has the names of its package's test files; another caller has not.
+    let app = "package app\n\nimport \"other.test/v9\"\n\nfunc A() {\n\tlib.F()\n}\n";
+    let vars = ("app/b_test.go", "package app\n\nvar lib = load()\n");
+    let temp = unbound(external, &[vars, ("app/a_test.go", app)]);
+    let got = edges(&load_graph(temp.path()), "app/a_test.go", "lib.F");
+    assert_eq!(got, main_today, "a test file's name, test caller");
+    assert!(full(temp.path()).is_empty(), "a test file's name");
     // It may be there: a file of the package nothing read, or a dot import.
     let nameonly = ["other/other.go:5 nameonly"];
     let temp = unbound(external, &[]);
