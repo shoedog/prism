@@ -31,14 +31,6 @@ fn an_overrides_key_outside_the_checked_subset_refuses() {
             format!("{PACKAGES}overrides: {{\n  {entry}\n  }}\n"),
         ),
         (
-            "the document indented",
-            format!("  packages:\n    - 'packages/*'\n    - 'apps/*'\n  overrides:\n    {entry}\n"),
-        ),
-        (
-            "a flow document",
-            format!("--- {{packages: ['packages/*', 'apps/*'], overrides: {{{entry}}}}}\n"),
-        ),
-        (
             "an explicit key",
             format!("{PACKAGES}? overrides\n: {entry}\n"),
         ),
@@ -102,6 +94,23 @@ fn an_overrides_key_outside_the_checked_subset_refuses() {
         let got = ui(&text);
         if got != "unknown:override_unread" {
             misses.push(format!("{what}: got {got}\n{text}"));
+        }
+    }
+    // The `packages` list of these two is not read either, so certificate N shows the reader.
+    for (what, text) in [
+        (
+            "the document indented",
+            "  overrides:\n    widget: 'link:./w'\n",
+        ),
+        ("a flow document", "--- {overrides: {widget: 'link:./w'}}\n"),
+        (
+            "a flow document on its own",
+            "{overrides: {widget: 'link:./w'}}\n",
+        ),
+    ] {
+        let got = at(&[APP, M, ("pnpm-workspace.yaml", text)], M.0, "widget");
+        if got != "unknown:override_unread" {
+            misses.push(format!("{what}: got {got}"));
         }
     }
     assert!(misses.is_empty(), "\n{}", misses.join("\n"));
@@ -206,11 +215,6 @@ fn an_npm_override_that_conflicts_with_a_root_dependency_refuses() {
         (
             "control: a nested override",
             r#""overrides":{"other":{"widget":"1.2.0"}}"#,
-            external,
-        ),
-        (
-            "control: overrides of its own dependencies",
-            r#""overrides":{"widget":{"other":"1.2.0"}}"#,
             external,
         ),
         (

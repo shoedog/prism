@@ -33,14 +33,16 @@ and yarn 2+ `nodeLinker: node-modules` without hoisting limits; or self-referenc
 with `exports`). Under Plug'n'Play the importer's own `package.json` must declare the name. An unknown or bun
 manager proves only `workspace:*`, `^`, `~` or a range in the importer's own `package.json`, and self-reference.
 Every other shape is `link_unproven`; an `overrides`/`resolutions` entry naming the package is
-`pkg_declared_elsewhere`, and an `overrides` of `pnpm-workspace.yaml` that is not a plain block map is
-`override_unread` (P and N). `reason` stays `entry_uncertified` until certificate E.
+`pkg_declared_elsewhere`, and a `pnpm-workspace.yaml` that could hold an `overrides` key outside a closed YAML
+subset (plain or simply quoted keys; a block of `key: scalar` lines or a one-line flow map) is `override_unread`
+(P and N). `reason` stays `entry_uncertified` until certificate E.
 `External { builtin | dependency }` is certificate N: the nearest `package.json` that declares the name does so
 only with registry versions (a closed list: semver range, dist-tag, `npm:`, `catalog:`, `patch:` of one);
 `@types/<name>` counts only when nothing declares the name. An override of it must be a registry version too. An
 npm `$name` override counts as the spec that the install root (npm's lock file or `packageManager`, and the
 workspace manifest if there is one) declares for `name` in any of its four dependency maps. No entry, entries
-that disagree, an entry that is itself a reference, another manager or another directory is `override_unread`.
+that disagree, an entry that is itself a reference, another manager or another directory is `override_unread`, and
+so is a top-level npm override that changes the spec of the root's own dependency (npm: `EOVERRIDE`).
 Competing claims come before P and N: a TypeScript config that can govern the importer (`tsconfig*.json` or
 `jsconfig*.json` above it, or one whose `include`/`files` reach it) and claims the specifier or cannot be read
 gives `alias_may_claim` (independent of the merged `paths` lane, whose `None` is not absence); `declare module`

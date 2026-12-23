@@ -8,8 +8,8 @@
 //! leaves its directory and matches the importer. Known limits: a config under another file
 //! name used only on a command line (`tsc -p configs/web.json`), an importer that joins a
 //! program only through another file's import, and an off-chain config that cannot be parsed.
-use super::super::paths_syntax::{dir, jsonc, norm, pattern_matches};
-use super::manifest::{extends_entries, Extends, RouteInventory};
+use super::super::paths_syntax::{dir, norm, pattern_matches};
+use super::manifest::{config_json, extends_entries, Extends, RouteInventory};
 use super::UnknownReason;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -45,10 +45,10 @@ struct Effective {
     base_url: Option<String>,
     /// Directory of the config that defines `paths`, and the keys with their targets.
     paths: Option<(String, Vec<(String, Vec<Target>)>)>,
-    /// `moduleSuffixes` other than `[""]`.
-    suffixes: bool,
-    /// `rootDirs` with a second root.
-    root_dirs: bool,
+    /// `moduleSuffixes`, when a config sets it: whether it is other than `[""]`.
+    suffixes: Option<bool>,
+    /// `rootDirs`, when a config sets it: whether it has a second root.
+    root_dirs: Option<bool>,
     /// `include` and `files`, as repository-relative patterns.
     include: Option<Vec<String>>,
     files: Option<Vec<String>>,
@@ -137,7 +137,7 @@ impl<'a> Configs<'a> {
         let Some(bytes) = bytes else {
             return unreadable;
         };
-        let Some(value) = jsonc(bytes) else {
+        let Some(value) = config_json(bytes) else {
             return unreadable;
         };
         let mut e = Effective::default();
@@ -174,8 +174,8 @@ impl<'a> Configs<'a> {
                 if parent.files.is_some() {
                     e.files.clone_from(&parent.files);
                 }
-                e.suffixes |= parent.suffixes;
-                e.root_dirs |= parent.root_dirs;
+                e.suffixes = parent.suffixes.or(e.suffixes);
+                e.root_dirs = parent.root_dirs.or(e.root_dirs);
             }
         } else if !extends_entries(self.inv, path, bytes).is_empty() {
             e.unreadable = true; // the chain is deeper than the bound (a cycle included)
@@ -200,10 +200,10 @@ impl<'a> Configs<'a> {
                 }
             }
             if let Some(v) = opts.get("moduleSuffixes") {
-                e.suffixes = v != &serde_json::json!([""]);
+                e.suffixes = Some(v != &serde_json::json!([""]));
             }
             if let Some(v) = opts.get("rootDirs") {
-                e.root_dirs = v.as_array().is_none_or(|roots| roots.len() > 1);
+                e.root_dirs = Some(v.as_array().is_none_or(|roots| roots.len() > 1));
             }
             if let Some(map) = opts.get("paths").and_then(|v| v.as_object()) {
                 let mut keys = Vec::new();
@@ -301,13 +301,15 @@ impl<'a> Configs<'a> {
     }
 
     /// Why a config that can govern `importer` may make a relative specifier name another
-    /// file: `moduleSuffixes` or `rootDirs`.
+    /// file: `moduleSuffixes`, `rootDirs`, or an option that could not be read.
     pub(super) fn other_file(&self, importer: &str) -> Option<UnknownReason> {
         let configs = self.governing(importer);
-        if configs.iter().any(|e| e.suffixes) {
+        if configs.iter().any(|e| e.suffixes == Some(true)) {
             Some(UnknownReason::ModuleSuffixes)
-        } else if configs.iter().any(|e| e.root_dirs) {
+        } else if configs.iter().any(|e| e.root_dirs == Some(true)) {
             Some(UnknownReason::RootDirs)
+        } else if configs.iter().any(|e| e.unreadable) {
+            Some(UnknownReason::AliasMayClaim)
         } else {
             None
         }
@@ -336,13 +338,13 @@ impl<'a> Configs<'a> {
                         }
                         Target::Outside => true,
                     });
-                    if key != "*" || resolves || e.suffixes {
+                    if key != "*" || resolves || e.suffixes == Some(true) {
                         return AliasMatch::Claimed;
                     }
                 }
             }
             if let Some(base) = &e.base_url {
-                if e.suffixes || norm(base, spec).is_some_and(|p| exists(&p)) {
+                if e.suffixes == Some(true) || norm(base, spec).is_some_and(|p| exists(&p)) {
                     return AliasMatch::Claimed;
                 }
             }

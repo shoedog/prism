@@ -393,6 +393,11 @@ pub(crate) fn package_json(bytes: Option<&[u8]>) -> Option<serde_json::Value> {
         .filter(serde_json::Value::is_object)
 }
 
+/// A TypeScript config: JSON with comments and trailing commas, after an optional BOM.
+pub(super) fn config_json(bytes: &[u8]) -> Option<serde_json::Value> {
+    super::super::paths_syntax::jsonc(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
+}
+
 /// One `extends` entry of a config.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Extends {
@@ -410,8 +415,8 @@ pub(crate) enum Extends {
 
 /// The `extends` entries of a config (a string, or an array whose later entries win).
 pub(crate) fn extends_entries(inv: &RouteInventory, config: &str, bytes: &[u8]) -> Vec<Extends> {
-    use super::super::paths_syntax::{dir, jsonc, norm};
-    let Some(value) = jsonc(bytes) else {
+    use super::super::paths_syntax::{dir, norm};
+    let Some(value) = config_json(bytes) else {
         return Vec::new();
     };
     let list: Vec<Option<String>> = match value.get("extends") {

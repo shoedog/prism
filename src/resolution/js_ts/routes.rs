@@ -62,6 +62,7 @@ mod external;
 mod identity;
 mod manager;
 pub(crate) mod manifest;
+mod pnpm_overrides;
 #[cfg(test)]
 mod round1_tests;
 #[cfg(test)]
@@ -161,8 +162,9 @@ pub enum UnknownReason {
     Undeclared,
     DependencyNotRegistry,
     /// An override this module does not read: a `$name` of the package that names no single
-    /// spec of the npm install root, or an `overrides` map of `pnpm-workspace.yaml` that is
-    /// not a plain block map.
+    /// spec of the npm install root, an npm override of the root's own dependency to another
+    /// spec (npm refuses the install), or a `pnpm-workspace.yaml` outside the subset of
+    /// `routes/pnpm_overrides.rs`.
     OverrideUnread,
     PackageImports,
     SpecifierOther,

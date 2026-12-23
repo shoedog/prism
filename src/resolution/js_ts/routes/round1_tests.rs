@@ -580,8 +580,12 @@ fn the_nearest_declaration_with_a_registry_range_proves_a_dependency() {
     }
     let over = r#"{"name":"app","dependencies":{"widget":"^1"},"overrides":{"widget":"file:./w"}}"#;
     row("override to a path", one(over, ""), no);
-    let over = r#"{"name":"app","dependencies":{"widget":"^1"},"overrides":{"widget":"1.0.1"}}"#;
-    row("control: override to a version", one(over, ""), yes);
+    let over = r#"{"name":"app","dependencies":{"widget":"^1"},"overrides":{"widget":"^1"}}"#;
+    row(
+        "control: override to the declared version",
+        one(over, ""),
+        yes,
+    );
     let browser = r#"{"name":"app","dependencies":{"widget":"^1"},"browser":{"widget":"./w.js"}}"#;
     row("browser map", one(browser, ""), "unknown:browser_map");
     assert!(misses.is_empty(), "\n{}", misses.join("\n"));
