@@ -394,6 +394,75 @@ path that is not indexed finds the same-stem `.ts` then `.tsx`, `.`/`..` find th
 `//`, `/./`, `/../` segments are normalized within the repo root. Import-forwarding uses it for
 `./`-spelled specifiers and refuses the bare `.`/`..` forms; the tsconfig `paths` lane keeps its own
 rules; a namespace import whose module only this fallback finds and whose proof fails stays NameOnly.
+JS/TS module routes (js-modules slice 0, #352, `src/resolution/js_ts/routes.rs` and `routes/`) compute, for
+every import binding prism records in a JS/TS/TSX file, one route for its specifier (a specifier with no
+binding, such as a side-effect or dynamic import, has no row and no verdict). The table is positive: it lists
+what is proven to resolve, and every other shape is `Unknown` with a reason, which is unproven, never external.
+`File { file, proof }` (slice 0 proves only the relative form) is rule F. `File` names the file that runs; a
+`.d.ts` describes it and never competes (TypeScript may stop at the declaration, which holds no callable).
+Exactly one candidate among the path with a source extension, its emitted-name substitution and the path plus an
+extension some profile adds (never `.cjs`/`.cts`; an added `.mjs`, `.mts` or `.jsx` beside a directory index is
+`route_ambiguous`). Files on disk that prism does not index compete: `x.json`/`x.node`/an extension-less `x`
+where Node reads them first, and platform variants (`x.native.ts`). A file beats the directory index only in the
+same file family and with no `package.json` in the directory; `.`, `..` and a trailing `/` read the directory
+only; a lone declaration file is `declaration_only`. `moduleSuffixes` or a second `rootDirs` entry in a config
+of the importer (`module_suffixes`, `root_dirs`), a `browser` map naming the file (`browser_map`) and a
+directory prism could not list (`inventory_incomplete`) refuse.
+`InRepoPackage { dir, reason }` is certificate P: a unique in-repo `package.json` of that name in a complete
+inventory, matched by the nearest workspace manifest (`workspaces` or `pnpm-workspace.yaml`) and linked by the
+nearest `package.json` that declares it, a member or the root, under the package manager read beside the
+manifest (`routes/manager.rs`): `workspace:*`, `^`, `~` or a range (not under npm or yarn 1;
+`workspace:<other>@..` is `link_alias`), and D's own path after `workspace:` under pnpm only; a path to D:
+`file:` under npm only (yarn copies the folder, pnpm hard-links its files), `link:` under yarn and pnpm,
+`portal:` under yarn 2+; `*` or D's own version bare or behind `^`/`~` under npm, yarn 1, yarn 2+ (unless
+`enableTransparentWorkspaces: false`) and pnpm only with `link-workspace-packages`; undeclared under npm, yarn 1
+and yarn 2+ `nodeLinker: node-modules` without hoisting limits; or self-reference (D's own manifest nearest,
+with `exports`). Under Plug'n'Play the importer's own `package.json` must declare the name. An unknown or bun
+manager proves only `workspace:*`, `^`, `~` or a range in the importer's own `package.json`, and self-reference.
+Every other shape is `link_unproven`; an `overrides`/`resolutions` entry naming the package is
+`pkg_declared_elsewhere`, and an `overrides` of `pnpm-workspace.yaml` that is not a plain block map is
+`override_unread` (P and N). `reason` stays `entry_uncertified` until certificate E.
+`External { builtin | dependency }` is certificate N: the nearest `package.json` that declares the name does so
+only with registry versions (a closed list: semver range, dist-tag, `npm:`, `catalog:`, `patch:` of one);
+`@types/<name>` counts only when nothing declares the name. An override of it must be a registry version too. An
+npm `$name` override counts as the spec that the install root (npm's lock file or `packageManager`, and the
+workspace manifest if there is one) declares for `name` in any of its four dependency maps. No entry, entries
+that disagree, an entry that is itself a reference, another manager or another directory is `override_unread`.
+Competing claims come before P and N: a TypeScript config that can govern the importer (`tsconfig*.json` or
+`jsconfig*.json` above it, or one whose `include`/`files` reach it) and claims the specifier or cannot be read
+gives `alias_may_claim` (independent of the merged `paths` lane, whose `None` is not absence); `declare module`
+gives `ambient_claim` (a `*` pattern refuses N only); TypeScript's Classic walk finding a file above the
+importer `classic_candidate`; a bundler, jest or babel config above the importer, under a file name listed in
+`routes/bundler.rs`, whose TEXT names the package in an alias table it reads `bundler_alias`, and one that
+cannot be parsed `bundler_config_unread` (never executed). The tables read are the value of a key or variable
+named `alias`, `moduleNameMapper`, `resolveAlias`, `extraNodeModules`, `fallback` or `_moduleAliases`, an
+assignment through one, and the first argument of a call named `alias`. N also refuses `builtin_collision`.
+Known limits, assumed and not refused: a base config outside the repository claims nothing (counted,
+`alias_external_parent`); a bundler alias whose name is computed (counted, `bundler_computed_alias`) or added by
+a plugin or an imported file, and one that maps a relative specifier; bundler alias forms not read, for which
+the package stays `External` or `InRepoPackage`: `Object.assign` onto a table, webpack-chain `.set` and
+`.merge`, `.push`/`.unshift` onto an array table, `addWebpackAlias`, `mix.alias`, `resolve.modules`, babel's
+`root`, a config not above the importer, and config names not listed (`webpack.common.js`, `webpack.dev.js`,
+`webpack.prod.js`, `webpack.mix.js`, `vue.config.*`, `quasar.config.*`, `.umirc.*`, `gatsby-node.js`,
+`.storybook/main.*`); TypeScript's substitutions `x.jsx` to `x.ts` and `x.css` to `x.d.css.ts`; the installed
+tree (a registry copy nested below the root link, home-directory or environment settings of a package manager);
+a config of another file name used only on a command line; an importer that joins a program only through another
+file's import; an off-chain config that does not parse; `.mts`/`.cts` files (not indexed, they only compete);
+other extensions (`.vue`, `.css`) and case-folded names; caches marked `CACHEDIR.TAG`. Resolver profiles
+covered: Node ESM and CommonJS, TypeScript `node10`, `node16`, `bundler` and Classic; profiles that name
+different files refuse, a profile that names nothing does not.
+No resolution decision reads the table: the call-graph build stores it after `apply_js_paths` as
+`CallGraph::js_module_routes` (lookup `CallGraph::js_module_route(importer, specifier)`; a live router is
+`JsModuleRouter::new(&snapshot, &indexed).with_ambient(..).js_module_route(importer, specifier)`; cleared by
+`remove_files` and `merge`), and `nav call-stats` counts it per import binding under `js_module_routes` (class,
+proof, external kind, refusal reason, link proof and manager, the census specifier class), a key present only
+when the graph holds a JS-family import binding. Every input (manifests, lock-file heads, `.yarnrc.yml`, the
+`.npmrc` settings read, bundler and extended configs, listing completeness) joins the snapshot topology as
+`js_paths_module_routes`, only for a repository with JS-family sources. A route also asks whether files of any
+other name exist, so a full cache hit is kept only when no file or directory name changed since the table was
+built, or when the table computed again over the current names is the same
+(`CallGraph::js_module_routes_current`); otherwise it is a miss. Consumers: track js-calls (the non-relative
+module step, `iq_external_specifier` drops only on `External`) and lane 9 argument following.
 Language-family admission (`src/languages/family.rs`, `ResolutionOutcome::retain_family` in
 `src/resolution/free.rs`; {C, C++}, {JS, TS, TSX}, every other language its own family) is
 removal-only: the rung, kind and confidence come from the unfiltered pool, then targets in another
@@ -684,7 +753,7 @@ findings. Its default, `nameonly`, retains all three confidence values, includin
 findings. The filter is supported only by finding-bearing `json`, `review`, `sarif`, and `targets`;
 the CLI rejects it for `text`, `paper`, `mermaid`, and `callers`.
 
-CPG cache (currently v214) persists DataFlow labels and per-file RD statistics across cold, full-hit, and
+CPG cache (currently v215) persists DataFlow labels and per-file RD statistics across cold, full-hit, and
 partial-hit builds. The B8 rule that capture reads in deferred or nested callables become
 `NameOnly(CfgIncomplete)` is **PROVISIONAL** pending callable-timing work.
 

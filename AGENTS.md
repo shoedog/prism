@@ -5,6 +5,78 @@ A rooted FastAPI path records installation at its source statement. `summary.inc
 Explicit entries require one evidenced FastAPI application and exclude Flask rows and mounts. A Flask import refusal reports a definition or allocation used by a candidate registration or mount; adapters keep attributable refusals with `note_candidate`. See [the routes wire contract](docs/features/query-layer/navigation/routes.md).
 `src/framework_entries/request_reads` (#845) is the request-reads reader and, since S3, the source of one review finding: its shared Python inventory, module binding census and certified FastAPI registrations (admitted by the listing predicate; the native per-site option ruling, `routes/python/fastapi/site_ruling.rs`, flags a row with the refusing keyword and never vetoes it, and the reader prints the flagged admitted rows by keyword) feed `examples/request_reads.rs`, and its `review.rs` seams feed `prism::api::request_read_facts`, which `provenance` reads. S3 (`api/review_request_reads.rs`, `algorithms/provenance_slice/request_reads.rs`): on a changed line of a Python file, `provenance` reports `user_input`/`concern` for a certified read, a whole-value read of an unmarked builtin-scalar path or query parameter of a module-level FastAPI handler with one registration site on a router allocated in its own file, admitted by the route listing. The description is `variable '{x}' has user_input origin: HIGH — requires validation/sanitization (FastAPI {channel} parameter of handler '{h}')`, where `{channel}` is `path` when the registration's own template (router prefix and decorator or install path) captures the name and `request` otherwise (a prefix added by `include_router` can still capture it, so a query parameter is never claimed); `related_lines` are the formal's and the registration's rows, and one-character names are reported for certified reads only. A registration whose options the native option ruling does not prove inert gives the review no fact, because a refused option (`generate_unique_id_function`, `route_class_override`, `callbacks`, an unknown keyword, `**kw`, ...) can replace the function the framework calls or what it is called with; the standalone reader keeps those rows. Out of model, as runtime mutation of module objects is for `Exact`: code that rewrites the handler, the route or a signature while it is evaluated or called, whether it sits in a site's own option values (a subscript in `response_model`) or in an id function given to `include_router`, a parent router or `FastAPI()`. The claim is conditional on the application being served as the listing reads it, FastAPI only, taint unchanged. A missing claim is "not proved", never "not request data": the finding stays what the patterns and the signature heuristic give. The finding is ungraded (`unlabeled`/`candidate`), so `--min-confidence exact` drops it, and target ids on fact lines change once; with `--resolution scoped --min-confidence exact` an `exact` `function_param` finding that a fact replaces (an install-call registration) is therefore no longer reported. Input contract: the working tree on disk under the review root, not git's tracked tree, with no git call; files Python accepts (a file Python 3.13 refuses while the grammar accepts it is out of model, #1079); submodules only by `.gitmodules` or a `.git` entry (a manifest that is a symlink at the time of the check withholds every fact); a selected load (this one and the `targets --inventory python-deps` one) skips a `.py` entry that is not a regular file at the time of the check, with `PRISM_REQUEST_READS=off` too; a tracked file missing from disk and a populated gitlink without either signal are not seen. Cost and opt-out: the facts load in two stages and once per review, only when a provenance run asks (concurrent first callers of `request_read_facts` may each compute, none waits for another, and the first value is kept). Stage one reads the diff's own parsed files and finds candidate reads on changed lines; only when one survives does stage two parse every `.py` file under the review root once, bind each candidate file to the bytes the review parsed, and compute the listing. A file's facts keep a digest of those bytes and are projected only onto a source with that digest. Every stderr write of this path is best effort. Measured cost on reviews that reach stage two, on a loaded host: median 10.3 s of added wall time (5.2 s user, 286 MB peak RSS) over three diffs, and about 87 s of added wall time (42 s user, 2.2 GB) on one single run over 3,696 Python files; a review whose diff holds no candidate adds at most 0.03 s. A stage-two load over 2 s prints one stderr line, `PRISM_REQUEST_READS=off` skips both stages and restores the previous output byte for byte, and `PRISM_REQUEST_READS_TRACE=1` prints a `request-reads:` line and one line per fact. Known limits, from the pilot script on the confirmation draw of 128 true reads: this slice's family marks 41 (24.86 percent weighted), 41 of 41 true; the full rule marks 91 (54.98 percent weighted; 95 percent lower bounds 39.9 within and 49.8 across repositories) and arrives with S4a-S8; its 37 misses are 21 parameter not claimed, 13 not a parameter or its field, 2 `Depends` results and 1 fallback `get`; outside handlers 0 true reads in 50 sampled of 43,687 (at most 5.82 percent, one-sided 95 percent). S2 adds `read` rows to the reader: reads of builtin-scalar path and query parameters (whole value, by byte span) in certified handlers, cited to the handler's registration when its path is exact and printed when the listing admits it; a handler has registration and read rows only when the widest syntactic reading of its registration sites holds exactly one site and every decorator `@` is at column 0 (so every row's `order` is 0), a captured bare `dict` or `list` formal refuses the site as the full script does, and a handler with a formal S2 cannot classify that could make the full script refuse it (a captured name that is not a proved builtin scalar, a default other than absent, `None` or a literal, an `Annotated` annotation) yields no read (interim, fail closed). A handler whose definition holds a type-parameter list (on a `def`, `class` or `type` alias) yields no read, and a handler whose function node ends after comment-only lines past its last token has no rows. Every registration row carries `formals_classified`: whether every formal of its site (`self` and `cls` included) is classified `Scalar` or `Inert` against that site's captures; it is a flag, not a veto, and a consumer reads only rows where it is true. Its `.py` inventory excludes declared and locally marked submodules and withholds all files on uncertain `.gitmodules` input. The census requires compatible source encoding and line endings (an `ascii` cookie over a byte above 0x7F, or a UTF-8 BOM beside a cookie other than `utf-8`, refuses the file) and refuses a file in which tree-sitter reads a leading starred element with the star inside the chain (an attribute, subscript or call of a `list_splat`, as in `*f.x, y = ..` or `[*q.a]`). A file Python refuses to parse while the grammar accepts it is out of model for the reader.
 
+## JS/TS module routes
+
+JS/TS module routes (js-modules slice 0, #352, `src/resolution/js_ts/routes.rs` and `routes/`) compute, for
+every import binding prism records in a JS/TS/TSX file, one route for its specifier (a specifier with no
+binding, such as a side-effect or dynamic import, has no row and no verdict). The table is positive: it lists
+what is proven to resolve, and every other shape is `Unknown` with a reason, which is unproven, never external.
+`File { file, proof }` (slice 0 proves only the relative form) is rule F. `File` names the file that runs; a
+`.d.ts` describes it and never competes (TypeScript may stop at the declaration, which holds no callable).
+Exactly one candidate among the path with a source extension, its emitted-name substitution and the path plus an
+extension some profile adds (never `.cjs`/`.cts`; an added `.mjs`, `.mts` or `.jsx` beside a directory index is
+`route_ambiguous`). Files on disk that prism does not index compete: `x.json`/`x.node`/an extension-less `x`
+where Node reads them first, and platform variants (`x.native.ts`). A file beats the directory index only in the
+same file family and with no `package.json` in the directory; `.`, `..` and a trailing `/` read the directory
+only; a lone declaration file is `declaration_only`. `moduleSuffixes` or a second `rootDirs` entry in a config
+of the importer (`module_suffixes`, `root_dirs`), a `browser` map naming the file (`browser_map`) and a
+directory prism could not list (`inventory_incomplete`) refuse.
+`InRepoPackage { dir, reason }` is certificate P: a unique in-repo `package.json` of that name in a complete
+inventory, matched by the nearest workspace manifest (`workspaces` or `pnpm-workspace.yaml`) and linked by the
+nearest `package.json` that declares it, a member or the root, under the package manager read beside the
+manifest (`routes/manager.rs`): `workspace:*`, `^`, `~` or a range (not under npm or yarn 1;
+`workspace:<other>@..` is `link_alias`), and D's own path after `workspace:` under pnpm only; a path to D:
+`file:` under npm only (yarn copies the folder, pnpm hard-links its files), `link:` under yarn and pnpm,
+`portal:` under yarn 2+; `*` or D's own version bare or behind `^`/`~` under npm, yarn 1, yarn 2+ (unless
+`enableTransparentWorkspaces: false`) and pnpm only with `link-workspace-packages`; undeclared under npm, yarn 1
+and yarn 2+ `nodeLinker: node-modules` without hoisting limits; or self-reference (D's own manifest nearest,
+with `exports`). Under Plug'n'Play the importer's own `package.json` must declare the name. An unknown or bun
+manager proves only `workspace:*`, `^`, `~` or a range in the importer's own `package.json`, and self-reference.
+Every other shape is `link_unproven`; an `overrides`/`resolutions` entry naming the package is
+`pkg_declared_elsewhere`, and an `overrides` of `pnpm-workspace.yaml` that is not a plain block map is
+`override_unread` (P and N). `reason` stays `entry_uncertified` until certificate E.
+`External { builtin | dependency }` is certificate N: the nearest `package.json` that declares the name does so
+only with registry versions (a closed list: semver range, dist-tag, `npm:`, `catalog:`, `patch:` of one);
+`@types/<name>` counts only when nothing declares the name. An override of it must be a registry version too. An
+npm `$name` override counts as the spec that the install root (npm's lock file or `packageManager`, and the
+workspace manifest if there is one) declares for `name` in any of its four dependency maps. No entry, entries
+that disagree, an entry that is itself a reference, another manager or another directory is `override_unread`.
+Competing claims come before P and N: a TypeScript config that can govern the importer (`tsconfig*.json` or
+`jsconfig*.json` above it, or one whose `include`/`files` reach it) and claims the specifier or cannot be read
+gives `alias_may_claim` (independent of the merged `paths` lane, whose `None` is not absence); `declare module`
+gives `ambient_claim` (a `*` pattern refuses N only); TypeScript's Classic walk finding a file above the
+importer `classic_candidate`; a bundler, jest or babel config above the importer, under a file name listed in
+`routes/bundler.rs`, whose TEXT names the package in an alias table it reads `bundler_alias`, and one that
+cannot be parsed `bundler_config_unread` (never executed). The tables read are the value of a key or variable
+named `alias`, `moduleNameMapper`, `resolveAlias`, `extraNodeModules`, `fallback` or `_moduleAliases`, an
+assignment through one, and the first argument of a call named `alias`. N also refuses `builtin_collision`.
+Known limits, assumed and not refused: a base config outside the repository claims nothing (counted,
+`alias_external_parent`); a bundler alias whose name is computed (counted, `bundler_computed_alias`) or added by
+a plugin or an imported file, and one that maps a relative specifier; bundler alias forms not read, for which
+the package stays `External` or `InRepoPackage`: `Object.assign` onto a table, webpack-chain `.set` and
+`.merge`, `.push`/`.unshift` onto an array table, `addWebpackAlias`, `mix.alias`, `resolve.modules`, babel's
+`root`, a config not above the importer, and config names not listed (`webpack.common.js`, `webpack.dev.js`,
+`webpack.prod.js`, `webpack.mix.js`, `vue.config.*`, `quasar.config.*`, `.umirc.*`, `gatsby-node.js`,
+`.storybook/main.*`); TypeScript's substitutions `x.jsx` to `x.ts` and `x.css` to `x.d.css.ts`; the installed
+tree (a registry copy nested below the root link, home-directory or environment settings of a package manager);
+a config of another file name used only on a command line; an importer that joins a program only through another
+file's import; an off-chain config that does not parse; `.mts`/`.cts` files (not indexed, they only compete);
+other extensions (`.vue`, `.css`) and case-folded names; caches marked `CACHEDIR.TAG`. Resolver profiles
+covered: Node ESM and CommonJS, TypeScript `node10`, `node16`, `bundler` and Classic; profiles that name
+different files refuse, a profile that names nothing does not.
+No resolution decision reads the table: the call-graph build stores it after `apply_js_paths` as
+`CallGraph::js_module_routes` (lookup `CallGraph::js_module_route(importer, specifier)`; a live router is
+`JsModuleRouter::new(&snapshot, &indexed).with_ambient(..).js_module_route(importer, specifier)`; cleared by
+`remove_files` and `merge`), and `nav call-stats` counts it per import binding under `js_module_routes` (class,
+proof, external kind, refusal reason, link proof and manager, the census specifier class), a key present only
+when the graph holds a JS-family import binding. Every input (manifests, lock-file heads, `.yarnrc.yml`, the
+`.npmrc` settings read, bundler and extended configs, listing completeness) joins the snapshot topology as
+`js_paths_module_routes`, only for a repository with JS-family sources. A route also asks whether files of any
+other name exist, so a full cache hit is kept only when no file or directory name changed since the table was
+built, or when the table computed again over the current names is the same
+(`CallGraph::js_module_routes_current`); otherwise it is a miss. Consumers: track js-calls (the non-relative
+module step, `iq_external_specifier` drops only on `External`) and lane 9 argument following.
+
 ## Taint walk
 
 Navigation and review with `--taint-return-flow` use a framed walk by default. It cuts a certified
