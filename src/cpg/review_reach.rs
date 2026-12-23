@@ -26,17 +26,9 @@ struct Bounds {
     avoid: Option<usize>,
     /// Leave these rows (a `finally` that is only passed through).
     within: Option<RangeInclusive<usize>>,
-    /// Go on from this line but to these: `avoid` is an `elif`, evaluated on the way from its
-    /// `if` to every other place.
-    only: Option<(usize, BTreeSet<usize>)>,
 }
 
 impl Bounds {
-    fn go(&self, from: usize, to: usize) -> bool {
-        let only = self.only.as_ref().filter(|(at, _)| *at == from);
-        only.is_none_or(|(_, places)| places.contains(&to))
-    }
-
     fn allow(&self, line: usize) -> bool {
         self.avoid != Some(line) && self.within.as_ref().is_none_or(|rows| rows.contains(&line))
     }
@@ -131,7 +123,6 @@ impl CodePropertyGraph {
             let bounds = Bounds {
                 avoid,
                 within: None,
-                only: avoid.and_then(|line| parsed.exit_steps().elif.get(&line).cloned()),
             };
             walk.run(Some(start).filter(|_| seed), vec![start], &bounds);
             if seed {
@@ -199,7 +190,7 @@ impl<'a> Walk<'a> {
             let mut next = self.cpg.cfg_successors(node);
             next.retain(|n| {
                 let to = self.cpg.node(*n).line();
-                !here || bounds.go(line, to) && !self.steps.not_taken.contains(&(line, to))
+                !here || !self.steps.not_taken.contains(&(line, to))
             });
             open.extend(next.into_iter().map(|n| (n, Some(line))));
             if here {
@@ -221,8 +212,7 @@ impl<'a> Walk<'a> {
         open: &mut Vec<(NodeIndex, Option<usize>)>,
         bounds: &Bounds,
     ) {
-        let may = |entry: &&Entry| entry.first.is_none_or(|first| bounds.go(from, first));
-        for entry in entries.iter().filter(may) {
+        for entry in entries {
             let rows = entry.rows.iter().filter(|row| bounds.allow(**row));
             self.out
                 .extend(rows.map(|row| (self.file.to_string(), *row)));

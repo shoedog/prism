@@ -17,15 +17,8 @@ impl<'t> Exits<'t> {
         let mut found: BTreeSet<(usize, Entry)> = BTreeSet::new();
         for &node in nodes {
             let after = self.after(node);
-            let mut before = BTreeSet::new();
             for arm in arms_of_if(node) {
-                let entry = self.arm_entry(arm, &after);
-                if let Some(elif) = arm.parent().filter(|p| p.kind() == "elif_clause") {
-                    let earlier = (line(node), before.clone());
-                    steps.elif.insert(line(elif), earlier);
-                }
-                before.extend(entry.first);
-                found.insert((line(node), entry));
+                found.insert((line(node), self.arm_entry(arm, &after)));
             }
             // An `else if` completes where the outer `if` does.
             let inner = |p: Node<'_>| matches!(p.kind(), "else_clause" | "if_statement");
@@ -33,6 +26,9 @@ impl<'t> Exits<'t> {
                 let ends = self.completions(node).into_iter();
                 found.extend(ends.map(|end| (end, after.clone())));
             }
+        }
+        if found.is_empty() {
+            return;
         }
         let graph = self.graph();
         for (from, to) in found {
@@ -48,7 +44,6 @@ impl<'t> Exits<'t> {
         &self,
         apart: impl Iterator<Item = Apart<'t>>,
     ) -> BTreeSet<(usize, usize)> {
-        let graph = self.graph();
         let mut found = BTreeSet::new();
         for Apart { part, next, last } in apart {
             // A row the part shares with its header or the next one tells nothing, nor does the
@@ -56,7 +51,7 @@ impl<'t> Exits<'t> {
             let from = line(part).max(part.parent().map_or(0, line) + 1);
             let to = line(next)..(last.end_position().row + 1).max(line(next) + 1);
             if from < to.start {
-                let joins = graph.range((from, 0)..(to.start, 0));
+                let joins = self.graph().range((from, 0)..(to.start, 0));
                 found.extend(joins.filter(|(_, at)| to.contains(at)));
             }
         }
@@ -112,14 +107,27 @@ impl<'t> Apart<'t> {
     }
 
     /// The body of a `try` and its handlers, and the handlers and the `else`. A raise of the body
-    /// has its own step.
+    /// has its own step. Handlers of an `except*` run one after the other.
     pub(super) fn of_try(node: Node<'t>) -> Vec<Self> {
         let parts = Try::of(node);
         let mut first: Vec<_> = parts.body.into_iter().collect();
         first.extend(&parts.handlers);
+        let mut apart = Self::all(&first);
+        if parts.is_group {
+            apart.truncate(parts.body.iter().count());
+            let otherwise = parts.otherwise.into_iter();
+            apart.extend(otherwise.flat_map(|last| {
+                let pairs = parts.handlers.iter().map(move |part| (*part, last));
+                pairs.map(|(part, last)| Self {
+                    part,
+                    next: last,
+                    last,
+                })
+            }));
+            return apart;
+        }
         let mut second = parts.handlers;
         second.extend(parts.otherwise);
-        let mut apart = Self::all(&first);
         apart.extend(Self::all(&second));
         apart
     }

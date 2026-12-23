@@ -333,10 +333,6 @@ def f():
     g()
 ";
     assert_eq!(ends(Language::Python, chain), ["2 -> 7", "2 -> 8"]);
-    let parsed = ParsedFile::parse("a", chain, Language::Python).unwrap();
-    let elif = &parsed.exit_steps().elif;
-    assert_eq!(elif[&4], (2, BTreeSet::from([3])));
-    assert_eq!(elif[&6], (2, BTreeSet::from([3, 5])));
 
     let wrapped = "\
 def f():
@@ -461,4 +457,50 @@ fn joins_between_arms_that_exclude_each_other_are_not_taken() {
     // An arm that falls through does run into the next one.
     let js = "function f() {\nswitch (a) {\ncase 1:\nb();\ncase 2:\nc();\n}\nd();\n}\n";
     assert!(not_taken(Js, js).is_empty());
+}
+
+/// Every handler of an `except*` that matches runs, also after one that raised.
+#[test]
+fn a_handler_of_a_group_leads_to_the_later_ones() {
+    let source = "\
+def f():
+    try:
+        a()
+    except* E:
+        b()
+    except* F:
+        raise
+    except* G:
+        c()
+";
+    let all = steps(Language::Python, source);
+    for step in ["5 -> 7", "5 => 7", "5 -> 9", "5 => 9", "7 => 9"] {
+        assert!(all.contains(&step.to_string()), "{step}: {all:?}");
+    }
+    assert!(!all.contains(&"7 -> 9".to_string()), "{all:?}");
+    assert_eq!(not_taken(Language::Python, source), ["3 -/ 5"]);
+    let plain = source.replace("except*", "except");
+    assert_eq!(not_taken(Language::Python, &plain), ["3 -/ 5", "5 -/ 7"]);
+}
+
+#[test]
+fn an_else_if_of_java_completes_where_its_arms_do() {
+    let source = "\
+class A { void f() {
+  if (z) {
+    if (a) {
+      return;
+    } else if (b) {
+      return;
+    } else {
+      c();
+    }
+  } else {
+    return;
+  }
+  g();
+} }
+";
+    let all = ends(Language::Java, source);
+    assert!(all.contains(&"8 -> 13".to_string()), "{all:?}");
 }

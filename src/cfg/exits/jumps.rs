@@ -74,11 +74,15 @@ impl<'t> Exits<'t> {
             if !target.ends.is_empty() {
                 self.step(steps, target.ends, &self.after(target.node));
             }
-            let decision = Entry {
-                first: Some(self.decision_line(target.node)),
-                ..Entry::default()
+            let round = if self.runs_once(target.node) {
+                self.after(target.node)
+            } else {
+                Entry {
+                    first: Some(self.decision_line(target.node)),
+                    ..Entry::default()
+                }
             };
-            self.step(steps, target.rounds, &decision);
+            self.step(steps, target.rounds, &round);
         }
     }
 
@@ -140,14 +144,12 @@ impl<'t> Exits<'t> {
     /// An arm taken whatever the value is.
     fn is_default(&self, arm: Node<'_>) -> bool {
         if arm.kind() == "case_clause" {
-            // A name as the whole pattern, `_` among them.
-            let text = self.parsed.node_text(&arm);
-            let pattern = text.strip_prefix("case").unwrap_or(text).trim_start();
-            let end = pattern.find(|c: char| !c.is_alphanumeric() && c != '_');
-            let (name, rest) = pattern.split_at(end.unwrap_or(pattern.len()));
-            return name.starts_with(|c: char| c.is_alphabetic() || c == '_')
-                && !matches!(name, "True" | "False" | "None")
-                && rest.trim_start().starts_with(':');
+            let mut cursor = arm.walk();
+            let mut patterns = arm.children(&mut cursor);
+            // `case x,:` takes a sequence only.
+            return arm.child_by_field_name("guard").is_none()
+                && !patterns.any(|part| part.kind() == ",")
+                && arm.named_child(0).is_some_and(|p| self.takes_all(p));
         }
         let mut cursor = arm.walk();
         let mut labels = arm.named_children(&mut cursor);
@@ -156,6 +158,22 @@ impl<'t> Exits<'t> {
             || labels.any(|label| {
                 label.kind() == "switch_label" && self.parsed.node_text(&label).ends_with("default")
             })
+    }
+
+    /// A pattern of Python that every value matches: a name or `_`, also in parentheses, under
+    /// another name, or as the last alternative.
+    fn takes_all(&self, pattern: Node<'_>) -> bool {
+        let count = pattern.child_count();
+        let inner = match pattern.kind() {
+            "_" => return true,
+            "dotted_name" => return pattern.named_child_count() == 1,
+            "case_pattern" | "as_pattern" => pattern.child(0),
+            "union_pattern" => pattern.child(count - 1),
+            // With a comma it takes a sequence only.
+            "tuple_pattern" if count == 3 => pattern.child(1),
+            _ => None,
+        };
+        inner.is_some_and(|inner| self.takes_all(inner))
     }
 
     /// The lines of the `break` statements that end `target`.
@@ -186,7 +204,7 @@ impl<'t> Exits<'t> {
                     return None;
                 }
             }
-            node = parent;
+            let child = std::mem::replace(&mut node, parent);
             let found = match label {
                 Some(label) => {
                     node.kind() == "labeled_statement"
@@ -194,13 +212,18 @@ impl<'t> Exits<'t> {
                             self.parsed.node_text(&own) == self.parsed.node_text(&label)
                         })
                 }
-                // A `match` is no target.
-                None => node.kind() != "match_statement" && wanted(node.kind()),
+                // A `match` is no target, nor is a loop for the jumps in its own `else`.
+                None => {
+                    let of_else = child.kind() == "else_clause" && looping(node.kind());
+                    node.kind() != "match_statement" && !of_else && wanted(node.kind())
+                }
             };
             if found && jump.kind() == "continue_statement" && label.is_some() {
-                let mut cursor = node.walk();
-                let mut inner = node.named_children(&mut cursor);
-                return inner.find(|inner| looping(inner.kind()));
+                // Labels can be stacked: `outer: inner: for`.
+                while node.kind() == "labeled_statement" {
+                    node = node.named_child(node.named_child_count() - 1)?;
+                }
+                return looping(node.kind()).then_some(node);
             }
             if found {
                 return Some(node);

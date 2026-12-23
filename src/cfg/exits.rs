@@ -53,9 +53,6 @@ pub(crate) struct ExitSteps {
     /// By the first line of a `switch` whose header is no statement of the graph (Java): the steps
     /// of the header, taken when control comes to that line from outside the rows, its arm.
     pub(crate) header: BTreeMap<usize, Vec<(RangeInclusive<usize>, Entry)>>,
-    /// By the line of an `elif`: the line of its `if`, whose steps it takes part in, and where the
-    /// arms in front of it start.
-    pub(crate) elif: BTreeMap<usize, (usize, BTreeSet<usize>)>,
     /// Joins of the graph from one arm to a later one, which no run takes.
     pub(crate) not_taken: BTreeSet<(usize, usize)>,
     /// By the line of a check and the first line of its rejecting arm: the lines that control
@@ -177,6 +174,8 @@ struct Try<'t> {
     handlers: Vec<Node<'t>>,
     otherwise: Option<Node<'t>>,
     finalizer: Option<Node<'t>>,
+    /// Its handlers are `except*`: each one that matches runs, also when one before it raised.
+    is_group: bool,
 }
 
 impl<'t> Try<'t> {
@@ -187,6 +186,7 @@ impl<'t> Try<'t> {
         };
         let mut cursor = node.walk();
         for clause in node.named_children(&mut cursor) {
+            parts.is_group |= clause.kind() == "except_group_clause";
             match clause.kind() {
                 "except_clause" | "except_group_clause" | "catch_clause" => {
                     parts.handlers.extend(block_of(clause))
@@ -256,6 +256,9 @@ impl<'t> Exits<'t> {
             Some(otherwise) => self.entry(otherwise, end),
             None => end.clone(),
         };
+        if parts.is_group {
+            self.handlers_of_group(&parts.handlers, end, steps);
+        }
         let mut step = |from: Vec<usize>, to: &Entry| self.step(steps, from, to);
         let of_body = self.block_completions(body, &[line(node)]);
         step(of_body, &body_end);
@@ -289,6 +292,21 @@ impl<'t> Exits<'t> {
             }
             for from in passing {
                 steps.leave.entry(from).or_default().push(passage);
+            }
+        }
+    }
+
+    /// From each handler of an `except*` to every later one, completed or raised.
+    fn handlers_of_group(&self, handlers: &[Node<'t>], end: &Entry, steps: &mut ExitSteps) {
+        for (index, handler) in handlers.iter().enumerate() {
+            let mut raising = BTreeSet::new();
+            self.raising(*handler, &mut raising);
+            for later in &handlers[index + 1..] {
+                let entry = self.entry(*later, end);
+                self.step(steps, self.block_completions(*handler, &[]), &entry);
+                for from in &raising {
+                    steps.raise.entry(*from).or_default().push(entry.clone());
+                }
             }
         }
     }
@@ -445,7 +463,9 @@ impl<'t> Exits<'t> {
                 let mut cursor = node.walk();
                 for arm in node.children_by_field_name("alternative", &mut cursor) {
                     otherwise |= arm.kind() != "elif_clause";
+                    // The `else if` of Java is an `if` itself, with arms of its own.
                     let block = arm.child_by_field_name("consequence");
+                    let block = block.filter(|_| arm.kind() == "elif_clause");
                     ends.extend(self.arm_completions(block.unwrap_or(arm), &own));
                 }
                 if !otherwise {
@@ -531,6 +551,17 @@ impl<'t> Exits<'t> {
         let text = self.parsed.node_text(&condition);
         let text = text.trim_matches(|c: char| c == '(' || c == ')' || c.is_whitespace());
         matches!(text, "true" | "True" | "1" | "" | ";")
+    }
+
+    /// `do { .. } while (false)`.
+    fn runs_once(&self, looping: Node<'_>) -> bool {
+        let condition = looping.child_by_field_name("condition");
+        looping.kind() == "do_statement"
+            && condition.is_some_and(|c| {
+                let text = self.parsed.node_text(&c);
+                let text = text.trim_matches(|c: char| "()".contains(c) || c.is_whitespace());
+                matches!(text, "false" | "0")
+            })
     }
 
     fn is_assert_false(&self, node: Node<'_>) -> bool {

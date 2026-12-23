@@ -248,18 +248,12 @@ pub(super) fn structured_sink_line_cleansed_for_path(
 }
 
 pub(super) fn collect_if_statements<'a>(node: Node<'a>, out: &mut Vec<Node<'a>>) {
-    collect_checks(node, false, out);
-}
-
-/// The `if` statements and, when `elif` says so, the `elif` clauses. The stored graph has no
-/// statement for those, so only the walk with the steps can ask about them (#1151).
-pub(super) fn collect_checks<'a>(node: Node<'a>, elif: bool, out: &mut Vec<Node<'a>>) {
-    if node.kind() == "if_statement" || elif && node.kind() == "elif_clause" {
+    if node.kind() == "if_statement" {
         out.push(node);
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        collect_checks(child, elif, out);
+        collect_if_statements(child, out);
     }
 }
 
