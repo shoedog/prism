@@ -152,7 +152,7 @@ class A {
     return 0;
     }
 }
-=== KEEP C02 finally leaves (after is dead)
+=== KEEP C02 finally leaves (after is dead) [parse only: javac rejects unreachable code]
 class A {
     static int run(String a) throws Exception {
     String cmd = null;
@@ -168,7 +168,7 @@ class A {
     return 0;
     }
 }
-=== KEEP C04 finally only, body returns (after is dead)
+=== KEEP C04 finally only, body returns (after is dead) [parse only: javac rejects unreachable code]
 class A {
     static int run(String a) throws Exception {
     String cmd = null;
@@ -278,7 +278,7 @@ class A {
     return 0;
     }
 }
-=== KEEP D06 nested, all leaves pass two finally
+=== KEEP D06 nested, all leaves pass two finally [parse only: javac rejects unreachable code]
 class A {
     static int run(String a) throws Exception {
     String cmd = null;
@@ -299,7 +299,7 @@ class A {
     return 0;
     }
 }
-=== RED D07 body returns, finally raises to the outer handler
+=== RED D07 body returns, finally raises to the outer handler [parse only: javac rejects unreachable code]
 class A {
     static int run(String a) throws Exception {
     String cmd = null;
@@ -319,7 +319,7 @@ class A {
     return 0;
     }
 }
-=== KEEP D08 body throws, try in finally (after is dead)
+=== KEEP D08 body throws, try in finally (after is dead) [parse only: javac rejects unreachable code]
 class A {
     static int run(String a) throws Exception {
     String cmd = null;
@@ -515,7 +515,7 @@ class A {
     return 0;
     }
 }
-=== KEEP E10 retry: return in body, forever (after is dead)
+=== KEEP E10 retry: return in body, forever (after is dead) [parse only: javac rejects unreachable code]
 class A {
     static int run(String a) throws Exception {
     String cmd = null;
@@ -587,7 +587,7 @@ class A {
     return 0;
     }
 }
-=== KEEP F01 body returns (after is dead)
+=== KEEP F01 body returns (after is dead) [parse only: javac rejects unreachable code]
 class A {
     static int run(String a) throws Exception {
     String cmd = null;
@@ -602,7 +602,7 @@ class A {
     return 0;
     }
 }
-=== KEEP F02 body throws, handler leaves (after is dead)
+=== KEEP F02 body throws, handler leaves (after is dead) [parse only: javac rejects unreachable code]
 class A {
     static int run(String a) throws Exception {
     String cmd = null;
@@ -668,7 +668,7 @@ class A {
     return 0;
     }
 }
-=== KEEP F06 body: if, both arms leave (dead)
+=== KEEP F06 body: if, both arms leave (dead) [parse only: javac rejects unreachable code]
 class A {
     static int run(String a) throws Exception {
     String cmd = null;
@@ -704,7 +704,7 @@ class A {
     return 0;
     }
 }
-=== KEEP F08 body: endless loop (dead)
+=== KEEP F08 body: endless loop (dead) [parse only: javac rejects unreachable code]
 class A {
     static int run(String a) throws Exception {
     String cmd = null;
@@ -753,7 +753,7 @@ class A {
     return 0;
     }
 }
-=== KEEP F11 body: nested try, all leave (dead)
+=== KEEP F11 body: nested try, all leave (dead) [parse only: javac rejects unreachable code]
 class A {
     static int run(String a) throws Exception {
     String cmd = null;
@@ -772,7 +772,7 @@ class A {
     return 0;
     }
 }
-=== KEEP F12 body: switch, all arms leave (dead)
+=== KEEP F12 body: switch, all arms leave (dead) [parse only: javac rejects unreachable code]
 class A {
     static int run(String a) throws Exception {
     String cmd = null;
@@ -929,7 +929,7 @@ class A {
     return 0;
     }
 }
-=== RED G09 seed before return in body
+=== RED G09 seed before return in body [parse only: javac rejects unreachable code]
 class A {
     static int run(String a) throws Exception {
     String cmd = null;
@@ -1294,5 +1294,19 @@ class A {
       }
     }
     return 0;
+  }
+}
+=== KEEP X01 the body ends in System.exit
+class A {
+  int run(String a) throws Exception {
+    String cmd = null;
+    try {
+      cmd = a; // @seed
+      System.exit(0);
+    } catch (RuntimeException e) {
+      return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @silent
+    return 2;
   }
 }

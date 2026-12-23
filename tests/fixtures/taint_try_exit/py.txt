@@ -1355,3 +1355,423 @@ def run(a):
     except ValueError:
       return 1
     requests.get(target) # @silent
+=== KEEP V01 with header after a check in one arm
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, b):
+    url = a # @seed
+    parsed = urlparse(url)
+    if b:
+        if parsed.hostname not in ALLOWED:
+            return 1
+        log()
+    with requests.get(url) as r: # @found
+        return r
+def other():
+    try:
+        risk()
+    except ValueError:
+        return 1
+    return 2
+=== KEEP V02 async with header
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+async def run(a, b):
+    url = a # @seed
+    parsed = urlparse(url)
+    if b:
+        if parsed.hostname not in ALLOWED:
+            return 1
+        log()
+    async with requests.get(url) as r: # @found
+        return r
+def other():
+    try:
+        risk()
+    except ValueError:
+        return 1
+    return 2
+=== KEEP V03 with header of two items
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, b):
+    url = a # @seed
+    parsed = urlparse(url)
+    if b:
+        if parsed.hostname not in ALLOWED:
+            return 1
+        log()
+    with ctx() as c, requests.get(url) as r: # @found
+        return r
+def other():
+    try:
+        risk()
+    except ValueError:
+        return 1
+    return 2
+=== KEEP V04 with header over several rows
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, b):
+    url = a # @seed
+    parsed = urlparse(url)
+    if b:
+        if parsed.hostname not in ALLOWED:
+            return 1
+        log()
+    with (
+        ctx() as c,
+        requests.get(url) as r, # @found
+    ):
+        return r
+def other():
+    try:
+        risk()
+    except ValueError:
+        return 1
+    return 2
+=== KEEP V05 with header in a loop
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, b):
+    url = a # @seed
+    parsed = urlparse(url)
+    for i in b:
+        if i:
+            if parsed.hostname not in ALLOWED:
+                return 1
+            log()
+        with requests.get(url) as r: # @found
+            log()
+def other():
+    try:
+        risk()
+    except ValueError:
+        return 1
+    return 2
+=== KEEP V06 check in the else arm, with header
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, b):
+    url = a # @seed
+    parsed = urlparse(url)
+    if b:
+        log()
+    else:
+        if parsed.hostname not in ALLOWED:
+            return 1
+        log()
+    with requests.get(url) as r: # @found
+        return r
+def other():
+    try:
+        risk()
+    except ValueError:
+        return 1
+    return 2
+=== KEEP V07 check on every path, with header (main reports it too)
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, b):
+    url = a # @seed
+    parsed = urlparse(url)
+    if parsed.hostname not in ALLOWED:
+        return 1
+    with requests.get(url) as r: # @found-dead
+        return r
+def other():
+    try:
+        risk()
+    except ValueError:
+        return 1
+    return 2
+=== KEEP V08 sink on the row of its if
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, b):
+    url = a # @seed
+    parsed = urlparse(url)
+    if b:
+        if parsed.hostname not in ALLOWED:
+            return 1
+        log()
+    if b: requests.get(url) # @missed
+def other():
+    try:
+        risk()
+    except ValueError:
+        return 1
+    return 2
+=== KEEP V09 sink on the row of its else
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, b):
+    url = a # @seed
+    parsed = urlparse(url)
+    if parsed.hostname in ALLOWED:
+        try:
+            risk()
+        except ValueError:
+            return 1
+        log()
+    else: requests.get(url) # @found
+=== KEEP V10 sink on a later row of its statement
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, b):
+    url = a # @seed
+    parsed = urlparse(url)
+    if b:
+        if parsed.hostname not in ALLOWED:
+            return 1
+        log()
+    log(
+        requests.get(url)) # @found
+def other():
+    try:
+        risk()
+    except ValueError:
+        return 1
+    return 2
+=== KEEP V11 with header after a try, check in one arm
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, b):
+    url = a # @seed
+    parsed = urlparse(url)
+    if b:
+        if parsed.hostname not in ALLOWED:
+            return 1
+    try:
+        risk()
+    except ValueError:
+        return 1
+    with requests.get(url) as r: # @found
+        return r
+=== KEEP V12 with header after a try, checked (no statement of its own)
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, b):
+    url = a # @seed
+    parsed = urlparse(url)
+    if parsed.hostname not in ALLOWED:
+        return 1
+    try:
+        risk()
+    except ValueError:
+        return 1
+    with requests.get(url) as r: # @found-dead
+        return r
+=== RED V13 later row after a try, checked
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, b):
+    url = a # @seed
+    parsed = urlparse(url)
+    if parsed.hostname not in ALLOWED:
+        return 1
+    try:
+        risk()
+    except ValueError:
+        return 1
+    log(
+        requests.get(url)) # @found-dead
+=== KEEP V14 plain row after a try, checked
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, b):
+    url = a # @seed
+    parsed = urlparse(url)
+    if parsed.hostname not in ALLOWED:
+        return 1
+    try:
+        risk()
+    except ValueError:
+        return 1
+    x = requests.get(url) # @silent
+=== KEEP D10 a return is under way, no raise
+import os
+def run(a):
+    try:
+        try:
+            return 1
+        finally:
+            cmd = a # @seed
+        return 1
+    except ValueError:
+        os.system(cmd) # @silent
+=== KEEP D11 the handler takes every raise and leaves
+import os
+def run(a):
+    try:
+        try:
+            risk()
+        except BaseException:
+            return 1
+        finally:
+            cmd = a # @seed
+        return 1
+    except ValueError:
+        os.system(cmd) # @silent
+=== KEEP D12 an inner finally replaces the raise by a return
+import os
+def run(a):
+    try:
+        try:
+            try:
+                risk()
+            finally:
+                return 1
+        finally:
+            cmd = a # @seed
+        return 1
+    except ValueError:
+        os.system(cmd) # @silent
+=== KEEP D13 the named raise is handled
+import os
+def run(a):
+    try:
+        try:
+            raise ValueError()
+        except ValueError:
+            return 1
+        finally:
+            cmd = a # @seed
+        return 1
+    except ValueError:
+        os.system(cmd) # @silent
+=== RED D14 another raise is not handled
+import os
+def run(a):
+    try:
+        try:
+            raise ValueError()
+        except KeyError:
+            return 1
+        finally:
+            cmd = a # @seed
+        return 1
+    except ValueError:
+        os.system(cmd) # @found
+=== RED D15 the handler raises again
+import os
+def run(a):
+    try:
+        try:
+            raise KeyError()
+        except KeyError:
+            raise ValueError()
+        finally:
+            cmd = a # @seed
+        return 1
+    except ValueError:
+        os.system(cmd) # @found
+=== RED D16 the raise of an inner try goes on
+import os
+def run(a):
+    try:
+        try:
+            try:
+                raise ValueError()
+            except KeyError:
+                return 1
+        finally:
+            cmd = a # @seed
+        return 1
+    except ValueError:
+        os.system(cmd) # @found
+=== KEEP D17 the statement completes, no raise
+import os
+def run(a):
+    try:
+        try:
+            pass
+        finally:
+            cmd = a # @seed
+        return 1
+    except ValueError:
+        os.system(cmd) # @silent
+=== KEEP X01 the body ends in sys.exit
+import os
+import sys
+def run(a):
+    try:
+        cmd = a # @seed
+        sys.exit(0)
+    except ValueError:
+        return 1
+    os.system(cmd) # @silent
+=== KEEP X02 the body ends in os._exit
+import os
+def run(a):
+    try:
+        cmd = a # @seed
+        os._exit(1)
+    except ValueError:
+        return 1
+    os.system(cmd) # @silent
+=== RED X03 sys is a parameter
+import os
+def run(a, sys):
+    try:
+        cmd = a # @seed
+        sys.exit(0)
+    except ValueError:
+        return 1
+    os.system(cmd) # @found
+=== KEEP X04 a bare except takes sys.exit
+import os
+import sys
+def run(a):
+    try:
+        cmd = a # @seed
+        sys.exit(0)
+    except:
+        log()
+    os.system(cmd) # @found
+=== KEEP X05 from sys import exit
+import os
+from sys import exit
+def run(a):
+    try:
+        cmd = a # @seed
+        exit(0)
+    except ValueError:
+        return 1
+    os.system(cmd) # @silent
+=== RED X06 sys.exit passes finally
+import os
+import sys
+def run(a):
+    try:
+        cmd = a # @seed
+        sys.exit(0)
+    except ValueError:
+        return 1
+    finally:
+        os.system(cmd) # @found
+    os.system(cmd) # @silent
+=== KEEP X07 sys.exit in the handler
+import os
+import sys
+def run(a):
+    cmd = a # @seed
+    try:
+        risk()
+    except ValueError:
+        sys.exit(1)
+    os.system(cmd) # @found

@@ -1335,3 +1335,328 @@ async function run(a) {
     fetch(target); // @silent
   }
 }
+=== KEEP V01 sink on the row of its else
+const allowedHosts = ["example.com"];
+async function run(a, b) {
+  const url = a; // @seed
+  const parsed = new URL(url);
+  if (allowedHosts.includes(parsed.hostname)) {
+    try {
+      risk();
+    } catch (e) {
+      return 1;
+    }
+    log();
+  } else { await fetch(url); // @found
+  }
+}
+=== KEEP V02 the same on a row of its own
+const allowedHosts = ["example.com"];
+async function run(a, b) {
+  const url = a; // @seed
+  const parsed = new URL(url);
+  if (allowedHosts.includes(parsed.hostname)) {
+    try {
+      risk();
+    } catch (e) {
+      return 1;
+    }
+    log();
+  } else {
+    await fetch(url); // @found
+  }
+}
+=== RED V03 sink on the last row of the allowing arm
+const allowedHosts = ["example.com"];
+async function run(a, b) {
+  const url = a; // @seed
+  const parsed = new URL(url);
+  if (allowedHosts.includes(parsed.hostname)) {
+    try {
+      risk();
+    } catch (e) {
+      return 1;
+    }
+    log(); } await fetch(url); // @found
+}
+=== KEEP V04 sink in the header of the else-if
+const allowedHosts = ["example.com"];
+async function run(a, b) {
+  const url = a; // @seed
+  const parsed = new URL(url);
+  if (allowedHosts.includes(parsed.hostname)) {
+    try {
+      risk();
+    } catch (e) {
+      return 1;
+    }
+    log();
+  } else if (await fetch(url)) { // @found
+    log();
+  }
+}
+=== KEEP V05 check in one arm, sink on the row that ends it
+const allowedHosts = ["example.com"];
+async function run(a, b) {
+  const url = a; // @seed
+  const parsed = new URL(url);
+  if (b) {
+    if (!allowedHosts.includes(parsed.hostname)) {
+      return 1;
+    }
+    log();
+  } fetch(url); // @missed
+}
+function other() {
+  try {
+    risk();
+  } catch (e) {
+    return 1;
+  }
+  return 2;
+}
+=== KEEP V06 check in one arm, sink on the row of its if
+const allowedHosts = ["example.com"];
+async function run(a, b) {
+  const url = a; // @seed
+  const parsed = new URL(url);
+  if (b) {
+    if (!allowedHosts.includes(parsed.hostname)) {
+      return 1;
+    }
+    log();
+  }
+  if (b) fetch(url); // @missed
+}
+function other() {
+  try {
+    risk();
+  } catch (e) {
+    return 1;
+  }
+  return 2;
+}
+=== KEEP V07 check in one arm, sink on a later row
+const allowedHosts = ["example.com"];
+async function run(a, b) {
+  const url = a; // @seed
+  const parsed = new URL(url);
+  if (b) {
+    if (!allowedHosts.includes(parsed.hostname)) {
+      return 1;
+    }
+    log();
+  }
+  log(
+    fetch(url)); // @found
+}
+function other() {
+  try {
+    risk();
+  } catch (e) {
+    return 1;
+  }
+  return 2;
+}
+=== KEEP V08 check in one arm, sink in a one-row block
+const allowedHosts = ["example.com"];
+async function run(a, b) {
+  const url = a; // @seed
+  const parsed = new URL(url);
+  if (b) {
+    if (!allowedHosts.includes(parsed.hostname)) {
+      return 1;
+    }
+    log();
+  }
+  if (b) { fetch(url); } // @missed
+}
+function other() {
+  try {
+    risk();
+  } catch (e) {
+    return 1;
+  }
+  return 2;
+}
+=== RED V09 after a try, checked, row that ends a block
+const allowedHosts = ["example.com"];
+async function run(a, b) {
+  const url = a; // @seed
+  const parsed = new URL(url);
+  if (!allowedHosts.includes(parsed.hostname)) {
+    return 1;
+  }
+  try {
+    risk();
+  } catch (e) {
+    return 1;
+  } fetch(url); // @found-dead
+}
+=== RED V10 after a try, checked, later row
+const allowedHosts = ["example.com"];
+async function run(a, b) {
+  const url = a; // @seed
+  const parsed = new URL(url);
+  if (!allowedHosts.includes(parsed.hostname)) {
+    return 1;
+  }
+  try {
+    risk();
+  } catch (e) {
+    return 1;
+  }
+  log(
+    fetch(url)); // @found-dead
+}
+=== KEEP V11 after a try, checked, own row
+const allowedHosts = ["example.com"];
+async function run(a, b) {
+  const url = a; // @seed
+  const parsed = new URL(url);
+  if (!allowedHosts.includes(parsed.hostname)) {
+    return 1;
+  }
+  try {
+    risk();
+  } catch (e) {
+    return 1;
+  }
+  fetch(url); // @silent
+}
+=== RED V12 allowing arm, sink on the row that ends the try
+const allowedHosts = ["example.com"];
+async function run(a, b) {
+  const url = a; // @seed
+  const parsed = new URL(url);
+  if (allowedHosts.includes(parsed.hostname)) {
+    try {
+      risk();
+    } catch (e) {
+      return 1;
+    } fetch(url); // @found-dead
+  }
+}
+=== KEEP D10 a return is under way, no raise
+const cp = require("child_process");
+function run(a) {
+  let cmd;
+  try {
+    try {
+      return 1;
+    } finally {
+      cmd = a; // @seed
+    }
+    return 1;
+  } catch (e) {
+    cp.exec(cmd); // @silent
+  }
+}
+=== KEEP D11 the handler takes every raise and leaves
+const cp = require("child_process");
+function run(a) {
+  let cmd;
+  try {
+    try {
+      risk();
+    } catch (x) {
+      return 1;
+    } finally {
+      cmd = a; // @seed
+    }
+    return 1;
+  } catch (e) {
+    cp.exec(cmd); // @silent
+  }
+}
+=== KEEP D12 an inner finally replaces the raise by a return
+const cp = require("child_process");
+function run(a) {
+  let cmd;
+  try {
+    try {
+      try {
+        risk();
+      } finally {
+        return 1;
+      }
+    } finally {
+      cmd = a; // @seed
+    }
+    return 1;
+  } catch (e) {
+    cp.exec(cmd); // @silent
+  }
+}
+=== RED D15 the handler raises again
+const cp = require("child_process");
+function run(a) {
+  let cmd;
+  try {
+    try {
+      throw new E1();
+    } catch (x) {
+      throw new E2();
+    } finally {
+      cmd = a; // @seed
+    }
+    return 1;
+  } catch (e) {
+    cp.exec(cmd); // @found
+  }
+}
+=== RED D16 the raise of an inner try goes on
+const cp = require("child_process");
+function run(a) {
+  let cmd;
+  try {
+    try {
+      try {
+        risk();
+      } finally {
+        log();
+      }
+    } finally {
+      cmd = a; // @seed
+    }
+    return 1;
+  } catch (e) {
+    cp.exec(cmd); // @found
+  }
+}
+=== KEEP X01 the body ends in process.exit
+const cp = require("child_process");
+function run(a) {
+  let cmd;
+  try {
+    cmd = a; // @seed
+    process.exit(0);
+  } catch (e) {
+    return 1;
+  }
+  cp.exec(cmd); // @silent
+}
+=== RED X03 process is a parameter
+const cp = require("child_process");
+function run(a, process) {
+  let cmd;
+  try {
+    cmd = a; // @seed
+    process.exit(0);
+  } catch (e) {
+    return 1;
+  }
+  cp.exec(cmd); // @found
+}
+=== KEEP X08 a return on the row of the last statement
+const cp = require("child_process");
+function run(a) {
+  let cmd;
+  try {
+    cmd = a; // @seed
+    return 1; log();
+  } catch (e) {
+    return 1;
+  }
+  cp.exec(cmd); // @silent
+}

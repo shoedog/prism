@@ -904,3 +904,94 @@ int run(char *a) {
   system(cmd); // @found
   return 0;
 }
+=== KEEP X11 the body ends in exit(0)
+#include <cstdlib>
+int run(char *a) {
+    char *cmd = 0;
+    try {
+        cmd = a; // @seed
+        exit(0);
+    } catch (E1 &e) {
+        return 1;
+    }
+    system(cmd); // @silent
+    return 2;
+}
+=== KEEP X12 the body ends in std::exit(0)
+#include <cstdlib>
+int run(char *a) {
+    char *cmd = 0;
+    try {
+        cmd = a; // @seed
+        std::exit(0);
+    } catch (E1 &e) {
+        return 1;
+    }
+    system(cmd); // @silent
+    return 2;
+}
+=== KEEP X13 the body ends in abort()
+#include <cstdlib>
+int run(char *a) {
+    char *cmd = 0;
+    try {
+        cmd = a; // @seed
+        abort();
+    } catch (E1 &e) {
+        return 1;
+    }
+    system(cmd); // @silent
+    return 2;
+}
+=== KEEP X14 the body ends in std::abort()
+#include <cstdlib>
+int run(char *a) {
+    char *cmd = 0;
+    try {
+        cmd = a; // @seed
+        std::abort();
+    } catch (E1 &e) {
+        return 1;
+    }
+    system(cmd); // @silent
+    return 2;
+}
+=== KEEP X15 the body ends in _Exit(0)
+#include <cstdlib>
+int run(char *a) {
+    char *cmd = 0;
+    try {
+        cmd = a; // @seed
+        _Exit(0);
+    } catch (E1 &e) {
+        return 1;
+    }
+    system(cmd); // @silent
+    return 2;
+}
+=== RED X16 exit is a function of the file
+static void exit(int c) { log(); }
+int run(char *a) {
+    char *cmd = 0;
+    try {
+        cmd = a; // @seed
+        exit(0);
+    } catch (E1 &e) {
+        return 1;
+    }
+    system(cmd); // @found
+    return 2;
+}
+=== KEEP X17 the body ends in co_return
+#include <cstdlib>
+int run(char *a) {
+    char *cmd = 0;
+    try {
+        cmd = a; // @seed
+        co_return 1;
+    } catch (E1 &e) {
+        return 1;
+    }
+    system(cmd); // @silent
+    return 2;
+}
