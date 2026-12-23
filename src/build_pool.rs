@@ -90,9 +90,23 @@ pub fn install<R: Send>(op: impl FnOnce() -> R + Send) -> R {
         // on the calling thread, so it survives the helper-thread hop.
         let generation = crate::type_providers::go::test_counters::current_generation();
         let capture = crate::resolution::js_ts::arg_follow::diagnostic::capture::current();
+        // The Go callback recovery scan counter and the serial-reference switch are
+        // thread-locals too: a worker blocked in a join can run another test's installed job
+        // inline, which must run under that test's values, not the blocked one's.
+        let scan_owner = crate::call_graph::go::callback::recovery::current_scan_owner();
+        let serial =
+            crate::type_providers::go::type_alias::import_memo::parallel::serial_reference_enabled(
+            );
         move || {
             crate::resolution::js_ts::arg_follow::diagnostic::capture::inherit(capture, || {
-                crate::type_providers::go::test_counters::inherit_generation(generation, op)
+                crate::type_providers::go::test_counters::inherit_generation(generation, || {
+                    crate::call_graph::go::callback::recovery::inherit_scan_owner(
+                        scan_owner,
+                        || {
+                            crate::type_providers::go::type_alias::import_memo::parallel::with_serial_reference_set(serial, op)
+                        },
+                    )
+                })
             })
         }
     };
