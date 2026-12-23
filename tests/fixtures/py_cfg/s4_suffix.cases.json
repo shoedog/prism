@@ -1,0 +1,9 @@
+{"sa01":[[0,true],[1,false]],
+"sa02":[[1,true],[2,false],[0,false]],
+"sa03":[[0,true],[1,false]],
+"sa04":[[0,true],[1,false]],
+"sa05":[[1,true],[1,false],[0,true]],
+"sa06":[[0,true],[1,true],[0,false]],
+"sa07":[[2,true],[2,false],[1,true]],
+"sa08":[[[],1],[[1],0]],
+"sa09":[[0,true],[1,false],[1,true]]}

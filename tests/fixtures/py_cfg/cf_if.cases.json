@@ -1,0 +1,7 @@
+{"if01": [[0,true],[0,false]], "if02": [[0,true],[0,false]],
+ "if03": [[0,true,true],[0,false,true],[0,false,false]],
+ "if04": [[0,true],[0,false]], "if05": [[0,true],[0,false]],
+ "if06": [[0,true,true],[0,true,false],[0,false,false]],
+ "if07": [[0,true],[0,false]], "if08": [[0,true],[0,false]], "if09": [[0,true],[0,false]],
+ "if10": [[0,true,true],[0,true,false],[0,false,true]],
+ "if11": [[0,true],[0,false]], "if12": [[0,true],[0,false]]}
