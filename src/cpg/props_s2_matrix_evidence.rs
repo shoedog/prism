@@ -45,7 +45,13 @@ fn resolved(
     let [target] = targets.as_slice() else {
         return Err(format!("resolver returned {targets:?}"));
     };
-    if target.confidence != ResolutionConfidence::Exact
+    // #891: every cross-file `free_single` hit from a JS-family caller is NameOnly.
+    let confidence = if kind == Some(ResolutionKind::FreeSingle) {
+        ResolutionConfidence::NameOnly
+    } else {
+        ResolutionConfidence::Exact
+    };
+    if target.confidence != confidence
         || target.target.file != target_file
         || target.target.name != callee
         || kind.is_some_and(|kind| target.kind != kind)

@@ -9,7 +9,7 @@ impl CpgCallResolver for Pool<'_> {
         self.0
     }
 
-    fn resolve_call_site(&self, _: &CallSite) -> Vec<ResolvedCallee<'_>> {
+    fn resolve_site_binding(&self, _: &CallSite) -> Vec<ResolvedCallee<'_>> {
         self.1.clone()
     }
 }
@@ -199,9 +199,17 @@ fn check_foreign_free_single(leaf: bool) {
         let site = site(&cpg, caller, &call, callee);
         let actual = cpg.call_graph.resolve_call_site(site);
         assert_eq!(actual.len(), 1, "{call}: {actual:?}");
+        // #891: an ES-module caller's cross-file `free_single` hit reports NameOnly, while
+        // Step 5b binds it at its binding grade (Exact) as main does: the bare formal stays
+        // refused and the fixed formal and the literal leaf keep main's endpoints and labels.
+        let resolved = if route == ResolutionKind::FreeSingle {
+            ResolutionConfidence::NameOnly
+        } else {
+            ResolutionConfidence::Exact
+        };
         assert_eq!(
             (actual[0].target, actual[0].kind, actual[0].confidence),
-            (owner, route, ResolutionConfidence::Exact)
+            (owner, route, resolved)
         );
         let mut expected = Vec::new();
         if owner == fixed {
@@ -222,11 +230,12 @@ fn check_foreign_free_single(leaf: bool) {
         } else if admitted {
             expected.push(endpoint(lib, bare, leaf));
         }
+        let binding = cpg.call_graph.resolve_call_site_binding(site).resolved;
         assert_bindings(
             &cpg,
             site,
             caller,
-            &run(&cpg, &files, site, actual),
+            &run(&cpg, &files, site, binding),
             &expected,
         );
     }

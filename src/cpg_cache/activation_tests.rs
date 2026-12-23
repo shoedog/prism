@@ -124,9 +124,9 @@ fn old_and_future_prefixes_emit_the_existing_diagnostic_exactly_once() {
 #[test]
 fn a_cache_at_the_base_layout_version_never_reaches_the_payload_decoder() {
     // #1088 PR 1b adds `CallGraph::go_import_facts` inside the positional bincode layout, so a
-    // file written by main before it (v207) holds another layout: the version prefix must
+    // file written by main before it (v212) holds another layout: the version prefix must
     // reject it before the payload decoder runs.
-    const BASE_LAYOUT: u32 = 207;
+    const BASE_LAYOUT: u32 = 212;
     assert!(super::super::CACHE_VERSION > BASE_LAYOUT);
     let (graph, hashes) = fixture();
     let mut bytes = owned_encoding(&graph, &hashes);
