@@ -1,5 +1,6 @@
 //! Python resolution facts.
 
+pub(crate) mod accessors;
 pub(crate) mod bare_import;
 pub(crate) mod local_names;
 

@@ -158,6 +158,8 @@ pub enum DropReason {
     LocalBindingUnproven,
     /// E2: the argument-follow target set of a parameter call exceeds the cap of eight.
     ArgFanout,
+    /// #1133: every candidate of a Python call is a property getter, setter or deleter.
+    PythonAccessor,
 }
 
 #[cfg(test)]

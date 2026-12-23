@@ -23,6 +23,10 @@ const ACCESSORS: &[(&str, &str)] = &[
     ("abstractproperty", "    @abc.abstractproperty\n    def ex(self):\n        return real\n"),
     ("classproperty", "    @classproperty\n    def ex(cls):\n        return real\n"),
     ("hybrid_property", "    @hybrid_property\n    def ex(self):\n        return real\n"),
+    (
+        "configured",
+        "    @cached_property(ttl=60)\n    def ex(self):\n        return real\n",
+    ),
     ("commented", "    @property  # cheap\n    def ex(self):\n        return real\n"),
     ("decorator below", "    @property\n    @doc('x')\n    def ex(self):\n        return real\n"),
     ("decorator above", "    @doc('x')\n    @property\n    def ex(self):\n        return real\n"),
@@ -53,6 +57,10 @@ const METHODS: &[(&str, &str)] = &[
     (
         "other attribute",
         "    @doc.setters\n    def ex(self, x):\n        return x\n",
+    ),
+    (
+        "called registry",
+        "    @registry.getter('ex')\n    def ex(self, x):\n        return x\n",
     ),
     (
         "called factory",
@@ -94,7 +102,7 @@ fn sites<'a>(cg: &'a CallGraph, name: &str) -> Vec<&'a CallSite> {
     all.filter(|site| site.callee_name == name).collect()
 }
 
-/// (first source line of the target's `def` or decorator, grade, kind) of every `ex` call.
+/// Target, grade and kind of every resolved `ex` call.
 fn targets(cg: &CallGraph) -> Vec<(FunctionId, ResolutionConfidence, ResolutionKind)> {
     let sites = sites(cg, "ex");
     assert!(!sites.is_empty(), "no call of ex");
@@ -132,7 +140,7 @@ fn no_route_binds_a_call_to_an_accessor_and_the_getter_stays_a_read() {
             if !called.is_empty() {
                 wrong.push(format!("{spelling} / {route}: called {called:?}"));
             }
-            let getter = !spelling.ends_with("only");
+            let getter = !spelling.ends_with(" only");
             if reads(&cg).len() != usize::from(getter) {
                 wrong.push(format!("{spelling} / {route}: reads {:?}", reads(&cg)));
             }
