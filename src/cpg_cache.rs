@@ -381,7 +381,9 @@ mod stream;
 ///   kill read `cfg_incomplete` (#1085). Labels only, same layout.
 /// - v218: Python labels withhold `exact` for deferred generator writes, second spellings and headers below a
 ///   class body (#1126); cached labels change.
-const CACHE_VERSION: u32 = 218;
+/// - v219: a Go `q.F()` call binds by import identity (#1088 PR 1c); `CallGraph`'s Go import index changes its layout,
+///   resolved Go edges and their argument, return and callback flow change.
+const CACHE_VERSION: u32 = 219;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -914,7 +916,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 218);
+        assert_eq!(super::CACHE_VERSION, 219);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

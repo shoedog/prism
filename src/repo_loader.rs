@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
-const SEVERE_PARSE_ERROR_RATE: f64 = 0.3;
+pub(crate) const SEVERE_PARSE_ERROR_RATE: f64 = 0.3;
 /// Directory names no walk enters at any depth.
 pub(crate) const BUILTIN_SKIP_DIRS: &[&str] = &[".git", "target", "node_modules", "vendor"];
 /// Build-output names, skipped only as a direct child of the repository root.
@@ -79,10 +79,12 @@ struct ParseOutcome {
 }
 
 mod go_inventory;
+mod manifest_walk;
 mod source_files;
 mod walk;
-pub use go_inventory::GoInventory;
-pub(crate) use go_inventory::LoadId;
+pub(crate) use go_inventory::{GoHides, GoLoss, LoadId};
+pub use go_inventory::{GoInventory, GoInventoryProbe};
+pub(crate) mod go_siblings;
 pub use source_files::{load_ast_sources, load_source_inventory, SourceInventory};
 use walk::walk;
 
@@ -221,7 +223,7 @@ fn merge_walk_items(
     let c_census = c_census::gather(root, &files, &skipped);
     c_census.apply(&mut files);
     // #1088 PR 1b: only a full load makes this record, and it stamps the files as its own.
-    let go_inventory = GoInventory::of_load(&mut files, &skipped, lossy_paths);
+    let go_inventory = GoInventory::of_load(root, &mut files, &skipped, lossy_paths);
 
     let skipped_go_testdata_files = skipped
         .iter()
@@ -234,12 +236,15 @@ fn merge_walk_items(
         js_paths_snapshot,
     );
     scope_graph_inputs.skipped_go_testdata_files = skipped_go_testdata_files;
+    // Like the census below, the losses' identity joins the cache topology only.
+    let go_identity = go_inventory.identity(&files);
     scope_graph_inputs.go_inventory = Some(go_inventory);
     // The census identity joins the cache topology (`LoadedRepo.manifest_hashes`) only:
     // prism-mcp's freshness probe rebuilds `scope_graph_inputs` without it, so adding it
     // there would make every such repository look stale on load.
     let mut manifest_hashes = scope_graph_inputs.manifest_hashes.clone();
     manifest_hashes.extend(c_census.identity.clone());
+    manifest_hashes.extend(go_identity);
 
     LoadedRepo {
         root: root.to_path_buf(),
@@ -321,12 +326,18 @@ pub(crate) fn scope_graph_build_inputs_with_listing(
     root: &Path,
     files: &BTreeMap<String, ParsedFile>,
 ) -> (ScopeGraphBuildInputs, SourceListing) {
-    scope_graph_build_inputs_from_snapshot(
+    let go = go_inventory::has_go(files);
+    let walked = manifest_walk::Walked::of(root, go);
+    // What the walk refused, for a review's sibling capture (`go_siblings`).
+    let refused = go.then(|| go_inventory::GoTree::of_walk(root, &walked));
+    let (mut inputs, listing) = scope_graph_build_inputs_from_snapshot(
         root,
         files,
-        collect_manifest_snapshot(root),
+        walked.snapshot,
         crate::resolution::js_ts::paths_snapshot::JsPathsSnapshot::capture(root),
-    )
+    );
+    inputs.go_siblings = refused.map(go_siblings::GoSiblings::of_tree);
+    (inputs, listing)
 }
 
 fn scope_graph_build_inputs_from_snapshot(
@@ -349,6 +360,7 @@ fn scope_graph_build_inputs_from_snapshot(
         manifest_snapshot,
         skipped_go_testdata_files: 0,
         go_inventory: None,
+        go_siblings: None,
         js_paths_snapshot,
         cfg,
         complete,
@@ -447,42 +459,9 @@ mod paths_projection_tests {
 
 #[cfg(test)]
 fn collect_manifest_hashes(root: &Path) -> BTreeMap<String, String> {
-    collect_manifest_snapshot(root).topology_hashes()
-}
-
-fn collect_manifest_snapshot(root: &Path) -> ManifestSnapshot {
-    let mut snapshot = ManifestSnapshot::default();
-    collect_manifest_snapshot_inner(root, root, &mut snapshot);
-    snapshot
-}
-
-fn collect_manifest_snapshot_inner(root: &Path, dir: &Path, snapshot: &mut ManifestSnapshot) {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(_) => return,
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().to_string();
-        let file_type = match entry.file_type() {
-            Ok(file_type) => file_type,
-            Err(_) => continue,
-        };
-        if file_type.is_dir() {
-            if skip_dir(&name, dir == root) || name.starts_with('.') {
-                continue;
-            }
-            collect_manifest_snapshot_inner(root, &path, snapshot);
-            continue;
-        }
-        if is_manifest_name(&name) && file_type.is_symlink() {
-            snapshot.insert_symlink_refused(rel(root, &path));
-        } else if is_manifest_name(&name) && file_type.is_file() {
-            if let Ok(bytes) = std::fs::read(&path) {
-                snapshot.insert_regular(rel(root, &path), bytes);
-            }
-        }
-    }
+    manifest_walk::Walked::of(root, false)
+        .snapshot
+        .topology_hashes()
 }
 
 fn is_manifest_name(name: &str) -> bool {

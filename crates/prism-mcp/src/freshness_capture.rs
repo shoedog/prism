@@ -7,6 +7,8 @@ use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::sync::Mutex;
 
+const GO_INVENTORY: &str = "go-inventory:aggregate";
+
 #[derive(Debug, Default)]
 pub(super) struct Evidence {
     report: Option<FreshnessReport>,
@@ -14,7 +16,11 @@ pub(super) struct Evidence {
     observed: Mutex<[u8; 32]>,
 }
 
-pub(super) fn validate(repo: &LoadedRepo, tracked: &mut BTreeMap<String, PathStamp>) -> Evidence {
+pub(super) fn validate(
+    repo: &LoadedRepo,
+    go: Option<&GoInventoryProbe>,
+    tracked: &mut BTreeMap<String, PathStamp>,
+) -> Evidence {
     #[cfg(all(test, unix))]
     super::capture_tests::barrier("before-validation");
     let mut changed = BTreeSet::new();
@@ -74,6 +80,9 @@ pub(super) fn validate(repo: &LoadedRepo, tracked: &mut BTreeMap<String, PathSta
                 changed.insert(key.to_string());
             }
         }
+    }
+    if go.is_some_and(|go| !go.is_current()) {
+        changed.insert(GO_INVENTORY.into());
     }
     // The text inputs the census read, compared byte for byte with the disk: an edit that
     // leaves the facts unchanged still leaves the loaded snapshot behind the files.
@@ -241,6 +250,10 @@ impl FreshnessProbe {
             if before != &after {
                 changed.insert(rel.clone());
             }
+        }
+        if self.go.as_ref().is_some_and(|go| !go.is_current()) {
+            changed.insert(GO_INVENTORY.into());
+            digest.update(GO_INVENTORY);
         }
         if let Some(report) = &self.capture.report {
             digest.update(format!("{report:?}"));

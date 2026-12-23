@@ -246,6 +246,7 @@ pub(crate) fn call_stats_with_go_import_trace(
     let mut jsx_intrinsic = 0usize;
     let mut local_binding_unproven = 0usize;
     let mut arg_fanout = 0usize;
+    let mut import_outside_graph = 0usize;
     // S1b-3b (SPEC §5): bindings kept at base behavior, by reason, observable regardless of
     // the resolution outcome a site lands on (a `MayCall`/`Position` site can still drop for
     // an unrelated reason downstream, for example `UnknownName`).
@@ -304,6 +305,7 @@ pub(crate) fn call_stats_with_go_import_trace(
                 Some(DropReason::MultiOwnerCollision) => multi += 1,
                 Some(DropReason::ExternalReceiver) => external += 1,
                 Some(DropReason::ImportExternal) => import_ext += 1,
+                Some(DropReason::ImportOutsideGraph) => import_outside_graph += 1,
                 Some(DropReason::UnknownName) => unknown += 1,
                 Some(DropReason::FuncValueFanout) => func_value_fanout += 1,
                 Some(DropReason::GoSamePkgAllFiltered) => go_same_pkg_all_filtered_drop += 1,
@@ -497,6 +499,7 @@ pub(crate) fn call_stats_with_go_import_trace(
         "dropped_multi_owner": multi,
         "dropped_external_receiver": external,
         "dropped_import_external": import_ext,
+        "dropped_import_outside_graph": import_outside_graph,
         "unresolved_unknown_name": unknown,
         "dropped_func_value_fanout": func_value_fanout,
         "go_pkg_clause_partition_exact": go_pkg_clause_partition_exact,

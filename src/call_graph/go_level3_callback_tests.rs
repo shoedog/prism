@@ -9,24 +9,17 @@ fn build_go(source: &str) -> CallGraph {
     CallGraph::build(&files)
 }
 
+/// A full repository load of `files`: an Exact import edge needs the loader's inventory (#1088).
 fn build_go_module(files: &[(&str, &str)], module: &str) -> CallGraph {
-    let files = files
-        .iter()
-        .map(|(path, source)| {
-            (
-                (*path).to_string(),
-                ParsedFile::parse(path, source, Language::Go).expect("parse Go fixture"),
-            )
-        })
-        .collect::<BTreeMap<_, _>>();
     let root = tempfile::tempdir().expect("temporary Go module");
-    std::fs::write(
-        root.path().join("go.mod"),
-        format!("module {module}\n\ngo 1.24\n"),
-    )
-    .expect("write go.mod fixture");
-    let inputs = crate::repo_loader::scope_graph_build_inputs(root.path(), &files);
-    CallGraph::build_with_scope_graph_inputs(&files, Some(&inputs))
+    let go_mod = format!("module {module}\n\ngo 1.24\n");
+    for (path, source) in files.iter().copied().chain([("go.mod", go_mod.as_str())]) {
+        let path = root.path().join(path);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("fixture directory");
+        std::fs::write(path, source).expect("write fixture");
+    }
+    let repo = crate::repo_loader::load_repo(root.path()).expect("load fixture");
+    CallGraph::build_with_scope_graph_inputs(&repo.files, repo.scope_graph_inputs.as_ref())
 }
 
 fn function<'a>(graph: &'a CallGraph, name: &str) -> &'a FunctionId {

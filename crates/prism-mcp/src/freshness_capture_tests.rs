@@ -448,3 +448,142 @@ fn freshness_of_a_python_repository_ignores_a_symlink_added_before_the_probe() {
     symlink("logo.txt", d.path().join("assets/logo-link")).unwrap();
     assert_probe(&repo, false, "a new symlink beside no Go input");
 }
+
+#[test]
+fn freshness_go_inventory_sees_every_input_the_go_index_read() {
+    // #1088: these inputs are no loaded source, so only the `go-inventory:` entry recomputed
+    // from the disk shows their change.
+    let d = tempfile::tempdir().unwrap();
+    source(d.path(), "go.mod", "module example.test/f\n");
+    source(d.path(), "lib/lib.go", "package lib\n\nfunc F() {}\n");
+    source(d.path(), "real/notes.txt", "x\n");
+    source(d.path(), "build/README", "x\n");
+    let repo = load_repo(d.path()).unwrap();
+    assert!(!repo.manifest_hashes.contains_key("go-inventory:aggregate"));
+    assert_probe(&repo, false, "unchanged");
+
+    let big = d.path().join("lib/zz_big.go");
+    fs::write(&big, vec![b' '; 2 * 1024 * 1024 + 1]).unwrap();
+    assert_probe(&repo, true, "new oversize .go file");
+    fs::remove_file(&big).unwrap();
+    assert_probe(&repo, false, "removed again");
+
+    symlink("../real", d.path().join("lib/pkg")).unwrap();
+    assert_probe(&repo, true, "new linked directory");
+    let linked = load_repo(d.path()).unwrap();
+    assert_probe(&linked, false, "a stable link");
+    fs::remove_file(d.path().join("lib/pkg")).unwrap();
+    symlink("../real/notes.txt", d.path().join("lib/pkg")).unwrap();
+    assert_probe(&linked, true, "the link now names a file");
+    assert_probe(&repo, false, "a linked text file hides no Go input");
+
+    source(d.path(), "build/gen/gen.go", "package gen\n");
+    assert_probe(&repo, true, "new .go file below build/");
+    let built = load_repo(d.path()).unwrap();
+    assert_probe(&built, false, "a stable build/");
+    // The probe made over the load sees a later change of a directory it read.
+    let probe = FreshnessProbe::from_loaded_repo(&built);
+    assert!(!probe.check().stale);
+    source(d.path(), "build/gen/sub/go.mod", "module example.test/s\n");
+    assert!(probe.check().stale, "new directory below build/gen");
+}
+
+#[test]
+fn one_live_probe_sees_every_change_of_what_the_go_inventory_read_and_no_other() {
+    let d = tempfile::tempdir().unwrap();
+    let ext = tempfile::tempdir().unwrap();
+    let root = d.path();
+    source(root, "go.mod", "module example.test/f\n");
+    source(root, "lib/lib.go", "package lib\n\nfunc F() {}\n");
+    source(root, "build/gen/go.mod", "module example.test/a\n");
+    source(root, "build/bin/app", "x\n");
+    source(root, "a/b/notes.txt", "x\n");
+    source(ext.path(), "t/notes.txt", "x\n");
+    symlink(ext.path().join("t"), root.join("lib/l.go")).unwrap();
+    let big = vec![b' '; 2 * 1024 * 1024 + 1];
+    for lost in ["lib/zz_big.go", "a/b/big.go"] {
+        fs::write(root.join(lost), &big).unwrap();
+    }
+    fs::write(root.join("lib/bin.go"), b"package lib\n\xff").unwrap();
+
+    let check = |stale: bool, what: &str, change: &dyn Fn()| {
+        let probe = FreshnessProbe::from_loaded_repo(&load_repo(root).unwrap());
+        assert!(!probe.check().stale, "{what}: before");
+        change();
+        assert_eq!(probe.check().stale, stale, "{what}");
+    };
+    check(false, "a build artifact below build/", &|| {
+        source(root, "build/bin/app2", "x\n")
+    });
+    check(
+        false,
+        "a new directory below build/ without Go input",
+        &|| source(root, "build/out/app", "x\n"),
+    );
+    check(true, "a go.mod below build/, edited in place", &|| {
+        source(root, "build/gen/go.mod", "module example.test/b\n")
+    });
+    check(
+        true,
+        "a new .go file in a new directory below build/",
+        &|| source(root, "build/new/x.go", "package x\n"),
+    );
+    for lost in ["lib/zz_big.go", "a/b/big.go"] {
+        check(true, "an oversize file, truncated in place", &|| {
+            source(root, lost, "package lib\n")
+        });
+    }
+    check(true, "a file that is UTF-8 now", &|| {
+        source(root, "lib/bin.go", "package lib\n")
+    });
+    check(true, "a link whose external target is a file now", &|| {
+        fs::remove_dir_all(ext.path().join("t")).unwrap();
+        fs::write(ext.path().join("t"), "x\n").unwrap();
+    });
+}
+
+#[test]
+fn a_live_probe_sees_an_unreadable_go_mod_that_opens() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempfile::tempdir().unwrap();
+    source(d.path(), "lib/lib.go", "package lib\n");
+    source(d.path(), "other/go.mod", "module example.test/o\n");
+    let go_mod = d.path().join("other/go.mod");
+    let mode = |m| fs::set_permissions(&go_mod, fs::Permissions::from_mode(m)).unwrap();
+    mode(0o000);
+    if fs::read(&go_mod).is_ok() {
+        return; // root
+    }
+    let probe = FreshnessProbe::from_loaded_repo(&load_repo(d.path()).unwrap());
+    assert!(!probe.check().stale);
+    mode(0o644);
+    assert!(probe.check().stale);
+    // The same probe answers for every later state too.
+    mode(0o000);
+    assert!(!probe.check().stale, "closed again");
+    fs::create_dir_all(d.path().join("other/deep/er")).unwrap();
+    assert!(!probe.check().stale, "directories without Go input");
+    symlink("../..", d.path().join("other/deep/er/up")).unwrap();
+    assert!(probe.check().stale, "a link in a directory made since");
+}
+
+#[test]
+fn a_probe_made_after_a_repair_sees_it() {
+    let d = tempfile::tempdir().unwrap();
+    source(d.path(), "lib/lib.go", "package lib\n");
+    fs::write(d.path().join("lib/bin.go"), b"package lib\n\xff").unwrap();
+    let repo = load_repo(d.path()).unwrap();
+    assert_probe(&repo, false, "unchanged");
+    source(d.path(), "lib/bin.go", "package lib\n");
+    assert_probe(&repo, true, "a file that is UTF-8 now");
+}
+
+#[test]
+fn freshness_repository_without_go_reads_no_go_inventory() {
+    let d = tempfile::tempdir().unwrap();
+    source(d.path(), "a.py", "x = 1\n");
+    let repo = load_repo(d.path()).unwrap();
+    source(d.path(), "build/gen/gen.go", "package gen\n");
+    symlink("..", d.path().join("build/up")).unwrap();
+    assert_probe(&repo, false, "no Go file, no Go walk");
+}
