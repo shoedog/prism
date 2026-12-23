@@ -4,9 +4,10 @@
 //! call; an unknown receiver keeps firing for the high-severity names; only a
 //! proven non-sink suppresses (a logger or channel receiver, a receiver bound to
 //! a collection or file object, a `def` of the same name in this file, a call
-//! with no argument such as `model.eval()` / `platform.system()`).
+//! with no argument such as `model.eval()` / `platform.system()`). `remove` is the
+//! exception: it needs a file system (`py_remove`).
 
-use super::callee::{args, callee_of, chain_names, literal_string, walk, Callee, Src};
+use super::callee::{args, callee_of, chain_names, literal_string, walk, Src};
 use super::py_scope::{is_rebound, resolve, scope_bindings, Bound, PyBind, Scoped, Sites};
 use super::sqla;
 use super::SinkHit;
@@ -150,7 +151,7 @@ impl Facts {
     }
 
     /// Module a single-identifier receiver stands for (`o` -> `os`, else its own name).
-    fn module_of<'a>(&'a self, name: &'a str) -> &'a str {
+    pub(super) fn module_of<'a>(&'a self, name: &'a str) -> &'a str {
         self.modules.get(name).map(String::as_str).unwrap_or(name)
     }
 }
@@ -256,7 +257,7 @@ fn any_name(names: &[&str], set: &[&str]) -> bool {
 }
 
 /// Last segment of a callee's text (`io.StringIO` -> `StringIO`).
-fn last_segment(text: &str) -> &str {
+pub(super) fn last_segment(text: &str) -> &str {
     text.rsplit('.').next().unwrap_or(text)
 }
 
@@ -302,7 +303,7 @@ fn is_with_target(p: Src<'_>, v: Node<'_>, name: &str) -> bool {
 
 /// A receiver bound to a list/set/dict (literal, comprehension, constructor) or
 /// annotated as a collection: `items.remove(x)` is not a file removal.
-fn is_collection(p: Src<'_>, r: Node<'_>) -> bool {
+pub(super) fn is_collection(p: Src<'_>, r: Node<'_>) -> bool {
     if r.kind() != "identifier" {
         return false;
     }
@@ -477,7 +478,7 @@ pub(super) fn classify(p: Src<'_>, facts: &Facts, id: Node<'_>, text: &str) -> O
             ((nargs > 0 || c.receiver.is_some_and(|r| r.kind() == "call")) && !pil)
                 .then(|| SinkHit::new("py-file-open", "CWE-22"))
         }
-        "remove" => remove_hit(p, &c, nargs, logger, local_def),
+        "remove" => super::py_remove::classify(p, facts, &c, from_module),
         "unlink" | "rmdir" | "removedirs" | "rmtree" => hit("py-file-remove", "CWE-22"),
         "send" | "write" => {
             let channel = any_name(&names, CHANNELS);
@@ -489,16 +490,4 @@ pub(super) fn classify(p: Src<'_>, facts: &Facts, id: Node<'_>, text: &str) -> O
         }
         _ => None,
     }
-}
-
-fn remove_hit(
-    p: Src<'_>,
-    c: &Callee<'_>,
-    nargs: usize,
-    logger: bool,
-    local_def: bool,
-) -> Option<SinkHit> {
-    let collection = c.receiver.is_some_and(|r| is_collection(p, r));
-    (nargs > 0 && !logger && !collection && !local_def)
-        .then(|| SinkHit::new("py-file-remove", "CWE-22"))
 }

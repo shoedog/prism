@@ -29,6 +29,7 @@ mod js_scope;
 mod js_supertest;
 mod legacy;
 mod py_modules;
+mod py_remove;
 mod py_scope;
 mod python;
 mod sqla;
