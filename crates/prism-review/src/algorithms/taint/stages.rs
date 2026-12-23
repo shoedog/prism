@@ -5,7 +5,7 @@
 //! the hops did not exist, and then over whole paths that hold them. The second stage can add a
 //! sink; a sink the first stage reports keeps its source, evidence and text.
 //!
-//! A finding is told by the stage its sink belongs to, the first one that has the sink, and every
+//! A finding is made from the stage its sink belongs to, the first one that has the sink, and every
 //! rule about the finding sees that stage alone:
 //! - the rules on source lines (`inline_source_sinks`, `unattributed_sinks`) judge a line without
 //!   the hops, so they fill the first stage only; a sink of the second has a path, hence a source;
@@ -13,7 +13,10 @@
 //!   first stage has keeps its category whatever the second connects to it, and a sink only the
 //!   second has is judged by the sources that reach it there.
 //!
-//! What a finding does not tell is shared: a source that only the second stage connects to a sink
+//! The source it names is chosen there too, by the rule of `run.rs`, which can prefer an earlier
+//! changed line to an origin below the sink (#1138).
+//!
+//! What a finding does not name is shared: a source that only the second stage connects to a sink
 //! of the first is a `taint_source` of its own.
 
 use super::diff_dependence::{DiffTouch, Sources};
