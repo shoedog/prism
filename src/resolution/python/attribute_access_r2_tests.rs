@@ -184,6 +184,16 @@ fn an_annotation_in_one_branch_uncovers_the_base() {
             format!("{HEAD}{OTHER}class K:\n    if A:\n        x: int\n    else:\n{getter}{RUN}"),
             &["run: o.x may read (conditional) @property"],
         ),
+        (
+            "an annotation before a getter in a branch",
+            format!("{HEAD}{OTHER}class K:\n    x: int\n    if A:\n{getter}{RUN}"),
+            &["run: o.x may read (conditional) @property"],
+        ),
+        (
+            "an annotation after a getter in a branch",
+            format!("{HEAD}{OTHER}class K:\n    if A:\n{getter}    x: int\n{RUN}"),
+            &["run: o.x may read (conditional) @property"],
+        ),
     ]);
 }
 
@@ -257,53 +267,76 @@ fn a_walrus_in_the_statement_of_the_access_refuses_it() {
 }
 
 #[test]
-fn a_second_name_of_an_accessor_runs_the_same_functions() {
+fn a_second_name_of_an_accessor_is_not_followed() {
     let class = |code: &str| {
         format!("{HEAD}{OTHER}class K:\n{code}def run(o: K, v):\n    o.x = v\n    return o.x\n")
     };
-    let y = GET
-        .replace("def x", "def y")
-        .replace("property", "cached_property");
+    let y = GET.replace("def x", "def y");
     let set = SET.replace("def x", "def y").replace("@x", "@y");
-    let reads = "run: o.x reads K @cached_property";
-    let writes = "run: o.x writes K @y.setter";
+    let branch = y.replace("    ", "        ");
+    let again = |code: &str| class(&format!("{y}    x = y\n{code}"));
+    let steps = "        x = 0\n        validate()\n        x = y\n";
+    let leaves = |word: &str| {
+        again(&format!(
+            "    for i in A:\n        x = 0\n        if i:\n            {word}\n        x = y\n"
+        ))
+    };
     check(&[
-        ("a getter", class(&format!("{y}    x = y\n")), &[reads]),
+        ("a getter", again(""), &[Z_MAY]),
         (
             "a setter too",
             class(&format!("{y}{set}    x = y\n")),
-            &[reads, writes],
+            &[Z_MAY],
         ),
         (
-            "over a property",
-            class(&format!("{GET}{y}    x = y\n")),
-            &[reads],
-        ),
-        (
-            "under a property",
-            class(&format!("{y}    x = y\n{GET}")),
-            &[K_READS],
-        ),
-        (
-            "of a second name",
-            class(&format!("{y}    z = y\n    x = z\n")),
-            &[reads],
+            "in parentheses",
+            class(&format!("{y}    x = (y)\n")),
+            &[Z_MAY],
         ),
         (
             "in a chain",
             class(&format!("{y}    x = z = y\n")),
-            &[reads],
-        ),
-        (
-            "before the other name is finished",
-            class(&format!("{y}    x = y\n{set}")),
             &[Z_MAY],
         ),
         (
-            "in a branch",
-            class(&format!("{y}    if A:\n        x = y\n")),
-            &["run: o.x may read K @cached_property", Z_MAY],
+            "of a second name",
+            class(&format!("{y}    z = y\n    x = z\n")),
+            &[Z_MAY],
         ),
+        (
+            "of a getter in a branch",
+            class(&format!("    if A:\n{branch}    x = y\n")),
+            &[Z_MAY],
+        ),
+        (
+            "to itself",
+            class(&format!("{GET}    x = x\n")),
+            &[K_MAY, Z_MAY],
+        ),
+        (
+            "over a property",
+            class(&format!("{GET}{y}    x = y\n")),
+            &[K_MAY, Z_MAY],
+        ),
+        ("under a property", again(GET), &[K_READS]),
+        ("before the other name is finished", again(&set), &[Z_MAY]),
+        (
+            "in a branch",
+            class(&format!("{GET}{y}    if A:\n        x = y\n")),
+            &[K_MAY, Z_MAY],
+        ),
+        (
+            "after a try that can stop between",
+            again(&format!("    try:\n{steps}    except E:\n        pass\n")),
+            &[Z_MAY],
+        ),
+        (
+            "in a with that can stop between",
+            again(&format!("    with A:\n{steps}")),
+            &[Z_MAY],
+        ),
+        ("in a loop with break", leaves("break"), &[Z_MAY]),
+        ("in a loop with continue", leaves("continue"), &[Z_MAY]),
         (
             "of a method",
             class("    def y(self):\n        return 1\n    x = y\n"),
@@ -312,11 +345,31 @@ fn a_second_name_of_an_accessor_runs_the_same_functions() {
         ("a name from outside", class("    x = A\n"), &[]),
         ("a value", class("    x = 1\n"), &[]),
         (
+            "there and back",
+            class(&format!("{GET}    y = x\n    x = y\n")),
+            &[K_MAY, Z_MAY],
+        ),
+        (
+            "there and back, read through self",
+            format!(
+                "class K:\n{GET}    y = x\n    x = y\n    def run(self):\n        return self.x\n"
+            ),
+            &["run: self.x may read K @property"],
+        ),
+        (
             "a name no accessor has",
             format!("class K:\n{GET}    z = x\ndef run(o: K):\n    return o.z\n"),
-            &["run: o.z reads K @property"],
+            &[],
         ),
     ]);
+}
+
+#[test]
+fn many_second_names_are_read_in_one_pass() {
+    let y = GET.replace("def x", "def y");
+    let again = "    x = y\n    y = x\n".repeat(200);
+    let source = format!("{HEAD}{OTHER}class K:\n{y}{again}{RUN}");
+    check(&[("each from the other", source, &[Z_MAY])]);
 }
 
 #[test]
