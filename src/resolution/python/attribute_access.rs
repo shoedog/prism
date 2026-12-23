@@ -517,6 +517,7 @@ impl<'a> Resolver<'a> {
         }
         // A `__getattribute__` runs before the getter and need not call it.
         let hooked = role == Accessor::Getter
+            && !on_class
             && !chosen.functions.is_empty()
             && self.is_hooked(class, "__getattribute__");
         let unsure = hooked || matches!(receiver, Receiver::Rebound(_));

@@ -2,7 +2,8 @@
 //!
 //! The body is read top to bottom as Python runs it: a later binding replaces an earlier one, and
 //! `@x.setter def x` replaces the property `x` by a copy with one more role. Branches that leave
-//! different objects behind leave them all. A definition and an assignment are followed; where any
+//! different objects behind leave them all. After `x = y` the name holds what `y` does. A
+//! definition and an assignment are followed; where any
 //! other statement binds or deletes the name (`for`, `with`, `import`, `del`, `x += ..`, a walrus,
 //! a capture, `except .. as`, `type`, `global`) the slot is not known.
 
@@ -268,6 +269,13 @@ impl SlotReader<'_> {
     /// What `x = value` binds: after `x = y` the objects under `y`, if the class body has bound it.
     fn other_name(&self, value: Node<'_>) -> BTreeSet<Object> {
         let plain = BTreeSet::from([Object::Plain]);
+        let mut value = value;
+        while value.kind() == "assignment" {
+            let Some(right) = value.child_by_field_name("right") else {
+                return plain;
+            };
+            value = right;
+        }
         let mut body = value;
         while body.kind() != "class_definition" {
             let Some(parent) = body.parent() else {
