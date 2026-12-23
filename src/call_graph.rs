@@ -3815,9 +3815,7 @@ impl CallGraph {
                 package_vars: &self.go_package_vars,
                 field_types: &self.go_field_types,
                 field_targets,
-                package_basenames: &self.go_package_basenames,
-                imports: &self.imports,
-                go_file_profiles: &self.go_file_profiles,
+                names: self.go_type_names(),
                 declaration_kinds: &self.go_declaration_kind_index,
                 dot_import_files: &self.go_dot_import_files,
             };
@@ -3988,7 +3986,7 @@ impl CallGraph {
             .language
             .go_receiver_var(&fn_node)
             .map(|n| parsed.node_text(&n).to_string());
-        let file_imports = facts.imports.get(&caller.file);
+        let file_imports = facts.names.imports.get(&caller.file);
         for site in sites {
             let Some(qualifier) = site.qualifier.as_deref() else {
                 continue; // unqualified call -- nothing to retype.

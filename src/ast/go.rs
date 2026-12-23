@@ -4,7 +4,7 @@ pub(crate) mod boundary_cert;
 pub(crate) mod import_specs;
 mod imports;
 pub(crate) mod qualifier_scope;
-mod receiver_scope;
+pub(crate) mod receiver_scope;
 mod registration;
 pub(in crate::ast) mod wrapped_value;
 

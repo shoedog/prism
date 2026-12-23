@@ -3,9 +3,13 @@
 //!
 //! RED rows fail on main; a row named `control_` passes there too and must stay.
 
+use super::route_review_tests::diff;
+use super::route_tests::edges;
 use super::tests::{load_graph, write_files};
+use crate::api::{build_context, load_review_inputs, ReviewOptions};
 use crate::call_graph::CallGraph;
 use crate::resolution::ResolutionConfidence;
+use std::path::Path;
 
 const ROOT: &str = "package m
 
@@ -359,7 +363,7 @@ fn a_constructor_in_an_earlier_block_does_not_type_the_later_local() {
 }
 
 /// The declared name is visible after its statement: the `x` on the right side is the
-/// package variable.
+/// package variable (`own.M`). On main that call had the new local's method, Exact.
 #[test]
 fn the_right_side_of_a_declaration_does_not_see_it() {
     let cg = app_graph(
@@ -375,5 +379,56 @@ func Right() {
 	x.M()
 }",
     );
-    assert_eq!(row(&cg, "Right", "M"), ["app/app.go:9 exact", B_M]);
+    assert_eq!(row(&cg, "Right", "M"), ["app/app.go:9 nameonly", B_M]);
+}
+
+// ---- The cached graph of a review. ----
+
+/// The caller is retained by a partial cache hit while the imported package changes its
+/// clause, and with it whether `kit` names it.
+#[test]
+fn a_partial_review_hit_types_the_retained_caller_as_a_cold_build() {
+    const FILES: [&str; 2] = ["app/app.go", "lib/x.go"];
+    let package = |clause: &str, gap: &str| {
+        format!("package {clause}\n\n{gap}type T struct{{}}\n\nfunc (t T) F() {{}}\n")
+    };
+    let temp = tempfile::tempdir().unwrap();
+    write_files(
+        temp.path(),
+        &[
+            ("go.mod", "module example.test/m\n\ngo 1.22\n"),
+            ("lib/x.go", &package("kit", "")),
+            (
+                "app/app.go",
+                "package app\n\nimport \"example.test/m/lib\"\n\nfunc A(k kit.T) {\n\tk.F()\n}\n",
+            ),
+        ],
+    );
+    let cache = tempfile::tempdir().unwrap();
+    let review = |scoped: bool, cache: Option<&Path>| {
+        let mut opts = ReviewOptions::new(temp.path());
+        opts.scoped_cpg = scoped;
+        opts.cache_dir = cache.map(Path::to_path_buf);
+        let inputs = load_review_inputs(&opts, &diff(&FILES)).unwrap();
+        let built = build_context(&inputs, &opts).unwrap();
+        edges(&built.ctx.cpg.call_graph, FILES[0], "k.F")
+    };
+    let warm = || review(false, Some(cache.path()));
+    assert_eq!(warm(), ["lib/x.go:5 exact"]);
+    assert_eq!(warm(), ["lib/x.go:5 exact"], "hit");
+    for (clause, gap, expected) in [
+        ("tool", "", &[][..]),
+        ("kit", "var V int\n\n", &["lib/x.go:7 exact"][..]),
+    ] {
+        write_files(temp.path(), &[("lib/x.go", &package(clause, gap))]);
+        for scoped in [false, true] {
+            assert_eq!(
+                review(scoped, None),
+                expected,
+                "cold {clause} scoped={scoped}"
+            );
+        }
+        assert_eq!(warm(), expected, "partial hit {clause}");
+        assert_eq!(warm(), expected, "hit {clause}");
+    }
 }

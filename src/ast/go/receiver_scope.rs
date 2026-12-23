@@ -5,6 +5,15 @@ use crate::languages::Language;
 use anyhow::Result;
 use tree_sitter::Node;
 
+/// The call on the right side of `x := q.F(..)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GoCallRhs {
+    /// The callee as written (`newDemux` or `pkg.New`).
+    pub(crate) callee: String,
+    /// `(start_byte, end_byte)` of the call expression: the key of its call site.
+    pub(crate) span: (usize, usize),
+}
+
 impl ParsedFile {
     /// Same-scope reuse exception for the post-merge direct-route proof.
     pub(crate) fn go_same_scope_reuse_receiver_type_evidence_in_fn(
@@ -220,71 +229,81 @@ impl ParsedFile {
         receiver: &str,
         call_line: usize,
         call_start_byte: usize,
-    ) -> Option<String> {
+    ) -> Option<GoCallRhs> {
         if let Some(answer) =
             go_receiver_walk::rhs(self, *func_node, receiver, call_line, call_start_byte)
         {
             return answer;
         }
+        struct Walk<'a> {
+            func_node: Node<'a>,
+            receiver: &'a str,
+            call_line: usize,
+            call: usize,
+        }
         fn walk(
             this: &ParsedFile,
             node: Node<'_>,
             is_root: bool,
-            receiver: &str,
-            call_line: usize,
-            call_start_byte: usize,
-        ) -> Option<String> {
-            if node.start_position().row + 1 > call_line {
-                return None;
-            }
-            if node.start_byte() >= call_start_byte {
-                return None;
+            at: &Walk<'_>,
+            found: &mut Option<GoCallRhs>,
+        ) {
+            if node.start_position().row + 1 > at.call_line || node.start_byte() >= at.call {
+                return;
             }
             if !is_root && this.language.function_node_types().contains(&node.kind()) {
-                return None; // same convention as walk_receiver_bindings.
+                return; // same convention as walk_receiver_bindings.
             }
+            let holds = |n: Node<'_>| n.start_byte() <= at.call && at.call < n.end_byte();
             // Skip a literal's entire subtree unless it contains the call.
-            if !is_root && node.kind() == "func_literal" {
-                let call_inside =
-                    call_start_byte >= node.start_byte() && call_start_byte < node.end_byte();
-                if !call_inside {
-                    return None;
-                }
+            if !is_root && node.kind() == "func_literal" && !holds(node) {
+                return;
             }
-            if node.kind() == "short_var_declaration" {
-                if let (Some(left), Some(right)) = (
-                    node.child_by_field_name("left"),
-                    node.child_by_field_name("right"),
-                ) {
-                    let mut lcur = left.walk();
-                    let names: Vec<Node> = left.named_children(&mut lcur).collect();
-                    if names
-                        .first()
-                        .map(|n| this.node_text(n).trim() == receiver)
-                        .unwrap_or(false)
-                    {
-                        let mut rcur = right.walk();
-                        let rhs: Vec<Node> = right.named_children(&mut rcur).collect();
-                        if rhs.len() == 1 && rhs[0].kind() == "call_expression" {
-                            if let Some(func) = this.call_function_node(&rhs[0]) {
-                                if matches!(func.kind(), "identifier" | "selector_expression") {
-                                    return Some(this.node_text(&func).trim().to_string());
-                                }
-                            }
-                        }
-                        return None; // receiver IS first, but RHS doesn't qualify.
-                    }
+            if node.kind() == "short_var_declaration"
+                && node.end_byte() <= at.call
+                && this.go_enclosing_binding_scope(node).is_some_and(holds)
+                && !this.go_short_decl_reuses_in_scope(node, &at.func_node, at.receiver, at.call)
+            {
+                let names = node
+                    .child_by_field_name("left")
+                    .map_or_else(Vec::new, |left| this.go_short_decl_names(left));
+                if let Some(position) = names.iter().position(|name| name == at.receiver) {
+                    // Scopes that hold the call are nested: a later one is nearer.
+                    *found = (position == 0).then(|| this.go_call_rhs(node)).flatten();
                 }
             }
             let mut cursor = node.walk();
             for child in node.children(&mut cursor) {
-                if let Some(r) = walk(this, child, false, receiver, call_line, call_start_byte) {
-                    return Some(r);
-                }
+                walk(this, child, false, at, found);
             }
-            None
         }
-        walk(self, *func_node, true, receiver, call_line, call_start_byte)
+        let mut found = None;
+        let at = Walk {
+            func_node: *func_node,
+            receiver,
+            call_line,
+            call: call_start_byte,
+        };
+        walk(self, *func_node, true, &at, &mut found);
+        found
+    }
+
+    /// The one call on the right side of a `:=`, when its callee is a name or a selector.
+    pub(in crate::ast) fn go_call_rhs(&self, declaration: Node<'_>) -> Option<GoCallRhs> {
+        let right = declaration.child_by_field_name("right")?;
+        let mut cursor = right.walk();
+        let rhs: Vec<Node> = right.named_children(&mut cursor).collect();
+        let [call] = rhs.as_slice() else {
+            return None;
+        };
+        if call.kind() != "call_expression" {
+            return None;
+        }
+        let func = self.call_function_node(call)?;
+        matches!(func.kind(), "identifier" | "selector_expression").then(|| GoCallRhs {
+            callee: self.node_text(&func).trim().to_string(),
+            span: (call.start_byte(), call.end_byte()),
+        })
     }
 
     // Mirrored in go_receiver_walk; change both and extend its tests.
@@ -293,7 +312,7 @@ impl ParsedFile {
         func_node: &Node<'_>,
         receiver: &str,
         call_start_byte: usize,
-    ) -> Result<Vec<String>, ()> {
+    ) -> Result<Vec<GoCallRhs>, ()> {
         if let Some(answer) = go_receiver_walk::reuses(self, *func_node, receiver, call_start_byte)
         {
             return answer;
@@ -305,7 +324,7 @@ impl ParsedFile {
             func_node: &Node<'_>,
             receiver: &str,
             call_start_byte: usize,
-            out: &mut Vec<String>,
+            out: &mut Vec<GoCallRhs>,
         ) -> Result<(), ()> {
             if node.start_byte() >= call_start_byte {
                 return Ok(());
@@ -328,17 +347,7 @@ impl ParsedFile {
                 if names.first().map(String::as_str) != Some(receiver) {
                     return Err(());
                 }
-                let right = node.child_by_field_name("right").ok_or(())?;
-                let mut rcur = right.walk();
-                let rhs: Vec<Node> = right.named_children(&mut rcur).collect();
-                if rhs.len() != 1 || rhs[0].kind() != "call_expression" {
-                    return Err(());
-                }
-                let func = this.call_function_node(&rhs[0]).ok_or(())?;
-                if !matches!(func.kind(), "identifier" | "selector_expression") {
-                    return Err(());
-                }
-                out.push(this.node_text(&func).trim().to_string());
+                out.push(this.go_call_rhs(node).ok_or(())?);
             }
             let mut cursor = node.walk();
             for child in node.children(&mut cursor) {

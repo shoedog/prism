@@ -239,18 +239,11 @@ enum GoOwnerResolutionMode {
 pub(crate) fn resolve_go_receiver_owner_identity(
     type_text: &str,
     file: &str,
-    imports: &BTreeMap<String, BTreeMap<String, String>>,
-    package_basenames: &BTreeMap<String, BTreeSet<String>>,
-    go_file_profiles: &BTreeMap<String, go::build_profile::GoBuildProfile>,
+    names: go::type_name::GoTypeNames<'_>,
 ) -> Option<GoOwnerIdentity> {
-    resolve_go_owner_identity_with_mode(
-        type_text,
-        file,
-        imports,
-        package_basenames,
-        go_file_profiles,
-        GoOwnerResolutionMode::ReceiverExact,
-    )
+    names
+        .owner(type_text, file)
+        .unwrap_or_else(|| names.spelled_owner(type_text, file))
 }
 
 fn resolve_go_owner_identity_with_mode(
@@ -1264,13 +1257,7 @@ impl CallGraph {
                 });
             return namespace_exists.then(|| owner.clone());
         }
-        resolve_go_receiver_owner_identity(
-            recv_ty,
-            caller_file,
-            &self.imports,
-            &self.go_package_basenames,
-            &self.go_file_profiles,
-        )
+        resolve_go_receiver_owner_identity(recv_ty, caller_file, self.go_type_names())
     }
 
     pub(crate) fn go_owner_reference_mode(

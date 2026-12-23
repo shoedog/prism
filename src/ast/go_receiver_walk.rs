@@ -16,20 +16,20 @@
 //!
 //! go_short_var_call_rhs has the same B1 fence: a sibling closure's x := newT()
 //! must not become an unrelated later call's qualifying statement. This helper
-//! relocates a FIRST-LHS receiver's single-call RHS and returns raw callee text
-//! (newDemux or pkg.New); call_graph::go::receiver_index_visibility::resolve_go_return_type_call owns
+//! relocates a FIRST-LHS receiver's single-call RHS and returns its callee as written
+//! (newDemux or pkg.New) with the call's bytes; call_graph::go::receiver_index_visibility::resolve_go_return_type_call owns
 //! static return-type resolution. A non-first receiver (_, err := f()),
 //! multi-expression RHS (a, b := f(), g()), or non-call RHS does not qualify.
 //! Callers MUST already prove exactly one unshadowed receiver binding for the
 //! same (receiver, call_line, call_start_byte); this helper does not recount it.
 //! The binding can be untyped or provisionally typed by the NewX heuristic.
-//! A receiver-first statement prunes its subtree even for a nonqualifying RHS;
-//! later siblings remain searchable. Unlike binding evidence, no scope filter
-//! is applied beyond the literal fence. Preserve these distinct contracts.
+//! The declaration is the nearest one: its binding scope holds the call, its statement ends
+//! before the call, and a := that reuses the variable of its own scope declares nothing.
 //!
 //! Recovery text is interned during collection and shared with Rc through
 //! seeds, events, segment-tree nodes and checkpoints. Only returned evidence
 //! owns String copies; retained payload bytes follow distinct type text.
+use super::go::receiver_scope::GoCallRhs;
 use super::ParsedFile;
 use crate::languages::Language;
 use crate::resolution::ReceiverRecovery;
@@ -58,10 +58,10 @@ struct SpanValue<T> {
 struct NameFacts {
     seed: timeline::Summary,
     events: Vec<timeline::Event>,
-    reuses: Vec<SpanValue<Result<String, ()>>>,
-    rhs: Vec<SpanValue<String>>,
-    reuse_index: intervals::Intervals<Result<String, ()>>,
-    rhs_index: intervals::Intervals<String>,
+    reuses: Vec<SpanValue<Result<GoCallRhs, ()>>>,
+    rhs: Vec<SpanValue<Option<GoCallRhs>>>,
+    reuse_index: intervals::Intervals<Result<GoCallRhs, ()>>,
+    rhs_index: intervals::Intervals<Option<GoCallRhs>>,
     timelines: [OnceCell<timeline::Timeline>; 4],
 }
 struct Facts {
@@ -177,7 +177,7 @@ pub(super) fn reuses(
     function: Node<'_>,
     name: &str,
     byte: usize,
-) -> Option<Result<Vec<String>, ()>> {
+) -> Option<Result<Vec<GoCallRhs>, ()>> {
     with_facts(p, function, |rows| {
         let mut result = Ok(Vec::new());
         if let Some(row) = rows.names.get(name) {
@@ -202,7 +202,7 @@ pub(super) fn rhs(
     name: &str,
     line: usize,
     byte: usize,
-) -> Option<Option<String>> {
+) -> Option<Option<GoCallRhs>> {
     if !consistent_line(p, line, byte) {
         return None;
     }
@@ -210,8 +210,8 @@ pub(super) fn rhs(
         let mut result = None;
         if let Some(row) = rows.names.get(name) {
             row.rhs_index.visit(byte, |value| {
-                result = Some(value.clone());
-                false
+                result.clone_from(value);
+                true
             });
         }
         result

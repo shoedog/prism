@@ -170,20 +170,6 @@ fn binding_names(p: &ParsedFile, n: Node<'_>) -> BTreeSet<String> {
     out
 }
 
-fn call_rhs(p: &ParsedFile, n: Node<'_>) -> Result<String, ()> {
-    let right = n.child_by_field_name("right").ok_or(())?;
-    let mut c = right.walk();
-    let rhs: Vec<_> = right.named_children(&mut c).collect();
-    if rhs.len() != 1 || rhs[0].kind() != "call_expression" {
-        return Err(());
-    }
-    let func = p.call_function_node(&rhs[0]).ok_or(())?;
-    if !matches!(func.kind(), "identifier" | "selector_expression") {
-        return Err(());
-    }
-    Ok(p.node_text(&func).trim().to_owned())
-}
-
 struct Collector<'p> {
     p: &'p ParsedFile,
     scopes: Scopes,
@@ -228,13 +214,7 @@ impl Collector<'_> {
             reuse,
         });
     }
-    fn walk(
-        &mut self,
-        n: Node<'_>,
-        root: bool,
-        mut span: (usize, usize),
-        blocked_rhs: &mut Vec<String>,
-    ) {
+    fn walk(&mut self, n: Node<'_>, root: bool, mut span: (usize, usize)) {
         let p = self.p;
         if !root && p.language.function_node_types().contains(&n.kind()) {
             return;
@@ -256,7 +236,6 @@ impl Collector<'_> {
                 .map(|s| intersect(span, (s.start_byte(), s.end_byte())))
                 .unwrap_or((0, 0))
         };
-        let mut rhs_block = None;
         match n.kind() {
             "short_var_declaration" => {
                 let reuses = self.scopes.reuses(p, n);
@@ -273,36 +252,26 @@ impl Collector<'_> {
                                 lo: scoped().0.max(n.start_byte() + 1),
                                 hi: scoped().1,
                                 value: if first == Some(name) {
-                                    call_rhs(p, n)
+                                    p.go_call_rhs(n).ok_or(())
                                 } else {
                                     Err(())
                                 },
                             });
                     }
-                    // RHS relocation prunes a receiver-first statement's subtree
-                    // even if the statement itself has no qualifying call RHS.
-                    let mut c = left.walk();
-                    let first_rhs_name = left
-                        .named_children(&mut c)
-                        .next()
-                        .map(|v| p.node_text(&v).trim().to_owned());
-                    if let Some(name) =
-                        first_rhs_name.filter(|_| n.child_by_field_name("right").is_some())
-                    {
-                        if !blocked_rhs.contains(&name) {
-                            if let Ok(value) = call_rhs(p, n) {
-                                self.names
-                                    .entry(name.clone())
-                                    .or_default()
-                                    .rhs
-                                    .push(SpanValue {
-                                        lo: span.0.max(n.start_byte() + 1),
-                                        hi: span.1,
-                                        value,
-                                    });
-                            }
-                        }
-                        rhs_block = Some(name);
+                    // Visible from the end of its statement to the end of its scope. A name
+                    // that is not the first has no one call of its own.
+                    let declared: BTreeSet<_> = names.iter().collect();
+                    for name in declared.into_iter().filter(|name| !reuses.contains(*name)) {
+                        let (lo, hi) = scoped();
+                        self.names
+                            .entry(name.clone())
+                            .or_default()
+                            .rhs
+                            .push(SpanValue {
+                                lo: lo.max(n.end_byte()),
+                                hi,
+                                value: (first == Some(name)).then(|| p.go_call_rhs(n)).flatten(),
+                            });
                     }
                 }
                 if let Some(left) = lhs.or_else(|| n.child_by_field_name("name")) {
@@ -393,15 +362,9 @@ impl Collector<'_> {
             }
             _ => {}
         }
-        if let Some(name) = rhs_block.as_ref() {
-            blocked_rhs.push(name.clone());
-        }
         let mut c = n.walk();
         for child in n.children(&mut c) {
-            self.walk(child, false, span, blocked_rhs);
-        }
-        if rhs_block.is_some() {
-            blocked_rhs.pop();
+            self.walk(child, false, span);
         }
     }
 }
@@ -420,6 +383,6 @@ pub(super) fn collect(p: &ParsedFile, root: Node<'_>) -> BTreeMap<String, NameFa
     for (name, seed) in collector.parameter_summaries(root, false) {
         collector.names.entry(name).or_default().seed = seed;
     }
-    collector.walk(root, true, (0, usize::MAX), &mut Vec::new());
+    collector.walk(root, true, (0, usize::MAX));
     collector.names
 }
