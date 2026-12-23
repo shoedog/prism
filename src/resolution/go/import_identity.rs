@@ -300,6 +300,10 @@ impl CallGraph {
         } else if !aliases.is_empty() || legacy.is_some_and(|map| map.contains_key(q)) {
             // An alias without a read path stays a drop until the premises refuse it.
             reading.class = GoImportClass::of(GoImportOutcome::Drop(GoImportDrop::NoBinder));
+        } else if site.receiver_materialized {
+            // A file with a parse error has no binding facts, but the receiver scan proved
+            // `q` a local.
+            reading.class = GoImportClass::of(GoImportOutcome::NotImport("local_receiver"));
         } else {
             self.unbound(&mut reading, specs, q);
         }
