@@ -642,3 +642,37 @@ func if2FieldReadElsewhere() bool {
 	}
 	return false
 }
+
+// ---- PR review round 2: an operand the grammar reads as a type still reads the name ----
+
+type if2State struct {
+	kind int
+	next []func(int) *if2State
+}
+
+var if2Table = map[int]func(int) *if2State{7: func(v int) *if2State { return &if2State{kind: v} }}
+
+func if2MkState(v int) *if2State {
+	return &if2State{kind: v, next: []func(int) *if2State{func(d int) *if2State { return &if2State{kind: v + d} }}}
+}
+func if2Kind(s *if2State) int { return s.kind }
+
+// The initializer picks the transition from the state d1 wrote (7), so the new state is 8.
+// T: s d1>uh +
+func if2CallElementOfField() bool {
+	s := if2MkState(7) // @d1
+	if s = s.next[0](1); if2Kind(s) == 8 { // @uh
+		return true
+	}
+	return false
+}
+
+// The table has an entry for 7 only; any other key would call a nil function.
+// T: s d1>uh +
+func if2CallTableByField() bool {
+	s := if2MkState(7) // @d1
+	if s = if2Table[s.kind](8); if2Kind(s) == 8 { // @uh
+		return true
+	}
+	return false
+}

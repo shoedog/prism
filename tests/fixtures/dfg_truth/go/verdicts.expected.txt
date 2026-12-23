@@ -283,6 +283,8 @@ ok                 m_if2.go:if2MethodValuePromoted           x        d1>uh (607
 ok                 m_if2.go:if2MethodValueAlias              x        d1>uh (617->619) truth +  prism ['exact']
 ok                 m_if2.go:if2MethodValueImported           x        d1>uh (627->629) truth +  prism ['exact']
 WRONG-EXACT        m_if2.go:if2FieldReadElsewhere            s        d1>uh (638->640) truth -  prism ['exact']
+ok                 m_if2.go:if2CallElementOfField            s        d1>uh (663->664) truth +  prism ['exact']
+ok                 m_if2.go:if2CallTableByField              s        d1>uh (673->674) truth +  prism ['exact']
 UNLISTED           m_if2.go:if2ElseIfChain                   ok       (44->50) prism ['killed@47'] to=['ok']
 UNLISTED           m_if2.go:if2ElseIfChain                   ok       (47->50) prism ['killed@49'] to=['ok']
 UNLISTED           m_if2.go:if2Parallel                      a        (58->60) prism ['killed@59'] to=['a']
@@ -802,4 +804,4 @@ ok                 m_typeswitch.go:typeSwitchDefault                r        d3>
 ok                 m_typeswitch.go:typeSwitchDefault                v        d4>u2 (47->49) truth +  prism ['exact']
 ok                 m_typeswitch.go:typeSwitchDefault                v        d4>u3 (47->51) truth +  prism ['exact']
 UNLISTED           m_typeswitch.go:typeSwitchSelf                   v        (15->14) prism ['cfg_incomplete'] to=['v']
---- FALSE-KILLED=6 MISSING=20 UNLISTED=122 WRONG-EXACT=35 WRONG-EXACT(model)=2 doubt=116 false-edge=89 indirect:edge=1 indirect:none=1 ok=386 ok-killed=22 report=4
+--- FALSE-KILLED=6 MISSING=20 UNLISTED=122 WRONG-EXACT=35 WRONG-EXACT(model)=2 doubt=116 false-edge=89 indirect:edge=1 indirect:none=1 ok=388 ok-killed=22 report=4

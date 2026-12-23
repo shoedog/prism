@@ -28,7 +28,9 @@
 //! - B4: no selector chain of the owner is rooted at `x`, called or not. A method call or a method
 //!   value takes `&x` when the receiver is a pointer, and nothing here tells a method from a field
 //!   (the method can be promoted, imported or declared in another file), so a plain field read
-//!   `x.f` refuses too.
+//!   `x.f` refuses too. The grammar reads some operands as types (`table[x.kind](v)`,
+//!   `x.steps[i](v)`, `new(x.f)`): the root of the chain is then a `package_identifier`, which is
+//!   no occurrence for G3, G4 and B2 either, so a name the owner spells that way refuses.
 //! - NR: `x` is not a named result of the owner (a bare `return` on the row reads it).
 //!
 //! P(d), cached per raw def span with the declaration it binds: the span is an identifier whose
@@ -65,7 +67,7 @@ struct OwnerScan {
     addressed: BTreeSet<String>,
     /// B3: such an operand whose root is not established.
     address_unknown: bool,
-    /// B4: roots of a selector chain, called or not.
+    /// B4: roots of a selector chain, called or not, and every `package_identifier`.
     selected: BTreeSet<String>,
     /// NR: the owner's named results.
     results: BTreeSet<String>,
@@ -364,6 +366,10 @@ impl<'o, 'a> HeaderInit<'o, 'a> {
                         scan.selected
                             .insert(self.parsed.node_text(&root).to_owned());
                     }
+                }
+                "package_identifier" => {
+                    scan.selected
+                        .insert(self.parsed.node_text(&node).to_owned());
                 }
                 "slice_expression" => self.scan_address(node, &mut scan),
                 "unary_expression"
