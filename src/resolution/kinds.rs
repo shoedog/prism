@@ -87,6 +87,9 @@ pub enum ResolutionKind {
     ArgumentFollow,
     /// Disabled staged contextual source owner; never persisted.
     ContextualOwner,
+    /// #1088 PR 1g: one of several declarations of `F` in the imported Go package, of which
+    /// each build compiles one. Always NameOnly.
+    BuildAlternative,
 }
 
 impl ResolutionKind {
@@ -121,6 +124,7 @@ impl ResolutionKind {
             ResolutionKind::ParameterCallback => "parameter_callback",
             ResolutionKind::ArgumentFollow => "argument_follow",
             ResolutionKind::ContextualOwner => "contextual_owner",
+            ResolutionKind::BuildAlternative => "build_alternative",
         }
     }
 }

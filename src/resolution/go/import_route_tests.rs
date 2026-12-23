@@ -278,7 +278,7 @@ fn a_pool_the_old_filter_never_saw_is_nameonly() {
 }
 
 #[test]
-fn an_existing_pool_keeps_its_grade_and_loses_the_decoy() {
+fn a_pool_is_nameonly_and_has_no_decoy() {
     let alt = |tag: &str| format!("//go:build {tag}\n\npackage lib\n\nfunc F() {{}}\n");
     let caller = app("\"example.test/m/lib\"", "lib.F");
     let (a, b) = (alt("linux"), alt("!linux"));
@@ -291,7 +291,7 @@ fn an_existing_pool_keeps_its_grade_and_loses_the_decoy() {
     ]);
     assert_eq!(
         app_edges(temp.path(), "lib.F"),
-        ["lib/a.go:5 exact", "lib/b.go:5 exact"]
+        ["lib/a.go:5 nameonly", "lib/b.go:5 nameonly"]
     );
 }
 

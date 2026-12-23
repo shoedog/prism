@@ -23,12 +23,29 @@ pub struct GoBuildProfile {
     pub build_unparsed: bool,
 }
 
+impl GoBuildProfile {
+    /// The file has a constraint that was read, in its name or in its header.
+    pub(crate) fn is_constrained(&self) -> bool {
+        self.goos.is_some() || self.goarch.is_some() || self.build_expr.is_some()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum BuildExpr {
     Tag(String),
     Not(Box<BuildExpr>),
     And(Vec<BuildExpr>),
     Or(Vec<BuildExpr>),
+}
+
+impl BuildExpr {
+    /// A tag as go/build matches it: `boringcrypto` is the old name of its experiment.
+    fn tag(name: &str) -> Self {
+        Self::Tag(match name {
+            "boringcrypto" => "goexperiment.boringcrypto".to_string(),
+            _ => name.to_string(),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -143,6 +160,12 @@ pub(crate) fn go_visible_with_package(
     }
 }
 
+/// Whether some build (GOOS, GOARCH, tags) compiles both files, whatever their packages. A
+/// constraint that was not read, or that names too many tags, excludes nothing.
+pub(crate) fn go_builds_together(a: &GoBuildProfile, b: &GoBuildProfile) -> bool {
+    !a.is_constrained() || !b.is_constrained() || build_sat(a, b).compatible
+}
+
 pub fn visibility_allows_exact(
     profile: Option<&GoBuildProfile>,
     visibility: &GoBuildVisibility,
@@ -170,32 +193,26 @@ pub(crate) fn package_clause(parsed: &ParsedFile) -> Option<String> {
     None
 }
 
+/// The constraint of a file name, as go/build's `goodOSArchFile` reads it: the name ends at
+/// its first dot (`v1.x_linux.go` has none, `z_linux.pb.go` is linux's), what stands before
+/// the first `_` is no constraint, and a last `_test` is dropped.
 fn filename_constraints(path: &str) -> (Option<String>, Option<String>) {
     let file = path.rsplit('/').next().unwrap_or(path);
-    let Some(mut stem) = file.strip_suffix(".go") else {
+    let name = file.split('.').next().unwrap_or(file);
+    let Some((_, tail)) = name.split_once('_') else {
         return (None, None);
     };
-    if let Some(stripped) = stem.strip_suffix("_test") {
-        stem = stripped;
+    let mut parts: Vec<&str> = tail.split('_').collect();
+    if parts.last() == Some(&"test") {
+        parts.pop();
     }
-    let parts: Vec<&str> = stem.split('_').collect();
-    if parts.len() >= 3 && !parts[..parts.len() - 2].join("_").is_empty() {
-        let a = parts[parts.len() - 2];
-        let b = parts[parts.len() - 1];
-        if is_goos(a) && is_goarch(b) {
-            return (Some(a.to_string()), Some(b.to_string()));
-        }
+    let known = |part: &str| Some(part.to_string());
+    match parts.as_slice() {
+        [.., os, arch] if is_goos(os) && is_goarch(arch) => (known(os), known(arch)),
+        [.., last] if is_goos(last) => (known(last), None),
+        [.., last] if is_goarch(last) => (None, known(last)),
+        _ => (None, None),
     }
-    if parts.len() >= 2 && !parts[..parts.len() - 1].join("_").is_empty() {
-        let last = parts[parts.len() - 1];
-        if is_goos(last) {
-            return (Some(last.to_string()), None);
-        }
-        if is_goarch(last) {
-            return (None, Some(last.to_string()));
-        }
-    }
-    (None, None)
 }
 
 fn parse_build_header(source: &str) -> (Option<BuildExpr>, usize) {
@@ -281,7 +298,7 @@ fn parse_build_header(source: &str) -> (Option<BuildExpr>, usize) {
                 if !valid_tag(tag) {
                     return (None, 1);
                 }
-                let atom = BuildExpr::Tag(tag.to_string());
+                let atom = BuildExpr::tag(tag);
                 ands.push(if neg {
                     BuildExpr::Not(Box::new(atom))
                 } else {
@@ -559,7 +576,7 @@ impl Parser {
             return None;
         }
         self.pos += 1;
-        Some(BuildExpr::Tag(tok))
+        Some(BuildExpr::tag(&tok))
     }
 
     fn peek(&self) -> Option<&str> {

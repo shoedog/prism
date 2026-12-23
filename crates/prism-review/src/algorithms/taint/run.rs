@@ -600,6 +600,8 @@ pub(super) fn slice_attributed_impl(
     let mut sources_with_emitted_sinks: BTreeSet<(String, usize)> = BTreeSet::new();
     let mut evidence_for_sources: BTreeMap<(String, usize), EvidencePath> = BTreeMap::new();
     let mut evidence_for_added_sources: BTreeMap<(String, usize), EvidencePath> = BTreeMap::new();
+    // Apart from the added ones: a path over the steps of `try` changes no evidence of a source that an earlier stage reports.
+    let mut evidence_for_exit_sources: BTreeMap<(String, usize), EvidencePath> = BTreeMap::new();
 
     // Only a run seeded from the diff asks which flows the diff has a part in (#622).
     let diff_touch = taint_config.taint_from_diff.then(|| {
@@ -679,6 +681,7 @@ pub(super) fn slice_attributed_impl(
         for (across, (sf, sl)) in first.chain(across.map(|source| (true, source))) {
             let (reach, evidence_for_sources) = match across {
                 false => (&stage, &mut evidence_for_sources),
+                true if exit_sinks.contains(&sink) => (later, &mut evidence_for_exit_sources),
                 true => (later, &mut evidence_for_added_sources),
             };
             sources_with_emitted_sinks.insert((sf.clone(), *sl));
@@ -709,6 +712,7 @@ pub(super) fn slice_attributed_impl(
                         // A sink of a later stage changes no evidence of the first.
                         let kept = match std::ptr::eq(own, &stage) {
                             true => &mut evidence_for_sources,
+                            false if exit_sinks.contains(&sink) => &mut evidence_for_exit_sources,
                             false => &mut evidence_for_added_sources,
                         };
                         keep_best_evidence(kept, (sf.to_string(), sl), evidence);
@@ -935,6 +939,7 @@ pub(super) fn slice_attributed_impl(
             evidence_for_sources
                 .get(&(file.clone(), *line))
                 .or_else(|| evidence_for_added_sources.get(&(file.clone(), *line)))
+                .or_else(|| evidence_for_exit_sources.get(&(file.clone(), *line)))
                 .cloned()
                 .unwrap_or_else(|| EvidencePath::unlabeled_for("taint")),
         ));
