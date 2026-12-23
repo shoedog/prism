@@ -375,7 +375,9 @@ mod stream;
 /// - v212: a cross-file JS-family `free_single` Call/Return edge is NameOnly (#891); cached call edges change.
 /// - v213: `CallGraph::go_import_facts` joins the positional layout (#1088 PR 1b); facts only.
 /// - v214: a Go def loses the edges into an `if` header row that its initializer overwrites (A2, #1089); cached DataFlow changes.
-const CACHE_VERSION: u32 = 214;
+/// - v215: `CallGraph::js_module_routes` joins the positional layout (JS/TS module route table, #352); facts only.
+/// - v216: a JS-family loop with a certified constant-true test has no header exit (#797); cached labels and CFG edges change.
+const CACHE_VERSION: u32 = 216;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -908,7 +910,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 214);
+        assert_eq!(super::CACHE_VERSION, 216);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

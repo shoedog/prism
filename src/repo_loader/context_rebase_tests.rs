@@ -289,12 +289,16 @@ fn rebase_without_js_config_only_rebases_paths() {
     let original = without(&union, &["ctx.ts"]);
     let captured = scope_graph_build_inputs(d.path(), &original);
     assert!(
-        captured.js_paths_snapshot.configs.is_empty()
-            && js_entries(&captured.manifest_hashes).is_empty(),
+        captured.js_paths_snapshot.configs.is_empty(),
         "inadmissible precondition: the capture holds a JS config"
     );
+    // The module route inventory is the one entry of a repository without a config: a
+    // relative route depends on files that are not indexed too.
+    let entries = js_entries(&captured.manifest_hashes);
+    let names: Vec<&str> = entries.keys().map(String::as_str).collect();
+    assert_eq!(names, ["js_paths_module_routes"]);
     let rebased = rebase_scope_inputs(&captured, &union);
-    assert!(rebased.js_paths_snapshot.topology().is_empty());
+    assert_eq!(rebased.js_paths_snapshot.topology(), entries);
     assert_eq!(rebased.manifest_hashes, captured.manifest_hashes);
     assert_captured_values_kept(&rebased, &captured);
     assert_eq!(rebased.all_file_paths, keys(&union));

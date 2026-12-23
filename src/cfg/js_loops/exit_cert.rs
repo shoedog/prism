@@ -11,8 +11,10 @@
 //!   form with no rule, or a jump whose target is not found, refuses;
 //! * every kill reaching definitions has in the statement (`kills_of`: the producer's recorded defs, those of nested
 //!   callables included, and the write census's sites) is on the closed accept list (`accept`): a write of a plain
-//!   name or a static member chain that every execution of its node performs. The exit also led round every other
-//!   kill, so one kill off the list refuses the statement. Do not list refused forms here.
+//!   name or a static member chain that every execution of its node performs, or a loop header's (an exhausted
+//!   iterator binds no name; an update admits only the loops inside its `for`). The exit also led round every other
+//!   kill, so one kill off the list refuses the statement. Do not list refused forms here. A property is storage:
+//!   getters, setters, Proxies, frozen properties and accessor-backed globals are out of model, as for `Exact`.
 //!
 //! A loop the certificate does not cover keeps the exit, which is main's answer. The statement is walked once,
 //! whatever number of loops it holds.

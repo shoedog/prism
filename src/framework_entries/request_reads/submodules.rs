@@ -50,25 +50,50 @@ pub(super) fn exclude(
 }
 
 /// Absence supplies no additional exclusions. Anything except an entirely understood
-/// regular file withholds the whole inventory. Never follow a manifest symlink.
-fn declared(root: &Path) -> Option<BTreeSet<String>> {
+/// regular file withholds the whole inventory. A manifest that is a symlink at the time of the
+/// check is refused (#1079): on Unix the open itself refuses it and the descriptor is judged;
+/// elsewhere the path is checked before the open.
+pub(super) fn declared(root: &Path) -> Option<BTreeSet<String>> {
     const LIMIT: u64 = 2 * 1024 * 1024;
-    let path = root.join(".gitmodules");
-    match fs::symlink_metadata(&path) {
+    let file = match open_manifest(&root.join(".gitmodules")) {
+        Ok(file) => file,
         Err(e) if e.kind() == ErrorKind::NotFound => return Some(BTreeSet::new()),
-        Ok(meta) if meta.is_file() && meta.len() <= LIMIT => {}
-        _ => return None,
+        Err(_) => return None,
+    };
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > LIMIT {
+        return None;
     }
     let mut text = String::new();
-    fs::File::open(path)
-        .ok()?
-        .take(LIMIT + 1)
-        .read_to_string(&mut text)
-        .ok()?;
+    file.take(LIMIT + 1).read_to_string(&mut text).ok()?;
     if text.len() as u64 > LIMIT {
         return None;
     }
     parse(&text)
+}
+
+/// Opens the manifest for reading without following a symbolic link at its last component
+/// (`O_NOFOLLOW`; `O_NONBLOCK` so a named pipe cannot block the open). A link fails the open.
+#[cfg(unix)]
+pub(super) fn open_manifest(path: &Path) -> std::io::Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+}
+
+/// Without `O_NOFOLLOW` the link is refused by a path check and the handle is judged by the
+/// caller's descriptor metadata.
+#[cfg(not(unix))]
+pub(super) fn open_manifest(path: &Path) -> std::io::Result<fs::File> {
+    if fs::symlink_metadata(path)?.file_type().is_symlink() {
+        return Err(std::io::Error::new(
+            ErrorKind::InvalidInput,
+            "manifest is a symlink",
+        ));
+    }
+    fs::File::open(path)
 }
 
 /// Closed subset of .gitmodules. One literal relative path per named section, with

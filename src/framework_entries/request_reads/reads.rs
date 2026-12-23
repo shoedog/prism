@@ -47,6 +47,14 @@ pub struct Read {
 
 /// The reads of every certified handler of the inventory, in file and source order.
 pub fn reads(inventory: &Inventory, registrations: &[Registration]) -> Vec<Read> {
+    reads_with(|path| inventory.files().get(path), registrations)
+}
+
+/// `reads` over the files `lookup` answers for (a review's stage one reads its own parsed files).
+pub(super) fn reads_with<'f>(
+    lookup: impl Fn(&str) -> Option<&'f ParsedFile>,
+    registrations: &[Registration],
+) -> Vec<Read> {
     let mut handlers: BTreeMap<(&str, usize, usize), Vec<&Registration>> = BTreeMap::new();
     for registration in registrations {
         let key = (
@@ -59,7 +67,7 @@ pub fn reads(inventory: &Inventory, registrations: &[Registration]) -> Vec<Read>
     let mut censuses: BTreeMap<&str, Option<ModuleCensus>> = BTreeMap::new();
     let mut out = Vec::new();
     for ((path, start, _), mut group) in handlers {
-        let Some(file) = inventory.files().get(path) else {
+        let Some(file) = lookup(path) else {
             continue;
         };
         let census = censuses
