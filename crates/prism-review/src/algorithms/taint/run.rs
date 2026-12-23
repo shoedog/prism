@@ -204,7 +204,7 @@ pub(super) fn slice_attributed_impl(
         synthesize_target_seed_paths(&framework_seeds, ctx, &mut paths, &mut added, scope);
     }
     synthesize_exit_seed_paths(&framework_seeds, ctx, &mut exits.paths, scope);
-    exits.settle(&paths, &taint_sources, ctx.files);
+    exits.leave_inline(&taint_sources, ctx.files);
 
     // Sanitizer propagation hook (spec §3.6): for each path, walk the function
     // body containing its source and mark `cleansed_for` for any cleanser whose
@@ -267,7 +267,8 @@ pub(super) fn slice_attributed_impl(
             steps,
         };
         for edge in &path.edges {
-            if steps && !exits.bring(&(edge.to.file.clone(), edge.to.line)) {
+            let to = (edge.to.file.clone(), edge.to.line);
+            if steps && !exits.may_judge(&to) {
                 continue;
             }
             all_tainted
@@ -310,6 +311,10 @@ pub(super) fn slice_attributed_impl(
                     }
                     _ => false,
                 };
+                // A match takes the tainted value, whether it is silenced below or not.
+                if !steps && matches!(outcome, SinkMatchOutcome::Match(_)) {
+                    exits.judge(&to);
+                }
 
                 // Suppress flat substring matches on lines that are recognized
                 // framework SOURCE calls — e.g., `Query` would otherwise fire
@@ -362,6 +367,9 @@ pub(super) fn slice_attributed_impl(
                         #[cfg(test)]
                         old_visits::flat(&sink_classifier, &names, &paths, path, edge, parsed, id);
                         let sink = (edge.to.file.clone(), edge.to.line);
+                        if !steps {
+                            exits.judge(&sink);
+                        }
                         stage.sinks.insert(sink.clone());
                         if let Some(first_edge) = path.edges.first() {
                             stage

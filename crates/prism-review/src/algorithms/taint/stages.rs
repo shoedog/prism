@@ -17,7 +17,7 @@
 //! changed line to an origin below the sink (#1138).
 //!
 //! A third stage takes the paths of the walk with the steps of `try` (`exit_paths.rs`, #1131): it
-//! judges only lines that neither of the others visits.
+//! judges the lines on which neither of the others judged a sink.
 //!
 //! What a finding does not name is shared: a source that only the second stage connects to a sink
 //! of the first is a `taint_source` of its own.
