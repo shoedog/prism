@@ -68,10 +68,26 @@ fn f1_constant_true_loop_rows_are_not_exact() {
         (fixture!("L27"), "x@2->x@10"),
         (fixture!("IF-x1else-e20wtrue"), "x@4->x@12"),
         (fixture!("IF-x2noelse-e20wtrue"), "x@4->x@10"),
-        (fixture!("IF-x4case-e20wtrue"), "x@6->x@13"),
         (fixture!("IF-x7inelse-e20wtrue"), "x@6->x@12"),
         (fixture!("IF-x8deep-e20wtrue"), "x@5->x@16"),
         (fixture!("IF-x9elseif-e20wtrue"), "x@4->x@14"),
+    ]);
+}
+
+/// Matrix row `IF-x4case`: the loop is inside a `case`, so it keeps its exit and main's wrong `exact` with it
+/// (`js_loops/exit_cert.rs`). `switch` has no dispatch edges: the exit can be the only route past the case, as in
+/// the second function, whose `x@2->x@10` an execution carries.
+#[test]
+fn f1_a_loop_inside_a_case_keeps_mains_labels() {
+    assert_exact(&[
+        (fixture!("IF-x4case-e20wtrue"), "x@6->x@13"),
+        (
+            (
+                "one case, no default",
+                "function f() {\n  let x = 2;\n  switch (n()) {\n    case 0:\n      while (true) {\n        x = 6;\n        if (b()) break;\n      }\n  }\n  sink(10, x);\n}\n",
+            ),
+            "x@2->x@10",
+        ),
     ]);
 }
 
