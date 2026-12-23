@@ -227,11 +227,11 @@ fn the_kelvin_sign_is_refused_by_its_spelling() {
 }
 
 /// Every edge of the fixtures from a definition to a read, and no other, with its label (the few edges from a read
-/// back to a definition carry none). In a function without a loop a certified pair has the label of the second
-/// implementation's graph (`expected.labels.jsonl`, column `why`: `graph`); every other label is the one
-/// from before, also in a function the solver refuses (`refused`).
+/// back to a definition carry none). A certified pair has the label of the second implementation's graph
+/// (`expected.labels.jsonl`, column `why`: `graph`); every other label is the line graph's, also in a function
+/// the solver refuses (`refused`).
 #[test]
-fn a_certified_pair_without_a_loop_takes_the_graphs_label() {
+fn a_certified_pair_takes_the_graphs_label() {
     let text = std::fs::read_to_string(fixtures().join("expected.labels.jsonl")).unwrap();
     let rows: Vec<Value> = text
         .lines()
@@ -306,12 +306,16 @@ fn a_certified_pair_without_a_loop_takes_the_graphs_label() {
     }
     let list = wrong.join("\n");
     assert!(wrong.is_empty(), "{} labels\n{list}", wrong.len());
-    assert_eq!(kinds.len(), 7, "control: every kind of move, {kinds:?}");
+    assert_eq!(kinds.len(), 8, "control: every kind of move, {kinds:?}");
     assert_eq!(moved, want);
-    assert_eq!(
-        lines,
-        BTreeSet::from(["ma02 killed@23 to killed@21".to_owned()])
-    );
+    let another_line = [
+        "fj04 killed@233 to killed@231",
+        "ma02 killed@23 to killed@21",
+        "na16 killed@165 to killed@162",
+        "pg03 killed@280 to killed@278",
+        "rb01 killed@140 to killed@137",
+    ];
+    assert_eq!(lines, another_line.map(str::to_owned).into());
 }
 
 /// A `moved` row says what is stored. The import's own pair with the `return` is `exact` on the graph, but the
@@ -343,26 +347,50 @@ fn a_moved_row_has_the_stored_label() {
 /// from the definition to the read.
 #[test]
 fn a_killed_label_names_the_line_of_the_store() {
-    let killed: BTreeSet<_> = run(None)
-        .0
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .filter(|edge| edge["doubt"] == "killed" && edge["from"]["file"] == "s42_hidden.py")
-        .map(|edge| {
-            [
-                &edge["from"]["line"],
-                &edge["to"]["line"],
-                &edge["kill_line"],
-            ]
-            .map(|l| l.as_u64())
-        })
-        .collect();
-    let row = |lines: [u64; 3]| lines.map(Some);
+    let (out, _) = run(None);
+    let killed = |file: &str| -> BTreeSet<[u64; 3]> {
+        let edges = out
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap());
+        let killed = edges.filter(|e| e["doubt"] == "killed" && e["from"]["file"] == file);
+        let lines = killed
+            .map(|e| [&e["from"]["line"], &e["to"]["line"], &e["kill_line"]].map(Value::as_u64));
+        lines.map(|row| row.map(Option::unwrap)).collect()
+    };
     // The first is the refused `ha07`'s, the second `ha08`'s, which was `cfg_incomplete`.
-    assert_eq!(
-        killed,
-        BTreeSet::from([row([50, 56, 55]), row([60, 62, 61]), row([87, 89, 88])])
-    );
+    let without_a_loop = BTreeSet::from([[50, 56, 55], [60, 62, 61], [87, 89, 88]]);
+    assert_eq!(killed("s42_hidden.py"), without_a_loop);
+    // A `for` target stores on the line of its header (20, 52), also in a later turn (`hb06`).
+    let loops = BTreeSet::from([[19, 21, 20], [19, 25, 20], [29, 32, 31], [55, 53, 52]]);
+    assert_eq!(killed("s43_hidden.py"), loops);
+}
+
+/// `dfg_label_loop_carried` counts what is `exact` and read above its definition, by the final label.
+#[test]
+fn the_loop_counter_follows_the_graphs_label() {
+    let (out, _) = run(None);
+    let edges = out
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap());
+    // A definition and a read of one path: not an argument and its parameter.
+    let above = |e: &Value| {
+        let (from, to) = (&e["from"], &e["to"]);
+        let read = from["access"] == "def" && to["access"] == "use" && from["path"] == to["path"];
+        read && to["line"].as_u64() < from["line"].as_u64()
+    };
+    let counted = edges
+        .filter(|e| e["confidence"] == "exact" && above(e))
+        .count();
+    let stats = crate::prism_bin()
+        .unwrap()
+        .args(["nav", "--no-cache", "dfg-stats", "--repo"])
+        .arg(fixtures())
+        .output()
+        .unwrap();
+    let stats: Value = serde_json::from_slice(&stats.stdout).unwrap();
+    assert_eq!(stats["dfg_label_loop_carried"], json!(counted));
+    // 28 with the line graph's labels.
+    assert_eq!(counted, 37);
 }
 
 /// Labels that are wrong today, pinned with what CPython does; the slice that changes each is in the file.
@@ -392,18 +420,18 @@ fn the_rows_of_the_later_slices_have_todays_labels() {
         assert_eq!(*label, row["today"], "{row}");
         seen += 1;
     }
-    assert_eq!(seen, 10);
+    assert_eq!(seen, 7);
 }
 
 /// A file that names a hidden reader counts every spelling as a read (`hidden_readers.rs`): the labels of
 /// a fixture must not depend on it.
 #[test]
-fn only_the_fixture_for_it_names_a_hidden_reader() {
+fn only_the_fixtures_for_it_name_a_hidden_reader() {
     let mut files = 0;
     for entry in std::fs::read_dir(fixtures()).unwrap() {
         let path = entry.unwrap().path();
-        // The rows of a file that does name them.
-        let hidden = path.ends_with("s42_hidden.py");
+        // The rows of the files that do name them.
+        let hidden = path.ends_with("s42_hidden.py") || path.ends_with("s43_hidden.py");
         if path.extension().is_some_and(|e| e == "py") {
             let text = std::fs::read_to_string(&path).unwrap();
             let words = text.split(|c: char| !c.is_alphanumeric() && c != '_');
@@ -413,5 +441,5 @@ fn only_the_fixture_for_it_names_a_hidden_reader() {
             files += 1;
         }
     }
-    assert_eq!(files, 16);
+    assert_eq!(files, 18);
 }
