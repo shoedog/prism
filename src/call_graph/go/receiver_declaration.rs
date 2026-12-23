@@ -73,6 +73,11 @@ fn classify_local(
     let written = declared
         .written
         .filter(|(_, how)| var_local || *how != ReceiverRecovery::VarDecl)
+        // `NewT()` spells a T only when `NewT` is a function.
+        .filter(|_| {
+            let call = declared.call.as_ref();
+            call.is_none_or(|call| facts.names.declares_function(&call.callee, ctx.caller_file))
+        })
         .map(|(ty, how)| (owner_key(&peel_type(&ty)), how));
     // No type: the rungs for an untyped receiver follow.
     let open = |evidence| {

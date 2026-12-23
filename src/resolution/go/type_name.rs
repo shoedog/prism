@@ -6,9 +6,9 @@ use super::build_profile::GoBuildProfile;
 use crate::ast::go::declared_local::GoCallRhs;
 use crate::call_graph::go::import_index::{plain_import_path, GoCoverage, GoLookupKind};
 use crate::call_graph::go::import_sites::{GoImportFacts, GoSiteBinding, GoStoredName};
-use crate::call_graph::CallGraph;
+use crate::call_graph::{CallGraph, FunctionId};
 use crate::resolution::{
-    go_import_path_dir_key, resolve_go_owner_identity_with_mode, GoOwnerIdentity,
+    dir_of, go_import_path_dir_key, resolve_go_owner_identity_with_mode, GoOwnerIdentity,
     GoOwnerResolutionMode,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,6 +20,8 @@ pub(crate) struct GoTypeNames<'a> {
     pub(crate) imports: &'a BTreeMap<String, BTreeMap<String, String>>,
     pub(crate) package_basenames: &'a BTreeMap<String, BTreeSet<String>>,
     pub(crate) profiles: &'a BTreeMap<String, GoBuildProfile>,
+    pub(crate) functions: &'a BTreeMap<String, Vec<FunctionId>>,
+    pub(crate) method_owners: &'a BTreeMap<FunctionId, String>,
 }
 
 /// The package `q` binds in one file.
@@ -47,6 +49,8 @@ impl CallGraph {
             imports: &self.imports,
             package_basenames: &self.go_package_basenames,
             profiles: &self.go_file_profiles,
+            functions: &self.functions,
+            method_owners: &self.method_owners,
         }
     }
 }
@@ -200,6 +204,14 @@ impl<'a> GoTypeNames<'a> {
             imports.sites.get(&span),
             Some(GoSiteBinding::Alias(_) | GoSiteBinding::Default(_))
         )
+    }
+
+    /// Whether the package of `file` declares a function `name`, a `var` of a function not.
+    pub(crate) fn declares_function(self, name: &str, file: &str) -> bool {
+        let named = self.functions.get(name).into_iter().flatten();
+        named
+            .filter(|id| dir_of(&id.file) == dir_of(file))
+            .any(|id| !self.method_owners.contains_key(id))
     }
 
     /// Whether the call is `F(..)` of a local `F`.

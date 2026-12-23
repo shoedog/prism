@@ -89,8 +89,8 @@ impl ParsedFile {
                 && operand.kind() == "composite_literal"
         });
         match literal {
-            // A generic `&T[A]{}` has no readable owner, and a type that is not read closes the
-            // lookup by name.
+            // A generic `&T[A]{}` gives no type: its owner is not read, and the lookup by the
+            // method's name stays open.
             Some(literal) => self
                 .constructor_type(&literal)
                 .filter(|ty| !ty.contains('['))

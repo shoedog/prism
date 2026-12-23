@@ -27,6 +27,7 @@
 //! per-file recovery would create (docs/superpowers/pipeline-lessons.md
 //! doctrine 5).
 
+use super::import_sites::GoSiteBinding;
 use super::receiver_declaration::{classify_declared_receiver, classify_package_var};
 use super::receiver_index_visibility::resolve_go_return_type_call;
 use crate::ast::ParsedFile;
@@ -541,14 +542,17 @@ pub(crate) fn classify_go_receiver_expanded_with_partition(
     GoReceiverPrereqOrigin,
 ) {
     // The suppression gate of `classify_simple_ident`: a keyword receiver, the enclosing
-    // method's own receiver variable and an import name belong to other rungs.
-    let gated = !is_simple_ident_text(ctx.qualifier)
+    // method's own receiver variable and an import name belong to other rungs. A proved local
+    // of such a name is a local.
+    let plain = is_simple_ident_text(ctx.qualifier);
+    let gated = !plain
         || matches!(ctx.qualifier, "self" | "this" | "cls")
         || ctx.recv_var == Some(ctx.qualifier)
         || ctx
             .file_imports
             .is_some_and(|m| m.contains_key(ctx.qualifier));
-    if !gated {
+    let binding = facts.names.receiver_binding(ctx.caller_file, ctx.span());
+    if !gated || (plain && binding.is_some_and(GoSiteBinding::is_other_local)) {
         if let Some(answer) = classify_declared_receiver(ctx, facts, var_local) {
             return answer;
         }

@@ -123,6 +123,13 @@ impl GoImportFacts {
     }
 }
 
+impl GoSiteBinding {
+    /// A local that is not the receiver of the enclosing method.
+    pub(crate) fn is_other_local(&self) -> bool {
+        matches!(self, Self::Local(kind, _) if kind != "receiver")
+    }
+}
+
 /// A bare Go identifier.
 pub(crate) fn is_bare_identifier(text: &str) -> bool {
     let mut chars = text.chars();

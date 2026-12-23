@@ -2134,12 +2134,7 @@ impl CallGraph {
         }
 
         match site.qualifier.as_deref() {
-            Some(q)
-                if q == "self"
-                    || q == "this"
-                    || q == "cls"
-                    || self.receiver_vars.get(caller).map(String::as_str) == Some(q) =>
-            {
+            Some(q) if self.is_self_qualifier(site, q) => {
                 if let Some(owner) = self.method_owners.get(caller) {
                     let narrow = matches!(
                         crate::languages::Language::from_path(&caller.file),
@@ -2156,9 +2151,13 @@ impl CallGraph {
                         self.owner_lookup(owner, name)
                     };
                     if let Some(mut resolved) = looked_up {
+                        let hidden = self.go_is_other_local(site);
                         for callee in &mut resolved {
                             if callee.kind == ResolutionKind::QualifiedOwner {
                                 callee.kind = ResolutionKind::SelfReceiver;
+                            }
+                            if hidden {
+                                callee.confidence = ResolutionConfidence::NameOnly;
                             }
                         }
                         return ResolutionOutcome::hit(resolved);
@@ -2217,7 +2216,8 @@ impl CallGraph {
                 };
                 // R3: imported-module qualifier. If an import matches, the
                 // narrowed set is final; empty means the call is external.
-                if !recv_materialized && !js_ts_receiver_lexically_bound && !namespace_refused {
+                let bound = js_ts_receiver_lexically_bound || self.go_is_local(site);
+                if !recv_materialized && !bound && !namespace_refused {
                     if let Some(file_imports) = self.imports.get(&caller.file) {
                         if let Some(module_path) = file_imports.get(q) {
                             let ids = match self.functions.get(name) {
@@ -2269,7 +2269,8 @@ impl CallGraph {
 
                 // R3b: qualifier text is itself an owner key.
                 if !recv_materialized && is_simple_ident(q) {
-                    if let Some(mut resolved) = self.owner_lookup(q, name) {
+                    let found = self.owner_lookup(q, name);
+                    if let Some(mut resolved) = found.and_then(|f| self.go_type_or_guess(site, f)) {
                         for callee in &mut resolved {
                             if callee.kind == ResolutionKind::QualifiedOwner {
                                 callee.kind = ResolutionKind::QualifierOwner;
