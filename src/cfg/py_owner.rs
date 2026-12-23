@@ -51,8 +51,6 @@ pub(crate) struct PyGraph {
     pub(crate) successors: Vec<Vec<usize>>,
     /// The bytes each node runs, disjoint and in source order; a nested `def`'s body belongs to none.
     places: Vec<(Range<usize>, usize)>,
-    /// The function has a `for` or `while` of its own, also one whose body never comes round.
-    pub(crate) has_loop: bool,
 }
 
 /// Why an owner is not certified.
@@ -234,7 +232,6 @@ impl PyGraph {
             nodes: vec![PyNode::Entry],
             successors: vec![Vec::new()],
             places: Vec::new(),
-            has_loop: false,
         };
         graph.suite(parsed, list, vec![ENTRY], &mut Loop::default());
         graph
@@ -376,7 +373,6 @@ impl PyGraph {
         exhausted: Vec<usize>,
         around: &mut Loop,
     ) -> Vec<usize> {
-        self.has_loop = true;
         let mut inner = Loop {
             head: Some(head),
             breaks: Vec::new(),

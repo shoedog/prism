@@ -1,29 +1,33 @@
-//! The labels of certified Python pairs (Refs #1085, S4.2): a pair of a bare name whose owner has a certified
-//! graph without a loop and that fails no condition of `cfg/py_pair.rs` takes the label its own graph gives.
-//! Everything else keeps the label of the line graph: refused owners and pairs, owners with a loop (S4.3),
-//! fields and indexes, and every owner whose solve is refused (`RdUnavailable` returns before this runs).
-//! Labels only: the edges, `reaching_edges`, `loop_carried_edges` and the recall facts stay the line graph's.
+//! The labels of certified Python pairs (Refs #1085, S4.2 and S4.3): a pair of a bare name whose owner has a
+//! certified graph and that fails no condition of `cfg/py_pair.rs` takes the label its own graph gives.
+//! Everything else keeps the label of the line graph: refused owners and pairs, fields and indexes, and every
+//! owner whose solve is refused (`RdUnavailable` returns before this runs).
+//! Labels only: the edges, `reaching_edges` and the recall facts stay the line graph's.
 //!
 //! On the graph a definition and a read each stand on one node, by byte:
-//! - one node for both: `sameline`;
+//! - one node for both: `sameline`, also when the value comes round a loop (`n = n + 1`);
 //! - a definition that the entry does not reach: `cfg_incomplete`;
 //! - a definition that is live where the read's node starts: `exact`;
 //! - a route from the definition to the read, each one cut by a kill: `killed`, with the lowest line on which
 //!   a killing statement starts;
 //! - no route: `cfg_incomplete`.
 //!
-//! The label replaces what `py_bind::Binds::withhold` left, on purpose: that rule keeps every
-//! import from `exact`, because the line graph often has no node for it, and in a file that names a hidden reader
-//! (`eval`, `exec`, `locals`, ..) any spelling of a name counts as a read. Here an import is a node, and the
-//! syntax decides what a read is, whatever else the file names.
+//! A route may go round a loop: `exact` says that the value can arrive, in this turn or a later one. An `exact`
+//! read above its definition is counted as loop-carried (`loop_carried_edges`, `dfg_label_loop_carried`): the
+//! lines of the nodes are disjoint and ascend, so only a back edge leads there.
+//!
+//! The label replaces what `py_bind::Binds::withhold` left, on purpose. That rule keeps every import from
+//! `exact`, because the line graph often has no node for it, and in a file that names a hidden reader (`eval`,
+//! `exec`, `locals`, ..), where any spelling of a name counts as a read, `for` targets too. Here an import is a
+//! node, and the syntax decides what a read is, whatever else the file names.
 use super::census_pass::Pass;
 use super::graph::BitSet;
 use super::py_inputs::{self, PyInputs};
 use super::py_trace::{self, Labels};
 use super::reach_memo::{lowest_kill, Reachability};
-use super::{solve_reaching_sets, DefSite, RD_MAX_LINES};
+use super::{solve_reaching_sets, DefSite};
 use crate::ast::ParsedFile;
-use crate::cfg::py_owner::{self, PyNode, ENTRY};
+use crate::cfg::py_owner::{PyNode, ENTRY};
 use crate::cpg::binding_facts::BindingFacts;
 use crate::cpg::{FlowConfidence, FlowDoubt};
 use crate::data_flow::FlowEdge;
@@ -79,9 +83,7 @@ impl PyLabels {
         if parsed.language != Language::Python {
             return None;
         }
-        let graph = py_owner::certify(parsed, parsed.unwrap_decorated(owner), RD_MAX_LINES);
-        let graph = graph.ok().filter(|graph| !graph.has_loop)?;
-        let inputs = py_inputs::build_on(graph, parsed, owner, defs, facts);
+        let inputs = py_inputs::build(parsed, owner, defs, facts).ok()?;
         let nodes = inputs.graph.nodes.len();
         let mut successors = vec![Vec::new(); nodes];
         let mut predecessors = vec![Vec::new(); nodes];
