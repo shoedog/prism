@@ -192,6 +192,21 @@ fn g05_only_a_read_before_the_generator_is_released() {
     assert_eq!(both(other, "y", 3, 5), "exact");
 }
 
+/// Accepted cost: consumers that are no listed builtin called by its name.
+#[test]
+fn g15_a_consumer_outside_the_list_loses_a_true_exact() {
+    let constructs = [
+        "for i in ((x := n) for n in z):\n    pass",
+        "k = ''.join((x := n) for n in z)",
+        "k = [*((x := n) for n in z)]",
+        "k = Counter((x := n) for n in z)",
+    ];
+    expect(
+        "incomplete",
+        constructs.map(|construct| (construct.to_owned(), written_later(construct))),
+    );
+}
+
 /// `type A = x` evaluates `x` when `A.__value__` is first read, so a later write is what it sees.
 #[test]
 fn g06_a_lazy_type_alias_reads_later() {

@@ -9,7 +9,11 @@
 //! enclosing compound statement. The values there are those of the read only when nothing runs in
 //! between, so the definition must open the body of an `if`, `for`, `while` or `try` (comments aside),
 //! and the header of that statement must not write a name the part reads. This is syntactic and fails
-//! closed: another arm, a `with` or `class` body and the owner's own body give a capture.
+//! closed: another arm, a `with` body and the owner's own body give a capture, and so do (#1126):
+//! - a statement below a class body of the owner at any depth, which is no CFG statement, so the reads
+//!   would be placed on a header further out;
+//! - a written or read name with a second spelling (`Spelling`): names are compared as they are written.
+use crate::ast::python::hidden_readers::is_member_or_keyword;
 use crate::ast::ParsedFile;
 use std::collections::BTreeSet;
 use tree_sitter::Node;
@@ -20,6 +24,7 @@ pub(super) fn eager_parts(parsed: &ParsedFile, wrapper: Node<'_>) -> Vec<usize> 
     let Some(writes) = header_writes(parsed, wrapper) else {
         return Vec::new();
     };
+    let spelling = Spelling::at(wrapper);
     let mut parts: Vec<Node<'_>> = named(wrapper)
         .into_iter()
         .filter(|child| child.kind() == "decorator")
@@ -39,6 +44,7 @@ pub(super) fn eager_parts(parsed: &ParsedFile, wrapper: Node<'_>) -> Vec<usize> 
         !any(*part, &mut |node| {
             matches!(node.kind(), "lambda" | "generator_expression")
                 || (node.kind() == "identifier" && writes.contains(parsed.node_text(&node)))
+                || spelling.ambiguous(parsed, node)
         })
     });
     parts.iter().map(Node::id).collect()
@@ -58,12 +64,18 @@ fn header_writes<'p>(parsed: &'p ParsedFile, wrapper: Node<'_>) -> Option<BTreeS
     if first != Some(wrapper) || statement.child_by_field_name(body) != Some(block) {
         return None;
     }
+    if below_a_class_body(statement) {
+        return None;
+    }
+    let spelling = Spelling::at(wrapper);
     let mut writes = BTreeSet::new();
+    let mut ambiguous = false;
     let mut add = |target: Node<'_>| {
         any(target, &mut |node| {
             if node.kind() == "identifier" {
                 writes.insert(parsed.node_text(&node));
             }
+            ambiguous |= spelling.ambiguous(parsed, node);
             false
         });
     };
@@ -83,7 +95,39 @@ fn header_writes<'p>(parsed: &'p ParsedFile, wrapper: Node<'_>) -> Option<BTreeS
             false
         });
     }
-    Some(writes)
+    (!ambiguous).then_some(writes)
+}
+
+/// Whether a class body stands between `node` and the function that holds it.
+fn below_a_class_body(node: Node<'_>) -> bool {
+    std::iter::successors(node.parent(), Node::parent)
+        .take_while(|outer| !matches!(outer.kind(), "function_definition" | "lambda"))
+        .any(|outer| outer.kind() == "class_definition")
+}
+
+/// How names are spelled at a place of the file.
+struct Spelling {
+    /// Below a `class` at any depth, where `__x` is `_C__x`.
+    mangles: bool,
+}
+
+impl Spelling {
+    fn at(node: Node<'_>) -> Self {
+        Self {
+            mangles: std::iter::successors(node.parent(), Node::parent)
+                .any(|outer| outer.kind() == "class_definition"),
+        }
+    }
+
+    /// Whether `node` is a name that another spelling can stand for: a private name in a class, or a
+    /// non-ASCII one, which Python compares in its NFKC form.
+    fn ambiguous(&self, parsed: &ParsedFile, node: Node<'_>) -> bool {
+        let name = parsed.node_text(&node);
+        node.kind() == "identifier"
+            && !is_member_or_keyword(node)
+            && (!name.is_ascii()
+                || (self.mangles && name.starts_with("__") && !name.ends_with("__")))
+    }
 }
 
 /// Whether `test` holds for `node` or a node below it.

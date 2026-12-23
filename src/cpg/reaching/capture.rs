@@ -1,6 +1,7 @@
 use super::capture_regions::{self, JsRegions, Placement, RegionKind};
 use super::{census_trace, py_nested_header};
 use crate::access_path::AccessPath;
+use crate::ast::python::deferred::type_alias_name;
 use crate::ast::ParsedFile;
 use crate::data_flow::FlowEdge;
 use crate::languages::Language;
@@ -21,6 +22,14 @@ pub(super) struct CaptureFacts<'p> {
 /// Whether `node` is Python's `decorated_definition`: a wrapper that holds a definition, no callable.
 fn python_decorated(parsed: &ParsedFile, node: Node<'_>) -> bool {
     parsed.language == Language::Python && node.kind() == "decorated_definition"
+}
+
+/// Whether `node` is a Python `type` alias, whose value and bounds are evaluated when they are first
+/// read (#1126).
+fn python_lazy_alias(parsed: &ParsedFile, node: Node<'_>) -> bool {
+    parsed.language == Language::Python
+        && node.kind() == "type_alias_statement"
+        && type_alias_name(node).is_some()
 }
 
 /// The capture facts, with the trace switch injected (tests do not race on the process environment).
@@ -44,6 +53,8 @@ pub(super) fn capture_facts_with<'p>(
                 facts.ranges.push((child.start_byte(), child.end_byte()));
                 let eager = py_nested_header::eager_parts(parsed, child);
                 collect_unless(parsed, child, &eager, &mut facts.references);
+            } else if python_lazy_alias(parsed, child) {
+                collect_reference_identities(parsed, child, &mut facts.references);
             } else if child.id() != own_callable
                 && is_nested_callable_kind(boundary_kinds, child.kind())
             {
