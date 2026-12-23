@@ -189,8 +189,7 @@ impl<'a> Resolver<'a> {
         found
     }
 
-    /// The names of all accessors, those under an `if` or a `try` of a class body included, and the
-    /// second names a class body gives them: `coords = tuple`.
+    /// The names of all accessors, those under an `if` or a `try` of a class body included.
     fn accessor_names(&self) -> BTreeSet<String> {
         let mut names = BTreeSet::new();
         for (path, parsed) in self.files {
@@ -198,12 +197,11 @@ impl<'a> Resolver<'a> {
                 continue;
             }
             for function in parsed.all_functions() {
-                let Some(id) = function_id(path, parsed, &function) else {
-                    continue;
-                };
-                if accessor_decorator(parsed, &function, &id.name).is_some() {
-                    names.extend(second_names(parsed, function, &id.name));
-                    names.insert(id.name);
+                let id = function_id(path, parsed, &function);
+                if let Some(id) = id.filter(|id| !names.contains(&id.name)) {
+                    if accessor_decorator(parsed, &function, &id.name).is_some() {
+                        names.insert(id.name);
+                    }
                 }
             }
         }
@@ -575,7 +573,11 @@ impl<'a> Resolver<'a> {
                     own.objects.extend(base.objects);
                     own.maybe_unbound = base.maybe_unbound || own.unread_slots;
                 }
-                Held::Nothing if own.annotated => own.maybe_unbound = false,
+                // The other path holds the annotated field.
+                Held::Nothing if own.annotated => {
+                    own.objects.insert(Object::Plain);
+                    own.maybe_unbound = false;
+                }
                 _ => {}
             }
         }
@@ -638,7 +640,7 @@ impl<'a> Resolver<'a> {
         if let Some(slot) = self.slots.borrow().get(&key) {
             return slot.clone();
         }
-        let inherited = |owner: &str, name: &str| {
+        let inherited = |owner: &str| {
             if depth >= MAX_DEPTH {
                 return None;
             }
@@ -653,6 +655,7 @@ impl<'a> Resolver<'a> {
             parsed: class.parsed,
             name,
             inherited: &inherited,
+            accessors: OnceCell::new(),
         }
         .read(class.node);
         self.slots.borrow_mut().insert(key, slot.clone());
@@ -756,26 +759,4 @@ fn bound_in_class_around(parsed: &ParsedFile, function: Node<'_>, class: &str) -
         }
     }
     false
-}
-
-/// The names that `other = name` in the block of `definition` gives.
-fn second_names(parsed: &ParsedFile, definition: Node<'_>, name: &str) -> Vec<String> {
-    let mut names = Vec::new();
-    let mut next = definition.next_named_sibling();
-    while let Some(statement) = next {
-        next = statement.next_named_sibling();
-        let mut value = statement.named_child(0);
-        let mut targets = Vec::new();
-        while let Some(assignment) = value.filter(|value| value.kind() == "assignment") {
-            targets.extend(assignment.child_by_field_name("left"));
-            value = assignment.child_by_field_name("right");
-        }
-        if value.is_some_and(|value| parsed.node_text(&value) == name) {
-            let plain = targets
-                .iter()
-                .filter(|target| target.kind() == "identifier");
-            names.extend(plain.map(|target| parsed.node_text(target).to_string()));
-        }
-    }
-    names
 }

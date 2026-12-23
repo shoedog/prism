@@ -2,8 +2,9 @@
 //!
 //! The body is read top to bottom as Python runs it: a later binding replaces an earlier one, and
 //! `@x.setter def x` replaces the property `x` by a copy with one more role. Branches that leave
-//! different objects behind leave them all. After `x = y` the name holds what `y` does. A
-//! definition and an assignment are followed; where any
+//! different objects behind leave them all. A definition and an
+//! assignment are followed. After `x = y`, where `y` is an accessor of the body, the slot is not
+//! known and what it held before stays as a guess; where any
 //! other statement binds or deletes the name (`for`, `with`, `import`, `del`, `x += ..`, a walrus,
 //! a capture, `except .. as`, `type`, `global`) the slot is not known.
 
@@ -11,6 +12,7 @@ use super::accessors::{accessor_decorator, function_id, Accessor};
 use crate::ast::python::scopes::PythonBinding;
 use crate::ast::ParsedFile;
 use crate::call_graph::FunctionId;
+use std::cell::OnceCell;
 use std::collections::BTreeSet;
 use tree_sitter::Node;
 
@@ -95,16 +97,18 @@ impl Slot {
     }
 }
 
-/// Reads the slot `name` of one class body. `inherited` answers `@Base.x.setter`: the objects
-/// under `x` in the class that `Base` names, or `None` when it is not resolved.
+/// Reads the slot `name` of one class body. `inherited` answers `@Base.x.setter`: the objects of
+/// the class that `Base` names, or `None` when it is not resolved.
 pub(super) struct SlotReader<'a> {
     pub(super) path: &'a str,
     pub(super) parsed: &'a ParsedFile,
     pub(super) name: &'a str,
-    pub(super) inherited: &'a dyn Fn(&str, &str) -> Option<BTreeSet<Object>>,
+    pub(super) inherited: &'a dyn Fn(&str) -> Option<BTreeSet<Object>>,
+    /// The names the class body gives to accessors; read when an assignment asks.
+    pub(super) accessors: OnceCell<BTreeSet<&'a str>>,
 }
 
-impl SlotReader<'_> {
+impl<'a> SlotReader<'a> {
     pub(super) fn read(&self, class: Node<'_>) -> Slot {
         let Some(body) = class.child_by_field_name("body") else {
             return Slot::unbound();
@@ -251,7 +255,13 @@ impl SlotReader<'_> {
         };
         self.assign(right, slot);
         if binds {
-            slot.bind(self.other_name(right));
+            if self.is_accessor(right) {
+                slot.objects.insert(UNRESOLVED);
+                slot.maybe_unbound = false;
+                slot.listed = false;
+            } else {
+                slot.bind([Object::Plain]);
+            }
         }
         if self.target_names(left, SLOTS) {
             let names = Some(right).filter(|_| left.kind() == "identifier");
@@ -266,46 +276,22 @@ impl SlotReader<'_> {
         }
     }
 
-    /// What `x = value` binds: after `x = y` the objects under `y`, if the class body has bound it.
-    fn other_name(&self, value: Node<'_>) -> BTreeSet<Object> {
-        let plain = BTreeSet::from([Object::Plain]);
-        let mut value = value;
-        while value.kind() == "assignment" {
-            let Some(right) = value.child_by_field_name("right") else {
-                return plain;
-            };
-            value = right;
-        }
-        let mut body = value;
-        while body.kind() != "class_definition" {
-            let Some(parent) = body.parent() else {
-                return plain;
-            };
-            body = parent;
-        }
-        let name = self.parsed.node_text(&value);
-        let block = body.child_by_field_name("body");
-        let bindings = match block.filter(|_| value.kind() == "identifier" && name != self.name) {
-            Some(block) => self.parsed.python_bindings(block, name),
-            None => return plain,
+    /// Whether `value` is the bare name of an accessor of the class body.
+    fn is_accessor(&self, value: Node<'_>) -> bool {
+        let value = bare(value);
+        let accessors = || {
+            let mut class = value;
+            while class.kind() != "class_definition" {
+                class = class.parent()?;
+            }
+            let body = class.child_by_field_name("body")?;
+            Some(accessor_names(self.parsed, body))
         };
-        if bindings.is_empty() {
-            return plain;
-        }
-        let other = SlotReader { name, ..*self }.read_before(body, value, &bindings);
-        other.unwrap_or_else(|| BTreeSet::from([UNRESOLVED]))
-    }
-
-    /// The objects under the name at `site`, or `None` when that is not what the body leaves.
-    fn read_before(
-        &self,
-        class: Node<'_>,
-        site: Node<'_>,
-        bindings: &[PythonBinding],
-    ) -> Option<BTreeSet<Object>> {
-        let finished = bindings.iter().all(|binding| binding.is_before(site));
-        let slot = finished.then(|| self.read(class))?;
-        (!slot.maybe_unbound).then_some(slot.objects)
+        value.kind() == "identifier"
+            && self
+                .accessors
+                .get_or_init(|| accessors().unwrap_or_default())
+                .contains(self.parsed.node_text(&value))
     }
 
     /// Whether a value of `__slots__`, which puts a descriptor of its own under every name in it,
@@ -378,7 +364,7 @@ impl SlotReader<'_> {
         let owner = of.rsplit_once('.').map(|(owner, _)| owner.trim());
         let copied = match owner {
             None => Some(slot.objects.clone()),
-            Some(owner) => (self.inherited)(owner, self.name),
+            Some(owner) => (self.inherited)(owner),
         };
         let copied = copied.filter(|objects| !objects.is_empty());
         let copied = copied.unwrap_or_else(|| BTreeSet::from([UNRESOLVED]));
@@ -404,6 +390,65 @@ impl SlotReader<'_> {
             object
         }));
     }
+}
+
+/// `(y)` and `z = y` as `y`.
+fn bare(mut value: Node<'_>) -> Node<'_> {
+    loop {
+        let inner = match value.kind() {
+            "assignment" => value.child_by_field_name("right"),
+            "parenthesized_expression" => value.named_child(0),
+            _ => None,
+        };
+        match inner {
+            Some(inner) => value = inner,
+            None => return value,
+        }
+    }
+}
+
+/// The names that a class body gives to accessors anywhere in it, second names included.
+fn accessor_names<'a>(parsed: &'a ParsedFile, body: Node<'_>) -> BTreeSet<&'a str> {
+    let mut names = BTreeSet::new();
+    let mut second = Vec::new();
+    let mut pending = vec![body];
+    while let Some(node) = pending.pop() {
+        let definition = node.child_by_field_name("definition").unwrap_or(node);
+        match definition.kind() {
+            "class_definition" | "lambda" => continue,
+            "function_definition" => {
+                if let Some(name) = definition.child_by_field_name("name") {
+                    let name = parsed.node_text(&name);
+                    if accessor_decorator(parsed, &node, name).is_some() {
+                        names.insert(name);
+                    }
+                }
+                continue;
+            }
+            "assignment" => {
+                let left = node.child_by_field_name("left").map(bare);
+                let value = bare(node);
+                if let Some(left) = left.filter(|_| value.kind() == "identifier") {
+                    second.push((parsed.node_text(&left), parsed.node_text(&value)));
+                }
+            }
+            _ => {}
+        }
+        let mut cursor = node.walk();
+        pending.extend(node.named_children(&mut cursor));
+    }
+    second.sort_unstable();
+    second.dedup();
+    let mut known = 0;
+    while known < names.len() {
+        known = names.len();
+        for (name, value) in &second {
+            if names.contains(value) {
+                names.insert(name);
+            }
+        }
+    }
+    names
 }
 
 /// Whether a method of the class assigns `self.name`.

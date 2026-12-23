@@ -248,10 +248,6 @@ impl PythonBinding {
         self.shared
     }
 
-    pub(crate) fn is_before(&self, site: Node<'_>) -> bool {
-        self.start < site.start_byte()
-    }
-
     /// Whether a reader that follows definitions and assignments sees this binding.
     pub(crate) fn is_plain(&self) -> bool {
         self.plain && !self.shared
