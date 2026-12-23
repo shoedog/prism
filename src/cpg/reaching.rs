@@ -407,10 +407,14 @@ fn reaching_definitions_impl(
     work_tests::bump(|counts| counts.statement_span_entries = spans.len());
     let mut statements = statement_lookup::StatementLookup::new(&spans);
     let (function_start, _) = parsed.node_line_range(func_node);
+    // A name bound in the decorators is the enclosing scope's (#1118): it never starts in this body.
+    let decorators = parsed.decorator_bytes(*func_node);
     let mut mapped_defs: Vec<Option<usize>> = defs
         .iter()
         .map(|def| {
-            if def.s1_entry {
+            if decorators.contains(&def.start_byte) {
+                None
+            } else if def.s1_entry {
                 pattern_entry
             } else if def.line == function_start && !line_index.contains_key(&def.line) {
                 Some(entry)

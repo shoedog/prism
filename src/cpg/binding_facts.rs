@@ -175,12 +175,14 @@ impl BindingFacts {
         // A decorated Python owner binds in its `function_definition` (#1085). From the wrapper, a
         // formal and a body assignment of its name got two scopes (so the assignment read as a kill
         // at the scope boundary), and the walks below stopped at the definition as at a nested one.
+        // A name bound in the decorators is the enclosing scope's: it declares nothing here (#1118).
+        let decorators = parsed.decorator_bytes(*func_node);
         let func_node = &parsed.unwrap_decorated(*func_node);
         let function_scope = function_scope(parsed, func_node);
         let seeds: Vec<Option<(ScopeSpan, DeclarationKind, usize)>> = defs
             .iter()
             .map(|def| {
-                (parsed.language != Language::Go)
+                (parsed.language != Language::Go && !decorators.contains(&def.start_byte))
                     .then(|| declaration_seed(parsed, func_node, def, function_scope))
                     .flatten()
             })

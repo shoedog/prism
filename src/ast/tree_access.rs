@@ -66,6 +66,12 @@ impl ParsedFile {
         node
     }
 
+    /// The bytes of a decorated Python function before its own definition, which hold its decorators;
+    /// empty for every other node (#1118).
+    pub(crate) fn decorator_bytes(&self, node: Node<'_>) -> std::ops::Range<usize> {
+        node.start_byte()..self.unwrap_decorated(node).start_byte()
+    }
+
     pub(crate) fn all_functions_inner(&self) -> (Vec<Node<'_>>, bool) {
         #[cfg(test)]
         call_membership_tests::record_inventory();
