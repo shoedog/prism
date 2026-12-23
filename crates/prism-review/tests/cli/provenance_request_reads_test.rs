@@ -135,12 +135,19 @@ fn o_findings() -> Vec<Value> {
 
 fn h5_h6() -> Vec<Value> {
     vec![
-        finding(5, "concern", &h("q", "query", "f"), &[3, 4]),
+        finding(5, "concern", &h("q", "request", "f"), &[3, 4]),
         finding(6, "concern", &h("item_id", "path", "f"), &[3, 4]),
     ]
 }
 
 const D: &[(&str, &[usize])] = &[("app.py", &[5, 6])];
+
+fn provenance_config() -> SliceConfig {
+    SliceConfig {
+        algorithm: SlicingAlgorithm::ProvenanceSlice,
+        ..SliceConfig::default()
+    }
+}
 
 /// The default arm equals the opt-out arm byte for byte in every format.
 fn assert_identity(dir: &Path, diff: &[(&str, &[usize])], extra: &[&str]) {
@@ -267,7 +274,7 @@ fn bytes_that_differ_from_the_review_parse_give_no_fact() {
         SlicingAlgorithm::ProvenanceSlice,
         &built.ctx,
         &inputs,
-        &SliceConfig::default(),
+        &provenance_config(),
         &AlgorithmParams::default(),
         dir.path(),
     )
@@ -298,7 +305,7 @@ fn a_context_over_another_file_map_gets_no_fact() {
             SlicingAlgorithm::ProvenanceSlice,
             ctx,
             &inputs,
-            &SliceConfig::default(),
+            &provenance_config(),
             &AlgorithmParams::default(),
             dir.path(),
         )
@@ -315,7 +322,7 @@ fn a_context_over_another_file_map_gets_no_fact() {
     let own = build_context(&inputs, &options).unwrap();
     assert_eq!(
         run(&own.ctx),
-        [h("q", "query", "f"), h("item_id", "path", "f")]
+        [h("q", "request", "f"), h("item_id", "path", "f")]
     );
 }
 
@@ -447,14 +454,15 @@ fn an_unmarked_scalar_read_is_reported_in_every_format() {
     let facts = fact_lines(&on);
     assert_eq!(facts.len(), 2, "{facts:?}");
     assert!(
-        facts.iter().any(|l| l.ends_with("\tquery")) && facts.iter().any(|l| l.ends_with("\tpath"))
+        facts.iter().any(|l| l.ends_with("\trequest"))
+            && facts.iter().any(|l| l.ends_with("\tpath"))
     );
 
     // review: both at the default floor (the opt-out arm shows none)
     let review = doc(&go(dir.path(), D, "review", &[], &[]));
     assert_eq!(
         lines_of(&review, "findings"),
-        [(5, h("q", "query", "f")), (6, h("item_id", "path", "f"))]
+        [(5, h("q", "request", "f")), (6, h("item_id", "path", "f"))]
     );
 
     // sarif: two results at level error, related locations on lines 3 and 4
@@ -542,7 +550,7 @@ fn one_spelling_one_finding_per_line() {
         .into_iter()
         .filter(|(_, d)| d.starts_with("variable 'q' "))
         .collect();
-    assert_eq!(q, [(5, h("q", "query", "f"))]);
+    assert_eq!(q, [(5, h("q", "request", "f"))]);
     assert!(!descriptions(&out)
         .iter()
         .any(|(_, d)| d.starts_with("variable 'use'")));
@@ -577,7 +585,7 @@ fn a_pattern_user_input_gains_the_parenthesis_and_the_proving_lines() {
     );
     assert_eq!(
         on,
-        [finding(5, "concern", &h("query", "query", "f"), &[3, 4])]
+        [finding(5, "concern", &h("query", "request", "f"), &[3, 4])]
     );
 }
 
@@ -605,7 +613,7 @@ fn a_constant_by_the_definition_line_pattern_becomes_the_fact() {
         .unwrap();
     assert_eq!(
         *fact,
-        finding(4, "concern", &h("qs", "query", "f"), &[3, 5])
+        finding(4, "concern", &h("qs", "request", "f"), &[3, 5])
     );
 }
 
@@ -628,7 +636,7 @@ fn a_function_param_by_the_signature_heuristic_becomes_the_fact() {
     );
     assert_eq!(
         of_qs(&go(dir.path(), d, "json", &[], &[])),
-        [(5, h("qs", "query", "f"))]
+        [(5, h("qs", "request", "f"))]
     );
 }
 
@@ -652,4 +660,181 @@ fn a_function_name_is_never_a_fact() {
     assert!(!descriptions(&out)
         .iter()
         .any(|(_, d)| d.starts_with("variable 'use'")));
+}
+
+/// The `(line, description)` pairs of the findings that carry the FastAPI parenthesis.
+fn fastapi_claims(output: &Output) -> Vec<(u64, String)> {
+    descriptions(output)
+        .into_iter()
+        .filter(|(_, d)| d.contains("(FastAPI "))
+        .collect()
+}
+
+/// Round 1, ruling 1: a name the site's own template does not capture can still be captured by a
+/// prefix added where the router is included, so its channel is not claimed.
+#[test]
+fn a_prefix_added_at_include_time_never_yields_a_query_claim() {
+    // the include prefix captures the name
+    let source = "from fastapi import APIRouter, FastAPI\nr = APIRouter()\n@r.get(\"/items\")\ndef f(user_id: str):\n    return user_id\napp = FastAPI()\napp.include_router(r, prefix=\"/users/{user_id}\")\n";
+    let dir = repo(&[("app.py", source)]);
+    let out = go(dir.path(), &[("app.py", &[5])], "json", &[], &[]);
+    assert_eq!(fastapi_claims(&out), [(5, h("user_id", "request", "f"))]);
+
+    // a parent router's constructor prefix, two include hops up
+    let source = "from fastapi import APIRouter, FastAPI\nr = APIRouter()\n@r.get(\"/items\")\ndef f(org_id: str):\n    return org_id\napi = APIRouter(prefix=\"/orgs/{org_id}\")\napi.include_router(r)\napp = FastAPI()\napp.include_router(api)\n";
+    let dir = repo(&[("app.py", source)]);
+    let out = go(dir.path(), &[("app.py", &[5])], "json", &[], &[]);
+    assert_eq!(fastapi_claims(&out), [(5, h("org_id", "request", "f"))]);
+
+    // FastAPI's own template-prefix shape: `segment` is a path parameter of the served route
+    let source = "from fastapi import APIRouter, FastAPI\napp = FastAPI()\nrouter = APIRouter()\n@router.get(\"/users/{id}\")\ndef read_user(segment: str, id: str):\n    return {\n        \"segment\": segment,\n        \"id\": id,\n    }\napp.include_router(router, prefix=\"/{segment}\")\n";
+    let dir = repo(&[("app.py", source)]);
+    let d: &[(&str, &[usize])] = &[("app.py", &[7, 8])];
+    for format in ["json", "sarif", "targets"] {
+        let out = go(dir.path(), d, format, &[], &[]);
+        let text = doc(&out).to_string();
+        assert!(!text.contains("query parameter"), "{format}: {text}");
+    }
+    let out = go(dir.path(), d, "json", &[], &[]);
+    assert_eq!(
+        fastapi_claims(&out),
+        [
+            (7, h("segment", "request", "read_user")),
+            (8, h("id", "path", "read_user")),
+        ]
+    );
+}
+
+/// Control: the router's own constructor prefix is part of the site's template.
+#[test]
+fn a_name_the_router_prefix_captures_is_a_path_parameter() {
+    let source = "from fastapi import APIRouter\nr = APIRouter(prefix=\"/orgs/{org_id}\")\n@r.get(\"/items\")\ndef f(org_id: str):\n    return org_id\n";
+    let dir = repo(&[("app.py", source)]);
+    let out = go(dir.path(), &[("app.py", &[5])], "json", &[], &[]);
+    assert_eq!(fastapi_claims(&out), [(5, h("org_id", "path", "f"))]);
+}
+
+/// Round 1, ruling 2: an option that can replace the function FastAPI calls, or what it is
+/// called with, withholds the claim.
+#[test]
+fn a_registration_with_a_refused_option_gives_no_claim() {
+    let decorated = "from fastapi import APIRouter\nr = APIRouter()\ndef wrap(route):\n    return \"x\"\n@r.get(\"/{item_id}\", generate_unique_id_function=wrap)\ndef f(item_id: int, q: str):\n    use(q)\n    return item_id\n";
+    let installed = "from fastapi import APIRouter\nfrom fastapi.routing import APIRoute\nr = APIRouter()\nclass Custom(APIRoute):\n    pass\ndef f(item_id: int, q: str):\n    use(q)\n    return item_id\nr.add_api_route(\"/{item_id}\", f, route_class_override=Custom)\n";
+    for source in [decorated, installed] {
+        let dir = repo(&[("app.py", source)]);
+        let d: &[(&str, &[usize])] = &[("app.py", &[7, 8])];
+        let out = go(dir.path(), d, "json", &[], &TRACE);
+        assert_eq!(fastapi_claims(&out), [], "{source}");
+        assert_eq!(trace(&out)["facts"], "0", "{source}");
+        assert_identity(dir.path(), d, &[]);
+    }
+}
+
+/// Round 1, ruling 3: facts certified for one parse of a file are not projected onto another.
+#[test]
+fn facts_are_not_projected_onto_a_parse_that_replaced_the_certified_one() {
+    use prism::ast::ParsedFile;
+    use prism::languages::Language;
+    let dir = repo(&[("app.py", A)]);
+    let options = ReviewOptions::new(dir.path());
+    let mut inputs = load_review_inputs(&options, &diff_text(D)).unwrap();
+    assert!(!request_read_facts(&inputs).is_empty());
+    // the same length, so every certified span still lands on the same bytes
+    let edited = A.replace("@r.get", "#r.get");
+    assert_eq!(edited.len(), A.len());
+    let parsed = ParsedFile::parse("app.py", &edited, Language::Python).unwrap();
+    inputs.files.insert("app.py".to_owned(), parsed);
+    let built = build_context(&inputs, &options).unwrap();
+    let result = run_algorithm(
+        SlicingAlgorithm::ProvenanceSlice,
+        &built.ctx,
+        &inputs,
+        &provenance_config(),
+        &AlgorithmParams::default(),
+        dir.path(),
+    )
+    .unwrap();
+    let claims: Vec<&str> = (result.findings.iter())
+        .map(|f| f.description.as_str())
+        .filter(|d| d.contains("FastAPI"))
+        .collect();
+    assert_eq!(claims, Vec::<&str>::new());
+}
+
+/// Round 1, ruling 4: the second load never opens a `.py` entry that is not a regular file, so a
+/// named pipe nobody writes to cannot hang the review.
+#[cfg(unix)]
+#[test]
+fn a_named_pipe_among_the_python_files_is_not_opened() {
+    use std::process::Stdio;
+    let dir = repo(&[("app.py", A)]);
+    let pipe = std::ffi::CString::new(dir.path().join("pipe.py").to_str().unwrap()).unwrap();
+    // SAFETY: `pipe` is a NUL-terminated path inside the test's own temporary directory.
+    assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+    let spool = TempDir::new().unwrap();
+    let diff_path = spool.path().join("diff.json");
+    fs::write(&diff_path, diff_text(D)).unwrap();
+    let mut child = crate::prism_std()
+        .env_remove("PRISM_REQUEST_READS")
+        .env_remove("PRISM_REQUEST_READS_TRACE")
+        .args(["--repo", dir.path().to_str().unwrap()])
+        .args(["--diff", diff_path.to_str().unwrap()])
+        .args(["--algorithm", "provenance", "--format", "json"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let started = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if started.elapsed() > std::time::Duration::from_secs(60) {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("the review is still running after 60 s: the pipe was opened");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(findings(&child.wait_with_output().unwrap()), h5_h6());
+}
+
+/// Round 1, ruling 5: a stderr nobody reads cannot abort the review or lose the facts.
+#[test]
+fn a_closed_stderr_does_not_stop_the_facts() {
+    let dir = repo(&[("app.py", A)]);
+    let spool = TempDir::new().unwrap();
+    let diff_path = spool.path().join("diff.json");
+    fs::write(&diff_path, diff_text(D)).unwrap();
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let out = crate::prism_std()
+        .env_remove("PRISM_REQUEST_READS")
+        .env("PRISM_REQUEST_READS_TRACE", "1")
+        .args(["--repo", dir.path().to_str().unwrap()])
+        .args(["--diff", diff_path.to_str().unwrap()])
+        .args(["--algorithm", "provenance", "--format", "json"])
+        .stderr(writer)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}", out.status);
+    assert_eq!(findings(&out), h5_h6());
+}
+
+/// Round 1, ruling 6: with a configuration that names another algorithm the preloaded entry
+/// dispatches that one, as before this slice.
+#[test]
+fn a_configuration_naming_another_algorithm_keeps_the_earlier_dispatch() {
+    let dir = repo(&[("app.py", A)]);
+    let options = ReviewOptions::new(dir.path());
+    let inputs = load_review_inputs(&options, &diff_text(D)).unwrap();
+    let built = build_context(&inputs, &options).unwrap();
+    let config = SliceConfig::default();
+    let result = run_algorithm(
+        SlicingAlgorithm::ProvenanceSlice,
+        &built.ctx,
+        &inputs,
+        &config,
+        &AlgorithmParams::default(),
+        dir.path(),
+    )
+    .unwrap();
+    assert_eq!(result.algorithm, config.algorithm);
 }

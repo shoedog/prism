@@ -144,7 +144,7 @@ fn facts_carry_byte_spans_channel_and_the_proving_lines() {
     let found = facts(&inventory, &review, &candidates, &diff()).unwrap();
     let reads = &found.reads["app.py"];
     assert_eq!(reads.len(), 2, "{reads:?}");
-    let q = reads.iter().find(|r| r.channel == "query").unwrap();
+    let q = reads.iter().find(|r| r.channel == "request").unwrap();
     let item = reads.iter().find(|r| r.channel == "path").unwrap();
     let q_use = APP.find("use(q)").unwrap() + 4;
     assert_eq!(q.root, (q_use, q_use + 1));
@@ -263,4 +263,99 @@ fn a_cookie_name_followed_by_a_non_ascii_character_is_read_by_its_ascii_prefix()
     }
     let ascii = "# coding: ascii\nx = 'é'\n";
     assert!(ModuleCensus::build(&parse("c.py", ascii)).is_none());
+}
+
+/// The reads a review would take from `source` with every line changed.
+fn review_reads(source: &str) -> usize {
+    let dir = repo(&[("app.py", source.as_bytes())]);
+    let inventory = Inventory::load(dir.path()).unwrap();
+    let review = review_files(&[("app.py", source)]);
+    let candidates = BTreeMap::from([(
+        "app.py".to_owned(),
+        stage_one_roots("app.py", &review["app.py"]),
+    )]);
+    let lines = BTreeMap::from([("app.py".to_owned(), (1..=40).collect())]);
+    let found = facts(&inventory, &review, &candidates, &lines).unwrap();
+    found.reads.get("app.py").map_or(0, Vec::len)
+}
+
+const OPTIONS_HEAD: &str = "from fastapi import APIRouter, Depends\nfrom fastapi.responses import PlainTextResponse\nfrom fastapi.routing import APIRoute\nr = APIRouter()\ndef dep():\n    return 1\ndef make(name):\n    return dep\ndef wrap(route):\n    return \"x\"\nclass Custom(APIRoute):\n    pass\nextra = {}\n";
+
+/// Round 1, ruling 2: every keyword the registration signatures of FastAPI 0.115.12 to 0.138.0
+/// accept (`get` and the other verbs, `api_route`, `add_api_route`, `websocket`), and an unknown
+/// one, `**kw` and `*args`, classified. A review takes a read only where the native option ruling
+/// proves the site's options inert.
+#[test]
+fn only_registrations_whose_options_are_proved_inert_give_facts() {
+    let verb = |options: &str| {
+        format!("{OPTIONS_HEAD}@r.get(\"/p\", {options})\ndef f(q: str):\n    return q\n")
+    };
+    let api_route = |options: &str| {
+        format!("{OPTIONS_HEAD}@r.api_route(\"/p\", {options})\ndef f(q: str):\n    return q\n")
+    };
+    let install = |options: &str| {
+        format!(
+            "{OPTIONS_HEAD}def f(q: str):\n    return q\nr.add_api_route(\"/p\", f, {options})\n"
+        )
+    };
+    let socket = |options: &str| {
+        format!(
+            "{OPTIONS_HEAD}@r.websocket(\"/p\", {options})\nasync def f(q: str):\n    return q\n"
+        )
+    };
+    let inert = [
+        verb("response_model=int"),
+        verb("status_code=201"),
+        verb("tags=[\"a\"]"),
+        verb("dependencies=[Depends(dep)]"),
+        verb("summary=\"s\""),
+        verb("openapi_extra={}"),
+        verb("responses={404: {}}"),
+        verb("deprecated=True"),
+        verb("include_in_schema=False"),
+        verb("response_model_exclude_none=True"),
+        verb("response_class=PlainTextResponse"),
+        verb("name=\"n\""),
+        verb("operation_id=\"o\""),
+        api_route("methods=[\"GET\"]"),
+        install("methods=[\"GET\"]"),
+        socket("name=\"n\""),
+    ];
+    let refused = [
+        verb("description=\"d\""),
+        verb("response_description=\"d\""),
+        verb("response_model_include={\"a\"}"),
+        verb("response_model_exclude={\"a\"}"),
+        verb("response_model_by_alias=False"),
+        verb("response_model_exclude_unset=True"),
+        verb("response_model_exclude_defaults=True"),
+        verb("callbacks=[]"),
+        verb("generate_unique_id_function=wrap"),
+        verb("dependencies=[Depends(make(\"a\"))]"),
+        verb("mystery=1"),
+        verb("**extra"),
+        api_route("methods=[\"GET\"], generate_unique_id_function=wrap"),
+        install("route_class_override=Custom"),
+        install("strict_content_type=False"),
+        install("generate_unique_id_function=wrap"),
+        install("*extra"),
+        socket("dependencies=[Depends(dep)]"),
+    ];
+    let mut wrong: Vec<(bool, String)> = Vec::new();
+    for (expected, sources) in [(true, &inert[..]), (false, &refused[..])] {
+        for source in sources {
+            if (review_reads(source) == 1) != expected {
+                let site = &source[OPTIONS_HEAD.len()..];
+                wrong.push((expected, site.to_owned()));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "(fact expected, site): {wrong:#?}");
+}
+
+/// Control: a constructor option that can replace the endpoint already withholds the read.
+#[test]
+fn a_constructor_id_function_already_withholds_the_read() {
+    let source = "from fastapi import APIRouter\ndef wrap(route):\n    return \"x\"\nr = APIRouter(generate_unique_id_function=wrap)\n@r.get(\"/p\")\ndef f(q: str):\n    return q\n";
+    assert_eq!(review_reads(source), 0);
 }
