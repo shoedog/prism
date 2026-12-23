@@ -86,7 +86,8 @@ fn literal(pattern: &str) -> &str {
 }
 
 fn inside(path: &str, dir: &str) -> bool {
-    dir.is_empty() || path == dir || path.starts_with(&format!("{dir}/"))
+    let rest = path.strip_prefix(dir);
+    dir.is_empty() || rest.is_some_and(|r| r.is_empty() || r.starts_with('/'))
 }
 
 fn substitute(value: &str, config_dir: &str, leaf_dir: &str) -> Option<String> {
@@ -292,7 +293,7 @@ impl<'a> Configs<'a> {
                     || importer.starts_with(literal(p))
                         && pattern_matches(p, importer).unwrap_or(true)
             };
-            if !inside(importer, dir(path)) && patterns.iter().any(hit) {
+            if patterns.iter().any(hit) && !inside(importer, dir(path)) {
                 out.push(self.effective(path, dir(path), 0));
             }
         }
