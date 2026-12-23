@@ -24,7 +24,7 @@ use super::census_pass::Pass;
 use super::graph::BitSet;
 use super::py_inputs::{self, PyInputs};
 use super::py_trace::{self, Labels};
-use super::reach_memo::{lowest_kill, Reachability};
+use super::reach_memo::Reachability;
 use super::{solve_reaching_sets, DefSite};
 use crate::ast::ParsedFile;
 use crate::cfg::py_owner::{PyNode, ENTRY};
@@ -32,6 +32,7 @@ use crate::cpg::binding_facts::BindingFacts;
 use crate::cpg::{FlowConfidence, FlowDoubt};
 use crate::data_flow::FlowEdge;
 use crate::languages::Language;
+use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
 /// The label of `edge`: its graph's where the pair is certified, else `line_graph`.
@@ -64,6 +65,8 @@ pub(super) struct PyLabels {
     inputs: PyInputs,
     /// (definition byte, name, index), sorted: the solver's definitions that have a node.
     defs: Vec<(usize, String, usize)>,
+    /// Per name, the nodes that store it, each behind the line it starts on. A node kills no other name.
+    stores: BTreeMap<String, BTreeSet<(usize, usize)>>,
     live_in: Vec<BitSet>,
     reachable: BitSet,
     paths: Reachability<'static>,
@@ -96,6 +99,14 @@ impl PyLabels {
         let (gen, kill) = (&inputs.gen, &inputs.kill);
         let (live_in, reachable) =
             solve_reaching_sets(gen, kill, &predecessors, &successors, ENTRY, defs.len());
+        let mut stores = BTreeMap::<String, BTreeSet<_>>::new();
+        for (def, node) in defs.iter().zip(&inputs.placed) {
+            let Some(node) = *node else { continue };
+            if let PyNode::Lines(line, _) | PyNode::Bind(line) = inputs.graph.nodes[node] {
+                let nodes = stores.entry(def.path.base.clone()).or_default();
+                nodes.insert((line, node));
+            }
+        }
         let placed = defs.iter().enumerate().filter(|(index, def)| {
             inputs.placed[*index].is_some() && def.path.is_simple() && !def.alias_derived
         });
@@ -106,6 +117,7 @@ impl PyLabels {
         Some(PyLabels {
             inputs,
             defs,
+            stores,
             live_in,
             reachable,
             paths: Reachability::new(successors),
@@ -139,25 +151,20 @@ impl PyLabels {
         } else if !self.paths.path_exists(def_node, use_node) {
             FlowDoubt::CfgIncomplete
         } else {
-            let nodes = self.inputs.graph.nodes.iter().enumerate();
-            let lines = nodes.filter_map(|(node, kind)| match *kind {
-                PyNode::Lines(first, _) | PyNode::Bind(first) => Some((first, node)),
-                PyNode::Entry | PyNode::Turn(_) => None,
+            // The nodes that store the name, by line: the first that kills on a route has the lowest.
+            let (kill, paths) = (&self.inputs.kill, &mut self.paths);
+            let mut stores = self.stores.get(name).into_iter().flatten();
+            let line = stores.find_map(|&(line, node)| {
+                #[cfg(test)]
+                super::reach_memo_tests::visit();
+                let kills = kill[node].contains(index)
+                    && paths.path_exists(def_node, node)
+                    && paths.reaches_target(node, use_node);
+                kills.then_some(line)
             });
-            let kill = &self.inputs.kill;
-            match lowest_kill(
-                index,
-                Some(def_node),
-                use_node,
-                kill,
-                &mut self.paths,
-                lines,
-            ) {
-                Some(line) => FlowDoubt::Killed {
-                    kill_line: line as u32,
-                },
-                None => FlowDoubt::CfgIncomplete,
-            }
+            line.map_or(FlowDoubt::CfgIncomplete, |line| FlowDoubt::Killed {
+                kill_line: line as u32,
+            })
         };
         Some(FlowConfidence::NameOnly(doubt))
     }
