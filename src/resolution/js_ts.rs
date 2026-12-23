@@ -10,3 +10,4 @@ pub(crate) mod paths_first_pass;
 pub mod paths_snapshot;
 pub(crate) mod paths_syntax;
 pub(crate) mod returns;
+pub mod routes;

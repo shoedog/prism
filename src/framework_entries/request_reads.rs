@@ -1,6 +1,8 @@
 //! Request reads of FastAPI handler parameters (lane 6 port of the handler-parameter rule,
-//! Refs #845). Reader-only: nothing here is wired to review, findings, targets or navigation;
-//! `examples/request_reads.rs` prints its rows for the acceptance oracle.
+//! Refs #845). `examples/request_reads.rs` prints its rows for the acceptance oracle; since S3 the
+//! `review` seams (stage-one candidates, restricted certification, fact rows) feed
+//! `prism::api::request_read_facts`, which the `provenance` algorithm reads. Nothing else is wired
+//! to findings, targets or navigation.
 //!
 //! - [`Inventory`] (S1a): the whole repository's Python files parsed once, every skip record of
 //!   the walk (selected or not) and path existence on disk, with module lookups that fail closed:
@@ -15,6 +17,9 @@
 //!   `sites.rs`), so every row's `order` (its rank) is 0, and no comment-only line ends its
 //!   function node (S2 fold 1, E3). Each row's `formals_classified` flag says whether every formal
 //!   of its site is classified `Scalar` or `Inert`; a consumer reads only rows where it is true.
+//! - [`review`] (S3): stage one (`stage_one_roots`, `candidate_roots`: the reads a file could carry
+//!   with the two whole-repository answers assumed yes) and stage two (`facts`: the full rows of the
+//!   candidate files, bound to the bytes a review parsed).
 //! - [`reads`] (S2): the reads of builtin-scalar path and query parameters (whole value, by byte
 //!   span) in certified handlers, cited to the first exact registration and printed when the
 //!   listing admits it. Interim rule, fail closed: a handler with a formal S2 cannot classify
@@ -32,6 +37,7 @@ pub mod reads;
 mod receiver;
 pub mod registration;
 mod rejects;
+pub mod review;
 pub mod rows;
 mod sites;
 mod submodules;
@@ -43,8 +49,9 @@ pub use inventory::{Inventory, InventorySkip, ModuleLookup, Withheld};
 pub use module::{Binding, ImportKind, ImportName, ModuleCensus, StatementKind};
 pub use reads::{reads, Read};
 pub use registration::{Admission, Handler, OptionRuling, Registration};
+pub use review::{candidate_roots, facts, stage_one_roots, FactRead, Facts};
 
-use crate::framework_entries::routes::{routes_ruled, EntryError};
+use crate::framework_entries::routes::{routes_ruled, EntryError, RouteTable, SiteRulings};
 use crate::repo_loader::SkipReason;
 
 /// The certified registrations of the inventory's Python files. The listing is computed over the
@@ -53,12 +60,18 @@ use crate::repo_loader::SkipReason;
 /// callback spanning the handler, no `unsupported_registration` at the site; neither `candidate`
 /// nor the native per-site option ruling vetoes; the ruling is carried on the row).
 pub fn registrations(inventory: &Inventory) -> Result<Vec<Registration>, EntryError> {
+    let (table, rulings) = listing(inventory)?;
+    Ok(registration::certify(inventory, &table, &rulings))
+}
+
+/// The listing and the per-site option rulings over the inventory's Python files and the paths
+/// the walk could not parse.
+fn listing(inventory: &Inventory) -> Result<(RouteTable, SiteRulings), EntryError> {
     let unparsed: Vec<&str> = (inventory.skipped().iter())
         .filter(|skip| skip.selected && skip.reason == SkipReason::ParseFailed)
         .map(|skip| skip.path.as_str())
         .collect();
-    let (table, rulings) = routes_ruled(inventory.files(), &unparsed)?;
-    Ok(registration::certify(inventory, &table, &rulings))
+    routes_ruled(inventory.files(), &unparsed)
 }
 
 #[cfg(test)]
@@ -95,3 +108,7 @@ mod registration_receiver_tests;
 mod registration_ruling_tests;
 #[cfg(test)]
 mod registration_tests;
+#[cfg(test)]
+mod review_tests;
+#[cfg(test)]
+mod submodules_tests;

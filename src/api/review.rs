@@ -66,6 +66,8 @@ pub struct ReviewInputs {
     build_warnings: Vec<String>,
     /// The original root, listing and scope inputs for later context reads (#602 S4a).
     pub(super) context_capture: super::review_loading::ContextCapture,
+    /// The request-read facts of this review, computed on first use (S3).
+    pub(super) request_reads: std::sync::OnceLock<super::review_request_reads::RequestReadFacts>,
 }
 
 pub fn load_review_inputs(opts: &ReviewOptions, diff_text: &str) -> Result<ReviewInputs> {
@@ -227,6 +229,7 @@ pub fn load_review_inputs(opts: &ReviewOptions, diff_text: &str) -> Result<Revie
             resolution: opts.resolution,
             build_warnings,
             context_capture,
+            request_reads: std::sync::OnceLock::new(),
         })
     })
 }
@@ -283,6 +286,18 @@ pub fn build_context<'a>(
                 CacheResult::Miss
             };
 
+            // Drops the stale graph before the rebuild.
+            let cache_result = match cache_result {
+                CacheResult::Hit(cpg)
+                    if !cpg.call_graph.js_module_routes_current(
+                        &inputs.files,
+                        Some(&inputs.scope_graph_inputs),
+                    ) =>
+                {
+                    CacheResult::Miss
+                }
+                loaded => loaded,
+            };
             match cache_result {
                 CacheResult::Hit(cpg) => {
                     let hashes = file_hashes.as_ref().unwrap();

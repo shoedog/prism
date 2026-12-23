@@ -123,6 +123,18 @@ pub(crate) fn certify(
     table: &RouteTable,
     rulings: &SiteRulings,
 ) -> Vec<Registration> {
+    certify_files(inventory, table, rulings, None)
+}
+
+/// `certify` restricted to the files of `only` (all of them for `None`): a file's rows depend
+/// only on the inventory, the table and that file, so the result equals the full one filtered to
+/// those files (S3, a review that holds a candidate in a few files).
+pub(crate) fn certify_files(
+    inventory: &Inventory,
+    table: &RouteTable,
+    rulings: &SiteRulings,
+    only: Option<&BTreeSet<String>>,
+) -> Vec<Registration> {
     let mut listed: BTreeMap<&str, Vec<&Route>> = BTreeMap::new();
     for route in table.routes() {
         if route.framework == Framework::FastApi {
@@ -138,6 +150,9 @@ pub(crate) fn certify(
         .collect();
     let mut out = Vec::new();
     for (path, routes) in listed {
+        if only.is_some_and(|only| !only.contains(path)) {
+            continue;
+        }
         let Some(file) = inventory.files().get(path) else {
             continue;
         };
@@ -154,8 +169,10 @@ pub(crate) fn certify(
             census,
             routes,
             lines: PythonLines::new(&file.source),
+            join: Join::Listed,
         };
         for (site, route, handler) in module.registrations() {
+            let Some(route) = route else { continue };
             out.push(admit(
                 &file.source,
                 site,
@@ -167,6 +184,55 @@ pub(crate) fn certify(
         }
     }
     out
+}
+
+/// Stage one of a review (S3): the rows of one file when the two answers that need the whole
+/// repository are assumed to be yes (the framework resolves to the library, and the listing
+/// admits the site), the file-local conditions of `registrations` being decided as they are in
+/// the full load: the census, the widest reading, column 0, eligibility, the receiver, the
+/// template and the installable shape. A row of the full load of the same bytes is one of these
+/// rows with the same `callback`, `captures` and `exact`; a file named like the framework has
+/// none.
+pub(super) fn assumed(path: &str, file: &ParsedFile) -> Vec<Registration> {
+    if path == "fastapi.py" || path.starts_with("fastapi/") {
+        return Vec::new();
+    }
+    let Some(census) = ModuleCensus::build(file) else {
+        return Vec::new();
+    };
+    let module = Module {
+        path,
+        file,
+        census,
+        routes: Vec::new(),
+        lines: PythonLines::new(&file.source),
+        join: Join::Assumed,
+    };
+    let rows = module.registrations();
+    rows.into_iter()
+        .map(|(site, _, callback)| {
+            let certified = site.certified;
+            Registration {
+                file: path.to_owned(),
+                site: site.origin,
+                line: site.line,
+                column: site.column,
+                method: certified.method,
+                websocket: certified.websocket,
+                receiver: certified.receiver,
+                allocation_byte: certified.allocation.byte,
+                prefix: certified.allocation.prefix,
+                captures: certified.captures,
+                exact: certified.exact,
+                callback,
+                order: site.order,
+                formals_classified: site.classified,
+                admission: Admission::Admitted,
+                option_ruling: OptionRuling::Ok,
+                candidate: false,
+            }
+        })
+        .collect()
 }
 
 /// A span end as the listing's convention states it (spans5): a trailing comment on the last
@@ -251,12 +317,22 @@ pub(super) fn option_ruling(route: &Route, rulings: &SiteRulings) -> OptionRulin
     }
 }
 
+/// How a certified site meets the native listing: through its row (`Listed`), or assumed to
+/// have one, admitted (`Assumed`: stage one of a review, which decides every file-local condition
+/// of a site before the repository is loaded; its rows are a superset of the listed ones).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Join {
+    Listed,
+    Assumed,
+}
+
 struct Module<'t, 'r> {
     path: &'r str,
     file: &'t ParsedFile,
     census: ModuleCensus,
     routes: Vec<&'r Route>,
     lines: PythonLines,
+    join: Join,
 }
 
 /// One site that `_hp_route` may certify: `certified` is `None` where the reader cannot carry the
@@ -282,6 +358,8 @@ struct Certified<'r> {
 
 /// A script site with its rank among the handler's script sites.
 struct Ranked<'r> {
+    /// The decorator or the install call, as bytes.
+    origin: (usize, usize),
     line: usize,
     column: usize,
     order: usize,
@@ -310,7 +388,7 @@ impl<'t, 'r> Module<'t, 'r> {
     /// `_hp_registrations` for FastAPI under the single-site certificate (`sites.rs`): a handler
     /// whose widest reading holds exactly one site, every decorator `@` at column 0, has the row of
     /// that site when the script's closure reaches it and certifies it, rank 0.
-    fn registrations(&self) -> Vec<(Ranked<'r>, &'r Route, Handler)> {
+    fn registrations(&self) -> Vec<(Ranked<'r>, Option<&'r Route>, Handler)> {
         let root = self.file.tree.root_node();
         let definitions: BTreeMap<usize, Definition<'t>> = children(root)
             .into_iter()
@@ -348,10 +426,10 @@ impl<'t, 'r> Module<'t, 'r> {
                 Widest::Install(_) => None,
             };
             let Some(ScriptSite {
+                origin,
                 line,
                 column,
                 certified: Some(certified),
-                ..
             }) = script_site
             else {
                 continue;
@@ -371,8 +449,10 @@ impl<'t, 'r> Module<'t, 'r> {
                     Class::Unknown
                 )
             });
-            if let Some(route) = certified.route {
+            let route = certified.route;
+            if route.is_some() || self.join == Join::Assumed {
                 let ranked = Ranked {
+                    origin: (origin.start_byte(), origin.end_byte()),
                     line,
                     column,
                     order: 0,
@@ -466,7 +546,10 @@ impl<'t, 'r> Module<'t, 'r> {
             Verdict::Refused => return None,
             Verdict::Unknown => None,
             Verdict::Certified((allocation, captures, literal)) => Some(Certified {
-                route: self.listed(origin, &name, allocation.byte),
+                route: match self.join {
+                    Join::Listed => self.listed(origin, &name, allocation.byte),
+                    Join::Assumed => None,
+                },
                 websocket: method == "websocket",
                 method,
                 receiver: name,

@@ -149,6 +149,16 @@ pub(super) fn walk(
         }
 
         let relp = relp.unwrap_or_else(|path| path);
+        // A selected load never opens an entry that is not a regular file (a named pipe would
+        // block the read). The type is the directory entry's, at the time of this check.
+        if selection.is_some() && !file_type.is_file() {
+            items.push(MergeItem::Skip(SkippedFile {
+                path: relp,
+                reason: SkipReason::Unreadable,
+            }));
+            continue;
+        }
+
         let meta = match entry.metadata() {
             Ok(meta) => meta,
             Err(_) => {

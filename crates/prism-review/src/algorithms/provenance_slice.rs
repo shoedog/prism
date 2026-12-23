@@ -10,7 +10,10 @@
 //!
 //! This is backward taint analysis with origin classification.
 
+mod request_reads;
+
 use anyhow::Result;
+use prism::api::RequestReadFacts;
 use prism::cpg::CpgContext;
 use prism::diff::{DiffBlock, DiffInput, ModifyType};
 use prism::finding_confidence::{EvidenceHop, EvidencePath};
@@ -510,6 +513,16 @@ fn selected_origin_evidence(
 }
 
 pub fn slice(ctx: &CpgContext, diff: &DiffInput) -> Result<SliceResult> {
+    slice_with_reads(ctx, diff, RequestReadFacts::none())
+}
+
+/// `slice` with the certified request reads of the review: a spelling that is a fact on its line
+/// is reported as `user_input` with the proof of the registration (`request_reads.rs`).
+pub(crate) fn slice_with_reads(
+    ctx: &CpgContext,
+    diff: &DiffInput,
+    facts: &RequestReadFacts,
+) -> Result<SliceResult> {
     let mut result = SliceResult::new(SlicingAlgorithm::ProvenanceSlice);
     let mut block_id = 0;
 
@@ -532,18 +545,39 @@ pub fn slice(ctx: &CpgContext, diff: &DiffInput) -> Result<SliceResult> {
         };
 
         let source_lines: Vec<&str> = parsed.source.lines().collect();
+        // Only the reads certified for exactly these bytes.
+        let reads = facts.reads_in(&diff_info.file_path, &parsed.source);
 
         for &line in &diff_info.diff_lines {
             // Get all variables referenced on this line
             let identifiers = parsed.identifiers_on_line(line);
             let mut seen_vars: BTreeSet<String> = BTreeSet::new();
+            let line_facts = request_reads::on_line(parsed, &identifiers, reads);
 
             for id_node in &identifiers {
                 let var_name = parsed.node_text(id_node).to_string();
-                if seen_vars.contains(&var_name) || var_name.len() <= 1 {
+                let fact = line_facts.get(&var_name).copied();
+                if seen_vars.contains(&var_name) || (fact.is_none() && var_name.len() <= 1) {
                     continue;
                 }
                 seen_vars.insert(var_name.clone());
+
+                if let Some(read) = fact {
+                    let (finding, evidence) =
+                        request_reads::finding(parsed, &diff_info.file_path, line, &var_name, read);
+                    result.findings.push(finding);
+                    result.evidence.push(Some(evidence));
+                    result.blocks.push(request_reads::block(
+                        parsed,
+                        block_id,
+                        &diff_info.file_path,
+                        line,
+                        &diff_info.diff_lines,
+                        read,
+                    ));
+                    block_id += 1;
+                    continue;
+                }
 
                 // Trace backward through data flow to find the origin
                 let locs = ctx.cpg.all_defs_of(&diff_info.file_path, &var_name);
