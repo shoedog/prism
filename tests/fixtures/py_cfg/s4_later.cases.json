@@ -1,0 +1,12 @@
+{"wa01":[[0,true,false],[0,false,true],[0,false,false]],
+"wa02":[[true],[false]],
+"wa03":[[1]],
+"wa04":[[[]],[[1]],[[0]],[[0,1]],[[0,0]]],
+"wa05":[[true],[false]],
+"ta01":[[true],[false]],
+"ta02":[[false,true],[true,false],[false,false]],
+"ta03":[[[]],[[0]],[[1]],[[1,0]],[[0,1]]],
+"ta04":[[true],[false]],
+"ta05":[[true],[false]],
+"ta06":[[true],[false]],
+"tf01":[[true],[false]]}
