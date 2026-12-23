@@ -4008,6 +4008,7 @@ impl CallGraph {
                 receiver_expr,
                 call_line: meta.line,
                 call_start_byte: meta.start_byte,
+                call_end_byte: meta.end_byte,
                 recv_var: recv_var.as_deref(),
                 file_imports,
                 caller_file: &caller.file,
@@ -4024,9 +4025,7 @@ impl CallGraph {
                     facts,
                 );
             evidence.merge(screen_evidence);
-            let same_scope_reuse = parsed
-                .go_same_scope_short_var_reuse_calls(&fn_node, qualifier, meta.start_byte)
-                .is_ok_and(|calls| !calls.is_empty());
+            let same_scope_reuse = ctx.reuses_unread_local(facts);
             if prereq_drop.is_none() && same_scope_reuse && !classification.proof_shadowed {
                 let direct = classification.recovered.as_ref().is_some_and(|recovered| {
                     matches!(

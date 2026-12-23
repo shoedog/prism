@@ -58,7 +58,7 @@ fn misses(root: &Path) -> (usize, Vec<String>) {
 fn a_receiver_has_the_type_of_the_declaration_its_name_denotes_at_the_call() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/go_receiver_scope");
     let (marked, misses) = misses(&root);
-    assert_eq!(marked, 75);
+    assert_eq!(marked, 76);
     assert!(misses.is_empty(), "{}", misses.join("\n"));
 }
 
@@ -176,6 +176,29 @@ func Unread() {
         "reader.Close",
     );
     assert!(!edges.iter().any(|e| e.ends_with(" exact")), "{edges:?}");
+}
+
+/// The call `b.next()` is read by no rule. For a local that is assigned again the lookup by the
+/// method's name stays, as on main.
+#[test]
+fn control_an_assigned_local_without_a_type_keeps_the_lookup_by_name() {
+    let app = "package app
+
+type box struct{}
+
+func (b box) next() box { return b }
+
+func (b box) Only() {}
+
+func P(b box) {
+	c := b.next()
+	c = c.next()
+	c.Only()
+}
+";
+    let go_mod = ("go.mod", "module example.test/r\n\ngo 1.22\n");
+    let edges = found(&[go_mod, ("app/app.go", app)], "c.Only");
+    assert_eq!(edges, ["app/app.go:7 nameonly"]);
 }
 
 /// `replace` leads the path to a directory whose own module line is another: the module graph

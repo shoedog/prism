@@ -270,7 +270,7 @@ impl CallGraph {
         let dotted = q.starts_with(char::is_uppercase)
             && specs.iter().any(|spec| spec.name == GoStoredName::Dot);
         let aliases: &[usize] = match binding {
-            GoSiteBinding::Local(kind) => {
+            GoSiteBinding::Local(kind, _) => {
                 reading.class = GoImportClass::of(GoImportOutcome::Shadowed(kind.clone()));
                 return Some(reading);
             }

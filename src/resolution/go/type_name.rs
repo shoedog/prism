@@ -3,11 +3,13 @@
 //! last segment of a path.
 
 use super::build_profile::GoBuildProfile;
+use crate::ast::go::declared_local::GoCallRhs;
 use crate::call_graph::go::import_index::{plain_import_path, GoCoverage, GoLookupKind};
 use crate::call_graph::go::import_sites::{GoImportFacts, GoSiteBinding, GoStoredName};
 use crate::call_graph::CallGraph;
 use crate::resolution::{
-    resolve_go_owner_identity_with_mode, GoOwnerIdentity, GoOwnerResolutionMode,
+    go_import_path_dir_key, resolve_go_owner_identity_with_mode, GoOwnerIdentity,
+    GoOwnerResolutionMode,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -31,8 +33,9 @@ pub(crate) enum GoTypePackage {
     External,
     /// The import facts were read and do not name one package.
     Refused,
-    /// The facts cannot say: a partial build, a path the index does not vouch for, a loss or
-    /// a parse error. The caller keeps the lookup by the spelled import map.
+    /// The facts cannot say: a partial build, a path the index does not vouch for, a loss, a
+    /// syntax error in the file or in a file of the package, or a directory the module graph
+    /// names another way (`replace`). The caller keeps the lookup by the spelled import map.
     Unread,
 }
 
@@ -47,7 +50,7 @@ impl CallGraph {
     }
 }
 
-impl GoTypeNames<'_> {
+impl<'a> GoTypeNames<'a> {
     /// The owner a qualified type text or callee names in `file`. `None`: the import facts
     /// have no say (an unqualified name, `GoTypePackage::Unread`).
     pub(crate) fn owner(self, text: &str, file: &str) -> Option<Option<GoOwnerIdentity>> {
@@ -80,8 +83,8 @@ impl GoTypeNames<'_> {
     }
 
     /// The package of `q` in `file`, under the premises of the call class
-    /// (`go_unproved_premise`), but for the doubt about an import that cannot bind `q`. A type name has no nearer `q`, Go would reject it; a callee
-    /// has `callee_is_of_import`.
+    /// (`go_unproved_premise`), but for the doubt about an import that cannot bind `q`. A type
+    /// name has no nearer `q`, Go would reject it; a callee has `callee_is_package_level`.
     pub(crate) fn package_of(self, file: &str, q: &str) -> GoTypePackage {
         let index = &self.import_facts.index;
         let Some(imports) = self.import_facts.files.get(file) else {
@@ -90,6 +93,7 @@ impl GoTypeNames<'_> {
         if index.coverage == GoCoverage::Partial
             || index.unread_go_mods > 0
             || index.lossy_paths > 0
+            || index.has_syntax_error(file)
         {
             return GoTypePackage::Unread;
         }
@@ -112,6 +116,10 @@ impl GoTypeNames<'_> {
         let spec = match binders {
             [n] => &imports.specs[*n],
             [] => {
+                let mut paths = imports.specs.iter().filter_map(|spec| spec.path.as_deref());
+                if paths.any(|path| self.replaced(path)) {
+                    return GoTypePackage::Unread;
+                }
                 let external = imports.specs.iter().any(|spec| {
                     spec.name == GoStoredName::Default
                         && spec.path.as_deref().is_some_and(|path| {
@@ -134,6 +142,9 @@ impl GoTypeNames<'_> {
             return GoTypePackage::Unread;
         }
         let lookup = index.lookup(path);
+        if self.replaced(path) {
+            return GoTypePackage::Unread;
+        }
         let dir = match (lookup.kind, lookup.dirs.as_slice()) {
             (GoLookupKind::None, _) => return GoTypePackage::External,
             (GoLookupKind::Identity, [dir]) => dir,
@@ -146,6 +157,9 @@ impl GoTypeNames<'_> {
         for member in index.importable(dir, file, index.clause_of(file)) {
             if member.is_test() {
                 continue;
+            }
+            if member.parse_error {
+                return GoTypePackage::Unread;
             }
             match &member.clause {
                 Some(clause) => clauses.insert(clause.as_str()),
@@ -163,17 +177,50 @@ impl GoTypeNames<'_> {
         }
     }
 
-    /// Whether the qualifier of the call at `span` can be an import: no declaration of the
-    /// file is nearer. A call without a stored binding has not been read as shadowed.
-    pub(crate) fn callee_is_of_import(self, file: &str, span: (usize, usize)) -> bool {
-        let binding = self
-            .import_facts
-            .files
-            .get(file)
-            .and_then(|imports| imports.sites.get(&span));
-        !matches!(
-            binding,
-            Some(GoSiteBinding::Local(_) | GoSiteBinding::PackageLevel)
+    /// Whether the module graph names other directories for `path` than the import index does:
+    /// a `replace` leads to a directory whose own module line is another.
+    fn replaced(self, path: &str) -> bool {
+        let graph = self.package_basenames.get(&go_import_path_dir_key(path));
+        graph.is_some_and(|dirs| !dirs.iter().eq(&self.import_facts.index.lookup(path).dirs))
+    }
+
+    /// Whether the callee `F` or `q.F` of the call at `span` can be a function of a package: `q`
+    /// is proved an import and `F` no local. Without import facts of the file nothing is read
+    /// as shadowed.
+    pub(crate) fn callee_is_package_level(
+        self,
+        callee: &str,
+        file: &str,
+        span: (usize, usize),
+    ) -> bool {
+        let Some(imports) = self.import_facts.files.get(file) else {
+            return true;
+        };
+        if !callee.contains('.') {
+            return !imports.local_callees.contains(&span);
+        }
+        matches!(
+            imports.sites.get(&span),
+            Some(GoSiteBinding::Alias(_) | GoSiteBinding::Default(_))
         )
+    }
+
+    /// Whether the call is `F(..)` of a local `F`.
+    pub(crate) fn callee_is_local(self, rhs: &GoCallRhs, file: &str) -> bool {
+        let imports = self.import_facts.files.get(file);
+        imports.is_some_and(|imports| imports.local_callees.contains(&rhs.span))
+    }
+
+    /// The binding of the first name of the receiver in the call at `span`; `None` when the
+    /// binder gave no answer.
+    pub(crate) fn receiver_binding(
+        self,
+        file: &str,
+        span: (usize, usize),
+    ) -> Option<&'a GoSiteBinding> {
+        let imports = self.import_facts.files.get(file)?;
+        let sites = [&imports.sites, &imports.bases];
+        let binding = sites.into_iter().find_map(|bindings| bindings.get(&span));
+        binding.filter(|binding| !matches!(binding, GoSiteBinding::Unknown { .. }))
     }
 }

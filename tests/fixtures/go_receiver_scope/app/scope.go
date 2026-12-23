@@ -324,3 +324,9 @@ func bareLocal(makeA func() *kit.B) {
 		x.M() // go own
 	}
 }
+
+func bareLocalConstructor() {
+	Newown := func() *kit.B { return kit.GetB() }
+	x := Newown()
+	x.M() // go B
+}

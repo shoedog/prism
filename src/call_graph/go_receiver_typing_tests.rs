@@ -351,7 +351,7 @@ fn s2_closure_param_shadowing_base_does_not_leak_stale_recovery() {
 }
 
 #[test]
-fn s2_closure_param_rebinding_base_inside_closure_fails_closed() {
+fn s2_closure_param_rebinding_base_inside_closure_types_the_call() {
     let cg = build_go(&[(
         "main.go",
         "package main\n\
@@ -365,17 +365,20 @@ fn s2_closure_param_rebinding_base_inside_closure_fails_closed() {
              \t_ = fn\n\
              }\n",
     )]);
-    // The call site `o.M()` is INSIDE the closure, whose OWN parameter
-    // `o Other` shadows the outer `o *Outer`. Without the closure-shadow
-    // fix, the outer-function walk would see only the OUTER `o` binding
-    // (the closure's own param is invisible to `function_node_types()`)
-    // and could leak a stale/wrong R1/R2 proof. P17 retains the first type
-    // only as the legacy R3 input, and marks that proof shadowed so it
-    // cannot mint a direct edge against the outer declaration.
+    // `o.M()` is inside the closure whose own parameter `o Other` shadows the outer
+    // `o *Outer`: the binder names the closure's parameter, so its type is the receiver's.
     let site = site_in(&cg, "run", "M");
-    assert_eq!(site.receiver_type.as_deref(), Some("Outer"));
-    assert!(site.receiver_local_type_shadowed);
-    assert!(cg.resolve_call_site(site).is_empty());
+    assert_eq!(site.receiver_type.as_deref(), Some("Other"));
+    assert!(!site.receiver_local_type_shadowed);
+    let resolved = cg.resolve_call_site_full(site).resolved;
+    let targets: Vec<_> = resolved
+        .iter()
+        .map(|r| (r.target.start_line, r.confidence))
+        .collect();
+    assert_eq!(
+        targets,
+        [(5, crate::resolution::ResolutionConfidence::Exact)]
+    );
 }
 
 // ---- B1 (codex impl-review BLOCKER): func_literal lexical-scope fence -

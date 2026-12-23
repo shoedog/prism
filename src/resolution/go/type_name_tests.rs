@@ -251,7 +251,9 @@ fn control_two_directories_of_one_import_path_give_no_exact_type() {
 fn control_a_shadowed_qualifier_on_the_right_side_gives_no_type() {
     let cg = app_graph(
         "\t\"example.test/m/v2\"",
-        "type maker struct{}
+        "var _ m.Ctx
+
+type maker struct{}
 
 type own struct{}
 
@@ -414,13 +416,13 @@ func Right() {
 	x.M()
 }",
     );
-    assert_eq!(row(&cg, "Right", "M"), ["app/app.go:9 nameonly", B_M]);
+    assert_eq!(row(&cg, "Right", "M"), ["app/app.go:9 exact", B_M]);
 }
 
-/// A `:=` that reuses the local assigns it. The call's result is the local's type only where a
-/// composite literal declared it; an interface variable keeps its interface.
+/// A `:=` that reuses the local assigns it: the local keeps the type of its declaration, a
+/// composite literal's or an interface.
 #[test]
-fn a_call_assigned_to_a_local_types_it_only_after_a_composite_literal() {
+fn a_call_assigned_to_a_local_does_not_change_its_type() {
     let cg = app_graph(
         "\tv2 \"example.test/m/v2\"",
         "type own interface{ M() }

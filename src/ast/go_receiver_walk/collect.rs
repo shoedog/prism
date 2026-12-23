@@ -1,5 +1,6 @@
 use super::timeline::{Event, Summary};
 use super::{NameFacts, Recovery, SpanValue};
+use crate::ast::go::declared_local::GoCallRhs;
 use crate::ast::ParsedFile;
 use crate::resolution::ReceiverRecovery;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -170,6 +171,11 @@ fn binding_names(p: &ParsedFile, n: Node<'_>) -> BTreeSet<String> {
     out
 }
 
+fn call_rhs(p: &ParsedFile, n: Node<'_>) -> Result<GoCallRhs, ()> {
+    let right = n.child_by_field_name("right").ok_or(())?;
+    p.go_call_rhs(right).ok_or(())
+}
+
 struct Collector<'p> {
     p: &'p ParsedFile,
     scopes: Scopes,
@@ -214,7 +220,13 @@ impl Collector<'_> {
             reuse,
         });
     }
-    fn walk(&mut self, n: Node<'_>, root: bool, mut span: (usize, usize)) {
+    fn walk(
+        &mut self,
+        n: Node<'_>,
+        root: bool,
+        mut span: (usize, usize),
+        blocked_rhs: &mut Vec<String>,
+    ) {
         let p = self.p;
         if !root && p.language.function_node_types().contains(&n.kind()) {
             return;
@@ -236,6 +248,7 @@ impl Collector<'_> {
                 .map(|s| intersect(span, (s.start_byte(), s.end_byte())))
                 .unwrap_or((0, 0))
         };
+        let mut rhs_block = None;
         match n.kind() {
             "short_var_declaration" => {
                 let reuses = self.scopes.reuses(p, n);
@@ -252,24 +265,36 @@ impl Collector<'_> {
                                 lo: scoped().0.max(n.start_byte() + 1),
                                 hi: scoped().1,
                                 value: if first == Some(name) {
-                                    p.go_call_rhs(n).ok_or(())
+                                    call_rhs(p, n)
                                 } else {
                                     Err(())
                                 },
                             });
                     }
-                    // Visible from the end of its statement to the end of its scope.
-                    for name in names.iter().collect::<BTreeSet<_>>() {
-                        let (lo, hi) = scoped();
-                        self.names
-                            .entry(name.clone())
-                            .or_default()
-                            .rhs
-                            .push(SpanValue {
-                                lo: lo.max(n.end_byte()),
-                                hi,
-                                value: p.go_local_rhs(n, &names, name, reuses.contains(name)),
-                            });
+                    // RHS relocation prunes a receiver-first statement's subtree
+                    // even if the statement itself has no qualifying call RHS.
+                    let mut c = left.walk();
+                    let first_rhs_name = left
+                        .named_children(&mut c)
+                        .next()
+                        .map(|v| p.node_text(&v).trim().to_owned());
+                    if let Some(name) =
+                        first_rhs_name.filter(|_| n.child_by_field_name("right").is_some())
+                    {
+                        if !blocked_rhs.contains(&name) {
+                            if let Ok(value) = call_rhs(p, n) {
+                                self.names
+                                    .entry(name.clone())
+                                    .or_default()
+                                    .rhs
+                                    .push(SpanValue {
+                                        lo: span.0.max(n.start_byte() + 1),
+                                        hi: span.1,
+                                        value,
+                                    });
+                            }
+                        }
+                        rhs_block = Some(name);
                     }
                 }
                 if let Some(left) = lhs.or_else(|| n.child_by_field_name("name")) {
@@ -360,9 +385,15 @@ impl Collector<'_> {
             }
             _ => {}
         }
+        if let Some(name) = rhs_block.as_ref() {
+            blocked_rhs.push(name.clone());
+        }
         let mut c = n.walk();
         for child in n.children(&mut c) {
-            self.walk(child, false, span);
+            self.walk(child, false, span, blocked_rhs);
+        }
+        if rhs_block.is_some() {
+            blocked_rhs.pop();
         }
     }
 }
@@ -381,6 +412,6 @@ pub(super) fn collect(p: &ParsedFile, root: Node<'_>) -> BTreeMap<String, NameFa
     for (name, seed) in collector.parameter_summaries(root, false) {
         collector.names.entry(name).or_default().seed = seed;
     }
-    collector.walk(root, true, (0, usize::MAX));
+    collector.walk(root, true, (0, usize::MAX), &mut Vec::new());
     collector.names
 }

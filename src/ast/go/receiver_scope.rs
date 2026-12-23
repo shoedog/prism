@@ -1,51 +1,10 @@
 //! Go receiver scope rules: short variable declarations, type parameters, local type shadowing.
 
+use crate::ast::go::declared_local::GoCallRhs;
 use crate::ast::{go_calls, go_receiver_walk, ParsedFile};
 use crate::languages::Language;
 use anyhow::Result;
 use tree_sitter::Node;
-
-/// The call on the right side of `x := q.F(..)`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct GoCallRhs {
-    /// The callee as written (`newDemux` or `pkg.New`).
-    pub(crate) callee: String,
-    /// `(start_byte, end_byte)` of the call expression: the key of its call site.
-    pub(crate) span: (usize, usize),
-}
-
-/// What one `:=` says about the type of a local, in the order of the source.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum GoLocalRhs {
-    /// Declared by the one call on the right side.
-    Call(GoCallRhs),
-    /// Declared by a composite literal: its type is no interface.
-    Literal,
-    /// Declared by anything else.
-    Other,
-    /// Assigned by a `:=` that reuses the variable; with the one call on its right side.
-    Reuse(Option<GoCallRhs>),
-}
-
-impl GoLocalRhs {
-    /// The state after `next`. An assignment does not change a variable's type, and a call
-    /// assigned to a variable of a literal's type returns that type; assigned to an interface
-    /// variable it can return an implementer.
-    pub(in crate::ast) fn then(&mut self, next: &Self) {
-        match next {
-            Self::Reuse(Some(call)) if *self == Self::Literal => *self = Self::Call(call.clone()),
-            Self::Reuse(_) => {}
-            declared => self.clone_from(declared),
-        }
-    }
-
-    pub(in crate::ast) fn call(self) -> Option<GoCallRhs> {
-        match self {
-            Self::Call(call) => Some(call),
-            _ => None,
-        }
-    }
-}
 
 impl ParsedFile {
     /// Same-scope reuse exception for the post-merge direct-route proof.
@@ -268,115 +227,57 @@ impl ParsedFile {
         {
             return answer;
         }
-        struct Walk<'a> {
-            func_node: Node<'a>,
-            receiver: &'a str,
-            call_line: usize,
-            call: usize,
-        }
         fn walk(
             this: &ParsedFile,
             node: Node<'_>,
             is_root: bool,
-            at: &Walk<'_>,
-            found: &mut GoLocalRhs,
-        ) {
-            if node.start_position().row + 1 > at.call_line || node.start_byte() >= at.call {
-                return;
+            receiver: &str,
+            call_line: usize,
+            call_start_byte: usize,
+        ) -> Option<GoCallRhs> {
+            if node.start_position().row + 1 > call_line {
+                return None;
+            }
+            if node.start_byte() >= call_start_byte {
+                return None;
             }
             if !is_root && this.language.function_node_types().contains(&node.kind()) {
-                return; // same convention as walk_receiver_bindings.
+                return None; // same convention as walk_receiver_bindings.
             }
-            let holds = |n: Node<'_>| n.start_byte() <= at.call && at.call < n.end_byte();
             // Skip a literal's entire subtree unless it contains the call.
-            if !is_root && node.kind() == "func_literal" && !holds(node) {
-                return;
+            if !is_root && node.kind() == "func_literal" {
+                let call_inside =
+                    call_start_byte >= node.start_byte() && call_start_byte < node.end_byte();
+                if !call_inside {
+                    return None;
+                }
             }
-            if node.kind() == "short_var_declaration"
-                && node.end_byte() <= at.call
-                && this.go_enclosing_binding_scope(node).is_some_and(holds)
-            {
-                let names = node
-                    .child_by_field_name("left")
-                    .map_or_else(Vec::new, |left| this.go_short_decl_names(left));
-                if names.iter().any(|name| name == at.receiver) {
-                    let reuse = this.go_short_decl_reuses_in_scope(
-                        node,
-                        &at.func_node,
-                        at.receiver,
-                        at.call,
-                    );
-                    // Scopes that hold the call are nested: a later one is nearer.
-                    found.then(&this.go_local_rhs(node, &names, at.receiver, reuse));
+            if node.kind() == "short_var_declaration" {
+                if let (Some(left), Some(right)) = (
+                    node.child_by_field_name("left"),
+                    node.child_by_field_name("right"),
+                ) {
+                    let mut lcur = left.walk();
+                    let names: Vec<Node> = left.named_children(&mut lcur).collect();
+                    if names
+                        .first()
+                        .map(|n| this.node_text(n).trim() == receiver)
+                        .unwrap_or(false)
+                    {
+                        // The receiver is first; the right side may not qualify.
+                        return this.go_call_rhs(right);
+                    }
                 }
             }
             let mut cursor = node.walk();
             for child in node.children(&mut cursor) {
-                walk(this, child, false, at, found);
+                if let Some(r) = walk(this, child, false, receiver, call_line, call_start_byte) {
+                    return Some(r);
+                }
             }
+            None
         }
-        let mut found = GoLocalRhs::Other;
-        let at = Walk {
-            func_node: *func_node,
-            receiver,
-            call_line,
-            call: call_start_byte,
-        };
-        walk(self, *func_node, true, &at, &mut found);
-        found.call()
-    }
-
-    /// What the `:=` `declaration` with the left names `names` says about `name`. Only the
-    /// first name has a right side of its own here.
-    pub(in crate::ast) fn go_local_rhs(
-        &self,
-        declaration: Node<'_>,
-        names: &[String],
-        name: &str,
-        reuse: bool,
-    ) -> GoLocalRhs {
-        let first = names.first().is_some_and(|first| first == name);
-        let call = first.then(|| self.go_call_rhs(declaration)).flatten();
-        if reuse {
-            return GoLocalRhs::Reuse(call);
-        }
-        let literal = |right: Node<'_>| {
-            let mut value = right.named_child(0)?;
-            if value.kind() == "unary_expression" {
-                value = value.child_by_field_name("operand")?;
-            }
-            (value.kind() == "composite_literal").then_some(())
-        };
-        match call {
-            Some(call) => GoLocalRhs::Call(call),
-            None if names.len() == 1
-                && declaration
-                    .child_by_field_name("right")
-                    .and_then(literal)
-                    .is_some() =>
-            {
-                GoLocalRhs::Literal
-            }
-            None => GoLocalRhs::Other,
-        }
-    }
-
-    /// The one call on the right side of a `:=`, when its callee is a name or a selector.
-    pub(in crate::ast) fn go_call_rhs(&self, declaration: Node<'_>) -> Option<GoCallRhs> {
-        let right = declaration.child_by_field_name("right")?;
-        let mut cursor = right.walk();
-        let rhs: Vec<Node> = right.named_children(&mut cursor).collect();
-        let [call] = rhs.as_slice() else {
-            return None;
-        };
-        if call.kind() != "call_expression" {
-            return None;
-        }
-        let func = self.call_function_node(call)?;
-        matches!(func.kind(), "identifier" | "selector_expression").then(|| GoCallRhs {
-            callee: self.node_text(&func).trim().to_string(),
-            span: (call.start_byte(), call.end_byte()),
-        })
+        walk(self, *func_node, true, receiver, call_line, call_start_byte)
     }
 
     // Mirrored in go_receiver_walk; change both and extend its tests.
@@ -420,7 +321,8 @@ impl ParsedFile {
                 if names.first().map(String::as_str) != Some(receiver) {
                     return Err(());
                 }
-                out.push(this.go_call_rhs(node).ok_or(())?);
+                let right = node.child_by_field_name("right").ok_or(())?;
+                out.push(this.go_call_rhs(right).ok_or(())?);
             }
             let mut cursor = node.walk();
             for child in node.children(&mut cursor) {

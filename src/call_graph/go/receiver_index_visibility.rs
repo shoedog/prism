@@ -1,7 +1,7 @@
 //! Exact visibility for Go cross-file receiver facts.
 
 use super::receiver_index::{GoReturnTypes, GoTypedFact};
-use crate::ast::go::receiver_scope::GoCallRhs;
+use crate::ast::go::declared_local::GoCallRhs;
 use crate::resolution::go::owner_partition::{
     exact_declaration_visibility, GoOwnerReferenceMode, GoPartitionSelection,
 };
@@ -27,7 +27,7 @@ pub(crate) fn resolve_go_return_type_call(
         },
     };
     let callee_text = rhs.callee.as_str();
-    if callee_text.contains('.') && !names.callee_is_of_import(caller_file, rhs.span) {
+    if !names.callee_is_package_level(callee_text, caller_file, rhs.span) {
         return unproven();
     }
     let Some(identity) = resolve_go_receiver_owner_identity(callee_text, caller_file, names) else {
@@ -35,9 +35,8 @@ pub(crate) fn resolve_go_return_type_call(
     };
     let Some(facts) = return_types.get(&identity) else {
         // No readable result. Without a type here the spelling of the local is looked up
-        // next: only where the spelled import map already led to this callee, never for one
-        // the import facts alone found.
-        return if names.spelled_owner(callee_text, caller_file).is_some() {
+        // next: only where the spelled import map leads to this same callee.
+        return if names.spelled_owner(callee_text, caller_file) == Some(identity) {
             Default::default()
         } else {
             unproven()
