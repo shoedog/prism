@@ -248,13 +248,39 @@ impl<'a> CpgContext<'a> {
         diff: &DiffInput,
         type_db: Option<&'a TypeDatabase>,
     ) -> Self {
+        Self::build_scoped_with_scope_inputs(files, diff, type_db, None)
+    }
+
+    /// The whole of `files` where scoping gains nothing.
+    fn build_unscoped(
+        files: &'a BTreeMap<String, ParsedFile>,
+        type_db: Option<&'a TypeDatabase>,
+        go_inputs: Option<&ScopeGraphBuildInputs>,
+    ) -> Self {
+        if go_inputs.is_none() {
+            return Self::build(files, type_db);
+        }
+        let cpg = CodePropertyGraph::build_scoped_subset(files, files, type_db, go_inputs);
+        Self::from_built_cpg(files, cpg, type_db, None)
+    }
+
+    /// `build_scoped` whose Go import index reads `scope_inputs` (#1088); without them every
+    /// Go `q.F()` edge of the scoped graph is NameOnly.
+    pub(crate) fn build_scoped_with_scope_inputs(
+        files: &'a BTreeMap<String, ParsedFile>,
+        diff: &DiffInput,
+        type_db: Option<&'a TypeDatabase>,
+        scope_inputs: Option<&ScopeGraphBuildInputs>,
+    ) -> Self {
+        let is_go = |f: &ParsedFile| f.language == crate::languages::Language::Go;
+        let go_inputs = scope_inputs.filter(|_| files.values().any(is_go));
         // Collect changed file paths from the diff.
         let changed_files: BTreeSet<String> =
             diff.files.iter().map(|d| d.file_path.clone()).collect();
 
         // If there are no changed files or only one file total, just do a full build.
         if changed_files.is_empty() || files.len() <= 1 {
-            return Self::build(files, type_db);
+            return Self::build_unscoped(files, type_db, go_inputs);
         }
 
         // Pass 1: skeleton call graph (Phases 1-2 only, no indirect resolution).
@@ -272,7 +298,7 @@ impl<'a> CpgContext<'a> {
         if scoped_files.len() > files.len() / 2 {
             #[cfg(test)]
             lifetime.record("context_scope");
-            return Self::build(files, type_db);
+            return Self::build_unscoped(files, type_db, go_inputs);
         }
 
         // Pass 2: build full CPG on scoped subset.
@@ -282,7 +308,7 @@ impl<'a> CpgContext<'a> {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
 
-        let mut cpg = CodePropertyGraph::build_scoped_subset(&filtered, files, type_db);
+        let mut cpg = CodePropertyGraph::build_scoped_subset(&filtered, files, type_db, go_inputs);
         // P15a-fix2: the filtered CPG was built from `filtered`, but this
         // context's registry is built over ALL `files` — a different file set.
         // Its stashed provider must NOT be reused; drop it so the scoped CPG

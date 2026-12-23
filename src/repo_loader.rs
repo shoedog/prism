@@ -81,10 +81,9 @@ struct ParseOutcome {
 mod go_inventory;
 mod source_files;
 mod walk;
-#[cfg(test)]
-pub(crate) use go_inventory::current_go_inventory_identity;
-pub use go_inventory::GoInventory;
-pub(crate) use go_inventory::LoadId;
+pub use go_inventory::{current_go_inventory_identity, go_inventory_directories, GoInventory};
+pub(crate) use go_inventory::{GoHides, GoLoss, LoadId};
+pub(crate) mod go_siblings;
 pub use source_files::{load_ast_sources, load_source_inventory, SourceInventory};
 use walk::walk;
 
@@ -223,7 +222,7 @@ fn merge_walk_items(
     let c_census = c_census::gather(root, &files, &skipped);
     c_census.apply(&mut files);
     // #1088 PR 1b: only a full load makes this record, and it stamps the files as its own.
-    let go_inventory = GoInventory::of_load(&mut files, &skipped, lossy_paths);
+    let go_inventory = GoInventory::of_load(root, &mut files, &skipped, lossy_paths);
 
     let skipped_go_testdata_files = skipped
         .iter()
@@ -236,12 +235,15 @@ fn merge_walk_items(
         js_paths_snapshot,
     );
     scope_graph_inputs.skipped_go_testdata_files = skipped_go_testdata_files;
+    // Like the census below, the losses' identity joins the cache topology only.
+    let go_identity = go_inventory.identity(&files);
     scope_graph_inputs.go_inventory = Some(go_inventory);
     // The census identity joins the cache topology (`LoadedRepo.manifest_hashes`) only:
     // prism-mcp's freshness probe rebuilds `scope_graph_inputs` without it, so adding it
     // there would make every such repository look stale on load.
     let mut manifest_hashes = scope_graph_inputs.manifest_hashes.clone();
     manifest_hashes.extend(c_census.identity.clone());
+    manifest_hashes.extend(go_identity);
 
     LoadedRepo {
         root: root.to_path_buf(),
@@ -351,6 +353,7 @@ fn scope_graph_build_inputs_from_snapshot(
         manifest_snapshot,
         skipped_go_testdata_files: 0,
         go_inventory: None,
+        go_siblings: None,
         js_paths_snapshot,
         cfg,
         complete,
@@ -480,8 +483,9 @@ fn collect_manifest_snapshot_inner(root: &Path, dir: &Path, snapshot: &mut Manif
         if is_manifest_name(&name) && file_type.is_symlink() {
             snapshot.insert_symlink_refused(rel(root, &path));
         } else if is_manifest_name(&name) && file_type.is_file() {
-            if let Ok(bytes) = std::fs::read(&path) {
-                snapshot.insert_regular(rel(root, &path), bytes);
+            match std::fs::read(&path) {
+                Ok(bytes) => snapshot.insert_regular(rel(root, &path), bytes),
+                Err(_) => snapshot.insert_unread(rel(root, &path)),
             }
         }
     }

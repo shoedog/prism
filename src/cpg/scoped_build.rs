@@ -1,6 +1,8 @@
 //! Entry points around `assemble_graph_in`: the plain assembly and the
 //! diff-scoped subset build (#639 S2 fold 2).
 use super::*;
+use crate::call_graph::go::import_sites::GoImportInputs;
+use crate::call_graph::ScopeGraphBuildInputs;
 
 impl CodePropertyGraph {
     /// Assemble from a complete file set (every package fact is in `files`).
@@ -15,16 +17,22 @@ impl CodePropertyGraph {
 
     /// A CPG over a diff-scoped subset whose Go package facts (func-typed
     /// fields declared in out-of-scope siblings) come from the whole
-    /// repository.
+    /// repository. `scope_inputs` feed the Go import index alone (#1088: its module paths and
+    /// the unloaded siblings); every other rung sees the subset without inputs, as before.
     pub(crate) fn build_scoped_subset(
         subset: &BTreeMap<String, ParsedFile>,
         all_files: &BTreeMap<String, ParsedFile>,
         type_db: Option<&TypeDatabase>,
+        scope_inputs: Option<&ScopeGraphBuildInputs>,
     ) -> Self {
         let type_db = type_db.cloned();
         crate::build_pool::install(|| {
             let dfg = DataFlowGraph::build_with_census_files(subset, all_files);
-            let cg = CallGraph::build_with_scope_graph_inputs(subset, None);
+            let go_inputs = GoImportInputs {
+                all_files: scope_inputs.map(|_| all_files),
+                scope_inputs,
+            };
+            let cg = CallGraph::build_scoped(subset, go_inputs);
             Self::assemble_graph_in(cg, dfg, subset, type_db, Some(all_files))
         })
     }

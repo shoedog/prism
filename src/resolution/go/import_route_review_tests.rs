@@ -6,6 +6,8 @@
 use super::route_tests::edges;
 use super::tests::{write_files, write_oversize_go_file};
 use crate::api::{build_context, load_review_inputs, ReviewOptions};
+use crate::ast::ParsedFile;
+use crate::call_graph::CallGraph;
 use std::path::Path;
 
 const LIB: &str = "package lib\n\nfunc F() {}\n";
@@ -166,4 +168,26 @@ fn an_edited_go_mod_misses_the_review_cache_and_warm_equals_cold() {
     write_files(temp.path(), &[("go.mod", "module example.test/n\n")]);
     assert!(review_with(temp.path(), &files, false, None).is_empty());
     assert!(warm().is_empty());
+}
+
+#[test]
+fn a_context_file_brings_its_own_siblings_into_the_round() {
+    // The review holds `app/app.go` alone; a context round admits `lib/x.go`.
+    let round = |extra: &[(&str, &str)]| {
+        let temp = repo(extra);
+        let opts = ReviewOptions::new(temp.path());
+        let inputs = load_review_inputs(&opts, &diff(&["app/app.go"])).unwrap();
+        let mut union = inputs.files.clone();
+        let parsed = ParsedFile::parse("lib/x.go", LIB, crate::languages::Language::Go);
+        union.insert("lib/x.go".into(), parsed.unwrap());
+        let scope = crate::repo_loader::context_rebase::rebase_scope_inputs(
+            &inputs.scope_graph_inputs,
+            &union,
+        );
+        let cg = CallGraph::build_with_scope_graph_inputs(&union, Some(&scope));
+        edges(&cg, "app/app.go", "lib.F")
+    };
+    assert_eq!(round(&[]), EXACT);
+    let alternative = "//go:build linux\n\npackage lib\n\nfunc F() {}\n";
+    assert_eq!(round(&[("lib/x_linux.go", alternative)]), NAMEONLY);
 }

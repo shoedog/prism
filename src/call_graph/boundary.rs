@@ -6,7 +6,7 @@
 //! workers whichever thread the embedder calls from. `install` is inline on a
 //! build-pool worker and hands off safely from a foreign rayon worker (issue
 //! #513). The bodies are the private `*_inner` functions in `call_graph.rs`.
-use super::{CallGraph, ParsedFile, ScopeGraphBuildInputs};
+use super::{CallGraph, GoImportInputs, ParsedFile, ScopeGraphBuildInputs};
 use crate::resolution::ReceiverRecoveryConfig;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -32,7 +32,11 @@ impl CallGraph {
     ) -> Self {
         crate::build_pool::install(|| {
             let inputs = ScopeGraphBuildInputs::from_files_convention(files);
-            Self::build_inner(files, receiver_config, Some(&inputs))
+            let go_inputs = GoImportInputs {
+                all_files: None,
+                scope_inputs: Some(&inputs),
+            };
+            Self::build_inner(files, receiver_config, Some(&inputs), go_inputs)
         })
     }
 
@@ -52,7 +56,23 @@ impl CallGraph {
         receiver_config: &ReceiverRecoveryConfig,
         scope_inputs: Option<&ScopeGraphBuildInputs>,
     ) -> Self {
-        crate::build_pool::install(|| Self::build_inner(files, receiver_config, scope_inputs))
+        let go_inputs = GoImportInputs {
+            all_files: None,
+            scope_inputs,
+        };
+        crate::build_pool::install(|| {
+            Self::build_inner(files, receiver_config, scope_inputs, go_inputs)
+        })
+    }
+
+    /// The graph of a scoped review: every pass sees `subset` without scope inputs, except
+    /// that the Go import facts read `go_inputs` (#1088).
+    pub(crate) fn build_scoped(
+        subset: &BTreeMap<String, ParsedFile>,
+        go_inputs: GoImportInputs<'_>,
+    ) -> Self {
+        let receiver_config = ReceiverRecoveryConfig::default();
+        crate::build_pool::install(|| Self::build_inner(subset, &receiver_config, None, go_inputs))
     }
 
     /// Build direct calls from only the specified files (Phases 1-2).

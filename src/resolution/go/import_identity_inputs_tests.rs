@@ -4,8 +4,8 @@
 //!   syntax node (a newline-bearing comment is the control: classified, never Exact).
 //! - An incomplete inventory never gives a definitive class: a loss of the full load (an
 //!   unreadable `go.mod` or directory, a skipped `.go` file, a symlink, an entry of unknown
-//!   type) makes every site under its module root `Unknown(inventory_incomplete)`, and a
-//!   subset build is `Unknown(partial_build)`.
+//!   type) makes every site it could change `Unknown(inventory_incomplete)`, and a subset
+//!   build is `Unknown(partial_build)`.
 //! - `shadowed_import_name` counts a local that spells the name an import binds in source (an
 //!   explicit alias, raw literals included, or the witnessed default package clause).
 
@@ -128,7 +128,7 @@ fn an_unreadable_nested_go_mod_leaves_the_sites_unknown() {
 #[cfg(unix)]
 #[cfg(unix)]
 #[test]
-fn an_unreadable_directory_leaves_its_module_root_incomplete() {
+fn an_unreadable_directory_leaves_its_subtree_incomplete() {
     let temp = tempfile::tempdir().unwrap();
     write_files(
         temp.path(),
@@ -140,7 +140,7 @@ fn an_unreadable_directory_leaves_its_module_root_incomplete() {
             ("zmod/z.go", "package z\n\nfunc Z() {}\n"),
             (
                 "app/app.go",
-                "package app\n\nimport (\n\t\"example.test/u/lib\"\n\t\"example.test/u/locked/x\"\n\tzz \"example.test/z\"\n)\n\nfunc A() {\n\tlib.F()\n\tx.X()\n\tzz.Z()\n}\n",
+                "package app\n\nimport (\n\tlib \"example.test/u/lib\"\n\t\"example.test/u/locked/x\"\n\tzz \"example.test/z\"\n)\n\nfunc A() {\n\tlib.F()\n\tx.X()\n\tzz.Z()\n}\n",
             ),
         ],
     );
@@ -148,18 +148,19 @@ fn an_unreadable_directory_leaves_its_module_root_incomplete() {
         return;
     };
     let cg = load_graph(temp.path());
-    for call in ["lib.F", "x.X"] {
+    assert_eq!(
+        class_of(&cg, "app/app.go", "x.X").outcome,
+        GoImportOutcome::Unknown("inventory_incomplete")
+    );
+    // The packages beside it keep their class. (`lib` is an alias here: the unread package
+    // could carry the clause `lib` and bind a default spec's name.)
+    for call in ["lib.F", "zz.Z"] {
         assert_eq!(
             class_of(&cg, "app/app.go", call).outcome,
-            GoImportOutcome::Unknown("inventory_incomplete"),
+            GoImportOutcome::Exact,
             "{call}"
         );
     }
-    // Another module root keeps its class.
-    assert_eq!(
-        class_of(&cg, "app/app.go", "zz.Z").outcome,
-        GoImportOutcome::Exact
-    );
 }
 
 /// A module with `skip/` holding only a skipped file and `half/` holding a readable file
@@ -193,7 +194,7 @@ fn skipped_repo() -> tempfile::TempDir {
 }
 
 #[test]
-fn skipped_go_files_leave_their_module_root_incomplete() {
+fn skipped_go_files_leave_their_packages_incomplete() {
     let temp = skipped_repo();
     let cg = load_graph(temp.path());
     // A directory whose only file was skipped (not External), a skipped file beside a
@@ -237,8 +238,8 @@ fn the_trace_block_counts_unknown_sites_and_losses() {
     assert_eq!(inventory["full"], true);
     assert_eq!(inventory["losses"]["too_large"], 2);
     assert!(inventory["losses"].get("not_utf8").is_none());
-    assert_eq!(inventory["loss_module_roots"], 1);
-    assert_eq!(inventory["losses_any_import_path"], 0);
+    assert_eq!(inventory["loss_reach"]["package"], 2);
+    assert!(inventory["loss_reach"].get("any_import_path").is_none());
 }
 
 #[test]
@@ -263,8 +264,8 @@ fn a_scoped_subset_build_is_a_partial_build() {
         .filter(|(path, _)| matches!(path.as_str(), "app/app.go" | "lib/f_linux.go"))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
-    let cg =
-        crate::cpg::CodePropertyGraph::build_scoped_subset(&subset, &repo.files, None).call_graph;
+    let cg = crate::cpg::CodePropertyGraph::build_scoped_subset(&subset, &repo.files, None, None)
+        .call_graph;
     for call in ["lib.F", "other.O"] {
         assert_eq!(
             class_of(&cg, "app/app.go", call).outcome,
@@ -356,7 +357,7 @@ fn a_target_package_file_with_a_parse_error_leaves_the_site_unknown() {
 #[cfg(unix)]
 #[cfg(unix)]
 #[test]
-fn a_package_reached_through_a_symlinked_directory_leaves_its_module_root_incomplete() {
+fn a_package_reached_through_a_symlinked_directory_is_incomplete() {
     let temp = tempfile::tempdir().unwrap();
     write_files(
         temp.path(),
@@ -373,16 +374,17 @@ fn a_package_reached_through_a_symlinked_directory_leaves_its_module_root_incomp
     );
     std::os::unix::fs::symlink(temp.path().join("real"), temp.path().join("link")).unwrap();
     let cg = load_graph(temp.path());
-    // The link may be a directory of the root module: every path under it is incomplete,
-    // whether it names a directory or none.
-    for call in ["x.X", "o.X"] {
-        let class = class_of(&cg, "app/app.go", call);
-        assert_eq!(
-            class.outcome,
-            GoImportOutcome::Unknown("inventory_incomplete"),
-            "{call}"
-        );
-    }
+    // The link is a directory of the root module: a default import of a package below it may
+    // bind the name of any default import of the file.
+    assert_eq!(
+        class_of(&cg, "app/app.go", "x.X").outcome,
+        GoImportOutcome::Unknown("inventory_incomplete")
+    );
+    // `o` is an alias: only its own path counts, and that names no directory.
+    assert_eq!(
+        class_of(&cg, "app/app.go", "o.X").outcome,
+        GoImportOutcome::Drop(GoImportDrop::External)
+    );
     assert_eq!(
         class_of(&cg, "app/app.go", "zz.Z").outcome,
         GoImportOutcome::Exact
@@ -390,12 +392,12 @@ fn a_package_reached_through_a_symlinked_directory_leaves_its_module_root_incomp
 }
 
 #[test]
-fn an_entry_of_unknown_type_leaves_its_module_root_incomplete() {
+fn an_entry_of_unknown_type_hides_a_file_or_a_directory_of_its_name() {
     use crate::repo_loader::{SkipReason, SkippedFile};
     // The loader records an entry whose file type or metadata it could not read by its name.
     let skipped = [
         SkippedFile {
-            path: "lib/odd".into(),
+            path: "lib/odd.go".into(),
             reason: SkipReason::Unreadable,
         },
         SkippedFile {
@@ -414,7 +416,7 @@ fn an_entry_of_unknown_type_leaves_its_module_root_incomplete() {
             ("zmod/z.go", "package z\n\nfunc Z() {}\n"),
             (
                 "app/app.go",
-                "package app\n\nimport (\n\t\"example.test/u/lib\"\n\t\"example.test/u/deep/a/b\"\n\to \"example.test/u/x/hid/pkg\"\n\tzz \"example.test/z\"\n)\n\nfunc A() {\n\tlib.F()\n\tb.B()\n\to.F()\n\tzz.Z()\n}\n",
+                "package app\n\nimport (\n\t\"example.test/u/lib\"\n\t\"example.test/u/deep/a/b\"\n\to \"example.test/u/lib/odd.go/pkg\"\n\tzz \"example.test/z\"\n)\n\nfunc A() {\n\tlib.F()\n\tb.B()\n\to.F()\n\tzz.Z()\n}\n",
             ),
         ],
     );
@@ -422,12 +424,13 @@ fn an_entry_of_unknown_type_leaves_its_module_root_incomplete() {
     let mut inputs = repo.scope_graph_inputs.clone().unwrap();
     let inventory = inputs.go_inventory.as_mut();
     let inventory = inventory.expect("a full load carries its record");
-    inventory.add_skipped(&skipped);
+    inventory.add_skipped(&repo.root, &repo.files, &skipped);
     assert_eq!(
-        inventory.losses().iter().collect::<Vec<_>>(),
-        vec![(&"lib/odd".to_string(), &"unreadable".to_string())]
+        inventory.losses().keys().collect::<Vec<_>>(),
+        ["lib/odd.go"]
     );
     let cg = CallGraph::build_with_scope_graph_inputs(&repo.files, Some(&inputs));
+    // `lib` and `b` are both default specs, so a doubt about `lib`'s clause reaches both.
     for call in ["lib.F", "b.B", "o.F"] {
         assert_eq!(
             class_of(&cg, "app/app.go", call).outcome,

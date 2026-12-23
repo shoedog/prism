@@ -75,6 +75,19 @@ pub(super) fn validate(repo: &LoadedRepo, tracked: &mut BTreeMap<String, PathSta
             }
         }
     }
+    // The Go inventory's losses (#1088) in the same way: a link that changed its target's type,
+    // a new link or oversize `.go` file, Go input below a skipped `build/`. A repository
+    // without parsed Go is not walked.
+    {
+        let current = prism::repo_loader::current_go_inventory_identity(repo);
+        let loaded = repo
+            .manifest_hashes
+            .iter()
+            .filter(|(k, _)| k.starts_with("go-inventory:"));
+        if !loaded.eq(current.iter()) {
+            changed.insert("go-inventory:aggregate".into());
+        }
+    }
     // The text inputs the census read, compared byte for byte with the disk: an edit that
     // leaves the facts unchanged still leaves the loaded snapshot behind the files.
     for (rel, text) in prism::repo_loader::c_census_input_texts(&repo.files)

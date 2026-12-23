@@ -1,5 +1,5 @@
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const SYMLINK_REFUSED: &str = "symlink_refused";
 
@@ -12,6 +12,10 @@ pub enum ManifestSnapshotEntry {
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ManifestSnapshot {
     entries: BTreeMap<String, ManifestSnapshotEntry>,
+    /// Manifests the walk saw and could not read. They are no entries (every other reader
+    /// treats them as absent, as before); the Go import index needs them (#1088).
+    #[serde(default)]
+    unread: BTreeSet<String>,
 }
 
 impl ManifestSnapshot {
@@ -30,6 +34,14 @@ impl ManifestSnapshot {
     pub(crate) fn insert_symlink_refused(&mut self, path: String) {
         self.entries
             .insert(path, ManifestSnapshotEntry::SymlinkRefused);
+    }
+
+    pub(crate) fn insert_unread(&mut self, path: String) {
+        self.unread.insert(path);
+    }
+
+    pub(crate) fn unread(&self) -> &BTreeSet<String> {
+        &self.unread
     }
 
     pub(crate) fn get(&self, path: &str) -> Option<&ManifestSnapshotEntry> {

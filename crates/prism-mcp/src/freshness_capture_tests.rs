@@ -448,3 +448,52 @@ fn freshness_of_a_python_repository_ignores_a_symlink_added_before_the_probe() {
     symlink("logo.txt", d.path().join("assets/logo-link")).unwrap();
     assert_probe(&repo, false, "a new symlink beside no Go input");
 }
+
+#[test]
+fn freshness_go_inventory_sees_every_input_the_go_index_read() {
+    // #1088: these inputs are no loaded source, so only the `go-inventory:` entry recomputed
+    // from the disk shows their change.
+    let d = tempfile::tempdir().unwrap();
+    source(d.path(), "go.mod", "module example.test/f\n");
+    source(d.path(), "lib/lib.go", "package lib\n\nfunc F() {}\n");
+    source(d.path(), "real/notes.txt", "x\n");
+    source(d.path(), "build/README", "x\n");
+    let repo = load_repo(d.path()).unwrap();
+    assert!(!repo.manifest_hashes.contains_key("go-inventory:aggregate"));
+    assert_probe(&repo, false, "unchanged");
+
+    let big = d.path().join("lib/zz_big.go");
+    fs::write(&big, vec![b' '; 2 * 1024 * 1024 + 1]).unwrap();
+    assert_probe(&repo, true, "new oversize .go file");
+    fs::remove_file(&big).unwrap();
+    assert_probe(&repo, false, "removed again");
+
+    symlink("../real", d.path().join("lib/pkg")).unwrap();
+    assert_probe(&repo, true, "new linked directory");
+    let linked = load_repo(d.path()).unwrap();
+    assert_probe(&linked, false, "a stable link");
+    fs::remove_file(d.path().join("lib/pkg")).unwrap();
+    symlink("../real/notes.txt", d.path().join("lib/pkg")).unwrap();
+    assert_probe(&linked, true, "the link now names a file");
+    assert_probe(&repo, false, "a linked text file hides no Go input");
+
+    source(d.path(), "build/gen/gen.go", "package gen\n");
+    assert_probe(&repo, true, "new .go file below build/");
+    let built = load_repo(d.path()).unwrap();
+    assert_probe(&built, false, "a stable build/");
+    // The probe made over the load sees a later change of a directory it read.
+    let probe = FreshnessProbe::from_loaded_repo(&built);
+    assert!(!probe.check().stale);
+    source(d.path(), "build/gen/sub/go.mod", "module example.test/s\n");
+    assert!(probe.check().stale, "new directory below build/gen");
+}
+
+#[test]
+fn freshness_repository_without_go_reads_no_go_inventory() {
+    let d = tempfile::tempdir().unwrap();
+    source(d.path(), "a.py", "x = 1\n");
+    let repo = load_repo(d.path()).unwrap();
+    source(d.path(), "build/gen/gen.go", "package gen\n");
+    symlink("..", d.path().join("build/up")).unwrap();
+    assert_probe(&repo, false, "no Go file, no Go walk");
+}

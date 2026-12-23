@@ -1,6 +1,6 @@
-//! The loader's losses for the Go import index (#1088 PR 1b, review round 2): which records
-//! are losses, that only the full load carries them, and that they take no part in the
-//! cache topology (navigation and MCP freshness are main's).
+//! The loader's losses for the Go import index (#1088): which records are losses and what
+//! each can hide, that only the full load carries them, and that their identity is part of
+//! the cache topology.
 
 use super::*;
 use crate::repo_loader::{load_repo, scope_graph_build_inputs, SkipReason, SkippedFile};
@@ -19,6 +19,7 @@ fn a_loss_is_a_refusal_that_could_hide_go_input() {
         skip("go.work", SkipReason::Symlink),
         skip("Cargo.toml", SkipReason::Unreadable),
         skip("lib/x.go", SkipReason::TooLarge { bytes: 9 }),
+        skip("lib/x_test.go", SkipReason::TooLarge { bytes: 9 }),
         skip("lib/Y.GO", SkipReason::NotUtf8),
         skip("sub/go.work", SkipReason::TooLarge { bytes: 9 }),
         skip("sub/GO.MOD", SkipReason::ParseFailed),
@@ -44,34 +45,44 @@ fn a_loss_is_a_refusal_that_could_hide_go_input() {
         skip(".github/", SkipReason::Hidden),
         skip("lib/testdata/t.go", SkipReason::GoTestdata),
     ];
-    let got = losses(&skipped);
-    let expected: BTreeMap<String, String> = [
-        ("alias.go", "symlink"),
-        ("go.work", "symlink"),
-        ("Cargo.toml", "unreadable"),
-        ("lib/x.go", "too_large"),
-        ("lib/Y.GO", "not_utf8"),
-        ("sub/go.work", "too_large"),
-        ("sub/GO.MOD", "parse_failed"),
-        ("lib/odd", "unreadable"),
-        ("locked/", "unreadable"),
-        (".", "unreadable"),
-        ("lib/broken.go", "parse_failed"),
-        ("x/\u{fffd}.go", "unrepresentable_path"),
-        ("node_modules/", "ignored"),
-        (".git/", "ignored"),
-        ("vendor/", "ignored"),
-        ("_tools/link", "symlink"),
+    let go = ParsedFile::parse("a.go", "package a\n", Language::Go).unwrap();
+    let files = BTreeMap::from([("a.go".to_string(), go)]);
+    // A root that does not exist: every entry's type is unknown unless the reason tells it.
+    let root = std::path::Path::new("/no/such/root");
+    let got: Vec<(String, &str, bool, Option<bool>, bool)> = losses(root, &files, &skipped)
+        .into_iter()
+        .map(|(p, l)| (p, l.reason, l.hides.tree, l.hides.file, l.hides.manifest))
+        .collect();
+    let expected: Vec<(String, &str, bool, Option<bool>, bool)> = [
+        (".", "unreadable", true, None, false),
+        (".git/", "ignored", true, None, false),
+        ("Cargo.toml", "unreadable", true, None, false),
+        ("_tools/link", "symlink", true, None, false),
+        ("alias.go", "symlink", true, Some(false), false),
+        ("go.work", "symlink", true, None, true),
+        ("lib/Y.GO", "not_utf8", false, Some(false), false),
+        ("lib/broken.go", "parse_failed", false, Some(false), false),
+        ("lib/odd", "unreadable", true, None, false),
+        ("lib/x.go", "too_large", false, Some(false), false),
+        ("lib/x_test.go", "too_large", false, Some(true), false),
+        ("locked/", "unreadable", true, None, false),
+        ("node_modules/", "ignored", true, None, false),
+        ("sub/GO.MOD", "parse_failed", false, None, true),
+        ("sub/go.work", "too_large", false, None, true),
+        ("vendor/", "ignored", true, None, false),
+        ("x/\u{fffd}.go", "unrepresentable_path", false, None, true),
     ]
     .into_iter()
-    .map(|(p, r)| (p.to_string(), r.to_string()))
+    .map(|(p, r, t, f, m)| (p.to_string(), r, t, f, m))
     .collect();
     assert_eq!(got, expected);
+    // Without a parsed Go file nothing reads the losses.
+    assert!(losses(root, &BTreeMap::new(), &skipped).is_empty());
 }
 
 #[cfg(unix)]
 #[test]
-fn only_the_full_load_carries_its_losses_and_the_topology_ignores_them() {
+fn only_the_full_load_carries_its_losses_and_the_topology_names_them() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let write = |rel: &str, text: &[u8]| {
@@ -93,17 +104,16 @@ fn only_the_full_load_carries_its_losses_and_the_topology_ignores_them() {
     let lossy_inputs = lossy.scope_graph_inputs.as_ref().unwrap();
     let lossy_record = lossy_inputs.go_inventory.as_ref().unwrap();
     assert_eq!(
-        lossy_record
-            .losses()
-            .clone()
-            .into_iter()
-            .collect::<Vec<_>>(),
+        lossy_record.losses().keys().collect::<Vec<_>>(),
         // The image is a regular file of known type with no Go name: no loss.
-        vec![("link".to_string(), "symlink".to_string())]
+        ["link"]
     );
-    // No cache-topology entry: the facts feed nothing yet (slice 1c owns their freshness).
-    assert_eq!(lossy.manifest_hashes, clean.manifest_hashes);
-    assert!(!lossy.manifest_hashes.keys().any(|k| k.starts_with("go-")));
+    let added: Vec<&String> = lossy
+        .manifest_hashes
+        .keys()
+        .filter(|k| !clean.manifest_hashes.contains_key(*k))
+        .collect();
+    assert_eq!(added, ["go-inventory:aggregate"]);
     // Each load's record knows its own files only.
     assert!(lossy_record.is_of(&lossy.files));
     assert!(!lossy_record.is_of(&clean.files) && !record.is_of(&lossy.files));

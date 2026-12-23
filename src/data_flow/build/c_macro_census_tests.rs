@@ -64,7 +64,7 @@ fn digest_is_built_into_every_build_shape() {
         .filter(|(k, _)| *k == "a.c")
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
-    let scoped = CodePropertyGraph::build_scoped_subset(&subset, &all, None);
+    let scoped = CodePropertyGraph::build_scoped_subset(&subset, &all, None, None);
     assert_eq!(
         scoped.dfg.c_macro_census_digest(),
         digest,
