@@ -256,7 +256,7 @@ impl CodePropertyGraph {
                 })?;
                 (slot, assignment.lvalues.len())
             };
-            let resolved = self.call_graph.resolve_call_site_full(site);
+            let resolved = self.call_graph.resolve_call_site_binding(site);
             let slot = match relation {
                 Relation::AssignmentPropagation => {
                     super::build::singleton_exact(&resolved)?;
@@ -396,7 +396,7 @@ impl CodePropertyGraph {
                         site.start_byte <= *use_start
                             && *use_end <= site.end_byte
                             && super::build::singleton_exact(
-                                &self.call_graph.resolve_call_site_full(site),
+                                &self.call_graph.resolve_call_site_binding(site),
                             )
                             .is_some_and(|resolved| {
                                 resolved.target.file == callee_file

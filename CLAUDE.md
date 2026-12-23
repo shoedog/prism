@@ -150,7 +150,7 @@ and retry, never bypass it. Run the kit's tests with
 
   The walk cannot follow a value that leaves in a response and comes back in a later request (#1065). One of 226 examined removals was such a flow. The frame rule leaves uncertain or mixed stacks, name-only or multiple-target entry sites, recursion across a frame, and returns without a certificate to the ordinary gates. There are no dedicated counters for these cases or for stacks above two frames, which the crossing cap prevents.
 
-  Set `PRISM_TAINT_CROSSING_TRACE=1` to write accepted crossings, return-value inputs and refusals to stderr. The walk records snake_case loss reasons and local cuts. Navigation and sanitizer-bypass re-walks print `site=`, `slot=` and `grades=`. The grades describe resolver candidates of any grade. The empty form `site=- slot=- grades=[]` means “not established”. Review mode (`--format review`, either return-flow setting) prints the reason and `edge_grade` and omits site fields.
+  Set `PRISM_TAINT_CROSSING_TRACE=1` to write accepted crossings, return-value inputs and refusals to stderr. The walk records snake_case loss reasons and local cuts. Navigation and sanitizer-bypass re-walks print `site=`, `slot=` and `grades=`. The grades describe resolver candidates of any grade and are the binding grades the walk decides by: a cross-file JS `free_single` call prints `Exact` there although navigation reports it NameOnly (#891). The empty form `site=- slot=- grades=[]` means “not established”. Review mode (`--format review`, either return-flow setting) prints the reason and `edge_grade` and omits site fields.
 
   Filed proofs are opt-in. `PRISM_TAINT_WALK_PROOFS_FILE=<json>` lists filed hops by rule and `PRISM_TAINT_WALK_PROOFS=<i,ii,iii,iv,v,return_flow,return_input|all>` enables those rules. A hop key drops the ledger value's Debug quotes, escapes and final `#<digits>`. A filed ReturnInput refusal is a local cut. A misconfiguration panics naming its variable. With every switch off, walk output, ledger and stdout match the old node-keyed default byte for byte. The CPG cache embeds build provenance.
 
@@ -367,7 +367,18 @@ Import-qualified `pkg.f()` narrows by file
 stem or Go package directory with no permissive fall-through; `Class.m()` binds
 when the qualifier is itself an owner key; unqualified calls prefer a local free
 definition, then Java/C++ implicit-`this`, then cross-file free functions
-(methods excluded — a method needs a receiver; a Python caller can lose them, above); unknown-receiver `x.m()` uses
+(methods excluded — a method needs a receiver; a Python caller can lose them, above; from a caller parsed as JS/TS/TSX, every
+cross-file `free_single` hit reports NameOnly with the same kind and target, never dropped
+(#891): a name match is no binding proof between JS files. The demotion changes only the
+reported call-resolution grade (`CallGraph::reported_confidence`, `src/resolution/free.rs`): the
+public resolution, the navigation score and grade of the call edge, the `call-stats` grade
+counters, the CPG Call/Return edges (and CHA override edges minted from such a hit,
+`src/cpg/free_single_cha.rs`) and the confidence of review findings that come from the call
+edge's own grade. Every DataFlow edge and its label (an argument edge stays `exact`), Step 5b,
+Step 5c, argument-follow, guards, props and every walk decision are main's: the CPG decides by
+the binding grade (`resolve_call_site_binding`, main's Exact). Labelling the data-flow edges of
+demoted calls is left to a later slice that carries the grade on each edge. The Exact-only
+slice algorithms (barrier, spiral, 3-D, vertical) no longer follow these calls; see `js-ts-known-gaps.md` §1.3); unknown-receiver `x.m()` uses
 **P6-lite** syntactic receiver typing behind a swappable `ReceiverClassifier` seam
 (`resolution.rs`, `legacy ↔ expanded`): Rust/Go typed params + constructor locals,
 plus Phase-IP PR-2's Go type-assertion (`x.(Module).M()`) and `var`-declared
@@ -673,7 +684,7 @@ findings. Its default, `nameonly`, retains all three confidence values, includin
 findings. The filter is supported only by finding-bearing `json`, `review`, `sarif`, and `targets`;
 the CLI rejects it for `text`, `paper`, `mermaid`, and `callers`.
 
-CPG cache (currently v211) persists DataFlow labels and per-file RD statistics across cold, full-hit, and
+CPG cache (currently v212) persists DataFlow labels and per-file RD statistics across cold, full-hit, and
 partial-hit builds. The B8 rule that capture reads in deferred or nested callables become
 `NameOnly(CfgIncomplete)` is **PROVISIONAL** pending callable-timing work.
 

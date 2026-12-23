@@ -46,6 +46,26 @@ Python one-node owners (#1085, `src/cfg/py_single.rs`, the Python sibling of `cf
 
 Go header initializer write (#1089 slice A2, `src/data_flow/build/go_header_init.rs`, asked from `LexicalFacts::keep_def_at` only when rule D kept the pair, counted in `dfg_pruned_dominated`): a pair from a def of a bare local `x` into a row whose `if` header reassigns `x` in its initializer (`if x = f(); x > 0 {`, `if v, ok = m[k]; ok {`) is dropped, because the initializer always writes `x` before the condition reads it. The row must pass the header certificate (once per name and row): exactly one `if_statement` whose initializer holds the name starts on the row, it is direct code, and its `if`, initializer and condition lie on that row (an `else if` counts); the initializer is an `=` assignment with `x` as a direct identifier of its left list, and `x` is spelled nowhere else in it (field names count); every other spelling of `x` on the row is a direct plain read in that header's condition, and there is at least one; the owner has no `goto` or label; the target and the reads bind one explicit declaration and the name has no unclassified binding construct; no `func_literal`, `defer` or `go` statement of the owner spells `x`; the owner takes no address of `x` (an `&` or slice operand rooted at `x` through parentheses, selectors, indices and slices, comments skipped at every level by A2's own walk; an operand whose root is not established refuses every name of the owner); no selector chain of the owner is rooted at `x`, called or not (a method call or method value with a pointer receiver takes `&x`, and the method can be promoted, imported or in another file, so a plain field read `x.f` refuses too: fail closed, recall cost only); `x` is not a named result of the owner (a bare `return` on the row reads it). The def must pass the def certificate (per raw span): an identifier spelled `x` (an alias twin fails), a plain write in direct code bound to that declaration, every def of the path coalesced on its `DefSite.line` plain with no storage access through the name on that line, and not a split header or spec. Where the def stands does not matter (above the header, in its body, below it in a loop). `switch` and `for` initializers and field paths keep base behaviour (`for` is deferred to slice A7). The fallback cap counts survivors, as for rules U, S, O and D (#634): an RD-unavailable owner that A2 brings under the cap regains its remaining candidates, false ones included, so removal-only does not hold for such an owner (owner-accepted; `an_owner_brought_under_the_fallback_cap_regains_its_candidates_false_ones_included` pins a dead pair that comes back). The Use on the header row stays registered, and the initializer's own def keeps its edges. `PRISM_GO_HEADER_INIT_TRACE=1` writes `go-header-init` records to stderr: `row` and `def` (once per decision, `admitted` or the first failed condition; a row on which no `if` with an initializer starts has no record), `drop-raw` (one per counted raw pair, from the pass whose counters are kept, so they add up to the rise of `dfg_pruned_dominated`; the producer can visit one span twice) and `drop-candidate` (once per coalesced candidate pair, which two raw spans on one row share; it is not a claim that the base published the edge, since an owner over the cap publishes none).
 
+## JS/TS bare-name resolution
+
+The resolution ladder's R5 rung binds an unqualified call to the one free function of that
+name anywhere in the repository (`free_single`). From a caller parsed as JS/TS/TSX every
+cross-file hit reports NameOnly with the same kind and target, never dropped (#891,
+`CallGraph::reported_confidence` in `src/resolution/free.rs`): a name match is no binding proof
+between JS files. The demotion changes only the reported call-resolution grade: the public resolution
+(`resolve_call_site_full`), the navigation score and grade of the call edge (callers, callees
+and their evidence; `ego` prints its edges without a grade), the `call-stats` grade counters, the CPG Call/Return edges (and a CHA override
+edge minted from such a hit) and the confidence of review findings that come from the call
+edge's own grade. Every DataFlow edge and its label (an argument edge stays `exact`), Step 5b
+with its guards and seeds, rest and literal transfers, Step 5c, argument-follow, props and every
+taint-walk decision are main's: the CPG decides by the binding grade
+(`resolve_call_site_binding`, main's Exact). Labelling the data-flow edges of demoted calls is
+left to a later slice that carries the grade on each edge. Readers of the call edge's grade by
+design: `--min-confidence exact` drops findings graded by it, and the Exact-only slice
+algorithms (`barrier_slice`, `spiral_slice`, `threed_slice`, `vertical_slice`) no longer
+follow these calls. Same-file, import-proven and non-JS
+resolutions are unchanged. See `docs/features/language-coverage/js-ts-known-gaps.md` §1.3.
+
 ## Accuracy Harness (Tier-A)
 
 When a change touches call resolution, navigation queries, or CPG construction

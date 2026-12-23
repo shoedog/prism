@@ -283,8 +283,9 @@ fn a_proven_site_replaces_earlier_name_only_and_indirect_records() {
         build("function h() {}\nif (env) { exports.g = h; }\n"),
         [
             "drop UnknownName",
-            "m.js:h@1-1 Exact/free_single",
-            "other.js:z@1-1 Exact/free_single"
+            // #891: a CommonJS caller's cross-file `free_single` hit is NameOnly.
+            "m.js:h@1-1 NameOnly/free_single",
+            "other.js:z@1-1 NameOnly/free_single"
         ],
         "control: before the route"
     );

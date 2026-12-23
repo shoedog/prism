@@ -135,7 +135,7 @@ fn inner_site_undecided(
     if inner.callee_name == target.1 {
         return None;
     }
-    let resolved = cpg.call_graph.resolve_call_site_full(inner).resolved;
+    let resolved = cpg.call_graph.resolve_call_site_binding(inner).resolved;
     if resolved.is_empty() {
         Some("inner_site_unresolved")
     } else if resolved.iter().any(|entry| {
