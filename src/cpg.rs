@@ -41,6 +41,7 @@ mod dfg_missing_label_tests;
 #[cfg(test)]
 #[path = "cpg_cache/dfg_observation.rs"]
 pub(crate) mod dfg_observation;
+mod entry_scope;
 #[cfg(test)]
 mod exact_parameter_binding_tests;
 #[cfg(test)]

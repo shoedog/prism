@@ -79,6 +79,8 @@ module step, `iq_external_specifier` drops only on `External`) and lane 9 argume
 
 ## Taint walk
 
+A parameter's taint starts at its function's first body statement (#1122, `src/cpg/entry_scope.rs`, `parameter_entry_scope`): a parameter is defined on the function's first line (the decorator line of a decorated Python function), which normally holds no CFG statement, so `cfg_reachable_lines` of that line is empty and every sink of the body was dropped. Both the framework-parameter seeds (`taint/seeds.rs`) and the flat walk's diff-line seeds (`cpg/cfg_queries.rs`) use it, only for a formal of the function and only when no statement sits on that line; every other seed keeps its line's scope. The return-flow and navigation walks are unchanged. Known limits: a framework parameter overwritten in the body (`item = "ls"; os.system(item)`) is still reported (references are listed by name), `cmd = item.name; os.system(cmd)` stays silent (a Python formal read only through attributes has no entry def), and `chop` from a signature line still finds nothing. No cached data changes.
+
 Navigation and review with `--taint-return-flow` use a framed walk by default. It cuts a certified
 return into another call of the callee the walk entered. Set `PRISM_TAINT_WALK_PROOFS_REAL=off`
 or set that variable to an empty value for the node-keyed walk with all real rules disabled.

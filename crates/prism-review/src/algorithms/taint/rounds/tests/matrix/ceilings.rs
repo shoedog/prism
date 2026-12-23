@@ -179,7 +179,9 @@ fn m06_actual_stage_ceiling_weak_and_exact_routes() {
 
 #[test]
 fn m08_return_flow_through_actual_driver_both_ceilings() {
-    let main = "from a import helper\ndef run(user):\n    value = helper(user)\n    sink(value)\n";
+    // The argument sits on a line of its own, so only the helper's return carries `user` into
+    // `value`. On one line the flat walk finds the sink too (#1122).
+    let main = "from a import helper\ndef run(user):\n    value = helper(\n        user\n    )\n    sink(value)\n";
     let f = named(
         &[
             ("main.py", main),

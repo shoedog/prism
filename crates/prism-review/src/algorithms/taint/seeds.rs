@@ -74,7 +74,10 @@ pub(super) fn synthesize_target_seed_paths(
             .map(|n| parsed.node_text(&n).to_string())
             .unwrap_or_else(|| "<anonymous>".to_string());
         let reachable = if ctx.cpg.has_cfg_edges() {
-            Some(ctx.cpg.cfg_reachable_lines(&seed.file, seed.line))
+            let entry = ctx
+                .cpg
+                .parameter_entry_scope(parsed, &func, seed.line, &target.base);
+            Some(entry.unwrap_or_else(|| ctx.cpg.cfg_reachable_lines(&seed.file, seed.line)))
         } else {
             None
         };

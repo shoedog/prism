@@ -269,6 +269,28 @@ fn a_statement_on_the_signature_line_keeps_its_scope() {
 }
 
 #[test]
+fn known_limit_a_rebound_parameter_is_still_reported() {
+    // The references of a framework parameter are listed by name, so an overwrite does not end
+    // them. Silent before #1122, like every read of the parameter in such a body.
+    handler(
+        FASTAPI,
+        "@app.post(\"/run\")\ndef run(item: Item):\n    item = \"ls\"\n    os.system(item)\n",
+        true,
+    );
+}
+
+#[test]
+fn known_limit_an_attribute_carried_by_a_local_stays_silent() {
+    // A Python parameter that is read only through attributes has no entry definition, so
+    // nothing carries `item.name` into `cmd`.
+    handler(
+        FASTAPI,
+        "@app.post(\"/run\")\ndef run(item: Item):\n    cmd = item.name\n    os.system(cmd)\n",
+        false,
+    );
+}
+
+#[test]
 fn request_reads_in_the_body_keep_their_source() {
     for (path, language, source, sink) in [
         ("a.js", Language::JavaScript, "const express = require(\"express\");\nconst { exec } = require(\"child_process\");\nconst app = express();\napp.get(\"/run\", (req, res) => {\n  const x = 1;\n  const q = req.query.q;\n  exec(q);\n  res.send(x);\n});\n", "exec(q)"),
