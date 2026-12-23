@@ -598,13 +598,16 @@ type; the local's own spelling is looked up next only where the spelled import m
 receiver name has the type that its own declaration writes (`src/call_graph/go/receiver_declaration.rs`): the
 lexical binder that classes `q.F()` (`binding_at`) names the declaration the name denotes at the call, and
 another declaration of the name never gives the type. This holds for a local of any spelling, one that hides
-the method's receiver or an import or is called `self` or `this` included. Where the callee of a `:=` is not
-proved or its result not read, the lookup by the method's name is closed only when the older scan finds the
-name bound once in the function. A parameter, a named result, a `var`, and a `:=` of `T{}`, `&T{}` or a call
+the method's receiver or an import or is called `self` or `this` included. Where the evidence on the declared
+result of a call conflicts or is uncertain, the lookup by the method's name is closed only when the older
+scan finds the name bound once in the function; a callee `F` that is a local leaves it open. A parameter, a
+named result, a `var`, and a `:=` of `T{}`, `&T{}` or a call
 (its first result) give a type, in a closure too; a `range` variable, a received value, a constant, a second
-result, an index expression and a call of a value give none, and `NewT()` stands for a `T` by its spelling
-only when `NewT` is a function of the package (else its type is not read, and the lookup by the method's name
-is closed). A local without a type is no import and no type: the method of a type of the local's name is a
+result, an index expression and a call of a value give none, and
+`x := NewT()` gives a `T` by its spelling only when `NewT` is a function of the package (for a package-level `var` or a name the package does not
+declare the type is not read and the lookup by the method's name closed; for a local `NewT` it stays open;
+`var x = NewT()` keeps the spelling whatever `NewT` is). A
+local without a type is no import and no type: the method of a type of the local's name is a
 guess (`NameOnly`), and only when it is declared in the caller's package or in one the file imports
 (`src/resolution/go/local_name.rs`, #1157); so is the answer of the method's receiver for a local that hides
 it. The name of a type switch has the type of the operand's declaration in `default`, `case nil` and a clause
