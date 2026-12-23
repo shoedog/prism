@@ -109,11 +109,16 @@ fn g02_a_generator_that_runs_later_wherever_it_stands() {
         "g = chain.from_iterable((x := n) for n in z)",
         "g = next(c, ((x := n) for n in z))",
         "g = max(z, default=((x := n) for n in z))",
+        // `max` and `min` compare several positional arguments, and return one of them.
+        "g = max(((x := n) for n in z), c)",
+        "g = min(((x := n) for n in z), c)",
+        "g = max(((x := n) for n in z), None, key=q)",
+        "g = min(((x := n) for n in z), *c, key=q)",
+        "g = max(((x := n) for n in z), *c)",
         "g, h = ((x := n) for n in z), 1",
         "g = {'k': ((x := n) for n in z)}",
         "c.g = ((x := n) for n in z)",
         "c.append((x := n) for n in z)",
-        "yield ((x := n) for n in z)",
         "if (g := ((x := n) for n in z)):\n    pass",
         "match ((x := n) for n in z):\n    case g:\n        pass",
         "def p(it=((x := n) for n in z)):\n    return it",
@@ -127,6 +132,55 @@ fn g02_a_generator_that_runs_later_wherever_it_stands() {
         "incomplete",
         constructs.map(|construct| (construct.to_owned(), written_later(construct))),
     );
+    let handed_out =
+        "def f(z):\n    yield ((x := n) for n in z)\n    x = 1\n    run(z)\n    return x\n";
+    assert_eq!(both(handed_out, "x", 3, 5), "incomplete");
+}
+
+/// The generator writes another spelling of the name: U+FF58 normalizes to `x`, `__x` is `_C__x` in `C`.
+#[test]
+fn g17_a_deferred_write_in_another_spelling() {
+    let mut rows = Vec::new();
+    for (head, old, written) in [
+        ("", "x", "\u{ff58}"),
+        ("", "\u{ff58}", "x"),
+        ("class C:\n", "__x", "_C__x"),
+        ("class C:\n", "_C__x", "__x"),
+        ("class C:\n    class D:\n        pass\n", "_C__x", "__x"),
+    ] {
+        for make in [
+            "g = ((W := n) for n in z)",
+            "def g(it=((W := n) for n in z)):\n        return it",
+        ] {
+            let make = make.replace('W', written);
+            let by = if head.is_empty() { 0 } else { 4 };
+            let body =
+                format!("def f(z):\n    {make}\n    {old} = 1\n    run(g)\n    return {old}\n");
+            let src = format!("{head}{}", indent(&body, by));
+            let last = src.lines().count();
+            rows.push((src.clone(), label(&src, old, last - 2, last)));
+        }
+    }
+    expect("incomplete", rows);
+}
+
+/// One spelling each: no other name is touched, and a consumed generator still proves an order.
+#[test]
+fn control_g18_a_deferred_write_of_another_name() {
+    for (head, old, make) in [
+        ("", "__x", "g = ((_C__x := n) for n in z)"),
+        ("", "_C__x", "g = ((__x := n) for n in z)"),
+        ("class C:\n", "x", "g = ((y := n) for n in z)"),
+        ("class C:\n", "x", "g = ((__y__ := n) for n in z)"),
+        ("class C:\n", "__x", "g = any((_C__x := n) for n in z)"),
+        ("class C:\n", "__x", "g = [(_C__x := n) for n in z]"),
+    ] {
+        let by = if head.is_empty() { 0 } else { 4 };
+        let body = format!("def f(z):\n    {make}\n    {old} = 1\n    run(g)\n    return {old}\n");
+        let src = format!("{head}{}", indent(&body, by));
+        let last = src.lines().count();
+        assert_eq!(label(&src, old, last - 2, last), "exact", "{src}");
+    }
 }
 
 /// A builtin consumer under another binding proves nothing.
@@ -173,6 +227,11 @@ fn control_g04_a_write_that_has_run_or_binds_elsewhere() {
         "k = any((x := n) for n in z)",
         "k = any(((x := n) for n in z))",
         "k = max(((x := n) for n in z), default=0)",
+        "k = min(((x := n) for n in z), key=q, default=0)",
+        "k = max(((x := n) for n in z), **c)",
+        "k = max((  # note\n    (x := n) for n in z\n))",
+        "k = min((x := n) for n in z)",
+        "k = sum(((x := n) for n in z), c)",
         "k = sorted(\n    # note\n    ((x := n) for n in z),\n    key=q,\n)",
         "k = any(all((x := m) for m in n) for n in z)",
         "k = any((lambda a=(x := n): a)() for n in z)",
@@ -213,6 +272,9 @@ fn g05_only_a_read_before_the_generator_is_released() {
     assert_eq!(both(before, "x", 2, 3), "exact");
     let looped = "def f(z):\n    for i in z:\n        x = 1\n        run(x)\n        run((x := n) for n in z)\n    return z\n";
     assert_eq!(both(looped, "x", 3, 4), "incomplete");
+    // A read before the generator that runs after it.
+    let deferred = "def f(z):\n    x = 1\n    h = (x for _ in z)\n    g = ((x := n) for n in z)\n    next(g)\n    return next(h)\n";
+    assert_eq!(both(deferred, "x", 2, 3), "incomplete");
     // Another name of the owner is untouched.
     let other = "def f(z):\n    g = ((x := n) for n in z)\n    y = 1\n    run(g)\n    return y\n";
     assert_eq!(both(other, "y", 3, 5), "exact");
@@ -292,6 +354,68 @@ fn control_g07_eager_aliases_and_stores_through_type() {
     }
 }
 
+/// Reads that stand in the receiver of an attribute: the collector stops at an attribute and keeps its
+/// path and its leftmost name only.
+const RECEIVERS: [&str; 10] = [
+    "Box(X).value",
+    "boxes[X].v",
+    "(X).v",
+    "(X).v.w",
+    "Box(X).v.w",
+    "Box(boxes[X].v).w",
+    "Box(k=X).v()",
+    "boxes[0][X].v",
+    "[X].v",
+    "(X or c).v",
+];
+
+#[test]
+fn g19_a_receiver_in_a_lazy_alias() {
+    let rows = RECEIVERS.map(|read| {
+        let read = read.replace('X', "x");
+        let src = format!(
+            "def f(c):\n    x = 1\n    if c:\n        type A = {read}\n    x = 2\n    return A.__value__\n"
+        );
+        (src.clone(), both(&src, "x", 2, 4))
+    });
+    expect("incomplete", rows);
+}
+
+/// Guard 2 and guard 3 refuse the decorator and the default whose receiver holds the read; so does a
+/// deferred form in the same decorator, and the body of the definition stays as it was.
+#[test]
+fn g20_a_receiver_in_a_refused_header() {
+    let mut rows = Vec::new();
+    for read in RECEIVERS {
+        let at = |name: &str| read.replace('X', name);
+        rows.push((
+            read.to_owned(),
+            spelled("", "x", "for \u{ff58} in z:", &at("x")),
+        ));
+        let private = spelled("class C:\n", "__x", "for _C__x in z:", &at("__x"));
+        rows.push((read.to_owned(), private));
+        rows.push((read.to_owned(), spelled("", "x", "for x in z:", &at("x"))));
+        rows.push((
+            read.to_owned(),
+            spelled("", "x", "if c:", &format!("lambda: {}", at("x"))),
+        ));
+        for class in ["class K:\n    {}\n", "@app\nclass K:\n    {}\n"] {
+            let row = format!("{class}{read}");
+            rows.push((row, below_reading(class, "if b:", &at("v"))));
+        }
+    }
+    expect(["incomplete"; 2], rows);
+}
+
+/// A receiver in a header that is read as code of the owner keeps its label.
+#[test]
+fn control_g21_a_receiver_in_an_admitted_header() {
+    for read in RECEIVERS {
+        let got = spelled("", "x", "if c:", &read.replace('X', "x"));
+        assert_eq!(got, ["exact"; 2], "{read}");
+    }
+}
+
 // --- guard 2: two spellings of one name ---
 
 /// `def f(c, z)` with `old = 1`, `header` and a nested decorated definition that reads `read` in a
@@ -351,16 +475,16 @@ fn g08_a_header_that_writes_another_spelling_of_the_name() {
 /// The class can stand anywhere around the function: a method's nested function mangles too.
 #[test]
 fn g09_mangling_reaches_nested_functions() {
-    for (head, by) in [
-        ("class C:\n    def m(self):\n", 8),
-        ("class B:\n    class C:\n", 8),
-        ("def o():\n    class C:\n        def m(self):\n", 12),
+    for (head, by, owners) in [
+        ("class C:\n    def m(self):\n", 8, 2),
+        ("class B:\n    class C:\n", 8, 1),
+        ("def o():\n    class C:\n        def m(self):\n", 12, 3),
     ] {
         let body = "def f(c, z):\n    __x = 1\n    for _C__x in z:\n        @register(__x)\n        def inner():\n            pass\n    return c\n";
         let src = format!("{head}{}", indent(body, by));
         let d = head.lines().count() + 2;
         let got = labels(&src, "__x", d, d + 2);
-        assert!(!got.contains(&"exact"), "{got:?}\n{src}");
+        assert_eq!(got, vec!["incomplete"; owners], "{src}");
     }
 }
 
@@ -408,6 +532,10 @@ fn control_g11_names_with_one_spelling() {
 /// `v = 11`, then `if a: v = 13` with `container` (a `{}` for the block of the header) after it:
 /// the label of `v = 11` into the decorator and the default. Python only ever sees 13 there.
 fn below(container: &str, header: &str) -> [&'static str; 2] {
+    below_reading(container, header, "v")
+}
+
+fn below_reading(container: &str, header: &str, read: &str) -> [&'static str; 2] {
     let line = container.lines().find(|l| l.contains("{}")).unwrap();
     let by = line.len() - line.trim_start().len();
     let tail = if header == "try:" {
@@ -416,7 +544,7 @@ fn below(container: &str, header: &str) -> [&'static str; 2] {
         ""
     };
     let block = indent(
-        &format!("{header}\n    @r(v)\n    def m(self, w=v):\n        pass\n{tail}"),
+        &format!("{header}\n    @r({read})\n    def m(self, w={read}):\n        pass\n{tail}"),
         by,
     );
     let inner = container.replace(&format!("{line}\n"), &block);
@@ -424,20 +552,14 @@ fn below(container: &str, header: &str) -> [&'static str; 2] {
         "async def f(a, b, q):\n    v = 11\n    if a:\n        v = 13\n{}    return v\n",
         indent(&inner, 8)
     );
-    let u = src.lines().position(|l| l.contains("@r(v)")).unwrap() + 1;
+    let u = src.lines().position(|l| l.contains("@r(")).unwrap() + 1;
     [both(&src, "v", 2, u), both(&src, "v", 2, u + 1)]
 }
 
 #[test]
 fn g12_a_header_below_a_class_body() {
     let mut rows = Vec::new();
-    for header in [
-        "if b:",
-        "for i in b:",
-        "async for i in b:",
-        "while b:",
-        "try:",
-    ] {
+    for header in ["if b:", "for i in b:", "while b:", "try:"] {
         for container in [
             "class K:\n    {}\n",
             "class K:\n    z = 1\n    {}\n",
@@ -472,7 +594,13 @@ fn control_g14_other_containers_and_a_class_outside() {
         "while b:\n    {}\n",
         "match b:\n    case 1:\n        {}\n",
     ] {
-        assert_eq!(below(container, "if b:"), ["killed"; 2], "{container}");
+        for header in ["if b:", "async for i in b:"] {
+            assert_eq!(
+                below(container, header),
+                ["killed"; 2],
+                "{container}{header}"
+            );
+        }
     }
     // A decorated class is a capture as a whole.
     let decorated = "@app\nclass K(q):\n    {}\n";
