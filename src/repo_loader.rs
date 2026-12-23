@@ -59,6 +59,8 @@ enum MergeItem {
     Skip(SkippedFile),
     /// A skip record outside a source selection, decided by the walk (selected walks only).
     Unselected(SkippedFile),
+    /// A path whose key is not its own spelling (`go_inventory`; full walks only).
+    LossyPath(String),
     Candidate {
         rel: String,
     },
@@ -76,8 +78,11 @@ struct ParseOutcome {
     hash: String,
 }
 
+mod go_inventory;
 mod source_files;
 mod walk;
+pub use go_inventory::GoInventory;
+pub(crate) use go_inventory::LoadId;
 pub use source_files::{load_ast_sources, load_source_inventory, SourceInventory};
 use walk::walk;
 
@@ -173,11 +178,13 @@ fn merge_walk_items(
     let mut files = BTreeMap::new();
     let mut file_hashes = BTreeMap::new();
     let mut skipped = Vec::new();
+    let mut lossy_paths = Vec::new();
     let mut outcomes = outcomes.into_iter();
 
     for item in items {
         match item {
             MergeItem::Skip(skip) | MergeItem::Unselected(skip) => skipped.push(skip),
+            MergeItem::LossyPath(path) => lossy_paths.push(path),
             MergeItem::Candidate { rel } => {
                 let outcome = outcomes
                     .next()
@@ -213,6 +220,8 @@ fn merge_walk_items(
     // and carries the cache identity of those inputs.
     let c_census = c_census::gather(root, &files, &skipped);
     c_census.apply(&mut files);
+    // #1088 PR 1b: only a full load makes this record, and it stamps the files as its own.
+    let go_inventory = GoInventory::of_load(&mut files, &skipped, lossy_paths);
 
     let skipped_go_testdata_files = skipped
         .iter()
@@ -225,6 +234,7 @@ fn merge_walk_items(
         js_paths_snapshot,
     );
     scope_graph_inputs.skipped_go_testdata_files = skipped_go_testdata_files;
+    scope_graph_inputs.go_inventory = Some(go_inventory);
     // The census identity joins the cache topology (`LoadedRepo.manifest_hashes`) only:
     // prism-mcp's freshness probe rebuilds `scope_graph_inputs` without it, so adding it
     // there would make every such repository look stale on load.
@@ -338,6 +348,7 @@ fn scope_graph_build_inputs_from_snapshot(
         manifest_hashes,
         manifest_snapshot,
         skipped_go_testdata_files: 0,
+        go_inventory: None,
         js_paths_snapshot,
         cfg,
         complete,

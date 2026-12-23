@@ -4,6 +4,8 @@ pub(crate) mod bare_call;
 pub mod build_profile;
 pub(crate) mod concrete_receiver;
 pub(crate) mod func_type;
+pub(crate) mod import_identity;
+pub(crate) mod import_identity_trace;
 pub mod owner_partition;
 pub(crate) mod owner_partition_s4;
 pub mod promoted_snapshot;

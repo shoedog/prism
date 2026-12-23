@@ -1,0 +1,7 @@
+# example.test/dep v1.0.0 => ./fork
+## explicit; go 1.22
+example.test/dep
+# example.test/ext v1.0.0
+## explicit; go 1.22
+example.test/ext
+# example.test/dep => ./fork
