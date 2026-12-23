@@ -297,6 +297,21 @@ fn b4_any_selector_rooted_at_the_name_keeps() {
 }
 
 #[test]
+fn b4_a_name_read_as_a_package_qualifier_keeps() {
+    // tree-sitter-go reads these operands as types: the root of `x.f` is then a
+    // `package_identifier`, and there is no `selector_expression`.
+    hidden("s", "get()", "use()", "s.steps[0](1)", "s != nil", true);
+    hidden("s", "get()", "use()", "table[s.kind](1)", "s != nil", true);
+    hidden("s", "get()", "use()", "v(new(s.f))", "s != nil", true);
+    hidden("s", "get()", "g := new(s.ptr)", "(*g)()", "s != nil", true);
+    let literal = "g := func() *int { return new(s.f) }";
+    hidden("s", "get()", literal, "v(g())", "s != nil", true);
+    // The same shapes rooted at another name say nothing about `s`.
+    hidden("s", "get()", "use()", "table[t.kind](1)", "s != nil", false);
+    hidden("s", "get()", "g := new(t.ptr)", "(*g)()", "s != nil", false);
+}
+
+#[test]
 fn named_results_keep() {
     // Section 8: the bare `return` on the row reads 7 without running the initializer.
     kept(
