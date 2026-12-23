@@ -45,6 +45,9 @@ use crate::languages::Language;
 use std::ops::Range;
 use tree_sitter::Node;
 
+mod file_bindings;
+pub(crate) use file_bindings::{Descent, GoFileBindings};
+
 /// Kind of a package-level declaration of the queried file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GoTopKind {
@@ -142,44 +145,11 @@ impl GoBinding {
     }
 }
 
-/// Which declaration `name` denotes at `byte` of the Go file `file`.
+/// Which declaration `name` denotes at `byte` of the Go file `file`. A caller with many
+/// queries on one file keeps one `GoFileBindings` (this is that type asked once).
 pub(crate) fn binding_at(file: &ParsedFile, name: &str, byte: usize) -> GoBinding {
-    if file.language != Language::Go || name.is_empty() || name == "_" {
-        return unbound(GoBindingKind::Unresolved);
-    }
-    let root = file.tree.root_node();
-    let mut top = None;
-    let mut cursor = root.walk();
-    for child in root.children(&mut cursor) {
-        if child.start_byte() <= byte && byte < child.end_byte() {
-            top = Some(child);
-            break;
-        }
-    }
-    if top.is_some_and(|top| top.has_error()) {
-        return unbound(GoBindingKind::Unknown(GoUnknownReason::ParseError));
-    }
-    // Error recovery can hide a missed Go separator in any declaration (`boundary_cert`).
-    if root.has_error() {
-        return unbound(GoBindingKind::Unknown(GoUnknownReason::ImportParseError));
-    }
-    if !file.go_boundary_agreed() {
-        return line_break();
-    }
-    if let Some(top) = top {
-        let walker = Walker { file, name, byte };
-        let mut node = top.descendant_for_byte_range(byte, byte);
-        while let Some(scope) = node {
-            if let Some(found) = walker.scope(scope) {
-                return found;
-            }
-            if scope.id() == top.id() {
-                break;
-            }
-            node = scope.parent();
-        }
-    }
-    file_block(file, name)
+    let mut descent = Descent::new(file);
+    GoFileBindings::new(file).binding(name, byte, descent.path(byte))
 }
 
 fn unbound(kind: GoBindingKind) -> GoBinding {
@@ -204,12 +174,19 @@ impl Walker<'_> {
         self.file.node_text(&node) == self.name
     }
 
-    /// The binding `scope` contributes at the byte, if any. `scope` contains the byte.
-    fn scope(&self, scope: Node<'_>) -> Option<GoBinding> {
+    /// The binding `scope` (a child of `parent`) contributes at the byte, if any. `scope`
+    /// contains the byte; `declaring` holds, for a block or clause, the statements directly
+    /// in it that declare the name.
+    fn scope(
+        &self,
+        scope: Node<'_>,
+        parent: Node<'_>,
+        declaring: &[Node<'_>],
+    ) -> Option<GoBinding> {
         match scope.kind() {
-            "block" => self.block(scope, self.signature(scope)),
+            "block" => self.block(declaring, self.signature(scope, parent)),
             "expression_case" | "default_case" | "type_case" | "communication_case" => {
-                self.block(scope, self.clause(scope))
+                self.block(declaring, self.clause(scope, parent))
             }
             "if_statement" | "expression_switch_statement" | "type_switch_statement" => scope
                 .child_by_field_name("initializer")
@@ -224,10 +201,11 @@ impl Walker<'_> {
         }
     }
 
-    /// Statements of a block or clause before the byte, in order. `current` is what the
-    /// scope declares implicitly (parameters for a body, the clause name for a case).
-    fn block(&self, scope: Node<'_>, mut current: Option<GoBinding>) -> Option<GoBinding> {
-        for statement in statements(scope) {
+    /// The name's declaring statements of a block or clause before the byte, in order.
+    /// `current` is what the scope declares implicitly (parameters for a body, the clause
+    /// name for a case).
+    fn block(&self, declaring: &[Node<'_>], mut current: Option<GoBinding>) -> Option<GoBinding> {
+        for &statement in declaring {
             if statement.start_byte() >= self.byte {
                 break;
             }
@@ -253,9 +231,8 @@ impl Walker<'_> {
         current
     }
 
-    /// Parameters, results and receiver of the function whose body is `block`.
-    fn signature(&self, block: Node<'_>) -> Option<GoBinding> {
-        let owner = block.parent()?;
+    /// Parameters, results and receiver of the function `owner` whose body is `block`.
+    fn signature(&self, block: Node<'_>, owner: Node<'_>) -> Option<GoBinding> {
         if owner.child_by_field_name("body").map(|b| b.id()) != Some(block.id()) {
             return None;
         }
@@ -311,7 +288,7 @@ impl Walker<'_> {
 
     /// The implicit name of a type-switch clause or a select-receive clause, visible
     /// after the clause's colon.
-    fn clause(&self, clause: Node<'_>) -> Option<GoBinding> {
+    fn clause(&self, clause: Node<'_>, parent: Node<'_>) -> Option<GoBinding> {
         let colon = {
             let mut cursor = clause.walk();
             let found = clause.children(&mut cursor).find(|c| c.kind() == ":");
@@ -322,9 +299,7 @@ impl Walker<'_> {
         }
         match clause.kind() {
             "type_case" | "default_case" => {
-                let switch = clause
-                    .parent()
-                    .filter(|p| p.kind() == "type_switch_statement")?;
+                let switch = Some(parent).filter(|p| p.kind() == "type_switch_statement")?;
                 let alias = switch.child_by_field_name("alias")?;
                 let n = self.list_name(alias)?;
                 Some(bound(GoBindingKind::TypeSwitch, n))
@@ -503,64 +478,6 @@ fn collect_kind<'t>(node: Node<'t>, kind: &str, out: &mut Vec<Node<'t>>) {
     }
 }
 
-/// The file block: a package-level declaration of this file, an explicit alias, else
-/// the readable default specs as candidates.
-fn file_block(file: &ParsedFile, name: &str) -> GoBinding {
-    let specs = file.go_import_specs();
-    if !file_block_readable(file, &specs) {
-        return unbound(GoBindingKind::Unknown(GoUnknownReason::ImportParseError));
-    }
-    // Go accepts `init` in the file block only as a function's name, which declares
-    // nothing there.
-    if name == "init" {
-        return unbound(GoBindingKind::Unresolved);
-    }
-    let root = file.tree.root_node();
-    let mut cursor = root.walk();
-    let top_level = root
-        .named_children(&mut cursor)
-        .find_map(|child| top_level_declaration(file, child, name));
-    let aliases: Vec<usize> = specs
-        .iter()
-        .enumerate()
-        .filter(|(_, spec)| matches!(&spec.name, GoImportName::Alias(alias) if alias == name))
-        .map(|(index, _)| index)
-        .collect();
-    match (top_level, aliases.as_slice()) {
-        (Some(_), [_, ..]) | (None, [_, _, ..]) => {
-            return unbound(GoBindingKind::Unknown(GoUnknownReason::Conflict))
-        }
-        (Some(found), []) => return found,
-        (None, [index]) => {
-            let spec = &specs[*index];
-            return GoBinding {
-                kind: GoBindingKind::ImportAlias(*index),
-                decl: Some(spec.span.clone()),
-            };
-        }
-        (None, []) => {}
-    }
-    let is_default = |spec: &&GoImportSpec| spec.name == GoImportName::Default;
-    if specs
-        .iter()
-        .filter(is_default)
-        .any(|spec| spec.path_state != GoImportPathState::Read)
-    {
-        return unbound(GoBindingKind::Unknown(GoUnknownReason::UnreadableImport));
-    }
-    let defaults: Vec<usize> = specs
-        .iter()
-        .enumerate()
-        .filter(|(_, spec)| is_default(spec))
-        .map(|(index, _)| index)
-        .collect();
-    if defaults.is_empty() {
-        unbound(GoBindingKind::Unresolved)
-    } else {
-        unbound(GoBindingKind::ImportDefault(defaults))
-    }
-}
-
 /// Whether the file block can be read: no parse error anywhere in the file, and the
 /// source-file structure Go requires (spec, "Source file organization") that Tree-sitter
 /// does not check: exactly one package clause, first; import declarations next, before
@@ -601,42 +518,4 @@ fn file_block_readable(file: &ParsedFile, specs: &[GoImportSpec]) -> bool {
         && specs
             .iter()
             .all(|spec| spec.path_state != GoImportPathState::Invalid)
-}
-
-/// A package-level declaration of `name` by the top-level node `node`.
-fn top_level_declaration(file: &ParsedFile, node: Node<'_>, name: &str) -> Option<GoBinding> {
-    let is_name = |n: &Node<'_>| file.node_text(n) == name;
-    match node.kind() {
-        "function_declaration" => node
-            .child_by_field_name("name")
-            .filter(|n| is_name(n))
-            .map(|n| bound(GoBindingKind::PackageLevel(GoTopKind::Func), n)),
-        "var_declaration" | "const_declaration" => {
-            let (spec_kind, kind) = if node.kind() == "var_declaration" {
-                ("var_spec", GoTopKind::Var)
-            } else {
-                ("const_spec", GoTopKind::Const)
-            };
-            let mut specs = Vec::new();
-            collect_kind(node, spec_kind, &mut specs);
-            specs.into_iter().find_map(|spec| {
-                let mut cursor = spec.walk();
-                let found = spec
-                    .children_by_field_name("name", &mut cursor)
-                    .find(|n| is_name(n))
-                    .map(|n| bound(GoBindingKind::PackageLevel(kind), n));
-                found
-            })
-        }
-        "type_declaration" => {
-            let mut cursor = node.walk();
-            let specs: Vec<Node<'_>> = node.named_children(&mut cursor).collect();
-            specs
-                .into_iter()
-                .filter_map(|spec| spec.child_by_field_name("name"))
-                .find(|n| is_name(n))
-                .map(|n| bound(GoBindingKind::PackageLevel(GoTopKind::Type), n))
-        }
-        _ => None,
-    }
 }

@@ -36,7 +36,12 @@ pub(super) fn walk(
         let name = entry.file_name().to_string_lossy().to_string();
         let relp = match selection {
             Some(_) => source_files::source_key(root, &path),
-            None => Ok(rel(root, &path)),
+            None => {
+                if let Err(native) = source_files::source_key(dir, &path) {
+                    items.push(MergeItem::LossyPath(native));
+                }
+                Ok(rel(root, &path))
+            }
         };
         let file_type = match entry.file_type() {
             Ok(file_type) => file_type,

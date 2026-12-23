@@ -1,0 +1,5 @@
+go 1.22
+
+use ./repo/a
+
+replace example.test/wk7/b => ./bfork

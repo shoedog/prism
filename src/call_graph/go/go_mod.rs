@@ -34,7 +34,12 @@ pub(crate) fn parse_module_path(go_mod: &str, kind: PathKind) -> Option<String> 
             .map(|offset| index + offset)
             .unwrap_or(tokens.len());
         if !matches!(tokens.get(index), Some(Token::Word(word)) if word == "module") {
-            index = line_end.saturating_add(1);
+            index = if line_end > index + 1 && tokens[line_end - 1] == Token::LeftParen {
+                // Another directive's block: a `module` word inside it is no directive.
+                block_end(&tokens, line_end)?
+            } else {
+                line_end.saturating_add(1)
+            };
             continue;
         }
         if module_path.is_some() {
@@ -56,6 +61,22 @@ pub(crate) fn parse_module_path(go_mod: &str, kind: PathKind) -> Option<String> 
     }
 
     module_path.filter(|path| valid_module_path(path, kind))
+}
+
+/// The index after the line that closes the block whose first line ends at `index` (a line
+/// starting with `)`); `None` when the block is left open.
+fn block_end(tokens: &[Token], mut index: usize) -> Option<usize> {
+    loop {
+        // `index` is at a line's end.
+        index += 1;
+        let closes = tokens.get(index)? == &Token::RightParen;
+        while index < tokens.len() && tokens[index] != Token::Newline {
+            index += 1;
+        }
+        if closes {
+            return Some(index + 1);
+        }
+    }
 }
 
 #[cfg_attr(not(test), allow(dead_code))]

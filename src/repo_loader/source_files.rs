@@ -77,6 +77,8 @@ pub fn load_source_inventory(
             match item {
                 MergeItem::Skip(skip) if includes(&skip.path) => skipped.push(skip),
                 MergeItem::Skip(skip) | MergeItem::Unselected(skip) => unselected.push(skip),
+                // A selected walk records an unrepresentable path as a skip.
+                MergeItem::LossyPath(_) => {}
                 MergeItem::Candidate { rel } => {
                     let outcome = outcomes.next().expect("one parse outcome per source");
                     debug_assert_eq!(outcome.rel, rel);
