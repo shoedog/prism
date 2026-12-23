@@ -68,6 +68,8 @@ pub struct ReviewInputs {
     build_warnings: Vec<String>,
     /// The original root, listing and scope inputs for later context reads (#602 S4a).
     pub(super) context_capture: super::review_loading::ContextCapture,
+    /// The request-read facts of this review, computed on first use (S3).
+    pub(super) request_reads: std::sync::OnceLock<super::review_request_reads::RequestReadFacts>,
 }
 
 pub fn load_review_inputs(opts: &ReviewOptions, diff_text: &str) -> Result<ReviewInputs> {
@@ -221,6 +223,7 @@ pub fn load_review_inputs(opts: &ReviewOptions, diff_text: &str) -> Result<Revie
             resolution: opts.resolution,
             build_warnings,
             context_capture,
+            request_reads: std::sync::OnceLock::new(),
         })
     })
 }

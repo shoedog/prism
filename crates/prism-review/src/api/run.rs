@@ -327,6 +327,20 @@ fn run_algorithm_raw(
                 crate::algorithms::contract_slice::slice(ctx.files, &inputs.diff)
             }
         }
+        // A configuration that names another algorithm takes the fallback below, which
+        // dispatches by the configuration.
+        SlicingAlgorithm::ProvenanceSlice
+            if config.algorithm == SlicingAlgorithm::ProvenanceSlice =>
+        {
+            // The certified request reads count only for the context built from the review's own
+            // file map; any other context gets today's heuristics unchanged.
+            let facts = if std::ptr::eq(ctx.files, &inputs.files) {
+                prism::api::request_read_facts(inputs)
+            } else {
+                prism::api::RequestReadFacts::none()
+            };
+            crate::algorithms::provenance_slice::slice_with_reads(ctx, &inputs.diff, facts)
+        }
         // Fallback: use run_slicing_inner (not run_slicing) so that the
         // finalize_diagrams call below is the single owner.  run_slicing
         // would finalize and then the call below would finalize again,

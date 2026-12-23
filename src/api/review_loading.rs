@@ -34,6 +34,18 @@ pub(super) struct Capsule {
     scope: ScopeGraphBuildInputs,
 }
 
+impl Capsule {
+    /// The lexical root the review captured (S3 loads the repository from it).
+    pub(super) fn lexical_root(&self) -> &Path {
+        &self.lexical_root
+    }
+
+    /// The canonical directory of the lexical root, observed before any other load work.
+    pub(super) fn canonical_root(&self) -> &Path {
+        &self.canonical_root
+    }
+}
+
 pub(super) type ContextCapture = Result<Capsule, ContextUnavailable>;
 
 /// P1: the canonical directory of the original lexical root, observed before any other load work.
