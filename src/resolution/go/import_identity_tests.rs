@@ -131,11 +131,17 @@ fn check_root(label: &str, rows: &[Row], failures: &mut Vec<String>) {
             ));
             continue;
         };
+        // An unknown class names no target: the row has the site's edges.
+        let class_targets = if row.outcome == "unknown" {
+            ""
+        } else {
+            &row.targets
+        };
         // Pool and shadowed reasons are prose in the table; the outcome decides them.
         let reason_checked = matches!(row.outcome.as_str(), "nameonly" | "drop" | "unknown");
         if outcome != &row.outcome
             || (reason_checked && reason != &row.reason)
-            || targets != &row.targets
+            || targets != class_targets
         {
             failures.push(format!(
                 "{label} {}:{} {}: expected {} [{}] {{{}}}, got {} [{}] {{{}}}",
@@ -183,7 +189,7 @@ fn every_m1c_and_m1e_row_has_the_edges_of_its_class() {
                 "nameonly" => same && all(Confidence::NameOnly),
                 "pool" => same && edges.len() > 1,
                 "drop" => edges.is_empty() && outcome.drop.is_some(),
-                "unknown" => all(Confidence::NameOnly),
+                "unknown" => same && all(Confidence::NameOnly),
                 "shadowed" => edges
                     .iter()
                     .all(|r| r.kind != ResolutionKind::ImportQualified),
@@ -262,8 +268,8 @@ fn the_trace_block_counts_m1c_plain_and_is_absent_by_default() {
     // `lit_u.go`'s default spec has no plain path: a candidate all the same, and no class.
     assert_eq!(sites["entered"], 31);
     assert_eq!(sites["unknown_sites"], 2);
-    assert_eq!(sites["exact"], 16);
-    assert_eq!(sites["pool_sites"], 5);
+    assert_eq!(sites["exact"], 17);
+    assert_eq!(sites["pool_sites"], 4);
     assert_eq!(sites["nameonly_sites"], 6);
     // R7b and R7c `Build`: a shadowed site the legacy stem filter hits today (6d.2).
     assert_eq!(sites["shadowed_legacy_hit"], 2);

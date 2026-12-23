@@ -41,7 +41,7 @@ impl GoFileDefaults {
             out.incomplete |= index.incomplete_for(path, caller);
             let mut damaged = false;
             for dir in &index.lookup(path).dirs {
-                for file in index.visible(dir, caller, clause) {
+                for file in index.importable(dir, caller, clause) {
                     match &file.clause {
                         Some(clause) => {
                             let specs = out.binders.entry(clause.clone()).or_default();

@@ -51,12 +51,14 @@ fn review_class(scoped: bool) -> GoImportOutcome {
 
 #[test]
 fn a_review_build_without_the_target_file_has_no_target() {
-    // Review loads the diff's files only: `lib/lib.go` is no node of the graph, and the
-    // import names no directory of it (`import_route_review_tests.rs` has the other rows).
+    // Review loads the diff's files only: `lib/lib.go` is no node of the graph, but the
+    // capture read it (`import_route_review_tests.rs` has the other rows).
     for scoped in [false, true] {
         assert_eq!(
             review_class(scoped),
-            GoImportOutcome::Drop(crate::resolution::go::import_identity::GoImportDrop::External)
+            GoImportOutcome::Drop(
+                crate::resolution::go::import_identity::GoImportDrop::OutsideGraph
+            )
         );
     }
 }
@@ -184,7 +186,7 @@ fn a_root_entry_read_failure_leaves_the_root_module_incomplete() {
     let inventory = inputs.go_inventory.as_mut();
     inventory
         .expect("a full load carries its record")
-        .add_skipped(&repo.root, &repo.files, &skipped);
+        .add_skipped(&repo.root, &skipped);
     let cg = CallGraph::build_with_scope_graph_inputs(&repo.files, Some(&inputs));
     for call in ["lib.F", "a.X", "m.F"] {
         assert_eq!(outcome(&cg, call), INCOMPLETE, "{call}");

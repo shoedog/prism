@@ -5,6 +5,14 @@
 use super::*;
 use crate::repo_loader::{load_repo, scope_graph_build_inputs, SkipReason, SkippedFile};
 
+/// The topology entry a probe of `repo` recomputes from the disk.
+fn now(repo: &LoadedRepo) -> BTreeMap<String, String> {
+    let probe = GoInventoryProbe::of(repo);
+    let current = probe.and_then(|probe| probe.identity());
+    let entry = |hash| ("go-inventory:aggregate".to_string(), hash);
+    current.map(entry).into_iter().collect()
+}
+
 fn skip(path: &str, reason: SkipReason) -> SkippedFile {
     SkippedFile {
         path: path.into(),
@@ -20,9 +28,7 @@ fn a_loss_is_a_refusal_that_could_hide_go_input() {
         skip("Cargo.toml", SkipReason::Unreadable),
         skip("lib/x.go", SkipReason::TooLarge { bytes: 9 }),
         skip("lib/x_test.go", SkipReason::TooLarge { bytes: 9 }),
-        skip("lib/Y.GO", SkipReason::NotUtf8),
         skip("sub/go.work", SkipReason::TooLarge { bytes: 9 }),
-        skip("sub/GO.MOD", SkipReason::ParseFailed),
         skip("lib/odd", SkipReason::Unreadable),
         skip("locked/", SkipReason::Unreadable),
         skip(".", SkipReason::Unreadable),
@@ -36,6 +42,9 @@ fn a_loss_is_a_refusal_that_could_hide_go_input() {
         // Not losses: a regular file of known type whose name is no Go input, a fully read
         // file of no supported language (or a manifest read into the snapshot), and the
         // places only an import path without a class names.
+        // Neither the loader nor Go reads another spelling of its names.
+        skip("lib/Y.GO", SkipReason::NotUtf8),
+        skip("sub/GO.MOD", SkipReason::TooLarge { bytes: 9 }),
         skip("assets/logo.png", SkipReason::NotUtf8),
         skip("big.bin", SkipReason::TooLarge { bytes: 9 }),
         skip("x/broken.py", SkipReason::ParseFailed),
@@ -45,11 +54,9 @@ fn a_loss_is_a_refusal_that_could_hide_go_input() {
         skip(".github/", SkipReason::Hidden),
         skip("lib/testdata/t.go", SkipReason::GoTestdata),
     ];
-    let go = ParsedFile::parse("a.go", "package a\n", Language::Go).unwrap();
-    let files = BTreeMap::from([("a.go".to_string(), go)]);
     // A root that does not exist: every entry's type is unknown unless the reason tells it.
     let root = std::path::Path::new("/no/such/root");
-    let got: Vec<(String, &str, bool, Option<bool>, bool)> = losses(root, &files, &skipped)
+    let got: Vec<(String, &str, bool, Option<bool>, bool)> = classify(root, &skipped)
         .into_iter()
         .map(|(p, l)| (p, l.reason, l.hides.tree, l.hides.file, l.hides.manifest))
         .collect();
@@ -60,14 +67,12 @@ fn a_loss_is_a_refusal_that_could_hide_go_input() {
         ("_tools/link", "symlink", true, None, false),
         ("alias.go", "symlink", true, Some(false), false),
         ("go.work", "symlink", true, None, true),
-        ("lib/Y.GO", "not_utf8", false, Some(false), false),
         ("lib/broken.go", "parse_failed", false, Some(false), false),
         ("lib/odd", "unreadable", true, None, false),
         ("lib/x.go", "too_large", false, Some(false), false),
         ("lib/x_test.go", "too_large", false, Some(true), false),
         ("locked/", "unreadable", true, None, false),
         ("node_modules/", "ignored", true, None, false),
-        ("sub/GO.MOD", "parse_failed", false, None, true),
         ("sub/go.work", "too_large", false, None, true),
         ("vendor/", "ignored", true, None, false),
         ("x/\u{fffd}.go", "unrepresentable_path", false, None, true),
@@ -76,8 +81,6 @@ fn a_loss_is_a_refusal_that_could_hide_go_input() {
     .map(|(p, r, t, f, m)| (p.to_string(), r, t, f, m))
     .collect();
     assert_eq!(got, expected);
-    // Without a parsed Go file nothing reads the losses.
-    assert!(losses(root, &BTreeMap::new(), &skipped).is_empty());
 }
 
 #[cfg(unix)]
@@ -271,7 +274,7 @@ fn the_inventory_entry_is_absent_without_go_files_and_without_losses() {
     let entry = |temp: &tempfile::TempDir| {
         let repo = load_repo(temp.path()).unwrap();
         assert_eq!(
-            crate::repo_loader::current_go_inventory_identity(&repo),
+            now(&repo),
             repo.manifest_hashes
                 .iter()
                 .filter(|(k, _)| k.starts_with("go-inventory:"))
@@ -298,7 +301,7 @@ fn the_inventory_entry_is_absent_without_go_files_and_without_losses() {
 
 /// The losses of `root`'s skipped `build` as `(path, tree, file, manifest, module)`.
 fn build_losses(root: &std::path::Path) -> Vec<(String, bool, Option<bool>, bool, Option<String>)> {
-    skipped_root_directories(root)
+    classify(root, &[skip("build/", SkipReason::Ignored)])
         .into_iter()
         .map(|(path, loss)| {
             assert_eq!(loss.reason, "ignored");
@@ -375,7 +378,7 @@ fn a_directory_that_cannot_be_listed_is_a_loss_the_probe_agrees_with() {
             return; // running as root: every directory lists
         }
         let repo = load_repo(temp.path()).unwrap();
-        let current = current_go_inventory_identity(&repo);
+        let current = now(&repo);
         mode(&closed, 0o755);
         let record = repo.scope_graph_inputs.as_ref().unwrap();
         let losses = record.go_inventory.as_ref().unwrap().losses();
@@ -396,7 +399,7 @@ fn a_hidden_directory_holds_no_loss_for_the_load_or_the_probe() {
     let big = vec![b' '; 2 * 1024 * 1024 + 1];
     std::fs::write(temp.path().join(".cache/big.go"), &big).unwrap();
     let repo = load_repo(temp.path()).unwrap();
-    assert!(current_go_inventory_identity(&repo).is_empty());
+    assert!(now(&repo).is_empty());
     assert!(!repo
         .manifest_hashes
         .keys()
@@ -404,7 +407,7 @@ fn a_hidden_directory_holds_no_loss_for_the_load_or_the_probe() {
     // The same file where Go would read it is a loss for both.
     std::fs::write(temp.path().join("lib/big.go"), &big).unwrap();
     let repo = load_repo(temp.path()).unwrap();
-    let current = current_go_inventory_identity(&repo);
+    let current = now(&repo);
     let key = "go-inventory:aggregate";
     assert!(current.contains_key(key));
     assert_eq!(current.get(key), repo.manifest_hashes.get(key));
@@ -418,9 +421,9 @@ fn the_probe_sees_a_link_the_load_recorded_and_its_removal() {
     std::os::unix::fs::symlink(temp.path().join("other/file"), &link).unwrap();
     let repo = load_repo(temp.path()).unwrap();
     let key = "go-inventory:aggregate";
-    let current = current_go_inventory_identity(&repo);
+    let current = now(&repo);
     assert!(current.contains_key(key));
     assert_eq!(current.get(key), repo.manifest_hashes.get(key));
     std::fs::remove_file(&link).unwrap();
-    assert!(current_go_inventory_identity(&repo).is_empty());
+    assert!(now(&repo).is_empty());
 }

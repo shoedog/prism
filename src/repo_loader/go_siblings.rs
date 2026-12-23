@@ -6,19 +6,24 @@
 //! unloaded. This capture reads the texts of those files, for the inventory of the Go import
 //! index alone (`GoImportIndex::build`): they become no graph node, no function and no edge.
 //!
-//! Which directories: every directory whose own import path equals an import path of a loaded
-//! Go file, for the import paths that name at least one directory with a loaded Go file
-//! (without one there is no loaded target to grade). Each is read once per capture. A
-//! `_test.go` file is read only when a loaded `_test.go` file of that directory imports the
-//! package (no other caller sees it).
+//! The rule is that a review never gives a definitive class (`Exact`, or a drop) a full load
+//! of the same tree would not give:
 //!
-//! The names below the root's `build` and `dist` are read as the full load reads them.
-//!
-//! A file the loader would refuse (a link, over the size limit, not UTF-8, unreadable) and a
-//! `go.mod` the manifest snapshot does not know on the way up to the module root are kept as
-//! losses, so the index grades the sites they could change NameOnly.
+//! - every directory whose import path a loaded Go file imports is read, also one without a
+//!   loaded file: its package clause may be the qualifier of another default import, and what
+//!   it declares tells a function outside the graph from one that does not exist. So is the
+//!   directory of a loaded Go file with an import that spells no name: a package-level name of
+//!   a sibling is no such import. Each
+//!   is read once per capture. A `_test.go` file is read only for a loaded `_test.go` file of
+//!   that directory which imports the package or is of it (no other caller sees it);
+//! - what the review's own walk did not enter or read (`manifest_walk`), and each file of
+//!   those directories the loader would refuse, is kept as the loss the full load records
+//!   (`go_inventory::classify`), so the index grades the sites it could change NameOnly.
 
-use super::{GoHides, GoLoss, MAX_FILE_BYTES};
+use super::go_inventory::{classify, GoTree};
+use super::manifest_walk::Walked;
+use super::{GoHides, GoLoss, SkipReason, SkippedFile, MAX_FILE_BYTES};
+use crate::ast::go::import_specs::GoImportName;
 use crate::ast::ParsedFile;
 use crate::call_graph::go::import_index::{dir_of, plain_import_path, GoModules};
 use crate::languages::Language;
@@ -43,8 +48,8 @@ pub struct GoSiblings {
     /// The Go files of the map the capture was made for.
     loaded: BTreeSet<String>,
     directories: BTreeMap<String, Directory>,
-    /// Go input below the root's `build` and `dist`, which no review walk enters.
-    skipped: BTreeMap<String, GoLoss>,
+    /// What the walk of the review refused; `None` until a Go file is loaded.
+    tree: Option<GoTree>,
 }
 
 fn go_files(files: &BTreeMap<String, ParsedFile>) -> impl Iterator<Item = (&String, &ParsedFile)> {
@@ -52,7 +57,18 @@ fn go_files(files: &BTreeMap<String, ParsedFile>) -> impl Iterator<Item = (&Stri
 }
 
 impl GoSiblings {
-    /// Reads the directories `files` needs, except those `prior` already read.
+    /// The start of a capture: the refusals of the review's walk, for no file yet.
+    pub(super) fn of_tree(tree: GoTree) -> Self {
+        Self {
+            loaded: BTreeSet::new(),
+            directories: BTreeMap::new(),
+            tree: Some(tree),
+        }
+    }
+
+    /// Reads the directories `files` needs, except those `prior` already read. The walk's
+    /// refusals are `prior`'s; without them (a context round brings the first Go file) the
+    /// tree is walked here.
     pub(crate) fn capture(
         root: &Path,
         snapshot: &ManifestSnapshot,
@@ -62,21 +78,24 @@ impl GoSiblings {
         let mut out = Self {
             loaded: go_files(files).map(|(path, _)| path.clone()).collect(),
             directories: BTreeMap::new(),
-            skipped: BTreeMap::new(),
+            tree: None,
         };
-        let loaded_dirs: BTreeSet<&str> = out.loaded.iter().map(|path| dir_of(path)).collect();
-        if loaded_dirs.is_empty() {
+        if out.loaded.is_empty() {
             return out;
         }
-        out.skipped = match prior.filter(|p| !p.loaded.is_empty()) {
-            Some(prior) => prior.skipped.clone(),
-            None => super::go_inventory::skipped_root_directories(root),
-        };
+        let known = prior.and_then(|prior| prior.tree.clone());
+        out.tree = known.or_else(|| Some(GoTree::of_walk(root, &Walked::of(root, true))));
         let modules = GoModules::read(snapshot, &BTreeSet::new());
         // Import path -> whether a `_test.go` file of the map imports it.
         let mut wanted: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
+        // Directory -> whether its `_test.go` files are read.
+        let mut needed: BTreeMap<String, bool> = BTreeMap::new();
         for (path, parsed) in go_files(files) {
             for spec in parsed.go_import_specs() {
+                if spec.name == GoImportName::Default {
+                    let own = needed.entry(dir_of(path).to_string()).or_default();
+                    *own |= path.ends_with("_test.go");
+                }
                 if let Some(import) = spec.path.filter(|p| plain_import_path(p)) {
                     let testers = wanted.entry(import).or_default();
                     if path.ends_with("_test.go") {
@@ -86,25 +105,17 @@ impl GoSiblings {
             }
         }
         for (import, testers) in &wanted {
-            let dirs = modules.directories_of(import);
-            if !dirs.iter().any(|dir| loaded_dirs.contains(dir.as_str())) {
-                continue;
+            for dir in modules.directories_of(import) {
+                *needed.entry(dir.clone()).or_default() |= testers.contains(dir.as_str());
             }
-            for dir in dirs {
-                let with_tests = testers.contains(dir.as_str());
-                let known = out
-                    .directories
-                    .get(&dir)
-                    .or_else(|| prior.and_then(|p| p.directories.get(&dir)))
-                    .filter(|known| known.with_tests || !with_tests)
-                    .cloned();
-                let read = known.unwrap_or_else(|| {
-                    let mut read = read_directory(root, &dir, with_tests);
-                    unknown_boundary(root, &dir, snapshot, modules.root_of(&dir), &mut read);
-                    read
-                });
-                out.directories.insert(dir, read);
-            }
+        }
+        for (dir, with_tests) in needed {
+            let known = prior
+                .and_then(|prior| prior.directories.get(&dir))
+                .filter(|known| known.with_tests || !with_tests)
+                .cloned();
+            let read = known.unwrap_or_else(|| read_directory(root, &dir, with_tests));
+            out.directories.insert(dir, read);
         }
         // A file `prior` read may be loaded now.
         for directory in out.directories.values_mut() {
@@ -130,7 +141,11 @@ impl GoSiblings {
 
     pub(crate) fn losses(&self) -> impl Iterator<Item = (&String, &GoLoss)> {
         let below = self.directories.values().flat_map(|d| d.losses.iter());
-        below.chain(self.skipped.iter())
+        below.chain(self.tree.iter().flat_map(|tree| tree.losses.iter()))
+    }
+
+    pub(crate) fn lossy_paths(&self) -> &[String] {
+        self.tree.as_ref().map_or(&[], |tree| &tree.lossy_paths)
     }
 
     /// The review cache's topology entry: the unloaded texts and the losses. Absent when no
@@ -143,9 +158,13 @@ impl GoSiblings {
             hasher.update(format!("{path:?} {} ", text.len()));
             hasher.update(text.as_bytes());
         }
-        for (path, loss) in self.losses() {
+        for (path, loss) in self.directories.values().flat_map(|d| d.losses.iter()) {
             any = true;
             hasher.update(format!("{path:?} {loss:?}"));
+        }
+        if let Some(tree) = self.tree.as_ref().and_then(GoTree::identity) {
+            any = true;
+            hasher.update(tree);
         }
         any.then(|| {
             (
@@ -183,18 +202,15 @@ fn read_directory(root: &Path, dir: &str, with_tests: bool) -> Directory {
         typed.collect::<std::io::Result<Vec<_>>>()
     });
     let Ok(listed) = listed else {
-        let hides = GoHides {
-            tree: true,
-            ..GoHides::default()
-        };
-        let reason = "unreadable";
-        out.losses.insert(join(dir, "."), GoLoss { reason, hides });
+        let path = join(dir, ".");
+        let reason = SkipReason::Unreadable;
+        out.losses = classify(root, &[SkippedFile { path, reason }]);
         return out;
     };
+    let mut refused = Vec::new();
     for (name, kind) in listed {
         let path = join(dir, &name);
-        let hides = GoHides::file_named(&path);
-        let Some(test) = hides.file else {
+        let Some(test) = GoHides::file_named(&path).file else {
             continue;
         };
         if name.starts_with(['_', '.']) || (test && !with_tests) {
@@ -205,46 +221,24 @@ fn read_directory(root: &Path, dir: &str, with_tests: bool) -> Directory {
             continue;
         }
         let read = if kind.is_symlink() {
-            Err("symlink")
+            Err(SkipReason::Symlink)
         } else {
             read_text(&root.join(&path))
         };
         match read {
             Ok(text) => drop(out.texts.insert(path, text)),
-            Err(reason) => drop(out.losses.insert(path, GoLoss { reason, hides })),
+            Err(reason) => refused.push(SkippedFile { path, reason }),
         }
     }
+    out.losses = classify(root, &refused);
     out
 }
 
-fn read_text(path: &Path) -> Result<String, &'static str> {
-    let len = std::fs::metadata(path).map_err(|_| "unreadable")?.len();
-    if len > MAX_FILE_BYTES {
-        return Err("too_large");
+fn read_text(path: &Path) -> Result<String, SkipReason> {
+    let meta = std::fs::metadata(path).map_err(|_| SkipReason::Unreadable)?;
+    if meta.len() > MAX_FILE_BYTES {
+        return Err(SkipReason::TooLarge { bytes: meta.len() });
     }
-    let bytes = std::fs::read(path).map_err(|_| "unreadable")?;
-    String::from_utf8(bytes).map_err(|_| "not_utf8")
-}
-
-/// A `go.mod` between `dir` and its module root that the snapshot does not hold (it appeared
-/// after the walk, or the walk could not list its directory) would change the import path.
-/// `module_root` is `dir` or above it.
-fn unknown_boundary(
-    root: &Path,
-    dir: &str,
-    snapshot: &ManifestSnapshot,
-    module_root: &str,
-    out: &mut Directory,
-) {
-    let mut at = dir;
-    while at != module_root {
-        let path = join(at, "go.mod");
-        let present = std::fs::symlink_metadata(root.join(&path)).is_ok();
-        if present && snapshot.get(&path).is_none() && !snapshot.unread().contains(&path) {
-            let hides = GoHides::file_named(&path);
-            let reason = "unreadable";
-            out.losses.insert(path, GoLoss { reason, hides });
-        }
-        at = dir_of(at);
-    }
+    let bytes = std::fs::read(path).map_err(|_| SkipReason::Unreadable)?;
+    String::from_utf8(bytes).map_err(|_| SkipReason::NotUtf8)
 }

@@ -25,7 +25,9 @@
 use crate::call_graph::go::import_index::{
     dir_of, plain_import_path, GoCoverage, GoLookupKind, GoMemberKind,
 };
-use crate::call_graph::go::import_sites::{GoFileDefaults, GoSiteBinding, GoStoredName};
+use crate::call_graph::go::import_sites::{
+    GoFileDefaults, GoSiteBinding, GoStoredName, GoStoredSpec,
+};
 use crate::call_graph::{CallGraph, CallSite, FunctionId};
 use std::collections::BTreeSet;
 
@@ -38,6 +40,8 @@ pub(crate) enum GoImportDrop {
     NoBinder,
     /// A binding spec names no repository directory.
     External,
+    /// Only a file outside the graph declares `F` (one a review did not load).
+    OutsideGraph,
     /// The directories declare `F` only as a package-level `var`, `const` or `type`.
     MemberIs(GoMemberKind),
     /// No declaration of `F` among the files the caller can see.
@@ -114,6 +118,7 @@ impl GoImportClass {
                 GoImportDrop::PseudoC => "ImportExternal:pseudo_c".into(),
                 GoImportDrop::NoBinder => "ImportExternal:no_binder".into(),
                 GoImportDrop::External => "ImportExternal".into(),
+                GoImportDrop::OutsideGraph => "ImportOutsideGraph".into(),
                 GoImportDrop::MemberIs(kind) => format!("UnknownName:member_is_{}", kind.as_str()),
                 GoImportDrop::MemberNotFound => "UnknownName:member_not_found".into(),
             },
@@ -150,6 +155,9 @@ pub(super) struct Reading<'a> {
     targets_parsed: bool,
     /// The unloaded files of every directory that gave a candidate were read.
     targets_read: bool,
+    /// The class rests on what the caller's own package declares, and an unread input may
+    /// hide a file of it.
+    own_incomplete: bool,
 }
 
 impl CallGraph {
@@ -209,7 +217,8 @@ impl CallGraph {
             return Some("import_path_not_plain");
         }
         let mut named = reading.named.iter().flatten();
-        if named.any(|path| index.incomplete_for(path, reading.caller))
+        if reading.own_incomplete
+            || named.any(|path| index.incomplete_for(path, reading.caller))
             || reading.defaults.is_some_and(|defaults| defaults.incomplete)
         {
             return Some("inventory_incomplete");
@@ -242,6 +251,7 @@ impl CallGraph {
             binding_known: true,
             targets_parsed: true,
             targets_read: true,
+            own_incomplete: false,
         };
         let aliases: &[usize] = match binding {
             GoSiteBinding::Local(kind) => {
@@ -290,8 +300,32 @@ impl CallGraph {
         } else if !aliases.is_empty() || legacy.is_some_and(|map| map.contains_key(q)) {
             // An alias without a read path stays a drop until the premises refuse it.
             reading.class = GoImportClass::of(GoImportOutcome::Drop(GoImportDrop::NoBinder));
+        } else {
+            self.unbound(&mut reading, specs, q);
         }
         Some(reading)
+    }
+
+    /// No spec binds `q`, and nothing in the caller's file declares it. A declaration of the
+    /// caller's package may, or a dot import; otherwise `q` is the package name of an import
+    /// whose directory is not in the repository (`redis` of `"other.test/redis/v9"`), never
+    /// the type of that name another package declares.
+    fn unbound(&self, reading: &mut Reading<'_>, specs: &[GoStoredSpec], q: &str) {
+        let index = &self.go_import_facts.index;
+        let caller = reading.caller;
+        let own = index.visible(dir_of(caller), caller, index.clause_of(caller));
+        if own.iter().any(|f| f.members.iter().any(|m| m.name == q)) {
+            reading.class = GoImportClass::of(GoImportOutcome::NotImport("package_level"));
+            return;
+        }
+        let exported = q.starts_with(char::is_uppercase);
+        if exported && specs.iter().any(|s| s.name == GoStoredName::Dot) {
+            return; // `no_binder`: neither an import nor a declaration is excluded
+        }
+        reading.class = GoImportClass::of(GoImportOutcome::Drop(GoImportDrop::NoBinder));
+        reading.targets_read = index.directory_is_read(dir_of(caller));
+        reading.targets_parsed &= own.iter().all(|f| !f.parse_error);
+        reading.own_incomplete = index.package_incomplete_for(caller);
     }
 
     /// Steps 3 and 4 over the binding specs.
@@ -324,13 +358,18 @@ impl CallGraph {
             named |= lookup.kind == GoLookupKind::Named;
             for dir in &lookup.dirs {
                 all_dirs.push(dir.clone());
-                for file in index.visible(dir, caller, caller_clause) {
+                let mut clauses = BTreeSet::new();
+                for file in index.importable(dir, caller, caller_clause) {
                     reading.targets_parsed &= !file.parse_error;
                     if !aliased && file.clause.as_deref() != Some(q) {
                         if !file.is_test() {
                             why.insert("clause_mixed");
                         }
                         continue;
+                    }
+                    // An alias takes whichever package the build finds there.
+                    if !file.is_test() && clauses.insert(&file.clause) && clauses.len() > 1 {
+                        why.insert("clause_mixed");
                     }
                     let path = join(dir, &file.base);
                     if file.outside.as_ref().is_some_and(|fs| fs.contains(name)) {
@@ -351,10 +390,12 @@ impl CallGraph {
         class.dirs = all_dirs;
         if funcs.is_empty() {
             class.outcome = GoImportOutcome::Drop(match others.iter().next() {
+                _ if why.contains("unloaded_declaration") => GoImportDrop::OutsideGraph,
                 Some((_, kind)) => GoImportDrop::MemberIs(*kind),
                 None => GoImportDrop::MemberNotFound,
             });
-            class.member_test_only = others.is_empty()
+            let not_found = GoImportOutcome::Drop(GoImportDrop::MemberNotFound);
+            class.member_test_only = class.outcome == not_found
                 && self.functions.get(name).is_some_and(|ids| {
                     ids.iter().any(|id| {
                         id.file.ends_with("_test.go")

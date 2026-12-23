@@ -12,7 +12,8 @@ use std::path::{Component, Path};
 #[derive(Debug, Clone, Default)]
 pub(crate) struct GoModules {
     pub(super) modules: BTreeMap<String, Option<String>>,
-    /// `go.mod` files that gave no module path, under `vendor` or `testdata` too.
+    /// `go.mod` files that gave no module path, but for those under `vendor` or `testdata`:
+    /// no plain import path reaches a package of theirs.
     pub(super) unread: usize,
 }
 
@@ -39,10 +40,11 @@ pub(super) fn below<'a>(path: &'a str, root: &str) -> Option<&'a str> {
     rest.strip_prefix('/')
 }
 
-/// What a module path puts before its packages' import paths. The Go distribution's own
-/// `module std` (`src/go.mod`) puts nothing there: `src/fmt` is imported as `fmt`.
-fn import_prefix(module: String) -> String {
-    if module == "std" {
+/// What a module path puts before its packages' import paths: itself, but nothing for the Go
+/// distribution's own `module std` (`src/fmt` is imported as `fmt`). Any `go.mod` may use
+/// that name, so the distribution needs evidence: `cmd/go.mod` beside it declares `cmd`.
+pub(crate) fn import_prefix(module: String, beside: impl FnOnce() -> Option<String>) -> String {
+    if module == "std" && beside().as_deref() == Some("cmd") {
         String::new()
     } else {
         module
@@ -76,11 +78,17 @@ impl GoModules {
             if module.is_none() {
                 unread.insert(path);
             } else if !manifest_is_excluded(path) {
-                modules.insert(dir, module.map(import_prefix));
+                modules.insert(dir, module);
             }
         }
-        for path in unread.iter().filter(|p| !manifest_is_excluded(p)) {
+        unread.retain(|path| !manifest_is_excluded(path));
+        for path in &unread {
             modules.insert(go_mod_dir(path).unwrap_or_default(), None);
+        }
+        let std = modules.iter().filter(|(_, m)| m.as_deref() == Some("std"));
+        for dir in std.map(|(dir, _)| dir.clone()).collect::<Vec<_>>() {
+            let beside = modules.get(&join(&dir, "cmd")).cloned().flatten();
+            modules.insert(dir, Some(import_prefix("std".to_string(), || beside)));
         }
         Self {
             modules,
@@ -158,8 +166,7 @@ impl GoModules {
         if hides.tree {
             out.push(match self.identity_of(at) {
                 (Some(path), _) => GoReach::Tree(path),
-                (None, Some(tail)) if !tail.is_empty() => GoReach::TreeTail(tail),
-                _ => GoReach::Everywhere,
+                (None, tail) => GoReach::TreeTail(tail.unwrap_or_default()),
             });
         }
         if let Some(test) = hides.file {
@@ -168,8 +175,7 @@ impl GoModules {
             debug_assert!(!base_of(at).is_empty());
             out.push(match self.identity_of(dir) {
                 (Some(path), _) => GoReach::Package(path, of_tests),
-                (None, Some(tail)) if !tail.is_empty() => GoReach::PackageTail(tail, of_tests),
-                _ => GoReach::Everywhere,
+                (None, tail) => GoReach::PackageTail(tail.unwrap_or_default(), of_tests),
             });
         }
         out

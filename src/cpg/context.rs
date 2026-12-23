@@ -260,7 +260,9 @@ impl<'a> CpgContext<'a> {
         if go_inputs.is_none() {
             return Self::build(files, type_db);
         }
-        let cpg = CodePropertyGraph::build_scoped_subset(files, files, type_db, go_inputs);
+        let scope = ScopeGraphBuildInputs::from_files_convention(files); // as `build` has
+        let cpg =
+            CodePropertyGraph::build_scoped_subset(files, files, type_db, Some(&scope), go_inputs);
         Self::from_built_cpg(files, cpg, type_db, None)
     }
 
@@ -308,7 +310,8 @@ impl<'a> CpgContext<'a> {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
 
-        let mut cpg = CodePropertyGraph::build_scoped_subset(&filtered, files, type_db, go_inputs);
+        let mut cpg =
+            CodePropertyGraph::build_scoped_subset(&filtered, files, type_db, None, go_inputs);
         // P15a-fix2: the filtered CPG was built from `filtered`, but this
         // context's registry is built over ALL `files` — a different file set.
         // Its stashed provider must NOT be reused; drop it so the scoped CPG

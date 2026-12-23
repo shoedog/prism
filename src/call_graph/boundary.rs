@@ -65,14 +65,15 @@ impl CallGraph {
         })
     }
 
-    /// The graph of a scoped review: every pass sees `subset` without scope inputs, except
-    /// that the Go import facts read `go_inputs` (#1088).
+    /// The graph of a scoped review: the Go import facts read `go_inputs` (#1088), every
+    /// other pass `scope_inputs`.
     pub(crate) fn build_scoped(
         subset: &BTreeMap<String, ParsedFile>,
+        scope_inputs: Option<&ScopeGraphBuildInputs>,
         go_inputs: GoImportInputs<'_>,
     ) -> Self {
-        let receiver_config = ReceiverRecoveryConfig::default();
-        crate::build_pool::install(|| Self::build_inner(subset, &receiver_config, None, go_inputs))
+        let config = ReceiverRecoveryConfig::default();
+        crate::build_pool::install(|| Self::build_inner(subset, &config, scope_inputs, go_inputs))
     }
 
     /// Build direct calls from only the specified files (Phases 1-2).

@@ -199,7 +199,7 @@ pub fn load_review_inputs(opts: &ReviewOptions, diff_text: &str) -> Result<Revie
             &repo_root,
             &scope_graph_inputs.manifest_snapshot,
             &files,
-            None,
+            scope_graph_inputs.go_siblings.as_ref(),
         );
         scope_graph_inputs
             .manifest_hashes

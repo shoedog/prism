@@ -31,16 +31,21 @@
 //! full load sets, and the load stamps the same `LoadId` on every file it parsed, so the index
 //! can refuse files and records of different loads. Resolution reads the losses, so they join
 //! the cache topology (`LoadedRepo::manifest_hashes`) as one `go-inventory:` entry, absent
-//! when there is none; `current_go_inventory_identity` recomputes it for a freshness probe.
+//! when there is none; a `GoInventoryProbe` recomputes it for a freshness probe.
+//!
+//! A review's walk (`manifest_walk`) makes the same records, and `classify` reads both.
 
+use super::manifest_walk::Walked;
 use super::{LoadedRepo, SkipReason, SkippedFile};
 use crate::ast::ParsedFile;
-use crate::call_graph::go::import_index::module_path_of_go_mod;
+use crate::call_graph::go::import_index::{import_prefix, module_path_of_go_mod};
 use crate::languages::Language;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+
+const IDENTITY_KEY: &str = "go-inventory:aggregate";
 
 /// The identity of one repository load within this process. Never serialized: a value read
 /// back from disk belongs to no load.
@@ -76,9 +81,10 @@ impl GoHides {
         }
     }
 
-    /// A file the load did not read, by its name (Go's own suffix test, in any case).
+    /// A file the load did not read, by its name. The suffixes are Go's own, case-sensitive:
+    /// it reads no `x.GO`, and `x_TEST.go` is an ordinary file.
     pub(crate) fn file_named(path: &str) -> Self {
-        let base = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+        let base = path.rsplit('/').next().unwrap_or(path);
         Self {
             file: base.ends_with(".go").then(|| base.ends_with("_test.go")),
             manifest: base == "go.mod" || base == "go.work",
@@ -102,6 +108,37 @@ pub(crate) struct GoLoss {
     pub(crate) hides: GoHides,
 }
 
+/// What one walk did not enter or read, and the paths it could not spell: the part of the
+/// record a full load and a review share.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct GoTree {
+    /// By the loader's path: `.` for an entry of the root it could not read, a trailing `/`
+    /// for a directory.
+    pub(super) losses: BTreeMap<String, GoLoss>,
+    pub(super) lossy_paths: Vec<String>,
+}
+
+impl GoTree {
+    pub(super) fn of_walk(root: &Path, walked: &Walked) -> Self {
+        Self {
+            losses: classify(root, &walked.refused),
+            lossy_paths: walked.lossy_paths.clone(),
+        }
+    }
+
+    /// The cache-topology value; `None` when nothing was refused.
+    pub(super) fn identity(&self) -> Option<String> {
+        if self.losses.is_empty() && self.lossy_paths.is_empty() {
+            return None;
+        }
+        let mut lossy: Vec<&String> = self.lossy_paths.iter().collect();
+        lossy.sort();
+        let mut hasher = Sha256::new();
+        hasher.update(format!("{:?}{lossy:?}", self.losses).as_bytes());
+        Some(format!("{:x}", hasher.finalize()))
+    }
+}
+
 /// The loader's record for the Go import index (see the module doc). Only the full loader
 /// makes one.
 #[derive(Debug, Clone)]
@@ -109,10 +146,7 @@ pub struct GoInventory {
     load: LoadId,
     /// The paths of the load's file map.
     loaded: BTreeSet<String>,
-    /// By the loader's path: `.` for an entry of the root it could not read, a trailing `/`
-    /// for a directory.
-    losses: BTreeMap<String, GoLoss>,
-    lossy_paths: Vec<String>,
+    tree: GoTree,
 }
 
 impl GoInventory {
@@ -127,11 +161,18 @@ impl GoInventory {
         for parsed in files.values_mut() {
             parsed.stamp_load(load);
         }
+        let losses = if has_go(files) {
+            classify(root, skipped)
+        } else {
+            BTreeMap::new()
+        };
         Self {
             load,
             loaded: files.keys().cloned().collect(),
-            losses: losses(root, files, skipped),
-            lossy_paths,
+            tree: GoTree {
+                losses,
+                lossy_paths,
+            },
         }
     }
 
@@ -141,11 +182,11 @@ impl GoInventory {
     }
 
     pub(crate) fn losses(&self) -> &BTreeMap<String, GoLoss> {
-        &self.losses
+        &self.tree.losses
     }
 
     pub(crate) fn lossy_paths(&self) -> &[String] {
-        &self.lossy_paths
+        &self.tree.lossy_paths
     }
 
     /// The cache-topology entry of this record over `files`.
@@ -153,107 +194,77 @@ impl GoInventory {
         &self,
         files: &BTreeMap<String, ParsedFile>,
     ) -> BTreeMap<String, String> {
-        identity(files, &self.losses, &self.lossy_paths)
+        let identity = self.tree.identity().filter(|_| has_go(files));
+        let entry = |hash| (IDENTITY_KEY.to_string(), hash);
+        identity.map(entry).into_iter().collect()
     }
 
     /// Adds loader records to a real load's (tests: entry errors no fixture can produce).
     #[cfg(test)]
-    pub(crate) fn add_skipped(
-        &mut self,
-        root: &Path,
-        files: &BTreeMap<String, ParsedFile>,
-        skipped: &[SkippedFile],
-    ) {
-        self.losses.extend(losses(root, files, skipped));
+    pub(crate) fn add_skipped(&mut self, root: &Path, skipped: &[SkippedFile]) {
+        self.tree.losses.extend(classify(root, skipped));
     }
 }
 
-/// The `go-inventory:` entry of `LoadedRepo::manifest_hashes` recomputed from the disk: the
-/// links (with their target types), the files over the size limit and the skipped directories
-/// of today, and the files the load could not decode or parse (a freshness probe compares
-/// their bytes itself). Empty without losses and for a repository without parsed Go files,
-/// which is not read at all.
-pub fn current_go_inventory_identity(repo: &LoadedRepo) -> BTreeMap<String, String> {
-    let lossy = repo
-        .scope_graph_inputs
-        .as_ref()
-        .and_then(|inputs| inputs.go_inventory.as_ref())
-        .map_or(&[][..], |inventory| inventory.lossy_paths());
-    if !has_go(&repo.files) {
-        return BTreeMap::new();
-    }
-    let listed = |reason: &SkipReason| {
-        use SkipReason::{Ignored, Symlink, TooLarge};
-        matches!(reason, Symlink | TooLarge { .. } | Ignored)
-    };
-    let mut skipped = repo.skipped.clone();
-    skipped.retain(|skip| !listed(&skip.reason));
-    refused_entries(&repo.root, &repo.root, &mut skipped);
-    let losses = losses(&repo.root, &repo.files, &skipped);
-    identity(&repo.files, &losses, lossy)
+/// Recomputes the `go-inventory:` entry of a loaded repository from the disk, for a freshness
+/// probe: what the walk of today refuses, and the `*.go` files whose content the load refused,
+/// read again. A repository without parsed Go files has no probe.
+#[derive(Debug)]
+pub struct GoInventoryProbe {
+    root: PathBuf,
+    /// The files the load could not decode, parse or open, which no walk can tell.
+    content: Vec<String>,
+    loaded: Option<String>,
 }
 
-/// The entries `walk` refuses by their type, name or size that can be a loss. A directory
-/// that cannot be listed is the load's own `Unreadable` record.
-fn refused_entries(root: &Path, dir: &Path, out: &mut Vec<SkippedFile>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let typed = |entry: std::fs::DirEntry| entry.file_type().ok().map(|kind| (entry, kind));
-    for (entry, kind) in entries.flatten().filter_map(typed) {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let path = super::rel(root, &entry.path());
-        let mut push = |path, reason| out.push(SkippedFile { path, reason });
-        if super::skip_dir(&name, dir == root) && !kind.is_file() {
-            push(format!("{path}/"), SkipReason::Ignored);
-        } else if kind.is_symlink() {
-            push(path, SkipReason::Symlink);
-        } else if kind.is_dir() {
-            if !name.starts_with('.') {
-                refused_entries(root, &entry.path(), out);
-            }
-        } else if GoHides::file_named(&path).file.is_some() {
-            let bytes = entry.metadata().map_or(0, |meta| meta.len());
-            if bytes > super::MAX_FILE_BYTES {
-                push(path, SkipReason::TooLarge { bytes });
-            }
-        }
+impl GoInventoryProbe {
+    pub fn of(repo: &LoadedRepo) -> Option<Self> {
+        let refused = |skip: &&SkippedFile| {
+            use SkipReason::{NotUtf8, ParseFailed, Unreadable};
+            matches!(skip.reason, NotUtf8 | ParseFailed | Unreadable)
+                && GoHides::file_named(&skip.path).file.is_some()
+        };
+        has_go(&repo.files).then(|| Self {
+            root: repo.root.clone(),
+            content: (repo.skipped.iter().filter(refused))
+                .map(|skip| skip.path.clone())
+                .collect(),
+            loaded: repo.manifest_hashes.get(IDENTITY_KEY).cloned(),
+        })
+    }
+
+    /// Whether the load would make the same record of the disk now.
+    pub fn is_current(&self) -> bool {
+        self.identity() == self.loaded
+    }
+
+    pub(crate) fn identity(&self) -> Option<String> {
+        let mut walked = Walked::of(&self.root, true);
+        let content = self.content.iter().filter_map(|path| {
+            let reason = content_refusal(&self.root, path)?;
+            let path = path.clone();
+            Some(SkippedFile { path, reason })
+        });
+        // The walk's own record of the same path is the later one, and stands.
+        walked.refused = content.chain(std::mem::take(&mut walked.refused)).collect();
+        GoTree::of_walk(&self.root, &walked).identity()
     }
 }
 
-/// The directories below the root's skipped `build` and `dist` that the inventory read, for a
-/// freshness probe to track (a `.go` file created below one changes the inventory).
-pub fn go_inventory_directories(repo: &LoadedRepo) -> Vec<String> {
-    if !has_go(&repo.files) {
-        return Vec::new();
+/// Why the loader would refuse the content of the `.go` file at `path`.
+fn content_refusal(root: &Path, path: &str) -> Option<SkipReason> {
+    match std::fs::read(root.join(path)).map(String::from_utf8) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => Some(SkipReason::Unreadable),
+        Ok(Err(_)) => Some(SkipReason::NotUtf8),
+        Ok(Ok(text)) => match ParsedFile::parse(path, &text, Language::Go) {
+            Ok(parsed) if parsed.error_rate() <= super::SEVERE_PARSE_ERROR_RATE => None,
+            _ => Some(SkipReason::ParseFailed),
+        },
     }
-    let mut dirs = Vec::new();
-    for skip in repo.skipped.iter().filter(|s| read_by_name(s)) {
-        let mut found = BTreeMap::new();
-        skipped_tree(&repo.root, &skip.path, &mut found, &mut dirs);
-    }
-    dirs
 }
 
-fn identity(
-    files: &BTreeMap<String, ParsedFile>,
-    losses: &BTreeMap<String, GoLoss>,
-    lossy_paths: &[String],
-) -> BTreeMap<String, String> {
-    if !has_go(files) || (losses.is_empty() && lossy_paths.is_empty()) {
-        return BTreeMap::new();
-    }
-    let mut lossy: Vec<&String> = lossy_paths.iter().collect();
-    lossy.sort();
-    let mut hasher = Sha256::new();
-    hasher.update(format!("{losses:?}{lossy:?}").as_bytes());
-    BTreeMap::from([(
-        "go-inventory:aggregate".to_string(),
-        format!("{:x}", hasher.finalize()),
-    )])
-}
-
-fn has_go(files: &BTreeMap<String, ParsedFile>) -> bool {
+pub(super) fn has_go(files: &BTreeMap<String, ParsedFile>) -> bool {
     files.values().any(|f| f.language == Language::Go)
 }
 
@@ -277,21 +288,16 @@ fn read_by_name(skip: &SkippedFile) -> bool {
         && super::ROOT_ONLY_SKIP_DIRS.contains(&skip.path.trim_end_matches('/'))
 }
 
-fn losses(
-    root: &Path,
-    files: &BTreeMap<String, ParsedFile>,
-    skipped: &[SkippedFile],
-) -> BTreeMap<String, GoLoss> {
+/// The losses among a walk's records: the one classifier of the full load, the review
+/// capture and the freshness probe.
+pub(super) fn classify(root: &Path, skipped: &[SkippedFile]) -> BTreeMap<String, GoLoss> {
     let mut out = BTreeMap::new();
-    if !has_go(files) {
-        return out;
-    }
     for skip in skipped {
         let Some(reason) = reason_name(&skip.reason) else {
             continue;
         };
         if read_by_name(skip) {
-            skipped_tree(root, &skip.path, &mut out, &mut Vec::new());
+            skipped_tree(root, &skip.path, &mut out);
             continue;
         }
         let hides = match &skip.reason {
@@ -327,30 +333,13 @@ fn insert(out: &mut BTreeMap<String, GoLoss>, path: String, reason: &'static str
     }
 }
 
-/// The losses below the root's `build` and `dist`, for a build that walked no directory.
-pub(super) fn skipped_root_directories(root: &Path) -> BTreeMap<String, GoLoss> {
-    let mut out = BTreeMap::new();
-    for dir in super::ROOT_ONLY_SKIP_DIRS {
-        if std::fs::metadata(root.join(dir)).is_ok_and(|m| m.is_dir()) {
-            skipped_tree(root, dir, &mut out, &mut Vec::new());
-        }
-    }
-    out
-}
-
 /// Reads the names below a skipped directory (`build/`): per directory the first `.go` file
 /// and the first `_test.go` one, each `go.mod` (its module line) and `go.work`, links and
 /// entries that cannot be read. Directories that no plain import path enters, or that the
-/// loader skips anywhere, are not entered. `dirs` receives every directory read.
-fn skipped_tree(
-    root: &Path,
-    dir: &str,
-    out: &mut BTreeMap<String, GoLoss>,
-    dirs: &mut Vec<String>,
-) {
+/// loader skips anywhere, are not entered.
+fn skipped_tree(root: &Path, dir: &str, out: &mut BTreeMap<String, GoLoss>) {
     const REASON: &str = "ignored";
     let dir = dir.trim_end_matches('/');
-    dirs.push(dir.to_string());
     let names = std::fs::read_dir(root.join(dir)).and_then(|entries| {
         let named = entries.map(|e| Ok(e?.file_name().to_string_lossy().into_owned()));
         named.collect::<std::io::Result<Vec<String>>>()
@@ -370,7 +359,7 @@ fn skipped_tree(
             if super::BUILTIN_SKIP_DIRS.contains(&name.as_str()) {
                 insert(out, format!("{path}/"), REASON, GoHides::tree());
             } else {
-                skipped_tree(root, &path, out, dirs);
+                skipped_tree(root, &path, out);
             }
             continue;
         }
@@ -382,10 +371,14 @@ fn skipped_tree(
             }
         }
         if name == "go.mod" {
-            let module = std::fs::read_to_string(root.join(&path))
-                .ok()
-                .and_then(|text| module_path_of_go_mod(&text));
+            let declared = |path: &str| {
+                let text = std::fs::read_to_string(root.join(path)).ok()?;
+                module_path_of_go_mod(&text)
+            };
+            let module = declared(&path);
             hides.manifest = module.is_none();
+            let module =
+                module.map(|m| import_prefix(m, || declared(&format!("{dir}/cmd/go.mod"))));
             hides.module = module;
         }
         insert(out, path, REASON, hides);

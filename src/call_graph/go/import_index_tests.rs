@@ -356,7 +356,7 @@ fn losses_are_kept_with_their_reach_only_over_the_loaded_file_map() {
         .go_inventory
         .as_mut()
         .unwrap()
-        .add_skipped(&repo.root, &repo.files, &skipped);
+        .add_skipped(&repo.root, &skipped);
     let index = GoImportIndex::build(&repo.files, &repo.files, Some(&inputs));
     assert_eq!(index.coverage, GoCoverage::Full);
     let reach: Vec<(&str, &[GoReach])> = index
@@ -413,7 +413,7 @@ fn losses_are_kept_with_their_reach_only_over_the_loaded_file_map() {
 }
 
 #[test]
-fn a_go_mod_without_a_module_path_is_counted_wherever_the_loader_saw_it() {
+fn a_go_mod_without_a_module_path_is_counted_where_an_import_can_reach_it() {
     let temp = tempfile::tempdir().unwrap();
     write(
         temp.path(),
@@ -422,13 +422,14 @@ fn a_go_mod_without_a_module_path_is_counted_wherever_the_loader_saw_it() {
             ("lib/lib.go", LIB),
             ("lib/testdata/bad/go.mod", "go 1.22\n"),
             ("lib/testdata/good/go.mod", "module example.test/g\n"),
+            ("odd/go.mod", "go 1.22\n"),
         ],
     );
     let index = graph(temp.path()).go_import_facts.index;
     assert_eq!(index.unread_go_mods, 1);
     // A `testdata` `go.mod` is no boundary, read or not.
-    assert_eq!(index.boundaries, 1);
-    assert_eq!(index.boundaries_without_module_path, 0);
+    assert_eq!(index.boundaries, 2);
+    assert_eq!(index.boundaries_without_module_path, 1);
 }
 
 #[test]

@@ -7,8 +7,9 @@
 //! | `Exact` | the one declaration, Exact |
 //! | `Pool` | every declaration: a member the ladder below already binds keeps its grade there, a new one is NameOnly |
 //! | `NameOnly` | every candidate, NameOnly |
-//! | a drop | none: `ImportExternal` or `UnknownName` (the latter whenever the repository has no function named F) |
-//! | an unproved premise | the candidates and whatever the ladder binds, all NameOnly |
+//! | a function outside a review's graph | none: `ImportOutsideGraph` |
+//! | any other drop | none: `ImportExternal` or `UnknownName` (the latter whenever the repository has no function named F) |
+//! | an unproved premise, or a qualifier a dot import may declare | the candidates and whatever the ladder binds, all NameOnly |
 //! | shadowed | the ladder's, without an edge of its import filter |
 //! | no import | the ladder's |
 //!
@@ -35,8 +36,10 @@ impl CallGraph {
         let Some(reading) = self.go_import_reading(site) else {
             return ladder();
         };
-        // These two rest on the caller file alone and claim nothing about the repository.
+        // These rest on a declaration that was read and claim nothing else. A qualifier with
+        // neither a declaration nor a binding import is not known to be a receiver.
         match reading.class.outcome {
+            GoImportOutcome::NotImport("no_binder") => return doubted(ladder(), &[]),
             GoImportOutcome::NotImport(_) => return ladder(),
             GoImportOutcome::Shadowed(_) => {
                 let outcome = ladder();
@@ -68,6 +71,9 @@ impl CallGraph {
                     known.next().map_or(name_only, |r| r.confidence)
                 };
                 targets.iter().map(|t| grade(*t, confidence(t))).collect()
+            }
+            GoImportOutcome::Drop(GoImportDrop::OutsideGraph) => {
+                return ResolutionOutcome::dropped(DropReason::ImportOutsideGraph);
             }
             GoImportOutcome::Drop(drop) => {
                 let external = matches!(

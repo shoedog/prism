@@ -87,7 +87,7 @@ fn a_sibling_that_declares_a_build_alternative_makes_it_nameonly() {
 
 #[test]
 fn a_sibling_with_another_package_clause_makes_a_default_import_nameonly() {
-    let temp = repo(&[("lib/gen.go", "//go:build ignore\n\npackage main\n")]);
+    let temp = repo(&[("lib/y.go", "//go:build other\n\npackage other\n")]);
     assert_eq!(review(temp.path()), NAMEONLY);
 }
 

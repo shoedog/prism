@@ -264,8 +264,9 @@ fn a_scoped_subset_build_is_a_partial_build() {
         .filter(|(path, _)| matches!(path.as_str(), "app/app.go" | "lib/f_linux.go"))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
-    let cg = crate::cpg::CodePropertyGraph::build_scoped_subset(&subset, &repo.files, None, None)
-        .call_graph;
+    let cg =
+        crate::cpg::CodePropertyGraph::build_scoped_subset(&subset, &repo.files, None, None, None)
+            .call_graph;
     for call in ["lib.F", "other.O"] {
         assert_eq!(
             class_of(&cg, "app/app.go", call).outcome,
@@ -424,7 +425,7 @@ fn an_entry_of_unknown_type_hides_a_file_or_a_directory_of_its_name() {
     let mut inputs = repo.scope_graph_inputs.clone().unwrap();
     let inventory = inputs.go_inventory.as_mut();
     let inventory = inventory.expect("a full load carries its record");
-    inventory.add_skipped(&repo.root, &repo.files, &skipped);
+    inventory.add_skipped(&repo.root, &skipped);
     assert_eq!(
         inventory.losses().keys().collect::<Vec<_>>(),
         ["lib/odd.go"]
