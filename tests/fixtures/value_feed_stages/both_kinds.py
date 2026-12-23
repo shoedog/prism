@@ -32,8 +32,8 @@ def django_one(request):
     os.system(cmd)  # sink
 
 
-def ignored(value):
-    return "ls"
+def same(value):
+    return value
 
 
 def django_parameter(request):  # read
@@ -41,7 +41,7 @@ def django_parameter(request):  # read
         request,
     )
     if os.getcwd():
-        cmd = ignored(request)
+        cmd = same(same(same(request)))
     else:
         cmd = text
     os.system(cmd)  # sink

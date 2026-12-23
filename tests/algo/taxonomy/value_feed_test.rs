@@ -884,6 +884,8 @@ fn test_value_feed_a_changed_framework_read_keeps_the_finding_of_its_target_seed
     with_and_without("value_feed_stages", file, |base, head| {
         let line = |function, mark| marked(&head.files[file].source, Some(function), mark)[0];
         // The target seed of a decorated handler is at its first line, the one before.
+        // `django_parameter`: the flat walk of the seed has the sink by an ordinary hop, the walk
+        // with return flow by the wrapped one (three calls are over its crossing cap).
         for (function, kept, before) in [
             ("django", true, 0),
             ("django_one", true, 0),
