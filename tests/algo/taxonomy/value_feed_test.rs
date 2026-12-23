@@ -795,3 +795,100 @@ fn test_value_feed_every_finding_of_a_review_is_kept() {
         });
     }
 }
+
+/// `~` is the indent of the callable's body.
+const PARAMETER_PY: &str = r#"import os
+from fastapi import FastAPI
+from pydantic import BaseModel
+
+app = FastAPI()
+VERSION = 1  # elsewhere
+
+
+class Item(BaseModel):
+    name: str
+
+
+HEAD
+~x = 1
+~line = "ls {}".format(ARGUMENT)PAD
+~os.system(line)  # sink
+~return x
+"#;
+const PARAMETER_GO: &str = r#"package a
+
+import (
+	"fmt"
+	"os/exec"
+)
+
+var version = 1 // elsewhere
+
+HEAD
+~x := 1
+~line := fmt.Sprint(ARGUMENT)PAD
+~exec.Command("sh", "-c", line) // sink
+~_ = x
+"#;
+
+/// A parameter that only a wrapped assignment carries into the sink: the scope of a parameter
+/// starts at its callable's body (#1122), and the second stage goes on from there. The source is
+/// the first line of the callable. The one-line form gives the same finding, word for word.
+#[test]
+fn test_value_feed_a_parameter_carried_by_a_wrapped_assignment_is_a_sink_finding() {
+    let kept = ["taint_sink", "warning"];
+    let before = ["taint_sink_preexisting", "suggestion"];
+    let (py, go) = (("a.py", PARAMETER_PY), ("a.go", PARAMETER_GO));
+    // (file, the callable's first lines, its indent, what closes it, the changed line, finding)
+    let nested = "def make():\n    y = 1\n\n    def run(cmd):  # first";
+    let route = "@app.post(\"/run\")  # first\ndef run(cmd: Item):";
+    let literal = "func setup() {\n\tregister(\"x\", func(cmd string) { // first";
+    for ((file, template), head, indent, tail, changed, want) in [
+        (py, "def run(cmd):  # first", "    ", "", "first", kept),
+        (py, nested, "        ", "", "first", kept),
+        (py, route, "    ", "", "first", kept),
+        // The framework's own parameter: no changed line is needed for the source.
+        (py, route, "    ", "", "sink", kept),
+        (py, route, "    ", "", "elsewhere", before),
+        (
+            go,
+            "func run(cmd string) { // first",
+            "\t",
+            "}\n",
+            "first",
+            kept,
+        ),
+        (go, literal, "\t\t", "\t})\n}\n", "first", kept),
+    ] {
+        let sinks = |argument: &str, pad: &str| {
+            let text = template.replace("HEAD", head).replace("ARGUMENT", argument);
+            let text = text.replace("PAD", pad).replace('~', indent) + tail;
+            let language = if file == "a.go" {
+                Language::Go
+            } else {
+                Language::Python
+            };
+            let parsed = ParsedFile::parse(file, &text, language).unwrap();
+            assert_eq!(parsed.parse_error_count, 0, "{text}");
+            let line = |mark| marked(&text, None, mark)[0];
+            let ctx_files = BTreeMap::from([(file.to_string(), parsed)]);
+            let ctx = CpgContext::build(&ctx_files, None);
+            let found = review_findings(&ctx, file, &[line(changed)]).into_iter();
+            let sinks = found.map(|(finding, _)| finding).filter(is_taint_sink);
+            let told: Vec<_> = sinks
+                .map(|f| (f.line, f.category.unwrap(), f.severity, f.description))
+                .collect();
+            (told, line("first"), line("sink"))
+        };
+        let (got, first, sink) = sinks("\n~~cmd,\n~", "");
+        let [(at, category, severity, description)] = &got[..] else {
+            panic!("{head} {changed}: {got:?}");
+        };
+        assert_eq!((*at, [&category[..], severity]), (sink, want), "{head}");
+        let from = format!("from line {first} ");
+        assert!(description.contains(&from), "{description}");
+        assert_eq!(got, sinks("cmd", "\n\n").0, "{head} {changed}: one line");
+        // Control: a wrapped assignment that does not take the parameter.
+        assert_eq!(sinks("\n~~\"ls\",\n~", "").0, [], "{head} {changed}");
+    }
+}
