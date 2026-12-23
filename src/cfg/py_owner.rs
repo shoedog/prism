@@ -16,10 +16,13 @@
 //! 5. `del` only of subscripts, `for` targets only of names;
 //! 6. no line belongs to two statements or to a statement and the signature. A compound statement holds the
 //!    lines of its header, through the end of its test or iterable;
-//! 7. two nodes or more (`py_single` serves the others) and at most the caller's limit.
+//! 7. two nodes or more (`py_single` serves the others) and at most the caller's limit;
+//! 8. no `if` or `elif` tests a literal (`if True`, `elif 0`, `if "a"`): the compiler drops an arm there. No
+//!    `assert` with a message tests one other than `False` or an integer zero (`assert True, x`): it drops the message.
 //!
-//! Every branch counts as possible, also one on a literal, except that `while True` has no false exit and
-//! `assert False` does not complete.
+//! Every other branch counts as possible, except that `while True` has no false exit and `assert False` does
+//! not complete. Known limit: a constant in another form (`if 0 and x`, `while 0`, `assert not True`) leaves a
+//! path in the graph that no run takes.
 use crate::ast::ParsedFile;
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -48,6 +51,8 @@ pub(crate) struct PyGraph {
     pub(crate) successors: Vec<Vec<usize>>,
     /// The bytes each node runs, disjoint and in source order; a nested `def`'s body belongs to none.
     places: Vec<(Range<usize>, usize)>,
+    /// The function has a `for` or `while` of its own, also one whose body never comes round.
+    pub(crate) has_loop: bool,
 }
 
 /// Why an owner is not certified.
@@ -106,7 +111,11 @@ pub(crate) fn certify(
     function: Node<'_>,
     max_nodes: usize,
 ) -> Result<PyGraph, Reasons> {
-    let mut survey = Survey::default();
+    let mut survey = Survey {
+        parsed,
+        reasons: Reasons::new(),
+        lines: Vec::new(),
+    };
     if function.has_error() {
         survey.reasons.insert("syntax_error");
     }
@@ -135,14 +144,14 @@ pub(crate) fn certify(
 }
 
 /// Points 2 to 6 over the owner's statements.
-#[derive(Default)]
-struct Survey {
+struct Survey<'p> {
+    parsed: &'p ParsedFile,
     reasons: Reasons,
     /// First and last line of every statement or header.
     lines: Vec<(usize, usize)>,
 }
 
-impl Survey {
+impl Survey<'_> {
     fn suite(&mut self, list: &[Node<'_>], in_loop: bool) {
         for &statement in list {
             self.statement(statement, in_loop);
@@ -160,6 +169,12 @@ impl Survey {
             }
             Rule::Def if holds(statement, "nonlocal_statement") => {
                 self.reasons.insert("nested_nonlocal");
+            }
+            Rule::Branch if tests_a_literal(statement) => {
+                self.reasons.insert("literal_test");
+            }
+            Rule::Assert if drops_its_message(self.parsed, statement) => {
+                self.reasons.insert("literal_test");
             }
             Rule::For
                 if !statement
@@ -198,6 +213,9 @@ impl Survey {
                 "block" if statement.kind() == "match_statement" => self.suites(child, in_loop),
                 "block" => self.suite(&named(child), in_loop),
                 "elif_clause" | "except_clause" | "except_group_clause" => {
+                    if child.kind() == "elif_clause" && tests_a_literal(child) {
+                        self.reasons.insert("literal_test");
+                    }
                     self.lines.push((line_of(child), header_end(child)));
                     self.suites(child, in_loop);
                 }
@@ -216,6 +234,7 @@ impl PyGraph {
             nodes: vec![PyNode::Entry],
             successors: vec![Vec::new()],
             places: Vec::new(),
+            has_loop: false,
         };
         graph.suite(parsed, list, vec![ENTRY], &mut Loop::default());
         graph
@@ -357,6 +376,7 @@ impl PyGraph {
         exhausted: Vec<usize>,
         around: &mut Loop,
     ) -> Vec<usize> {
+        self.has_loop = true;
         let mut inner = Loop {
             head: Some(head),
             breaks: Vec::new(),
@@ -497,6 +517,30 @@ fn signature_end(function: Node<'_>) -> usize {
 
 fn end_of(expression: Option<Node<'_>>, whole: Node<'_>) -> usize {
     expression.map_or(whole.start_byte(), |e| e.end_byte())
+}
+
+/// Whether the test of an `if` or `elif` is a literal: the compiler drops an arm that the graph would keep.
+fn tests_a_literal(branch: Node<'_>) -> bool {
+    let test = branch.child_by_field_name("condition");
+    test.is_some_and(is_literal)
+}
+
+/// `assert True, x`: the compiler drops the message with the test. `assert False, x` runs it; so may another
+/// literal (`None`), which is refused all the same.
+fn drops_its_message(parsed: &ParsedFile, assert: Node<'_>) -> bool {
+    match named(assert)[..] {
+        [test, _] => is_literal(test) && literal(parsed, test) != Some(false),
+        _ => false,
+    }
+}
+
+fn is_literal(test: Node<'_>) -> bool {
+    let test = bare(test);
+    match test.kind() {
+        "true" | "false" | "none" | "integer" | "float" | "ellipsis" => true,
+        "string" | "concatenated_string" => !holds(test, "interpolation"),
+        _ => false,
+    }
 }
 
 /// The truth of a literal test: `True`, `False` or an integer.

@@ -351,3 +351,32 @@ fn go_literal_source_is_cfg_incomplete_on_the_reference_classifier_too() {
         );
     }
 }
+
+/// A certified Python owner keeps one set of rows for all its pairs (`py_labels`): the walks grow with the arms
+/// of an `elif` chain, not with the pairs of arms.
+#[test]
+fn an_elif_chain_is_walked_once_per_definition() {
+    let count = |arms: usize| {
+        let mut source = "def f(c, x):\n    if c == 0:\n        x = 0\n".to_owned();
+        for arm in 1..arms {
+            source += &format!("    elif c == {arm} and x:\n        x = {arm}\n");
+        }
+        source += "    return x\n";
+        let parsed = ParsedFile::parse("a.py", &source, Language::Python).unwrap();
+        let files = BTreeMap::from([(parsed.path.clone(), parsed)]);
+        // The counter is a thread's own.
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build();
+        let build = || {
+            drop(crate::data_flow::DataFlowGraph::build_on_current_pool(
+                &files,
+            ))
+        };
+        pool.unwrap().install(|| walks(build))
+    };
+    let (small, large) = (count(20), count(80));
+    assert!(small > 0, "control: the routes are looked up");
+    assert!(
+        large < 5 * small,
+        "{small} walks for 20 arms, {large} for 80"
+    );
+}
