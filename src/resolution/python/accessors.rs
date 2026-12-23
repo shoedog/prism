@@ -1,16 +1,19 @@
 //! Python property accessors are never the target of a call (#1133).
 //!
-//! `x.prop(a)` reads `x.prop`, which runs the getter with no argument, and then calls what the
-//! getter returned; a setter runs only for `x.prop = v`, a deleter only for `del x.prop`. The
+//! `x.prop(a)` reads `x.prop`, which runs the getter with no argument (or takes the value a
+//! `cached_property` kept), and then calls what the read gave; a setter runs only for `x.prop = v`, a deleter only for `del x.prop`. The
 //! resolver finds these `def`s by class and name like any method, so the last step of every full
 //! resolution takes them out of the candidate pool. Rung, kind and confidence are the unfiltered
 //! pool's: a method left in it is not promoted, and an emptied pool consults no later rung.
 //!
-//! A getter taken out is kept as a `property_access` record at the called attribute when it
-//! provably runs there: the route knew the class of the object (`self`, an annotated formal, a
-//! constructed local). A route that only matched the name records nothing (`logger.exception(..)`
-//! reads no property), and `cls.prop` or `C.prop` is the descriptor itself, so only a
-//! `classproperty` runs there.
+//! A getter taken out is kept as a NameOnly `property_access` record at the called attribute when
+//! the route knew the class of the object (`self`, an annotated formal, a constructed local). The
+//! record names the getter of that attribute; it does not prove that the getter runs at this read.
+//! It belongs to the innermost indexed function around the attribute (a lambda is not indexed). A
+//! route that only matched the name records nothing (`logger.exception(..)` reads no property).
+//! `cls.prop` and `C.prop` give the descriptor itself, except for a `classproperty`, the one class
+//! read that is recorded; a property of the metaclass and a `hybrid_property` read on the class
+//! run too and have no record.
 
 use crate::ast::ParsedFile;
 use crate::call_graph::{
