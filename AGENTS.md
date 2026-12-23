@@ -37,7 +37,10 @@ Every other shape is `link_unproven`; an `overrides`/`resolutions` entry naming 
 `override_unread` (P and N). `reason` stays `entry_uncertified` until certificate E.
 `External { builtin | dependency }` is certificate N: the nearest `package.json` that declares the name does so
 only with registry versions (a closed list: semver range, dist-tag, `npm:`, `catalog:`, `patch:` of one);
-`@types/<name>` counts only when nothing declares the name. An npm `$name` override of it is `override_unread`.
+`@types/<name>` counts only when nothing declares the name. An override of it must be a registry version too. An
+npm `$name` override counts as the spec that the install root (npm's lock file or `packageManager`, and the
+workspace manifest if there is one) declares for `name` in any of its four dependency maps. No entry, entries
+that disagree, an entry that is itself a reference, another manager or another directory is `override_unread`.
 Competing claims come before P and N: a TypeScript config that can govern the importer (`tsconfig*.json` or
 `jsconfig*.json` above it, or one whose `include`/`files` reach it) and claims the specifier or cannot be read
 gives `alias_may_claim` (independent of the merged `paths` lane, whose `None` is not absence); `declare module`

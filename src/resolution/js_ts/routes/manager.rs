@@ -8,7 +8,16 @@
 //!   input that could not be read give `Unknown`.
 //! - Settings of the user's home directory or environment are not in the repository and not
 //!   modelled.
-use super::manifest::{join, RouteInventory};
+//!
+//! npm's `$name` override ("a reference to a spec for a direct dependency", npm docs,
+//! `package.json`, `overrides`) is read at the install root of an npm workspace. npm 12.0.2
+//! (`@npmcli/arborist` 10.0.2, `lib/edge.js`, `#calculateReferentialOverrideSpec`) takes the
+//! first of the root manifest's `devDependencies`, `optionalDependencies`, `dependencies` and
+//! `peerDependencies` that holds `name`, then falls back to the manifest of the package whose
+//! dependency is replaced. Here every one of the four that holds it must agree, and the
+//! fallback is not read.
+use super::external::package_name;
+use super::manifest::{join, ManifestError, RouteInventory};
 use super::UnknownReason;
 
 #[derive(
@@ -232,15 +241,30 @@ pub(super) fn install(inv: &RouteInventory, dir: &str) -> Install {
     }
 }
 
+/// One replacement of a package's version.
+pub(super) struct Override {
+    /// The value as written; `"\0"`, no version of anything, when it is no string.
+    value: String,
+    /// Written in the `overrides` field of `package.json`, the one npm reads.
+    npm_field: bool,
+}
+
+/// The maps of the root manifest npm looks a `$name` up in, in its order.
+const NPM_REFERENCE_MAPS: [&str; 4] = [
+    "devDependencies",
+    "optionalDependencies",
+    "dependencies",
+    "peerDependencies",
+];
+
 /// Whether the workspace root replaces package `name` through `overrides`, `resolutions`,
-/// `pnpm.overrides` or the `overrides:` block of `pnpm-workspace.yaml`; the replacing values
-/// (a value that is no string is `"\0"`, no version of anything). An `overrides:` this
-/// module does not read is an error whatever it names.
+/// `pnpm.overrides` or the `overrides:` block of `pnpm-workspace.yaml`; the replacing values.
+/// An `overrides:` this module does not read is an error whatever it names.
 pub(super) fn overrides(
     inv: &RouteInventory,
     dir: &str,
     name: &str,
-) -> Result<Vec<String>, UnknownReason> {
+) -> Result<Vec<Override>, UnknownReason> {
     // `a>b`, `a/b` and `**/b` select `b`; `b@^1` selects some versions of `b`.
     let selects = |key: &str| {
         let key = key.rsplit('>').next().unwrap_or(key).trim();
@@ -251,29 +275,68 @@ pub(super) fn overrides(
         key == name || key.ends_with(&format!("/{name}"))
     };
     let mut out = Vec::new();
-    let mut pending: Vec<&serde_json::Value> = Vec::new();
+    let mut pending: Vec<(bool, &serde_json::Value)> = Vec::new();
     if let Some(p) = inv.pkg(dir) {
         for at in ["/overrides", "/resolutions", "/pnpm/overrides"] {
-            pending.extend(p.pointer(at));
+            pending.extend(p.pointer(at).map(|v| (at == "/overrides", v)));
         }
     }
-    while let Some(v) = pending.pop() {
+    while let Some((npm_field, v)) = pending.pop() {
         for (k, v) in v.as_object().into_iter().flatten() {
             if v.is_object() {
-                pending.push(v);
+                pending.push((npm_field, v));
             }
             if selects(k) {
                 let v = v.get(".").unwrap_or(v);
-                out.push(v.as_str().unwrap_or("\0").to_owned());
+                out.push(Override {
+                    value: v.as_str().unwrap_or("\0").to_owned(),
+                    npm_field,
+                });
             }
         }
     }
     if let Some(Some(b)) = inv.pnpm.get(dir) {
         let entries =
             pnpm_overrides(&String::from_utf8_lossy(b)).ok_or(UnknownReason::OverrideUnread)?;
-        out.extend(entries.into_iter().filter(|(k, _)| selects(k)).map(|e| e.1));
+        let selected = entries.into_iter().filter(|(k, _)| selects(k));
+        out.extend(selected.map(|(_, value)| Override {
+            value,
+            npm_field: false,
+        }));
     }
     Ok(out)
+}
+
+/// The version `replaced`, an override found at `dir`, puts in place: its own value, or for
+/// npm's `$name` the spec the install root declares for `name` (module doc). `None` for any
+/// other `$`: not npm's `overrides` field, a directory that is not the npm install root of
+/// `importer`, no entry, entries that disagree, or an entry that is itself a reference.
+pub(super) fn override_spec<'a>(
+    inv: &'a RouteInventory,
+    importer: &str,
+    dir: &str,
+    replaced: &'a Override,
+) -> Option<&'a str> {
+    let Some(name) = replaced.value.strip_prefix('$') else {
+        return Some(&replaced.value);
+    };
+    // Without a workspace, the npm lock file or `packageManager` at `dir` marks the root.
+    let root = match inv.manifest_for(importer) {
+        Ok(m) => m.dir == dir,
+        Err(e) => e == ManifestError::None,
+    };
+    let npm = replaced.npm_field && manager(inv, dir) == Manager::Npm;
+    if !root || !npm || package_name(name) != Some((name, "")) {
+        return None;
+    }
+    let pkg = inv.pkg(dir)?;
+    let mut found = NPM_REFERENCE_MAPS
+        .iter()
+        .filter_map(|m| pkg.get(*m)?.get(name));
+    let spec = found.next()?;
+    let agree = found.all(|other| other == spec);
+    let spec = spec.as_str().filter(|s| !s.trim().is_empty())?;
+    (agree && !spec.starts_with('$')).then_some(spec)
 }
 
 /// The `overrides:` block map of a `pnpm-workspace.yaml`: `None` for any other shape of it (a

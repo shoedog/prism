@@ -158,8 +158,9 @@ pub enum UnknownReason {
     InventoryIncomplete,
     Undeclared,
     DependencyNotRegistry,
-    /// An override this module does not read: npm's `$name` for the package, or an
-    /// `overrides` map of `pnpm-workspace.yaml` that is not a plain block map.
+    /// An override this module does not read: a `$name` of the package that names no single
+    /// spec of the npm install root, or an `overrides` map of `pnpm-workspace.yaml` that is
+    /// not a plain block map.
     OverrideUnread,
     PackageImports,
     SpecifierOther,
