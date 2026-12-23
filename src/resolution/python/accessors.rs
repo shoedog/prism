@@ -1,4 +1,4 @@
-//! Full resolution removes call candidates that are Python property accessors (#1133).
+//! Full resolution removes call candidates prism classifies as Python property accessors (#1133).
 //!
 //! `x.prop(a)` reads `x.prop`, which runs the getter with no argument (or takes the value a
 //! `cached_property` kept), and then calls what the read gave; a setter runs only for `x.prop = v`, a deleter only for `del x.prop`. The
