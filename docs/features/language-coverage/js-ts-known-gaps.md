@@ -189,8 +189,11 @@ A note in `CLAUDE.md` saying such code is out of model was considered and reject
   - an alias under a config whose `extends` parent is outside the checkout (`alias_config_external_parent`), one matched by `baseUrl` alone (`alias_base_url`), and one whose target is JavaScript;
   - an alias whose export goes on through another alias or a package, or more than two files below the barrel (`MAX_REEXPORT_DEPTH`);
   - `import * as ns`, `require` and imported props through an alias the merged lane does not follow;
+  - an import in a file with a parse error (no ESM named import is recorded; the vendored TSX grammar does not parse `` styled.div<{ a?: T }>`..` ``); relative imports still bind there;
   - **a checkout with built packages gets fewer edges** (`alias_package_conflict`): a manifest entry that names an existing output competes with the source. On the measured corpora up to 9,956 of 18,582 sites would go;
   - a checkout below a directory that has a `node_modules` gets none (`ambient_unread`).
+
+  NameOnly instead of Exact: a call from an anonymous function when the imported module has a re-export prism cannot resolve, such as one from an npm package. Relative imports have the same rule.
 
   Answered although a program may name something else, each counted in `js_module_routes` of `nav call-stats`: the file lies in a referenced project, where TypeScript binds the declaration built from it (`alias_reference_output`); a bundler table filled in code (`bundler_computed_alias`); another application's bundler (`alias_bundler_elsewhere`); a declared `@types` package that is not installed (`alias_types_uninstalled`). Not counted: a config elsewhere that includes the importer without being above it, and an alias a bundler plugin adds.
 - **Packages.** Bare specifiers resolve only through tsconfig `paths`. Workspace packages (`package.json` `exports`/`main`/`types`), npm packages and `node:` builtins are external: no edge. Lane PKG, parked: #352.

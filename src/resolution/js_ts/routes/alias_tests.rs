@@ -210,6 +210,59 @@ fn require_namespace_and_type_imports_keep_refusing_an_alias() {
     }
 }
 
+// A component made by an imported factory that takes a loader arrow (`const Modal = lazily(() =>
+// import(..))`): `<Modal/>` renders the component the factory returns, never the loader, which
+// takes the constant's name.
+#[test]
+fn a_component_from_an_imported_factory_is_the_one_it_returns() {
+    let main = "import { lazily } from '@/lazily';\nconst Modal = lazily(() => import('./modal'));\nexport function Page() { return <Modal />; }\n";
+    let (_d, root) = checkout(&[
+        ("tsconfig.json", PATHS),
+        (
+            "src/lazily.tsx",
+            "import { forwardRef } from 'react';\nexport function lazily(load: () => Promise<unknown>) {\n  const Lazy = forwardRef(function Lazy(props, ref) { load(); return null; });\n  return Lazy;\n}\n",
+        ),
+        ("src/modal.tsx", "export default function M() { return null; }\n"),
+        ("src/main.tsx", main),
+    ]);
+    assert_eq!(
+        exact(&graph(&root), "src/main.tsx", "Modal"),
+        [("Page".to_owned(), vec!["src/lazily.tsx#Lazy".to_owned()])]
+    );
+}
+
+// Known limit, the rule for anonymous callers and not certificate A's: a module with a re-export
+// prism cannot resolve gives them NameOnly, through an alias as through a relative import.
+#[test]
+fn an_anonymous_caller_of_a_module_with_an_unresolved_reexport_stays_nameonly() {
+    let grades = |spec: &str, module: &str| {
+        let main =
+            format!("import {{ f }} from '{spec}';\nit('x', () => {{ f(); }});\nfunction run() {{ f(); }}\n");
+        let (_d, root) = checkout(&[
+            ("tsconfig.json", PATHS),
+            ("src/x.ts", module),
+            ("src/main.ts", &main),
+        ]);
+        let cg = graph(&root);
+        let mut out: Vec<(bool, ResolutionConfidence)> = Vec::new();
+        for site in cg.calls.values().flatten() {
+            if site.caller.file == "src/main.ts" && site.callee_name == "f" {
+                let found = cg.resolve_call_site_full(site).resolved;
+                assert_eq!(found.len(), 1, "{spec}");
+                out.push((site.caller.name == "run", found[0].confidence));
+            }
+        }
+        out.sort_by_key(|(named, _)| *named);
+        out
+    };
+    use ResolutionConfidence::{Exact, NameOnly};
+    let open = format!("{X}export {{ screen }} from 'package';\n");
+    for spec in ["@/x", "./x"] {
+        assert_eq!(grades(spec, &open), [(false, NameOnly), (true, Exact)]);
+        assert_eq!(grades(spec, X), [(false, Exact), (true, Exact)]);
+    }
+}
+
 // Section 4: a build without scope inputs certifies nothing.
 #[test]
 fn a_build_without_scope_inputs_gets_no_certified_edge() {
