@@ -14,7 +14,10 @@ fn all_fixtures() -> Vec<Fixture> {
 }
 
 fn sink_style(category: Option<&str>) -> bool {
-    matches!(category, Some("taint_sink" | "unquoted_expansion"))
+    matches!(
+        category,
+        Some("taint_sink" | "taint_sink_preexisting" | "unquoted_expansion")
+    )
 }
 
 fn positions(result: &SliceResult, keep: impl Fn(Option<&str>) -> bool) -> Vec<usize> {
@@ -179,22 +182,22 @@ fn fallback_license_is_recorded_unlabeled() {
     );
     assert!(routes.iter().all(|l| l.route == LicenseRoute::Path));
     // CONTROLLED negative: targeted roots cannot reach the independently discovered inline sink,
-    // and there are no targetless fallback seeds. It licenses nothing and selects nothing.
+    // and there are no targetless fallback seeds. It licenses nothing and names its own line, where
+    // the request is read (#1115).
     let js = inline_yaml_without_paths().run(CrossingCeiling::NameOnly);
     let at = finding_at(&js.result, "taint_sink", "app.js", 6);
     assert!(
         js.trace.roots.iter().all(|root| root.reached.is_empty()),
         "inadmissible precondition: the controlled graph has a reached target"
     );
-    let msg = "inadmissible precondition: the JS sink names a source";
+    let text = &js.result.findings[at].description;
     assert!(
-        js.result.findings[at]
-            .description
-            .contains("from diff lines"),
-        "{msg}"
+        text.contains("from line 6 reaches sink at line 6"),
+        "{text}"
     );
     let sink = sink_at(&js.emission, "app.js", 6);
-    assert!(sink.selected_source.is_none() && sink.licensed.is_empty());
+    assert_eq!(sink.selected_source, Some(("app.js".to_string(), 6)));
+    assert!(sink.licensed.is_empty());
     assert!(js.emission.sources.is_empty());
 }
 
@@ -237,10 +240,10 @@ fn unquoted_expansion_is_attributed() {
 
 /// E06 REAL for gin, CONTROLLED for `weights` and the source-free inline YAML row. The selection is
 /// the one the run printed: `line N` for a same-file source, `file:N` for a cross-file one,
-/// `diff lines` when none was selected.
+/// `diff lines` when none was selected (no fixture here: an inline sink names its own line).
 #[test]
 fn selected_source_matches_the_description() {
-    let (mut same, mut cross, mut none) = (0, 0, 0);
+    let (mut same, mut cross) = (0, 0);
     for fixture in [weights(), gin_handler(), inline_yaml_without_paths()] {
         let run = fixture.run(CrossingCeiling::NameOnly);
         let sinks = run.result.findings.iter();
@@ -266,12 +269,12 @@ fn selected_source_matches_the_description() {
             match &sink.selected_source {
                 Some((file, _)) if *file == sink.file => same += 1,
                 Some(_) => cross += 1,
-                None => none += 1,
+                None => panic!("{}: no source selected", fixture.name),
             }
         }
     }
-    let msg = format!("rows recorded: same={same} cross={cross} none={none}");
-    assert!(same > 0 && cross > 0 && none > 0, "{msg}");
+    let msg = format!("rows recorded: same={same} cross={cross}");
+    assert!(same > 0 && cross > 0, "{msg}");
     let run = weights().run(CrossingCeiling::NameOnly);
     let c = sink_at(&run.emission, "ctx/lib.py", 3);
     assert_eq!(c.selected_source, Some(("app.py".to_string(), 3)));

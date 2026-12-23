@@ -333,7 +333,8 @@ fn m05_inline_context_source_sink_is_not_independent() {
             assert!(
                 all.findings
                     .iter()
-                    .any(|x| x.file == "a.js" && x.category.as_deref() == Some("taint_sink")),
+                    .any(|x| x.file == "a.js"
+                        && x.category.as_deref() == Some("taint_sink_preexisting")),
                 "inadmissible precondition: producer recognizes context inline source/sink"
             );
             let out = run_owned(r);

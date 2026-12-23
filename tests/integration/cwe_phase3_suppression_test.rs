@@ -49,10 +49,7 @@ fn run_taint_on_file(path: &PathBuf) -> prism::slice::SliceResult {
 }
 
 fn has_taint_sink(result: &prism::slice::SliceResult) -> bool {
-    result
-        .findings
-        .iter()
-        .any(|f| f.category.as_deref() == Some("taint_sink"))
+    result.findings.iter().any(|f| is_taint_sink(f))
 }
 
 #[test]

@@ -462,7 +462,7 @@ def handle(user_input):
     let finding_with_diagram = result
         .findings
         .iter()
-        .find(|f| f.category.as_deref() == Some("taint_sink") && !f.diagrams.is_empty())
+        .find(|f| is_taint_sink(f) && !f.diagrams.is_empty())
         .expect("taint_sink finding should carry a Chain diagram");
 
     let g = &finding_with_diagram.diagrams[0];
@@ -530,7 +530,7 @@ def handle(req):
     let sink_finding = result
         .findings
         .iter()
-        .find(|f| f.category.as_deref() == Some("taint_sink"))
+        .find(|f| is_taint_sink(f))
         .expect("expected at least one taint_sink finding");
 
     let g = sink_finding

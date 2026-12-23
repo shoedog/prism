@@ -722,7 +722,7 @@ def preview():
     let template_findings: Vec<_> = result
         .findings
         .iter()
-        .filter(|f| f.category.as_deref() == Some("taint_sink"))
+        .filter(|f| is_taint_sink(f))
         .collect();
     assert!(
         !template_findings.is_empty(),

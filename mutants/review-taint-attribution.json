@@ -43,14 +43,14 @@
     ],
     "EA06-sink-index-taken-after-push": [
       "crates/prism-review/src/algorithms/taint/run.rs",
-      "rec.sink(result.findings.len(), \"taint_sink\", at, source_location);",
-      "rec.sink(result.findings.len() + 1, \"taint_sink\", at, source_location);",
+      "rec.sink(result.findings.len(), category, at, source_location);",
+      "rec.sink(result.findings.len() + 1, category, at, source_location);",
       "algorithms::taint::attribution::tests::sites::every_emitted_finding_is_indexed"
     ],
     "EA07-selected-source-from-path-derived-pick": [
       "crates/prism-review/src/algorithms/taint/run.rs",
-      "rec.sink(result.findings.len(), \"taint_sink\", at, source_location);",
-      "rec.sink(result.findings.len(), \"taint_sink\", at, path_derived_source);",
+      "rec.sink(result.findings.len(), category, at, source_location);",
+      "rec.sink(result.findings.len(), category, at, path_derived_source);",
       [
         "algorithms::taint::attribution::tests::sites::fallback_license_is_recorded_unlabeled",
         "algorithms::taint::attribution::tests::sites::selected_source_matches_the_description"

@@ -96,6 +96,7 @@ fn guard_and_check(
         attribution: &expanded.emission,
         original_files: originals,
         context_files: context,
+        admits: &|_, _| true,
     })
     .unwrap();
     assert_prefix(baseline, &out.result);
