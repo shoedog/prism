@@ -263,3 +263,225 @@ fn test_value_feed_python_wrapped_sanitizer_is_a_sanitizer() {
     assert_eq!(verdict(9, 13), Some(Reachability::Sanitized));
     assert_eq!(verdict(16, 23), Some(Reachability::Reached));
 }
+
+const STAGES: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/value_feed_stages"
+);
+
+fn stage_text(file: &str) -> String {
+    std::fs::read_to_string(Path::new(STAGES).join(file)).unwrap()
+}
+
+/// The lines of `text` that carry the comment `mark`; with `within`, those of that function only.
+fn marked(text: &str, within: Option<&str>, mark: &str) -> Vec<usize> {
+    let mut current = String::new();
+    let mut out = Vec::new();
+    for (at, line) in text.lines().enumerate() {
+        if let Some(rest) = ["def ", "func "].iter().find_map(|k| line.strip_prefix(k)) {
+            current = rest.split('(').next().unwrap().to_string();
+        }
+        let comment = line.rsplit_once("# ").or_else(|| line.rsplit_once("// "));
+        if within.is_none_or(|name| name == current) && comment.is_some_and(|c| c.1 == mark) {
+            out.push(at + 1);
+        }
+    }
+    assert!(!out.is_empty(), "no `{mark}` in {within:?}");
+    out
+}
+
+fn stage_session() -> &'static NavigationSession {
+    static SESSION: OnceLock<NavigationSession> = OnceLock::new();
+    SESSION.get_or_init(|| {
+        let repo = Arc::new(load_repo(Path::new(STAGES)).unwrap());
+        NavigationSession {
+            index: Arc::new(NavigationIndex::build(&repo)),
+            repo,
+        }
+    })
+}
+
+/// The verdict of `nav taint-reaches` from the line marked `seed` to the line marked `sink`.
+fn stage_verdict(file: &str, within: Option<&str>, sink: &str) -> Reachability {
+    let text = stage_text(file);
+    let at = |mark| SeedSpec::Loc {
+        file: file.to_string(),
+        line: marked(&text, within, mark)[0],
+    };
+    let found = taint_reaches(stage_session(), &[at("seed")], Some(&[at(sink)])).unwrap();
+    found.reasoning.unwrap().reachability.unwrap()
+}
+
+/// A seed on a continuation line has the statement scope of the assignment it feeds: the wrapped
+/// form reaches what its one-line twin reaches, and no earlier or exclusive read. The read after a
+/// Python store in the other arm is reached in both forms: today's scan for the statement of an
+/// `else` line, not this hop.
+#[test]
+fn test_value_feed_a_continuation_line_seed_has_the_scope_of_its_statement() {
+    use Reachability::{NotReached, Reached};
+    let mut wrong = Vec::new();
+    for (file, wrapped, one_line, earlier) in [
+        (
+            "seed_scope.py",
+            "wrapped_earlier",
+            "one_line_earlier",
+            NotReached,
+        ),
+        (
+            "seed_scope.py",
+            "wrapped_read_before",
+            "one_line_read_before",
+            NotReached,
+        ),
+        (
+            "seed_scope.py",
+            "wrapped_read_after",
+            "one_line_read_after",
+            Reached,
+        ),
+        ("seed_scope.py", "wrapped_loop", "one_line_loop", Reached),
+        (
+            "seed_scope.go",
+            "wrappedEarlier",
+            "oneLineEarlier",
+            NotReached,
+        ),
+        (
+            "seed_scope.go",
+            "wrappedReadBefore",
+            "oneLineReadBefore",
+            NotReached,
+        ),
+        (
+            "seed_scope.go",
+            "wrappedReadAfter",
+            "oneLineReadAfter",
+            NotReached,
+        ),
+        ("seed_scope.go", "wrappedLoop", "oneLineLoop", Reached),
+    ] {
+        for name in [wrapped, one_line] {
+            for (mark, want) in [("sink", earlier), ("later", Reached)] {
+                let got = stage_verdict(file, Some(name), mark);
+                if got != want {
+                    wrong.push(format!("{file} {name} {mark}: want {want:?} got {got:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Two reads in one sanitizer argument are two hops through one sanitizer.
+#[test]
+fn test_value_feed_two_reads_in_one_sanitizer_argument_stay_sanitized() {
+    let verdict = |name| stage_verdict("sanitizer.py", Some(name), "sink");
+    assert_eq!(
+        verdict("first_on_the_target_line"),
+        Reachability::Sanitized,
+        "one read on the target's line"
+    );
+    assert_eq!(
+        verdict("both_wrapped"),
+        Reachability::Sanitized,
+        "both reads on lines of their own"
+    );
+}
+
+/// Control: a route around the sanitizer is still a route.
+#[test]
+fn test_value_feed_control_a_route_around_the_sanitizer_is_reached() {
+    let got = stage_verdict("sanitizer.py", Some("second_route"), "sink");
+    assert_eq!(got, Reachability::Reached);
+}
+
+/// What the ordinary hops reach stays reached when a wrapped assignment feeds the same callees,
+/// and what only the wrapped assignment feeds is reached too.
+#[test]
+fn test_value_feed_ordinary_sinks_survive_a_wrapped_route_into_the_same_callee() {
+    let mut wrong = Vec::new();
+    for (file, marks) in [
+        ("join.py", &["ordinary"][..]),
+        ("second_call.py", &["ordinary", "added"]),
+        ("veto.py", &["ordinary"]),
+        ("cheaper.py", &["ordinary", "added"]),
+    ] {
+        for mark in marks {
+            let got = stage_verdict(file, None, mark);
+            if got != Reachability::Reached {
+                wrong.push(format!("{file} {mark}: {got:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The same through `--algorithm taint --taint-return-flow`: the finding stays.
+#[test]
+fn test_value_feed_return_flow_findings_survive_a_wrapped_route() {
+    for file in ["join.py", "second_call.py"] {
+        let text = stage_text(file);
+        let parsed = ParsedFile::parse(file, &text, Language::Python).unwrap();
+        let files = BTreeMap::from([(file.to_string(), parsed)]);
+        let ctx = CpgContext::build(&files, None);
+        let config = algorithms::taint::TaintConfig {
+            sources: vec![(file.to_string(), marked(&text, None, "seed")[0])],
+            taint_from_diff: false,
+            return_flow: true,
+            ..Default::default()
+        };
+        let result = algorithms::taint::slice(&ctx, &DiffInput { files: vec![] }, &config).unwrap();
+        let lines: BTreeSet<_> = result
+            .findings
+            .iter()
+            .filter(|finding| finding.category.as_deref() == Some("taint_sink"))
+            .map(|finding| finding.line)
+            .collect();
+        let want = marked(&text, None, "ordinary")[0] + 1;
+        assert!(
+            lines.contains(&want),
+            "{file}: no sink at {want}: {lines:?}"
+        );
+    }
+}
+
+/// An item two seeds reach is explained by the seed the ordinary hops connect it to, at the
+/// distance they give, whatever a wrapped assignment adds.
+#[test]
+fn test_value_feed_an_item_keeps_its_source_and_score() {
+    use prism::navigation::types::{Reason, SymbolRef};
+    use prism::reasoning::types::ReasoningReason;
+    let text = stage_text("sources.py");
+    // (function, the edges from `a` to `t`)
+    for (name, edges) in [("shorter_route", 6.0), ("equal_route", 2.0)] {
+        let seed = |line| SeedSpec::Loc {
+            file: "sources.py".to_string(),
+            line,
+        };
+        let seeds: Vec<_> = marked(&text, Some(name), "seed")
+            .into_iter()
+            .map(seed)
+            .collect();
+        let found = taint_reaches(stage_session(), &seeds, None).unwrap();
+        let explained: Vec<_> = found
+            .items
+            .iter()
+            .filter(|item| {
+                matches!(&item.symbol, Some(SymbolRef::Variable { path, access, .. })
+                    if path == "t" && access == "def")
+            })
+            .map(|item| match &item.why[..] {
+                [Reason::Reasoning(ReasoningReason::TaintedBy {
+                    source: SymbolRef::Variable { path, .. },
+                    ..
+                })] => (path.clone(), item.score),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            explained,
+            [("a".to_string(), 1.0 / (1.0 + edges))],
+            "{name}"
+        );
+    }
+}

@@ -119,3 +119,7 @@ fn same_owner(graph: &DiGraph<CpgNode, CpgEdge>, a: NodeIndex, b: NodeIndex) -> 
 #[cfg(test)]
 #[path = "value_feed_tests.rs"]
 mod value_feed_tests;
+
+#[cfg(test)]
+#[path = "value_feed_stage_tests.rs"]
+mod value_feed_stage_tests;
