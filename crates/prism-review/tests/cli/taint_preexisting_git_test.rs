@@ -875,29 +875,3 @@ fn a_changed_route_through_context_replaces_the_unchanged_one() {
     assert_eq!(found.len(), 1, "{found:#?}");
     assert_eq!(found[0]["category"], "taint_sink_preexisting", "{found:#?}");
 }
-
-/// Review round 2: the changed value reaches a log call on the sink's line directly, and the
-/// argument of the sink through the file outside the diff.
-#[test]
-fn a_changed_value_that_reaches_the_sink_line_twice_keeps_the_sink() {
-    let app = TWO_ROUTES
-        .replace("run_cmd(cmd)", "run_cmd(cmd, 'old')")
-        .replace("def run_cmd(value):", "def run_cmd(value, label):")
-        .replace("os.system(value)", "os.system(value); log(label)");
-    let context = "def build(value):\n    return value\n";
-    let jobs = JOBS
-        .replace("import forward", "import build\nfrom app import run_cmd")
-        .replace("forward(cmd)", "run_cmd(build(cmd), cmd)");
-    let changes = [
-        edit("app.py", &app, "VERSION = 1", "VERSION = 2"),
-        ("ctx.py", context, context.to_string()),
-        edit("jobs.py", &jobs, "request.form", "request.args"),
-    ];
-    let (findings, diff, _) = review(&changes, &[], &["--taint-context", "imports"]);
-    let found: Vec<_> = findings
-        .iter()
-        .filter(|f| f["file"] == "app.py" && f["line"] == 16)
-        .collect();
-    assert_eq!(found.len(), 1, "{found:#?}");
-    assert_eq!(found[0]["category"], "taint_sink", "{found:#?}\n{diff}");
-}

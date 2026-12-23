@@ -4,20 +4,22 @@
 //! finds flows that were there before. A finding is diff-dependent when
 //! - a diff line is one of its path sources or its sink line;
 //! - a diff line lies in a function holding the sink or a path source (an edited or deleted
-//!   guard), in the class around it outside the other methods (a decorator, a base class, a
-//!   field), or in the argument list the function stands in (the middleware of a route);
-//! - a diff line of any loaded file names such a function in value position (a registration).
+//!   guard), in the class around it outside the other methods, or in the statement the function
+//!   stands in outside the bodies of its other callables;
+//! - a changed statement of any loaded file, or a deleted line, mentions such a function, a
+//!   class around it or one of its callers by name (a registration).
 //!
 //! Otherwise it is pre-existing. The certificate is positive: a finding is demoted only when its
 //! path sources are known, every one is an automatic seed, and the function around each site is
 //! known. Anything else stays.
-use naming::Mentions;
 use prism::ast::ParsedFile;
+use prism::cpg::query::ConfidenceFilter;
+use prism::cpg::CodePropertyGraph;
 use prism::diff::{DeletionAnchors, DiffInput};
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
-mod naming;
+mod mentions;
 
 pub(super) const CATEGORY: &str = "taint_sink_preexisting";
 pub(super) const SEVERITY: &str = "suggestion";
@@ -38,10 +40,11 @@ pub(super) struct DiffTouch<'a> {
     added: BTreeSet<(&'a str, usize)>,
     /// Added lines and deletion anchors, per file.
     touched: BTreeMap<&'a str, BTreeSet<usize>>,
-    /// The argument lists the touched lines stand in, by node id.
-    lists: BTreeMap<&'a str, BTreeSet<usize>>,
-    mentions: Mentions,
+    /// Every word of the changed statements and of the deleted lines.
+    words: BTreeSet<String>,
     explicit: &'a [Site],
+    /// Where the callers of a function are read.
+    graph: Option<&'a CodePropertyGraph>,
 }
 
 impl<'a> DiffTouch<'a> {
@@ -66,22 +69,29 @@ impl<'a> DiffTouch<'a> {
                 touched.extend(at.next_definition.iter().filter_map(below));
             }
         }
-        let mut mentions = Mentions::default();
-        let mut lists: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
+        let mut words = BTreeSet::new();
         for (file, lines) in &touched {
             if let Some(parsed) = files.get(*file) {
-                let read = lines.iter().flat_map(|line| mentions.read(parsed, *line));
-                lists.insert(file, read.collect());
+                mentions::add_touched(parsed, lines, &mut words);
             }
+        }
+        for at in anchors.values() {
+            mentions::add_words(&at.deleted, &mut words);
         }
         Self {
             files,
             added,
             touched,
-            lists,
-            mentions,
+            words,
             explicit,
+            graph: None,
         }
+    }
+
+    /// Count a mention of a caller of a function as a mention of the function.
+    pub(super) fn with_callers(mut self, graph: &'a CodePropertyGraph) -> Self {
+        self.graph = Some(graph);
+        self
     }
 
     /// Whether the diff provably has no part in the flow from `sources` to `sink`.
@@ -148,44 +158,105 @@ impl<'a> DiffTouch<'a> {
             let (first, last) = extent(function);
             !has_error(function)
                 && touched.range(first..=last).next().is_none()
-                && !self.touches_surroundings(file, parsed, *function, touched)
-                && !self.mentions.name_one_of(parsed, *function)
-        })
+                && !touches_surroundings(parsed, *function, touched)
+                && !self.mentions_one_of(&mentions::names(parsed, *function))
+        }) && !self.mentions_a_caller(file, *line, &holding)
     }
 
-    /// Whether a touched line belongs to an argument list `function` stands in, or to a class
-    /// around it rather than to one of the methods of the class.
-    fn touches_surroundings(
-        &self,
-        file: &str,
-        parsed: &ParsedFile,
-        function: Node<'_>,
-        touched: &BTreeSet<usize>,
-    ) -> bool {
-        let callables = parsed.language.callable_boundary_node_types();
-        let mut inside_same_function = true;
-        let mut node = function;
-        while let Some(parent) = node.parent() {
-            node = parent;
-            inside_same_function &= !callables.contains(&node.kind());
-            let listed = |lists: &BTreeSet<usize>| lists.contains(&node.id());
-            if inside_same_function && self.lists.get(file).is_some_and(listed) {
-                return true;
-            }
-            if is_class(&node) {
-                let (first, last) = extent(&node);
-                let own = |line: &usize| {
-                    on_row(parsed, *line)
-                        .into_iter()
-                        .any(|leaf| owning_class(leaf, &callables) == Some(node.id()))
-                };
-                if touched.range(first..=last).any(own) {
-                    return true;
+    fn mentions_one_of(&self, names: &BTreeSet<String>) -> bool {
+        names.iter().any(|name| self.words.contains(name))
+    }
+
+    /// Whether a function that calls one of `holding`, directly or through others, is mentioned.
+    /// Calls of any confidence count.
+    fn mentions_a_caller(&self, file: &str, line: usize, holding: &[Node<'_>]) -> bool {
+        let Some(graph) = self.graph else {
+            return false;
+        };
+        let callables = self.files[file].language.callable_boundary_node_types();
+        let starts = holding
+            .iter()
+            .flat_map(|function| std::iter::successors(Some(*function), Node::parent))
+            .filter(|node| callables.contains(&node.kind()))
+            .map(|node| node.start_position().row + 1);
+        let called: BTreeSet<_> = std::iter::once(line)
+            .chain(starts)
+            .flat_map(|line| {
+                let named = graph.function_at(file, line);
+                [named, graph.function_at_including_anonymous(file, line)]
+            })
+            .flatten()
+            .map(|(node, _)| node)
+            .collect();
+        let callers: BTreeSet<_> = called
+            .into_iter()
+            .flat_map(|node| graph.callers_of_node(node, usize::MAX, ConfidenceFilter::All))
+            .filter_map(|(node, _)| graph.to_function_id(node))
+            .collect();
+        callers.iter().any(|caller| {
+            let mut names = BTreeSet::from([caller.name.clone()]);
+            if let Some(parsed) = self.files.get(&caller.file) {
+                for node in holding_functions(parsed, caller.start_line, &BTreeSet::new()) {
+                    names.extend(mentions::names(parsed, node));
                 }
             }
-        }
-        false
+            self.mentions_one_of(&names)
+        })
     }
+}
+
+/// Whether a touched line belongs to the statement `function` stands in and to no body of another
+/// callable there, or to a class around it rather than to one of the methods of the class.
+fn touches_surroundings(
+    parsed: &ParsedFile,
+    function: Node<'_>,
+    touched: &BTreeSet<usize>,
+) -> bool {
+    let callables = parsed.language.callable_boundary_node_types();
+    let is_body = |node: &Node<'_>| {
+        node.parent().is_some_and(|parent| {
+            let body = parent.child_by_field_name("body");
+            callables.contains(&parent.kind()) && body.is_some_and(|body| body.id() == node.id())
+        })
+    };
+    let ends = |node: &Node<'_>| {
+        node.parent().is_none_or(|parent| is_class(&parent))
+            || node.kind() == "statement_list"
+            || is_body(node)
+    };
+    let mut statement = function;
+    while let Some(parent) = statement.parent().filter(|parent| !ends(parent)) {
+        statement = parent;
+    }
+    let outside_bodies = |leaf: &Node<'_>| {
+        let mut node = *leaf;
+        while node.id() != statement.id() {
+            match node.parent() {
+                Some(parent) if !is_body(&node) => node = parent,
+                _ => return false,
+            }
+        }
+        true
+    };
+    let (first, last) = extent(&statement);
+    let mut lines = touched.range(first..=last);
+    if lines.any(|line| on_row(parsed, *line).iter().any(outside_bodies)) {
+        return true;
+    }
+    let mut node = function;
+    while let Some(parent) = node.parent() {
+        node = parent;
+        let own = |leaf| owning_class(leaf, &callables) == Some(node.id());
+        let (first, last) = extent(&node);
+        if is_class(&node)
+            && touched
+                .range(first..=last)
+                .any(|line| on_row(parsed, *line).into_iter().any(own))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn is_class(node: &Node<'_>) -> bool {

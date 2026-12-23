@@ -57,9 +57,11 @@ pub type DeletionAnchors = BTreeMap<String, FileAnchors>;
 pub struct FileAnchors {
     /// Lines that stand for text the diff only deleted.
     pub lines: BTreeSet<usize>,
-    /// The deleted text ended in a decorator or an attribute: the first definition that starts at
-    /// or after the line lost it.
+    /// The deleted text held a decorator or an attribute: the first definition that starts at or
+    /// after the line may have lost it.
     pub next_definition: BTreeSet<usize>,
+    /// Every deleted line, replaced ones included.
+    pub deleted: String,
 }
 
 /// A hunk from a unified diff.
@@ -140,27 +142,24 @@ enum HunkEvent<'a> {
 
 /// Walk the hunk lines of a unified diff: the one reader of its line numbers.
 ///
-/// The counts of the hunk header tell a deleted `-- x` or an added `++ x` from the header of the
-/// next file. Git's `\ No newline at end of file` marker is a line of neither version.
+/// While the counts of the hunk header owe rows, a line is a row, a deleted `-- x` and an added
+/// `++ x` included. Git's `\ No newline at end of file` marker is a line of neither version.
 fn walk_hunks<'a>(diff_text: &'a str, mut visit: impl FnMut(HunkEvent<'a>)) {
-    let mut lines = diff_text.lines().peekable();
+    let lines: Vec<&str> = diff_text.lines().collect();
     // The current hunk, its lines still to come, and the new-file line that comes next.
     let mut hunk: Option<Hunk> = None;
     let (mut old_left, mut new_left, mut next) = (0usize, 0usize, 0usize);
-    while let Some(line) = lines.next() {
+    for (at, &line) in lines.iter().enumerate() {
+        if ends_early(&lines[at..], (old_left, new_left)) {
+            visit(HunkEvent::Unchanged { next });
+            (hunk, old_left, new_left) = (None, 0, 0);
+            continue;
+        }
         let counted = old_left > 0 || new_left > 0;
-        // Counts can be wrong in a diff written by hand: a hunk header that follows shows that
-        // the line heads a file all the same.
-        let heads_file = line.strip_prefix("+++ ").filter(|_| {
-            !counted
-                || lines
-                    .peek()
-                    .is_some_and(|following| following.starts_with("@@ "))
-        });
-        if let Some(path) = heads_file {
+        if let Some(path) = line.strip_prefix("+++ ").filter(|_| !counted) {
             visit(HunkEvent::Unchanged { next });
             visit(HunkEvent::File(path.strip_prefix("b/").unwrap_or(path)));
-            (hunk, old_left, new_left) = (None, 0, 0);
+            hunk = None;
             continue;
         }
         if line.starts_with("@@ ") {
@@ -201,15 +200,24 @@ fn walk_hunks<'a>(diff_text: &'a str, mut visit: impl FnMut(HunkEvent<'a>)) {
     visit(HunkEvent::Unchanged { next });
 }
 
+/// Whether the header of the next file starts at `lines[0]` although rows are owed: the counts of a
+/// diff written by hand can be wrong. The three lines `--- x`, `+++ y`, `@@ ..` are two rows and a
+/// hunk header when exactly those two rows are owed.
+fn ends_early(lines: &[&str], owed: (usize, usize)) -> bool {
+    let starts = |at: usize, mark: &str| lines.get(at).is_some_and(|line| line.starts_with(mark));
+    let header = starts(0, "--- ") && starts(1, "+++ ") && starts(2, "@@ ");
+    owed != (0, 0) && (starts(0, "diff --git ") || header && owed != (1, 1))
+}
+
 /// Where a unified diff deleted text, as lines of the new file.
 ///
 /// Each maximal run of `-` lines without a `+` line gives the line before the deleted text, and
 /// the line after it when the last deleted line is not blank: a guard deleted directly above a
 /// function belongs to that function, a whole function deleted with its trailing blank line does
-/// not. A run whose deleted text ends in a decorator or an attribute, blank and comment lines
-/// after it aside, also names the definition that follows, whether or not the run adds lines. A
-/// [`DiffInput`] holds added lines only, so callers that need deletions read them from the diff
-/// text; a JSON diff spec has none.
+/// not. A run that deletes a line starting with `@` or `#[` also names the definition that follows,
+/// whether or not the run adds lines and whoever the decorator belonged to. The deleted text is
+/// kept too. A [`DiffInput`] holds added lines only, so callers that need deletions read them from
+/// the diff text; a JSON diff spec has none.
 pub fn deletion_anchors(diff_text: &str) -> DeletionAnchors {
     let mut anchors = DeletionAnchors::new();
     let mut file = "";
@@ -217,7 +225,7 @@ pub fn deletion_anchors(diff_text: &str) -> DeletionAnchors {
     walk_hunks(diff_text, |event| match event {
         HunkEvent::File(path) => file = path,
         HunkEvent::Added { .. } => run.added = true,
-        HunkEvent::Deleted(text) => run.delete(text),
+        HunkEvent::Deleted(text) => run.deleted.push(text),
         HunkEvent::Unchanged { next } => std::mem::take(&mut run).finish(file, next, &mut anchors),
     });
     anchors
@@ -225,46 +233,24 @@ pub fn deletion_anchors(diff_text: &str) -> DeletionAnchors {
 
 /// A maximal run of changed lines.
 #[derive(Default)]
-struct DeletionRun {
-    /// `Some(blank)` once a line was deleted: whether the last deleted line is blank.
-    deleted_last_blank: Option<bool>,
+struct DeletionRun<'a> {
+    deleted: Vec<&'a str>,
     added: bool,
-    /// Whether the deleted text so far ends in a decorator, and its brackets still open.
-    decorator: bool,
-    open: i32,
 }
 
-impl DeletionRun {
-    fn delete(&mut self, line: &str) {
-        let text = line.trim();
-        self.deleted_last_blank = Some(text.is_empty());
-        let comment = ["//", "/*", "*"].iter().any(|mark| text.starts_with(mark))
-            || (text.starts_with('#') && !text.starts_with("#["));
-        if self.open <= 0 {
-            if text.is_empty() || comment {
-                return;
-            }
-            self.open = 0;
-            self.decorator = ["@", "#[", "[["].iter().any(|mark| text.starts_with(mark));
-        }
-        if self.decorator {
-            // Brackets in a string count too: an unbalanced one only keeps the run open.
-            self.open += text.matches(['(', '[', '{']).count() as i32;
-            self.open -= text.matches([')', ']', '}']).count() as i32;
-        }
-    }
-
+impl DeletionRun<'_> {
     /// `next` is the new-file line that follows the run.
     fn finish(self, file: &str, next: usize, anchors: &mut DeletionAnchors) {
-        let Some(last_blank) = self.deleted_last_blank else {
+        let Some(last) = self.deleted.last() else {
             return;
         };
-        if self.added && !self.decorator {
-            return;
-        }
         let at = anchors.entry(file.to_string()).or_default();
-        if self.decorator {
-            at.next_definition.insert(next);
+        for line in &self.deleted {
+            at.deleted.push_str(line);
+            at.deleted.push('\n');
+            if line.trim_start().starts_with('@') || line.trim_start().starts_with("#[") {
+                at.next_definition.insert(next);
+            }
         }
         if self.added {
             return;
@@ -272,7 +258,7 @@ impl DeletionRun {
         if next > 1 {
             at.lines.insert(next - 1);
         }
-        if !last_blank {
+        if !last.trim().is_empty() {
             at.lines.insert(next);
         }
     }
@@ -367,6 +353,7 @@ mod tests {
     fn anchors(diff: &str) -> Vec<(String, Vec<usize>)> {
         deletion_anchors(diff)
             .into_iter()
+            .filter(|(_, at)| !at.lines.is_empty())
             .map(|(file, at)| (file, at.lines.into_iter().collect()))
             .collect()
     }

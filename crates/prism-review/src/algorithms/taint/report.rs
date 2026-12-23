@@ -5,16 +5,6 @@ use prism::finding_confidence::{EvidenceHop, EvidencePath};
 use prism::slice::{EdgeStyle, GraphEdge, GraphNode, GraphShape, NodeKind, SliceGraph};
 use std::collections::BTreeMap;
 
-/// The sentence of a sink finding. A source in another file is named with its file.
-pub(super) fn sink_description(source: Option<(&str, usize)>, sink: (&str, usize)) -> String {
-    let from = match source {
-        Some((file, line)) if file == sink.0 => format!("line {line}"),
-        Some((file, line)) => format!("{file}:{line}"),
-        None => "diff lines".to_string(),
-    };
-    format!("tainted value from {from} reaches sink at line {}", sink.1)
-}
-
 /// Build a Chain-shaped `SliceGraph` representing one source-to-sink taint path.
 ///
 /// `intermediate` contains any intermediate step nodes (file, line, line-text)
@@ -102,7 +92,7 @@ pub(super) fn source_line_text(source: &str, line: usize) -> String {
         .to_string()
 }
 
-pub(super) fn evidence_rank(evidence: &EvidencePath) -> u8 {
+fn evidence_rank(evidence: &EvidencePath) -> u8 {
     if evidence.crossed_unlabeled || evidence.hops.is_empty() {
         0
     } else if evidence.hops.iter().all(EvidenceHop::is_exact) {
