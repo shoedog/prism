@@ -429,15 +429,12 @@ impl<'a> Context<'a> {
         let exports = if module.trim().starts_with('.') {
             &self.cg.js_ts_resolved_exports
         } else {
-            let (_, project) = self
+            // `resolve_js_ts_member_module` answered, so the row is a merged `Project` one.
+            let (_, exports) = self
                 .cg
-                .js_ts_path_modules
-                .get(&(file.into(), module.into()))
+                .js_ts_import_module(module, file)
                 .ok_or("stale_terminal")?;
-            self.cg
-                .js_ts_path_exports
-                .get(project)
-                .ok_or("stale_terminal")?
+            exports
         };
         let export = exports
             .get(&module_file)

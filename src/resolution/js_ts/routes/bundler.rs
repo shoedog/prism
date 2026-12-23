@@ -14,10 +14,14 @@
 //! limit, counted and not refused. The rest of the file (loader tests, chunk names, plugin
 //! options) declares no alias. Not read (known limits; the class is open): aliases a plugin or
 //! an imported file adds; mappings that match a relative specifier; `resolve.modules` and
-//! babel's `root`; `Object.assign` onto a table, webpack-chain `.set`/`.merge`,
-//! `.push`/`.unshift` onto an array table, `addWebpackAlias` and `mix.alias`; a config that is
+//! babel's `root`; `Object.assign` onto a table, webpack-chain `.set`/`.merge`, `.push`/`.unshift`
+//! onto an array table, `addWebpackAlias` and `mix.alias` (certificate A refuses a file that
+//! hands a table on in such a way, `values::Tables::hidden`); a config that is
 //! not above the importer; and files of other names (`webpack.common.js`, `webpack.mix.js`,
 //! `vue.config.*`, `quasar.config.*`, `.umirc.*`, `gatsby-node.js`, `.storybook/main.*`).
+pub(super) mod alias;
+mod values;
+
 use super::manifest::{join, RouteInventory};
 use crate::languages::Language;
 use std::cell::RefCell;
@@ -75,6 +79,13 @@ pub(super) fn config_name(name: &str) -> bool {
         })
 }
 
+/// Whether the string key `name` is a regular expression for babel's module-resolver (it
+/// starts with `^` or ends in `$`) and matches `spec`, or cannot be read.
+fn regex_name(name: &str, spec: &str) -> bool {
+    (name.starts_with('^') || name.ends_with('$'))
+        && regex::Regex::new(name).map_or(true, |p| p.is_match(spec))
+}
+
 /// The alias entries one configuration spells.
 #[derive(Debug, Default)]
 pub(super) struct Table {
@@ -85,6 +96,8 @@ pub(super) struct Table {
     /// Some entry's name is not spelled in the text.
     computed: bool,
     unread: bool,
+    /// The tables as certificate A reads them (`bundler/values.rs`).
+    tables: values::Tables,
 }
 
 impl Table {
@@ -110,6 +123,9 @@ impl Table {
 
     fn claims(&self, spec: &str) -> bool {
         self.names.iter().any(|n| {
+            if n.starts_with('^') && regex_name(n, spec) {
+                return true;
+            }
             if let Some(exact) = n.strip_suffix('$') {
                 return spec == exact;
             }
@@ -124,7 +140,7 @@ impl Table {
                     !n.is_empty()
                         && spec
                             .strip_prefix(n.as_str())
-                            .is_some_and(|r| r.is_empty() || r.starts_with('/'))
+                            .is_some_and(|r| r.is_empty() || r.starts_with('/') || n.ends_with('/'))
                 }
             }
         }) || self
@@ -143,6 +159,13 @@ impl Table {
                                 self.key(k, key);
                             }
                         }
+                        // babel's list of tables.
+                        serde_json::Value::Array(tables) if ALIAS_KEYS.contains(&k.as_str()) => {
+                            let tables = tables.iter().filter_map(|t| t.as_object());
+                            tables
+                                .flat_map(|t| t.keys())
+                                .for_each(|key| self.key(k, key));
+                        }
                         _ => self.json(v),
                     }
                 }
@@ -159,6 +182,8 @@ struct Script<'s> {
     root: Node<'s>,
     /// Variables and functions already read for a table that is not a literal.
     followed: BTreeSet<&'s str>,
+    /// Every table as `(key, value, how the text holds it)`.
+    found: Vec<(String, Node<'s>, values::Held)>,
 }
 
 impl<'s> Script<'s> {
@@ -228,6 +253,7 @@ impl<'s> Script<'s> {
                 }
             }
             "undefined" | "null" | "true" | "false" | "string" | "number" => {}
+            "shorthand_property_identifier" => self.loose_name(value),
             "object" => {
                 for entry in value.named_children(&mut cursor) {
                     match entry.kind() {
@@ -236,8 +262,9 @@ impl<'s> Script<'s> {
                             let entries = key.and_then(|k| self.name(k)) == Some("entries");
                             match entry.child_by_field_name("value") {
                                 Some(v) if entries => self.region(kind, v),
-                                _ => self.add_key(kind, key),
+                                _ => {}
                             }
+                            self.add_key(kind, key);
                         }
                         "method_definition" => {
                             self.add_key(kind, entry.child_by_field_name("name"))
@@ -301,6 +328,10 @@ impl<'s> Script<'s> {
     /// The alias table an assignment target goes through: `(table key, entry key)`.
     fn target<'t>(&self, left: Node<'t>) -> Option<(&'s str, Option<Node<'t>>)> {
         let key = match left.kind() {
+            "identifier" => {
+                let name = self.text(left);
+                return ALIAS_KEYS.contains(&name).then_some((name, None));
+            }
             "member_expression" => left.child_by_field_name("property")?,
             "subscript_expression" => left.child_by_field_name("index")?,
             _ => return None,
@@ -321,7 +352,7 @@ impl<'s> Script<'s> {
         holder.map(|k| (k, Some(key)))
     }
 
-    fn visit(&mut self, root: Node<'_>) {
+    fn visit(&mut self, root: Node<'s>) {
         let mut pending = vec![root];
         while let Some(n) = pending.pop() {
             match n.kind() {
@@ -329,14 +360,23 @@ impl<'s> Script<'s> {
                     let key = n.child_by_field_name("key").and_then(|k| self.name(k));
                     if let (Some(k), Some(v)) = (key, n.child_by_field_name("value")) {
                         if ALIAS_KEYS.contains(&k) {
+                            self.found.push((k.to_owned(), v, values::Held::Value));
                             self.region(k, v);
                         }
+                    }
+                }
+                "shorthand_property_identifier" => {
+                    let k = self.text(n);
+                    if ALIAS_KEYS.contains(&k) {
+                        self.found.push((k.to_owned(), n, values::Held::Value));
+                        self.region(k, n);
                     }
                 }
                 "variable_declarator" => {
                     let name = n.child_by_field_name("name").and_then(|k| self.name(k));
                     if let (Some(k), Some(v)) = (name, n.child_by_field_name("value")) {
                         if ALIAS_KEYS.contains(&k) {
+                            self.found.push((k.to_owned(), v, values::Held::Value));
                             self.region(k, v);
                         }
                     }
@@ -347,6 +387,8 @@ impl<'s> Script<'s> {
                     if let (Some("alias"), Some(first)) =
                         (callee, args.and_then(|a| a.named_child(0)))
                     {
+                        self.found
+                            .push(("alias".to_owned(), first, values::Held::Called));
                         self.region("alias", first);
                     }
                 }
@@ -355,7 +397,11 @@ impl<'s> Script<'s> {
                     let right = n.child_by_field_name("right");
                     if let (Some(left), Some(right)) = (left, right) {
                         match self.target(left) {
-                            Some((kind, None)) => self.region(kind, right),
+                            Some((kind, None)) => {
+                                self.found
+                                    .push((kind.to_owned(), right, values::Held::Assigned));
+                                self.region(kind, right);
+                            }
                             // `alias[name] = ..`: a variable index spells no name.
                             Some((_, Some(key))) if key.kind() == "identifier" => {
                                 self.table.computed = true;
@@ -370,6 +416,12 @@ impl<'s> Script<'s> {
             let mut cursor = n.walk();
             pending.extend(n.named_children(&mut cursor));
         }
+    }
+
+    /// `{ alias }`: the variable's own declaration is read where it stands; without one (an
+    /// import, a parameter) the table is not in the text.
+    fn loose_name(&mut self, name: Node<'_>) {
+        self.table.computed |= self.declared(self.text(name)).is_empty();
     }
 
     /// A table, or an entry of one, that is not a literal: every string, key and regular
@@ -454,6 +506,7 @@ fn read(path: &str, bytes: Option<&[u8]>) -> Table {
             };
             let mut table = Table::default();
             table.json(&v);
+            table.tables = values::json(super::super::paths_syntax::dir(path), &v);
             return table;
         }
     };
@@ -467,8 +520,11 @@ fn read(path: &str, bytes: Option<&[u8]>) -> Table {
                 table: Table::default(),
                 root: file.tree.root_node(),
                 followed: BTreeSet::new(),
+                found: Vec::new(),
             };
             script.visit(file.tree.root_node());
+            let root = file.tree.root_node();
+            script.table.tables = values::script(path, source, root, &script.found);
             script.table
         }
         _ => Table::unread(),
@@ -486,10 +542,20 @@ pub(super) enum Verdict {
     },
 }
 
+/// The directory of `importer` and each one above it.
+fn above(importer: &str) -> impl Iterator<Item = &str> {
+    let dir = super::super::paths_syntax::dir;
+    std::iter::successors(Some(dir(importer)), move |d| {
+        (!d.is_empty()).then(|| dir(d))
+    })
+}
+
 pub(super) struct Bundlers<'a> {
     inv: &'a RouteInventory,
     by_dir: BTreeMap<&'a str, Vec<&'a str>>,
     memo: RefCell<BTreeMap<String, Rc<Table>>>,
+    /// The directories whose tables map `(specifier, answer)` to another file.
+    others: RefCell<BTreeMap<(String, String), Vec<String>>>,
 }
 
 impl<'a> Bundlers<'a> {
@@ -505,6 +571,7 @@ impl<'a> Bundlers<'a> {
             inv,
             by_dir,
             memo: RefCell::default(),
+            others: RefCell::default(),
         }
     }
 
@@ -517,39 +584,44 @@ impl<'a> Bundlers<'a> {
         t
     }
 
+    /// The tables of the configurations in directory `d`, its `package.json` included.
+    fn tables_in(&self, d: &str) -> Vec<Rc<Table>> {
+        let mut tables: Vec<Rc<Table>> = Vec::new();
+        for path in self.by_dir.get(d).into_iter().flatten() {
+            tables.push(self.table(path, || {
+                read(path, self.inv.bundler.get(*path).and_then(Option::as_deref))
+            }));
+        }
+        if let Some(pkg) = self.inv.pkg(d) {
+            tables.push(self.table(&join(d, "package.json"), || {
+                let mut t = Table::default();
+                let keys = ["alias", "_moduleAliases", "jest", "babel"];
+                let map: serde_json::Map<_, _> = keys
+                    .iter()
+                    .filter_map(|k| Some(((*k).to_owned(), pkg.get(*k)?.clone())))
+                    .collect();
+                let map = serde_json::Value::Object(map);
+                t.json(&map);
+                t.tables = values::json(d, &map);
+                t
+            }));
+        }
+        tables
+    }
+
+    /// The tables of the configurations in the importer's directory and above it.
+    fn tables_above(&self, importer: &str) -> Vec<Rc<Table>> {
+        above(importer).flat_map(|d| self.tables_in(d)).collect()
+    }
+
     pub(super) fn verdict(&self, importer: &str, spec: &str) -> Verdict {
         let (mut unread, mut computed) = (false, false);
-        let mut d = super::super::paths_syntax::dir(importer);
-        loop {
-            let mut tables: Vec<Rc<Table>> = Vec::new();
-            for path in self.by_dir.get(d).into_iter().flatten() {
-                tables.push(self.table(path, || {
-                    read(path, self.inv.bundler.get(*path).and_then(Option::as_deref))
-                }));
+        for t in self.tables_above(importer) {
+            if t.claims(spec) {
+                return Verdict::Alias;
             }
-            if let Some(pkg) = self.inv.pkg(d) {
-                tables.push(self.table(&join(d, "package.json"), || {
-                    let mut t = Table::default();
-                    let keys = ["alias", "_moduleAliases", "jest", "babel"];
-                    let map: serde_json::Map<_, _> = keys
-                        .iter()
-                        .filter_map(|k| Some(((*k).to_owned(), pkg.get(*k)?.clone())))
-                        .collect();
-                    t.json(&serde_json::Value::Object(map));
-                    t
-                }));
-            }
-            for t in tables {
-                if t.claims(spec) {
-                    return Verdict::Alias;
-                }
-                unread |= t.unread;
-                computed |= t.computed;
-            }
-            if d.is_empty() {
-                break;
-            }
-            d = super::super::paths_syntax::dir(d);
+            unread |= t.unread;
+            computed |= t.computed;
         }
         if unread {
             Verdict::Unread

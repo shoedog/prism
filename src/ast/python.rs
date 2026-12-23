@@ -6,3 +6,4 @@ pub(crate) mod header_defs;
 pub(crate) mod hidden_readers;
 mod imports;
 mod read_roles;
+mod scopes;
