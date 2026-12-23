@@ -12,7 +12,7 @@ use prism::diff::{DiffBlock, ModifyType};
 use prism::finding_confidence::EvidencePath;
 use prism::framework_entries::request_reads::review::row_of;
 use prism::slice::SliceFinding;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
 /// The fact of each spelling among `identifiers` (the identifier nodes of one line) whose span is
@@ -82,18 +82,20 @@ pub(super) fn finding(
     (finding, EvidencePath::unlabeled_for("provenance"))
 }
 
-/// The block of a fact: the use line, the formal line and the registration line.
+/// The block of a fact: the use line, the formal line and the registration line. A proof line
+/// that the diff changes (the use line among them) keeps its changed mark.
 pub(super) fn block(
     parsed: &ParsedFile,
     block_id: usize,
     file: &str,
     line: usize,
+    changed: &BTreeSet<usize>,
     read: &RequestRead,
 ) -> DiffBlock {
     let mut block = DiffBlock::new(block_id, file.to_string(), ModifyType::Modified);
     block.add_line(file, line, true);
     for proof in proof_lines(parsed, read) {
-        block.add_line(file, proof, false);
+        block.add_line(file, proof, changed.contains(&proof));
     }
     block
 }

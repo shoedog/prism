@@ -839,20 +839,20 @@ fn a_configuration_naming_another_algorithm_keeps_the_earlier_dispatch() {
     assert_eq!(result.algorithm, config.algorithm);
 }
 
-/// The text of the block of `app.py` that holds the registration line, in the text and the review
-/// format: the block of a fact.
+/// The block of a fact, in the text and the review format: the one that holds both the
+/// registration line and the read.
 fn fact_blocks(source: &str, changed: &[usize]) -> [String; 2] {
     let dir = repo(&[("app.py", source)]);
     let diff: &[(&str, &[usize])] = &[("app.py", changed)];
     let text = go(dir.path(), diff, "text", &[], &[]);
     let text = String::from_utf8(text.stdout).unwrap();
     let in_text = (text.split("# Block "))
-        .find(|block| block.contains("@r.get"))
+        .find(|block| block.contains("@r.get") && block.contains("return"))
         .unwrap_or_else(|| panic!("{text}"));
     let review = doc(&go(dir.path(), diff, "review", &[], &[]));
     let in_review = (review["slices"].as_array().unwrap().iter())
         .map(|slice| slice["slice_text"].as_str().unwrap().to_owned())
-        .find(|slice| slice.contains("@r.get"))
+        .find(|slice| slice.contains("@r.get") && slice.contains("return"))
         .unwrap_or_else(|| panic!("{review}"));
     [in_text.to_owned(), in_review]
 }
@@ -898,4 +898,25 @@ fn a_changed_line_keeps_its_mark_in_the_block_of_a_fact() {
             assert_eq!(found, lines, "{changed:?}");
         }
     }
+}
+
+/// Review round 2: code that rewrites the handler, the route or a signature while it is evaluated
+/// or called is runtime mutation, out of model as for `Exact`. A site's own option value: the
+/// subscript rewrites the signature, and FastAPI serves no `q`; the claim stays.
+#[test]
+fn known_limit_an_option_value_that_rewrites_the_handler_keeps_the_claim() {
+    let source = "import inspect\nfrom fastapi import FastAPI\napp = FastAPI()\nclass ResponseShape:\n    def __class_getitem__(cls, endpoint):\n        endpoint.__signature__ = inspect.Signature()\n        return None\nasync def fixed(q: str = \"fixed\"):\n    return q\napp.add_api_route(\"/fixed\", fixed, response_model=ResponseShape[fixed])\n";
+    let dir = repo(&[("app.py", source)]);
+    let out = go(dir.path(), &[("app.py", &[9])], "json", &[], &[]);
+    assert_eq!(fastapi_claims(&out), [(9, h("q", "request", "fixed"))]);
+}
+
+/// The same limit for an id function given where the router is included: it replaces the
+/// endpoint the include installs.
+#[test]
+fn known_limit_an_include_id_function_that_rewrites_the_endpoint_keeps_the_claim() {
+    let source = "from fastapi import APIRouter, FastAPI\ndef wrap(route):\n    orig = route.endpoint\n    def w():\n        return orig(q='server')\n    route.endpoint = w\n    return 'x'\nr = APIRouter()\n@r.get('/a')\ndef f(q: str):\n    use(q)\napp = FastAPI()\napp.include_router(r, generate_unique_id_function=wrap)\n";
+    let dir = repo(&[("app.py", source)]);
+    let out = go(dir.path(), &[("app.py", &[11])], "json", &[], &[]);
+    assert_eq!(fastapi_claims(&out), [(11, h("q", "request", "f"))]);
 }

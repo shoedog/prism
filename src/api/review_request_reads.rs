@@ -2,8 +2,8 @@
 //! builtin-scalar path and query parameters of module-level FastAPI handlers that a review's
 //! changed lines hold, certified by the request-reads reader over the repository on disk.
 //!
-//! One review computes them at most once (a cell on [`ReviewInputs`](super::ReviewInputs)) and
-//! only when a consumer asks. Stage one reads the diff's own parsed Python files and decides which
+//! One review keeps one set of them (a cell on [`ReviewInputs`](super::ReviewInputs)), computed
+//! only when a consumer asks (concurrent first callers may each compute). Stage one reads the diff's own parsed Python files and decides which
 //! changed lines hold a candidate read, assuming the two answers that need the whole repository.
 //! Stage two, only when a candidate survives, loads every `.py` file under the review root,
 //! binds each candidate file to the bytes the review parsed and certifies the listing.
@@ -129,9 +129,22 @@ impl RequestReadFacts {
 }
 
 /// The request-read facts of `inputs`' review, computed on first use and kept.
+///
+/// No caller waits for another's computation, which would deadlock a build-pool worker against a
+/// caller off the pool: concurrent first callers each compute, and the first value set is the
+/// review's.
 pub fn request_read_facts(inputs: &ReviewInputs) -> &RequestReadFacts {
+    if opted_out(std::env::var(OPT_OUT).ok().as_deref()) {
+        let none = RequestReadFacts::none();
+        trace(none);
+        return none;
+    }
+    if let Some(found) = inputs.request_reads.get() {
+        return found;
+    }
     // On the large-stack pool like the other facade entries: the census and the listing recurse.
-    (inputs.request_reads).get_or_init(|| crate::build_pool::install(|| compute(inputs)))
+    let computed = crate::build_pool::install(|| compute(inputs));
+    inputs.request_reads.get_or_init(|| computed)
 }
 
 /// Only the exact spelling `off` opts out.
@@ -156,26 +169,28 @@ fn compute(inputs: &ReviewInputs) -> RequestReadFacts {
     report.facts = reads.values().map(|file| file.reads.len()).sum();
     report.ms = started.elapsed().as_millis();
     let found = RequestReadFacts { reads, report };
-    if std::env::var(TRACE).is_ok_and(|value| value == "1") {
-        stderr_line(format_args!("{}", found.trace_line()));
-        for (path, file) in &found.reads {
-            for read in &file.reads {
-                stderr_line(format_args!(
-                    "request-reads-fact\t{path}\t{}\t{}\t{}",
-                    read.root.0, read.root.1, read.channel
-                ));
-            }
+    trace(&found);
+    found
+}
+
+/// The `PRISM_REQUEST_READS_TRACE=1` lines of `found`.
+fn trace(found: &RequestReadFacts) {
+    if !std::env::var(TRACE).is_ok_and(|value| value == "1") {
+        return;
+    }
+    stderr_line(format_args!("{}", found.trace_line()));
+    for (path, file) in &found.reads {
+        for read in &file.reads {
+            stderr_line(format_args!(
+                "request-reads-fact\t{path}\t{}\t{}\t{}",
+                read.root.0, read.root.1, read.channel
+            ));
         }
     }
-    found
 }
 
 fn run(inputs: &ReviewInputs, report: &mut Report) -> BTreeMap<String, FileReads> {
     let none = BTreeMap::new();
-    if opted_out(std::env::var(OPT_OUT).ok().as_deref()) {
-        report.outcome = "off";
-        return none;
-    }
     // Stage one: file-local, no I/O.
     let mut candidates: BTreeMap<String, BTreeSet<(usize, usize)>> = BTreeMap::new();
     let mut diff: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();

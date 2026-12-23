@@ -572,6 +572,7 @@ pub(crate) fn slice_with_reads(
                         block_id,
                         &diff_info.file_path,
                         line,
+                        &diff_info.diff_lines,
                         read,
                     ));
                     block_id += 1;
