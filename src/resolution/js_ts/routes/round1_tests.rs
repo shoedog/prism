@@ -875,9 +875,6 @@ fn every_input_of_the_table_joins_the_topology() {
     let files = [M, ("src/x.ts", TS), APP];
     let mut same = Vec::new();
     for (path, body) in [
-        ("src/x.mts", TS),
-        ("src/x.json", "{}"),
-        ("src/x", TS),
         ("vite.config.mts", "export default {};"),
         ("yarn.lock", "# yarn lockfile v1\n"),
         (".npmrc", "a=b\n"),
@@ -900,7 +897,8 @@ fn every_input_of_the_table_joins_the_topology() {
         same.push("vite.config.mts bytes");
     }
     assert!(same.is_empty(), "topology did not change for {same:?}");
-    // Control: a file that is no input leaves the topology, and so the cache, alone.
+    // Control: other names leave the topology alone; the names a route asks about are compared
+    // when a cached graph is read (`js_module_routes_current`).
     let before = topology(&d);
     for path in [
         "README.md",

@@ -229,12 +229,22 @@ impl JsPathsSnapshot {
             .and_modify(|prior| *prior = None)
             .or_insert(bytes);
     }
+    /// The name and kind of every entry the walk saw, as one digest; `None` without a JS-family
+    /// source. Not a topology entry: a new file with a name no route asks about must not end a
+    /// cache hit (`CallGraph::js_module_routes_current`).
+    pub(crate) fn entry_names(&self) -> Option<String> {
+        self.module_inventory.js_present.then(|| {
+            let mut hash = Sha256::new();
+            for (path, kind) in &self.entries {
+                hash.update(path);
+                hash.update([0, *kind]);
+            }
+            format!("{:x}", hash.finalize())
+        })
+    }
     pub(crate) fn topology(&self) -> BTreeMap<String, String> {
-        let mut out: BTreeMap<String, String> = self
-            .module_inventory
-            .topology(&self.entries)
-            .into_iter()
-            .collect();
+        let mut out: BTreeMap<String, String> =
+            self.module_inventory.topology().into_iter().collect();
         if self.configs.is_empty() {
             return out;
         }

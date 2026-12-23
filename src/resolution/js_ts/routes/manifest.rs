@@ -344,10 +344,10 @@ impl RouteInventory {
     }
 
     /// Topology entry, only for a repository with JS-family sources, so other repositories
-    /// keep their topology: every input the table reads besides the indexed file set, that is
-    /// the captured configuration files, the listing's completeness, and the files prism does
-    /// not index that can compete with an indexed one (`entries`: the walk's entries).
-    pub(crate) fn topology(&self, entries: &BTreeMap<String, u8>) -> Option<(String, String)> {
+    /// keep their topology: the captured configuration files and the listing's completeness.
+    /// The names of other files are compared when a cached graph is read
+    /// (`CallGraph::js_module_routes_current`).
+    pub(crate) fn topology(&self) -> Option<(String, String)> {
         if !self.js_present {
             return None;
         }
@@ -362,12 +362,8 @@ impl RouteInventory {
                 })
                 .collect()
         };
-        let competitors: Vec<(&String, &u8)> = entries
-            .iter()
-            .filter(|(p, kind)| **kind != 1 && super::rule_f::competes(entries, p))
-            .collect();
         let bytes = bincode::serialize(&(
-            "js-module-routes-v2",
+            "js-module-routes-v3",
             [
                 &self.packages,
                 &self.pnpm,
@@ -377,7 +373,6 @@ impl RouteInventory {
                 &self.bundler,
             ]
             .map(digest),
-            competitors,
             &self.unread_dirs,
             self.complete,
         ))

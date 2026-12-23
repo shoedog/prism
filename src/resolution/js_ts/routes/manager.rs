@@ -9,6 +9,7 @@
 //! - Settings of the user's home directory or environment are not in the repository and not
 //!   modelled.
 use super::manifest::{join, RouteInventory};
+use super::UnknownReason;
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
@@ -233,8 +234,13 @@ pub(super) fn install(inv: &RouteInventory, dir: &str) -> Install {
 
 /// Whether the workspace root replaces package `name` through `overrides`, `resolutions`,
 /// `pnpm.overrides` or the `overrides:` block of `pnpm-workspace.yaml`; the replacing values
-/// (an unread value is the empty string's opposite, `"\0"`).
-pub(super) fn overrides(inv: &RouteInventory, dir: &str, name: &str) -> Vec<String> {
+/// (a value that is no string is `"\0"`, no version of anything). An `overrides:` this
+/// module does not read is an error whatever it names.
+pub(super) fn overrides(
+    inv: &RouteInventory,
+    dir: &str,
+    name: &str,
+) -> Result<Vec<String>, UnknownReason> {
     // `a>b`, `a/b` and `**/b` select `b`; `b@^1` selects some versions of `b`.
     let selects = |key: &str| {
         let key = key.rsplit('>').next().unwrap_or(key).trim();
@@ -263,21 +269,42 @@ pub(super) fn overrides(inv: &RouteInventory, dir: &str, name: &str) -> Vec<Stri
         }
     }
     if let Some(Some(b)) = inv.pnpm.get(dir) {
-        let text = String::from_utf8_lossy(b);
-        let mut inside = false;
-        for line in text.lines() {
-            if !line.starts_with([' ', '\t', '#']) && !line.trim().is_empty() {
-                inside = line.starts_with("overrides:");
-            } else if inside {
-                if let Some((k, v)) = line.rsplit_once(": ") {
-                    if selects(k.trim().trim_matches(['"', '\''])) {
-                        out.push(v.trim().trim_matches(['"', '\'']).to_owned());
-                    }
-                }
+        let entries =
+            pnpm_overrides(&String::from_utf8_lossy(b)).ok_or(UnknownReason::OverrideUnread)?;
+        out.extend(entries.into_iter().filter(|(k, _)| selects(k)).map(|e| e.1));
+    }
+    Ok(out)
+}
+
+/// The `overrides:` block map of a `pnpm-workspace.yaml`: `None` for any other shape of it (a
+/// flow map, an alias, a nested value).
+fn pnpm_overrides(text: &str) -> Option<Vec<(String, String)>> {
+    let scalar = |s: &str| s.trim().trim_matches(['"', '\'']).to_owned();
+    let (mut out, mut inside) = (Vec::new(), false);
+    for line in text.trim_start_matches('\u{feff}').lines() {
+        let line = line.split(" #").next().unwrap_or("").trim_end();
+        if line.is_empty() || line.trim_start().starts_with('#') {
+            continue;
+        }
+        let entry = line.split_once(": ").or_else(|| {
+            let key = line.strip_suffix(':')?;
+            Some((key, ""))
+        });
+        if !line.starts_with([' ', '\t']) {
+            inside = entry.is_some_and(|(k, _)| scalar(k) == "overrides");
+            let other = entry.is_some_and(|(k, v)| inside && !v.is_empty() || k == "<<");
+            if other || line.starts_with('{') {
+                return None;
             }
+        } else if inside {
+            let (k, v) = entry.map(|(k, v)| (scalar(k), v.trim()))?;
+            if v.is_empty() || v.starts_with(['{', '[', '&', '*', '|', '>', '!']) {
+                return None;
+            }
+            out.push((k, scalar(v)));
         }
     }
-    out
+    Some(out)
 }
 
 #[cfg(test)]

@@ -12,9 +12,12 @@
 //! of the file it names, is a candidate entry, and the file counts as computed
 //! (`bundler_computed_alias`): an entry whose name the text does not spell there is a known
 //! limit, counted and not refused. The rest of the file (loader tests, chunk names, plugin
-//! options) declares no alias. Also not
-//! read: aliases a plugin or an imported file adds, `resolve.modules`, and mappings that
-//! match a relative specifier.
+//! options) declares no alias. Not read (known limits; the class is open): aliases a plugin or
+//! an imported file adds; mappings that match a relative specifier; `resolve.modules` and
+//! babel's `root`; `Object.assign` onto a table, webpack-chain `.set`/`.merge`,
+//! `.push`/`.unshift` onto an array table, `addWebpackAlias` and `mix.alias`; a config that is
+//! not above the importer; and files of other names (`webpack.common.js`, `webpack.mix.js`,
+//! `vue.config.*`, `quasar.config.*`, `.umirc.*`, `gatsby-node.js`, `.storybook/main.*`).
 use super::manifest::{join, RouteInventory};
 use crate::languages::Language;
 use std::cell::RefCell;

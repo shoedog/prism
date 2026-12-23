@@ -91,6 +91,10 @@ fn links(
             return Err(UnknownReason::LinkAlias);
         }
         if rest.contains('/') {
+            // Yarn reads the path from the project root, pnpm from the declaring package.
+            if install.manager != Manager::Pnpm {
+                return Err(UnknownReason::LinkUnproven);
+            }
             return match norm(declaring_dir, rest) {
                 Some(d) if d == pkg_dir => Ok(LinkProof::WorkspaceProtocol),
                 _ => elsewhere,
@@ -179,7 +183,7 @@ pub(super) fn certificate_p(
     if nearest == pkg_dir && pkg.is_some_and(|p| p.get("exports").is_some()) {
         return Ok((LinkProof::SelfReference, install.manager));
     }
-    if !overrides(inv, &manifest.dir, name).is_empty() {
+    if !overrides(inv, &manifest.dir, name)?.is_empty() {
         return Err(UnknownReason::PkgDeclaredElsewhere);
     }
     let version = pkg.and_then(|p| p.get("version")?.as_str());

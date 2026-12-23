@@ -173,7 +173,7 @@ fn registry_range(s: &str) -> bool {
 /// caller checked the inventory and the configs). The nearest `package.json` above the
 /// importer that declares the name governs, and all its declarations must be registry
 /// ranges; `@types/<name>` stands in only when no ancestor declares the name itself. A root
-/// override of the name must be a registry range or a `$` reference to a declaration.
+/// override of the name must be a registry range; npm's `$name` reference is not read.
 pub(super) fn certificate_n(
     inv: &RouteInventory,
     importer: &str,
@@ -209,11 +209,11 @@ pub(super) fn certificate_n(
     }
     let mut d = dir(importer);
     loop {
-        let replaced = super::manager::overrides(inv, d, name);
-        if !replaced
-            .iter()
-            .all(|v| v.starts_with('$') || registry_range(v))
-        {
+        let replaced = super::manager::overrides(inv, d, name)?;
+        if replaced.iter().any(|v| v.starts_with('$')) {
+            return Err(UnknownReason::OverrideUnread);
+        }
+        if !replaced.iter().all(|v| registry_range(v)) {
             return Err(UnknownReason::DependencyNotRegistry);
         }
         if d.is_empty() {

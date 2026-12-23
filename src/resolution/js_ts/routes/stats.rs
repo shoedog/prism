@@ -70,8 +70,11 @@ impl Counts {
 /// keep their keys.
 pub(crate) fn route_stats(cg: &CallGraph) -> Option<serde_json::Value> {
     let js = |f: &str| crate::languages::Language::from_path(f).is_some_and(|l| l.is_js_family());
-    let route =
-        |file: &str, spec: &str| cg.js_module_routes.get(&(file.to_owned(), spec.to_owned()));
+    let route = |file: &str, spec: &str| {
+        cg.js_module_routes
+            .rows
+            .get(&(file.to_owned(), spec.to_owned()))
+    };
     let mut c = Counts::default();
     for (file, bindings) in &cg.import_bindings {
         if !js(file) {

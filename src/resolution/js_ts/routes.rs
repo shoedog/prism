@@ -3,8 +3,9 @@
 //! Contract. [`JsModuleRouter::js_module_route`]`(importer, specifier)` answers, for one
 //! importer file and one specifier, one of the four classes below. The table is POSITIVE: it
 //! lists what is proven to resolve, and every other shape is `Unknown` with a named reason.
-//! - `File { file, proof }`: exactly one in-repo source file (rule F, `routes/rule_f.rs`). Slice
-//!   0 proves only the relative form; alias and package-entry proofs are later slices.
+//! - `File { file, proof }`: exactly one in-repo source file (rule F, `routes/rule_f.rs`).
+//!   `File` names the file that runs; a `.d.ts` describes it and never competes. Slice 0 proves
+//!   only the relative form; alias and package-entry proofs are later slices.
 //! - `InRepoPackage { dir, reason }`: certificate P (`routes/identity.rs`): the specifier names
 //!   the in-repo workspace package at `dir`; no entry certificate names a file yet (`reason` is
 //!   always `EntryUncertified`).
@@ -18,7 +19,8 @@
 //! does not (owner decision D4 of 2026-12-22: slice 0 records no profile, certificate E will).
 //!
 //! Rule F: the candidates are the path itself with a source extension, its emitted-name
-//! substitution (`.js` to `.ts`/`.tsx`, ..) and the path plus each source extension. A file on
+//! substitution (`.js` to `.ts`/`.tsx`, ..) and the path plus an extension some profile adds
+//! (never `.cjs`/`.cts`; `.mjs`, `.mts` and `.jsx` only without a directory index). A file on
 //! disk that is not indexed competes, as do `x.json`, `x.node` and an extension-less `x` where
 //! Node reads them first, and platform variants (`x.native.ts`). A file candidate wins over the
 //! directory of the same path only when that holds no `package.json` and no index of the other
@@ -32,15 +34,16 @@
 //!
 //! Claims, in the order they are asked (`decide`): `#` imports; a TypeScript config that can
 //! govern the importer (`routes/configs.rs`); an exact `declare module`; a bundler, jest or
-//! babel configuration on the chain whose text declares an entry naming the package, or that
-//! cannot be read (option (b), `routes/bundler.rs`); a `browser` map; TypeScript's Classic walk;
+//! babel configuration on the chain whose text declares, in a table `routes/bundler.rs` reads,
+//! an entry naming the package, or that cannot be read (option (b)); a `browser` map; TypeScript's Classic walk;
 //! then P; then, for N only, a `declare module` pattern with `*` and an in-repo package of a
 //! builtin's name.
 //!
 //! Assumed and not refused (known limits): a base config outside the repository claims nothing
 //! (counted, `alias_external_parent`); a bundler entry whose name is computed (counted,
-//! `bundler_computed_alias`), added by a plugin or an imported file, or mapping a relative
-//! specifier; the installed tree (a registry copy nested below the root link, a package manager
+//! `bundler_computed_alias`), added by a plugin or an imported file, mapping a relative
+//! specifier, or written in a form or a file `routes/bundler.rs` lists as not read;
+//! TypeScript's substitutions `x.jsx` to `x.ts` and `x.css` to `x.d.css.ts`; the installed tree (a registry copy nested below the root link, a package manager
 //! setting of the home directory or environment); `.mts`/`.cts` files (not indexed, they only
 //! compete); other extensions (`.vue`, `.css`) and case-folded names. A specifier prism records
 //! no import binding for (a side-effect or dynamic import) has no row.
@@ -69,7 +72,7 @@ mod stats;
 mod tests;
 
 use crate::resolution::js_ts::paths_snapshot::JsPathsSnapshot;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub use manager::Manager;
 pub(crate) use stats::route_stats;
@@ -143,6 +146,9 @@ pub enum UnknownReason {
     LinkDeclarerNotMember,
     /// `moduleSuffixes` in a config of the importer.
     ModuleSuffixes,
+    /// `rootDirs` in a config of the importer: a relative specifier may name a file under
+    /// another root.
+    RootDirs,
     /// A `browser` map in `package.json` replaces the module in some bundles.
     BrowserMap,
     /// A bundler configuration on the importer's chain spells an alias of the specifier.
@@ -152,6 +158,9 @@ pub enum UnknownReason {
     InventoryIncomplete,
     Undeclared,
     DependencyNotRegistry,
+    /// An override this module does not read: npm's `$name` for the package, or an
+    /// `overrides` map of `pnpm-workspace.yaml` that is not a plain block map.
+    OverrideUnread,
     PackageImports,
     SpecifierOther,
 }
@@ -198,6 +207,15 @@ pub struct RouteRecord {
     /// (counted as `bundler_computed_alias` for a proven package or dependency).
     #[serde(default)]
     pub computed_alias: bool,
+}
+
+/// The route table of a call graph.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct JsModuleRoutes {
+    pub rows: BTreeMap<(String, String), RouteRecord>,
+    /// The file and directory names the rows were computed over
+    /// (`JsPathsSnapshot::entry_names`): the names no topology entry holds.
+    names: Option<String>,
 }
 
 /// Answers routes over one snapshot and one indexed file set; memoizes config reads.
@@ -272,10 +290,8 @@ impl<'a> JsModuleRouter<'a> {
         let JsModuleRoute::File { file, .. } = &route else {
             return route;
         };
-        if self.configs.module_suffixes(importer) {
-            return JsModuleRoute::Unknown {
-                reason: UnknownReason::ModuleSuffixes,
-            };
+        if let Some(reason) = self.configs.other_file(importer) {
+            return JsModuleRoute::Unknown { reason };
         }
         if self.browser_map(file, |dir, key| {
             let stem = |p: &str| p.rsplit_once('.').map_or(p, |(s, _)| s).to_owned();
@@ -425,11 +441,12 @@ impl<'a> JsModuleRouter<'a> {
 }
 
 impl crate::call_graph::CallGraph {
-    /// The route table row of `(importer, specifier)`: present for every import specifier
-    /// of a JS/TS/TSX file when the graph was built with scope inputs (slice 0: recorded,
-    /// consulted by no resolution decision).
+    /// The route table row of `(importer, specifier)`: present for every import binding of a
+    /// JS/TS/TSX file when the graph was built with scope inputs, so not for a side-effect or
+    /// dynamic import (slice 0: recorded, consulted by no resolution decision).
     pub fn js_module_route(&self, importer: &str, specifier: &str) -> Option<&JsModuleRoute> {
         self.js_module_routes
+            .rows
             .get(&(importer.to_owned(), specifier.to_owned()))
             .map(|r| &r.route)
     }
@@ -437,13 +454,37 @@ impl crate::call_graph::CallGraph {
     /// Recompute the route table after `apply_js_paths` (JS-family importers only).
     pub(crate) fn apply_js_module_routes(
         &mut self,
-        files: &std::collections::BTreeMap<String, crate::ast::ParsedFile>,
+        files: &BTreeMap<String, crate::ast::ParsedFile>,
         inputs: Option<&crate::call_graph::ScopeGraphBuildInputs>,
     ) {
-        self.js_module_routes.clear();
+        self.js_module_routes = inputs.map_or_else(JsModuleRoutes::default, |inputs| {
+            let names = inputs.js_paths_snapshot.entry_names();
+            let rows = self.js_module_route_rows(files, inputs);
+            JsModuleRoutes { rows, names }
+        });
+    }
+
+    /// Whether the table of a graph read from the cache is the one a build over `inputs`
+    /// computes. The topology key holds the contents the table reads; a route also asks
+    /// whether files of any name exist (`x.json`, `sub/logo.svg`, a skipped directory), so
+    /// when a name appeared or disappeared the rows are computed again and compared.
+    pub fn js_module_routes_current(
+        &self,
+        files: &BTreeMap<String, crate::ast::ParsedFile>,
+        inputs: Option<&crate::call_graph::ScopeGraphBuildInputs>,
+    ) -> bool {
         let Some(inputs) = inputs else {
-            return;
+            return self.js_module_routes.rows.is_empty();
         };
+        self.js_module_routes.names == inputs.js_paths_snapshot.entry_names()
+            || self.js_module_routes.rows == self.js_module_route_rows(files, inputs)
+    }
+
+    fn js_module_route_rows(
+        &self,
+        files: &BTreeMap<String, crate::ast::ParsedFile>,
+        inputs: &crate::call_graph::ScopeGraphBuildInputs,
+    ) -> BTreeMap<(String, String), RouteRecord> {
         let js =
             |f: &str| crate::languages::Language::from_path(f).is_some_and(|l| l.is_js_family());
         let mut keys = BTreeSet::new();
@@ -468,13 +509,15 @@ impl crate::call_graph::CallGraph {
             }
         }
         if keys.is_empty() {
-            return;
+            return BTreeMap::new();
         }
         let router = JsModuleRouter::new(&inputs.js_paths_snapshot, &self.indexed_files)
             .with_ambient(ambient_names(files));
-        for (file, spec) in keys {
-            let record = router.record(&file, &spec);
-            self.js_module_routes.insert((file, spec), record);
-        }
+        keys.into_iter()
+            .map(|(file, spec)| {
+                let record = router.record(&file, &spec);
+                ((file, spec), record)
+            })
+            .collect()
     }
 }

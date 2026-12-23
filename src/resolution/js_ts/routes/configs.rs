@@ -10,6 +10,7 @@
 //! program only through another file's import, and an off-chain config that cannot be parsed.
 use super::super::paths_syntax::{dir, jsonc, norm, pattern_matches};
 use super::manifest::{extends_entries, Extends, RouteInventory};
+use super::UnknownReason;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -46,6 +47,8 @@ struct Effective {
     paths: Option<(String, Vec<(String, Vec<Target>)>)>,
     /// `moduleSuffixes` other than `[""]`.
     suffixes: bool,
+    /// `rootDirs` with a second root.
+    root_dirs: bool,
     /// `include` and `files`, as repository-relative patterns.
     include: Option<Vec<String>>,
     files: Option<Vec<String>>,
@@ -68,6 +71,18 @@ pub(super) struct Configs<'a> {
     /// Configs whose `include`/`files` leave their directory, with those patterns.
     reaching: std::cell::OnceCell<Vec<(String, Vec<String>)>>,
     memo: RefCell<BTreeMap<(String, String), Rc<Effective>>>,
+    /// The last importer asked about and its configs: the table asks importer by importer.
+    last: RefCell<Option<(String, Governing)>>,
+}
+
+type Governing = Rc<Vec<Rc<Effective>>>;
+
+/// The text every path a pattern matches starts with (up to a character that is not plain).
+fn literal(pattern: &str) -> &str {
+    let end = pattern
+        .find(['*', '?', '[', '{', '\\', ':'])
+        .unwrap_or(pattern.len());
+    &pattern[..end]
 }
 
 fn inside(path: &str, dir: &str) -> bool {
@@ -96,6 +111,7 @@ impl<'a> Configs<'a> {
             by_dir,
             reaching: std::cell::OnceCell::new(),
             memo: RefCell::new(BTreeMap::new()),
+            last: RefCell::new(None),
         }
     }
 
@@ -158,6 +174,7 @@ impl<'a> Configs<'a> {
                     e.files.clone_from(&parent.files);
                 }
                 e.suffixes |= parent.suffixes;
+                e.root_dirs |= parent.root_dirs;
             }
         } else if !extends_entries(self.inv, path, bytes).is_empty() {
             e.unreadable = true; // the chain is deeper than the bound (a cycle included)
@@ -183,6 +200,9 @@ impl<'a> Configs<'a> {
             }
             if let Some(v) = opts.get("moduleSuffixes") {
                 e.suffixes = v != &serde_json::json!([""]);
+            }
+            if let Some(v) = opts.get("rootDirs") {
+                e.root_dirs = v.as_array().is_none_or(|roots| roots.len() > 1);
             }
             if let Some(map) = opts.get("paths").and_then(|v| v.as_object()) {
                 let mut keys = Vec::new();
@@ -224,7 +244,18 @@ impl<'a> Configs<'a> {
 
     /// The configs that can govern `importer`: nearest directory first, then those whose
     /// `include`/`files` reach it from elsewhere.
-    fn governing(&self, importer: &str) -> Vec<Rc<Effective>> {
+    fn governing(&self, importer: &str) -> Governing {
+        if let Some((last, configs)) = &*self.last.borrow() {
+            if last == importer {
+                return configs.clone();
+            }
+        }
+        let configs = Rc::new(self.governing_uncached(importer));
+        *self.last.borrow_mut() = Some((importer.to_owned(), configs.clone()));
+        configs
+    }
+
+    fn governing_uncached(&self, importer: &str) -> Vec<Rc<Effective>> {
         let mut out = Vec::new();
         let mut d = dir(importer);
         loop {
@@ -256,7 +287,11 @@ impl<'a> Configs<'a> {
         });
         for (path, patterns) in reaching {
             // An unsupported pattern may match.
-            let hit = |p: &String| p.is_empty() || pattern_matches(p, importer).unwrap_or(true);
+            let hit = |p: &String| {
+                p.is_empty()
+                    || importer.starts_with(literal(p))
+                        && pattern_matches(p, importer).unwrap_or(true)
+            };
             if !inside(importer, dir(path)) && patterns.iter().any(hit) {
                 out.push(self.effective(path, dir(path), 0));
             }
@@ -264,9 +299,17 @@ impl<'a> Configs<'a> {
         out
     }
 
-    /// Whether a config that can govern `importer` sets `moduleSuffixes`.
-    pub(super) fn module_suffixes(&self, importer: &str) -> bool {
-        self.governing(importer).iter().any(|e| e.suffixes)
+    /// Why a config that can govern `importer` may make a relative specifier name another
+    /// file: `moduleSuffixes` or `rootDirs`.
+    pub(super) fn other_file(&self, importer: &str) -> Option<UnknownReason> {
+        let configs = self.governing(importer);
+        if configs.iter().any(|e| e.suffixes) {
+            Some(UnknownReason::ModuleSuffixes)
+        } else if configs.iter().any(|e| e.root_dirs) {
+            Some(UnknownReason::RootDirs)
+        } else {
+            None
+        }
     }
 
     fn matched(
@@ -277,7 +320,7 @@ impl<'a> Configs<'a> {
         external_parent: &mut bool,
     ) -> AliasMatch {
         let mut unreadable = false;
-        for e in self.governing(importer) {
+        for e in self.governing(importer).iter() {
             unreadable |= e.unreadable;
             *external_parent |= e.external_parent;
             if let Some((def_dir, keys)) = &e.paths {

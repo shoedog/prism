@@ -5,6 +5,12 @@ use super::{JsModuleRoute, RouteProof, UnknownReason};
 use std::collections::BTreeSet;
 
 const SOURCE_EXTS: [&str; 8] = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
+/// The extensions some profile adds to a path that has none (no profile adds `.cjs`/`.cts`).
+const ADDED_EXTS: [&str; 6] = [".ts", ".tsx", ".mts", ".js", ".jsx", ".mjs"];
+/// Of those, the ones Node and TypeScript do not both leave to the directory index or both
+/// read before it: some bundlers read `x.mjs`, and TypeScript `x.jsx`, where Node reads
+/// `x/index.js`.
+const LATE_EXTS: [&str; 3] = [".mjs", ".mts", ".jsx"];
 const DECL_EXTS: [&str; 3] = [".d.ts", ".d.mts", ".d.cts"];
 
 /// `x.d.ts`, `x.d.mts`, `x.d.cts` and TypeScript's arbitrary-extension `x.d.css.ts`.
@@ -76,13 +82,13 @@ impl RuleF<'_> {
             out.insert(p.to_owned());
         }
         out.extend(substitutions(p).0);
-        out.extend(SOURCE_EXTS.iter().map(|e| format!("{p}{e}")));
+        out.extend(ADDED_EXTS.iter().map(|e| format!("{p}{e}")));
         out.retain(|c| !declaration(c) && self.present(c));
         out
     }
 
     fn index_candidates(&self, p: &str) -> BTreeSet<String> {
-        SOURCE_EXTS
+        ADDED_EXTS
             .iter()
             .map(|e| join(p, &format!("index{e}")))
             .filter(|c| self.present(c))
@@ -130,7 +136,14 @@ impl RuleF<'_> {
             return true;
         }
         let stem = join(p, "index");
-        files.is_empty() && (node(&stem, index) || platform(&stem))
+        (files.is_empty() || self.added_late(p, files)) && (node(&stem, index) || platform(&stem))
+    }
+
+    /// Whether the only file is `p` plus an extension that some profiles read after the
+    /// directory index, or not at all.
+    fn added_late(&self, p: &str, files: &BTreeSet<String>) -> bool {
+        let late = |f: &String| LATE_EXTS.iter().any(|e| f.strip_suffix(e) == Some(p));
+        files.len() == 1 && files.iter().all(late)
     }
 
     /// Rule F on a repository path (`directory`: the specifier names the directory only). A candidate that exists but is not indexed competes
@@ -171,7 +184,8 @@ impl RuleF<'_> {
         }
         if !files.is_empty() {
             let family = files.iter().next().is_some_and(|f| ts_family(f));
-            if files.len() == 1 && (manifest || index.iter().any(|i| ts_family(i) != family)) {
+            let other = |i: &String| ts_family(i) != family || self.added_late(p, &files);
+            if files.len() == 1 && (manifest || index.iter().any(other)) {
                 return Err(UnknownReason::RouteAmbiguous);
             }
             return indexed_one(files);
@@ -234,24 +248,4 @@ impl RuleF<'_> {
         }
         false
     }
-}
-
-/// Whether a file that is not indexed can change an answer of rule F or of the Classic walk:
-/// the files whose presence joins the snapshot topology.
-pub(super) fn competes(entries: &std::collections::BTreeMap<String, u8>, p: &str) -> bool {
-    if source(p) || declaration(p) {
-        return true;
-    }
-    let name = p.rsplit('/').next().unwrap_or(p);
-    let stem = match NODE_EXTS.iter().find_map(|e| p.strip_suffix(e)) {
-        Some(stem) => stem,
-        None if !name.contains('.') => p,
-        None => return false,
-    };
-    let sibling = |stem: &str| {
-        SOURCE_EXTS
-            .iter()
-            .any(|e| entries.contains_key(&format!("{stem}{e}")))
-    };
-    sibling(stem) || sibling(&join(stem, "index"))
 }

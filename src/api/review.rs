@@ -271,6 +271,18 @@ pub fn build_context<'a>(
                 CacheResult::Miss
             };
 
+            // Drops the stale graph before the rebuild.
+            let cache_result = match cache_result {
+                CacheResult::Hit(cpg)
+                    if !cpg.call_graph.js_module_routes_current(
+                        &inputs.files,
+                        Some(&inputs.scope_graph_inputs),
+                    ) =>
+                {
+                    CacheResult::Miss
+                }
+                loaded => loaded,
+            };
             match cache_result {
                 CacheResult::Hit(cpg) => {
                     let hashes = file_hashes.as_ref().unwrap();

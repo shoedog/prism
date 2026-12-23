@@ -113,6 +113,7 @@ fn a_file_a_route_asked_for_ends_a_full_hit() {
         (dist, "widget/sub", "dist/other.txt", true),
         (none, "./data.v1", "src/data.v1", true),
         (none, "./data.v1", "src/data.v1.json", true),
+        (none, "./data.v1", "src/data.v1.mts", true),
         (config, "widget", "docs/unrelated.json", false),
         (none, "./data.v1", "src/unrelated.svg", false),
     ];
