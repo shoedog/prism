@@ -389,8 +389,8 @@ fn the_loop_counter_follows_the_graphs_label() {
         .unwrap();
     let stats: Value = serde_json::from_slice(&stats.stdout).unwrap();
     assert_eq!(stats["dfg_label_loop_carried"], json!(counted));
-    // 28 with the line graph's labels.
-    assert_eq!(counted, 37);
+    // 29 with the line graph's labels.
+    assert_eq!(counted, 38);
 }
 
 /// Labels that are wrong today, pinned with what CPython does; the slice that changes each is in the file.

@@ -18,10 +18,11 @@
 //!    lines of its header, through the end of its test or iterable;
 //! 7. two nodes or more (`py_single` serves the others) and at most the caller's limit;
 //! 8. no `if` or `elif` tests a literal (`if True`, `elif 0`, `if "a"`): the compiler drops an arm there. No
+//!    `while` tests one other than `True` or another integer than zero: it drops the body, or what follows. No
 //!    `assert` with a message tests one other than `False` or an integer zero (`assert True, x`): it drops the message.
 //!
 //! Every other branch counts as possible, except that `while True` has no false exit and `assert False` does
-//! not complete. Known limit: a constant in another form (`if 0 and x`, `while 0`, `assert not True`) leaves a
+//! not complete. Known limit: a constant in another form (`if 0 and x`, `while not True`, `assert not True`) leaves a
 //! path in the graph that no run takes.
 use crate::ast::ParsedFile;
 use std::collections::BTreeSet;
@@ -171,6 +172,9 @@ impl Survey<'_> {
             Rule::Branch if tests_a_literal(statement) => {
                 self.reasons.insert("literal_test");
             }
+            Rule::While if tests_a_literal(statement) && !endless(self.parsed, statement) => {
+                self.reasons.insert("literal_test");
+            }
             Rule::Assert if drops_its_message(self.parsed, statement) => {
                 self.reasons.insert("literal_test");
             }
@@ -289,8 +293,11 @@ impl PyGraph {
             Rule::While => {
                 let test = statement.child_by_field_name("condition");
                 self.place(start..end_of(test, whole), node);
-                let endless = test.is_some_and(|test| literal(parsed, test) == Some(true));
-                let exhausted = if endless { vec![] } else { vec![node] };
+                let exhausted = if endless(parsed, statement) {
+                    vec![]
+                } else {
+                    vec![node]
+                };
                 return self.repeat(parsed, statement, (node, node), exhausted, around);
             }
             Rule::For => {
@@ -515,10 +522,16 @@ fn end_of(expression: Option<Node<'_>>, whole: Node<'_>) -> usize {
     expression.map_or(whole.start_byte(), |e| e.end_byte())
 }
 
-/// Whether the test of an `if` or `elif` is a literal: the compiler drops an arm that the graph would keep.
+/// Whether the test of an `if`, `elif` or `while` is a literal: the compiler drops an arm that the graph would keep.
 fn tests_a_literal(branch: Node<'_>) -> bool {
     let test = branch.child_by_field_name("condition");
     test.is_some_and(is_literal)
+}
+
+/// `while True`: the loop ends only by a `break`.
+fn endless(parsed: &ParsedFile, statement: Node<'_>) -> bool {
+    let test = statement.child_by_field_name("condition");
+    test.is_some_and(|test| literal(parsed, test) == Some(true))
 }
 
 /// `assert True, x`: the compiler drops the message with the test. `assert False, x` runs it; so may another
