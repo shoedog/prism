@@ -73,7 +73,7 @@ fn an_alias_of_an_import_whose_export_is_an_unproven_alias_equals_main() {
     equals_main(
         "import alias, unproven export",
         records_of(&cg, "app.ts"),
-        &["L5 h Source: producer.ts:h@1-3 free_single exact"], // main: the name search binds the producer's own `h` (R5)
+        &["L5 h Source: producer.ts:h@1-3 free_single name_only"], // main: the name search binds the producer's own `h` (R5)
     );
 }
 
@@ -85,7 +85,7 @@ fn an_alias_of_a_namespace_member_whose_export_is_an_unproven_alias_equals_main(
     equals_main(
         "namespace alias, unproven export",
         records_of(&cg, "app.ts"),
-        &["L5 h Source: producer.ts:h@1-3 free_single exact"],
+        &["L5 h Source: producer.ts:h@1-3 free_single name_only"],
     );
 }
 
@@ -263,7 +263,7 @@ fn a_wrapped_alias_called_from_a_nested_function_equals_main() {
     equals_main(
         "wrapped alias, nested call",
         records_of(&cg, "app.tsx"),
-        &["L8 helper Source: other.ts:helper@1-3 free_single exact"],
+        &["L8 helper Source: other.ts:helper@1-3 free_single name_only"],
     );
 }
 

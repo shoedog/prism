@@ -405,7 +405,7 @@ impl<'a> Context<'a> {
         if let Some(supplied) = self.supplied_call(call) {
             return supplied.outcome.clone();
         }
-        self.cg.resolve_call_site_full(call)
+        self.cg.resolve_call_site_binding(call)
     }
 
     #[cfg(test)]

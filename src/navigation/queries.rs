@@ -1,6 +1,8 @@
 use crate::call_graph::{CallGraph, FunctionId};
 use crate::cpg::{CodePropertyGraph, CpgEdge, CpgNode};
 pub use crate::navigation::call_stats::call_stats;
+#[cfg(test)]
+pub(crate) use crate::navigation::call_stats::call_stats_with_go_import_trace;
 use crate::navigation::dfg_edge_endpoint::dfg_endpoint;
 pub use crate::navigation::dfg_edge_endpoint::DfgEdgeEndpoint;
 use crate::navigation::seed;

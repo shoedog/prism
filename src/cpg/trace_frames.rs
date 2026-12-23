@@ -152,7 +152,7 @@ pub(super) fn frame_for_descent(
     {
         return None;
     }
-    let resolved = cpg.call_graph.resolve_call_site_full(site);
+    let resolved = cpg.call_graph.resolve_call_site_binding(site);
     let callee = super::build::singleton_exact(&resolved)?;
     (label == Some(FlowConfidence::Exact)).then(|| Frame {
         caller: site.caller.clone(),

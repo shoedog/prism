@@ -124,7 +124,7 @@ fn rep_unbound_name_through_an_unrelated_parameter_keeps_base_at_r5() {
         .into_iter()
         .filter(|s| s.contains(" f:"))
         .collect();
-    assert_eq!(out, ["L5 f: Exact free_single f@1-3"]);
+    assert_eq!(out, ["L5 f: NameOnly free_single f@1-3"]);
 }
 
 // --- C-41: one R5 row per dropping reason (4 total with the alias row already pinned). ---

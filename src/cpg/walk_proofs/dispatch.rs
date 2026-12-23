@@ -110,7 +110,7 @@ pub(in crate::cpg) fn prove_dispatch(
     let Some(site) = call_site(cpg, cert) else {
         return Verdict::Unknown("site_unbound");
     };
-    let pool = cpg.call_graph.resolve_call_site_full(site).resolved;
+    let pool = cpg.call_graph.resolve_call_site_binding(site).resolved;
     prove_pool(view, cert, &pool)
 }
 
