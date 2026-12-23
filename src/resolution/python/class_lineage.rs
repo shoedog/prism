@@ -1,8 +1,10 @@
 //! The classes above a Python class (#1133 step 2). A base is looked up by its last name in the
 //! header, so a class of the same name elsewhere counts too: the answer is only used to keep a
 //! guess. It is also followed to the class it is imported or assigned from: `import Base as Core`,
-//! `Core = Base` and a module that hands `Base` on under another name all give `Base`. A base that
-//! is computed or bound by a formal can be any class.
+//! `Core = Base` and a module that hands `Base` on under another name all give `Base`. A name that
+//! does not lead to a class that was read stays as a name. A base that is computed, bound by a
+//! formal or handed on by a module of the repository in a way not read here can be any class; one
+//! from a package outside the repository can not.
 
 use crate::ast::ParsedFile;
 use crate::languages::Language;
@@ -21,7 +23,57 @@ enum Bound<'a> {
     Unknown,
 }
 
-type Names<'a> = BTreeMap<&'a str, Vec<Bound<'a>>>;
+/// The module that an import or a dotted name spells.
+struct Place {
+    path: String,
+    /// The path is the one in the repository; else its end, as the import root is not known.
+    whole: bool,
+}
+
+impl Place {
+    /// `module` as `file` spells it in an import.
+    fn imported(file: &str, module: &str) -> Place {
+        let name = module.trim_start_matches('.');
+        let dots = module.len() - name.len();
+        let name = name.replace('.', "/");
+        if dots == 0 {
+            return Place {
+                path: name,
+                whole: false,
+            };
+        }
+        let mut folder = file;
+        for _ in 0..dots {
+            folder = folder.rsplit_once('/').map_or("", |(folder, _)| folder);
+        }
+        Place {
+            path: folder.to_string(),
+            whole: true,
+        }
+        .inner(&name)
+    }
+
+    /// The module `name` below this one.
+    fn inner(&self, name: &str) -> Place {
+        let between = match self.path.is_empty() || name.is_empty() {
+            true => "",
+            false => "/",
+        };
+        Place {
+            path: format!("{}{between}{name}", self.path),
+            whole: self.whole,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Names<'a> {
+    bound: BTreeMap<&'a str, Vec<Bound<'a>>>,
+    /// The modules of `from module import *`.
+    stars: Vec<&'a str>,
+    /// The module has a `__getattr__`.
+    computed: bool,
+}
 
 struct Module<'a> {
     parsed: &'a ParsedFile,
@@ -72,8 +124,8 @@ impl Above<'_> {
 #[derive(Default)]
 struct Search<'a> {
     bases: Bases<'a>,
-    /// File and name of what has been looked up.
-    seen: BTreeSet<(&'a str, &'a str)>,
+    /// File and name of what has been looked up; `true` as long as the answer is not there.
+    seen: BTreeMap<(&'a str, &'a str), bool>,
 }
 
 impl<'a> Lineage<'a> {
@@ -128,7 +180,11 @@ impl<'a> Lineage<'a> {
         let mut seen = BTreeSet::new();
         while let Some((path, node)) = pending.pop() {
             let bases = self.bases(path, node);
-            above.is_protocol |= seen.is_empty() && bases.named.contains("Protocol");
+            if seen.is_empty() {
+                let mut names = bases.known.iter().map(|(_, name)| name);
+                above.is_protocol =
+                    bases.named.contains("Protocol") || names.any(|name| *name == "Protocol");
+            }
             if seen.insert((path, node.start_byte())) {
                 for (file, name) in &bases.known {
                     pending.extend(called(name).filter(|(path, _)| path == file));
@@ -163,10 +219,9 @@ impl<'a> Lineage<'a> {
 
     /// The classes an expression can be.
     fn value(&self, path: &'a str, node: Node<'a>, found: &mut Search<'a>) {
-        let module = self.module(path);
         let field = |field: &str| node.child_by_field_name(field);
         match node.kind() {
-            "identifier" => self.name(path, module.parsed.node_text(&node), found),
+            "identifier" => self.name(path, self.files[path].node_text(&node), found),
             "subscript" => match field("value") {
                 Some(value) => self.value(path, value, found),
                 None => found.bases.open = true,
@@ -176,21 +231,9 @@ impl<'a> Lineage<'a> {
                     found.bases.open = true;
                     return;
                 };
-                let object = module.parsed.node_text(&object);
-                let name = module.parsed.node_text(&name);
-                let mut imported = Vec::new();
-                for bound in module.names.get(object).into_iter().flatten() {
-                    match bound {
-                        Bound::Module(module) => imported.push(module.to_string()),
-                        Bound::Member(module, name) => imported.push(format!("{module}.{name}")),
-                        _ => {}
-                    }
-                }
-                if imported.is_empty() {
-                    imported.push(object.to_string());
-                }
-                for from in imported {
-                    self.member(&from, name, found);
+                let name = self.files[path].node_text(&name);
+                for place in self.places(path, object, name, found) {
+                    self.member(&place, name, found);
                 }
             }
             "none" => {}
@@ -198,17 +241,88 @@ impl<'a> Lineage<'a> {
         }
     }
 
+    /// The modules `object` can be in `object.name`. For anything else that holds `name` the
+    /// answer goes into `found`.
+    fn places(
+        &self,
+        path: &'a str,
+        object: Node<'a>,
+        name: &'a str,
+        found: &mut Search<'a>,
+    ) -> Vec<Place> {
+        let module = self.module(path);
+        let field = |field: &str| object.child_by_field_name(field);
+        let mut places = Vec::new();
+        match (object.kind(), field("object"), field("attribute")) {
+            ("identifier", ..) => {
+                let text = module.parsed.node_text(&object);
+                let Some(bounds) = module.names.bound.get(text) else {
+                    return vec![Place::imported(path, text)];
+                };
+                for bound in bounds {
+                    match bound {
+                        Bound::Module(module) => places.push(Place::imported(path, module)),
+                        Bound::Member(from, name) => {
+                            places.extend(self.inner(Place::imported(path, from), name, found));
+                        }
+                        // The names of a file are read whatever the scope.
+                        Bound::Class if module.names.bound.contains_key(name) => {
+                            self.name(path, name, found);
+                        }
+                        Bound::Class | Bound::Value(_) | Bound::Unknown => found.bases.open = true,
+                    }
+                }
+            }
+            ("attribute", Some(outer), Some(inner)) => {
+                let inner = module.parsed.node_text(&inner);
+                for place in self.places(path, outer, name, found) {
+                    places.extend(self.inner(place, inner, found));
+                }
+            }
+            _ => found.bases.open = true,
+        }
+        places
+    }
+
+    /// `name` of `outer` as a module. Where a module of the repository binds it to something else,
+    /// that can hold any class.
+    fn inner(&self, outer: Place, name: &str, found: &mut Search<'a>) -> Option<Place> {
+        let inner = outer.inner(name);
+        let binds = |path: &'a str| {
+            let names = self.module(path).names;
+            names.bound.contains_key(name) || !names.stars.is_empty()
+        };
+        if self.files_of(&inner).is_empty() && self.files_of(&outer).into_iter().any(binds) {
+            found.bases.open = true;
+            return None;
+        }
+        Some(inner)
+    }
+
+    fn files_of(&self, place: &Place) -> Vec<&'a str> {
+        let stem = place.path.rsplit('/').next().unwrap_or_default();
+        let files = self.modules.get(stem).into_iter().flatten().copied();
+        files
+            .filter(|path| {
+                let before = module_path(path).strip_suffix(place.path.as_str());
+                before.is_some_and(|before| {
+                    before.is_empty() || !place.whole && before.ends_with('/')
+                })
+            })
+            .collect()
+    }
+
     fn name(&self, path: &'a str, name: &'a str, found: &mut Search<'a>) {
-        if !found.seen.insert((path, name)) {
+        if let Some(pending) = found.seen.get(&(path, name)) {
+            // A module that imports the name from a namesake of its own leads back here.
+            if *pending {
+                found.bases.named.insert(name);
+            }
             return;
         }
+        found.seen.insert((path, name), true);
         let module = self.module(path);
-        let Some(bounds) = module.names.get(name) else {
-            // A builtin, or behind `import *`.
-            found.bases.named.insert(name);
-            return;
-        };
-        for bound in bounds {
+        for bound in module.names.bound.get(name).into_iter().flatten() {
             match bound {
                 Bound::Class => {
                     found.bases.known.insert((path, name));
@@ -216,31 +330,40 @@ impl<'a> Lineage<'a> {
                 Bound::Module(_) => {
                     found.bases.named.insert(name);
                 }
-                Bound::Member(from, name) => self.member(from, name, found),
+                Bound::Member(from, name) => {
+                    self.member(&Place::imported(path, from), name, found);
+                }
                 Bound::Value(value) => self.value(path, *value, found),
                 Bound::Unknown => found.bases.open = true,
             }
         }
-    }
-
-    /// `name` of the module `from`: what the files of that module bind it to, else the name.
-    fn member(&self, from: &str, name: &'a str, found: &mut Search<'a>) {
-        let from = from.trim_start_matches('.').replace('.', "/");
-        let stem = from.rsplit('/').next().unwrap_or_default();
-        let mut files = 0;
-        let mut binding = 0;
-        for path in self.modules.get(stem).into_iter().flatten() {
-            let before = module_path(path).strip_suffix(from.as_str());
-            if before.is_some_and(|before| before.is_empty() || before.ends_with('/')) {
-                files += 1;
-                if self.module(path).names.contains_key(name) {
-                    binding += 1;
+        if !module.names.bound.contains_key(name) {
+            // A builtin, or behind `import *`.
+            found.bases.named.insert(name);
+            for from in &module.names.stars {
+                let from = Place::imported(path, from);
+                let files = self.files_of(&from);
+                found.bases.open |= files.is_empty() && from.whole;
+                for path in files {
                     self.name(path, name, found);
                 }
             }
         }
-        if binding == 0 || binding < files {
+        found.seen.insert((path, name), false);
+    }
+
+    /// `name` of a module: what the files of that module bind it to, else the name.
+    fn member(&self, from: &Place, name: &'a str, found: &mut Search<'a>) {
+        let files = self.files_of(from);
+        found.bases.open |= files.is_empty() && from.whole;
+        if files.is_empty() {
             found.bases.named.insert(name);
+        }
+        for path in files {
+            let names = self.module(path).names;
+            let unread = names.computed || from.whole && names.stars.is_empty();
+            found.bases.open |= unread && !names.bound.contains_key(name);
+            self.name(path, name, found);
         }
     }
 
@@ -279,7 +402,10 @@ fn base_names<'a>(parsed: &'a ParsedFile, class: Node<'a>) -> Vec<&'a str> {
 /// `pkg/mod.py` as `pkg/mod`, `pkg/__init__.py` as `pkg`.
 fn module_path(path: &str) -> &str {
     let path = path.rsplit_once('.').map_or(path, |(path, _)| path);
-    path.strip_suffix("/__init__").unwrap_or(path)
+    match path {
+        "__init__" => "",
+        _ => path.strip_suffix("/__init__").unwrap_or(path),
+    }
 }
 
 /// Every statement below `node`, blocks and definitions included.
@@ -299,12 +425,12 @@ fn statements<'a>(node: Node<'a>, visit: &mut impl FnMut(Node<'a>)) {
 }
 
 fn names_of(parsed: &ParsedFile) -> Names<'_> {
-    let mut names = Names::new();
+    let mut names = Names::default();
     statements(parsed.tree.root_node(), &mut |node| {
         let field = |field: &str| node.child_by_field_name(field);
         let mut bind = |name: &Node<'_>, bound| {
             let name = parsed.node_text(name);
-            names.entry(name).or_default().push(bound);
+            names.bound.entry(name).or_default().push(bound);
         };
         let mut cursor = node.walk();
         match node.kind() {
@@ -315,18 +441,34 @@ fn names_of(parsed: &ParsedFile) -> Names<'_> {
             }
             "import_statement" | "import_from_statement" => {
                 let from = field("module_name").map(|module| parsed.node_text(&module));
+                let star = node.named_children(&mut cursor);
+                if star
+                    .last()
+                    .is_some_and(|last| last.kind() == "wildcard_import")
+                {
+                    names.stars.extend(from);
+                    return;
+                }
                 for import in node.children_by_field_name("name", &mut cursor) {
                     let alias = import.child_by_field_name("alias");
                     let name = import.child_by_field_name("name").unwrap_or(import);
+                    // `import p.a` binds `p`.
+                    let name = match (from, alias) {
+                        (None, None) => name.named_child(0).unwrap_or(name),
+                        _ => name,
+                    };
                     let text = parsed.node_text(&name);
                     let bound = from.map_or(Bound::Module(text), |from| Bound::Member(from, text));
                     bind(&alias.unwrap_or(name), bound);
                 }
             }
             "function_definition" => {
+                let name = field("name").map(|name| parsed.node_text(&name));
+                let around = node.parent().map(|parent| parent.kind());
+                names.computed |= name == Some("__getattr__") && around == Some("module");
                 for (_, start, end) in parsed.function_parameter_occurrences(&node) {
                     if let Some(name) = parsed.source.get(start..end) {
-                        names.entry(name).or_default().push(Bound::Unknown);
+                        names.bound.entry(name).or_default().push(Bound::Unknown);
                     }
                 }
             }

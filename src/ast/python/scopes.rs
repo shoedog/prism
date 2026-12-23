@@ -9,6 +9,8 @@ use tree_sitter::Node;
 pub(crate) struct PythonBinding {
     /// From here on the binding can hold.
     start: usize,
+    /// Of a walrus the start of the statement it stands in.
+    walrus_in: Option<usize>,
     /// A `def`, a `class` or an assignment.
     plain: bool,
     /// `o: T` without a value: binds nothing, but the classifier reads the class of a local off it.
@@ -193,6 +195,7 @@ impl ParsedFile {
                 } else {
                     start
                 },
+                walrus_in: (kind == "named_expression").then(|| statement_start(node)),
                 plain: definition || kind == "assignment",
                 declares: kind == "assignment" && node.child_by_field_name("right").is_none(),
                 shared,
@@ -210,8 +213,8 @@ impl ParsedFile {
         }
     }
 
-    /// The part of `bindings` that can hold when `site` runs: those that start before it and
-    /// those in a loop around both. A site in a function below runs at any time.
+    /// The part of `bindings` that can hold when `site` runs: those that start before it, those in
+    /// a loop around both and a walrus in the same statement, whose parts are not ordered here. A site in a function below runs at any time.
     pub(crate) fn python_bindings_reaching<'b>(
         &self,
         bindings: impl Iterator<Item = &'b PythonBinding>,
@@ -228,7 +231,10 @@ impl ParsedFile {
             current = node.parent();
         }
         let until = outer_loop.map_or(site.start_byte(), |node| node.end_byte());
-        let reaches = |binding: &&PythonBinding| below || binding.start < until;
+        let statement = Some(statement_start(site));
+        let reaches = |binding: &&PythonBinding| {
+            below || binding.start < until || binding.walrus_in == statement
+        };
         bindings.filter(reaches).count()
     }
 }
@@ -242,10 +248,26 @@ impl PythonBinding {
         self.shared
     }
 
+    pub(crate) fn is_before(&self, site: Node<'_>) -> bool {
+        self.start < site.start_byte()
+    }
+
     /// Whether a reader that follows definitions and assignments sees this binding.
     pub(crate) fn is_plain(&self) -> bool {
         self.plain && !self.shared
     }
+}
+
+/// Start of the innermost statement or clause around `node`.
+fn statement_start(node: Node<'_>) -> usize {
+    let mut current = node;
+    while let Some(parent) = current.parent() {
+        if parent.kind() == "block" || parent.kind() == "module" {
+            break;
+        }
+        current = parent;
+    }
+    current.start_byte()
 }
 
 fn binds(target: Node<'_>, is_name: &impl Fn(Node<'_>) -> bool) -> bool {

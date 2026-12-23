@@ -189,7 +189,8 @@ impl<'a> Resolver<'a> {
         found
     }
 
-    /// The names of all accessors, those under an `if` or a `try` of a class body included.
+    /// The names of all accessors, those under an `if` or a `try` of a class body included, and the
+    /// second names a class body gives them: `coords = tuple`.
     fn accessor_names(&self) -> BTreeSet<String> {
         let mut names = BTreeSet::new();
         for (path, parsed) in self.files {
@@ -197,11 +198,12 @@ impl<'a> Resolver<'a> {
                 continue;
             }
             for function in parsed.all_functions() {
-                let id = function_id(path, parsed, &function);
-                if let Some(id) = id.filter(|id| !names.contains(&id.name)) {
-                    if accessor_decorator(parsed, &function, &id.name).is_some() {
-                        names.insert(id.name);
-                    }
+                let Some(id) = function_id(path, parsed, &function) else {
+                    continue;
+                };
+                if accessor_decorator(parsed, &function, &id.name).is_some() {
+                    names.extend(second_names(parsed, function, &id.name));
+                    names.insert(id.name);
                 }
             }
         }
@@ -513,9 +515,13 @@ impl<'a> Resolver<'a> {
                 Part::Missing => {}
             }
         }
-        let rebound = matches!(receiver, Receiver::Rebound(_));
-        chosen.open |= rebound;
-        chosen.exact = slot.objects.len() == 1 && !slot.maybe_unbound && !rebound;
+        // A `__getattribute__` runs before the getter and need not call it.
+        let hooked = role == Accessor::Getter
+            && !chosen.functions.is_empty()
+            && self.is_hooked(class, "__getattribute__");
+        let unsure = hooked || matches!(receiver, Receiver::Rebound(_));
+        chosen.open |= unsure;
+        chosen.exact = slot.objects.len() == 1 && !slot.maybe_unbound && !unsure;
         chosen
     }
 
@@ -558,15 +564,22 @@ impl<'a> Resolver<'a> {
 
     fn read_held(&self, class: &Class<'a>, name: &str, depth: usize) -> Held {
         let mut own = self.slot(class, name, depth);
-        if own.objects.is_empty() {
+        if own.objects.is_empty() && !own.unread_slots {
             return self.above(class, name, depth, own.annotated);
         }
         // A branch that leaves the name unbound uncovers the base.
         if own.maybe_unbound {
-            if let Held::Slot(base) = self.above(class, name, depth, false) {
-                own.objects.extend(base.objects);
-                own.maybe_unbound = base.maybe_unbound;
+            match self.above(class, name, depth, own.annotated) {
+                Held::Slot(base) => {
+                    own.objects.extend(base.objects);
+                    own.maybe_unbound = base.maybe_unbound || own.unread_slots;
+                }
+                Held::Nothing if own.annotated => own.maybe_unbound = false,
+                _ => {}
             }
+        }
+        if own.objects.is_empty() {
+            return Held::Open;
         }
         Held::Slot(own)
     }
@@ -578,16 +591,18 @@ impl<'a> Resolver<'a> {
             return Held::Nothing;
         }
         let mut current = class.clone();
+        let mut keyword = false;
         for step in 0..MAX_DEPTH {
-            if current.is_root() {
+            if current.is_root() && !keyword {
                 // Every base up to the root is read, and none binds the name.
                 return if field { Held::Nothing } else { Held::Open };
             }
+            keyword |= current.has_header_keyword();
             let Some(base) = self.one_base(&current) else {
                 break;
             };
             let slot = self.slot(&base, name, depth);
-            if slot.listed {
+            if slot.listed && !keyword {
                 return Held::Nothing;
             }
             if !slot.objects.is_empty() {
@@ -610,7 +625,7 @@ impl<'a> Resolver<'a> {
     fn one_base(&self, class: &Class<'a>) -> Option<Class<'a>> {
         let key = (class.path.to_string(), class.span());
         match self.graph.class_bases.get(&key)?.as_slice() {
-            [ClassBaseLink::SameFile { span, owner }] if !class.has_header_keyword() => {
+            [ClassBaseLink::SameFile { span, owner }] => {
                 class_at(class.path, class.parsed, *span, owner, class.imported)
             }
             _ => None,
@@ -622,7 +637,7 @@ impl<'a> Resolver<'a> {
         if let Some(slot) = self.slots.borrow().get(&key) {
             return slot.clone();
         }
-        let inherited = |owner: &str| {
+        let inherited = |owner: &str, name: &str| {
             if depth >= MAX_DEPTH {
                 return None;
             }
@@ -740,4 +755,26 @@ fn bound_in_class_around(parsed: &ParsedFile, function: Node<'_>, class: &str) -
         }
     }
     false
+}
+
+/// The names that `other = name` in the block of `definition` gives.
+fn second_names(parsed: &ParsedFile, definition: Node<'_>, name: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut next = definition.next_named_sibling();
+    while let Some(statement) = next {
+        next = statement.next_named_sibling();
+        let mut value = statement.named_child(0);
+        let mut targets = Vec::new();
+        while let Some(assignment) = value.filter(|value| value.kind() == "assignment") {
+            targets.extend(assignment.child_by_field_name("left"));
+            value = assignment.child_by_field_name("right");
+        }
+        if value.is_some_and(|value| parsed.node_text(&value) == name) {
+            let plain = targets
+                .iter()
+                .filter(|target| target.kind() == "identifier");
+            names.extend(plain.map(|target| parsed.node_text(target).to_string()));
+        }
+    }
+    names
 }

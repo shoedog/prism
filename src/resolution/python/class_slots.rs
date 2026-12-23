@@ -35,6 +35,8 @@ pub(super) enum Object {
     Plain,
 }
 
+const SLOTS: &str = "__slots__";
+
 const UNRESOLVED: Object = Object::Property {
     getter: Part::Unknown,
     setter: Part::Unknown,
@@ -52,6 +54,8 @@ pub(super) struct Slot {
     pub(super) annotated: bool,
     /// `__slots__` lists the name: an instance field.
     pub(super) listed: bool,
+    /// The body has a `__slots__` whose names are not read: it can list the name.
+    pub(super) unread_slots: bool,
 }
 
 impl Slot {
@@ -61,6 +65,7 @@ impl Slot {
             maybe_unbound: true,
             annotated: false,
             listed: false,
+            unread_slots: false,
         }
     }
 
@@ -71,29 +76,31 @@ impl Slot {
     }
 
     /// The slot after two alternative paths. A path that only annotates the name leaves an
-    /// instance field, which is an object of its own beside what the other path binds.
+    /// instance field, which is an object of its own beside what the other path binds. It binds
+    /// nothing, so a base that holds the name is uncovered.
     fn or(mut self, mut other: Slot) -> Slot {
         let field = |slot: &Slot| slot.objects.is_empty() && slot.annotated;
         if field(&self) && !other.objects.is_empty() {
-            self.bind([Object::Plain]);
+            self.objects.insert(Object::Plain);
         } else if field(&other) && !self.objects.is_empty() {
-            other.bind([Object::Plain]);
+            other.objects.insert(Object::Plain);
         }
         self.objects.extend(other.objects);
         self.maybe_unbound |= other.maybe_unbound;
         self.annotated |= other.annotated;
         self.listed &= other.listed;
+        self.unread_slots |= other.unread_slots;
         self
     }
 }
 
-/// Reads the slot `name` of one class body. `inherited` answers `@Base.x.setter`: the objects of
-/// the class that `Base` names, or `None` when it is not resolved.
+/// Reads the slot `name` of one class body. `inherited` answers `@Base.x.setter`: the objects
+/// under `x` in the class that `Base` names, or `None` when it is not resolved.
 pub(super) struct SlotReader<'a> {
     pub(super) path: &'a str,
     pub(super) parsed: &'a ParsedFile,
     pub(super) name: &'a str,
-    pub(super) inherited: &'a dyn Fn(&str) -> Option<BTreeSet<Object>>,
+    pub(super) inherited: &'a dyn Fn(&str, &str) -> Option<BTreeSet<Object>>,
 }
 
 impl SlotReader<'_> {
@@ -107,6 +114,17 @@ impl SlotReader<'_> {
             slot.objects.insert(UNRESOLVED);
             slot.maybe_unbound = true;
             slot.listed = false;
+        }
+        match self.parsed.python_bindings(body, SLOTS).as_slice() {
+            [] => {}
+            [one] if one.is_plain() => {}
+            _ => slot.unread_slots = true,
+        }
+        if slot.unread_slots && slot.listed {
+            slot = Slot {
+                unread_slots: true,
+                ..Slot::unbound()
+            };
         }
         slot
     }
@@ -166,11 +184,13 @@ impl SlotReader<'_> {
                 let mut joined = self.body(node, "body", slot.clone());
                 let mut cursor = node.walk();
                 let clauses: Vec<_> = node.named_children(&mut cursor).collect();
+                // The body can have run before a handler starts.
+                let caught = joined.clone().or(slot);
                 for clause in clauses.iter().filter(|c| c.kind() == "else_clause") {
                     joined = self.body(*clause, "body", joined);
                 }
                 for clause in clauses.iter().filter(|c| c.kind().starts_with("except")) {
-                    joined = joined.or(self.last_block(*clause, slot.clone()));
+                    joined = joined.or(self.last_block(*clause, caught.clone()));
                 }
                 for clause in clauses.iter().filter(|c| c.kind() == "finally_clause") {
                     joined = self.last_block(*clause, joined);
@@ -220,48 +240,112 @@ impl SlotReader<'_> {
         if node.kind() != "assignment" {
             return;
         }
-        let binds = node
-            .child_by_field_name("left")
-            .is_some_and(|left| self.target_names(left));
-        match node.child_by_field_name("right") {
-            Some(right) => {
-                self.assign(right, slot);
-                let listed = self.is_slots(node) && self.holds_string(right);
-                if binds || listed {
+        let Some(left) = node.child_by_field_name("left") else {
+            return;
+        };
+        let binds = self.target_names(left, self.name);
+        let Some(right) = node.child_by_field_name("right") else {
+            slot.annotated |= binds;
+            return;
+        };
+        self.assign(right, slot);
+        if binds {
+            slot.bind(self.other_name(right));
+        }
+        if self.target_names(left, SLOTS) {
+            let names = Some(right).filter(|_| left.kind() == "identifier");
+            match names.and_then(|names| self.lists(names)) {
+                Some(true) => {
                     slot.bind([Object::Plain]);
-                    slot.listed = listed;
+                    slot.listed = true;
+                }
+                Some(false) => {}
+                None => slot.unread_slots = true,
+            }
+        }
+    }
+
+    /// What `x = value` binds: after `x = y` the objects under `y`, if the class body has bound it.
+    fn other_name(&self, value: Node<'_>) -> BTreeSet<Object> {
+        let plain = BTreeSet::from([Object::Plain]);
+        let mut body = value;
+        while body.kind() != "class_definition" {
+            let Some(parent) = body.parent() else {
+                return plain;
+            };
+            body = parent;
+        }
+        let name = self.parsed.node_text(&value);
+        let block = body.child_by_field_name("body");
+        let bindings = match block.filter(|_| value.kind() == "identifier" && name != self.name) {
+            Some(block) => self.parsed.python_bindings(block, name),
+            None => return plain,
+        };
+        if bindings.is_empty() {
+            return plain;
+        }
+        let other = SlotReader { name, ..*self }.read_before(body, value, &bindings);
+        other.unwrap_or_else(|| BTreeSet::from([UNRESOLVED]))
+    }
+
+    /// The objects under the name at `site`, or `None` when that is not what the body leaves.
+    fn read_before(
+        &self,
+        class: Node<'_>,
+        site: Node<'_>,
+        bindings: &[PythonBinding],
+    ) -> Option<BTreeSet<Object>> {
+        let finished = bindings.iter().all(|binding| binding.is_before(site));
+        let slot = finished.then(|| self.read(class))?;
+        (!slot.maybe_unbound).then_some(slot.objects)
+    }
+
+    /// Whether a value of `__slots__`, which puts a descriptor of its own under every name in it,
+    /// holds the name; `None` when names in it are not literal.
+    fn lists(&self, value: Node<'_>) -> Option<bool> {
+        let mut cursor = value.walk();
+        let mut items = value
+            .named_children(&mut cursor)
+            .filter(|item| item.kind() != "comment");
+        match value.kind() {
+            "string" => {
+                let content: Vec<_> = items
+                    .filter(|part| !matches!(part.kind(), "string_start" | "string_end"))
+                    .collect();
+                match content.as_slice() {
+                    [] => Some(false),
+                    [text] if text.kind() == "string_content" && text.named_child_count() == 0 => {
+                        Some(self.parsed.node_text(text) == self.name)
+                    }
+                    _ => None,
                 }
             }
-            None => slot.annotated |= binds,
+            "parenthesized_expression" => self.lists(items.next()?),
+            "pair" => self.lists(value.child_by_field_name("key")?),
+            "tuple" | "list" | "set" | "dictionary" => {
+                let mut all_read = true;
+                for item in items {
+                    match self.lists(item) {
+                        Some(true) => return Some(true),
+                        Some(false) => {}
+                        None => all_read = false,
+                    }
+                }
+                all_read.then_some(false)
+            }
+            _ => None,
         }
     }
 
-    /// `__slots__ = ..` puts a descriptor of its own under every name it lists.
-    fn is_slots(&self, assignment: Node<'_>) -> bool {
-        let left = assignment.child_by_field_name("left");
-        left.is_some_and(|left| self.parsed.node_text(&left) == "__slots__")
-    }
-
-    fn holds_string(&self, value: Node<'_>) -> bool {
-        if value.kind() == "string_content" {
-            return self.parsed.node_text(&value) == self.name;
-        }
-        let mut cursor = value.walk();
-        let found = value
-            .named_children(&mut cursor)
-            .any(|child| self.holds_string(child));
-        found
-    }
-
-    fn target_names(&self, target: Node<'_>) -> bool {
+    fn target_names(&self, target: Node<'_>, name: &str) -> bool {
         match target.kind() {
-            "identifier" => self.parsed.node_text(&target) == self.name,
+            "identifier" => self.parsed.node_text(&target) == name,
             "attribute" | "subscript" => false,
             _ => {
                 let mut cursor = target.walk();
                 let named = target
                     .named_children(&mut cursor)
-                    .any(|child| self.target_names(child));
+                    .any(|child| self.target_names(child, name));
                 named
             }
         }
@@ -286,7 +370,7 @@ impl SlotReader<'_> {
         let owner = of.rsplit_once('.').map(|(owner, _)| owner.trim());
         let copied = match owner {
             None => Some(slot.objects.clone()),
-            Some(owner) => (self.inherited)(owner),
+            Some(owner) => (self.inherited)(owner, self.name),
         };
         let copied = copied.filter(|objects| !objects.is_empty());
         let copied = copied.unwrap_or_else(|| BTreeSet::from([UNRESOLVED]));
