@@ -152,7 +152,7 @@ impl super::ResolutionOutcome<'_> {
     }
 }
 
-use super::{dir_of, go_visible_value_candidates};
+use super::go_visible_value_candidates;
 
 /// P5 (Go func-value callbacks, S2): resolve a bare identifier used as a
 /// VALUE (not a call) to the unique in-repo free function it names, using the
@@ -182,11 +182,10 @@ pub fn resolve_go_bare_value_ref(
     if !local.is_empty() {
         return None; // >1 same-file free fn of this name: ambiguous, not our problem to disambiguate
     }
-    let dir = dir_of(caller_file);
     let same_pkg: Vec<&FunctionId> = free
         .iter()
         .copied()
-        .filter(|f| dir_of(&f.file) == dir)
+        .filter(|f| super::go::bare_call::declares_for(caller_file, &f.file))
         .collect();
     let raw_ambiguous = same_pkg.len() > 1;
     if raw_ambiguous {

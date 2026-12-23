@@ -38,6 +38,16 @@ pub enum BuildExpr {
     Or(Vec<BuildExpr>),
 }
 
+impl BuildExpr {
+    /// A tag as go/build matches it: `boringcrypto` is the old name of its experiment.
+    fn tag(name: &str) -> Self {
+        Self::Tag(match name {
+            "boringcrypto" => "goexperiment.boringcrypto".to_string(),
+            _ => name.to_string(),
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct GoBuildDiagnostics {
     pub unparsed: usize,
@@ -288,7 +298,7 @@ fn parse_build_header(source: &str) -> (Option<BuildExpr>, usize) {
                 if !valid_tag(tag) {
                     return (None, 1);
                 }
-                let atom = BuildExpr::Tag(tag.to_string());
+                let atom = BuildExpr::tag(tag);
                 ands.push(if neg {
                     BuildExpr::Not(Box::new(atom))
                 } else {
@@ -566,7 +576,7 @@ impl Parser {
             return None;
         }
         self.pos += 1;
-        Some(BuildExpr::Tag(tok))
+        Some(BuildExpr::tag(&tok))
     }
 
     fn peek(&self) -> Option<&str> {

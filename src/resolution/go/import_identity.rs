@@ -150,6 +150,9 @@ fn join(dir: &str, base: &str) -> String {
 /// The rule's reading of a site, before its premises are checked.
 pub(super) struct Reading<'a> {
     pub(super) class: GoImportClass,
+    /// The candidates the caller's own build excludes. An unproved premise removes nothing, so
+    /// they join its edges.
+    pub(super) excluded: Vec<FunctionId>,
     caller: &'a str,
     /// The import path of every alias spec the site may bind. `None`: a literal that was not
     /// read (an escape).
@@ -253,6 +256,7 @@ impl CallGraph {
         let caller_clause = facts.index.clause_of(caller);
         let mut reading = Reading {
             class: GoImportClass::of(GoImportOutcome::NotImport("no_binder")),
+            excluded: Vec::new(),
             caller,
             named: Vec::new(),
             defaults: None,
@@ -353,26 +357,28 @@ impl CallGraph {
         reading.own_incomplete = index.package_incomplete_for(caller);
     }
 
-    /// The files of `dir` that are part of the imported package for this caller: when one that
-    /// declares `name` can be compiled with the caller's file, those that cannot are none (a
-    /// `linux` caller never meets the `windows` alternative, nor its clause). Otherwise every
-    /// file stays: a call no build compiles prefers no declaration.
+    /// The files of `dir` the caller may import, and those of them no build compiles with the
+    /// caller's file. The latter are no part of the package for it (a `linux` caller never meets
+    /// the `windows` alternative, nor its clause) when another file declares `name`; without
+    /// one every file is in the first list, since a call no build compiles prefers no
+    /// declaration.
     fn go_package_files(
         &self,
         dir: &str,
         caller: &str,
         caller_clause: Option<&str>,
         name: &str,
-    ) -> Vec<&GoInventoryFile> {
+    ) -> (Vec<&GoInventoryFile>, Vec<&GoInventoryFile>) {
         let index = &self.go_import_facts.index;
-        let mut files = index.importable(dir, caller, caller_clause);
+        let files = index.importable(dir, caller, caller_clause);
         let profiles = &self.go_file_profiles;
         let own = profiles.get(caller).filter(|own| own.is_constrained());
         let Some(own) = own.filter(|_| files.len() > 1) else {
-            return files;
+            return (files, Vec::new());
         };
         let apart = |file: &GoInventoryFile| {
-            let profile = profiles.get(&join(dir, &file.base));
+            let read = || profiles.get(&join(dir, &file.base));
+            let profile = file.outside_build.as_ref().or_else(read);
             profile.is_some_and(|profile| !go_builds_together(own, profile))
         };
         let declares = |file: &GoInventoryFile| {
@@ -383,11 +389,12 @@ impl CallGraph {
                     .next()
                     .is_some()
         };
-        if files.iter().any(|file| declares(file) && !apart(file)) {
-            let mixed = files.iter().any(|file| file.clause != files[0].clause);
-            files.retain(|file| !((mixed || declares(file)) && apart(file)));
+        if !files.iter().any(|file| declares(file) && !apart(file)) {
+            return (files, Vec::new());
         }
-        files
+        let mixed = files.iter().any(|file| file.clause != files[0].clause);
+        let stays = |file: &&GoInventoryFile| !((mixed || declares(file)) && apart(file));
+        files.into_iter().partition(stays)
     }
 
     /// The package-level functions `name` of the graph's file `path`.
@@ -414,6 +421,7 @@ impl CallGraph {
         let mut funcs: BTreeSet<(String, FunctionId)> = BTreeSet::new();
         let mut others: BTreeSet<(String, GoMemberKind)> = BTreeSet::new();
         let mut why: BTreeSet<&'static str> = BTreeSet::new();
+        let mut excluded = Vec::new();
         let mut all_dirs = Vec::new();
         let mut named = false;
         for (path, aliased) in binders {
@@ -431,7 +439,14 @@ impl CallGraph {
             for dir in &lookup.dirs {
                 all_dirs.push(dir.clone());
                 let mut clauses = BTreeSet::new();
-                for file in self.go_package_files(dir, caller, caller_clause, name) {
+                let (files, apart) = self.go_package_files(dir, caller, caller_clause, name);
+                for file in apart {
+                    if *aliased || file.clause.as_deref() == Some(q) {
+                        let path = join(dir, &file.base);
+                        excluded.extend(self.go_functions_of(&path, name).cloned());
+                    }
+                }
+                for file in files {
                     reading.targets_parsed &= !file.parse_error;
                     if !aliased && file.clause.as_deref() != Some(q) {
                         if !file.is_test() {
@@ -456,6 +471,10 @@ impl CallGraph {
                 }
             }
         }
+        let candidates = funcs.iter().map(|(_, id)| id).chain(&excluded);
+        let mut dirs = candidates.map(|id| dir_of(&id.file));
+        reading.targets_read = dirs.all(|dir| index.directory_is_read(dir));
+        reading.excluded = excluded;
         let mut class = GoImportClass::of(GoImportOutcome::Exact);
         class.dirs = all_dirs;
         if funcs.is_empty() {
@@ -491,9 +510,6 @@ impl CallGraph {
         if !reading.binding_known {
             why.insert("binding_unknown");
         }
-        reading.targets_read = funcs
-            .iter()
-            .all(|(_, id)| index.directory_is_read(dir_of(&id.file)));
         class.targets = funcs.into_iter().map(|(_, id)| id).collect();
         let several = class.targets.len() > 1;
         class.reasons = why.into_iter().collect();

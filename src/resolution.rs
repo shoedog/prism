@@ -3153,11 +3153,10 @@ impl CallGraph {
                 // build-agnostic whole-text scan, so demote those rather than
                 // over-claim Exact (package-clause identity would refine it).
                 if caller.file.ends_with(".go") {
-                    let dir = dir_of(&caller.file);
                     let same_pkg: Vec<&FunctionId> = free
                         .iter()
                         .copied()
-                        .filter(|f| dir_of(&f.file) == dir)
+                        .filter(|f| go::bare_call::declares_for(&caller.file, &f.file))
                         .collect();
                     if !same_pkg.is_empty() {
                         let (survivors, mut telemetry, partition, exact_allowed) =

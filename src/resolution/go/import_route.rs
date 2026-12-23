@@ -9,7 +9,7 @@
 //! | `NameOnly` | every candidate, NameOnly (several of one proved directory: `build_alternative`) |
 //! | a function outside a review's graph | none: `ImportOutsideGraph` |
 //! | any other drop | none: `ImportExternal` or `UnknownName` (the latter whenever the repository has no function named F) |
-//! | an unproved premise | the candidates and whatever the ladder binds, all NameOnly |
+//! | an unproved premise | the candidates, those of other builds too, and whatever the ladder binds, all NameOnly |
 //! | a qualifier a dot import may declare | whatever the ladder binds, NameOnly; without its import filter when every premise is proved |
 //! | shadowed, no import | the ladder's, without an edge of its import filter |
 //!
@@ -55,10 +55,11 @@ impl CallGraph {
             }
             _ => {}
         }
-        let targets = self.go_route_targets(site, &reading.class.targets);
         if self.go_unproved_premise(&reading).is_some() {
-            return doubted(ladder(), &targets);
+            let ids = [&reading.class.targets[..], &reading.excluded].concat();
+            return doubted(ladder(), &self.go_route_targets(site, &ids));
         }
+        let targets = self.go_route_targets(site, &reading.class.targets);
         let confidence = match reading.class.outcome {
             GoImportOutcome::Exact => ResolutionConfidence::Exact,
             GoImportOutcome::Drop(GoImportDrop::OutsideGraph) => {
