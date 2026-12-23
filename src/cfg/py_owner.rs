@@ -2,12 +2,16 @@
 //!
 //! A certified owner has a control-flow graph read off its syntax: every node is a statement or a compound
 //! statement's header, every edge a transfer Python makes, and no transfer is missing but the ones that leave
-//! the function (an exception does, since a certified owner has no `try` and no `with`). The certificate is
-//! positive; an owner that fails one point is refused, with every reason:
+//! the function (an exception does, since a certified owner has no `try` and no `with`). It is the graph of a
+//! run WITH assertions (no `-O`): the test and message of an `assert` are read, and a literal `assert False`
+//! or `assert 0` has no successor. Known limit: a path past that statement exists only under `-O` (the
+//! shape of the standard library's `quopri.unhex`; rows `xh03` and `as01` of the fixtures) and is not in it.
+//! The certificate is positive; an owner that fails one point is refused, with every reason:
 //! 1. no syntax error in the function;
 //! 2. every own statement is of a kind `rule` lists as admitted. The list is closed over the grammar;
-//! 3. no walrus that the owner itself runs (defaults of nested functions, decorators, comprehensions and
-//!    generators included; a lambda's body is not the owner's);
+//! 3. no walrus that the owner itself runs (decorators, defaults and annotations of nested functions,
+//!    comprehensions and generators included; a lambda's body is not the owner's). CPython up to 3.13 runs
+//!    those annotations unless the file defers them; the point does not ask which;
 //! 4. no `global` or `nonlocal` of its own, no `nonlocal` in a nested function;
 //! 5. `del` only of subscripts, `for` targets only of names;
 //! 6. no line belongs to two statements or to a statement and the signature. A compound statement holds the
@@ -551,8 +555,8 @@ fn holds(node: Node<'_>, kind: &str) -> bool {
     false
 }
 
-/// Whether the owner runs a walrus in `statement` itself, its suites aside. Of a nested `def` it runs the
-/// decorators and defaults, of a lambda the defaults, of a class the decorators and arguments.
+/// Whether the owner runs a walrus in `statement` itself, its suites aside. Of a nested `def` it runs all but
+/// the body, of a lambda the defaults, of a class the decorators and arguments.
 fn runs_a_walrus(statement: Node<'_>) -> bool {
     let mut stack = vec![statement];
     while let Some(node) = stack.pop() {
@@ -561,13 +565,6 @@ fn runs_a_walrus(statement: Node<'_>) -> bool {
             "block" if node.parent().map(|p| p.kind()) != Some("match_statement") => continue,
             "lambda" => {
                 stack.extend(node.child_by_field_name("parameters"));
-                continue;
-            }
-            "function_definition" => {
-                let parameters = node.child_by_field_name("parameters");
-                for formal in parameters.map(named).unwrap_or_default() {
-                    stack.extend(formal.child_by_field_name("value"));
-                }
                 continue;
             }
             _ => {}

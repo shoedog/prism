@@ -2,9 +2,10 @@
 //! inputs of the certified ones, to stderr (Refs #1085, S4.1). The switch is read once; unset, nothing is
 //! computed. The trace never changes an output, and a cache hit builds nothing (`--no-cache`).
 //!
-//! One JSON object per line. An owner: `owner`, `file`, `first` (decorators included), `last` (trailing comments
-//! aside), `refused` (the
-//! reasons). A certified owner also has
+//! One JSON object per line; the order of the owners is not fixed (they are built in parallel). An owner:
+//! `owner`, `file`, `first` (decorators included), `last` (trailing comments aside), `refused` (the reasons;
+//! such an owner has this row only). A certified owner also has
+//! - `nodes`: every node of the graph, also one that no edge touches;
 //! - `edges`: `[from, to]`;
 //! - `stores`: `[name, byte, node]`, the bare names its statements bind, formals aside;
 //! - `reads`: `[name, byte, time, node]`, outside nested bodies; `time` as in `read_roles::When`, or
@@ -15,11 +16,14 @@
 //! - `names`: `[name, condition]`, the conditions that refuse every pair of the name.
 //!
 //! A node is `entry`, `12-14` (its lines), `turn:12` or `bind:12` (the two phases of the `for` on line 12).
-//! Bytes are file offsets. Then one object per def-use edge between bare names whose lines both have this
-//! owner as innermost function: `pair`: `[name, definition byte, use line, [failed conditions]]`.
+//! Bytes are file offsets. Then, for a certified owner, one object per def-use edge between bare names that its
+//! own solve made, wherever its lines lie: `pair`: `[name, definition byte, use line, [failed conditions]]`. An
+//! edge into a nested function's header (a default, a decorator) or body has a row too; bytes tell them apart,
+//! and a line that reads the name in both is refused (`read_nested`).
 use super::census_pass::Pass;
 use super::py_inputs::{self, PyInputs};
 use super::DefSite;
+use crate::ast::python::read_roles::When;
 use crate::ast::ParsedFile;
 use crate::cfg::py_owner::{last_line, PyNode, ENTRY};
 use crate::cpg::binding_facts::BindingFacts;
@@ -28,7 +32,6 @@ use crate::languages::Language;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::io::Write;
-use std::ops::RangeInclusive;
 use std::sync::OnceLock;
 use tree_sitter::Node;
 
@@ -83,11 +86,9 @@ fn rows(
     };
     describe(&inputs, defs, &mut row);
     let mut out = vec![row];
-    let nested = nested_functions(parsed, function);
-    let own = |line: usize| !nested.iter().any(|lines| lines.contains(&line));
     for edge in edges {
         let (from, to) = (&edge.from, &edge.to);
-        if from.path.is_simple() && from.path == to.path && own(from.line) && own(to.line) {
+        if from.path.is_simple() && from.path == to.path {
             let failed = inputs
                 .names
                 .conditions((&from.path, from.start_byte), (&to.path, to.line));
@@ -114,6 +115,8 @@ fn describe(inputs: &PyInputs, defs: &[DefSite], row: &mut Value) {
         PyNode::Bind(line) => format!("bind:{line}"),
     };
     let place = |byte: usize| graph.node_at(byte).map(label);
+    let mut nodes: Vec<_> = (0..graph.nodes.len()).map(label).collect();
+    nodes.sort_unstable();
     let mut edges = BTreeSet::new();
     for (from, successors) in graph.successors.iter().enumerate() {
         edges.extend(successors.iter().map(|&to| (label(from), label(to))));
@@ -124,7 +127,7 @@ fn describe(inputs: &PyInputs, defs: &[DefSite], row: &mut Value) {
     }
     let mut reads = BTreeSet::new();
     for (name, list) in &names.reads {
-        for read in list {
+        for read in list.iter().filter(|read| read.when != When::Nested) {
             let time = if read.shadowed {
                 "shadowed"
             } else {
@@ -168,6 +171,7 @@ fn describe(inputs: &PyInputs, defs: &[DefSite], row: &mut Value) {
             failed.map(move |condition| (name, condition.name()))
         })
         .collect();
+    row["nodes"] = json!(nodes);
     row["edges"] = json!(edges);
     row["stores"] = json!(stores);
     row["reads"] = json!(reads);
@@ -180,21 +184,4 @@ fn is_identifier(text: &str) -> bool {
     text.chars().all(|c| c == '_' || c.is_alphanumeric())
         && !text.starts_with(|c: char| c.is_ascii_digit())
         && !text.is_empty()
-}
-
-/// The lines of every function inside `function`, decorators included.
-fn nested_functions(parsed: &ParsedFile, function: Node<'_>) -> Vec<RangeInclusive<usize>> {
-    let mut out = Vec::new();
-    let mut stack = vec![function];
-    while let Some(node) = stack.pop() {
-        if node.kind() == "function_definition" && node != function {
-            let around = node.parent();
-            let whole = around.filter(|n| n.kind() == "decorated_definition");
-            let whole = whole.unwrap_or(node);
-            out.push(parsed.node_line_range(&whole).0..=last_line(whole));
-        }
-        let mut cursor = node.walk();
-        stack.extend(node.named_children(&mut cursor));
-    }
-    out
 }

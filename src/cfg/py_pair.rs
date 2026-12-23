@@ -9,7 +9,8 @@
 //! - P4 N is not the name of a nested `def`, whose binding the producer does not record;
 //! - P5 no identifier of the owner is outside ASCII (Python compares NFKC forms) and N is not spelled
 //!   `__..` or `_..__..` (it may be the mangled form of another name);
-//! - P6 the line reads N, and every read of it there is evaluated by the owner itself, at that point;
+//! - P6 the line reads N, and every read of it there is evaluated by the owner itself, at that point. The
+//!   decorators and defaults of a nested `def` are; a read in its body, on the same line too, is not;
 //! - P7 no read of N on the line comes after a store of N in the same statement;
 //! - P8 the solver's definitions of N are, by byte, the owner's stores of N and its formal: `transfer`
 //!   compares this syntax inventory with the solver's own list. A definition made for an alias kills
@@ -77,7 +78,7 @@ pub(crate) struct Store {
     header: bool,
 }
 
-/// An occurrence that reads a name, outside nested bodies.
+/// An occurrence that reads a name; `When::Nested` in a nested body.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Read {
     pub(crate) byte: usize,
@@ -291,6 +292,8 @@ impl<'p, 'n, 't> Walk<'p, 'n, 't> {
             | "dictionary_comprehension"
             | "generator_expression" => return self.comprehension(at),
             "lambda" => return self.lambda(at),
+            // A nested body binds nothing here.
+            _ if at.when == When::Nested => {}
             "function_definition" | "class_definition" => self.nested(node),
             "assignment" if node.child_by_field_name("right").is_some() => {
                 self.targets(at, "left", false)
@@ -326,9 +329,7 @@ impl<'p, 'n, 't> Walk<'p, 'n, 't> {
                 }
                 place.in_target |= assigns && field == "left";
                 change(field, &mut place);
-                if place.when != When::Nested {
-                    self.stack.push(place);
-                }
+                self.stack.push(place);
             }
             if !cursor.goto_next_sibling() {
                 return;
@@ -407,7 +408,7 @@ impl<'p, 'n, 't> Walk<'p, 'n, 't> {
         let mut names = BTreeSet::new();
         for clause in &clauses {
             let target = clause.child_by_field_name("left");
-            for name in target.map(identifiers).unwrap_or_default() {
+            for name in target.map(python_target_identifiers).unwrap_or_default() {
                 names.insert(self.parsed.node_text(&name).to_owned());
             }
         }
@@ -484,20 +485,6 @@ fn formals(function: Node<'_>) -> Vec<Node<'_>> {
                 stack.extend(named(formal))
             }
             _ => {}
-        }
-    }
-    out
-}
-
-/// The identifiers under a comprehension's target, attribute members aside.
-fn identifiers(target: Node<'_>) -> Vec<Node<'_>> {
-    let mut out = Vec::new();
-    let mut stack = vec![target];
-    while let Some(node) = stack.pop() {
-        match node.kind() {
-            "identifier" => out.push(node),
-            "attribute" => stack.extend(node.child_by_field_name("object")),
-            _ => stack.extend(named(node)),
         }
     }
     out
