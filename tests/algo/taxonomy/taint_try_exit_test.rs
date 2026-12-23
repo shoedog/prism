@@ -112,7 +112,7 @@ fn keep_python_rows() {
     check(PYTHON, "app.py", Language::Python, false, 100);
 }
 
-/// Whole new handlers: every line is changed (the `Y` rows).
+/// New code (the `Y` rows): every line is changed, but in `Y09` and `Y10` the marked ones.
 #[test]
 fn red_python_rows_of_new_code() {
     check(PYTHON_NEW_CODE, "app.py", Language::Python, true, 6);
