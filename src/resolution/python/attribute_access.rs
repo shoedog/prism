@@ -75,6 +75,9 @@ struct Chosen {
     exact: bool,
     /// The class does not settle the access: the older rule applies beside `functions`.
     open: bool,
+    /// The class only annotates the name and its bases are not all known: an accessor of a class
+    /// above it still runs.
+    from_above: bool,
 }
 
 /// File and span of a class, a name in it.
@@ -87,8 +90,7 @@ struct Resolver<'a> {
     proven_types: BTreeMap<String, BTreeSet<String>>,
     /// The getters an unknown receiver can reach, by name.
     fanout: BTreeMap<&'a str, BTreeSet<&'a FunctionId>>,
-    /// Class name to the names of the classes that list it as a base.
-    subclasses: OnceCell<BTreeMap<String, BTreeSet<String>>>,
+    lineage: OnceCell<Lineage>,
     slots: RefCell<BTreeMap<SlotKey, Slot>>,
     /// Answers of [`Resolver::held`]; `true` for a class reached through an import.
     held: RefCell<BTreeMap<(SlotKey, bool), Held>>,
@@ -134,7 +136,7 @@ impl<'a> Resolver<'a> {
                 &graph.python_inert_initializers,
             ),
             fanout,
-            subclasses: OnceCell::new(),
+            lineage: OnceCell::new(),
             slots: RefCell::default(),
             held: RefCell::default(),
         }
@@ -387,7 +389,13 @@ impl<'a> Resolver<'a> {
         let slot = match self.held(class, name, 0) {
             Held::Slot(slot) => slot,
             Held::Nothing if !on_class => return Chosen::default(),
-            Held::Nothing | Held::Open => return open(),
+            Held::Annotated if !on_class => {
+                return Chosen {
+                    from_above: true,
+                    ..Chosen::default()
+                }
+            }
+            Held::Nothing | Held::Annotated | Held::Open => return open(),
         };
         let mut chosen = Chosen {
             open: slot.maybe_unbound || on_class,
@@ -470,7 +478,7 @@ impl<'a> Resolver<'a> {
             current = base;
         }
         if own.annotated {
-            Held::Nothing
+            Held::Annotated
         } else {
             Held::Open
         }
@@ -513,8 +521,9 @@ impl<'a> Resolver<'a> {
     }
 
     /// The getters a plain read keeps from the rule for unknown receivers, and whether the cap
-    /// cut them off. A known class keeps those of its subclasses, since the object can be one; a
-    /// `Protocol` keeps all, since an implementer need not name it.
+    /// cut them off. A known class keeps those of its subclasses, since the object can be one, and
+    /// those of the classes above it where it only annotates the name; a `Protocol` keeps all,
+    /// since an implementer need not name it.
     fn older_rule(
         &self,
         receiver: &Receiver<'a>,
@@ -534,39 +543,82 @@ impl<'a> Resolver<'a> {
         if getters.len() > FANOUT_CAP {
             return (BTreeSet::new(), class.is_none());
         }
-        let subclasses = class
-            .filter(|class| !is_protocol(class))
-            .map(|class| self.subclasses_of(&class.owner));
+        let related = class.filter(|class| !is_protocol(class)).map(|class| {
+            let lineage = self.lineage();
+            let mut related = names_reached(&lineage.below, &class.owner);
+            if chosen.from_above {
+                related.extend(names_reached(&lineage.above, &class.owner));
+            }
+            related
+        });
         let kept = getters.iter().filter(|getter| {
-            subclasses.as_ref().is_none_or(|subclasses| {
+            related.as_ref().is_none_or(|related| {
                 let owner = self.graph.method_owners.get(**getter);
-                owner.is_some_and(|owner| subclasses.contains(owner.as_str()))
+                owner.is_some_and(|owner| related.contains(owner.as_str()))
             })
         });
         (kept.map(|getter| (*getter).clone()).collect(), false)
     }
 
-    /// Names of the classes below `owner`, by base name across the repository.
-    fn subclasses_of(&self, owner: &str) -> BTreeSet<&str> {
-        let direct = self.subclasses.get_or_init(|| {
-            let mut direct: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    fn lineage(&self) -> &Lineage {
+        self.lineage.get_or_init(|| {
+            let mut lineage = Lineage::default();
             let python = self.files.values();
             for parsed in python.filter(|parsed| parsed.language == Language::Python) {
-                collect_subclasses(parsed, parsed.tree.root_node(), &mut direct);
+                lineage.collect(parsed, parsed.tree.root_node());
             }
-            direct
-        });
-        let mut below = BTreeSet::new();
-        let mut pending = vec![owner];
-        while let Some(name) = pending.pop() {
-            for child in direct.get(name).into_iter().flatten() {
-                if below.insert(child.as_str()) {
-                    pending.push(child);
+            lineage
+        })
+    }
+}
+
+type Names = BTreeMap<String, BTreeSet<String>>;
+
+/// The classes of the repository by base name, in both directions.
+#[derive(Default)]
+struct Lineage {
+    below: Names,
+    above: Names,
+}
+
+impl Lineage {
+    fn collect(&mut self, parsed: &ParsedFile, node: Node<'_>) {
+        if node.kind() == "class_definition" {
+            if let Some(name) = node.child_by_field_name("name") {
+                let name = parsed.node_text(&name);
+                for base in base_names(parsed, node) {
+                    let below = self.below.entry(base.to_string()).or_default();
+                    below.insert(name.to_string());
+                    let above = self.above.entry(name.to_string()).or_default();
+                    above.insert(base.to_string());
                 }
             }
         }
-        below
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            let holds_statements = child.kind().ends_with("_statement")
+                || child.kind().ends_with("_clause")
+                || child.kind().ends_with("_definition")
+                || child.kind() == "block";
+            if holds_statements {
+                self.collect(parsed, child);
+            }
+        }
     }
+}
+
+/// The names one or more steps from `start`.
+fn names_reached<'n>(steps: &'n Names, start: &str) -> BTreeSet<&'n str> {
+    let mut reached = BTreeSet::new();
+    let mut pending: Vec<&str> = vec![start];
+    while let Some(name) = pending.pop() {
+        for next in steps.get(name).into_iter().flatten() {
+            if reached.insert(next.as_str()) {
+                pending.push(next);
+            }
+        }
+    }
+    reached
 }
 
 #[derive(Clone)]
@@ -574,6 +626,8 @@ enum Held {
     Slot(Slot),
     /// The class is known to have no accessor of the name.
     Nothing,
+    /// The class only annotates the name, and a base is not known.
+    Annotated,
     Open,
 }
 
@@ -619,32 +673,6 @@ fn base_names<'a>(parsed: &'a ParsedFile, class: Node<'_>) -> Vec<&'a str> {
 
 fn is_protocol(class: &Class<'_>) -> bool {
     base_names(class.parsed, class.node).contains(&"Protocol")
-}
-
-fn collect_subclasses(
-    parsed: &ParsedFile,
-    node: Node<'_>,
-    direct: &mut BTreeMap<String, BTreeSet<String>>,
-) {
-    if node.kind() == "class_definition" {
-        if let Some(name) = node.child_by_field_name("name") {
-            let name = parsed.node_text(&name);
-            for base in base_names(parsed, node) {
-                let below = direct.entry(base.to_string()).or_default();
-                below.insert(name.to_string());
-            }
-        }
-    }
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        let holds_statements = child.kind().ends_with("_statement")
-            || child.kind().ends_with("_clause")
-            || child.kind().ends_with("_definition")
-            || child.kind() == "block";
-        if holds_statements {
-            collect_subclasses(parsed, child, direct);
-        }
-    }
 }
 
 /// Whether a method of the class assigns `self.name`.
