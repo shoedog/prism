@@ -377,7 +377,9 @@ mod stream;
 /// - v214: a Go def loses the edges into an `if` header row that its initializer overwrites (A2, #1089); cached DataFlow changes.
 /// - v215: `CallGraph::js_module_routes` joins the positional layout (JS/TS module route table, #352); facts only.
 /// - v216: a JS-family loop with a certified constant-true test has no header exit (#797); cached labels and CFG edges change.
-const CACHE_VERSION: u32 = 216;
+/// - v217: Python decorated functions label their edges from the inner definition; captured names and writes without a
+///   kill read `cfg_incomplete` (#1085). Labels only, same layout.
+const CACHE_VERSION: u32 = 217;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -910,7 +912,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 216);
+        assert_eq!(super::CACHE_VERSION, 217);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
