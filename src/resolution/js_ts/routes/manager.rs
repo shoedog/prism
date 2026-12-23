@@ -18,6 +18,7 @@
 //! fallback is not read.
 use super::external::package_name;
 use super::manifest::{join, ManifestError, RouteInventory};
+use super::pnpm_overrides::pnpm_overrides;
 use super::UnknownReason;
 
 #[derive(
@@ -247,6 +248,9 @@ pub(super) struct Override {
     value: String,
     /// Written in the `overrides` field of `package.json`, the one npm reads.
     npm_field: bool,
+    /// An entry of npm's `overrides` map itself whose key is the package's name: npm's rule
+    /// for the install root's own dependency.
+    root_rule: bool,
 }
 
 /// The maps of the root manifest npm looks a `$name` up in, in its order.
@@ -258,7 +262,7 @@ const NPM_REFERENCE_MAPS: [&str; 4] = [
 ];
 
 /// Whether the workspace root replaces package `name` through `overrides`, `resolutions`,
-/// `pnpm.overrides` or the `overrides:` block of `pnpm-workspace.yaml`; the replacing values.
+/// `pnpm.overrides` or the `overrides` map of `pnpm-workspace.yaml`; the replacing values.
 /// An `overrides:` this module does not read is an error whatever it names.
 pub(super) fn overrides(
     inv: &RouteInventory,
@@ -266,45 +270,70 @@ pub(super) fn overrides(
     name: &str,
 ) -> Result<Vec<Override>, UnknownReason> {
     // `a>b`, `a/b` and `**/b` select `b`; `b@^1` selects some versions of `b`.
-    let selects = |key: &str| {
-        let key = key.rsplit('>').next().unwrap_or(key).trim();
+    let named = |key: &str| {
         let at = key
             .rfind('@')
             .filter(|i| *i > key.rfind('/').map_or(0, |s| s + 1));
-        let key = &key[..at.unwrap_or(key.len())];
+        key[..at.unwrap_or(key.len())].to_owned()
+    };
+    let selects = |key: &str| {
+        let key = named(key.rsplit('>').next().unwrap_or(key).trim());
         key == name || key.ends_with(&format!("/{name}"))
     };
     let mut out = Vec::new();
-    let mut pending: Vec<(bool, &serde_json::Value)> = Vec::new();
+    let mut pending: Vec<(bool, bool, &serde_json::Value)> = Vec::new();
     if let Some(p) = inv.pkg(dir) {
         for at in ["/overrides", "/resolutions", "/pnpm/overrides"] {
-            pending.extend(p.pointer(at).map(|v| (at == "/overrides", v)));
+            let npm = at == "/overrides";
+            pending.extend(p.pointer(at).map(|v| (npm, npm, v)));
         }
     }
-    while let Some((npm_field, v)) = pending.pop() {
+    while let Some((npm_field, top, v)) = pending.pop() {
         for (k, v) in v.as_object().into_iter().flatten() {
             if v.is_object() {
-                pending.push((npm_field, v));
+                pending.push((npm_field, false, v));
             }
             if selects(k) {
                 let v = v.get(".").unwrap_or(v);
                 out.push(Override {
                     value: v.as_str().unwrap_or("\0").to_owned(),
                     npm_field,
+                    root_rule: top && named(k) == name,
                 });
             }
         }
     }
     if let Some(Some(b)) = inv.pnpm.get(dir) {
-        let entries =
-            pnpm_overrides(&String::from_utf8_lossy(b)).ok_or(UnknownReason::OverrideUnread)?;
+        let entries = pnpm_overrides(b).ok_or(UnknownReason::OverrideUnread)?;
         let selected = entries.into_iter().filter(|(k, _)| selects(k));
         out.extend(selected.map(|(_, value)| Override {
             value,
             npm_field: false,
+            root_rule: false,
         }));
     }
     Ok(out)
+}
+
+/// Whether npm refuses to install with `replaced`, which puts `spec` in place of `name`, at the
+/// root `dir`: a rule of the root's `overrides` may not change the spec of a dependency the root
+/// itself declares (npm 12.0.2, `@npmcli/arborist` `Node.assertRootOverrides`, `EOVERRIDE`). A
+/// key that selects versions (`name@^1`) counts whatever the declared range.
+pub(super) fn override_conflicts(
+    inv: &RouteInventory,
+    dir: &str,
+    name: &str,
+    replaced: &Override,
+    spec: &str,
+) -> bool {
+    let changes = |declared: &serde_json::Value| declared.as_str() != Some(spec);
+    replaced.root_rule
+        && !matches!(spec, "" | "*")
+        && matches!(manager(inv, dir), Manager::Npm | Manager::Unknown)
+        && inv.pkg(dir).is_some_and(|pkg| {
+            let mut maps = NPM_REFERENCE_MAPS.iter();
+            maps.any(|m| pkg.get(*m).and_then(|m| m.get(name)).is_some_and(changes))
+        })
 }
 
 /// The version `replaced`, an override found at `dir`, puts in place: its own value, or for
@@ -337,37 +366,6 @@ pub(super) fn override_spec<'a>(
     let agree = found.all(|other| other == spec);
     let spec = spec.as_str().filter(|s| !s.trim().is_empty())?;
     (agree && !spec.starts_with('$')).then_some(spec)
-}
-
-/// The `overrides:` block map of a `pnpm-workspace.yaml`: `None` for any other shape of it (a
-/// flow map, an alias, a nested value).
-fn pnpm_overrides(text: &str) -> Option<Vec<(String, String)>> {
-    let scalar = |s: &str| s.trim().trim_matches(['"', '\'']).to_owned();
-    let (mut out, mut inside) = (Vec::new(), false);
-    for line in text.trim_start_matches('\u{feff}').lines() {
-        let line = line.split(" #").next().unwrap_or("").trim_end();
-        if line.is_empty() || line.trim_start().starts_with('#') {
-            continue;
-        }
-        let entry = line.split_once(": ").or_else(|| {
-            let key = line.strip_suffix(':')?;
-            Some((key, ""))
-        });
-        if !line.starts_with([' ', '\t']) {
-            inside = entry.is_some_and(|(k, _)| scalar(k) == "overrides");
-            let other = entry.is_some_and(|(k, v)| inside && !v.is_empty() || k == "<<");
-            if other || line.starts_with('{') {
-                return None;
-            }
-        } else if inside {
-            let (k, v) = entry.map(|(k, v)| (scalar(k), v.trim()))?;
-            if v.is_empty() || v.starts_with(['{', '[', '&', '*', '|', '>', '!']) {
-                return None;
-            }
-            out.push((k, scalar(v)));
-        }
-    }
-    Some(out)
 }
 
 #[cfg(test)]

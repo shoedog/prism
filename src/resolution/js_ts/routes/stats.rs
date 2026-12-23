@@ -8,8 +8,9 @@
 //! member binding that is not an ESM named import: a destructured `require`, or an ESM
 //! import whose local is written or whose file has a parse error) and the type-only total
 //! bound the difference.
-use super::{JsModuleRoute, RouteRecord};
+use super::{JsModuleRoute, RouteProof, RouteRecord};
 use crate::call_graph::{CallGraph, ImportBindingKind};
+use crate::resolution::js_ts::path_modules::PathVia;
 use std::collections::BTreeMap;
 
 fn name<T: serde::Serialize>(v: &T) -> String {
@@ -36,6 +37,12 @@ struct Counts {
     link_manager: BTreeMap<String, usize>,
     computed_alias: usize,
     spec_class: BTreeMap<String, usize>,
+    /// Bindings whose alias route touches a known limit (`AliasLimits`).
+    reference_output: usize,
+    bundler_elsewhere: usize,
+    types_uninstalled: usize,
+    /// Bindings the merged paths lane answers and certificate A refuses.
+    merged_refused: usize,
 }
 
 impl Counts {
@@ -57,6 +64,9 @@ impl Counts {
         *self.class.entry(class).or_default() += 1;
         *self.spec_class.entry(name(&r.class)).or_default() += 1;
         self.computed_alias += usize::from(r.computed_alias);
+        self.reference_output += usize::from(r.limits.reference_output);
+        self.bundler_elsewhere += usize::from(r.limits.bundler_elsewhere);
+        self.types_uninstalled += usize::from(r.limits.types_uninstalled);
         if let Some(manager) = &r.manager {
             *self.link_manager.entry(name(manager)).or_default() += 1;
         }
@@ -89,7 +99,26 @@ pub(crate) fn route_stats(cg: &CallGraph) -> Option<serde_json::Value> {
                 _ => "other_member",
             };
             *c.by_kind.entry(kind).or_default() += 1;
-            c.add(route(file, &b.module_path));
+            let record = route(file, &b.module_path);
+            c.add(record);
+            let key = (file.clone(), b.module_path.clone());
+            if kind == "esm_member" {
+                let counted = record.is_some_and(|r| r.limits.reference_output);
+                let terminal = cg.js_module_routes.terminal_referenced.contains(&key);
+                c.reference_output += usize::from(terminal && !counted);
+            }
+            let merged = cg.js_ts_path_modules.get(&key);
+            let alias = record.is_some_and(|r| {
+                matches!(
+                    r.route,
+                    JsModuleRoute::File {
+                        proof: RouteProof::Alias,
+                        ..
+                    }
+                )
+            });
+            c.merged_refused +=
+                usize::from(merged.is_some_and(|m| matches!(m.via, PathVia::Project(_))) && !alias);
         }
     }
     for (file, facts) in &cg.js_ts_exports {
@@ -125,5 +154,9 @@ pub(crate) fn route_stats(cg: &CallGraph) -> Option<serde_json::Value> {
         "link_manager": c.link_manager,
         "bundler_computed_alias": c.computed_alias,
         "spec_class": c.spec_class,
+        "alias_reference_output": c.reference_output,
+        "alias_bundler_elsewhere": c.bundler_elsewhere,
+        "alias_types_uninstalled": c.types_uninstalled,
+        "alias_merged_refused": c.merged_refused,
     }))
 }

@@ -331,7 +331,9 @@
       "app.tsx": "import { real as picked } from '@lib';\nexport function run() { picked(); }\n",
       "lib/real.tsx": "export function real() { return 1; }\n",
       "decoy/real.tsx": "export function real() { return 2; }\n"
-    }
+    },
+    "certified": "lib/real.tsx",
+    "certified_why": "the include pattern decides membership only, which the certificate does not read; TypeScript 5.9.3 names the same file"
   },
   {
     "case": "C78-excluding-twins-tsx",

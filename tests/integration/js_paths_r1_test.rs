@@ -125,11 +125,8 @@ fn r1_controls(stars: bool) {
                 case["target"].as_str().unwrap(),
             );
         } else {
-            assert_eq!(
-                outcome(&head, app, "picked"),
-                outcome(&base, app, "picked"),
-                "{name}"
-            );
+            eprintln!("case: {name}");
+            assert_merged_refuses(d.path(), app, "@lib", "picked", case["certified"].as_str());
         }
         if name.starts_with("C44") || name.starts_with("C59") {
             let ext = name.rsplit('-').next().unwrap();
@@ -178,14 +175,9 @@ fn js_paths_r2_matcher_and_targeted_ownership_barriers() {
         for (p, text) in case["payload"].as_object().unwrap() {
             write(d.path(), p, text.as_str().unwrap());
         }
-        let loaded = load_repo(d.path()).unwrap();
-        let base = CallGraph::build(&loaded.files);
-        assert_eq!(
-            outcome(&graph(d.path()), case["app"].as_str().unwrap(), "picked"),
-            outcome(&base, case["app"].as_str().unwrap(), "picked"),
-            "{}",
-            case["case"]
-        );
+        let app = case["app"].as_str().unwrap();
+        eprintln!("case: {}", case["case"]);
+        assert_merged_refuses(d.path(), app, "@lib", "picked", case["certified"].as_str());
     }
 }
 

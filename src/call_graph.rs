@@ -624,16 +624,17 @@ pub struct CallGraph {
     pub indexed_files: BTreeSet<String>,
     /// P1 proven non-relative modules; empty for convention-only builds.
     #[serde(default)]
-    pub js_ts_path_modules: BTreeMap<(String, String), (String, String)>,
-    /// Alias-only export tables. Every hop uses P1 occupancy/Node10 proof;
-    /// the config path partitions callers by their owning project's options.
+    pub js_ts_path_modules:
+        BTreeMap<(String, String), crate::resolution::js_ts::path_modules::PathModule>,
+    /// Alias-only export tables by proof: every hop uses P1 occupancy/Node10 proof under the
+    /// owning project's options, or the strict step of a certified row.
     #[serde(default)]
     pub js_ts_path_exports: BTreeMap<
-        String,
-        BTreeMap<String, BTreeMap<String, crate::ast::js_ts::exports::ResolvedJsExport>>,
+        crate::resolution::js_ts::path_modules::PathVia,
+        crate::resolution::js_ts::path_modules::ExportTable,
     >,
     /// js-modules slice 0: the module route of every `(JS-family importer, specifier)`
-    /// import pair (`resolution::js_ts::routes`). Recorded only; no resolution reads it.
+    /// import pair (`resolution::js_ts::routes`); its alias rows feed `js_ts_path_modules`.
     #[serde(default)]
     pub js_module_routes: crate::resolution::js_ts::routes::JsModuleRoutes,
     /// P4: JS/TS raw (per-file, un-resolved) export facts — default exports,
@@ -1944,80 +1945,6 @@ impl CallGraph {
     /// `apply_go_registrations`/`apply_go_interface_dispatch`: a barrel's
     /// resolution can depend on an unchanged file elsewhere, so it can't be
     /// incrementally patched per changed file.
-    pub(crate) fn apply_js_paths(&mut self, inputs: Option<&ScopeGraphBuildInputs>) {
-        self.js_ts_path_modules.clear();
-        self.js_ts_path_exports.clear();
-        let Some(inputs) = inputs else {
-            return;
-        };
-        let mut resolver =
-            crate::resolution::js_ts::paths::Resolver::new(&inputs.js_paths_snapshot);
-        for (file, bindings) in &self.import_bindings {
-            if !matches!(
-                crate::languages::Language::from_path(file),
-                Some(
-                    crate::languages::Language::JavaScript
-                        | crate::languages::Language::TypeScript
-                        | crate::languages::Language::Tsx
-                )
-            ) {
-                continue;
-            }
-            for b in bindings {
-                if b.eligible
-                    && b.kind == ImportBindingKind::MemberImport
-                    && self
-                        .js_ts_exports
-                        .get(file)
-                        .is_some_and(|exports| exports.esm_named_imports.contains(&b.local))
-                {
-                    if let Some(target) =
-                        resolver.resolve(file, &b.module_path, &self.indexed_files)
-                    {
-                        self.js_ts_path_modules.insert(
-                            (file.clone(), b.module_path.clone()),
-                            (
-                                target,
-                                resolver.project(file).expect("resolved caller project"),
-                            ),
-                        );
-                    }
-                }
-            }
-        }
-        for project in self
-            .js_ts_path_modules
-            .values()
-            .map(|(_, project)| project.clone())
-            .collect::<BTreeSet<_>>()
-        {
-            let resolve_module =
-                |from: &str, spec: &str| resolver.hop(&project, from, spec, &self.indexed_files);
-            let roots = self
-                .js_ts_path_modules
-                .values()
-                .filter_map(|(file, owner)| (*owner == project).then_some(file))
-                .collect::<BTreeSet<_>>();
-            let resolution = crate::ast::js_ts::exports::resolve_js_exports_for(
-                &self.js_ts_exports,
-                &resolve_module,
-                roots,
-            );
-            self.js_ts_path_exports.insert(project, resolution.resolved);
-        }
-    }
-
-    pub(crate) fn resolve_js_ts_member_module(&self, module: &str, caller: &str) -> Option<String> {
-        let relative = module.trim();
-        if is_js_ts_relative_specifier(relative) {
-            resolve_js_ts_relative_module(relative, caller, &self.indexed_files)
-        } else {
-            self.js_ts_path_modules
-                .get(&(caller.into(), module.into()))
-                .map(|(target, _)| target.clone())
-        }
-    }
-
     pub fn apply_js_export_resolution(&mut self) {
         self.clear_js_export_resolution();
         let indexed_files = &self.indexed_files;

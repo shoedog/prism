@@ -123,10 +123,10 @@ fn old_and_future_prefixes_emit_the_existing_diagnostic_exactly_once() {
 
 #[test]
 fn a_cache_at_the_base_layout_version_never_reaches_the_payload_decoder() {
-    // The Go import index of #1088 PR 1c changes `CallGraph` inside the positional bincode
-    // layout, so a file written by main before it (v218) holds another layout: the version
-    // prefix must reject it before the payload decoder runs.
-    const BASE_LAYOUT: u32 = 218;
+    // The Python accessor table of #1133 step 1 adds a field to `CallGraph` inside the
+    // positional bincode layout, so a file written by main before it (v220) holds another
+    // layout: the version prefix must reject it before the payload decoder runs.
+    const BASE_LAYOUT: u32 = 220;
     assert!(super::super::CACHE_VERSION > BASE_LAYOUT);
     let (graph, hashes) = fixture();
     let mut bytes = owned_encoding(&graph, &hashes);

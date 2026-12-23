@@ -185,9 +185,40 @@ A note in `CLAUDE.md` saying such code is out of model was considered and reject
 
 ## 2. Imports and modules
 
+- **tsconfig `paths` aliases** (#352). The merged lane follows the options of the one config that owns the importer (`moduleResolution` `node`). Slice 1a adds Exact edges wherever every config above the importer, every module mode and every bundler table agree on one `.ts`/`.tsx` file. Still without an edge:
+  - an alias under a config whose `extends` parent is outside the checkout (`alias_config_external_parent`), which includes every installed base (`@vue/tsconfig`, `expo/tsconfig.base`, `@tsconfig/*`, `@react-native/typescript-config`), so a stock create-vue, Expo or React Native project gets no alias edge; one matched by `baseUrl` alone (`alias_base_url`), and one whose target is JavaScript;
+  - an alias whose export goes on through another alias or a package, or more than two files below the barrel (`MAX_REEXPORT_DEPTH`);
+  - `import * as ns`, `require` and imported props through an alias the merged lane does not follow;
+  - an import in a file with a parse error (no ESM named import is recorded; the vendored TSX grammar does not parse `` styled.div<{ a?: T }>`..` ``); relative imports still bind there;
+  - **a checkout with built packages gets fewer edges** (`alias_package_conflict`): a manifest entry that names an existing output competes with the source. On the measured corpora up to 9,956 of 18,582 sites would go;
+  - a checkout below a directory that has a `node_modules` gets none (`ambient_unread`).
+  - a bundler, jest or babel table above the importer with an entry for the name that is not read, or with a part no reader follows while nothing in the same file is counted as computed (`alias_bundler_unread`): root-relative and working-directory values (Vite `'/src'`, `path.resolve('./src')`), relative strings (babel module-resolver `'./src'`), a table written by assignment or spread from the previous one (`config.resolve.alias = { ...config.resolve.alias, .. }`, the usual Next and webpack form), and regular expressions other than `^`, text, `(.*)`, `(.*?)`, `(.+)`, `([^/]+)` and `$`;
+  - a target with a platform variant beside it (`x.web.ts`, `x.native.tsx`, `index.ios.tsx`) or a `browser` map entry, and a repository package that is declared without a proved link (`alias_declared_dependency`).
+
+  NameOnly instead of Exact: a call from an anonymous function when the imported module has a re-export prism cannot resolve, such as one from an npm package. Relative imports have the same rule.
+
+  Answered although a program may name something else, each counted in `js_module_routes` of `nav call-stats`: the file lies in a referenced project, where TypeScript binds the declaration built from it (`alias_reference_output`); a bundler table filled in code (`bundler_computed_alias`); another application's bundler (`alias_bundler_elsewhere`); a declared `@types` package that is not installed (`alias_types_uninstalled`). Not counted: a config elsewhere that includes the importer without being above it, and an alias a bundler plugin adds.
+
+  More known limits of the alias certificate, none of them counted.
+
+  Answered, although a tool may load another file (no real case is known):
+  - a package whose `main` names a `.js` file that exists only as its TypeScript twin, beside a root `index.js`: CommonJS falls back to the index;
+  - an `extends` parent in a workspace package, where a nested manifest has a `tsconfig` field, or where the subpath exists both without extension and as `.json`;
+  - a repository package declared only in `peerDependencies` with a range its version does not satisfy: npm 7 installs the registry copy;
+  - a jest `rootDir` that a base configuration sets through a function call (`merge(base, { .. })`), and a file whose extension the tool adds by default or takes from a list in another file;
+  - a bundler alias changed in a way the reader does not see: `const { alias: aliases } = config.resolve; aliases['@'] = ..`, `const { alias } = config.resolve; const aliases = alias; ..`, or `Object.assign(config.resolve.alias, ..)` and `const aliases = config.resolve.alias; aliases['@'] = ..` in a file that also has a computed table (`{ ...config.resolve.fallback, fs: false }`), where `bundler_computed_alias` counts the edge. None of these forms is in 146 bundler configurations searched by form;
+  - a jest root that another construct sets (`({ unit: { ...own, ...base } }).unit`, a string `'rootDir'` elsewhere, `globals.rootDir` in JSON), and a listed compound extension (`mock.js`) that makes a replacement exist.
+
+  Refused, although the answer is right:
+  - an extension list that is not a literal in place (`config.resolve.extensions = ['.ts']`): `.json` and every string of the file that could be one count as listed;
+  - any mention of a name `alias` or `fallback` outside a table, when no entry names the specifier and nothing in the file is computed;
+  - suffix fallbacks that TypeScript has: a target `x.jsx` or `x.tsx` with only `x.ts`, and `x.ts` with only `x.tsx`;
+  - a package declared by `file:` or `link:` outside a workspace, or only as a `workspace:*` peer dependency (`alias_declared_dependency`);
+  - a `.js` re-export in a barrel behind an alias (`export * from './pick.js'`, where `pick.ts` is the source). It is ordinary in ESM packages: directus writes 680 of them, though its aliases already refuse for another reason.
 - **Packages.** Bare specifiers resolve only through tsconfig `paths`. Workspace packages (`package.json` `exports`/`main`/`types`), npm packages and `node:` builtins are external: no edge. Lane PKG, parked: #352.
 - **Imported classes and objects as qualifiers.** `import { C } from './m'; C.m()` and `new C()` get no Exact edge. Lane S2, parked: #353.
 - **Relative import resolution** (all recorded in #371):
+  - wrong, and refused by the alias certificate since slice 1a: `./x` (and an alias that the older `paths` lane resolves) binds `x.ts` Exact beside a platform variant (`x.web.ts`), an `x.mts`, an `x.json` that Node reads before `x/index.ts`, or a `browser` map that replaces the file. No such file stands beside a relative target in the five measured JS/TS repositories;
   - wrong: when the namespace export proof fails, the fallback matches files by stem and grades eligible spelling matches Exact (private function-expression names excluded), so `N.f()` can bind `other/x.ts:f`;
   - missing:
     - a barrel conflict check that counts a forwarded type-only import;
