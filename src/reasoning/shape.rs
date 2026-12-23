@@ -1,6 +1,6 @@
 //! Output shaping helpers for the Tier-2 reasoning layer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use petgraph::graph::NodeIndex;
 use petgraph::Direction;
@@ -55,20 +55,65 @@ pub fn reachability_for_node(
     //
     // BoundaryExited (indeterminate — taint exits to a callee we do not trace into in v1) iff the
     // sink IS a boundary target, OR is forward-reachable from one within the callee's function.
-    // Reachability uses `forward_reachable_in_function` — the SAME function-scoped traversal that
+    // Reachability uses `forward_reachable_in_function_ordered` — the SAME function-scoped traversal that
     // produced the boundary, including the parameter-binding bridge — so classification cannot
     // disagree with the BFS. The legacy `dfg_forward_reachable` used here previously was not
     // function-scoped: its `(file,line)` same-line propagation leaks across functions sharing a
     // minified line, over-firing `BoundaryExited` for a sink in a different function.
-    for b in &trace.boundary {
-        if b.to == sink {
-            return Reachability::BoundaryExited;
-        }
-        if cpg.forward_reachable_in_function(b.to).contains(&sink) {
-            return Reachability::BoundaryExited;
-        }
+    match first_boundary_to(cpg, trace, None, sink, None, &mut Vec::new()) {
+        Some(_) => Reachability::BoundaryExited,
+        None => Reachability::NotReached,
     }
-    Reachability::NotReached
+}
+
+/// The first refused hop (of `root`'s, if given) whose target is the sink or reaches it inside the
+/// target's function. Only when there is none, what the wrapped assignments feed across lines
+/// counts too: behind the same hops, then behind the refusals of the walk's second stage
+/// ([`Trace::added`]).
+fn first_boundary_to<'a>(
+    cpg: &CodePropertyGraph,
+    trace: &'a Trace,
+    root: Option<NodeIndex>,
+    sink: NodeIndex,
+    order: Option<&dyn SameLineOrderView>,
+    ordering_warnings: &mut Vec<OrderingWarning>,
+) -> Option<&'a BoundaryEdge> {
+    let of_root = |edge: &&BoundaryEdge| root.is_none_or(|root| edge.root == root);
+    let mut undecided = Vec::new();
+    for edge in trace.boundary.iter().filter(of_root) {
+        if edge.to == sink {
+            return Some(edge);
+        }
+        let line = cpg.forward_reachable_in_function_ordered(edge.to, order, ordering_warnings);
+        if line.contains(&sink) {
+            return Some(edge);
+        }
+        undecided.push((edge, line));
+    }
+    if !cpg.value_feeds {
+        return None;
+    }
+    // Warnings of the second pass are the caller's only with its answer.
+    let mut warnings = Vec::new();
+    let mut across = |edge: &BoundaryEdge, line: &BTreeSet<NodeIndex>| {
+        let across = cpg.forward_reachable_across_lines(edge.to, line, order, &mut warnings);
+        across.contains(&sink)
+    };
+    let mut found = undecided
+        .iter()
+        .find(|(edge, line)| across(edge, line))
+        .map(|&(edge, _)| edge);
+    if found.is_none() {
+        found = trace.added.boundary.iter().filter(of_root).find(|edge| {
+            let mut ignored = Vec::new();
+            let line = cpg.forward_reachable_in_function_ordered(edge.to, order, &mut ignored);
+            edge.to == sink || line.contains(&sink) || across(edge, &line)
+        });
+    }
+    if found.is_some() {
+        ordering_warnings.extend(warnings);
+    }
+    found
 }
 
 pub fn reachability_for_node_from(
@@ -107,16 +152,10 @@ pub(super) fn reachability_and_boundary<'a>(
     {
         return (Reachability::Reached, None);
     }
-    for boundary in trace.boundary.iter().filter(|edge| edge.root == root) {
-        if boundary.to == sink
-            || cpg
-                .forward_reachable_in_function_ordered(boundary.to, order, ordering_warnings)
-                .contains(&sink)
-        {
-            return (Reachability::BoundaryExited, Some(boundary));
-        }
+    match first_boundary_to(cpg, trace, Some(root), sink, order, ordering_warnings) {
+        Some(edge) => (Reachability::BoundaryExited, Some(edge)),
+        None => (Reachability::NotReached, None),
     }
-    (Reachability::NotReached, None)
 }
 
 pub fn sink_nodes_at(cpg: &CodePropertyGraph, file: &str, line: usize) -> Vec<NodeIndex> {
@@ -194,71 +233,16 @@ pub fn witness_graph_for_node(
     trace: &Trace,
     sink: NodeIndex,
 ) -> Option<GraphPayload> {
-    if !trace.in_frontier(sink) {
-        return None;
-    }
-    let mut chain = Vec::new();
-    let root = trace
-        .frontier_by_root
-        .iter()
-        .find_map(|(&root, frontier)| frontier.contains(&sink).then_some(root));
-    let mut cur = sink;
-    chain.push(cur);
-    if let Some(root) = root {
-        // `parents_by_root` is a per-root tree (first-enqueue-wins in `taint_trace`), so this is
-        // acyclic; the `seen` guard bounds the walk defensively against any future parent-slot
-        // reassignment rather than relying on a non-local invariant.
-        let mut seen = std::collections::BTreeSet::from([cur]);
-        while let Some((p, _)) = trace.parents_by_root.get(&(root, cur)) {
-            if !seen.insert(*p) {
-                break;
-            }
-            cur = *p;
-            chain.push(cur);
-        }
-    }
-    chain.reverse();
-
-    let mut idx_of: BTreeMap<NodeIndex, usize> = BTreeMap::new();
-    let mut nodes = Vec::new();
-    for &n in &chain {
-        idx_of.entry(n).or_insert_with(|| {
-            nodes.push(node_of(cpg, n));
-            nodes.len() - 1
-        });
-    }
-
-    let relations = window_relations(trace, root, &chain);
-    let mut edges = Vec::new();
-    for (w, relation) in chain.windows(2).zip(relations) {
-        let (from, to) = (w[0], w[1]);
-        if from == to {
-            continue;
-        }
-        // Exhaustive over `Option<Relation>` (no `_` wildcard): a new `Relation` variant must be a
-        // compile error here, not a silent `"DataFlow"` mislabel that freezes into Plan B's wire shape.
-        let kind = match relation {
-            Some(Relation::DataFlow) | None => "DataFlow",
-            Some(Relation::AssignmentPropagation) => "AssignmentPropagation",
-            Some(Relation::RecoveredDefUse) => "RecoveredDefUse",
-            Some(Relation::CallDescent) => "CallDescent",
-            Some(Relation::ReturnInput) => "ReturnInput",
-            Some(Relation::ReturnFlow) => "ReturnFlow",
-        };
-        edges.push(GraphEdge {
-            from: idx_of[&from],
-            to: idx_of[&to],
-            kind: kind.to_string(),
-        });
-    }
-    Some(GraphPayload { nodes, edges })
+    let mut roots = trace.frontier_by_root.iter();
+    let (&root, _) = roots.find(|(_, reached)| reached.contains(&sink))?;
+    witness_graph_for(cpg, trace, root, sink)
 }
 
-/// Per-window `Relation` label for `chain.windows(2)`, recovered from `parents_by_root` — the SAME
-/// recovery pattern the witness-graph edge-kind labeling below already performs. Entry `i` is the
-/// relation for the edge `(chain[i], chain[i+1])`; `None` when `root` is unknown or no parent record
-/// exists for that window (the wire boundary treats an absent relation as `"DataFlow"`, matching the
-/// exhaustive match in [`witness_graph_for_chain`]). Exposed so
+/// Per-window `Relation` label for `chain.windows(2)`, recovered from the witness of the chain's
+/// last node when `chain` is that witness ([`witness_chain_for`]), else from `parents_by_root`.
+/// Entry `i` is the relation for the edge `(chain[i], chain[i+1])`; `None` when `root` is unknown or
+/// no parent record exists for that window (the wire boundary treats an absent relation as
+/// `"DataFlow"`, matching the exhaustive match in [`witness_graph_for_chain`]). Exposed so
 /// `reasoning::sanitizer_walk::sanitized_hits_on_chain` (P14 §S4) can skip `CallDescent` windows
 /// without re-deriving relations from bytes.
 pub fn window_relations(
@@ -266,6 +250,13 @@ pub fn window_relations(
     root: Option<NodeIndex>,
     chain: &[NodeIndex],
 ) -> Vec<Option<Relation>> {
+    if let (Some(root), Some(&last)) = (root, chain.last()) {
+        let hops = trace.witness_hops(root, last);
+        let nodes = hops.iter().rev().map(|hop| hop.1);
+        if nodes.eq(chain[1..].iter().copied()) {
+            return hops.iter().rev().map(|hop| Some(hop.2)).collect();
+        }
+    }
     chain
         .windows(2)
         .map(|w| {
@@ -292,17 +283,9 @@ pub fn witness_chain_for(
         return None;
     }
 
-    let mut chain = Vec::new();
-    let mut cur = sink;
-    chain.push(cur);
-    let mut seen = std::collections::BTreeSet::from([cur]);
-    while let Some((p, _)) = trace.parents_by_root.get(&(root, cur)) {
-        if !seen.insert(*p) {
-            break;
-        }
-        cur = *p;
-        chain.push(cur);
-    }
+    let hops = trace.witness_hops(root, sink);
+    let mut chain = vec![sink];
+    chain.extend(hops.iter().map(|hop| hop.0));
     chain.reverse();
     Some(chain)
 }
@@ -327,7 +310,8 @@ pub fn chain_nodes(
 
 /// `GraphPayload` for an already-computed witness `chain` (root first, sink last), plus the
 /// `chain_nodes`-derived `idx_of` map used to build it. `root` is only used to look up each edge's
-/// `Relation` label in `trace.parents_by_root`.
+/// `Relation` label ([`window_relations`]). A route of the second stage can pass a hop twice; the
+/// graph names it once.
 ///
 /// Returning `idx_of` (F3) lets callers that need to attach MORE nodes/edges to this SAME witness
 /// graph afterward (P10's sanitizer-step attachment in `taint_reaches.rs::witness_mode`) reuse the
@@ -341,12 +325,14 @@ pub fn witness_graph_for_chain(
     let (nodes, idx_of) = chain_nodes(cpg, chain);
 
     let relations = window_relations(trace, Some(root), chain);
-    let mut edges = Vec::new();
+    let (mut edges, mut drawn) = (Vec::new(), BTreeSet::new());
     for (w, relation) in chain.windows(2).zip(relations) {
         let (from, to) = (w[0], w[1]);
         if from == to {
             continue;
         }
+        // Exhaustive over `Option<Relation>` (no `_` wildcard): a new `Relation` variant must be a
+        // compile error here, not a silent `"DataFlow"` mislabel that freezes into the wire shape.
         let kind = match relation {
             Some(Relation::DataFlow) | None => "DataFlow",
             Some(Relation::AssignmentPropagation) => "AssignmentPropagation",
@@ -355,11 +341,13 @@ pub fn witness_graph_for_chain(
             Some(Relation::ReturnInput) => "ReturnInput",
             Some(Relation::ReturnFlow) => "ReturnFlow",
         };
-        edges.push(GraphEdge {
-            from: idx_of[&from],
-            to: idx_of[&to],
-            kind: kind.to_string(),
-        });
+        if drawn.insert((from, to, kind)) {
+            edges.push(GraphEdge {
+                from: idx_of[&from],
+                to: idx_of[&to],
+                kind: kind.to_string(),
+            });
+        }
     }
     (GraphPayload { nodes, edges }, idx_of)
 }

@@ -6,21 +6,21 @@
 
 use crate::algorithms::taint::python::sinks::python_sink_with_inline_flask_source;
 use prism::ast::ParsedFile;
-use prism::data_flow::{FlowEdge, FlowPath};
+use prism::data_flow::FlowPath;
 use prism::languages::Language;
 use std::collections::{BTreeMap, BTreeSet};
 
 type Lines = BTreeSet<(String, usize)>;
 
 #[derive(Default)]
-pub(super) struct AddedPaths {
+pub(super) struct ExitPaths {
     /// Whole paths, for a sink asks which of its arguments a path taints.
     pub(super) paths: Vec<FlowPath>,
     /// The lines they alone come to.
     brought: Lines,
 }
 
-impl AddedPaths {
+impl ExitPaths {
     /// Drop the paths that bring no line of their own. `paths` are those of the stored graph.
     pub(super) fn settle(
         &mut self,
@@ -55,11 +55,5 @@ impl AddedPaths {
     /// Whether `line` is left to these paths.
     pub(super) fn bring(&self, line: &(String, usize)) -> bool {
         self.brought.contains(line)
-    }
-
-    /// The edges to such lines.
-    pub(super) fn edges(&self) -> impl Iterator<Item = &FlowEdge> {
-        let edges = self.paths.iter().flat_map(|path| &path.edges);
-        edges.filter(|edge| self.bring(&(edge.to.file.clone(), edge.to.line)))
     }
 }

@@ -44,3 +44,4 @@ mod taint_sink_strength_test;
 mod taint_sink_test;
 mod taint_trace_test;
 mod taint_try_exit_test;
+mod value_feed_test;

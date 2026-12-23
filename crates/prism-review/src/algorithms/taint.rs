@@ -4,13 +4,13 @@
 //! propagates taint forward through assignments and function calls. Reports all
 //! paths from taint sources to potential sinks (SQL, exec, file ops, HTTP responses).
 
-mod added;
 mod attribution;
 pub(crate) mod boundary;
 mod cleansing;
 #[allow(dead_code)] // S4c2 is the first production caller.
 pub(crate) mod context_budget;
 mod diff_dependence;
+mod exit_paths;
 mod flat;
 #[allow(dead_code)] // S4c2 supplies the first production caller.
 pub(crate) mod frontier;
@@ -29,6 +29,7 @@ mod sink_match;
 mod sink_rules;
 #[allow(dead_code)] // `slice_scoped` has no production caller until S4.
 mod source_scope;
+mod stages;
 mod trace;
 
 pub use go::sinks::{GO_CWE22_SINKS, GO_CWE78_SINKS};
