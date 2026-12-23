@@ -342,6 +342,26 @@ class A {
     return 0;
     }
 }
+=== RED D09 seed last in finally, the raise goes on to the outer handler
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    try {
+        try {
+            risk();
+        } catch (E1 e) {
+            risk();
+        } finally {
+            cmd = a; // @seed
+        }
+        return 1;
+    } catch (E1 e) {
+        Runtime.getRuntime().exec(cmd); // @found
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
 === KEEP E01 last in if arm
 class A {
     static int run(String a) throws Exception {

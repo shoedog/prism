@@ -201,10 +201,19 @@ impl<'t> Exits<'t> {
 
         let mut in_body = BTreeSet::from([line(node)]);
         self.raising(body, &mut in_body);
+        // A `finally` in the body that ends with a raise under way hands it on.
+        let inner = self.nodes_under(body).into_iter().filter(|n| is_try(*n));
+        let passed_on: BTreeSet<usize> = inner
+            .filter_map(|inner| Try::of(inner).finalizer)
+            .flat_map(|finalizer| self.block_completions(finalizer, &[]))
+            .collect();
         for handler in &parts.handlers {
             let entry = self.entry(*handler, end);
             for from in &in_body {
                 steps.raise.entry(*from).or_default().push(entry.clone());
+            }
+            for from in &passed_on {
+                steps.complete.entry(*from).or_default().push(entry.clone());
             }
         }
         if let Some(finalizer) = parts.finalizer {

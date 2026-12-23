@@ -293,6 +293,20 @@ def run(a):
     except ValueError:
         return 1
     os.system(cmd) # @silent
+=== RED D09 seed last in finally, the raise goes on to the outer handler
+import os
+def run(a):
+    try:
+        try:
+            risk()
+        except ValueError:
+            risk()
+        finally:
+            cmd = a # @seed
+        return 1
+    except ValueError:
+        os.system(cmd) # @found
+    os.system(cmd) # @found
 === KEEP E01 last in if arm
 import os
 def run(a):

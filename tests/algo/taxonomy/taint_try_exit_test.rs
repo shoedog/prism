@@ -10,7 +10,7 @@
 //! - `@found-dead`: it cannot, but main reports the sink and still does (a known limit).
 //!
 //! The Python, JavaScript and C++ answers come from running the programs; the Java ones are
-//! inferred from the same shapes in Python. `RED` rows fail on main at 805bb01ae; `KEEP` rows
+//! inferred from the same shapes in Python. `RED` rows fail on main at ca13ff341; `KEEP` rows
 //! pin what must not move.
 
 use crate::common::*;
@@ -98,7 +98,7 @@ const CPP: &str = include_str!("../../fixtures/taint_try_exit/cpp.txt");
 
 #[test]
 fn red_python_rows() {
-    check(PYTHON, "app.py", Language::Python, true, 46);
+    check(PYTHON, "app.py", Language::Python, true, 47);
 }
 
 #[test]
@@ -108,9 +108,9 @@ fn keep_python_rows() {
 
 #[test]
 fn red_javascript_rows() {
-    check(JAVASCRIPT, "a.js", Language::JavaScript, true, 31);
-    check(JAVASCRIPT, "a.ts", Language::TypeScript, true, 31);
-    check(JAVASCRIPT, "a.tsx", Language::Tsx, true, 31);
+    check(JAVASCRIPT, "a.js", Language::JavaScript, true, 32);
+    check(JAVASCRIPT, "a.ts", Language::TypeScript, true, 32);
+    check(JAVASCRIPT, "a.tsx", Language::Tsx, true, 32);
 }
 
 #[test]
@@ -122,7 +122,7 @@ fn keep_javascript_rows() {
 
 #[test]
 fn red_java_rows() {
-    check(JAVA, "A.java", Language::Java, true, 34);
+    check(JAVA, "A.java", Language::Java, true, 35);
 }
 
 #[test]

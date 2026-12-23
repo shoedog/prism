@@ -260,6 +260,24 @@ function run(a) {
     }
     cp.exec(cmd); // @silent
 }
+=== RED D09 seed last in finally, the raise goes on to the outer handler
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    try {
+        try {
+            risk();
+        } catch (e) {
+            risk();
+        } finally {
+            cmd = a; // @seed
+        }
+        return 1;
+    } catch (e) {
+        cp.exec(cmd); // @found
+    }
+    cp.exec(cmd); // @found
+}
 === KEEP E01 last in if arm
 const cp = require("child_process");
 function run(a) {
