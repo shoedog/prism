@@ -199,10 +199,8 @@ fn refused_entries(root: &Path, dir: &Path, out: &mut Vec<SkippedFile>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
-    for entry in entries.flatten() {
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
+    let typed = |entry: std::fs::DirEntry| entry.file_type().ok().map(|kind| (entry, kind));
+    for (entry, kind) in entries.flatten().filter_map(typed) {
         let name = entry.file_name().to_string_lossy().into_owned();
         let path = super::rel(root, &entry.path());
         let mut push = |path, reason| out.push(SkippedFile { path, reason });
@@ -353,19 +351,13 @@ fn skipped_tree(
     const REASON: &str = "ignored";
     let dir = dir.trim_end_matches('/');
     dirs.push(dir.to_string());
-    let unread = |out: &mut BTreeMap<String, GoLoss>| {
-        insert(out, format!("{dir}/"), REASON, GoHides::tree());
+    let names = std::fs::read_dir(root.join(dir)).and_then(|entries| {
+        let named = entries.map(|e| Ok(e?.file_name().to_string_lossy().into_owned()));
+        named.collect::<std::io::Result<Vec<String>>>()
+    });
+    let Ok(mut names) = names else {
+        return insert(out, format!("{dir}/"), REASON, GoHides::tree());
     };
-    let Ok(entries) = std::fs::read_dir(root.join(dir)) else {
-        return unread(out);
-    };
-    let mut names = Vec::new();
-    for entry in entries {
-        match entry {
-            Ok(entry) => names.push(entry.file_name().to_string_lossy().into_owned()),
-            Err(_) => unread(out),
-        }
-    }
     names.sort();
     let mut seen: BTreeSet<bool> = BTreeSet::new();
     for name in names {

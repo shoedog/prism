@@ -170,29 +170,28 @@ fn read_directory(root: &Path, dir: &str, with_tests: bool) -> Directory {
         with_tests,
         ..Directory::default()
     };
-    let tree = |out: &mut Directory| {
+    let entries = std::fs::read_dir(root.join(dir));
+    if matches!(&entries, Err(error) if error.kind() == std::io::ErrorKind::NotFound) {
+        return out; // an import path of no directory of the repository
+    }
+    let listed = entries.and_then(|entries| {
+        let typed = entries.map(|entry| {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            Ok((name, entry.file_type()?))
+        });
+        typed.collect::<std::io::Result<Vec<_>>>()
+    });
+    let Ok(listed) = listed else {
         let hides = GoHides {
             tree: true,
             ..GoHides::default()
         };
         let reason = "unreadable";
         out.losses.insert(join(dir, "."), GoLoss { reason, hides });
+        return out;
     };
-    let entries = match std::fs::read_dir(root.join(dir)) {
-        Ok(entries) => entries,
-        // An import path of no directory of the repository.
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return out,
-        Err(_) => {
-            tree(&mut out);
-            return out;
-        }
-    };
-    for entry in entries {
-        let Ok(entry) = entry else {
-            tree(&mut out);
-            continue;
-        };
-        let name = entry.file_name().to_string_lossy().into_owned();
+    for (name, kind) in listed {
         let path = join(dir, &name);
         let hides = GoHides::file_named(&path);
         let Some(test) = hides.file else {
@@ -201,14 +200,14 @@ fn read_directory(root: &Path, dir: &str, with_tests: bool) -> Directory {
         if name.starts_with(['_', '.']) || (test && !with_tests) {
             continue;
         }
-        let read = match entry.file_type() {
-            Ok(kind) if kind.is_dir() => continue,
-            Ok(kind) if kind.is_symlink() => match std::fs::metadata(root.join(&path)) {
-                Ok(meta) if meta.is_dir() => continue,
-                _ => Err("symlink"),
-            },
-            Ok(_) => read_text(&root.join(&path)),
-            Err(_) => Err("unreadable"),
+        // go/build skips a directory, and a link to one, whatever its name.
+        if std::fs::metadata(root.join(&path)).is_ok_and(|meta| meta.is_dir()) {
+            continue;
+        }
+        let read = if kind.is_symlink() {
+            Err("symlink")
+        } else {
+            read_text(&root.join(&path))
         };
         match read {
             Ok(text) => drop(out.texts.insert(path, text)),
@@ -229,6 +228,7 @@ fn read_text(path: &Path) -> Result<String, &'static str> {
 
 /// A `go.mod` between `dir` and its module root that the snapshot does not hold (it appeared
 /// after the walk, or the walk could not list its directory) would change the import path.
+/// `module_root` is `dir` or above it.
 fn unknown_boundary(
     root: &Path,
     dir: &str,
@@ -244,9 +244,6 @@ fn unknown_boundary(
             let hides = GoHides::file_named(&path);
             let reason = "unreadable";
             out.losses.insert(path, GoLoss { reason, hides });
-        }
-        if at.is_empty() {
-            break;
         }
         at = dir_of(at);
     }

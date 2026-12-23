@@ -295,3 +295,132 @@ fn the_inventory_entry_is_absent_without_go_files_and_without_losses() {
     std::fs::write(clean.path().join("lib/bin.go"), b"package lib\n\xff").unwrap();
     assert!(entry(&clean));
 }
+
+/// The losses of `root`'s skipped `build` as `(path, tree, file, manifest, module)`.
+fn build_losses(root: &std::path::Path) -> Vec<(String, bool, Option<bool>, bool, Option<String>)> {
+    skipped_root_directories(root)
+        .into_iter()
+        .map(|(path, loss)| {
+            assert_eq!(loss.reason, "ignored");
+            let GoHides {
+                tree,
+                file,
+                manifest,
+                module,
+            } = loss.hides;
+            (path, tree, file, manifest, module)
+        })
+        .collect()
+}
+
+#[test]
+fn a_skipped_build_directory_is_read_for_the_names_of_go_input() {
+    let temp = go_repo(&[
+        ("build/a.go", LIB),
+        ("build/b.go", LIB),
+        ("build/a_test.go", LIB),
+        ("build/_x.go", LIB),
+        ("build/notes.txt", "text\n"),
+        ("build/fork/go.mod", "module example.test/f\n"),
+        ("build/odd/go.mod", "go 1.22\n"),
+        ("build/node_modules/p/p.go", LIB),
+        ("build/testdata/t.go", LIB),
+        ("build/.cache/c.go", LIB),
+    ]);
+    let row = |path: &str, tree, file, manifest, module: Option<&str>| {
+        (
+            path.to_string(),
+            tree,
+            file,
+            manifest,
+            module.map(String::from),
+        )
+    };
+    assert_eq!(
+        build_losses(temp.path()),
+        [
+            // One name of each kind stands for its directory; `_x.go` is no Go input.
+            row("build/a.go", false, Some(false), false, None),
+            row("build/a_test.go", false, Some(true), false, None),
+            row(
+                "build/fork/go.mod",
+                false,
+                None,
+                false,
+                Some("example.test/f")
+            ),
+            // The loader skips this name anywhere.
+            row("build/node_modules/", true, None, false, None),
+            row("build/odd/go.mod", false, None, true, None),
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_directory_that_cannot_be_listed_is_a_loss_the_probe_agrees_with() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &std::path::Path, mode: u32| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    // `lib/sub` and `build/sub` may hold the package the import names.
+    for (closed, loss) in [("lib/sub", "lib/sub/"), ("build/sub", "build/sub/")] {
+        let app = format!(
+            "package app\n\nimport \"example.test/m/{closed}\"\n\nfunc A() {{\n\tsub.F()\n}}\n"
+        );
+        let temp = go_repo(&[("app/app.go", &app), (&format!("{closed}/s.txt"), "x\n")]);
+        let closed = temp.path().join(closed);
+        mode(&closed, 0o000);
+        if std::fs::read_dir(&closed).is_ok() {
+            return; // running as root: every directory lists
+        }
+        let repo = load_repo(temp.path()).unwrap();
+        let current = current_go_inventory_identity(&repo);
+        mode(&closed, 0o755);
+        let record = repo.scope_graph_inputs.as_ref().unwrap();
+        let losses = record.go_inventory.as_ref().unwrap().losses();
+        assert_eq!(losses.keys().collect::<Vec<_>>(), [loss]);
+        assert!(losses[loss].hides.tree);
+        let key = "go-inventory:aggregate";
+        assert_eq!(current.get(key), repo.manifest_hashes.get(key));
+        assert!(current.contains_key(key));
+        // A listing that hides nothing gives another identity.
+        let open = load_repo(temp.path()).unwrap();
+        assert!(!open.manifest_hashes.contains_key(key));
+    }
+}
+
+#[test]
+fn a_hidden_directory_holds_no_loss_for_the_load_or_the_probe() {
+    let temp = go_repo(&[(".cache/readme.txt", "x\n")]);
+    let big = vec![b' '; 2 * 1024 * 1024 + 1];
+    std::fs::write(temp.path().join(".cache/big.go"), &big).unwrap();
+    let repo = load_repo(temp.path()).unwrap();
+    assert!(current_go_inventory_identity(&repo).is_empty());
+    assert!(!repo
+        .manifest_hashes
+        .keys()
+        .any(|k| k.starts_with("go-inventory:")));
+    // The same file where Go would read it is a loss for both.
+    std::fs::write(temp.path().join("lib/big.go"), &big).unwrap();
+    let repo = load_repo(temp.path()).unwrap();
+    let current = current_go_inventory_identity(&repo);
+    let key = "go-inventory:aggregate";
+    assert!(current.contains_key(key));
+    assert_eq!(current.get(key), repo.manifest_hashes.get(key));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_probe_sees_a_link_the_load_recorded_and_its_removal() {
+    let temp = go_repo(&[("other/file", "x\n")]);
+    let link = temp.path().join("lib/l.go");
+    std::os::unix::fs::symlink(temp.path().join("other/file"), &link).unwrap();
+    let repo = load_repo(temp.path()).unwrap();
+    let key = "go-inventory:aggregate";
+    let current = current_go_inventory_identity(&repo);
+    assert!(current.contains_key(key));
+    assert_eq!(current.get(key), repo.manifest_hashes.get(key));
+    std::fs::remove_file(&link).unwrap();
+    assert!(current_go_inventory_identity(&repo).is_empty());
+}

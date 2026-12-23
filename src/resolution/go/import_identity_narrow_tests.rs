@@ -263,3 +263,120 @@ fn an_unreadable_go_work_still_leaves_its_module_root_incomplete() {
     assert_eq!(outcome(&cg, "lib.F"), INCOMPLETE);
     assert_eq!(outcome(&cg, "n.F"), GoImportOutcome::Exact);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_go_mod_that_cannot_be_opened_leaves_every_import_unknown() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    loss_repo(temp.path());
+    let go_mod = temp.path().join("nested/go.mod");
+    std::fs::set_permissions(&go_mod, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&go_mod).is_ok() {
+        return; // running as root: nothing is unreadable
+    }
+    let cg = load_graph(temp.path());
+    let unread = GoImportOutcome::Unknown("module_path_unread");
+    assert_eq!(outcome(&cg, "lib.F"), unread);
+    assert_eq!(outcome(&cg, "n.F"), unread);
+}
+
+#[test]
+fn a_damaged_package_clause_of_another_default_import_leaves_the_site_unknown() {
+    // `other` may be a second package `lib`.
+    let app = "package app\n\nimport (\n\t\"example.test/u/lib\"\n\t\"example.test/u/other\"\n)\n\nfunc A() {\n\tlib.F()\n}\n";
+    for (clause, expected) in [
+        ("package other", GoImportOutcome::Exact),
+        ("package", GoImportOutcome::Unknown("target_parse_error")),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let other = format!(
+            "{clause}\n\nfunc G() {{\n\ta := 1\n\tb := a\n\tc := b\n\t_ = c\n}}\n\nfunc H() {{\n\tG()\n\tG()\n}}\n"
+        );
+        write_files(
+            temp.path(),
+            &[
+                ("go.mod", MODULE),
+                ("lib/lib.go", LIB),
+                ("other/o.go", &other),
+                ("app/app.go", app),
+            ],
+        );
+        let cg = load_graph(temp.path());
+        assert_eq!(outcome(&cg, "lib.F"), expected, "{clause}");
+        // The names computed on the first site are no part of the facts.
+        assert!(cg.go_import_facts == load_graph(temp.path()).go_import_facts);
+    }
+}
+
+#[test]
+fn the_trace_block_names_what_each_loss_reaches() {
+    let reach = |go_mod: bool, lost: &str| {
+        let temp = tempfile::tempdir().unwrap();
+        write_files(temp.path(), &[("lib/lib.go", LIB)]);
+        if go_mod {
+            write_files(temp.path(), &[("go.mod", MODULE)]);
+        }
+        if lost.ends_with('/') {
+            write_files(temp.path(), &[(&format!("{lost}x.txt"), "x\n")]);
+        } else {
+            super::tests::write_oversize_go_file(temp.path(), lost);
+        }
+        let cg = load_graph(temp.path());
+        super::super::import_identity_trace::trace_block(&cg)["inventory"]["loss_reach"].clone()
+    };
+    for (go_mod, lost, expected) in [
+        (true, "lib/big.go", serde_json::json!({"package": 1})),
+        (false, "lib/big.go", serde_json::json!({"package": 1})),
+        (
+            true,
+            "lib/big_test.go",
+            serde_json::json!({"package_tests": 1}),
+        ),
+        (
+            false,
+            "lib/big_test.go",
+            serde_json::json!({"package_tests": 1}),
+        ),
+        // The root package of a repository without a module path may have any.
+        (true, "big.go", serde_json::json!({"package": 1})),
+        (false, "big.go", serde_json::json!({"any_import_path": 1})),
+        (true, "node_modules/", serde_json::json!({"tree": 1})),
+        (false, "node_modules/", serde_json::json!({"tree": 1})),
+    ] {
+        assert_eq!(reach(go_mod, lost), expected, "{lost}, go.mod: {go_mod}");
+    }
+}
+
+#[test]
+fn a_lost_root_package_without_a_module_path_leaves_the_site_unknown() {
+    let app = "package app\n\nimport \"x/lib\"\n\nfunc A() {\n\tlib.F()\n}\n";
+    let temp = tempfile::tempdir().unwrap();
+    write_files(temp.path(), &[("lib/lib.go", LIB), ("app/app.go", app)]);
+    assert_eq!(
+        outcome(&load_graph(temp.path()), "lib.F"),
+        GoImportOutcome::NameOnly
+    );
+    super::tests::write_oversize_go_file(temp.path(), "big.go");
+    assert_eq!(outcome(&load_graph(temp.path()), "lib.F"), INCOMPLETE);
+}
+
+#[test]
+fn the_trace_block_counts_the_directories_a_review_read() {
+    let temp = tempfile::tempdir().unwrap();
+    review_repo(temp.path());
+    let file =
+        |f| serde_json::json!({"file_path": f, "modify_type": "Modified", "diff_lines": [3]});
+    let diff = serde_json::json!({"files": [file("app/app.go"), file("lib/lib.go")]});
+    let opts = crate::api::ReviewOptions::new(temp.path());
+    let inputs = crate::api::load_review_inputs(&opts, &diff.to_string()).unwrap();
+    let built = crate::api::build_context(&inputs, &opts).unwrap();
+    let cg = &built.ctx.cpg.call_graph;
+    assert_eq!(
+        class_of(cg, "app/app.go", "q.F").outcome,
+        GoImportOutcome::Exact
+    );
+    let block = super::super::import_identity_trace::trace_block(cg);
+    assert_eq!(block["inventory"]["full"], false);
+    assert_eq!(block["inventory"]["review_directories"], 1);
+}

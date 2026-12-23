@@ -295,18 +295,7 @@ impl GoImportIndex {
             index.add_file(path, parsed, !files.contains_key(path));
         }
         for (path, parsed) in siblings.map_or_else(Vec::new, parse_texts) {
-            match parsed {
-                Some(parsed) => index.add_file(&path, &parsed, true),
-                None => {
-                    let facts = index.dirs.entry(dir_of(&path).to_string()).or_default();
-                    facts.files.push(GoInventoryFile {
-                        base: base_of(&path).to_string(),
-                        parse_error: true,
-                        outside: Some(BTreeSet::new()),
-                        ..GoInventoryFile::default()
-                    });
-                }
-            }
+            index.add_file(&path, &parsed, true);
         }
         let dirs: Vec<String> = index.dirs.keys().cloned().collect();
         for dir in dirs {
@@ -424,15 +413,15 @@ impl GoImportIndex {
 }
 
 /// The unloaded siblings' texts, parsed for their inventory only.
-fn parse_texts(siblings: &GoSiblings) -> Vec<(String, Option<ParsedFile>)> {
+fn parse_texts(siblings: &GoSiblings) -> Vec<(String, ParsedFile)> {
     use rayon::iter::ParallelIterator;
     let texts: Vec<_> = siblings.texts().collect();
     crate::build_pool::per_item(texts)
         .map(|(path, text)| {
-            (
-                path.clone(),
-                ParsedFile::parse(path, text, Language::Go).ok(),
-            )
+            // Damaged text parses with error nodes; only a missing grammar fails, and the
+            // loaded Go files were parsed with this one.
+            let parsed = ParsedFile::parse(path, text, Language::Go).expect("the Go grammar");
+            (path.clone(), parsed)
         })
         .collect()
 }
