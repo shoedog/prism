@@ -497,6 +497,8 @@ pub struct ParsedFile {
     /// Lazily-computed JS/TS/TSX loop-tree plan (#693, #697): a pure function of the parsed file, asked
     /// by the `do` condition admission and the loop edge rewrite (and read for the per-file counters).
     js_loop_plan: std::sync::OnceLock<crate::cfg::js_loops::LoopPlan>,
+    /// Lazily-built: the control-flow steps of the file's `try` statements that the CFG lacks (#1131).
+    pub(crate) try_steps: std::sync::OnceLock<crate::cfg::exits::TrySteps>,
     /// Lazily-built: whether a Python run-time local reader can reach any owner of the file
     /// under another name (#630 U/D switch, `ast/python/hidden_readers.rs`).
     python_hidden_hazard: std::sync::OnceLock<bool>,
@@ -642,6 +644,7 @@ impl ParsedFile {
             js_export_facts: std::sync::OnceLock::new(),
             js_name_reads: std::sync::OnceLock::new(),
             js_loop_plan: std::sync::OnceLock::new(),
+            try_steps: std::sync::OnceLock::new(),
             python_hidden_hazard: std::sync::OnceLock::new(),
             java_spelling_limit: std::sync::OnceLock::new(),
             go_boundary_agreed: std::sync::OnceLock::new(),

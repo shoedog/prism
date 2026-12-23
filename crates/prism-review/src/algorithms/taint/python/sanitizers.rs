@@ -1,8 +1,8 @@
 //! Python XSS and SSRF sanitizers and guards, and the safe structured-sink call ranges.
 
 use crate::algorithms::taint::cleansing::{
-    block_ends_with_return, cfg_line_reaches, collect_if_statements, first_statement_line,
-    flow_path_cleansed_for_sink_call, node_contains_line, safe_successor_line, GuardControl,
+    collect_if_statements, flow_path_cleansed_for_sink_call, guard_controls_sink,
+    node_contains_line, GuardControl,
 };
 use crate::algorithms::taint::python::sink_tables::{
     PY_CWE502_SINKS, PY_CWE79_SINKS, PY_CWE89_SINKS, PY_CWE918_SINKS,
@@ -218,33 +218,8 @@ fn python_url_guard_safely_controls_sink(
             Some(n) => n,
             None => continue,
         };
-        let consequence_entry = match first_statement_line(parsed, &consequence) {
-            Some(line) => line,
-            None => continue,
-        };
-
-        match control {
-            GuardControl::RejectBranch => {
-                if !block_ends_with_return(parsed, &consequence) {
-                    continue;
-                }
-                let safe_entry = match safe_successor_line(cpg, parsed, &guard, consequence_entry) {
-                    Some(line) => line,
-                    None => continue,
-                };
-                if cfg_line_reaches(cpg, &parsed.path, safe_entry, sink_line)
-                    && !cfg_line_reaches(cpg, &parsed.path, consequence_entry, sink_line)
-                {
-                    return true;
-                }
-            }
-            GuardControl::AllowBranch => {
-                if node_contains_line(&consequence, sink_line)
-                    && cfg_line_reaches(cpg, &parsed.path, consequence_entry, sink_line)
-                {
-                    return true;
-                }
-            }
+        if guard_controls_sink(cpg, parsed, &guard, &consequence, control, sink_line) {
+            return true;
         }
     }
 

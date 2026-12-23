@@ -226,7 +226,8 @@ impl CodePropertyGraph {
     }
 
     /// `files` lets a parameter start at its function's body ([`Self::entry_def_scope`]);
-    /// without them a source on a signature line reaches nothing in its own function.
+    /// without them a source on a signature line reaches nothing in its own function. They also
+    /// give the steps of a `try` that the graph lacks ([`Self::review_reachable_lines`]).
     pub(super) fn taint_forward_cfg_labeled_with_ledger(
         &self,
         taint_sources: &[(String, usize)],
@@ -247,7 +248,12 @@ impl CodePropertyGraph {
         for (file, line) in taint_sources {
             let key = (file.clone(), *line);
             if !cfg_reachable.contains_key(&key) {
-                cfg_reachable.insert(key.clone(), self.cfg_reachable_lines(file, *line));
+                let parsed = files.and_then(|files| files.get(file));
+                let lines = match parsed {
+                    Some(parsed) => self.review_reachable_lines(parsed, *line),
+                    None => self.cfg_reachable_lines(file, *line),
+                };
+                cfg_reachable.insert(key.clone(), lines);
             }
         }
 

@@ -84,7 +84,7 @@ pub(super) fn synthesize_target_seed_paths(
                     bytes = name;
                     scope
                 }
-                None => ctx.cpg.cfg_reachable_lines(&seed.file, seed.line),
+                None => ctx.cpg.review_reachable_lines(parsed, seed.line),
             }
         });
         let from = VarLocation {

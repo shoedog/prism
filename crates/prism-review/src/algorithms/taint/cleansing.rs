@@ -266,7 +266,7 @@ pub(super) fn first_statement_line(parsed: &ParsedFile, node: &Node<'_>) -> Opti
     None
 }
 
-pub(super) fn block_ends_with_return(parsed: &ParsedFile, node: &Node<'_>) -> bool {
+fn block_ends_with_return(parsed: &ParsedFile, node: &Node<'_>) -> bool {
     last_statement_node(parsed, node).is_some_and(|n| parsed.language.is_return_node(n.kind()))
 }
 
@@ -284,7 +284,45 @@ fn last_statement_node<'a>(parsed: &ParsedFile, node: &Node<'a>) -> Option<Node<
     last
 }
 
-pub(super) fn safe_successor_line(
+/// Whether the check at `guard`, whose arm starting at `consequence_entry` rejects or allows,
+/// decides if control reaches the sink.
+pub(super) fn guard_controls_sink(
+    cpg: &CodePropertyGraph,
+    parsed: &ParsedFile,
+    guard: &Node<'_>,
+    consequence: &Node<'_>,
+    control: GuardControl,
+    sink_line: usize,
+) -> bool {
+    let Some(entry) = first_statement_line(parsed, consequence) else {
+        return false;
+    };
+    match control {
+        GuardControl::RejectBranch => {
+            let graph_reaches = |from: usize| {
+                from == sink_line
+                    || cpg
+                        .cfg_reachable_lines(&parsed.path, from)
+                        .contains(&(parsed.path.clone(), sink_line))
+            };
+            let guard_line = guard.start_position().row + 1;
+            // The graph's answer, or one the steps of a `try` prove: no way past the check.
+            block_ends_with_return(parsed, consequence)
+                && (safe_successor_line(cpg, parsed, guard, entry).is_some_and(graph_reaches)
+                    && !graph_reaches(entry)
+                    || cpg.review_guard_protects(parsed, guard_line, entry, sink_line))
+        }
+        GuardControl::AllowBranch => {
+            node_contains_line(consequence, sink_line)
+                && (entry == sink_line
+                    || cpg
+                        .review_reachable_from(parsed, entry)
+                        .contains(&(parsed.path.clone(), sink_line)))
+        }
+    }
+}
+
+fn safe_successor_line(
     cpg: &CodePropertyGraph,
     parsed: &ParsedFile,
     if_node: &Node<'_>,
@@ -296,18 +334,6 @@ pub(super) fn safe_successor_line(
         .into_iter()
         .map(|idx| cpg.node(idx).line())
         .find(|line| *line != reject_entry)
-}
-
-pub(super) fn cfg_line_reaches(
-    cpg: &CodePropertyGraph,
-    file: &str,
-    start_line: usize,
-    target_line: usize,
-) -> bool {
-    start_line == target_line
-        || cpg
-            .cfg_reachable_lines(file, start_line)
-            .contains(&(file.to_string(), target_line))
 }
 
 pub(super) fn node_contains_line(node: &Node<'_>, line: usize) -> bool {

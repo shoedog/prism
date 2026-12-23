@@ -81,7 +81,10 @@ fn check(text: &str, path: &str, language: Language, red: bool, count: usize) {
         let got = sinks(path, language, &row.source);
         if got != want {
             let source = &row.source;
-            wrong.push(format!("{}: got {got:?}, want {want:?}\n{source}", row.name));
+            wrong.push(format!(
+                "{}: got {got:?}, want {want:?}\n{source}",
+                row.name
+            ));
         }
     }
     let n = wrong.len();

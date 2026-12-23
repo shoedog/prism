@@ -2,7 +2,7 @@
 //!
 //! A parameter is defined on the callable's first line. The CFG statement of that line, if there
 //! is one, belongs to the code around the callable or to another callable, so
-//! [`CodePropertyGraph::cfg_reachable_lines`] of the line says nothing about the parameter.
+//! [`CodePropertyGraph::review_reachable_lines`] of the line says nothing about the parameter.
 //! Control enters its scope where the callable's own body starts.
 
 use crate::ast::ParsedFile;
@@ -18,7 +18,7 @@ type Lines = BTreeSet<(String, usize)>;
 impl CodePropertyGraph {
     /// The lines control can reach from the entry of `func`, for a seed that is its parameter
     /// `formal` on its first line (decorators included), and the bytes of the parameter. `None`
-    /// for any other seed, which keeps [`Self::cfg_reachable_lines`] of its own line.
+    /// for any other seed, which keeps [`Self::review_reachable_lines`] of its own line.
     pub fn parameter_entry_scope(
         &self,
         parsed: &ParsedFile,
@@ -49,7 +49,7 @@ impl CodePropertyGraph {
     /// own line stays in: the callable's first statement can stand there.
     fn entry_scope(&self, parsed: &ParsedFile, func: &Node<'_>, line: usize) -> Lines {
         let file = &parsed.path;
-        let mut scope = self.cfg_reachable_lines(file, line);
+        let mut scope = self.review_reachable_lines(parsed, line);
         if func.kind() == "func_literal" {
             let rows = crate::cfg::go_literal_reachable_rows(parsed, *func);
             scope.extend(rows.into_iter().map(|row| (file.clone(), row)));
@@ -57,7 +57,7 @@ impl CodePropertyGraph {
         }
         let entry = parsed.callable_entry(func);
         if let Some(first) = entry.first {
-            scope.extend(self.cfg_reachable_lines(file, first));
+            scope.extend(self.review_reachable_from(parsed, first));
         }
         let rows = entry.rows.into_iter().chain(entry.first);
         scope.extend(rows.map(|row| (file.clone(), row)));
