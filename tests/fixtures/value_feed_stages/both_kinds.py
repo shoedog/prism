@@ -15,7 +15,7 @@ class Item(BaseModel):
 
 def django(request):
     other = request.GET.get("other")
-    cmd = request.GET.get("cmd")  # seed
+    cmd = request.GET.get("cmd")  # read
     tmp = "ls {}".format(
         cmd,
     )
@@ -24,7 +24,7 @@ def django(request):
 
 
 def django_one(request):
-    cmd = request.GET.get("cmd")  # seed
+    cmd = request.GET.get("cmd")  # read
     tmp = "ls {}".format(
         cmd,
     )
@@ -32,10 +32,25 @@ def django_one(request):
     os.system(cmd)  # sink
 
 
+def ignored(value):
+    return "ls"
+
+
+def django_parameter(request):  # read
+    text = str(
+        request,
+    )
+    if os.getcwd():
+        cmd = ignored(request)
+    else:
+        cmd = text
+    os.system(cmd)  # sink
+
+
 @app.route("/run")
 def flask():
     other = request.args.get("other")
-    cmd = request.args.get("cmd")  # seed
+    cmd = request.args.get("cmd")  # read
     tmp = "ls {}".format(
         cmd,
     )
@@ -45,7 +60,7 @@ def flask():
 
 @app.route("/one")
 def flask_one():
-    cmd = request.args.get("cmd")  # seed
+    cmd = request.args.get("cmd")  # read
     cmd = "ls {}".format(
         cmd,
     )
@@ -53,7 +68,7 @@ def flask_one():
 
 
 @api.post("/run")
-def fastapi(cmd: Item):  # seed
+def fastapi(cmd: Item):  # read
     other = os.getcwd()
     tmp = "ls {}".format(
         cmd,
@@ -62,7 +77,7 @@ def fastapi(cmd: Item):  # seed
     os.system(cmd + other)  # sink
 
 
-def plain(cmd: Item):  # seed
+def plain(cmd: Item):  # read
     cmd = "ls {}".format(
         cmd,
     )

@@ -682,11 +682,12 @@ pub(super) fn slice_attributed_impl(
                         sources_with_emitted_sinks.insert((sf.to_string(), sl));
                         let evidence = EvidencePath::unlabeled_for("taint");
                         rec.license((sf, sl), &evidence, LicenseRoute::Fallback);
-                        keep_best_evidence(
-                            &mut evidence_for_sources,
-                            (sf.to_string(), sl),
-                            evidence,
-                        );
+                        // A sink of the second stage changes no evidence of the first.
+                        let kept = match added_sinks.contains(&sink) {
+                            true => &mut evidence_for_added_sources,
+                            false => &mut evidence_for_sources,
+                        };
+                        keep_best_evidence(kept, (sf.to_string(), sl), evidence);
                     }
                 }
             }

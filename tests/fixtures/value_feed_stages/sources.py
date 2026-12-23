@@ -37,3 +37,15 @@ def two_sources_added():
         b,
     )
     os.system(x)  # sink
+
+
+def origin_below(ready):
+    text = "ls"
+    while ready():
+        os.system(text)  # above
+        name = first()  # seed
+        text = str(
+            name,
+        )
+    label = name + "x"
+    os.system(label)  # sink

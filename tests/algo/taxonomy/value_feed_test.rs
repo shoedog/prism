@@ -821,7 +821,7 @@ fn test_value_feed_control_a_sink_of_both_stages_keeps_its_category() {
 /// them, word for word: category, severity, source, evidence.
 #[test]
 fn test_value_feed_every_finding_of_a_review_is_kept() {
-    let seeds = ["target_seed.py", "both_kinds.py"];
+    let seeds = ["target_seed.py", "both_kinds.py", "sources.py"];
     for file in PREEXISTING.into_iter().chain(seeds) {
         with_and_without("value_feed_stages", file, |base, head| {
             for line in 1..=head.files[file].source.lines().count() {
@@ -843,7 +843,7 @@ fn test_value_feed_every_finding_of_a_review_is_kept() {
 /// and the evidence of each.
 #[test]
 fn test_value_feed_every_retained_root_is_kept() {
-    let seeds = ["target_seed.py", "both_kinds.py"];
+    let seeds = ["target_seed.py", "both_kinds.py", "sources.py"];
     for file in PREEXISTING.into_iter().chain(seeds) {
         with_and_without("value_feed_stages", file, |base, head| {
             let every: Vec<_> = (1..=head.files[file].source.lines().count()).collect();
@@ -887,12 +887,13 @@ fn test_value_feed_a_changed_framework_read_keeps_the_finding_of_its_target_seed
         for (function, kept, before) in [
             ("django", true, 0),
             ("django_one", true, 0),
+            ("django_parameter", true, 0),
             ("flask", true, 0),
             ("flask_one", true, 0),
             ("fastapi", true, 1),
             ("plain", false, 0),
         ] {
-            let (seed, sink) = (line(function, "seed"), line(function, "sink"));
+            let (seed, sink) = (line(function, "read"), line(function, "sink"));
             for return_flow in [false, true] {
                 let at_sink = |ctx| -> Vec<_> {
                     let found = review_findings_of(ctx, file, &[seed], return_flow).into_iter();
