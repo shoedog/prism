@@ -63,6 +63,26 @@ inside a callable nested in the owner given no statement node) is not implemente
 outer owner's label, while the nested owner keeps its wrong `exact` through the outer owner's edge between two lines
 it shares (see the ignored test in `src/cpg/js_cfg_797_784_label_tests.rs`).
 
+## JS/TS bare-name resolution
+
+The resolution ladder's R5 rung binds an unqualified call to the one free function of that
+name anywhere in the repository (`free_single`). From a caller parsed as JS/TS/TSX every
+cross-file hit reports NameOnly with the same kind and target, never dropped (#891,
+`CallGraph::reported_confidence` in `src/resolution/free.rs`): a name match is no binding proof
+between JS files. The demotion changes only the reported call-resolution grade: the public resolution
+(`resolve_call_site_full`), the navigation score and grade of the call edge (callers, callees
+and their evidence; `ego` prints its edges without a grade), the `call-stats` grade counters, the CPG Call/Return edges (and a CHA override
+edge minted from such a hit) and the confidence of review findings that come from the call
+edge's own grade. Every DataFlow edge and its label (an argument edge stays `exact`), Step 5b
+with its guards and seeds, rest and literal transfers, Step 5c, argument-follow, props and every
+taint-walk decision are main's: the CPG decides by the binding grade
+(`resolve_call_site_binding`, main's Exact). Labelling the data-flow edges of demoted calls is
+left to a later slice that carries the grade on each edge. Readers of the call edge's grade by
+design: `--min-confidence exact` drops findings graded by it, and the Exact-only slice
+algorithms (`barrier_slice`, `spiral_slice`, `threed_slice`, `vertical_slice`) no longer
+follow these calls. Same-file, import-proven and non-JS
+resolutions are unchanged. See `docs/features/language-coverage/js-ts-known-gaps.md` §1.3.
+
 ## Accuracy Harness (Tier-A)
 
 When a change touches call resolution, navigation queries, or CPG construction

@@ -46,6 +46,9 @@ mod exact_parameter_binding_tests;
 #[cfg(test)]
 pub(crate) mod fallback_lifetime_tests;
 mod flow_confidence;
+mod free_single_cha;
+#[cfg(test)]
+mod free_single_label_tests;
 mod go_loop_cycles;
 mod go_package_fields;
 #[cfg(test)]
