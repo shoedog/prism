@@ -584,6 +584,20 @@ fn a_qualifier_no_declaration_binds_is_an_external_package() {
     assert_eq!(got, nameonly, "dot import");
 }
 
+#[test]
+fn a_local_receiver_in_a_damaged_file_is_no_import() {
+    // `binding_at` answers nothing for a file with a parse error; the receiver scan does.
+    let app = "package app\n\nimport \"other.test/v9\"\n\ntype T struct{}\n\nfunc (T) F() {}\n\nfunc A() {\n\tlib := T{}\n\tlib.F()\n}\n\nfunc broken() {\n\tx := := 1\n}\n";
+    let temp = unbound("\"other.test/v9\"", &[("app/app.go", app)]);
+    assert_eq!(full(temp.path()), ["app/app.go:7 exact"]);
+    // Nothing recovers `lib`, so the package of the import may be meant.
+    let app = app
+        .replace("\tlib := T{}\n", "")
+        .replace("type T struct{}\n\nfunc (T) F() {}\n\n", "");
+    write_files(temp.path(), &[("app/app.go", &app)]);
+    assert_eq!(full(temp.path()), ["other/other.go:5 nameonly"]);
+}
+
 // ---- What a review says of a function outside its graph. ----
 
 #[test]
