@@ -478,3 +478,11 @@ mod narrow_tests;
 #[cfg(test)]
 #[path = "import_identity_premise_tests.rs"]
 mod premise_tests;
+
+#[cfg(test)]
+#[path = "import_route_tests.rs"]
+mod route_tests;
+
+#[cfg(test)]
+#[path = "import_route_review_tests.rs"]
+mod route_review_tests;

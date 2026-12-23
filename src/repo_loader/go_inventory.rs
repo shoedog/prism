@@ -134,6 +134,14 @@ fn losses(skipped: &[SkippedFile]) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// RED STUB
+#[cfg(test)]
+pub(crate) fn current_go_inventory_identity(
+    _: &crate::repo_loader::LoadedRepo,
+) -> BTreeMap<String, String> {
+    BTreeMap::new()
+}
+
 #[cfg(test)]
 #[path = "go_inventory_tests.rs"]
 mod tests;

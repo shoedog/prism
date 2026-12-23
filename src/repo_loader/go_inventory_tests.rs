@@ -115,3 +115,173 @@ fn only_the_full_load_carries_its_losses_and_the_topology_ignores_them() {
     let back: crate::call_graph::ScopeGraphBuildInputs = serde_json::from_str(&stored).unwrap();
     assert!(back.go_inventory.is_none());
 }
+
+// ---- PR 1c: the facts feed output, so their inputs are part of the cache identity. ----
+
+/// The edges of `lib.F` in `app/app.go` of a navigation index: its call graph's resolution
+/// and its resolved call-edge index (the sidecar).
+fn index_edges(index: &crate::navigation::NavigationIndex) -> Vec<String> {
+    let cg = index.call_graph();
+    let mut edges = Vec::new();
+    for site in cg.calls.values().flatten() {
+        if site.caller.file == "app/app.go" && site.callee_name == "F" {
+            for r in cg.resolve_call_site_full(site).resolved {
+                let indexed = index.direct_callers(r.target).len();
+                edges.push(format!("{} {:?} {indexed}", r.target.file, r.confidence));
+            }
+        }
+    }
+    edges
+}
+
+/// Cold and warm edges after each step of `steps` over one cache directory; warm must equal
+/// cold, and the second warm run (a cache hit) too.
+fn assert_cached_steps(root: &std::path::Path, steps: &[(&dyn Fn(), &[&str])]) {
+    use crate::navigation::NavigationIndex;
+    let cache = tempfile::tempdir().unwrap();
+    for (n, (step, expected)) in steps.iter().enumerate() {
+        step();
+        let repo = load_repo(root).unwrap();
+        let cold = index_edges(&NavigationIndex::build(&repo));
+        assert_eq!(&cold, expected, "step {n}, cold");
+        for run in ["warm", "hit"] {
+            let warm = index_edges(&NavigationIndex::build_cached_at(&repo, cache.path()));
+            assert_eq!(warm, cold, "step {n}, {run}");
+        }
+    }
+}
+
+fn go_repo(files: &[(&str, &str)]) -> tempfile::TempDir {
+    let temp = tempfile::tempdir().unwrap();
+    let base = [
+        ("go.mod", "module example.test/m\n\ngo 1.22\n"),
+        ("lib/x.go", "package lib\n\nfunc F() {}\n"),
+        (
+            "app/app.go",
+            "package app\n\nimport \"example.test/m/lib\"\n\nfunc A() {\n\tlib.F()\n}\n",
+        ),
+    ];
+    for (rel, text) in base.iter().chain(files) {
+        put(temp.path(), rel, text);
+    }
+    temp
+}
+
+fn put(root: &std::path::Path, rel: &str, text: &str) {
+    let path = root.join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+const EXACT: &[&str] = &["lib/x.go Exact 1"];
+const NAMEONLY: &[&str] = &["lib/x.go NameOnly 1"];
+const LIB: &str = "package lib\n\nfunc F() {}\n";
+
+#[test]
+fn a_lost_file_that_appears_and_disappears_moves_the_cached_edges() {
+    let temp = go_repo(&[]);
+    let root = temp.path();
+    assert_cached_steps(
+        root,
+        &[
+            (&|| (), EXACT),
+            (
+                &|| std::fs::write(root.join("lib/bin.go"), b"package lib\n\xff").unwrap(),
+                NAMEONLY,
+            ),
+            (
+                &|| std::fs::remove_file(root.join("lib/bin.go")).unwrap(),
+                EXACT,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_new_go_file_below_a_directory_skipped_by_name_moves_the_cached_edges() {
+    // The import names `build/lib`; the decoy `lib/` is today's edge.
+    let temp = go_repo(&[("build/README", "text\n")]);
+    let root = temp.path();
+    put(
+        root,
+        "app/app.go",
+        "package app\n\nimport \"example.test/m/build/lib\"\n\nfunc A() {\n\tlib.F()\n}\n",
+    );
+    assert_cached_steps(
+        root,
+        &[
+            (&|| (), &[]),
+            (&|| put(root, "build/lib/x.go", LIB), NAMEONLY),
+            (
+                &|| std::fs::remove_dir_all(root.join("build/lib")).unwrap(),
+                &[],
+            ),
+        ],
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_that_changes_its_target_type_moves_the_cached_edges() {
+    let temp = go_repo(&[("other/dir/text", "text\n"), ("other/file", "text\n")]);
+    let root = temp.path();
+    let relink = |target: &str| {
+        let at = root.join("lib/l.go");
+        let _ = std::fs::remove_file(&at);
+        std::os::unix::fs::symlink(root.join(target), at).unwrap();
+    };
+    assert_cached_steps(
+        root,
+        &[
+            (&|| relink("other/dir"), EXACT),
+            (&|| relink("other/file"), NAMEONLY),
+            (&|| relink("other/dir"), EXACT),
+        ],
+    );
+}
+
+#[test]
+fn an_edited_go_mod_moves_the_cached_edges() {
+    let temp = go_repo(&[]);
+    let root = temp.path();
+    assert_cached_steps(
+        root,
+        &[
+            (&|| (), EXACT),
+            (&|| put(root, "go.mod", "module example.test/n\n"), &[]),
+            (&|| put(root, "go.mod", "module example.test/m\n"), EXACT),
+            // A boundary above the package changes its import path.
+            (&|| put(root, "lib/go.mod", "module example.test/z\n"), &[]),
+        ],
+    );
+}
+
+#[test]
+fn the_inventory_entry_is_absent_without_go_files_and_without_losses() {
+    let entry = |temp: &tempfile::TempDir| {
+        let repo = load_repo(temp.path()).unwrap();
+        assert_eq!(
+            crate::repo_loader::current_go_inventory_identity(&repo),
+            repo.manifest_hashes
+                .iter()
+                .filter(|(k, _)| k.starts_with("go-inventory:"))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect::<BTreeMap<_, _>>()
+        );
+        // Never in the scope inputs, whose hashes the freshness probe rebuilds without it.
+        let inputs = repo.scope_graph_inputs.unwrap();
+        assert!(!inputs.manifest_hashes.keys().any(|k| k.starts_with("go-")));
+        repo.manifest_hashes
+            .keys()
+            .any(|k| k.starts_with("go-inventory:"))
+    };
+    let clean = go_repo(&[]);
+    assert!(!entry(&clean));
+    let python = tempfile::tempdir().unwrap();
+    put(python.path(), "a.py", "def f(): pass\n");
+    std::fs::write(python.path().join("big.go"), b"package a\n\xff").unwrap();
+    std::fs::create_dir_all(python.path().join("build/x")).unwrap();
+    assert!(!entry(&python), "no Go file was parsed");
+    std::fs::write(clean.path().join("lib/bin.go"), b"package lib\n\xff").unwrap();
+    assert!(entry(&clean));
+}

@@ -81,6 +81,8 @@ struct ParseOutcome {
 mod go_inventory;
 mod source_files;
 mod walk;
+#[cfg(test)]
+pub(crate) use go_inventory::current_go_inventory_identity;
 pub use go_inventory::GoInventory;
 pub(crate) use go_inventory::LoadId;
 pub use source_files::{load_ast_sources, load_source_inventory, SourceInventory};
