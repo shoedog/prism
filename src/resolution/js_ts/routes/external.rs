@@ -1,5 +1,5 @@
 //! Specifier syntax and certificate N: a specifier that names nothing in the repository.
-use super::manager::{override_spec, overrides};
+use super::manager::{override_conflicts, override_spec, overrides};
 use super::manifest::RouteInventory;
 use super::{ExternalKind, UnknownReason};
 
@@ -175,7 +175,7 @@ fn registry_range(s: &str) -> bool {
 /// importer that declares the name governs, and all its declarations must be registry
 /// ranges; `@types/<name>` stands in only when no ancestor declares the name itself. A root
 /// override of the name must be a registry range, and npm's `$name` counts as the spec it
-/// references ([`override_spec`]).
+/// references ([`override_spec`]); one npm refuses to install proves nothing.
 pub(super) fn certificate_n(
     inv: &RouteInventory,
     importer: &str,
@@ -212,13 +212,14 @@ pub(super) fn certificate_n(
     let mut d = dir(importer);
     loop {
         let replaced = overrides(inv, d, name)?;
-        let specs: Option<Vec<&str>> = replaced
-            .iter()
-            .map(|r| override_spec(inv, importer, d, r))
-            .collect();
-        let specs = specs.ok_or(UnknownReason::OverrideUnread)?;
-        if !specs.into_iter().all(registry_range) {
-            return Err(UnknownReason::DependencyNotRegistry);
+        for r in &replaced {
+            let spec = override_spec(inv, importer, d, r).ok_or(UnknownReason::OverrideUnread)?;
+            if !registry_range(spec) {
+                return Err(UnknownReason::DependencyNotRegistry);
+            }
+            if override_conflicts(inv, d, name, r, spec) {
+                return Err(UnknownReason::OverrideUnread);
+            }
         }
         if d.is_empty() {
             return Ok(ExternalKind::Dependency);

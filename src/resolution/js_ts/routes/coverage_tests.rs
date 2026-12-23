@@ -104,7 +104,7 @@ fn an_extends_that_is_not_a_readable_reference_refuses_every_bare_specifier() {
     for (what, extra) in cases {
         assert_eq!(
             lodash(extra),
-            unknown(UnknownReason::AliasMayClaim),
+            unknown(UnknownReason::AliasConfigUnread),
             "{what}"
         );
     }
@@ -143,7 +143,7 @@ fn an_extends_naming_an_in_repo_package_reads_that_packages_config() {
     assert_eq!(
         with("@acme/cfg"),
         (
-            unknown(UnknownReason::AliasMayClaim),
+            unknown(UnknownReason::AliasConfigUnread),
             unknown(UnknownReason::Undeclared)
         )
     );
@@ -152,7 +152,7 @@ fn an_extends_naming_an_in_repo_package_reads_that_packages_config() {
         with("@acme/cfg/base.json"),
         (
             unknown(UnknownReason::Undeclared),
-            unknown(UnknownReason::AliasMayClaim)
+            unknown(UnknownReason::AliasConfigUnread)
         )
     );
 }
@@ -162,7 +162,7 @@ fn an_extends_cycle_or_self_reference_is_unreadable() {
     // `.` names the config's own directory, so its `tsconfig.json`: the config itself.
     assert_eq!(
         lodash(&[("tsconfig.json", r#"{"extends":"."}"#)]),
-        unknown(UnknownReason::AliasMayClaim)
+        unknown(UnknownReason::AliasConfigUnread)
     );
     // Two configs extending each other never reach a base; the chain is bounded.
     assert_eq!(
@@ -170,7 +170,7 @@ fn an_extends_cycle_or_self_reference_is_unreadable() {
             ("tsconfig.json", r#"{"extends":"./tsconfig.base.json"}"#),
             ("tsconfig.base.json", r#"{"extends":"./tsconfig.json"}"#),
         ]),
-        unknown(UnknownReason::AliasMayClaim)
+        unknown(UnknownReason::AliasConfigUnread)
     );
 }
 
@@ -181,7 +181,7 @@ fn a_base_url_outside_the_root_is_unreadable() {
             "tsconfig.json",
             r#"{"compilerOptions":{"baseUrl":"../.."}}"#
         )]),
-        unknown(UnknownReason::AliasMayClaim)
+        unknown(UnknownReason::AliasConfigUnread)
     );
     // A base URL inside the root that reaches no file claims nothing.
     assert_eq!(
@@ -212,7 +212,7 @@ fn config_dir_in_a_paths_target_is_the_leaf_configs_directory() {
     assert_eq!(
         star("${configDir}/src/*"),
         (
-            unknown(UnknownReason::AliasMayClaim),
+            unknown(UnknownReason::AliasSpecifierForm),
             external(ExternalKind::Dependency)
         )
     );
@@ -221,8 +221,8 @@ fn config_dir_in_a_paths_target_is_the_leaf_configs_directory() {
     assert_eq!(
         star("${configDir}/../../outside/*"),
         (
-            unknown(UnknownReason::AliasMayClaim),
-            unknown(UnknownReason::AliasMayClaim)
+            unknown(UnknownReason::AliasSpecifierForm),
+            unknown(UnknownReason::AliasConfigUnread)
         )
     );
     // A target with no `${configDir}` that matches no file claims nothing either.
@@ -241,7 +241,7 @@ fn a_named_paths_key_claims_without_a_target_file() {
     ];
     assert_eq!(
         route(&files, DEP_IMPORTER.0, "@app/missing"),
-        unknown(UnknownReason::AliasMayClaim)
+        unknown(UnknownReason::AliasConfigUnread)
     );
 }
 
@@ -330,7 +330,7 @@ fn too_many_extended_configs_make_the_inventory_incomplete() {
     // The unread 1,001st parent may claim the name, so the claim check refuses first.
     assert_eq!(
         route_in(&d, DEP_IMPORTER.0, "lodash"),
-        unknown(UnknownReason::AliasMayClaim)
+        unknown(UnknownReason::AliasConfigUnread)
     );
 }
 
@@ -690,7 +690,7 @@ fn a_config_whose_bytes_were_not_read_is_unreadable() {
     // lower-case spelling, so the chain cannot be certified claim-free.
     assert_eq!(
         lodash(&[("TSConfig.json", "{}")]),
-        unknown(UnknownReason::AliasMayClaim)
+        unknown(UnknownReason::AliasConfigUnread)
     );
 }
 
