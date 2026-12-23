@@ -1,9 +1,6 @@
 //! Python attribute loads, properties and self-instance methods.
 
-use crate::ast::{
-    byte_range_eq, ParsedFile, PythonAttributeLoadCandidate, PythonAttributeLoadScan,
-    PythonPropertyKind,
-};
+use crate::ast::{ParsedFile, PythonAttributeAccess, PythonAttributeRole, PythonPropertyKind};
 use crate::languages::Language;
 use std::collections::BTreeSet;
 use tree_sitter::Node;
@@ -74,13 +71,25 @@ impl ParsedFile {
         None
     }
 
+    /// Whether `func_node` is a `@classmethod` whose first formal is `cls`.
+    pub(crate) fn python_is_class_method(&self, func_node: &Node<'_>) -> bool {
+        let mut cursor = func_node.walk();
+        let decorated = func_node.children(&mut cursor).any(|child| {
+            let text = self.node_text(&child);
+            child.kind() == "decorator" && text.trim_start_matches('@').trim() == "classmethod"
+        });
+        let formals = self.find_parameters_node(func_node);
+        let first = formals.and_then(|formals| formals.named_child(0));
+        decorated
+            && first.is_some_and(|first| self.extract_param_name(&first).as_deref() == Some("cls"))
+    }
+
     /// P7 (F2, codex MAJOR 2; re-fixed per codex re-review): whether
     /// `func_node` (as returned by `all_functions()`) is a genuine Python
     /// instance method whose first POSITIONAL parameter is literally named
     /// `self` — gates tier-1 same-class property narrowing for `self.attr`
-    /// in `call_graph.rs::self_property_owner_getters`. (Tier-1 eligibility
-    /// ALSO requires `method_owners.contains_key(&caller_id)`, checked in
-    /// `call_graph.rs` before this gate is even consulted — a `self`
+    /// in `resolution::python::attribute_access`. (Tier-1 eligibility
+    /// ALSO requires `method_owners.contains_key(&caller_id)`, checked there — a `self`
     /// receiver in a non-method has no owner and must route straight to
     /// tier-3, never tier-1-then-drop.)
     ///
@@ -160,204 +169,132 @@ impl ParsedFile {
         false
     }
 
-    /// P7 S2: candidate `@property`/`@cached_property` LOAD access sites
-    /// (`recv.attr`) within a function body, restricted to `attr_names`
-    /// (S1's indexed property names — the "zero cost for normal attribute
-    /// traffic" gate: an empty/non-matching `attr_names` short-circuits
-    /// before any receiver/store analysis). Excludes:
-    /// - a call's function child (`x.attr(...)` — `x.attr` is being CALLED,
-    ///   not read; call_graph.rs documents why this must not double-record
-    ///   against the ordinary call-resolution path for the same site).
-    /// - any attribute node that is (a descendant of) the `left` field of an
-    ///   `assignment` or `augmented_assignment` (`x.attr = v` / `x.attr += v`
-    ///   — a STORE, never a load; both grammars put the target under `left`).
-    /// - (F4) `del`-statement targets, `for`/comprehension targets, and
-    ///   `with ... as` alias targets — see `collect_python_attribute_loads`.
-    /// - (F3, codex MAJOR 3) anything inside a nested `function_definition`/
-    ///   `decorated_definition`/`class_definition`: the walk fences at those
-    ///   boundaries so a nested def's body is scanned exactly once, by its
-    ///   OWN entry in `all_functions()` — never misattributed to the
-    ///   enclosing function. Nested `lambda` bodies are fenced too, but
-    ///   (unlike nested defs) nothing else ever scans them: lambdas never
-    ///   get their own `FunctionId` from `all_functions()`, so any
-    ///   `self.attr`/property access inside a lambda body is an accepted,
-    ///   deliberate recall gap (never recorded against anything).
+    /// Every occurrence of an attribute of `attr_names` that the body of `func_node` runs, with
+    /// what it does to the attribute. Only the outermost attribute of an assignment target is
+    /// written; the ones inside it (`x.attr[k] = v`, `x.attr.y = v`) are read. `x.attr: T`
+    /// without a value touches nothing.
     ///
-    /// (F5) Also reports a `store_skips` count: every store/delete-context
-    /// attribute access above whose name is S1-indexed, even though it
-    /// never becomes a candidate — telemetry for
-    /// `CallGraph::property_access_store_skips`.
-    pub(crate) fn python_attribute_load_candidates(
-        &self,
-        func_node: &Node<'_>,
-        attr_names: &BTreeSet<String>,
-    ) -> PythonAttributeLoadScan {
+    /// A nested `def` or class body is scanned by its own entry of `all_functions()`. Code that
+    /// has no entry of its own (a lambda, a class body, a default value, a decorator) gives its
+    /// called attributes only, as the call inventory does; its other reads are a known gap.
+    pub(crate) fn python_attribute_accesses<'a>(
+        &'a self,
+        func_node: &Node<'a>,
+        attr_names: &BTreeSet<&str>,
+    ) -> Vec<PythonAttributeAccess<'a>> {
+        let function = func_node
+            .child_by_field_name("definition")
+            .unwrap_or(*func_node);
+        let mut out = Vec::new();
         if self.language != Language::Python || attr_names.is_empty() {
-            return PythonAttributeLoadScan::default();
+            return out;
         }
-        let def_node = if func_node.kind() == "decorated_definition" {
-            func_node
-                .child_by_field_name("definition")
-                .unwrap_or(*func_node)
-        } else {
-            *func_node
-        };
-        let Some(body) = def_node.child_by_field_name("body") else {
-            return PythonAttributeLoadScan::default();
-        };
-        let mut candidates = Vec::new();
-        let mut store_skips = 0usize;
-        self.collect_python_attribute_loads(
-            body,
-            attr_names,
-            false,
-            &mut candidates,
-            &mut store_skips,
-        );
-        PythonAttributeLoadScan {
-            candidates,
-            store_skips,
+        if let Some(body) = function.child_by_field_name("body") {
+            let scan = AttributeScan {
+                parsed: self,
+                attr_names,
+            };
+            scan.walk(body, Context::default(), &mut out);
         }
+        out
     }
+}
 
-    fn collect_python_attribute_loads(
-        &self,
-        node: Node<'_>,
-        attr_names: &BTreeSet<String>,
-        in_store_target: bool,
-        out: &mut Vec<PythonAttributeLoadCandidate>,
-        store_skips: &mut usize,
-    ) {
-        // F3 (codex MAJOR 3): fence nested callable/class scopes. The walk
-        // starts at a function's OWN body (never at the function node
-        // itself — see `python_attribute_load_candidates`), so any of these
-        // kinds encountered here is necessarily a NESTED one. The nested
-        // def/class gets its own separate scan via its own `all_functions()`
-        // entry; recursing into it here would misattribute its accesses to
-        // the outer function AND double-scan it. Lambda bodies are fenced
-        // too but are never scanned by anything else (lambdas have no
-        // `FunctionId`) — an accepted, deliberate recall gap.
-        if matches!(
-            node.kind(),
-            "function_definition" | "decorated_definition" | "lambda" | "class_definition"
-        ) {
+#[derive(Clone, Copy, Default)]
+struct Context {
+    /// The node is an assignment target, with this role for its outermost attribute.
+    target: Option<PythonAttributeRole>,
+    in_target: bool,
+    called_only: bool,
+}
+
+struct AttributeScan<'s> {
+    parsed: &'s ParsedFile,
+    attr_names: &'s BTreeSet<&'s str>,
+}
+
+impl AttributeScan<'_> {
+    fn walk<'a>(&self, node: Node<'a>, at: Context, out: &mut Vec<PythonAttributeAccess<'a>>) {
+        let value = Context { target: None, ..at };
+        let target = |role| Context {
+            target: Some(role),
+            ..at
+        };
+        let kind = node.kind();
+        if kind == "assignment" && node.child_by_field_name("right").is_none() {
             return;
         }
-
-        // (F4) `assignment`/`augmented_assignment` LHS and `for`/
-        // `for_in_clause` (incl. comprehensions) loop targets share the same
-        // shape: the `left` field is a store, every other child keeps the
-        // ambient load/store context (the right-hand/iterable side is a
-        // LOAD — e.g. `for x in r.text:` — `r.text` IS a load).
-        if matches!(
-            node.kind(),
-            "assignment" | "augmented_assignment" | "for_statement" | "for_in_clause"
-        ) {
-            self.collect_left_field_as_store(node, attr_names, in_store_target, out, store_skips);
-            return;
-        }
-
-        // (F4) `del` targets and `with ... as TARGET:` alias targets are
-        // always store/delete context, never a load, regardless of the
-        // ambient context or internal shape (single attribute, tuple,
-        // expression_list, ...). `as_pattern_target` also covers
-        // except/match `as` bindings, which is harmless here (same rule).
-        if matches!(node.kind(), "delete_statement" | "as_pattern_target") {
-            self.collect_all_children_as_store(node, attr_names, out, store_skips);
-            return;
-        }
-
-        if node.kind() == "attribute" {
-            if let Some(attr_field) = node.child_by_field_name("attribute") {
-                let name = self.node_text(&attr_field);
-                if attr_names.contains(name) {
-                    if in_store_target {
-                        // F5: a store/delete-context access of an indexed
-                        // property name is never a candidate, but IS counted.
-                        *store_skips += 1;
-                    } else {
-                        let is_call_function = node
-                            .parent()
-                            .filter(|p| p.kind() == "call")
-                            .and_then(|p| p.child_by_field_name("function"))
-                            .is_some_and(|f| byte_range_eq(&f, &node));
-                        if !is_call_function {
-                            let receiver_identifier = node
-                                .child_by_field_name("object")
-                                .filter(|o| o.kind() == "identifier")
-                                .map(|o| self.node_text(&o).to_string());
-                            out.push(PythonAttributeLoadCandidate {
-                                attr_name: name.to_string(),
-                                receiver_identifier,
-                                line: node.start_position().row + 1,
-                                start_byte: node.start_byte(),
-                                end_byte: node.end_byte(),
-                            });
-                        }
-                    }
+        let left = match kind {
+            "assignment" | "for_statement" | "for_in_clause" => Some(PythonAttributeRole::Write),
+            "augmented_assignment" => Some(PythonAttributeRole::ReadWrite),
+            _ => None,
+        };
+        let left = left.and_then(|role| Some((node.child_by_field_name("left")?, target(role))));
+        let own_scan = node
+            .child_by_field_name("body")
+            .filter(|_| kind == "function_definition");
+        let others = match kind {
+            "delete_statement" => target(PythonAttributeRole::Delete),
+            "as_pattern_target" => target(PythonAttributeRole::Write),
+            "pattern_list"
+            | "tuple_pattern"
+            | "list_pattern"
+            | "list_splat_pattern"
+            | "tuple"
+            | "list"
+            | "list_splat"
+            | "expression_list"
+            | "parenthesized_expression" => at,
+            "attribute" | "subscript" => Context {
+                in_target: at.in_target || at.target.is_some(),
+                ..value
+            },
+            "lambda" | "class_definition" | "decorated_definition" | "function_definition" => {
+                Context {
+                    called_only: true,
+                    ..value
                 }
             }
-        }
-
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            self.collect_python_attribute_loads(
-                child,
-                attr_names,
-                in_store_target,
-                out,
-                store_skips,
-            );
-        }
-    }
-
-    /// (F4) Shared shape for `assignment`/`augmented_assignment` and
-    /// `for`/`for_in_clause`: recurse into `node`'s `left` field as a store
-    /// target, and every other child with the ambient `in_store_target`
-    /// flag unchanged (so the right-hand/iterable side stays LOAD context
-    /// unless it was already nested inside an outer store target).
-    fn collect_left_field_as_store(
-        &self,
-        node: Node<'_>,
-        attr_names: &BTreeSet<String>,
-        in_store_target: bool,
-        out: &mut Vec<PythonAttributeLoadCandidate>,
-        store_skips: &mut usize,
-    ) {
-        if let Some(left) = node.child_by_field_name("left") {
-            self.collect_python_attribute_loads(left, attr_names, true, out, store_skips);
+            _ => value,
+        };
+        if kind == "attribute" {
+            self.occurrence(node, at, out);
         }
         let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            let is_left = node
-                .child_by_field_name("left")
-                .is_some_and(|l| byte_range_eq(&l, &child));
-            if is_left {
-                continue; // already walked above with in_store_target = true.
+        for child in node.named_children(&mut cursor) {
+            match left {
+                _ if own_scan == Some(child) => {}
+                Some((left, target)) if left == child => self.walk(child, target, out),
+                _ => self.walk(child, others, out),
             }
-            self.collect_python_attribute_loads(
-                child,
-                attr_names,
-                in_store_target,
-                out,
-                store_skips,
-            );
         }
     }
 
-    /// (F4) Shared shape for `delete_statement`/`as_pattern_target`: every
-    /// child is unconditionally a store/delete target, regardless of the
-    /// ambient context.
-    fn collect_all_children_as_store(
+    fn occurrence<'a>(
         &self,
-        node: Node<'_>,
-        attr_names: &BTreeSet<String>,
-        out: &mut Vec<PythonAttributeLoadCandidate>,
-        store_skips: &mut usize,
+        node: Node<'a>,
+        at: Context,
+        out: &mut Vec<PythonAttributeAccess<'a>>,
     ) {
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            self.collect_python_attribute_loads(child, attr_names, true, out, store_skips);
+        let name = node.child_by_field_name("attribute");
+        if !name.is_some_and(|name| self.attr_names.contains(self.parsed.node_text(&name))) {
+            return;
         }
+        let called = node.parent().is_some_and(|parent| {
+            parent.kind() == "call" && parent.child_by_field_name("function") == Some(node)
+        });
+        let role = match at.target {
+            Some(role) => role,
+            None if called => PythonAttributeRole::Called,
+            None => PythonAttributeRole::Read,
+        };
+        if at.called_only && role != PythonAttributeRole::Called {
+            return;
+        }
+        out.push(PythonAttributeAccess {
+            node,
+            role,
+            in_target: at.in_target,
+        });
     }
 }
