@@ -15,7 +15,7 @@ const FRESHNESS_STATUS_KEY: &str = "prism/index_freshness";
 const STALE_TOTAL_KEY: &str = "prism/stale_index_total";
 const STALE_PATHS_KEY: &str = "prism/stale_index_paths";
 const CONTENT_FORMAT_KEY: &str = "prism/content_text_format";
-const VIEW_CLIPPED_KEY: &str = "prism/view_clipped";
+const VIEW_NOTICE_ONLY_KEY: &str = "prism/view_notice_only";
 const MAX_RESULT_KEY: &str = "anthropic/maxResultSizeChars";
 const AGENT_JSON_FORMAT: &str = "agent_json";
 const AGENT_MARKDOWN_FORMAT: &str = "agent_markdown";
@@ -249,20 +249,20 @@ pub(crate) fn apply_freshness_report(
     }
 
     let format = result.meta.get(CONTENT_FORMAT_KEY).and_then(Value::as_str);
-    let clipped = result
+    let notice_only = result
         .meta
-        .get(VIEW_CLIPPED_KEY)
+        .get(VIEW_NOTICE_ONLY_KEY)
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
     match format {
         Some(AGENT_JSON_FORMAT) => {
-            if !clipped {
+            if !notice_only {
                 apply_agent_json_text(result, &warning_value);
             }
         }
         Some(AGENT_MARKDOWN_FORMAT) => {
-            if !clipped {
+            if !notice_only {
                 result.content_text =
                     apply_agent_markdown_text(&result.content_text, &warning.message);
             }
@@ -634,7 +634,7 @@ mod tests {
         );
         result
             .meta
-            .insert(VIEW_CLIPPED_KEY.into(), Value::Bool(true));
+            .insert(VIEW_NOTICE_ONLY_KEY.into(), Value::Bool(true));
         result.content_text = "Evidence view clipped".into();
         let report = FreshnessReport::stale_for_tests(1, vec!["a.py"]);
         apply_freshness_report(&mut result, &report, 80_000);
@@ -643,6 +643,23 @@ mod tests {
             result.structured.as_ref().unwrap()["warnings"][0]["kind"],
             "StaleIndex"
         );
+    }
+
+    #[test]
+    fn partial_clipped_agent_markdown_still_receives_stale_warning() {
+        let mut result = base_result();
+        result.meta.insert(
+            CONTENT_FORMAT_KEY.into(),
+            Value::String(AGENT_MARKDOWN_FORMAT.into()),
+        );
+        result
+            .meta
+            .insert("prism/view_clipped".into(), Value::Bool(true));
+        result.content_text = "# Prism Evidence\n\nitems: 1 of 5\n".into();
+        let report = FreshnessReport::stale_for_tests(1, vec!["a.py"]);
+        apply_freshness_report(&mut result, &report, 80_000);
+        assert!(result.content_text.contains("## Freshness"));
+        assert!(result.content_text.contains("MCP index may be stale"));
     }
 
     #[test]

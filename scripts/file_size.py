@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Weighted file size for the CLAUDE.md file-size rule (Key Design Decision 7).
+"""Weighted file size for the AGENTS.md file-size rule (Key Design Decision 7).
 
 A code line counts 1, a comment-only line 0.5, a blank line 0. Comment-only
 means the line, stripped, starts with `//` or lies inside a `/* ... */` block

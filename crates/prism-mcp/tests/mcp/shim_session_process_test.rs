@@ -2,7 +2,7 @@
 //! halves of §9 tests 8 and 15; tests 7 and 9 through real shims), and the spec §5 equivalence:
 //! one scripted session, run standalone and through a shim, gives the same bytes.
 
-use crate::daemon_process_test::{setup, Daemon, CALLEES};
+use crate::daemon_process_test::{setup, Daemon, CALLEES, CALLEES_CANONICAL};
 use crate::shim_process_test::{end_daemons, owner_is_free, Daemons, ShimProcess};
 use crate::transcript::{drive, script, write_fixture, RESPONSE_TIMEOUT};
 use prism_mcp::shared::runtime_dir::RUNTIME_DIR_ENV;
@@ -61,14 +61,23 @@ fn two_shims_with_different_output_settings_get_their_own_shapes_from_one_daemon
     let mut default = ShimProcess::start(&setup, &[], &[]);
     always.handshake();
     default.handshake();
-    let with = always.request(CALLEES);
-    let without = default.request(CALLEES);
+    let with = always.request(CALLEES_CANONICAL);
+    let without = default.request(CALLEES_CANONICAL);
     assert_eq!(always.daemon_pid(), default.daemon_pid());
     assert!(with["result"]["structuredContent"].is_object(), "{with}");
     assert!(
         without["result"].get("structuredContent").is_none(),
         "{without}"
     );
+    // Default bare requests render `agent_markdown` and keep `structuredContent` as carrier.
+    let bare = default.request(CALLEES);
+    assert!(
+        bare["result"]["content"][0]["text"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("# Prism Evidence")),
+        "{bare}"
+    );
+    assert!(bare["result"]["structuredContent"].is_object(), "{bare}");
 }
 
 /// Spec §5 ("preserved, for the same indexed snapshot, the same connection settings and the same

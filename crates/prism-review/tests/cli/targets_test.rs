@@ -358,22 +358,60 @@ fn acceptance_table_and_strict_without_errors_exit_codes() {
     assert!(String::from_utf8_lossy(&angle.stderr)
         .contains("targets: angle produces no findings at this version"));
 
-    for (short, expected_producer) in [
-        ("peer", "PeerConsistencySlice"),
-        ("callback", "CallbackDispatcherSlice"),
+    for (short, long, expected_producer) in [
+        ("peer", "peer_consistency", "PeerConsistencySlice"),
+        ("callback", "callback_dispatcher", "CallbackDispatcherSlice"),
     ] {
-        let out = fixture_run(short, &[]);
-        assert!(
-            out.status.success(),
-            "{short}: {}",
-            String::from_utf8_lossy(&out.stderr)
+        let short_out = run(
+            Path::new("tests/fixtures/c"),
+            Path::new("tests/fixtures/c/timer_uaf.diff"),
+            short,
+            &[],
         );
-        let doc = json(&out);
+        let long_out = run(
+            Path::new("tests/fixtures/c"),
+            Path::new("tests/fixtures/c/timer_uaf.diff"),
+            long,
+            &[],
+        );
+        assert!(
+            short_out.status.success(),
+            "{short}: {}",
+            String::from_utf8_lossy(&short_out.stderr)
+        );
+        assert!(long_out.status.success());
+        assert_eq!(
+            short_out.stdout, long_out.stdout,
+            "short spelling `{short}` must produce byte-identical targets output to `{long}`"
+        );
+        let doc = json(&short_out);
         assert_eq!(
             doc["producer"]["algorithms"],
             serde_json::json!([expected_producer])
         );
         check_against_schema(&doc, &contract_schema("targets.schema.json"));
+    }
+
+    // Mixed-case comma-separated aliases and aliased delta (`delta_slice`) parity.
+    let mixed = fixture_run("PEER,Callback", &[]);
+    assert!(mixed.status.success());
+    assert_eq!(
+        json(&mixed)["producer"]["algorithms"],
+        serde_json::json!(["PeerConsistencySlice", "CallbackDispatcherSlice"])
+    );
+
+    let delta_alias_missing = fixture_run("delta_slice", &[]);
+    assert_eq!(delta_alias_missing.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&delta_alias_missing.stderr).contains("requires --old-repo"));
+
+    let delta_alias_ok = fixture_run("delta_slice", &["--old-repo", REPO]);
+    assert!(delta_alias_ok.status.success());
+    assert!(String::from_utf8_lossy(&delta_alias_ok.stderr)
+        .contains("targets: delta_slice produces no findings at this version"));
+
+    for rejected_alias in ["thin", "parent", "chop_slice", "conditioned_slice"] {
+        let bad = fixture_run(rejected_alias, &[]);
+        assert_eq!(bad.status.code(), Some(1), "{rejected_alias}");
     }
 
     // No accepted targets producer at this base has a controllable runtime Err

@@ -2,6 +2,7 @@ use crate::navigation::types::{
     Evidence, Location, QueryError, Reason, ReasoningReason, ReasoningSummary, SymbolRef,
     SymbolSpans,
 };
+use std::collections::BTreeSet;
 
 const MAX_TEXT_AMBIGUOUS_CANDIDATES: usize = 20;
 
@@ -14,6 +15,39 @@ pub fn render_err(e: &QueryError, format: &str) -> (String, i32) {
     (rendered, 3)
 }
 
+/// Convert serialized `AccessPath { base: "x", fields: ["y"] }` debug strings into `x.y` for
+/// human-readable text output without altering the JSON wire representation of `SymbolRef`.
+pub fn clean_variable_path(raw: &str) -> String {
+    let Some(rest) = raw.strip_prefix("AccessPath { base: \"") else {
+        return raw.to_string();
+    };
+    let Some((base, fields_part)) = rest.split_once("\", fields: [") else {
+        return raw.to_string();
+    };
+    let Some(inner_fields) = fields_part.strip_suffix("] }") else {
+        return raw.to_string();
+    };
+    let mut out = base.to_string();
+    if !inner_fields.trim().is_empty() {
+        for piece in inner_fields.split(',') {
+            let trimmed = piece.trim().trim_matches('"');
+            if !trimmed.is_empty() {
+                out.push('.');
+                out.push_str(trimmed);
+            }
+        }
+    }
+    out
+}
+
+fn symbol_file(sym: &SymbolRef) -> &str {
+    match sym {
+        SymbolRef::Function { file, .. }
+        | SymbolRef::Statement { file, .. }
+        | SymbolRef::Variable { file, .. } => file.as_str(),
+    }
+}
+
 fn format_symbol_label(sym: &SymbolRef) -> String {
     match sym {
         SymbolRef::Function { name, .. } => format!("fn {name}"),
@@ -23,7 +57,7 @@ fn format_symbol_label(sym: &SymbolRef) -> String {
             access,
             function,
             ..
-        } => format!("var {path} ({access} in {function})"),
+        } => format!("var {} ({access} in {function})", clean_variable_path(path)),
     }
 }
 
@@ -52,7 +86,10 @@ fn format_symbol_site(sym: &SymbolRef) -> String {
             access,
             function,
             ..
-        } => format!("{file}:{line} (var {path}, {access} in {function})"),
+        } => format!(
+            "{file}:{line} (var {}, {access} in {function})",
+            clean_variable_path(path)
+        ),
     }
 }
 
@@ -70,7 +107,14 @@ fn error_text(e: &QueryError) -> String {
                 ));
             }
             if !candidates.is_empty() {
-                s.push_str("\n  hint: pass --file <PATH> to disambiguate");
+                let distinct_files: BTreeSet<&str> = candidates.iter().map(symbol_file).collect();
+                if distinct_files.len() == candidates.len() {
+                    s.push_str(
+                        "\n  hint: pass --file <PATH> (or --location <FILE:LINE>) to disambiguate",
+                    );
+                } else {
+                    s.push_str("\n  hint: pass --location <FILE:LINE> to disambiguate");
+                }
             }
             s
         }
@@ -149,15 +193,32 @@ fn render_reasoning_text(s: &mut String, reasoning: &ReasoningSummary) {
                 sink_res.reachability
             ));
             for src in &sink_res.sources {
+                s.push_str(&format!(
+                    "    source {}: {:?}\n",
+                    format_symbol_site(&src.source),
+                    src.reachability
+                ));
                 for site in &src.sanitized_by {
                     s.push_str(&format!(
-                        "    sanitized by {} ({}) @ {}:{}\n",
+                        "      sanitized by {} ({}) @ {}:{}\n",
                         site.callee_text, site.category, site.file, site.line
                     ));
                 }
-                if let Some(reason) = &src.reason {
-                    s.push_str(&format!("    reason: {reason}\n"));
+                if !src.sanitizers_present_in_source_fn.is_empty() && src.sanitized_by.is_empty() {
+                    s.push_str(&format!(
+                        "      advisory sanitizers in source fn (not proven on path): {}\n",
+                        src.sanitizers_present_in_source_fn.join(", ")
+                    ));
                 }
+                if let Some(reason) = &src.reason {
+                    s.push_str(&format!("      reason: {reason}\n"));
+                }
+            }
+            if sink_res.sources_omitted > 0 {
+                s.push_str(&format!(
+                    "    ({} sources omitted)\n",
+                    sink_res.sources_omitted
+                ));
             }
         }
         if reasoning.sinks_omitted > 0 {
@@ -252,14 +313,20 @@ pub fn render(ev: &Evidence, format: &str) -> String {
                         }
                         Reason::Reasoning(ReasoningReason::TaintedBy {
                             source,
+                            sanitizers_present_in_source_fn,
                             path_proven,
-                            ..
                         }) => {
                             let tag = if *path_proven { " (proven)" } else { "" };
                             s.push_str(&format!(
                                 "    tainted by {}{tag}\n",
                                 format_symbol_site(source)
                             ));
+                            if !sanitizers_present_in_source_fn.is_empty() && !*path_proven {
+                                s.push_str(&format!(
+                                    "      advisory sanitizers in source fn (not proven on path): {}\n",
+                                    sanitizers_present_in_source_fn.join(", ")
+                                ));
+                            }
                         }
                     }
                 }
@@ -313,8 +380,8 @@ mod tests {
     };
 
     #[test]
-    fn ambiguous_error_text_lists_candidate_locations_and_disambiguation_hint() {
-        let err = QueryError::AmbiguousSymbol {
+    fn ambiguous_error_text_distinguishes_cross_file_and_same_file_and_truncates_at_20() {
+        let cross_file = QueryError::AmbiguousSymbol {
             candidates: vec![
                 SymbolRef::Function {
                     file: "auth.py".into(),
@@ -336,32 +403,91 @@ mod tests {
                 },
             ],
         };
-        let (rendered, code) = render_err(&err, "text");
+        let (rendered, code) = render_err(&cross_file, "text");
         assert_eq!(code, 3);
         assert!(rendered.starts_with("error: ambiguous symbol (2 candidates)\n"));
         assert!(rendered.contains("  auth.py:1-4 (fn helper)\n"));
         assert!(rendered.contains("  utils.py:10 (fn helper)\n"));
-        assert!(rendered.contains("hint: pass --file <PATH> to disambiguate"));
+        assert!(rendered.contains("hint: pass --file <PATH>"));
+
+        // Same-file duplicate methods (e.g. two classes in app.py): `--file` cannot disambiguate!
+        let same_file = QueryError::AmbiguousSymbol {
+            candidates: vec![
+                SymbolRef::Function {
+                    file: "app.py".into(),
+                    name: "run".into(),
+                    start_line: 5,
+                    end_line: 8,
+                    start_byte: 0,
+                    end_byte: 40,
+                    ordinal: 0,
+                },
+                SymbolRef::Function {
+                    file: "app.py".into(),
+                    name: "run".into(),
+                    start_line: 20,
+                    end_line: 25,
+                    start_byte: 50,
+                    end_byte: 90,
+                    ordinal: 1,
+                },
+            ],
+        };
+        let (same_rendered, _) = render_err(&same_file, "text");
+        assert!(
+            same_rendered.contains("hint: pass --location <FILE:LINE> to disambiguate")
+                && !same_rendered.contains("--file"),
+            "{same_rendered}"
+        );
+
+        // 21 candidates -> shows 20 and `... and 1 more`.
+        let many = QueryError::AmbiguousSymbol {
+            candidates: (1..=21)
+                .map(|line| SymbolRef::Function {
+                    file: format!("f{line}.py"),
+                    name: "dup".into(),
+                    start_line: line,
+                    end_line: line,
+                    start_byte: 0,
+                    end_byte: 5,
+                    ordinal: 0,
+                })
+                .collect(),
+        };
+        let (many_rendered, _) = render_err(&many, "text");
+        assert!(many_rendered.contains("f20.py:20 (fn dup)"));
+        assert!(!many_rendered.contains("f21.py:21"));
+        assert!(many_rendered.contains("  ... and 1 more"));
     }
 
     #[test]
-    fn render_text_includes_symbol_labels_and_taint_verdicts() {
+    fn render_text_attributes_mixed_sources_cleans_access_path_and_shows_frontier_sanitizers() {
         let sink_sym = SymbolRef::Variable {
             file: "app.py".into(),
             function: "list_users".into(),
-            line: 6,
-            path: "y".into(),
-            access: "use".into(),
+            line: 10,
+            path: "AccessPath { base: \"req\", fields: [\"query\"] }".into(),
+            access: "Use".into(),
             start_byte: 0,
             end_byte: 1,
             ordinal: 0,
         };
-        let src_sym = SymbolRef::Variable {
+        let raw_src = SymbolRef::Variable {
+            file: "app.py".into(),
+            function: "list_users".into(),
+            line: 2,
+            path: "AccessPath { base: \"raw\", fields: [] }".into(),
+            access: "Def".into(),
+            start_byte: 0,
+            end_byte: 1,
+            ordinal: 0,
+        };
+        let clean_src = SymbolRef::Variable {
             file: "app.py".into(),
             function: "list_users".into(),
             line: 3,
             path: "x".into(),
-            access: "def".into(),
+            access: "Def".into(),
             start_byte: 0,
             end_byte: 1,
             ordinal: 0,
@@ -369,65 +495,87 @@ mod tests {
         let ev = Evidence {
             query: "taint_reaches".into(),
             items: vec![EvidenceItem {
-                symbol: Some(src_sym.clone()),
+                symbol: Some(raw_src.clone()),
                 location: Location {
                     file: "app.py".into(),
-                    start_line: 3,
-                    end_line: 3,
+                    start_line: 2,
+                    end_line: 2,
                     start_byte: 0,
                     end_byte: 1,
                 },
                 score: 1.0,
                 source: Source::PrismCpg,
                 fallback: false,
-                why: vec![Reason::Resolution {
-                    kind: "import_member".into(),
-                }],
+                why: vec![Reason::Reasoning(ReasoningReason::TaintedBy {
+                    source: raw_src.clone(),
+                    sanitizers_present_in_source_fn: vec!["bleach.clean".into()],
+                    path_proven: false,
+                })],
                 snippet: None,
+                resolution_confidence: None,
             }],
             truncated: false,
             warnings: vec![],
             graph: None,
             reasoning: Some(ReasoningSummary {
-                reachability: Some(Reachability::Sanitized),
+                reachability: Some(Reachability::Reached),
                 per_sink: vec![SinkResult {
                     sink: sink_sym,
-                    reachability: Reachability::Sanitized,
-                    sources: vec![SinkSourceResult {
-                        source: src_sym,
-                        reachability: Reachability::Sanitized,
-                        reason: None,
-                        graph_node: None,
-                        sanitizers_present_in_source_fn: vec![],
-                        sanitized_by: vec![SanitizerSite {
-                            category: "xss".into(),
-                            callee_text: "html.escape".into(),
-                            file: "app.py".into(),
-                            line: 4,
-                        }],
-                        descent_depth: 0,
-                    }],
+                    reachability: Reachability::Reached,
+                    sources: vec![
+                        SinkSourceResult {
+                            source: raw_src,
+                            reachability: Reachability::Reached,
+                            reason: None,
+                            graph_node: None,
+                            sanitizers_present_in_source_fn: vec!["bleach.clean".into()],
+                            sanitized_by: vec![],
+                            descent_depth: 0,
+                        },
+                        SinkSourceResult {
+                            source: clean_src,
+                            reachability: Reachability::Sanitized,
+                            reason: None,
+                            graph_node: None,
+                            sanitizers_present_in_source_fn: vec![],
+                            sanitized_by: vec![SanitizerSite {
+                                category: "xss".into(),
+                                callee_text: "html.escape".into(),
+                                file: "app.py".into(),
+                                line: 4,
+                            }],
+                            descent_depth: 0,
+                        },
+                    ],
                     sources_omitted: 0,
                 }],
-                source_count: 1,
-                frontier_count: 2,
+                source_count: 2,
+                frontier_count: 1,
                 sinks_omitted: 0,
             }),
         };
         let text = render(&ev, "text");
-        assert!(text.contains("  verdict: Sanitized\n"), "{text}");
+        assert!(!text.contains("AccessPath {"), "{text}");
+        assert!(text.contains("  verdict: Reached\n"), "{text}");
         assert!(
-            text.contains("  sink app.py:6 (var y, use in list_users): Sanitized\n"),
+            text.contains("  sink app.py:10 (var req.query, Use in list_users): Reached\n"),
             "{text}"
         );
         assert!(
-            text.contains("    sanitized by html.escape (xss) @ app.py:4\n"),
+            text.contains("    source app.py:2 (var raw, Def in list_users): Reached\n"),
             "{text}"
         );
         assert!(
-            text.contains("  app.py:3-3  var x (def in list_users)  score=1.00  PrismCpg\n"),
+            text.contains("    source app.py:3 (var x, Def in list_users): Sanitized\n"),
             "{text}"
         );
-        assert!(text.contains("    resolution: import_member\n"), "{text}");
+        assert!(
+            text.contains("      sanitized by html.escape (xss) @ app.py:4\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("advisory sanitizers in source fn (not proven on path): bleach.clean"),
+            "{text}"
+        );
     }
 }

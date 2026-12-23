@@ -87,7 +87,7 @@ impl DiffInput {
         walk_hunks(diff_text, |event| match event {
             HunkEvent::File(path) => {
                 files.extend(current.take());
-                current = Some(DiffInfo {
+                current = path.map(|path| DiffInfo {
                     file_path: path.into_owned(),
                     modify_type: ModifyType::Modified,
                     diff_lines: BTreeSet::new(),
@@ -131,8 +131,8 @@ impl DiffInput {
 
 /// One step of [`walk_hunks`].
 enum HunkEvent<'a> {
-    /// The hunks of this file follow.
-    File(Cow<'a, str>),
+    /// The hunks of this file follow (`None` for `/dev/null` or a malformed/non-UTF-8 header).
+    File(Option<Cow<'a, str>>),
     /// An added line, by its number in the new file.
     Added { line: usize },
     /// The text of a deleted line.
@@ -145,17 +145,25 @@ enum HunkEvent<'a> {
 ///
 /// Strips POSIX `diff -u` tab-separated timestamps (`b/foo.py\t2026-...`) and decodes C-quoted
 /// Git paths (`"b/dir with spaces/foo.py"`, including standard backslash and 3-digit octal UTF-8
-/// byte escapes).
-fn parse_plus_header_path(raw: &str) -> Cow<'_, str> {
+/// byte escapes). Returns `None` for `/dev/null` (deleted file) and for malformed or non-UTF-8
+/// quoted headers so neither `parse_unified_diff` nor `deletion_anchors` binds to a wrong file.
+fn parse_plus_header_path(raw: &str) -> Option<Cow<'_, str>> {
     if let Some(rest) = raw.strip_prefix('"') {
         let mut bytes = Vec::with_capacity(rest.len());
         let src = rest.as_bytes();
         let mut i = 0;
+        let mut closed_at = None;
         while i < src.len() {
             match src[i] {
-                b'"' => break,
-                b'\\' if i + 1 < src.len() => {
+                b'"' => {
+                    closed_at = Some(i);
+                    break;
+                }
+                b'\\' => {
                     i += 1;
+                    if i >= src.len() {
+                        return None;
+                    }
                     match src[i] {
                         b'\\' => bytes.push(b'\\'),
                         b'"' => bytes.push(b'"'),
@@ -176,9 +184,12 @@ fn parse_plus_header_path(raw: &str) -> Cow<'_, str> {
                                     break;
                                 }
                             }
-                            bytes.push((val & 0xff) as u8);
+                            if val > 0xff {
+                                return None;
+                            }
+                            bytes.push(val as u8);
                         }
-                        other => bytes.push(other),
+                        _ => return None,
                     }
                     i += 1;
                 }
@@ -188,14 +199,26 @@ fn parse_plus_header_path(raw: &str) -> Cow<'_, str> {
                 }
             }
         }
-        let mut decoded = String::from_utf8_lossy(&bytes).into_owned();
+        let close_idx = closed_at?;
+        let suffix = &rest[close_idx + 1..];
+        if !suffix.is_empty() && !suffix.starts_with('\t') {
+            return None;
+        }
+        let mut decoded = String::from_utf8(bytes).ok()?;
+        if decoded == "/dev/null" {
+            return None;
+        }
         if let Some(stripped) = decoded.strip_prefix("b/") {
             decoded = stripped.to_owned();
         }
-        Cow::Owned(decoded)
+        (!decoded.is_empty()).then_some(Cow::Owned(decoded))
     } else {
         let without_ts = raw.split_once('\t').map_or(raw, |(path, _)| path);
-        Cow::Borrowed(without_ts.strip_prefix("b/").unwrap_or(without_ts))
+        if without_ts == "/dev/null" {
+            return None;
+        }
+        let stripped = without_ts.strip_prefix("b/").unwrap_or(without_ts);
+        (!stripped.is_empty()).then_some(Cow::Borrowed(stripped))
     }
 }
 
@@ -279,13 +302,18 @@ fn ends_early(lines: &[&str], owed: (usize, usize)) -> bool {
 /// the diff text; a JSON diff spec has none.
 pub fn deletion_anchors(diff_text: &str) -> DeletionAnchors {
     let mut anchors = DeletionAnchors::new();
-    let mut file: Cow<'_, str> = Cow::Borrowed("");
+    let mut file: Option<Cow<'_, str>> = None;
     let mut run = DeletionRun::default();
     walk_hunks(diff_text, |event| match event {
         HunkEvent::File(path) => file = path,
         HunkEvent::Added { .. } => run.added = true,
         HunkEvent::Deleted(text) => run.deleted.push(text),
-        HunkEvent::Unchanged { next } => std::mem::take(&mut run).finish(&file, next, &mut anchors),
+        HunkEvent::Unchanged { next } => {
+            let finished = std::mem::take(&mut run);
+            if let Some(file) = file.as_deref() {
+                finished.finish(file, next, &mut anchors);
+            }
+        }
     });
     anchors
 }
@@ -610,5 +638,76 @@ mod tests {
         assert_eq!(quoted.files.len(), 1);
         assert_eq!(quoted.files[0].file_path, "dir with spaces/café.py");
         assert!(quoted.files[0].diff_lines.contains(&2));
+
+        // Quoted path containing a literal `\t` plus a trailing `\t<timestamp>` metadata field,
+        // verified across both `parse_unified_diff` and `deletion_anchors`.
+        let quoted_tab_diff = "--- \"a/dir\\twith\\ttab/mod.py\"\n\
+                               +++ \"b/dir\\twith\\ttab/mod.py\"\t2026-12-23 03:01:00 -0700\n\
+                               @@ -1,3 +1,3 @@\n\
+                                a = 1\n\
+                               -old = 2\n\
+                                b = 3\n\
+                               +c = 4\n";
+        let tab_parsed = DiffInput::parse_unified_diff(quoted_tab_diff);
+        assert_eq!(tab_parsed.files.len(), 1);
+        assert_eq!(tab_parsed.files[0].file_path, "dir\twith\ttab/mod.py");
+        assert_eq!(
+            anchors(quoted_tab_diff),
+            [("dir\twith\ttab/mod.py".to_string(), vec![1, 2])]
+        );
+    }
+
+    #[test]
+    fn test_malformed_non_utf8_and_dev_null_headers_do_not_pollute_neighbors() {
+        // Preceded by `prev.py` and followed by `next.py`: every rejected header in between must
+        // flush `prev.py`, load neither a lookalike nor `/dev/null`, and let `next.py` parse.
+        for bad_plus in [
+            "+++ \"b/unterminated.py",
+            "+++ \"b/trailing_junk.py\" extra",
+            "+++ \"b/unknown_escape\\q.py\"",
+            "+++ \"b/octal_overflow\\400.py\"",
+            "+++ \"b/non_utf8_caf\\351.py\"",
+            "+++ /dev/null",
+            "+++ /dev/null\t1970-01-01 00:00:00.000000000 +0000",
+            "+++ \"/dev/null\"",
+        ] {
+            let patch = format!(
+                "--- a/prev.py\n\
+                 +++ b/prev.py\n\
+                 @@ -1,1 +1,2 @@\n\
+                  x = 1\n\
+                 +y = 2\n\
+                 --- a/bad.py\n\
+                 {bad_plus}\n\
+                 @@ -1,2 +1,2 @@\n\
+                 -gone = 1\n\
+                 +added_in_bad = 2\n\
+                  keep = 3\n\
+                 --- a/next.py\n\
+                 +++ b/next.py\n\
+                 @@ -1,2 +1,2 @@\n\
+                 -old_next = 1\n\
+                  stay = 2\n\
+                 +new_next = 3\n"
+            );
+            let parsed = DiffInput::parse_unified_diff(&patch);
+            let names: Vec<&str> = parsed.files.iter().map(|f| f.file_path.as_str()).collect();
+            assert_eq!(names, ["prev.py", "next.py"], "bad header: {bad_plus}");
+            assert_eq!(
+                parsed.files[0].diff_lines,
+                BTreeSet::from([2]),
+                "prev.py must not absorb hunks from {bad_plus}"
+            );
+            assert_eq!(
+                parsed.files[1].diff_lines,
+                BTreeSet::from([2]),
+                "next.py must still load after {bad_plus}"
+            );
+            assert_eq!(
+                anchors(&patch),
+                [("next.py".to_string(), vec![1])],
+                "deletion_anchors must ignore {bad_plus}"
+            );
+        }
     }
 }

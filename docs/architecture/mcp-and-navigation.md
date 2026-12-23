@@ -1,6 +1,6 @@
 # MCP Server (`prism-mcp`), Shared Daemon & Navigation Queries
 
-> Extracted from `CLAUDE.md` so subsystem invariants load on demand instead of every turn.
+> Subsystem specifications referenced from `AGENTS.md` (loaded on demand).
 
 ## Whole-Repo Navigation Cache & Queries (`src/navigation/`)
 
@@ -41,10 +41,8 @@ before answering `initialize`. See `docs/MCP.md`. `--shared` (opt-in, Unix) serv
 shared per-repository daemon instead of an index of the process's own (the shim, below).
 
 The server exposes nine tools: seven read-only navigation tools (the six graph/evidence
-queries render `agent_markdown` in `content[0].text` by default while carrying canonical Prism
-`Evidence` JSON in `structuredContent`, with `format: "canonical_json" | "agent_json"` selectable
-and `why` reasons preserved in `concise` verbosity; `nav_symbol_spans` returns a dedicated coordinate
-result), one read-only reasoning tool `taint_reaches` (Evidence JSON), and one
+queries return Prism `Evidence` JSON; `nav_symbol_spans` returns a dedicated coordinate
+result), one read-only reasoning tool `taint_reaches` (also Evidence), and one
 non-destructive local-state-changing tool `refresh_index` (returns a refresh summary).
 
 - `nav_nodes_at` — evidence for a repository file and 1-indexed line.

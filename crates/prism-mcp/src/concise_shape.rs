@@ -216,6 +216,7 @@ mod tests {
                 qualifier: None,
             }],
             snippet: None,
+            resolution_confidence: None,
         }
     }
 
@@ -301,6 +302,7 @@ mod tests {
             fallback: false,
             why: vec![],
             snippet: None,
+            resolution_confidence: None,
         };
         let concise = result_for(vec![item], OutVerbosity::Concise);
         let after = apply_concise_shape(concise, OutVerbosity::Concise, ConciseShapeMode::Slim);

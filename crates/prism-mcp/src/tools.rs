@@ -98,11 +98,13 @@ fn nav_nodes_at(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResul
     };
     let evidence = queries::nodes_at(ctx.session, &input.file, input.line);
     let total = evidence.items.len();
+    let view_basis = evidence.clone();
     shape_navigation_result(
         ctx.session,
-        &evidence,
-        evidence.clone(),
+        &view_basis,
+        evidence,
         total,
+        0,
         false,
         output_verbosity(input.verbosity),
         ctx.cap,
@@ -141,12 +143,14 @@ fn nav_callers(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResult
             Ok(evidence) => evidence,
             Err(error) => return query_error_result(error),
         };
-    let (canonical, total, max_results_clipped) = clip_flat(evidence.clone(), input.max_results);
+    let (canonical, total, max_results_clipped) = clip_flat(evidence, input.max_results);
+    let view_basis = canonical.clone();
     shape_navigation_result(
         ctx.session,
-        &evidence,
+        &view_basis,
         canonical,
         total,
+        0,
         max_results_clipped,
         output_verbosity(input.verbosity),
         ctx.cap,
@@ -172,12 +176,14 @@ fn nav_callees(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResult
             Ok(evidence) => evidence,
             Err(error) => return query_error_result(error),
         };
-    let (canonical, total, max_results_clipped) = clip_flat(evidence.clone(), input.max_results);
+    let (canonical, total, max_results_clipped) = clip_flat(evidence, input.max_results);
+    let view_basis = canonical.clone();
     shape_navigation_result(
         ctx.session,
-        &evidence,
+        &view_basis,
         canonical,
         total,
+        0,
         max_results_clipped,
         output_verbosity(input.verbosity),
         ctx.cap,
@@ -206,12 +212,15 @@ fn nav_ego_graph(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResu
         Ok(evidence) => evidence,
         Err(error) => return query_error_result(error),
     };
-    let (canonical, total, max_results_clipped) = clip_graph(evidence.clone(), input.max_results);
+    let total_edges = evidence.graph.as_ref().map(|g| g.edges.len()).unwrap_or(0);
+    let (canonical, total, max_results_clipped) = clip_graph(evidence, input.max_results);
+    let view_basis = canonical.clone();
     shape_navigation_result(
         ctx.session,
-        &evidence,
+        &view_basis,
         canonical,
         total,
+        total_edges,
         max_results_clipped,
         Verbosity::Concise,
         ctx.cap,
@@ -228,12 +237,14 @@ fn nav_module_deps(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolRe
         Err(error) => return error.into_result(),
     };
     let evidence = module_graph::module_deps(ctx.session, &input.file);
-    let (canonical, total, max_results_clipped) = clip_flat(evidence.clone(), input.max_results);
+    let (canonical, total, max_results_clipped) = clip_flat(evidence, input.max_results);
+    let view_basis = canonical.clone();
     shape_navigation_result(
         ctx.session,
-        &evidence,
+        &view_basis,
         canonical,
         total,
+        0,
         max_results_clipped,
         output_verbosity(input.verbosity),
         ctx.cap,
@@ -252,12 +263,15 @@ fn nav_repo_map(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResul
         Err(error) => return error.into_result(),
     };
     let evidence = module_graph::repo_map(ctx.session);
-    let (canonical, total, max_results_clipped) = clip_graph(evidence.clone(), input.max_results);
+    let total_edges = evidence.graph.as_ref().map(|g| g.edges.len()).unwrap_or(0);
+    let (canonical, total, max_results_clipped) = clip_graph(evidence, input.max_results);
+    let view_basis = canonical.clone();
     shape_navigation_result(
         ctx.session,
-        &evidence,
+        &view_basis,
         canonical,
         total,
+        total_edges,
         max_results_clipped,
         Verbosity::Concise,
         ctx.cap,
@@ -1425,5 +1439,179 @@ mod tests {
             .unwrap()
             .description
             .contains("see server instructions"));
+    }
+
+    #[test]
+    fn default_ego_and_repo_map_render_graph_edges_and_respect_max_results() {
+        let s = test_support::session(&[
+            ("util.py", "def helper():\n    return 1\n"),
+            (
+                "main.py",
+                "import util\n\ndef run():\n    return util.helper()\n",
+            ),
+        ]);
+        let ego = (ToolRegistry::nav_v1().get("nav_ego_graph").unwrap().handler)(
+            &ToolContext::for_test(&s),
+            &json!({"seed":{"kind":"symbol","name":"run","file":"main.py"},"hops":1,"edges":["Call"]}),
+        );
+        assert!(!ego.is_error);
+        assert!(
+            ego.content_text.contains("### Edges\n"),
+            "{}",
+            ego.content_text
+        );
+        assert!(
+            ego.content_text.contains("->") && ego.content_text.contains("(Call)"),
+            "{}",
+            ego.content_text
+        );
+
+        let repo_map = (ToolRegistry::nav_v1().get("nav_repo_map").unwrap().handler)(
+            &ToolContext::for_test(&s),
+            &json!({}),
+        );
+        assert!(!repo_map.is_error);
+        assert!(
+            repo_map.content_text.contains("### Edges\n")
+                && repo_map.content_text.contains("(ModuleDep)"),
+            "{}",
+            repo_map.content_text
+        );
+
+        let clipped_map = (ToolRegistry::nav_v1().get("nav_repo_map").unwrap().handler)(
+            &ToolContext::for_test(&s),
+            &json!({"max_results":1}),
+        );
+        assert!(
+            clipped_map
+                .content_text
+                .contains("nodes: 1 of 2, edges: 0 of 1"),
+            "{}",
+            clipped_map.content_text
+        );
+        assert!(clipped_map.content_text.contains("truncated: true"));
+    }
+
+    #[test]
+    fn default_markdown_distinguishes_name_only_trust_and_prints_resolution_kind() {
+        let s = test_support::session(&[(
+            "app.py",
+            "class Worker:\n    def execute_job(self):\n        return 1\n\ndef dispatch(w):\n    return w.execute_job()\n",
+        )]);
+        let out = (ToolRegistry::nav_v1().get("nav_callees").unwrap().handler)(
+            &ToolContext::for_test(&s),
+            &json!({"seed":{"kind":"symbol","name":"dispatch","file":"app.py"}}),
+        );
+        assert!(!out.is_error);
+        assert!(
+            out.content_text.contains("trust: exact=0 name_only=1"),
+            "{}",
+            out.content_text
+        );
+        assert!(
+            out.content_text.contains("trust=name_only"),
+            "{}",
+            out.content_text
+        );
+        assert!(
+            out.content_text.contains("(r6_single_owner)"),
+            "{}",
+            out.content_text
+        );
+    }
+
+    #[test]
+    fn default_markdown_respects_max_results_cap_on_flat_queries() {
+        let s = test_support::session(&[(
+            "a.py",
+            "def target():\n    return 1\n\ndef one():\n    return target()\n\ndef two():\n    return target()\n",
+        )]);
+        let out = (ToolRegistry::nav_v1().get("nav_callers").unwrap().handler)(
+            &ToolContext::for_test(&s),
+            &json!({"seed":{"kind":"symbol","name":"target","file":"a.py"},"max_results":1,"group_by":"none"}),
+        );
+        assert!(!out.is_error);
+        assert!(
+            out.content_text.contains("items: 1 of 2\n"),
+            "{}",
+            out.content_text
+        );
+        assert!(
+            out.content_text.contains("truncated: true\n"),
+            "{}",
+            out.content_text
+        );
+        let bullet_count = out
+            .content_text
+            .lines()
+            .filter(|line| line.starts_with("- `a.py:"))
+            .count();
+        assert_eq!(bullet_count, 1, "{}", out.content_text);
+    }
+
+    #[test]
+    fn agent_markdown_serves_item_fitting_final_wire_budget_when_double_json_would_overflow() {
+        let pad = "x".repeat(40);
+        let mut util_src = String::new();
+        let mut main_src = String::from("import util\n\ndef run():\n");
+        for idx in 0..16 {
+            util_src.push_str(&format!(
+                "def helper_fn_{idx:02}():  # {pad}\n    return {idx}\n"
+            ));
+            main_src.push_str(&format!("    util.helper_fn_{idx:02}()\n"));
+        }
+        let s = test_support::session(&[("util.py", &util_src), ("main.py", &main_src)]);
+        let cap = 12_000;
+        let ctx = ToolContext::new(
+            &s,
+            cap,
+            crate::concise_shape::ConciseShapeMode::Legacy,
+            crate::output::StructuredContentMode::Always,
+        );
+
+        let canonical = (ToolRegistry::nav_v1().get("nav_callees").unwrap().handler)(
+            &ctx,
+            &json!({
+                "seed": {"kind": "symbol", "name": "run", "file": "main.py"},
+                "format": "canonical_json",
+                "verbosity": "detailed"
+            }),
+        );
+        assert!(!canonical.is_error);
+        let canonical_items = canonical.structured.as_ref().unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .len();
+        assert!(
+            canonical_items < 16,
+            "2x pretty+structured canonical JSON must clip below 16 items under 12 KB cap; got {canonical_items}"
+        );
+
+        let markdown = (ToolRegistry::nav_v1().get("nav_callees").unwrap().handler)(
+            &ctx,
+            &json!({
+                "seed": {"kind": "symbol", "name": "run", "file": "main.py"},
+                "verbosity": "detailed",
+                "group_by": "none"
+            }),
+        );
+        assert!(!markdown.is_error, "{}", markdown.content_text);
+        let markdown_structured_items = markdown.structured.as_ref().unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .len();
+        assert_eq!(
+            markdown_structured_items, 16,
+            "agent_markdown carrier must not double-charge discarded pretty JSON"
+        );
+        assert!(
+            markdown.content_text.contains("items: 16 of 16\n"),
+            "{}",
+            markdown.content_text
+        );
+        assert!(
+            markdown.wire_len(crate::output::StructuredContentMode::Always)
+                <= crate::transport::payload_budget(cap)
+        );
     }
 }

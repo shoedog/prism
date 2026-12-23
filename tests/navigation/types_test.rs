@@ -36,6 +36,7 @@ fn evidence_serializes_to_expected_shape() {
                 },
             }],
             snippet: None,
+            resolution_confidence: None,
         }],
         truncated: false,
         warnings: vec![],

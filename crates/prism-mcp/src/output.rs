@@ -251,6 +251,52 @@ pub fn shape_result(
     terminal_over_cap_result()
 }
 
+/// Shape the canonical `structuredContent` carrier for an agent-view response
+/// (`agent_markdown` / `agent_json`) without double-charging discarded pretty
+/// `canonical_json` text against `cap`.
+pub(crate) fn shape_agent_carrier(
+    ev: &Evidence,
+    total: usize,
+    max_results_clipped: bool,
+    verbosity: Verbosity,
+    cap: usize,
+    reserved_text_bytes: usize,
+) -> McpToolResult {
+    let budget = super::transport::payload_budget(cap);
+    let n = retained_count(ev);
+    let reserved = "x".repeat(reserved_text_bytes);
+    let build_for_view = |count: usize| {
+        let mut candidate = build_result(ev, count, total, max_results_clipped, verbosity, cap);
+        candidate.content_text.clone_from(&reserved);
+        candidate
+    };
+    let full = build_for_view(n);
+    if full.wire_len(StructuredContentMode::Always) <= budget {
+        return full;
+    }
+
+    if n >= 1 {
+        let mut lo = 1usize;
+        let mut hi = n - 1;
+        let mut best = None;
+        while lo <= hi {
+            let mid = lo + (hi - lo) / 2;
+            let candidate = build_for_view(mid);
+            if candidate.wire_len(StructuredContentMode::Always) <= budget {
+                best = Some(mid);
+                lo = mid + 1;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        if let Some(count) = best {
+            return build_for_view(count);
+        }
+    }
+
+    terminal_over_cap_result()
+}
+
 /// Shape one indivisible tool-specific JSON value under the same transport cap
 /// and structured-content mode as canonical navigation Evidence.
 pub(crate) fn shape_structured_value(
@@ -657,6 +703,7 @@ mod tests {
                 qualifier: None,
             }],
             snippet: None,
+            resolution_confidence: None,
         }
     }
 

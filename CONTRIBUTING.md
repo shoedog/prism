@@ -31,7 +31,7 @@ cargo clippy --workspace -- -D warnings
 
 ## Adding a New Algorithm
 
-1. Add the variant (and its `from_str`, `name`, and `needs_cpg` arms) to the `SlicingAlgorithm` enum in `src/slice.rs`
+1. Add the variant (and its `from_str`, `name`, `needs_cpg`, and `all()` entries — plus `review_suite()` when part of the review preset) to the `SlicingAlgorithm` enum in `src/slice.rs`
 2. Create `crates/prism-review/src/algorithms/my_algorithm.rs` implementing a `slice(...) -> Result<SliceResult>` entry point
 3. Register and dispatch the module in `crates/prism-review/src/algorithms/mod.rs` (and `crates/prism-review/src/api/run.rs` if it takes algorithm-specific parameters)
 4. Add tests covering at least Python, JavaScript, and C (plus update `tests/integration/coverage_test.rs` and `coverage/matrix.json`)
@@ -47,7 +47,7 @@ cargo clippy --workspace -- -D warnings
 
 ## Code Style
 
-- Follow standard Rust conventions (`cargo fmt`)
+- Follow standard Rust conventions (`cargo fmt`) and the file-size / architecture rules in [`AGENTS.md`](AGENTS.md) (`python3 scripts/file_size.py`)
 - All public functions need doc comments
 - Tests go in `#[cfg(test)]` modules within the source file
 - Integration tests go in `tests/`
