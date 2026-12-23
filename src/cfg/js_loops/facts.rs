@@ -79,11 +79,7 @@ fn loops_under<'t>(cx: &Cx<'_, 't>, root: Node<'t>) -> Vec<Node<'t>> {
 fn facts<'t>(cx: &Cx<'_, 't>, node: Node<'t>) -> LoopFacts {
     let mut comps: Vec<Comp<'t>> = Vec::new();
     let known = match node.child_by_field_name("body") {
-        Some(body) => {
-            let empty = body.kind() == "empty_statement"
-                || (body.kind() == "statement_block" && Cx::last_statement(body).is_none());
-            empty || cx.completions(body, &mut comps)
-        }
+        Some(body) => Cx::is_empty_body(body) || cx.completions(body, &mut comps),
         None => false,
     };
     let start_line = node.start_position().row + 1;
