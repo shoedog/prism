@@ -10,7 +10,8 @@
 //!    segment is never read). `import "C"` is the cgo pseudo package. No spec binds `q`: the
 //!    legacy map's entry for `q` drops the site, else it is no import call.
 //! 3. CANDIDATES: per binding spec and directory, the functions named F without receiver
-//!    in the files the caller can see (clause `q` only, for a default spec).
+//!    in the files the caller can see (clause `q` only, for a default spec), without the
+//!    files no build compiles together with the caller's (`go_package_files`).
 //! 4. GRADE: Exact (one spec, an IDENTITY lookup of one directory, one candidate, nothing
 //!    else in doubt), Pool (the same with two or more candidates), NameOnly with reasons,
 //!    or a drop.
@@ -22,8 +23,9 @@
 //! The class covers CALLS only (`q.F(..)` sites); qualified type keys (`q.T` in a type
 //! position) keep their own lookup.
 
+use super::build_profile::go_builds_together;
 use crate::call_graph::go::import_index::{
-    dir_of, plain_import_path, GoCoverage, GoLookupKind, GoMemberKind,
+    dir_of, plain_import_path, GoCoverage, GoInventoryFile, GoLookupKind, GoMemberKind,
 };
 use crate::call_graph::go::import_sites::{GoFileDefaults, GoSiteBinding, GoStoredName};
 use crate::call_graph::{CallGraph, CallSite, FunctionId};
@@ -54,7 +56,7 @@ pub(crate) enum GoImportOutcome {
     /// Not an import call (a package-level declaration, nothing binds `q`, or no spec binds it).
     NotImport(&'static str),
     Exact,
-    /// One spec, one directory, two or more function declarations.
+    /// One spec, one directory, two or more function declarations: build alternatives.
     Pool,
     NameOnly,
     Drop(GoImportDrop),
@@ -90,6 +92,13 @@ impl GoImportClass {
             member_test_only: false,
             name_in_repository: false,
         }
+    }
+
+    /// Whether the targets are several declarations of one proved directory: each build
+    /// compiles one of them, also when a clause or a variable of the name adds a doubt.
+    pub(super) fn is_build_alternatives(&self) -> bool {
+        let other = |why: &&str| matches!(*why, "no_module_path" | "binding_unknown");
+        self.targets.len() > 1 && self.dirs.len() == 1 && !self.reasons.iter().any(|r| other(&r))
     }
 
     /// `exact`, `pool`, `nameonly`, `drop`, `shadowed` or `not_import`.
@@ -305,8 +314,12 @@ impl CallGraph {
         if !binders.is_empty() {
             self.grade(&mut reading, &binders, caller, caller_clause, q, name);
         } else if !aliases.is_empty() || legacy.is_some_and(|map| map.contains_key(q)) {
-            // An alias without a read path stays a drop until the premises refuse it.
-            if !aliases.is_empty() || !dotted {
+            // An alias without a read path stays a drop until the premises refuse it. No
+            // import declares a name the caller's package declares.
+            let mut own = facts.index.package_files(caller);
+            if aliases.is_empty() && own.any(|f| f.declares(q)) {
+                reading.class = GoImportClass::of(GoImportOutcome::NotImport("package_level"));
+            } else if !aliases.is_empty() || !dotted {
                 reading.class = GoImportClass::of(GoImportOutcome::Drop(GoImportDrop::NoBinder));
             }
         } else if site.receiver_materialized {
@@ -340,6 +353,53 @@ impl CallGraph {
         reading.own_incomplete = index.package_incomplete_for(caller);
     }
 
+    /// The files of `dir` that are part of the imported package for this caller: when one that
+    /// declares `name` can be compiled with the caller's file, those that cannot are none (a
+    /// `linux` caller never meets the `windows` alternative, nor its clause). Otherwise every
+    /// file stays: a call no build compiles prefers no declaration.
+    fn go_package_files(
+        &self,
+        dir: &str,
+        caller: &str,
+        caller_clause: Option<&str>,
+        name: &str,
+    ) -> Vec<&GoInventoryFile> {
+        let index = &self.go_import_facts.index;
+        let mut files = index.importable(dir, caller, caller_clause);
+        let profiles = &self.go_file_profiles;
+        let own = profiles.get(caller).filter(|own| own.is_constrained());
+        let Some(own) = own.filter(|_| files.len() > 1) else {
+            return files;
+        };
+        let apart = |file: &GoInventoryFile| {
+            let profile = profiles.get(&join(dir, &file.base));
+            profile.is_some_and(|profile| !go_builds_together(own, profile))
+        };
+        let declares = |file: &GoInventoryFile| {
+            file.declares(name)
+                || file.outside.as_ref().is_some_and(|fs| fs.contains(name))
+                || self
+                    .go_functions_of(&join(dir, &file.base), name)
+                    .next()
+                    .is_some()
+        };
+        if files.iter().any(|file| declares(file) && !apart(file)) {
+            let mixed = files.iter().any(|file| file.clause != files[0].clause);
+            files.retain(|file| !((mixed || declares(file)) && apart(file)));
+        }
+        files
+    }
+
+    /// The package-level functions `name` of the graph's file `path`.
+    fn go_functions_of<'a>(
+        &'a self,
+        path: &'a str,
+        name: &str,
+    ) -> impl Iterator<Item = &'a FunctionId> {
+        let named = self.functions.get(name).into_iter().flatten();
+        named.filter(move |id| id.file == path && !self.method_owners.contains_key(*id))
+    }
+
     /// Steps 3 and 4 over the binding specs.
     fn grade(
         &self,
@@ -371,7 +431,7 @@ impl CallGraph {
             for dir in &lookup.dirs {
                 all_dirs.push(dir.clone());
                 let mut clauses = BTreeSet::new();
-                for file in index.importable(dir, caller, caller_clause) {
+                for file in self.go_package_files(dir, caller, caller_clause, name) {
                     reading.targets_parsed &= !file.parse_error;
                     if !aliased && file.clause.as_deref() != Some(q) {
                         if !file.is_test() {
@@ -387,10 +447,8 @@ impl CallGraph {
                     if file.outside.as_ref().is_some_and(|fs| fs.contains(name)) {
                         why.insert("unloaded_declaration");
                     }
-                    for id in self.functions.get(name).into_iter().flatten() {
-                        if id.file == path && !self.method_owners.contains_key(id) {
-                            funcs.insert((target_key(&id.file, id.start_line, name), id.clone()));
-                        }
+                    for id in self.go_functions_of(&path, name) {
+                        funcs.insert((target_key(&id.file, id.start_line, name), id.clone()));
                     }
                     for member in file.members.iter().filter(|m| m.name == name) {
                         others.insert((target_key(&path, member.line, name), member.kind));

@@ -190,7 +190,11 @@ fn read_directory(root: &Path, dir: &str, with_tests: bool) -> Directory {
         ..Directory::default()
     };
     let entries = std::fs::read_dir(root.join(dir));
-    if matches!(&entries, Err(error) if error.kind() == std::io::ErrorKind::NotFound) {
+    let absent = |error: &std::io::Error| {
+        use std::io::ErrorKind::{NotADirectory, NotFound};
+        matches!(error.kind(), NotFound | NotADirectory)
+    };
+    if entries.as_ref().is_err_and(absent) {
         return out; // an import path of no directory of the repository
     }
     let listed = entries.and_then(|entries| {

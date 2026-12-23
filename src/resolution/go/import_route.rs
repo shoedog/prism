@@ -5,13 +5,13 @@
 //! | reading | edges |
 //! |---|---|
 //! | `Exact` | the one declaration, Exact |
-//! | `Pool` | every declaration: a member the ladder below already binds keeps its grade there, a new one is NameOnly |
-//! | `NameOnly` | every candidate, NameOnly |
+//! | `Pool` | every declaration, NameOnly, of kind `build_alternative`: each build compiles one |
+//! | `NameOnly` | every candidate, NameOnly (several of one proved directory: `build_alternative`) |
 //! | a function outside a review's graph | none: `ImportOutsideGraph` |
 //! | any other drop | none: `ImportExternal` or `UnknownName` (the latter whenever the repository has no function named F) |
-//! | an unproved premise, or a qualifier a dot import may declare | the candidates and whatever the ladder binds, all NameOnly |
-//! | shadowed | the ladder's, without an edge of its import filter |
-//! | no import | the ladder's |
+//! | an unproved premise | the candidates and whatever the ladder binds, all NameOnly |
+//! | a qualifier a dot import may declare | whatever the ladder binds, NameOnly; without its import filter when every premise is proved |
+//! | shadowed, no import | the ladder's, without an edge of its import filter |
 //!
 //! "The ladder" is the shared one of `resolution.rs`, whose import rung (R3) matches a file
 //! stem or a directory's base name; a site this route decides never consults it for a new
@@ -39,16 +39,19 @@ impl CallGraph {
         // These rest on a declaration that was read and claim nothing else. A qualifier with
         // neither a declaration nor a binding import is not known to be a receiver.
         match reading.class.outcome {
-            GoImportOutcome::NotImport("no_binder") => return doubted(ladder(), &[]),
-            GoImportOutcome::NotImport(_) => return ladder(),
-            GoImportOutcome::Shadowed(_) => {
-                let outcome = ladder();
-                let filtered = |r: &ResolvedCallee| r.kind == ResolutionKind::ImportQualified;
-                return if outcome.resolved.iter().any(filtered) {
-                    ResolutionOutcome::dropped(DropReason::UnknownName)
-                } else {
-                    outcome
-                };
+            GoImportOutcome::NotImport("no_binder") => {
+                let proved = self.go_unproved_premise(&reading).is_none();
+                return doubted(
+                    if proved {
+                        unfiltered(ladder())
+                    } else {
+                        ladder()
+                    },
+                    &[],
+                );
+            }
+            GoImportOutcome::NotImport(_) | GoImportOutcome::Shadowed(_) => {
+                return unfiltered(ladder());
             }
             _ => {}
         }
@@ -56,22 +59,8 @@ impl CallGraph {
         if self.go_unproved_premise(&reading).is_some() {
             return doubted(ladder(), &targets);
         }
-        let grade = |target, confidence| ResolvedCallee {
-            target,
-            confidence,
-            kind: ResolutionKind::ImportQualified,
-        };
-        let (exact, name_only) = (ResolutionConfidence::Exact, ResolutionConfidence::NameOnly);
-        let resolved = match reading.class.outcome {
-            GoImportOutcome::Exact => targets.iter().map(|t| grade(*t, exact)).collect(),
-            GoImportOutcome::Pool => {
-                let known = ladder().resolved;
-                let confidence = |target: &FunctionId| {
-                    let mut known = known.iter().filter(|r| r.target == target);
-                    known.next().map_or(name_only, |r| r.confidence)
-                };
-                targets.iter().map(|t| grade(*t, confidence(t))).collect()
-            }
+        let confidence = match reading.class.outcome {
+            GoImportOutcome::Exact => ResolutionConfidence::Exact,
             GoImportOutcome::Drop(GoImportDrop::OutsideGraph) => {
                 return ResolutionOutcome::dropped(DropReason::ImportOutsideGraph);
             }
@@ -87,9 +76,19 @@ impl CallGraph {
                     DropReason::UnknownName
                 });
             }
-            _ => targets.iter().map(|t| grade(*t, name_only)).collect(),
+            _ => ResolutionConfidence::NameOnly,
         };
-        ResolutionOutcome::hit(resolved)
+        let kind = if reading.class.is_build_alternatives() {
+            ResolutionKind::BuildAlternative
+        } else {
+            ResolutionKind::ImportQualified
+        };
+        let edge = |target| ResolvedCallee {
+            target,
+            confidence,
+            kind,
+        };
+        ResolutionOutcome::hit(targets.into_iter().map(edge).collect())
     }
 
     /// The graph's own ids of the class's targets.
@@ -100,6 +99,17 @@ impl CallGraph {
             .flatten()
             .filter(|id| ids.contains(id))
             .collect()
+    }
+}
+
+/// The ladder's outcome for a qualifier that is no import: an edge its import filter drew, by
+/// the spelling of a path, binds nothing.
+fn unfiltered(ladder: ResolutionOutcome<'_>) -> ResolutionOutcome<'_> {
+    let filtered = |r: &ResolvedCallee| r.kind == ResolutionKind::ImportQualified;
+    if ladder.resolved.iter().any(filtered) {
+        ResolutionOutcome::dropped(DropReason::UnknownName)
+    } else {
+        ladder
     }
 }
 
