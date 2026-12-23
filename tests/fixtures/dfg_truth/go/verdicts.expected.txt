@@ -271,18 +271,18 @@ ok                 m_if2.go:if2TwoToOne                      x        d0>uh (496
 ok                 m_if2.go:if2TwoToOne                      x        d1>uh (499->498) truth -  prism none
 ok                 m_if2.go:if2TwoToOne                      x        d2>u1 (498->501) truth +  prism ['exact']
 doubt              m_if2.go:if2TwoToOne                      x        d1>u1 (499->501) truth +  prism ['sameline']
-MISSING            m_if2.go:if2AddrComment                   x        d1>uh (524->526) truth +  prism none
-MISSING            m_if2.go:if2AddrLineCommentNested         x        d1>uh (534->537) truth +  prism none
-MISSING            m_if2.go:if2AddrCommentField              s        d1>uh (545->547) truth +  prism none
-MISSING            m_if2.go:if2AddrCommentElement            a        d1>uh (555->557) truth +  prism none
-MISSING            m_if2.go:if2SliceComment                  a        d1>uh (565->567) truth +  prism none
-MISSING            m_if2.go:if2SliceThreeIndexComment        a        d1>uh (575->577) truth +  prism none
-MISSING            m_if2.go:if2SliceCommentField             b        d1>uh (585->587) truth +  prism none
-MISSING            m_if2.go:if2MethodValueSibling            x        d1>uh (597->599) truth +  prism none
-MISSING            m_if2.go:if2MethodValuePromoted           x        d1>uh (607->609) truth +  prism none
-MISSING            m_if2.go:if2MethodValueAlias              x        d1>uh (617->619) truth +  prism none
-MISSING            m_if2.go:if2MethodValueImported           x        d1>uh (627->629) truth +  prism none
-ok                 m_if2.go:if2FieldReadElsewhere            s        d1>uh (638->640) truth -  prism none
+ok                 m_if2.go:if2AddrComment                   x        d1>uh (524->526) truth +  prism ['exact']
+ok                 m_if2.go:if2AddrLineCommentNested         x        d1>uh (534->537) truth +  prism ['exact']
+ok                 m_if2.go:if2AddrCommentField              s        d1>uh (545->547) truth +  prism ['exact']
+ok                 m_if2.go:if2AddrCommentElement            a        d1>uh (555->557) truth +  prism ['exact']
+ok                 m_if2.go:if2SliceComment                  a        d1>uh (565->567) truth +  prism ['exact']
+ok                 m_if2.go:if2SliceThreeIndexComment        a        d1>uh (575->577) truth +  prism ['exact']
+ok                 m_if2.go:if2SliceCommentField             b        d1>uh (585->587) truth +  prism ['exact']
+ok                 m_if2.go:if2MethodValueSibling            x        d1>uh (597->599) truth +  prism ['exact']
+ok                 m_if2.go:if2MethodValuePromoted           x        d1>uh (607->609) truth +  prism ['exact']
+ok                 m_if2.go:if2MethodValueAlias              x        d1>uh (617->619) truth +  prism ['exact']
+ok                 m_if2.go:if2MethodValueImported           x        d1>uh (627->629) truth +  prism ['exact']
+WRONG-EXACT        m_if2.go:if2FieldReadElsewhere            s        d1>uh (638->640) truth -  prism ['exact']
 UNLISTED           m_if2.go:if2ElseIfChain                   ok       (44->50) prism ['killed@47'] to=['ok']
 UNLISTED           m_if2.go:if2ElseIfChain                   ok       (47->50) prism ['killed@49'] to=['ok']
 UNLISTED           m_if2.go:if2Parallel                      a        (58->60) prism ['killed@59'] to=['a']
@@ -802,4 +802,4 @@ ok                 m_typeswitch.go:typeSwitchDefault                r        d3>
 ok                 m_typeswitch.go:typeSwitchDefault                v        d4>u2 (47->49) truth +  prism ['exact']
 ok                 m_typeswitch.go:typeSwitchDefault                v        d4>u3 (47->51) truth +  prism ['exact']
 UNLISTED           m_typeswitch.go:typeSwitchSelf                   v        (15->14) prism ['cfg_incomplete'] to=['v']
---- FALSE-KILLED=6 MISSING=31 UNLISTED=122 WRONG-EXACT=34 WRONG-EXACT(model)=2 doubt=116 false-edge=89 indirect:edge=1 indirect:none=1 ok=376 ok-killed=22 report=4
+--- FALSE-KILLED=6 MISSING=20 UNLISTED=122 WRONG-EXACT=35 WRONG-EXACT(model)=2 doubt=116 false-edge=89 indirect:edge=1 indirect:none=1 ok=386 ok-killed=22 report=4

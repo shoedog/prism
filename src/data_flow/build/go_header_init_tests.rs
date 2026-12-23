@@ -1,7 +1,7 @@
 //! Go header-initializer write (#1089 slice A2). Every row is checked on the base producer (the
 //! rule switched off through `with_rule_disabled`) and on the head, so a drop row fails on base
 //! and a keep row is not vacuous.
-use super::go_header_init::with_rule_disabled;
+use super::go_header_init::{captured_trace, with_rule_disabled};
 use super::{FileRefs, Producer};
 use crate::ast::ParsedFile;
 use crate::languages::Language;
@@ -232,10 +232,68 @@ fn b4_pointer_receiver_call_and_method_value_keep() {
     );
 }
 
+/// The original def's line, the header's line and whether the pair is kept, for a body whose
+/// line 5 is the def of `name`, line 6 `middle` and line 7 `if name = next; test {`.
+fn hidden(name: &str, first: &str, middle: &str, next: &str, test: &str, keep: bool) {
+    let body = format!(
+        "func f() bool {{\n\t{name} := {first}\n\t{middle}\n\tif {name} = {next}; {test} {{\n\t\treturn true\n\t}}\n\treturn false\n}}\nfunc v(i int) int {{ return i }}\n"
+    );
+    check(middle, &body, &[(name, 5, 7, keep)]);
+}
+
 #[test]
-fn b4_non_call_field_read_elsewhere_stays_eligible() {
-    let body = "type T struct{ f int }\nfunc mkT() T { return T{} }\nfunc ok(T) bool { return true }\nfunc f() {\n\ts := mkT()\n\tuse(s.f)\n\tif s = mkT(); ok(s) {\n\t\tuse(s)\n\t}\n}\n";
-    dropped("field-read", body, &[("s", 8, 10)]);
+fn b3_an_address_behind_a_comment_keeps() {
+    for take in [
+        "p := &(/*c*/ x)",
+        "p := &/*c*/x",
+        "p := &(/*a*/ (/*b*/ x))",
+        "p := &(/*c*/ x).f",
+        "p := &(/*c*/ x)[0]",
+        "p := &(/*c*/ x).a[1].f",
+        "p := (/*c*/ x)[:]",
+        "p := (/*c*/ x)[0:1]",
+        "p := (/*c*/ x)[0:1:1]",
+        "p := (/*c*/ x).a[:]",
+        "p := x /*c*/ [:]",
+    ] {
+        hidden("x", "get()", take, "next(p)", "v(x) == 8", true);
+    }
+}
+
+#[test]
+fn b3_an_operand_that_is_no_variable_stays_eligible_and_an_unknown_one_keeps() {
+    for take in [
+        "p := &T{1}",
+        "p := gen()[:]",
+        "p := (*q)[:]",
+        "p := \"abc\"[:1]",
+        "p := (\"a\" + \"b\")[1:]",
+        "p := q.([]int)[:]",
+        "p := []byte(q)[:]",
+        "p := &y",
+    ] {
+        hidden("x", "get()", take, "next(p)", "v(x) == 8", false);
+    }
+    // Not Go, but it parses: the operand has no listed shape, so every name of the owner keeps.
+    hidden("x", "get()", "p := &nil", "next(p)", "v(x) == 8", true);
+}
+
+#[test]
+fn b4_any_selector_rooted_at_the_name_keeps() {
+    for take in [
+        "g := x.ptr",
+        "g := x.a.ptr",
+        "g := (/*c*/ x).ptr",
+        "g := x[0].ptr",
+        "g := x.a().b",
+        "use(x.f)",
+        "x.ptr()",
+        "(x.ptr)()",
+    ] {
+        hidden("x", "get()", take, "next()", "v(x) == 8", true);
+    }
+    // Another name's selector does not refuse.
+    hidden("x", "get()", "g := y.ptr", "next(g)", "v(x) == 8", false);
 }
 
 #[test]
@@ -262,10 +320,58 @@ fn def_with_storage_access_on_its_row_keeps() {
     );
 }
 
-/// The fallback cap counts survivors (#634): an RD-unavailable owner that A2 brings under the cap
-/// emits its surviving edges, all of them edges of the uncapped base; the drops count once.
 #[test]
-fn an_owner_brought_under_the_fallback_cap_regains_only_surviving_edges() {
+fn a_split_spec_keeps() {
+    kept(
+        "split-spec",
+        "func f() {\n\tvar x,\n\t\ty = get(),\n\t\t2\n\tif x = get(); x > 0 {\n\t\tuse(x, y)\n\t}\n}\n",
+        &[("x", 5, 8)],
+    );
+}
+
+#[test]
+fn the_trace_names_rows_defs_raw_drops_and_coalesced_candidates() {
+    let body = "func f(z int, n int) {\n\tx := 0\n\tfor i := 0; i < n; i++ {\n\t\tif x = get(); x > 0 {\n\t\t\tx = 1; x = 2\n\t\t}\n\t\tuse(x)\n\t}\n\tif z = get(); z > 0 {\n\t}\n\tp := &n\n\tif n = get(); n > 0 {\n\t\tuse(p)\n\t}\n}\n";
+    let parsed = ParsedFile::parse("t.go", &src(body), Language::Go).unwrap();
+    let path = "t.go".to_string();
+    let base = with_rule_disabled(|| Producer::file_refs(&path, &parsed));
+    let (head, trace) = captured_trace(|| Producer::file_refs(&path, &parsed));
+    let of = |kind: &str| -> Vec<Vec<String>> {
+        let prefix = format!("{kind}\t");
+        trace
+            .iter()
+            .filter_map(|r| r.strip_prefix(&prefix))
+            .map(|r| r.split('\t').map(str::to_owned).collect())
+            .collect()
+    };
+    // Raw records add up to the rise of the counter, once per dropped raw pair.
+    let rise =
+        head.rd_function_stats.dfg_pruned_dominated - base.rd_function_stats.dfg_pruned_dominated;
+    assert_eq!(of("drop-raw").len(), rise);
+    // (name, def line, row): the two spans of line 8 are one candidate; a formal is its own def.
+    let mut candidates: Vec<(String, String, String)> = of("drop-candidate")
+        .into_iter()
+        .map(|r| (r[1].clone(), r[2].clone(), r[4].clone()))
+        .collect();
+    candidates.sort();
+    let want = [("x", "5", "7"), ("x", "8", "7"), ("z", "4", "12")];
+    let want = want.map(|(n, d, u)| (n.to_owned(), d.to_owned(), u.to_owned()));
+    assert_eq!(candidates, want);
+    // Rows without an `if` initializer have no record; a refused row names its condition.
+    let rows = of("row");
+    assert!(rows
+        .iter()
+        .all(|r| ["7", "12", "15"].contains(&r[3].as_str())));
+    assert!(rows.iter().any(|r| r[2] == "n" && r[4] == "B3"));
+    assert!(of("def").iter().all(|r| r.len() == 6));
+}
+
+/// Owner-accepted policy (#634), the same as for rules U, S, O and D: the cap counts survivors, so
+/// an RD-unavailable owner that A2 brings under it regains its candidates, FALSE ONES INCLUDED.
+/// The pair `x := 1` -> `use(x)` after the `if` is dead (the initializer overwrites `x`), the
+/// capped base publishes no edge for the owner, and the head publishes that one.
+#[test]
+fn an_owner_brought_under_the_fallback_cap_regains_its_candidates_false_ones_included() {
     let body = format!(
         "func f() {{\n\tx := 1\n\tif x = get(); x > 0 {{\n\t\tuse(x)\n\t}}\n\tuse(x)\n{}}}\n",
         "\tget()\n".repeat(4100)
@@ -282,7 +388,10 @@ fn an_owner_brought_under_the_fallback_cap_regains_only_surviving_edges() {
     assert_eq!(capped_base.rd_function_stats.fallback_functions_capped, 1);
     let crossed = run(Some(cap));
     assert_eq!(crossed.edges, head.edges);
+    // Every regained edge is a candidate of the uncapped base; this one is false.
     assert!(crossed.edges.iter().all(|e| base.edges.contains(e)));
+    assert!(has(&crossed, "x", 5, 9), "the dead pair 5->9 is regained");
+    assert!(!has(&crossed, "x", 5, 6), "the pair A2 drops is not");
     assert_eq!(crossed.rd_function_stats, head.rd_function_stats);
     // One below the survivors the owner stays capped, and the drops are still counted once.
     let still = run(Some(cap - 1));

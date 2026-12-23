@@ -21,10 +21,14 @@
 //!   name has no unclassified binding construct.
 //! - B2: no identifier-like node spelled `x` lies inside a `func_literal`, a `defer` or a `go`
 //!   statement of the owner.
-//! - B3: `x` is not in the owner's address-taken set (`&x`, `&x.f`, `&x[i]`, `x[:]`).
-//! - B4: no call whose callee is a selector chain rooted at `x` (`x.M()`, `x.a.M()`, `(x.M)()`)
-//!   and no selector `x.M` naming a method declared in this file (a method value): a pointer
-//!   receiver takes `&x` implicitly.
+//! - B3: the owner takes no address of `x`: no `&` operand and no slice operand is rooted at `x`
+//!   through parentheses, selectors, index and slice expressions, comments skipped at every level
+//!   (`address_root`, local to A2). An operand that is no listed rvalue shape and has no root is
+//!   not established and refuses every name of the owner.
+//! - B4: no selector chain of the owner is rooted at `x`, called or not. A method call or a method
+//!   value takes `&x` when the receiver is a pointer, and nothing here tells a method from a field
+//!   (the method can be promoted, imported or declared in another file), so a plain field read
+//!   `x.f` refuses too.
 //! - NR: `x` is not a named result of the owner (a bare `return` on the row reads it).
 //!
 //! P(d), cached per raw def span with the declaration it binds: the span is an identifier whose
@@ -33,11 +37,12 @@
 //! access through the name (rule O's `plain_def_binding`); it is not a split header or spec.
 //!
 //! `PRISM_GO_HEADER_INIT_TRACE=1` writes, once each, a `row` record per decided (name, row) with
-//! `admitted` or the first failed condition, a `def` record per decided raw span, a `drop-raw`
-//! record per dropped raw pair on the counted pass (each one adds 1 to `dfg_pruned_dominated`;
-//! a span the producer visits twice gives two) and, once, a `drop-edge` record per materialized
-//! edge (the coalesced def endpoint `dfg-stats --edges` prints, so two raw spans on one row give
-//! one edge).
+//! `admitted` or the first failed condition (only for a row on which an `if` with an initializer
+//! starts), a `def` record per decided raw span, a `drop-raw` record per dropped raw pair on the
+//! counted pass (each one adds 1 to `dfg_pruned_dominated`; a span the producer visits twice gives
+//! two) and, once, a `drop-candidate` record per coalesced candidate pair (two raw spans on one row
+//! give one). It names what the rule dropped, not an edge the base published: an owner over the
+//! fallback cap publishes none.
 use super::lexical_prune::LexicalFacts;
 use super::order_prune::{Built, OrderFacts};
 use super::scope_prune::is_storage_access;
@@ -56,10 +61,12 @@ type Verdict = Result<usize, &'static str>;
 struct OwnerScan {
     /// B2: spellings inside a function literal, a `defer` or a `go` statement.
     captured: BTreeSet<String>,
-    /// B4: roots of a selector chain that is the callee of a call.
-    call_rooted: BTreeSet<String>,
-    /// B4: (root, field) of every selector chain rooted at an identifier.
-    selectors: BTreeSet<(String, String)>,
+    /// B3: roots of an operand of `&` or of a slice expression.
+    addressed: BTreeSet<String>,
+    /// B3: such an operand whose root is not established.
+    address_unknown: bool,
+    /// B4: roots of a selector chain, called or not.
+    selected: BTreeSet<String>,
     /// NR: the owner's named results.
     results: BTreeSet<String>,
 }
@@ -69,8 +76,9 @@ pub(super) struct HeaderInit<'o, 'a> {
     owner: Node<'a>,
     order: &'o OrderFacts<'a>,
     enabled: bool,
+    /// The owner's `if` statements with an initializer, by start row (one walk per owner).
+    headers: OnceCell<HashMap<usize, Vec<Node<'a>>>>,
     scan: OnceCell<OwnerScan>,
-    methods: OnceCell<BTreeSet<String>>,
     rows: RefCell<HashMap<(String, usize), Verdict>>,
     defs: RefCell<HashMap<(usize, usize, String), Verdict>>,
     traced: RefCell<HashSet<String>>,
@@ -85,8 +93,8 @@ impl<'o, 'a> HeaderInit<'o, 'a> {
             owner,
             order,
             enabled: parsed.language == Language::Go && !owner.has_error() && enabled_for_test(),
+            headers: OnceCell::new(),
             scan: OnceCell::new(),
-            methods: OnceCell::new(),
             rows: RefCell::new(HashMap::new()),
             defs: RefCell::new(HashMap::new()),
             traced: RefCell::new(HashSet::new()),
@@ -118,35 +126,38 @@ impl<'o, 'a> HeaderInit<'o, 'a> {
         let Some(built) = self.order.built() else {
             return false;
         };
-        let def = self.def_verdict(built, path, start, end);
-        match def {
-            Ok(d) if d == declaration => {
-                self.trace_drop(built, path, start, end, row);
-                true
-            }
-            Ok(_) => {
-                self.trace_once(format!(
-                    "pair\t{}\t{}\t{start}\t{end}\t{row}\tdeclaration",
-                    self.parsed.path, path.base
-                ));
-                false
-            }
-            Err(_) => false,
+        if self.def_verdict(built, path, start, end) != Ok(declaration) {
+            return false;
         }
+        self.trace_drop(built, path, start, end, row);
+        true
+    }
+
+    fn headers_on(&self, row: usize) -> &[Node<'a>] {
+        self.headers
+            .get_or_init(|| initializer_headers(self.owner))
+            .get(&row)
+            .map_or(&[], Vec::as_slice)
     }
 
     fn row_verdict(&self, lexical: &LexicalFacts<'a>, name: &str, row: usize) -> Verdict {
+        // G1's cheap half: most rows start no `if` with an initializer.
+        if self.headers_on(row).is_empty() {
+            return Err("G1");
+        }
         let key = (name.to_owned(), row);
         if let Some(found) = self.rows.borrow().get(&key) {
             return *found;
         }
         let verdict = self.line_certificate(lexical, name, row);
-        self.trace_once(format!(
-            "row\t{}\t{}\t{name}\t{row}\t{}",
-            self.parsed.path,
-            self.owner.start_position().row + 1,
-            verdict.map_or_else(|c| c, |_| "admitted")
-        ));
+        self.trace_once(|| {
+            format!(
+                "row\t{}\t{}\t{name}\t{row}\t{}",
+                self.parsed.path,
+                self.owner.start_position().row + 1,
+                verdict.map_or_else(|c| c, |_| "admitted")
+            )
+        });
         self.rows.borrow_mut().insert(key, verdict);
         verdict
     }
@@ -156,16 +167,15 @@ impl<'o, 'a> HeaderInit<'o, 'a> {
         let on_row =
             |n: Node<'_>| n.start_position().row + 1 == row && n.end_position().row + 1 == row;
         // G1: the one `if` on the row whose initializer holds the name, one-line, direct.
-        let mut heads: Vec<Node<'a>> = Vec::new();
-        for node in occurrences {
-            if let Some(head) = initializer_if(*node) {
-                if head.start_position().row + 1 == row
-                    && !heads.iter().any(|h| h.id() == head.id())
-                {
-                    heads.push(head);
-                }
-            }
-        }
+        let heads: Vec<Node<'a>> = self
+            .headers_on(row)
+            .iter()
+            .copied()
+            .filter(|head| {
+                head.child_by_field_name("initializer")
+                    .is_some_and(|init| occurrences.iter().any(|n| within(*n, init)))
+            })
+            .collect();
         let [head] = heads[..] else {
             return Err("G1");
         };
@@ -243,23 +253,16 @@ impl<'o, 'a> HeaderInit<'o, 'a> {
         if scan.captured.contains(name) {
             return Err("B2");
         }
-        if built.address_taken.contains(name) {
+        if scan.address_unknown || scan.addressed.contains(name) {
             return Err("B3");
         }
-        if scan.call_rooted.contains(name) || self.method_value_rooted(scan, name) {
+        if scan.selected.contains(name) {
             return Err("B4");
         }
         if scan.results.contains(name) {
             return Err("NR");
         }
         Ok(declaration)
-    }
-
-    fn method_value_rooted(&self, scan: &OwnerScan, name: &str) -> bool {
-        let methods = self.methods.get_or_init(|| file_method_names(self.parsed));
-        scan.selectors
-            .iter()
-            .any(|(root, field)| root == name && methods.contains(field))
     }
 
     fn def_verdict(
@@ -274,20 +277,25 @@ impl<'o, 'a> HeaderInit<'o, 'a> {
             return *found;
         }
         let verdict = self.def_certificate(built, path, start, end);
-        let line = self.def_line(built, path, start).unwrap_or(0);
-        self.trace_once(format!(
-            "def\t{}\t{}\t{line}\t{start}\t{end}\t{}",
-            self.parsed.path,
-            path.base,
-            verdict.map_or_else(|c| c, |_| "admitted")
-        ));
+        self.trace_once(|| {
+            let line = self.def_line(built, path, start);
+            format!(
+                "def\t{}\t{}\t{line}\t{start}\t{end}\t{}",
+                self.parsed.path,
+                path.base,
+                verdict.map_or_else(|c| c, |_| "admitted")
+            )
+        });
         self.defs.borrow_mut().insert(key, verdict);
         verdict
     }
 
-    fn def_line(&self, built: &Built<'a>, path: &AccessPath, start: usize) -> Option<usize> {
-        let index = *built.def_index.get(&(start, path.clone()))?;
-        Some(self.order.defs()[index].line)
+    /// The recorded line of the def (0 when the span is no recorded def, trace only).
+    fn def_line(&self, built: &Built<'a>, path: &AccessPath, start: usize) -> usize {
+        built
+            .def_index
+            .get(&(start, path.clone()))
+            .map_or(0, |i| self.order.defs()[*i].line)
     }
 
     fn def_certificate(
@@ -307,14 +315,19 @@ impl<'o, 'a> HeaderInit<'o, 'a> {
         if !text {
             return Err("text");
         }
-        if built.nested.iter().any(|(s, e)| *s <= start && end <= *e) {
-            return Err("nested");
-        }
-        let Some(&index) = built.def_index.get(&(start, path.clone())) else {
-            return Err("no-def");
-        };
-        let line = self.order.defs()[index].line;
-        let Some(declaration) = self.order.plain_def_binding(built, path, start, end, line) else {
+        // `plain_def_binding` also refuses a coalesced def that is not plain. A def in a nested
+        // callable never gets here (`keep_def_at` keeps it first); the test is repeated anyway.
+        let nested = built.nested.iter().any(|(s, e)| *s <= start && end <= *e);
+        let plain = built
+            .def_index
+            .get(&(start, path.clone()))
+            .filter(|_| !nested)
+            .and_then(|&index| {
+                let line = self.order.defs()[index].line;
+                let bound = self.order.plain_def_binding(built, path, start, end, line);
+                bound.map(|declaration| (index, declaration))
+            });
+        let Some((index, declaration)) = plain else {
             return Err("plain");
         };
         if built.split.exempts(&built.facts, &path.base, index, start) {
@@ -345,30 +358,39 @@ impl<'o, 'a> HeaderInit<'o, 'a> {
                 scan.captured
                     .insert(self.parsed.node_text(&node).to_owned());
             }
-            if node.kind() == "selector_expression" {
-                if let (Some(root), Some(field)) =
-                    (selector_root(node), node.child_by_field_name("field"))
-                {
-                    scan.selectors.insert((
-                        self.parsed.node_text(&root).to_owned(),
-                        self.parsed.node_text(&field).to_owned(),
-                    ));
+            match node.kind() {
+                "selector_expression" => {
+                    if let Some(root) = selector_root(node) {
+                        scan.selected
+                            .insert(self.parsed.node_text(&root).to_owned());
+                    }
                 }
-            }
-            if node.kind() == "call_expression" {
-                let callee = node.child_by_field_name("function").map(peel_parens);
-                if let Some(root) = callee
-                    .filter(|c| c.kind() == "selector_expression")
-                    .and_then(selector_root)
+                "slice_expression" => self.scan_address(node, &mut scan),
+                "unary_expression"
+                    if node
+                        .child_by_field_name("operator")
+                        .is_some_and(|op| op.kind() == "&") =>
                 {
-                    scan.call_rooted
-                        .insert(self.parsed.node_text(&root).to_owned());
+                    self.scan_address(node, &mut scan)
                 }
+                _ => {}
             }
             let mut cursor = node.walk();
             stack.extend(node.named_children(&mut cursor).map(|c| (c, captured)));
         }
         scan
+    }
+
+    /// B3: record what the operand of an `&` or slice expression is rooted at.
+    fn scan_address(&self, node: Node<'a>, scan: &mut OwnerScan) {
+        match operand(node).map(address_root) {
+            Some(AddressRoot::Name(root)) => {
+                scan.addressed
+                    .insert(self.parsed.node_text(&root).to_owned());
+            }
+            Some(AddressRoot::Value) => {}
+            Some(AddressRoot::Unknown) | None => scan.address_unknown = true,
+        }
     }
 
     fn trace_drop(
@@ -384,13 +406,15 @@ impl<'o, 'a> HeaderInit<'o, 'a> {
         }
         let file = &self.parsed.path;
         let name = &path.base;
-        let line = self.def_line(built, path, start).unwrap_or(0);
+        let line = self.def_line(built, path, start);
         // One record per call on the counted pass: the producer can visit one raw span twice
         // (duplicate lvalue spans), and each visit is counted, so each is traced.
         if self.raw_pass.get() {
-            eprintln!("go-header-init\tdrop-raw\t{file}\t{name}\t{line}\t{start}\t{end}\t{row}");
+            emit(format!(
+                "drop-raw\t{file}\t{name}\t{line}\t{start}\t{end}\t{row}"
+            ));
         }
-        // The materialized def endpoint: a formal is its own endpoint; a body def coalesces with
+        // The def endpoint an edge of the pair would have: a formal is its own endpoint; a body def coalesces with
         // the first def of the path on its line (`def_locs_by_occurrence` keeps the first).
         let coalesced = if self.is_owner_formal(start) {
             start
@@ -408,42 +432,41 @@ impl<'o, 'a> HeaderInit<'o, 'a> {
                 .min()
                 .unwrap_or(start)
         };
-        self.trace_once(format!(
-            "drop-edge\t{file}\t{name}\t{line}\t{coalesced}\t{row}"
-        ));
+        self.trace_once(|| format!("drop-candidate\t{file}\t{name}\t{line}\t{coalesced}\t{row}"));
     }
 
     fn is_owner_formal(&self, byte: usize) -> bool {
-        self.owner
-            .child_by_field_name("parameters")
-            .is_some_and(|p| p.start_byte() <= byte && byte < p.end_byte())
-            || self
-                .owner
-                .child_by_field_name("receiver")
+        ["parameters", "receiver"].iter().any(|field| {
+            self.owner
+                .child_by_field_name(field)
                 .is_some_and(|p| p.start_byte() <= byte && byte < p.end_byte())
+        })
     }
 
-    fn trace_once(&self, record: String) {
-        if trace_enabled() && self.traced.borrow_mut().insert(record.clone()) {
-            eprintln!("go-header-init\t{record}");
+    fn trace_once(&self, record: impl FnOnce() -> String) {
+        if trace_enabled() {
+            let record = record();
+            if self.traced.borrow_mut().insert(record.clone()) {
+                emit(record);
+            }
         }
     }
 }
 
-/// The `if_statement` whose `initializer` holds `node`, if any.
-fn initializer_if(node: Node<'_>) -> Option<Node<'_>> {
-    let mut child = node;
-    while let Some(parent) = child.parent() {
-        if parent.kind() == "if_statement"
-            && parent
-                .child_by_field_name("initializer")
-                .is_some_and(|i| within(node, i))
-        {
-            return Some(parent);
+/// Every `if_statement` of the owner that has an initializer, nested callables included, by the
+/// 1-based row it starts on.
+fn initializer_headers(owner: Node<'_>) -> HashMap<usize, Vec<Node<'_>>> {
+    let mut found: HashMap<usize, Vec<Node<'_>>> = HashMap::new();
+    let mut stack = vec![owner];
+    while let Some(node) = stack.pop() {
+        if node.kind() == "if_statement" && node.child_by_field_name("initializer").is_some() {
+            let row = node.start_position().row + 1;
+            found.entry(row).or_default().push(node);
         }
-        child = parent;
+        let mut cursor = node.walk();
+        stack.extend(node.named_children(&mut cursor));
     }
-    None
+    found
 }
 
 fn within(node: Node<'_>, outer: Node<'_>) -> bool {
@@ -457,14 +480,46 @@ fn first_inner(node: Node<'_>) -> Option<Node<'_>> {
     found
 }
 
-fn peel_parens(mut node: Node<'_>) -> Node<'_> {
-    while node.kind() == "parenthesized_expression" {
-        match first_inner(node) {
+/// The `operand` field of a node, never a comment.
+fn operand(node: Node<'_>) -> Option<Node<'_>> {
+    let mut cursor = node.walk();
+    let found = node
+        .children_by_field_name("operand", &mut cursor)
+        .find(|c| c.is_named() && !c.is_extra());
+    found
+}
+
+enum AddressRoot<'n> {
+    /// The operand is (part of) the variable of this name, or reached through it.
+    Name(Node<'n>),
+    /// A listed value shape: its address is not the address of a named variable.
+    Value,
+    /// Anything else: not established.
+    Unknown,
+}
+
+/// What an operand of `&` or of a slice expression is rooted at.
+fn address_root(mut node: Node<'_>) -> AddressRoot<'_> {
+    loop {
+        let next = match node.kind() {
+            "identifier" => return AddressRoot::Name(node),
+            "parenthesized_expression" => first_inner(node),
+            "selector_expression" | "index_expression" | "slice_expression" => operand(node),
+            "composite_literal"
+            | "call_expression"
+            | "type_conversion_expression"
+            | "type_assertion_expression"
+            | "unary_expression"
+            | "binary_expression"
+            | "interpreted_string_literal"
+            | "raw_string_literal" => return AddressRoot::Value,
+            _ => None,
+        };
+        match next {
             Some(inner) => node = inner,
-            None => break,
+            None => return AddressRoot::Unknown,
         }
     }
-    node
 }
 
 /// The identifier a selector chain is rooted at, through selectors, index expressions,
@@ -474,7 +529,7 @@ fn selector_root(node: Node<'_>) -> Option<Node<'_>> {
     loop {
         node = match node.kind() {
             "identifier" => return Some(node),
-            "selector_expression" | "index_expression" => node.child_by_field_name("operand")?,
+            "selector_expression" | "index_expression" => operand(node)?,
             "call_expression" => node.child_by_field_name("function")?,
             "parenthesized_expression" => first_inner(node)?,
             _ => return None,
@@ -482,28 +537,37 @@ fn selector_root(node: Node<'_>) -> Option<Node<'_>> {
     }
 }
 
-/// Names of the methods declared in this file, whatever the receiver type.
-fn file_method_names(parsed: &ParsedFile) -> BTreeSet<String> {
-    let root = parsed.tree.root_node();
-    let mut cursor = root.walk();
-    let names = root
-        .named_children(&mut cursor)
-        .filter(|n| n.kind() == "method_declaration")
-        .filter_map(|n| n.child_by_field_name("name"))
-        .map(|n| parsed.node_text(&n).to_owned())
-        .collect();
-    names
-}
-
 fn trace_enabled() -> bool {
+    #[cfg(test)]
+    if CAPTURE.with(|c| c.borrow().is_some()) {
+        return true;
+    }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("PRISM_GO_HEADER_INIT_TRACE").is_ok_and(|v| v == "1"))
+}
+
+fn emit(record: String) {
+    #[cfg(test)]
+    if CAPTURE.with(|c| c.borrow().is_some()) {
+        CAPTURE.with(|c| c.borrow_mut().as_mut().unwrap().push(record));
+        return;
+    }
+    eprintln!("go-header-init\t{record}");
 }
 
 #[cfg(test)]
 thread_local! {
     /// Test seam: `with_rule_disabled` builds the base producer behaviour in the same process.
     static DISABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Test seam: `captured_trace` collects the trace records of this thread.
+    static CAPTURE: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(super) fn captured_trace<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
+    CAPTURE.with(|c| *c.borrow_mut() = Some(Vec::new()));
+    let out = f();
+    (out, CAPTURE.with(|c| c.borrow_mut().take()).unwrap())
 }
 
 #[cfg(test)]

@@ -40,7 +40,7 @@ pub(super) struct Built<'a> {
     defs_on_line: BTreeMap<(String, usize), Vec<usize>>,
     loops: Vec<Span>,
     pub(super) nested: Vec<Span>,
-    pub(super) address_taken: BTreeSet<&'a str>,
+    address_taken: BTreeSet<&'a str>,
     pub(super) split: super::scope_split::SplitFacts,
 }
 
