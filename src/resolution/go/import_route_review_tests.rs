@@ -12,7 +12,7 @@ use std::path::Path;
 
 const LIB: &str = "package lib\n\nfunc F() {}\n";
 
-fn repo(files: &[(&str, &str)]) -> tempfile::TempDir {
+pub(super) fn repo(files: &[(&str, &str)]) -> tempfile::TempDir {
     let temp = tempfile::tempdir().unwrap();
     write_files(
         temp.path(),
@@ -29,7 +29,7 @@ fn repo(files: &[(&str, &str)]) -> tempfile::TempDir {
     temp
 }
 
-fn diff(files: &[&str]) -> String {
+pub(super) fn diff(files: &[&str]) -> String {
     let files: Vec<_> = files
         .iter()
         .map(|f| serde_json::json!({"file_path": f, "modify_type": "Modified", "diff_lines": [3]}))
@@ -37,7 +37,12 @@ fn diff(files: &[&str]) -> String {
     serde_json::json!({ "files": files }).to_string()
 }
 
-fn review_with(root: &Path, files: &[&str], scoped: bool, cache: Option<&Path>) -> Vec<String> {
+pub(super) fn review_with(
+    root: &Path,
+    files: &[&str],
+    scoped: bool,
+    cache: Option<&Path>,
+) -> Vec<String> {
     let mut opts = ReviewOptions::new(root);
     opts.scoped_cpg = scoped;
     opts.cache_dir = cache.map(Path::to_path_buf);
@@ -55,8 +60,8 @@ fn review(root: &Path) -> Vec<String> {
     full
 }
 
-const EXACT: [&str; 1] = ["lib/x.go:3 exact"];
-const NAMEONLY: [&str; 1] = ["lib/x.go:3 nameonly"];
+pub(super) const EXACT: [&str; 1] = ["lib/x.go:3 exact"];
+pub(super) const NAMEONLY: [&str; 1] = ["lib/x.go:3 nameonly"];
 
 #[test]
 fn control_a_target_directory_without_unloaded_files_is_exact() {

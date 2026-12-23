@@ -446,3 +446,7 @@ mod route_tests;
 #[cfg(test)]
 #[path = "import_route_review_tests.rs"]
 mod route_review_tests;
+
+#[cfg(test)]
+#[path = "import_route_parity_tests.rs"]
+mod route_parity_tests;

@@ -489,6 +489,89 @@ fn freshness_go_inventory_sees_every_input_the_go_index_read() {
 }
 
 #[test]
+fn one_live_probe_sees_every_change_of_what_the_go_inventory_read_and_no_other() {
+    let d = tempfile::tempdir().unwrap();
+    let ext = tempfile::tempdir().unwrap();
+    let root = d.path();
+    source(root, "go.mod", "module example.test/f\n");
+    source(root, "lib/lib.go", "package lib\n\nfunc F() {}\n");
+    source(root, "build/gen/go.mod", "module example.test/a\n");
+    source(root, "build/bin/app", "x\n");
+    source(root, "a/b/notes.txt", "x\n");
+    source(ext.path(), "t/notes.txt", "x\n");
+    symlink(ext.path().join("t"), root.join("lib/l.go")).unwrap();
+    let big = vec![b' '; 2 * 1024 * 1024 + 1];
+    for lost in ["lib/zz_big.go", "a/b/big.go"] {
+        fs::write(root.join(lost), &big).unwrap();
+    }
+    fs::write(root.join("lib/bin.go"), b"package lib\n\xff").unwrap();
+
+    let check = |stale: bool, what: &str, change: &dyn Fn()| {
+        let probe = FreshnessProbe::from_loaded_repo(&load_repo(root).unwrap());
+        assert!(!probe.check().stale, "{what}: before");
+        change();
+        assert_eq!(probe.check().stale, stale, "{what}");
+    };
+    check(false, "a build artifact below build/", &|| {
+        source(root, "build/bin/app2", "x\n")
+    });
+    check(
+        false,
+        "a new directory below build/ without Go input",
+        &|| source(root, "build/out/app", "x\n"),
+    );
+    check(true, "a go.mod below build/, edited in place", &|| {
+        source(root, "build/gen/go.mod", "module example.test/b\n")
+    });
+    check(
+        true,
+        "a new .go file in a new directory below build/",
+        &|| source(root, "build/new/x.go", "package x\n"),
+    );
+    for lost in ["lib/zz_big.go", "a/b/big.go"] {
+        check(true, "an oversize file, truncated in place", &|| {
+            source(root, lost, "package lib\n")
+        });
+    }
+    check(true, "a file that is UTF-8 now", &|| {
+        source(root, "lib/bin.go", "package lib\n")
+    });
+    check(true, "a link whose external target is a file now", &|| {
+        fs::remove_dir_all(ext.path().join("t")).unwrap();
+        fs::write(ext.path().join("t"), "x\n").unwrap();
+    });
+}
+
+#[test]
+fn a_live_probe_sees_an_unreadable_go_mod_that_opens() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempfile::tempdir().unwrap();
+    source(d.path(), "lib/lib.go", "package lib\n");
+    source(d.path(), "other/go.mod", "module example.test/o\n");
+    let go_mod = d.path().join("other/go.mod");
+    let mode = |m| fs::set_permissions(&go_mod, fs::Permissions::from_mode(m)).unwrap();
+    mode(0o000);
+    if fs::read(&go_mod).is_ok() {
+        return; // root
+    }
+    let probe = FreshnessProbe::from_loaded_repo(&load_repo(d.path()).unwrap());
+    assert!(!probe.check().stale);
+    mode(0o644);
+    assert!(probe.check().stale);
+}
+
+#[test]
+fn a_probe_made_after_a_repair_sees_it() {
+    let d = tempfile::tempdir().unwrap();
+    source(d.path(), "lib/lib.go", "package lib\n");
+    fs::write(d.path().join("lib/bin.go"), b"package lib\n\xff").unwrap();
+    let repo = load_repo(d.path()).unwrap();
+    assert_probe(&repo, false, "unchanged");
+    source(d.path(), "lib/bin.go", "package lib\n");
+    assert_probe(&repo, true, "a file that is UTF-8 now");
+}
+
+#[test]
 fn freshness_repository_without_go_reads_no_go_inventory() {
     let d = tempfile::tempdir().unwrap();
     source(d.path(), "a.py", "x = 1\n");
