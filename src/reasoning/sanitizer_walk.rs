@@ -318,6 +318,7 @@ fn sanitizer_site_for_assignment(
 ///     argument are never a match, regardless of position;
 ///   - any other (positional) argument is accepted only at position 0 — this is the pre-F3
 ///     behavior, unchanged, and is the only form JS/TS (no keyword-argument syntax) ever produces.
+/// A comment is no argument.
 /// `data_param == None` means the matched recognizer has no verified data-parameter name, so every
 /// keyword form is rejected for it (conservative: stays `Reached`, never a false `Sanitized`).
 fn use_in_data_argument(
@@ -327,7 +328,8 @@ fn use_in_data_argument(
     use_loc: &VarLocation,
 ) -> bool {
     let mut cursor = args.walk();
-    for (index, arg) in args.named_children(&mut cursor).enumerate() {
+    let arguments = args.named_children(&mut cursor);
+    for (index, arg) in arguments.filter(|arg| !arg.is_extra()).enumerate() {
         if arg.kind() == "keyword_argument" {
             let Some(data_param) = data_param else {
                 continue;

@@ -180,10 +180,7 @@ fn assert_adds_only(base: &Trace, head: &Trace, context: &str) {
         let entries = trace.parents_by_root.iter();
         entries.map(|(k, v)| (*k, format!("{v:?}"))).collect()
     };
-    let head_parents = parents(head);
-    for (key, parent) in parents(base) {
-        assert_eq!(head_parents.get(&key), Some(&parent), "{context} {key:?}");
-    }
+    assert_eq!(parents(base), parents(head), "{context}");
     for (key, hop) in &base.data_flow_hops {
         let kept = head.data_flow_hops.get(key).map(|hop| format!("{hop:?}"));
         assert_eq!(kept, Some(format!("{hop:?}")), "{context} {key:?}");

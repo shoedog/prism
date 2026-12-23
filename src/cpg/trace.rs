@@ -125,8 +125,9 @@ pub struct Trace {
     pub degraded: bool,
     pub warnings: Vec<String>,
     pub ordering_warnings: Vec<OrderingWarning>,
-    /// What the second stage added: every entry of the maps above that is not named here is the
-    /// one the walk without the cross-line hops of wrapped assignments has.
+    /// What the second stage added, with the routes of its nodes. Of the maps above only
+    /// `frontier_by_root` and `data_flow_hops` hold anything for it; every other entry is the one
+    /// the walk without the cross-line hops of wrapped assignments has.
     pub added: super::trace_feeds::AddedReach,
 }
 
@@ -144,12 +145,12 @@ impl Trace {
 
 impl CodePropertyGraph {
     fn attach_data_flow_hops(&self, trace: &mut Trace) {
-        let pairs: BTreeSet<_> = trace
-            .parents_by_root
-            .iter()
-            .filter_map(|(&(_, child), &(parent, relation))| {
-                (relation == Relation::DataFlow).then_some((parent, child))
-            })
+        let parents = trace.parents_by_root.iter();
+        let pairs: BTreeSet<_> = parents
+            .map(|(&(_, child), &(parent, relation))| (parent, child, relation))
+            .chain(trace.added.hops())
+            .filter(|&(_, _, relation)| relation == Relation::DataFlow)
+            .map(|(parent, child, _)| (parent, child))
             .collect();
         for (parent, child) in pairs {
             let confidence = self
@@ -650,9 +651,7 @@ impl CodePropertyGraph {
                 .filter_map(|&node| self.to_var_location(node).map(|location| (location, node)))
                 .collect();
             // Of two nodes at one location, the one the walk reached in its first stage stands.
-            targets.sort_by_key(|(at, node)| {
-                (at.clone(), trace.added.nodes.contains(&(*root, *node)))
-            });
+            targets.sort_by_key(|(at, node)| (at.clone(), trace.added.contains(*root, *node)));
             targets.dedup_by(|left, right| left.0 == right.0);
             if targets.is_empty() {
                 continue;

@@ -308,7 +308,8 @@ fn is_hasprefix_call_for_var(parsed: &ParsedFile, node: &Node<'_>, var_name: &st
         None => return false,
     };
     let mut cursor = arguments.walk();
-    let first_arg = match arguments.named_children(&mut cursor).next() {
+    let mut arguments = arguments.named_children(&mut cursor);
+    let first_arg = match arguments.find(|arg| !arg.is_extra()) {
         Some(n) => unwrap_parenthesized(n),
         None => return false,
     };

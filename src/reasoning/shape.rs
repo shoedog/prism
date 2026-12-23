@@ -233,71 +233,16 @@ pub fn witness_graph_for_node(
     trace: &Trace,
     sink: NodeIndex,
 ) -> Option<GraphPayload> {
-    if !trace.in_frontier(sink) {
-        return None;
-    }
-    let mut chain = Vec::new();
-    let root = trace
-        .frontier_by_root
-        .iter()
-        .find_map(|(&root, frontier)| frontier.contains(&sink).then_some(root));
-    let mut cur = sink;
-    chain.push(cur);
-    if let Some(root) = root {
-        // `parents_by_root` is a per-root tree (first-enqueue-wins in `taint_trace`), so this is
-        // acyclic; the `seen` guard bounds the walk defensively against any future parent-slot
-        // reassignment rather than relying on a non-local invariant.
-        let mut seen = BTreeSet::from([cur]);
-        while let Some((p, _)) = trace.parents_by_root.get(&(root, cur)) {
-            if !seen.insert(*p) {
-                break;
-            }
-            cur = *p;
-            chain.push(cur);
-        }
-    }
-    chain.reverse();
-
-    let mut idx_of: BTreeMap<NodeIndex, usize> = BTreeMap::new();
-    let mut nodes = Vec::new();
-    for &n in &chain {
-        idx_of.entry(n).or_insert_with(|| {
-            nodes.push(node_of(cpg, n));
-            nodes.len() - 1
-        });
-    }
-
-    let relations = window_relations(trace, root, &chain);
-    let mut edges = Vec::new();
-    for (w, relation) in chain.windows(2).zip(relations) {
-        let (from, to) = (w[0], w[1]);
-        if from == to {
-            continue;
-        }
-        // Exhaustive over `Option<Relation>` (no `_` wildcard): a new `Relation` variant must be a
-        // compile error here, not a silent `"DataFlow"` mislabel that freezes into Plan B's wire shape.
-        let kind = match relation {
-            Some(Relation::DataFlow) | None => "DataFlow",
-            Some(Relation::AssignmentPropagation) => "AssignmentPropagation",
-            Some(Relation::RecoveredDefUse) => "RecoveredDefUse",
-            Some(Relation::CallDescent) => "CallDescent",
-            Some(Relation::ReturnInput) => "ReturnInput",
-            Some(Relation::ReturnFlow) => "ReturnFlow",
-        };
-        edges.push(GraphEdge {
-            from: idx_of[&from],
-            to: idx_of[&to],
-            kind: kind.to_string(),
-        });
-    }
-    Some(GraphPayload { nodes, edges })
+    let mut roots = trace.frontier_by_root.iter();
+    let (&root, _) = roots.find(|(_, reached)| reached.contains(&sink))?;
+    witness_graph_for(cpg, trace, root, sink)
 }
 
-/// Per-window `Relation` label for `chain.windows(2)`, recovered from `parents_by_root` — the SAME
-/// recovery pattern the witness-graph edge-kind labeling below already performs. Entry `i` is the
-/// relation for the edge `(chain[i], chain[i+1])`; `None` when `root` is unknown or no parent record
-/// exists for that window (the wire boundary treats an absent relation as `"DataFlow"`, matching the
-/// exhaustive match in [`witness_graph_for_chain`]). Exposed so
+/// Per-window `Relation` label for `chain.windows(2)`, recovered from the witness of the chain's
+/// last node when `chain` is that witness ([`witness_chain_for`]), else from `parents_by_root`.
+/// Entry `i` is the relation for the edge `(chain[i], chain[i+1])`; `None` when `root` is unknown or
+/// no parent record exists for that window (the wire boundary treats an absent relation as
+/// `"DataFlow"`, matching the exhaustive match in [`witness_graph_for_chain`]). Exposed so
 /// `reasoning::sanitizer_walk::sanitized_hits_on_chain` (P14 §S4) can skip `CallDescent` windows
 /// without re-deriving relations from bytes.
 pub fn window_relations(
@@ -305,6 +250,13 @@ pub fn window_relations(
     root: Option<NodeIndex>,
     chain: &[NodeIndex],
 ) -> Vec<Option<Relation>> {
+    if let (Some(root), Some(&last)) = (root, chain.last()) {
+        let hops = trace.witness_hops(root, last);
+        let nodes = hops.iter().rev().map(|hop| hop.1);
+        if nodes.eq(chain[1..].iter().copied()) {
+            return hops.iter().rev().map(|hop| Some(hop.2)).collect();
+        }
+    }
     chain
         .windows(2)
         .map(|w| {
@@ -331,17 +283,9 @@ pub fn witness_chain_for(
         return None;
     }
 
-    let mut chain = Vec::new();
-    let mut cur = sink;
-    chain.push(cur);
-    let mut seen = BTreeSet::from([cur]);
-    while let Some((p, _)) = trace.parents_by_root.get(&(root, cur)) {
-        if !seen.insert(*p) {
-            break;
-        }
-        cur = *p;
-        chain.push(cur);
-    }
+    let hops = trace.witness_hops(root, sink);
+    let mut chain = vec![sink];
+    chain.extend(hops.iter().map(|hop| hop.0));
     chain.reverse();
     Some(chain)
 }
@@ -366,7 +310,8 @@ pub fn chain_nodes(
 
 /// `GraphPayload` for an already-computed witness `chain` (root first, sink last), plus the
 /// `chain_nodes`-derived `idx_of` map used to build it. `root` is only used to look up each edge's
-/// `Relation` label in `trace.parents_by_root`.
+/// `Relation` label ([`window_relations`]). A route of the second stage can pass a hop twice; the
+/// graph names it once.
 ///
 /// Returning `idx_of` (F3) lets callers that need to attach MORE nodes/edges to this SAME witness
 /// graph afterward (P10's sanitizer-step attachment in `taint_reaches.rs::witness_mode`) reuse the
@@ -380,12 +325,14 @@ pub fn witness_graph_for_chain(
     let (nodes, idx_of) = chain_nodes(cpg, chain);
 
     let relations = window_relations(trace, Some(root), chain);
-    let mut edges = Vec::new();
+    let (mut edges, mut drawn) = (Vec::new(), BTreeSet::new());
     for (w, relation) in chain.windows(2).zip(relations) {
         let (from, to) = (w[0], w[1]);
         if from == to {
             continue;
         }
+        // Exhaustive over `Option<Relation>` (no `_` wildcard): a new `Relation` variant must be a
+        // compile error here, not a silent `"DataFlow"` mislabel that freezes into the wire shape.
         let kind = match relation {
             Some(Relation::DataFlow) | None => "DataFlow",
             Some(Relation::AssignmentPropagation) => "AssignmentPropagation",
@@ -394,11 +341,13 @@ pub fn witness_graph_for_chain(
             Some(Relation::ReturnInput) => "ReturnInput",
             Some(Relation::ReturnFlow) => "ReturnFlow",
         };
-        edges.push(GraphEdge {
-            from: idx_of[&from],
-            to: idx_of[&to],
-            kind: kind.to_string(),
-        });
+        if drawn.insert((from, to, kind)) {
+            edges.push(GraphEdge {
+                from: idx_of[&from],
+                to: idx_of[&to],
+                kind: kind.to_string(),
+            });
+        }
     }
     (GraphPayload { nodes, edges }, idx_of)
 }

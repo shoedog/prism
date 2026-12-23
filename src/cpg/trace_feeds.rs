@@ -8,37 +8,39 @@
 //! - It resumes the framed pass from the states that pass visited, so a return still leaves by the
 //!   call the walk entered. A published node the framed pass did not visit starts nothing. Without
 //!   frames it resumes the node-keyed walk from the published nodes.
-//! - It publishes node-keyed, among the new nodes only, and never projects or replays: a new node
-//!   gets the best chain (fewest crossings, then shortest) of hops this stage admitted from a node
-//!   the root already holds, if that chain keeps the crossing cap and the depth-zero CFG gate. A
-//!   new node without such a chain is not published.
+//! - A new node gets a witness of its own: the whole route, from the root on, that one state of the
+//!   walk took to it (of several, the one with the fewest crossings, then the shortest). It is kept
+//!   beside the parents of the first walk ([`Trace::witness_hops`]), because it can enter a callee
+//!   the root holds already by another call. The stage never projects or replays.
 //! - The new nodes and refusals are named in [`Trace::added`]; no entry of the first walk moves.
 //!
 //! A root that is itself a read of a wrapped value stands on a line with no statement of its own,
 //! so this stage takes the statement scope of the assignment it feeds, whose target line is one
 //! certified line with a CFG statement. Without that scope the root gets no cross-line hop.
 
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use petgraph::graph::NodeIndex;
 
 use super::flow_confidence::FlowConfidence;
-use super::trace::{OrderingWarning, ReturnFlowMode, SameLineOrderView, MAX_TAINT_DESCENT_DEPTH};
-use super::trace_cuts::{byte_span, BoundaryEdge, CrossingLedger};
+use super::trace::{OrderingWarning, ReturnFlowMode, SameLineOrderView};
+use super::trace_cuts::{BoundaryEdge, CrossingLedger};
 use super::trace_descent::{DescentGateKey, LossReason};
 use super::trace_frames::FramedState;
 use super::trace_vetoes::ReturnVetoes;
-use super::trace_walk::{ExcludedHops, Hop, NodeState, Walk, WalkState};
+use super::trace_walk::{ExcludedHops, NodeState, Walk, WalkState};
 use super::walk_proofs::ProofCache;
 use super::{CodePropertyGraph, Relation, TaintCrossingPolicy, Trace};
 
 /// What the second stage of the walks published. Every other field of the [`Trace`] keeps the
-/// entries of the first walk as they are; its maps also hold the entries of `nodes`.
+/// entries of the first walk as they are; only `frontier_by_root` and `data_flow_hops` also hold
+/// what the new nodes need.
 #[derive(Debug, Clone, Default)]
 pub struct AddedReach {
-    /// `(root, node)`: reached by a chain with a cross-line hop of a wrapped assignment only.
-    pub nodes: BTreeSet<(NodeIndex, NodeIndex)>,
+    /// `(root, node)`: reached by a route with a cross-line hop of a wrapped assignment only. The
+    /// value is the place of the route's last hop in `hops`.
+    nodes: BTreeMap<(NodeIndex, NodeIndex), usize>,
+    hops: Vec<AddedHop>,
     /// Refused hops of the second stage whose target the root does not reach and the first walk
     /// has no refusal for.
     pub boundary: BTreeSet<BoundaryEdge>,
@@ -46,20 +48,92 @@ pub struct AddedReach {
     pub ordering_warnings: Vec<OrderingWarning>,
 }
 
-/// An admitted hop of the second stage.
-struct Admitted {
-    from: NodeIndex,
-    to: NodeIndex,
-    relation: Relation,
-    crossed: bool,
+/// `(parent, node, relation)`.
+pub(crate) type WitnessHop = (NodeIndex, NodeIndex, Relation);
+
+/// A hop of a route, and the place of the hop before it (`None` at the root).
+#[derive(Debug, Clone, Copy)]
+struct AddedHop {
+    hop: WitnessHop,
+    before: Option<usize>,
 }
 
-/// The second stage's part of the walk loop.
+impl AddedReach {
+    /// Whether `root` reaches `node` in the second stage only.
+    pub fn contains(&self, root: NodeIndex, node: NodeIndex) -> bool {
+        self.nodes.contains_key(&(root, node))
+    }
+
+    /// The `(root, node)` pairs only the second stage reaches.
+    pub fn nodes(&self) -> impl Iterator<Item = (NodeIndex, NodeIndex)> + '_ {
+        self.nodes.keys().copied()
+    }
+
+    /// Every hop of the kept routes.
+    pub(super) fn hops(&self) -> impl Iterator<Item = WitnessHop> + '_ {
+        self.hops.iter().map(|hop| hop.hop)
+    }
+
+    /// Keeps the route that ends at `last` in the walk's own record, in which `up` gives the hop
+    /// into a place and the place before it; `kept` holds the places of this record kept so far.
+    fn keep<P: Copy + Ord>(
+        &mut self,
+        reached: (NodeIndex, NodeIndex),
+        last: P,
+        kept: &mut BTreeMap<P, usize>,
+        up: impl Fn(P) -> Option<(WitnessHop, P)>,
+    ) {
+        let (mut route, mut at) = (Vec::new(), last);
+        let mut before = loop {
+            if let Some(&hop) = kept.get(&at) {
+                break Some(hop);
+            }
+            let Some((hop, previous)) = up(at) else {
+                break None;
+            };
+            route.push((at, hop));
+            at = previous;
+        };
+        for (at, hop) in route.into_iter().rev() {
+            self.hops.push(AddedHop { hop, before });
+            before = Some(self.hops.len() - 1);
+            kept.insert(at, self.hops.len() - 1);
+        }
+        self.nodes.extend(before.map(|last| (reached, last)));
+    }
+}
+
+impl Trace {
+    /// The witness of `node` under `root`, last hop first: the parents of the first walk or, for a
+    /// node only the second stage reaches, the route that stage took. It ends at the root, or at
+    /// the first missing or repeated parent.
+    pub(crate) fn witness_hops(&self, root: NodeIndex, node: NodeIndex) -> Vec<WitnessHop> {
+        let mut out = Vec::new();
+        if let Some(&last) = self.added.nodes.get(&(root, node)) {
+            let mut at = Some(last);
+            while let Some(AddedHop { hop, before }) = at.map(|at| self.added.hops[at]) {
+                out.push(hop);
+                at = before;
+            }
+            return out;
+        }
+        let (mut at, mut seen) = (node, BTreeSet::from([root]));
+        while seen.insert(at) {
+            let Some(&(parent, relation)) = self.parents_by_root.get(&(root, at)) else {
+                break;
+            };
+            out.push((parent, at, relation));
+            at = parent;
+        }
+        out
+    }
+}
+
+/// The second stage's part of the walk loop: how many states at the head of the queue the first
+/// walk expanded already.
 #[derive(Default)]
 pub(super) struct FeedStage {
-    /// How many states at the head of the queue the first walk expanded already.
     resumed: usize,
-    hops: Vec<Admitted>,
 }
 
 impl FeedStage {
@@ -69,19 +143,7 @@ impl FeedStage {
         self.resumed -= usize::from(resumed);
         resumed
     }
-
-    pub(super) fn admitted(&mut self, hop: &Hop<'_>) {
-        self.hops.push(Admitted {
-            from: hop.from,
-            to: hop.to,
-            relation: hop.relation,
-            crossed: hop.crossed,
-        });
-    }
 }
-
-/// A chain's rank: crossings, hops, then the place of its last node.
-type Rank = (usize, usize, (String, usize, usize));
 
 type NeighborHop = (NodeIndex, Relation, Option<FlowConfidence>, bool);
 
@@ -142,11 +204,7 @@ impl CodePropertyGraph {
             (src_line, cfg_scope)
         };
         // The new entries go to a trace of their own. The node-keyed state reads its parents there.
-        let of_root = (root, NodeIndex::new(0))..=(root, NodeIndex::end());
         let mut stage = Trace::default();
-        let known = trace.parents_by_root.range(of_root);
-        let known: BTreeMap<_, _> = known.map(|(&key, &entry)| (key, entry)).collect();
-        let route = |node| route(&known, root, node);
         let starts = |node: &NodeIndex| published.contains(node) && self.feeds_across_lines(*node);
         macro_rules! walk_on {
             ($walk:expr) => {
@@ -169,75 +227,69 @@ impl CodePropertyGraph {
                 )
             };
         }
-        let (hops, first) = if framed {
+        let first = if framed {
             let Some(mut run) = first else { return };
             run.buffers.clear();
+            let known = run.visits().len();
             let states = run.states();
             let mut queue: Vec<_> = states.iter().filter(|(s, _)| starts(&s.node)).collect();
             queue.sort_by(|a, b| a.1.cmp(&b.1));
             let queue: VecDeque<FramedState> = queue.into_iter().map(|(state, _)| *state).collect();
-            let (run, feeds) =
-                walk_on!(resume(*run, states.iter().map(|(state, _)| *state), queue));
-            (feeds, Some(run))
+            let run = walk_on!(resume(*run, states.iter().map(|(state, _)| *state), queue));
+            // The best new visit of each new node.
+            let visits = run.visits();
+            let rank = |i: usize| (visits[i].crossings, visits[i].path_len, i);
+            let mut best = BTreeMap::new();
+            for i in (known..visits.len()).filter(|&i| !published.contains(&visits[i].node)) {
+                let old = best.entry(visits[i].node).or_insert(i);
+                if rank(i) < rank(*old) {
+                    *old = i;
+                }
+            }
+            let up = |i: usize| {
+                let before = visits[i].pred?;
+                let hop = (visits[before].node, visits[i].node, visits[i].relation);
+                Some((hop, before))
+            };
+            let mut kept = BTreeMap::new();
+            for (node, last) in best {
+                trace.added.keep((root, node), last, &mut kept, up);
+            }
+            Some(run)
         } else {
-            stage.parents_by_root = known.clone();
-            let mut queue: Vec<_> = (published.iter().filter(|node| starts(node)))
-                .filter_map(|&node| route(node).map(|(depth, hops)| (depth, hops, node)))
-                .collect();
+            // The state of a node is its first parent, here as in the first walk.
+            let of_root = (root, NodeIndex::new(0))..=(root, NodeIndex::end());
+            let known = trace.parents_by_root.range(of_root);
+            stage.parents_by_root = known.map(|(&key, &entry)| (key, entry)).collect();
+            let mut queue = Vec::new();
+            for &node in published.iter().filter(|node| starts(node)) {
+                let hops = trace.witness_hops(root, node);
+                let crossed = |hop: &&WitnessHop| {
+                    matches!(hop.2, Relation::CallDescent | Relation::ReturnFlow)
+                };
+                queue.push((hops.iter().filter(crossed).count(), hops.len(), node));
+            }
             queue.sort();
             let queue = queue
                 .into_iter()
                 .map(|(depth, _, node)| NodeState::at(node, depth));
             // Only the key of a seen node is read.
             let seen = published.iter().map(|&node| NodeState::at(node, 0));
-            let (_, feeds) = walk_on!(resume((), seen, queue.collect()));
-            (feeds, None)
+            walk_on!(resume((), seen, queue.collect()));
+            let up = |node: NodeIndex| {
+                let &(parent, relation) = stage.parents_by_root.get(&(root, node))?;
+                Some(((parent, node, relation), parent))
+            };
+            let mut kept = BTreeMap::new();
+            for &node in stage.frontier_by_root.get(&root).into_iter().flatten() {
+                trace.added.keep((root, node), node, &mut kept, up);
+            }
+            None
         };
-        let hops = hops.unwrap_or_default().hops;
-
-        // The best chain of each new node.
-        let zero_gate =
-            |node| self.cfg_valid(src_file, src_line, cfg_scope, has_cfg, node, proof_view);
-        let mut out_of: BTreeMap<NodeIndex, Vec<usize>> = BTreeMap::new();
-        for (i, hop) in hops.iter().enumerate() {
-            if !published.contains(&hop.to) {
-                out_of.entry(hop.from).or_default().push(i);
-            }
-        }
-        let mut heap: BinaryHeap<Reverse<(Rank, usize)>> = BinaryHeap::new();
-        let offer = |heap: &mut BinaryHeap<_>, from: NodeIndex, (crossings, length)| {
-            for &i in out_of.get(&from).into_iter().flatten() {
-                let hop = &hops[i];
-                let admitted = match hop.crossed {
-                    true => crossings < MAX_TAINT_DESCENT_DEPTH,
-                    false => crossings > 0 || zero_gate(hop.to),
-                };
-                if admitted {
-                    let node = self.node(hop.to);
-                    let (start, end) = byte_span(node);
-                    let place = (node.file().to_owned(), start, end);
-                    let crossings = crossings + usize::from(hop.crossed);
-                    heap.push(Reverse(((crossings, length + 1, place), i)));
-                }
-            }
-        };
-        for &from in out_of.keys().filter(|node| published.contains(node)) {
-            if let Some(at) = route(from) {
-                offer(&mut heap, from, at);
-            }
-        }
+        let of_root = (root, NodeIndex::new(0))..=(root, NodeIndex::end());
+        let new = trace.added.nodes.range(of_root).map(|(&(_, node), _)| node);
         let frontier = trace.frontier_by_root.entry(root).or_default();
-        while let Some(Reverse(((crossings, length, _), i))) = heap.pop() {
-            let hop = &hops[i];
-            if !frontier.insert(hop.to) {
-                continue;
-            }
-            let entry = (hop.from, hop.relation);
-            let old = trace.parents_by_root.insert((root, hop.to), entry);
-            debug_assert!(old.is_none() && !published.contains(&hop.to));
-            trace.added.nodes.insert((root, hop.to));
-            offer(&mut heap, hop.to, (crossings, length));
-        }
+        frontier.extend(new);
 
         // The refusals and warnings of the stage.
         if let Some(mut run) = first {
@@ -281,7 +333,6 @@ impl CodePropertyGraph {
 fn resume<S: WalkState>(run: S::Run, seen: impl Iterator<Item = S>, queue: VecDeque<S>) -> Walk<S> {
     let feeds = FeedStage {
         resumed: queue.len(),
-        hops: Vec::new(),
     };
     Walk {
         run,
@@ -289,22 +340,4 @@ fn resume<S: WalkState>(run: S::Run, seen: impl Iterator<Item = S>, queue: VecDe
         queue,
         feeds: Some(feeds),
     }
-}
-
-/// The crossings and hops of the published chain `root .. node`; `None` when it does not end at
-/// the root.
-fn route(
-    parents: &BTreeMap<(NodeIndex, NodeIndex), (NodeIndex, Relation)>,
-    root: NodeIndex,
-    node: NodeIndex,
-) -> Option<(usize, usize)> {
-    let (mut crossings, mut hops, mut at) = (0, 0, node);
-    while at != root {
-        let &(parent, relation) = parents.get(&(root, at)).filter(|_| hops <= parents.len())?;
-        let crossed = matches!(relation, Relation::CallDescent | Relation::ReturnFlow);
-        crossings += usize::from(crossed);
-        hops += 1;
-        at = parent;
-    }
-    Some((crossings, hops))
 }

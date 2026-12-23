@@ -67,3 +67,15 @@ fn split_leaves_paths_without_added_targets_alone() {
     assert_eq!((start, paths.len()), (2, 2));
     assert_eq!(shape(&paths), [(1, vec![2, 3]), (4, vec![5])]);
 }
+
+/// A target seed's flat walk has a hop by a wrapped assignment only, and the walk has the same hop
+/// without one: the walk's evidence decides.
+#[test]
+fn split_judges_a_hop_the_walk_has_by_its_evidence() {
+    let mut paths = vec![path(1, &[2]), path(1, &[2, 3])];
+    let evidence = FlowEvidence::from([((at(1), at(2)), EvidencePath::default())]);
+    let added = AddedHops::from([(at(1), at(2)), (at(1), at(3))]);
+    let start = split(&mut paths, &evidence, &added);
+    assert_eq!(shape(&paths[..start]), [(1, vec![2]), (1, vec![2])]);
+    assert_eq!(shape(&paths[start..]), [(1, vec![2, 3])]);
+}

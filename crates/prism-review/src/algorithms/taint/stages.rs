@@ -10,7 +10,8 @@ use prism::finding_confidence::EvidencePath;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) type FlowEvidence = BTreeMap<(VarLocation, VarLocation), EvidencePath>;
-/// The `(source, target)` hops of framework target seeds that only the second stage has.
+/// The `(source, target)` hops of framework target seeds that only the second stage of their flat
+/// walk has.
 pub(super) type AddedHops = BTreeSet<(VarLocation, VarLocation)>;
 type Line = (String, usize);
 
@@ -25,7 +26,8 @@ pub(super) fn split(
     for path in paths.iter_mut() {
         let first = |edge: &prism::data_flow::FlowEdge| {
             let hop = (edge.from.clone(), edge.to.clone());
-            !added.contains(&hop) && !evidence.get(&hop).is_some_and(|evidence| evidence.added)
+            // The walk's evidence decides a hop it has, whatever a target seed's flat walk says.
+            !(evidence.get(&hop)).map_or_else(|| added.contains(&hop), |evidence| evidence.added)
         };
         if !path.edges.iter().all(first) {
             whole.push(path.clone());

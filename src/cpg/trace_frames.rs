@@ -292,15 +292,10 @@ pub(super) fn project(root: NodeIndex, visits: &[Visit]) -> Projection {
 /// The hops from `root` to `node`, first hop first; panics on a missing parent or a cycle.
 #[cfg(test)]
 pub(super) fn chain_of(t: &Trace, root: NodeIndex, node: NodeIndex) -> Vec<(NodeIndex, Relation)> {
-    let (mut out, mut at, mut seen) = (Vec::new(), node, BTreeSet::from([node]));
-    while at != root {
-        let &(parent, rel) = t.parents_by_root.get(&(root, at)).expect("no parent");
-        out.push((at, rel));
-        assert!(seen.insert(parent), "cyclic parent chain at {parent:?}");
-        at = parent;
-    }
-    out.reverse();
-    out
+    let hops = t.witness_hops(root, node);
+    let whole = node == root || hops.last().is_some_and(|hop| hop.0 == root);
+    assert!(whole, "no chain to the root: a missing parent or a cycle");
+    hops.iter().rev().map(|hop| (hop.1, hop.2)).collect()
 }
 
 /// A crossing-ledger line buffered by the expansion that logged it.
@@ -525,6 +520,12 @@ impl WalkState for FramedState {
 }
 
 impl FramedRun {
+    /// Every visit, in the order the walk made them: the chain of `pred` is the route one state
+    /// took.
+    pub(super) fn visits(&self) -> &[Visit] {
+        &self.visits
+    }
+
     /// The best state of each key, with the rank of its visit.
     pub(super) fn states(&self) -> Vec<(FramedState, (usize, usize, usize))> {
         let state = |(&(node, stack, _), &i): (&(NodeIndex, StackId, bool), &usize)| {

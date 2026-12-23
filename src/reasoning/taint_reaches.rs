@@ -390,29 +390,14 @@ fn nearest_source<'a>(
         })
         .filter_map(|source| depth(trace, source.node, node).map(|depth| (source, depth)))
         .min_by_key(|(source, depth)| {
-            let added = trace.added.nodes.contains(&(source.node, node));
+            let added = trace.added.contains(source.node, node);
             (added, *depth)
         })
 }
 
 fn depth(trace: &Trace, root: NodeIndex, node: NodeIndex) -> Option<usize> {
-    if root == node {
-        return Some(0);
-    }
-    let mut cur = node;
-    let mut depth = 0usize;
-    let mut seen = std::collections::BTreeSet::new();
-    while let Some((parent, _)) = trace.parents_by_root.get(&(root, cur)) {
-        if !seen.insert(cur) {
-            return None;
-        }
-        depth += 1;
-        if *parent == root {
-            return Some(depth);
-        }
-        cur = *parent;
-    }
-    None
+    let hops = trace.witness_hops(root, node);
+    (root == node || hops.last().is_some_and(|hop| hop.0 == root)).then_some(hops.len())
 }
 
 /// P10: append a `"SanitizedBy"` witness step for each proven sanitizer hit — a new `GraphNode` for

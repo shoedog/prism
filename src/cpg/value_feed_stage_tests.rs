@@ -96,15 +96,14 @@ fn walk(session: &NavigationSession, root: NodeIndex, mode: Mode) -> Trace {
 /// Every record the walk published, one line each, without what the second stage added.
 fn records(trace: &Trace) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
-    let added = |root, node| trace.added.nodes.contains(&(root, node));
+    let added = |root, node| trace.added.contains(root, node);
     for (&root, frontier) in &trace.frontier_by_root {
         for &node in frontier.iter().filter(|&&node| !added(root, node)) {
             let evidence = EvidencePath::from_trace(trace, root, node);
             out.insert(format!("reached {root:?} {node:?} {evidence:?}"));
         }
     }
-    let parents = || trace.parents_by_root.iter();
-    for entry @ (&(root, node), &(parent, _)) in parents().filter(|(k, _)| !added(k.0, k.1)) {
+    for entry @ (&(root, node), &(parent, _)) in &trace.parents_by_root {
         let hop = trace.data_flow_hops.get(&(parent, node));
         out.insert(format!("parent {entry:?} {hop:?} {root:?}"));
     }
@@ -128,7 +127,7 @@ fn assert_added_chains(session: &NavigationSession, trace: &Trace, framed: bool)
     let order = AstOrderView::new(cpg, &session.repo.files);
     let order = Some(&order as &dyn SameLineOrderView);
     let mut wrong = Vec::new();
-    for &(root, node) in &trace.added.nodes {
+    for (root, node) in trace.added.nodes() {
         assert!(trace.frontier_by_root[&root].contains(&node));
         if !cpg.feeds_across_lines(root) {
             check_chain(cpg, trace, order, root, node).unwrap();

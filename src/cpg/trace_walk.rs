@@ -238,7 +238,7 @@ impl CodePropertyGraph {
             queue,
             feeds: None,
         };
-        let (run, _) = self.walk_on(
+        let run = self.walk_on(
             trace,
             root,
             src_file,
@@ -277,7 +277,7 @@ impl CodePropertyGraph {
         ledger: Option<CrossingLedger<'_>>,
         vetoes: &mut ReturnVetoes,
         walk: Walk<S>,
-    ) -> (S::Run, Option<FeedStage>) {
+    ) -> S::Run {
         let Walk {
             mut run,
             mut seen,
@@ -501,9 +501,6 @@ impl CodePropertyGraph {
                 if first {
                     seen.insert(next_state.key(), next_state);
                     state.record(&mut run, &next_state, &hop);
-                    if let Some(feeds) = &mut feeds {
-                        feeds.admitted(&hop);
-                    }
                     out.frontier_by_root.entry(root).or_default().insert(next);
                     out.parents_by_root.insert((root, next), (node, relation));
                     queue.push_back(next_state);
@@ -523,6 +520,6 @@ impl CodePropertyGraph {
             }
             state.expanded(&mut run, scratch);
         }
-        (run, feeds)
+        run
     }
 }

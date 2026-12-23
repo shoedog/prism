@@ -22,6 +22,7 @@ pub fn unwrap_parenthesized(mut node: Node<'_>) -> Node<'_> {
     }
 }
 
+/// The argument at `arg_idx`; a comment between the arguments is none.
 pub fn call_arg_node<'a>(call: &Node<'a>, arg_idx: usize) -> Option<Node<'a>> {
     let arguments = call.child_by_field_name("arguments").or_else(|| {
         let mut cursor = call.walk();
@@ -31,7 +32,8 @@ pub fn call_arg_node<'a>(call: &Node<'a>, arg_idx: usize) -> Option<Node<'a>> {
         found
     })?;
     let mut cursor = arguments.walk();
-    let arg = arguments.named_children(&mut cursor).nth(arg_idx);
+    let arguments = arguments.named_children(&mut cursor);
+    let arg = arguments.filter(|arg| !arg.is_extra()).nth(arg_idx);
     arg
 }
 
