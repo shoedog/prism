@@ -51,6 +51,27 @@ pub(super) fn synthesize_target_seed_paths(
     added: &mut AddedHops,
     scope: RunScope<'_>,
 ) {
+    synthesize_with(seeds, ctx, paths, added, scope, false);
+}
+
+/// The paths of the seeds that reach more with the steps of a `try` (#1131).
+pub(super) fn synthesize_exit_seed_paths(
+    seeds: &[TaintSeed],
+    ctx: &CpgContext,
+    paths: &mut Vec<FlowPath>,
+    scope: RunScope<'_>,
+) {
+    synthesize_with(seeds, ctx, paths, &mut AddedHops::new(), scope, true);
+}
+
+fn synthesize_with(
+    seeds: &[TaintSeed],
+    ctx: &CpgContext,
+    paths: &mut Vec<FlowPath>,
+    added: &mut AddedHops,
+    scope: RunScope<'_>,
+    steps: bool,
+) {
     for seed in seeds {
         let target = match &seed.target {
             Some(t) => t,
@@ -60,6 +81,9 @@ pub(super) fn synthesize_target_seed_paths(
             Some(p) => p,
             None => continue,
         };
+        if steps && !parsed.has_try_steps() {
+            continue;
+        }
         let func = match parsed.enclosing_function(seed.line) {
             Some(f) => f,
             None => continue,
@@ -77,18 +101,24 @@ pub(super) fn synthesize_target_seed_paths(
             .unwrap_or_else(|| "<anonymous>".to_string());
         // The bytes of a parameter tell which callable on the line it belongs to.
         let mut bytes = 0..0;
-        let reachable = ctx.cpg.has_cfg_edges().then(|| {
-            let entry = ctx
-                .cpg
-                .parameter_entry_scope(parsed, &func, seed.line, &target.base);
+        let mut reach = |steps: bool| {
+            let entry =
+                ctx.cpg
+                    .parameter_entry_scope(parsed, &func, seed.line, &target.base, steps);
             match entry {
                 Some((scope, name)) => {
                     bytes = name;
                     scope
                 }
+                None if steps => ctx.cpg.review_reachable_lines(parsed, seed.line),
                 None => ctx.cpg.cfg_reachable_lines(&seed.file, seed.line),
             }
-        });
+        };
+        let has_cfg = ctx.cpg.has_cfg_edges();
+        let reachable = has_cfg.then(|| reach(steps));
+        if steps && (!has_cfg || reachable == Some(reach(false))) {
+            continue;
+        }
         let from = VarLocation {
             file: seed.file.clone(),
             function: func_name.clone(),

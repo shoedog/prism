@@ -4,8 +4,10 @@ use crate::algorithms::taint::attribution::{EmissionAttribution, LicenseRoute, R
 use crate::algorithms::taint::cleansing::{
     apply_cleansers, cleansed_structured_sink_call_ranges, flow_path_cleansed_for_sink,
     node_in_ranges, source_line_cleansed_for_sink, structured_sink_line_cleansed_for_path,
+    SinkWalk,
 };
 use crate::algorithms::taint::diff_dependence::{self, DiffTouch};
+use crate::algorithms::taint::exit_paths::ExitPaths;
 use crate::algorithms::taint::flat::{
     detect_format_string_wrappers, detect_ipc_sources, detect_unquoted_expansions, SINK_PATTERNS,
 };
@@ -24,7 +26,9 @@ use crate::algorithms::taint::python::sinks::python_sink_with_inline_flask_sourc
 use crate::algorithms::taint::report::{
     build_taint_chain_diagram, keep_best_evidence, source_line_text,
 };
-use crate::algorithms::taint::seeds::{detect_framework_sources, synthesize_target_seed_paths};
+use crate::algorithms::taint::seeds::{
+    detect_framework_sources, synthesize_exit_seed_paths, synthesize_target_seed_paths,
+};
 use crate::algorithms::taint::sink_match::{structured_sink_outcome, SinkMatchOutcome};
 #[cfg(test)]
 use crate::algorithms::taint::sink_rules::old_visits;
@@ -41,6 +45,7 @@ use prism::diff::{DiffBlock, DiffInput, ModifyType};
 use prism::finding_confidence::EvidencePath;
 use prism::languages::Language;
 use prism::slice::{SliceFinding, SliceResult, SlicingAlgorithm};
+use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub fn slice(
@@ -178,10 +183,12 @@ pub(super) fn slice_attributed_impl(
     // Forward propagation from each source (CFG-constrained when available).
     // An optional crossing ceiling applies the context-entry policy (#602 S3b-R).
     let policy = scope.crossing();
+    // Beside it a second walk with the steps of a `try` that the graph lacks (#1131).
+    let mut exits = ExitPaths::default();
     let (mut paths, flow_evidence) = if taint_config.return_flow {
         ctx.taint_forward_cfg_with_return_flow_labeled(&taint_sources, policy)
     } else {
-        ctx.taint_forward_cfg_labeled(&taint_sources, policy)
+        ctx.taint_forward_cfg_labeled_adding(&taint_sources, policy, &mut exits.paths)
     };
     let walked = paths.len();
     let mut added = AddedHops::new();
@@ -197,13 +204,15 @@ pub(super) fn slice_attributed_impl(
     } else {
         synthesize_target_seed_paths(&framework_seeds, ctx, &mut paths, &mut added, scope);
     }
+    synthesize_exit_seed_paths(&framework_seeds, ctx, &mut exits.paths, scope);
+    exits.leave_inline(&taint_sources, ctx.files);
 
     // Sanitizer propagation hook (spec §3.6): for each path, walk the function
     // body containing its source and mark `cleansed_for` for any cleanser whose
     // call_path occurs there (with paired_check satisfied if required). This
     // happens after path construction but before sink evaluation so the
     // suppression check below can consult the cleansed-for set.
-    for path in &mut paths {
+    for path in paths.iter_mut().chain(&mut exits.paths) {
         apply_cleansers(path, ctx.files);
     }
 
@@ -215,10 +224,14 @@ pub(super) fn slice_attributed_impl(
     old_visits::replace_fixture_paths(&mut paths);
     // `paths[..added_from]` are the paths without the cross-line hops of wrapped assignments.
     let added_from = stages::split(&mut paths, walked, &flow_evidence, &added);
-    let mut stages = [Stage::default(), Stage::default()];
+    // From `exits_from` on they are those of the second walk, a third stage.
+    let exits_from = paths.len();
+    paths.append(&mut exits.paths);
+    let stage_of = |at: usize| usize::from(at >= added_from) + usize::from(at >= exits_from);
+    let mut stages = [Stage::default(), Stage::default(), Stage::default()];
     for (at, path) in paths.iter().enumerate() {
         let across = at >= added_from;
-        let stage = &mut stages[usize::from(across)];
+        let stage = &mut stages[stage_of(at)];
         if let Some(from) = path.edges.first().map(|edge| &edge.from) {
             stage
                 .source_spans
@@ -248,8 +261,17 @@ pub(super) fn slice_attributed_impl(
     let extra_sinks: Vec<&str> = names.admission_patterns().collect();
 
     for (at, path) in paths.iter().enumerate() {
-        let stage = &mut stages[usize::from(at >= added_from)];
+        let stage = &mut stages[stage_of(at)];
+        let steps = at >= exits_from;
+        let walk = SinkWalk {
+            cpg: &ctx.cpg,
+            steps,
+        };
         for edge in &path.edges {
+            let to = (edge.to.file.clone(), edge.to.line);
+            if steps && !exits.may_judge(&to) {
+                continue;
+            }
             all_tainted
                 .entry(edge.from.file.clone())
                 .or_default()
@@ -282,18 +304,20 @@ pub(super) fn slice_attributed_impl(
                 let outcome = structured_sink_outcome(parsed, edge.to.line, Some(path));
                 #[cfg(test)]
                 let selected = old_visits::take_selected();
-                let cleansed_structured_ranges =
-                    cleansed_structured_sink_call_ranges(parsed, &ctx.cpg, edge.to.line, path);
+                // Asked for only once a flat sink stands on the line: it reads the whole file.
+                let cleansed_structured_ranges = LazyCell::new(|| {
+                    cleansed_structured_sink_call_ranges(parsed, walk, edge.to.line, path)
+                });
                 let structured_suppressed_by_cleanser = match outcome {
-                    SinkMatchOutcome::Match(p) => structured_sink_line_cleansed_for_path(
-                        parsed,
-                        &ctx.cpg,
-                        path,
-                        edge.to.line,
-                        p,
-                    ),
+                    SinkMatchOutcome::Match(p) => {
+                        structured_sink_line_cleansed_for_path(parsed, walk, path, edge.to.line, p)
+                    }
                     _ => false,
                 };
+                // A match takes the tainted value, whether it is silenced below or not.
+                if !steps && matches!(outcome, SinkMatchOutcome::Match(_)) {
+                    exits.judge(&to);
+                }
 
                 // Suppress flat substring matches on lines that are recognized
                 // framework SOURCE calls — e.g., `Query` would otherwise fire
@@ -310,9 +334,6 @@ pub(super) fn slice_attributed_impl(
                     is_framework_source_line && is_js_ts_language(parsed.language);
                 let ids = parsed.identifiers_on_line(edge.to.line);
                 for id in &ids {
-                    if node_in_ranges(id, &cleansed_structured_ranges) {
-                        continue;
-                    }
                     let text = parsed.node_text(id);
                     if is_framework_source_line
                         && (!is_js_ts_language(parsed.language)
@@ -328,6 +349,9 @@ pub(super) fn slice_attributed_impl(
                         .classify(&edge.to.file, parsed, *id, text, SINK_PATTERNS)
                         .is_some();
                     if !flat_sink && !extra_sinks.iter().any(|s| matches_sink(text, s)) {
+                        continue;
+                    }
+                    if node_in_ranges(id, &cleansed_structured_ranges) {
                         continue;
                     }
                     if is_js_ts_framework_source_line
@@ -346,6 +370,9 @@ pub(super) fn slice_attributed_impl(
                         #[cfg(test)]
                         old_visits::flat(&sink_classifier, &names, &paths, path, edge, parsed, id);
                         let sink = (edge.to.file.clone(), edge.to.line);
+                        if !steps {
+                            exits.judge(&sink);
+                        }
                         stage.sinks.insert(sink.clone());
                         if let Some(first_edge) = path.edges.first() {
                             stage
@@ -401,7 +428,7 @@ pub(super) fn slice_attributed_impl(
         }
     }
 
-    let [mut stage, wrapped] = stages;
+    let [mut stage, wrapped, by_exits] = stages;
     let mut sink_lines = stage.sinks.clone();
     for (file, parsed) in ctx.files {
         // An inline source=sink finding is not an ordinary seed: filtering seeds
@@ -568,6 +595,8 @@ pub(super) fn slice_attributed_impl(
     // The sinks of the second stage that the first does not have.
     let mut added_sinks = wrapped.sinks.clone();
     added_sinks.retain(|sink| sink_lines.insert(sink.clone()));
+    let mut exit_sinks = by_exits.sinks.clone();
+    exit_sinks.retain(|sink| sink_lines.insert(sink.clone()));
 
     // Also check source lines for sinks (taint at source)
     for (file, line) in &taint_sources {
@@ -582,6 +611,8 @@ pub(super) fn slice_attributed_impl(
     let mut sources_with_emitted_sinks: BTreeSet<(String, usize)> = BTreeSet::new();
     let mut evidence_for_sources: BTreeMap<(String, usize), EvidencePath> = BTreeMap::new();
     let mut evidence_for_added_sources: BTreeMap<(String, usize), EvidencePath> = BTreeMap::new();
+    // Apart from the added ones: a path over the steps of `try` changes no evidence of a source that an earlier stage reports.
+    let mut evidence_for_exit_sources: BTreeMap<(String, usize), EvidencePath> = BTreeMap::new();
 
     // Only a run seeded from the diff asks which flows the diff has a part in (#622).
     let diff_touch = taint_config.taint_from_diff.then(|| {
@@ -596,8 +627,10 @@ pub(super) fn slice_attributed_impl(
     // Emit findings for each taint sink reached
     for (file, line) in &sink_lines {
         let sink = (file.clone(), *line);
-        let (own, own_paths) = if added_sinks.contains(&sink) {
-            (&wrapped, &paths[added_from..])
+        let (own, own_paths) = if exit_sinks.contains(&sink) {
+            (&by_exits, &paths[exits_from..])
+        } else if added_sinks.contains(&sink) {
+            (&wrapped, &paths[added_from..exits_from])
         } else {
             (&stage, &paths[..added_from])
         };
@@ -647,15 +680,20 @@ pub(super) fn slice_attributed_impl(
         // which sources earn a `taint_source` finding, or a source that
         // reaches a sink in a *different* file (e.g. a cross-file call chain)
         // is silently dropped (P1 review-fix F1). Union in the whole set.
-        // A source that only the second stage connects to the sink comes after, with its evidence.
+        // A source that only a later stage connects to the sink comes after, with its evidence.
+        let later = match exit_sinks.contains(&sink) {
+            true => &by_exits,
+            false => &wrapped,
+        };
         let first = stage.sources.get(&sink);
-        let across = wrapped.sources.get(&sink).into_iter().flatten();
+        let across = later.sources.get(&sink).into_iter().flatten();
         let across = across.filter(|source| !first.is_some_and(|set| set.contains(source)));
         let first = first.into_iter().flatten().map(|source| (false, source));
         for (across, (sf, sl)) in first.chain(across.map(|source| (true, source))) {
             let (reach, evidence_for_sources) = match across {
                 false => (&stage, &mut evidence_for_sources),
-                true => (&wrapped, &mut evidence_for_added_sources),
+                true if exit_sinks.contains(&sink) => (later, &mut evidence_for_exit_sources),
+                true => (later, &mut evidence_for_added_sources),
             };
             sources_with_emitted_sinks.insert((sf.clone(), *sl));
             let evidence = reach
@@ -682,10 +720,11 @@ pub(super) fn slice_attributed_impl(
                         sources_with_emitted_sinks.insert((sf.to_string(), sl));
                         let evidence = EvidencePath::unlabeled_for("taint");
                         rec.license((sf, sl), &evidence, LicenseRoute::Fallback);
-                        // A sink of the second stage changes no evidence of the first.
-                        let kept = match added_sinks.contains(&sink) {
-                            true => &mut evidence_for_added_sources,
-                            false => &mut evidence_for_sources,
+                        // A sink of a later stage changes no evidence of the first.
+                        let kept = match std::ptr::eq(own, &stage) {
+                            true => &mut evidence_for_sources,
+                            false if exit_sinks.contains(&sink) => &mut evidence_for_exit_sources,
+                            false => &mut evidence_for_added_sources,
                         };
                         keep_best_evidence(kept, (sf.to_string(), sl), evidence);
                     }
@@ -911,6 +950,7 @@ pub(super) fn slice_attributed_impl(
             evidence_for_sources
                 .get(&(file.clone(), *line))
                 .or_else(|| evidence_for_added_sources.get(&(file.clone(), *line)))
+                .or_else(|| evidence_for_exit_sources.get(&(file.clone(), *line)))
                 .cloned()
                 .unwrap_or_else(|| EvidencePath::unlabeled_for("taint")),
         ));

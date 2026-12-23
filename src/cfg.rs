@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
 mod c_jumps;
+pub(crate) mod exits;
 mod go_branches;
 mod go_jumps;
 mod go_literal;

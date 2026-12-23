@@ -1,6 +1,6 @@
 //! JS/TS URL and path sanitizer bindings.
 
-use crate::algorithms::taint::cleansing::{collect_if_statements, GuardControl};
+use crate::algorithms::taint::cleansing::{collect_if_statements, GuardControl, SinkWalk};
 use crate::algorithms::taint::js_ts::guards::{
     js_ts_allowlist_receiver_is_trusted, js_ts_guard_safely_controls_sink,
     js_ts_node_is_hostname_for_url_binding, js_ts_path_prefix_arg_is_trusted,
@@ -13,7 +13,6 @@ use prism::ast::tree_helpers::{
     call_arg_node, call_path_matches, call_path_text, unwrap_parenthesized,
 };
 use prism::ast::ParsedFile;
-use prism::cpg::CodePropertyGraph;
 use prism::data_flow::FlowPath;
 use prism::frameworks::js_ts::call_classify::{
     collect_js_ts_assignment_like_nodes, js_ts_assignment_target_and_value,
@@ -23,13 +22,13 @@ use tree_sitter::Node;
 
 pub(in crate::algorithms::taint) fn js_ts_ssrf_cleansed_for_sink(
     parsed: &ParsedFile,
-    cpg: &CodePropertyGraph,
+    walk: SinkWalk<'_>,
     path: &FlowPath,
     sink_line: usize,
     sink_pat: &'static SinkPattern,
     sink_call: &Node<'_>,
 ) -> bool {
-    if !cpg.has_cfg_edges() {
+    if !walk.cpg.has_cfg_edges() {
         return false;
     }
     let func_node = match parsed.enclosing_function(sink_line) {
@@ -46,7 +45,7 @@ pub(in crate::algorithms::taint) fn js_ts_ssrf_cleansed_for_sink(
         if !sink_call_uses_var_in_tainted_arg(parsed, sink_call, sink_pat, &binding.url_var) {
             continue;
         }
-        if js_ts_url_guard_safely_controls_sink(parsed, cpg, path, &func_node, &binding, sink_line)
+        if js_ts_url_guard_safely_controls_sink(parsed, walk, path, &func_node, &binding, sink_line)
         {
             return true;
         }
@@ -56,13 +55,13 @@ pub(in crate::algorithms::taint) fn js_ts_ssrf_cleansed_for_sink(
 
 pub(in crate::algorithms::taint) fn js_ts_path_traversal_cleansed_for_sink(
     parsed: &ParsedFile,
-    cpg: &CodePropertyGraph,
+    walk: SinkWalk<'_>,
     path: &FlowPath,
     sink_line: usize,
     sink_pat: &'static SinkPattern,
     sink_call: &Node<'_>,
 ) -> bool {
-    if !cpg.has_cfg_edges() {
+    if !walk.cpg.has_cfg_edges() {
         return false;
     }
     let func_node = match parsed.enclosing_function(sink_line) {
@@ -79,8 +78,9 @@ pub(in crate::algorithms::taint) fn js_ts_path_traversal_cleansed_for_sink(
         if !sink_call_uses_var_in_tainted_arg(parsed, sink_call, sink_pat, &binding.result_var) {
             continue;
         }
-        if js_ts_path_guard_safely_controls_sink(parsed, cpg, path, &func_node, &binding, sink_line)
-        {
+        if js_ts_path_guard_safely_controls_sink(
+            parsed, walk, path, &func_node, &binding, sink_line,
+        ) {
             return true;
         }
     }
@@ -191,7 +191,7 @@ fn js_ts_path_sanitizer_call_path_matches(parsed: &ParsedFile, actual: &str) -> 
 
 fn js_ts_url_guard_safely_controls_sink(
     parsed: &ParsedFile,
-    cpg: &CodePropertyGraph,
+    walk: SinkWalk<'_>,
     path: &FlowPath,
     func_node: &Node<'_>,
     binding: &UrlSanitizerBinding,
@@ -209,7 +209,7 @@ fn js_ts_url_guard_safely_controls_sink(
             Some(c) => c,
             None => continue,
         };
-        if js_ts_guard_safely_controls_sink(parsed, cpg, &guard, control, sink_line) {
+        if js_ts_guard_safely_controls_sink(parsed, walk, &guard, control, sink_line) {
             return true;
         }
     }
@@ -218,7 +218,7 @@ fn js_ts_url_guard_safely_controls_sink(
 
 fn js_ts_path_guard_safely_controls_sink(
     parsed: &ParsedFile,
-    cpg: &CodePropertyGraph,
+    walk: SinkWalk<'_>,
     path: &FlowPath,
     func_node: &Node<'_>,
     binding: &JsTsPathSanitizerBinding,
@@ -236,7 +236,7 @@ fn js_ts_path_guard_safely_controls_sink(
             Some(c) => c,
             None => continue,
         };
-        if js_ts_guard_safely_controls_sink(parsed, cpg, &guard, control, sink_line) {
+        if js_ts_guard_safely_controls_sink(parsed, walk, &guard, control, sink_line) {
             return true;
         }
     }

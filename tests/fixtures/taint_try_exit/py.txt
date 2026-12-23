@@ -1,0 +1,1912 @@
+=== RED A01 one handler returns
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        risk()
+    except ValueError:
+        return 1
+    os.system(cmd) # @found
+=== RED A02 handler raises
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        risk()
+    except ValueError:
+        raise ValueError()
+    os.system(cmd) # @found
+=== RED A03 two handlers, both leave
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        risk()
+    except ValueError:
+        return 1
+    except KeyError:
+        raise ValueError()
+    os.system(cmd) # @found
+=== KEEP A04 two, second completes
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        risk()
+    except ValueError:
+        return 1
+    except KeyError:
+        log()
+    os.system(cmd) # @found
+=== RED A05 two, first completes
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        risk()
+    except ValueError:
+        log()
+    except KeyError:
+        return 1
+    os.system(cmd) # @found
+=== KEEP A06 handler completes
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        risk()
+    except ValueError:
+        log()
+    os.system(cmd) # @found
+=== KEEP A07 finally only
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        risk()
+    finally:
+        log()
+    os.system(cmd) # @found
+=== RED A08 handler ends in if, both arms leave
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        risk()
+    except ValueError:
+        if cond():
+            return 1
+        else:
+            raise ValueError()
+    os.system(cmd) # @found
+=== KEEP A09 handler ends in if, one arm leaves
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        risk()
+    except ValueError:
+        if cond():
+            return 1
+    os.system(cmd) # @found
+=== RED B01 else
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        risk()
+    except ValueError:
+        return 1
+    else:
+        os.system(cmd) # @found
+    os.system(cmd) # @found
+=== KEEP B02 else that returns (after is dead)
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        risk()
+    except ValueError:
+        return 1
+    else:
+        return 1
+    os.system(cmd) # @silent
+=== KEEP B03 else, handler completes
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        risk()
+    except ValueError:
+        log()
+    else:
+        os.system(cmd) # @found
+    os.system(cmd) # @found
+=== KEEP C01 finally completes
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        risk()
+    except ValueError:
+        return 1
+    finally:
+        os.system(cmd) # @found
+    os.system(cmd) # @found
+=== KEEP C02 finally leaves (after is dead)
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        risk()
+    except ValueError:
+        return 1
+    finally:
+        return 1
+    os.system(cmd) # @silent
+=== RED C03 else and finally
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        risk()
+    except ValueError:
+        return 1
+    else:
+        os.system(cmd) # @found
+    finally:
+        os.system(cmd) # @found
+    os.system(cmd) # @found
+=== KEEP C04 finally only, body returns (after is dead)
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        risk()
+        return 1
+    finally:
+        os.system(cmd) # @found
+    os.system(cmd) # @found-dead
+=== KEEP C05 finally, body returns, handler completes
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        risk()
+        return 1
+    except ValueError:
+        log()
+    finally:
+        os.system(cmd) # @found
+    os.system(cmd) # @found
+=== RED D01 nested in body, then more
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        try:
+            risk()
+        except ValueError:
+            return 1
+        os.system(cmd) # @found
+    except ValueError:
+        return 1
+    os.system(cmd) # @found
+=== RED D02 nested is last in body
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        try:
+            risk()
+        except ValueError:
+            return 1
+    except ValueError:
+        return 1
+    os.system(cmd) # @found
+=== RED D03 nested in handler
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        risk()
+    except ValueError:
+        try:
+            risk()
+        except ValueError:
+            return 1
+        os.system(cmd) # @found
+        return 1
+    os.system(cmd) # @found
+=== RED D04 nested in finally
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        risk()
+    except ValueError:
+        return 1
+    finally:
+        try:
+            risk()
+        except ValueError:
+            return 1
+        os.system(cmd) # @found
+    os.system(cmd) # @found
+=== RED D05 nested in else
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        risk()
+    except ValueError:
+        return 1
+    else:
+        try:
+            risk()
+        except ValueError:
+            return 1
+        os.system(cmd) # @found
+    os.system(cmd) # @found
+=== KEEP D06 nested, all leaves pass two finally
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        try:
+            risk()
+            return 1
+        except ValueError:
+            return 1
+        finally:
+            os.system(cmd) # @found
+    finally:
+        os.system(cmd) # @found
+    os.system(cmd) # @found-dead
+=== RED D07 body returns, finally raises to the outer handler
+import os
+def run(a):
+    try:
+        try:
+            risk()
+            cmd = a # @seed
+            return 1
+        finally:
+            risk()
+    except ValueError:
+        os.system(cmd) # @found
+        return 1
+    os.system(cmd) # @silent
+=== KEEP D08 body throws, try in finally (after is dead)
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        try:
+            risk()
+            raise ValueError()
+        finally:
+            try:
+                risk()
+            except ValueError:
+                return 1
+    except ValueError:
+        return 1
+    os.system(cmd) # @silent
+=== KEEP D09 seed last in finally, the raise goes on to the outer handler
+import os
+def run(a):
+    try:
+        try:
+            risk()
+        except ValueError:
+            risk()
+        finally:
+            cmd = a # @seed
+        return 1
+    except ValueError:
+        os.system(cmd) # @missed
+    os.system(cmd) # @missed
+=== KEEP E01 last in if arm
+import os
+def run(a):
+    cmd = a # @seed
+    if cond():
+        try:
+            risk()
+        except ValueError:
+            return 1
+    os.system(cmd) # @found
+=== KEEP E02 last in if arm, else arm
+import os
+def run(a):
+    cmd = a # @seed
+    if cond():
+        try:
+            risk()
+        except ValueError:
+            return 1
+    else:
+        log()
+    os.system(cmd) # @found
+=== RED E03 last in else arm
+import os
+def run(a):
+    cmd = a # @seed
+    if cond():
+        return 1
+    else:
+        try:
+            risk()
+        except ValueError:
+            return 1
+    os.system(cmd) # @found
+=== KEEP E04 last in loop, sink on top
+import os
+def run(a):
+    cmd = a # @seed
+    while cond():
+        os.system(cmd) # @found
+        try:
+            risk()
+        except ValueError:
+            return 1
+    os.system(cmd) # @found
+=== RED E05 in loop, handler continues, sink below
+import os
+def run(a):
+    cmd = a # @seed
+    while cond():
+        try:
+            risk()
+        except ValueError:
+            continue
+        os.system(cmd) # @found
+    os.system(cmd) # @found
+=== RED E06 in loop, handler breaks, sink below
+import os
+def run(a):
+    cmd = a # @seed
+    while cond():
+        try:
+            risk()
+        except ValueError:
+            break
+        os.system(cmd) # @found
+    os.system(cmd) # @found
+=== KEEP E07 last in loop, handler continues
+import os
+def run(a):
+    cmd = a # @seed
+    while cond():
+        try:
+            risk()
+        except ValueError:
+            continue
+    os.system(cmd) # @found
+=== KEEP E08 retry: break in body, handler completes
+import os
+def run(a):
+    cmd = a # @seed
+    while True:
+        try:
+            risk()
+            break
+        except ValueError:
+            log()
+    os.system(cmd) # @found
+=== KEEP E09 retry: break in body, handler continues
+import os
+def run(a):
+    cmd = a # @seed
+    while True:
+        try:
+            risk()
+            break
+        except ValueError:
+            continue
+    os.system(cmd) # @found
+=== KEEP E10 retry: return in body, forever (after is dead)
+import os
+def run(a):
+    cmd = a # @seed
+    while True:
+        try:
+            risk()
+            return 1
+        except ValueError:
+            log()
+    os.system(cmd) # @found-dead
+=== RED E11 last in with
+import os
+def run(a):
+    cmd = a # @seed
+    with ctx():
+        try:
+            risk()
+        except ValueError:
+            return 1
+    os.system(cmd) # @found
+=== RED E12 with in body
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        with ctx():
+            risk()
+    except ValueError:
+        return 1
+    os.system(cmd) # @found
+=== RED E13 last in switch case
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 1:
+            try:
+                risk()
+            except ValueError:
+                return 1
+        case 2:
+            log()
+        case _:
+            log()
+    os.system(cmd) # @found
+=== KEEP F01 body returns (after is dead)
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        risk()
+        return 1
+    except ValueError:
+        return 1
+    os.system(cmd) # @silent
+=== KEEP F02 body throws, handler leaves (after is dead)
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        risk()
+        raise ValueError()
+    except ValueError:
+        return 1
+    os.system(cmd) # @silent
+=== KEEP F03 body returns, handler completes
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        risk()
+        return 1
+    except ValueError:
+        log()
+    os.system(cmd) # @found
+=== KEEP F04 body continues (below is dead)
+import os
+def run(a):
+    cmd = a # @seed
+    while cond():
+        try:
+            risk()
+            continue
+        except ValueError:
+            return 1
+        os.system(cmd) # @silent
+    os.system(cmd) # @found
+=== KEEP F05 body breaks (below is dead)
+import os
+def run(a):
+    cmd = a # @seed
+    while cond():
+        try:
+            risk()
+            break
+        except ValueError:
+            return 1
+        os.system(cmd) # @silent
+    os.system(cmd) # @found
+=== KEEP F06 body: if, both arms leave (dead)
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        risk()
+        if cond():
+            return 1
+        else:
+            raise ValueError()
+    except ValueError:
+        return 1
+    os.system(cmd) # @silent
+=== RED F07 body: if, one arm leaves
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        risk()
+        if cond():
+            return 1
+    except ValueError:
+        return 1
+    os.system(cmd) # @found
+=== KEEP F08 body: endless loop (dead)
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        while True:
+            risk()
+    except ValueError:
+        return 1
+    os.system(cmd) # @silent
+=== RED F09 body: loop with break
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        while True:
+            risk()
+            break
+    except ValueError:
+        return 1
+    os.system(cmd) # @found
+=== RED F10 body: loop
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        while cond():
+            risk()
+    except ValueError:
+        return 1
+    os.system(cmd) # @found
+=== KEEP F11 body: nested try, all leave (dead)
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        try:
+            risk()
+            return 1
+        except ValueError:
+            return 1
+    except ValueError:
+        return 1
+    os.system(cmd) # @silent
+=== KEEP F12 body: switch, all arms leave (dead)
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        risk()
+        match pick():
+            case 1:
+                return 1
+            case 2:
+                raise ValueError()
+            case _:
+                return 1
+    except ValueError:
+        return 1
+    os.system(cmd) # @silent
+=== KEEP F13 body: switch, one arm completes
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        risk()
+        match pick():
+            case 1:
+                return 1
+            case 2:
+                log()
+            case _:
+                return 1
+    except ValueError:
+        return 1
+    os.system(cmd) # @missed
+=== RED G01 seed in body
+import os
+def run(a):
+    try:
+        cmd = a # @seed
+        risk()
+    except ValueError:
+        return 1
+    os.system(cmd) # @found
+=== RED G02 seed in body, sinks in handlers
+import os
+def run(a):
+    try:
+        cmd = a # @seed
+        risk()
+    except ValueError:
+        os.system(cmd) # @found
+        return 1
+    except KeyError:
+        os.system(cmd) # @found
+        raise ValueError()
+    os.system(cmd) # @found
+=== RED G03 seed in handler that leaves
+import os
+def run(a):
+    try:
+        risk()
+    except ValueError:
+        cmd = a # @seed
+        return 1
+    finally:
+        os.system(cmd) # @found
+    os.system(cmd) # @silent
+=== RED G04 seed in handler that completes
+import os
+def run(a):
+    try:
+        risk()
+    except ValueError:
+        cmd = a # @seed
+    except KeyError:
+        return 1
+    finally:
+        os.system(cmd) # @found
+    os.system(cmd) # @found
+=== RED G05 seed in 1st handler, 2nd leaves
+import os
+def run(a):
+    try:
+        risk()
+    except ValueError:
+        cmd = a # @seed
+    except KeyError:
+        return 1
+    os.system(cmd) # @found
+=== KEEP G06 seed in else
+import os
+def run(a):
+    try:
+        risk()
+    except ValueError:
+        return 1
+    else:
+        cmd = a # @seed
+    finally:
+        os.system(cmd) # @found
+    os.system(cmd) # @found
+=== KEEP G07 seed in finally
+import os
+def run(a):
+    try:
+        risk()
+    except ValueError:
+        return 1
+    finally:
+        cmd = a # @seed
+    os.system(cmd) # @found
+=== KEEP G08 seed in an arm that returns
+import os
+def run(a):
+    try:
+        if cond():
+            cmd = a # @seed
+            return 1
+        risk()
+    except ValueError:
+        return 1
+    os.system(cmd) # @silent
+=== RED G09 seed before return in body
+import os
+def run(a):
+    try:
+        risk()
+        cmd = a # @seed
+        return 1
+    except ValueError:
+        return 1
+    finally:
+        os.system(cmd) # @found
+    os.system(cmd) # @silent
+=== RED G10 seed in try in loop, sink on top
+import os
+def run(a):
+    while cond():
+        os.system(cmd) # @found
+        try:
+            cmd = a # @seed
+            risk()
+        except ValueError:
+            continue
+    os.system(cmd) # @found
+=== RED G11 seed at end of body
+import os
+def run(a):
+    try:
+        risk()
+        cmd = a # @seed
+    except ValueError:
+        return 1
+    os.system(cmd) # @found
+=== KEEP G12 seed in 1st handler, sink in 2nd handler
+import os
+def run(a):
+    try:
+        risk()
+    except ValueError:
+        cmd = a # @seed
+    except KeyError:
+        os.system(cmd) # @found-dead
+    os.system(cmd) # @found
+=== KEEP G13 seed in handler, sink in else
+import os
+def run(a):
+    try:
+        risk()
+    except ValueError:
+        cmd = a # @seed
+    else:
+        os.system(cmd) # @found-dead
+    os.system(cmd) # @found
+=== KEEP G14 seed in body, handler 1 completes
+import os
+def run(a):
+    try:
+        cmd = a # @seed
+        risk()
+    except ValueError:
+        os.system(cmd) # @found
+    except KeyError:
+        os.system(cmd) # @found
+    os.system(cmd) # @found
+=== RED G15 seed in body with branch before leave
+import os
+def run(a):
+    try:
+        if cond():
+            cmd = a # @seed
+            raise ValueError()
+        risk()
+    except ValueError:
+        os.system(cmd) # @found
+    os.system(cmd) # @found
+=== RED G16 seed in body, throw to the handler
+import os
+def run(a):
+    try:
+        cmd = a # @seed
+        raise ValueError()
+    except ValueError:
+        os.system(cmd) # @found
+    os.system(cmd) # @found
+=== RED G17 seed in body, handler 2 completes
+import os
+def run(a):
+    try:
+        cmd = a # @seed
+        risk()
+    except ValueError:
+        return 1
+    except KeyError:
+        os.system(cmd) # @found
+    os.system(cmd) # @found
+=== RED G18 seed in handler, inner leave to outer handler
+import os
+def run(a):
+    try:
+        try:
+            risk()
+        except ValueError:
+            cmd = a # @seed
+            raise ValueError()
+    except ValueError:
+        os.system(cmd) # @found
+        return 1
+    os.system(cmd) # @silent
+=== RED G19 seed in body, inner try only finally, outer handler
+import os
+def run(a):
+    try:
+        try:
+            cmd = a # @seed
+            risk()
+        finally:
+            log()
+    except ValueError:
+        os.system(cmd) # @found
+        return 1
+    os.system(cmd) # @found
+=== RED H01 except*
+import os
+def run(a):
+  cmd = a # @seed
+  try:
+    x = risk()
+  except* ValueError:
+    raise
+  os.system(cmd) # @found
+=== RED H02 one-line bodies
+import os
+def run(a):
+  cmd = a # @seed
+  try: x = risk()
+  except ValueError: return 1
+  os.system(cmd) # @found
+=== KEEP H03 one-line body returns (dead)
+import os
+def run(a):
+  cmd = a # @seed
+  try: return risk()
+  except ValueError: return 1
+  os.system(cmd) # @silent
+=== RED H04 comment last in body and handler
+import os
+def run(a):
+  cmd = a # @seed
+  try:
+    x = risk()
+    # done
+  except ValueError:
+    return 1
+    # never
+
+  # after
+  os.system(cmd) # @found
+=== RED H05 multi-line last statement
+import os
+def run(a):
+  cmd = a # @seed
+  try:
+    x = risk(
+      1,
+    )
+  except ValueError as e:
+    raise Other(
+      e
+    ) from e
+  os.system(cmd) # @found
+=== RED H06 sink on a continuation line
+import os
+def run(a):
+  cmd = a # @seed
+  try:
+    x = risk()
+  except ValueError:
+    return 1
+  y = f(
+    os.system(cmd), # @found
+  )
+=== RED H07 def last in body
+import os
+def run(a):
+  cmd = a # @seed
+  try:
+    def g():
+      return 1
+  except ValueError:
+    return 1
+  os.system(cmd) # @found
+=== KEEP H08 handler leaves with sys.exit
+import os
+def run(a):
+  cmd = a # @seed
+  try:
+    x = risk()
+  except ValueError:
+    sys.exit(1)
+  os.system(cmd) # @found
+=== RED H09 async, await in body
+import os
+async def run(a):
+  cmd = a # @seed
+  try:
+    x = await risk()
+  except ValueError:
+    return 1
+  os.system(cmd) # @found
+=== KEEP H10 for else, try last in for
+import os
+def run(a):
+  cmd = a # @seed
+  for i in a:
+    try:
+      x = risk()
+    except ValueError:
+      return 1
+  else:
+    y = 1
+  os.system(cmd) # @found
+=== KEEP H11 try last in for-else else
+import os
+def run(a):
+  cmd = a # @seed
+  for i in a:
+    y = 1
+  else:
+    try:
+      x = risk()
+    except ValueError:
+      return 1
+  os.system(cmd) # @found
+=== KEEP H12 module level
+import os
+cmd = input() # @seed
+try:
+  x = risk()
+except ValueError:
+  raise
+os.system(cmd) # @missed
+=== KEEP H13 module level without try
+import os
+cmd = input() # @seed
+x = risk()
+os.system(cmd) # @missed
+=== RED H14 try in elif
+import os
+def run(a):
+  cmd = a # @seed
+  if a:
+    return 1
+  elif risk():
+    try:
+      x = risk()
+    except ValueError:
+      return 1
+  else:
+    return 2
+  os.system(cmd) # @found
+=== KEEP H15 with suppress, body raises
+import os
+def run(a):
+  cmd = a # @seed
+  with suppress(ValueError):
+    raise ValueError()
+  os.system(cmd) # @missed
+=== KEEP H16 assert False last in body (dead)
+import os
+def run(a):
+  cmd = a # @seed
+  try:
+    assert False
+  except ValueError:
+    return 1
+  os.system(cmd) # @silent
+=== KEEP H17 while True: return only (dead)
+import os
+def run(a):
+  cmd = a # @seed
+  while True:
+    return 1
+  os.system(cmd) # @found-dead
+=== KEEP H18 match last in body, one completes
+import os
+def run(a):
+  cmd = a # @seed
+  try:
+    match a:
+      case 1:
+        return 1
+      case _:
+        x = 1
+  except ValueError:
+    return 1
+  os.system(cmd) # @missed
+=== KEEP H19 match, no wildcard, all leave
+import os
+def run(a):
+  cmd = a # @seed
+  match a:
+    case 1:
+      return 1
+    case 2:
+      return 2
+  os.system(cmd) # @missed
+=== RED H20 finally with nested return in handler, seed handler
+import os
+def run(a):
+  try:
+    x = risk()
+  except ValueError:
+    cmd = a # @seed
+    raise
+  finally:
+    os.system(cmd) # @found
+=== RED H21 nested function after try
+import os
+def run(a):
+  cmd = a # @seed
+  try:
+    x = risk()
+  except ValueError:
+    return 1
+  def g():
+    return 1
+  os.system(cmd) # @found
+=== KEEP N01 switch, all arms leave but one
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 1:
+            return 1
+        case 2:
+            log()
+        case _:
+            raise ValueError()
+    os.system(cmd) # @missed
+=== KEEP N12 switch, every arm breaks
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 1:
+            log()
+        case 2:
+            log()
+        case _:
+            log()
+    os.system(cmd) # @found
+=== KEEP N13 switch, last arm falls out
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 1:
+            log()
+        case 2:
+            log()
+        case _:
+            log()
+    os.system(cmd) # @found
+=== KEEP N20 loop: seed then break
+import os
+def run(a):
+    while cond():
+        cmd = a # @seed
+        break
+    os.system(cmd) # @missed
+=== KEEP N24 try in loop: seed, break; handler leaves
+import os
+def run(a):
+    while cond():
+        try:
+            risk()
+            cmd = a # @seed
+            break
+        except ValueError:
+            return 1
+    os.system(cmd) # @missed
+=== KEEP U00 no guard, no try
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a):
+  target = a # @seed
+  parsed = urlparse(target)
+  requests.get(target) # @found
+=== KEEP U01 guard, no try
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a):
+  target = a # @seed
+  parsed = urlparse(target)
+  if parsed.hostname not in ALLOWED:
+    return 1
+  requests.get(target) # @silent
+=== KEEP U02 guard before the try, handler leaves
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a):
+  target = a # @seed
+  parsed = urlparse(target)
+  if parsed.hostname not in ALLOWED:
+    return 1
+  try:
+    x = risk()
+  except ValueError:
+    return 1
+  requests.get(target) # @silent
+=== KEEP U03 guard before the try, handler completes
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a):
+  target = a # @seed
+  parsed = urlparse(target)
+  if parsed.hostname not in ALLOWED:
+    return 1
+  try:
+    x = risk()
+  except ValueError:
+    log()
+  requests.get(target) # @silent
+=== KEEP U04 guard first in body, handler leaves
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a):
+  target = a # @seed
+  parsed = urlparse(target)
+  try:
+    if parsed.hostname not in ALLOWED:
+      return 1
+    x = risk()
+  except ValueError:
+    return 1
+  requests.get(target) # @silent
+=== KEEP U05 guard last in body, handler leaves
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a):
+  target = a # @seed
+  parsed = urlparse(target)
+  try:
+    x = risk()
+    if parsed.hostname not in ALLOWED:
+      return 1
+  except ValueError:
+    return 1
+  requests.get(target) # @silent
+=== KEEP U06 guard first in body, handler completes
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a):
+  target = a # @seed
+  parsed = urlparse(target)
+  try:
+    if parsed.hostname not in ALLOWED:
+      return 1
+    x = risk()
+  except ValueError:
+    log()
+  requests.get(target) # @missed
+=== KEEP U07 guard last in body, handler completes
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a):
+  target = a # @seed
+  parsed = urlparse(target)
+  try:
+    x = risk()
+    if parsed.hostname not in ALLOWED:
+      return 1
+  except ValueError:
+    log()
+  requests.get(target) # @missed
+=== KEEP U08 guard in body, one of two handlers completes
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a):
+  target = a # @seed
+  parsed = urlparse(target)
+  try:
+    if parsed.hostname not in ALLOWED:
+      return 1
+    x = risk()
+  except ValueError:
+    return 1
+  except KeyError:
+    log()
+  requests.get(target) # @found
+=== KEEP U09 guard in body, sink in body
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a):
+  target = a # @seed
+  parsed = urlparse(target)
+  try:
+    if parsed.hostname not in ALLOWED:
+      return 1
+    x = risk()
+    requests.get(target) # @silent
+  except ValueError:
+    return 1
+=== KEEP U10 guard in body, sink in finally
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a):
+  target = a # @seed
+  parsed = urlparse(target)
+  try:
+    if parsed.hostname not in ALLOWED:
+      return 1
+    x = risk()
+  except ValueError:
+    return 1
+  finally:
+    requests.get(target) # @found
+=== KEEP U11 guard in finally, handler leaves
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a):
+  target = a # @seed
+  parsed = urlparse(target)
+  try:
+    x = risk()
+  except ValueError:
+    return 1
+  finally:
+    if parsed.hostname not in ALLOWED:
+      return 1
+    log()
+  requests.get(target) # @silent
+=== KEEP U12 guard in finally, handler completes
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a):
+  target = a # @seed
+  parsed = urlparse(target)
+  try:
+    x = risk()
+  except ValueError:
+    log()
+  finally:
+    if parsed.hostname not in ALLOWED:
+      return 1
+    log()
+  requests.get(target) # @silent
+=== KEEP U13 guard in handler that completes
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a):
+  target = a # @seed
+  parsed = urlparse(target)
+  try:
+    x = risk()
+  except ValueError:
+    if parsed.hostname not in ALLOWED:
+      return 1
+    log()
+  requests.get(target) # @missed
+=== RED U14 guard in one arm before the try
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a):
+  target = a # @seed
+  parsed = urlparse(target)
+  if a:
+    if parsed.hostname not in ALLOWED:
+      return 1
+  try:
+    x = risk()
+  except ValueError:
+    return 1
+  requests.get(target) # @found
+=== KEEP U15 guard in else, handler leaves
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a):
+  target = a # @seed
+  parsed = urlparse(target)
+  try:
+    x = risk()
+  except ValueError:
+    return 1
+  else:
+    if parsed.hostname not in ALLOWED:
+      return 1
+    log()
+  requests.get(target) # @silent
+=== KEEP U16 guard in else, handler completes
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a):
+  target = a # @seed
+  parsed = urlparse(target)
+  try:
+    x = risk()
+  except ValueError:
+    log()
+  else:
+    if parsed.hostname not in ALLOWED:
+      return 1
+    log()
+  requests.get(target) # @missed
+=== KEEP U17 guard after the try
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a):
+  target = a # @seed
+  parsed = urlparse(target)
+  try:
+    x = risk()
+  except ValueError:
+    return 1
+  if parsed.hostname not in ALLOWED:
+    return 1
+  requests.get(target) # @silent
+=== KEEP U18 guard in body, sink in handler
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a):
+  target = a # @seed
+  parsed = urlparse(target)
+  try:
+    if parsed.hostname not in ALLOWED:
+      return 1
+    x = risk()
+  except ValueError:
+    requests.get(target) # @missed
+    return 1
+=== KEEP U19 AllowBranch around the try
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a):
+  target = a # @seed
+  parsed = urlparse(target)
+  if parsed.hostname in ALLOWED:
+    try:
+      x = risk()
+    except ValueError:
+      return 1
+    requests.get(target) # @silent
+=== KEEP V01 with header after a check in one arm
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, b):
+    url = a # @seed
+    parsed = urlparse(url)
+    if b:
+        if parsed.hostname not in ALLOWED:
+            return 1
+        log()
+    with requests.get(url) as r: # @found
+        return r
+def other():
+    try:
+        risk()
+    except ValueError:
+        return 1
+    return 2
+=== KEEP V02 async with header
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+async def run(a, b):
+    url = a # @seed
+    parsed = urlparse(url)
+    if b:
+        if parsed.hostname not in ALLOWED:
+            return 1
+        log()
+    async with requests.get(url) as r: # @found
+        return r
+def other():
+    try:
+        risk()
+    except ValueError:
+        return 1
+    return 2
+=== KEEP V03 with header of two items
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, b):
+    url = a # @seed
+    parsed = urlparse(url)
+    if b:
+        if parsed.hostname not in ALLOWED:
+            return 1
+        log()
+    with ctx() as c, requests.get(url) as r: # @found
+        return r
+def other():
+    try:
+        risk()
+    except ValueError:
+        return 1
+    return 2
+=== KEEP V04 with header over several rows
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, b):
+    url = a # @seed
+    parsed = urlparse(url)
+    if b:
+        if parsed.hostname not in ALLOWED:
+            return 1
+        log()
+    with (
+        ctx() as c,
+        requests.get(url) as r, # @found
+    ):
+        return r
+def other():
+    try:
+        risk()
+    except ValueError:
+        return 1
+    return 2
+=== KEEP V05 with header in a loop
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, b):
+    url = a # @seed
+    parsed = urlparse(url)
+    for i in b:
+        if i:
+            if parsed.hostname not in ALLOWED:
+                return 1
+            log()
+        with requests.get(url) as r: # @found
+            log()
+def other():
+    try:
+        risk()
+    except ValueError:
+        return 1
+    return 2
+=== KEEP V06 check in the else arm, with header
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, b):
+    url = a # @seed
+    parsed = urlparse(url)
+    if b:
+        log()
+    else:
+        if parsed.hostname not in ALLOWED:
+            return 1
+        log()
+    with requests.get(url) as r: # @found
+        return r
+def other():
+    try:
+        risk()
+    except ValueError:
+        return 1
+    return 2
+=== KEEP V07 check on every path, with header (main reports it too)
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, b):
+    url = a # @seed
+    parsed = urlparse(url)
+    if parsed.hostname not in ALLOWED:
+        return 1
+    with requests.get(url) as r: # @found-dead
+        return r
+def other():
+    try:
+        risk()
+    except ValueError:
+        return 1
+    return 2
+=== KEEP V08 sink on the row of its if
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, b):
+    url = a # @seed
+    parsed = urlparse(url)
+    if b:
+        if parsed.hostname not in ALLOWED:
+            return 1
+        log()
+    if b: requests.get(url) # @missed
+def other():
+    try:
+        risk()
+    except ValueError:
+        return 1
+    return 2
+=== KEEP V09 sink on the row of its else
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, b):
+    url = a # @seed
+    parsed = urlparse(url)
+    if parsed.hostname in ALLOWED:
+        try:
+            risk()
+        except ValueError:
+            return 1
+        log()
+    else: requests.get(url) # @found
+=== KEEP V10 sink on a later row of its statement
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, b):
+    url = a # @seed
+    parsed = urlparse(url)
+    if b:
+        if parsed.hostname not in ALLOWED:
+            return 1
+        log()
+    log(
+        requests.get(url)) # @found
+def other():
+    try:
+        risk()
+    except ValueError:
+        return 1
+    return 2
+=== KEEP V11 with header after a try, check in one arm
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, b):
+    url = a # @seed
+    parsed = urlparse(url)
+    if b:
+        if parsed.hostname not in ALLOWED:
+            return 1
+    try:
+        risk()
+    except ValueError:
+        return 1
+    with requests.get(url) as r: # @found
+        return r
+=== KEEP V12 with header after a try, checked (no statement of its own)
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, b):
+    url = a # @seed
+    parsed = urlparse(url)
+    if parsed.hostname not in ALLOWED:
+        return 1
+    try:
+        risk()
+    except ValueError:
+        return 1
+    with requests.get(url) as r: # @found-dead
+        return r
+=== RED V13 later row after a try, checked
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, b):
+    url = a # @seed
+    parsed = urlparse(url)
+    if parsed.hostname not in ALLOWED:
+        return 1
+    try:
+        risk()
+    except ValueError:
+        return 1
+    log(
+        requests.get(url)) # @found-dead
+=== KEEP V14 plain row after a try, checked
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, b):
+    url = a # @seed
+    parsed = urlparse(url)
+    if parsed.hostname not in ALLOWED:
+        return 1
+    try:
+        risk()
+    except ValueError:
+        return 1
+    x = requests.get(url) # @silent
+=== KEEP D10 a return is under way, no raise
+import os
+def run(a):
+    try:
+        try:
+            return 1
+        finally:
+            cmd = a # @seed
+        return 1
+    except ValueError:
+        os.system(cmd) # @silent
+=== KEEP D11 the handler takes every raise and leaves
+import os
+def run(a):
+    try:
+        try:
+            risk()
+        except BaseException:
+            return 1
+        finally:
+            cmd = a # @seed
+        return 1
+    except ValueError:
+        os.system(cmd) # @silent
+=== KEEP D12 an inner finally replaces the raise by a return
+import os
+def run(a):
+    try:
+        try:
+            try:
+                risk()
+            finally:
+                return 1
+        finally:
+            cmd = a # @seed
+        return 1
+    except ValueError:
+        os.system(cmd) # @silent
+=== KEEP D13 the named raise is handled
+import os
+def run(a):
+    try:
+        try:
+            raise ValueError()
+        except ValueError:
+            return 1
+        finally:
+            cmd = a # @seed
+        return 1
+    except ValueError:
+        os.system(cmd) # @silent
+=== KEEP D14 another raise is not handled
+import os
+def run(a):
+    try:
+        try:
+            raise ValueError()
+        except KeyError:
+            return 1
+        finally:
+            cmd = a # @seed
+        return 1
+    except ValueError:
+        os.system(cmd) # @missed
+=== KEEP D15 the handler raises again
+import os
+def run(a):
+    try:
+        try:
+            raise KeyError()
+        except KeyError:
+            raise ValueError()
+        finally:
+            cmd = a # @seed
+        return 1
+    except ValueError:
+        os.system(cmd) # @missed
+=== KEEP D16 the raise of an inner try goes on
+import os
+def run(a):
+    try:
+        try:
+            try:
+                raise ValueError()
+            except KeyError:
+                return 1
+        finally:
+            cmd = a # @seed
+        return 1
+    except ValueError:
+        os.system(cmd) # @missed
+=== KEEP D17 the statement completes, no raise
+import os
+def run(a):
+    try:
+        try:
+            pass
+        finally:
+            cmd = a # @seed
+        return 1
+    except ValueError:
+        os.system(cmd) # @silent
+=== KEEP X01 the body ends in sys.exit
+import os
+import sys
+def run(a):
+    try:
+        cmd = a # @seed
+        sys.exit(0)
+    except ValueError:
+        return 1
+    os.system(cmd) # @silent
+=== KEEP X02 the body ends in os._exit
+import os
+def run(a):
+    try:
+        cmd = a # @seed
+        os._exit(1)
+    except ValueError:
+        return 1
+    os.system(cmd) # @silent
+=== RED X03 sys is a parameter
+import os
+def run(a, sys):
+    try:
+        cmd = a # @seed
+        sys.exit(0)
+    except ValueError:
+        return 1
+    os.system(cmd) # @found
+=== KEEP X04 a bare except takes sys.exit
+import os
+import sys
+def run(a):
+    try:
+        cmd = a # @seed
+        sys.exit(0)
+    except:
+        log()
+    os.system(cmd) # @found
+=== RED X05 from sys import exit
+import os
+from sys import exit
+def run(a):
+    try:
+        cmd = a # @seed
+        exit(0)
+    except ValueError:
+        return 1
+    os.system(cmd) # @found-dead
+=== RED X06 sys.exit passes finally
+import os
+import sys
+def run(a):
+    try:
+        cmd = a # @seed
+        sys.exit(0)
+    except ValueError:
+        return 1
+    finally:
+        os.system(cmd) # @found
+    os.system(cmd) # @silent
+=== KEEP X07 sys.exit in the handler
+import os
+import sys
+def run(a):
+    cmd = a # @seed
+    try:
+        risk()
+    except ValueError:
+        sys.exit(1)
+    os.system(cmd) # @found
+=== KEEP M01 the value goes from the first method of a class to a later one
+import requests
+from contextlib import suppress
+from flask import request
+from urllib.parse import urlparse
+ALLOWED = {'a.example'}
+class V:
+    def a(self, cfg):
+        url = request.args.get('u') # @seed
+        return self.b(cfg, url)
+
+    def b(self, cfg, url):
+        parts = urlparse(url)
+        with suppress(KeyError):
+            cfg.prepare()
+            if parts.hostname not in ALLOWED:
+                return None
+        try:
+            work()
+        except ValueError:
+            return None
+        return requests.get(url) # @found
+=== KEEP M02 a check in a decorated handler, two statements on the row of the sink
+import requests
+from fastapi import FastAPI, Query
+from urllib.parse import urlparse
+app = FastAPI()
+ALLOWED = {'a.example'}
+
+@app.get('/f') # @seed
+def f(url: str = Query(...)):
+    parts = urlparse(url)
+    if parts.hostname not in ALLOWED:
+        return None
+    log(url); return requests.get(url) # @silent
+
+def other():
+    try:
+        work()
+    except ValueError:
+        return None
+    return 1
+=== RED X18 sys.exit is caught
+import os
+import sys
+
+def f(a):
+    try:
+        v = a # @seed
+        sys.exit(0)
+        return
+    except SystemExit:
+        os.system(v) # @found
+=== KEEP D18 a return of a constant is under way, no raise
+import os
+
+def f(a):
+    try:
+        try:
+            status = 0
+            return
+        finally:
+            v = a # @seed
+        return
+    except ValueError:
+        os.system(v) # @silent
+=== RED X19 sys.exit is assigned
+import os
+import sys
+sys.exit = log
+def run(a):
+    try:
+        cmd = a # @seed
+        sys.exit(0)
+    except ValueError:
+        return 1
+    os.system(cmd) # @found
+=== RED X20 sys.exit is patched by name
+import os
+import sys
+@mock.patch("sys.exit")
+def run(a):
+    try:
+        cmd = a # @seed
+        sys.exit(0)
+    except ValueError:
+        return 1
+    os.system(cmd) # @found
+=== RED X21 sys.exit is patched as an attribute
+import os
+import sys
+def setup(monkeypatch):
+    monkeypatch.setattr(sys, "exit", log)
+def run(a):
+    try:
+        cmd = a # @seed
+        sys.exit(0)
+    except ValueError:
+        return 1
+    os.system(cmd) # @found
+=== KEEP X22 os._exit, other members of os are used
+import os
+import os.path
+def name(p):
+    return os.path.basename(p) or os.name
+def run(a):
+    try:
+        cmd = a # @seed
+        os._exit(0)
+    except ValueError:
+        return 1
+    os.system(cmd) # @silent
+=== RED D19 the inner try takes the raise, the outer handler has the sink
+import os
+def run(a):
+    try:
+        cmd = a # @seed
+        try:
+            risk()
+        except Exception:
+            return 1
+        return 2
+    except ValueError:
+        os.system(cmd) # @found-dead
+=== RED X23 a handler that does not take SystemExit
+import os
+import sys
+def run(a):
+    try:
+        cmd = a # @seed
+        sys.exit(0)
+    except OSError:
+        return 1
+    except Exception:
+        os.system(cmd) # @found-dead
