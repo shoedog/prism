@@ -279,6 +279,9 @@ pub fn parse_quality_for_selected_evidence(
 pub struct EvidencePath {
     pub hops: Vec<EvidenceHop>,
     pub crossed_unlabeled: bool,
+    /// Only a cross-line hop of a wrapped assignment reaches the target; without those hops the
+    /// walk has no path to it. Says how the target was reached, never how good the evidence is.
+    pub added: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -312,6 +315,7 @@ impl EvidencePath {
         Self {
             hops,
             crossed_unlabeled: false,
+            added: false,
         }
     }
 
@@ -323,25 +327,20 @@ impl EvidencePath {
         Self {
             hops: Vec::new(),
             crossed_unlabeled,
+            added: false,
         }
     }
 
-    /// Recover the selected root-to-sink witness from a trace's parent tree.
+    /// Recover the selected root-to-sink witness from a trace.
     pub fn from_trace(trace: &Trace, root: NodeIndex, sink: NodeIndex) -> Self {
-        let mut evidence = Self::default();
+        let mut evidence = Self {
+            added: trace.added.contains(root, sink),
+            ..Self::default()
+        };
         let mut current = sink;
-        let mut seen = std::collections::BTreeSet::new();
-        while current != root {
-            if !seen.insert(current) {
-                evidence.crossed_unlabeled = true;
-                break;
-            }
-            let Some(&(parent, relation)) = trace.parents_by_root.get(&(root, current)) else {
-                evidence.crossed_unlabeled = true;
-                break;
-            };
+        for (parent, node, relation) in trace.witness_hops(root, sink) {
             match relation {
-                Relation::DataFlow => match trace.data_flow_hops.get(&(parent, current)) {
+                Relation::DataFlow => match trace.data_flow_hops.get(&(parent, node)) {
                     Some(hop) => evidence.hops.push(hop.clone()),
                     None => evidence.crossed_unlabeled = true,
                 },
@@ -353,6 +352,8 @@ impl EvidencePath {
             }
             current = parent;
         }
+        // No way back to the root: a missing or repeated parent.
+        evidence.crossed_unlabeled |= current != root;
         evidence.hops.reverse();
         evidence
     }

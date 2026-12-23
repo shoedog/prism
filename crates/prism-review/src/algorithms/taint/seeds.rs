@@ -16,6 +16,7 @@ use crate::algorithms::taint::python::sources::{
     detect_python_framework_sources, python_is_inner_decorated_function,
 };
 use crate::algorithms::taint::source_scope::admission::RunScope;
+use crate::algorithms::taint::stages::AddedHops;
 use crate::algorithms::taint::{TaintSeed, TargetSeedSynthesisContext};
 use prism::access_path::AccessPath;
 use prism::ast::tree_helpers::is_js_ts_language;
@@ -47,6 +48,7 @@ pub(super) fn synthesize_target_seed_paths(
     seeds: &[TaintSeed],
     ctx: &CpgContext,
     paths: &mut Vec<FlowPath>,
+    added: &mut AddedHops,
     scope: RunScope<'_>,
 ) {
     for seed in seeds {
@@ -97,23 +99,21 @@ pub(super) fn synthesize_target_seed_paths(
             end_byte: bytes.end,
             kind: VarAccessKind::Def,
         };
-        let mut edges = Vec::new();
         // A crossing ceiling refuses the context-entering edges of this plain DFG walk exactly as
         // it does for the ordinary route; the same-file synthesis below never consults it.
-        let reachable_dfg = match scope.crossing() {
-            Some(policy) => ctx.cpg.dfg_forward_reachable_with_policy(&from, policy),
-            None => ctx.cpg.dfg_forward_reachable(&from),
-        };
-        for target_loc in reachable_dfg {
+        let [reachable_dfg, across_lines] = ctx
+            .cpg
+            .dfg_forward_reachable_in_stages(&from, scope.crossing());
+        let admitted = |target_loc: &VarLocation| {
             if !js_ts_seed_scope_contains(seed, target_loc.line) {
-                continue;
+                return false;
             }
             if target_loc.file == seed.file
                 && target_loc.function == func_name
                 && target_loc.function_start_line == from.function_start_line
                 && target_loc.line <= seed.line
             {
-                continue;
+                return false;
             }
             if let Some(cfg_set) = &reachable {
                 if target_loc.file == seed.file
@@ -127,14 +127,17 @@ pub(super) fn synthesize_target_seed_paths(
                         cfg_set,
                     )
                 {
-                    continue;
+                    return false;
                 }
             }
-            edges.push(FlowEdge {
-                from: from.clone(),
-                to: target_loc,
-            });
-        }
+            true
+        };
+        let edge = |to| FlowEdge {
+            from: from.clone(),
+            to,
+        };
+        let admit = |targets: BTreeSet<VarLocation>| targets.into_iter().filter(admitted).map(edge);
+        let mut edges: Vec<_> = admit(reachable_dfg).collect();
         let synth_ctx = TargetSeedSynthesisContext {
             seed,
             parsed,
@@ -146,6 +149,12 @@ pub(super) fn synthesize_target_seed_paths(
         };
         synthesize_js_ts_assignment_alias_edges(&synth_ctx, &mut edges);
         synthesize_direct_target_reference_edges(&synth_ctx, &mut edges);
+        for edge in admit(across_lines) {
+            if !edges.contains(&edge) {
+                added.insert((edge.from.clone(), edge.to.clone()));
+                edges.push(edge);
+            }
+        }
         if !edges.is_empty() {
             paths.push(FlowPath {
                 edges,

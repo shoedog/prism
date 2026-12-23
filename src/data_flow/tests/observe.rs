@@ -28,6 +28,7 @@ fn obs(hops: Vec<EvidenceHop>, crossed_unlabeled: bool) -> Vec<u8> {
     evidence_obs(&[Some(EvidencePath {
         hops,
         crossed_unlabeled,
+        ..Default::default()
     })])
 }
 #[test]

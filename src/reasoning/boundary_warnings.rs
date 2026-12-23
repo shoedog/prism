@@ -8,6 +8,7 @@ pub(super) fn boundary_warnings(cpg: &CodePropertyGraph, trace: &Trace) -> Vec<W
     trace
         .boundary
         .iter()
+        .chain(&trace.added.boundary)
         .filter_map(|edge| {
             let target = cpg.to_var_location(edge.to)?;
             let kind = match edge.kind {

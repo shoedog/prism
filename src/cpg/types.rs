@@ -3,6 +3,7 @@
 
 use super::flow_confidence::FlowConfidence;
 use crate::access_path::AccessPath;
+use crate::ast::ValueFeedRole;
 use crate::resolution::ResolutionConfidence;
 
 // ---------------------------------------------------------------------------
@@ -224,6 +225,11 @@ pub enum CpgEdge {
 
     /// Field relationship: a variable is a field access on another variable.
     FieldOf,
+
+    /// A read in the value of a wrapped assignment feeds the assignment's target on another line,
+    /// certified from the syntax (`value_feed.rs`). Read by the second stage of the forward taint
+    /// walkers only; a raw edge count includes it.
+    ValueFeed(ValueFeedRole),
 }
 
 // ---------------------------------------------------------------------------
