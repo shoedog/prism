@@ -1,7 +1,7 @@
 //! `PRISM_PY_CFG_TRACE=1` (Refs #1085): the owner and pair certificates of Python functions and the
 //! solver inputs built from them, compared line by line with a second implementation's dump of the same
 //! fixtures (`tests/fixtures/py_cfg/expected.dump.jsonl`), and the labels the certificates give
-//! (`expected.labels.jsonl`). stdout is the same with the variable set.
+//! (`expected.labels.jsonl`). The rows of `s43_*.py` are in files of their own (`expected.*.s43.jsonl`). stdout is the same with the variable set.
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
@@ -10,6 +10,12 @@ use std::sync::OnceLock;
 
 fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/py_cfg")
+}
+
+/// `expected.<name>.jsonl` and `expected.<name>.s43.jsonl`, as one text.
+fn expected(name: &str) -> String {
+    let read = |end| std::fs::read_to_string(fixtures().join(format!("expected.{name}{end}")));
+    read(".jsonl").unwrap() + &read(".s43.jsonl").unwrap()
 }
 
 /// stdout and stderr of `nav dfg-stats --edges` on the fixtures.
@@ -102,8 +108,7 @@ fn as_prism_has_it(want: &mut Dump) {
 
 #[test]
 fn the_dump_equals_the_second_implementations() {
-    let expected = std::fs::read_to_string(fixtures().join("expected.dump.jsonl")).unwrap();
-    let mut want = read(&expected);
+    let mut want = read(&expected("dump"));
     as_prism_has_it(&mut want);
     let mut got = dump().clone();
     got.retain(|key, _| !key.starts_with("\"s4_pair.py\" \"pd01\" "));
@@ -232,10 +237,9 @@ fn the_kelvin_sign_is_refused_by_its_spelling() {
 /// the solver refuses (`refused`).
 #[test]
 fn a_certified_pair_takes_the_graphs_label() {
-    let text = std::fs::read_to_string(fixtures().join("expected.labels.jsonl")).unwrap();
-    let rows: Vec<Value> = text
+    let rows: Vec<Value> = expected("labels")
         .lines()
-        .skip(1)
+        .filter(|line| line.starts_with('['))
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
     let mut got = BTreeMap::<String, Vec<String>>::new();
@@ -310,6 +314,9 @@ fn a_certified_pair_takes_the_graphs_label() {
     assert_eq!(moved, want);
     let another_line = [
         "fj04 killed@233 to killed@231",
+        "ke01 killed@409 to killed@414",
+        "ke01 killed@411 to killed@414",
+        "ke01 killed@413 to killed@414",
         "ma02 killed@23 to killed@21",
         "na16 killed@165 to killed@162",
         "pg03 killed@280 to killed@278",
@@ -343,8 +350,8 @@ fn a_moved_row_has_the_stored_label() {
     assert!(!err.contains("\"moved\""), "{err}");
 }
 
-/// A `killed` label names the lowest line on which a statement that stores the name starts, of those on a route
-/// from the definition to the read.
+/// A `killed` label names the lowest line on which a statement that overwrites the value starts, of those that
+/// lead to the read. A store that runs only after the read is none.
 #[test]
 fn a_killed_label_names_the_line_of_the_store() {
     let (out, _) = run(None);
@@ -363,6 +370,20 @@ fn a_killed_label_names_the_line_of_the_store() {
     // A `for` target stores on the line of its header (20, 52), also in a later turn (`hb06`).
     let loops = BTreeSet::from([[19, 21, 20], [19, 25, 20], [29, 32, 31], [55, 53, 52]]);
     assert_eq!(killed("s43_hidden.py"), loops);
+    // The value is overwritten at 414 and 425, before a turn comes back to the read's own store (409, 422) or to
+    // the arms (411, 413). In `ke04` it reaches two stores, and the lower one (443) is on an arm that returns.
+    // `ke03` has no certificate: there only the read's own store (430) is left out.
+    let own = [409, 422, 430, 440];
+    let mut rows = killed("s43_rows.py");
+    rows.retain(|[_, read, _]| own.contains(read));
+    let after = [
+        [411, 409, 414],
+        [413, 409, 414],
+        [424, 422, 425],
+        [432, 430, 433],
+        [441, 440, 445],
+    ];
+    assert_eq!(rows, BTreeSet::from(after));
 }
 
 /// `dfg_label_loop_carried` counts what is `exact` and read above its definition, by the final label.
@@ -389,8 +410,8 @@ fn the_loop_counter_follows_the_graphs_label() {
         .unwrap();
     let stats: Value = serde_json::from_slice(&stats.stdout).unwrap();
     assert_eq!(stats["dfg_label_loop_carried"], json!(counted));
-    // 29 with the line graph's labels.
-    assert_eq!(counted, 38);
+    // 42 with the line graph's labels.
+    assert_eq!(counted, 48);
 }
 
 /// Labels that are wrong today, pinned with what CPython does; the slice that changes each is in the file.

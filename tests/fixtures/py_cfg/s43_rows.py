@@ -307,3 +307,152 @@ def kc07(c):
     while not c:
         c = x
     return c
+
+
+def kd01(c):
+    import math as x
+    while ():
+        c = x
+    return c
+
+
+def kd02(c):
+    import math as x
+    while (1,):
+        c = c - 1
+        if c < 0:
+            return c
+    return x
+
+
+def kd03(c):
+    import math as x
+    while -1:
+        c = c - 1
+        if c < 0:
+            return c
+    return x
+
+
+def kd04(c):
+    import math as x
+    while 1 - 1:
+        c = x
+    return c
+
+
+def kd05(c):
+    import math as x
+    while not True:
+        c = x
+    return c
+
+
+def kd06(c):
+    import math as x
+    while 0 and c:
+        c = x
+    return c
+
+
+def kd07(c):
+    import math as x
+    if c or True:
+        return c
+    return x
+
+
+def kd08(c):
+    import math as x
+    if c:
+        c = 1
+    elif (0 and c):
+        c = x
+    return c
+
+
+def kd09(c):
+    import math as x
+    c = c + 1
+    return x if 0 else c
+
+
+def kd10(c):
+    import math as x
+    assert 1 + 1, x
+    return c
+
+
+def kd11(c, d):
+    import math as x
+    while c and d:
+        c = c - 1
+        d = x
+    return d
+
+
+def kd12(c):
+    import math as x
+    while c == 1:
+        c = x
+    return c
+
+
+def kd13(c):
+    import math as x
+    c = c + 1
+    return x if c else c
+
+
+def ke01(c, d, x):
+    while c:
+        x = x + 1
+        if d == 1:
+            x = 1
+        elif d == 2:
+            x = 2
+        x = 3
+        c = c - 1
+    return x
+
+
+def ke02(items, v):
+    while items:
+        if items.pop():
+            v = [v]
+            return v
+        v = 1
+        v = 2
+
+
+def ke03(c, x):
+    while c:
+        x = x + 1
+        with open("/dev/null"):
+            x = 1
+        x = 2
+        c = c - 1
+    return x
+
+
+def ke04(c, x):
+    while c > 0:
+        x = x + 1
+        x = c
+        if c == 2:
+            x = 5
+            return x
+        x = 6
+        c = c - 1
+    return c
+
+
+def ke05(c, x):
+    try:
+        x = int(x)
+    except ValueError:
+        return None
+    x = c
+    if c:
+        x = x + 1
+    return x
