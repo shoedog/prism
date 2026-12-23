@@ -72,6 +72,32 @@ func handler(c *gin.Context) {
     );
 }
 
+/// A comment before the argument of the guard is no argument.
+#[test]
+fn test_path_clean_with_a_comment_in_the_guard_suppresses() {
+    let source = r#"package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+)
+
+func handler(c *gin.Context) {
+	name := c.Param("file")
+	cleaned := filepath.Clean(name)
+	if !strings.HasPrefix(/* inside the root */ cleaned, "/safe") {
+		return
+	}
+	_, _ = os.ReadFile(cleaned)
+}
+"#;
+    let result = run_taint_go(source, BTreeSet::from([1]));
+    assert!(!has_structured_sink(&result, 17));
+}
+
 #[test]
 fn test_path_clean_positive_guard_branch_suppresses() {
     let source = r#"package main

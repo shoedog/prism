@@ -120,15 +120,22 @@ fn records(trace: &Trace) -> BTreeSet<String> {
 
 /// Every added node hangs off the root by hops of the walk that keep the cap and, for a root that
 /// is no read of a wrapped value (such a root has the scope of its statement), the gate of the
-/// seed line; and every added refusal is of a node the root does not reach.
-fn assert_added_chains(session: &NavigationSession, trace: &Trace, view: bool) {
+/// seed line; and every added refusal is of a node the root does not reach. Returns the chains of
+/// a framed walk that leave a callee by a call they did not enter.
+fn assert_added_chains(session: &NavigationSession, trace: &Trace, framed: bool) -> Vec<String> {
+    use super::super::trace_frames_tests::{check_chain, check_returns_enter_their_site};
     let cpg = &session.index.cpg;
     let order = AstOrderView::new(cpg, &session.repo.files);
-    let order = view.then_some(&order as &dyn SameLineOrderView);
+    let order = Some(&order as &dyn SameLineOrderView);
+    let mut wrong = Vec::new();
     for &(root, node) in &trace.added.nodes {
         assert!(trace.frontier_by_root[&root].contains(&node));
         if !cpg.feeds_across_lines(root) {
-            super::super::trace_frames_tests::check_chain(cpg, trace, order, root, node).unwrap();
+            check_chain(cpg, trace, order, root, node).unwrap();
+        }
+        if framed {
+            let entered = check_returns_enter_their_site(cpg, trace, order, root, node);
+            wrong.extend(entered.err());
         }
     }
     for edge in &trace.added.boundary {
@@ -136,6 +143,7 @@ fn assert_added_chains(session: &NavigationSession, trace: &Trace, view: bool) {
         assert!(frontier.contains(&edge.from) && !frontier.contains(&edge.to));
         assert!(!trace.boundary.contains(edge));
     }
+    wrong
 }
 
 /// How many records moved, and how the first two begin.
@@ -166,7 +174,13 @@ fn assert_walk_records_kept(dir: &str) -> [usize; 4] {
             }
             // The deepest check runs on the walk with return flow, whose hops it knows.
             if matches!(mode, Mode::Framed | Mode::NodeKeyed) {
-                assert_added_chains(&pair.head, &head, true);
+                let framed = matches!(mode, Mode::Framed);
+                let chains = assert_added_chains(&pair.head, &head, framed);
+                wrong.extend(
+                    chains
+                        .iter()
+                        .map(|w| format!("{:?} {w}", pair.line_of(root))),
+                );
             }
         }
     }

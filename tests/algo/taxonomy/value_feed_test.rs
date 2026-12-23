@@ -389,6 +389,55 @@ fn test_value_feed_two_reads_in_one_sanitizer_argument_stay_sanitized() {
     );
 }
 
+/// A comment before the argument is no argument: the value is still the sanitizer's first one.
+#[test]
+fn test_value_feed_a_comment_before_the_argument_keeps_the_sanitizer() {
+    let verdict = |name| stage_verdict("sanitizer.py", Some(name), "sink");
+    assert_eq!(verdict("no_comment"), Reachability::Sanitized, "control");
+    assert_eq!(verdict("comment_first"), Reachability::Sanitized);
+}
+
+/// A helper the ordinary walk entered with the raw value and a wrapped assignment enters again:
+/// the verdict is the one-line twin's, and the witness goes through the wrapped value, in by the
+/// call it leaves by, not through the raw value of the other call.
+#[test]
+fn test_value_feed_a_helper_entered_twice_reads_as_its_one_line_twin() {
+    use Reachability::{Reached, Sanitized};
+    let mut wrong = Vec::new();
+    let text = stage_text("helper_twice.py");
+    for (name, want) in [
+        ("sanitized_one_line", Sanitized),
+        ("sanitized_wrapped", Sanitized),
+        ("plain_one_line", Reached),
+        ("plain_wrapped", Reached),
+        ("deeper_one_line", Reached),
+        ("deeper_wrapped", Reached),
+    ] {
+        let at = |mark| marked(&text, Some(name), mark)[0];
+        let seed = |line| SeedSpec::Loc {
+            file: "helper_twice.py".to_string(),
+            line,
+        };
+        let sinks = [seed(at("sink"))];
+        let found = taint_reaches(stage_session(), &[seed(at("seed"))], Some(&sinks)).unwrap();
+        let got = found.reasoning.unwrap().reachability.unwrap();
+        if got != want {
+            wrong.push(format!("{name}: want {want:?} got {got:?}"));
+        }
+        let lines: Vec<_> = found
+            .graph
+            .iter()
+            .flat_map(|graph| &graph.nodes)
+            .map(|node| node.location.start_line)
+            .collect();
+        let raw = lines.contains(&at("raw"));
+        if raw || (want == Reached && !lines.contains(&at("value"))) {
+            wrong.push(format!("{name}: witness lines {lines:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// Control: a route around the sanitizer is still a route.
 #[test]
 fn test_value_feed_control_a_route_around_the_sanitizer_is_reached() {
@@ -536,6 +585,8 @@ fn test_value_feed_every_finding_is_kept() {
         ("value_feed_stages", "join.py"),
         ("value_feed_stages", "second_call.py"),
         ("value_feed_stages", "sources.py"),
+        ("value_feed_stages", "helper_twice.py"),
+        ("value_feed_stages", "target_seed.py"),
     ] {
         with_and_without(dir, file, |base, head| {
             let text = &base.files[file].source;
@@ -597,5 +648,23 @@ fn test_value_feed_a_finding_keeps_the_source_it_names() {
                 assert_eq!(origins.count(), 2, "{name}");
             }
         }
+    });
+}
+
+/// The same beside a framework target seed, whose own flat walk reaches the sink by the wrapped
+/// call only: the walk's evidence decides, not the seed's.
+#[test]
+fn test_value_feed_a_finding_keeps_its_source_beside_a_target_seed() {
+    let file = "target_seed.py";
+    with_and_without("value_feed_stages", file, |base, head| {
+        let seeds = marked(&base.files[file].source, None, "seed");
+        let sinks = |ctx| {
+            let mut found = findings(ctx, file, &seeds, true);
+            found.retain(|f| f.contains("reaches sink"));
+            found
+        };
+        let named = format!("tainted value from line {} reaches sink", seeds[1]);
+        assert!(sinks(base)[0].contains(&named), "control");
+        assert_eq!(sinks(base), sinks(head));
     });
 }

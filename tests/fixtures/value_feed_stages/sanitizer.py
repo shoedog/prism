@@ -22,3 +22,18 @@ def second_route(src):  # seed
         src,
     )
     observe(safe)  # sink
+
+
+def comment_first(src):  # seed
+    safe = html.escape(
+        # the text of the page
+        src,
+    )
+    observe(safe)  # sink
+
+
+def no_comment(src):  # seed
+    safe = html.escape(
+        src,
+    )
+    observe(safe)  # sink

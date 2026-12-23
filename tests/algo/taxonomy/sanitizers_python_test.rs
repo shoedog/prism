@@ -216,6 +216,34 @@ def fetch():
     );
 }
 
+/// The same with the call wrapped, and a comment before its argument: a comment is no argument.
+#[test]
+fn test_python_ssrf_url_allowlist_with_a_comment_before_the_argument_suppresses() {
+    for comment in ["", "        # the address to fetch\n"] {
+        let source = format!(
+            r#"from flask import Flask, request
+from urllib.parse import urlparse
+import requests
+
+ALLOWED_HOSTS = {{"example.com"}}
+app = Flask(__name__)
+
+@app.route("/fetch")
+def fetch():
+    url = request.args.get("url")
+    parsed = urlparse(
+{comment}        url,
+    )
+    if parsed.hostname not in ALLOWED_HOSTS:
+        return "blocked"
+    return requests.get(url)
+"#
+        );
+        let result = run_taint_python_single(&source, "app.py", BTreeSet::from([1]));
+        assert!(!has_taint_sink(&result), "{comment:?}");
+    }
+}
+
 #[test]
 fn test_python_ssrf_inverted_allowlist_fires() {
     let source = r#"from flask import Flask, request
