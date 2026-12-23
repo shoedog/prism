@@ -85,7 +85,7 @@ fn an_unreadable_default_spec_leaves_its_name_unknown_instead_of_unbound() {
     ]);
     assert_eq!(
         outcome(temp.path(), "database.Open"),
-        GoImportOutcome::Unknown("binding_unknown")
+        GoImportOutcome::Unknown("import_path_not_plain")
     );
 }
 

@@ -2041,14 +2041,23 @@ impl CallGraph {
             };
         }
 
-        let name = site.callee_name.as_str();
-        let caller = &site.caller;
         if let Some(outcome) = self.rust_authoritative_resolution(site) {
             return outcome;
         }
         if let Some(outcome) = self.js_ts_cjs_route(site) {
             return outcome;
         }
+        self.resolve_after_routes(site, memo)
+    }
+
+    /// The shared ladder, after the pre-resolved routes and the Go import-identity route
+    /// (`go/import_route.rs`).
+    pub(crate) fn resolve_call_site_ladder<'a>(
+        &'a self,
+        site: &CallSite,
+        memo: Option<&GoSatisfierMemo<'a>>,
+    ) -> ResolutionOutcome<'a> {
+        let (name, caller) = (site.callee_name.as_str(), &site.caller);
 
         // R1/R2/R7: Rust/C++ `::` path shapes where the raw name carries the path.
         if name.contains("::") {

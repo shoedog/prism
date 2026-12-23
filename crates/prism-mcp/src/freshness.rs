@@ -1,6 +1,6 @@
 use super::output::McpToolResult;
 use prism::navigation::types::{Warning, WarningKind};
-use prism::repo_loader::LoadedRepo;
+use prism::repo_loader::{GoInventoryProbe, LoadedRepo};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -24,6 +24,10 @@ const AGENT_MARKDOWN_FORMAT: &str = "agent_markdown";
 pub struct FreshnessProbe {
     root: PathBuf,
     tracked: BTreeMap<String, PathStamp>,
+    /// The Go inventory's losses (#1088): links with their targets, refused `*.go` files, Go
+    /// input below a skipped `build/`. Every check asks for them again, because what they
+    /// depend on lies outside the tracked paths.
+    go: Option<GoInventoryProbe>,
     capture: capture::Evidence,
 }
 
@@ -58,7 +62,7 @@ impl FreshnessProbe {
 
     pub(crate) fn from_loaded_repo_timed(repo: &LoadedRepo) -> (Self, std::time::Duration) {
         // Census-only text includes are real files the census read: stamp them. The
-        // `c-census:` identity keys themselves are logical, not paths.
+        // `c-census:` and `go-inventory:` identity keys themselves are logical, not paths.
         let census_texts = prism::repo_loader::c_census_input_paths(&repo.files);
         let mut real_paths = BTreeSet::from([".".to_string()]);
         for rel in repo
@@ -100,12 +104,14 @@ impl FreshnessProbe {
             .collect();
 
         let started = std::time::Instant::now();
-        let capture = capture::validate(repo, &mut tracked);
+        let go = GoInventoryProbe::of(repo);
+        let capture = capture::validate(repo, go.as_ref(), &mut tracked);
         let validation = started.elapsed();
         (
             Self {
                 root: repo.root.clone(),
                 tracked,
+                go,
                 capture,
             },
             validation,
@@ -550,6 +556,7 @@ mod tests {
         let probe = FreshnessProbe {
             root: dir.path().to_path_buf(),
             tracked,
+            go: None,
             capture: capture::Evidence::default(),
         };
         for idx in 0..10 {

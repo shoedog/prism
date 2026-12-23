@@ -130,7 +130,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v88: Go bare calls never bind a function of another package (#1088 PR 0x, CPG v206).
 // v89: Python bare-name calls lose cross-file candidates when the file never binds the spelling (#1087, CPG v209).
 // v90: a cross-file JS-family `free_single` call reports NameOnly (#891, CPG v212).
-const NAV_CALL_EDGE_CACHE_VERSION: u32 = 90;
+// v91: a Go qualified call binds the function of the imported package (#1088 PR 1c, CPG v219).
+const NAV_CALL_EDGE_CACHE_VERSION: u32 = 91;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
 const CACHE_META: &str = "resolved-call-edge-index-meta.json";
 pub const LOAD_DIRTY_OVERRIDE: &str = "PRISM_NAV_EDGE_CACHE_LOAD_DIRTY";
@@ -768,7 +769,7 @@ mod tests {
 
     #[test]
     fn sidecar_version_is_pinned_for_receiver_authority() {
-        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 90);
+        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 91);
     }
 
     #[test]

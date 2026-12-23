@@ -379,7 +379,11 @@ mod stream;
 /// - v216: a JS-family loop with a certified constant-true test has no header exit (#797); cached labels and CFG edges change.
 /// - v217: Python decorated functions label their edges from the inner definition; captured names and writes without a
 ///   kill read `cfg_incomplete` (#1085). Labels only, same layout.
-const CACHE_VERSION: u32 = 217;
+/// - v218: Python labels withhold `exact` for deferred generator writes, second spellings and headers below a
+///   class body (#1126); cached labels change.
+/// - v219: a Go `q.F()` call binds by import identity (#1088 PR 1c); `CallGraph`'s Go import index changes its layout,
+///   resolved Go edges and their argument, return and callback flow change.
+const CACHE_VERSION: u32 = 219;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -912,7 +916,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 217);
+        assert_eq!(super::CACHE_VERSION, 219);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

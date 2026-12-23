@@ -103,7 +103,7 @@ fn load_repo_indexes_nested_build_and_dist_and_skips_root_ones() {
 #[test]
 fn manifest_snapshot_walk_sees_nested_build_manifests_only() {
     let dir = fixture();
-    let snapshot = collect_manifest_snapshot(dir.path());
+    let snapshot = manifest_walk::Walked::of(dir.path(), false).snapshot;
     let paths: BTreeSet<&str> = snapshot.entries().map(|(p, _)| p.as_str()).collect();
     assert!(paths.contains("src/x/build/go.mod"), "{paths:?}");
     assert!(!paths.contains("build/go.mod"), "{paths:?}");
