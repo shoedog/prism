@@ -104,6 +104,10 @@ impl ProofIndex {
         self.arg_follow = Default::default();
         self.files.extend(other.files);
     }
+    /// `build_file` keeps an entry for every file parsed as JS/TS/TSX, whatever its path.
+    pub(crate) fn parsed_js_family(&self, file: &str) -> bool {
+        self.files.contains_key(file)
+    }
     pub(crate) fn is_property_method(&self, id: &FunctionId) -> bool {
         self.files
             .get(&id.file)
@@ -305,8 +309,14 @@ impl CallGraph {
             ResolutionOutcome::hit(resolved)
         }
     }
-    /// The only public full-resolution entry. Future candidate returns also pass this tail.
+    /// The only public full-resolution entry: the binding outcome at its reported grades
+    /// (`CallGraph::reported_confidence`, #891).
     pub fn resolve_call_site_full(&self, site: &CallSite) -> ResolutionOutcome<'_> {
+        self.report(site, self.resolve_call_site_binding(site))
+    }
+    /// The binding outcome the data-flow builder decides by (Step 5b and 5c, argument-follow,
+    /// the walk's return gates). Future candidate returns also pass this tail.
+    pub(crate) fn resolve_call_site_binding(&self, site: &CallSite) -> ResolutionOutcome<'_> {
         let outcome = self.resolve_call_site_candidates(site);
         self.admit_and_filter_family(site, outcome)
     }

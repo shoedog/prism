@@ -105,7 +105,7 @@ fn td_duplicate_for_heads_negative_control_single_head_binds() {
         .into_iter()
         .filter(|s| s.contains(" f:"))
         .collect();
-    assert_eq!(out, ["L2 f: Exact free_single f@1-1"]);
+    assert_eq!(out, ["L2 f: NameOnly free_single f@1-1"]);
 }
 
 #[test]

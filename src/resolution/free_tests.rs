@@ -28,9 +28,19 @@ fn outcome<'a>(cg: &'a CallGraph, file: &str, name: &str) -> ResolutionOutcome<'
 }
 
 fn assert_exact(cg: &CallGraph, caller: &str, name: &str, target: &str) {
+    assert_resolved(cg, caller, name, target, ResolutionConfidence::Exact);
+}
+
+fn assert_resolved(
+    cg: &CallGraph,
+    caller: &str,
+    name: &str,
+    target: &str,
+    confidence: ResolutionConfidence,
+) {
     let result = outcome(cg, caller, name);
     assert_eq!(result.resolved.len(), 1, "{caller}: {result:?}");
-    assert_eq!(result.resolved[0].confidence, ResolutionConfidence::Exact);
+    assert_eq!(result.resolved[0].confidence, confidence, "{caller}");
     assert_eq!(result.resolved[0].target.file, target);
 }
 
@@ -131,11 +141,18 @@ fn same_family_cross_file_controls() {
         ),
         ("caller.rs", "fn run() { len(); }", "lib.rs", "fn len() {}"),
     ] {
-        assert_exact(
+        // #891: a cross-file `free_single` hit from a JS-family caller is kept, at NameOnly.
+        let confidence = if Language::from_path(caller).is_some_and(|l| l.is_js_family()) {
+            ResolutionConfidence::NameOnly
+        } else {
+            ResolutionConfidence::Exact
+        };
+        assert_resolved(
             &graph(&[(caller, source), (target, definition)]),
             caller,
             "len",
             target,
+            confidence,
         );
     }
 }

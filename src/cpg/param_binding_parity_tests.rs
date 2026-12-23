@@ -334,9 +334,18 @@ fn bare_literal_leaves_respect_outgoing_free_single_reachability() {
                 .into_iter()
                 .map(|arm| (arm.target.file.as_str(), arm.kind, arm.confidence))
                 .collect();
+            // #891: the cross-file `free_single` hit is NameOnly; its edges and guard seeds are
+            // main's, so the literal leaf into `p.a@3` stays removed.
+            let grade = |kind| {
+                if kind == ResolutionKind::FreeSingle {
+                    ResolutionConfidence::NameOnly
+                } else {
+                    ResolutionConfidence::Exact
+                }
+            };
             let expected: Vec<_> = route
                 .into_iter()
-                .map(|kind| ("lib.js", kind, ResolutionConfidence::Exact))
+                .map(|kind| ("lib.js", kind, grade(kind)))
                 .collect();
             assert_eq!(resolved, expected, "{context}");
             let has_outgoing = cpg.graph.edge_references().any(|edge| {

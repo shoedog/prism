@@ -62,7 +62,7 @@ pub(in crate::cpg) fn prove_return_flow(
             (lhs.start_byte, lhs.end_byte, &lhs.path)
                 == (receiver.start_byte, receiver.end_byte, &receiver.path)
         })?;
-        let resolved = cpg.call_graph.resolve_call_site_full(site);
+        let resolved = cpg.call_graph.resolve_call_site_binding(site);
         let target = singleton_exact(&resolved)?.target;
         if (&target.file, &target.name, target.start_line)
             != (&callee_owner.0, &callee_owner.1, callee_owner.2)
