@@ -1,12 +1,24 @@
 //! Python resolution facts.
 
 pub(crate) mod accessors;
+pub(crate) mod attribute_access;
 pub(crate) mod bare_import;
+mod class_lineage;
+mod class_slots;
 pub(crate) mod local_names;
 
 #[cfg(test)]
 #[path = "python/accessors_tests.rs"]
 mod accessors_tests;
+#[cfg(test)]
+#[path = "python/attribute_access_r1_tests.rs"]
+mod attribute_access_r1_tests;
+#[cfg(test)]
+#[path = "python/attribute_access_r2_tests.rs"]
+mod attribute_access_r2_tests;
+#[cfg(test)]
+#[path = "python/attribute_access_tests.rs"]
+mod attribute_access_tests;
 #[cfg(test)]
 #[path = "python/bare_import_census_tests.rs"]
 mod bare_import_census_tests;

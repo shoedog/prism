@@ -437,37 +437,25 @@ pub(crate) enum PythonPropertyKind {
     CachedProperty,
 }
 
-/// P7 S2: one candidate `@property`/`@cached_property` LOAD access
-/// (`recv.attr`) found by `python_attribute_load_candidates`. Raw/unresolved
-/// — `call_graph.rs` applies the receiver-narrowing tiers (self/same-class,
-/// same-file single base, or capped unknown-receiver fanout) and the S1
-/// index membership check.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PythonAttributeLoadCandidate {
-    pub attr_name: String,
-    /// `Some(text)` when the receiver ("object") is a plain identifier —
-    /// lets the caller test for an exact `self` (the only narrowing
-    /// receiver) vs. everything else, `cls` included (spec-review MAJOR:
-    /// `cls.attr` must NOT get the same-class narrowing `self.attr` gets —
-    /// class access returns the descriptor, not the getter — so it is
-    /// deliberately treated the same as any other unrecognized receiver).
-    pub receiver_identifier: Option<String>,
-    pub line: usize,
-    pub start_byte: usize,
-    pub end_byte: usize,
+/// What a Python attribute occurrence does to its attribute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PythonAttributeRole {
+    Read,
+    /// The called attribute of `x.attr(..)`: a read whose value is called.
+    Called,
+    Write,
+    /// `x.attr += v`.
+    ReadWrite,
+    Delete,
 }
 
-/// P7 (F5): the result of `python_attribute_load_candidates` — the raw LOAD
-/// candidates plus a count of store/delete-context attribute accesses whose
-/// name is S1-indexed that were skipped (never a load, so never a
-/// candidate): `assignment`/`augmented_assignment` LHS, `del` targets,
-/// `for`/comprehension targets, and `with ... as` alias targets (F4).
-/// `call_graph.rs` isn't in scope inside `ast.rs`, so this struct is how the
-/// count reaches `CallGraph::property_access_store_skips`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct PythonAttributeLoadScan {
-    pub candidates: Vec<PythonAttributeLoadCandidate>,
-    pub store_skips: usize,
+/// One attribute occurrence found by `python_attribute_accesses`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PythonAttributeAccess<'a> {
+    pub node: Node<'a>,
+    pub role: PythonAttributeRole,
+    /// A read inside a larger assignment target: `x.attr[k] = v`.
+    pub in_target: bool,
 }
 
 /// Wraps a tree-sitter parse tree with helpers for slicing analysis.

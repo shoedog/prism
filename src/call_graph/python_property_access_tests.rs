@@ -126,7 +126,7 @@ fn self_attr_records_against_own_class_getter() {
     assert!(cg
         .property_accesses
         .iter()
-        .any(|a| a.getter == getter && a.enclosing == enclosing));
+        .any(|a| a.accessor == getter && a.enclosing == enclosing));
 }
 
 #[test]
@@ -140,7 +140,7 @@ fn unknown_receiver_single_owner_is_recorded() {
     assert!(cg
         .property_accesses
         .iter()
-        .any(|a| a.getter == getter && a.enclosing == enclosing));
+        .any(|a| a.accessor == getter && a.enclosing == enclosing));
     assert_eq!(cg.property_access_fanout_skips, 0);
 }
 
@@ -236,7 +236,7 @@ fn for_iterable_attribute_load_is_still_recorded() {
     assert!(cg
         .property_accesses
         .iter()
-        .any(|a| a.getter == getter && a.enclosing == enclosing));
+        .any(|a| a.accessor == getter && a.enclosing == enclosing));
 }
 
 #[test]
@@ -261,7 +261,7 @@ fn with_item_value_attribute_load_is_still_recorded() {
     assert!(cg
         .property_accesses
         .iter()
-        .any(|a| a.getter == getter && a.enclosing == enclosing));
+        .any(|a| a.accessor == getter && a.enclosing == enclosing));
 }
 
 #[test]
@@ -330,11 +330,11 @@ class B:\n    @property\n    def text(self):\n        return 2\n",
     assert!(cg
         .property_accesses
         .iter()
-        .any(|a| a.getter == a_getter && a.enclosing == enclosing));
+        .any(|a| a.accessor == a_getter && a.enclosing == enclosing));
     assert!(
         cg.property_accesses
             .iter()
-            .any(|a| a.getter == b_getter && a.enclosing == enclosing),
+            .any(|a| a.accessor == b_getter && a.enclosing == enclosing),
         "cls.text must fan out to B's getter too, not narrow to A alone"
     );
 }
@@ -367,13 +367,13 @@ class B:\n    @property\n    def text(self):\n        return 2\n",
     assert!(
         cg.property_accesses
             .iter()
-            .any(|a| a.getter == a_getter && a.enclosing == enclosing),
+            .any(|a| a.accessor == a_getter && a.enclosing == enclosing),
         "staticmethod self.text must still fan out to A's getter"
     );
     assert!(
         cg.property_accesses
             .iter()
-            .any(|a| a.getter == b_getter && a.enclosing == enclosing),
+            .any(|a| a.accessor == b_getter && a.enclosing == enclosing),
         "staticmethod self.text must fan out to B's getter too, not narrow to A alone"
     );
 }
@@ -397,7 +397,7 @@ fn top_level_self_param_routes_to_tier3_fanout_not_drop() {
     assert!(
         cg.property_accesses
             .iter()
-            .any(|a| a.getter == getter && a.enclosing == enclosing),
+            .any(|a| a.accessor == getter && a.enclosing == enclosing),
         "top-level def f(self) reading self.text must fan out to Response's getter, not drop"
     );
     assert_eq!(cg.property_access_fanout_skips, 0);
@@ -430,13 +430,13 @@ class B:\n    @property\n    def text(self):\n        return 2\n",
     assert!(
         cg.property_accesses
             .iter()
-            .any(|a| a.getter == a_getter && a.enclosing == enclosing),
+            .any(|a| a.accessor == a_getter && a.enclosing == enclosing),
         "keyword-only self.text must still fan out to A's getter"
     );
     assert!(
         cg.property_accesses
             .iter()
-            .any(|a| a.getter == b_getter && a.enclosing == enclosing),
+            .any(|a| a.accessor == b_getter && a.enclosing == enclosing),
         "keyword-only self.text must fan out to B's getter too, not narrow to A alone"
     );
 }
@@ -466,13 +466,13 @@ class Other:\n    @property\n    def text(self):\n        return 2\n",
     assert!(
         cg.property_accesses
             .iter()
-            .any(|a| a.getter == response_getter && a.enclosing == enclosing),
+            .any(|a| a.accessor == response_getter && a.enclosing == enclosing),
         "positional-only self.text must narrow to Response's own getter"
     );
     assert!(
         !cg.property_accesses
             .iter()
-            .any(|a| a.getter == other_getter && a.enclosing == enclosing),
+            .any(|a| a.accessor == other_getter && a.enclosing == enclosing),
         "positional-only self must NOT fan out to Other's unrelated getter"
     );
 }
@@ -503,13 +503,13 @@ class B:\n    @property\n    def other_prop(self):\n        return 2\n",
     assert!(
         cg.property_accesses
             .iter()
-            .any(|a| a.getter == a_other_prop && a.enclosing == enclosing),
+            .any(|a| a.accessor == a_other_prop && a.enclosing == enclosing),
         "text() reading self.other_prop must narrow to A's own other_prop getter"
     );
     assert!(
         !cg.property_accesses
             .iter()
-            .any(|a| a.getter == b_other_prop && a.enclosing == enclosing),
+            .any(|a| a.accessor == b_other_prop && a.enclosing == enclosing),
         "must NOT fan out to B's unrelated other_prop getter"
     );
 }
@@ -573,7 +573,7 @@ fn self_attr_own_class_hit_filtered_by_caller_file_and_span() {
         "self.text in resp_a.py's Response.dump must produce exactly one edge, got {:?}",
         matches
     );
-    assert_eq!(matches[0].getter, getter_a);
+    assert_eq!(matches[0].accessor, getter_a);
 }
 
 #[test]
@@ -588,7 +588,7 @@ class Child(Base):\n    def dump(self):\n        return self.text\n",
     assert!(cg
         .property_accesses
         .iter()
-        .any(|a| a.getter == getter && a.enclosing == enclosing));
+        .any(|a| a.accessor == getter && a.enclosing == enclosing));
 }
 
 // ---- F3: nested callable/class scope fencing -----------------------
@@ -622,7 +622,7 @@ fn nested_def_self_attr_not_attributed_to_outer_method() {
     assert!(
             cg.property_accesses
                 .iter()
-                .any(|a| a.getter == getter && a.enclosing == helper),
+                .any(|a| a.accessor == getter && a.enclosing == helper),
             "self.text inside the nested def must be recorded under the nested function's own FunctionId, not dropped"
         );
 }
