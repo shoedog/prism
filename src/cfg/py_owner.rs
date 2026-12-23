@@ -18,7 +18,7 @@
 //!    lines of its header, through the end of its test or iterable;
 //! 7. two nodes or more (`py_single` serves the others) and at most the caller's limit;
 //! 8. no `if` or `elif` tests a literal (`if True`, `elif 0`, `if "a"`): the compiler drops an arm there. No
-//!    `assert` with a message tests one other than `False` or a zero (`assert True, x`): it drops the message.
+//!    `assert` with a message tests one other than `False` or an integer zero (`assert True, x`): it drops the message.
 //!
 //! Every other branch counts as possible, except that `while True` has no false exit and `assert False` does
 //! not complete. Known limit: a constant in another form (`if 0 and x`, `while 0`, `assert not True`) leaves a
