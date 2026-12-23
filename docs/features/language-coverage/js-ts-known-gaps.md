@@ -205,9 +205,13 @@ A note in `CLAUDE.md` saying such code is out of model was considered and reject
   - a package whose `main` names a `.js` file that exists only as its TypeScript twin, beside a root `index.js`: CommonJS falls back to the index;
   - an `extends` parent in a workspace package, where a nested manifest has a `tsconfig` field, or where the subpath exists both without extension and as `.json`;
   - a repository package declared only in `peerDependencies` with a range its version does not satisfy: npm 7 installs the registry copy;
-  - a jest `rootDir` that a base configuration sets through a function call (`merge(base, { .. })`), and a file whose extension the tool adds by default or takes from a list in another file.
+  - a jest `rootDir` that a base configuration sets through a function call (`merge(base, { .. })`), and a file whose extension the tool adds by default or takes from a list in another file;
+  - a bundler alias changed in a way the reader does not see: `const { alias: aliases } = config.resolve; aliases['@'] = ..`, `const { alias } = config.resolve; const aliases = alias; ..`, or `Object.assign(config.resolve.alias, ..)` and `const aliases = config.resolve.alias; aliases['@'] = ..` in a file that also has a computed table (`{ ...config.resolve.fallback, fs: false }`), where `bundler_computed_alias` counts the edge. None of these forms is in 146 bundler configurations searched by form;
+  - a jest root that another construct sets (`({ unit: { ...own, ...base } }).unit`, a string `'rootDir'` elsewhere, `globals.rootDir` in JSON), and a listed compound extension (`mock.js`) that makes a replacement exist.
 
   Refused, although the answer is right:
+  - an extension list that is not a literal in place (`config.resolve.extensions = ['.ts']`): `.json` and every string of the file that could be one count as listed;
+  - any mention of a name `alias` or `fallback` outside a table, when no entry names the specifier and nothing in the file is computed;
   - suffix fallbacks that TypeScript has: a target `x.jsx` or `x.tsx` with only `x.ts`, and `x.ts` with only `x.tsx`;
   - a package declared by `file:` or `link:` outside a workspace, or only as a `workspace:*` peer dependency (`alias_declared_dependency`);
   - a `.js` re-export in a barrel behind an alias (`export * from './pick.js'`, where `pick.ts` is the source). It is ordinary in ESM packages: directus writes 680 of them, though its aliases already refuse for another reason.

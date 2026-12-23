@@ -55,7 +55,7 @@ assignment through one, and the first argument of a call named `alias`. N also r
 Known limits, assumed and not refused: a base config outside the repository claims nothing (counted,
 `alias_external_parent`); a bundler alias whose name is computed (counted, `bundler_computed_alias`) or added by
 a plugin or an imported file, and one that maps a relative specifier; bundler alias forms not read, for which
-the package stays `External` or `InRepoPackage`: webpack-chain `.set` and
+the package stays `External` or `InRepoPackage`: `Object.assign` onto a table, webpack-chain `.set` and
 `.merge`, `.push`/`.unshift` onto an array table, `addWebpackAlias`, `mix.alias`, `resolve.modules`, babel's
 `root`, a config not above the importer, and config names not listed (`webpack.common.js`, `webpack.dev.js`,
 `webpack.prod.js`, `webpack.mix.js`, `vue.config.*`, `quasar.config.*`, `.umirc.*`, `gatsby-node.js`,
@@ -81,11 +81,14 @@ spells that some tool matches must name the certified file or nothing on disk; a
 `alias_bundler_conflict`. A table is read completely when it is a literal, a `const` used for nothing else or a
 conditional of these. One with a spread, a call, an import, an assignment, or a value or regular expression outside
 the closed lists is `alias_bundler_unread` when a spelled entry matches the specifier or the unread text spells it;
-otherwise the edge stands and `bundler_computed_alias` counts it. A part no reader follows (the table handed to a
-variable or a call, `??=`, `alias({ entries })`) and an unread `package.json` above the importer refuse. So does a
+otherwise the edge stands, and `bundler_computed_alias` counts it when the table has a part whose names the text does
+not spell. A part no reader follows (the table handed to a variable or a call, `??=`, `alias({ entries })`) refuses
+only when nothing else in the same file is counted that way; some forms are not seen (`js-ts-known-gaps.md`). An
+unread `package.json` above the importer refuses. So does a
 matching entry whose `<rootDir>` is not known (`projects`, a spread that may set `rootDir`, a second mention of
 `rootDir`), or whose value has no extension while a file of a configured one (`moduleFileExtensions`,
-`resolve.extensions`) stands beside the certified file. The table of the tools' rules is in
+`resolve.extensions`; from a list that is not a literal in place, `.json` and every string of the file that could be one) stands
+beside the certified file. The table of the tools' rules is in
 `routes/bundler/alias.rs`.
 An ESM named or default import without a merged `Project` row then binds through the row
 (`PathVia::Certified`, `resolution/js_ts/path_modules.rs`; kind `import_member`, Exact), with an export table
