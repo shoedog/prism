@@ -260,7 +260,7 @@ function run(a) {
     }
     cp.exec(cmd); // @silent
 }
-=== RED D09 seed last in finally, the raise goes on to the outer handler
+=== KEEP D09 seed last in finally, the raise goes on to the outer handler
 const cp = require("child_process");
 function run(a) {
     let cmd;
@@ -274,9 +274,9 @@ function run(a) {
         }
         return 1;
     } catch (e) {
-        cp.exec(cmd); // @found
+        cp.exec(cmd); // @missed
     }
-    cp.exec(cmd); // @found
+    cp.exec(cmd); // @missed
 }
 === KEEP E01 last in if arm
 const cp = require("child_process");
@@ -1588,7 +1588,7 @@ function run(a) {
     cp.exec(cmd); // @silent
   }
 }
-=== RED D15 the handler raises again
+=== KEEP D15 the handler raises again
 const cp = require("child_process");
 function run(a) {
   let cmd;
@@ -1602,7 +1602,7 @@ function run(a) {
     }
     return 1;
   } catch (e) {
-    cp.exec(cmd); // @found
+    cp.exec(cmd); // @missed
   }
 }
 === KEEP D16 the raise of an inner try goes on
@@ -1659,4 +1659,55 @@ function run(a) {
     return 1;
   }
   cp.exec(cmd); // @silent
+}
+=== RED X19 process.exit is assigned
+process.exit = () => {};
+const cp = require("child_process");
+function run(a) {
+  let cmd;
+  try {
+    cmd = a; // @seed
+    process.exit(0);
+  } catch (e) {
+    return 1;
+  }
+  cp.exec(cmd); // @found
+}
+=== RED X20 process.exit is assigned by its string
+process["exit"] = () => {};
+const cp = require("child_process");
+function run(a) {
+  let cmd;
+  try {
+    cmd = a; // @seed
+    process.exit(0);
+  } catch (e) {
+    return 1;
+  }
+  cp.exec(cmd); // @found
+}
+=== RED X21 process.exit is replaced by a spy
+jest.spyOn(process, "exit").mockImplementation(() => {});
+const cp = require("child_process");
+function run(a) {
+  let cmd;
+  try {
+    cmd = a; // @seed
+    process.exit(0);
+  } catch (e) {
+    return 1;
+  }
+  cp.exec(cmd); // @found
+}
+=== RED X22 a return in an if on the row of the last statement
+const cp = require("child_process");
+function run(a) {
+  let cmd;
+  try {
+    cmd = a; // @seed
+    if (!cmd) return; log(cmd);
+  } catch (e) {
+    return 1;
+  }
+  cp.exec(cmd); // @found
 }

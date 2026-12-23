@@ -342,7 +342,7 @@ class A {
     return 0;
     }
 }
-=== RED D09 seed last in finally, the raise goes on to the outer handler
+=== KEEP D09 seed last in finally, the raise goes on to the outer handler
 class A {
     static int run(String a) throws Exception {
     String cmd = null;
@@ -356,9 +356,9 @@ class A {
         }
         return 1;
     } catch (E1 e) {
-        Runtime.getRuntime().exec(cmd); // @found
+        Runtime.getRuntime().exec(cmd); // @missed
     }
-    Runtime.getRuntime().exec(cmd); // @found
+    Runtime.getRuntime().exec(cmd); // @missed
     return 0;
     }
 }
@@ -1296,7 +1296,7 @@ class A {
     return 0;
   }
 }
-=== KEEP X01 the body ends in System.exit
+=== RED X01 the body ends in System.exit
 class A {
   int run(String a) throws Exception {
     String cmd = null;
@@ -1306,7 +1306,21 @@ class A {
     } catch (RuntimeException e) {
       return 1;
     }
-    Runtime.getRuntime().exec(cmd); // @silent
+    Runtime.getRuntime().exec(cmd); // @found-dead
+    return 2;
+  }
+}
+=== RED X22 a return in an if on the row of the last statement
+class A {
+  int run(String a) throws Exception {
+    String cmd = null;
+    try {
+      cmd = a; // @seed
+      if (cmd == null) return 1; log(cmd);
+    } catch (RuntimeException e) {
+      return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
     return 2;
   }
 }

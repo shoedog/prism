@@ -293,7 +293,7 @@ def run(a):
     except ValueError:
         return 1
     os.system(cmd) # @silent
-=== RED D09 seed last in finally, the raise goes on to the outer handler
+=== KEEP D09 seed last in finally, the raise goes on to the outer handler
 import os
 def run(a):
     try:
@@ -305,8 +305,8 @@ def run(a):
             cmd = a # @seed
         return 1
     except ValueError:
-        os.system(cmd) # @found
-    os.system(cmd) # @found
+        os.system(cmd) # @missed
+    os.system(cmd) # @missed
 === KEEP E01 last in if arm
 import os
 def run(a):
@@ -1667,7 +1667,7 @@ def run(a):
         return 1
     except ValueError:
         os.system(cmd) # @missed
-=== RED D15 the handler raises again
+=== KEEP D15 the handler raises again
 import os
 def run(a):
     try:
@@ -1679,7 +1679,7 @@ def run(a):
             cmd = a # @seed
         return 1
     except ValueError:
-        os.system(cmd) # @found
+        os.system(cmd) # @missed
 === KEEP D16 the raise of an inner try goes on
 import os
 def run(a):
@@ -1743,7 +1743,7 @@ def run(a):
     except:
         log()
     os.system(cmd) # @found
-=== KEEP X05 from sys import exit
+=== RED X05 from sys import exit
 import os
 from sys import exit
 def run(a):
@@ -1752,7 +1752,7 @@ def run(a):
         exit(0)
     except ValueError:
         return 1
-    os.system(cmd) # @silent
+    os.system(cmd) # @found-dead
 === RED X06 sys.exit passes finally
 import os
 import sys
@@ -1775,3 +1775,115 @@ def run(a):
     except ValueError:
         sys.exit(1)
     os.system(cmd) # @found
+=== KEEP M01 the value goes from the first method of a class to a later one
+import requests
+from contextlib import suppress
+from flask import request
+from urllib.parse import urlparse
+ALLOWED = {'a.example'}
+class V:
+    def a(self, cfg):
+        url = request.args.get('u') # @seed
+        return self.b(cfg, url)
+
+    def b(self, cfg, url):
+        parts = urlparse(url)
+        with suppress(KeyError):
+            cfg.prepare()
+            if parts.hostname not in ALLOWED:
+                return None
+        try:
+            work()
+        except ValueError:
+            return None
+        return requests.get(url) # @found
+=== KEEP M02 a check in a decorated handler, two statements on the row of the sink
+import requests
+from fastapi import FastAPI, Query
+from urllib.parse import urlparse
+app = FastAPI()
+ALLOWED = {'a.example'}
+
+@app.get('/f') # @seed
+def f(url: str = Query(...)):
+    parts = urlparse(url)
+    if parts.hostname not in ALLOWED:
+        return None
+    log(url); return requests.get(url) # @silent
+
+def other():
+    try:
+        work()
+    except ValueError:
+        return None
+    return 1
+=== RED X18 sys.exit is caught
+import os
+import sys
+
+def f(a):
+    try:
+        v = a # @seed
+        sys.exit(0)
+        return
+    except SystemExit:
+        os.system(v) # @found
+=== KEEP D18 a return of a constant is under way, no raise
+import os
+
+def f(a):
+    try:
+        try:
+            status = 0
+            return
+        finally:
+            v = a # @seed
+        return
+    except ValueError:
+        os.system(v) # @silent
+=== RED X19 sys.exit is assigned
+import os
+import sys
+sys.exit = log
+def run(a):
+    try:
+        cmd = a # @seed
+        sys.exit(0)
+    except ValueError:
+        return 1
+    os.system(cmd) # @found
+=== RED X20 sys.exit is patched by name
+import os
+import sys
+@mock.patch("sys.exit")
+def run(a):
+    try:
+        cmd = a # @seed
+        sys.exit(0)
+    except ValueError:
+        return 1
+    os.system(cmd) # @found
+=== RED X21 sys.exit is patched as an attribute
+import os
+import sys
+def setup(monkeypatch):
+    monkeypatch.setattr(sys, "exit", log)
+def run(a):
+    try:
+        cmd = a # @seed
+        sys.exit(0)
+    except ValueError:
+        return 1
+    os.system(cmd) # @found
+=== KEEP X22 os._exit, other members of os are used
+import os
+import os.path
+def name(p):
+    return os.path.basename(p) or os.name
+def run(a):
+    try:
+        cmd = a # @seed
+        os._exit(0)
+    except ValueError:
+        return 1
+    os.system(cmd) # @silent

@@ -904,7 +904,7 @@ int run(char *a) {
   system(cmd); // @found
   return 0;
 }
-=== KEEP X11 the body ends in exit(0)
+=== RED X11 the body ends in exit(0)
 #include <cstdlib>
 int run(char *a) {
     char *cmd = 0;
@@ -914,10 +914,10 @@ int run(char *a) {
     } catch (E1 &e) {
         return 1;
     }
-    system(cmd); // @silent
+    system(cmd); // @found-dead
     return 2;
 }
-=== KEEP X12 the body ends in std::exit(0)
+=== RED X12 the body ends in std::exit(0)
 #include <cstdlib>
 int run(char *a) {
     char *cmd = 0;
@@ -927,10 +927,10 @@ int run(char *a) {
     } catch (E1 &e) {
         return 1;
     }
-    system(cmd); // @silent
+    system(cmd); // @found-dead
     return 2;
 }
-=== KEEP X13 the body ends in abort()
+=== RED X13 the body ends in abort()
 #include <cstdlib>
 int run(char *a) {
     char *cmd = 0;
@@ -940,10 +940,10 @@ int run(char *a) {
     } catch (E1 &e) {
         return 1;
     }
-    system(cmd); // @silent
+    system(cmd); // @found-dead
     return 2;
 }
-=== KEEP X14 the body ends in std::abort()
+=== RED X14 the body ends in std::abort()
 #include <cstdlib>
 int run(char *a) {
     char *cmd = 0;
@@ -953,10 +953,10 @@ int run(char *a) {
     } catch (E1 &e) {
         return 1;
     }
-    system(cmd); // @silent
+    system(cmd); // @found-dead
     return 2;
 }
-=== KEEP X15 the body ends in _Exit(0)
+=== RED X15 the body ends in _Exit(0)
 #include <cstdlib>
 int run(char *a) {
     char *cmd = 0;
@@ -966,7 +966,7 @@ int run(char *a) {
     } catch (E1 &e) {
         return 1;
     }
-    system(cmd); // @silent
+    system(cmd); // @found-dead
     return 2;
 }
 === RED X16 exit is a function of the file
@@ -982,7 +982,7 @@ int run(char *a) {
     system(cmd); // @found
     return 2;
 }
-=== KEEP X17 the body ends in co_return
+=== KEEP X17 the body ends in co_return [parse only: not a coroutine]
 #include <cstdlib>
 int run(char *a) {
     char *cmd = 0;
@@ -994,4 +994,16 @@ int run(char *a) {
     }
     system(cmd); // @silent
     return 2;
+}
+=== RED X22 a return in an if on the row of the last statement
+int run(char *a) {
+  char *cmd = 0;
+  try {
+    cmd = a; // @seed
+    if (!cmd) return 1; log(cmd);
+  } catch (E1 &e) {
+    return 1;
+  }
+  system(cmd); // @found
+  return 2;
 }

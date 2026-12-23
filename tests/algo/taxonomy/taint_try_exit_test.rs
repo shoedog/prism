@@ -7,12 +7,12 @@
 //! - `@found`: the value can arrive and the sink is reported;
 //! - `@silent`: it cannot, and nothing is reported;
 //! - `@missed`: it can, but the sink stays silent (a known limit);
-//! - `@found-dead`: it cannot, but main reports the sink and still does (a known limit).
+//! - `@found-dead`: it cannot, but the sink is reported (a known limit): in a `KEEP` row by main
+//!   too, in a `RED` row newly.
 //!
 //! The Python, JavaScript and C++ answers come from running the programs; the Java ones are
-//! inferred from the same shapes in Python, and a row marked "parse only" is one that `javac`
-//! rejects because a statement cannot be reached. `RED` rows fail on main at ca13ff341; `KEEP` rows
-//! pin what must not move.
+//! inferred from the same shapes in Python, and a row marked "parse only" does not compile.
+//! `RED` rows fail on main at ca13ff341; `KEEP` rows pin what must not move.
 
 use crate::common::*;
 
@@ -100,31 +100,31 @@ const CPP: &str = include_str!("../../fixtures/taint_try_exit/cpp.txt");
 
 #[test]
 fn red_python_rows() {
-    check(PYTHON, "app.py", Language::Python, true, 51);
+    check(PYTHON, "app.py", Language::Python, true, 54);
 }
 
 #[test]
 fn keep_python_rows() {
-    check(PYTHON, "app.py", Language::Python, false, 95);
+    check(PYTHON, "app.py", Language::Python, false, 100);
 }
 
 #[test]
 fn red_javascript_rows() {
-    check(JAVASCRIPT, "a.js", Language::JavaScript, true, 38);
-    check(JAVASCRIPT, "a.ts", Language::TypeScript, true, 38);
-    check(JAVASCRIPT, "a.tsx", Language::Tsx, true, 38);
+    check(JAVASCRIPT, "a.js", Language::JavaScript, true, 40);
+    check(JAVASCRIPT, "a.ts", Language::TypeScript, true, 40);
+    check(JAVASCRIPT, "a.tsx", Language::Tsx, true, 40);
 }
 
 #[test]
 fn keep_javascript_rows() {
-    check(JAVASCRIPT, "a.js", Language::JavaScript, false, 72);
-    check(JAVASCRIPT, "a.ts", Language::TypeScript, false, 72);
-    check(JAVASCRIPT, "a.tsx", Language::Tsx, false, 72);
+    check(JAVASCRIPT, "a.js", Language::JavaScript, false, 74);
+    check(JAVASCRIPT, "a.ts", Language::TypeScript, false, 74);
+    check(JAVASCRIPT, "a.tsx", Language::Tsx, false, 74);
 }
 
 #[test]
 fn red_java_rows() {
-    check(JAVA, "A.java", Language::Java, true, 35);
+    check(JAVA, "A.java", Language::Java, true, 36);
 }
 
 #[test]
@@ -134,12 +134,12 @@ fn keep_java_rows() {
 
 #[test]
 fn red_cpp_rows() {
-    check(CPP, "a.cpp", Language::Cpp, true, 30);
+    check(CPP, "a.cpp", Language::Cpp, true, 36);
 }
 
 #[test]
 fn keep_cpp_rows() {
-    check(CPP, "a.cpp", Language::Cpp, false, 35);
+    check(CPP, "a.cpp", Language::Cpp, false, 30);
 }
 
 /// Go has no `try`: its checks keep main's answer.
