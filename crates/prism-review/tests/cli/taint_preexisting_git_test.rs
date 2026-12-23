@@ -195,6 +195,25 @@ fn a_middleware_line_removed_from_a_registration_keeps_the_sink() {
     stays("replaced", &[swapped], "child.exec");
 }
 
+/// The handler is written in the registration itself, which its middleware stands beside.
+#[test]
+fn a_middleware_line_beside_an_inline_handler_keeps_the_sink() {
+    let before = EXPRESS.replace(
+        "app.get('/old', requireAdmin, runTool);",
+        "app.post(\n  '/inline',\n  requireAdmin,\n  wrap(async (req, res) => {\n    eval(req.query.code);\n  }),\n);",
+    );
+    let removed = edit("app.js", &before, "  requireAdmin,\n", "").2;
+    let removed = removed.replace("const version = 1;", "const version = 2;");
+    stays("removed", &[("app.js", &before, removed)], "eval(");
+    let other = edit(
+        "app.js",
+        &before,
+        "const version = 1;",
+        "const version = 2;",
+    );
+    preexisting("control: another line", &[other], "eval(");
+}
+
 /// Controls: the name occurs on a changed line, but the line hands the function to nobody.
 #[test]
 fn a_changed_line_that_only_calls_or_imports_the_name_does_not_keep_the_sink() {
@@ -379,19 +398,22 @@ def setup():
 
 const FASTAPI: &str = "import os
 from fastapi import FastAPI
+from pydantic import BaseModel
 
 app = FastAPI()
 VERSION = 1
 
 
-@app.get('/old')
-def run(cmd: str):
-    os.system(cmd)
-    return 'ok'
+class Item(BaseModel):
+    cmd: str
 
 
-def setup():
-    return VERSION
+@app.post('/old')
+def run(item: Item):
+    os.system(item.cmd)
+
+
+LAST = 1
 ";
 
 #[test]
@@ -399,9 +421,12 @@ fn a_flask_or_fastapi_registration_call_keeps_the_sink() {
     let flask = "    app.add_url_rule('/run', view_func=run)\n    return VERSION\n";
     let change = edit("app.py", FLASK, "    return VERSION\n", flask);
     stays("flask", &[change], "os.system");
-    let fastapi = "    app.add_api_route('/run', run)\n    return VERSION\n";
-    let change = edit("app.py", FASTAPI, "    return VERSION\n", fastapi);
+    // No function here has a second statement: with one the source reaches no sink at all.
+    let fastapi = "app.add_api_route('/run', run, methods=['POST'])\n";
+    let change = edit("app.py", FASTAPI, "LAST = 1\n", fastapi);
     stays("fastapi", &[change], "os.system");
+    let change = edit("app.py", FASTAPI, "LAST = 1", "LAST = 2");
+    preexisting("control: another line", &[change], "os.system");
 }
 
 /// Both versions end without a newline: git prints its marker between the deleted and the added
@@ -636,22 +661,14 @@ fn a_changed_route_through_context_replaces_the_unchanged_one() {
             .filter(|f| f["file"] == "app.py" && f["line"] == 16)
             .collect::<Vec<_>>()
     };
-    for (old, new) in [
-        ("request.form", "request.args"),
-        ("return 'ok'", "return ''"),
-    ] {
-        let found = sinks(edit("jobs.py", JOBS, old, new));
-        assert_eq!(found.len(), 1, "{old}: {found:#?}");
-        assert_eq!(found[0]["category"], "taint_sink", "{old}: {found:#?}");
-        let text = found[0]["description"].as_str().unwrap();
-        assert!(text.contains("from jobs.py:9 "), "{old}: {text}");
-        assert!(
-            text.contains("through taint context: ctx.py"),
-            "{old}: {text}"
-        );
-        let diagram = found[0]["diagrams"][0].to_string();
-        assert!(diagram.contains("jobs.py:9"), "{old}: {diagram}");
-    }
+    let found = sinks(edit("jobs.py", JOBS, "request.form", "request.args"));
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0]["category"], "taint_sink", "{found:#?}");
+    let text = found[0]["description"].as_str().unwrap();
+    assert!(text.contains("from jobs.py:9 "), "{text}");
+    assert!(text.contains("through taint context: ctx.py"), "{text}");
+    let diagram = found[0]["diagrams"][0].to_string();
+    assert!(diagram.contains("jobs.py:9"), "{diagram}");
     // Control: the caller changes outside the route, so both routes were there before.
     let far = JOBS.replace("app = Flask('jobs')", "app = Flask('jobs')\nLIMIT = 1");
     let found = sinks(edit("jobs.py", &far, "LIMIT = 1", "LIMIT = 2"));

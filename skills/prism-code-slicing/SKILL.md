@@ -135,9 +135,9 @@ prism targets --repo . --diff /tmp/change.patch --strict
 - **Taint `taint_source` findings are gated on reaching a sink.** A diff-seeded source that never flows
   into a sink no longer gets its own finding (this shrank the taint-heavy firehose considerably) — this is
   independent of the severity floor above; it happens at generation time, in all formats.
-- **A sink the diff has no part in is `taint_sink_preexisting`, not `taint_sink`.** No diff line is a source,
-  the sink, or inside a function holding either, so its severity is `suggestion`: `--format review` hides it by
-  default and counts it in `findings_below_floor`.
+- **A sink the diff has no part in is `taint_sink_preexisting`, not `taint_sink`.** No diff line is a source
+  or the sink, lies in a function holding either, or registers such a function as a handler, so its severity is
+  `suggestion`: `--format review` hides it by default and counts it in `findings_below_floor`.
 - **A slice is high-recall, not a verdict.** It's the code *relevant* to the change, surfaced for a human
   (or you) to review — not a proof of a bug. Read the surfaced sites; don't report a finding you haven't
   traced to a concrete failure.

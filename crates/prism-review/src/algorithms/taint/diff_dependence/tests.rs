@@ -1,9 +1,18 @@
 use super::*;
-use prism::diff::{DiffInfo, ModifyType};
+use prism::diff::{DiffInfo, FileAnchors, ModifyType};
 use prism::languages::Language;
 
 fn site(line: usize) -> Site {
     ("f".to_string(), line)
+}
+
+/// Path sources known by their lines only.
+fn lines(sources: &[usize]) -> Sources {
+    let unknown = || BTreeSet::from([(0, 0)]);
+    sources
+        .iter()
+        .map(|line| (site(*line), unknown()))
+        .collect()
 }
 
 /// Whether a flow `source -> sink` is pre-existing for a diff adding `added` and deleting at
@@ -22,9 +31,12 @@ fn preexisting(
             diff_lines: added.iter().copied().collect(),
         }],
     };
-    let anchors = DeletionAnchors::from([("f".to_string(), anchors.iter().copied().collect())]);
-    DiffTouch::new(&files, &diff, &anchors, &[])
-        .is_preexisting(&site(sink), &BTreeSet::from([site(source)]))
+    let anchors = FileAnchors {
+        lines: anchors.iter().copied().collect(),
+        ..FileAnchors::default()
+    };
+    let anchors = DeletionAnchors::from([("f".to_string(), anchors)]);
+    DiffTouch::new(&files, &diff, &anchors, &[]).is_preexisting(&site(sink), &lines(&[source]))
 }
 
 const PY: (Language, &str) = (
@@ -83,11 +95,11 @@ fn unknown_explicit_or_unloaded_sources_prove_nothing() {
     let anchors = DeletionAnchors::new();
     let explicit = [site(5)];
     let of = |explicit| DiffTouch::new(&files, &diff, &anchors, explicit);
-    let sources = BTreeSet::from([site(5)]);
+    let sources = lines(&[5]);
     assert!(of(&[]).is_preexisting(&site(6), &sources));
-    assert!(!of(&[]).is_preexisting(&site(6), &BTreeSet::new()));
+    assert!(!of(&[]).is_preexisting(&site(6), &Sources::new()));
     assert!(!of(&explicit).is_preexisting(&site(6), &sources));
-    let elsewhere = BTreeSet::from([("missing".to_string(), 1)]);
+    let elsewhere = Sources::from([(("missing".to_string(), 1), BTreeSet::new())]);
     assert!(!of(&[]).is_preexisting(&site(6), &elsewhere));
 }
 
@@ -110,4 +122,46 @@ fn code_beside_a_smaller_callable_belongs_to_the_function_around_it() {
 #[test]
 fn a_deletion_anchor_on_a_module_level_site_counts() {
     assert!(!preexisting(PY, (&[], &[8]), (8, 8)));
+}
+
+/// The value a path starts with tells whose function the line `const .. = (req) => {` is.
+#[test]
+fn the_bytes_of_a_source_choose_its_function() {
+    let text = "function f(r) {\n  r.get((req) => {\n    run(req);\n  });\n  r.x = 1;\n}\n";
+    let parsed = ParsedFile::parse("f", text, Language::JavaScript).unwrap();
+    let files = BTreeMap::from([("f".to_string(), parsed)]);
+    let diff = DiffInput {
+        files: vec![DiffInfo {
+            file_path: "f".into(),
+            modify_type: ModifyType::Modified,
+            diff_lines: BTreeSet::from([5]),
+        }],
+    };
+    let anchors = DeletionAnchors::new();
+    let touch = DiffTouch::new(&files, &diff, &anchors, &[]);
+    let from = |name: &str| {
+        let start = text.find(name).unwrap();
+        let spans = BTreeSet::from([(start, start + name.len())]);
+        touch.is_preexisting(&site(3), &Sources::from([(site(2), spans)]))
+    };
+    assert!(from("req"));
+    assert!(!from("r.get"));
+    // Known by its line only: both functions hold it.
+    assert!(!touch.is_preexisting(&site(3), &lines(&[2])));
+}
+
+#[test]
+fn the_definition_below_a_deleted_decorator_is_touched() {
+    let text = "x = 1\n\n# c\n@other\ndef f(a):\n    run(a)\n\ndef g(a):\n    run(a)\n";
+    let parsed = ParsedFile::parse("f", text, Language::Python).unwrap();
+    let files = BTreeMap::from([("f".to_string(), parsed)]);
+    let diff = DiffInput { files: vec![] };
+    let at = FileAnchors {
+        next_definition: BTreeSet::from([2]),
+        ..FileAnchors::default()
+    };
+    let anchors = DeletionAnchors::from([("f".to_string(), at)]);
+    let touch = DiffTouch::new(&files, &diff, &anchors, &[]);
+    assert!(!touch.is_preexisting(&site(6), &lines(&[6])));
+    assert!(touch.is_preexisting(&site(9), &lines(&[9])));
 }

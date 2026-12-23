@@ -1,26 +1,44 @@
 //! #622: `taint_sink_preexisting` is a grade of `taint_sink`, not a second finding of the line.
 use super::*;
 
-/// Baseline and expanded findings at `original.py:9` with the given categories, a context witness
-/// on the expanded one, and an unrelated baseline finding on each side of the baseline's.
-fn union(baseline: &str, expanded: &str) -> (Vec<(String, usize)>, SliceResult) {
+/// Baseline findings at `original.py` with `baseline` at line 9; the expanded run reports
+/// `expanded` there. It shows the unchanged source at line 2 of the same file and licenses
+/// `routes` too.
+fn fixture(baseline: &str, expanded: &str, routes: Vec<LicensedSource>) -> Fixture {
     let mut f = Fixture::new();
     for (category, line) in [("taint_sink", 3), (baseline, 9), ("taint_sink", 12)] {
         let at = ("original.py", line);
         f.baseline.findings.push(finding(category, at.0, at.1));
         f.baseline.evidence.push(Some(path(at, at, EXACT)));
     }
-    let evidence = path(("ctx.py", 4), ("original.py", 9), WEAK);
-    let licenses = vec![license("original.py", 2, evidence.clone())];
-    let index = f.sink("original.py", 9, Some(evidence), licenses);
+    let shown = path(("original.py", 2), ("original.py", 9), EXACT);
+    let mut licenses = vec![license("original.py", 2, shown.clone())];
+    licenses.extend(routes);
+    let index = f.sink("original.py", 9, Some(shown), licenses);
     f.expanded.findings[index].category = Some(expanded.into());
-    let result = f.run().unwrap().result;
-    let summary = result
-        .findings
-        .iter()
+    f
+}
+
+/// A source at `other.py:5` whose route passes through `via`.
+fn route(via: &str, touched: bool) -> LicensedSource {
+    let evidence = path((via, 4), ("original.py", 9), WEAK);
+    LicensedSource {
+        touched,
+        ..license("other.py", 5, evidence)
+    }
+}
+
+fn summary(result: &SliceResult) -> Vec<(String, usize)> {
+    let findings = result.findings.iter();
+    findings
         .map(|x| (x.category.clone().unwrap(), x.line))
-        .collect();
-    (summary, result)
+        .collect()
+}
+
+fn union(baseline: &str, expanded: &str) -> (Vec<(String, usize)>, SliceResult) {
+    let f = fixture(baseline, expanded, vec![route("ctx.py", true)]);
+    let result = f.run().unwrap().result;
+    (summary(&result), result)
 }
 
 fn rows(expected: &[(&str, usize)]) -> Vec<(String, usize)> {
@@ -50,9 +68,51 @@ fn a_route_through_context_replaces_the_preexisting_finding() {
         result.evidence.iter().map(line).collect::<Vec<_>>(),
         [3, 12, 9]
     );
-    assert!(result.findings[2]
-        .description
-        .contains("witness passes through taint context"));
+    // It tells the route that counts, not the one the expanded run shows.
+    let told = &result.findings[2];
+    assert_eq!(
+        told.description,
+        "tainted value from other.py:5 reaches sink at line 9 (witness passes through taint context: ctx.py)"
+    );
+    assert_eq!(told.related_files, ["other.py", "ctx.py"]);
+    let nodes = &told.diagrams[0].nodes;
+    assert_eq!(nodes[0].label, "other.py:5\ntext of other.py:5");
+    assert_eq!(nodes[1].label, "original.py:9\ntext of original.py:9");
+}
+
+/// The gate asks for one route that has both: a source the diff touches and context on the way.
+#[test]
+fn a_route_without_context_or_without_the_diff_replaces_nothing() {
+    let kept = rows(&[("taint_sink", 3), (OLD, 9), ("taint_sink", 12)]);
+    for routes in [
+        vec![],
+        vec![route("other.py", true)],
+        vec![route("ctx.py", false)],
+        vec![route("other.py", true), route("ctx.py", false)],
+    ] {
+        let f = fixture(OLD, "taint_sink", routes);
+        assert_eq!(summary(&f.run().unwrap().result), kept);
+    }
+}
+
+#[test]
+fn a_replacement_below_the_confidence_floor_is_not_made() {
+    let f = fixture(OLD, "taint_sink", vec![route("ctx.py", true)]);
+    let exact_only = |_: &SliceFinding, evidence: Option<&EvidencePath>| {
+        evidence.is_some_and(|e| e.hops.iter().all(EvidenceHop::is_exact))
+    };
+    let result = union_results(UnionInput {
+        baseline: &f.baseline,
+        expanded: &f.expanded,
+        attribution: &f.attribution,
+        original_files: &f.originals,
+        context_files: &f.context,
+        admits: &exact_only,
+    })
+    .unwrap()
+    .result;
+    let kept = rows(&[("taint_sink", 3), (OLD, 9), ("taint_sink", 12)]);
+    assert_eq!(summary(&result), kept);
 }
 
 #[test]

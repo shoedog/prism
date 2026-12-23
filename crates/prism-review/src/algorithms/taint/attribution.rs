@@ -30,6 +30,8 @@ pub(crate) struct SinkEmission {
     pub(crate) selected_source: Option<(String, usize)>,
     /// Every source this finding licensed, in decision order, with the evidence used for it.
     pub(crate) licensed: Vec<LicensedSource>,
+    /// The text of the sink line, for a diagram drawn again.
+    pub(crate) text: String,
 }
 
 /// One source licensed by one sink-style finding, with the evidence of THAT pair.
@@ -40,6 +42,10 @@ pub(crate) struct LicensedSource {
     pub(crate) line: usize,
     pub(crate) evidence: EvidencePath,
     pub(crate) route: LicenseRoute,
+    /// Whether the diff has a part in the flow at this source (#622).
+    pub(crate) touched: bool,
+    /// The text of the source line.
+    pub(crate) text: String,
 }
 
 /// Which decision of the run licensed the source.
@@ -107,8 +113,25 @@ impl<'a> Recorder<'a> {
             line: source.1,
             evidence: evidence.clone(),
             route,
+            touched: false,
+            text: String::new(),
         });
         note_store();
+    }
+
+    /// Complete the sources licensed so far for the sink the run is deciding: whether the diff
+    /// touches the flow at a source, and the text of its line.
+    pub(super) fn describe_sources(&mut self, describe: impl Fn(&str, usize) -> (bool, String)) {
+        for source in &mut self.licensed {
+            (source.touched, source.text) = describe(&source.file, source.line);
+        }
+    }
+
+    /// The text of the line of the sink recorded last.
+    pub(super) fn sink_text(&mut self, text: &str) {
+        if let Some(sink) = self.sidecar.as_mut().and_then(|s| s.sinks.last_mut()) {
+            sink.text = text.to_string();
+        }
     }
 
     /// The sink-style finding about to be pushed at `finding_index`, with the licenses held so far.
@@ -129,6 +152,7 @@ impl<'a> Recorder<'a> {
             line: at.1,
             selected_source: selected.map(|(file, line)| (file.to_string(), line)),
             licensed: std::mem::take(&mut self.licensed),
+            text: String::new(),
         });
         note_store();
     }

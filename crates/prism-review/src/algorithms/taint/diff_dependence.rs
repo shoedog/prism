@@ -1,16 +1,23 @@
 //! Which `taint_sink` findings the diff has a part in (#622).
 //!
 //! Framework request reads seed every loaded file, whatever the diff touched, so a review also
-//! finds flows that were there before. A finding is diff-dependent when a diff line is one of its
-//! path sources, its sink line is a diff line, or a diff line lies in a function holding the sink
-//! line or a path-source line (an edited or deleted guard). Otherwise it is pre-existing.
+//! finds flows that were there before. A finding is diff-dependent when
+//! - a diff line is one of its path sources or its sink line;
+//! - a diff line lies in a function holding the sink or a path source (an edited or deleted
+//!   guard), in the class around it outside the other methods (a decorator, a base class, a
+//!   field), or in the argument list the function stands in (the middleware of a route);
+//! - a diff line of any loaded file names such a function in value position (a registration).
 //!
-//! The certificate is positive: a finding is demoted only when its path sources are known, every
-//! one is an automatic seed, and the function around each site is known. Anything else stays.
+//! Otherwise it is pre-existing. The certificate is positive: a finding is demoted only when its
+//! path sources are known, every one is an automatic seed, and the function around each site is
+//! known. Anything else stays.
+use naming::Mentions;
 use prism::ast::ParsedFile;
 use prism::diff::{DeletionAnchors, DiffInput};
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
+
+mod naming;
 
 pub(super) const CATEGORY: &str = "taint_sink_preexisting";
 pub(super) const SEVERITY: &str = "suggestion";
@@ -18,6 +25,10 @@ pub(super) const SUFFIX: &str = " (pre-existing: no diff line on the route)";
 
 /// A source or a sink: file and 1-indexed line.
 pub(super) type Site = (String, usize);
+
+/// The path sources of a sink: the bytes of the values the paths start with. An empty range is a
+/// source known by its line only.
+pub(super) type Sources = BTreeMap<Site, BTreeSet<(usize, usize)>>;
 
 /// First and last line of a function, its decorators included.
 type Extent = (usize, usize);
@@ -27,6 +38,9 @@ pub(super) struct DiffTouch<'a> {
     added: BTreeSet<(&'a str, usize)>,
     /// Added lines and deletion anchors, per file.
     touched: BTreeMap<&'a str, BTreeSet<usize>>,
+    /// The argument lists the touched lines stand in, by node id.
+    lists: BTreeMap<&'a str, BTreeSet<usize>>,
+    mentions: Mentions,
     explicit: &'a [Site],
 }
 
@@ -44,27 +58,48 @@ impl<'a> DiffTouch<'a> {
             added.extend(info.diff_lines.iter().map(|line| (file, *line)));
             touched.entry(file).or_default().extend(&info.diff_lines);
         }
-        for (file, lines) in anchors {
-            touched.entry(file).or_default().extend(lines);
+        for (file, at) in anchors {
+            let touched = touched.entry(file).or_default();
+            touched.extend(&at.lines);
+            if let Some(parsed) = files.get(file) {
+                let below = |line: &usize| first_definition(parsed, *line);
+                touched.extend(at.next_definition.iter().filter_map(below));
+            }
+        }
+        let mut mentions = Mentions::default();
+        let mut lists: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
+        for (file, lines) in &touched {
+            if let Some(parsed) = files.get(*file) {
+                let read = lines.iter().flat_map(|line| mentions.read(parsed, *line));
+                lists.insert(file, read.collect());
+            }
         }
         Self {
             files,
             added,
             touched,
+            lists,
+            mentions,
             explicit,
         }
     }
 
     /// Whether the diff provably has no part in the flow from `sources` to `sink`.
-    pub(super) fn is_preexisting(&self, sink: &Site, sources: &BTreeSet<Site>) -> bool {
+    pub(super) fn is_preexisting(&self, sink: &Site, sources: &Sources) -> bool {
         !sources.is_empty()
-            && sources
+            && !self.touches_sink(sink)
+            && !sources
                 .iter()
-                .all(|source| !self.is_added(source) && !self.explicit.contains(source))
-            && !self.is_added(sink)
-            && std::iter::once(sink)
-                .chain(sources)
-                .all(|site| self.function_is_untouched(site))
+                .any(|(source, spans)| self.touches_source(source, spans))
+    }
+
+    /// Whether the diff has, or may have, a part in the flow at its source.
+    pub(super) fn touches_source(&self, source: &Site, spans: &BTreeSet<(usize, usize)>) -> bool {
+        self.is_added(source) || self.explicit.contains(source) || !self.is_untouched(source, spans)
+    }
+
+    fn touches_sink(&self, sink: &Site) -> bool {
+        self.is_added(sink) || !self.is_untouched(sink, &BTreeSet::new())
     }
 
     /// Whether the diff touches a function that holds one of `sites`. For a pre-existing finding
@@ -80,7 +115,7 @@ impl<'a> DiffTouch<'a> {
             };
             let extents: BTreeSet<Extent> = lines
                 .iter()
-                .flat_map(|line| holding_functions(parsed, *line))
+                .flat_map(|line| innermost_functions(parsed, *line))
                 .map(|function| extent(&function))
                 .collect();
             sites.iter().any(|(site_file, line)| {
@@ -93,29 +128,204 @@ impl<'a> DiffTouch<'a> {
         self.added.contains(&(file.as_str(), *line))
     }
 
-    /// False when a touched line lies in a function holding `site`, and when the functions around
-    /// `site` cannot be trusted (an unloaded file, a parse error). A module-level site is held by
-    /// no function.
-    fn function_is_untouched(&self, (file, line): &Site) -> bool {
+    /// False when a touched line has a part in a function holding `site`, and when the functions
+    /// around `site` cannot be trusted (an unloaded file, a parse error). A module-level site is
+    /// held by no function; there only its own line counts.
+    fn is_untouched(&self, (file, line): &Site, spans: &BTreeSet<(usize, usize)>) -> bool {
         let Some(parsed) = self.files.get(file) else {
             return false;
         };
-        let holding = holding_functions(parsed, *line);
+        let none = BTreeSet::new();
+        let touched = self.touched.get(file.as_str()).unwrap_or(&none);
+        if touched.contains(line) {
+            return false;
+        }
+        let holding = holding_functions(parsed, *line, spans);
         if holding.is_empty() {
             return !parsed.tree.root_node().has_error();
         }
-        let touched = self.touched.get(file.as_str());
         holding.iter().all(|function| {
             let (first, last) = extent(function);
-            !function.has_error()
-                && touched.is_none_or(|lines| lines.range(first..=last).next().is_none())
+            !has_error(function)
+                && touched.range(first..=last).next().is_none()
+                && !self.touches_surroundings(file, parsed, *function, touched)
+                && !self.mentions.name_one_of(parsed, *function)
         })
+    }
+
+    /// Whether a touched line belongs to an argument list `function` stands in, or to a class
+    /// around it rather than to one of the methods of the class.
+    fn touches_surroundings(
+        &self,
+        file: &str,
+        parsed: &ParsedFile,
+        function: Node<'_>,
+        touched: &BTreeSet<usize>,
+    ) -> bool {
+        let callables = parsed.language.callable_boundary_node_types();
+        let mut inside_same_function = true;
+        let mut node = function;
+        while let Some(parent) = node.parent() {
+            node = parent;
+            inside_same_function &= !callables.contains(&node.kind());
+            let listed = |lists: &BTreeSet<usize>| lists.contains(&node.id());
+            if inside_same_function && self.lists.get(file).is_some_and(listed) {
+                return true;
+            }
+            if is_class(&node) {
+                let (first, last) = extent(&node);
+                let own = |line: &usize| {
+                    on_row(parsed, *line)
+                        .into_iter()
+                        .any(|leaf| owning_class(leaf, &callables) == Some(node.id()))
+                };
+                if touched.range(first..=last).any(own) {
+                    return true;
+                }
+            }
+        }
+        false
     }
 }
 
-/// The innermost functions on `line`: one, or several when siblings share the line. Handlers are
+fn is_class(node: &Node<'_>) -> bool {
+    // The keyword `class` is a token of the kind `class`.
+    node.is_named()
+        && matches!(
+            node.kind(),
+            "class_definition"
+                | "class_declaration"
+                | "abstract_class_declaration"
+                | "class"
+                | "class_specifier"
+                | "struct_specifier"
+                | "impl_item"
+        )
+}
+
+/// The class `leaf` is a part of, its decorators and heading included; `None` for a part of a
+/// method or of a method's decorators.
+fn owning_class(leaf: Node<'_>, callables: &[&str]) -> Option<usize> {
+    let mut node = leaf;
+    loop {
+        let decorated = match node.kind() {
+            "decorated_definition" => node.child_by_field_name("definition"),
+            "export_statement" => node.child_by_field_name("declaration"),
+            _ => None,
+        };
+        if let Some(class) = decorated.filter(is_class) {
+            return Some(class.id());
+        }
+        if is_class(&node) {
+            return Some(node.id());
+        }
+        let of_method = node.kind() == "decorator"
+            && node
+                .parent()
+                .is_some_and(|parent| parent.kind() == "class_body");
+        if of_method || callables.contains(&node.kind()) {
+            return None;
+        }
+        node = node.parent()?;
+    }
+}
+
+/// The tokens on `line`, comments aside.
+fn on_row(parsed: &ParsedFile, line: usize) -> Vec<Node<'_>> {
+    fn collect<'t>(node: Node<'t>, row: usize, found: &mut Vec<Node<'t>>) {
+        let rows = node.start_position().row..=node.end_position().row;
+        if !rows.contains(&row) || is_comment(&node) {
+            return;
+        }
+        if node.child_count() == 0 {
+            // The newline and indentation tokens of a grammar hold no text.
+            if node.end_byte() > node.start_byte() {
+                found.push(node);
+            }
+            return;
+        }
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            collect(child, row, found);
+        }
+    }
+    let mut found = Vec::new();
+    collect(parsed.tree.root_node(), line.saturating_sub(1), &mut found);
+    found.retain(|leaf| !parsed.node_text(leaf).trim().is_empty());
+    found
+}
+
+fn is_comment(node: &Node<'_>) -> bool {
+    node.kind().ends_with("comment")
+}
+
+/// The line of the first function or class that starts at `line` or below it.
+fn first_definition(parsed: &ParsedFile, line: usize) -> Option<usize> {
+    fn first(node: Node<'_>, row: usize, kinds: &[&str]) -> Option<usize> {
+        if node.end_position().row < row {
+            return None;
+        }
+        let start = node.start_position().row;
+        if start >= row && (kinds.contains(&node.kind()) || is_class(&node)) {
+            return Some(start + 1);
+        }
+        let mut cursor = node.walk();
+        let found = node
+            .named_children(&mut cursor)
+            .find_map(|child| first(child, row, kinds));
+        found
+    }
+    let kinds = parsed.language.function_node_types();
+    first(parsed.tree.root_node(), line.saturating_sub(1), &kinds)
+}
+
+/// The function that owns `node`, itself included: the innermost one around it. Handlers are
 /// often callbacks inside one long setup function, so an outer function is not counted.
-fn holding_functions(parsed: &ParsedFile, line: usize) -> Vec<Node<'_>> {
+fn owner<'t>(node: Node<'t>, kinds: &[&str]) -> Option<Node<'t>> {
+    let mut at = Some(node);
+    while let Some(node) = at {
+        let class = node.kind() == "decorated_definition"
+            && node
+                .child_by_field_name("definition")
+                .is_some_and(|inner| is_class(&inner));
+        if kinds.contains(&node.kind()) && !class {
+            return Some(node);
+        }
+        at = node.parent();
+    }
+    None
+}
+
+/// The functions that hold a site: the owners of `spans` when every span is a value on `line`,
+/// else the owners of all the code on `line`.
+fn holding_functions<'t>(
+    parsed: &'t ParsedFile,
+    line: usize,
+    spans: &BTreeSet<(usize, usize)>,
+) -> Vec<Node<'t>> {
+    let kinds = parsed.language.function_node_types();
+    let root = parsed.tree.root_node();
+    let value = |(start, end): &(usize, usize)| {
+        root.descendant_for_byte_range(*start, *end)
+            .filter(|node| end > start && node.start_position().row + 1 == line)
+    };
+    let mut nodes: Vec<Node<'t>> = spans.iter().filter_map(value).collect();
+    if nodes.is_empty() || nodes.len() < spans.len() {
+        nodes = on_row(parsed, line);
+    }
+    if nodes.is_empty() {
+        return innermost_functions(parsed, line);
+    }
+    let mut seen = BTreeSet::new();
+    nodes
+        .into_iter()
+        .filter_map(|node| owner(node, &kinds))
+        .filter(|function| seen.insert(function.id()))
+        .collect()
+}
+
+/// The functions around `line` that hold no smaller one there.
+fn innermost_functions(parsed: &ParsedFile, line: usize) -> Vec<Node<'_>> {
     fn collect<'t>(node: Node<'t>, row: usize, kinds: &[&str], found: &mut Vec<Node<'t>>) {
         if !(node.start_position().row..=node.end_position().row).contains(&row) {
             return;
@@ -140,17 +350,35 @@ fn holding_functions(parsed: &ParsedFile, line: usize) -> Vec<Node<'_>> {
     found
 }
 
-fn extent(function: &Node<'_>) -> Extent {
-    let mut first = function
+/// The node of a definition with everything attached to it, and the decorators and attributes
+/// before it (TypeScript and Rust keep them as siblings, comments between them included).
+fn attached<'t>(definition: &Node<'t>) -> (Node<'t>, Vec<Node<'t>>) {
+    let whole = definition
         .parent()
-        .filter(|parent| parent.kind() == "decorated_definition")
-        .unwrap_or(*function);
-    let last = first.end_position().row + 1;
-    // TypeScript keeps the decorators of a method as the siblings before it.
-    while let Some(decorator) = first.prev_sibling().filter(|n| n.kind() == "decorator") {
-        first = decorator;
+        .filter(|parent| matches!(parent.kind(), "decorated_definition" | "export_statement"))
+        .unwrap_or(*definition);
+    let mut before = Vec::new();
+    let mut at = whole.prev_sibling();
+    while let Some(node) = at {
+        if matches!(node.kind(), "decorator" | "attribute_item") {
+            before.push(node);
+        } else if !is_comment(&node) {
+            break;
+        }
+        at = node.prev_sibling();
     }
-    (first.start_position().row + 1, last)
+    (whole, before)
+}
+
+fn extent(definition: &Node<'_>) -> Extent {
+    let (whole, before) = attached(definition);
+    let first = before.last().unwrap_or(&whole);
+    (first.start_position().row + 1, whole.end_position().row + 1)
+}
+
+fn has_error(definition: &Node<'_>) -> bool {
+    let (whole, before) = attached(definition);
+    whole.has_error() || before.iter().any(Node::has_error)
 }
 
 #[cfg(test)]

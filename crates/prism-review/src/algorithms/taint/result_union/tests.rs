@@ -122,6 +122,7 @@ impl Fixture {
             line,
             selected_source: licenses.first().map(|s| (s.file.clone(), s.line)),
             licensed: licenses,
+            text: format!("text of {file}:{line}"),
         });
         index
     }
@@ -144,6 +145,7 @@ impl Fixture {
             attribution: &self.attribution,
             original_files: &self.originals,
             context_files: &self.context,
+            admits: &|_, _| true,
         })
     }
 }
@@ -153,6 +155,8 @@ fn license(file: &str, line: usize, evidence: EvidencePath) -> LicensedSource {
         line,
         evidence,
         route: LicenseRoute::Path,
+        touched: false,
+        text: format!("text of {file}:{line}"),
     }
 }
 fn assert_prefix(baseline: &SliceResult, result: &SliceResult) {

@@ -5,7 +5,7 @@ use crate::algorithms::taint::cleansing::{
     apply_cleansers, cleansed_structured_sink_call_ranges, flow_path_cleansed_for_sink,
     node_in_ranges, source_line_cleansed_for_sink, structured_sink_line_cleansed_for_path,
 };
-use crate::algorithms::taint::diff_dependence::{self, DiffTouch};
+use crate::algorithms::taint::diff_dependence::{self, DiffTouch, Sources};
 use crate::algorithms::taint::flat::{
     detect_format_string_wrappers, detect_ipc_sources, detect_unquoted_expansions, SINK_PATTERNS,
 };
@@ -22,7 +22,7 @@ use crate::algorithms::taint::js_ts::source_access::{
 use crate::algorithms::taint::js_ts::source_ranges::js_ts_framework_source_target_ranges_by_line;
 use crate::algorithms::taint::python::sinks::python_sink_with_inline_flask_source;
 use crate::algorithms::taint::report::{
-    build_taint_chain_diagram, keep_best_evidence, source_line_text,
+    build_taint_chain_diagram, keep_best_evidence, sink_description, source_line_text,
 };
 use crate::algorithms::taint::seeds::{detect_framework_sources, synthesize_target_seed_paths};
 use crate::algorithms::taint::sink_match::{structured_sink_outcome, SinkMatchOutcome};
@@ -242,6 +242,8 @@ pub(super) fn slice_attributed_impl(
     let mut sink_to_path_evidence: BTreeMap<(String, usize), EvidencePath> = BTreeMap::new();
     // Sinks whose source is read on the sink's own line, proven without a FlowPath.
     let mut inline_source_sinks: BTreeSet<(String, usize)> = BTreeSet::new();
+    // Sinks a source line matched as a whole, with no value shown to get there.
+    let mut unattributed_sinks: BTreeSet<(String, usize)> = BTreeSet::new();
 
     // Flat built-in sinks are decided by `taint_sinks` (call position and
     // receiver, #622 S1); caller-supplied and wrapper sinks keep name matching.
@@ -483,7 +485,15 @@ pub(super) fn slice_attributed_impl(
                     #[cfg(test)]
                     old_visits::go_primary(parsed, *line, selected);
                     sink_lines.insert((file.clone(), *line));
-                    inline_source_sinks.insert((file.clone(), *line));
+                    // The line matches as a whole: the request read may be no part of the call.
+                    let read_in_argument =
+                        find_sink_with_inline_framework_source(parsed, *line).is_some();
+                    let site = (file.clone(), *line);
+                    if read_in_argument {
+                        inline_source_sinks.insert(site);
+                    } else {
+                        unattributed_sinks.insert(site);
+                    }
                 }
             } else {
                 // Per-arg DFG applies. Walk originating paths; for each that
@@ -574,6 +584,19 @@ pub(super) fn slice_attributed_impl(
             &taint_config.sources,
         )
     });
+    let mut source_spans: Sources = BTreeMap::new();
+    if diff_touch.is_some() {
+        for from in paths
+            .iter()
+            .filter_map(|p| p.edges.first())
+            .map(|e| &e.from)
+        {
+            source_spans
+                .entry((from.file.clone(), from.line))
+                .or_default()
+                .insert((from.start_byte, from.end_byte));
+        }
+    }
 
     // Emit findings for each taint sink reached
     for (file, line) in &sink_lines {
@@ -621,7 +644,7 @@ pub(super) fn slice_attributed_impl(
         // Every path-derived source recorded for this sink genuinely reached
         // it via a real FlowPath — including cross-file ones. `path_derived_source`
         // above is filtered to the same file as the sink (a reviewer-friendly
-        // "nearest in this file" pick for `source_desc`); it must not gate
+        // "nearest in this file" pick for the description); it must not gate
         // which sources earn a `taint_source` finding, or a source that
         // reaches a sink in a *different* file (e.g. a cross-file call chain)
         // is silently dropped (P1 review-fix F1). Union in the whole set.
@@ -662,16 +685,6 @@ pub(super) fn slice_attributed_impl(
             }
         }
 
-        let source_desc = source_location
-            .map(|(sf, sl)| {
-                if sf == file.as_str() {
-                    format!("line {}", sl)
-                } else {
-                    format!("{}:{}", sf, sl)
-                }
-            })
-            .unwrap_or_else(|| "diff lines".to_string());
-
         // Build a Chain diagram for this sink finding.
         // If we have an identified source location, use it as the Source node;
         // otherwise fall back to a sink-only diagram (Source == Sink as the taint origin).
@@ -695,21 +708,41 @@ pub(super) fn slice_attributed_impl(
 
         // #622: a flow the diff has no part in is reported in its own category.
         let sink_site = (file.clone(), *line);
-        let mut known_sources = sink_to_path_sources
-            .get(&sink_site)
-            .cloned()
-            .unwrap_or_default();
-        if inline_source_sinks.contains(&sink_site) {
-            known_sources.insert(sink_site.clone());
+        let mut known_sources: Sources = BTreeMap::new();
+        if let Some(touch) = &diff_touch {
+            for path in sink_to_path_sources.get(&sink_site).into_iter().flatten() {
+                let spans = source_spans.get(path).cloned().unwrap_or_default();
+                known_sources.insert(path.clone(), spans);
+            }
+            if inline_source_sinks.contains(&sink_site) {
+                known_sources
+                    .entry(sink_site.clone())
+                    .or_default()
+                    .insert((0, 0));
+            }
+            rec.describe_sources(|source_file, source_line| {
+                let source = (source_file.to_string(), source_line);
+                let touched = known_sources
+                    .get(&source)
+                    .is_some_and(|spans| touch.touches_source(&source, spans));
+                let text = ctx
+                    .files
+                    .get(source_file)
+                    .map(|p| source_line_text(&p.source, source_line));
+                (touched, text.unwrap_or_default())
+            });
         }
-        let preexisting = diff_touch
-            .as_ref()
-            .filter(|touch| touch.is_preexisting(&sink_site, &known_sources));
+        let preexisting = diff_touch.as_ref().filter(|touch| {
+            !unattributed_sinks.contains(&sink_site)
+                && touch.is_preexisting(&sink_site, &known_sources)
+        });
         if let Some(touch) = preexisting {
             let reached = paths
                 .iter()
                 .flat_map(|path| &path.edges)
-                .filter(|edge| known_sources.contains(&(edge.from.file.clone(), edge.from.line)))
+                .filter(|edge| {
+                    known_sources.contains_key(&(edge.from.file.clone(), edge.from.line))
+                })
                 .map(|edge| (edge.to.file.as_str(), edge.to.line));
             if touch.touches_function_of(reached) {
                 eprintln!(
@@ -738,8 +771,9 @@ pub(super) fn slice_attributed_impl(
             line: *line,
             severity: severity.to_string(),
             description: format!(
-                "tainted value from {} reaches sink at line {}{}",
-                source_desc, line, suffix
+                "{}{}",
+                sink_description(source_location, (file, *line)),
+                suffix
             ),
             function_name: None,
             related_lines: taint_sources
@@ -763,6 +797,7 @@ pub(super) fn slice_attributed_impl(
             .unwrap_or_else(|| EvidencePath::unlabeled_for("taint"));
         let at = (file.as_str(), *line);
         rec.sink(result.findings.len(), category, at, source_location);
+        rec.sink_text(&sink_text);
         result.findings.push(finding);
         result.evidence.push(Some(finding_evidence));
     }
