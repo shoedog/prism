@@ -351,6 +351,8 @@ fn insert(out: &mut BTreeMap<String, GoLoss>, path: String, reason: &'static str
 /// entries that cannot be read. Directories that no plain import path enters, or that the
 /// loader skips anywhere, are not entered.
 fn skipped_tree(root: &Path, dir: &str, out: &mut BTreeMap<String, GoLoss>) {
+    #[cfg(test)]
+    tests::TREE_READS.with(|reads| reads.set(reads.get() + 1));
     const REASON: &str = "ignored";
     let dir = dir.trim_end_matches('/');
     let names = std::fs::read_dir(root.join(dir)).and_then(|entries| {

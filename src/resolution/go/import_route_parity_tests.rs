@@ -5,7 +5,8 @@
 //! - `module std` has no import prefix only beside `cmd/go.mod` (`module cmd`);
 //! - Go's `.go` and `_test.go` are case-sensitive, and a lost `_test.go` file is seen by the
 //!   `_test.go` callers of its directory only, whatever is known of its module;
-//! - a `main` or `documentation` file is no part of a package another directory imports;
+//! - a `main` file is part of an imported package only for its own external test, and a
+//!   `documentation` file of none;
 //! - a function that only an unloaded file declares is counted as outside the graph.
 
 use super::route_review_tests::{diff, repo, review_with, EXACT, NAMEONLY};
@@ -498,18 +499,16 @@ fn an_aliased_import_binds_one_package_of_its_directory() {
         all.extend(files);
         edges(&load_graph(repo(&all).path()), "app/app.go", "q.F")
     };
-    // `main` is never imported; beside a real package `documentation` is not either.
+    // Neither `main` nor `documentation` is ever the package of an import.
     for clause in ["main", "documentation"] {
         let gen = format!("//go:build ignore\n\npackage {clause}\n\nfunc F() {{}}\n");
         assert_eq!(edges_of(&[("lib/gen.go", &gen)]), EXACT, "{clause}");
     }
-    let documentation = "package documentation\n\nfunc F() {}\n";
-    assert_eq!(
-        edges_of(&[("lib/x.go", documentation)]),
-        EXACT,
-        "its only clause"
-    );
-    assert!(edges_of(&[("lib/x.go", "package main\n\nfunc F() {}\n")]).is_empty());
+    for clause in ["main", "documentation"] {
+        let only = format!("package {clause}\n\nfunc F() {{}}\n");
+        let got = edges_of(&[("lib/x.go", &only)]);
+        assert!(got.is_empty(), "its only clause, {clause}: {got:?}");
+    }
     // Two real packages: the build chooses, whichever of them declares `F`.
     let other = "//go:build other\n\npackage other\n\nfunc G() {}\n";
     assert_eq!(edges_of(&[("lib/y.go", other)]), NAMEONLY);
@@ -520,6 +519,53 @@ fn an_aliased_import_binds_one_package_of_its_directory() {
         EXACT,
         "external test clause"
     );
+}
+
+#[test]
+fn an_external_test_imports_the_package_it_tests() {
+    // (the caller's clause, the files of its directory, the edges of `lib.F()`)
+    let lib = ("x.go", "package lib\n\nfunc F() {}\n");
+    let main = ("m.go", "package main\n\nfunc F() {}\n");
+    let gen = |clause| format!("//go:build ignore\n\npackage {clause}\n\nfunc F() {{}}\n");
+    let (generator, doc, sentinel) = (gen("main"), gen("documentation"), gen("not_supported"));
+    let exact = |file: &str| vec![format!("lib/{file}:3 exact")];
+    type Row<'a> = (&'a str, Vec<(&'a str, &'a str)>, Vec<String>);
+    let rows: [Row; 6] = [
+        ("lib_test", vec![lib, ("gen.go", &generator)], exact("x.go")),
+        ("lib_test", vec![lib, ("doc.go", &doc)], exact("x.go")),
+        ("main_test", vec![main], exact("m.go")),
+        ("main_test", vec![main, ("doc.go", &doc)], exact("m.go")),
+        ("documentation_test", vec![("doc.go", &doc)], vec![]),
+        (
+            "lib_test",
+            vec![lib, ("s.go", &sentinel)],
+            vec!["lib/s.go:5 nameonly".into(), "lib/x.go:3 nameonly".into()],
+        ),
+    ];
+    for (clause, files, expected) in rows {
+        let q = clause.trim_end_matches("_test");
+        for (spec, q) in [("", q), ("alias ", "alias")] {
+            let test = format!("package {clause}\n\nimport {spec}\"example.test/m/lib\"\n\nfunc A() {{\n\t{q}.F()\n}}\n");
+            let temp = tempfile::tempdir().unwrap();
+            write_files(
+                temp.path(),
+                &[
+                    ("go.mod", "module example.test/m\n"),
+                    ("lib/x_test.go", &test),
+                ],
+            );
+            for (name, text) in &files {
+                write_files(temp.path(), &[(&format!("lib/{name}"), text)]);
+            }
+            let got = edges(&load_graph(temp.path()), "lib/x_test.go", &format!("{q}.F"));
+            // A default import takes the file with its own clause only.
+            let mut expected = expected.clone();
+            if spec.is_empty() {
+                expected.retain(|edge| !edge.starts_with("lib/s.go"));
+            }
+            assert_eq!(got, expected, "{clause}, {q}, {files:?}");
+        }
+    }
 }
 
 /// `lib.F()` below `spec`, beside an unrelated type `lib` with a method `F`.
@@ -607,6 +653,101 @@ fn a_qualifier_no_declaration_binds_is_an_external_package() {
     );
     let got = edges(&load_graph(temp.path()), "app/app.go", "Lib.F");
     assert_eq!(got, nameonly, "dot import");
+}
+
+#[test]
+fn a_file_go_ignores_declares_nothing_in_its_package() {
+    let review = |temp: &tempfile::TempDir| {
+        review_with(temp.path(), &["app/app.go", "other/other.go"], false, None)
+    };
+    let external = "\"other.test/lib/v9\"";
+    for name in ["_gen.go", ".gen.go"] {
+        let file = format!("app/{name}");
+        let temp = unbound(external, &[(&file, "package app\n\ntype lib struct{}\n")]);
+        assert!(full(temp.path()).is_empty(), "{name}, full load");
+        assert!(review(&temp).is_empty(), "{name}, review");
+        // Nor does it hide anything when nothing could read it.
+        let temp = unbound(external, &[]);
+        write_oversize_go_file(temp.path(), &file);
+        assert!(full(temp.path()).is_empty(), "unread {name}, full load");
+        assert!(review(&temp).is_empty(), "unread {name}, review");
+    }
+}
+
+#[test]
+fn a_dot_import_may_declare_an_exported_qualifier() {
+    let other = "package other\n\ntype Lib struct{}\n\nfunc (Lib) F() {}\n";
+    let run = |imports: &str, files: &[(&str, &str)]| {
+        let app = format!("package app\n\nimport (\n{imports})\n\nfunc A() {{\n\tLib.F()\n}}\n");
+        let temp = unbound("\"x\"", &[("app/app.go", &app), ("other/other.go", other)]);
+        write_files(temp.path(), files);
+        let got = edges(&load_graph(temp.path()), "app/app.go", "Lib.F");
+        let mut opts = ReviewOptions::new(temp.path());
+        opts.no_cache = true;
+        let inputs = load_review_inputs(&opts, &diff(&["app/app.go", "other/other.go"])).unwrap();
+        let built = build_context(&inputs, &opts).unwrap();
+        let review = edges(&built.ctx.cpg.call_graph, "app/app.go", "Lib.F");
+        assert_eq!(got, review, "{imports}, review");
+        got
+    };
+    let nameonly = ["other/other.go:5 nameonly"];
+    let dot = "\t. \"other.test/v9\"\n";
+    assert_eq!(run(dot, &[]), nameonly, "the only import");
+    // The path of another import ends with the name, and its package is `extra`.
+    let stem = format!("{dot}\t\"example.test/m/Lib\"\n");
+    let extra = ("Lib/x.go", "package extra\n\nfunc Use() {}\n");
+    assert_eq!(
+        run(&stem, &[extra]),
+        nameonly,
+        "beside the path's last segment"
+    );
+    // The package declares it, and a dot import may not declare it again.
+    let own = ("app/b.go", "package app\n\ntype Lib struct{}\n");
+    assert_eq!(
+        run(dot, &[own]),
+        ["other/other.go:5 exact"],
+        "a name of the package"
+    );
+}
+
+#[test]
+fn a_review_of_a_repository_without_a_module_finds_the_directories_a_full_load_finds() {
+    let app = "package app\n\nimport p \"example.test/m/lib\"\n\nfunc A() {\n\tp.F()\n}\n";
+    let temp = tempfile::tempdir().unwrap();
+    write_files(
+        temp.path(),
+        &[
+            ("app/app.go", app),
+            ("lib/f.go", "package lib\n\nfunc F() {}\n"),
+        ],
+    );
+    let site = |cg: &crate::call_graph::CallGraph| {
+        let site = cg.calls.values().flatten().find(|s| s.callee_name == "F");
+        format!("{:?}", cg.resolve_call_site_full(site.unwrap()).drop)
+    };
+    let cg = load_graph(temp.path());
+    assert_eq!(edges(&cg, "app/app.go", "p.F"), ["lib/f.go:3 nameonly"]);
+    let review = |files: &[&str]| {
+        let opts = ReviewOptions::new(temp.path());
+        let inputs = load_review_inputs(&opts, &diff(files)).unwrap();
+        let built = build_context(&inputs, &opts).unwrap();
+        let cg = &built.ctx.cpg.call_graph;
+        (edges(cg, "app/app.go", "p.F"), site(cg))
+    };
+    let (got, drop) = review(&["app/app.go"]);
+    assert!(got.is_empty(), "its target is no graph node");
+    assert_eq!(drop, "Some(ImportOutsideGraph)", "but it is known");
+    let (got, _) = review(&["app/app.go", "lib/f.go"]);
+    assert_eq!(got, ["lib/f.go:3 nameonly"], "control: loaded");
+}
+
+#[test]
+fn a_local_that_shadows_a_real_import_in_a_damaged_file_is_not_exact() {
+    // Known limit: the import is read before the receiver scan, so the local's own method is
+    // not among the edges. Without binding facts nothing is Exact and nothing is removed.
+    let app = "package app\n\nimport \"example.test/m/lib\"\n\ntype T struct{}\n\nfunc (T) F() {}\n\nfunc A() {\n\tlib := T{}\n\tlib.F()\n}\n\nfunc broken() {\n\tx := := 1\n}\n";
+    let temp = repo(&[("app/app.go", app)]);
+    assert_eq!(full(temp.path()), NAMEONLY);
 }
 
 #[test]

@@ -299,6 +299,78 @@ fn the_inventory_entry_is_absent_without_go_files_and_without_losses() {
     assert!(entry(&clean));
 }
 
+thread_local! {
+    /// Directories `skipped_tree` read on this thread.
+    pub(super) static TREE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn a_probe_reads_a_skipped_build_tree_again_only_when_it_changed() {
+    let temp = go_repo(&[
+        ("build/a/b/text", "text\n"),
+        ("build/fork/go.mod", "module example.test/f\n"),
+        ("elsewhere/dir/text", "text\n"),
+        ("elsewhere/x.go", "package x\n"),
+    ]);
+    let root = temp.path();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(root.join("target.go"), root.join("build/link.go")).unwrap();
+    type Step<'a> = (&'a str, &'a dyn Fn(), bool);
+    let steps: [Step; 7] = [
+        (
+            "an object file",
+            &|| put(root, "build/a/b/o.o", "x\n"),
+            false,
+        ),
+        ("a Go file", &|| put(root, "build/a/b/x.go", LIB), true),
+        ("a new directory", &|| put(root, "build/n/x.go", LIB), true),
+        (
+            "a go.mod below",
+            &|| put(root, "build/fork/go.mod", "module example.test/other\n"),
+            true,
+        ),
+        // The link itself does not change.
+        (
+            "the target of a link appears",
+            &|| std::fs::create_dir(root.join("target.go")).unwrap(),
+            cfg!(unix),
+        ),
+        (
+            "the target of a link changes its type",
+            &|| {
+                std::fs::remove_dir(root.join("target.go")).unwrap();
+                std::fs::copy(root.join("elsewhere/x.go"), root.join("target.go")).unwrap();
+            },
+            cfg!(unix),
+        ),
+        (
+            "all of it goes",
+            &|| std::fs::remove_dir_all(root.join("build")).unwrap(),
+            true,
+        ),
+    ];
+    for (name, change, moves) in steps {
+        let repo = load_repo(root).unwrap();
+        let probe = GoInventoryProbe::of(&repo).unwrap();
+        assert!(probe.is_current(), "before {name}");
+        let before = TREE_READS.with(|reads| reads.get());
+        assert!(probe.is_current());
+        let reads = TREE_READS.with(|reads| reads.get()) - before;
+        assert_eq!(reads, 0, "an unchanged tree is not read again");
+        change();
+        assert_eq!(probe.is_current(), !moves, "{name}");
+        assert_eq!(
+            probe.identity(),
+            load_repo(root)
+                .unwrap()
+                .manifest_hashes
+                .get(IDENTITY_KEY)
+                .cloned(),
+            "{name}"
+        );
+    }
+}
+
 /// The losses of `root`'s skipped `build` as `(path, tree, file, manifest, module)`.
 fn build_losses(root: &std::path::Path) -> Vec<(String, bool, Option<bool>, bool, Option<String>)> {
     classify(root, &[skip("build/", SkipReason::Ignored)])
