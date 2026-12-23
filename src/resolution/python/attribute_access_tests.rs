@@ -502,6 +502,133 @@ fn an_annotation_keeps_the_accessor_of_a_base_in_another_file() {
 /// The evidence is about one binding of the name. Where another one can reach the access, the
 /// receiver is unknown: never an Exact edge to the class of the first.
 #[test]
+fn every_block_and_target_of_the_class_body_counts() {
+    let inner = |text: &str| text.replace("    ", "        ");
+    let get = inner(GET);
+    let cached = inner("    @cached_property\n    def x(self):\n        return 1\n");
+    let deep = inner(&get);
+    const COND: &str = "run: o.x may read (conditional) @property";
+    const COND_CACHED: &str = "run: o.x may read (conditional) @cached_property";
+    let body = |body: String| typed(&format!("class K:\n{body}"));
+    check(&[
+        (
+            "elif",
+            body(format!(
+                "    if A:\n{get}    elif B:\n        x = 1\n    else:\n{cached}"
+            )),
+            &[COND_CACHED, COND],
+        ),
+        (
+            "a field in the other branch",
+            body(format!("    if A:\n{get}    else:\n        x: int\n")),
+            &[COND],
+        ),
+        (
+            "try with else",
+            body(format!(
+                "    try:\n        pass\n    except E:\n        x = 1\n    else:\n{get}"
+            )),
+            &[COND],
+        ),
+        (
+            "finally",
+            body(format!("    try:\n{get}    finally:\n        x = 1\n")),
+            &[],
+        ),
+        (
+            "with",
+            body(format!("    with A:\n{get}")),
+            &["run: o.x reads (conditional) @property"],
+        ),
+        (
+            "a loop",
+            body(format!("    for i in A:\n{get}")),
+            &[COND, GUESS],
+        ),
+        (
+            "match",
+            body(format!("    match A:\n        case 1:\n{deep}")),
+            &[COND, GUESS],
+        ),
+        (
+            "a tuple target",
+            body(format!("{GET}    x, y = 1, 2\n")),
+            &[],
+        ),
+        (
+            "a chained target",
+            body(format!("{GET}    y = x = 5\n")),
+            &[],
+        ),
+        (
+            "an attribute of another object",
+            body(format!("{GET}    y.x = 5\n")),
+            &[K_READS],
+        ),
+        (
+            "a setter over a value",
+            body("    x = 5\n    @x.setter\n    def x(self, v):\n        self._x = v\n".into()),
+            &[K_WRITES, GUESS],
+        ),
+        (
+            "a field stored in a tuple",
+            typed("class K:\n    def m(self):\n        self.x, y = 1, 2\n"),
+            &[],
+        ),
+        (
+            "a subclass by a subscripted base",
+            typed(&format!("class K:\n    pass\nclass S(K[int]):\n{GET}")),
+            &["run: o.x may read S @property"],
+        ),
+        (
+            "a subclass by a qualified base",
+            typed(&format!("class K:\n    pass\nclass S(m.K):\n{GET}")),
+            &["run: o.x may read S @property"],
+        ),
+    ]);
+}
+
+#[test]
+fn every_statement_that_binds_the_receiver_counts() {
+    let class = format!("{HEAD}{OTHER}class K:\n{GET}");
+    let guess: &[&str] = &["run: o.x may read K @property", GUESS];
+    // A decorated function: the classifier of method calls does not see its body.
+    let after = |code: &str| format!("{class}@far\ndef run(o: K, v):\n{code}    return o.x\n");
+    check(&[
+        ("for", after("    for o in v:\n        pass\n"), guess),
+        ("with", after("    with v as o:\n        pass\n"), guess),
+        (
+            "except",
+            after("    try:\n        v()\n    except E as o:\n        pass\n"),
+            guess,
+        ),
+        (
+            "except group",
+            after("    try:\n        v()\n    except* E as o:\n        pass\n"),
+            guess,
+        ),
+        (
+            "except of another name",
+            after("    try:\n        v()\n    except E as e:\n        pass\n"),
+            &[K_READS],
+        ),
+        ("def", after("    def o():\n        pass\n"), guess),
+        ("class", after("    class o:\n        pass\n"), guess),
+        ("import", after("    import o\n"), guess),
+        ("import from", after("    from v import w as o\n"), guess),
+        ("walrus", after("    v(o := 1)\n"), guess),
+        ("augmented", after("    o += v\n"), guess),
+        ("del", after("    del o\n"), guess),
+        (
+            "match",
+            after("    match v:\n        case [o]:\n            pass\n"),
+            guess,
+        ),
+        ("an annotation", after("    o: K\n"), &[K_READS]),
+    ]);
+}
+
+#[test]
 fn a_receiver_bound_again_is_never_exact() {
     let class = format!("{HEAD}{OTHER}class K:\n{GET}");
     let with = |code: &str| format!("{class}{code}");
