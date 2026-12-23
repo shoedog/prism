@@ -866,8 +866,7 @@ fn classify_nested_selector(
     let Some(base_recovered) = base_classification.recovered else {
         return (None, evidence, base_materialized);
     };
-    if base_origin == GoReceiverPrereqOrigin::CrossFileUncarried
-        && base_recovered.owner_identity.is_none()
+    if base_origin != GoReceiverPrereqOrigin::CallerFile && base_recovered.owner_identity.is_none()
     {
         return (None, evidence, true);
     }

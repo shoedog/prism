@@ -122,16 +122,16 @@ fn classify_local(
     let Some((ty, how)) = written else {
         return open(evidence);
     };
-    // `NewT()` spells a T only when `NewT` is a function; what else it returns is not read.
+    // `NewT()` spells a T only when `NewT` is a function. If it is none, the type has no proved
+    // owner: `CarriedOwner` without an owner is dropped and counted as such.
     let call = declared.call.as_ref();
-    if call.is_some_and(|call| !facts.names.declares_function(&call.callee, ctx.caller_file)) {
-        return (unread(), evidence, GoReceiverPrereqOrigin::CallerFile);
-    }
-    (
-        typed(ty, None, how),
-        evidence,
-        GoReceiverPrereqOrigin::CallerFile,
-    )
+    let origin = match call {
+        Some(call) if !facts.names.declares_function(&call.callee, ctx.caller_file) => {
+            GoReceiverPrereqOrigin::CarriedOwner
+        }
+        _ => GoReceiverPrereqOrigin::CallerFile,
+    };
+    (typed(ty, None, how), evidence, origin)
 }
 
 /// The package-level `var` of the name; `None` when the package declares none.

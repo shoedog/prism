@@ -368,11 +368,11 @@ fn the_name_of_a_variable_spells_no_constructor() {
         format!(
             "package app
 
-type T struct{{}}
+type T struct{{ in *T }}
 
 func (t *T) M() {{}}
 
-type B struct{{}}
+type B struct{{ in *B }}
 
 func (b *B) M() {{}}
 
@@ -383,12 +383,15 @@ func Use() {{
 	_ = y
 	z := NewT()
 	z.M()
+	z.in.M()
 }}
 "
         )
     };
     let variable = app("var NewT = func() *B { return nil }");
     let edges = found(&[GO_MOD, ("app/app.go", &variable)], "z.M");
+    assert!(edges.is_empty(), "{edges:?}");
+    let edges = found(&[GO_MOD, ("app/app.go", &variable)], "z.in.M");
     assert!(edges.is_empty(), "{edges:?}");
     // The result list is not read; the function's name says which type.
     let function = app("func NewT() (t *T) { return nil }");
