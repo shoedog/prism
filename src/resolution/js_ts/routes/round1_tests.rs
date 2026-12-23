@@ -6,7 +6,7 @@
 use super::tests::{route_in, stats, topology, tree};
 use super::JsModuleRoute;
 
-type File<'a> = (&'a str, &'a str);
+pub(super) type File<'a> = (&'a str, &'a str);
 
 fn text(r: &JsModuleRoute) -> String {
     let v = serde_json::to_value(r).unwrap();
@@ -20,12 +20,12 @@ fn text(r: &JsModuleRoute) -> String {
     }
 }
 
-fn at(files: &[File<'_>], importer: &str, spec: &str) -> String {
+pub(super) fn at(files: &[File<'_>], importer: &str, spec: &str) -> String {
     text(&route_in(&tree(files), importer, spec))
 }
 
 /// Checks every `(what, files, importer, specifier, expected)` row and reports all misses.
-fn check(rows: &[(&str, Vec<File<'_>>, &str, &str, &str)]) {
+pub(super) fn check(rows: &[(&str, Vec<File<'_>>, &str, &str, &str)]) {
     let misses: Vec<String> = rows
         .iter()
         .filter_map(|(what, files, importer, spec, want)| {
@@ -36,9 +36,9 @@ fn check(rows: &[(&str, Vec<File<'_>>, &str, &str, &str)]) {
     assert!(misses.is_empty(), "\n{}", misses.join("\n"));
 }
 
-const M: File<'static> = ("src/main.ts", "import { f } from './x';");
-const TS: &str = "export const f = 1;";
-const APP: File<'static> = (
+pub(super) const M: File<'static> = ("src/main.ts", "import { f } from './x';");
+pub(super) const TS: &str = "export const f = 1;";
+pub(super) const APP: File<'static> = (
     "package.json",
     r#"{"name":"app","dependencies":{"widget":"^1.0.0"}}"#,
 );
@@ -390,23 +390,23 @@ fn a_wildcard_or_unindexed_ambient_module_refuses_the_external_certificate() {
 
 // ---- certificate P: the link table ----
 
-const WEB: &str = "apps/web/src/main.ts";
-const UI: File<'static> = (
+pub(super) const WEB: &str = "apps/web/src/main.ts";
+pub(super) const UI: File<'static> = (
     "packages/ui/package.json",
     r#"{"name":"ui","version":"2.0.0"}"#,
 );
-const NPM: File<'static> = ("package-lock.json", r#"{"lockfileVersion":3}"#);
-const PNPM: File<'static> = (
+pub(super) const NPM: File<'static> = ("package-lock.json", r#"{"lockfileVersion":3}"#);
+pub(super) const PNPM: File<'static> = (
     "pnpm-workspace.yaml",
     "packages:\n  - 'packages/*'\n  - 'apps/*'\n",
 );
 const YARN1: File<'static> = ("yarn.lock", "# yarn lockfile v1\n");
-const YARN2: File<'static> = ("yarn.lock", "__metadata:\n  version: 8\n");
-const NM: File<'static> = (".yarnrc.yml", "nodeLinker: node-modules\n");
-const PNP: File<'static> = (".yarnrc.yml", "enableGlobalCache: true\n");
-const WS: &str = r#"{"name":"root","workspaces":["packages/*","apps/*"]}"#;
+pub(super) const YARN2: File<'static> = ("yarn.lock", "__metadata:\n  version: 8\n");
+pub(super) const NM: File<'static> = (".yarnrc.yml", "nodeLinker: node-modules\n");
+pub(super) const PNP: File<'static> = (".yarnrc.yml", "enableGlobalCache: true\n");
+pub(super) const WS: &str = r#"{"name":"root","workspaces":["packages/*","apps/*"]}"#;
 
-fn web(root: &'static str, declaration: &str, extra: &[File<'static>]) -> String {
+pub(super) fn web(root: &'static str, declaration: &str, extra: &[File<'static>]) -> String {
     let pkg = if declaration.is_empty() {
         r#"{"name":"web"}"#.to_owned()
     } else {
