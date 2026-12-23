@@ -320,10 +320,18 @@ row!(
     "exact"
 );
 row!(
-    python_def_default_matches_main,
+    python_def_default_of_a_certified_function_is_eager,
     PY,
     "def f(y):\n    log()\n    def g(z=y):\n        return z\n    return g\n",
     "f:y@1->y@3",
+    "exact"
+);
+// Main's rule where the function has no certificate (a `with`): the definition is a capture as a whole.
+row!(
+    python_def_default_of_a_refused_function_matches_main,
+    PY,
+    "def f(y):\n    with a():\n        log()\n    def g(z=y):\n        return z\n    return g\n",
+    "f:y@1->y@4",
     "cfg_incomplete"
 );
 row!(

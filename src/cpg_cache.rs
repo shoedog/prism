@@ -389,7 +389,8 @@ mod stream;
 ///   accessor table and its layout changes.
 /// - v222: a value written over several lines carries its reads to the assignment (stmt-span S2-min, #1093).
 /// - v223: a Go function declared once per build constraint is a set of `build_alternative` candidates; inventory files keep their build profile (#1088 1g).
-const CACHE_VERSION: u32 = 223;
+/// - v225: a certified Python pair of a function without a loop takes its own graph's label (#1085 S4.2). Labels only, same layout.
+const CACHE_VERSION: u32 = 225;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -923,7 +924,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 223);
+        assert_eq!(super::CACHE_VERSION, 225);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

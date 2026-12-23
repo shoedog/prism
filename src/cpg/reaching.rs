@@ -61,6 +61,7 @@ pub(super) mod join_kind;
 mod legacy_classify;
 mod py_bind;
 mod py_inputs;
+mod py_labels;
 mod py_nested_header;
 mod py_trace;
 mod py_unrecorded;
@@ -549,6 +550,8 @@ fn reaching_definitions_impl(
         &binding_facts,
         &line_index,
     );
+    // S4.2 (#1085): the owner's certified graph; `None` for every other owner.
+    let mut py_labels = py_labels::PyLabels::solve(pass, parsed, *func_node, &defs, &binding_facts);
     let mut labels: BTreeMap<(VarLocation, VarLocation), FlowConfidence> = BTreeMap::new();
     let mut exact_labels = BTreeMap::new();
     let mut loop_carried_edges = BTreeSet::new();
@@ -631,6 +634,8 @@ fn reaching_definitions_impl(
         {
             loop_carried_edges.insert(key.clone());
         }
+        py_labels::note(&mut py_labels, edge, label);
+        let label = py_labels::or_line_graph(&mut py_labels, edge, label);
         labels
             .entry(key)
             .and_modify(|stored| *stored = stored.worst(label))
@@ -681,11 +686,13 @@ fn reaching_definitions_impl(
         );
         let label = binds.withhold(label, &candidates, edge.to.line);
         let label = go_l2.refine(label, edge, &candidates, &mut statements, &mut paths);
+        let label = py_labels::or_line_graph(&mut py_labels, edge, label);
         exact_labels
             .entry(key)
             .and_modify(|stored: &mut FlowConfidence| *stored = stored.worst(label))
             .or_insert(label);
     }
+    py_labels::write_moves(py_labels, &labels);
 
     let recall = contribution::analyze(
         parsed,
@@ -791,7 +798,7 @@ fn classify_edge(
             kill,
             flat_in_sets,
             flat_kill,
-            paths.successors,
+            &paths.successors,
             collapsed,
             capture_facts,
             census,
