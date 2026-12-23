@@ -3,9 +3,9 @@
 //! The stored CFG has no edge from the normal end of a `try` body to what follows the statement,
 //! none from a later statement of the body to a handler, and none from a leave to the `finally`
 //! it passes. The review walks that graph first, and then a second time with these steps, taken
-//! from the syntax ([`crate::cfg::exits::TrySteps`]), for the sinks the first walk never visits.
-//! The graph, its labels and every other reader stay as they are. In a file without `try` the
-//! reach here is [`CodePropertyGraph::cfg_reachable_lines`].
+//! from the syntax ([`crate::cfg::exits::TrySteps`]), for the lines on which the first walk judges
+//! no sink. The graph, its labels and every other reader stay as they are. In a file without `try`
+//! the reach here is [`CodePropertyGraph::cfg_reachable_lines`].
 
 use crate::ast::ParsedFile;
 use crate::cfg::exits::{Entry, TrySteps};

@@ -1,8 +1,8 @@
 //! What a default review reaches after, and around, a `try` (#1131).
 //!
 //! `tests/fixtures/taint_try_exit/<language>.txt` holds one program per row. The lines marked
-//! `@seed` are the diff; without one every line is, as in a new file. Every sink line says what the review must do and, by the word, whether
-//! that is right:
+//! `@seed` are the diff; without one every line is, as in a new file. Every sink line says what the
+//! review must do and, by the word, whether that is right:
 //!
 //! - `@found`: the value can arrive and the sink is reported;
 //! - `@silent`: it cannot, and nothing is reported;
