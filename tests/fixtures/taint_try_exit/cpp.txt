@@ -1,0 +1,1009 @@
+=== RED A01 one handler returns
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (E1& e) {
+        return 1;
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== RED A02 handler raises
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (E1& e) {
+        throw E1();
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== RED A03 two handlers, both leave
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (E1& e) {
+        return 1;
+    } catch (E2& e) {
+        throw E1();
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== RED A04 two, second completes
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (E1& e) {
+        return 1;
+    } catch (E2& e) {
+        log();
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== RED A05 two, first completes
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (E1& e) {
+        log();
+    } catch (E2& e) {
+        return 1;
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP A06 handler completes
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (E1& e) {
+        log();
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== RED A08 handler ends in if, both arms leave
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (E1& e) {
+        if (cond()) {
+            return 1;
+        } else {
+            throw E1();
+        }
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP A09 handler ends in if, one arm leaves
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (E1& e) {
+        if (cond()) {
+            return 1;
+        }
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== RED D01 nested in body, then more
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    try {
+        try {
+            risk();
+        } catch (E1& e) {
+            return 1;
+        }
+        system(cmd); // @found
+    } catch (E1& e) {
+        return 1;
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== RED D02 nested is last in body
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    try {
+        try {
+            risk();
+        } catch (E1& e) {
+            return 1;
+        }
+    } catch (E1& e) {
+        return 1;
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== RED D03 nested in handler
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (E1& e) {
+        try {
+            risk();
+        } catch (E1& e) {
+            return 1;
+        }
+        system(cmd); // @found
+        return 1;
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP E01 last in if arm
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    if (cond()) {
+        try {
+            risk();
+        } catch (E1& e) {
+            return 1;
+        }
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP E02 last in if arm, else arm
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    if (cond()) {
+        try {
+            risk();
+        } catch (E1& e) {
+            return 1;
+        }
+    } else {
+        log();
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== RED E03 last in else arm
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    if (cond()) {
+        return 1;
+    } else {
+        try {
+            risk();
+        } catch (E1& e) {
+            return 1;
+        }
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP E04 last in loop, sink on top
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    while (cond()) {
+        system(cmd); // @found
+        try {
+            risk();
+        } catch (E1& e) {
+            return 1;
+        }
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== RED E05 in loop, handler continues, sink below
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    while (cond()) {
+        try {
+            risk();
+        } catch (E1& e) {
+            continue;
+        }
+        system(cmd); // @found
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== RED E06 in loop, handler breaks, sink below
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    while (cond()) {
+        try {
+            risk();
+        } catch (E1& e) {
+            break;
+        }
+        system(cmd); // @found
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP E07 last in loop, handler continues
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    while (cond()) {
+        try {
+            risk();
+        } catch (E1& e) {
+            continue;
+        }
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP E08 retry: break in body, handler completes
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    while (true) {
+        try {
+            risk();
+            break;
+        } catch (E1& e) {
+            log();
+        }
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP E09 retry: break in body, handler continues
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    while (true) {
+        try {
+            risk();
+            break;
+        } catch (E1& e) {
+            continue;
+        }
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP E10 retry: return in body, forever (after is dead)
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    while (true) {
+        try {
+            risk();
+            return 1;
+        } catch (E1& e) {
+            log();
+        }
+    }
+    system(cmd); // @found-dead
+    return 0;
+}
+=== RED E11 last in with
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    {
+        try {
+            risk();
+        } catch (E1& e) {
+            return 1;
+        }
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== RED E12 with in body
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    try {
+        {
+            risk();
+        }
+    } catch (E1& e) {
+        return 1;
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP E13 last in switch case
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            try {
+                risk();
+            } catch (E1& e) {
+                return 1;
+            }
+            break;
+        case 2:
+            log();
+            break;
+        default:
+            log();
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP F01 body returns (after is dead)
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    try {
+        risk();
+        return 1;
+    } catch (E1& e) {
+        return 1;
+    }
+    system(cmd); // @silent
+    return 0;
+}
+=== KEEP F02 body throws, handler leaves (after is dead)
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    try {
+        risk();
+        throw E1();
+    } catch (E1& e) {
+        return 1;
+    }
+    system(cmd); // @silent
+    return 0;
+}
+=== RED F03 body returns, handler completes
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    try {
+        risk();
+        return 1;
+    } catch (E1& e) {
+        log();
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP F04 body continues (below is dead)
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    while (cond()) {
+        try {
+            risk();
+            continue;
+        } catch (E1& e) {
+            return 1;
+        }
+        system(cmd); // @silent
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP F05 body breaks (below is dead)
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    while (cond()) {
+        try {
+            risk();
+            break;
+        } catch (E1& e) {
+            return 1;
+        }
+        system(cmd); // @silent
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP F06 body: if, both arms leave (dead)
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    try {
+        risk();
+        if (cond()) {
+            return 1;
+        } else {
+            throw E1();
+        }
+    } catch (E1& e) {
+        return 1;
+    }
+    system(cmd); // @silent
+    return 0;
+}
+=== RED F07 body: if, one arm leaves
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    try {
+        risk();
+        if (cond()) {
+            return 1;
+        }
+    } catch (E1& e) {
+        return 1;
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP F08 body: endless loop (dead)
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    try {
+        while (true) {
+            risk();
+        }
+    } catch (E1& e) {
+        return 1;
+    }
+    system(cmd); // @silent
+    return 0;
+}
+=== RED F09 body: loop with break
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    try {
+        while (true) {
+            risk();
+            break;
+        }
+    } catch (E1& e) {
+        return 1;
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== RED F10 body: loop
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    try {
+        while (cond()) {
+            risk();
+        }
+    } catch (E1& e) {
+        return 1;
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP F11 body: nested try, all leave (dead)
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    try {
+        try {
+            risk();
+            return 1;
+        } catch (E1& e) {
+            return 1;
+        }
+    } catch (E1& e) {
+        return 1;
+    }
+    system(cmd); // @silent
+    return 0;
+}
+=== KEEP F12 body: switch, all arms leave (dead)
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    try {
+        risk();
+        switch (pick()) {
+            case 1:
+                return 1;
+            case 2:
+                throw E1();
+            default:
+                return 1;
+        }
+    } catch (E1& e) {
+        return 1;
+    }
+    system(cmd); // @silent
+    return 0;
+}
+=== RED F13 body: switch, one arm completes
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    try {
+        risk();
+        switch (pick()) {
+            case 1:
+                return 1;
+            case 2:
+                log();
+                break;
+            default:
+                return 1;
+        }
+    } catch (E1& e) {
+        return 1;
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== RED G01 seed in body
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    try {
+        cmd = a; // @seed
+        risk();
+    } catch (E1& e) {
+        return 1;
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== RED G02 seed in body, sinks in handlers
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    try {
+        cmd = a; // @seed
+        risk();
+    } catch (E1& e) {
+        system(cmd); // @found
+        return 1;
+    } catch (E2& e) {
+        system(cmd); // @found
+        throw E1();
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== RED G05 seed in 1st handler, 2nd leaves
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    try {
+        risk();
+    } catch (E1& e) {
+        cmd = a; // @seed
+    } catch (E2& e) {
+        return 1;
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP G08 seed in an arm that returns
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    try {
+        if (cond()) {
+            cmd = a; // @seed
+            return 1;
+        }
+        risk();
+    } catch (E1& e) {
+        return 1;
+    }
+    system(cmd); // @silent
+    return 0;
+}
+=== KEEP G10 seed in try in loop, sink on top
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    while (cond()) {
+        system(cmd); // @found
+        try {
+            cmd = a; // @seed
+            risk();
+        } catch (E1& e) {
+            continue;
+        }
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== RED G11 seed at end of body
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    try {
+        risk();
+        cmd = a; // @seed
+    } catch (E1& e) {
+        return 1;
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP G12 seed in 1st handler, sink in 2nd handler
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    try {
+        risk();
+    } catch (E1& e) {
+        cmd = a; // @seed
+    } catch (E2& e) {
+        system(cmd); // @found-dead
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP G14 seed in body, handler 1 completes
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    try {
+        cmd = a; // @seed
+        risk();
+    } catch (E1& e) {
+        system(cmd); // @found
+    } catch (E2& e) {
+        system(cmd); // @found
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== RED G15 seed in body with branch before leave
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    try {
+        if (cond()) {
+            cmd = a; // @seed
+            throw E1();
+        }
+        risk();
+    } catch (E1& e) {
+        system(cmd); // @found
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== RED G16 seed in body, throw to the handler
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    try {
+        cmd = a; // @seed
+        throw E1();
+    } catch (E1& e) {
+        system(cmd); // @found
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== RED G17 seed in body, handler 2 completes
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    try {
+        cmd = a; // @seed
+        risk();
+    } catch (E1& e) {
+        return 1;
+    } catch (E2& e) {
+        system(cmd); // @found
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== RED G18 seed in handler, inner leave to outer handler
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    try {
+        try {
+            risk();
+        } catch (E1& e) {
+            cmd = a; // @seed
+            throw E1();
+        }
+    } catch (E1& e) {
+        system(cmd); // @found
+        return 1;
+    }
+    system(cmd); // @silent
+    return 0;
+}
+=== KEEP N01 switch, all arms leave but one
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            return 1;
+        case 2:
+            log();
+            break;
+        default:
+            throw E1();
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP N12 switch, every arm breaks
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            log();
+            break;
+        case 2:
+            log();
+            break;
+        default:
+            log();
+            break;
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP N13 switch, last arm falls out
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            log();
+            break;
+        case 2:
+            log();
+            break;
+        default:
+            log();
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP N20 loop: seed then break
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    while (cond()) {
+        cmd = a; // @seed
+        break;
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP N24 try in loop: seed, break; handler leaves
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    while (cond()) {
+        try {
+            risk();
+            cmd = a; // @seed
+            break;
+        } catch (E1& e) {
+            return 1;
+        }
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== RED P01 catch all
+int run(char *a) {
+  char *cmd = 0;
+  cmd = a; // @seed
+  try {
+    risk();
+  } catch (...) {
+    return 1;
+  }
+  system(cmd); // @found
+  return 0;
+}
+=== RED P02 catch all rethrow
+int run(char *a) {
+  char *cmd = 0;
+  cmd = a; // @seed
+  try {
+    risk();
+  } catch (...) {
+    throw;
+  }
+  system(cmd); // @found
+  return 0;
+}
+=== KEEP P03 function try block
+int run(char *a) try {
+  char *cmd = 0;
+  cmd = a; // @seed
+  risk();
+  system(cmd); // @found
+  return 0;
+} catch (...) {
+  return 1;
+}
+=== KEEP P04 abort in catch
+int run(char *a) {
+  char *cmd = 0;
+  cmd = a; // @seed
+  try {
+    risk();
+  } catch (...) {
+    abort();
+  }
+  system(cmd); // @found
+  return 0;
+}
+=== RED X11 the body ends in exit(0)
+#include <cstdlib>
+int run(char *a) {
+    char *cmd = 0;
+    try {
+        cmd = a; // @seed
+        exit(0);
+    } catch (E1 &e) {
+        return 1;
+    }
+    system(cmd); // @found-dead
+    return 2;
+}
+=== RED X12 the body ends in std::exit(0)
+#include <cstdlib>
+int run(char *a) {
+    char *cmd = 0;
+    try {
+        cmd = a; // @seed
+        std::exit(0);
+    } catch (E1 &e) {
+        return 1;
+    }
+    system(cmd); // @found-dead
+    return 2;
+}
+=== RED X13 the body ends in abort()
+#include <cstdlib>
+int run(char *a) {
+    char *cmd = 0;
+    try {
+        cmd = a; // @seed
+        abort();
+    } catch (E1 &e) {
+        return 1;
+    }
+    system(cmd); // @found-dead
+    return 2;
+}
+=== RED X14 the body ends in std::abort()
+#include <cstdlib>
+int run(char *a) {
+    char *cmd = 0;
+    try {
+        cmd = a; // @seed
+        std::abort();
+    } catch (E1 &e) {
+        return 1;
+    }
+    system(cmd); // @found-dead
+    return 2;
+}
+=== RED X15 the body ends in _Exit(0)
+#include <cstdlib>
+int run(char *a) {
+    char *cmd = 0;
+    try {
+        cmd = a; // @seed
+        _Exit(0);
+    } catch (E1 &e) {
+        return 1;
+    }
+    system(cmd); // @found-dead
+    return 2;
+}
+=== RED X16 exit is a function of the file
+static void exit(int c) { log(); }
+int run(char *a) {
+    char *cmd = 0;
+    try {
+        cmd = a; // @seed
+        exit(0);
+    } catch (E1 &e) {
+        return 1;
+    }
+    system(cmd); // @found
+    return 2;
+}
+=== KEEP X17 the body ends in co_return [parse only: not a coroutine]
+#include <cstdlib>
+int run(char *a) {
+    char *cmd = 0;
+    try {
+        cmd = a; // @seed
+        co_return 1;
+    } catch (E1 &e) {
+        return 1;
+    }
+    system(cmd); // @silent
+    return 2;
+}
+=== RED X22 a return in an if on the row of the last statement
+int run(char *a) {
+  char *cmd = 0;
+  try {
+    cmd = a; // @seed
+    if (!cmd) return 1; log(cmd);
+  } catch (E1 &e) {
+    return 1;
+  }
+  system(cmd); // @found
+  return 2;
+}
