@@ -17,7 +17,7 @@
 //! of the first is a `taint_source` of its own.
 
 use super::diff_dependence::{DiffTouch, Sources};
-use prism::data_flow::{FlowPath, VarLocation};
+use prism::data_flow::{FlowEdge, FlowPath, VarLocation};
 use prism::finding_confidence::EvidencePath;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -29,17 +29,24 @@ type Line = (String, usize);
 
 /// Takes the added targets out of `paths` and appends every path that held one, whole. Returns
 /// where the appended ones start.
+///
+/// The first `walked` paths are the walk's, the others those of the target seeds. A line can be the
+/// source of both, and one hop then be of the first stage here and of the second there: each part
+/// is judged by what its own traversal says.
 pub(super) fn split(
     paths: &mut Vec<FlowPath>,
+    walked: usize,
     evidence: &FlowEvidence,
     added: &AddedHops,
 ) -> usize {
     let mut whole = Vec::new();
-    for path in paths.iter_mut() {
-        let first = |edge: &prism::data_flow::FlowEdge| {
+    for (at, path) in paths.iter_mut().enumerate() {
+        let first = |edge: &FlowEdge| {
             let hop = (edge.from.clone(), edge.to.clone());
-            // The walk's evidence decides a hop it has, whatever a target seed's flat walk says.
-            !(evidence.get(&hop)).map_or_else(|| added.contains(&hop), |evidence| evidence.added)
+            match at < walked {
+                true => !evidence.get(&hop).is_some_and(|path| path.added),
+                false => !added.contains(&hop),
+            }
         };
         if !path.edges.iter().all(first) {
             whole.push(path.clone());
@@ -52,6 +59,17 @@ pub(super) fn split(
     let start = paths.len();
     paths.append(&mut whole);
     start
+}
+
+/// The walk's evidence for a hop of a path in the first stage, or in the second (`across`). A hop
+/// of the first that the walk has in the second only is a target seed's: the walk shows nothing
+/// for it.
+pub(super) fn evidence_of(evidence: &FlowEvidence, edge: &FlowEdge, across: bool) -> EvidencePath {
+    let walked = evidence.get(&(edge.from.clone(), edge.to.clone()));
+    let walked = walked.filter(|path| across || !path.added);
+    walked
+        .cloned()
+        .unwrap_or_else(|| EvidencePath::unlabeled_for("taint"))
 }
 
 /// What one stage gave.

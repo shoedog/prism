@@ -183,6 +183,7 @@ pub(super) fn slice_attributed_impl(
     } else {
         ctx.taint_forward_cfg_labeled(&taint_sources, policy)
     };
+    let walked = paths.len();
     let mut added = AddedHops::new();
     if let Some(trace) = trace {
         let sources = super::trace::CaptureSources {
@@ -213,10 +214,11 @@ pub(super) fn slice_attributed_impl(
     #[cfg(test)]
     old_visits::replace_fixture_paths(&mut paths);
     // `paths[..added_from]` are the paths without the cross-line hops of wrapped assignments.
-    let added_from = stages::split(&mut paths, &flow_evidence, &added);
+    let added_from = stages::split(&mut paths, walked, &flow_evidence, &added);
     let mut stages = [Stage::default(), Stage::default()];
     for (at, path) in paths.iter().enumerate() {
-        let stage = &mut stages[usize::from(at >= added_from)];
+        let across = at >= added_from;
+        let stage = &mut stages[usize::from(across)];
         if let Some(from) = path.edges.first().map(|edge| &edge.from) {
             stage
                 .source_spans
@@ -225,10 +227,7 @@ pub(super) fn slice_attributed_impl(
                 .insert((from.start_byte, from.end_byte));
         }
         for edge in &path.edges {
-            let evidence = flow_evidence
-                .get(&(edge.from.clone(), edge.to.clone()))
-                .cloned()
-                .unwrap_or_else(|| EvidencePath::unlabeled_for("taint"));
+            let evidence = stages::evidence_of(&flow_evidence, edge, across);
             keep_best_evidence(
                 &mut stage.evidence_by_lines,
                 (

@@ -373,6 +373,34 @@ fn test_value_feed_a_continuation_line_seed_has_the_scope_of_its_statement() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// A continuation line whose statement the control-flow graph does not hold has no scope, and takes
+/// no cross-line hop: also in a repository whose graph has no control-flow edge at all.
+#[test]
+fn test_value_feed_a_seed_without_a_statement_scope_takes_no_hop() {
+    let literal = "package a\n\nfunc outer(src string) {\n\tfunc(src string) {\n\t\tt := (\n\t\t\tsrc)\n\t\tprintln(t)\n\t}(src)\n}\n";
+    let two_statements = "package a\n\nfunc other() {\n\ta := 1\n\tprintln(a)\n}\n";
+    for (second, edges) in [(None, false), (Some(two_statements), true)] {
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::write(dir.path().join("a.go"), literal).unwrap();
+        if let Some(text) = second {
+            std::fs::write(dir.path().join("b.go"), text).unwrap();
+        }
+        let repo = Arc::new(load_repo(dir.path()).unwrap());
+        let index = Arc::new(NavigationIndex::build(&repo));
+        assert_eq!(index.cpg().has_cfg_edges(), edges);
+        let feeds = |edge: &CpgEdge| matches!(edge, CpgEdge::ValueFeed(_));
+        assert!(index.cpg().graph.edge_weights().any(feeds));
+        let session = NavigationSession { index, repo };
+        let at = |line| {
+            let file = "a.go".to_string();
+            [SeedSpec::Loc { file, line }]
+        };
+        let found = taint_reaches(&session, &at(6), Some(&at(7))).unwrap();
+        let verdict = found.reasoning.unwrap().reachability;
+        assert_eq!(verdict, Some(Reachability::NotReached), "{edges}");
+    }
+}
+
 /// Two reads in one sanitizer argument are two hops through one sanitizer.
 #[test]
 fn test_value_feed_two_reads_in_one_sanitizer_argument_stay_sanitized() {
@@ -671,6 +699,15 @@ fn test_value_feed_a_finding_keeps_its_source_beside_a_target_seed() {
 
 /// The findings of a review whose diff changes `lines` of `file` only, each with its evidence.
 fn review_findings(ctx: &CpgContext, file: &str, lines: &[usize]) -> Vec<(SliceFinding, String)> {
+    review_findings_of(ctx, file, lines, false)
+}
+
+fn review_findings_of(
+    ctx: &CpgContext,
+    file: &str,
+    lines: &[usize],
+    return_flow: bool,
+) -> Vec<(SliceFinding, String)> {
     let diff = DiffInput {
         files: vec![DiffInfo {
             file_path: file.to_string(),
@@ -678,7 +715,10 @@ fn review_findings(ctx: &CpgContext, file: &str, lines: &[usize]) -> Vec<(SliceF
             diff_lines: lines.iter().copied().collect(),
         }],
     };
-    let config = algorithms::taint::TaintConfig::default();
+    let config = algorithms::taint::TaintConfig {
+        return_flow,
+        ..Default::default()
+    };
     let result = algorithms::taint::slice(ctx, &diff, &config).unwrap();
     assert_eq!(result.findings.len(), result.evidence.len());
     let evidence = result.evidence.iter().map(|e| format!("{e:?}"));
@@ -781,19 +821,100 @@ fn test_value_feed_control_a_sink_of_both_stages_keeps_its_category() {
 /// them, word for word: category, severity, source, evidence.
 #[test]
 fn test_value_feed_every_finding_of_a_review_is_kept() {
-    for file in PREEXISTING.into_iter().chain(["target_seed.py"]) {
+    let seeds = ["target_seed.py", "both_kinds.py"];
+    for file in PREEXISTING.into_iter().chain(seeds) {
         with_and_without("value_feed_stages", file, |base, head| {
             for line in 1..=head.files[file].source.lines().count() {
-                let all = |ctx| -> Vec<String> {
-                    let found = review_findings(ctx, file, &[line]);
-                    found.iter().map(|finding| format!("{finding:?}")).collect()
-                };
-                let (before, after) = (all(base), all(head));
-                let lost: Vec<_> = before.iter().filter(|f| !after.contains(f)).collect();
-                assert!(lost.is_empty(), "{file}:{line}: {lost:#?}");
+                for return_flow in [false, true] {
+                    let all = |ctx| -> Vec<String> {
+                        let found = review_findings_of(ctx, file, &[line], return_flow);
+                        found.iter().map(|finding| format!("{finding:?}")).collect()
+                    };
+                    let (before, after) = (all(base), all(head));
+                    let lost: Vec<_> = before.iter().filter(|f| !after.contains(f)).collect();
+                    assert!(lost.is_empty(), "{file}:{line}: {lost:#?}");
+                }
             }
         });
     }
+}
+
+/// Every root a review retains without the edges is there with them, with every location it reaches
+/// and the evidence of each.
+#[test]
+fn test_value_feed_every_retained_root_is_kept() {
+    let seeds = ["target_seed.py", "both_kinds.py"];
+    for file in PREEXISTING.into_iter().chain(seeds) {
+        with_and_without("value_feed_stages", file, |base, head| {
+            let every: Vec<_> = (1..=head.files[file].source.lines().count()).collect();
+            let config = |return_flow| algorithms::taint::TaintConfig {
+                sources: every.iter().map(|&at| (file.to_string(), at)).collect(),
+                taint_from_diff: false,
+                return_flow,
+                ..Default::default()
+            };
+            for return_flow in [false, true] {
+                let reached = |ctx| -> BTreeSet<String> {
+                    let (diff, config) = (DiffInput { files: vec![] }, config(return_flow));
+                    let trace = algorithms::taint::slice_with_trace(ctx, &diff, &config);
+                    let roots = trace.unwrap().1.roots.into_iter();
+                    let each = roots.flat_map(|root| {
+                        let from = format!("{:?} {:?} {:?}", root.origin, root.seed, root.location);
+                        let hop = move |hop| format!("{from} -> {hop:?}");
+                        root.reached.into_iter().map(hop).collect::<Vec<_>>()
+                    });
+                    each.collect()
+                };
+                let (before, after) = (reached(base), reached(head));
+                assert!(before.len() < after.len(), "{file} {return_flow}");
+                let lost: Vec<_> = before.difference(&after).collect();
+                assert!(lost.is_empty(), "{file} {return_flow}: {lost:#?}");
+            }
+        });
+    }
+}
+
+/// A changed line that is a framework read is a line seed and a target seed. The walk of the first
+/// reaches the sink by the wrapped call only, the second by the variable's name: the finding is the
+/// one the name gives, with no evidence of the walk's. Control: without a target seed (`plain`)
+/// the walk's own finding.
+#[test]
+fn test_value_feed_a_changed_framework_read_keeps_the_finding_of_its_target_seed() {
+    let file = "both_kinds.py";
+    with_and_without("value_feed_stages", file, |base, head| {
+        let line = |function, mark| marked(&head.files[file].source, Some(function), mark)[0];
+        // The target seed of a decorated handler is at its first line, the one before.
+        for (function, kept, before) in [
+            ("django", true, 0),
+            ("django_one", true, 0),
+            ("flask", true, 0),
+            ("flask_one", true, 0),
+            ("fastapi", true, 1),
+            ("plain", false, 0),
+        ] {
+            let (seed, sink) = (line(function, "seed"), line(function, "sink"));
+            for return_flow in [false, true] {
+                let at_sink = |ctx| -> Vec<_> {
+                    let found = review_findings_of(ctx, file, &[seed], return_flow).into_iter();
+                    found
+                        .filter(|(f, _)| f.line == sink && is_taint_sink(f))
+                        .collect()
+                };
+                let after = at_sink(head);
+                let [(finding, evidence)] = &after[..] else {
+                    panic!("{function}: {after:?}");
+                };
+                let source = format!("from line {} reaches", seed - before);
+                assert!(finding.description.contains(&source), "{finding:?}");
+                assert_eq!(evidence.contains("added: true"), !kept, "{function}");
+                if kept {
+                    assert_eq!(format!("{:?}", at_sink(base)), format!("{after:?}"));
+                } else {
+                    assert!(at_sink(base).is_empty(), "{function}");
+                }
+            }
+        }
+    });
 }
 
 /// `~` is the indent of the callable's body.

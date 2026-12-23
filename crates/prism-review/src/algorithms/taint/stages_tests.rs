@@ -52,7 +52,7 @@ fn split_takes_the_added_targets_out_and_appends_the_whole_paths() {
         ((at(4), at(5)), across),
     ]);
     let added = AddedHops::from([(at(6), at(7))]);
-    let start = split(&mut paths, &evidence, &added);
+    let start = split(&mut paths, 2, &evidence, &added);
     let first = [(1, vec![2]), (6, vec![8]), (9, vec![2])];
     assert_eq!(shape(&paths[..start]), first);
     let whole = [(1, vec![2, 3]), (4, vec![5]), (6, vec![7, 8])];
@@ -63,21 +63,33 @@ fn split_takes_the_added_targets_out_and_appends_the_whole_paths() {
 #[test]
 fn split_leaves_paths_without_added_targets_alone() {
     let mut paths = vec![path(1, &[2, 3]), path(4, &[5])];
-    let start = split(&mut paths, &FlowEvidence::new(), &AddedHops::new());
+    let start = split(&mut paths, 1, &FlowEvidence::new(), &AddedHops::new());
     assert_eq!((start, paths.len()), (2, 2));
     assert_eq!(shape(&paths), [(1, vec![2, 3]), (4, vec![5])]);
 }
 
-/// A target seed's flat walk has a hop by a wrapped assignment only, and the walk has the same hop
-/// without one: the walk's evidence decides.
+/// One line is a source of the walk and of a target seed, and each has a hop in its first stage
+/// that the other has by a wrapped assignment only: neither takes the other's out, and the seed's
+/// has no evidence of the walk's.
 #[test]
-fn split_judges_a_hop_the_walk_has_by_its_evidence() {
-    let mut paths = vec![path(1, &[2]), path(1, &[2, 3])];
-    let evidence = FlowEvidence::from([((at(1), at(2)), EvidencePath::default())]);
-    let added = AddedHops::from([(at(1), at(2)), (at(1), at(3))]);
-    let start = split(&mut paths, &evidence, &added);
-    assert_eq!(shape(&paths[..start]), [(1, vec![2]), (1, vec![2])]);
-    assert_eq!(shape(&paths[start..]), [(1, vec![2, 3])]);
+fn split_judges_a_path_by_its_own_traversal() {
+    let mut paths = vec![path(1, &[2, 3]), path(1, &[2, 3])];
+    let mut across = EvidencePath::default();
+    across.added = true;
+    let shown = EvidencePath::default();
+    let evidence = FlowEvidence::from([
+        ((at(1), at(2)), shown.clone()),
+        ((at(1), at(3)), across.clone()),
+    ]);
+    let added = AddedHops::from([(at(1), at(2))]);
+    let start = split(&mut paths, 1, &evidence, &added);
+    assert_eq!(shape(&paths[..start]), [(1, vec![2]), (1, vec![3])]);
+    assert_eq!(shape(&paths[start..]), [(1, vec![2, 3]), (1, vec![2, 3])]);
+    let of =
+        |path: usize, edge: usize, second| evidence_of(&evidence, &paths[path].edges[edge], second);
+    assert_eq!(of(0, 0, false), shown);
+    assert_eq!(of(1, 0, false), EvidencePath::unlabeled_for("taint"));
+    assert_eq!(of(start, 1, true), across);
 }
 
 /// A stage knows the sources its own paths and source-line rules gave, with the bytes they start

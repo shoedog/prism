@@ -194,7 +194,7 @@ impl CodePropertyGraph {
         }
         let published = published.clone();
         let own_scope;
-        let (src_line, cfg_scope) = if has_cfg && self.feeds_across_lines(root) {
+        let (src_line, cfg_scope) = if self.feeds_across_lines(root) {
             let Some(line) = self.fed_statement_line(root, src_file, return_flow_mode) else {
                 return;
             };

@@ -3,7 +3,7 @@
 use super::source_scope::admission::RunScope;
 use super::{TaintConfig, TaintSeed};
 use prism::cpg::CpgContext;
-use prism::data_flow::{FlowPath, VarLocation};
+use prism::data_flow::{FlowEdge, FlowPath, VarLocation};
 use prism::diff::DiffInput;
 use prism::finding_confidence::EvidencePath;
 use prism::slice::SliceResult;
@@ -124,8 +124,13 @@ pub(super) fn capture(
     }
     // Every frontier, including a single synthetic seed's subset, sees the
     // complete collision population. A subset cannot revive an overwritten label.
-    let ambiguous = ambiguous_pairs(paths);
-    let frontiers = index_frontiers(&paths[..original_len], evidence, &ambiguous);
+    // A hop that only a wrapped assignment gives a seed is new: it unlabels no other.
+    let added_hop = |edge: &FlowEdge| added_hops.contains(&(edge.from.clone(), edge.to.clone()));
+    let (walked, synthetic) = paths.split_at(original_len);
+    let synthetic_edges = synthetic.iter().flat_map(|path| &path.edges);
+    let population = walked.iter().flat_map(|path| &path.edges);
+    let ambiguous = ambiguous_pairs(population.chain(synthetic_edges.filter(|e| !added_hop(e))));
+    let frontiers = index_frontiers(walked, evidence, &ambiguous, |_, _| true);
     for (seed, origin) in seeds {
         // Include isolated source uses: legacy FlowPath drops empty frontiers.
         let locations = ctx
@@ -147,7 +152,10 @@ pub(super) fn capture(
             seed,
             TaintRootOrigin::Framework,
             locations,
-            &index_frontiers(added, evidence, &ambiguous),
+            // A seed takes the walk's evidence for a hop of the same stage only.
+            &index_frontiers(added, evidence, &ambiguous, |edge, path| {
+                path.added == added_hop(edge)
+            }),
         );
     }
     trace.roots.sort_by(|a, b| {
@@ -183,10 +191,10 @@ impl TaintTrace {
     }
 }
 
-fn ambiguous_pairs(paths: &[FlowPath]) -> AmbiguousPairs {
+fn ambiguous_pairs<'a>(edges: impl Iterator<Item = &'a FlowEdge>) -> AmbiguousPairs {
     let mut first = BTreeMap::new();
     let mut ambiguous = AmbiguousPairs::new();
-    for edge in paths.iter().flat_map(|path| &path.edges) {
+    for edge in edges {
         let pair = (edge.from.clone(), edge.to.clone());
         let bytes = (
             edge.from.start_byte,
@@ -207,6 +215,7 @@ fn index_frontiers(
     paths: &[FlowPath],
     evidence: &FlowEvidence,
     ambiguous: &AmbiguousPairs,
+    shown: impl Fn(&FlowEdge, &EvidencePath) -> bool,
 ) -> Frontiers {
     let mut frontiers = Frontiers::new();
     for edge in paths.iter().flat_map(|path| &path.edges) {
@@ -228,6 +237,7 @@ fn index_frontiers(
                         occurrence_cmp(from, &edge.from).is_eq()
                             && occurrence_cmp(to, &edge.to).is_eq()
                     })
+                    .filter(|(_, path)| shown(edge, path))
                     .map(|(_, path)| path.clone())
                     .unwrap_or_else(|| EvidencePath::unlabeled_for("taint")),
             });
@@ -254,8 +264,20 @@ mod tests {
     use super::*;
     use prism::access_path::AccessPath;
     use prism::cpg::{FlowConfidence, FlowDoubt};
-    use prism::data_flow::{FlowEdge, VarAccessKind};
+    use prism::data_flow::VarAccessKind;
     use prism::finding_confidence::EvidenceHop;
+
+    fn ambiguous(paths: &[FlowPath]) -> AmbiguousPairs {
+        ambiguous_pairs(paths.iter().flat_map(|path| &path.edges))
+    }
+
+    fn indexed_frontiers(
+        paths: &[FlowPath],
+        evidence: &FlowEvidence,
+        ambiguous: &AmbiguousPairs,
+    ) -> Frontiers {
+        index_frontiers(paths, evidence, ambiguous, |_, _| true)
+    }
 
     #[test]
     fn trace_preserves_occurrence_and_seed_scope_collisions() {
@@ -288,7 +310,7 @@ mod tests {
             ],
             cleansed_for: BTreeSet::new(),
         }];
-        let frontiers = index_frontiers(&paths, &FlowEvidence::new(), &ambiguous_pairs(&paths));
+        let frontiers = indexed_frontiers(&paths, &FlowEvidence::new(), &ambiguous(&paths));
         let mut trace = TaintTrace::default();
         for span in [(10, 15), (20, 25)] {
             let seed = TaintSeed::target_scoped(
@@ -327,7 +349,7 @@ mod tests {
             edges: vec![paths[0].edges[0].clone()],
             cleansed_for: BTreeSet::new(),
         }];
-        let labeled = index_frontiers(&first_only, &evidence, &ambiguous_pairs(&first_only));
+        let labeled = indexed_frontiers(&first_only, &evidence, &ambiguous(&first_only));
         assert!(
             !labeled[&occurrence_key(&first)][0]
                 .evidence
@@ -338,7 +360,7 @@ mod tests {
             cleansed_for: BTreeSet::new(),
         }];
         assert!(
-            index_frontiers(&second_only, &evidence, &ambiguous_pairs(&second_only))
+            indexed_frontiers(&second_only, &evidence, &ambiguous(&second_only))
                 [&occurrence_key(&second)][0]
                 .evidence
                 .crossed_unlabeled
@@ -408,8 +430,8 @@ mod tests {
             format!("{overwritten:?}"),
             format!("{:?}", witnesses[order[1]])
         );
-        let ambiguous = ambiguous_pairs(&paths);
-        let indexed = index_frontiers(&paths, &evidence, &ambiguous);
+        let ambiguous = ambiguous(&paths);
+        let indexed = indexed_frontiers(&paths, &evidence, &ambiguous);
         for path in &paths {
             let reached = &indexed[&occurrence_key(&path.edges[0].from)][0];
             assert!(
@@ -420,7 +442,7 @@ mod tests {
             assert!(reached.evidence.hops.is_empty());
         }
         let subset = std::slice::from_ref(&paths[order[0]]);
-        let indexed = index_frontiers(subset, &evidence, &ambiguous);
+        let indexed = indexed_frontiers(subset, &evidence, &ambiguous);
         assert!(
             indexed[&occurrence_key(retained)][0]
                 .evidence
@@ -447,7 +469,7 @@ mod tests {
                 FlowEvidence::from([((edge.from.clone(), edge.to.clone()), witnesses[i].clone())]);
             // Repeated identical occurrences are not ambiguity.
             let repeated = vec![paths[i].clone(), paths[i].clone()];
-            let indexed = index_frontiers(&repeated, &evidence, &ambiguous_pairs(&repeated));
+            let indexed = indexed_frontiers(&repeated, &evidence, &ambiguous(&repeated));
             let reached = &indexed[&occurrence_key(&edge.from)];
             assert_eq!(reached.len(), 1);
             assert_eq!(
