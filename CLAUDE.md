@@ -815,14 +815,15 @@ parse error); `binding_unknown` (the qualifier's binding is known; a `NameOnly` 
 reason instead). Unread inputs (`src/repo_loader/go_inventory.rs`) are judged by what they can hide: a `.go`
 file (over the size limit, not UTF-8, unreadable, unparsable, or a symlink to a file) its own directory, and
 a `_test.go` one only from that directory's `_test.go` callers; a symlink to a directory, an unreadable
-directory and a skipped `node_modules`, `target` or `vendor` the subtree at its own path; an entry of unknown type both; `go.work` its module
-root; any other file nothing. A root `build` or `dist`, which the loader skips, is read for the names of Go
-input only: each directory below it that holds a `.go` file, and the module path of each `go.mod`. A default
-import also asks for the packages of the file's other default imports, since an unread one could carry the
-name. Losses exist only in a repository with a parsed Go file, and their identity is the
-`go-inventory:aggregate` entry of `LoadedRepo::manifest_hashes` (navigation cache topology), which
-prism-mcp's freshness probe recomputes from the disk on each check (`GoInventoryProbe::is_current`, the
-loader's own walk and classifier, so an input that starts or stops being readable is seen). One manifest walk
+directory and a skipped `node_modules`, `target` or `vendor` the subtree at its own path; an entry of unknown
+type both; `go.work` its module root; any other file nothing. A root `build` or `dist`, which the loader
+skips, is read for the names of Go input only: each directory below it that holds a `.go` file, and the
+module path of each `go.mod`. A default import also asks for the packages of the file's other default
+imports, since an unread one could carry the name. Losses exist only in a repository with a parsed Go file,
+and their identity is the `go-inventory:aggregate` entry of `LoadedRepo::manifest_hashes` (navigation cache
+topology), which prism-mcp's freshness probe recomputes from the disk on each check
+(`GoInventoryProbe::is_current`: the loader's classifier over its last walk, which is repeated when the stamp
+of a directory, manifest or refused file it rests on changed). One manifest walk
 (`src/repo_loader/manifest_walk.rs`) makes the loader's skip records for the builds that load no whole tree,
 and one classifier reads both, so a review gives a definitive class only where a full load does. A review
 parses the diff's files only, so it reads the texts of the unloaded `.go` files of every directory its Go

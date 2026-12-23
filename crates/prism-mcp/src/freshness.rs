@@ -25,8 +25,8 @@ pub struct FreshnessProbe {
     root: PathBuf,
     tracked: BTreeMap<String, PathStamp>,
     /// The Go inventory's losses (#1088): links with their targets, refused `*.go` files, Go
-    /// input below a skipped `build/`. Recomputed by every check, because what they depend on
-    /// lies outside the tracked paths.
+    /// input below a skipped `build/`. Every check asks for them again, because what they
+    /// depend on lies outside the tracked paths.
     go: Option<GoInventoryProbe>,
     capture: capture::Evidence,
 }

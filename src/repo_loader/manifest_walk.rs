@@ -10,10 +10,11 @@
 use super::go_inventory::GoHides;
 use super::{is_manifest_name, rel, skip_dir, source_files, SkipReason, SkippedFile};
 use crate::manifest_snapshot::ManifestSnapshot;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 /// What one walk saw.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(super) struct Walked {
     pub(super) snapshot: ManifestSnapshot,
     pub(super) refused: Vec<SkippedFile>,
@@ -21,18 +22,63 @@ pub(super) struct Walked {
     pub(super) lossy_paths: Vec<String>,
     /// The caller has Go files: the sizes of `*.go` files are read.
     go: bool,
+    /// For a probe: what the walk rests on (each directory entered, each manifest and each
+    /// refused path), stamped before it was read.
+    seen: Option<Vec<(PathBuf, Stamp)>>,
+}
+
+/// Changes with a path's content, its entries, its type and its permissions.
+type Stamp = Option<(u64, Option<SystemTime>, [i64; 3])>;
+
+fn stamp(path: &Path) -> Stamp {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    #[cfg(unix)]
+    let status = {
+        use std::os::unix::fs::MetadataExt;
+        [meta.ctime(), meta.ctime_nsec(), meta.ino() as i64]
+    };
+    #[cfg(not(unix))]
+    let status = [0; 3];
+    Some((meta.len(), meta.modified().ok(), status))
 }
 
 impl Walked {
     pub(super) fn of(root: &Path, go: bool) -> Self {
-        let mut out = Self {
+        let walked = Self {
             go,
             ..Self::default()
         };
-        if out.directory(root, root).is_err() {
-            out.refuse(".".into(), SkipReason::Unreadable);
+        walked.run(root)
+    }
+
+    /// The walk of a probe over Go input, which `holds` can answer for later.
+    pub(super) fn stamped(root: &Path) -> Self {
+        let walked = Self {
+            go: true,
+            seen: Some(Vec::new()),
+            ..Self::default()
+        };
+        walked.run(root)
+    }
+
+    /// Whether a new walk would see what this one saw. A `.go` file of the load that grows
+    /// past the size limit is no change here: its own stamp is the prober's.
+    pub(super) fn holds(&self) -> bool {
+        let mut seen = self.seen.iter().flatten();
+        seen.all(|(path, was)| stamp(path) == *was)
+    }
+
+    fn run(mut self, root: &Path) -> Self {
+        if self.directory(root, root).is_err() {
+            self.refuse(".".into(), SkipReason::Unreadable);
         }
-        out
+        self
+    }
+
+    fn rests_on(&mut self, path: &Path) {
+        if let Some(seen) = &mut self.seen {
+            seen.push((path.to_path_buf(), stamp(path)));
+        }
     }
 
     fn refuse(&mut self, path: String, reason: SkipReason) {
@@ -40,6 +86,7 @@ impl Walked {
     }
 
     fn directory(&mut self, root: &Path, dir: &Path) -> std::io::Result<()> {
+        self.rests_on(dir);
         for entry in std::fs::read_dir(dir)? {
             let entry = entry?;
             let path = entry.path();
@@ -64,6 +111,7 @@ impl Walked {
                     self.refuse(format!("{key}/"), SkipReason::Unreadable);
                 }
             } else if is_manifest_name(&name) {
+                self.rests_on(&path);
                 match std::fs::read(&path) {
                     Ok(bytes) => self.snapshot.insert_regular(key, bytes),
                     Err(_) => {
@@ -74,6 +122,7 @@ impl Walked {
             } else if self.go && GoHides::file_named(&key) != GoHides::default() {
                 let bytes = entry.metadata().map_or(u64::MAX, |meta| meta.len());
                 if bytes > super::MAX_FILE_BYTES {
+                    self.rests_on(&path);
                     self.refuse(key, SkipReason::TooLarge { bytes });
                 }
             }

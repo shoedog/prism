@@ -44,6 +44,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 
 const IDENTITY_KEY: &str = "go-inventory:aggregate";
 
@@ -215,6 +216,8 @@ pub struct GoInventoryProbe {
     /// The files the load could not decode, parse or open, which no walk can tell.
     content: Vec<String>,
     loaded: Option<String>,
+    /// The last walk, repeated when something it rests on changed.
+    walked: Mutex<Walked>,
 }
 
 impl GoInventoryProbe {
@@ -230,6 +233,7 @@ impl GoInventoryProbe {
                 .map(|skip| skip.path.clone())
                 .collect(),
             loaded: repo.manifest_hashes.get(IDENTITY_KEY).cloned(),
+            walked: Mutex::new(Walked::stamped(&repo.root)),
         })
     }
 
@@ -239,15 +243,24 @@ impl GoInventoryProbe {
     }
 
     pub(crate) fn identity(&self) -> Option<String> {
-        let mut walked = Walked::of(&self.root, true);
+        let mut walked = self.walked.lock().unwrap_or_else(|e| e.into_inner());
+        if !walked.holds() {
+            *walked = Walked::stamped(&self.root);
+        }
         let content = self.content.iter().filter_map(|path| {
             let reason = content_refusal(&self.root, path)?;
             let path = path.clone();
             Some(SkippedFile { path, reason })
         });
         // The walk's own record of the same path is the later one, and stands.
-        walked.refused = content.chain(std::mem::take(&mut walked.refused)).collect();
-        GoTree::of_walk(&self.root, &walked).identity()
+        let refused: Vec<_> = content.chain(walked.refused.iter().cloned()).collect();
+        let losses = classify(&self.root, &refused);
+        let lossy_paths = walked.lossy_paths.clone();
+        GoTree {
+            losses,
+            lossy_paths,
+        }
+        .identity()
     }
 }
 

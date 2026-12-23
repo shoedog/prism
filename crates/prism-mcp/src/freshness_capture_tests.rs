@@ -558,6 +558,13 @@ fn a_live_probe_sees_an_unreadable_go_mod_that_opens() {
     assert!(!probe.check().stale);
     mode(0o644);
     assert!(probe.check().stale);
+    // The same probe answers for every later state too.
+    mode(0o000);
+    assert!(!probe.check().stale, "closed again");
+    fs::create_dir_all(d.path().join("other/deep/er")).unwrap();
+    assert!(!probe.check().stale, "directories without Go input");
+    symlink("../..", d.path().join("other/deep/er/up")).unwrap();
+    assert!(probe.check().stale, "a link in a directory made since");
 }
 
 #[test]
