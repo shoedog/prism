@@ -14,6 +14,7 @@ mod edges_bytes_test;
 mod element_recall_notes_test;
 mod element_recall_stats_test;
 mod free_single_grade_test;
+mod js_constant_loop_confidence_test;
 mod location_seed_test;
 mod member_only_param_test;
 mod min_confidence_admission_test;
