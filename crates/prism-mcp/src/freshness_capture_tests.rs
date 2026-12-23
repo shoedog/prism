@@ -436,3 +436,15 @@ fn freshness_repository_without_c_is_not_stale_and_has_no_census_entry() {
     source(d.path(), "notes.txt", "#define NOT_C 2\n");
     assert_probe(&repo, false, "no C/C++, no census walk");
 }
+
+#[test]
+fn freshness_of_a_python_repository_ignores_a_symlink_added_before_the_probe() {
+    // #1088 review round 2, finding 4: the Go import facts take no part in freshness, so a
+    // repository without Go answers as main does: a symlink added after the load and before
+    // the probe is built touches no source or manifest and is fresh.
+    let d = fixture();
+    source(d.path(), "assets/logo.txt", "logo\n");
+    let repo = load_repo(d.path()).unwrap();
+    symlink("logo.txt", d.path().join("assets/logo-link")).unwrap();
+    assert_probe(&repo, false, "a new symlink beside no Go input");
+}

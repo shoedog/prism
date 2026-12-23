@@ -349,6 +349,10 @@ pub struct ScopeGraphBuildInputs {
     pub js_paths_snapshot: crate::resolution::js_ts::paths_snapshot::JsPathsSnapshot,
     #[serde(default)]
     pub skipped_go_testdata_files: usize,
+    /// What a full repository load could not read, with the load's identity (#1088 PR 1b).
+    /// `None` for every other builder: the Go import class then has a partial build.
+    #[serde(skip)]
+    pub go_inventory: Option<crate::repo_loader::GoInventory>,
     pub cfg: RustCrateConfig,
     pub complete: bool,
 }
@@ -362,6 +366,7 @@ impl ScopeGraphBuildInputs {
             manifest_snapshot: crate::ManifestSnapshot::default(),
             js_paths_snapshot: Default::default(),
             skipped_go_testdata_files: 0,
+            go_inventory: None,
             cfg: RustCrateConfig::from_convention(files),
             complete: true,
         }
@@ -487,6 +492,10 @@ pub struct CallGraph {
     /// Exact per-file effective Go import paths retained for Level-3 occurrence proof.
     #[serde(default)]
     pub(crate) go_file_import_paths: BTreeMap<String, String>,
+    /// #1088 PR 1b: the Go module-path directory index, per-directory inventories and
+    /// per-site qualifier bindings (facts only; no rung reads them yet).
+    #[serde(default)]
+    pub(crate) go_import_facts: go::import_sites::GoImportFacts,
     /// Functions with file-local (static) linkage: `(file, name)` pairs.
     /// Used to disambiguate same-named functions across files.
     pub static_functions: BTreeSet<(String, String)>,
@@ -944,6 +953,7 @@ impl CallGraph {
             go_callback_parameters: BTreeMap::new(),
             go_free_function_signatures: BTreeMap::new(),
             go_file_import_paths: BTreeMap::new(),
+            go_import_facts: Default::default(),
             static_functions: BTreeSet::new(),
             imports: BTreeMap::new(),
             methods: BTreeMap::new(),
@@ -1236,6 +1246,7 @@ impl CallGraph {
             go_callback_parameters: BTreeMap::new(),
             go_free_function_signatures: BTreeMap::new(),
             go_file_import_paths: BTreeMap::new(),
+            go_import_facts: Default::default(),
             static_functions,
             imports: BTreeMap::new(),
             methods,
@@ -1683,6 +1694,7 @@ impl CallGraph {
             go_callback_parameters: BTreeMap::new(),
             go_free_function_signatures: BTreeMap::new(),
             go_file_import_paths: BTreeMap::new(),
+            go_import_facts: Default::default(),
             static_functions,
             imports,
             methods,
@@ -2098,6 +2110,9 @@ impl CallGraph {
         self.param_slots_unknown.clear();
         self.level3_indirect_resolved = 0;
         self.go_level3_b1_telemetry = Default::default();
+        // #1088 PR 1b: the Go import facts are a whole-program product of the complete file
+        // map; `apply_go_interface_dispatch` recomputes them.
+        self.go_import_facts = Default::default();
         // functions: remove FunctionId entries from excluded files.
         for func_ids in self.functions.values_mut() {
             func_ids.retain(|fid| !exclude.contains(&fid.file));
@@ -2256,6 +2271,8 @@ impl CallGraph {
         // retained dot-import proof survives a merge; `apply_go_receiver_indices`
         // re-proves every Go file on the merged graph.
         self.go_dot_import_facts_files.clear();
+        // #1088 PR 1b: neither graph's Go import facts describe the merged file map.
+        self.go_import_facts = Default::default();
         self.owner_ephemeral |= other.owner_ephemeral;
         self.param_slots_unknown = other.param_slots_unknown;
         self.level3_indirect_resolved = other.level3_indirect_resolved;
@@ -3328,6 +3345,8 @@ impl CallGraph {
         // The dispatch pass ran (even if there are no Go files → empty result); a raw
         // build_direct_subset graph leaves this false (review MINOR 6 signal).
         self.interface_dispatch_computed = true;
+        self.go_import_facts =
+            go::import_sites::GoImportFacts::compute(files, scope_inputs, &self.calls);
         if !files
             .values()
             .any(|p| p.language == crate::languages::Language::Go)
@@ -4678,6 +4697,7 @@ impl CallGraph {
             go_callback_parameters: BTreeMap::new(),
             go_free_function_signatures: BTreeMap::new(),
             go_file_import_paths: BTreeMap::new(),
+            go_import_facts: Default::default(),
             static_functions,
             imports,
             methods,
