@@ -100,7 +100,7 @@ impl<'a, R: CpgCallResolver> Collector<'a, R> {
         output: &mut Step5bOutput,
         patterns: Patterns<'_, '_>,
     ) -> Option<Vec<ResolvedCallee<'a>>> {
-        let resolved = self.resolver.resolve_call_site(call);
+        let resolved = self.resolver.resolve_site_binding(call);
         if !call.jsx_element {
             return Some(resolved);
         }

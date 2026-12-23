@@ -111,10 +111,11 @@ impl<'a> GoSatisfierMemo<'a> {
         result.clone()
     }
 
+    /// The binding outcome (`CallGraph::resolve_call_site_binding`): the CPG decides by it.
     pub(crate) fn resolve_call_site_full(&self, site: &CallSite) -> ResolutionOutcome<'a> {
         #[cfg(test)]
         if self.reference {
-            return with_reference(|| self.graph.resolve_call_site_full(site));
+            return with_reference(|| self.graph.resolve_call_site_binding(site));
         }
         let outcome = self
             .graph
@@ -146,10 +147,10 @@ pub(crate) fn with_reference<T>(f: impl FnOnce() -> T) -> T {
 }
 
 /// Shared CPG emission seam; the ordinary graph implementation keeps serial
-/// reference helpers and their fanout filtering identical.
+/// reference helpers and their fanout filtering identical. Both resolve the binding outcome.
 pub(crate) trait CpgCallResolver {
     fn call_graph(&self) -> &CallGraph;
-    fn resolve_call_site(&self, site: &CallSite) -> Vec<ResolvedCallee<'_>>;
+    fn resolve_site_binding(&self, site: &CallSite) -> Vec<ResolvedCallee<'_>>;
 
     /// Check export authority for the candidate already selected at this site.
     fn js_ts_props_export_matches(
@@ -168,8 +169,8 @@ impl CpgCallResolver for CallGraph {
         self
     }
 
-    fn resolve_call_site(&self, site: &CallSite) -> Vec<ResolvedCallee<'_>> {
-        CallGraph::resolve_call_site(self, site)
+    fn resolve_site_binding(&self, site: &CallSite) -> Vec<ResolvedCallee<'_>> {
+        self.resolve_call_site_binding_targets(site)
     }
 }
 
@@ -178,7 +179,7 @@ impl CpgCallResolver for GoSatisfierMemo<'_> {
         self.graph()
     }
 
-    fn resolve_call_site(&self, site: &CallSite) -> Vec<ResolvedCallee<'_>> {
+    fn resolve_site_binding(&self, site: &CallSite) -> Vec<ResolvedCallee<'_>> {
         filter_func_value_fanout(self.resolve_call_site_full(site).resolved)
     }
 }

@@ -208,72 +208,82 @@ fn specs() -> Vec<Spec> {
 fn base_records(label: &str, nested: bool) -> &'static [&'static str] {
     match (label, nested) {
         ("divergent returns", false) => &["L4 save Source: drop UnknownName"],
-        ("divergent returns", true) => &["L5 save Source: decoy.ts:save@1-3 free_single exact"],
+        ("divergent returns", true) => &["L5 save Source: decoy.ts:save@1-3 free_single name_only"],
         ("spread after the key", false) => &["L4 save Source: drop UnknownName"],
-        ("spread after the key", true) => &["L5 save Source: decoy.ts:save@1-3 free_single exact"],
+        ("spread after the key", true) => {
+            &["L5 save Source: decoy.ts:save@1-3 free_single name_only"]
+        }
         ("parameter value", false) => &["L4 save Source: drop UnknownName"],
-        ("parameter value", true) => &["L5 save Source: decoy.ts:save@1-3 free_single exact"],
+        ("parameter value", true) => &["L5 save Source: decoy.ts:save@1-3 free_single name_only"],
         ("computed key", false) => &["L4 save Source: drop UnknownName"],
-        ("computed key", true) => &["L5 save Source: decoy.ts:save@1-3 free_single exact"],
+        ("computed key", true) => &["L5 save Source: decoy.ts:save@1-3 free_single name_only"],
         ("getter in the literal", false) => &["L4 save Source: drop UnknownName"],
-        ("getter in the literal", true) => &["L5 save Source: decoy.ts:save@1-3 free_single exact"],
+        ("getter in the literal", true) => {
+            &["L5 save Source: decoy.ts:save@1-3 free_single name_only"]
+        }
         ("duplicate key", false) => &["L4 save Source: drop UnknownName"],
-        ("duplicate key", true) => &["L5 save Source: decoy.ts:save@1-3 free_single exact"],
+        ("duplicate key", true) => &["L5 save Source: decoy.ts:save@1-3 free_single name_only"],
         ("key not returned", false) => &["L4 save Source: drop UnknownName"],
-        ("key not returned", true) => &["L5 save Source: decoy.ts:save@1-3 free_single exact"],
+        ("key not returned", true) => &["L5 save Source: decoy.ts:save@1-3 free_single name_only"],
         ("hook returns a call result", false) => &["L4 save Source: drop UnknownName"],
         ("hook returns a call result", true) => {
-            &["L5 save Source: decoy.ts:save@1-3 free_single exact"]
+            &["L5 save Source: decoy.ts:save@1-3 free_single name_only"]
         }
         ("two returned-value steps", false) => &["L4 save Source: drop UnknownName"],
         ("two returned-value steps", true) => {
-            &["L5 save Source: decoy.ts:save@1-3 free_single exact"]
+            &["L5 save Source: decoy.ts:save@1-3 free_single name_only"]
         }
         ("async hook", false) => &["L4 save Source: drop UnknownName"],
-        ("async hook", true) => &["L5 save Source: decoy.ts:save@1-3 free_single exact"],
+        ("async hook", true) => &["L5 save Source: decoy.ts:save@1-3 free_single name_only"],
         ("package hook", false) => &["L4 save Source: drop UnknownName"],
-        ("package hook", true) => &["L5 save Source: decoy.ts:save@1-3 free_single exact"],
+        ("package hook", true) => &["L5 save Source: decoy.ts:save@1-3 free_single name_only"],
         ("unresolved relative hook module", false) => &["L4 save Source: drop UnknownName"],
         ("unresolved relative hook module", true) => {
-            &["L5 save Source: decoy.ts:save@1-3 free_single exact"]
+            &["L5 save Source: decoy.ts:save@1-3 free_single name_only"]
         }
         ("hook is a parameter", false) => &["L4 save Source: drop UnknownName"],
-        ("hook is a parameter", true) => &["L5 save Source: decoy.ts:save@1-3 free_single exact"],
+        ("hook is a parameter", true) => {
+            &["L5 save Source: decoy.ts:save@1-3 free_single name_only"]
+        }
         ("value is an import of a span-less export", false) => {
             &["L4 save Source: drop UnknownName"]
         }
         ("value is an import of a span-less export", true) => {
-            &["L5 save Source: decoy.ts:save@1-3 free_single exact"]
+            &["L5 save Source: decoy.ts:save@1-3 free_single name_only"]
         }
         ("value is a namespace member alias of a span-less export", false) => {
             &["L4 save Source: drop UnknownName"]
         }
         ("value is a namespace member alias of a span-less export", true) => {
-            &["L5 save Source: decoy.ts:save@1-3 free_single exact"]
+            &["L5 save Source: decoy.ts:save@1-3 free_single name_only"]
         }
         ("let binding", false) => &["L4 save Source: drop UnknownName"],
-        ("let binding", true) => &["L5 save Source: decoy.ts:save@1-3 free_single exact"],
+        ("let binding", true) => &["L5 save Source: decoy.ts:save@1-3 free_single name_only"],
         ("reassigned binding", false) => &["L5 save Source: drop UnknownName"],
-        ("reassigned binding", true) => &["L6 save Source: decoy.ts:save@1-3 free_single exact"],
+        ("reassigned binding", true) => {
+            &["L6 save Source: decoy.ts:save@1-3 free_single name_only"]
+        }
         ("awaited call", false) => &["L4 save Source: drop UnknownName"],
-        ("awaited call", true) => &["L5 save Source: decoy.ts:save@1-3 free_single exact"],
+        ("awaited call", true) => &["L5 save Source: decoy.ts:save@1-3 free_single name_only"],
         ("member call on the hook", false) => &["L4 save Source: drop UnknownName"],
         ("member call on the hook", true) => {
-            &["L5 save Source: decoy.ts:save@1-3 free_single exact"]
+            &["L5 save Source: decoy.ts:save@1-3 free_single name_only"]
         }
         ("rest in the destructure", false) => &["L4 save Source: drop UnknownName"],
         ("rest in the destructure", true) => {
-            &["L5 save Source: decoy.ts:save@1-3 free_single exact"]
+            &["L5 save Source: decoy.ts:save@1-3 free_single name_only"]
         }
         ("nested array pattern", false) => &["L4 save Source: drop UnknownName"],
-        ("nested array pattern", true) => &["L5 save Source: decoy.ts:save@1-3 free_single exact"],
+        ("nested array pattern", true) => {
+            &["L5 save Source: decoy.ts:save@1-3 free_single name_only"]
+        }
         ("array spread before the slot", false) => &["L4 save Source: drop UnknownName"],
         ("array spread before the slot", true) => {
-            &["L5 save Source: decoy.ts:save@1-3 free_single exact"]
+            &["L5 save Source: decoy.ts:save@1-3 free_single name_only"]
         }
         ("two star exports of the hook name", false) => &["L4 save Source: drop UnknownName"],
         ("two star exports of the hook name", true) => {
-            &["L5 save Source: decoy.ts:save@1-3 free_single exact"]
+            &["L5 save Source: decoy.ts:save@1-3 free_single name_only"]
         }
         _ => panic!("no base record for {label}"),
     }
