@@ -12,7 +12,7 @@
           "block_id": 0,
           "file": "views.py",
           "modify_type": "M",
-          "slice_text": "+   2|\tq = request.GET[\"q\"]\n+   3|\tcursor.execute(f\"SELECT * FROM users WHERE name = '{q}'\")\n",
+          "slice_text": "    1|def lookup_view(request):\n+   2|\tq = request.GET[\"q\"]\n+   3|\tcursor.execute(f\"SELECT * FROM users WHERE name = '{q}'\")\n",
           "source_lines": [
             2
           ],

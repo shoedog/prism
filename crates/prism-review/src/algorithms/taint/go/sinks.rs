@@ -6,7 +6,7 @@ use crate::algorithms::taint::sink_match::{
 #[cfg(test)]
 use crate::algorithms::taint::sink_rules::old_visits;
 use crate::algorithms::taint::TaintSeed;
-use prism::ast::tree_helpers::call_path_text;
+use prism::ast::tree_helpers::{call_path_text, collect_calls_on_line};
 use prism::ast::ParsedFile;
 use prism::data_flow::FlowPath;
 use prism::frameworks::{CallSite, SanitizerCategory, SinkPattern};
@@ -417,7 +417,7 @@ pub(in crate::algorithms::taint) fn find_sink_with_inline_framework_source(
     // First (call, sink_pat) pair where the tainted_arg subtree contains an
     // inline framework source returns its sink_pat.
     let mut calls = Vec::new();
-    collect_go_calls(parsed.tree.root_node(), &mut calls);
+    collect_calls_on_line(parsed, line, &mut calls);
     for call in &calls {
         if call.start_position().row + 1 != line {
             continue;

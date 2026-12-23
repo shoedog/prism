@@ -1,5 +1,6 @@
 //! Control-flow-graph query methods on `CodePropertyGraph` (Phase 6).
 
+use crate::ast::ParsedFile;
 use crate::data_flow::VarLocation;
 use crate::finding_confidence::EvidencePath;
 
@@ -221,14 +222,17 @@ impl CodePropertyGraph {
         Vec<crate::data_flow::FlowPath>,
         BTreeMap<(VarLocation, VarLocation), EvidencePath>,
     ) {
-        self.taint_forward_cfg_labeled_with_ledger(taint_sources, policy, None)
+        self.taint_forward_cfg_labeled_with_ledger(taint_sources, policy, None, None)
     }
 
+    /// `files` lets a parameter start at its function's body ([`Self::entry_def_scope`]);
+    /// without them a source on a signature line reaches nothing in its own function.
     pub(super) fn taint_forward_cfg_labeled_with_ledger(
         &self,
         taint_sources: &[(String, usize)],
         policy: Option<&TaintCrossingPolicy<'_>>,
         ledger: Option<CrossingLedger<'_>>,
+        files: Option<&BTreeMap<String, ParsedFile>>,
     ) -> (
         Vec<crate::data_flow::FlowPath>,
         BTreeMap<(VarLocation, VarLocation), EvidencePath>,
@@ -265,6 +269,10 @@ impl CodePropertyGraph {
                     Some(loc) => loc,
                     None => continue,
                 };
+                let entry_scope = files
+                    .and_then(|files| files.get(file))
+                    .and_then(|parsed| self.entry_def_scope(parsed, &src_loc));
+                let cfg_set = entry_scope.as_ref().unwrap_or(&cfg_set);
                 let (reachable, _, evidence_by_node) =
                     self.dfg_forward_reachable_with_ledger(&src_loc, policy, ledger);
 
@@ -288,7 +296,7 @@ impl CodePropertyGraph {
                             || self.cfg_reachable_including_continuation(
                                 &target.file,
                                 target.line,
-                                &cfg_set,
+                                cfg_set,
                                 ContinuationScan::Production,
                             )
                     })

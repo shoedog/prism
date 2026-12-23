@@ -17,6 +17,8 @@ use tree_sitter::Node;
 mod c_jumps;
 mod go_branches;
 mod go_jumps;
+mod go_literal;
+pub(crate) use go_literal::go_literal_reachable_rows;
 pub(crate) mod js_disposition;
 pub(crate) mod js_loops;
 pub(crate) mod js_ownership;
