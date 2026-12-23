@@ -9,7 +9,6 @@ use prism::slice::{MultiSliceResult, SliceConfig};
 use prism_review::cli::{Cli, Command, ReviewArgs};
 use prism_review::output;
 use std::collections::BTreeMap;
-use std::fs;
 
 // #437: the `prism` CLI uses jemalloc on Linux; glibc arenas retain several GiB
 // under the parallel CPG build. `prism-mcp` deliberately stays on the system
@@ -121,11 +120,43 @@ fn run_review(cli: &ReviewArgs) -> Result<()> {
     };
 
     let repo = cli.repo.as_ref().context("--repo is required")?;
-    let diff_path = cli.diff.as_ref().context("--diff is required")?;
 
-    // Read diff input
-    let diff_text =
-        fs::read_to_string(diff_path).context(format!("Failed to read diff: {:?}", diff_path))?;
+    let mut algorithm_params = prism_review::api::AlgorithmParams::default();
+    algorithm_params.barrier_depth = cli.barrier_depth;
+    algorithm_params.barrier_symbols = cli
+        .barrier_symbols
+        .split(',')
+        .filter(|s| !s.is_empty())
+        .map(|s| s.trim().to_string())
+        .collect();
+    algorithm_params.chop_source = cli.chop_source.clone();
+    algorithm_params.chop_sink = cli.chop_sink.clone();
+    algorithm_params.taint_sources = cli.taint_source.clone();
+    algorithm_params.taint_return_flow = cli.taint_return_flow;
+    algorithm_params.condition = cli.condition.clone();
+    algorithm_params.old_repo = cli.old_repo.clone();
+    algorithm_params.spiral_max_ring = cli.spiral_max_ring;
+    algorithm_params.quantum_var = cli.quantum_var.clone();
+    algorithm_params.peer_pattern = cli.peer_pattern.clone();
+    algorithm_params.layers = cli.layers.clone();
+    algorithm_params.concern = cli.concern.clone();
+    algorithm_params.temporal_days = cli.temporal_days;
+    algorithm_params.taint_context = cli.taint_context.options();
+
+    if !multi_run && cli.format != "callers" {
+        prism_review::diff_source::validate_single_algorithm_cli_params(
+            algorithms_to_run[0],
+            &algorithm_params,
+        )?;
+    }
+
+    // Read diff input (`--diff <PATH|->`, `--git [REV]`, or `--staged`).
+    let diff_text = prism_review::diff_source::read_diff_text(
+        repo,
+        cli.diff.as_deref(),
+        cli.git.as_deref(),
+        cli.staged,
+    )?;
 
     let mut review_options = prism::api::ReviewOptions::new(repo);
     review_options.files_filter = cli
@@ -138,6 +169,8 @@ fn run_review(cli: &ReviewArgs) -> Result<()> {
     review_options.no_cache = cli.no_cache;
     review_options.min_confidence = cli.min_confidence;
     review_options.resolution = cli.resolution;
+    review_options.skip_cpg =
+        cli.format != "callers" && !algorithms_to_run.iter().any(|a| a.needs_cpg());
     if let Some(ref v) = cli.python_version {
         if let Some(lv) = prism::type_provider::LanguageVersion::parse(v) {
             review_options
@@ -180,28 +213,6 @@ fn run_review(cli: &ReviewArgs) -> Result<()> {
                 .push((prism::languages::Language::Rust, lv));
         }
     }
-
-    let mut algorithm_params = prism_review::api::AlgorithmParams::default();
-    algorithm_params.barrier_depth = cli.barrier_depth;
-    algorithm_params.barrier_symbols = cli
-        .barrier_symbols
-        .split(',')
-        .filter(|s| !s.is_empty())
-        .map(|s| s.trim().to_string())
-        .collect();
-    algorithm_params.chop_source = cli.chop_source.clone();
-    algorithm_params.chop_sink = cli.chop_sink.clone();
-    algorithm_params.taint_sources = cli.taint_source.clone();
-    algorithm_params.taint_return_flow = cli.taint_return_flow;
-    algorithm_params.condition = cli.condition.clone();
-    algorithm_params.old_repo = cli.old_repo.clone();
-    algorithm_params.spiral_max_ring = cli.spiral_max_ring;
-    algorithm_params.quantum_var = cli.quantum_var.clone();
-    algorithm_params.peer_pattern = cli.peer_pattern.clone();
-    algorithm_params.layers = cli.layers.clone();
-    algorithm_params.concern = cli.concern.clone();
-    algorithm_params.temporal_days = cli.temporal_days;
-    algorithm_params.taint_context = cli.taint_context.options();
 
     let inputs = prism::api::load_review_inputs(&review_options, &diff_text)?;
     let built = prism::api::build_context(&inputs, &review_options)?;

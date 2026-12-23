@@ -709,6 +709,14 @@ pub fn review(
     config: &SliceConfig,
     params: &AlgorithmParams,
 ) -> Result<ReviewOutcome> {
+    if opts.skip_cpg {
+        if let Some(algo) = algorithms.iter().find(|a| a.needs_cpg()) {
+            anyhow::bail!(
+                "ReviewOptions::skip_cpg cannot be used with CPG-dependent algorithm {}",
+                algo.name()
+            );
+        }
+    }
     prism::build_pool::install(|| {
         let request = super::context_route::validate_for_review(params)?;
         let inputs = load_review_inputs(opts, diff_text)?;

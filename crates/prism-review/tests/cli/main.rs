@@ -12,6 +12,7 @@ mod call_stats_test;
 mod call_stats_wrapped_export_test;
 mod confidence_test;
 mod diagram_e2e_test;
+mod diff_inputs_and_ast_fastpath_test;
 mod edges_bytes_test;
 mod element_recall_notes_test;
 mod element_recall_stats_test;

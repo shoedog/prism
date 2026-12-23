@@ -18,8 +18,9 @@ pub(crate) fn run_targets(args: &TargetsArgs, matches: &ArgMatches) -> Result<()
         .as_ref()
         .map(|_| inventory_options(args))
         .transpose()?;
-    let document = if let Some(diff) = &args.diff {
-        run_review(args, diff, inventory.as_ref())?
+    let has_diff_source = args.diff.is_some() || args.git.is_some() || args.staged;
+    let document = if has_diff_source {
+        run_review(args, inventory.as_ref())?
     } else {
         for (option, flag) in [
             ("algorithm", "algorithm"),
@@ -108,11 +109,7 @@ fn targets_meta(args: &TargetsArgs, repo: PathBuf) -> TargetsMeta {
     meta
 }
 
-fn run_review(
-    args: &TargetsArgs,
-    diff: &Path,
-    inventory: Option<&InventoryOptions>,
-) -> Result<TargetsDocument> {
+fn run_review(args: &TargetsArgs, inventory: Option<&InventoryOptions>) -> Result<TargetsDocument> {
     const FINDING_ALGORITHMS: &[&str] = &[
         "echo",
         "absence",
@@ -160,8 +157,12 @@ fn run_review(
 
     let algorithms = prism_review::api::parse_algorithms(&requested.join(","))?;
     let repo = canonical_repo(args)?;
-    let diff_text =
-        fs::read_to_string(diff).with_context(|| format!("Failed to read diff: {:?}", diff))?;
+    let diff_text = prism_review::diff_source::read_diff_text(
+        &repo,
+        args.diff.as_deref(),
+        args.git.as_deref(),
+        args.staged,
+    )?;
 
     let mut review_options = prism::api::ReviewOptions::new(&repo);
     review_options.files_filter = args.files.as_ref().map(|files| {
@@ -176,6 +177,7 @@ fn run_review(
     review_options.no_cache = args.no_cache;
     review_options.min_confidence = args.min_confidence;
     review_options.resolution = args.resolution;
+    review_options.skip_cpg = !algorithms.iter().any(|a| a.needs_cpg());
 
     let mut algorithm_params = prism_review::api::AlgorithmParams::default();
     algorithm_params.old_repo = args.old_repo.clone();

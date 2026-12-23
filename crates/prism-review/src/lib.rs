@@ -7,6 +7,7 @@
 pub mod algorithms;
 pub mod api;
 pub mod cli;
+pub mod diff_source;
 pub mod output;
 pub mod targets;
 

@@ -27,6 +27,9 @@ pub struct ReviewOptions {
     pub language_versions: Vec<(Language, LanguageVersion)>,
     pub min_confidence: MinConfidence,
     pub resolution: ResolutionMode,
+    /// Skip CPG construction, CPG cache I/O, and repo-wide scope-graph/C-macro/Go
+    /// census walks when running only AST-based algorithms (`!a.needs_cpg()`).
+    pub skip_cpg: bool,
 }
 
 impl ReviewOptions {
@@ -41,6 +44,7 @@ impl ReviewOptions {
             language_versions: Vec::new(),
             min_confidence: DEFAULT_MIN_CONFIDENCE,
             resolution: DEFAULT_RESOLUTION,
+            skip_cpg: false,
         }
     }
 }
@@ -66,6 +70,7 @@ pub struct ReviewInputs {
     pub min_confidence: MinConfidence,
     pub resolution: ResolutionMode,
     build_warnings: Vec<String>,
+    cpg_skipped: bool,
     /// The original root, listing and scope inputs for later context reads (#602 S4a).
     pub(super) context_capture: super::review_loading::ContextCapture,
     /// The request-read facts of this review, computed on first use (S3).
@@ -179,37 +184,48 @@ pub fn load_review_inputs(opts: &ReviewOptions, diff_text: &str) -> Result<Revie
         let (parse_warnings, parse_quality) =
             crate::ast::parse_quality::check_parse_quality(&files);
         drop(profile_load);
-        let (mut scope_graph_inputs, source_listing) =
-            crate::repo_loader::scope_graph_build_inputs_with_listing(&repo_root, &files);
-        // #630 slice 6a: review parses only the diff's files. When the repository holds C/C++
-        // census inputs it did not read, the macro census fails closed (stamped on every
-        // parsed C/C++ file) and the gap joins the review topology key.
-        if let Some(gap) = crate::repo_loader::c_census::review_gap(
-            &repo_root,
-            &files,
-            source_listing.as_ref().ok().map(|l| l.as_ref()),
-        ) {
-            for parsed in files.values_mut() {
-                if matches!(parsed.language, Language::C | Language::Cpp) {
-                    parsed.mark_c_family_skipped_in_repo();
+        let (scope_graph_inputs, source_listing) = if opts.skip_cpg {
+            (
+                ScopeGraphBuildInputs::from_files_convention(&files),
+                Err(crate::repo_loader::ListingError {
+                    dir: String::new(),
+                    message: "skipped for AST-only review (skip_cpg)".to_string(),
+                }),
+            )
+        } else {
+            let (mut scope_graph_inputs, source_listing) =
+                crate::repo_loader::scope_graph_build_inputs_with_listing(&repo_root, &files);
+            // #630 slice 6a: review parses only the diff's files. When the repository holds C/C++
+            // census inputs it did not read, the macro census fails closed (stamped on every
+            // parsed C/C++ file) and the gap joins the review topology key.
+            if let Some(gap) = crate::repo_loader::c_census::review_gap(
+                &repo_root,
+                &files,
+                source_listing.as_ref().ok().map(|l| l.as_ref()),
+            ) {
+                for parsed in files.values_mut() {
+                    if matches!(parsed.language, Language::C | Language::Cpp) {
+                        parsed.mark_c_family_skipped_in_repo();
+                    }
                 }
+                scope_graph_inputs
+                    .manifest_hashes
+                    .insert("c-census:review-incomplete".into(), gap);
             }
+            // #1088: the Go files a review does not parse can hold a build alternative of an
+            // imported function; their texts feed the Go import index and join the topology key.
+            let go_siblings = crate::repo_loader::go_siblings::GoSiblings::capture(
+                &repo_root,
+                &scope_graph_inputs.manifest_snapshot,
+                &files,
+                scope_graph_inputs.go_siblings.as_ref(),
+            );
             scope_graph_inputs
                 .manifest_hashes
-                .insert("c-census:review-incomplete".into(), gap);
-        }
-        // #1088: the Go files a review does not parse can hold a build alternative of an
-        // imported function; their texts feed the Go import index and join the topology key.
-        let go_siblings = crate::repo_loader::go_siblings::GoSiblings::capture(
-            &repo_root,
-            &scope_graph_inputs.manifest_snapshot,
-            &files,
-            scope_graph_inputs.go_siblings.as_ref(),
-        );
-        scope_graph_inputs
-            .manifest_hashes
-            .extend(go_siblings.identity());
-        scope_graph_inputs.go_siblings = Some(go_siblings);
+                .extend(go_siblings.identity());
+            scope_graph_inputs.go_siblings = Some(go_siblings);
+            (scope_graph_inputs, source_listing)
+        };
         // Taken after the census block so the private manifest hashes equal the published ones.
         let context_capture = super::review_loading::capture(
             &repo_root,
@@ -234,6 +250,7 @@ pub fn load_review_inputs(opts: &ReviewOptions, diff_text: &str) -> Result<Revie
             min_confidence: opts.min_confidence,
             resolution: opts.resolution,
             build_warnings,
+            cpg_skipped: opts.skip_cpg,
             context_capture,
             request_reads: std::sync::OnceLock::new(),
         })
@@ -250,8 +267,20 @@ pub fn build_context<'a>(
     inputs: &'a ReviewInputs,
     opts: &ReviewOptions,
 ) -> Result<BuiltContext<'a>> {
+    if !opts.skip_cpg && inputs.cpg_skipped {
+        anyhow::bail!(
+            "cannot build CPG from ReviewInputs loaded with ReviewOptions::skip_cpg = true"
+        );
+    }
     crate::build_pool::install(|| {
         let mut warnings = inputs.build_warnings.clone();
+        if opts.skip_cpg {
+            let mut ctx = CpgContext::without_cpg(&inputs.files, inputs.type_db.as_ref());
+            for (language, version) in &opts.language_versions {
+                ctx.types.set_target_version(*language, version.clone());
+            }
+            return Ok(BuiltContext { ctx, warnings });
+        }
         // Build CPG once — shared across all algorithm runs.
         // With --cache-dir, attempt to load from cache first.
         // With --scoped-cpg, only process diff-changed files + direct callers/callees.
@@ -415,4 +444,46 @@ pub fn build_context<'a>(
 
         Ok(BuiltContext { ctx, warnings })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn skip_cpg_skips_repo_walks_and_rejects_mismatched_cpg_build() {
+        let dir = TempDir::new().unwrap();
+        let cache = TempDir::new().unwrap();
+        fs::write(dir.path().join("a.py"), "def f(x):\n    return x + 1\n").unwrap();
+        fs::write(dir.path().join("package.json"), r#"{"name":"demo"}"#).unwrap();
+        let diff = r#"{"files":[{"file_path":"a.py","modify_type":"Modified","diff_lines":[2]}]}"#;
+
+        let mut skip_opts = ReviewOptions::new(dir.path());
+        skip_opts.skip_cpg = true;
+        skip_opts.cache_dir = Some(cache.path().to_path_buf());
+
+        let inputs = load_review_inputs(&skip_opts, diff).unwrap();
+        assert!(inputs.cpg_skipped);
+        assert!(
+            inputs.scope_graph_inputs.manifest_hashes.is_empty(),
+            "skip_cpg must skip repo-wide manifest/JS-route census"
+        );
+
+        let built = build_context(&inputs, &skip_opts).unwrap();
+        assert!(built.ctx.cpg.call_graph.functions.is_empty());
+        assert!(
+            fs::read_dir(cache.path()).unwrap().next().is_none(),
+            "skip_cpg must not write an empty CPG to cache_dir"
+        );
+
+        // Attempting to build a full CPG from `skip_cpg` inputs must fail closed.
+        let full_opts = ReviewOptions::new(dir.path());
+        let err = build_context(&inputs, &full_opts)
+            .err()
+            .expect("mismatched build_context must fail");
+        assert!(err.to_string().contains(
+            "cannot build CPG from ReviewInputs loaded with ReviewOptions::skip_cpg = true"
+        ));
+    }
 }
