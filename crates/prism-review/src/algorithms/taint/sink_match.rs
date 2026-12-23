@@ -17,7 +17,7 @@ use crate::algorithms::taint::python::sinks::python_sink_outcome;
 #[cfg(test)]
 use crate::algorithms::taint::sink_rules::old_visits;
 use prism::ast::tree_helpers::{
-    call_arg_node, call_path_matches, collect_calls, is_js_ts_language,
+    call_arg_node, call_path_matches, collect_calls_on_line, is_js_ts_language,
 };
 use prism::ast::ParsedFile;
 use prism::data_flow::FlowPath;
@@ -312,7 +312,7 @@ pub(crate) fn line_matches_structured_sink(
     path: Option<&FlowPath>,
 ) -> SinkMatchOutcome {
     let mut calls = Vec::new();
-    collect_calls(parsed, parsed.tree.root_node(), &mut calls);
+    collect_calls_on_line(parsed, line, &mut calls);
     let mut had_call_path_match = false;
     for call in &calls {
         let call_on_line = if matches!(
