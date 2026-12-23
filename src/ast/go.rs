@@ -12,6 +12,8 @@ mod boundary_cert_tests;
 #[cfg(test)]
 mod import_specs_tests;
 #[cfg(test)]
+mod qualifier_scope_batch_tests;
+#[cfg(test)]
 mod qualifier_scope_boundary_tests;
 #[cfg(test)]
 mod qualifier_scope_comment_tests;
