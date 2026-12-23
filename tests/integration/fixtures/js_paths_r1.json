@@ -907,7 +907,9 @@
       "bower_components/x/app.tsx": "import { real as picked } from '@lib';\nexport function run() { picked(); }\n",
       "lib/real.tsx": "export function real() { return 1; }\n",
       "decoy/real.tsx": "export function real() { return 2; }\n"
-    }
+    },
+    "certified": "lib/real.tsx",
+    "certified_why": "the config does not include the importer, but it is the only mapping above it; TypeScript 5.9.3 names the same file"
   },
   {
     "case": "C43-package-folder-jspm_packages-tsx",
@@ -925,7 +927,9 @@
       "jspm_packages/x/app.tsx": "import { real as picked } from '@lib';\nexport function run() { picked(); }\n",
       "lib/real.tsx": "export function real() { return 1; }\n",
       "decoy/real.tsx": "export function real() { return 2; }\n"
-    }
+    },
+    "certified": "lib/real.tsx",
+    "certified_why": "the config does not include the importer, but it is the only mapping above it; TypeScript 5.9.3 names the same file"
   },
   {
     "case": "C44-skipped-star-0-tsx",
@@ -1047,7 +1051,9 @@
       "app.tsx": "import { real as picked } from '@lib';\nexport function run() { picked(); }\n",
       "lib/real.tsx": "export function real() { return 1; }\n",
       "decoy/real.tsx": "export function real() { return 2; }\n"
-    }
+    },
+    "certified": "lib/real.tsx",
+    "certified_why": "outDir changes membership only, which the certificate does not read; TypeScript 5.9.3 names the same file"
   },
   {
     "case": "C49-dotted-segment-tsx",
@@ -1087,7 +1093,9 @@
       "lib/real.tsx": "export function real() { return 1; }\n",
       "decoy/real.tsx": "export function real() { return 2; }\n",
       "lib/user.js.tsx": "export function real() { return 1; }\n"
-    }
+    },
+    "certified": "lib/user.js.tsx",
+    "certified_why": "the target written with .js finds the only source, lib/user.js.tsx; TypeScript 5.9.3 names the same file"
   },
   {
     "case": "C51-leading-space-relative-tsx",
