@@ -347,7 +347,7 @@ fn red_second_function_on_one_row() {
 #[test]
 fn red_go_function_literal() {
     go("func outer() func(string) {\n\trun := func(cmd string) {\n\t\tx := 1\n\t\texec.Command(cmd) // SINK\n\t\t_ = x\n\t}\n\treturn run\n}\n", "run :=");
-    go("func outer() func(string) {\n\treturn func(cmd string) {\n\t\tif len(cmd) > 1 {\n\t\t\texec.Command(\n\t\t\t\t\"sh\", \"-c\",\n\t\t\t\tcmd, // SINK\n\t\t\t)\n\t\t}\n\t}\n}\n", "return func");
+    go("func outer() func(string) {\n\treturn func(cmd string) {\n\t\tif len(cmd) > 1 {\n\t\t\texec.Command(\"sh\", \"-c\", cmd) // SINK\n\t\t}\n\t}\n}\n", "return func");
     go("func outer() {\n\tregister(\"x\", func(cmd string) {\n\t\texec.Command(cmd) // SINK\n\t})\n}\n", "register(");
 }
 

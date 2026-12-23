@@ -11,7 +11,9 @@ use crate::algorithms::taint::sink_match::{
 };
 #[cfg(test)]
 use crate::algorithms::taint::sink_rules::old_visits;
-use prism::ast::tree_helpers::{call_arg_node, call_path_matches, call_path_text, collect_calls};
+use prism::ast::tree_helpers::{
+    call_arg_node, call_path_matches, call_path_text, collect_calls_on_line,
+};
 use prism::ast::ParsedFile;
 use prism::data_flow::FlowPath;
 use prism::frameworks::{SanitizerCategory, SinkPattern};
@@ -54,7 +56,7 @@ fn python_render_template_string_outcome(
     path: Option<&FlowPath>,
 ) -> Option<SinkMatchOutcome> {
     let mut calls = Vec::new();
-    collect_calls(parsed, parsed.tree.root_node(), &mut calls);
+    collect_calls_on_line(parsed, line, &mut calls);
     let pat = PY_CWE79_SINKS
         .iter()
         .find(|p| p.call_path == "render_template_string")?;
@@ -189,7 +191,7 @@ pub(in crate::algorithms::taint) fn python_sink_with_inline_flask_source(
     }
 
     let mut calls = Vec::new();
-    collect_calls(parsed, parsed.tree.root_node(), &mut calls);
+    collect_calls_on_line(parsed, line, &mut calls);
     let render_pat = PY_CWE79_SINKS
         .iter()
         .find(|p| p.call_path == "render_template_string");

@@ -20,7 +20,9 @@ use crate::algorithms::taint::sink_match::{
 };
 #[cfg(test)]
 use crate::algorithms::taint::sink_rules::old_visits;
-use prism::ast::tree_helpers::{call_path_text, collect_calls, is_js_ts_language};
+use prism::ast::tree_helpers::{
+    call_path_text, collect_calls, collect_calls_on_line, is_js_ts_language,
+};
 use prism::ast::ParsedFile;
 use prism::cpg::CodePropertyGraph;
 use prism::data_flow::FlowPath;
@@ -216,7 +218,7 @@ pub(in crate::algorithms::taint) fn js_ts_safe_structured_sink_call_ranges(
     path: &FlowPath,
 ) -> Vec<(usize, usize)> {
     let mut calls = Vec::new();
-    collect_calls(parsed, parsed.tree.root_node(), &mut calls);
+    collect_calls_on_line(parsed, line, &mut calls);
     let mut ranges = Vec::new();
     for call in &calls {
         if !node_contains_line(call, line) {

@@ -73,22 +73,28 @@ pub(super) fn synthesize_target_seed_paths(
             .function_name(&func)
             .map(|n| parsed.node_text(&n).to_string())
             .unwrap_or_else(|| "<anonymous>".to_string());
-        let reachable = if ctx.cpg.has_cfg_edges() {
+        // The bytes of a parameter tell which callable on the line it belongs to.
+        let mut bytes = 0..0;
+        let reachable = ctx.cpg.has_cfg_edges().then(|| {
             let entry = ctx
                 .cpg
                 .parameter_entry_scope(parsed, &func, seed.line, &target.base);
-            Some(entry.unwrap_or_else(|| ctx.cpg.cfg_reachable_lines(&seed.file, seed.line)))
-        } else {
-            None
-        };
+            match entry {
+                Some((scope, name)) => {
+                    bytes = name;
+                    scope
+                }
+                None => ctx.cpg.cfg_reachable_lines(&seed.file, seed.line),
+            }
+        });
         let from = VarLocation {
             file: seed.file.clone(),
             function: func_name.clone(),
             function_start_line: func.start_position().row + 1,
             line: seed.line,
             path: target.clone(),
-            start_byte: 0,
-            end_byte: 0,
+            start_byte: bytes.start,
+            end_byte: bytes.end,
             kind: VarAccessKind::Def,
         };
         let mut edges = Vec::new();
