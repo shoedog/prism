@@ -65,6 +65,9 @@ fn every_refusal_and_its_nearest_admitted_form() {
         ("global b", "global"),
         ("nonlocal b", "nonlocal"),
         ("type T = a", "type_alias"),
+        // An assignment, which tree-sitter reads as an alias (#990). Refused is the safe side.
+        ("type(a).b = c", "type_alias"),
+        ("a.b = type(c)", ""),
         ("from m import *", "star_import"),
         ("from m import x, y as z", ""),
         ("break", "outside_loop"),

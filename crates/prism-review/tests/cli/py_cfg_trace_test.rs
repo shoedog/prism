@@ -91,12 +91,6 @@ fn as_prism_has_it(want: &mut Dump) {
     // other side misses the formal's record. The name is refused by `spelling` on both sides.
     let pd01 = row(want, "s4_pair.py", "pd01");
     want.retain(|key, _| !key.starts_with(&pd01));
-    // Edges that the producer makes for `rd03` between two lines of the function nested in it: they are of
-    // `rd03`'s solve, where the definition is no statement of its own. The other side reads all edges of the file.
-    let inner = row(want, "s4_rule.py", "inner");
-    let before = want.len();
-    want.retain(|key, failed| !(key.starts_with(&inner) && *failed == json!(["no_read"])));
-    assert_eq!(before - want.len(), 6);
 }
 
 #[test]
