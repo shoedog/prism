@@ -139,3 +139,30 @@ function run(a) {
     }
     cp.exec(cmd); // @found
 }
+=== KEEP L10 continue in a loop that runs once does not start again
+const cp = require("child_process");
+function run(a) {
+    let cmd = "x";
+    do {
+        cp.exec(cmd); // @found-dead
+        if (cond()) {
+            cmd = a; // @seed
+            continue;
+        }
+        cmd = "y";
+    } while (false);
+    cp.exec(cmd); // @found
+}
+=== RED L11 continue to the outer of two stacked labels
+const cp = require("child_process");
+function run(a) {
+    let cmd = "x";
+    outer: inner: for (const x of items()) {
+        cp.exec(cmd); // @found
+        for (const y of items()) {
+            cmd = a; // @seed
+            continue outer;
+        }
+        cmd = "y";
+    }
+}

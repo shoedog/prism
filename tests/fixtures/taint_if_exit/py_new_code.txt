@@ -27,7 +27,7 @@ def run(k):
         return 2
     resp = requests.get(url) # @silent
     return resp.text
-=== KEEP Y03 the check is an arm of the chain
+=== RED Y03 the check is an arm of the chain
 import requests
 from urllib.parse import urlparse
 from flask import request
@@ -39,7 +39,7 @@ def run(k):
         return 1
     elif parsed.hostname not in ALLOWED:
         return None
-    resp = requests.get(url) # @silent
+    resp = requests.get(url) # @found-dead
     return resp.text
 === KEEP Y04 behind a nested if
 import requests

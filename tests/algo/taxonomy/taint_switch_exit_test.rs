@@ -13,6 +13,7 @@ use crate::taint_try_exit_test::check;
 
 const PYTHON: &str = include_str!("../../fixtures/taint_switch_exit/py.txt");
 const PYTHON_NEW_CODE: &str = include_str!("../../fixtures/taint_switch_exit/py_new_code.txt");
+const PYTHON_PATTERNS: &str = include_str!("../../fixtures/taint_switch_exit/py_patterns.txt");
 const JAVASCRIPT: &str = include_str!("../../fixtures/taint_switch_exit/js.txt");
 const JAVASCRIPT_NEW_CODE: &str = include_str!("../../fixtures/taint_switch_exit/js_new_code.txt");
 const JAVASCRIPT_JUMPS: &str = include_str!("../../fixtures/taint_switch_exit/js_jumps.txt");
@@ -29,6 +30,14 @@ fn red_python_rows() {
 #[test]
 fn keep_python_rows() {
     check(PYTHON, "app.py", Language::Python, false, 25);
+}
+
+/// The patterns that take every value (the `M` rows) and the jumps in the `else` of a loop, which
+/// belong to the loop around it (the `E` rows).
+#[test]
+fn rows_of_patterns_and_loop_else() {
+    check(PYTHON_PATTERNS, "app.py", Language::Python, true, 20);
+    check(PYTHON_PATTERNS, "app.py", Language::Python, false, 5);
 }
 
 #[test]
@@ -68,11 +77,11 @@ fn keep_go_rows() {
 /// Labels, loops and a `break` in a `finally` (the `L` rows; those of Python are with the others).
 #[test]
 fn rows_of_jumps() {
-    check(JAVASCRIPT_JUMPS, "a.js", Language::JavaScript, true, 2);
-    check(JAVASCRIPT_JUMPS, "a.js", Language::JavaScript, false, 7);
-    check(JAVASCRIPT_JUMPS, "a.ts", Language::TypeScript, true, 2);
-    check(JAVASCRIPT_JUMPS, "a.ts", Language::TypeScript, false, 7);
-    check(JAVA_JUMPS, "A.java", Language::Java, true, 7);
+    check(JAVASCRIPT_JUMPS, "a.js", Language::JavaScript, true, 3);
+    check(JAVASCRIPT_JUMPS, "a.js", Language::JavaScript, false, 8);
+    check(JAVASCRIPT_JUMPS, "a.ts", Language::TypeScript, true, 3);
+    check(JAVASCRIPT_JUMPS, "a.ts", Language::TypeScript, false, 8);
+    check(JAVA_JUMPS, "A.java", Language::Java, true, 9);
     check(JAVA_JUMPS, "A.java", Language::Java, false, 2);
 }
 

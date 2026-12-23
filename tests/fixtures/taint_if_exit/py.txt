@@ -389,7 +389,7 @@ def run(a, k):
     else:
         return 2
     requests.get(url) # @found
-=== KEEP G03 a check as the last arm of a chain
+=== RED G03 a check as the last arm of a chain
 import requests
 from urllib.parse import urlparse
 ALLOWED = {"example.com"}
@@ -400,7 +400,7 @@ def run(a, k):
         return 1
     elif parsed.hostname not in ALLOWED:
         return 2
-    requests.get(url) # @silent
+    requests.get(url) # @found-dead
 === KEEP G04 a check in front of a chain
 import requests
 from urllib.parse import urlparse

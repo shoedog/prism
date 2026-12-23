@@ -157,3 +157,34 @@ class A {
     return 0;
     }
 }
+=== RED L10 continue in a loop that runs once does not start again
+class A {
+    static int run(String a) throws Exception {
+    String cmd = "x";
+    do {
+        Runtime.getRuntime().exec(cmd); // @silent
+        if (cond()) {
+            cmd = a; // @seed
+            continue;
+        }
+        cmd = "y";
+    } while (false);
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED L11 continue to the outer of two stacked labels
+class A {
+    static int run(String a) throws Exception {
+    String cmd = "x";
+    outer: inner: for (String x : items()) {
+        Runtime.getRuntime().exec(cmd); // @found
+        for (String y : items()) {
+            cmd = a; // @seed
+            continue outer;
+        }
+        cmd = "y";
+    }
+    return 0;
+    }
+}

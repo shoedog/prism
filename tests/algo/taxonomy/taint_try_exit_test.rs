@@ -97,6 +97,7 @@ pub(crate) fn check(text: &str, path: &str, language: Language, red: bool, count
 
 const PYTHON: &str = include_str!("../../fixtures/taint_try_exit/py.txt");
 const PYTHON_NEW_CODE: &str = include_str!("../../fixtures/taint_try_exit/py_new_code.txt");
+const PYTHON_GROUPS: &str = include_str!("../../fixtures/taint_try_exit/py_groups.txt");
 const JAVASCRIPT: &str = include_str!("../../fixtures/taint_try_exit/js.txt");
 const JAVA: &str = include_str!("../../fixtures/taint_try_exit/java.txt");
 const GO: &str = include_str!("../../fixtures/taint_try_exit/go.txt");
@@ -110,6 +111,14 @@ fn red_python_rows() {
 #[test]
 fn keep_python_rows() {
     check(PYTHON, "app.py", Language::Python, false, 94);
+}
+
+/// The handlers of an `except*` (the `X` rows): each one that matches runs, also after one that
+/// raised.
+#[test]
+fn rows_of_except_groups() {
+    check(PYTHON_GROUPS, "app.py", Language::Python, true, 3);
+    check(PYTHON_GROUPS, "app.py", Language::Python, false, 10);
 }
 
 /// New code (the `Y` rows): every line is changed, but in `Y09` and `Y10` the marked ones.
