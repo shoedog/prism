@@ -100,7 +100,7 @@ const CPP: &str = include_str!("../../fixtures/taint_try_exit/cpp.txt");
 
 #[test]
 fn red_python_rows() {
-    check(PYTHON, "app.py", Language::Python, true, 54);
+    check(PYTHON, "app.py", Language::Python, true, 55);
 }
 
 #[test]

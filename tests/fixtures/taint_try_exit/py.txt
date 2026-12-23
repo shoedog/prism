@@ -1887,3 +1887,15 @@ def run(a):
     except ValueError:
         return 1
     os.system(cmd) # @silent
+=== RED D19 the inner try takes the raise, the outer handler has the sink
+import os
+def run(a):
+    try:
+        cmd = a # @seed
+        try:
+            risk()
+        except Exception:
+            return 1
+        return 2
+    except ValueError:
+        os.system(cmd) # @found-dead
