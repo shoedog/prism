@@ -1,7 +1,7 @@
 //! What a default review reaches after, and around, a `try` (#1131).
 //!
-//! `tests/fixtures/taint_try_exit/<language>.txt` holds one program per row. The line marked
-//! `@seed` is the diff. Every sink line says what the review must do and, by the word, whether
+//! `tests/fixtures/taint_try_exit/<language>.txt` holds one program per row. The lines marked
+//! `@seed` are the diff; without one every line is, as in a new file. Every sink line says what the review must do and, by the word, whether
 //! that is right:
 //!
 //! - `@found`: the value can arrive and the sink is reported;
@@ -42,16 +42,18 @@ fn marked(source: &str, marks: &[&str]) -> BTreeSet<usize> {
     let numbered = source.lines().enumerate();
     numbered
         .filter(|(_, line)| {
-            let mark = line.rsplit_once('@').map(|(_, mark)| mark);
-            mark.is_some_and(|mark| marks.contains(&mark))
+            let mut words = line.split_whitespace();
+            words.any(|word| word.strip_prefix('@').is_some_and(|m| marks.contains(&m)))
         })
         .map(|(row, _)| row + 1)
         .collect()
 }
 
 fn sinks(path: &str, language: Language, source: &str) -> BTreeSet<usize> {
-    let diff_lines = marked(source, &["seed"]);
-    assert_eq!(diff_lines.len(), 1, "one seed:\n{source}");
+    let mut diff_lines = marked(source, &["seed"]);
+    if diff_lines.is_empty() {
+        diff_lines = (1..=source.lines().count()).collect();
+    }
     let parsed = ParsedFile::parse(path, source, language).unwrap();
     let files = BTreeMap::from([(path.to_string(), parsed)]);
     let diff = DiffInput {
@@ -100,26 +102,26 @@ const CPP: &str = include_str!("../../fixtures/taint_try_exit/cpp.txt");
 
 #[test]
 fn red_python_rows() {
-    check(PYTHON, "app.py", Language::Python, true, 55);
+    check(PYTHON, "app.py", Language::Python, true, 62);
 }
 
 #[test]
 fn keep_python_rows() {
-    check(PYTHON, "app.py", Language::Python, false, 100);
+    check(PYTHON, "app.py", Language::Python, false, 106);
 }
 
 #[test]
 fn red_javascript_rows() {
-    check(JAVASCRIPT, "a.js", Language::JavaScript, true, 40);
-    check(JAVASCRIPT, "a.ts", Language::TypeScript, true, 40);
-    check(JAVASCRIPT, "a.tsx", Language::Tsx, true, 40);
+    check(JAVASCRIPT, "a.js", Language::JavaScript, true, 44);
+    check(JAVASCRIPT, "a.ts", Language::TypeScript, true, 44);
+    check(JAVASCRIPT, "a.tsx", Language::Tsx, true, 44);
 }
 
 #[test]
 fn keep_javascript_rows() {
-    check(JAVASCRIPT, "a.js", Language::JavaScript, false, 74);
-    check(JAVASCRIPT, "a.ts", Language::TypeScript, false, 74);
-    check(JAVASCRIPT, "a.tsx", Language::Tsx, false, 74);
+    check(JAVASCRIPT, "a.js", Language::JavaScript, false, 80);
+    check(JAVASCRIPT, "a.ts", Language::TypeScript, false, 80);
+    check(JAVASCRIPT, "a.tsx", Language::Tsx, false, 80);
 }
 
 #[test]

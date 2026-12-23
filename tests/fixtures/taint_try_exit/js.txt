@@ -1711,3 +1711,164 @@ function run(a) {
   }
   cp.exec(cmd); // @found
 }
+=== RED Y01 the sink assigns its result
+const express = require("express");
+const app = express();
+const allowedHosts = ["example.com"];
+app.get("/a", async (req, res) => {
+  const url = req.query.u;
+  try {
+    validate(name);
+  } catch (e) {
+    return res.status(400).end();
+  }
+  const upstream = await fetch(url); // @found
+  res.end();
+});
+=== KEEP Y02 the same behind a check
+const express = require("express");
+const app = express();
+const allowedHosts = ["example.com"];
+app.get("/a", async (req, res) => {
+  const url = req.query.u;
+  const parsed = new URL(url);
+  if (!allowedHosts.includes(parsed.hostname)) {
+    return res.status(400).end();
+  }
+  try {
+    validate(name);
+  } catch (e) {
+    return res.status(400).end();
+  }
+  const upstream = await fetch(url); // @silent
+  res.end();
+});
+=== KEEP Y03 the check stands behind the try
+const express = require("express");
+const app = express();
+const allowedHosts = ["example.com"];
+app.get("/a", async (req, res) => {
+  const url = req.query.u;
+  try {
+    validate(name);
+  } catch (e) {
+    return res.status(400).end();
+  }
+  const parsed = new URL(url);
+  if (!allowedHosts.includes(parsed.hostname)) {
+    return res.status(400).end();
+  }
+  const upstream = await fetch(url); // @silent
+  res.end();
+});
+=== RED Y04 the value is set in the try
+const express = require("express");
+const app = express();
+const allowedHosts = ["example.com"];
+app.get("/a", async (req, res) => {
+  let url;
+  try {
+    url = req.query.u;
+    validate(url);
+  } catch (e) {
+    return res.status(400).end();
+  }
+  const upstream = await fetch(url); // @found
+  res.end();
+});
+=== KEEP Y05 the same behind a check
+const express = require("express");
+const app = express();
+const allowedHosts = ["example.com"];
+app.get("/a", async (req, res) => {
+  let url;
+  try {
+    url = req.query.u;
+    validate(url);
+  } catch (e) {
+    return res.status(400).end();
+  }
+  const parsed = new URL(url);
+  if (!allowedHosts.includes(parsed.hostname)) {
+    return res.status(400).end();
+  }
+  const upstream = await fetch(url); // @silent
+  res.end();
+});
+=== RED Y06 options built behind the try
+const express = require("express");
+const app = express();
+const allowedHosts = ["example.com"];
+app.get("/a", async (req, res) => {
+  const url = req.query.u;
+  try {
+    validate(name);
+  } catch (e) {
+    return res.status(400).end();
+  }
+  const method = req.query.m;
+  const upstream = await fetch(url, { method }); // @found
+  res.end();
+});
+=== KEEP Y07 the same behind a check
+const express = require("express");
+const app = express();
+const allowedHosts = ["example.com"];
+app.get("/a", async (req, res) => {
+  const url = req.query.u;
+  try {
+    validate(name);
+  } catch (e) {
+    return res.status(400).end();
+  }
+  const parsed = new URL(url);
+  if (!allowedHosts.includes(parsed.hostname)) {
+    return res.status(400).end();
+  }
+  const method = req.query.m;
+  const upstream = await fetch(url, { method }); // @silent
+  res.end();
+});
+=== KEEP Y08 a cleansed value
+const express = require("express");
+const app = express();
+const allowedHosts = ["example.com"];
+app.get("/a", async (req, res) => {
+  const name = req.query.n; // @seed
+  const safe = DOMPurify.sanitize(name);
+  try {
+    validate(name);
+  } catch (e) {
+    return res.status(400).end();
+  }
+  const r = box.insertAdjacentHTML("beforeend", safe); // @seed @silent
+  res.end();
+});
+=== RED Y09 the same not cleansed
+const express = require("express");
+const app = express();
+const allowedHosts = ["example.com"];
+app.get("/a", async (req, res) => {
+  const name = req.query.n; // @seed
+  try {
+    validate(name);
+  } catch (e) {
+    return res.status(400).end();
+  }
+  const r = box.insertAdjacentHTML("beforeend", name); // @seed @found
+  res.end();
+});
+=== KEEP Y10 the body and the handler leave
+const express = require("express");
+const app = express();
+const allowedHosts = ["example.com"];
+app.get("/a", async (req, res) => {
+  const url = req.query.u;
+  try {
+    return validate(url);
+  } catch (e) {
+    return res.status(400).end();
+  }
+  const upstream = await fetch(url); // @silent
+  res.end();
+});
