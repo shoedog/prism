@@ -55,7 +55,7 @@ pub fn reachability_for_node(
     //
     // BoundaryExited (indeterminate — taint exits to a callee we do not trace into in v1) iff the
     // sink IS a boundary target, OR is forward-reachable from one within the callee's function.
-    // Reachability uses `forward_reachable_in_function` — the SAME function-scoped traversal that
+    // Reachability uses `forward_reachable_in_function_ordered` — the SAME function-scoped traversal that
     // produced the boundary, including the parameter-binding bridge — so classification cannot
     // disagree with the BFS. The legacy `dfg_forward_reachable` used here previously was not
     // function-scoped: its `(file,line)` same-line propagation leaks across functions sharing a

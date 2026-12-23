@@ -583,22 +583,6 @@ impl CodePropertyGraph {
         })
     }
 
-    /// Function-scoped forward reachability over the SAME edges [`CodePropertyGraph::taint_trace`]
-    /// traverses: DataFlow edges plus function-scoped same-line assignment propagation (including the
-    /// Def → same-line-Use arm that re-supplies `data_flow.rs`'s dropped same-line def→use edges),
-    /// staying within `start`'s `(file,function,function_start_line)`. Boundary classification
-    /// ([`crate::reasoning::shape::reachability_for_node`]) uses this instead of the legacy
-    /// `dfg_forward_reachable`, whose same-line propagation keys on `(file,line)` alone and so leaks
-    /// across functions that share a line in minified one-line-per-file JS/TS — there it would
-    /// classify a sink in a *different* function as `BoundaryExited` off an unrelated boundary.
-    /// Routing both the trace BFS and boundary classification through one function-scoped primitive
-    /// — and through one shared `taint_neighbors` — keeps them from diverging. The same-line def→use
-    /// recovery lives in `taint_neighbors`, so this primitive needs no special seeding.
-    pub(crate) fn forward_reachable_in_function(&self, start: NodeIndex) -> BTreeSet<NodeIndex> {
-        let mut warnings = Vec::new();
-        self.forward_reachable_in_function_ordered(start, None, &mut warnings)
-    }
-
     /// Tier-1 opt-in adapter: preserve the existing FlowPath fan shape while
     /// sourcing reachability from the same mode-aware trace walker as Tier-2.
     pub fn taint_forward_cfg_with_return_flow(
@@ -676,6 +660,17 @@ impl CodePropertyGraph {
         (paths, evidence)
     }
 
+    /// Function-scoped forward reachability over the SAME edges [`CodePropertyGraph::taint_trace`]
+    /// traverses: DataFlow edges plus function-scoped same-line assignment propagation (including the
+    /// Def → same-line-Use arm that re-supplies `data_flow.rs`'s dropped same-line def→use edges),
+    /// staying within `start`'s `(file,function,function_start_line)`. Boundary classification
+    /// ([`crate::reasoning::shape::reachability_for_node`]) uses this instead of the legacy
+    /// `dfg_forward_reachable`, whose same-line propagation keys on `(file,line)` alone and so leaks
+    /// across functions that share a line in minified one-line-per-file JS/TS — there it would
+    /// classify a sink in a *different* function as `BoundaryExited` off an unrelated boundary.
+    /// Routing both the trace BFS and boundary classification through one function-scoped primitive
+    /// — and through one shared `taint_neighbors` — keeps them from diverging. The same-line def→use
+    /// recovery lives in `taint_neighbors`, so this primitive needs no special seeding.
     pub(crate) fn forward_reachable_in_function_ordered(
         &self,
         start: NodeIndex,
