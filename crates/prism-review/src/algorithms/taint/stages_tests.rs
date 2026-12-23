@@ -79,3 +79,25 @@ fn split_judges_a_hop_the_walk_has_by_its_evidence() {
     assert_eq!(shape(&paths[..start]), [(1, vec![2]), (1, vec![2])]);
     assert_eq!(shape(&paths[start..]), [(1, vec![2, 3])]);
 }
+
+/// A stage knows the sources its own paths and source-line rules gave, with the bytes they start
+/// with; a sink without one has no known source.
+#[test]
+fn a_stage_knows_its_own_sources_only() {
+    let line = |line| ("a.py".to_string(), line);
+    let mut stage = Stage::default();
+    stage.sources.insert(line(9), BTreeSet::from([line(1)]));
+    stage.source_spans.insert(line(1), BTreeSet::from([(4, 8)]));
+    stage.source_spans.insert(line(2), BTreeSet::from([(5, 6)]));
+    stage.inline_source_sinks.extend([line(7), line(9)]);
+    stage.unattributed_sinks.insert(line(5));
+    let read = |at, spans| (line(at), BTreeSet::from([spans]));
+    let by_path_and_inline = Sources::from([read(1, (4, 8)), read(9, (0, 0))]);
+    assert_eq!(stage.known_sources(&line(9)), by_path_and_inline);
+    assert_eq!(
+        stage.known_sources(&line(7)),
+        Sources::from([read(7, (0, 0))])
+    );
+    assert!(stage.known_sources(&line(5)).is_empty());
+    assert!(Stage::default().known_sources(&line(9)).is_empty());
+}

@@ -5,7 +5,7 @@ use crate::algorithms::taint::cleansing::{
     apply_cleansers, cleansed_structured_sink_call_ranges, flow_path_cleansed_for_sink,
     node_in_ranges, source_line_cleansed_for_sink, structured_sink_line_cleansed_for_path,
 };
-use crate::algorithms::taint::diff_dependence::{self, DiffTouch, Sources};
+use crate::algorithms::taint::diff_dependence::{self, DiffTouch};
 use crate::algorithms::taint::flat::{
     detect_format_string_wrappers, detect_ipc_sources, detect_unquoted_expansions, SINK_PATTERNS,
 };
@@ -216,13 +216,21 @@ pub(super) fn slice_attributed_impl(
     let added_from = stages::split(&mut paths, &flow_evidence, &added);
     let mut stages = [Stage::default(), Stage::default()];
     for (at, path) in paths.iter().enumerate() {
+        let stage = &mut stages[usize::from(at >= added_from)];
+        if let Some(from) = path.edges.first().map(|edge| &edge.from) {
+            stage
+                .source_spans
+                .entry((from.file.clone(), from.line))
+                .or_default()
+                .insert((from.start_byte, from.end_byte));
+        }
         for edge in &path.edges {
             let evidence = flow_evidence
                 .get(&(edge.from.clone(), edge.to.clone()))
                 .cloned()
                 .unwrap_or_else(|| EvidencePath::unlabeled_for("taint"));
             keep_best_evidence(
-                &mut stages[usize::from(at >= added_from)].evidence_by_lines,
+                &mut stage.evidence_by_lines,
                 (
                     edge.from.file.clone(),
                     edge.from.line,
@@ -234,11 +242,6 @@ pub(super) fn slice_attributed_impl(
         }
     }
     let mut all_tainted: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
-    // Sinks whose source is read on the sink's own line, proven without a FlowPath.
-    let mut inline_source_sinks: BTreeSet<(String, usize)> = BTreeSet::new();
-    // Sinks a source line matched as a whole, with no value shown to get there.
-    let mut unattributed_sinks: BTreeSet<(String, usize)> = BTreeSet::new();
-
     // Flat built-in sinks are decided by `taint_sinks` (call position and
     // receiver, #622 S1); caller-supplied and wrapper sinks keep name matching.
     let sink_classifier = taint_sinks::SinkClassifier::default();
@@ -399,7 +402,7 @@ pub(super) fn slice_attributed_impl(
         }
     }
 
-    let [stage, wrapped] = stages;
+    let [mut stage, wrapped] = stages;
     let mut sink_lines = stage.sinks.clone();
     for (file, parsed) in ctx.files {
         // An inline source=sink finding is not an ordinary seed: filtering seeds
@@ -414,7 +417,7 @@ pub(super) fn slice_attributed_impl(
                 #[cfg(test)]
                 old_visits::yaml(parsed, line);
                 sink_lines.insert((file.clone(), line));
-                inline_source_sinks.insert((file.clone(), line));
+                stage.inline_source_sinks.insert((file.clone(), line));
             }
         }
     }
@@ -448,7 +451,7 @@ pub(super) fn slice_attributed_impl(
                         #[cfg(test)]
                         old_visits::flask_inline(parsed, *line, selected);
                         sink_lines.insert((file.clone(), *line));
-                        inline_source_sinks.insert((file.clone(), *line));
+                        stage.inline_source_sinks.insert((file.clone(), *line));
                     }
                 }
                 continue;
@@ -491,9 +494,9 @@ pub(super) fn slice_attributed_impl(
                         find_sink_with_inline_framework_source(parsed, *line).is_some();
                     let site = (file.clone(), *line);
                     if read_in_argument {
-                        inline_source_sinks.insert(site);
+                        stage.inline_source_sinks.insert(site);
                     } else {
-                        unattributed_sinks.insert(site);
+                        stage.unattributed_sinks.insert(site);
                     }
                 }
             } else {
@@ -555,7 +558,7 @@ pub(super) fn slice_attributed_impl(
 
                 if any_matching_uncleansed {
                     sink_lines.insert((file.clone(), *line));
-                    inline_source_sinks.insert((file.clone(), *line));
+                    stage.inline_source_sinks.insert((file.clone(), *line));
                 }
                 // else: every matching path is cleansed (or no path matches
                 // AND no inline source==sink shape was detected). Suppress.
@@ -591,27 +594,13 @@ pub(super) fn slice_attributed_impl(
         )
         .with_callers(&ctx.cpg)
     });
-    let mut source_spans: Sources = BTreeMap::new();
-    if diff_touch.is_some() {
-        for from in paths[..added_from]
-            .iter()
-            .filter_map(|p| p.edges.first())
-            .map(|e| &e.from)
-        {
-            source_spans
-                .entry((from.file.clone(), from.line))
-                .or_default()
-                .insert((from.start_byte, from.end_byte));
-        }
-    }
-
     // Emit findings for each taint sink reached
     for (file, line) in &sink_lines {
         let sink = (file.clone(), *line);
-        let own = if added_sinks.contains(&sink) {
-            &wrapped
+        let (own, own_paths) = if added_sinks.contains(&sink) {
+            (&wrapped, &paths[added_from..])
         } else {
-            &stage
+            (&stage, &paths[..added_from])
         };
         // Find a source that reaches this sink.
         // Prefer a source that the actual FlowPath identified as flowing into this sink.
@@ -706,9 +695,7 @@ pub(super) fn slice_attributed_impl(
 
         // A source read in the sink's own call is on the sink line, whatever else is near.
         let source_location = match path_derived_source {
-            None if inline_source_sinks.contains(&(file.clone(), *line)) => {
-                Some((file.as_str(), *line))
-            }
+            None if own.inline_source_sinks.contains(&sink) => Some((file.as_str(), *line)),
             _ => source_location,
         };
         let source_desc = source_location
@@ -743,26 +730,12 @@ pub(super) fn slice_attributed_impl(
         };
 
         // #622: a flow the diff has no part in is reported in its own category.
-        let sink_site = (file.clone(), *line);
-        let mut known_sources: Sources = BTreeMap::new();
-        if diff_touch.is_some() {
-            for path in stage.sources.get(&sink_site).into_iter().flatten() {
-                let spans = source_spans.get(path).cloned().unwrap_or_default();
-                known_sources.insert(path.clone(), spans);
-            }
-            if inline_source_sinks.contains(&sink_site) {
-                known_sources
-                    .entry(sink_site.clone())
-                    .or_default()
-                    .insert((0, 0));
-            }
-        }
-        let preexisting = diff_touch.as_ref().filter(|touch| {
-            !unattributed_sinks.contains(&sink_site)
-                && touch.is_preexisting(&sink_site, &known_sources)
-        });
+        let preexisting = diff_touch
+            .as_ref()
+            .filter(|touch| own.preexisting(&sink, touch));
         if let Some(touch) = preexisting {
-            let reached = paths[..added_from]
+            let known_sources = own.known_sources(&sink);
+            let reached = own_paths
                 .iter()
                 .flat_map(|path| &path.edges)
                 .filter(|edge| {
@@ -772,6 +745,11 @@ pub(super) fn slice_attributed_impl(
             if touch.touches_function_of(reached) {
                 eprintln!(
                     "taint: pre-existing finding at {file}:{line} is shown as a suggestion although the diff touches a function on its forward closure (#1115)"
+                );
+            }
+            if wrapped.touches_a_source(&sink, touch) {
+                eprintln!(
+                    "taint: pre-existing finding at {file}:{line} is shown as a suggestion although a wrapped assignment connects it to a source the diff touches (#1093)"
                 );
             }
         }
