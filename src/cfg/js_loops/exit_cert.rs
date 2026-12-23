@@ -19,7 +19,7 @@ use crate::ast::ParsedFile;
 use crate::cfg::js_ownership::Emit;
 use crate::cfg::{span_of, ArmProvenance, EdgeOrigin, EdgeSink, UNKNOWN_FROM_ARM, UNKNOWN_TO_ARM};
 use std::collections::{BTreeMap, BTreeSet};
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 use tree_sitter::Node;
 
 /// An edge the rewrite is about to add. `exit_of`: the constant-true loop (its node id) through whose header or
@@ -106,6 +106,11 @@ pub(super) fn left_by_jumps_only(
     out
 }
 
+/// The line `node` ends on.
+fn last_line(node: Node<'_>) -> usize {
+    node.end_position().row + 1
+}
+
 /// Where control goes when a statement completes.
 #[derive(Clone, Copy)]
 enum To {
@@ -131,6 +136,9 @@ struct Flow<'w, 'a, 'tree> {
     any_edge: bool,
     /// The `for` loops with an update write that is skipped when the body never runs.
     updates: Vec<Range<usize>>,
+    /// The lines taken by the text of a statement seen so far (the statements it holds excluded): the innermost one
+    /// that starts there, by node id, or `None` where one continues.
+    lines: BTreeMap<usize, Option<usize>>,
 }
 
 /// A statement that is one CFG node and no jump inside the owner; `Some(true)` when it completes normally.
@@ -185,8 +193,9 @@ impl<'a, 'tree> Cx<'a, 'tree> {
             drawn,
             any_edge: false,
             updates: Vec::new(),
+            lines: BTreeMap::new(),
         };
-        flow.statement(top, next, 0, None)?;
+        flow.statement(top, next, (0, 0), None)?;
         flow.any_edge.then_some(flow.updates)
     }
 
@@ -275,20 +284,29 @@ impl<'tree> Flow<'_, '_, 'tree> {
         }
     }
 
+    /// Takes `lines`, where the text of a statement continues; `None` when another statement has one of them.
+    fn continues(&mut self, mut lines: RangeInclusive<usize>) -> Option<()> {
+        lines
+            .all(|l| self.lines.insert(l, None).is_none())
+            .then_some(())
+    }
+
     /// Checks every step inside `node` and out of its normal completions, which reach `next`, and returns where
     /// control enters it (`next` itself for a statement the CFG does not hold); `None` refuses. The closed list:
     /// no rule for a `switch`, `with`, `try` or a parse error, nor for a `for`..`in`/`of` whose head writes a
     /// variable that outlives it (the header node writes it even when the iterator is empty or exhausted).
-    /// `guard` is the line of the innermost `if` holding `node` in an arm: a statement on that line shares the
-    /// `if`'s node and may be skipped although the node runs.
+    /// `above`: the line of the innermost `if` or loop that may skip `node`, and the id of the statement holding it.
+    /// Statements that share a line share a node. That is read rightly only when they start there and each is held by
+    /// the one before it: one that a test skips may not write (`skippable`). Any other two on a line refuse.
     fn statement(
         &mut self,
         node: Node<'tree>,
         next: To,
-        guard: usize,
+        above: (usize, usize),
         scope: Option<&Scope<'_>>,
     ) -> Option<To> {
         let at = line(node);
+        let (guard, holder) = above;
         let skippable = at == guard;
         let field = |name: &str| node.child_by_field_name(name);
         let text = |n: Node<'tree>| &self.cx.parsed.source[n.byte_range()];
@@ -296,27 +314,31 @@ impl<'tree> Flow<'_, '_, 'tree> {
         match kind {
             "statement_block" | "else_clause" => {
                 let mut cursor = node.walk();
-                let children: Vec<_> = node
-                    .named_children(&mut cursor)
-                    .filter(|c| c.kind() != "comment")
-                    .collect();
-                // Statements that share a line share a node, and an execution may leave after the first.
-                let own_lines = children
-                    .windows(2)
-                    .all(|w| w[0].end_position().row < w[1].start_position().row);
-                let mut next = own_lines.then_some(next)?;
-                for child in children.into_iter().rev() {
-                    next = self.statement(child, next, guard, scope)?;
-                }
-                return Some(next);
+                let children: Vec<_> = node.named_children(&mut cursor).collect();
+                let mut last_first = children.into_iter().rev();
+                return last_first.try_fold(next, |next, child| {
+                    self.statement(child, next, above, scope)
+                });
             }
+            kind if is_skipped(kind) => return Some(next),
+            _ => {}
+        }
+        let first = self.lines.insert(at, Some(node.id()));
+        if first.is_some_and(|on_it| on_it != Some(holder)) {
+            return None;
+        }
+        match kind {
             "if_statement" => {
-                let then = self.statement(field("consequence")?, next, at, scope)?;
+                let condition = field("condition")?;
+                self.continues(at + 1..=last_line(condition))?;
+                let then = self.statement(field("consequence")?, next, (at, node.id()), scope)?;
                 let otherwise = match field("alternative") {
-                    Some(alternative) => self.statement(alternative, next, at, scope)?,
+                    Some(alternative) => {
+                        self.statement(alternative, next, (at, node.id()), scope)?
+                    }
                     None => next,
                 };
-                if !self.cx.settled(field("condition")?, skippable) {
+                if !self.cx.settled(condition, skippable) {
                     return None;
                 }
                 self.step(at, then)?;
@@ -337,7 +359,7 @@ impl<'tree> Flow<'_, '_, 'tree> {
                     },
                     outer: scope,
                 };
-                let body = self.statement(body, next, guard, Some(&labeled))?;
+                let body = self.statement(body, next, (guard, node.id()), Some(&labeled))?;
                 self.step(at, body)?;
             }
             kind if is_loop(kind) => {
@@ -352,20 +374,35 @@ impl<'tree> Flow<'_, '_, 'tree> {
                     self.updates.push(node.byte_range());
                 }
                 let mut cursor = node.walk();
-                let settled = node
+                let parts: Vec<_> = node
                     .named_children(&mut cursor)
-                    .all(|c| c.id() == body.id() || self.cx.settled(c, skippable));
+                    .filter(|c| c.id() != body.id() && c.kind() != "comment")
+                    .collect();
+                if !parts.iter().all(|&c| self.cx.settled(c, skippable)) {
+                    return None;
+                }
+                let first = match kind {
+                    "do_statement" => line(field("condition")?),
+                    _ => at + 1,
+                };
+                self.continues(first..=parts.into_iter().map(last_line).max().unwrap_or(at))?;
+                let endless = const_true::is_constant_true(&self.cx.parsed.source, node);
+                // The body of any other `while` or `for` may be skipped.
+                let guard = match endless || kind == "do_statement" {
+                    true => guard,
+                    false => at,
+                };
                 let inside = Scope {
                     label: None,
                     breaks: next,
                     continues: Some(head),
                     outer: scope,
                 };
-                let entered = settled
-                    .then(|| self.statement(body, To::Line(head), guard, Some(&inside)))??;
+                let above = (guard, node.id());
+                let entered = self.statement(body, To::Line(head), above, Some(&inside))?;
                 self.step(at, entered)?;
                 self.step(head, entered)?;
-                if !const_true::is_constant_true(&self.cx.parsed.source, node) {
+                if !endless {
                     self.step(head, next)?;
                 }
             }
@@ -382,17 +419,16 @@ impl<'tree> Flow<'_, '_, 'tree> {
                 };
                 self.step(at, to)?;
             }
-            _ => match simple(kind) {
-                Some(completes) => {
-                    if !self.cx.settled(node, skippable) {
-                        return None;
-                    }
-                    if completes {
-                        self.step(at, next)?;
-                    }
+            _ => {
+                let completes = simple(kind)?;
+                self.continues(at + 1..=last_line(node))?;
+                if !self.cx.settled(node, skippable) {
+                    return None;
                 }
-                None => return is_skipped(kind).then_some(next),
-            },
+                if completes {
+                    self.step(at, next)?;
+                }
+            }
         }
         Some(To::Line(at))
     }

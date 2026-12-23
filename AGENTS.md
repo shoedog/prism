@@ -56,15 +56,15 @@ would have without the exit: a missing step, a jump with no target or a statemen
 `try`, a parse error) refuses. Do not add a shape test for something the builder does not draw (an unbraced or empty
 arm's end, an inner arm's end when a first arm ends in an `if`): the lookup finds it, and stops refusing when the
 builder draws it. A new statement kind needs a rule there. It also refuses a write that may be skipped although its
-node runs: two statements on one line, `if (c) x = 1;` on one line, `&&`, `||`, `??` and their assignments, `?:`, an
-argument or index after `?.` in a chain (an anonymous token in a TS/TSX call), a pattern default, a `for..in/of` head
-without `let`/`const`, an outer-name update of a `for` that does not hold the loop. Rows (JS, TS and TSX):
-`src/cpg/js_loop_exit_cert_label_tests.rs`, `src/cpg/js_loop_exit_route_label_tests.rs` (labels) and
-`tests/algo/taxonomy/taint_js_constant_loop_test.rs` (findings). Any other test stays two-way, and an owner the loop
-plan refuses keeps main's edges. #784 (a position inside a callable nested in the owner given no statement node) is
-not implemented: that lookup rule moves only the outer owner's label, while the nested owner keeps its wrong `exact`
-through the outer owner's edge between two lines it shares (see the ignored test in
-`src/cpg/js_cfg_797_784_label_tests.rs`).
+node runs: two statements that share a line, sibling arms included, unless one holds the other, a one-line `if (c) x =
+1;` or `while (c) x = 1;`, `&&`, `||`, `??` and their assignments, `?:`, an argument or index after `?.` in a chain
+(an anonymous token in a TS/TSX call), a pattern default, a `for..in/of` head without `let`/`const`, an outer-name
+update of a `for` that does not hold the loop. Rows (JS, TS and TSX): `src/cpg/js_loop_exit_cert_label_tests.rs`,
+`src/cpg/js_loop_exit_route_label_tests.rs` (labels) and `tests/algo/taxonomy/taint_js_constant_loop_test.rs`
+(findings). Any other test stays two-way, and an owner the loop plan refuses keeps main's edges. #784 (a position
+inside a callable nested in the owner given no statement node) is not implemented: that lookup rule moves only the
+outer owner's label, while the nested owner keeps its wrong `exact` through the outer owner's edge between two lines
+it shares (see the ignored test in `src/cpg/js_cfg_797_784_label_tests.rs`).
 
 ## Go header initializer writes
 
