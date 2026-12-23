@@ -9,7 +9,7 @@ use prism::reasoning::seeds::SeedSpec;
 use prism::reasoning::taint_reaches::taint_reaches;
 use prism::repo_loader::load_repo;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/value_feed");
 
@@ -74,13 +74,14 @@ fn rows() -> Vec<Row> {
     rows
 }
 
-/// The walk's verdict and the flat review's, for every row; one index, one set of parsed files.
+/// The walk's verdict and the flat review's, for every row, over one index and one review context.
 fn verdicts(rows: &[Row]) -> Vec<[char; 2]> {
     let repo = Arc::new(load_repo(Path::new(DIR)).unwrap());
     let session = NavigationSession {
         index: Arc::new(NavigationIndex::build(&repo)),
         repo: repo.clone(),
     };
+    let ctx = CpgContext::build(&repo.files, None);
     rows.iter()
         .map(|row| {
             let seed = |line| SeedSpec::Loc {
@@ -99,11 +100,10 @@ fn verdicts(rows: &[Row]) -> Vec<[char; 2]> {
                     diff_lines: [row.source].into(),
                 }],
             };
-            let result = algorithms::run_slicing_compat(
-                &repo.files,
+            let result = algorithms::run_slicing(
+                &ctx,
                 &diff,
                 &SliceConfig::default().with_algorithm(SlicingAlgorithm::Taint),
-                None,
             )
             .unwrap();
             let flat = result.blocks.iter().any(|block| {
@@ -119,8 +119,9 @@ fn verdicts(rows: &[Row]) -> Vec<[char; 2]> {
 }
 
 fn mismatches(keep: impl Fn(&Row, usize) -> bool) -> Vec<String> {
+    static GOT: OnceLock<Vec<[char; 2]>> = OnceLock::new();
     let rows = rows();
-    let got = verdicts(&rows);
+    let got = GOT.get_or_init(|| verdicts(&rows));
     let mut out = Vec::new();
     for (row, got) in rows.iter().zip(got) {
         for (at, mode) in ["walk", "flat"].into_iter().enumerate() {
@@ -211,4 +212,54 @@ fn test_value_feed_control_other_languages_keep_the_line_rule() {
     assert!(!sink_lines("a.js", Language::JavaScript, javascript, 3).contains(&7));
     let c = "void f(void) {\n  char *name = getenv(\"N\");\n  char *command = wrap(\n    name\n  );\n  system(command);\n}\n";
     assert!(!sink_lines("a.c", Language::C, c, 2).contains(&6));
+}
+
+const SANITIZED: &str = "\
+import html
+
+
+def one_line(user):
+    safe = html.escape(user)
+    render(safe)
+
+
+def wrapped(user):
+    safe = html.escape(
+        user,
+    )
+    render(safe)
+
+
+def second_route(user):
+    safe = html.escape(
+        user,
+    )
+    safe += pad(
+        user,
+    )
+    render(safe)
+";
+
+/// A wrapped sanitizer call reads as its one-line twin does, and a second wrapped route around it
+/// is still a route.
+#[test]
+fn test_value_feed_python_wrapped_sanitizer_is_a_sanitizer() {
+    let dir = tempfile::TempDir::new().unwrap();
+    std::fs::write(dir.path().join("a.py"), SANITIZED).unwrap();
+    let repo = Arc::new(load_repo(dir.path()).unwrap());
+    let session = NavigationSession {
+        index: Arc::new(NavigationIndex::build(&repo)),
+        repo,
+    };
+    let verdict = |source, sink| {
+        let seed = |line| SeedSpec::Loc {
+            file: "a.py".to_string(),
+            line,
+        };
+        let found = taint_reaches(&session, &[seed(source)], Some(&[seed(sink)])).unwrap();
+        found.reasoning.unwrap().reachability
+    };
+    assert_eq!(verdict(4, 6), Some(Reachability::Sanitized), "control");
+    assert_eq!(verdict(9, 13), Some(Reachability::Sanitized));
+    assert_eq!(verdict(16, 23), Some(Reachability::Reached));
 }

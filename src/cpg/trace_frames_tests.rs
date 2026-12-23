@@ -130,7 +130,8 @@ pub(super) fn check_returns_enter_their_site(
 
 /// Checks the witness chain of `node` under `root` hop by hop against the walk's own neighbour
 /// function (an edge the walk invented cannot pass), strictly: acyclic (`chain_of` panics
-/// otherwise), every hop a `taint_neighbors` edge of its admitted relation, at most
+/// otherwise), every hop a `taint_neighbors` edge of its admitted relation or a cross-line hop of
+/// a wrapped assignment (`value_feed.rs`), at most
 /// `MAX_TAINT_DESCENT_DEPTH` crossings over the whole chain, and EVERY hop before the first
 /// crossing (the hops the walk took at depth 0) satisfies the depth-0 `cfg_valid` gate for the
 /// root's seed line scope. A chain that runs through a depth-0 prefix and a hop that gate prunes
@@ -151,7 +152,11 @@ pub(super) fn check_chain(
             .any(|(next, r, _, shortcut)| {
                 next == cur && !shortcut && (r == rel || (rel == CD && r != RF))
             });
-        if !admitted {
+        let across_lines = rel == super::Relation::AssignmentPropagation
+            && cpg
+                .value_feed_targets(prev, ReturnFlowMode::On)
+                .contains(&(cur, false));
+        if !admitted && !across_lines {
             return Err(format!("{prev:?} -> {cur:?} ({rel:?}) is no walk hop"));
         }
         crossings += usize::from(matches!(rel, CD | RF));
