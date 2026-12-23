@@ -2,7 +2,7 @@
 
 use crate::algorithms::taint::cleansing::{
     collect_if_statements, flow_path_cleansed_for_sink_call, guard_controls_sink,
-    node_contains_line, GuardControl,
+    node_contains_line, sink_newly_reached, GuardControl,
 };
 use crate::algorithms::taint::python::sink_tables::{
     PY_CWE502_SINKS, PY_CWE79_SINKS, PY_CWE89_SINKS, PY_CWE918_SINKS,
@@ -139,7 +139,8 @@ pub(in crate::algorithms::taint) fn python_ssrf_cleansed_for_sink(
         if !sink_call_uses_var_in_tainted_arg(parsed, sink_call, sink_pat, &binding.url_var) {
             continue;
         }
-        if python_url_guard_safely_controls_sink(parsed, cpg, &func_node, &binding, sink_line) {
+        if python_url_guard_safely_controls_sink(parsed, cpg, path, &func_node, &binding, sink_line)
+        {
             return true;
         }
     }
@@ -198,12 +199,14 @@ fn collect_url_sanitizer_bindings(
 fn python_url_guard_safely_controls_sink(
     parsed: &ParsedFile,
     cpg: &CodePropertyGraph,
+    path: &FlowPath,
     func_node: &Node<'_>,
     binding: &UrlSanitizerBinding,
     sink_line: usize,
 ) -> bool {
     let mut guards = Vec::new();
     collect_if_statements(*func_node, &mut guards);
+    let new = !guards.is_empty() && sink_newly_reached(cpg, parsed, path, func_node, sink_line);
 
     for guard in guards {
         let condition = match guard.child_by_field_name("condition") {
@@ -218,7 +221,7 @@ fn python_url_guard_safely_controls_sink(
             Some(n) => n,
             None => continue,
         };
-        if guard_controls_sink(cpg, parsed, &guard, &consequence, control, sink_line) {
+        if guard_controls_sink(cpg, parsed, &guard, &consequence, control, sink_line, new) {
             return true;
         }
     }

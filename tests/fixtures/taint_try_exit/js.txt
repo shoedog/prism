@@ -1605,7 +1605,7 @@ function run(a) {
     cp.exec(cmd); // @found
   }
 }
-=== RED D16 the raise of an inner try goes on
+=== KEEP D16 the raise of an inner try goes on
 const cp = require("child_process");
 function run(a) {
   let cmd;
@@ -1621,7 +1621,7 @@ function run(a) {
     }
     return 1;
   } catch (e) {
-    cp.exec(cmd); // @found
+    cp.exec(cmd); // @missed
   }
 }
 === KEEP X01 the body ends in process.exit

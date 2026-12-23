@@ -12,7 +12,13 @@ use crate::ast::ParsedFile;
 use crate::languages::Language;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
+use std::sync::{Arc, Mutex};
 use tree_sitter::Node;
+
+mod raises;
+mod rows;
+
+use raises::{next_try, End};
 
 /// A place control enters: the first statement, and the rows in front of it that run but hold no
 /// statement of their own (the header of a `with`).
@@ -40,7 +46,16 @@ pub(crate) struct TrySteps {
     /// The `finally` blocks passed when it raises or leaves, as indexes into `passages`.
     pub(crate) leave: BTreeMap<usize, Vec<usize>>,
     pub(crate) passages: Vec<Passage>,
+    /// Taken at the end of a `finally` when a raise is under way there, to the handler of the
+    /// next `try` outwards. A value is sure to go along when it was set in the `finally` itself,
+    /// the rows that come with the step; from every other place the steps above lead there.
+    pub(crate) pending: BTreeMap<usize, Vec<(RangeInclusive<usize>, Entry)>>,
+    /// By the line of a check and the first line of its rejecting arm: the lines that control
+    /// reaches past the check alone. Filled by the review, once for each check it asks about.
+    pub(crate) checked: Arc<Mutex<BTreeMap<(usize, usize), CheckedLines>>>,
 }
+
+type CheckedLines = Arc<BTreeSet<(String, usize)>>;
 
 impl TrySteps {
     pub(crate) fn is_empty(&self) -> bool {
@@ -49,6 +64,11 @@ impl TrySteps {
 }
 
 impl ParsedFile {
+    /// Whether a `try` of the file adds a step to the graph.
+    pub fn has_try_steps(&self) -> bool {
+        !self.try_steps().is_empty()
+    }
+
     /// The steps of every `try` of the file, computed once.
     pub(crate) fn try_steps(&self) -> &TrySteps {
         self.try_steps.get_or_init(|| {
@@ -57,7 +77,11 @@ impl ParsedFile {
                 || self.language.is_js_family()
                 || self.language == Language::Cpp;
             if has_try {
-                collect(&Exits { parsed: self }, self.tree.root_node(), &mut steps);
+                let exits = Exits {
+                    parsed: self,
+                    left: rows::rows_after_a_leave(self),
+                };
+                collect(&exits, self.tree.root_node(), &mut steps);
             }
             steps
         })
@@ -169,6 +193,8 @@ fn is_constant(node: Node<'_>) -> bool {
 
 pub(crate) struct Exits<'p> {
     parsed: &'p ParsedFile,
+    /// Rows whose last statement stands behind a leave: no step starts there.
+    left: BTreeSet<usize>,
 }
 
 impl<'t> Exits<'t> {
@@ -185,7 +211,7 @@ impl<'t> Exits<'t> {
             None => end.clone(),
         };
         let mut step = |from: Vec<usize>, to: &Entry| {
-            for from in from {
+            for from in from.into_iter().filter(|from| !self.left.contains(from)) {
                 steps.complete.entry(from).or_default().push(to.clone());
             }
         };
@@ -201,19 +227,31 @@ impl<'t> Exits<'t> {
 
         let mut in_body = BTreeSet::from([line(node)]);
         self.raising(body, &mut in_body);
-        // A `finally` in the body that ends with a raise under way hands it on.
+        // The `finally` of a `try` in the body hands on a raise that is under way at its end.
+        let mut pending = Vec::new();
         let inner = self.nodes_under(body).into_iter().filter(|n| is_try(*n));
-        let passed_on: BTreeSet<usize> = inner
-            .filter_map(|inner| Try::of(inner).finalizer)
-            .flat_map(|finalizer| self.block_completions(finalizer, &[]))
-            .collect();
+        for inner in inner.filter(|inner| next_try(*inner) == Some(node)) {
+            let finalizer = Try::of(inner).finalizer;
+            let finalizer = finalizer.filter(|_| self.raise_reaches_finally(inner));
+            for finalizer in finalizer {
+                let rows = line(finalizer)..=finalizer.end_position().row + 1;
+                let ends = self.block_completions(finalizer, &[]).into_iter();
+                pending.extend(ends.map(|end| (end, rows.clone())));
+            }
+        }
+        let mut run_ends = BTreeSet::new();
+        self.statements(body, &mut run_ends, &|s| {
+            self.ends_run(s) == Some(End::Raise)
+        });
         for handler in &parts.handlers {
             let entry = self.entry(*handler, end);
-            for from in &in_body {
+            let run_ends = run_ends.iter().filter(|_| self.takes_system_exit(*handler));
+            for from in in_body.iter().chain(run_ends) {
                 steps.raise.entry(*from).or_default().push(entry.clone());
             }
-            for from in &passed_on {
-                steps.complete.entry(*from).or_default().push(entry.clone());
+            for (from, rows) in &pending {
+                let step = (rows.clone(), entry.clone());
+                steps.pending.entry(*from).or_default().push(step);
             }
         }
         if let Some(finalizer) = parts.finalizer {
@@ -365,6 +403,8 @@ impl<'t> Exits<'t> {
         let own = [line(node)];
         match node.kind() {
             kind if self.parsed.language.is_terminator(kind) => Vec::new(),
+            "co_return_statement" => Vec::new(),
+            "expression_statement" if self.ends_run(node).is_some() => Vec::new(),
             "yield_statement" if self.parsed.language == Language::Java => Vec::new(),
             "assert_statement" if self.is_assert_false(node) => Vec::new(),
             "if_statement" => {
@@ -445,7 +485,12 @@ impl<'t> Exits<'t> {
         let mut cursor = block.walk();
         let statements: Vec<_> = block.named_children(&mut cursor).collect();
         let mut statements = statements.into_iter().rev();
-        match statements.find(|s| self.starts(*s, &mut BTreeSet::new()).is_some()) {
+        // The graph has no statement for a `co_return`.
+        let is = |s: &Node<'t>| {
+            let leave = s.kind() == "co_return_statement";
+            leave || self.starts(*s, &mut BTreeSet::new()).is_some()
+        };
+        match statements.find(is) {
             Some(last) if is_block(last) => self.block_completions(last, entry),
             Some(last) => self.completions(last),
             None => entry.to_vec(),
@@ -547,19 +592,16 @@ impl<'t> Exits<'t> {
 
     /// The lines under `node` of the statements that can raise.
     fn raising(&self, node: Node<'t>, out: &mut BTreeSet<usize>) {
-        self.statements(node, out, &|s| {
-            // A bare jump, or the `return` of a constant, evaluates nothing.
-            let plain = self.parsed.language.is_terminator(s.kind())
-                && !matches!(s.kind(), "raise_statement" | "throw_statement")
-                && s.named_child(0).is_none_or(is_constant);
-            !plain
-        });
+        self.statements(node, out, &|s| self.can_raise(s));
     }
 
     /// The lines under `node` of the statements that leave it. A jump that stays inside is one
     /// too: telling them apart would only narrow the rows of a `finally`.
     fn leaving(&self, node: Node<'t>, out: &mut BTreeSet<usize>) {
-        self.statements(node, out, &|s| self.parsed.language.is_terminator(s.kind()));
+        self.statements(node, out, &|s| {
+            let jump = self.parsed.language.is_terminator(s.kind());
+            jump || self.ends_run(s) == Some(End::Raise)
+        });
     }
 
     fn statements(

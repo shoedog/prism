@@ -17,6 +17,7 @@ use crate::algorithms::taint::python::sanitizers::{
 use crate::algorithms::taint::python::sinks::{
     python_sql_call_is_parametrized, python_yaml_load_uses_safe_loader,
 };
+use crate::algorithms::taint::seeds::reference_line_cfg_reachable;
 use crate::algorithms::taint::sink_match::{
     call_passes_sink_semantics, sink_call_has_tainted_arg_in_path, sink_call_path_matches,
 };
@@ -284,8 +285,34 @@ fn last_statement_node<'a>(parsed: &ParsedFile, node: &Node<'a>) -> Option<Node<
     last
 }
 
-/// Whether the check at `guard`, whose arm starting at `consequence_entry` rejects or allows,
-/// decides if control reaches the sink.
+/// Whether only the steps of a `try` (#1131) bring the value of `path` to the sink. Every other
+/// sink was in reach before, and its checks keep the answer they had.
+pub(super) fn sink_newly_reached(
+    cpg: &CodePropertyGraph,
+    parsed: &ParsedFile,
+    path: &FlowPath,
+    func: &Node<'_>,
+    sink_line: usize,
+) -> bool {
+    if !parsed.has_try_steps() {
+        return false;
+    }
+    let mut starts = vec![func.start_position().row + 1];
+    starts.extend(func.parent().map(|outer| outer.start_position().row + 1));
+    let froms: BTreeSet<_> = path.edges.iter().map(|edge| &edge.from).collect();
+    froms.into_iter().all(|from| {
+        let here = from.file == parsed.path && starts.contains(&from.function_start_line);
+        here && from.line != sink_line && {
+            let lines = cpg.graph_reachable_lines(parsed, func, from.line);
+            !cpg.line_in_reach(&parsed.path, sink_line, &lines)
+                && !reference_line_cfg_reachable(parsed, func, &parsed.path, sink_line, &lines)
+        }
+    })
+}
+
+/// Whether the check at `guard`, whose arm starting at `consequence` rejects or allows, decides
+/// if control reaches the sink. The stored graph answers, and for a sink that is `new`
+/// ([`sink_newly_reached`]) the steps that brought it into reach.
 pub(super) fn guard_controls_sink(
     cpg: &CodePropertyGraph,
     parsed: &ParsedFile,
@@ -293,32 +320,31 @@ pub(super) fn guard_controls_sink(
     consequence: &Node<'_>,
     control: GuardControl,
     sink_line: usize,
+    new: bool,
 ) -> bool {
     let Some(entry) = first_statement_line(parsed, consequence) else {
         return false;
     };
+    let sink = (parsed.path.clone(), sink_line);
+    let graph_reaches = |from: usize| {
+        from == sink_line || cpg.cfg_reachable_lines(&parsed.path, from).contains(&sink)
+    };
     match control {
-        GuardControl::RejectBranch => {
-            let graph_reaches = |from: usize| {
-                from == sink_line
-                    || cpg
-                        .cfg_reachable_lines(&parsed.path, from)
-                        .contains(&(parsed.path.clone(), sink_line))
-            };
+        GuardControl::RejectBranch if !block_ends_with_return(parsed, consequence) => false,
+        GuardControl::RejectBranch if new => {
             let guard_line = guard.start_position().row + 1;
-            // The graph's answer, or one the steps of a `try` prove: no way past the check.
-            block_ends_with_return(parsed, consequence)
-                && (safe_successor_line(cpg, parsed, guard, entry).is_some_and(graph_reaches)
-                    && !graph_reaches(entry)
-                    || cpg.review_guard_protects(parsed, guard_line, entry, sink_line))
+            cpg.review_guard_protects(parsed, guard_line, entry, sink_line)
         }
-        GuardControl::AllowBranch => {
-            node_contains_line(consequence, sink_line)
-                && (entry == sink_line
-                    || cpg
-                        .review_reachable_from(parsed, entry)
-                        .contains(&(parsed.path.clone(), sink_line)))
+        GuardControl::RejectBranch => {
+            safe_successor_line(cpg, parsed, guard, entry).is_some_and(graph_reaches)
+                && !graph_reaches(entry)
         }
+        GuardControl::AllowBranch if !node_contains_line(consequence, sink_line) => false,
+        GuardControl::AllowBranch if new => {
+            parsed.row_of_one(sink_line)
+                && (entry == sink_line || cpg.review_reachable_from(parsed, entry).contains(&sink))
+        }
+        GuardControl::AllowBranch => graph_reaches(entry),
     }
 }
 

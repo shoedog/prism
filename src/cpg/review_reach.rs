@@ -11,6 +11,7 @@ use crate::cfg::exits::{Entry, TrySteps};
 use petgraph::graph::NodeIndex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
+use std::sync::Arc;
 
 use super::CodePropertyGraph;
 
@@ -39,6 +40,8 @@ struct Walk<'a> {
     passed: BTreeSet<usize>,
     /// Handlers entered from a `finally` that is only passed through.
     escaped: Vec<&'a Entry>,
+    /// The line the walk starts from.
+    start: usize,
 }
 
 impl CodePropertyGraph {
@@ -59,9 +62,36 @@ impl CodePropertyGraph {
         self.walk(parsed, line, false, None)
     }
 
-    /// Whether the steps of a `try` bring control to `sink` only past the check at `guard`, and
-    /// not over its rejecting arm, which starts at `reject`. No way past the check may exist, by
-    /// a handler, an `else` or a branch around it.
+    /// The lines the stored graph alone reaches from `line` in `func`: what the review reached
+    /// before #1131. The first line of `func` stands for its parameters too.
+    pub fn graph_reachable_lines(
+        &self,
+        parsed: &ParsedFile,
+        func: &tree_sitter::Node<'_>,
+        line: usize,
+    ) -> Lines {
+        let mut lines = self.cfg_reachable_lines(&parsed.path, line);
+        if line == func.start_position().row + 1 {
+            let entry = parsed.callable_entry(func);
+            if let Some(first) = entry.first {
+                lines.extend(self.cfg_reachable_lines(&parsed.path, first));
+            }
+            let rows = entry.rows.into_iter().chain(entry.first);
+            lines.extend(rows.map(|row| (parsed.path.clone(), row)));
+        }
+        lines
+    }
+
+    /// Whether `line`, or the statement it continues, is one of `lines`.
+    pub fn line_in_reach(&self, file: &str, line: usize, lines: &Lines) -> bool {
+        let scan = super::cfg_queries::ContinuationScan::Production;
+        self.cfg_reachable_including_continuation(file, line, lines, scan)
+    }
+
+    /// Whether control comes to `sink`, a line that only the steps of a `try` bring into reach,
+    /// past the check at `guard` alone: not over its rejecting arm, which starts at `reject`, and
+    /// by no way around the check. `false`, not proved, when the row of the sink holds more than
+    /// the one statement that starts there, because lines cannot tell those apart.
     pub fn review_guard_protects(
         &self,
         parsed: &ParsedFile,
@@ -69,25 +99,38 @@ impl CodePropertyGraph {
         reject: usize,
         sink: usize,
     ) -> bool {
-        if parsed.try_steps().is_empty() || guard == sink {
+        let own = self.statement_at(&parsed.path, sink).is_some() && parsed.row_of_one(sink);
+        if !own || [guard, reject].contains(&sink) {
             return false;
         }
+        let key = (guard, reject);
+        let checked = &parsed.try_steps().checked;
+        let known = checked.lock().unwrap().get(&key).cloned();
+        let lines = known.unwrap_or_else(|| {
+            let lines = Arc::new(self.lines_past_check(parsed, guard, reject));
+            checked.lock().unwrap().insert(key, lines.clone());
+            lines
+        });
+        lines.contains(&(parsed.path.clone(), sink))
+    }
+
+    fn lines_past_check(&self, parsed: &ParsedFile, guard: usize, reject: usize) -> Lines {
         let entry = parsed
             .enclosing_function(guard)
             .and_then(|func| parsed.callable_entry(&func).first);
         let Some(entry) = entry else {
-            return false;
+            return Lines::new();
         };
-        let reaches = |lines: Lines| {
-            // A sink inside a longer statement stands on a row of its own.
-            let scan = super::cfg_queries::ContinuationScan::Production;
-            self.cfg_reachable_including_continuation(&parsed.path, sink, &lines, scan)
-        };
-        entry != sink
-            && reject != sink
-            && reaches(self.walk(parsed, entry, false, None))
-            && !reaches(self.walk(parsed, reject, false, None))
-            && (entry == guard || !reaches(self.walk(parsed, entry, false, Some(guard))))
+        let mut lines = self.walk(parsed, entry, false, None);
+        for line in self.walk(parsed, reject, false, None) {
+            lines.remove(&line);
+        }
+        // The walk around a check on the first line has nowhere to go.
+        for line in self.walk(parsed, entry, false, Some(guard)) {
+            lines.remove(&line);
+        }
+        lines.remove(&(parsed.path.clone(), entry));
+        lines
     }
 
     fn walk(&self, parsed: &ParsedFile, line: usize, seed: bool, avoid: Option<usize>) -> Lines {
@@ -98,6 +141,7 @@ impl CodePropertyGraph {
             out: Lines::new(),
             passed: BTreeSet::new(),
             escaped: Vec::new(),
+            start: line,
         };
         if let Some(start) = self.statement_at(&parsed.path, line) {
             let bounds = Bounds {
@@ -160,6 +204,11 @@ impl<'a> Walk<'a> {
             open.extend(self.cpg.cfg_successors(node).into_iter().map(|n| (n, true)));
             if here {
                 self.enter(steps_at(&self.steps.complete, line), &mut open, bounds);
+                for (rows, handler) in self.steps.pending.get(&line).into_iter().flatten() {
+                    if rows.contains(&self.start) {
+                        self.enter(std::slice::from_ref(handler), &mut open, bounds);
+                    }
+                }
             }
         }
     }

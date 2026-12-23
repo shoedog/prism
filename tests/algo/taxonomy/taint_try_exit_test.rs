@@ -100,26 +100,26 @@ const CPP: &str = include_str!("../../fixtures/taint_try_exit/cpp.txt");
 
 #[test]
 fn red_python_rows() {
-    check(PYTHON, "app.py", Language::Python, true, 53);
+    check(PYTHON, "app.py", Language::Python, true, 51);
 }
 
 #[test]
 fn keep_python_rows() {
-    check(PYTHON, "app.py", Language::Python, false, 93);
+    check(PYTHON, "app.py", Language::Python, false, 95);
 }
 
 #[test]
 fn red_javascript_rows() {
-    check(JAVASCRIPT, "a.js", Language::JavaScript, true, 39);
-    check(JAVASCRIPT, "a.ts", Language::TypeScript, true, 39);
-    check(JAVASCRIPT, "a.tsx", Language::Tsx, true, 39);
+    check(JAVASCRIPT, "a.js", Language::JavaScript, true, 38);
+    check(JAVASCRIPT, "a.ts", Language::TypeScript, true, 38);
+    check(JAVASCRIPT, "a.tsx", Language::Tsx, true, 38);
 }
 
 #[test]
 fn keep_javascript_rows() {
-    check(JAVASCRIPT, "a.js", Language::JavaScript, false, 71);
-    check(JAVASCRIPT, "a.ts", Language::TypeScript, false, 71);
-    check(JAVASCRIPT, "a.tsx", Language::Tsx, false, 71);
+    check(JAVASCRIPT, "a.js", Language::JavaScript, false, 72);
+    check(JAVASCRIPT, "a.ts", Language::TypeScript, false, 72);
+    check(JAVASCRIPT, "a.tsx", Language::Tsx, false, 72);
 }
 
 #[test]

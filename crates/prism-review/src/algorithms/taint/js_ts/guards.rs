@@ -379,10 +379,11 @@ pub(super) fn js_ts_guard_safely_controls_sink(
     guard: &Node<'_>,
     control: GuardControl,
     sink_line: usize,
+    new: bool,
 ) -> bool {
     guard
         .child_by_field_name("consequence")
         .is_some_and(|consequence| {
-            guard_controls_sink(cpg, parsed, guard, &consequence, control, sink_line)
+            guard_controls_sink(cpg, parsed, guard, &consequence, control, sink_line, new)
         })
 }

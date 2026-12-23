@@ -183,7 +183,8 @@ fn guard_safely_controls_sink(
             Some(n) => n,
             None => continue,
         };
-        if guard_controls_sink(cpg, parsed, &guard, &consequence, control, sink_line) {
+        // Go has no `try`, so no sink is newly reached.
+        if guard_controls_sink(cpg, parsed, &guard, &consequence, control, sink_line, false) {
             return true;
         }
     }

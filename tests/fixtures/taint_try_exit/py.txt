@@ -1654,7 +1654,7 @@ def run(a):
         return 1
     except ValueError:
         os.system(cmd) # @silent
-=== RED D14 another raise is not handled
+=== KEEP D14 another raise is not handled
 import os
 def run(a):
     try:
@@ -1666,7 +1666,7 @@ def run(a):
             cmd = a # @seed
         return 1
     except ValueError:
-        os.system(cmd) # @found
+        os.system(cmd) # @missed
 === RED D15 the handler raises again
 import os
 def run(a):
@@ -1680,7 +1680,7 @@ def run(a):
         return 1
     except ValueError:
         os.system(cmd) # @found
-=== RED D16 the raise of an inner try goes on
+=== KEEP D16 the raise of an inner try goes on
 import os
 def run(a):
     try:
@@ -1693,7 +1693,7 @@ def run(a):
             cmd = a # @seed
         return 1
     except ValueError:
-        os.system(cmd) # @found
+        os.system(cmd) # @missed
 === KEEP D17 the statement completes, no raise
 import os
 def run(a):

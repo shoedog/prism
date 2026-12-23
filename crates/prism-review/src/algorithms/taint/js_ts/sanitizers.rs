@@ -1,6 +1,8 @@
 //! JS/TS URL and path sanitizer bindings.
 
-use crate::algorithms::taint::cleansing::{collect_if_statements, GuardControl};
+use crate::algorithms::taint::cleansing::{
+    collect_if_statements, sink_newly_reached, GuardControl,
+};
 use crate::algorithms::taint::js_ts::guards::{
     js_ts_allowlist_receiver_is_trusted, js_ts_guard_safely_controls_sink,
     js_ts_node_is_hostname_for_url_binding, js_ts_path_prefix_arg_is_trusted,
@@ -199,6 +201,7 @@ fn js_ts_url_guard_safely_controls_sink(
 ) -> bool {
     let mut guards = Vec::new();
     collect_if_statements(*func_node, &mut guards);
+    let new = !guards.is_empty() && sink_newly_reached(cpg, parsed, path, func_node, sink_line);
 
     for guard in guards {
         let condition = match guard.child_by_field_name("condition") {
@@ -209,7 +212,7 @@ fn js_ts_url_guard_safely_controls_sink(
             Some(c) => c,
             None => continue,
         };
-        if js_ts_guard_safely_controls_sink(parsed, cpg, &guard, control, sink_line) {
+        if js_ts_guard_safely_controls_sink(parsed, cpg, &guard, control, sink_line, new) {
             return true;
         }
     }
@@ -226,6 +229,7 @@ fn js_ts_path_guard_safely_controls_sink(
 ) -> bool {
     let mut guards = Vec::new();
     collect_if_statements(*func_node, &mut guards);
+    let new = !guards.is_empty() && sink_newly_reached(cpg, parsed, path, func_node, sink_line);
 
     for guard in guards {
         let condition = match guard.child_by_field_name("condition") {
@@ -236,7 +240,7 @@ fn js_ts_path_guard_safely_controls_sink(
             Some(c) => c,
             None => continue,
         };
-        if js_ts_guard_safely_controls_sink(parsed, cpg, &guard, control, sink_line) {
+        if js_ts_guard_safely_controls_sink(parsed, cpg, &guard, control, sink_line, new) {
             return true;
         }
     }
