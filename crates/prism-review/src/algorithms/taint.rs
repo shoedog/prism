@@ -10,6 +10,7 @@ mod cleansing;
 #[allow(dead_code)] // S4c2 is the first production caller.
 pub(crate) mod context_budget;
 mod diff_dependence;
+mod exit_paths;
 mod flat;
 #[allow(dead_code)] // S4c2 supplies the first production caller.
 pub(crate) mod frontier;

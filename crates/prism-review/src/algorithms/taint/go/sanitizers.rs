@@ -1,8 +1,7 @@
 //! Go path-traversal sanitizers and HasPrefix guards.
 
 use crate::algorithms::taint::cleansing::{
-    block_ends_with_return, cfg_line_reaches, collect_if_statements, first_statement_line,
-    node_contains_line, safe_successor_line, GuardControl,
+    collect_if_statements, guard_controls_sink, GuardControl, SinkWalk,
 };
 use crate::algorithms::taint::go::sinks::go_call_path_text;
 use crate::algorithms::taint::sink_match::{
@@ -184,33 +183,10 @@ fn guard_safely_controls_sink(
             Some(n) => n,
             None => continue,
         };
-        let consequence_entry = match first_statement_line(parsed, &consequence) {
-            Some(line) => line,
-            None => continue,
-        };
-
-        match control {
-            GuardControl::RejectBranch => {
-                if !block_ends_with_return(parsed, &consequence) {
-                    continue;
-                }
-                let safe_entry = match safe_successor_line(cpg, parsed, &guard, consequence_entry) {
-                    Some(line) => line,
-                    None => continue,
-                };
-                if cfg_line_reaches(cpg, &parsed.path, safe_entry, sink_line)
-                    && !cfg_line_reaches(cpg, &parsed.path, consequence_entry, sink_line)
-                {
-                    return true;
-                }
-            }
-            GuardControl::AllowBranch => {
-                if node_contains_line(&consequence, sink_line)
-                    && cfg_line_reaches(cpg, &parsed.path, consequence_entry, sink_line)
-                {
-                    return true;
-                }
-            }
+        // Go has no `try`.
+        let walk = SinkWalk { cpg, steps: false };
+        if guard_controls_sink(walk, parsed, &guard, &consequence, control, sink_line) {
+            return true;
         }
     }
 
