@@ -13,6 +13,7 @@ use prism::resolution::{ResolutionConfidence, ResolutionKind, ResolvedCallEdge};
 use prism::slice::{DiagramWarning, DiagramWarningKind, SliceFinding, SlicingAlgorithm};
 
 mod blocks;
+mod preexisting;
 mod real;
 
 const EXACT: FlowConfidence = FlowConfidence::Exact;
@@ -143,6 +144,7 @@ impl Fixture {
             attribution: &self.attribution,
             original_files: &self.originals,
             context_files: &self.context,
+            admits: &|_, _| true,
         })
     }
 }

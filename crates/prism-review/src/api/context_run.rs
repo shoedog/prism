@@ -9,7 +9,8 @@ use crate::algorithms::taint::{
 use prism::api::{ContextUnavailable, ReviewContextLoader, ReviewInputs};
 use prism::ast::ParsedFile;
 use prism::cpg::{CpgContext, CrossingCeiling};
-use prism::slice::{FileParseQuality, SliceResult, SlicingAlgorithm};
+use prism::finding_confidence::EvidencePath;
+use prism::slice::{FileParseQuality, SliceFinding, SliceResult, SlicingAlgorithm};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) struct ContextRequest {
@@ -162,8 +163,7 @@ impl<'a> RunExpansion<'a> {
             ceiling: request.ceiling,
             guard: &guard,
         });
-        let original = inputs.files.keys().cloned().collect();
-        let (result, context) = complete(baseline, outcome, &original);
+        let (result, context) = complete(baseline, outcome, inputs);
         self.state = ContextState::Expanded(context);
         self.cached = Some(result.clone());
         result
@@ -193,17 +193,29 @@ impl<'a> RunExpansion<'a> {
 fn complete(
     baseline: SliceResult,
     outcome: ExpansionOutcome,
-    original: &BTreeSet<String>,
+    inputs: &ReviewInputs,
 ) -> (SliceResult, ReviewContext) {
     let bundle = outcome.bundle;
+    let original: BTreeSet<String> = inputs.files.keys().cloned().collect();
+    let maps = super::map_view::MapView::new(&bundle.files, &bundle.sources, &bundle.parse_quality);
+    let admits = |finding: &SliceFinding, evidence: Option<&EvidencePath>| {
+        super::run::admits(
+            finding,
+            evidence,
+            maps,
+            inputs.min_confidence,
+            inputs.resolution,
+        )
+    };
     let (result, union) = match bundle.analysis.as_ref() {
         Some(analysis) if !bundle.context_files.is_empty() => {
             match union_results(UnionInput {
                 baseline: &baseline,
                 expanded: &analysis.result,
                 attribution: &analysis.emission,
-                original_files: original,
+                original_files: &original,
                 context_files: &bundle.context_files,
+                admits: &admits,
             }) {
                 Ok(union) => (
                     union.result,

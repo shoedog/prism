@@ -29,14 +29,11 @@ fn has_taint_sink_on(result: &prism::slice::SliceResult, line: usize) -> bool {
     result
         .findings
         .iter()
-        .any(|f| f.category.as_deref() == Some("taint_sink") && f.line == line)
+        .any(|f| is_taint_sink(f) && f.line == line)
 }
 
 fn has_taint_sink(result: &prism::slice::SliceResult) -> bool {
-    result
-        .findings
-        .iter()
-        .any(|f| f.category.as_deref() == Some("taint_sink"))
+    result.findings.iter().any(|f| is_taint_sink(f))
 }
 
 #[test]

@@ -34,7 +34,7 @@ function processInput(input) {
     let sink_findings: Vec<_> = result
         .findings
         .iter()
-        .filter(|f| f.category.as_deref() == Some("taint_sink"))
+        .filter(|f| is_taint_sink(f))
         .collect();
     assert!(
         sink_findings.is_empty(),
@@ -83,7 +83,7 @@ func renderSafe(userInput string) string {
     let sink_findings: Vec<_> = result
         .findings
         .iter()
-        .filter(|f| f.category.as_deref() == Some("taint_sink"))
+        .filter(|f| is_taint_sink(f))
         .collect();
     assert!(
         sink_findings.is_empty(),
@@ -124,7 +124,7 @@ def process_files(data):
     let sink_findings: Vec<_> = result
         .findings
         .iter()
-        .filter(|f| f.category.as_deref() == Some("taint_sink"))
+        .filter(|f| is_taint_sink(f))
         .collect();
     assert!(
         sink_findings.is_empty(),
