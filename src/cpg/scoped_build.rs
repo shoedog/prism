@@ -10,7 +10,9 @@ impl CodePropertyGraph {
         files: &BTreeMap<String, ParsedFile>,
         type_db: Option<TypeDatabase>,
     ) -> Self {
-        Self::assemble_graph_in(cg, dfg, files, type_db, None)
+        let cpg = Self::assemble_graph_in(cg, dfg, files, type_db, None);
+        crate::cpg::value_feed_trace::report(&cpg, files);
+        cpg
     }
 
     /// A CPG over a diff-scoped subset whose Go package facts (func-typed
@@ -25,7 +27,9 @@ impl CodePropertyGraph {
         crate::build_pool::install(|| {
             let dfg = DataFlowGraph::build_with_census_files(subset, all_files);
             let cg = CallGraph::build_with_scope_graph_inputs(subset, None);
-            Self::assemble_graph_in(cg, dfg, subset, type_db, Some(all_files))
+            let cpg = Self::assemble_graph_in(cg, dfg, subset, type_db, Some(all_files));
+            crate::cpg::value_feed_trace::report(&cpg, subset);
+            cpg
         })
     }
 }
