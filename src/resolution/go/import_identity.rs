@@ -581,3 +581,7 @@ mod route_parity_tests;
 #[cfg(test)]
 #[path = "import_route_pool_tests.rs"]
 mod route_pool_tests;
+
+#[cfg(test)]
+#[path = "type_name_tests.rs"]
+mod type_name_tests;
