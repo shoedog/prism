@@ -108,7 +108,14 @@ fn taint_findings_are_identical_for_named_and_anonymous_handlers() {
     );
     // The fan-out reaches only lines that are already request-source sinks: every sink still
     // names its own line. The signature is a diff line here, and its parameter starts at the
-    // body (#1122), so it is listed as a source too.
+    // body (#1122), so it is listed as a source too: line 4, once.
+    let sources = |line| {
+        (
+            line,
+            format!("taint source: origin of tainted data at line {line}"),
+        )
+    };
+    assert!(named.contains(&sources(4)), "{named:?}");
     let sinks = |line| {
         (
             line,

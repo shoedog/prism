@@ -261,14 +261,6 @@ fn a_changed_continuation_line_of_a_signature_is_no_parameter_seed() {
 }
 
 #[test]
-fn a_statement_on_the_signature_line_keeps_its_scope() {
-    // The line's statement belongs to `a`, and one line holds one statement node.
-    let source = "const { exec } = require(\"child_process\");\nfunction a(p) { return p; } function run(cmd) {\n  const x = 1;\n  exec(cmd);\n}\n";
-    let got = sinks("a.js", Language::JavaScript, source, "function a(");
-    assert_eq!(got, BTreeSet::new());
-}
-
-#[test]
 fn known_limit_a_rebound_parameter_is_still_reported() {
     // The references of a framework parameter are listed by name, so an overwrite does not end
     // them. Silent before #1122, like every read of the parameter in such a body.
@@ -299,4 +291,201 @@ fn request_reads_in_the_body_keep_their_source() {
         let got = sinks(path, language, source, sink);
         assert_eq!(got, lines_with(source, sink), "{path}");
     }
+}
+
+/// A changed signature row (the one that holds `diff`) reaches exactly the rows that hold `SINK`.
+#[track_caller]
+fn signature(path: &str, language: Language, source: &str, diff: &str) {
+    let got = sinks(path, language, source, diff);
+    assert_eq!(got, lines_with(source, "SINK"), "{source}");
+}
+
+const EXEC: &str = "const { exec } = require(\"child_process\");\n";
+const EXEC_TS: &str = "import { exec } from \"child_process\";\n";
+const OTHER_JS: &str = "\nfunction other() {\n  const a = 1;\n  return a;\n}\n";
+const GO: &str =
+    "package a\n\nimport \"os/exec\"\n\nfunc other() int {\n\ta := 1\n\treturn a\n}\n\n";
+
+#[track_caller]
+fn js(body: &str, diff: &str) {
+    let source = format!("{EXEC}{body}{OTHER_JS}");
+    signature("a.js", Language::JavaScript, &source, diff);
+}
+
+#[track_caller]
+fn tsx(body: &str, diff: &str) {
+    let source = format!("{EXEC_TS}{body}{OTHER_JS}");
+    signature("a.tsx", Language::Tsx, &source, diff);
+}
+
+#[track_caller]
+fn python(body: &str, diff: &str) {
+    let source = format!("import os\n\n\n{body}{OTHER}");
+    signature("a.py", Language::Python, &source, diff);
+}
+
+#[track_caller]
+fn go(body: &str, diff: &str) {
+    signature("a.go", Language::Go, &format!("{GO}{body}"), diff);
+}
+
+#[test]
+fn red_callable_defined_inside_a_function() {
+    // The signature row holds a statement of the outer function, none of the callable's own.
+    js("function outer() {\n  const run = (cmd) => {\n    const x = 1;\n    exec(cmd); // SINK\n    return x;\n  };\n  return run;\n}\n", "const run");
+    js("function outer() {\n  return function inner(cmd) {\n    const x = 1;\n    exec(cmd); // SINK\n    return x;\n  };\n}\n", "function inner");
+    js("function outer() {\n  return {\n    n: 1, run(cmd) {\n      const x = 1;\n      exec(cmd); // SINK\n      return x;\n    },\n  };\n}\n", "run(cmd)");
+    js("function setup(app) {\n  app.get(\"/run\", (req, res) => {\n    const c = req.query.c;\n    exec(c); // SINK\n    res.end();\n  });\n}\n", "app.get");
+    js("function all(items) {\n  items.forEach((cmd) => {\n    const x = 1;\n    exec(cmd); // SINK\n    return x;\n  });\n}\n", "items.forEach");
+}
+
+#[test]
+fn red_second_function_on_one_row() {
+    js("function a(p) { return p; } function run(cmd) {\n  const x = 1;\n  exec(cmd); // SINK\n  return x;\n}\n", "function a(");
+}
+
+#[test]
+fn red_go_function_literal() {
+    go("func outer() func(string) {\n\trun := func(cmd string) {\n\t\tx := 1\n\t\texec.Command(cmd) // SINK\n\t\t_ = x\n\t}\n\treturn run\n}\n", "run :=");
+    go("func outer() func(string) {\n\treturn func(cmd string) {\n\t\tif len(cmd) > 1 {\n\t\t\texec.Command(\n\t\t\t\t\"sh\", \"-c\",\n\t\t\t\tcmd, // SINK\n\t\t\t)\n\t\t}\n\t}\n}\n", "return func");
+    go("func outer() {\n\tregister(\"x\", func(cmd string) {\n\t\texec.Command(cmd) // SINK\n\t})\n}\n", "register(");
+}
+
+#[test]
+fn dead_code_in_a_go_function_literal_stays_out() {
+    go("func outer() func(string) {\n\trun := func(cmd string) {\n\t\tx := 1\n\t\t_ = x\n\t\treturn\n\t\texec.Command(cmd)\n\t}\n\treturn run\n}\n", "run :=");
+}
+
+#[test]
+fn red_destructured_parameter() {
+    for formals in [
+        "{ cmd }",
+        "{ name: cmd }",
+        "{ cmd = \"ls\" }",
+        "{ cmd } = {}",
+        "{ options: { cmd } }",
+        "{ id, ...cmd }",
+        "id, { cmd }",
+        "{ id, cmd }, next",
+    ] {
+        js(
+            &format!("function run({formals}) {{\n  const x = 1;\n  exec(cmd); // SINK\n  return x;\n}}\n"),
+            "function run(",
+        );
+    }
+}
+
+#[test]
+fn red_destructured_props_of_a_component() {
+    tsx("type Props = { cmd: string; title: string };\n\nexport const Run = ({ cmd, title }: Props) => {\n  const label = title.trim();\n  exec(cmd); // SINK\n  return <b>{label}</b>;\n};\n", "export const Run");
+    tsx("type Props = { cmd: string; title: string };\n\nexport default function Run({\n  title,\n  cmd,\n}: Props) {\n  const label = title.trim();\n  exec(cmd); // SINK\n  return <b>{label}</b>;\n}\n", "function Run(");
+}
+
+#[test]
+fn red_destructured_framework_parameter() {
+    // The diff is the sink row: only the `@Body()` parameter can be the source.
+    let source = "import { Body, Controller, Post } from \"@nestjs/common\";\nimport { exec } from \"child_process\";\n\n@Controller(\"jobs\")\nexport class JobController {\n  @Post()\n  run(@Body() { name, cmd: job }: JobDto) {\n    const label = name.trim();\n    exec(job); // SINK\n    return label;\n  }\n}\n";
+    signature("jobs.ts", Language::TypeScript, source, "SINK");
+}
+
+#[test]
+fn destructured_names_without_a_definition_stay_silent() {
+    // The producer gives neither an array pattern nor a computed default a definition.
+    js(
+        "function run([cmd]) {\n  const x = 1;\n  exec(cmd);\n  return x;\n}\n",
+        "function run(",
+    );
+    js(
+        "function run({ cmd = first() }) {\n  const x = 1;\n  exec(cmd);\n  return x;\n}\n",
+        "function run(",
+    );
+}
+
+#[test]
+fn red_expression_body_below_the_signature() {
+    js("const run = (cmd) =>\n  exec(cmd); // SINK\n", "const run");
+    js(
+        "const run = (opts, cb) =>\n  exec(\n    opts.cmd, // SINK\n    cb,\n  );\n",
+        "const run",
+    );
+    js(
+        "const run = ({ cmd }) => (\n  exec(cmd) // SINK\n);\n",
+        "const run",
+    );
+    js(
+        "const run = (cmd, xs) =>\n  xs.map((x) =>\n    exec(cmd), // SINK\n  );\n",
+        "const run",
+    );
+}
+
+#[test]
+fn the_callable_an_arrow_returns_is_not_entered() {
+    for body in [
+        "const run = (cmd) => (x) => {\n  const y = x;\n  exec(cmd);\n  return y;\n};\n",
+        "const run = (cmd) =>\n  (x) => {\n    const y = x;\n    exec(cmd);\n    return y;\n  };\n",
+        "const run = (cmd) => (\n  (x) =>\n    exec(cmd)\n);\n",
+        "const run = (cmd) => {\n  return (x) => {\n    const y = x;\n    exec(cmd);\n    return y;\n  };\n};\n",
+    ] {
+        js(body, "const run");
+    }
+}
+
+#[test]
+fn red_body_that_starts_with_a_with_statement() {
+    python(
+        "def run(cmd):\n    with os.popen(cmd) as f:  # SINK\n        return f.read()\n",
+        "def run",
+    );
+    python("async def run(cmd):\n    async with os.popen(cmd) as f:  # SINK\n        return await f.read()\n", "def run");
+    python("def run(cmd):\n    with lock:\n        with os.popen(cmd) as f:  # SINK\n            return f.read()\n", "def run");
+    python("def run(cmd):\n    with (\n        lock,\n        os.popen(cmd) as f,  # SINK\n    ):\n        return f.read()\n", "def run");
+    python(
+        "def run(cmd):\n    with os.popen(cmd):  # SINK\n        pass\n",
+        "def run",
+    );
+    js(
+        "function run(cmd) {\n  with (exec(cmd)) { // SINK\n    const y = 1;\n  }\n}\n",
+        "function run(",
+    );
+}
+
+#[test]
+fn a_closure_in_a_leading_with_statement_stays_silent() {
+    python("def run(cmd):\n    with lock:\n        def inner():\n            os.system(cmd)\n\n        x = 1\n    return x\n", "def run");
+}
+
+#[test]
+fn known_limit_a_formal_without_a_definition_stays_silent() {
+    // Java formals have no definition in the graph, nor does a formal that is read only inside
+    // a chained call. No seed exists, whatever the entry rule says.
+    let java = "class A {\n  void run(String cmd) {\n    int x = 1;\n    Runtime.getRuntime().exec(cmd);\n    x = 2;\n  }\n}\n";
+    signature("A.java", Language::Java, java, "void run");
+    python(
+        "def run(cmd):\n    x = 1\n    return os.popen(cmd).read()\n",
+        "def run",
+    );
+    go(
+        "func run(cmd string) {\n\tx := 1\n\t_ = x\n\texec.Command(cmd).Run()\n}\n",
+        "func run",
+    );
+}
+
+#[test]
+fn known_limit_a_changed_row_below_the_first_row_of_a_signature() {
+    // The definition sits on the first row: the decorator's, or the return type's in C.
+    python(
+        "@task\ndef run(cmd):\n    x = 1\n    os.system(cmd)\n    return x\n",
+        "def run",
+    );
+    let c = "#include <stdlib.h>\nstatic int\nrun(char *cmd) {\n  int x = 1;\n  system(cmd);\n  return x;\n}\n";
+    signature("a.c", Language::C, c, "run(");
+}
+
+#[test]
+fn known_limit_a_sink_beside_the_read_on_one_row() {
+    // Sinks are matched per row, so a sink that takes a constant counts beside a read.
+    python(
+        "def run(cmd):\n    x = 1\n    record(cmd); os.system(\"ls\")  # SINK\n    return x\n",
+        "def run",
+    );
 }
