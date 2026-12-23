@@ -661,7 +661,8 @@ func if2Kind(s *if2State) int { return s.kind }
 // T: s d1>uh +
 func if2CallElementOfField() bool {
 	s := if2MkState(7) // @d1
-	if s = s.next[0](1); if2Kind(s) == 8 { // @uh
+	i := 0
+	if s = s.next[i](1); if2Kind(s) == 8 { // @uh
 		return true
 	}
 	return false

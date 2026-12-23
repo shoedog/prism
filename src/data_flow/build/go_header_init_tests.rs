@@ -300,7 +300,7 @@ fn b4_any_selector_rooted_at_the_name_keeps() {
 fn b4_a_name_read_as_a_package_qualifier_keeps() {
     // tree-sitter-go reads these operands as types: the root of `x.f` is then a
     // `package_identifier`, and there is no `selector_expression`.
-    hidden("s", "get()", "use()", "s.steps[0](1)", "s != nil", true);
+    hidden("s", "get()", "i := 0", "s.steps[i](1)", "s != nil", true);
     hidden("s", "get()", "use()", "table[s.kind](1)", "s != nil", true);
     hidden("s", "get()", "use()", "v(new(s.f))", "s != nil", true);
     hidden("s", "get()", "g := new(s.ptr)", "(*g)()", "s != nil", true);
