@@ -592,6 +592,7 @@ impl Producer {
                 let comparing = use_pattern && legacy_defs.is_some() && unavailable.is_some();
                 let scope = super::scope_prune::ScopeFacts::new(parsed, func_node, selected_rd, &declared_types);
                 let order = super::order_prune::OrderFacts::new(parsed, func_node, selected_rd);
+                let header = super::go_header_init::HeaderInit::new(parsed, func_node, &order);
                 let original_preferred = unavailable.map(|_| preferred_use_locs.clone());
                 // Count with the same endpoint and pruning rules. Defer mutations for
                 // a prospective augmented owner until its count is accepted.
@@ -600,6 +601,7 @@ impl Producer {
                     if counting && unavailable.is_none() { continue; }
                     let register_uses = if comparing { !counting } else { counting || unavailable.is_none() };
                     let mut prune_stats = RdFileStats::default();
+                    header.trace_raw(register_uses);
                     if !counting {
                         if let Some(original) = &original_preferred {
                             preferred_use_locs = original.clone();
@@ -671,7 +673,7 @@ impl Producer {
                             if let Some(use_loc) = get_use(path, *ref_line, !in_signature_line, *admitted) {
                                 if !scope.keep_pair(path, loc.start_byte, loc.end_byte, loc.line, *ref_line, &mut prune_stats) { continue; }
                                 if !order.keep_pair(path, loc.start_byte, loc.end_byte, loc.line, *ref_line, &mut prune_stats) { continue; }
-                                if !lexical.keep_def(path, loc.start_byte, loc.end_byte, *ref_line, &mut prune_stats) { continue; }
+                                if !lexical.keep_def_at(path, loc.start_byte, loc.end_byte, *ref_line, &mut prune_stats, Some(&header)) { continue; }
                                 emission.admit(roles.keep(path, *ref_line), || FlowEdge {
                                     from: loc.clone(),
                                     to: use_loc,
@@ -721,7 +723,7 @@ impl Producer {
                                 .map_or((span.start_byte, span.end_byte), |loc| (loc.start_byte, loc.end_byte));
                             if !scope.keep_pair(path, def_start, def_end, def_line, *ref_line, &mut prune_stats) { continue; }
                             if !order.keep_pair(path, def_start, def_end, def_line, *ref_line, &mut prune_stats) { continue; }
-                            if !lexical.keep_def(path, span.start_byte, span.end_byte, *ref_line, &mut prune_stats) { continue; }
+                            if !lexical.keep_def_at(path, span.start_byte, span.end_byte, *ref_line, &mut prune_stats, Some(&header)) { continue; }
                             emission.admit(roles.keep(path, *ref_line), || {
                                 let def_loc = def_locs_by_occurrence
                                     .get(&(path.clone(), def_line, occurrence_byte(span.start_byte)))
@@ -782,7 +784,7 @@ impl Producer {
                                     // Keep RHS reads and their legacy anchors, but a Go
                                     // blank write cannot define its alias target.
                                     if !keep_path(path) { continue; }
-                                    if !lexical.keep_def(&resolved, span.start_byte, span.end_byte, *ref_line, &mut prune_stats) { continue; }
+                                    if !lexical.keep_def_at(&resolved, span.start_byte, span.end_byte, *ref_line, &mut prune_stats, Some(&header)) { continue; }
                                     emission.admit(roles.keep(&resolved, *ref_line), || {
                                         let def_loc = resolved_def_locs_by_occurrence
                                             .get(&(resolved.clone(), def_line, occurrence_byte(span.start_byte)))

@@ -50,6 +50,9 @@ pub struct JsPathsSnapshot {
     // their set side effects are idempotent, so repeats are served from here.
     #[serde(skip)]
     closure_memo: Arc<Mutex<ClosureMemo>>,
+    // js-modules route inventory (package.json, workspace manifests, extended configs).
+    #[serde(skip)]
+    pub(crate) module_inventory: super::routes::manifest::RouteInventory,
 }
 
 /// Memo of type-input closure results keyed by `(input, roots)`.
@@ -102,6 +105,8 @@ impl JsPathsSnapshot {
                 s.entries.len()
             );
         }
+        let walked = s.complete;
+        s.module_inventory.finish(&root, walked, &s.configs);
         // Scan skipped indexing directories too. Avoid
         // this additional scan only when no config can authorize P1 at all.
         if s.complete && !s.configs.is_empty() {
@@ -139,11 +144,17 @@ impl JsPathsSnapshot {
         s
     }
     fn walk(&mut self, root: &Path, dir: &Path) -> std::io::Result<()> {
+        let of = |p: &Path| {
+            let rel = p.strip_prefix(root).ok().and_then(Path::to_str);
+            rel.unwrap_or_default().to_owned()
+        };
         let Ok(entries) = std::fs::read_dir(dir) else {
+            self.module_inventory.unread(&of(dir));
             return Ok(());
         };
         for entry in entries {
             let Ok(entry) = entry else {
+                self.module_inventory.unread(&of(dir));
                 continue;
             };
             if self.entries.len() >= 200_000 {
@@ -152,9 +163,13 @@ impl JsPathsSnapshot {
             let p = entry.path();
             let rel = p.strip_prefix(root).map_err(std::io::Error::other)?;
             let Some(rel) = rel.to_str() else {
+                if entry.file_type().map_or(true, |t| t.is_dir()) {
+                    self.module_inventory.unread(&of(dir));
+                }
                 continue;
             };
             let Ok(ft) = entry.file_type() else {
+                self.module_inventory.unread(&of(dir));
                 continue;
             };
             let name = entry.file_name();
@@ -167,17 +182,9 @@ impl JsPathsSnapshot {
             if blocked && (ft.is_dir() || ft.is_symlink()) {
                 self.opaque_directories.insert(rel.to_owned());
             }
+            let package = self.module_inventory.observe(&p, rel, name, &ft, blocked);
             if name == "package.json" {
-                let digest = if !blocked
-                    && ft.is_file()
-                    && entry.metadata().is_ok_and(|m| m.len() <= 262_144)
-                {
-                    std::fs::read(&p)
-                        .ok()
-                        .map(|b| format!("{:x}", Sha256::digest(b)))
-                } else {
-                    None
-                };
+                let digest = package.map(|b| format!("{:x}", Sha256::digest(b)));
                 self.package_hashes
                     .insert(rel.to_owned(), digest.unwrap_or_else(|| "opaque".into()));
             }
@@ -222,8 +229,22 @@ impl JsPathsSnapshot {
             .and_modify(|prior| *prior = None)
             .or_insert(bytes);
     }
+    /// The name and kind of every entry the walk saw, as one digest; `None` without a JS-family
+    /// source. Not a topology entry: a new file with a name no route asks about must not end a
+    /// cache hit (`CallGraph::js_module_routes_current`).
+    pub(crate) fn entry_names(&self) -> Option<String> {
+        self.module_inventory.js_present.then(|| {
+            let mut hash = Sha256::new();
+            for (path, kind) in &self.entries {
+                hash.update(path);
+                hash.update([0, *kind]);
+            }
+            format!("{:x}", hash.finalize())
+        })
+    }
     pub(crate) fn topology(&self) -> BTreeMap<String, String> {
-        let mut out = BTreeMap::new();
+        let mut out: BTreeMap<String, String> =
+            self.module_inventory.topology().into_iter().collect();
         if self.configs.is_empty() {
             return out;
         }
@@ -829,7 +850,7 @@ pub(crate) fn ambient_candidate(source: &str) -> bool {
                 .is_some()
     })
 }
-fn ambient_patterns(source: &str) -> (Vec<String>, usize) {
+pub(crate) fn ambient_patterns(source: &str) -> (Vec<String>, usize) {
     if !ambient_candidate(source) {
         return (Vec::new(), 0);
     }
