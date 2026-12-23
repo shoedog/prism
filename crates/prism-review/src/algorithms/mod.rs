@@ -73,6 +73,12 @@ pub fn run_slicing_inner(
     diff: &DiffInput,
     config: &SliceConfig,
 ) -> Result<SliceResult> {
+    if ctx.is_cpg_skipped() && config.algorithm.needs_cpg() {
+        anyhow::bail!(
+            "CPG-dependent algorithm {} cannot run on a CpgContext built without a CPG",
+            config.algorithm.name()
+        );
+    }
     let mut result = match config.algorithm {
         SlicingAlgorithm::OriginalDiff => original_diff::slice(ctx.files, diff),
         SlicingAlgorithm::ParentFunction => parent_function::slice(ctx.files, diff),

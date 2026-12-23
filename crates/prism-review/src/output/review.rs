@@ -376,15 +376,29 @@ fn detect_glib_callbacks(
 
 /// Emit the raw reverse call graph for every function touched by the diff.
 ///
-/// For each touched function, performs a BFS through the existing
-/// `call_graph.callers` reverse index up to `max_depth` hops.  Cycle-safe
-/// via a per-entry visited set.  No algorithm filtering is applied — this is
-/// the complete caller set.
+/// Panics if `ctx` was constructed without a CPG (`ctx.is_cpg_skipped()`).
+/// Use [`try_to_callers_output`] for fallible error handling.
 pub fn to_callers_output(
     ctx: &prism::cpg::CpgContext,
     diff: &prism::diff::DiffInput,
     max_depth: usize,
 ) -> CallersOutput {
+    try_to_callers_output(ctx, diff, max_depth).expect(
+        "to_callers_output requires a CPG-backed CpgContext (ReviewOptions::skip_cpg = false)",
+    )
+}
+
+/// Fallible counterpart to [`to_callers_output`] that rejects a CPG-skipped context.
+pub fn try_to_callers_output(
+    ctx: &prism::cpg::CpgContext,
+    diff: &prism::diff::DiffInput,
+    max_depth: usize,
+) -> anyhow::Result<CallersOutput> {
+    if ctx.is_cpg_skipped() {
+        anyhow::bail!(
+            "callers output requires a CPG-backed CpgContext (cannot run with ReviewOptions::skip_cpg = true)"
+        );
+    }
     use std::collections::{BTreeSet, VecDeque};
 
     // Build the GLib/D-Bus callback map once for all touched functions.
@@ -531,7 +545,7 @@ pub fn to_callers_output(
         }
     }
 
-    CallersOutput { callers: entries }
+    Ok(CallersOutput { callers: entries })
 }
 
 /// Produce a JSON output compatible with the paper's diff_outputs.json format.

@@ -147,7 +147,7 @@ pub struct ReviewArgs {
     )]
     pub diff: Option<PathBuf>,
 
-    /// Read unified diff directly from git (`git -C <repo> diff [REV]`, default `HEAD`; combine with `--staged` for `--cached [REV]`)
+    /// Read unified diff directly from git (`git -C <repo> diff --relative [REV] --`, default `HEAD`; untracked files are excluded; historical ranges require matching working-tree files)
     #[arg(
         long,
         num_args = 0..=1,
@@ -157,7 +157,7 @@ pub struct ReviewArgs {
     )]
     pub git: Option<String>,
 
-    /// Read staged unified diff from git (`git -C <repo> diff --cached [REV]`)
+    /// Read staged unified diff from git (`git -C <repo> diff --relative --cached [REV] --`; fails closed if staged files also have unstaged working-tree edits)
     #[arg(long, conflicts_with = "diff")]
     pub staged: bool,
 

@@ -77,6 +77,13 @@ pub struct ReviewInputs {
     pub(super) request_reads: std::sync::OnceLock<super::review_request_reads::RequestReadFacts>,
 }
 
+impl ReviewInputs {
+    /// Whether CPG construction inputs were skipped via `ReviewOptions::skip_cpg = true`.
+    pub fn is_cpg_skipped(&self) -> bool {
+        self.cpg_skipped
+    }
+}
+
 pub fn load_review_inputs(opts: &ReviewOptions, diff_text: &str) -> Result<ReviewInputs> {
     // Bind relative library inputs before any later advisory reads. Preserve
     // lexical/symlink behavior; canonicalization belongs to the CLI policy.
@@ -132,8 +139,10 @@ pub fn load_review_inputs(opts: &ReviewOptions, diff_text: &str) -> Result<Revie
 
         let mut build_warnings = Vec::new();
 
-        // Load type database if compile_commands.json is provided
-        let type_db: Option<TypeDatabase> = if let Some(cc_path) = &opts.compile_commands {
+        // Load type database if compile_commands.json is provided (skipped on AST-only fast path)
+        let type_db: Option<TypeDatabase> = if opts.skip_cpg {
+            None
+        } else if let Some(cc_path) = &opts.compile_commands {
             let diff_files: Vec<&str> = diff_input
                 .files
                 .iter()
@@ -275,7 +284,7 @@ pub fn build_context<'a>(
     crate::build_pool::install(|| {
         let mut warnings = inputs.build_warnings.clone();
         if opts.skip_cpg {
-            let mut ctx = CpgContext::without_cpg(&inputs.files, inputs.type_db.as_ref());
+            let mut ctx = CpgContext::ast_only(&inputs.files);
             for (language, version) in &opts.language_versions {
                 ctx.types.set_target_version(*language, version.clone());
             }

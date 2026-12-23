@@ -11,7 +11,7 @@ pub(crate) mod context_stats;
 pub(crate) mod context_view;
 mod diagnostics;
 pub(crate) mod map_view;
-mod run;
+pub(crate) mod run;
 
 pub use crate::algorithms::taint::boundary::{
     display::{BoundaryDisplay as ReviewBoundaryDiagnostics, LocatedBoundaryNote as ContextNote},

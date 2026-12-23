@@ -35,7 +35,7 @@ pub(crate) fn run_targets(args: &TargetsArgs, matches: &ArgMatches) -> Result<()
             ("max_files", "taint-context-max-files"),
         ] {
             if matches.value_source(option) == Some(ValueSource::CommandLine) {
-                anyhow::bail!("targets: --{flag} requires --diff");
+                anyhow::bail!("targets: --{flag} requires --diff, --git, or --staged");
             }
         }
         let repo = canonical_repo(args)?;
@@ -43,7 +43,7 @@ pub(crate) fn run_targets(args: &TargetsArgs, matches: &ArgMatches) -> Result<()
         let out = collect_inventory(
             args,
             &meta.repo_root,
-            &inventory.expect("clap requires --inventory or --diff"),
+            &inventory.expect("clap requires --inventory or --diff/--git/--staged"),
         )?;
         targets::inventory_document(&meta, &out)
     };

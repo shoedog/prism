@@ -225,7 +225,8 @@ fn run_review(cli: &ReviewArgs) -> Result<()> {
                 &["taint-context ignored: --format callers runs no algorithm".into()],
             )?;
         }
-        let callers_output = output::to_callers_output(&built.ctx, &inputs.diff, cli.caller_depth);
+        let callers_output =
+            output::try_to_callers_output(&built.ctx, &inputs.diff, cli.caller_depth)?;
         println!("{}", serde_json::to_string_pretty(&callers_output)?);
         return Ok(());
     }

@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Type of modification to a file.
@@ -86,8 +87,8 @@ impl DiffInput {
         walk_hunks(diff_text, |event| match event {
             HunkEvent::File(path) => {
                 files.extend(current.take());
-                current = Some(DiffInfo {
-                    file_path: path.to_string(),
+                current = path.map(|file_path| DiffInfo {
+                    file_path: file_path.into_owned(),
                     modify_type: ModifyType::Modified,
                     diff_lines: BTreeSet::new(),
                 });
@@ -130,14 +131,95 @@ impl DiffInput {
 
 /// One step of [`walk_hunks`].
 enum HunkEvent<'a> {
-    /// The hunks of this file follow.
-    File(&'a str),
+    /// The hunks of this file follow (`None` for `/dev/null` or a malformed/non-UTF-8 header).
+    File(Option<Cow<'a, str>>),
     /// An added line, by its number in the new file.
     Added { line: usize },
     /// The text of a deleted line.
     Deleted(&'a str),
     /// A run of changed lines, if there is one, ends before this line of the new file.
     Unchanged { next: usize },
+}
+
+/// Extract the repository-relative file path from a `+++ ` header payload.
+///
+/// Strips POSIX `diff -u` tab-separated timestamps (`b/foo.py\t2026-...`) and decodes C-quoted
+/// Git paths (`"b/dir with spaces/foo.py"`, including standard backslash and 3-digit octal UTF-8
+/// byte escapes). Returns `None` for `/dev/null` (deleted file) and for malformed or non-UTF-8
+/// quoted headers so neither `parse_unified_diff` nor `deletion_anchors` binds to a wrong file.
+fn parse_plus_header_path(raw: &str) -> Option<Cow<'_, str>> {
+    if let Some(rest) = raw.strip_prefix('"') {
+        let mut bytes = Vec::with_capacity(rest.len());
+        let src = rest.as_bytes();
+        let mut i = 0;
+        let mut closed_at = None;
+        while i < src.len() {
+            match src[i] {
+                b'"' => {
+                    closed_at = Some(i);
+                    break;
+                }
+                b'\\' => {
+                    i += 1;
+                    if i >= src.len() {
+                        return None;
+                    }
+                    match src[i] {
+                        b'\\' => bytes.push(b'\\'),
+                        b'"' => bytes.push(b'"'),
+                        b't' => bytes.push(b'\t'),
+                        b'n' => bytes.push(b'\n'),
+                        b'r' => bytes.push(b'\r'),
+                        b'a' => bytes.push(0x07),
+                        b'b' => bytes.push(0x08),
+                        b'f' => bytes.push(0x0c),
+                        b'v' => bytes.push(0x0b),
+                        d @ b'0'..=b'7' => {
+                            let mut val = u32::from(d - b'0');
+                            for _ in 0..2 {
+                                if i + 1 < src.len() && (b'0'..=b'7').contains(&src[i + 1]) {
+                                    i += 1;
+                                    val = (val << 3) | u32::from(src[i] - b'0');
+                                } else {
+                                    break;
+                                }
+                            }
+                            if val > 0xff {
+                                return None;
+                            }
+                            bytes.push(val as u8);
+                        }
+                        _ => return None,
+                    }
+                    i += 1;
+                }
+                b => {
+                    bytes.push(b);
+                    i += 1;
+                }
+            }
+        }
+        let close_idx = closed_at?;
+        let suffix = &rest[close_idx + 1..];
+        if !suffix.is_empty() && !suffix.starts_with('\t') {
+            return None;
+        }
+        let mut decoded = String::from_utf8(bytes).ok()?;
+        if decoded == "/dev/null" {
+            return None;
+        }
+        if let Some(stripped) = decoded.strip_prefix("b/") {
+            decoded = stripped.to_owned();
+        }
+        (!decoded.is_empty()).then_some(Cow::Owned(decoded))
+    } else {
+        let without_ts = raw.split_once('\t').map_or(raw, |(path, _)| path);
+        if without_ts == "/dev/null" {
+            return None;
+        }
+        let stripped = without_ts.strip_prefix("b/").unwrap_or(without_ts);
+        (!stripped.is_empty()).then_some(Cow::Borrowed(stripped))
+    }
 }
 
 /// Walk the hunk lines of a unified diff: the one reader of its line numbers.
@@ -158,7 +240,7 @@ fn walk_hunks<'a>(diff_text: &'a str, mut visit: impl FnMut(HunkEvent<'a>)) {
         let counted = old_left > 0 || new_left > 0;
         if let Some(path) = line.strip_prefix("+++ ").filter(|_| !counted) {
             visit(HunkEvent::Unchanged { next });
-            visit(HunkEvent::File(path.strip_prefix("b/").unwrap_or(path)));
+            visit(HunkEvent::File(parse_plus_header_path(path)));
             hunk = None;
             continue;
         }
@@ -220,13 +302,22 @@ fn ends_early(lines: &[&str], owed: (usize, usize)) -> bool {
 /// the diff text; a JSON diff spec has none.
 pub fn deletion_anchors(diff_text: &str) -> DeletionAnchors {
     let mut anchors = DeletionAnchors::new();
-    let mut file = "";
+    let mut file: Option<Cow<'_, str>> = None;
     let mut run = DeletionRun::default();
     walk_hunks(diff_text, |event| match event {
         HunkEvent::File(path) => file = path,
         HunkEvent::Added { .. } => run.added = true,
-        HunkEvent::Deleted(text) => run.deleted.push(text),
-        HunkEvent::Unchanged { next } => std::mem::take(&mut run).finish(file, next, &mut anchors),
+        HunkEvent::Deleted(text) => {
+            if file.is_some() {
+                run.deleted.push(text);
+            }
+        }
+        HunkEvent::Unchanged { next } => {
+            let taken = std::mem::take(&mut run);
+            if let Some(ref f) = file {
+                taken.finish(f.as_ref(), next, &mut anchors);
+            }
+        }
     });
     anchors
 }

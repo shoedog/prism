@@ -477,18 +477,19 @@ Upload it as a GitHub code-scanning annotation from a workflow:
 ### Direct from Git or stdin
 
 ```bash
-# Uncommitted changes in --repo (working tree + index vs HEAD)
+# Uncommitted tracked changes in --repo (working tree + index vs HEAD; stage new untracked files first)
 prism --repo . --git
 
-# Compare against an explicit revision or range
+# Compare against an explicit revision or range (working-tree files must match the range's target commit)
 prism --repo . --git HEAD~1
+prism --repo . --git main..HEAD
 prism targets --repo . --git HEAD~1
 
-# Staged changes only (git diff --cached [REV])
+# Staged changes only (git diff --cached [REV]; fails closed if staged files also have unstaged edits on disk)
 prism --repo . --staged
 prism --repo . --staged --git main
 
-# Read a unified diff or JSON diff spec from stdin
+# Read a non-empty unified diff or JSON diff spec from stdin
 prism --repo . --diff -
 ```
 
