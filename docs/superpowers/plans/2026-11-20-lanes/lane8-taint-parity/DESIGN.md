@@ -350,7 +350,8 @@ established only when the same call expression contains the source operand and i
 the receiving occurrence; for a CallDescent the call contains the source actual and a resolver
 candidate of the site binds it to the receiving formal. Navigation and the sanitizer-bypass
 rewalks print that call's span, the proved argument or receiving `slot`, and the call's
-resolution `grades`; where no site is established the empty form `site=- slot=- grades=[]` means
+binding `grades` (the grade the walk decides by, which for a cross-file JS `free_single` call is
+Exact although navigation reports NameOnly, #891); where no site is established the empty form `site=- slot=- grades=[]` means
 “not established.” `edge_grade` describes the CPG edge label. Review mode (`--format review`, with
 either return-flow setting, and the legacy ledger) prints the reason and `edge_grade` but no
 `site=`, `slot=` or `grades=`. Review still uses its parsed files to find the site for the

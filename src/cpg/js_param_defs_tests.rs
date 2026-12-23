@@ -471,7 +471,7 @@ fn source_reaches_inferred(
         }
     );
     let target = if inferred {
-        // #443: declarator syntax keeps the call Exact FreeSingle, so the
+        // #443: declarator syntax keeps the call FreeSingle (NameOnly since #891), so the
         // refusal below is what removes the path (an object Pair would not).
         "const Array = (s) =>\n sink(s);"
     } else {
@@ -504,9 +504,14 @@ fn source_reaches_inferred(
         .unwrap();
     let resolved = cpg.call_graph.resolve_call_site(site);
     assert_eq!(resolved.len(), 1, "the call must stay resolved");
+    // #891: the cross-file bare-name hit is NameOnly; the import-proven one stays Exact.
     assert_eq!(
         resolved[0].confidence,
-        crate::resolution::ResolutionConfidence::Exact
+        if inferred {
+            crate::resolution::ResolutionConfidence::NameOnly
+        } else {
+            crate::resolution::ResolutionConfidence::Exact
+        }
     );
     let start = input
         .find("input =>")
@@ -633,7 +638,13 @@ fn r2_target_reached(language: Language, input: &str, target: &str, callee: &str
         assert!(resolved.is_empty());
     } else {
         assert_eq!(resolved.len(), 1);
-        assert_eq!(resolved[0].confidence, ResolutionConfidence::Exact);
+        // #891: a cross-file bare-name (`free_single`) hit from a JS caller is NameOnly.
+        let confidence = if input.starts_with("import ") {
+            ResolutionConfidence::Exact
+        } else {
+            ResolutionConfidence::NameOnly
+        };
+        assert_eq!(resolved[0].confidence, confidence);
         assert_eq!(
             resolved[0].kind,
             if input.starts_with("import ") {
@@ -681,7 +692,9 @@ fn r2_target_reached(language: Language, input: &str, target: &str, callee: &str
 }
 
 fn r2_w2m(language: Language) {
-    // Declarator syntax still reaches Exact FreeSingle, keeping this DFG guard live.
+    // #891: the hit is NameOnly FreeSingle. The demotion keeps main's argument transfer for a
+    // cross-file `free_single` hit from a JS caller (foreign guard, rest veto), so this DFG
+    // guard stays live.
     let target = "const Array = (s) => {\n sink(s);\n};";
     for input in [
         "const entry = input =>\n Array(input);",

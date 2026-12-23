@@ -331,11 +331,11 @@ fn call_execution_owner_source_epochs() {
         "function outer(token){return item(token);}",
     ];
     let expected_resolution = [
-        vec!["outer:1:item:29-40->FreeSingle:Exact:origin.js:item:1"],
-        vec!["inner:1:item:55-66->FreeSingle:Exact:origin.js:item:1"],
-        vec!["inner:1:item:61-72->FreeSingle:Exact:origin.js:item:1"],
-        vec!["inner:1:item:60-71->FreeSingle:Exact:origin.js:item:1"],
-        vec!["outer:1:item:29-40->FreeSingle:Exact:origin.js:item:1"],
+        vec!["outer:1:item:29-40->FreeSingle:NameOnly:origin.js:item:1"],
+        vec!["inner:1:item:55-66->FreeSingle:NameOnly:origin.js:item:1"],
+        vec!["inner:1:item:61-72->FreeSingle:NameOnly:origin.js:item:1"],
+        vec!["inner:1:item:60-71->FreeSingle:NameOnly:origin.js:item:1"],
+        vec!["outer:1:item:29-40->FreeSingle:NameOnly:origin.js:item:1"],
     ];
     let mut previous: Option<CodePropertyGraph> = None;
     let mut previous_source = String::new();
@@ -461,7 +461,7 @@ fn call_execution_owner_complete_site_and_edge_metadata() {
         assert_eq!(
             resolved,
             vec![format!(
-                "inner:1:item:63-74->FreeSingle:Exact:{origin}:item:1"
+                "inner:1:item:63-74->FreeSingle:NameOnly:{origin}:item:1"
             )],
             "{ext}"
         );
@@ -471,10 +471,12 @@ fn call_execution_owner_complete_site_and_edge_metadata() {
         assert_eq!(
             ownership_edge_rows(&cpg),
             vec![
-                format!("Call(Exact)|F:{app}:inner:1-1:39-76|F:{origin}:item:1-1:7-42"),
+                // #891: `origin` is an ES module, so the cross-file call is NameOnly; its
+                // argument edge keeps main's label.
+                format!("Call(NameOnly)|F:{app}:inner:1-1:39-76|F:{origin}:item:1-1:7-42"),
                 format!("DataFlow(Exact)|V:{app}:inner:1:1:token:Use:68-73|V:{origin}:item:1:1:input:Def:21-26"),
                 format!("DataFlow(NameOnly(SameLine))|V:{origin}:item:1:1:input:Def:21-26|V:{origin}:item:1:1:input:Use:35-40"),
-                format!("Return(Exact)|F:{origin}:item:1-1:7-42|F:{app}:inner:1-1:39-76"),
+                format!("Return(NameOnly)|F:{origin}:item:1-1:7-42|F:{app}:inner:1-1:39-76"),
             ],
             "{ext}/CPG edges"
         );
