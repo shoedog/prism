@@ -308,7 +308,7 @@ fn census_input(pin: &Pin, report: &mut Report) -> Result<()> {
         let admitted = admissions(&pin.name, variant, &findings);
         let sinks: BTreeSet<_> = admitted
             .iter()
-            .filter(|a| a.category == "taint_sink")
+            .filter(|a| super::census::is_sink(a))
             .map(|a| (a.file.clone(), a.line))
             .collect();
         let children = pending_children(&observation, &inputs.files);

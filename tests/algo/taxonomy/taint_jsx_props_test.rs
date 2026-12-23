@@ -53,9 +53,7 @@ fn jsx_prop_connects_explicit_source_to_html_sink() {
     let result = run(true);
     assert!(
         result.findings.iter().any(|finding| {
-            finding.file == FILE
-                && finding.line == SINK
-                && finding.category.as_deref() == Some("taint_sink")
+            finding.file == FILE && finding.line == SINK && is_taint_sink(finding)
         }),
         "expected taint_sink at {FILE}:{SINK}, got {:?}",
         result.findings
@@ -69,7 +67,7 @@ fn constant_jsx_prop_keeps_sink_and_seed_but_drops_finding() {
         result
             .findings
             .iter()
-            .all(|finding| { finding.category.as_deref() != Some("taint_sink") }),
+            .all(|finding| { !is_taint_sink(finding) }),
         "unexpected taint sink: {:?}",
         result.findings
     );

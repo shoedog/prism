@@ -25,6 +25,14 @@ pub(super) struct Admission {
     pub(super) severity: String,
 }
 
+/// A sink of either category: a pre-existing flow is an admitted sink too (#622).
+pub(super) fn is_sink(admission: &Admission) -> bool {
+    matches!(
+        admission.category.as_str(),
+        "taint_sink" | "taint_sink_preexisting"
+    )
+}
+
 /// F's refusal reasons, in F's first-applicable order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Refusal {
@@ -308,7 +316,7 @@ pub(super) fn join(
         if seen_keys.insert((a.file.clone(), a.line, a.category.clone())) {
             census.bump(format!("admission.keys.{}", a.category), 1);
         }
-        if a.category == "taint_sink" {
+        if is_sink(a) {
             sinks.entry((a.file.clone(), a.line)).or_insert(a);
         }
     }

@@ -69,10 +69,13 @@ pub(super) fn decorate(
             .into_iter()
             .collect::<Vec<_>>()
             .join(", ");
-        finding.description.push_str(&format!(
-            " (witness passes through taint context: {})",
-            witnesses
-        ));
+        // The finding that replaces a pre-existing one may show a route without context.
+        if !witnesses.is_empty() {
+            finding.description.push_str(&format!(
+                " (witness passes through taint context: {})",
+                witnesses
+            ));
+        }
     }
     let selected = sink.selected_source.iter().map(|(file, _)| file.clone());
     let hop_files = evidence

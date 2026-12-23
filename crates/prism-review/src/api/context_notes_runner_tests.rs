@@ -169,6 +169,7 @@ fn d18_native_depth_boundary_and_once() {
         attribution: &analysis.emission,
         original_files: &originals,
         context_files: &one.bundle.context_files,
+        admits: &|_, _| true,
     })
     .unwrap()
     .result;

@@ -198,7 +198,7 @@ def profile():
         result
             .findings
             .iter()
-            .any(|finding| finding.category.as_deref() == Some("taint_sink") && finding.line == 11),
+            .any(|finding| is_taint_sink(finding) && finding.line == 11),
         "decorated wrapper seed should reach mark_safe, got {:?}",
         result.findings
     );

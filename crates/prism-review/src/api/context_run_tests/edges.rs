@@ -58,7 +58,7 @@ fn n11_nothing_admitted_and_union_refusal_keep_baseline() {
     let before = bytes(&baseline);
     let witness = evidence(&baseline);
     let stop = format!("{:?}", outcome.stop);
-    let (result, c) = complete(baseline, outcome, &f.inputs.files.keys().cloned().collect());
+    let (result, c) = complete(baseline, outcome, &f.inputs);
     assert_eq!(bytes(&result), before);
     assert_eq!(evidence(&result), witness);
     assert!(matches!(
@@ -89,6 +89,7 @@ fn n12_diagrams_are_finalized_once() {
         attribution: &analysis.emission,
         original_files: &f.inputs.files.keys().cloned().collect(),
         context_files: &outcome.bundle.context_files,
+        admits: &|_, _| true,
     })
     .unwrap()
     .result;
