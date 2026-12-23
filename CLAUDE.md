@@ -394,11 +394,11 @@ path that is not indexed finds the same-stem `.ts` then `.tsx`, `.`/`..` find th
 `//`, `/./`, `/../` segments are normalized within the repo root. Import-forwarding uses it for
 `./`-spelled specifiers and refuses the bare `.`/`..` forms; the tsconfig `paths` lane keeps its own
 rules; a namespace import whose module only this fallback finds and whose proof fails stays NameOnly.
-JS/TS module routes (js-modules slice 0, #352, `src/resolution/js_ts/routes.rs` and `routes/`) compute, for
+JS/TS module routes (js-modules slices 0 and 1a, #352, `src/resolution/js_ts/routes.rs` and `routes/`) compute, for
 every import binding prism records in a JS/TS/TSX file, one route for its specifier (a specifier with no
 binding, such as a side-effect or dynamic import, has no row and no verdict). The table is positive: it lists
 what is proven to resolve, and every other shape is `Unknown` with a reason, which is unproven, never external.
-`File { file, proof }` (slice 0 proves only the relative form) is rule F. `File` names the file that runs; a
+`File { file, proof }` with the `relative` proof is rule F (the `alias` proof is certificate A, below). `File` names the file that runs; a
 `.d.ts` describes it and never competes (TypeScript may stop at the declaration, which holds no callable).
 Exactly one candidate among the path with a source extension, its emitted-name substitution and the path plus an
 extension some profile adds (never `.cjs`/`.cts`; an added `.mjs`, `.mts` or `.jsx` beside a directory index is
@@ -432,7 +432,7 @@ that disagree, an entry that is itself a reference, another manager or another d
 so is a top-level npm override that changes the spec of the root's own dependency (npm: `EOVERRIDE`).
 Competing claims come before P and N: a TypeScript config that can govern the importer (`tsconfig*.json` or
 `jsconfig*.json` above it, or one whose `include`/`files` reach it) and claims the specifier or cannot be read
-gives `alias_may_claim` (independent of the merged `paths` lane, whose `None` is not absence); `declare module`
+goes to certificate A alone, and a relative import under a config that cannot be read gives `alias_may_claim`; `declare module`
 gives `ambient_claim` (a `*` pattern refuses N only); TypeScript's Classic walk finding a file above the
 importer `classic_candidate`; a bundler, jest or babel config above the importer, under a file name listed in
 `routes/bundler.rs`, whose TEXT names the package in an alias table it reads `bundler_alias`, and one that
@@ -453,7 +453,25 @@ file's import; an off-chain config that does not parse; `.mts`/`.cts` files (not
 other extensions (`.vue`, `.css`) and case-folded names; caches marked `CACHEDIR.TAG`. Resolver profiles
 covered: Node ESM and CommonJS, TypeScript `node10`, `node16`, `bundler` and Classic; profiles that name
 different files refuse, a profile that names nothing does not.
-No resolution decision reads the table: the call-graph build stores it after `apply_js_paths` as
+Certificate A (slice 1a, `routes/alias.rs`; contract and closed reason list in the module docs) names the one
+indexed `.ts`/`.tsx` file a tsconfig `paths` key maps a specifier to, for every config above the importer
+(included or not) and every module mode, or refuses with one reason: `alias_specifier_form`,
+`alias_config_unread`, `alias_config_external_parent`, `alias_config_option`, `alias_target_list`,
+`alias_key_tie`, `alias_base_url` (claimed by `baseUrl` alone), `no_file`, `alias_nearest_silent`,
+`alias_configs_disagree`, `alias_candidate_uncertifiable`, `alias_candidate_ambiguous`,
+`alias_target_dir_manifest`, `alias_declared_dependency`, `alias_classic_candidate`,
+`alias_package_conflict`, `ambient_claim`, `ambient_unread`, `alias_bundler_conflict`,
+`alias_bundler_unread`. Bundler tables are read as text (`routes/bundler/values.rs`), first literal match wins,
+never executed. An ESM named or default import without a merged `Project` row then binds through the row
+(`PathVia::Certified`, `resolution/js_ts/path_modules.rs`; kind `import_member`, Exact), with an export table
+that follows only relative hops whose target has one occupant, a `.ts` or `.tsx`; namespace imports, `require`,
+imported props and argument following still refuse a certified alias. Loading primes every path the certificate
+asks for, so the snapshot topology covers it. Counted in `js_module_routes`, admitted although a program may
+name something else: `alias_reference_output` (the file or its terminal lies in a referenced project),
+`alias_bundler_elsewhere`, `alias_types_uninstalled`, `bundler_computed_alias`; `alias_merged_refused` counts
+merged rows the certificate refuses. A checkout with built packages, or one below a directory that has a
+`node_modules`, gets fewer edges.
+Apart from those imports no resolution decision reads the table: the call-graph build stores it after `apply_js_paths` as
 `CallGraph::js_module_routes` (lookup `CallGraph::js_module_route(importer, specifier)`; a live router is
 `JsModuleRouter::new(&snapshot, &indexed).with_ambient(..).js_module_route(importer, specifier)`; cleared by
 `remove_files` and `merge`), and `nav call-stats` counts it per import binding under `js_module_routes` (class,

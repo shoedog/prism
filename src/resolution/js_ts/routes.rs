@@ -1,11 +1,12 @@
-//! js-modules slice 0 (#352): the module route of a JS/TS import specifier.
+//! js-modules slices 0 and 1a (#352): the module route of a JS/TS import specifier.
 //!
 //! Contract. [`JsModuleRouter::js_module_route`]`(importer, specifier)` answers, for one
 //! importer file and one specifier, one of the four classes below. The table is POSITIVE: it
 //! lists what is proven to resolve, and every other shape is `Unknown` with a named reason.
 //! - `File { file, proof }`: exactly one in-repo source file (rule F, `routes/rule_f.rs`).
-//!   `File` names the file that runs; a `.d.ts` describes it and never competes. Slice 0 proves
-//!   only the relative form; alias and package-entry proofs are later slices.
+//!   `File` names the file that runs; a `.d.ts` describes it and never competes. Proofs: the
+//!   relative form, and `Alias`, certificate A (`routes/alias.rs`) for a specifier a tsconfig
+//!   `paths` key claims. Package-entry proofs are a later slice.
 //! - `InRepoPackage { dir, reason }`: certificate P (`routes/identity.rs`): the specifier names
 //!   the in-repo workspace package at `dir`; no entry certificate names a file yet (`reason` is
 //!   always `EntryUncertified`).
@@ -32,8 +33,12 @@
 //! (owner decision D2) exactly where the package manager's own table says so
 //! (`identity::links`, `routes/manager.rs`).
 //!
-//! Claims, in the order they are asked (`decide`): `#` imports; a TypeScript config that can
-//! govern the importer (`routes/configs.rs`); an exact `declare module`; a bundler, jest or
+//! A specifier that a TypeScript config which can govern the importer (`routes/configs.rs`)
+//! claims, or may claim because it cannot be read, is certificate A's alone: its file or one of
+//! the `alias_*` reasons, never a package or external route.
+//!
+//! Claims on every other one, in the order they are asked (`decide`): `#` imports; an exact
+//! `declare module`; a bundler, jest or
 //! babel configuration on the chain whose text declares, in a table `routes/bundler.rs` reads,
 //! an entry naming the package, or that cannot be read (option (b)); a `browser` map; TypeScript's Classic walk;
 //! then P; then, for N only, a `declare module` pattern with `*` and an in-repo package of a
@@ -48,8 +53,9 @@
 //! compete); other extensions (`.vue`, `.css`) and case-folded names. A specifier prism records
 //! no import binding for (a side-effect or dynamic import) has no row.
 //!
-//! Slice 0 makes NO resolution decision depend on this table: the call-graph build computes it
-//! after `apply_js_paths` (`CallGraph::apply_js_module_routes`) and keeps it as
+//! One resolution decision depends on this table: an ESM named or default import binds through
+//! its `Alias` rows where the merged paths lane has none (`path_modules.rs`). The call-graph
+//! build computes it after `apply_js_paths` (`CallGraph::apply_js_module_routes`) and keeps it as
 //! `CallGraph::js_module_routes` (read with
 //! [`CallGraph::js_module_route`](crate::call_graph::CallGraph::js_module_route)); `nav
 //! call-stats` counts it per import binding (`js_module_routes`). Consumers: track js-calls

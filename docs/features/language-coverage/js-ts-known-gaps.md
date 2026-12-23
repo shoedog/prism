@@ -185,6 +185,14 @@ A note in `CLAUDE.md` saying such code is out of model was considered and reject
 
 ## 2. Imports and modules
 
+- **tsconfig `paths` aliases** (#352). The merged lane follows the options of the one config that owns the importer (`moduleResolution` `node`). Slice 1a adds Exact edges wherever every config above the importer, every module mode and every bundler table agree on one `.ts`/`.tsx` file. Still without an edge:
+  - an alias under a config whose `extends` parent is outside the checkout (`alias_config_external_parent`), one matched by `baseUrl` alone (`alias_base_url`), and one whose target is JavaScript;
+  - an alias whose export goes on through another alias or a package, or more than two files below the barrel (`MAX_REEXPORT_DEPTH`);
+  - `import * as ns`, `require` and imported props through an alias the merged lane does not follow;
+  - **a checkout with built packages gets fewer edges** (`alias_package_conflict`): a manifest entry that names an existing output competes with the source. On the measured corpora up to 9,956 of 18,582 sites would go;
+  - a checkout below a directory that has a `node_modules` gets none (`ambient_unread`).
+
+  Answered although a program may name something else, each counted in `js_module_routes` of `nav call-stats`: the file lies in a referenced project, where TypeScript binds the declaration built from it (`alias_reference_output`); a bundler table filled in code (`bundler_computed_alias`); another application's bundler (`alias_bundler_elsewhere`); a declared `@types` package that is not installed (`alias_types_uninstalled`). Not counted: a config elsewhere that includes the importer without being above it, and an alias a bundler plugin adds.
 - **Packages.** Bare specifiers resolve only through tsconfig `paths`. Workspace packages (`package.json` `exports`/`main`/`types`), npm packages and `node:` builtins are external: no edge. Lane PKG, parked: #352.
 - **Imported classes and objects as qualifiers.** `import { C } from './m'; C.m()` and `new C()` get no Exact edge. Lane S2, parked: #353.
 - **Relative import resolution** (all recorded in #371):
