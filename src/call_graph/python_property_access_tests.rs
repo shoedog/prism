@@ -265,16 +265,16 @@ fn with_item_value_attribute_load_is_still_recorded() {
 }
 
 #[test]
-fn call_of_attribute_is_not_double_recorded() {
-    // `r.text()` — the attribute is the function child of a call, not a
-    // load; the property-access table must not record it (the ordinary
-    // call-resolution path, independent of this table, is what handles
-    // `r.text()` syntactically as a method call).
+fn call_of_attribute_is_recorded_once_and_not_as_a_call() {
+    // `r.text()` runs the getter as a read and calls what it returned: one read
+    // record, taken from the call route, and no call of the getter (#1133).
     let cg = build_py(&[(
             "resp.py",
             "class Response:\n    @property\n    def text(self):\n        return self._text\n\n\ndef f(r):\n    return r.text()\n",
         )]);
-    assert!(cg.property_accesses.is_empty());
+    assert_eq!(cg.property_accesses.len(), 1);
+    let mut sites = cg.calls.values().flatten();
+    assert!(sites.all(|site| cg.resolve_call_site(site).is_empty()));
 }
 
 #[test]
