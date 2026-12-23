@@ -2,7 +2,7 @@
 
 use crate::algorithms::taint::cleansing::{
     collect_if_statements, flow_path_cleansed_for_sink_call, guard_controls_sink,
-    node_contains_line, sink_newly_reached, GuardControl,
+    node_contains_line, GuardControl, SinkWalk,
 };
 use crate::algorithms::taint::python::sink_tables::{
     PY_CWE502_SINKS, PY_CWE79_SINKS, PY_CWE89_SINKS, PY_CWE918_SINKS,
@@ -22,7 +22,6 @@ use prism::ast::tree_helpers::{
     call_arg_node, call_path_matches, call_path_text, collect_calls_on_line, unwrap_parenthesized,
 };
 use prism::ast::ParsedFile;
-use prism::cpg::CodePropertyGraph;
 use prism::data_flow::FlowPath;
 use prism::frameworks::{SanitizerCategory, SinkPattern};
 use prism::languages::Language;
@@ -116,13 +115,13 @@ fn collect_safe_format_html_bindings(
 
 pub(in crate::algorithms::taint) fn python_ssrf_cleansed_for_sink(
     parsed: &ParsedFile,
-    cpg: &CodePropertyGraph,
+    walk: SinkWalk<'_>,
     path: &FlowPath,
     sink_line: usize,
     sink_pat: &'static SinkPattern,
     sink_call: &Node<'_>,
 ) -> bool {
-    if !cpg.has_cfg_edges() {
+    if !walk.cpg.has_cfg_edges() {
         return false;
     }
     let func_node = match parsed.enclosing_function(sink_line) {
@@ -139,8 +138,7 @@ pub(in crate::algorithms::taint) fn python_ssrf_cleansed_for_sink(
         if !sink_call_uses_var_in_tainted_arg(parsed, sink_call, sink_pat, &binding.url_var) {
             continue;
         }
-        if python_url_guard_safely_controls_sink(parsed, cpg, path, &func_node, &binding, sink_line)
-        {
+        if python_url_guard_safely_controls_sink(parsed, walk, &func_node, &binding, sink_line) {
             return true;
         }
     }
@@ -198,15 +196,13 @@ fn collect_url_sanitizer_bindings(
 
 fn python_url_guard_safely_controls_sink(
     parsed: &ParsedFile,
-    cpg: &CodePropertyGraph,
-    path: &FlowPath,
+    walk: SinkWalk<'_>,
     func_node: &Node<'_>,
     binding: &UrlSanitizerBinding,
     sink_line: usize,
 ) -> bool {
     let mut guards = Vec::new();
     collect_if_statements(*func_node, &mut guards);
-    let new = !guards.is_empty() && sink_newly_reached(cpg, parsed, path, func_node, sink_line);
 
     for guard in guards {
         let condition = match guard.child_by_field_name("condition") {
@@ -221,7 +217,7 @@ fn python_url_guard_safely_controls_sink(
             Some(n) => n,
             None => continue,
         };
-        if guard_controls_sink(cpg, parsed, &guard, &consequence, control, sink_line, new) {
+        if guard_controls_sink(walk, parsed, &guard, &consequence, control, sink_line) {
             return true;
         }
     }
@@ -262,7 +258,7 @@ fn python_url_condition_targets_binding(
 
 pub(in crate::algorithms::taint) fn python_safe_structured_sink_call_ranges(
     parsed: &ParsedFile,
-    cpg: &CodePropertyGraph,
+    walk: SinkWalk<'_>,
     line: usize,
     path: &FlowPath,
 ) -> Vec<(usize, usize)> {
@@ -290,7 +286,7 @@ pub(in crate::algorithms::taint) fn python_safe_structured_sink_call_ranges(
                 continue;
             }
             if sink_call_has_tainted_arg_in_path(parsed, call, pat, path)
-                && flow_path_cleansed_for_sink_call(parsed, cpg, path, line, pat, call)
+                && flow_path_cleansed_for_sink_call(parsed, walk, path, line, pat, call)
             {
                 ranges.push((call.start_byte(), call.end_byte()));
                 break;

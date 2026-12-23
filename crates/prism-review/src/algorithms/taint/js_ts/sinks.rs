@@ -1,6 +1,8 @@
 //! JS/TS sink outcomes and cleansed structured-sink ranges.
 
-use crate::algorithms::taint::cleansing::{flow_path_cleansed_for_sink_call, node_contains_line};
+use crate::algorithms::taint::cleansing::{
+    flow_path_cleansed_for_sink_call, node_contains_line, SinkWalk,
+};
 use crate::algorithms::taint::js_ts::bindings::js_ts_identifier_binds_imported_member_at_call;
 use crate::algorithms::taint::js_ts::exec_sql::{
     js_ts_exec_file_is_literal_binary, js_ts_prisma_tagged_template_is_safe,
@@ -24,7 +26,6 @@ use prism::ast::tree_helpers::{
     call_path_text, collect_calls, collect_calls_on_line, is_js_ts_language,
 };
 use prism::ast::ParsedFile;
-use prism::cpg::CodePropertyGraph;
 use prism::data_flow::FlowPath;
 use prism::frameworks::js_ts::call_classify::{
     js_ts_assignment_target, js_ts_assignment_value, js_ts_framework_receiver_names,
@@ -213,7 +214,7 @@ pub(in crate::algorithms::taint) fn is_js_yaml_load_sink_pattern(
 
 pub(in crate::algorithms::taint) fn js_ts_safe_structured_sink_call_ranges(
     parsed: &ParsedFile,
-    cpg: &CodePropertyGraph,
+    walk: SinkWalk<'_>,
     line: usize,
     path: &FlowPath,
 ) -> Vec<(usize, usize)> {
@@ -254,7 +255,7 @@ pub(in crate::algorithms::taint) fn js_ts_safe_structured_sink_call_ranges(
                 }
                 break;
             }
-            if flow_path_cleansed_for_sink_call(parsed, cpg, path, line, pat, call) {
+            if flow_path_cleansed_for_sink_call(parsed, walk, path, line, pat, call) {
                 ranges.push((call.start_byte(), call.end_byte()));
                 break;
             }

@@ -1,7 +1,7 @@
 //! Go path-traversal sanitizers and HasPrefix guards.
 
 use crate::algorithms::taint::cleansing::{
-    collect_if_statements, guard_controls_sink, GuardControl,
+    collect_if_statements, guard_controls_sink, GuardControl, SinkWalk,
 };
 use crate::algorithms::taint::go::sinks::go_call_path_text;
 use crate::algorithms::taint::sink_match::{
@@ -183,8 +183,9 @@ fn guard_safely_controls_sink(
             Some(n) => n,
             None => continue,
         };
-        // Go has no `try`, so no sink is newly reached.
-        if guard_controls_sink(cpg, parsed, &guard, &consequence, control, sink_line, false) {
+        // Go has no `try`.
+        let walk = SinkWalk { cpg, steps: false };
+        if guard_controls_sink(walk, parsed, &guard, &consequence, control, sink_line) {
             return true;
         }
     }

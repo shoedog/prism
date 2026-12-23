@@ -101,76 +101,72 @@ fn python_statements_that_complete_and_that_do_not() {
 
 #[test]
 fn a_call_that_ends_the_run_completes_nothing() {
-    let ends_of = |import: &str, parameter: &str, call: &str| {
+    let ends_of = |head: &str, parameter: &str, call: &str| {
         let source = format!(
-            "{import}\ndef f({parameter}):\n    try:\n        {call}\n    except E:\n        return\n    g()\n"
+            "{head}\ndef f({parameter}):\n    try:\n        {call}\n    except E:\n        return\n    g()\n"
         );
         ends(Language::Python, &source)
     };
     let none: &[&str] = &[];
     assert_eq!(ends_of("import sys", "a", "sys.exit(0)"), none);
     assert_eq!(ends_of("import os, sys", "a", "os._exit(1)"), none);
-    assert_eq!(ends_of("from sys import argv, exit", "a", "exit()"), none);
-    for (import, parameter, call) in [
+    assert_eq!(
+        ends_of("import sys; b = sys.argv", "a", "sys.exit(0)"),
+        none
+    );
+    for (head, parameter, call) in [
         ("", "a", "sys.exit(0)"),
         ("import sys", "sys", "sys.exit(0)"),
         ("import other as sys", "a", "sys.exit(0)"),
         ("from other import sys", "a", "sys.exit(0)"),
-        ("from other import exit", "a", "exit()"),
-        ("from sys import exit", "exit", "exit()"),
-        ("", "a", "exit()"),
+        ("from sys import exit", "a", "exit()"),
         ("import sys", "a", "sys.exit"),
         ("import sys", "a", "a.sys.exit(0)"),
+        ("import sys; sys.exit = a", "a", "sys.exit(0)"),
+        ("import sys; b = sys.exit", "a", "sys.exit(0)"),
+        ("import sys; patch('a.sys.exit')", "a", "sys.exit(0)"),
+        ("import sys; patch.object(sys, 'exit')", "a", "sys.exit(0)"),
     ] {
-        let got = ends_of(import, parameter, call);
-        assert_eq!(got, ["4 -> 7"], "{import} | {parameter} | {call}");
+        let got = ends_of(head, parameter, call);
+        assert_eq!(got, ["4 -> 7"], "{head} | {parameter} | {call}");
+    }
+    let js = |head: &str| {
+        let source = format!(
+            "{head}\nfunction f() {{\ntry {{\nprocess.exit(1);\n}} catch (e) {{\nreturn; }}\ng();\n}}\n"
+        );
+        ends(Language::JavaScript, &source)
+    };
+    assert_eq!(js("const a = process.argv;"), none);
+    for head in [
+        "process.exit = a;",
+        "process['exit'] = a;",
+        "spyOn(process, 'exit');",
+        "const process = a;",
+        "stub('process', a);",
+    ] {
+        assert_eq!(js(head), ["4 -> 7"], "{head}");
     }
 }
 
-/// `sys.exit` raises `SystemExit`; the other calls end the process where they stand.
+/// `sys.exit` raises like any other statement; the other calls end the process where they stand.
 #[test]
-fn only_a_system_exit_passes_a_finally_and_an_open_handler() {
-    let source = |call: &str, handler: &str| {
-        format!("import os, sys\ndef f():\n    try:\n        {call}\n    {handler}:\n        a()\n    finally:\n        b()\n")
-    };
-    let of_call = |call: &str, handler: &str| {
-        let all = steps(Language::Python, &source(call, handler)).into_iter();
+fn a_system_exit_goes_to_every_handler_and_a_process_end_to_none() {
+    let of_call = |call: &str| {
+        let source = format!("import os, sys\ndef f():\n    try:\n        {call}\n    except E:\n        a()\n    finally:\n        b()\n");
+        let all = steps(Language::Python, &source).into_iter();
         all.filter(|s| s.starts_with('4')).collect::<Vec<_>>()
     };
     let none: &[&str] = &[];
-    assert_eq!(of_call("sys.exit(0)", "except"), ["4 => 6", "4 ~> 8"]);
-    let base = "except BaseException as e";
-    assert_eq!(of_call("sys.exit(0)", base), ["4 => 6", "4 ~> 8"]);
-    assert_eq!(of_call("sys.exit(0)", "except Exception"), ["4 ~> 8"]);
-    let named = "except ValueError";
-    assert_eq!(of_call("sys.exit(g())", named), ["4 => 6", "4 ~> 8"]);
-    assert_eq!(of_call("os._exit(0)", "except"), none);
+    assert_eq!(of_call("sys.exit(0)"), ["4 => 6", "4 ~> 8"]);
+    assert_eq!(of_call("os._exit(0)"), none);
 }
 
+/// The veto of a row whose last statement never runs, and no more than that.
 #[test]
-fn a_finally_hands_on_only_a_raise_that_is_proved_to_be_under_way() {
-    // The body of the inner `try` and what follows it, on lines 4 to 6; its `finally` is line 8.
-    let pending = |inner: &str| {
-        let inner: String = inner
-            .lines()
-            .map(|l| format!("            {l}\n"))
-            .collect();
-        let inner = inner.replacen("            except", "        except", 1);
-        let pad = "            # pad\n".repeat(3 - inner.lines().count());
-        let source = format!(
-            "def f():\n    try:\n        try:\n{inner}{pad}        finally:\n            v = 1\n    except E:\n        return\n"
-        );
-        let parsed = ParsedFile::parse("a.py", &source, Language::Python).unwrap();
-        assert_eq!(parsed.parse_error_count, 0, "{source}");
-        parsed.try_steps().pending.contains_key(&8)
-    };
-    assert!(pending("a()"));
-    assert!(pending("raise a"));
-    assert!(pending("return a()"));
-    assert!(pending("a()\nexcept F:\n    b()"));
-    assert!(!pending("return"));
-    assert!(!pending("pass"));
-    assert!(!pending("a()\nexcept F:\n    return 1"));
+fn only_a_leave_of_the_same_block_silences_the_rest_of_its_row() {
+    js_body("return; a();", &[]);
+    js_body("if (b) return; a();", &["3 -> 9"]);
+    js_body("if (b) { return; } a();", &["3 -> 9"]);
 }
 
 #[test]

@@ -17,7 +17,6 @@ use crate::algorithms::taint::python::sanitizers::{
 use crate::algorithms::taint::python::sinks::{
     python_sql_call_is_parametrized, python_yaml_load_uses_safe_loader,
 };
-use crate::algorithms::taint::seeds::reference_line_cfg_reachable;
 use crate::algorithms::taint::sink_match::{
     call_passes_sink_semantics, sink_call_has_tainted_arg_in_path, sink_call_path_matches,
 };
@@ -35,6 +34,14 @@ use tree_sitter::Node;
 pub(super) enum GuardControl {
     RejectBranch,
     AllowBranch,
+}
+
+/// The walk that brought a value to a sink.
+#[derive(Clone, Copy)]
+pub(super) struct SinkWalk<'a> {
+    pub(super) cpg: &'a CodePropertyGraph,
+    /// It took the steps of a `try` that the graph lacks (#1131).
+    pub(super) steps: bool,
 }
 
 pub(super) fn flow_path_cleansed_for_sink(
@@ -59,7 +66,7 @@ pub(super) fn flow_path_cleansed_for_sink(
 
 pub(super) fn flow_path_cleansed_for_sink_call(
     parsed: &ParsedFile,
-    cpg: &CodePropertyGraph,
+    walk: SinkWalk<'_>,
     path: &FlowPath,
     sink_line: usize,
     sink_pat: &'static SinkPattern,
@@ -68,7 +75,7 @@ pub(super) fn flow_path_cleansed_for_sink_call(
     if parsed.language == Language::Go && sink_pat.category == SanitizerCategory::PathTraversal {
         return go_path_traversal_cleansed_for_sink(
             parsed,
-            cpg,
+            walk.cpg,
             Some(path),
             sink_line,
             Some(sink_pat),
@@ -92,7 +99,7 @@ pub(super) fn flow_path_cleansed_for_sink_call(
             return true;
         }
         if sink_pat.category == SanitizerCategory::Ssrf {
-            return python_ssrf_cleansed_for_sink(parsed, cpg, path, sink_line, sink_pat, call);
+            return python_ssrf_cleansed_for_sink(parsed, walk, path, sink_line, sink_pat, call);
         }
     }
     if is_js_ts_language(parsed.language) {
@@ -107,10 +114,10 @@ pub(super) fn flow_path_cleansed_for_sink_call(
             return true;
         }
         if sink_pat.category == SanitizerCategory::Ssrf {
-            return js_ts_ssrf_cleansed_for_sink(parsed, cpg, path, sink_line, sink_pat, call);
+            return js_ts_ssrf_cleansed_for_sink(parsed, walk, path, sink_line, sink_pat, call);
         }
         if sink_pat.category == SanitizerCategory::PathTraversal
-            && js_ts_path_traversal_cleansed_for_sink(parsed, cpg, path, sink_line, sink_pat, call)
+            && js_ts_path_traversal_cleansed_for_sink(parsed, walk, path, sink_line, sink_pat, call)
         {
             return true;
         }
@@ -144,7 +151,7 @@ pub(super) fn source_line_cleansed_for_sink(
 
 pub(super) fn structured_sink_line_cleansed_for_path(
     parsed: &ParsedFile,
-    cpg: &CodePropertyGraph,
+    walk: SinkWalk<'_>,
     path: &FlowPath,
     line: usize,
     sink_pat: &'static SinkPattern,
@@ -171,7 +178,7 @@ pub(super) fn structured_sink_line_cleansed_for_path(
                 continue;
             }
             matched = true;
-            if !flow_path_cleansed_for_sink_call(parsed, cpg, path, line, sink_pat, call) {
+            if !flow_path_cleansed_for_sink_call(parsed, walk, path, line, sink_pat, call) {
                 return false;
             }
         }
@@ -201,7 +208,7 @@ pub(super) fn structured_sink_line_cleansed_for_path(
                 continue;
             }
             matched = true;
-            if !flow_path_cleansed_for_sink_call(parsed, cpg, path, line, sink_pat, call) {
+            if !flow_path_cleansed_for_sink_call(parsed, walk, path, line, sink_pat, call) {
                 return false;
             }
         }
@@ -232,7 +239,7 @@ pub(super) fn structured_sink_line_cleansed_for_path(
             continue;
         }
         matched = true;
-        if !flow_path_cleansed_for_sink_call(parsed, cpg, path, line, sink_pat, call) {
+        if !flow_path_cleansed_for_sink_call(parsed, walk, path, line, sink_pat, call) {
             return false;
         }
     }
@@ -285,43 +292,18 @@ fn last_statement_node<'a>(parsed: &ParsedFile, node: &Node<'a>) -> Option<Node<
     last
 }
 
-/// Whether only the steps of a `try` (#1131) bring the value of `path` to the sink. Every other
-/// sink was in reach before, and its checks keep the answer they had.
-pub(super) fn sink_newly_reached(
-    cpg: &CodePropertyGraph,
-    parsed: &ParsedFile,
-    path: &FlowPath,
-    func: &Node<'_>,
-    sink_line: usize,
-) -> bool {
-    if !parsed.has_try_steps() {
-        return false;
-    }
-    let mut starts = vec![func.start_position().row + 1];
-    starts.extend(func.parent().map(|outer| outer.start_position().row + 1));
-    let froms: BTreeSet<_> = path.edges.iter().map(|edge| &edge.from).collect();
-    froms.into_iter().all(|from| {
-        let here = from.file == parsed.path && starts.contains(&from.function_start_line);
-        here && from.line != sink_line && {
-            let lines = cpg.graph_reachable_lines(parsed, func, from.line);
-            !cpg.line_in_reach(&parsed.path, sink_line, &lines)
-                && !reference_line_cfg_reachable(parsed, func, &parsed.path, sink_line, &lines)
-        }
-    })
-}
-
 /// Whether the check at `guard`, whose arm starting at `consequence` rejects or allows, decides
-/// if control reaches the sink. The stored graph answers, and for a sink that is `new`
-/// ([`sink_newly_reached`]) the steps that brought it into reach.
+/// if control reaches the sink. The stored graph answers for its own walk, and the steps of
+/// `try` for the walk that takes them.
 pub(super) fn guard_controls_sink(
-    cpg: &CodePropertyGraph,
+    walk: SinkWalk<'_>,
     parsed: &ParsedFile,
     guard: &Node<'_>,
     consequence: &Node<'_>,
     control: GuardControl,
     sink_line: usize,
-    new: bool,
 ) -> bool {
+    let SinkWalk { cpg, steps } = walk;
     let Some(entry) = first_statement_line(parsed, consequence) else {
         return false;
     };
@@ -331,7 +313,7 @@ pub(super) fn guard_controls_sink(
     };
     match control {
         GuardControl::RejectBranch if !block_ends_with_return(parsed, consequence) => false,
-        GuardControl::RejectBranch if new => {
+        GuardControl::RejectBranch if steps => {
             let guard_line = guard.start_position().row + 1;
             cpg.review_guard_protects(parsed, guard_line, entry, sink_line)
         }
@@ -340,7 +322,7 @@ pub(super) fn guard_controls_sink(
                 && !graph_reaches(entry)
         }
         GuardControl::AllowBranch if !node_contains_line(consequence, sink_line) => false,
-        GuardControl::AllowBranch if new => {
+        GuardControl::AllowBranch if steps => {
             parsed.row_of_one(sink_line)
                 && (entry == sink_line || cpg.review_reachable_from(parsed, entry).contains(&sink))
         }
@@ -370,7 +352,7 @@ pub(super) fn node_contains_line(node: &Node<'_>, line: usize) -> bool {
 fn push_cleansed_structured_sink_range(
     ranges: &mut Vec<(usize, usize)>,
     parsed: &ParsedFile,
-    cpg: &CodePropertyGraph,
+    walk: SinkWalk<'_>,
     call: &Node<'_>,
     actual: &str,
     sink_pat: &'static SinkPattern,
@@ -385,7 +367,7 @@ fn push_cleansed_structured_sink_range(
     if parsed.language == Language::Go && sink_pat.category == SanitizerCategory::PathTraversal {
         let call_line = call.start_position().row + 1;
         if sink_call_has_tainted_arg_in_path(parsed, call, sink_pat, path) {
-            if !flow_path_cleansed_for_sink_call(parsed, cpg, path, call_line, sink_pat, call) {
+            if !flow_path_cleansed_for_sink_call(parsed, walk, path, call_line, sink_pat, call) {
                 return false;
             }
         } else if path
@@ -397,7 +379,7 @@ fn push_cleansed_structured_sink_range(
             // suppress only identifiers inside this specific safely-guarded call.
             if !go_path_traversal_cleansed_for_sink(
                 parsed,
-                cpg,
+                walk.cpg,
                 None,
                 call_line,
                 Some(sink_pat),
@@ -421,15 +403,15 @@ fn push_cleansed_structured_sink_range(
 /// unrelated flat sinks that happen to share the same source line still run.
 pub(super) fn cleansed_structured_sink_call_ranges(
     parsed: &ParsedFile,
-    cpg: &CodePropertyGraph,
+    walk: SinkWalk<'_>,
     line: usize,
     path: &FlowPath,
 ) -> Vec<(usize, usize)> {
     if parsed.language == Language::Python {
-        return python_safe_structured_sink_call_ranges(parsed, cpg, line, path);
+        return python_safe_structured_sink_call_ranges(parsed, walk, line, path);
     }
     if is_js_ts_language(parsed.language) {
-        return js_ts_safe_structured_sink_call_ranges(parsed, cpg, line, path);
+        return js_ts_safe_structured_sink_call_ranges(parsed, walk, line, path);
     }
     if parsed.language != Language::Go {
         return Vec::new();
@@ -453,7 +435,7 @@ pub(super) fn cleansed_structured_sink_call_ranges(
             if push_cleansed_structured_sink_range(
                 &mut ranges,
                 parsed,
-                cpg,
+                walk,
                 call,
                 &actual,
                 pat,
@@ -470,7 +452,7 @@ pub(super) fn cleansed_structured_sink_call_ranges(
             if push_cleansed_structured_sink_range(
                 &mut ranges,
                 parsed,
-                cpg,
+                walk,
                 call,
                 &actual,
                 pat,
@@ -488,7 +470,7 @@ pub(super) fn cleansed_structured_sink_call_ranges(
                 if push_cleansed_structured_sink_range(
                     &mut ranges,
                     parsed,
-                    cpg,
+                    walk,
                     call,
                     &actual,
                     pat,

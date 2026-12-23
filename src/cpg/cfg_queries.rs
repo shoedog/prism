@@ -222,18 +222,22 @@ impl CodePropertyGraph {
         Vec<crate::data_flow::FlowPath>,
         BTreeMap<(VarLocation, VarLocation), EvidencePath>,
     ) {
-        self.taint_forward_cfg_labeled_with_ledger(taint_sources, policy, None, None)
+        self.taint_forward_cfg_labeled_with_ledger(taint_sources, policy, None, None, None)
     }
 
     /// `files` lets a parameter start at its function's body ([`Self::entry_def_scope`]);
-    /// without them a source on a signature line reaches nothing in its own function. They also
-    /// give the steps of a `try` that the graph lacks ([`Self::review_reachable_lines`]).
+    /// without them a source on a signature line reaches nothing in its own function.
+    ///
+    /// `added` takes the paths of a second walk with the steps of a `try` that the graph lacks
+    /// ([`Self::review_reachable_lines`]): for each source that reaches more with them, the whole
+    /// path. The paths that are returned do not depend on it; `evidence` covers both.
     pub(super) fn taint_forward_cfg_labeled_with_ledger(
         &self,
         taint_sources: &[(String, usize)],
         policy: Option<&TaintCrossingPolicy<'_>>,
         ledger: Option<CrossingLedger<'_>>,
         files: Option<&BTreeMap<String, ParsedFile>>,
+        mut added: Option<&mut Vec<crate::data_flow::FlowPath>>,
     ) -> (
         Vec<crate::data_flow::FlowPath>,
         BTreeMap<(VarLocation, VarLocation), EvidencePath>,
@@ -248,12 +252,7 @@ impl CodePropertyGraph {
         for (file, line) in taint_sources {
             let key = (file.clone(), *line);
             if !cfg_reachable.contains_key(&key) {
-                let parsed = files.and_then(|files| files.get(file));
-                let lines = match parsed {
-                    Some(parsed) => self.review_reachable_lines(parsed, *line),
-                    None => self.cfg_reachable_lines(file, *line),
-                };
-                cfg_reachable.insert(key.clone(), lines);
+                cfg_reachable.insert(key.clone(), self.cfg_reachable_lines(file, *line));
             }
         }
 
@@ -261,6 +260,9 @@ impl CodePropertyGraph {
         let mut evidence = BTreeMap::new();
 
         for (file, line) in taint_sources {
+            let parsed = files.and_then(|files| files.get(file));
+            let with_steps = parsed.filter(|p| added.is_some() && p.has_try_steps());
+            let more_lines = with_steps.map(|p| self.review_reachable_lines(p, *line));
             let source_nodes = self.nodes_at(file, *line);
             let cfg_set = cfg_reachable
                 .get(&(file.clone(), *line))
@@ -275,9 +277,10 @@ impl CodePropertyGraph {
                     Some(loc) => loc,
                     None => continue,
                 };
-                let entry_scope = files
-                    .and_then(|files| files.get(file))
-                    .and_then(|parsed| self.entry_def_scope(parsed, &src_loc));
+                let entry_scope =
+                    parsed.and_then(|parsed| self.entry_def_scope(parsed, &src_loc, false));
+                let entry_more =
+                    with_steps.and_then(|parsed| self.entry_def_scope(parsed, &src_loc, true));
                 let cfg_set = entry_scope.as_ref().unwrap_or(&cfg_set);
                 let (reachable, _, evidence_by_node) =
                     self.dfg_forward_reachable_with_ledger(&src_loc, policy, ledger);
@@ -285,11 +288,9 @@ impl CodePropertyGraph {
                 // Filter: keep only DFG-reachable targets that are also CFG-reachable.
                 // Interprocedural targets (different file or function) bypass the CFG
                 // filter since CFG edges are intraprocedural.
-                let filtered: BTreeSet<VarLocation> = reachable
-                    .into_iter()
-                    .filter(|target| {
-                        // Same line as source is always included
-                        (target.file == *file && target.line == *line)
+                let admitted = |target: &VarLocation, cfg_set: &BTreeSet<(String, usize)>| {
+                    // Same line as source is always included
+                    (target.file == *file && target.line == *line)
                             // Cross-function targets bypass CFG filter — a different overload
                             // (same name, different start line) is also cross-function (S2 de-conflation)
                             || target.file != *file
@@ -305,10 +306,18 @@ impl CodePropertyGraph {
                                 cfg_set,
                                 ContinuationScan::Production,
                             )
-                    })
-                    .collect();
-
-                if !filtered.is_empty() {
+                };
+                let more = entry_more
+                    .as_ref()
+                    .or(more_lines.as_ref())
+                    .filter(|more| *more != cfg_set);
+                let with_more: BTreeSet<VarLocation> = more.map_or_else(BTreeSet::new, |more| {
+                    let targets = reachable.iter().filter(|target| admitted(target, more));
+                    targets.cloned().collect()
+                });
+                let mut filtered = reachable;
+                filtered.retain(|target| admitted(target, cfg_set));
+                let mut record = |filtered: BTreeSet<VarLocation>, paths: &mut Vec<_>| {
                     for target in &filtered {
                         let path = self
                             .var_node_for_location(target)
@@ -327,6 +336,14 @@ impl CodePropertyGraph {
                         cleansed_for: std::collections::BTreeSet::new(),
                     };
                     paths.push(path);
+                };
+                if let Some(added) = added.as_deref_mut() {
+                    if !with_more.is_subset(&filtered) {
+                        record(with_more, added);
+                    }
+                }
+                if !filtered.is_empty() {
+                    record(filtered, &mut paths);
                 }
             }
         }

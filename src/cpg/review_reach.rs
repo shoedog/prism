@@ -2,9 +2,10 @@
 //!
 //! The stored CFG has no edge from the normal end of a `try` body to what follows the statement,
 //! none from a later statement of the body to a handler, and none from a leave to the `finally`
-//! it passes. The review's reach takes these steps from the syntax
-//! ([`crate::cfg::exits::TrySteps`]); the graph, its labels and every other reader stay as they
-//! are. In a file without `try` it is [`CodePropertyGraph::cfg_reachable_lines`].
+//! it passes. The review walks that graph first, and then a second time with these steps, taken
+//! from the syntax ([`crate::cfg::exits::TrySteps`]), for the sinks the first walk never visits.
+//! The graph, its labels and every other reader stay as they are. In a file without `try` the
+//! reach here is [`CodePropertyGraph::cfg_reachable_lines`].
 
 use crate::ast::ParsedFile;
 use crate::cfg::exits::{Entry, TrySteps};
@@ -40,8 +41,6 @@ struct Walk<'a> {
     passed: BTreeSet<usize>,
     /// Handlers entered from a `finally` that is only passed through.
     escaped: Vec<&'a Entry>,
-    /// The line the walk starts from.
-    start: usize,
 }
 
 impl CodePropertyGraph {
@@ -60,32 +59,6 @@ impl CodePropertyGraph {
             return self.cfg_reachable_lines(&parsed.path, line);
         }
         self.walk(parsed, line, false, None)
-    }
-
-    /// The lines the stored graph alone reaches from `line` in `func`: what the review reached
-    /// before #1131. The first line of `func` stands for its parameters too.
-    pub fn graph_reachable_lines(
-        &self,
-        parsed: &ParsedFile,
-        func: &tree_sitter::Node<'_>,
-        line: usize,
-    ) -> Lines {
-        let mut lines = self.cfg_reachable_lines(&parsed.path, line);
-        if line == func.start_position().row + 1 {
-            let entry = parsed.callable_entry(func);
-            if let Some(first) = entry.first {
-                lines.extend(self.cfg_reachable_lines(&parsed.path, first));
-            }
-            let rows = entry.rows.into_iter().chain(entry.first);
-            lines.extend(rows.map(|row| (parsed.path.clone(), row)));
-        }
-        lines
-    }
-
-    /// Whether `line`, or the statement it continues, is one of `lines`.
-    pub fn line_in_reach(&self, file: &str, line: usize, lines: &Lines) -> bool {
-        let scan = super::cfg_queries::ContinuationScan::Production;
-        self.cfg_reachable_including_continuation(file, line, lines, scan)
     }
 
     /// Whether control comes to `sink`, a line that only the steps of a `try` bring into reach,
@@ -141,7 +114,6 @@ impl CodePropertyGraph {
             out: Lines::new(),
             passed: BTreeSet::new(),
             escaped: Vec::new(),
-            start: line,
         };
         if let Some(start) = self.statement_at(&parsed.path, line) {
             let bounds = Bounds {
@@ -204,11 +176,6 @@ impl<'a> Walk<'a> {
             open.extend(self.cpg.cfg_successors(node).into_iter().map(|n| (n, true)));
             if here {
                 self.enter(steps_at(&self.steps.complete, line), &mut open, bounds);
-                for (rows, handler) in self.steps.pending.get(&line).into_iter().flatten() {
-                    if rows.contains(&self.start) {
-                        self.enter(std::slice::from_ref(handler), &mut open, bounds);
-                    }
-                }
             }
         }
     }

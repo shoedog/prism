@@ -18,8 +18,6 @@ use tree_sitter::Node;
 mod raises;
 mod rows;
 
-use raises::{next_try, End};
-
 /// A place control enters: the first statement, and the rows in front of it that run but hold no
 /// statement of their own (the header of a `with`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -46,10 +44,6 @@ pub(crate) struct TrySteps {
     /// The `finally` blocks passed when it raises or leaves, as indexes into `passages`.
     pub(crate) leave: BTreeMap<usize, Vec<usize>>,
     pub(crate) passages: Vec<Passage>,
-    /// Taken at the end of a `finally` when a raise is under way there, to the handler of the
-    /// next `try` outwards. A value is sure to go along when it was set in the `finally` itself,
-    /// the rows that come with the step; from every other place the steps above lead there.
-    pub(crate) pending: BTreeMap<usize, Vec<(RangeInclusive<usize>, Entry)>>,
     /// By the line of a check and the first line of its rejecting arm: the lines that control
     /// reaches past the check alone. Filled by the review, once for each check it asks about.
     pub(crate) checked: Arc<Mutex<BTreeMap<(usize, usize), CheckedLines>>>,
@@ -227,31 +221,10 @@ impl<'t> Exits<'t> {
 
         let mut in_body = BTreeSet::from([line(node)]);
         self.raising(body, &mut in_body);
-        // The `finally` of a `try` in the body hands on a raise that is under way at its end.
-        let mut pending = Vec::new();
-        let inner = self.nodes_under(body).into_iter().filter(|n| is_try(*n));
-        for inner in inner.filter(|inner| next_try(*inner) == Some(node)) {
-            let finalizer = Try::of(inner).finalizer;
-            let finalizer = finalizer.filter(|_| self.raise_reaches_finally(inner));
-            for finalizer in finalizer {
-                let rows = line(finalizer)..=finalizer.end_position().row + 1;
-                let ends = self.block_completions(finalizer, &[]).into_iter();
-                pending.extend(ends.map(|end| (end, rows.clone())));
-            }
-        }
-        let mut run_ends = BTreeSet::new();
-        self.statements(body, &mut run_ends, &|s| {
-            self.ends_run(s) == Some(End::Raise)
-        });
         for handler in &parts.handlers {
             let entry = self.entry(*handler, end);
-            let run_ends = run_ends.iter().filter(|_| self.takes_system_exit(*handler));
-            for from in in_body.iter().chain(run_ends) {
+            for from in &in_body {
                 steps.raise.entry(*from).or_default().push(entry.clone());
-            }
-            for (from, rows) in &pending {
-                let step = (rows.clone(), entry.clone());
-                steps.pending.entry(*from).or_default().push(step);
             }
         }
         if let Some(finalizer) = parts.finalizer {
@@ -404,7 +377,7 @@ impl<'t> Exits<'t> {
         match node.kind() {
             kind if self.parsed.language.is_terminator(kind) => Vec::new(),
             "co_return_statement" => Vec::new(),
-            "expression_statement" if self.ends_run(node).is_some() => Vec::new(),
+            "expression_statement" if self.ends_run(node) => Vec::new(),
             "yield_statement" if self.parsed.language == Language::Java => Vec::new(),
             "assert_statement" if self.is_assert_false(node) => Vec::new(),
             "if_statement" => {
@@ -598,10 +571,7 @@ impl<'t> Exits<'t> {
     /// The lines under `node` of the statements that leave it. A jump that stays inside is one
     /// too: telling them apart would only narrow the rows of a `finally`.
     fn leaving(&self, node: Node<'t>, out: &mut BTreeSet<usize>) {
-        self.statements(node, out, &|s| {
-            let jump = self.parsed.language.is_terminator(s.kind());
-            jump || self.ends_run(s) == Some(End::Raise)
-        });
+        self.statements(node, out, &|s| self.parsed.language.is_terminator(s.kind()));
     }
 
     fn statements(

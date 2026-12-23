@@ -1,6 +1,6 @@
 //! JS/TS allowlist and guard checks that control a sink.
 
-use crate::algorithms::taint::cleansing::{guard_controls_sink, GuardControl};
+use crate::algorithms::taint::cleansing::{guard_controls_sink, GuardControl, SinkWalk};
 use crate::algorithms::taint::js_ts::bindings::{
     js_ts_assignment_visible_before_context, js_ts_enclosing_function_id,
 };
@@ -11,7 +11,6 @@ use prism::ast::tree_helpers::{
     call_arg_node, call_path_matches, call_path_text, collect_calls, unwrap_parenthesized,
 };
 use prism::ast::ParsedFile;
-use prism::cpg::CodePropertyGraph;
 use prism::data_flow::FlowPath;
 use prism::frameworks::js_ts::call_classify::{
     collect_js_ts_assignment_like_nodes, js_ts_assignment_target_and_value,
@@ -375,15 +374,14 @@ fn js_ts_identifier_literal_string_before(
 
 pub(super) fn js_ts_guard_safely_controls_sink(
     parsed: &ParsedFile,
-    cpg: &CodePropertyGraph,
+    walk: SinkWalk<'_>,
     guard: &Node<'_>,
     control: GuardControl,
     sink_line: usize,
-    new: bool,
 ) -> bool {
     guard
         .child_by_field_name("consequence")
         .is_some_and(|consequence| {
-            guard_controls_sink(cpg, parsed, guard, &consequence, control, sink_line, new)
+            guard_controls_sink(walk, parsed, guard, &consequence, control, sink_line)
         })
 }

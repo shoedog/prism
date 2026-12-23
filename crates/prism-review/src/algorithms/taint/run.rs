@@ -1,9 +1,11 @@
 //! The taint slice entry point.
 
+use crate::algorithms::taint::added::AddedPaths;
 use crate::algorithms::taint::attribution::{EmissionAttribution, LicenseRoute, Recorder};
 use crate::algorithms::taint::cleansing::{
     apply_cleansers, cleansed_structured_sink_call_ranges, flow_path_cleansed_for_sink,
     node_in_ranges, source_line_cleansed_for_sink, structured_sink_line_cleansed_for_path,
+    SinkWalk,
 };
 use crate::algorithms::taint::diff_dependence::{self, DiffTouch, Sources};
 use crate::algorithms::taint::flat::{
@@ -177,10 +179,12 @@ pub(super) fn slice_attributed_impl(
     // Forward propagation from each source (CFG-constrained when available).
     // An optional crossing ceiling applies the context-entry policy (#602 S3b-R).
     let policy = scope.crossing();
+    // Beside it a second walk with the steps of a `try` that the graph lacks (#1131).
+    let mut added = AddedPaths::default();
     let (mut paths, flow_evidence) = if taint_config.return_flow {
         ctx.taint_forward_cfg_with_return_flow_labeled(&taint_sources, policy)
     } else {
-        ctx.taint_forward_cfg_labeled(&taint_sources, policy)
+        ctx.taint_forward_cfg_labeled_adding(&taint_sources, policy, &mut added.paths)
     };
     if let Some(trace) = trace {
         let sources = super::trace::CaptureSources {
@@ -191,28 +195,29 @@ pub(super) fn slice_attributed_impl(
         *trace =
             super::trace::capture(ctx, diff, taint_config, sources, &mut paths, &flow_evidence);
     } else {
-        synthesize_target_seed_paths(&framework_seeds, ctx, &mut paths, scope);
+        synthesize_target_seed_paths(&framework_seeds, ctx, &mut paths, scope, false);
     }
+    synthesize_target_seed_paths(&framework_seeds, ctx, &mut added.paths, scope, true);
+    added.settle(&paths, &taint_sources, ctx.files);
 
     let mut evidence_by_lines: BTreeMap<(String, usize, String, usize), EvidencePath> =
         BTreeMap::new();
-    for path in &paths {
-        for edge in &path.edges {
-            let evidence = flow_evidence
-                .get(&(edge.from.clone(), edge.to.clone()))
-                .cloned()
-                .unwrap_or_else(|| EvidencePath::unlabeled_for("taint"));
-            keep_best_evidence(
-                &mut evidence_by_lines,
-                (
-                    edge.from.file.clone(),
-                    edge.from.line,
-                    edge.to.file.clone(),
-                    edge.to.line,
-                ),
-                evidence,
-            );
-        }
+    let edges = paths.iter().flat_map(|path| &path.edges);
+    for edge in edges.chain(added.edges()) {
+        let evidence = flow_evidence
+            .get(&(edge.from.clone(), edge.to.clone()))
+            .cloned()
+            .unwrap_or_else(|| EvidencePath::unlabeled_for("taint"));
+        keep_best_evidence(
+            &mut evidence_by_lines,
+            (
+                edge.from.file.clone(),
+                edge.from.line,
+                edge.to.file.clone(),
+                edge.to.line,
+            ),
+            evidence,
+        );
     }
 
     // Sanitizer propagation hook (spec §3.6): for each path, walk the function
@@ -220,7 +225,7 @@ pub(super) fn slice_attributed_impl(
     // call_path occurs there (with paired_check satisfied if required). This
     // happens after path construction but before sink evaluation so the
     // suppression check below can consult the cleansed-for set.
-    for path in &mut paths {
+    for path in paths.iter_mut().chain(&mut added.paths) {
         apply_cleansers(path, ctx.files);
     }
 
@@ -251,8 +256,16 @@ pub(super) fn slice_attributed_impl(
     let names = NameSinks::new(&taint_config.extra_sinks, &wrapper_sinks);
     let extra_sinks: Vec<&str> = names.admission_patterns().collect();
 
-    for path in &paths {
+    let of_graph = paths.iter().map(|path| (path, false));
+    for (path, steps) in of_graph.chain(added.paths.iter().map(|path| (path, true))) {
+        let walk = SinkWalk {
+            cpg: &ctx.cpg,
+            steps,
+        };
         for edge in &path.edges {
+            if steps && !added.bring(&(edge.to.file.clone(), edge.to.line)) {
+                continue;
+            }
             all_tainted
                 .entry(edge.from.file.clone())
                 .or_default()
@@ -286,15 +299,11 @@ pub(super) fn slice_attributed_impl(
                 #[cfg(test)]
                 let selected = old_visits::take_selected();
                 let cleansed_structured_ranges =
-                    cleansed_structured_sink_call_ranges(parsed, &ctx.cpg, edge.to.line, path);
+                    cleansed_structured_sink_call_ranges(parsed, walk, edge.to.line, path);
                 let structured_suppressed_by_cleanser = match outcome {
-                    SinkMatchOutcome::Match(p) => structured_sink_line_cleansed_for_path(
-                        parsed,
-                        &ctx.cpg,
-                        path,
-                        edge.to.line,
-                        p,
-                    ),
+                    SinkMatchOutcome::Match(p) => {
+                        structured_sink_line_cleansed_for_path(parsed, walk, path, edge.to.line, p)
+                    }
                     _ => false,
                 };
 
@@ -585,19 +594,22 @@ pub(super) fn slice_attributed_impl(
         )
         .with_callers(&ctx.cpg)
     });
-    let mut source_spans: Sources = BTreeMap::new();
-    if diff_touch.is_some() {
+    let spans_of = |paths: &[FlowPath]| {
+        let mut spans: Sources = BTreeMap::new();
         for from in paths
             .iter()
+            .filter(|_| diff_touch.is_some())
             .filter_map(|p| p.edges.first())
             .map(|e| &e.from)
         {
-            source_spans
+            spans
                 .entry((from.file.clone(), from.line))
                 .or_default()
                 .insert((from.start_byte, from.end_byte));
         }
-    }
+        spans
+    };
+    let (graph_spans, added_spans) = (spans_of(&paths), spans_of(&added.paths));
 
     // Emit findings for each taint sink reached
     for (file, line) in &sink_lines {
@@ -726,6 +738,11 @@ pub(super) fn slice_attributed_impl(
 
         // #622: a flow the diff has no part in is reported in its own category.
         let sink_site = (file.clone(), *line);
+        let (flows, source_spans) = if added.bring(&sink_site) {
+            (&added.paths, &added_spans)
+        } else {
+            (&paths, &graph_spans)
+        };
         let mut known_sources: Sources = BTreeMap::new();
         if diff_touch.is_some() {
             for path in sink_to_path_sources.get(&sink_site).into_iter().flatten() {
@@ -744,7 +761,7 @@ pub(super) fn slice_attributed_impl(
                 && touch.is_preexisting(&sink_site, &known_sources)
         });
         if let Some(touch) = preexisting {
-            let reached = paths
+            let reached = flows
                 .iter()
                 .flat_map(|path| &path.edges)
                 .filter(|edge| {

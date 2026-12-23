@@ -2,7 +2,7 @@
 
 use super::{is_block, line};
 use crate::ast::ParsedFile;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use tree_sitter::Node;
 
 impl ParsedFile {
@@ -38,24 +38,20 @@ impl ParsedFile {
     }
 }
 
-/// The rows on which a statement starts after a jump, a `return` or a raise. The last statement
-/// of such a row says nothing about the others.
+/// The rows on which a statement starts after a jump, a `return` or a raise of the same block:
+/// the last statement of such a row never runs.
 pub(super) fn rows_after_a_leave(parsed: &ParsedFile) -> BTreeSet<usize> {
-    let mut leaves: BTreeMap<usize, usize> = BTreeMap::new();
-    let mut starts: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut rows = BTreeSet::new();
     let mut open: Vec<Node<'_>> = vec![parsed.tree.root_node()];
     while let Some(node) = open.pop() {
-        if parsed.language.is_statement_node(node.kind()) {
-            let start = starts.entry(line(node)).or_default();
-            *start = (*start).max(node.start_byte());
-            if parsed.language.is_terminator(node.kind()) {
-                let end = leaves.entry(line(node)).or_insert(usize::MAX);
-                *end = (*end).min(node.end_byte());
-            }
+        if parsed.language.is_terminator(node.kind()) {
+            let mut next =
+                std::iter::successors(node.next_named_sibling(), |next| next.next_named_sibling());
+            let next = next.find(|next| parsed.language.is_statement_node(next.kind()));
+            rows.extend(next.map(line).filter(|row| *row == line(node)));
         }
         let mut cursor = node.walk();
         open.extend(node.named_children(&mut cursor));
     }
-    leaves.retain(|row, end| starts.get(row).is_some_and(|start| *end <= *start));
-    leaves.into_keys().collect()
+    rows
 }
