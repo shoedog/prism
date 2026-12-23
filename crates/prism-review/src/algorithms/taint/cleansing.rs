@@ -1,9 +1,7 @@
 //! Language-neutral sanitizer, guard and CFG-reachability plumbing for structured sinks.
 
 use crate::algorithms::taint::go::sanitizers::go_path_traversal_cleansed_for_sink;
-use crate::algorithms::taint::go::sinks::{
-    collect_go_calls, go_call_path_text, GO_CWE22_SINKS, GO_CWE78_SINKS,
-};
+use crate::algorithms::taint::go::sinks::{go_call_path_text, GO_CWE22_SINKS, GO_CWE78_SINKS};
 use crate::algorithms::taint::js_ts::exec_sql::{
     js_ts_exec_file_is_literal_binary, js_ts_sql_call_is_parametrized,
     js_ts_yaml_load_uses_safe_schema,
@@ -22,7 +20,7 @@ use crate::algorithms::taint::python::sinks::{
 use crate::algorithms::taint::sink_match::{
     call_passes_sink_semantics, sink_call_has_tainted_arg_in_path, sink_call_path_matches,
 };
-use prism::ast::tree_helpers::{call_path_text, collect_calls, is_js_ts_language};
+use prism::ast::tree_helpers::{call_path_text, collect_calls_on_line, is_js_ts_language};
 use prism::ast::ParsedFile;
 use prism::cpg::CodePropertyGraph;
 use prism::data_flow::FlowPath;
@@ -152,7 +150,7 @@ pub(super) fn structured_sink_line_cleansed_for_path(
 ) -> bool {
     if parsed.language == Language::Python {
         let mut calls = Vec::new();
-        collect_calls(parsed, parsed.tree.root_node(), &mut calls);
+        collect_calls_on_line(parsed, line, &mut calls);
 
         let mut matched = false;
         for call in &calls {
@@ -182,7 +180,7 @@ pub(super) fn structured_sink_line_cleansed_for_path(
 
     if is_js_ts_language(parsed.language) {
         let mut calls = Vec::new();
-        collect_calls(parsed, parsed.tree.root_node(), &mut calls);
+        collect_calls_on_line(parsed, line, &mut calls);
 
         let mut matched = false;
         for call in &calls {
@@ -215,7 +213,7 @@ pub(super) fn structured_sink_line_cleansed_for_path(
     }
 
     let mut calls = Vec::new();
-    collect_go_calls(parsed.tree.root_node(), &mut calls);
+    collect_calls_on_line(parsed, line, &mut calls);
 
     let mut matched = false;
     for call in &calls {
@@ -386,7 +384,7 @@ pub(super) fn cleansed_structured_sink_call_ranges(
     }
 
     let mut calls = Vec::new();
-    collect_go_calls(parsed.tree.root_node(), &mut calls);
+    collect_calls_on_line(parsed, line, &mut calls);
 
     let mut ranges = Vec::new();
     for call in &calls {
