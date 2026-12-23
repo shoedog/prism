@@ -257,7 +257,14 @@ impl<'a> LexicalFacts<'a> {
         }
     }
 
-    fn nested_at(&self, byte: usize) -> bool {
+    /// The identifier-like nodes spelled `name` that start on `line` (nested callables included).
+    pub(super) fn occurrences_at(&self, name: &str, line: usize) -> &[Node<'a>] {
+        self.occurrences
+            .get(&(name.to_owned(), line))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    pub(super) fn nested_at(&self, byte: usize) -> bool {
         self.nested
             .iter()
             .any(|(start, end)| *start <= byte && byte < *end)
@@ -696,6 +703,20 @@ impl<'a> LexicalFacts<'a> {
         line: usize,
         stats: &mut RdFileStats,
     ) -> bool {
+        self.keep_def_at(path, start, end, line, stats, None)
+    }
+
+    /// `keep_def` with the Go header-initializer rule (A2, `go_header_init`), asked only when D
+    /// kept the pair, so a dropped pair is counted once in `dfg_pruned_dominated`.
+    pub(super) fn keep_def_at(
+        &self,
+        path: &AccessPath,
+        start: usize,
+        end: usize,
+        line: usize,
+        stats: &mut RdFileStats,
+        header: Option<&super::go_header_init::HeaderInit<'_, 'a>>,
+    ) -> bool {
         if !self.enabled || self.nested_at(start) {
             return !self.comprehension_scoped(path, start, end, line, stats);
         }
@@ -766,6 +787,14 @@ impl<'a> LexicalFacts<'a> {
                 );
             }
             stats.dfg_pruned_dominated += 1;
+        }
+        // Go A2: asked only when D kept the pair, counted with D.
+        if !drop
+            && self.parsed.language == Language::Go
+            && header.is_some_and(|h| h.drops(self, path, start, end, line))
+        {
+            stats.dfg_pruned_dominated += 1;
+            return false;
         }
         !drop
     }

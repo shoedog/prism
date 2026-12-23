@@ -371,7 +371,8 @@ fn a_rejected_runtime_directory_fails_closed_in_time_without_reading_its_pid_fil
         assert!(stderr.contains("mode 0755"), "{planted}: {stderr}");
         assert!(stderr.contains("--standalone"), "{planted}: {stderr}");
         assert!(stderr.contains("not read"), "{planted}: {stderr}");
-        assert!(!stderr.contains("4242"), "{planted}: {stderr}");
+        // Not the pid: the line also prints a random hexadecimal key, which can hold "4242".
+        assert!(!stderr.contains("1700000000"), "{planted}: {stderr}");
     }
 }
 

@@ -123,5 +123,9 @@ pub(crate) fn note_once(once: &Once, note: &str, write: impl FnOnce(&str)) {
 /// The process-wide guard of the star-`__all__` note.
 pub(crate) fn emit_star_all_note(note: &str) {
     static ONCE: Once = Once::new();
-    note_once(&ONCE, note, |line| eprintln!("{line}"));
+    // Best effort: the review's request-read load computes this listing too, and a stderr
+    // nobody reads must not abort it.
+    note_once(&ONCE, note, |line| {
+        let _ = std::io::Write::write_fmt(&mut std::io::stderr(), format_args!("{line}\n"));
+    });
 }
