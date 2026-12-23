@@ -22,19 +22,33 @@ pub fn unwrap_parenthesized(mut node: Node<'_>) -> Node<'_> {
     }
 }
 
-/// The argument at `arg_idx`; a comment between the arguments is none.
-pub fn call_arg_node<'a>(call: &Node<'a>, arg_idx: usize) -> Option<Node<'a>> {
-    let arguments = call.child_by_field_name("arguments").or_else(|| {
+fn call_arguments<'a>(call: &Node<'a>) -> Option<Node<'a>> {
+    call.child_by_field_name("arguments").or_else(|| {
         let mut cursor = call.walk();
         let found = call
             .named_children(&mut cursor)
             .find(|child| child.kind() == "arguments");
         found
-    })?;
+    })
+}
+
+/// The named child at `arg_idx` of the argument list. A comment counts as one (the sink checks'
+/// reading, pinned by `s1-js-long-continuation`); see [`call_value_arg_node`].
+pub fn call_arg_node<'a>(call: &Node<'a>, arg_idx: usize) -> Option<Node<'a>> {
+    let arguments = call_arguments(call)?;
     let mut cursor = arguments.walk();
-    let arguments = arguments.named_children(&mut cursor);
-    let arg = arguments.filter(|arg| !arg.is_extra()).nth(arg_idx);
+    let arg = arguments.named_children(&mut cursor).nth(arg_idx);
     arg
+}
+
+/// The argument at `arg_idx`; a comment is none. The sanitizer and guard checks read this.
+pub fn call_value_arg_node<'a>(call: &Node<'a>, arg_idx: usize) -> Option<Node<'a>> {
+    let arguments = call_arguments(call)?;
+    let mut cursor = arguments.walk();
+    let mut values = arguments
+        .named_children(&mut cursor)
+        .filter(|arg| !arg.is_extra());
+    values.nth(arg_idx)
 }
 
 /// Compute the textual call path for a call expression. For `r.URL.Query()`,

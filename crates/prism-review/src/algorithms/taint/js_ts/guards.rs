@@ -11,7 +11,7 @@ use crate::algorithms::taint::js_ts::sanitizers::call_or_constructor_path_text;
 use crate::algorithms::taint::sink_match::assignment_lhs_identifiers;
 use crate::algorithms::taint::UrlSanitizerBinding;
 use prism::ast::tree_helpers::{
-    call_arg_node, call_path_matches, call_path_text, collect_calls, unwrap_parenthesized,
+    call_path_matches, call_path_text, call_value_arg_node, collect_calls, unwrap_parenthesized,
 };
 use prism::ast::ParsedFile;
 use prism::cpg::CodePropertyGraph;
@@ -126,7 +126,7 @@ fn js_ts_node_is_literal_string_collection(parsed: &ParsedFile, node: &Node<'_>)
     if !call_path_matches(parsed, &actual, "Set") {
         return false;
     }
-    match call_arg_node(&node, 0) {
+    match call_value_arg_node(&node, 0) {
         Some(arg) => js_ts_node_is_literal_string_collection(parsed, &arg),
         None => true,
     }
@@ -159,7 +159,7 @@ fn js_ts_collection_has_untrusted_update(
             continue;
         };
         if actual == "Object.assign" {
-            let Some(target) = call_arg_node(&call, 0).map(unwrap_parenthesized) else {
+            let Some(target) = call_value_arg_node(&call, 0).map(unwrap_parenthesized) else {
                 continue;
             };
             if target.kind() != "identifier" || !receiver_names.contains(parsed.node_text(&target))
@@ -167,7 +167,7 @@ fn js_ts_collection_has_untrusted_update(
                 continue;
             }
             let mut source_idx = 1;
-            while let Some(source_arg) = call_arg_node(&call, source_idx) {
+            while let Some(source_arg) = call_value_arg_node(&call, source_idx) {
                 if !js_ts_node_is_literal_string_collection(parsed, &source_arg) {
                     return true;
                 }

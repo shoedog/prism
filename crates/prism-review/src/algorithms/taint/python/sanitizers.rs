@@ -19,7 +19,7 @@ use crate::algorithms::taint::sink_match::{
 };
 use crate::algorithms::taint::{SafeFormatHtmlBinding, UrlSanitizerBinding};
 use prism::ast::tree_helpers::{
-    call_arg_node, call_path_matches, call_path_text, collect_calls, unwrap_parenthesized,
+    call_path_matches, call_path_text, call_value_arg_node, collect_calls, unwrap_parenthesized,
 };
 use prism::ast::ParsedFile;
 use prism::cpg::CodePropertyGraph;
@@ -179,7 +179,7 @@ fn collect_url_sanitizer_bindings(
             Some(name) => name.clone(),
             None => continue,
         };
-        let url_arg = match call_arg_node(&rhs, 0) {
+        let url_arg = match call_value_arg_node(&rhs, 0) {
             Some(n) => n,
             None => continue,
         };

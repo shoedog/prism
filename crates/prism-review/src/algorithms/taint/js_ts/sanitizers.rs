@@ -10,7 +10,7 @@ use crate::algorithms::taint::sink_match::{
 };
 use crate::algorithms::taint::{JsTsPathSanitizerBinding, UrlSanitizerBinding};
 use prism::ast::tree_helpers::{
-    call_arg_node, call_path_matches, call_path_text, unwrap_parenthesized,
+    call_path_matches, call_path_text, call_value_arg_node, unwrap_parenthesized,
 };
 use prism::ast::ParsedFile;
 use prism::cpg::CodePropertyGraph;
@@ -127,7 +127,7 @@ fn collect_js_ts_url_sanitizer_bindings(
             Some(name) => name.clone(),
             None => continue,
         };
-        let url_arg = match call_arg_node(&rhs, 0) {
+        let url_arg = match call_value_arg_node(&rhs, 0) {
             Some(n) => unwrap_parenthesized(n),
             None => continue,
         };
@@ -254,7 +254,7 @@ fn classify_js_ts_url_guard(
     let (receiver, method) = actual.rsplit_once('.')?;
     if !matches!(method, "includes" | "has")
         || !js_ts_allowlist_receiver_is_trusted(parsed, receiver, path, condition)
-        || !call_arg_node(&call, 0)
+        || !call_value_arg_node(&call, 0)
             .is_some_and(|arg| js_ts_node_is_hostname_for_url_binding(parsed, &arg, binding))
     {
         return None;
@@ -277,7 +277,7 @@ fn classify_js_ts_path_guard(
     let (receiver, method) = actual.rsplit_once('.')?;
     if method != "startsWith"
         || receiver != binding.result_var
-        || !call_arg_node(&call, 0)
+        || !call_value_arg_node(&call, 0)
             .is_some_and(|arg| js_ts_path_prefix_arg_is_trusted(parsed, &arg, path, condition))
     {
         return None;
