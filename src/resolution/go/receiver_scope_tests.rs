@@ -58,7 +58,7 @@ fn misses(root: &Path) -> (usize, Vec<String>) {
 fn a_receiver_has_the_type_of_the_declaration_its_name_denotes_at_the_call() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/go_receiver_scope");
     let (marked, misses) = misses(&root);
-    assert_eq!(marked, 85);
+    assert_eq!(marked, 95);
     assert!(misses.is_empty(), "{}", misses.join("\n"));
 }
 
@@ -233,4 +233,226 @@ fn a_replaced_module_is_the_directory_go_reads() {
         ["fork/lib.go:5 exact"],
         "beside the original"
     );
+}
+
+// ---- The name of a local is no name of a type (#1157). ----
+
+const GO_MOD: (&str, &str) = ("go.mod", "module example.test/r\n\ngo 1.22\n");
+const TREE: (&str, &str) = (
+    "tree/tree.go",
+    "package tree
+
+type node struct{}
+
+func (n *node) Pos() int { return 1 }
+",
+);
+
+/// `node` has no type prism reads, and the repository has a type `node` with that method.
+#[test]
+fn a_local_is_not_the_type_of_its_name() {
+    let range = "for _, node := range items {\n\t\tnode.Pos()\n\t}";
+    let switch = "switch node := items[0].(type) {\n\tcase *Item:\n\t\tnode.Pos()\n\t}";
+    let generic = "node := &Box[int]{}\n\tnode.Pos()";
+    for (body, kept) in [(range, "Item"), (switch, "Item"), (generic, "Box")] {
+        let app = format!(
+            "package app
+
+type Item struct{{}}
+
+func (i *Item) Pos() int {{ return 2 }}
+
+type Box[T any] struct{{}}
+
+func (b *Box[T]) Size() int {{ return 3 }}
+
+func Walk(items []any) {{
+	{body}
+}}
+"
+        );
+        let edges = found(&[GO_MOD, TREE, ("app/app.go", &app)], "node.Pos");
+        assert!(
+            !edges.iter().any(|e| e.ends_with(" exact")),
+            "{kept} {body}: {edges:?}"
+        );
+    }
+}
+
+/// Two types have the method, so its name decides nothing. The type of the local's name is a
+/// guess where the call can name it.
+#[test]
+fn a_type_of_the_locals_name_is_a_guess_only_where_the_call_can_name_it() {
+    let caller = |import: &str, own: &str| {
+        format!(
+            "package app
+{import}
+type Item struct{{}}
+
+func (i *Item) Pos() int {{ return 2 }}
+{own}
+func Walk(items []any) {{
+	for _, node := range items {{
+		node.Pos()
+	}}
+}}
+"
+        )
+    };
+    let imported = caller(
+        "\nimport \"example.test/r/tree\"\n\nvar _ = tree.Root\n",
+        "",
+    );
+    let own = caller(
+        "",
+        "\ntype node struct{}\n\nfunc (n *node) Pos() int { return 3 }\n",
+    );
+    let hidden = caller("", "");
+    for (app, expected) in [
+        (&imported, vec!["tree/tree.go:5 nameonly"]),
+        (&own, vec!["app/app.go:9 nameonly"]),
+        (&hidden, vec!["app/app.go:5 nameonly"]),
+    ] {
+        let edges = found(&[GO_MOD, TREE, ("app/app.go", app)], "node.Pos");
+        assert_eq!(edges, expected, "{app}");
+    }
+}
+
+/// Without a type of the local's name the lookup by the method's name is still there, and it is
+/// there with one.
+#[test]
+fn an_untyped_local_keeps_the_lookup_by_the_methods_name() {
+    for name in ["it", "item"] {
+        let app = format!(
+            "package app
+
+type item struct{{}}
+
+func (i item) Only() {{}}
+
+func Walk(items []item) {{
+	for _, {name} := range items {{
+		{name}.Only()
+	}}
+}}
+"
+        );
+        let edges = found(&[GO_MOD, ("app/app.go", &app)], &format!("{name}.Only"));
+        assert_eq!(edges, ["app/app.go:5 nameonly"], "{name}");
+    }
+}
+
+/// `T.M(v)` is a method expression: `T` is the type itself.
+#[test]
+fn control_a_method_expression_keeps_its_type() {
+    let app = "package app
+
+type T struct{}
+
+func (t T) M() {}
+
+type U struct{}
+
+func (u U) M() {}
+
+func Use(t T) { T.M(t) }
+";
+    let edges = found(&[GO_MOD, ("app/app.go", app)], "T.M");
+    assert_eq!(edges, ["app/app.go:5 exact"]);
+}
+
+/// A variable of a function type spells `T` in its name and returns another type.
+#[test]
+fn the_name_of_a_variable_spells_no_constructor() {
+    let app = |decl: &str| {
+        format!(
+            "package app
+
+type T struct{{}}
+
+func (t *T) M() {{}}
+
+type B struct{{}}
+
+func (b *B) M() {{}}
+
+{decl}
+
+func Use() {{
+	y, _ := 0, 1
+	_ = y
+	z := NewT()
+	z.M()
+}}
+"
+        )
+    };
+    let variable = app("var NewT = func() *B { return nil }");
+    let edges = found(&[GO_MOD, ("app/app.go", &variable)], "z.M");
+    assert!(!edges.iter().any(|e| e.ends_with(" exact")), "{edges:?}");
+    // The result list is not read; the function's name says which type.
+    let function = app("func NewT() (t *T) { return nil }");
+    let edges = found(&[GO_MOD, ("app/app.go", &function)], "z.M");
+    assert_eq!(edges, ["app/app.go:5 exact"]);
+}
+
+// ---- A name in two signatures is one type only in one package. ----
+
+const FS: &str = "package fs
+
+type File interface{ Stat() }
+
+type FS interface{ Open(name string) (File, error) }
+
+type Own struct{}
+
+func (o Own) Open(name string) (File, error) { return nil, nil }
+
+func (o Own) Name() string { return \"\" }
+
+type Named interface{ Name() string }
+
+func Read(f FS, n Named) {
+	f.Open(\"\")
+	n.Name()
+}
+
+var _ = Own{}
+";
+
+/// `web.Dir.Open` returns `web.File`: it is no `fs.FS`. A generator of another package clause in
+/// the directory leaves the names of a signature without their import path.
+#[test]
+fn a_method_whose_result_is_another_type_of_the_name_is_no_implementer() {
+    let web = "package web
+
+type File interface{ Stat() }
+
+type Dir struct{}
+
+func (d Dir) Open(name string) (File, error) { return nil, nil }
+
+func (d Dir) Name() string { return \"\" }
+
+var _ = Dir{}
+";
+    let generator = "//go:build ignore\n\npackage main\n\nfunc main() {}\n";
+    let mut files = vec![
+        GO_MOD,
+        ("fs/fs.go", FS),
+        ("web/web.go", web),
+        ("fs/gen.go", generator),
+        ("web/gen.go", generator),
+    ];
+    let implementers = |files: &[(&str, &str)], call: &str| {
+        let temp = tempfile::tempdir().unwrap();
+        write_files(temp.path(), files);
+        edges(&load_graph(temp.path()), "fs/fs.go", call)
+    };
+    assert_eq!(implementers(&files, "f.Open"), ["fs/fs.go:9 exact"]);
+    // No name of the signature is declared twice.
+    let named = ["fs/fs.go:11 exact", "web/web.go:9 exact"];
+    assert_eq!(implementers(&files, "n.Name"), named);
+    files.truncate(3);
+    assert_eq!(implementers(&files, "f.Open"), ["fs/fs.go:9 exact"]);
 }

@@ -374,3 +374,36 @@ func switchOfCall() {
 	}
 	x.M() // want A
 }
+
+func (x own) hidden(bs []*kit.B) {
+	x.M() // want own
+	func(x *kit.B) {
+		x.M() // want B
+	}(bs[0])
+	{
+		x := kit.GetA()
+		x.M() // want A
+	}
+	for _, x := range bs {
+		x.M() // go B
+	}
+	if x, ok := any(bs).(*kit.B); ok {
+		x.M() // go B
+	}
+	x.M() // want own
+}
+
+func likeAnImport(kit own) {
+	kit.M() // want own
+}
+
+func likeAKeyword(self *kit.A) {
+	this, cls := kit.TryB()
+	_ = cls
+	self.M() // want A
+	this.M() // want B
+	{
+		cls := kit.GetB()
+		cls.M() // want B
+	}
+}
