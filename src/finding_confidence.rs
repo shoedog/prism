@@ -279,6 +279,9 @@ pub fn parse_quality_for_selected_evidence(
 pub struct EvidencePath {
     pub hops: Vec<EvidenceHop>,
     pub crossed_unlabeled: bool,
+    /// Only a cross-line hop of a wrapped assignment reaches the target; without those hops the
+    /// walk has no path to it. Says how the target was reached, never how good the evidence is.
+    pub added: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -312,6 +315,7 @@ impl EvidencePath {
         Self {
             hops,
             crossed_unlabeled: false,
+            added: false,
         }
     }
 
@@ -323,12 +327,16 @@ impl EvidencePath {
         Self {
             hops: Vec::new(),
             crossed_unlabeled,
+            added: false,
         }
     }
 
     /// Recover the selected root-to-sink witness from a trace's parent tree.
     pub fn from_trace(trace: &Trace, root: NodeIndex, sink: NodeIndex) -> Self {
-        let mut evidence = Self::default();
+        let mut evidence = Self {
+            added: trace.added.nodes.contains(&(root, sink)),
+            ..Self::default()
+        };
         let mut current = sink;
         let mut seen = std::collections::BTreeSet::new();
         while current != root {

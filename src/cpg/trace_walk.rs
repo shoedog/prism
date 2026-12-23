@@ -6,6 +6,9 @@
 //! or to a no-op. The loop returns whether the root must be walked again node-keyed (`finish`,
 //! constant false for [`NodeState`]). That replay gets the framed pass's [`ReturnVetoes`]: a
 //! return every arrival of the framed pass refused is a `return_not_entered_site` cut there too.
+//!
+//! The walk of a root is over at `finish`. What a wrapped assignment feeds across lines is a second
+//! stage (`trace_feeds`): the same loop, resumed from the states of the first ([`Walk`]).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -14,6 +17,7 @@ use petgraph::graph::NodeIndex;
 use super::trace::{ReturnFlowMode, SameLineOrderView, Trace};
 use super::trace_cuts::{BoundaryEdge, CrossingLedger, SiteEvidence, TraceCut};
 use super::trace_descent::{DescentGateKey, LossReason};
+use super::trace_feeds::FeedStage;
 use super::trace_frames::StackId;
 use super::trace_vetoes::ReturnVetoes;
 use super::walk_proofs::{ProofCache, ProofCtx};
@@ -62,8 +66,6 @@ pub(super) struct Hop<'a> {
     pub relation: Relation,
     pub label: Option<FlowConfidence>,
     pub crossed: bool,
-    /// A cross-line hop of a wrapped assignment (`value_feed.rs`).
-    pub feed: bool,
     /// The stack after an admitted return crossing, as the frame rule answers (`None` elsewhere,
     /// and for the node-keyed walk, which has no rule).
     pub ret: Option<StackId>,
@@ -140,6 +142,12 @@ pub(super) struct NodeState {
     depth: usize,
 }
 
+impl NodeState {
+    pub(super) fn at(node: NodeIndex, depth: usize) -> Self {
+        Self { node, depth }
+    }
+}
+
 impl WalkState for NodeState {
     type Key = NodeIndex;
     type Run = ();
@@ -178,6 +186,19 @@ impl WalkState for NodeState {
     }
 }
 
+/// The hops a walk treats as absent: `(from, to, relation)`.
+pub(super) type ExcludedHops<'a> = &'a dyn Fn(NodeIndex, NodeIndex, Relation) -> bool;
+
+/// Where a walk stands: its storage, the state seen under each key and the states to expand.
+pub(super) struct Walk<S: WalkState> {
+    pub run: S::Run,
+    pub seen: BTreeMap<S::Key, S>,
+    pub queue: VecDeque<S>,
+    /// The second stage (`trace_feeds`); `None` in the walk of a root, which has no knowledge of
+    /// the cross-line hops.
+    pub feeds: Option<FeedStage>,
+}
+
 impl CodePropertyGraph {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn taint_trace_from_root<S: WalkState>(
@@ -191,7 +212,7 @@ impl CodePropertyGraph {
         order: Option<&dyn SameLineOrderView>,
         (proof_view, proof_cache): (Option<&dyn SameLineOrderView>, &mut ProofCache),
         descent_gate_cache: &mut BTreeMap<DescentGateKey, Result<(), LossReason>>,
-        excluded_hops: &BTreeSet<(NodeIndex, NodeIndex)>,
+        excluded_hops: ExcludedHops<'_>,
         return_flow_mode: ReturnFlowMode,
         policy: Option<&TaintCrossingPolicy<'_>>,
         ledger: Option<CrossingLedger<'_>>,
@@ -203,9 +224,6 @@ impl CodePropertyGraph {
         let mut run = S::Run::default();
         let mut seen: BTreeMap<S::Key, S> = BTreeMap::new();
         let mut queue: VecDeque<S> = VecDeque::new();
-        // The states whose cross-line hops (`value_feed.rs`) wait until the queue is empty, so
-        // that what the ordinary hops reach is reached exactly as without them.
-        let mut feeds: VecDeque<S> = VecDeque::new();
         let root_state = S::root(root);
         if seen.insert(root_state.key(), root_state).is_none() {
             root_state.open(&mut run, self);
@@ -214,15 +232,63 @@ impl CodePropertyGraph {
             }
             queue.push_back(root_state);
         }
+        let walk = Walk::<S> {
+            run,
+            seen,
+            queue,
+            feeds: None,
+        };
+        let (run, _) = self.walk_on(
+            trace,
+            root,
+            src_file,
+            src_line,
+            cfg_scope,
+            has_cfg,
+            order,
+            (proof_view, proof_cache),
+            descent_gate_cache,
+            excluded_hops,
+            return_flow_mode,
+            policy,
+            ledger,
+            vetoes,
+            walk,
+        );
+        S::finish(run, self, trace, root, ledger, vetoes)
+    }
 
+    /// The walk loop: expands the queued states until none is left.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn walk_on<S: WalkState>(
+        &self,
+        trace: &mut Trace,
+        root: NodeIndex,
+        src_file: &str,
+        src_line: usize,
+        cfg_scope: Option<&BTreeSet<(String, usize)>>,
+        has_cfg: bool,
+        order: Option<&dyn SameLineOrderView>,
+        (proof_view, proof_cache): (Option<&dyn SameLineOrderView>, &mut ProofCache),
+        descent_gate_cache: &mut BTreeMap<DescentGateKey, Result<(), LossReason>>,
+        excluded_hops: ExcludedHops<'_>,
+        return_flow_mode: ReturnFlowMode,
+        policy: Option<&TaintCrossingPolicy<'_>>,
+        ledger: Option<CrossingLedger<'_>>,
+        vetoes: &mut ReturnVetoes,
+        walk: Walk<S>,
+    ) -> (S::Run, Option<FeedStage>) {
+        let Walk {
+            mut run,
+            mut seen,
+            mut queue,
+            mut feeds,
+        } = walk;
         let mut logged_crossings = BTreeSet::new();
         let site_for = |from, to, relation| self.ledger_site(from, to, relation, ledger?.site_view);
         let zero_gate = |n| self.cfg_valid(src_file, src_line, cfg_scope, has_cfg, n, proof_view);
-        while let Some((state, feed)) = queue
-            .pop_front()
-            .map(|state| (state, false))
-            .or_else(|| feeds.pop_front().map(|state| (state, true)))
-        {
+        while let Some(state) = queue.pop_front() {
+            let resumed = feeds.as_mut().is_some_and(FeedStage::resumes);
             if state.stale(&run) {
                 continue;
             }
@@ -232,18 +298,12 @@ impl CodePropertyGraph {
             let mut scratch = Trace::default();
             let out = if S::FRAMED { &mut scratch } else { &mut *trace };
             let (node, depth) = (state.node(), state.depth());
-            let hops = if feed {
-                let targets = self.value_feed_targets(node, return_flow_mode);
-                let hop = |(to, shortcut)| (to, Relation::AssignmentPropagation, None, shortcut);
-                targets.into_iter().map(hop).collect()
-            } else {
-                if self.feeds_across_lines(node) {
-                    feeds.push_back(state);
-                }
-                self.taint_neighbors(node, return_flow_mode)
+            let hops = match feeds {
+                None => self.taint_neighbors(node, return_flow_mode),
+                Some(_) => self.wrapped_neighbors(node, return_flow_mode, resumed),
             };
             for (next, rel, label, shortcut) in hops {
-                if excluded_hops.contains(&(node, next)) {
+                if excluded_hops(node, next, rel) {
                     continue;
                 }
                 let record_cut = |trace: &mut Trace, run: &mut S::Run, reason| {
@@ -430,7 +490,6 @@ impl CodePropertyGraph {
                     relation,
                     label,
                     crossed,
-                    feed,
                     ret,
                     zero_gate: &zero_gate,
                 };
@@ -442,6 +501,9 @@ impl CodePropertyGraph {
                 if first {
                     seen.insert(next_state.key(), next_state);
                     state.record(&mut run, &next_state, &hop);
+                    if let Some(feeds) = &mut feeds {
+                        feeds.admitted(&hop);
+                    }
                     out.frontier_by_root.entry(root).or_default().insert(next);
                     out.parents_by_root.insert((root, next), (node, relation));
                     queue.push_back(next_state);
@@ -461,6 +523,6 @@ impl CodePropertyGraph {
             }
             state.expanded(&mut run, scratch);
         }
-        S::finish(run, self, trace, root, ledger, vetoes)
+        (run, feeds)
     }
 }

@@ -741,16 +741,23 @@ impl CodePropertyGraph {
         let mut ledger = ledger.map(|ledger| LegacyCrossingLedger::new(ledger, start));
         let mut queue = VecDeque::new();
         queue.push_back((start, FlowConfidence::Exact, None));
-        // Cross-line hops wait here until the queue is empty (`value_feed.rs`).
+        // Cross-line hops wait here until the queue is empty (`value_feed.rs`): what is visited from
+        // the first of them on is new, and what was visited before keeps its entry.
         let mut feeds = VecDeque::new();
+        let mut added = BTreeSet::new();
+        let mut across = false;
 
-        while let Some((node, path_confidence, parent)) =
-            queue.pop_front().or_else(|| feeds.pop_front())
-        {
+        while let Some((node, path_confidence, parent)) = queue.pop_front().or_else(|| {
+            across = true;
+            feeds.pop_front()
+        }) {
             if !visited.insert(node) {
                 continue;
             }
             labels.insert(node, path_confidence);
+            if across {
+                added.insert(node);
+            }
             for (target, _) in self.value_feed_targets(node, ReturnFlowMode::Off) {
                 feeds.push_back((target, path_confidence, Some((node, None))));
             }
@@ -855,6 +862,7 @@ impl CodePropertyGraph {
                 current = parent;
             }
             path.hops.reverse();
+            path.added = added.contains(&target);
             evidence.insert(target, path);
         }
         let reachable = visited

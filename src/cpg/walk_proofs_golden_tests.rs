@@ -151,6 +151,9 @@ fn off_trace_debug_matches_54fe1586() {
         let trace = policy::trace(&cpg, &policy::sources(policy::MAIN, 3), None);
         debug.push_str(&format!("return-policy {trace:?}\n"));
     });
+    // The second stage of the walk (`trace_feeds`) adds nothing here; the recording predates it.
+    let nothing = format!(", added: {:?} }}\n", super::AddedReach::default());
+    let debug = debug.replace(&nothing, " }\n");
     let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/cpg/walk_proofs_off_54fe1586.txt");
     if std::env::var_os("PRISM_IWALK_RECORD_BASE").is_some_and(|value| value == "1") {
         std::fs::OpenOptions::new()

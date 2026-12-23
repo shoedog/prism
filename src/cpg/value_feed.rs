@@ -14,7 +14,7 @@
 
 use std::collections::BTreeMap;
 
-use petgraph::graph::{DiGraph, NodeIndex};
+use petgraph::graph::{DiGraph, Edge, NodeIndex};
 use petgraph::visit::EdgeRef;
 
 use super::{CodePropertyGraph, CpgEdge, CpgNode, ReturnFlowMode, VarAccess};
@@ -24,12 +24,12 @@ use crate::ast::{ParsedFile, ValueFeedRole, WrappedValue};
 type Locations = BTreeMap<(String, usize), Vec<NodeIndex>>;
 
 impl CodePropertyGraph {
-    /// Adds the edges of every parsed file; the last step of the assembly.
+    /// Adds the edges of every parsed file, the last step of the assembly; whether there are any.
     pub(super) fn add_value_feeds(
         files: &BTreeMap<String, ParsedFile>,
         graph: &mut DiGraph<CpgNode, CpgEdge>,
         locations: &Locations,
-    ) {
+    ) -> bool {
         use rayon::prelude::*;
         let ordered: Vec<_> = files.iter().collect();
         let certified: Vec<(&String, Vec<WrappedValue>)> = crate::build_pool::per_item(&ordered)
@@ -52,9 +52,11 @@ impl CodePropertyGraph {
                 }
             }
         }
+        let any = !feeds.is_empty();
         for ((from, to), role) in feeds {
             graph.add_edge(from, to, CpgEdge::ValueFeed(role));
         }
+        any
     }
 
     /// The targets a wrapped read feeds across lines, in a fixed order; the flag is the line rule's
@@ -64,6 +66,9 @@ impl CodePropertyGraph {
         node: NodeIndex,
         mode: ReturnFlowMode,
     ) -> Vec<(NodeIndex, bool)> {
+        if !self.value_feeds {
+            return Vec::new();
+        }
         let mut out: Vec<_> = self
             .graph
             .edges(node)
@@ -80,10 +85,15 @@ impl CodePropertyGraph {
     }
 
     pub(super) fn feeds_across_lines(&self, node: NodeIndex) -> bool {
-        self.graph
-            .edges(node)
-            .any(|edge| matches!(edge.weight(), CpgEdge::ValueFeed(_)))
+        self.value_feeds
+            && (self.graph.edges(node)).any(|edge| matches!(edge.weight(), CpgEdge::ValueFeed(_)))
     }
+}
+
+/// Whether a graph read from the cache has the edges (they are its last ones).
+pub(super) fn has_value_feeds(graph: &DiGraph<CpgNode, CpgEdge>) -> bool {
+    let feed = |edge: &Edge<CpgEdge>| matches!(edge.weight, CpgEdge::ValueFeed(_));
+    graph.raw_edges().iter().rev().any(feed)
 }
 
 /// The variable nodes of exactly this path, access and line, whatever their owner.

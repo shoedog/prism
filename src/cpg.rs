@@ -154,6 +154,7 @@ mod trace_cuts;
 mod trace_descent;
 #[cfg(test)]
 mod trace_descent_tests;
+mod trace_feeds;
 mod trace_frames;
 #[cfg(test)]
 mod trace_frames_cov_tests;
@@ -275,4 +276,5 @@ pub use trace::{
 };
 pub use trace_cuts::{BoundaryEdge, CrossingSite, TraceCut};
 pub use trace_descent::LossReason;
+pub use trace_feeds::AddedReach;
 pub use types::{CpgEdge, CpgNode, StmtKind, VarAccess};

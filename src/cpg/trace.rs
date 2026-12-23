@@ -10,7 +10,7 @@ use petgraph::visit::EdgeRef;
 use super::trace_cuts::{BoundaryEdge, CrossingLedger, TraceCut};
 use super::trace_frames::FramedState;
 use super::trace_vetoes::{ReplayState, ReturnVetoes};
-use super::trace_walk::NodeState;
+use super::trace_walk::{ExcludedHops, NodeState};
 use super::walk_proofs::ProofCache;
 use super::{CodePropertyGraph, CpgEdge, CpgNode, TaintCrossingPolicy, VarAccess};
 
@@ -20,7 +20,8 @@ pub const MAX_TAINT_DESCENT_DEPTH: usize = 2;
 /// framed root whose projection dropped a node published nothing and is walked node-keyed, with
 /// the return vetoes its framed pass left (one set per root and walk); a replay with a vetoed hop
 /// lets a later arrival with fewer crossings, or a late depth-zero one, expand a node again
-/// ([`ReplayState`]).
+/// ([`ReplayState`]). Then the second stage adds what the wrapped assignments feed across lines
+/// (`trace_feeds`).
 macro_rules! walk_root {
     ($cpg:expr, $framed:expr, $($arg:expr),+ $(,)?) => {
         let mut vetoes = ReturnVetoes::default();
@@ -31,6 +32,7 @@ macro_rules! walk_root {
         } else if !$framed || fallback {
             $cpg.taint_trace_from_root::<NodeState>($($arg),+, &mut vetoes);
         }
+        $cpg.add_wrapped_reach($framed, $($arg),+, &mut vetoes);
     };
 }
 
@@ -123,6 +125,9 @@ pub struct Trace {
     pub degraded: bool,
     pub warnings: Vec<String>,
     pub ordering_warnings: Vec<OrderingWarning>,
+    /// What the second stage added: every entry of the maps above that is not named here is the
+    /// one the walk without the cross-line hops of wrapped assignments has.
+    pub added: super::trace_feeds::AddedReach,
 }
 
 impl Trace {
@@ -296,7 +301,7 @@ impl CodePropertyGraph {
             } else {
                 self.cfg_scope_for_seed(file, line, has_cfg, &mut trace)
             };
-            let no_exclusions = BTreeSet::new();
+            let no_exclusions: ExcludedHops = &|_, _, _| false;
             for root in roots {
                 walk_root!(
                     self,
@@ -310,7 +315,7 @@ impl CodePropertyGraph {
                     None,
                     (site_view, &mut proof_cache),
                     &mut descent_gate_cache,
-                    &no_exclusions,
+                    no_exclusions,
                     return_flow_mode,
                     policy,
                     ledger,
@@ -338,17 +343,16 @@ impl CodePropertyGraph {
         order: Option<&dyn SameLineOrderView>,
         return_flow_mode: ReturnFlowMode,
     ) -> Trace {
-        let no_exclusions = BTreeSet::new();
-        self.taint_trace_nodes_impl(roots, order, &no_exclusions, return_flow_mode, "primary")
+        self.taint_trace_nodes_impl(roots, order, &|_, _, _| false, return_flow_mode, "primary")
     }
 
     /// P14 fix-wave BLOCKER fix: like [`Self::taint_trace_nodes`], but every hop `(from, to)` in
     /// `excluded_hops` is skipped outright, as if the edge did not exist — it is not merely refused
     /// as a boundary, it is never even considered (no `BoundaryEdge` is recorded for it either).
-    /// Used by `reasoning::taint_reaches::witness_mode` to test whether a sink stays reachable from
-    /// a single source root after cutting every proven sanitizer-transition hop, i.e. whether a
-    /// `Sanitized` downgrade is bypass-proven (see
-    /// `reasoning::sanitizer_walk::sanitizer_bypass_exclusions`). Shares the SAME core
+    /// `reasoning::taint_reaches::witness_mode` uses the per-hop form
+    /// (`taint_trace_nodes_excluding_where`) to test whether a sink stays reachable from a single
+    /// source root after cutting every proven sanitizer-transition hop, i.e. whether a `Sanitized`
+    /// downgrade is bypass-proven (see `reasoning::sanitizer_walk::SanitizerHops`). Shares the SAME core
     /// (`taint_trace_from_root`) as [`Self::taint_trace`]/[`Self::taint_trace_nodes`] — doctrine-6,
     /// exactly one walk implementation.
     pub fn taint_trace_nodes_excluding(
@@ -367,14 +371,27 @@ impl CodePropertyGraph {
         excluded_hops: &BTreeSet<(NodeIndex, NodeIndex)>,
         return_flow_mode: ReturnFlowMode,
     ) -> Trace {
-        self.taint_trace_nodes_impl(roots, order, excluded_hops, return_flow_mode, "bypass")
+        let excluded = |from, to, _| excluded_hops.contains(&(from, to));
+        self.taint_trace_nodes_excluding_where(roots, order, &excluded, return_flow_mode)
+    }
+
+    /// The same with the exclusion decided per candidate hop `(from, to, relation)`, whether or not
+    /// some published entry is that hop.
+    pub(crate) fn taint_trace_nodes_excluding_where(
+        &self,
+        roots: &[NodeIndex],
+        order: Option<&dyn SameLineOrderView>,
+        excluded: ExcludedHops<'_>,
+        return_flow_mode: ReturnFlowMode,
+    ) -> Trace {
+        self.taint_trace_nodes_impl(roots, order, excluded, return_flow_mode, "bypass")
     }
 
     fn taint_trace_nodes_impl(
         &self,
         roots: &[NodeIndex],
         order: Option<&dyn SameLineOrderView>,
-        excluded_hops: &BTreeSet<(NodeIndex, NodeIndex)>,
+        excluded_hops: ExcludedHops<'_>,
         return_flow_mode: ReturnFlowMode,
         walk: &'static str,
     ) -> Trace {
@@ -673,12 +690,7 @@ impl CodePropertyGraph {
             if !visited.insert(node) {
                 continue;
             }
-            let feeds = self.value_feed_targets(node, ReturnFlowMode::Off);
-            let feeds = feeds
-                .into_iter()
-                .map(|(to, _)| (to, Relation::AssignmentPropagation));
-            let next = self.taint_neighbors(node, ReturnFlowMode::Off);
-            for (next, rel) in next.into_iter().map(|hop| (hop.0, hop.1)).chain(feeds) {
+            for (next, rel, _, _) in self.taint_neighbors(node, ReturnFlowMode::Off) {
                 if !self.ordering_admits_collect(node, next, rel, order, ordering_warnings) {
                     continue;
                 }
@@ -689,6 +701,35 @@ impl CodePropertyGraph {
         }
         visited.remove(&start);
         visited
+    }
+
+    /// What the closure `reached` of [`Self::forward_reachable_in_function_ordered`] from `start`
+    /// gains when the cross-line hops of wrapped assignments (`value_feed.rs`) count.
+    pub(crate) fn forward_reachable_across_lines(
+        &self,
+        start: NodeIndex,
+        reached: &BTreeSet<NodeIndex>,
+        order: Option<&dyn SameLineOrderView>,
+        ordering_warnings: &mut Vec<OrderingWarning>,
+    ) -> BTreeSet<NodeIndex> {
+        let fed = |node: NodeIndex| self.value_feed_targets(node, ReturnFlowMode::Off);
+        let mut queue: VecDeque<_> = std::iter::once(start)
+            .chain(reached.iter().copied())
+            .flat_map(fed)
+            .collect();
+        let mut added = BTreeSet::new();
+        while let Some((node, _)) = queue.pop_front() {
+            if node == start || reached.contains(&node) || !added.insert(node) {
+                continue;
+            }
+            queue.extend(fed(node));
+            for next in self.forward_reachable_in_function_ordered(node, order, ordering_warnings) {
+                if next != start && !reached.contains(&next) && added.insert(next) {
+                    queue.extend(fed(next));
+                }
+            }
+        }
+        added
     }
 
     /// Same-function, same-path `Use` nodes for a `Def` on ANY line — re-supplies the field def→use

@@ -30,13 +30,14 @@
 //! function's doc comment for the any-category-cut, paired-check-exclusion, and
 //! language-applicability divergences from the CWE engine.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use petgraph::graph::NodeIndex;
 use tree_sitter::Node;
 
 use crate::ast::ParsedFile;
-use crate::cpg::{CodePropertyGraph, Relation, Trace};
+use crate::cpg::{CodePropertyGraph, Relation};
 use crate::data_flow::{VarAccessKind, VarLocation};
 use crate::reasoning::types::SanitizerSite;
 use crate::sanitizers::matching::{sanitizer_call_site, sanitizer_category_str};
@@ -98,42 +99,46 @@ pub fn sanitized_hits_on_chain(
     out
 }
 
-/// P14 fix-wave BLOCKER fix (bypass-proven `Sanitized`): every hop `(parent, node)` in `trace`'s
-/// first-parent tree rooted at `root` — NOT just the ones lying on the single first-enqueue-wins
-/// witness chain to one particular sink — that is itself a genuine, provable `x = sanitizer(y)`
-/// transition (the same per-window proof [`sanitized_hits_on_chain`] uses).
+/// P14 fix-wave BLOCKER fix (bypass-proven `Sanitized`): the hops a bypass walk must not take, each
+/// one that is itself a genuine, provable `x = sanitizer(y)` transition (the same per-window proof
+/// [`sanitized_hits_on_chain`] uses).
 ///
-/// Why tree-scoped and not chain-scoped: the witness chain to a given sink is one linear path picked
-/// by first-enqueue-wins dedup. Two independently-sanitized branches can converge on a shared
-/// confluence node — typically a callee parameter reached from two call sites under interprocedural
-/// descent (`g(safe1); g(safe2)`, both separately sanitized), but also reachable intra-function via
-/// same-line `AssignmentPropagation` fan-in to a shared target — and only ONE of the two sanitizer
-/// transitions can ever appear on any single witness chain; the other lives on a sibling branch of
-/// the SAME first-parent tree that never got a chance to become "the" chain to this sink. Scanning
-/// the whole tree (still bounded — `parents_by_root` holds at most one entry per node reachable from
-/// `root`) finds every one, so the caller's exclude-then-rewalk bypass check
-/// (`reasoning::taint_reaches::witness_mode`) can prove ALL of them together disconnect the sink,
-/// not just whichever one happened to win the enqueue race.
+/// Why every candidate hop and not the witness chain: the chain to a sink is one linear path picked
+/// by first-enqueue-wins dedup. Two independently sanitized branches can converge on a shared
+/// confluence node (a callee parameter reached from two call sites under interprocedural descent,
+/// `g(safe1); g(safe2)`, both separately sanitized; two reads in one sanitizer argument, whose hops
+/// share their target), and only one of the two transitions is on any one chain, or in the walk's
+/// parent tree at all. The walk asks about each hop as it meets it, so
+/// `reasoning::taint_reaches::witness_mode` can prove that all of them together disconnect the
+/// sink.
 ///
-/// `CallDescent`-relation hops are excluded up front for the same reason [`sanitized_hits_on_chain`]
-/// skips them: an arg->param hop can never itself be a same-assignment transition, and the byte-span
-/// reconstruction below has no cross-function knowledge to rule that out on its own.
-pub fn sanitizer_bypass_exclusions(
-    files: &BTreeMap<String, ParsedFile>,
-    cpg: &CodePropertyGraph,
-    trace: &Trace,
-    root: NodeIndex,
-) -> BTreeSet<(NodeIndex, NodeIndex)> {
-    let mut out = BTreeSet::new();
-    for (&(hop_root, node), &(parent, relation)) in trace.parents_by_root.iter() {
-        if hop_root != root || relation == Relation::CallDescent {
-            continue;
-        }
-        if sanitizer_transition(files, cpg, parent, node, Some(relation)).is_some() {
-            out.insert((parent, node));
-        }
+/// A hop into another function is never judged, for the reason [`sanitized_hits_on_chain`] skips
+/// `CallDescent`: an arg->param hop can never itself be a same-assignment transition, and the
+/// byte-span reconstruction below has no cross-function knowledge to rule that out on its own.
+pub(super) struct SanitizerHops<'a> {
+    files: &'a BTreeMap<String, ParsedFile>,
+    cpg: &'a CodePropertyGraph,
+    /// The answers given, per hop and whether it enters a return value.
+    known: RefCell<BTreeMap<(NodeIndex, NodeIndex, bool), bool>>,
+}
+
+impl<'a> SanitizerHops<'a> {
+    pub(super) fn new(files: &'a BTreeMap<String, ParsedFile>, cpg: &'a CodePropertyGraph) -> Self {
+        let known = RefCell::default();
+        Self { files, cpg, known }
     }
-    out
+
+    pub(super) fn cuts(&self, from: NodeIndex, to: NodeIndex, relation: Relation) -> bool {
+        let key = (from, to, relation == Relation::ReturnInput);
+        if let Some(&known) = self.known.borrow().get(&key) {
+            return known;
+        }
+        let owner = |node| self.cpg.node_file_fn(node);
+        let cuts = owner(from) == owner(to)
+            && sanitizer_transition(self.files, self.cpg, from, to, Some(relation)).is_some();
+        self.known.borrow_mut().insert(key, cuts);
+        cuts
+    }
 }
 
 fn sanitizer_transition(

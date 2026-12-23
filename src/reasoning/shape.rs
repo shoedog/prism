@@ -1,6 +1,6 @@
 //! Output shaping helpers for the Tier-2 reasoning layer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use petgraph::graph::NodeIndex;
 use petgraph::Direction;
@@ -60,15 +60,60 @@ pub fn reachability_for_node(
     // disagree with the BFS. The legacy `dfg_forward_reachable` used here previously was not
     // function-scoped: its `(file,line)` same-line propagation leaks across functions sharing a
     // minified line, over-firing `BoundaryExited` for a sink in a different function.
-    for b in &trace.boundary {
-        if b.to == sink {
-            return Reachability::BoundaryExited;
-        }
-        if cpg.forward_reachable_in_function(b.to).contains(&sink) {
-            return Reachability::BoundaryExited;
-        }
+    match first_boundary_to(cpg, trace, None, sink, None, &mut Vec::new()) {
+        Some(_) => Reachability::BoundaryExited,
+        None => Reachability::NotReached,
     }
-    Reachability::NotReached
+}
+
+/// The first refused hop (of `root`'s, if given) whose target is the sink or reaches it inside the
+/// target's function. Only when there is none, what the wrapped assignments feed across lines
+/// counts too: behind the same hops, then behind the refusals of the walk's second stage
+/// ([`Trace::added`]).
+fn first_boundary_to<'a>(
+    cpg: &CodePropertyGraph,
+    trace: &'a Trace,
+    root: Option<NodeIndex>,
+    sink: NodeIndex,
+    order: Option<&dyn SameLineOrderView>,
+    ordering_warnings: &mut Vec<OrderingWarning>,
+) -> Option<&'a BoundaryEdge> {
+    let of_root = |edge: &&BoundaryEdge| root.is_none_or(|root| edge.root == root);
+    let mut undecided = Vec::new();
+    for edge in trace.boundary.iter().filter(of_root) {
+        if edge.to == sink {
+            return Some(edge);
+        }
+        let line = cpg.forward_reachable_in_function_ordered(edge.to, order, ordering_warnings);
+        if line.contains(&sink) {
+            return Some(edge);
+        }
+        undecided.push((edge, line));
+    }
+    if !cpg.value_feeds {
+        return None;
+    }
+    // Warnings of the second pass are the caller's only with its answer.
+    let mut warnings = Vec::new();
+    let mut across = |edge: &BoundaryEdge, line: &BTreeSet<NodeIndex>| {
+        let across = cpg.forward_reachable_across_lines(edge.to, line, order, &mut warnings);
+        across.contains(&sink)
+    };
+    let mut found = undecided
+        .iter()
+        .find(|(edge, line)| across(edge, line))
+        .map(|&(edge, _)| edge);
+    if found.is_none() {
+        found = trace.added.boundary.iter().filter(of_root).find(|edge| {
+            let mut ignored = Vec::new();
+            let line = cpg.forward_reachable_in_function_ordered(edge.to, order, &mut ignored);
+            edge.to == sink || line.contains(&sink) || across(edge, &line)
+        });
+    }
+    if found.is_some() {
+        ordering_warnings.extend(warnings);
+    }
+    found
 }
 
 pub fn reachability_for_node_from(
@@ -107,16 +152,10 @@ pub(super) fn reachability_and_boundary<'a>(
     {
         return (Reachability::Reached, None);
     }
-    for boundary in trace.boundary.iter().filter(|edge| edge.root == root) {
-        if boundary.to == sink
-            || cpg
-                .forward_reachable_in_function_ordered(boundary.to, order, ordering_warnings)
-                .contains(&sink)
-        {
-            return (Reachability::BoundaryExited, Some(boundary));
-        }
+    match first_boundary_to(cpg, trace, Some(root), sink, order, ordering_warnings) {
+        Some(edge) => (Reachability::BoundaryExited, Some(edge)),
+        None => (Reachability::NotReached, None),
     }
-    (Reachability::NotReached, None)
 }
 
 pub fn sink_nodes_at(cpg: &CodePropertyGraph, file: &str, line: usize) -> Vec<NodeIndex> {
@@ -208,7 +247,7 @@ pub fn witness_graph_for_node(
         // `parents_by_root` is a per-root tree (first-enqueue-wins in `taint_trace`), so this is
         // acyclic; the `seen` guard bounds the walk defensively against any future parent-slot
         // reassignment rather than relying on a non-local invariant.
-        let mut seen = std::collections::BTreeSet::from([cur]);
+        let mut seen = BTreeSet::from([cur]);
         while let Some((p, _)) = trace.parents_by_root.get(&(root, cur)) {
             if !seen.insert(*p) {
                 break;
@@ -295,7 +334,7 @@ pub fn witness_chain_for(
     let mut chain = Vec::new();
     let mut cur = sink;
     chain.push(cur);
-    let mut seen = std::collections::BTreeSet::from([cur]);
+    let mut seen = BTreeSet::from([cur]);
     while let Some((p, _)) = trace.parents_by_root.get(&(root, cur)) {
         if !seen.insert(*p) {
             break;

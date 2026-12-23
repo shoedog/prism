@@ -93,29 +93,49 @@ fn walk(session: &NavigationSession, root: NodeIndex, mode: Mode) -> Trace {
     })
 }
 
-/// Every record the walk published, one line each.
+/// Every record the walk published, one line each, without what the second stage added.
 fn records(trace: &Trace) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
+    let added = |root, node| trace.added.nodes.contains(&(root, node));
     for (&root, frontier) in &trace.frontier_by_root {
-        for &node in frontier {
+        for &node in frontier.iter().filter(|&&node| !added(root, node)) {
             let evidence = EvidencePath::from_trace(trace, root, node);
             out.insert(format!("reached {root:?} {node:?} {evidence:?}"));
         }
     }
-    out.extend(
-        trace
-            .parents_by_root
-            .iter()
-            .map(|r| format!("parent {r:?}")),
-    );
-    out.extend(trace.data_flow_hops.iter().map(|r| format!("hop {r:?}")));
+    let parents = || trace.parents_by_root.iter();
+    for entry @ (&(root, node), &(parent, _)) in parents().filter(|(k, _)| !added(k.0, k.1)) {
+        let hop = trace.data_flow_hops.get(&(parent, node));
+        out.insert(format!("parent {entry:?} {hop:?} {root:?}"));
+    }
     out.extend(trace.boundary.iter().map(|r| format!("boundary {r:?}")));
     out.extend(trace.cuts.iter().map(|r| format!("cut {r:?}")));
-    let warnings = trace.ordering_warnings.iter();
+    let warnings = trace.ordering_warnings.iter().enumerate();
     out.extend(warnings.map(|r| format!("ordering {r:?}")));
-    out.extend(trace.warnings.iter().map(|r| format!("warning {r}")));
+    let warnings = trace.warnings.iter().enumerate();
+    out.extend(warnings.map(|r| format!("warning {r:?}")));
     out.insert(format!("degraded {}", trace.degraded));
     out
+}
+
+/// Every added node hangs off the root by hops of the walk that keep the cap and, for a root that
+/// is no read of a wrapped value (such a root has the scope of its statement), the gate of the
+/// seed line; and every added refusal is of a node the root does not reach.
+fn assert_added_chains(session: &NavigationSession, trace: &Trace, view: bool) {
+    let cpg = &session.index.cpg;
+    let order = AstOrderView::new(cpg, &session.repo.files);
+    let order = view.then_some(&order as &dyn SameLineOrderView);
+    for &(root, node) in &trace.added.nodes {
+        assert!(trace.frontier_by_root[&root].contains(&node));
+        if !cpg.feeds_across_lines(root) {
+            super::super::trace_frames_tests::check_chain(cpg, trace, order, root, node).unwrap();
+        }
+    }
+    for edge in &trace.added.boundary {
+        let frontier = &trace.frontier_by_root[&edge.root];
+        assert!(frontier.contains(&edge.from) && !frontier.contains(&edge.to));
+        assert!(!trace.boundary.contains(edge));
+    }
 }
 
 /// How many records moved, and how the first two begin.
@@ -129,8 +149,9 @@ fn brief<'a>(moved: impl Iterator<Item = &'a String>) -> Vec<String> {
     out
 }
 
-/// From every variable of `dir`, in every mode: no record without the edges is missing or
-/// different with them. Returns how many roots gain, per mode.
+/// From every variable of `dir`, in every mode: the records of the walk with the edges, but for
+/// the added ones, are exactly those of the walk without them. Returns how many roots gain, per
+/// mode.
 fn assert_walk_records_kept(dir: &str) -> [usize; 4] {
     let pair = Pair::of(dir);
     let (mut gained, mut wrong) = ([0; 4], Vec::new());
@@ -139,9 +160,13 @@ fn assert_walk_records_kept(dir: &str) -> [usize; 4] {
             let (base, head) = (walk(&pair.base, root, mode), walk(&pair.head, root, mode));
             gained[slot] += usize::from(head.frontier().len() > base.frontier().len());
             let (before, after) = (records(&base), records(&head));
-            let lost = brief(before.difference(&after));
-            if !lost.is_empty() {
-                wrong.push(format!("{:?} {mode:?}: {lost:?}", pair.line_of(root)));
+            let moved = brief(before.symmetric_difference(&after));
+            if !moved.is_empty() {
+                wrong.push(format!("{:?} {mode:?}: {moved:?}", pair.line_of(root)));
+            }
+            // The deepest check runs on the walk with return flow, whose hops it knows.
+            if matches!(mode, Mode::Framed | Mode::NodeKeyed) {
+                assert_added_chains(&pair.head, &head, true);
             }
         }
     }

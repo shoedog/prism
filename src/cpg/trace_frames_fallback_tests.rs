@@ -61,7 +61,7 @@ pub(super) fn framed_pass_falls_back(
             view,
             (view, &mut ProofCache::default()),
             &mut BTreeMap::new(),
-            excluded,
+            &|from, to, _| excluded.contains(&(from, to)),
             ReturnFlowMode::On,
             None,
             None,
