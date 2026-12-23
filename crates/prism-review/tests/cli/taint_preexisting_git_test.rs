@@ -628,6 +628,59 @@ func main() {
     stays("a qualified type", &changes, "exec.Command");
 }
 
+/// Review round 2: a new entry calls the handler that is there already.
+#[test]
+fn a_new_caller_of_the_handler_keeps_the_sink() {
+    let dispatch = "\nfunc dispatch(w http.ResponseWriter, r *http.Request) {\n\tswitch r.URL.Path {\n\tcase \"/version\":\n\t\tw.WriteHeader(204)\n\t}\n}\n";
+    let before = NET_HTTP
+        .replace("(t *tools) ", "")
+        .replace("\nfunc main", &format!("{dispatch}\nfunc main"))
+        .replace("\tt := &tools{}\n", "");
+    let case = "\tcase \"/run\":\n\t\trunTool(w, r)\n\tcase \"/version\":";
+    let change = edit("main.go", &before, "\tcase \"/version\":", case);
+    stays("a case of a dispatcher", &[change], "exec.Command");
+    let view = "VERSION = 1\n\n\ndef dispatch(request):\n    return run(request)\n";
+    let change = edit("views.py", DJANGO_VIEWS, "VERSION = 1\n", view);
+    stays("a new view", &[change], "os.system");
+    let made = NET_HTTP
+        .replace(") runTool(", ") ServeHTTP(")
+        .replace("\tt := &tools{}\n", "");
+    let handle = "\thttp.Handle(\"/run\", new(tools))\n\thttp.Listen";
+    let change = edit("main.go", &made, "\thttp.Listen", handle);
+    stays("a new value of the type", &[change], "exec.Command");
+}
+
+/// Review round 2: the registered handler only calls the helper that reads the request and runs
+/// it. Control: a handler that does not call it.
+#[test]
+fn a_registration_of_a_caller_keeps_the_sink() {
+    let before = NET_HTTP.replace(
+        "\nfunc main",
+        "\nfunc (t *tools) step(w http.ResponseWriter, r *http.Request) {\n\tt.runTool(w, r)\n}\n\nfunc handle(w http.ResponseWriter, r *http.Request) {\n\tt := &tools{}\n\tt.step(w, r)\n}\n\nfunc version(w http.ResponseWriter, r *http.Request) {\n\tw.WriteHeader(204)\n}\n\nfunc main",
+    );
+    let route = |handler: &str| {
+        let route = format!("\thttp.HandleFunc(\"/new\", {handler})\n\thttp.Listen");
+        edit("main.go", &before, "\thttp.Listen", &route)
+    };
+    stays("a method value", &[route("t.step")], "exec.Command");
+    stays("through two calls", &[route("handle")], "exec.Command");
+    preexisting("control", &[route("version")], "exec.Command");
+    let views = DJANGO_VIEWS.replace("def run(", "def _do(").replace(
+        "\n\nclass",
+        "\n\ndef view(request):\n    return _do(request)\n\n\nclass",
+    );
+    let changes = [
+        edit("app/views.py", &views, "VERSION = 1", "VERSION = 2"),
+        edit(
+            "app/urls.py",
+            DJANGO_URLS,
+            "]\n",
+            "    path('new', views.view),\n]\n",
+        ),
+    ];
+    stays("django", &changes, "os.system");
+}
+
 /// Review round 2: `++ i;` is printed as `+++ i;`, and with `-U0` the next hunk header follows it.
 #[test]
 fn an_added_line_that_looks_like_a_file_header_is_a_line_of_its_hunk() {
