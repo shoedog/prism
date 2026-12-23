@@ -585,3 +585,7 @@ mod route_pool_tests;
 #[cfg(test)]
 #[path = "type_name_tests.rs"]
 mod type_name_tests;
+
+#[cfg(test)]
+#[path = "receiver_scope_tests.rs"]
+mod receiver_scope_tests;

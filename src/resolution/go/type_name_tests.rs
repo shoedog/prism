@@ -253,14 +253,19 @@ fn control_a_shadowed_qualifier_on_the_right_side_gives_no_type() {
         "\t\"example.test/m/v2\"",
         "type maker struct{}
 
-func (k maker) Must() m.Writer { return m.Writer{} }
+type own struct{}
+
+func (o own) Logger() {}
+
+func (k maker) Must() own { return own{} }
 
 func Shadowed(m maker) {
 	c := m.Must()
 	c.Logger()
 }",
     );
-    assert_eq!(row(&cg, "Shadowed", "Logger"), ["none"]);
+    let edges = row(&cg, "Shadowed", "Logger").join(" ");
+    assert!(!edges.contains("exact"), "{edges}");
 }
 
 /// Two results that are not a value and an error: no type is read, and the name of the local
@@ -418,7 +423,7 @@ func Right() {
 fn a_call_assigned_to_a_local_types_it_only_after_a_composite_literal() {
     let cg = app_graph(
         "\tv2 \"example.test/m/v2\"",
-        "type own interface{ M() int }
+        "type own interface{ M() }
 
 func Reused() {
 	x := &v2.B{}
@@ -435,7 +440,8 @@ func Interface(v any) {
 }",
     );
     assert_eq!(row(&cg, "Reused", "M"), [B_M]);
-    assert!(!row(&cg, "Interface", "M").contains(&B_M.to_string()));
+    // `A.M` implements `own` too: one target alone would be the call's result.
+    assert_ne!(row(&cg, "Interface", "M"), [B_M]);
 }
 
 // ---- The cached graph of a review. ----

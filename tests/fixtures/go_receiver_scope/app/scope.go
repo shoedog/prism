@@ -1,0 +1,326 @@
+// Package app has one function per form that declares a name in Go, and per block that ends its scope.
+//
+// Each line with a call `x.M()` says which method go/types binds: `// want A` when prism has to
+// give that edge alone, Exact; `// go A` when prism may give no type (no other method Exact).
+package app
+
+import "example.test/kit/v2"
+
+type own struct{}
+
+func (o own) M() int { return 0 }
+
+var pv *kit.A
+
+func param(x *kit.B) {
+	x.M() // want B
+	{
+		x := kit.GetA()
+		x.M() // want A
+	}
+	x.M() // want B
+}
+
+func closureParam() {
+	x := kit.GetA()
+	f := func(x *kit.B) {
+		x.M() // want B
+	}
+	f(nil)
+	x.M() // want A
+}
+
+func closureResult() {
+	x := kit.GetA()
+	f := func() (x *kit.B) {
+		x.M() // want B
+		return x
+	}
+	f()
+	x.M() // want A
+}
+
+func namedResult() (x *kit.B) {
+	x.M() // want B
+	return x
+}
+
+func namedResultReused() (x kit.I) {
+	x, err := kit.TryB()
+	_ = err
+	x.M() // go I
+	return x
+}
+
+func parameterReused(x kit.I) {
+	x, err := kit.TryB()
+	_ = err
+	x.M() // go I
+}
+
+func capture() {
+	x := kit.GetA()
+	func() {
+		x.M() // want A
+	}()
+}
+
+func nested(b bool) {
+	x := kit.GetA()
+	if b {
+		x := kit.GetB()
+		x.M() // want B
+		{
+			x := kit.GetA()
+			x.M() // want A
+		}
+		x.M() // want B
+	}
+	x.M() // want A
+}
+
+func ifInit(b bool) {
+	x := kit.GetA()
+	if x := kit.GetB(); b {
+		x.M() // want B
+	} else if x.M() > 0 { // want B
+		x.M() // want B
+	} else {
+		x.M() // want B
+	}
+	x.M() // want A
+}
+
+func forInit() {
+	x := kit.GetA()
+	for x := kit.GetB(); x.M() > 0; { // want B
+		x.M() // want B
+	}
+	x.M() // want A
+}
+
+func rangeVar(list []*kit.B) {
+	x := kit.GetA()
+	for _, x := range list {
+		x.M() // go B
+	}
+	x.M() // want A
+}
+
+func rangeHeader() {
+	x := kit.GetA()
+	for range x.M() { // want A
+		x := kit.GetB()
+		x.M() // want B
+	}
+}
+
+func switchInit(n int) {
+	x := kit.GetA()
+	switch x := kit.GetB(); n {
+	case x.M(): // want B
+		x.M() // want B
+	default:
+		x.M() // want B
+	}
+	x.M() // want A
+}
+
+func switchClauses(n int) {
+	x := kit.GetA()
+	switch n {
+	case 1:
+		x := kit.GetB()
+		x.M() // want B
+	case x.M(): // want A
+		x.M() // want A
+	default:
+		x := kit.GetB()
+		x.M() // want B
+	}
+	x.M() // want A
+}
+
+func switchDefaultFirst(n int) {
+	{
+		pv := kit.GetA()
+		_ = pv
+	}
+	switch {
+	default:
+		pv := kit.GetB()
+		pv.M() // want B
+	case n > 0:
+		pv.M() // want A
+	}
+	pv.M() // want A
+}
+
+func typeSwitch(v kit.I) {
+	x := kit.GetA()
+	switch x := v.(type) {
+	case *kit.B:
+		x.M() // go B
+	default:
+		x.M() // go I
+	}
+	x.M() // want A
+}
+
+func selectReceive(ch chan *kit.B) {
+	x := kit.GetA()
+	select {
+	case x := <-ch:
+		x.M() // go B
+	case x, ok := <-ch:
+		_ = ok
+		x.M() // go B
+	}
+	x.M() // want A
+}
+
+func selectDefault(ch chan int) {
+	select {
+	case <-ch:
+	default:
+		x := kit.GetA()
+		x.M() // want A
+	}
+	x := kit.GetB()
+	x.M() // want B
+}
+
+func selectDefaultPackageVar() {
+	{
+		pv := kit.GetA()
+		_ = pv
+	}
+	select {
+	default:
+		pv := kit.GetB()
+		_ = pv
+	}
+	pv.M() // want A
+}
+
+func labeled() {
+	x := kit.GetA()
+	goto L
+L:
+	x.M() // want A
+	{
+		x := kit.GetB()
+		x.M() // want B
+	}
+}
+
+func variables() {
+	x := kit.GetA()
+	{
+		var x *kit.B
+		x.M() // want B
+	}
+	{
+		var (
+			n int
+			x = kit.B{}
+		)
+		_ = n
+		x.M() // want B
+	}
+	{
+		var x, y *kit.B
+		_ = y
+		x.M() // want B
+	}
+	x.M() // want A
+}
+
+func constant() {
+	x := kit.GetA()
+	{
+		const x kit.K = 1
+		x.M() // go K
+	}
+	x.M() // want A
+}
+
+func initializer() {
+	x := kit.GetA()
+	{
+		x := kit.B{N: x.M()} // want A
+		x.M()                // want B
+	}
+	{
+		x := kit.GetB().N + x.M() // want A
+		_ = x
+	}
+	{
+		var x = kit.B{N: x.M()} // want A
+		x.M()                   // want B
+	}
+}
+
+func assigned(y *kit.A) {
+	x := kit.GetA()
+	x = y
+	x.M() // want A
+}
+
+func literals() {
+	x := &kit.A{}
+	x.M() // want A
+	{
+		x := &kit.B{}
+		x.M() // want B
+	}
+	x, err := kit.TryA()
+	_ = err
+	x.M() // want A
+}
+
+func reused() {
+	x, err := kit.TryB()
+	x.M() // want B
+	x, n := kit.TryB()
+	_, _ = err, n
+	x.M() // want B
+}
+
+func second() {
+	_, x := kit.TwoB()
+	x.M() // go B
+	{
+		x := kit.GetA()
+		x.M() // want A
+	}
+	x.M() // go B
+}
+
+func shadowedQualifier() {
+	kit := kit.Host{}
+	x := kit.Factory()
+	x.M() // go A
+}
+
+func variableNotMethod() {
+	x := kit.Factory()
+	x.M() // go B
+}
+
+func makeA() *kit.A { return nil }
+
+func bareCall() {
+	x := makeA()
+	x.M() // want A
+}
+
+func bareLocal(makeA func() *kit.B) {
+	x := makeA()
+	x.M() // go B
+	{
+		makeA := func() own { return own{} }
+		x := makeA()
+		x.M() // go own
+	}
+}
