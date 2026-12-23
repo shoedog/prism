@@ -14,6 +14,9 @@ mod accessors_tests;
 #[path = "python/attribute_access_r1_tests.rs"]
 mod attribute_access_r1_tests;
 #[cfg(test)]
+#[path = "python/attribute_access_r2_tests.rs"]
+mod attribute_access_r2_tests;
+#[cfg(test)]
 #[path = "python/attribute_access_tests.rs"]
 mod attribute_access_tests;
 #[cfg(test)]

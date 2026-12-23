@@ -13,7 +13,7 @@ fn classes() -> String {
 }
 
 /// Files instead of one source.
-fn check_files(rows: &[(&str, &[(&str, &str)], &[&str])]) {
+pub(super) fn check_files(rows: &[(&str, &[(&str, &str)], &[&str])]) {
     let mut wrong = Vec::new();
     for (row, files, expected) in rows {
         let found = accesses(files);
