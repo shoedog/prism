@@ -14,6 +14,7 @@ use crate::taint_try_exit_test::check;
 const PYTHON: &str = include_str!("../../fixtures/taint_switch_exit/py.txt");
 const PYTHON_NEW_CODE: &str = include_str!("../../fixtures/taint_switch_exit/py_new_code.txt");
 const PYTHON_PATTERNS: &str = include_str!("../../fixtures/taint_switch_exit/py_patterns.txt");
+const PYTHON_WALKS: &str = include_str!("../../fixtures/taint_switch_exit/py_walks.txt");
 const JAVASCRIPT: &str = include_str!("../../fixtures/taint_switch_exit/js.txt");
 const JAVASCRIPT_NEW_CODE: &str = include_str!("../../fixtures/taint_switch_exit/js_new_code.txt");
 const JAVASCRIPT_JUMPS: &str = include_str!("../../fixtures/taint_switch_exit/js_jumps.txt");
@@ -38,6 +39,13 @@ fn keep_python_rows() {
 fn rows_of_patterns_and_loop_else() {
     check(PYTHON_PATTERNS, "app.py", Language::Python, true, 20);
     check(PYTHON_PATTERNS, "app.py", Language::Python, false, 5);
+}
+
+/// What the walk of #1131 reports stays, also where the steps of a `match` would let a check in
+/// front of the changed line silence it.
+#[test]
+fn a_finding_of_an_earlier_walk_stays() {
+    check(PYTHON_WALKS, "app.py", Language::Python, false, 1);
 }
 
 #[test]
