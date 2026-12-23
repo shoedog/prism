@@ -406,26 +406,150 @@ fn nested(body: &str, u: usize) -> &'static str {
     want[0]
 }
 
+/// Only a decorator or a default without a lambda or generator, of a definition that opens the body
+/// of an `if`, loop or `try` (`d23` for the place).
 #[test]
 fn d21_eager_reads_in_the_header_of_a_nested_decorated_definition_are_no_captures() {
     for (body, u) in [
-        ("        @g(v)\n        def h(b):\n            return b\n", 4),
-        ("        @g\n        @k(v)\n        def h(b):\n            return b\n", 5),
-        ("        @g(v)\n        async def h(b):\n            return b\n", 4),
+        (
+            "        @g(v)\n        def h(b):\n            return b\n",
+            4,
+        ),
+        (
+            "        @g\n        @k(v)\n        def h(b):\n            return b\n",
+            5,
+        ),
+        (
+            "        @g(v)\n        async def h(b):\n            return b\n",
+            4,
+        ),
         ("        @g\n        def h(b=v):\n            return b\n", 5),
-        ("        @g\n        def h(\n            b=v,\n        ):\n            return b\n", 6),
-        ("        @g\n        def h(b: v):\n            return b\n", 5),
-        ("        @g\n        def h(b) -> v:\n            return b\n", 5),
-        ("        @g([v for _ in a])\n        def h(b):\n            return b\n", 4),
-        ("        @g(v for _ in a)\n        def h(b):\n            return b\n", 4),
+        ("        @g\n        def h(v=v):\n            return v\n", 5),
+        (
+            "        @g\n        def h(\n            b=v,\n        ):\n            return b\n",
+            6,
+        ),
+        (
+            "        @g\n        def h(b: k = v):\n            return b\n",
+            5,
+        ),
+        (
+            "        @g\n        def h(*, b={v for _ in a}):\n            return b\n",
+            5,
+        ),
+        (
+            "        @g([v for _ in a])\n        def h(b):\n            return b\n",
+            4,
+        ),
+        (
+            "        @g({v: v for _ in a})\n        def h(b):\n            return b\n",
+            4,
+        ),
+        // A lambda in one decorator defers nothing in another, nor in a default.
+        (
+            "        @g(lambda: z)\n        @k(v)\n        def h(b):\n            return b\n",
+            5,
+        ),
+        (
+            "        @g(lambda: z)\n        def h(b=v):\n            return b\n",
+            5,
+        ),
         // The first decorator reads `v`, the body captures it on another line.
-        ("        @g(v)\n        def h(b):\n            return v\n", 4),
+        (
+            "        @g(v)\n        def h(b):\n            return v\n",
+            4,
+        ),
         ("        @g(v)\n        class H:\n            pass\n", 4),
-        ("        @g\n        class H(v):\n            pass\n", 5),
-        ("        @g\n        class H:\n            b = v\n", 6),
-        ("        class H:\n            @g(v)\n            def m(self):\n                return 1\n", 5),
+        (
+            "        # note\n        @g(v)\n        def h(b):\n            return b\n",
+            5,
+        ),
     ] {
         assert_eq!(nested(body, u), "exact", "{body}");
+    }
+}
+
+/// #1118 extra review: a header line has no CFG node, so its read sits on the header of the
+/// enclosing compound statement, where a value overwritten in between is still live. The label of
+/// `func@2 -> func@u`, the same with and without a decorator on the owner.
+fn stale(body: &str, u: usize) -> &'static str {
+    let def = format!("def f(flag, xs):\n    func = None\n{body}    return flag\n");
+    let plain = label(&py(&def), "func", 2, u);
+    let decorated = label(&py(&format!("@app\n{def}")), "func", 3, u + 1);
+    assert_eq!(plain, decorated, "{def}");
+    assert_eq!(plain.len(), 1, "{def}");
+    plain[0]
+}
+
+#[test]
+fn d23_a_header_read_after_other_statements_of_the_block_stays_a_capture() {
+    let inner =
+        "        @wraps(func)\n        def inner(_func=func):\n            return _func()\n";
+    for head in [
+        "    if flag:\n",
+        "    for name in xs:\n",
+        "    while flag:\n",
+        "    with flag:\n",
+        "    try:\n",
+    ] {
+        let tail = if head.contains("try") {
+            "    finally:\n        pass\n"
+        } else {
+            ""
+        };
+        let body = format!("{head}        func = get_fn()\n{inner}{tail}");
+        assert_eq!(
+            [stale(&body, 5), stale(&body, 6)],
+            ["incomplete"; 2],
+            "{body}"
+        );
+        let body = format!("{head}        func = get_fn()\n        log(1)\n{inner}{tail}");
+        assert_eq!(
+            [stale(&body, 6), stale(&body, 7)],
+            ["incomplete"; 2],
+            "{body}"
+        );
+    }
+    for (body, u) in [
+        // Writes that are no CFG statement, or sit on the header itself.
+        ("    if flag:\n        from m import func\n", 5),
+        (
+            "    if flag:\n        with q() as func:\n            pass\n",
+            6,
+        ),
+        ("    if flag:\n        with q() as func:\n    ", 5),
+        ("    if (func := flag):\n", 4),
+        ("    while (func := flag):\n", 4),
+        // An arm that is not the first (accepted: the value is right there).
+        ("    if flag:\n        pass\n    else:\n", 6),
+        ("    if flag:\n        pass\n    elif xs:\n", 6),
+        ("    try:\n        pass\n    except E:\n", 6),
+    ] {
+        let inner = if body.ends_with(":\n    ") {
+            "        @wraps(func)\n            def inner():\n                return 1\n"
+        } else {
+            "        @wraps(func)\n        def inner():\n            return 1\n"
+        };
+        assert_ne!(
+            stale(&format!("{body}{inner}"), u),
+            "exact",
+            "{body}{inner}"
+        );
+    }
+    for (head, tail) in [
+        ("    if func:\n", ""),
+        ("    if (\n        func\n    ):\n", ""),
+        ("    for name in xs:\n", ""),
+        ("    while flag:\n", ""),
+        ("    try:\n", "    finally:\n        pass\n"),
+    ] {
+        let u = 3 + head.lines().count();
+        let body = format!("{head}{inner}{tail}");
+        assert_eq!(
+            [stale(&body, u), stale(&body, u + 1)],
+            ["exact"; 2],
+            "{body}"
+        );
     }
 }
 
@@ -440,9 +564,24 @@ fn d22_wraps_and_a_default_of_a_nested_decorated_function() {
 
 /// What the header defers stays a capture, and so does the body.
 #[test]
-fn control_c06_deferred_reads_in_a_nested_decorated_definition_stay_captures() {
+fn c06_deferred_reads_in_a_nested_decorated_definition_stay_captures() {
     for (body, u) in [
         ("        @g(lambda: v)\n        def h(b):\n            return b\n", 4),
+        // A generator runs when it is consumed, and an annotation may never run (#1118 review 3).
+        ("        @g(v for _ in a)\n        def h(b):\n            return b\n", 4),
+        ("        @g\n        def h(b=(v for _ in a)):\n            return b\n", 5),
+        ("        @g\n        def h(b: v):\n            return b\n", 5),
+        ("        @g\n        def h(b: v = 1):\n            return b\n", 5),
+        ("        @g\n        def h(*b: v):\n            return b\n", 5),
+        ("        @g\n        def h(b) -> v:\n            return b\n", 5),
+        // Fail closed: one deferred part makes the whole decorator or default deferred.
+        ("        @g(lambda cb=(lambda: v): cb)\n        def h(b):\n            return b\n", 4),
+        ("        @g(lambda cb=v: cb)\n        def h(b):\n            return b\n", 4),
+        ("        @g(\n            v,\n            lambda: z,\n        )\n        def h(b):\n            return b\n", 5),
+        // Of a decorated class only the decorators are read as code of the owner.
+        ("        @g\n        class H(v):\n            pass\n", 5),
+        ("        @g\n        class H:\n            b = v\n", 6),
+        ("        class H:\n            @g(v)\n            def m(self):\n                return 1\n", 5),
         ("        @g\n        def h(b=lambda: v):\n            return b\n", 5),
         ("        @g\n        def h(\n            b=lambda: v,\n        ):\n            return b\n", 6),
         ("        @g\n        def h(b: k(lambda: v)):\n            return b\n", 5),

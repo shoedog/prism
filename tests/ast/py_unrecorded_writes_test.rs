@@ -223,6 +223,102 @@ fn known_limit_u10_a_nested_def_or_class_name_leaves_exact() {
     }
 }
 
+/// A write in a `with` header has a def, but the header is no statement of the CFG (#1118 review 3).
+#[test]
+fn u12_a_walrus_in_a_with_header() {
+    for statement in [
+        "with q(x := 7) as y:\n        pass",
+        "with q(x := 7):\n        pass",
+        "async with q(x := 7) as y:\n        pass",
+        "with p() as z, q(x := 7) as y:\n        pass",
+    ] {
+        assert_eq!(over(statement), "incomplete", "{statement}");
+    }
+    let def = "def f(x):\n    if x:\n        pass\n    with q(x := 7) as y:\n        z = y\n    return x\n";
+    assert_eq!(label(def, "x", 1, 6), "incomplete");
+    assert_eq!(label(&format!("@app\n{def}"), "x", 1, 7), "incomplete");
+}
+
+/// The binding constructs of the list, `x` in each.
+const CONSTRUCTS: [&str; 6] = [
+    "with q() as (x, y):\n        pass",
+    "match c:\n        case [x, y]:\n            pass",
+    "type x = int",
+    "@(x := q())\n    def h():\n        pass",
+    "g(lambda a=(x := 1): a)",
+    "with q(x := 7):\n        pass",
+];
+
+/// Outside a loop the construct cannot stand between a def after it and a read, nor between a def
+/// and a read before it (#1118 review 3, the shape of Go rule O).
+#[test]
+fn u13_a_construct_that_cannot_come_between_leaves_the_label() {
+    for construct in CONSTRUCTS {
+        let after = format!("def f(c, z):\n    {construct}\n    x = 1\n    return x\n");
+        let n = after.lines().count();
+        assert_eq!(label(&after, "x", n - 1, n), "exact", "{after}");
+        let before = format!("def f(c, z):\n    x = 1\n    g(x)\n    {construct}\n    return x\n");
+        assert_eq!(label(&before, "x", 2, 3), "exact", "{before}");
+        let last = before.lines().count();
+        assert_eq!(label(&before, "x", 2, last), "incomplete", "{before}");
+        // A loop that holds neither the def nor the read does not matter.
+        let inner = construct.replace("\n", "\n    ");
+        let looped =
+            format!("def f(c, z):\n    for i in z:\n        {inner}\n    x = 1\n    return x\n");
+        let n = looped.lines().count();
+        assert_eq!(label(&looped, "x", n - 1, n), "exact", "{looped}");
+    }
+}
+
+/// click's `get_pager_file`: `stream` is assigned in the body, after the header that unpacks it.
+#[test]
+fn u14_an_assignment_in_the_body_of_the_with() {
+    let def = "def pager(color=None):\n    with ctx(color=color) as (stream, encoding, color):\n        wrapper = None\n        if buffered(stream):\n            wrapper = Strip(stream, color=color)\n            stream = wrapper\n        try:\n            yield cast(stream)\n        finally:\n            stream.flush()\n";
+    for (src, k) in [(def.to_string(), 0), (format!("@cm\n{def}"), 1)] {
+        assert_eq!(label(&src, "stream", 6 + k, 8 + k), "exact");
+        assert_eq!(label(&src, "color", 1, 5 + k), "incomplete");
+    }
+}
+
+/// The order proof refuses a shared loop, a deferred read, and a construct inside the statement of
+/// the read.
+#[test]
+fn control_u15_no_order_no_release() {
+    for construct in CONSTRUCTS {
+        let inner = construct.replace("\n", "\n    ");
+        for head in ["for i in z", "while z"] {
+            let src = format!("def f(c, z):\n    x = 0\n    {head}:\n        g(x)\n        {inner}\n    return c\n");
+            // `killed` where the walrus def sits on the loop header, as on main.
+            assert_ne!(label(&src, "x", 2, 4), "exact", "{src}");
+        }
+        let lazy = format!(
+            "def f(c, z):\n    x = 0\n    k = (x for _ in z)\n    {construct}\n    return k\n"
+        );
+        assert_eq!(label(&lazy, "x", 2, 3), "incomplete", "{lazy}");
+    }
+    let src = "def f(c, z):\n    x = 0\n    k = (\n        x\n        if g(lambda a=(x := 1): a)\n        else z\n    )\n    return k\n";
+    assert_eq!(label(src, "x", 2, 4), "incomplete");
+}
+
+/// No order proof for a nested `nonlocal` writer: a call can run it anywhere.
+#[test]
+fn control_u16_a_nonlocal_writer_is_never_released() {
+    let src = "def f(z):\n    def s():\n        nonlocal x\n        x = 2\n    x = 1\n    s()\n    return x\n";
+    assert_eq!(label(src, "x", 5, 7), "incomplete");
+}
+
+/// Known limits: which scope a nested writer hits is read from formals and recorded defs, by raw
+/// spelling. No such form stands beside any of the 121 `nonlocal` names of the seven corpora.
+#[test]
+fn known_limit_u17_the_scope_a_nonlocal_writer_hits() {
+    // `*x: int` binds `x` in `m`, unseen: a true `exact` of the outer `x` is lost.
+    let splat = "def f(x):\n    def m(*x: int):\n        def s():\n            nonlocal x\n            x = 2\n        s()\n    m()\n    return x\n";
+    assert_eq!(label(splat, "x", 1, 8), "incomplete");
+    // The walrus binds in the lambda, yet counts for `m`: a wrong `exact` stays.
+    let walrus = "def f(x):\n    def m():\n        k = lambda: (x := 1)\n        def s():\n            nonlocal x\n            x = 2\n        s()\n    m()\n    return x\n";
+    assert_eq!(label(walrus, "x", 1, 9), "exact");
+}
+
 /// Such a name is still a local of the function that defines it, so a writer nested in that
 /// function does not reach the outer name.
 #[test]
