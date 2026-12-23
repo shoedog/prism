@@ -101,6 +101,14 @@ fn a_table_that_is_not_read_completely_never_agrees() {
         ("jest.config.json", r#"{"projects":[{"rootDir":"alt","moduleNameMapper":{"^@/(.*)$":"<rootDir>/../src/$1"}}]}"#.to_owned(), "@/x", UNREAD),
         // Expressions outside the plain shapes: `\w` is not the same class in every engine.
         ("jest.config.js", "module.exports = { moduleNameMapper: { '^@/(\\\\w+)$': '<rootDir>/src/$1' } };\n".to_owned(), "@/x", UNREAD),
+        // webpack's exact name says nothing of what is below it.
+        ("webpack.config.js", format!("const path = require('path');\nmodule.exports = {{ resolve: {{ alias: {{ '@app$': {alt} }} }} }};\n"), "@app/x", "src/x.ts"),
+        // babel's list of tables is not read; a list that does not spell the name says nothing.
+        (".babelrc", r#"{"plugins":[["module-resolver",{"alias":[{"@":"./alt"}]}]]}"#.to_owned(), "@/x", UNREAD),
+        (".babelrc", r#"{"plugins":[["module-resolver",{"alias":[{"~":"./alt"}]}]]}"#.to_owned(), "@/x", "src/x.ts"),
+        // Rollup's plugin: an option beside `entries` may change what they name.
+        ("rollup.config.js", format!("{PATH}import alias from '@rollup/plugin-alias';\nexport default {{ plugins: [alias({{ entries: {own} }})] }};\n"), "@/x", "src/x.ts"),
+        ("rollup.config.js", format!("{PATH}import alias from '@rollup/plugin-alias';\nexport default {{ plugins: [alias({{ entries: {own}, customResolver }})] }};\n"), "@/x", UNREAD),
         // An unescaped `.` is any character.
         ("jest.config.js", "module.exports = { moduleNameMapper: { '^@.x$': '<rootDir>/src/x' } };\n".to_owned(), "@/x", UNREAD),
         ("jest.config.js", "module.exports = { moduleNameMapper: { '^@\\\\/(.*)$': '<rootDir>/src/$1' } };\n".to_owned(), "@/x", "src/x.ts"),
@@ -285,6 +293,37 @@ fn an_installed_copy_shadows_a_workspace_parent() {
     assert_eq!(of(None, true), same);
     assert_eq!(of(Some("apps/web"), true), "alias_config_unread");
     assert_eq!(of(Some("apps/web"), false), "alias_config_unread");
+}
+
+// A link to nothing beside the target: what it will name is not known.
+#[cfg(unix)]
+#[test]
+fn a_dangling_link_beside_the_target_refuses() {
+    let mut tree = BASE.to_vec();
+    tree.push(("src/main.ts", "import { f } from '@/x';\nf();\n"));
+    let (_d, root) = checkout(&tree);
+    assert_eq!(answer(&graph(&root), "src/main.ts", "@/x"), "src/x.ts");
+    std::os::unix::fs::symlink("../dist/x.js", root.join("src/x.js")).unwrap();
+    assert_eq!(answer(&graph(&root), "src/main.ts", "@/x"), UNCERTIFIABLE);
+}
+
+// A directory linked from outside the checkout may hold the package an alias names.
+#[cfg(unix)]
+#[test]
+fn a_package_directory_outside_the_checkout_may_carry_the_name() {
+    let config = r#"{"compilerOptions":{"module":"esnext","moduleResolution":"bundler","paths":{"@acme/ui":["./src/x.ts"]}}}"#;
+    let mut tree = BASE.to_vec();
+    tree[0].1 = config;
+    tree.push(("src/main.ts", "import { f } from '@acme/ui';\nf();\n"));
+    let (_d, root) = checkout(&tree);
+    assert_eq!(answer(&graph(&root), "src/main.ts", "@acme/ui"), "src/x.ts");
+    let (_o, outside) = checkout(&[("package.json", r#"{"name":"@acme/ui"}"#)]);
+    std::fs::create_dir(root.join("packages")).unwrap();
+    std::os::unix::fs::symlink(outside, root.join("packages/ui")).unwrap();
+    assert_eq!(
+        answer(&graph(&root), "src/main.ts", "@acme/ui"),
+        "alias_package_conflict"
+    );
 }
 
 // Every import the route table answers is asked before the topology is hashed, so a file that
@@ -496,6 +535,10 @@ fn a_jest_key_without_an_anchor_claims_wherever_it_matches() {
     ] {
         rows(&[(&[(name, &text), deep], spec, want)]);
     }
+    // ECMAScript's `\W` holds a letter beyond ASCII, this crate's does not.
+    let text = format!("{PATH}export default {{ resolve: {{ alias: [{{ find: /^@\\/\\W$/, replacement: path.resolve(__dirname, 'alt/x') }}] }} }};\n");
+    let letter = ("src/\u{e9}.ts", X);
+    rows(&[(&[("vite.config.ts", &text), letter], "@/\u{e9}", UNREAD)]);
 }
 
 // Known limit, as before this lane: a relative import and the merged paths lane (one owning

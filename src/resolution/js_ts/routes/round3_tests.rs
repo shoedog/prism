@@ -118,6 +118,18 @@ fn an_overrides_key_outside_the_checked_subset_refuses() {
             "an entry over two lines",
             format!("{PACKAGES}overrides:\n  other:\n    a\n  {entry}\n"),
         ),
+        (
+            "a flow key without a value, no space behind it",
+            format!("{PACKAGES}overrides: {{other,{entry}}}\n"),
+        ),
+        (
+            "a `#` in a plain flow value",
+            format!("{PACKAGES}overrides: {{ other: o/r#v1, {entry} }}\n"),
+        ),
+        (
+            "a quoted key with a space above it",
+            format!("{PACKAGES}\"some key\": 1\noverrides:\n  {entry}\n"),
+        ),
     ] {
         let got = ui(&text);
         if got != "unknown:override_unread" {

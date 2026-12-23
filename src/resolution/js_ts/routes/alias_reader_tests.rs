@@ -341,6 +341,7 @@ fn a_manifest_that_names_another_file_refuses() {
         (r#""typesVersions":{"*":{"x":["./lib/x.ts"]}}"#, other),
         (r#""typesVersions":{"*":{"*":["src/*"]}}"#, same),
         (r#""typesVersions":{"*":{"*":["lib/*"]}}"#, other),
+        (r#""typesVersions":{"*":{"y":["./lib/x.ts"]}}"#, same),
     ];
     let mut wrong = Vec::new();
     for importer in ["app/main.ts", "packages/core/src/main.ts"] {
@@ -396,6 +397,10 @@ fn a_target_is_one_source_below_the_config() {
     // The repository root as target: `<root>.ts` beside it is not in the repository.
     let got = of(r#"{"~":["."]}"#, "~", &[("index.ts", X)]);
     assert_eq!(got, "alias_candidate_uncertifiable");
+    // `baseUrl` answers for a name that no `paths` key matches.
+    let config = r#"{"compilerOptions":{"module":"esnext","moduleResolution":"bundler","baseUrl":".","paths":{"@/*":["./src/*"]}}}"#;
+    let got = of("{}", "src/x", &[("tsconfig.json", config)]);
+    assert_eq!(got, "alias_base_url");
     // An alias on a directory that holds only a declaration or data of the module.
     let vite = value(PATH, &at("types"));
     for file in ["types/x.d.ts", "types/x.json"] {
