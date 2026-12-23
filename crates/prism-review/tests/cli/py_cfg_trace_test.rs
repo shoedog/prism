@@ -44,7 +44,8 @@ fn read(text: &str) -> Dump {
             key += &format!("{} ", fields.remove(field).unwrap());
         }
         if let Some(pair) = fields.get_mut("pair") {
-            let failed = pair.as_array_mut().unwrap().pop().unwrap();
+            let mut failed = pair.as_array_mut().unwrap().pop().unwrap();
+            failed.as_array_mut().unwrap().sort_by_key(Value::to_string);
             key += &pair.to_string();
             row = failed;
         } else {
@@ -71,7 +72,7 @@ fn owner(name: &str) -> &'static Value {
     row.unwrap_or_else(|| panic!("no owner row for {name}")).1
 }
 
-/// The four places where the two implementations are known to differ, put as prism has them. Everything else
+/// The three places where the two implementations are known to differ, put as prism has them. Everything else
 /// in the file is the second implementation's own output.
 fn as_prism_has_it(want: &mut Dump) {
     let row = |want: &Dump, file: &str, name: &str| {
@@ -124,53 +125,60 @@ fn the_dump_equals_the_second_implementations() {
     assert!(wrong.is_empty(), "{} rows differ\n{first}", wrong.len());
 }
 
-/// The coverage the guides state: when the innermost function around both lines of an edge between bare names
-/// is certified, the edge has a row, wherever in it the lines lie. (An edge between two functions has none.)
+/// The coverage the guides state, counted per owner: when every function around both lines of an edge between
+/// bare names is certified, each edge has one row, of the function whose solve made it. (An edge between two
+/// functions has none.)
 #[test]
 fn every_edge_of_a_certified_owner_has_a_row() {
-    let mut rows = BTreeSet::new();
+    let mut rows = BTreeMap::<String, usize>::new();
     let mut owners = Vec::new();
-    for line in run(Some("1")).1.lines().filter(|l| l.starts_with('{')) {
+    for line in run(Some("1")).1.lines().filter(|l| l.starts_with("{\"")) {
         let row: Value = serde_json::from_str(line).unwrap();
+        let owner = json!([row["file"], row["owner"], row["first"]]);
         if let Some(pair) = row["pair"].as_array() {
-            rows.insert(json!([row["file"], pair[0], pair[1], pair[2]]).to_string());
-        } else {
+            let key = json!([owner, pair[0], pair[1], pair[2]]);
+            *rows.entry(key.to_string()).or_default() += 1;
+        } else if row["refused"].is_array() {
             let line = |field: &str| row[field].as_u64().unwrap();
             let lines = line("first")..=line("last");
-            owners.push((row["file"].clone(), lines, row["refused"] == json!([])));
+            owners.push((owner, lines, row["refused"] == json!([])));
         }
     }
-    let (mut with, mut certified) = (0, 0);
+    let mut edges = BTreeMap::<String, (Value, usize)>::new();
     for line in run(None).0.lines() {
         let edge: Value = serde_json::from_str(line).unwrap();
         let (from, to) = (&edge["from"], &edge["to"]);
         let bare = from["path"]["fields"] == json!([]);
-        if from["path"] != to["path"] || !bare || from["file"] != to["file"] {
-            continue;
-        }
-        let row = json!([
-            from["file"],
-            from["path"]["base"],
-            from["start_byte"],
-            to["line"]
-        ]);
-        let has_row = rows.contains(&row.to_string());
-        with += usize::from(has_row);
-        let holds = |lines: &RangeInclusive<u64>| {
-            [from, to].map(|end| lines.contains(&end["line"].as_u64().unwrap())) == [true, true]
-        };
-        let around = owners
-            .iter()
-            .filter(|(file, lines, _)| *file == from["file"] && holds(lines));
-        let innermost = around.min_by_key(|(_, lines, _)| lines.end() - lines.start());
-        if innermost.is_some_and(|owner| owner.2) {
-            certified += 1;
-            assert!(has_row, "no row for {row}");
+        if from["path"] == to["path"] && bare && from["file"] == to["file"] {
+            let (name, byte) = (&from["path"]["base"], &from["start_byte"]);
+            let key = json!([from["file"], name, byte, from["line"], to["line"]]);
+            edges.entry(key.to_string()).or_insert((key, 0)).1 += 1;
         }
     }
+    let (mut checked, mut nested) = (0, 0);
+    for (key, count) in edges.values() {
+        let holds = |lines: &RangeInclusive<u64>| {
+            let ends = [&key[3], &key[4]].map(|line| lines.contains(&line.as_u64().unwrap()));
+            ends == [true, true]
+        };
+        let around: Vec<_> = owners
+            .iter()
+            .filter(|(owner, lines, _)| owner[0] == key[0] && holds(lines))
+            .collect();
+        if around.is_empty() || !around.iter().all(|(_, _, certified)| *certified) {
+            continue;
+        }
+        let row = |owner: &Value| json!([owner, key[1], key[2], key[4]]).to_string();
+        let found = around
+            .iter()
+            .filter_map(|(owner, ..)| rows.get(&row(owner)));
+        assert_eq!(found.sum::<usize>(), *count, "{key}");
+        checked += 1;
+        nested += usize::from(around.len() > 1);
+    }
     assert!(
-        with >= certified && certified > 900,
-        "control: {certified} of {with}"
+        checked > 1100 && nested > 20,
+        "control: {checked}, {nested}"
     );
 }
 
@@ -213,6 +221,59 @@ fn the_kelvin_sign_is_refused_by_its_spelling() {
     assert_eq!(row["names"], all);
 }
 
+/// Every label of the fixtures, edge by edge. In a function without a loop a certified pair has the label of the
+/// second implementation's graph (`expected.labels.jsonl`, column `why`: `graph`); every other label is the one
+/// from before, also in a function the solver refuses (`refused`).
+#[test]
+fn a_certified_pair_without_a_loop_takes_the_graphs_label() {
+    let text = std::fs::read_to_string(fixtures().join("expected.labels.jsonl")).unwrap();
+    let rows: Vec<Value> = text
+        .lines()
+        .skip(1)
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let mut got = BTreeMap::<String, Vec<String>>::new();
+    for line in run(None).0.lines() {
+        let edge: Value = serde_json::from_str(line).unwrap();
+        let (from, to) = (&edge["from"], &edge["to"]);
+        let path = |end: &Value| {
+            let fields = end["path"]["fields"].as_array().unwrap();
+            let parts = std::iter::once(&end["path"]["base"]).chain(fields);
+            let parts: Vec<_> = parts.map(|part| part.as_str().unwrap()).collect();
+            parts.join(".")
+        };
+        let ends = (path(from), path(to));
+        let key = json!([from["file"], ends, from["start_byte"], to["line"]]);
+        let doubt = edge["doubt"].as_str().unwrap_or("exact");
+        let label = doubt.replace("cfg_incomplete", "cfg");
+        got.entry(key.to_string()).or_default().push(label);
+    }
+    let mut want = BTreeMap::<String, Vec<String>>::new();
+    let mut kinds = BTreeMap::<String, usize>::new();
+    for row in &rows {
+        let key = json!([row[0], [row[3], row[4]], row[7], row[6]]);
+        let label = row[9].as_str().unwrap().to_owned();
+        want.entry(key.to_string()).or_default().push(label);
+        if row[8] != row[9] {
+            assert_eq!(row[10], "graph");
+            let kind = format!("{} to {}", row[8], row[9]);
+            *kinds.entry(kind).or_default() += 1;
+        }
+    }
+    let mut wrong = Vec::new();
+    for (key, labels) in &mut want {
+        let got = got.entry(key.clone()).or_default();
+        labels.sort();
+        got.sort();
+        if labels != got {
+            wrong.push(format!("{key}: want {labels:?}, got {got:?}"));
+        }
+    }
+    let list = wrong.join("\n");
+    assert!(wrong.is_empty(), "{} labels\n{list}", wrong.len());
+    assert_eq!(kinds.len(), 7, "control: every kind of move, {kinds:?}");
+}
+
 /// Labels that are wrong today, pinned with what CPython does; the slice that changes each is in the file.
 #[test]
 fn the_rows_of_the_later_slices_have_todays_labels() {
@@ -246,21 +307,20 @@ fn the_rows_of_the_later_slices_have_todays_labels() {
 /// A file that names a hidden reader counts every spelling as a read (`hidden_readers.rs`): the labels of
 /// a fixture must not depend on it.
 #[test]
-fn no_fixture_names_a_hidden_reader() {
+fn only_the_fixture_for_it_names_a_hidden_reader() {
     let mut files = 0;
     for entry in std::fs::read_dir(fixtures()).unwrap() {
         let path = entry.unwrap().path();
+        // The rows of a file that does name them.
+        let hidden = path.ends_with("s42_hidden.py");
         if path.extension().is_some_and(|e| e == "py") {
             let text = std::fs::read_to_string(&path).unwrap();
             let words = text.split(|c: char| !c.is_alphanumeric() && c != '_');
-            assert!(
-                !words
-                    .clone()
-                    .any(|w| ["eval", "exec", "locals"].contains(&w)),
-                "{path:?}"
-            );
+            let named = words.filter(|w| ["eval", "exec", "locals"].contains(w));
+            let named: BTreeSet<_> = named.collect();
+            assert_eq!(named.len(), if hidden { 3 } else { 0 }, "{path:?}");
             files += 1;
         }
     }
-    assert_eq!(files, 14);
+    assert_eq!(files, 16);
 }
