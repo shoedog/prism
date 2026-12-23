@@ -69,8 +69,31 @@ impl<'a> CpgContext<'a> {
     ) {
         let site_view = AstOrderView::new(&self.cpg, self.files);
         let ledger = CrossingLedger::start("primary", Some(&site_view), false);
+        self.cpg.taint_forward_cfg_labeled_with_ledger(
+            sources,
+            policy,
+            ledger,
+            Some(self.files),
+            None,
+        )
+    }
+
+    /// The same, and to `added` the paths that only the steps of a `try` complete (#1131): the
+    /// result is that of [`Self::taint_forward_cfg_labeled`] whatever they are.
+    pub fn taint_forward_cfg_labeled_adding(
+        &self,
+        sources: &[(String, usize)],
+        policy: Option<&TaintCrossingPolicy<'_>>,
+        added: &mut Vec<FlowPath>,
+    ) -> (
+        Vec<FlowPath>,
+        BTreeMap<(VarLocation, VarLocation), EvidencePath>,
+    ) {
+        let site_view = AstOrderView::new(&self.cpg, self.files);
+        let ledger = CrossingLedger::start("primary", Some(&site_view), false);
+        let files = Some(self.files);
         self.cpg
-            .taint_forward_cfg_labeled_with_ledger(sources, policy, ledger, Some(self.files))
+            .taint_forward_cfg_labeled_with_ledger(sources, policy, ledger, files, Some(added))
     }
 
     /// Review's line-seeded return walk uses the parsed files for ledger diagnostics only.

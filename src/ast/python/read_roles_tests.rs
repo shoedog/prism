@@ -1,6 +1,6 @@
 //! The positive read certificate (Refs #1085): closed over tree-sitter-python's grammar, and its
 //! answer for every identifier of a sample that holds each listed position.
-use super::{Role, SLOTS};
+use super::{evaluated, Role, When, SLOTS};
 use crate::ast::ParsedFile;
 use crate::languages::Language;
 use serde_json::Value;
@@ -200,4 +200,46 @@ fn sample_identifiers_take_their_listed_role() {
         }
         assert_eq!(got.join(" "), *expected, "{src}");
     }
+}
+
+/// The evaluation time of a position: the outermost deferral, with a lambda and a nested body above it.
+#[test]
+fn times_combine_from_the_outside_in() {
+    use When::*;
+    for (outer, inner, expected) in [
+        (Eager, Eager, Eager),
+        (Eager, Genexp, Genexp),
+        (Genexp, Eager, Genexp),
+        (Genexp, Annotation, Genexp),
+        (Annotation, Genexp, Annotation),
+        (Genexp, Lambda, Lambda),
+        (Lambda, TypeParam, Lambda),
+        (Lambda, Nested, Nested),
+        (Nested, Lambda, Nested),
+    ] {
+        assert_eq!(inner.within(outer), expected, "{inner:?} in {outer:?}");
+    }
+}
+
+/// Every slot that does not run in place, so that a new row is ruled on here too.
+#[test]
+fn the_deferred_slots() {
+    let rows = SLOTS.iter().filter(|row| row.3 != When::Eager);
+    let mut rows: Vec<_> = rows
+        .map(|row| format!("{} {}.{}", row.3.name(), row.0, row.1))
+        .collect();
+    rows.sort();
+    let expected = "annotation assignment.type\nannotation function_definition.return_type\n\
+        annotation typed_default_parameter.type\nannotation typed_parameter.type\n\
+        genexp for_in_clause.left\ngenexp for_in_clause.right\ngenexp generator_expression.body\n\
+        genexp if_clause.\nlambda lambda.body\nnested class_definition.body\n\
+        nested default_parameter.name\nnested function_definition.body\n\
+        nested typed_default_parameter.name\nnested typed_parameter.\n\
+        typeparam class_definition.type_parameters\n\
+        typeparam function_definition.type_parameters\ntypeparam type_alias_statement.left\n\
+        typeparam type_alias_statement.right";
+    assert_eq!(rows.join("\n"), expected);
+    assert_eq!(evaluated("lambda", "body"), When::Lambda);
+    assert_eq!(evaluated("lambda", "parameters"), When::Eager);
+    assert_eq!(evaluated("if_statement", "consequence"), When::Eager);
 }

@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
 mod c_jumps;
+pub(crate) mod exits;
 mod go_branches;
 mod go_jumps;
 mod go_literal;
@@ -23,6 +24,8 @@ pub(crate) mod js_disposition;
 pub(crate) mod js_loops;
 pub(crate) mod js_ownership;
 pub(crate) mod js_single;
+pub(crate) mod py_owner;
+pub(crate) mod py_pair;
 pub(crate) mod py_single;
 
 use js_ownership::{Doubt, Emit, Own, Producer, Role};
