@@ -389,7 +389,7 @@ func Use() {{
     };
     let variable = app("var NewT = func() *B { return nil }");
     let edges = found(&[GO_MOD, ("app/app.go", &variable)], "z.M");
-    assert!(!edges.iter().any(|e| e.ends_with(" exact")), "{edges:?}");
+    assert!(edges.is_empty(), "{edges:?}");
     // The result list is not read; the function's name says which type.
     let function = app("func NewT() (t *T) { return nil }");
     let edges = found(&[GO_MOD, ("app/app.go", &function)], "z.M");
