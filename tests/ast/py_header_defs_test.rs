@@ -113,11 +113,12 @@ fn mi11_bare_annotation_is_no_def() {
 
 #[test]
 fn control_mi14_nested_def_name_is_no_def() {
-    // Narrowed S1: a nested `def` name gets no def, as on the base; the old def reaches the read.
+    // Narrowed S1: a nested `def` name gets no def, so no kill either; the belt for such writes
+    // (`py_unrecorded`, #1118) keeps the older def's pair from `exact`.
     let src = "def mi14(a):\n    x = a\n    def x():\n        return 1\n    return x\n";
     let l = labels(src, "x");
     assert!(!has_def_at(&l, 3), "{l:?}");
-    assert_eq!(label(&l, 2, 5), Some("exact"), "{l:?}");
+    assert_eq!(label(&l, 2, 5), Some("incomplete"), "{l:?}");
 }
 
 #[test]
@@ -134,11 +135,11 @@ fn control_import_in_a_try_or_if_arm_does_not_kill_the_old_def() {
 
 #[test]
 fn control_mi15_nested_class_name_is_no_def() {
-    // Narrowed S1: a nested `class` name gets no def, as on the base.
+    // Narrowed S1: a nested `class` name gets no def, as on the base; `py_unrecorded` as above.
     let src = "def mi15(a):\n    x = a\n    class x:\n        pass\n    return x\n";
     let l = labels(src, "x");
     assert!(!has_def_at(&l, 3), "{l:?}");
-    assert_eq!(label(&l, 2, 5), Some("exact"), "{l:?}");
+    assert_eq!(label(&l, 2, 5), Some("incomplete"), "{l:?}");
 }
 
 #[test]
@@ -872,11 +873,12 @@ fn known_limit_f2_a_with_as_rebinding_in_the_body() {
 
 #[test]
 fn known_limit_f3_a_match_capture_or_import_rebinding_does_not_kill_the_target() {
-    // Sonnet review F3: match captures get no def and import defs gen without killing.
+    // Sonnet review F3: match captures get no def and import defs gen without killing. The capture's
+    // pairs are withheld from `exact` by name (`py_unrecorded`, #1118), those of the import are not.
     let src = "def f(xs, z):\n    for x in xs:\n        match z:\n            case x:\n                use(x)\n        use(x)\n";
     let l = labels(src, "x");
-    assert_eq!(label(&l, 2, 5), Some("exact"), "{l:?}");
-    assert_eq!(label(&l, 2, 6), Some("exact"), "{l:?}");
+    assert_eq!(label(&l, 2, 5), Some("incomplete"), "{l:?}");
+    assert_eq!(label(&l, 2, 6), Some("incomplete"), "{l:?}");
     let src =
         "def f(xs):\n    for x in xs:\n        y = 1\n        import m as x\n        use(x)\n";
     assert_eq!(label(&labels(src, "x"), 2, 5), Some("exact"));
