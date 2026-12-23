@@ -329,18 +329,17 @@ fn call_stats_counts_python_property_accesses_and_cached_property_getters() {
     let cached = parse(
         &[(
             "r.py",
-            "import functools\nclass R:\n    @functools.cached_property\n    def text(self):\n        return 1\n    def dump(self):\n        return self.text\n",
+            "import functools\nclass R:\n    @functools.cached_property\n    def text(self):\n        return 1\n    def dump(self):\n        return self.text\ndef get(r):\n    return r.text\n",
         )],
         Language::Python,
     );
     let stats = call_stats(&CallGraph::build(&cached));
-    assert_eq!(stats["property_accesses_recorded"], 1);
-    assert_eq!(stats["property_access_cached_property_recorded"], 1);
-    assert_eq!(stats["kinds"], serde_json::json!({"property_access": 1}));
-    assert_eq!(
-        stats["kind_nameonly"],
-        serde_json::json!({"property_access": 1})
-    );
+    assert_eq!(stats["property_accesses_recorded"], 2);
+    assert_eq!(stats["property_access_cached_property_recorded"], 2);
+    let one = serde_json::json!({"property_access": 1});
+    assert_eq!(stats["kinds"], serde_json::json!({"property_access": 2}));
+    assert_eq!(stats["kind_exact"], one);
+    assert_eq!(stats["kind_nameonly"], one);
     assert_eq!(stats["demoted_edges"], 1);
     // A plain `@property` is an access but not a cached one.
     let plain = parse(
@@ -361,15 +360,18 @@ fn call_stats_counts_a_python_call_whose_only_target_is_an_accessor() {
     let files = parse(
         &[(
             "r.py",
-            "class R:\n    @property\n    def ex(self):\n        return 1\n    def dump(self, x):\n        return self.ex(x)\n",
+            "class R:\n    @property\n    def ex(self):\n        return 1\n    def dump(self, x):\n        return self.ex(x)\n    @ex.setter\n    def ex(self, v):\n        pass\n    def put(self, v):\n        self.ex = v\n",
         )],
         Language::Python,
     );
     let stats = call_stats(&CallGraph::build(&files));
     assert_eq!(stats["dropped_python_accessor"], 1);
     assert_eq!(stats["unresolved_unknown_name"], 0);
-    assert_eq!(stats["property_accesses_recorded"], 1);
-    assert_eq!(stats["kinds"], serde_json::json!({"property_access": 1}));
+    assert_eq!(stats["property_accesses_recorded"], 2);
+    let kinds = serde_json::json!({"property_access": 1, "property_write": 1});
+    assert_eq!(stats["kinds"], kinds);
+    assert_eq!(stats["kind_exact"], kinds);
+    assert_eq!(stats["demoted_edges"], 0);
 }
 
 #[test]
