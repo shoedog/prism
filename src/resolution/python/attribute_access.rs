@@ -11,7 +11,9 @@
 //! read inside an assignment target and a called attribute need a known class.
 
 use super::accessors::{function_id, Accessor};
-use super::class_slots::{Object, Part, Slot, SlotReader};
+use super::class_lineage::{base_names, names_reached, Lineage};
+use super::class_slots::{stores_on_self, Object, Part, Slot, SlotReader};
+use crate::ast::python::scopes::PythonBinding;
 use crate::ast::{ParsedFile, PythonAttributeAccess, PythonAttributeRole as Role};
 use crate::call_graph::{
     python_imported_class_route, python_imported_receiver_types, CallGraph, ClassBaseLink,
@@ -24,6 +26,7 @@ use crate::resolution::{
 };
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 use tree_sitter::Node;
 
 /// More getters of one name than this are no evidence for an unknown receiver.
@@ -63,6 +66,8 @@ enum Receiver<'a> {
     Instance(Class<'a>, bool),
     /// The class itself: only a `classproperty` runs.
     Class(Class<'a>),
+    /// `self`, but another binding of the name can reach the access.
+    Rebound(Class<'a>),
     /// `self` in a class whose identity is ambiguous.
     Refused,
     Unknown,
@@ -92,6 +97,8 @@ struct Resolver<'a> {
     fanout: BTreeMap<&'a str, BTreeSet<&'a FunctionId>>,
     lineage: OnceCell<Lineage>,
     slots: RefCell<BTreeMap<SlotKey, Slot>>,
+    /// The bindings of a name in a function, by the id of its node.
+    bindings: RefCell<BTreeMap<(usize, String), Rc<Vec<PythonBinding>>>>,
     /// Answers of [`Resolver::held`]; `true` for a class reached through an import.
     held: RefCell<BTreeMap<(SlotKey, bool), Held>>,
 }
@@ -138,6 +145,7 @@ impl<'a> Resolver<'a> {
             fanout,
             lineage: OnceCell::new(),
             slots: RefCell::default(),
+            bindings: RefCell::default(),
             held: RefCell::default(),
         }
     }
@@ -236,7 +244,8 @@ impl<'a> Resolver<'a> {
     }
 
     /// The class of the receiver, by the evidence method calls use. An outer function lends its
-    /// evidence as long as no scope in between binds the name.
+    /// evidence as long as nothing in between binds the name. The evidence is about one binding:
+    /// where another one can reach the access, no edge is Exact.
     fn receiver(&self, path: &'a str, parsed: &'a ParsedFile, node: Node<'a>) -> Receiver<'a> {
         let Some(object) = node
             .child_by_field_name("object")
@@ -246,7 +255,14 @@ impl<'a> Resolver<'a> {
         };
         let name = parsed.node_text(&object);
         let mut own = true;
+        let mut inner = node;
         for scope in parsed.python_running_scopes(node) {
+            if parsed.python_bound_between(inner, scope, name) {
+                return Receiver::Unknown;
+            }
+            let function = scope.child_by_field_name("definition").unwrap_or(scope);
+            let formal = parsed.python_has_formal(&function, name);
+            let bindings = self.bindings(parsed, function, name);
             if scope.kind() != "lambda" {
                 let known = match name {
                     "self" => self.self_receiver(path, parsed, scope, own),
@@ -254,18 +270,46 @@ impl<'a> Resolver<'a> {
                     _ => self.classified_receiver(path, parsed, scope, name, node, object),
                 };
                 if let Some(known) = known {
-                    return known;
+                    let below = inner != node;
+                    let others = parsed.python_bindings_reaching(&bindings, node, scope, below);
+                    // The classifier has counted the assignments before its own site.
+                    let rebound = match formal {
+                        true => others > 0,
+                        false => below && others > 1,
+                    };
+                    let shared = bindings.iter().any(PythonBinding::is_shared);
+                    return match known {
+                        known if !rebound && !shared => known,
+                        Receiver::Instance(class, _) if name == "self" => Receiver::Rebound(class),
+                        _ => Receiver::Unknown,
+                    };
                 }
                 own = false;
             }
-            if parsed.python_scope_binds(scope, name, node) {
+            if formal || !bindings.is_empty() || function.has_error() {
                 return Receiver::Unknown;
             }
+            inner = scope;
         }
         match self.class_named(path, parsed, name) {
             Some(class) => Receiver::Class(class),
             None => Receiver::Unknown,
         }
+    }
+
+    fn bindings(
+        &self,
+        parsed: &ParsedFile,
+        function: Node<'_>,
+        name: &str,
+    ) -> Rc<Vec<PythonBinding>> {
+        let mut known = self.bindings.borrow_mut();
+        let found = known.entry((function.id(), name.to_string()));
+        let found = found.or_insert_with(|| {
+            let body = function.child_by_field_name("body");
+            Rc::new(body.map_or_else(Vec::new, |body| parsed.python_bindings(body, name)))
+        });
+        found.clone()
     }
 
     fn self_receiver(
@@ -380,8 +424,9 @@ impl<'a> Resolver<'a> {
         };
         let (class, on_class) = match receiver {
             Receiver::Instance(class, _) => (class, false),
+            Receiver::Rebound(class) if role == Accessor::Getter => (class, false),
             Receiver::Class(class) => (class, true),
-            Receiver::Refused | Receiver::Unknown => return open(),
+            Receiver::Rebound(_) | Receiver::Refused | Receiver::Unknown => return open(),
         };
         if on_class && role != Accessor::Getter {
             return open();
@@ -425,7 +470,9 @@ impl<'a> Resolver<'a> {
                 Part::Missing => {}
             }
         }
-        chosen.exact = slot.objects.len() == 1 && !slot.maybe_unbound;
+        let rebound = matches!(receiver, Receiver::Rebound(_));
+        chosen.open |= rebound;
+        chosen.exact = slot.objects.len() == 1 && !slot.maybe_unbound && !rebound;
         chosen
     }
 
@@ -446,7 +493,7 @@ impl<'a> Resolver<'a> {
         if !own.objects.is_empty() {
             return Held::Slot(own);
         }
-        let mut field = own.annotated || stores_on_self(class, name);
+        let mut field = own.annotated || stores_on_self(class.parsed, class.node, name);
         if class.is_root() {
             let dynamic = ["__getattr__", "__getattribute__"]
                 .iter()
@@ -474,7 +521,7 @@ impl<'a> Resolver<'a> {
                     Held::Open
                 };
             }
-            field |= stores_on_self(&base, name);
+            field |= stores_on_self(base.parsed, base.node, name);
             current = base;
         }
         if own.annotated {
@@ -531,7 +578,7 @@ impl<'a> Resolver<'a> {
         chosen: &Chosen,
     ) -> (BTreeSet<FunctionId>, bool) {
         let class = match receiver {
-            Receiver::Refused => return Default::default(),
+            Receiver::Refused | Receiver::Rebound(_) => return Default::default(),
             // An open `self` never fell back to other classes.
             Receiver::Instance(_, true) => return Default::default(),
             Receiver::Instance(class, false) if !chosen.open => Some(class),
@@ -572,55 +619,6 @@ impl<'a> Resolver<'a> {
     }
 }
 
-type Names = BTreeMap<String, BTreeSet<String>>;
-
-/// The classes of the repository by base name, in both directions.
-#[derive(Default)]
-struct Lineage {
-    below: Names,
-    above: Names,
-}
-
-impl Lineage {
-    fn collect(&mut self, parsed: &ParsedFile, node: Node<'_>) {
-        if node.kind() == "class_definition" {
-            if let Some(name) = node.child_by_field_name("name") {
-                let name = parsed.node_text(&name);
-                for base in base_names(parsed, node) {
-                    let below = self.below.entry(base.to_string()).or_default();
-                    below.insert(name.to_string());
-                    let above = self.above.entry(name.to_string()).or_default();
-                    above.insert(base.to_string());
-                }
-            }
-        }
-        let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            let holds_statements = child.kind().ends_with("_statement")
-                || child.kind().ends_with("_clause")
-                || child.kind().ends_with("_definition")
-                || child.kind() == "block";
-            if holds_statements {
-                self.collect(parsed, child);
-            }
-        }
-    }
-}
-
-/// The names one or more steps from `start`.
-fn names_reached<'n>(steps: &'n Names, start: &str) -> BTreeSet<&'n str> {
-    let mut reached = BTreeSet::new();
-    let mut pending: Vec<&str> = vec![start];
-    while let Some(name) = pending.pop() {
-        for next in steps.get(name).into_iter().flatten() {
-            if reached.insert(next.as_str()) {
-                pending.push(next);
-            }
-        }
-    }
-    reached
-}
-
 #[derive(Clone)]
 enum Held {
     Slot(Slot),
@@ -652,65 +650,6 @@ fn class_at<'a>(
     })
 }
 
-/// The last name of each base in the class header: `Base`, `m.Base`, `Base[T]`.
-fn base_names<'a>(parsed: &'a ParsedFile, class: Node<'_>) -> Vec<&'a str> {
-    let Some(bases) = class.child_by_field_name("superclasses") else {
-        return Vec::new();
-    };
-    let mut cursor = bases.walk();
-    let names = bases.named_children(&mut cursor).filter_map(|mut base| {
-        if base.kind() == "subscript" {
-            base = base.child_by_field_name("value")?;
-        }
-        match base.kind() {
-            "identifier" => Some(parsed.node_text(&base)),
-            "attribute" => Some(parsed.node_text(&base.child_by_field_name("attribute")?)),
-            _ => None,
-        }
-    });
-    names.collect()
-}
-
 fn is_protocol(class: &Class<'_>) -> bool {
     base_names(class.parsed, class.node).contains(&"Protocol")
-}
-
-/// Whether a method of the class assigns `self.name`.
-fn stores_on_self(class: &Class<'_>, name: &str) -> bool {
-    fn assigns(parsed: &ParsedFile, node: Node<'_>, name: &str) -> bool {
-        if node.kind() == "assignment" && node.child_by_field_name("right").is_some() {
-            let left = node.child_by_field_name("left");
-            if left.is_some_and(|left| targets(parsed, left, name)) {
-                return true;
-            }
-        }
-        let mut cursor = node.walk();
-        let found = node
-            .named_children(&mut cursor)
-            .any(|child| child.kind() != "class_definition" && assigns(parsed, child, name));
-        found
-    }
-    fn targets(parsed: &ParsedFile, target: Node<'_>, name: &str) -> bool {
-        match target.kind() {
-            "attribute" => {
-                let part = |field| {
-                    let part = target.child_by_field_name(field);
-                    part.map(|part| parsed.node_text(&part))
-                };
-                part("object") == Some("self") && part("attribute") == Some(name)
-            }
-            "pattern_list" | "tuple_pattern" | "list_pattern" => {
-                let mut cursor = target.walk();
-                let found = target
-                    .named_children(&mut cursor)
-                    .any(|child| targets(parsed, child, name));
-                found
-            }
-            _ => false,
-        }
-    }
-    class
-        .node
-        .child_by_field_name("body")
-        .is_some_and(|body| assigns(class.parsed, body, name))
 }

@@ -271,3 +271,42 @@ impl SlotReader<'_> {
         }));
     }
 }
+
+/// Whether a method of the class assigns `self.name`.
+pub(super) fn stores_on_self(parsed: &ParsedFile, class: Node<'_>, name: &str) -> bool {
+    fn assigns(parsed: &ParsedFile, node: Node<'_>, name: &str) -> bool {
+        if node.kind() == "assignment" && node.child_by_field_name("right").is_some() {
+            let left = node.child_by_field_name("left");
+            if left.is_some_and(|left| targets(parsed, left, name)) {
+                return true;
+            }
+        }
+        let mut cursor = node.walk();
+        let found = node
+            .named_children(&mut cursor)
+            .any(|child| child.kind() != "class_definition" && assigns(parsed, child, name));
+        found
+    }
+    fn targets(parsed: &ParsedFile, target: Node<'_>, name: &str) -> bool {
+        match target.kind() {
+            "attribute" => {
+                let part = |field| {
+                    let part = target.child_by_field_name(field);
+                    part.map(|part| parsed.node_text(&part))
+                };
+                part("object") == Some("self") && part("attribute") == Some(name)
+            }
+            "pattern_list" | "tuple_pattern" | "list_pattern" => {
+                let mut cursor = target.walk();
+                let found = target
+                    .named_children(&mut cursor)
+                    .any(|child| targets(parsed, child, name));
+                found
+            }
+            _ => false,
+        }
+    }
+    class
+        .child_by_field_name("body")
+        .is_some_and(|body| assigns(parsed, body, name))
+}

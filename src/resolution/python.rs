@@ -3,6 +3,7 @@
 pub(crate) mod accessors;
 pub(crate) mod attribute_access;
 pub(crate) mod bare_import;
+mod class_lineage;
 mod class_slots;
 pub(crate) mod local_names;
 
