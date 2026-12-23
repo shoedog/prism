@@ -415,11 +415,6 @@ fn the_receiver_follows_the_classifier_of_method_calls() {
             both,
         ),
         (
-            "bound again by a comprehension: a wrong Exact, as for `o.m()`",
-            with("def run(o: K, v):\n    return [o.x for o in v]\n"),
-            &[K_READS],
-        ),
-        (
             "self captured by a nested function",
             format!("{HEAD}{OTHER}class K:\n{GET}    def f(self):\n        def run():\n            return self.x\n        return run\n"),
             &["run: self.x reads K @property"],
@@ -502,4 +497,60 @@ fn an_annotation_keeps_the_accessor_of_a_base_in_another_file() {
     assert_eq!(run(direct, "    x: int = 1\n"), none);
     assert_eq!(run(direct, "    x = 1\n"), none);
     assert_eq!(run("class K(Far):\n", "    x: int\n"), none);
+}
+
+/// The evidence is about one binding of the name. Where another one can reach the access, the
+/// receiver is unknown: never an Exact edge to the class of the first.
+#[test]
+fn a_receiver_bound_again_is_never_exact() {
+    let class = format!("{HEAD}{OTHER}class K:\n{GET}");
+    let with = |code: &str| format!("{class}{code}");
+    let method = |code: &str| {
+        let code: String = code.lines().map(|l| format!("        {l}\n")).collect();
+        format!("{class}    def run(self, v):\n{code}")
+    };
+    let guess: &[&str] = &["run: o.x may read K @property", GUESS];
+    let of_self: &[&str] = &["run: self.x may read K @property"];
+    let guess_self: &[&str] = &[
+        "run: self.x may read K @property",
+        "run: self.x may read Z @property",
+    ];
+    let reads_self: &[&str] = &["run: self.x reads K @property"];
+    check(&[
+        ("a comprehension", with("def run(o: K, v):\n    return [o.x for o in v]\n"), guess),
+        ("its condition", with("def run(o: K, v):\n    return {1 for o in v if o.x}\n"), guess),
+        ("a later clause", with("def run(o: K, v):\n    return [1 for o in v for w in o.x]\n"), guess),
+        ("the first iterable is outside", with("def run(o: K):\n    return [o for o in o.x]\n"), &[K_READS]),
+        ("a comprehension beside it", with("def run(o: K, v):\n    v = [o for o in v]\n    return o.x\n"), &[K_READS]),
+        ("a comprehension over a constructed one", with("def run(v):\n    o = K()\n    return [o.x for o in v]\n"), guess),
+        ("a class body", with("def run(o: K):\n    class C:\n        o = far()\n        y = o.x()\n"), &[]),
+        ("a class body that does not bind it", with("def run(o: K):\n    class C:\n        y = o.x()\n"), &[K_READS]),
+        ("a method does not see the class body", with("def f(o: K):\n    class C:\n        o = far()\n        def run(self):\n            return o.x\n"), &[K_READS]),
+        ("a decorated function", with("@far\ndef run(o: K):\n    o = far()\n    return o.x\n"), guess),
+        ("a tuple target", with("@far\ndef run(o: K):\n    o, p = far()\n    return o.x\n"), guess),
+        ("after the access", with("def run(o: K):\n    y = o.x\n    o = far()\n    return y\n"), &[K_READS]),
+        ("after the access in a loop", with("@far\ndef run(o: K, v):\n    for i in v:\n        i(o.x)\n        o = far()\n"), guess),
+        ("global", with("def run():\n    global o\n    o = K()\n    return o.x\n"), guess),
+        ("nonlocal below", with("def run():\n    o = K()\n    def g():\n        nonlocal o\n        o = far()\n    g()\n    return o.x\n"), guess),
+        ("the outer function binds it later", with("def f():\n    o = K()\n    def run():\n        return o.x\n    o = far()\n    return run\n"), guess),
+        ("self", method("self = far()\nreturn self.x"), of_self),
+        ("self after the access", method("y = self.x\nself = far()\nreturn y"), reads_self),
+        ("self in a tuple target", method("self, o = far()\nreturn self.x"), of_self),
+        ("self in one branch", method("if v:\n    self = far()\nreturn self.x"), of_self),
+        ("self in a loop", method("for i in v:\n    i(self.x)\n    self = far()"), of_self),
+        ("self in a comprehension", method("return [self.x for self in v]"), guess_self),
+        ("self in the first iterable", method("return [self for self in self.x]"), reads_self),
+        ("a rebound self is not written", method("self = far()\nself.x = v"), &[]),
+        ("self deleted attribute", method("del self.y\nreturn self.x"), reads_self),
+        (
+            "self in the first iterable of a nested function",
+            format!("{class}    def f(self):\n        def run():\n            return [self for self in self.x]\n        return run\n"),
+            reads_self,
+        ),
+        (
+            "self bound later by the outer function",
+            format!("{class}    def f(self):\n        def run():\n            return self.x\n        self = far()\n        return run\n"),
+            of_self,
+        ),
+    ]);
 }
