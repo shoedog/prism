@@ -354,6 +354,27 @@ mod tests {
         assert!(anchors("{\"files\": []}").is_empty());
     }
 
+    fn added(diff: &str) -> Vec<usize> {
+        let files = DiffInput::parse_unified_diff(diff).files;
+        files.into_iter().flat_map(|f| f.diff_lines).collect()
+    }
+
+    #[test]
+    fn test_no_newline_marker_is_no_line_of_the_new_file() {
+        // `git diff` of a file whose last line changed, without a newline before or after.
+        let marker = "\\ No newline at end of file\n";
+        let hunk = format!("@@ -1,2 +1,3 @@\n a\n-old\n{marker}+new\n+last\n{marker}");
+        let diff = format!("--- a/a.py\n+++ b/a.py\n{hunk}");
+        assert_eq!(added(&diff), [2, 3]);
+    }
+
+    #[test]
+    fn test_added_line_that_looks_like_a_file_header() {
+        // The added text is `++ i;`, not the header of a file named `i;`.
+        let diff = "--- a/a.c\n+++ b/a.c\n@@ -1,2 +1,4 @@\n a\n+++ i;\n+b\n c\n";
+        assert_eq!(added(diff), [2, 3]);
+    }
+
     #[test]
     fn test_parse_hunk_header() {
         let hunk = parse_hunk_header("@@ -10,6 +10,8 @@ def foo():").unwrap();

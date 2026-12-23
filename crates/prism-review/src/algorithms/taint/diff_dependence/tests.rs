@@ -90,3 +90,24 @@ fn unknown_explicit_or_unloaded_sources_prove_nothing() {
     let elsewhere = BTreeSet::from([("missing".to_string(), 1)]);
     assert!(!of(&[]).is_preexisting(&site(6), &elsewhere));
 }
+
+/// Review round 1: a smaller callable that only shares the line of the source or of the sink.
+#[test]
+fn code_beside_a_smaller_callable_belongs_to_the_function_around_it() {
+    let arrows = (
+        Language::JavaScript,
+        "function h(req) {\n  const a = xs.map((n) => n); const c = req.q;\n  check(c);\n  const b = xs.map((n) => n); run(c);\n}\nfunction g() {\n  return 1;\n}\n",
+    );
+    assert!(!preexisting(arrows, (&[], &[3]), (2, 4)));
+    assert!(preexisting(arrows, (&[7], &[]), (2, 4)));
+    let callback = (
+        Language::JavaScript,
+        "function h(c) {\n  check(c);\n  run(c, (e) => {\n    log(e);\n  });\n}\n",
+    );
+    assert!(!preexisting(callback, (&[], &[2]), (3, 3)));
+}
+
+#[test]
+fn a_deletion_anchor_on_a_module_level_site_counts() {
+    assert!(!preexisting(PY, (&[], &[8]), (8, 8)));
+}
