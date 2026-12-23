@@ -251,3 +251,59 @@ def kb07(xs):
     x = 0
     for x in xs: x + 1
     return x
+
+
+def kc01(c):
+    import math as x
+    while 0:
+        c = x
+    return c
+
+
+def kc02(c):
+    import math as x
+    while False:
+        c = x
+    else:
+        c = 1
+    return c
+
+
+def kc03(c):
+    import math as x
+    while None:
+        c = x
+    return c
+
+
+def kc04(c):
+    import math as x
+    while "a":
+        c = c - 1
+        if c < 0:
+            return c
+    return x
+
+
+def kc05(c):
+    import math as x
+    while 1:
+        c = c - 1
+        if c < 0:
+            break
+    return x
+
+
+def kc06(c):
+    import math as x
+    while True:
+        c = x
+        break
+    return c
+
+
+def kc07(c):
+    import math as x
+    while not c:
+        c = x
+    return c
