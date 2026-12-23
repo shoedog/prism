@@ -393,11 +393,6 @@ fn build_result_with_options(
     let original_n = retained_count(ev);
     let mut shaped = ev.clone();
     shaped.items.truncate(retained);
-    if let Verbosity::Concise = verbosity {
-        for item in &mut shaped.items {
-            item.why.clear();
-        }
-    }
 
     let mut source_clipped = false;
     if shaped
@@ -1616,7 +1611,7 @@ mod tests {
     }
 
     #[test]
-    fn concise_nulls_why() {
+    fn concise_preserves_why() {
         let c: serde_json::Value = serde_json::from_str(
             &shape_result(
                 flat(1),
@@ -1629,7 +1624,7 @@ mod tests {
             .content_text,
         )
         .unwrap();
-        assert!(c["items"][0]["why"].as_array().unwrap().is_empty());
+        assert!(!c["items"][0]["why"].as_array().unwrap().is_empty());
     }
 
     #[test]

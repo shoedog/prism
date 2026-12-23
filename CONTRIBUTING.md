@@ -31,19 +31,19 @@ cargo clippy --workspace -- -D warnings
 
 ## Adding a New Algorithm
 
-1. Create `crates/prism-review/src/algorithms/my_algorithm.rs`
-1. Implement the `SlicingAlgorithm` trait
-1. Register in `crates/prism-review/src/algorithms/mod.rs`
-1. Add tests covering at least Python, JavaScript, and C
-1. Document in the algorithm table in README.md
+1. Add the variant (and its `from_str`, `name`, and `needs_cpg` arms) to the `SlicingAlgorithm` enum in `src/slice.rs`
+2. Create `crates/prism-review/src/algorithms/my_algorithm.rs` implementing a `slice(...) -> Result<SliceResult>` entry point
+3. Register and dispatch the module in `crates/prism-review/src/algorithms/mod.rs` (and `crates/prism-review/src/api/run.rs` if it takes algorithm-specific parameters)
+4. Add tests covering at least Python, JavaScript, and C (plus update `tests/integration/coverage_test.rs` and `coverage/matrix.json`)
+5. Document in the algorithm table in `README.md` and `ALGORITHMS.md`
 
 ## Adding a New Language
 
-1. Add the variant to `Language` enum in `src/languages/mod.rs`
-1. Add tree-sitter grammar dependency to `Cargo.toml`
-1. Implement language-specific queries in `src/languages/mod.rs`
-1. Add a type provider in `src/type_providers/` (optional but recommended)
-1. Add test fixtures in `tests/fixtures/<language>/`
+1. Add the variant to the `Language` enum in `src/languages/mod.rs`
+2. Add the tree-sitter grammar dependency to `Cargo.toml`
+3. Implement language-specific AST/CFG/DFG extraction in `src/languages/mod.rs`, `src/ast/`, and `src/cfg.rs`
+4. Add a type provider in `src/type_providers/` (optional but recommended)
+5. Add test fixtures in `tests/fixtures/<language>/` and language tests in `tests/lang/<language>/`
 
 ## Code Style
 

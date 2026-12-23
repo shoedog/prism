@@ -153,9 +153,9 @@ prism nav repo-map --repo . --format json
 prism nav onboard --repo . --out prism-project-overview.md
 ```
 
-Thirteen subcommands in total: `nodes-at`, `symbol-spans`, `callers`, `callees`, `ego`,
-`module-deps`, `repo-map`, `onboard`, `call-stats`, `dfg-stats`, `interface-manifest`, `functions`,
-`taint-reaches`. `--no-cache`/`--cache-dir` on `nav` gate the whole-repo navigation cache — a separate
+Fifteen subcommands in total: `nodes-at`, `symbol-spans`, `callers`, `callees`, `ego`,
+`module-deps`, `repo-map`, `routes`, `onboard`, `call-stats`, `proto-writes`, `dfg-stats`,
+`interface-manifest`, `functions`, `taint-reaches`. `--no-cache`/`--cache-dir` on `nav` gate the whole-repo navigation cache — a separate
 cache from the diff-review CPG cache (see [CPG Caching](#cpg-caching)).
 
 `prism nav taint-reaches` uses a framed walk by default. It cuts a certified return into a
@@ -915,7 +915,7 @@ Cache behavior:
   rebuild only changed files, merge results
 - **Miss:** Cache stale or absent → full rebuild
 
-The current CPG cache format is v73. DataFlow confidence labels and reaching-definition function
+The current CPG cache format is v217. DataFlow confidence labels and reaching-definition function
 statistics survive cold builds, full hits, and partial hits. Capture reads inside deferred or nested
 callables currently use `NameOnly(CfgIncomplete)`; this B8 capture rule is **PROVISIONAL** pending
 callable-timing work.

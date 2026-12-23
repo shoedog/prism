@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use clap::{parser::ValueSource, ArgMatches};
-use prism::slice::SliceConfig;
+use prism::slice::{SliceConfig, SlicingAlgorithm};
 use prism_review::cli::TargetsArgs;
 use prism_review::output;
 use prism_review::targets::inventory::{
@@ -113,49 +113,56 @@ fn run_review(
     diff: &Path,
     inventory: Option<&InventoryOptions>,
 ) -> Result<TargetsDocument> {
-    const FINDING_ALGORITHMS: &[&str] = &[
-        "echo",
-        "absence",
-        "contract",
-        "provenance",
-        "membrane",
-        "taint",
-        "symmetry",
-        "peer_consistency",
-        "callback_dispatcher",
-        "primitive",
-    ];
-    const EMPTY_ALGORITHMS: &[&str] = &["angle", "delta"];
-    const ACCEPTED: &str = "echo, absence, contract, provenance, membrane, taint, symmetry, peer_consistency, callback_dispatcher, primitive, angle, delta";
+    const ACCEPTED: &str = "echo, absence, contract, provenance, membrane, taint, symmetry, peer (peer_consistency), callback (callback_dispatcher), primitive, angle, delta";
 
     // The acceptance table is deliberately evaluated before canonicalizing the
-    // repo, reading the diff, or building a CPG.
+    // repo, reading the diff, or building a CPG. Normalize through
+    // `SlicingAlgorithm::from_str` so documented short spellings (`peer`,
+    // `callback`, etc.) resolve identically to `peer_consistency` and
+    // `callback_dispatcher`.
     let requested: Vec<String> = args
         .algorithm
         .split(',')
         .map(|name| name.trim().to_lowercase())
         .collect();
+    let mut empty_warnings: Vec<String> = Vec::new();
     for name in &requested {
-        if name == "chop" || name == "conditioned" {
-            anyhow::bail!(
-                "targets: algorithm {name} requires --chop-source/--chop-sink (or --condition); use the top-level command"
-            );
-        }
-        if !FINDING_ALGORITHMS.contains(&name.as_str())
-            && !EMPTY_ALGORITHMS.contains(&name.as_str())
-        {
-            anyhow::bail!(
-                "targets: algorithm {name} produces slice blocks, not findings; accepted: {ACCEPTED}"
-            );
-        }
-        if name == "delta" && args.old_repo.is_none() {
-            anyhow::bail!("targets: delta requires --old-repo");
+        match SlicingAlgorithm::from_str(name) {
+            Some(SlicingAlgorithm::Chop | SlicingAlgorithm::ConditionedSlice) => {
+                anyhow::bail!(
+                    "targets: algorithm {name} requires --chop-source/--chop-sink (or --condition); use the top-level command"
+                );
+            }
+            Some(SlicingAlgorithm::DeltaSlice) => {
+                if args.old_repo.is_none() {
+                    anyhow::bail!("targets: delta requires --old-repo");
+                }
+                empty_warnings.push(name.clone());
+            }
+            Some(SlicingAlgorithm::AngleSlice) => {
+                empty_warnings.push(name.clone());
+            }
+            Some(
+                SlicingAlgorithm::EchoSlice
+                | SlicingAlgorithm::AbsenceSlice
+                | SlicingAlgorithm::ContractSlice
+                | SlicingAlgorithm::ProvenanceSlice
+                | SlicingAlgorithm::MembraneSlice
+                | SlicingAlgorithm::Taint
+                | SlicingAlgorithm::SymmetrySlice
+                | SlicingAlgorithm::PeerConsistencySlice
+                | SlicingAlgorithm::CallbackDispatcherSlice
+                | SlicingAlgorithm::PrimitiveSlice,
+            ) => {}
+            _ => {
+                anyhow::bail!(
+                    "targets: algorithm {name} produces slice blocks, not findings; accepted: {ACCEPTED}"
+                );
+            }
         }
     }
-    for name in &requested {
-        if EMPTY_ALGORITHMS.contains(&name.as_str()) {
-            eprintln!("targets: {name} produces no findings at this version");
-        }
+    for name in &empty_warnings {
+        eprintln!("targets: {name} produces no findings at this version");
     }
 
     let algorithms = prism_review::api::parse_algorithms(&requested.join(","))?;

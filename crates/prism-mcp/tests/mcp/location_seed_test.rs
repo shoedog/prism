@@ -142,8 +142,9 @@ fn anonymous_only(file: &str, source: &str) {
         let text = response["result"]["content"][0]["text"].as_str().unwrap();
         // Preserve usable Return statement nodes; enclosure errors are only the fallback.
         if tool == "nav_ego_graph" && file == "a.js" && line == 5 {
-            let value: Value = serde_json::from_str(text).unwrap();
             assert_eq!(response["result"]["isError"], false);
+            assert!(text.starts_with("# Prism Evidence"), "{text}");
+            let value = &response["result"]["structuredContent"];
             assert_eq!(value["query"], "ego:a.js:5");
             assert!(value["graph"]["nodes"]
                 .as_array()
@@ -274,15 +275,21 @@ fn wrapper_requests(file: &str, source: &str, lines: &[usize], named: Option<&st
         let text = result["content"][0]["text"].as_str().unwrap();
         let correct = if let Some(name) = named {
             result["isError"] != true
-                && serde_json::from_str::<Value>(text).is_ok_and(|value| {
-                    if tool == "nav_ego_graph" {
-                        value["graph"]["nodes"]
-                            .as_array()
-                            .is_some_and(|nodes| !nodes.is_empty())
-                    } else {
-                        text.contains(name)
-                    }
-                })
+                && if matches!(tool, "nav_symbol_spans" | "taint_reaches") {
+                    serde_json::from_str::<Value>(text).is_ok() && text.contains(name)
+                } else {
+                    text.starts_with("# Prism Evidence")
+                        && (tool == "nav_ego_graph" || text.contains(name))
+                        && result.get("structuredContent").is_some_and(|value| {
+                            if tool == "nav_ego_graph" {
+                                value["graph"]["nodes"]
+                                    .as_array()
+                                    .is_some_and(|nodes| !nodes.is_empty())
+                            } else {
+                                true
+                            }
+                        })
+                }
         } else {
             result["isError"] == true
                 && text.rsplit_once('\n').is_some_and(|(error, hint)| {

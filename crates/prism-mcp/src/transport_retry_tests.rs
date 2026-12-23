@@ -8,7 +8,7 @@ use std::time::Duration;
 fn call_repo_map(provider: &mut LazySessionProvider) -> Value {
     let request = json!({
         "jsonrpc": "2.0", "id": 3, "method": "tools/call",
-        "params": {"name": "nav_repo_map", "arguments": {}}
+        "params": {"name": "nav_repo_map", "arguments": {"format": "canonical_json"}}
     });
     match call_tool_response_with_cap_and_mode(
         request.as_object().unwrap(),

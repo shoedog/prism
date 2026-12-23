@@ -358,6 +358,24 @@ fn acceptance_table_and_strict_without_errors_exit_codes() {
     assert!(String::from_utf8_lossy(&angle.stderr)
         .contains("targets: angle produces no findings at this version"));
 
+    for (short, expected_producer) in [
+        ("peer", "PeerConsistencySlice"),
+        ("callback", "CallbackDispatcherSlice"),
+    ] {
+        let out = fixture_run(short, &[]);
+        assert!(
+            out.status.success(),
+            "{short}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let doc = json(&out);
+        assert_eq!(
+            doc["producer"]["algorithms"],
+            serde_json::json!([expected_producer])
+        );
+        check_against_schema(&doc, &contract_schema("targets.schema.json"));
+    }
+
     // No accepted targets producer at this base has a controllable runtime Err
     // path. The binary-unit test pins the non-empty-errors -> 3 decision; this
     // live case pins that strict does not fail a complete run.
