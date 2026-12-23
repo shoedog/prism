@@ -294,6 +294,11 @@ impl RouteInventory {
         }
     }
 
+    /// Every directory whose `package.json` carries `name`.
+    pub(super) fn packages_named(&self, name: &str) -> &[String] {
+        self.names.get(name).map_or(&[], Vec::as_slice)
+    }
+
     fn read_extends(&mut self, root: &Path, configs: &BTreeMap<String, Option<Vec<u8>>>) {
         let mut pending: Vec<(String, Vec<u8>)> = configs
             .iter()
@@ -393,6 +398,11 @@ pub(crate) fn package_json(bytes: Option<&[u8]>) -> Option<serde_json::Value> {
         .filter(serde_json::Value::is_object)
 }
 
+/// A TypeScript config: JSON with comments and trailing commas, after an optional BOM.
+pub(super) fn config_json(bytes: &[u8]) -> Option<serde_json::Value> {
+    super::super::paths_syntax::jsonc(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
+}
+
 /// One `extends` entry of a config.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Extends {
@@ -410,8 +420,8 @@ pub(crate) enum Extends {
 
 /// The `extends` entries of a config (a string, or an array whose later entries win).
 pub(crate) fn extends_entries(inv: &RouteInventory, config: &str, bytes: &[u8]) -> Vec<Extends> {
-    use super::super::paths_syntax::{dir, jsonc, norm};
-    let Some(value) = jsonc(bytes) else {
+    use super::super::paths_syntax::{dir, norm};
+    let Some(value) = config_json(bytes) else {
         return Vec::new();
     };
     let list: Vec<Option<String>> = match value.get("extends") {
@@ -448,19 +458,14 @@ pub(crate) fn extends_entries(inv: &RouteInventory, config: &str, bytes: &[u8]) 
         .collect()
 }
 
-/// The path `extends: "<package>[/<rest>]"` names in the in-repo package at `dir`, as
-/// TypeScript reads it: through `exports` when the package has it (an exact key with a
-/// string target; any other shape is not read), else the `tsconfig` field for the bare name.
+/// The path `extends: "<package>[/<rest>]"` names in the in-repo package at `dir`: the
+/// `tsconfig` field for the bare name, else the subpath. TypeScript applies `exports` and
+/// `typesVersions` here in every mode; a manifest that has one of them is not read.
 fn package_config(inv: &RouteInventory, dir: &str, rest: &str) -> Option<String> {
     use super::super::paths_syntax::norm;
     let pkg = inv.pkg(dir)?;
-    if let Some(exports) = pkg.get("exports") {
-        let target = if rest.is_empty() {
-            exports.as_str().or_else(|| exports.get(".")?.as_str())
-        } else {
-            exports.get(format!("./{rest}"))?.as_str()
-        };
-        return norm(dir, target?);
+    if pkg.get("exports").is_some() || pkg.get("typesVersions").is_some() {
+        return None;
     }
     match pkg.get("tsconfig") {
         Some(field) if rest.is_empty() => norm(dir, field.as_str()?),

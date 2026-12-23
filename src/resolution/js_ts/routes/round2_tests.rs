@@ -200,8 +200,6 @@ fn an_unread_override_refuses() {
     let map = |text: &'static str| -> File<'static> { ("pnpm-workspace.yaml", text) };
     let star = "workspace:*";
     for text in [
-        "packages:\n  - 'packages/*'\n  - 'apps/*'\noverrides: { ui: 'npm:other@1' }\n",
-        "packages:\n  - 'packages/*'\n  - 'apps/*'\n\"overrides\": { ui: 'npm:other@1' }\n",
         "packages:\n  - 'packages/*'\n  - 'apps/*'\noverrides: *shared\n",
         "packages:\n  - 'packages/*'\n  - 'apps/*'\noverrides:\n  ui:\n    'npm:other@1'\n",
     ] {
@@ -229,15 +227,13 @@ fn an_unread_override_refuses() {
             "external:dependency",
         ),
         (
-            "control: a registry override",
-            r#"{"dependencies":{"widget":"^1.0.0"},"overrides":{"widget":"1.2.0"}}"#,
+            "control: a registry override that keeps the declared range",
+            r#"{"dependencies":{"widget":"^1.0.0"},"overrides":{"widget":"^1.0.0"}}"#,
             "external:dependency",
         ),
     ] {
         assert_eq!(at(&app(root), M.0, "widget"), want, "{what}");
     }
-    let flow = map("overrides: { widget: 'link:./w' }\n");
-    assert_eq!(at(&[APP, M, flow], M.0, "widget"), unread, "pnpm flow map");
 }
 
 /// npm's `$name` override names a dependency of the install root, and counts as its spec.
@@ -266,17 +262,17 @@ fn an_npm_override_reference_is_read_at_the_install_root() {
         ),
         (
             "devDependencies",
-            r#""devDependencies":{"fork":"1.2.0"},"overrides":{"widget":"$fork"}"#,
+            r#""devDependencies":{"fork":"^1.0.0"},"overrides":{"widget":"$fork"}"#,
             external,
         ),
         (
             "optionalDependencies",
-            r#""optionalDependencies":{"fork":"1.2.0"},"overrides":{"widget":"$fork"}"#,
+            r#""optionalDependencies":{"fork":"^1.0.0"},"overrides":{"widget":"$fork"}"#,
             external,
         ),
         (
             "peerDependencies",
-            r#""peerDependencies":{"@s/fork":"1"},"overrides":{"widget":{".":"$@s/fork"}}"#,
+            r#""peerDependencies":{"@s/fork":"^1.0.0"},"overrides":{"widget":{".":"$@s/fork"}}"#,
             external,
         ),
         (

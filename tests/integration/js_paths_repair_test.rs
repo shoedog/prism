@@ -274,7 +274,10 @@ fn js_paths_repair_raw_membership() {
                             "{\"extends\":\"./tsconfig.parent.json\"}",
                         );
                     }
-                    assert_base(d.path(), &format!("app.{ext}"));
+                    // The certificate does not read membership: the one mapping above names the file.
+                    let certified = certified_tsx(ext, "lib/real.tsx");
+                    let app = format!("app.{ext}");
+                    assert_merged_refuses(d.path(), &app, "@lib", "picked", certified);
                 }
             }
         }
@@ -301,7 +304,9 @@ fn js_paths_repair_output_options() {
                 serde_json::from_str(&config(serde_json::json!({"@lib":["lib/real"]}))).unwrap();
             cfg["compilerOptions"][key] = serde_json::json!("gen");
             let d = fixture(ext, "@lib", &cfg.to_string());
-            assert_base(d.path(), &format!("app.{ext}"));
+            // An output directory only changes membership, which the certificate does not read.
+            let certified = certified_tsx(ext, "lib/real.tsx");
+            assert_merged_refuses(d.path(), &format!("app.{ext}"), "@lib", "picked", certified);
             cfg["exclude"] = serde_json::json!([]);
             write(d.path(), "tsconfig.json", &cfg.to_string());
             assert_alias(

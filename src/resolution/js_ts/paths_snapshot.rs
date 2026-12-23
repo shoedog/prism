@@ -335,6 +335,21 @@ impl JsPathsSnapshot {
         self.probes.lock().unwrap().insert(p.into());
         self.complete && self.first_pass_occupancy(p).is_none()
     }
+    /// What stands at `p`: 0 a file, 1 a directory, 2 something that was not read (an opaque
+    /// link, a case collision, a name below an unread parent, any name of an incomplete scan);
+    /// `None` only when the absence is proved. The question is part of the cache topology.
+    pub(crate) fn occupancy(&self, p: &str) -> Option<u8> {
+        self.probes.lock().unwrap().insert(p.into());
+        if self.complete {
+            self.first_pass_occupancy(p)
+        } else {
+            Some(2)
+        }
+    }
+    /// The target of the captured link at exactly `p`, when it stays in the repository.
+    pub(crate) fn link_at(&self, p: &str) -> Option<String> {
+        self.links.get(p)?.clone()
+    }
     fn first_pass_occupancy(&self, p: &str) -> Option<u8> {
         if let Some(fact) = self.first_pass_facts.lock().unwrap().get(p).copied() {
             return fact;
@@ -1009,6 +1024,19 @@ mod tests {
                 );
             }
         }
+    }
+    /// What the walk did not finish proves no absence: every name may be occupied.
+    #[test]
+    fn an_incomplete_snapshot_proves_no_path_absent() {
+        let d = tempfile::TempDir::new().unwrap();
+        std::fs::write(d.path().join("a.ts"), "").unwrap();
+        let mut s = JsPathsSnapshot::capture(d.path());
+        assert_eq!((s.occupancy("a.ts"), s.occupancy("b.ts")), (Some(0), None));
+        s.complete = false;
+        assert_eq!(
+            (s.occupancy("a.ts"), s.occupancy("b.ts")),
+            (Some(2), Some(2))
+        );
     }
     #[test]
     fn ambient_literals_and_tolerant_candidates() {

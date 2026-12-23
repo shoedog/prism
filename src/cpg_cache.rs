@@ -383,7 +383,9 @@ mod stream;
 ///   class body (#1126); cached labels change.
 /// - v219: a Go `q.F()` call binds by import identity (#1088 PR 1c); `CallGraph`'s Go import index changes its layout,
 ///   resolved Go edges and their argument, return and callback flow change.
-const CACHE_VERSION: u32 = 219;
+/// - v220: JS/TS calls bind through certified tsconfig `paths` aliases (js-modules slice 1a, #352);
+///   `CallGraph`'s path-module and path-export tables change their layout.
+const CACHE_VERSION: u32 = 220;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -916,7 +918,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 219);
+        assert_eq!(super::CACHE_VERSION, 220);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
