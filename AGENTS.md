@@ -80,14 +80,16 @@ is installed. Bundler tables are read as text (`routes/bundler/values.rs`), neve
 agrees only when every alias table of the file is read completely (literals, a `const` used for nothing else,
 conditionals of these) and EVERY entry some tool matches answers with the certified file; another file is
 `alias_bundler_conflict`, and a spread, a call, an assignment to a table, a value or regular expression outside
-the closed lists `alias_bundler_unread`. The table of the tools' rules is in `routes/bundler/alias.rs`. An ESM named or default import without a merged `Project` row then binds through the row
+the closed lists `alias_bundler_unread`. The table of the tools' rules is in `routes/bundler/alias.rs`.
+An ESM named or default import without a merged `Project` row then binds through the row
 (`PathVia::Certified`, `resolution/js_ts/path_modules.rs`; kind `import_member`, Exact), with an export table
 that follows only relative hops whose target, a `.ts` or `.tsx`, is the one occupant of every form of the path
 (other source extensions, the directory `index`, a `.json` a resolver reads before that directory, and
 `.web`/`.native`/`.ios`/`.android` variants compete; a `browser` map refuses); namespace imports, `require`,
 imported props and argument following still refuse a certified alias. Relative imports through the older lane do
 not have these checks (known limit). Loading asks the table for every import it answers, namespace and type-only
-ones included, and follows those hops, so the snapshot topology covers each path an answer depends on. Counted in `js_module_routes`, admitted although a program may
+ones included, and follows those hops, so the snapshot topology covers each path an answer depends on.
+Counted in `js_module_routes`, admitted although a program may
 name something else: `alias_reference_output` (the file or its terminal lies in a referenced project),
 `alias_bundler_elsewhere`, `alias_types_uninstalled`, `bundler_computed_alias`; `alias_merged_refused` counts
 merged rows the certificate refuses. A checkout with built packages, or one below a directory that has a
