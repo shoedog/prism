@@ -8,6 +8,7 @@ mod defaults;
 pub(crate) use defaults::GoFileDefaults;
 
 use super::import_index::GoImportIndex;
+use super::type_switch::operand_declaration;
 use crate::ast::go::import_specs::{GoImportLiteral, GoImportName};
 use crate::ast::go::qualifier_scope::{
     Descent, GoBinding, GoBindingKind, GoFileBindings, GoUnknownReason,
@@ -46,8 +47,10 @@ impl GoStoredSpec {
 /// The binding of a site's qualifier, as stored.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum GoSiteBinding {
-    /// A declaration nearer than the file block (named by kind): no import at this site.
-    Local(String, usize),
+    /// A declaration nearer than the file block (named by kind): no import at this site. The
+    /// byte is the first one of the declaring name; the name of a type switch has the byte of
+    /// its operand's declaration, or none (`type_switch.rs`).
+    Local(String, Option<usize>),
     /// The explicit alias of spec `n`.
     Alias(usize),
     /// No nearer declaration and no alias: these readable default specs are the candidates.
@@ -213,6 +216,8 @@ pub(crate) fn compute_file_imports(
         sites.sort_by_key(|(site, _)| (site.start_byte, site.end_byte));
         let mut descent = Descent::new(parsed);
         let mut bindings = GoFileBindings::new(parsed);
+        // The operands of type switches lie before the calls that use the name.
+        let mut operands = Descent::new(parsed);
         for (site, q) in sites {
             let key = (site.start_byte, site.end_byte);
             let seen = file.sites.contains_key(&key) || file.bases.contains_key(&key);
@@ -225,7 +230,13 @@ pub(crate) fn compute_file_imports(
             let Some(byte) = qualifier_byte(parsed, nodes, site, q) else {
                 continue;
             };
-            let binding = stored_binding(bindings.binding(q, byte, nodes), &file.specs, q);
+            let mut binding = bindings.binding(q, byte, nodes);
+            if let (GoBindingKind::TypeSwitch, Some(alias)) = (&binding.kind, &binding.decl) {
+                let (alias, clause) = (alias.start, nodes);
+                let at = operand_declaration(parsed, &mut bindings, &mut operands, clause, alias);
+                binding.decl = at.map(|at| at..at);
+            }
+            let binding = stored_binding(binding, &file.specs, q);
             let local = matches!(binding, GoSiteBinding::Local(..));
             match site.qualifier.as_deref() {
                 None if local => {
@@ -275,7 +286,7 @@ fn stored_binding(binding: GoBinding, specs: &[GoStoredSpec], q: &str) -> GoSite
             }
         }
         local => {
-            let at = binding.decl.map_or(0, |decl| decl.start);
+            let at = binding.decl.map(|decl| decl.start);
             GoSiteBinding::Local(local_kind(&local).to_string(), at)
         }
     }

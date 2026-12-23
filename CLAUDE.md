@@ -596,13 +596,17 @@ up next only where the spelled import map leads to the same callee. A receiver n
 declaration writes (`src/call_graph/go/receiver_declaration.rs`): the lexical binder that classes `q.F()`
 (`binding_at`) names the declaration the name denotes at the call, and no other declaration of the name is
 ever asked. A parameter, a named result, a `var`, and a `:=` of `T{}`, `&T{}` or a call (its first result)
-give a type, in a closure too; a `range` variable, a received value, the name of a type switch, a constant, a
-second result, an index expression and a call of a value give none. An assignment, or a later `:=` that reuses
-the local, does not change its type. A name that is no local has the type of the package-level `var`. The base
-`b` of `b.f.M()` is read the same way. Where the binder has no answer (a file with a syntax error), the older
-scan of the function stays. Known limits: interface satisfaction compares the type names of signatures by
-spelling (`http.Dir.Open` counts as `fs.FS.Open`, whose `File` is another package's), and an alias of a type
-under a version path is not followed.
+give a type, in a closure too; a `range` variable, a received value, a constant, a second result, an index
+expression and a call of a value give none. The name of a type switch has the type of the operand's
+declaration in `default`, `case nil` and a clause of several types, when the operand is a plain name
+(`src/call_graph/go/type_switch.rs`); in a clause of one type it has none here. A type that prism cannot
+follow further (generic, external, or a promoted method it does not find) closes the lookup by the method's
+name, for a named result as for a parameter. An assignment, or a later `:=` that reuses the local, does not
+change its type. A name that is no local has the type of the package-level `var`. The base `b` of `b.f.M()` is
+read the same way. Where the binder has no answer (a file with a syntax error), the older scan of the function
+stays. Known limits: interface satisfaction compares the type names of signatures by spelling (`http.Dir.Open`
+counts as `fs.FS.Open`, whose `File` is another package's), and an alias of a type under a version path is not
+followed.
 
 A Go bare call `f(..)` binds a function of the caller's own package or nothing (#1088 PR 0x, `src/resolution/go/bare_call.rs`). When the same-file rung (R4) and the same-package rung (R4.5: same directory without the files Go ignores, `_x.go` and `.x.go` (the same-package rung skips files Go ignores by name unless the caller's file is also ignored; the repository-wide rung can still return an ignored declaration when a dot import may supply the name), then package clause, build constraints and `_test.go` visibility, so a `_test.go` declaration only for a `_test.go` caller) find no function of that name while another package declares one, the site drops `UnknownName` when resolution reaches R5 (an earlier exit stands: a same-directory pool whose every candidate is filtered, such as a `_test.go` declaration seen by a non-test caller, drops `GoSamePkgAllFiltered` and is not counted), counted `go_bare_call_outside_package_drop` in `nav call-stats`, and never reaches the repository-wide rung R5 (`free_single`/`free_multi`). R5 had bound calls of the builtin `new`, of a local function value and of a parameter to a same-named function of another directory (on the six Go corpora 40 Exact edges, every one a call of a function value by the go/types oracle, and 2 NameOnly sites; no correct edge lost). Go never puts another package's declarations in scope under their bare name, except through a dot import: in a file with a dot import (`import . "p"`), an exported name (first letter upper case) may come from the imported package, so such a site keeps the earlier route, R5 included. The drop of an exported name also needs proof that the graph collected the caller file's dot-import facts (`go_dot_import_facts_files`, set by the full and incremental builds); a lightweight graph (`build_skeleton`, `build_direct_subset`, after `remove_files` or `merge`) has none, so an exported name keeps the earlier route there. An unexported name never comes from a dot import, and a dot import is file-scoped (a sibling file's gives nothing). A site whose only same-named functions are in other languages keeps the earlier route, where the family filter drops it (not counted). Other languages keep R5.
 

@@ -8,3 +8,4 @@ pub(crate) mod module_graph;
 pub(crate) mod receiver_declaration;
 pub(crate) mod receiver_index;
 pub(crate) mod receiver_index_visibility;
+mod type_switch;

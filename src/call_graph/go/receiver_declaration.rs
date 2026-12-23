@@ -56,7 +56,8 @@ pub(super) fn classify_declared_receiver(
 ) -> Option<GoClassified> {
     Some(
         match facts.names.receiver_binding(ctx.caller_file, ctx.span())? {
-            GoSiteBinding::Local(_, at) => classify_local(ctx, facts, var_local, *at),
+            GoSiteBinding::Local(_, Some(at)) => classify_local(ctx, facts, var_local, *at),
+            GoSiteBinding::Local(_, None) => GoClassified::default(),
             _ => classify_package_var(ctx, facts, var_local).unwrap_or_default(),
         },
     )
