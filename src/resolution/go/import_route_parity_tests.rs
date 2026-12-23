@@ -310,7 +310,7 @@ fn a_go_file_in_a_scoped_review_keeps_the_rust_edges() {
         let built = build_context(&inputs, &opts).unwrap();
         let cg = &built.ctx.cpg.call_graph;
         let sites = cg.calls.values().flatten();
-        let site = sites.filter(|s| s.caller.file == "src/c.rs" && s.callee_name == "f");
+        let site = sites.filter(|s| s.caller.file == "src/c.rs");
         site.flat_map(|s| cg.resolve_call_site_full(s).resolved)
             .map(|r| format!("{} {:?}", r.target.file, r.confidence))
             .collect::<Vec<_>>()
@@ -463,6 +463,66 @@ fn a_main_or_documentation_file_is_no_part_of_an_imported_package() {
         "//go:build ignore\n\npackage\n\nfunc main() {}\n",
     )]);
     assert_eq!(full(temp.path()), NAMEONLY, "damaged clause");
+}
+
+#[test]
+fn an_aliased_import_binds_one_package_of_its_directory() {
+    let app = "package app\n\nimport q \"example.test/m/lib\"\n\nfunc A() {\n\tq.F()\n}\n";
+    let edges_of = |files: &[(&str, &str)]| {
+        let mut all = vec![("app/app.go", app)];
+        all.extend(files);
+        edges(&load_graph(repo(&all).path()), "app/app.go", "q.F")
+    };
+    // `main` is never imported; beside a real package `documentation` is not either.
+    for clause in ["main", "documentation"] {
+        let gen = format!("//go:build ignore\n\npackage {clause}\n\nfunc F() {{}}\n");
+        assert_eq!(edges_of(&[("lib/gen.go", &gen)]), EXACT, "{clause}");
+    }
+    let documentation = "package documentation\n\nfunc F() {}\n";
+    assert_eq!(
+        edges_of(&[("lib/x.go", documentation)]),
+        EXACT,
+        "its only clause"
+    );
+    assert!(edges_of(&[("lib/x.go", "package main\n\nfunc F() {}\n")]).is_empty());
+    // Two real packages: the build chooses, whichever of them declares `F`.
+    let other = "//go:build other\n\npackage other\n\nfunc G() {}\n";
+    assert_eq!(edges_of(&[("lib/y.go", other)]), NAMEONLY);
+    // A test file's own clause is no second package.
+    let test = "package lib_test\n\nfunc G() {}\n";
+    assert_eq!(
+        edges_of(&[("lib/x_test.go", test)]),
+        EXACT,
+        "external test clause"
+    );
+}
+
+#[test]
+fn a_qualifier_no_readable_import_binds_leaves_the_ladder_unsure() {
+    let app = |spec: &str| {
+        format!("package app\n\nimport \"example.test/m/{spec}\"\n\nfunc A() {{\n\tlib.F()\n}}\n")
+    };
+    let other = "package other\n\ntype lib struct{}\n\nfunc (lib) F() {}\n";
+    // The import that binds `lib` has an escaped path, or a directory of no plain path.
+    for (spec, dir, expected) in [
+        ("\\u0078", "x", "nameonly"),
+        ("testdata", "testdata", "nameonly"),
+        // Control: every import was read, and none binds `lib`.
+        ("other", "x", "exact"),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        write_files(
+            temp.path(),
+            &[
+                ("go.mod", "module example.test/m\n"),
+                (&format!("{dir}/x.go"), "package lib\n\nfunc F() {}\n"),
+                ("other/other.go", other),
+                ("app/app.go", &app(spec)),
+            ],
+        );
+        let got = full(temp.path());
+        assert_eq!(got, [format!("other/other.go:5 {expected}")], "{spec}");
+    }
 }
 
 // ---- What a review says of a function outside its graph. ----
