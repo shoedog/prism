@@ -82,12 +82,24 @@ fn test_javascript_taint_sink_after_a_constant_loop_left_by_an_escaped_label() {
     ]);
 }
 
+/// The route to the sink does not enter the loop, but the CFG draws it only through the loop's exit.
+#[test]
+fn test_javascript_taint_sink_beside_a_constant_loop() {
+    assert_reported(&[
+        ("empty first arm", "  if (s.more()) {\n  } else {\n    while (true) {\n      if (s.done()) return;\n    }\n  }\n"),
+        ("labeled block", "  lab: {\n    if (s.done()) break lab;\n    while (true) {\n      if (s.next()) return;\n    }\n  }\n"),
+        ("switch in the other arm", "  if (s.more()) {\n    while (true) {\n      if (s.done()) return;\n    }\n  } else {\n    switch (s.next()) {\n      case 1:\n        s.step();\n        break;\n      case 2:\n        s.skip();\n        break;\n    }\n  }\n"),
+        ("loop in the first case", "  switch (s.next()) {\n    case 1:\n      while (true) {\n        if (s.done()) return;\n      }\n    case 2:\n      s.step();\n  }\n"),
+    ]);
+}
+
 /// control: a drawn way out keeps the finding, and the code after a loop left only by `return` never runs.
 #[test]
 fn test_javascript_taint_sink_after_a_constant_loop_controls() {
     assert_reported(&[
         ("plain break", "  while (true) {\n    s.step();\n    if (s.done()) break;\n  }\n"),
         ("two-way loop with a switch", "  while (s.more()) {\n    switch (s.next()) {\n      case 1:\n        continue;\n      default:\n        s.step();\n    }\n    break;\n  }\n"),
+        ("loop in the `else` arm", "  if (s.more()) {\n    if (s.next()) {\n      s.step();\n    }\n  } else {\n    while (true) {\n      if (s.done()) return;\n    }\n  }\n"),
         ("loop inside a case", "  switch (s.next()) {\n    case 1:\n      while (true) {\n        if (s.done()) break;\n      }\n  }\n"),
     ]);
     let (lines, _) =

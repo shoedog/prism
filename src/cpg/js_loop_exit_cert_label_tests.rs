@@ -80,23 +80,23 @@ fn a_loop_holding_a_switch_keeps_its_exit() {
     );
 }
 
-/// Without case dispatch the exit is the only route from a loop in one case to the cases after it.
+/// A route that never enters the loop but is not drawn past it borrows the loop's exit: the cases after the
+/// loop's or in a sibling arm (no dispatch), a `continue` in a later case before the loop, a `break` out of a
+/// labeled block, a write the sibling arm may skip, and a first `if` arm that is empty or ends in a compound
+/// statement, whose exits the builder draws into the `else` arm.
 #[test]
-fn a_loop_inside_a_switch_keeps_its_exit() {
+fn a_loop_whose_exit_another_route_borrows_keeps_it() {
     check(
-        &[row("case", "x@2->x@12", "function f() {\n  let x = 2;\n  switch (n()) {\n    case 0:\n      while (true) {\n        foo();\n        if (c()) return;\n      }\n    case 1:\n      foo();\n  }\n  sink(12, x);\n}\n")],
+        &[
+            row("case", "x@2->x@12", "function f() {\n  let x = 2;\n  switch (n()) {\n    case 0:\n      while (true) {\n        foo();\n        if (c()) return;\n      }\n    case 1:\n      foo();\n  }\n  sink(12, x);\n}\n"),
+            row("labeled-block", "x@2->x@10", "function f() {\n  let x = 2;\n  lab: {\n    if (c()) break lab;\n    while (true) {\n      foo();\n      if (c()) return;\n    }\n  }\n  sink(10, x);\n}\n"),
+            row("else-arm", "x@5->x@13", "function f() {\n  let x = 2;\n  if (c()) {\n    if (c()) {\n      x = 5;\n    }\n  } else {\n    while (true) {\n      x = 9;\n      if (b()) break;\n    }\n  }\n  sink(13, x);\n}\n"),
+            row("else-after-empty-arm", "x@2->x@10", "function f() {\n  let x = 2;\n  if (c()) {\n  } else {\n    while (true) {\n      foo();\n      if (b()) return;\n    }\n  }\n  sink(10, x);\n}\n"),
+            row("sibling-switch", "x@2->x@17", "function f() {\n  let x = 2;\n  if (c()) {\n    while (true) {\n      foo();\n      if (b()) return;\n    }\n  } else {\n    switch (n()) {\n      case 0:\n        foo();\n        break;\n      case 1:\n        x = 14;\n    }\n  }\n  sink(17, x);\n}\n"),
+            row("sibling-write", "x@2->x@11", "function f() {\n  let x = 2;\n  if (c()) {\n    while (true) {\n      foo();\n      if (b()) return;\n    }\n  } else {\n    c() && (x = 9);\n  }\n  sink(11, x);\n}\n"),
+            row("earlier-switch", "x@4->x@17", "function f() {\n  let x = 2;\n  while (c()) {\n    x = 4;\n    switch (n()) {\n      case 0:\n        foo();\n        break;\n      case 1:\n        continue;\n    }\n    while (true) {\n      x = 13;\n      if (b()) break;\n    }\n  }\n  sink(17, x);\n}\n"),
+        ],
         true,
-    );
-}
-
-/// KNOWN LIMIT (no occurrence in the three measured corpora): the certificate looks at the loop, not at routes
-/// beside it. A `break` out of a labeled block outside every loop has no edge on main; the false exit of a loop
-/// later in the block hid that. An execution carries this pair, and it is no longer `exact`.
-#[test]
-fn an_undrawn_jump_beside_the_loop_is_a_known_limit() {
-    check(
-        &[row("labeled-block", "x@2->x@10", "function f() {\n  let x = 2;\n  lab: {\n    if (c()) break lab;\n    while (true) {\n      foo();\n      if (c()) return;\n    }\n  }\n  sink(10, x);\n}\n")],
-        false,
     );
 }
 
