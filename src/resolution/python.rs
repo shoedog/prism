@@ -11,6 +11,9 @@ pub(crate) mod local_names;
 #[path = "python/accessors_tests.rs"]
 mod accessors_tests;
 #[cfg(test)]
+#[path = "python/attribute_access_r1_tests.rs"]
+mod attribute_access_r1_tests;
+#[cfg(test)]
 #[path = "python/attribute_access_tests.rs"]
 mod attribute_access_tests;
 #[cfg(test)]

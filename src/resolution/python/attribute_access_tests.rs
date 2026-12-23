@@ -5,12 +5,12 @@ use crate::languages::Language;
 use crate::resolution::ResolutionConfidence;
 use std::collections::BTreeMap;
 
-const GET: &str = "    @property\n    def x(self):\n        return self._x\n";
-const SET: &str = "    @x.setter\n    def x(self, v):\n        self._x = v\n";
+pub(super) const GET: &str = "    @property\n    def x(self):\n        return self._x\n";
+pub(super) const SET: &str = "    @x.setter\n    def x(self, v):\n        self._x = v\n";
 const DEL: &str = "    @x.deleter\n    def x(self):\n        self._x = 0\n";
 /// An unrelated class whose getter the name alone would reach.
-const OTHER: &str = "class Z:\n    @property\n    def x(self):\n        return 0\n";
-const HEAD: &str = "from lib import Far, cache_readonly, classproperty\n";
+pub(super) const OTHER: &str = "class Z:\n    @property\n    def x(self):\n        return 0\n";
+pub(super) const HEAD: &str = "from lib import Far, cache_readonly, classproperty\n";
 
 fn graph(sources: &[(&str, &str)]) -> CallGraph {
     let files: BTreeMap<_, _> = sources
@@ -24,7 +24,7 @@ fn graph(sources: &[(&str, &str)]) -> CallGraph {
 }
 
 /// `run: o.x reads K @property` for an Exact record, `may read` for NameOnly.
-fn accesses(sources: &[(&str, &str)]) -> Vec<String> {
+pub(super) fn accesses(sources: &[(&str, &str)]) -> Vec<String> {
     let cg = graph(sources);
     let text = |file: &str| sources.iter().find(|(path, _)| *path == file).unwrap().1;
     let mut rows: Vec<_> = cg
@@ -56,7 +56,7 @@ fn accesses(sources: &[(&str, &str)]) -> Vec<String> {
     rows
 }
 
-fn check(rows: &[(&str, String, &[&str])]) {
+pub(super) fn check(rows: &[(&str, String, &[&str])]) {
     let mut wrong = Vec::new();
     for (row, src, expected) in rows {
         let found = accesses(&[("m.py", src)]);
