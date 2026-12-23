@@ -1,0 +1,1319 @@
+=== RED A01 one handler returns
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (e) {
+        return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== RED A02 handler raises
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (e) {
+        throw new E1();
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP A06 handler completes
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (e) {
+        log();
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP A07 finally only
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    try {
+        risk();
+    } finally {
+        log();
+    }
+    cp.exec(cmd); // @found
+}
+=== RED A08 handler ends in if, both arms leave
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (e) {
+        if (cond()) {
+            return 1;
+        } else {
+            throw new E1();
+        }
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP A09 handler ends in if, one arm leaves
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (e) {
+        if (cond()) {
+            return 1;
+        }
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP C01 finally completes
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (e) {
+        return 1;
+    } finally {
+        cp.exec(cmd); // @found
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP C02 finally leaves (after is dead)
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (e) {
+        return 1;
+    } finally {
+        return 1;
+    }
+    cp.exec(cmd); // @silent
+}
+=== KEEP C04 finally only, body returns (after is dead)
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    try {
+        risk();
+        return 1;
+    } finally {
+        cp.exec(cmd); // @found
+    }
+    cp.exec(cmd); // @found-dead
+}
+=== KEEP C05 finally, body returns, handler completes
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    try {
+        risk();
+        return 1;
+    } catch (e) {
+        log();
+    } finally {
+        cp.exec(cmd); // @found
+    }
+    cp.exec(cmd); // @found
+}
+=== RED D01 nested in body, then more
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    try {
+        try {
+            risk();
+        } catch (e) {
+            return 1;
+        }
+        cp.exec(cmd); // @found
+    } catch (e) {
+        return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== RED D02 nested is last in body
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    try {
+        try {
+            risk();
+        } catch (e) {
+            return 1;
+        }
+    } catch (e) {
+        return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== RED D03 nested in handler
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (e) {
+        try {
+            risk();
+        } catch (e) {
+            return 1;
+        }
+        cp.exec(cmd); // @found
+        return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== RED D04 nested in finally
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (e) {
+        return 1;
+    } finally {
+        try {
+            risk();
+        } catch (e) {
+            return 1;
+        }
+        cp.exec(cmd); // @found
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP D06 nested, all leaves pass two finally
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    try {
+        try {
+            risk();
+            return 1;
+        } catch (e) {
+            return 1;
+        } finally {
+            cp.exec(cmd); // @found
+        }
+    } finally {
+        cp.exec(cmd); // @found
+    }
+    cp.exec(cmd); // @found-dead
+}
+=== RED D07 body returns, finally raises to the outer handler
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    try {
+        try {
+            risk();
+            cmd = a; // @seed
+            return 1;
+        } finally {
+            risk();
+        }
+    } catch (e) {
+        cp.exec(cmd); // @found
+        return 1;
+    }
+    cp.exec(cmd); // @silent
+}
+=== KEEP D08 body throws, try in finally (after is dead)
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    try {
+        try {
+            risk();
+            throw new E1();
+        } finally {
+            try {
+                risk();
+            } catch (e) {
+                return 1;
+            }
+        }
+    } catch (e) {
+        return 1;
+    }
+    cp.exec(cmd); // @silent
+}
+=== KEEP E01 last in if arm
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    if (cond()) {
+        try {
+            risk();
+        } catch (e) {
+            return 1;
+        }
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP E02 last in if arm, else arm
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    if (cond()) {
+        try {
+            risk();
+        } catch (e) {
+            return 1;
+        }
+    } else {
+        log();
+    }
+    cp.exec(cmd); // @found
+}
+=== RED E03 last in else arm
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    if (cond()) {
+        return 1;
+    } else {
+        try {
+            risk();
+        } catch (e) {
+            return 1;
+        }
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP E04 last in loop, sink on top
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    while (cond()) {
+        cp.exec(cmd); // @found
+        try {
+            risk();
+        } catch (e) {
+            return 1;
+        }
+    }
+    cp.exec(cmd); // @found
+}
+=== RED E05 in loop, handler continues, sink below
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    while (cond()) {
+        try {
+            risk();
+        } catch (e) {
+            continue;
+        }
+        cp.exec(cmd); // @found
+    }
+    cp.exec(cmd); // @found
+}
+=== RED E06 in loop, handler breaks, sink below
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    while (cond()) {
+        try {
+            risk();
+        } catch (e) {
+            break;
+        }
+        cp.exec(cmd); // @found
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP E07 last in loop, handler continues
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    while (cond()) {
+        try {
+            risk();
+        } catch (e) {
+            continue;
+        }
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP E08 retry: break in body, handler completes
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    while (true) {
+        try {
+            risk();
+            break;
+        } catch (e) {
+            log();
+        }
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP E09 retry: break in body, handler continues
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    while (true) {
+        try {
+            risk();
+            break;
+        } catch (e) {
+            continue;
+        }
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP E10 retry: return in body, forever (after is dead)
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    while (true) {
+        try {
+            risk();
+            return 1;
+        } catch (e) {
+            log();
+        }
+    }
+    cp.exec(cmd); // @found-dead
+}
+=== RED E11 last in with
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    {
+        try {
+            risk();
+        } catch (e) {
+            return 1;
+        }
+    }
+    cp.exec(cmd); // @found
+}
+=== RED E12 with in body
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    try {
+        {
+            risk();
+        }
+    } catch (e) {
+        return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP E13 last in switch case
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            try {
+                risk();
+            } catch (e) {
+                return 1;
+            }
+            break;
+        case 2:
+            log();
+            break;
+        default:
+            log();
+    }
+    cp.exec(cmd); // @missed
+}
+=== KEEP F01 body returns (after is dead)
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    try {
+        risk();
+        return 1;
+    } catch (e) {
+        return 1;
+    }
+    cp.exec(cmd); // @silent
+}
+=== KEEP F02 body throws, handler leaves (after is dead)
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    try {
+        risk();
+        throw new E1();
+    } catch (e) {
+        return 1;
+    }
+    cp.exec(cmd); // @silent
+}
+=== KEEP F03 body returns, handler completes
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    try {
+        risk();
+        return 1;
+    } catch (e) {
+        log();
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP F04 body continues (below is dead)
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    while (cond()) {
+        try {
+            risk();
+            continue;
+        } catch (e) {
+            return 1;
+        }
+        cp.exec(cmd); // @silent
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP F05 body breaks (below is dead)
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    while (cond()) {
+        try {
+            risk();
+            break;
+        } catch (e) {
+            return 1;
+        }
+        cp.exec(cmd); // @silent
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP F06 body: if, both arms leave (dead)
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    try {
+        risk();
+        if (cond()) {
+            return 1;
+        } else {
+            throw new E1();
+        }
+    } catch (e) {
+        return 1;
+    }
+    cp.exec(cmd); // @silent
+}
+=== RED F07 body: if, one arm leaves
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    try {
+        risk();
+        if (cond()) {
+            return 1;
+        }
+    } catch (e) {
+        return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP F08 body: endless loop (dead)
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    try {
+        while (true) {
+            risk();
+        }
+    } catch (e) {
+        return 1;
+    }
+    cp.exec(cmd); // @silent
+}
+=== RED F09 body: loop with break
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    try {
+        while (true) {
+            risk();
+            break;
+        }
+    } catch (e) {
+        return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== RED F10 body: loop
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    try {
+        while (cond()) {
+            risk();
+        }
+    } catch (e) {
+        return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP F11 body: nested try, all leave (dead)
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    try {
+        try {
+            risk();
+            return 1;
+        } catch (e) {
+            return 1;
+        }
+    } catch (e) {
+        return 1;
+    }
+    cp.exec(cmd); // @silent
+}
+=== KEEP F12 body: switch, all arms leave (dead)
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    try {
+        risk();
+        switch (pick()) {
+            case 1:
+                return 1;
+            case 2:
+                throw new E1();
+            default:
+                return 1;
+        }
+    } catch (e) {
+        return 1;
+    }
+    cp.exec(cmd); // @silent
+}
+=== KEEP F13 body: switch, one arm completes
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    try {
+        risk();
+        switch (pick()) {
+            case 1:
+                return 1;
+            case 2:
+                log();
+                break;
+            default:
+                return 1;
+        }
+    } catch (e) {
+        return 1;
+    }
+    cp.exec(cmd); // @missed
+}
+=== RED G01 seed in body
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    try {
+        cmd = a; // @seed
+        risk();
+    } catch (e) {
+        return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP G03 seed in handler that leaves
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    try {
+        risk();
+    } catch (e) {
+        cmd = a; // @seed
+        return 1;
+    } finally {
+        cp.exec(cmd); // @found
+    }
+    cp.exec(cmd); // @found-dead
+}
+=== KEEP G07 seed in finally
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    try {
+        risk();
+    } catch (e) {
+        return 1;
+    } finally {
+        cmd = a; // @seed
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP G08 seed in an arm that returns
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    try {
+        if (cond()) {
+            cmd = a; // @seed
+            return 1;
+        }
+        risk();
+    } catch (e) {
+        return 1;
+    }
+    cp.exec(cmd); // @silent
+}
+=== RED G09 seed before return in body
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    try {
+        risk();
+        cmd = a; // @seed
+        return 1;
+    } catch (e) {
+        return 1;
+    } finally {
+        cp.exec(cmd); // @found
+    }
+    cp.exec(cmd); // @silent
+}
+=== RED G10 seed in try in loop, sink on top
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    while (cond()) {
+        cp.exec(cmd); // @found
+        try {
+            cmd = a; // @seed
+            risk();
+        } catch (e) {
+            continue;
+        }
+    }
+    cp.exec(cmd); // @found
+}
+=== RED G11 seed at end of body
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    try {
+        risk();
+        cmd = a; // @seed
+    } catch (e) {
+        return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== RED G15 seed in body with branch before leave
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    try {
+        if (cond()) {
+            cmd = a; // @seed
+            throw new E1();
+        }
+        risk();
+    } catch (e) {
+        cp.exec(cmd); // @found
+    }
+    cp.exec(cmd); // @found
+}
+=== RED G16 seed in body, throw to the handler
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    try {
+        cmd = a; // @seed
+        throw new E1();
+    } catch (e) {
+        cp.exec(cmd); // @found
+    }
+    cp.exec(cmd); // @found
+}
+=== RED G18 seed in handler, inner leave to outer handler
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    try {
+        try {
+            risk();
+        } catch (e) {
+            cmd = a; // @seed
+            throw new E1();
+        }
+    } catch (e) {
+        cp.exec(cmd); // @found
+        return 1;
+    }
+    cp.exec(cmd); // @silent
+}
+=== RED G19 seed in body, inner try only finally, outer handler
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    try {
+        try {
+            cmd = a; // @seed
+            risk();
+        } finally {
+            log();
+        }
+    } catch (e) {
+        cp.exec(cmd); // @found
+        return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== RED J01 optional catch binding
+const cp = require("child_process");
+function run(a) {
+  let cmd;
+  cmd = a; // @seed
+  try {
+    risk();
+  } catch {
+    return;
+  }
+  cp.exec(cmd); // @found
+}
+=== KEEP J02 one line
+const cp = require("child_process");
+function run(a) {
+  let cmd;
+  cmd = a; // @seed
+  try { risk(); } catch (e) { return; }
+  cp.exec(cmd); // @found
+}
+=== KEEP J03 one line, body returns (dead)
+const cp = require("child_process");
+function run(a) {
+  let cmd;
+  cmd = a; // @seed
+  try { return risk(); } catch (e) { return; }
+  cp.exec(cmd); // @found-dead
+}
+=== RED J04 const in body, await
+const cp = require("child_process");
+async function run(a) {
+  let cmd;
+  cmd = a; // @seed
+  try {
+    const x = await risk();
+  } catch (e) {
+    return;
+  }
+  cp.exec(cmd); // @found
+}
+=== RED J05 arrow callback
+const cp = require("child_process");
+on("x", (a) => {
+  let cmd;
+  cmd = a; // @seed
+  try {
+    risk();
+  } catch (e) {
+    return;
+  }
+  cp.exec(cmd); // @found
+});
+=== KEEP J07 labelled break out of try
+const cp = require("child_process");
+function run(a) {
+  let cmd;
+  cmd = a; // @seed
+  out: {
+  try {
+    if (a) break out;
+    return;
+  } catch (e) {
+    return;
+  }
+  }
+  cp.exec(cmd); // @missed
+}
+=== RED J08 for..of, handler continues, sink below
+const cp = require("child_process");
+function run(a) {
+  let cmd;
+  cmd = a; // @seed
+  for (const x of a) {
+  try {
+    risk();
+  } catch (e) {
+    continue;
+  }
+  cp.exec(cmd); // @found
+  }
+}
+=== KEEP J09 else-if chain last
+const cp = require("child_process");
+function run(a) {
+  let cmd;
+  cmd = a; // @seed
+  if (a) {
+    return;
+  } else if (risk()) {
+    try {
+      risk();
+    } catch (e) {
+      return;
+    }
+  }
+  cp.exec(cmd); // @found
+}
+=== KEEP J10 empty catch
+const cp = require("child_process");
+function run(a) {
+  let cmd;
+  cmd = a; // @seed
+  try {
+    risk();
+  } catch (e) {}
+  cp.exec(cmd); // @found
+}
+=== RED J11 empty try body
+const cp = require("child_process");
+function run(a) {
+  let cmd;
+  cmd = a; // @seed
+  try {
+  } catch (e) { return; }
+  cp.exec(cmd); // @found
+}
+=== KEEP J12 do while, try last
+const cp = require("child_process");
+function run(a) {
+  let cmd;
+  cmd = a; // @seed
+  do {
+  try {
+    risk();
+  } catch (e) {
+    return;
+  }
+  } while (risk());
+  cp.exec(cmd); // @found
+}
+=== KEEP J13 process.exit in catch
+const cp = require("child_process");
+function run(a) {
+  let cmd;
+  cmd = a; // @seed
+  try {
+    risk();
+  } catch (e) {
+    process.exit(1);
+  }
+  cp.exec(cmd); // @found
+}
+=== RED J14 method
+const cp = require("child_process");
+class C {
+ run(a) {
+  let cmd;
+  cmd = a; // @seed
+  try {
+    risk();
+  } catch (e) {
+    return;
+  }
+  cp.exec(cmd); // @found
+}
+}
+=== KEEP N01 switch, all arms leave but one
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            return 1;
+        case 2:
+            log();
+            break;
+        default:
+            throw new E1();
+    }
+    cp.exec(cmd); // @missed
+}
+=== KEEP N12 switch, every arm breaks
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            log();
+            break;
+        case 2:
+            log();
+            break;
+        default:
+            log();
+            break;
+    }
+    cp.exec(cmd); // @missed
+}
+=== KEEP N13 switch, last arm falls out
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            log();
+            break;
+        case 2:
+            log();
+            break;
+        default:
+            log();
+    }
+    cp.exec(cmd); // @missed
+}
+=== KEEP N20 loop: seed then break
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    while (cond()) {
+        cmd = a; // @seed
+        break;
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP N24 try in loop: seed, break; handler leaves
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    while (cond()) {
+        try {
+            risk();
+            cmd = a; // @seed
+            break;
+        } catch (e) {
+            return 1;
+        }
+    }
+    cp.exec(cmd); // @missed
+}
+=== KEEP U00 no guard, no try
+const allowedHosts = ["example.com"];
+async function run(a) {
+  let target;
+  target = a; // @seed
+  const parsed = new URL(target);
+  fetch(target); // @found
+}
+=== KEEP U01 guard, no try
+const allowedHosts = ["example.com"];
+async function run(a) {
+  let target;
+  target = a; // @seed
+  const parsed = new URL(target);
+  if (!allowedHosts.includes(parsed.hostname)) {
+    return 1;
+  }
+  fetch(target); // @silent
+}
+=== KEEP U02 guard before the try, handler leaves
+const allowedHosts = ["example.com"];
+async function run(a) {
+  let target;
+  target = a; // @seed
+  const parsed = new URL(target);
+  if (!allowedHosts.includes(parsed.hostname)) {
+    return 1;
+  }
+  try {
+    risk();
+  } catch (e) {
+    return 1;
+  }
+  fetch(target); // @silent
+}
+=== KEEP U03 guard before the try, handler completes
+const allowedHosts = ["example.com"];
+async function run(a) {
+  let target;
+  target = a; // @seed
+  const parsed = new URL(target);
+  if (!allowedHosts.includes(parsed.hostname)) {
+    return 1;
+  }
+  try {
+    risk();
+  } catch (e) {
+    log();
+  }
+  fetch(target); // @silent
+}
+=== KEEP U04 guard first in body, handler leaves
+const allowedHosts = ["example.com"];
+async function run(a) {
+  let target;
+  target = a; // @seed
+  const parsed = new URL(target);
+  try {
+    if (!allowedHosts.includes(parsed.hostname)) {
+      return 1;
+    }
+    risk();
+  } catch (e) {
+    return 1;
+  }
+  fetch(target); // @silent
+}
+=== KEEP U05 guard last in body, handler leaves
+const allowedHosts = ["example.com"];
+async function run(a) {
+  let target;
+  target = a; // @seed
+  const parsed = new URL(target);
+  try {
+    risk();
+    if (!allowedHosts.includes(parsed.hostname)) {
+      return 1;
+    }
+  } catch (e) {
+    return 1;
+  }
+  fetch(target); // @silent
+}
+=== KEEP U06 guard first in body, handler completes
+const allowedHosts = ["example.com"];
+async function run(a) {
+  let target;
+  target = a; // @seed
+  const parsed = new URL(target);
+  try {
+    if (!allowedHosts.includes(parsed.hostname)) {
+      return 1;
+    }
+    risk();
+  } catch (e) {
+    log();
+  }
+  fetch(target); // @missed
+}
+=== KEEP U07 guard last in body, handler completes
+const allowedHosts = ["example.com"];
+async function run(a) {
+  let target;
+  target = a; // @seed
+  const parsed = new URL(target);
+  try {
+    risk();
+    if (!allowedHosts.includes(parsed.hostname)) {
+      return 1;
+    }
+  } catch (e) {
+    log();
+  }
+  fetch(target); // @missed
+}
+=== KEEP U09 guard in body, sink in body
+const allowedHosts = ["example.com"];
+async function run(a) {
+  let target;
+  target = a; // @seed
+  const parsed = new URL(target);
+  try {
+    if (!allowedHosts.includes(parsed.hostname)) {
+      return 1;
+    }
+    risk();
+    fetch(target); // @silent
+  } catch (e) {
+    return 1;
+  }
+}
+=== KEEP U10 guard in body, sink in finally
+const allowedHosts = ["example.com"];
+async function run(a) {
+  let target;
+  target = a; // @seed
+  const parsed = new URL(target);
+  try {
+    if (!allowedHosts.includes(parsed.hostname)) {
+      return 1;
+    }
+    risk();
+  } catch (e) {
+    return 1;
+  } finally {
+    fetch(target); // @missed
+  }
+}
+=== KEEP U11 guard in finally, handler leaves
+const allowedHosts = ["example.com"];
+async function run(a) {
+  let target;
+  target = a; // @seed
+  const parsed = new URL(target);
+  try {
+    risk();
+  } catch (e) {
+    return 1;
+  } finally {
+    if (!allowedHosts.includes(parsed.hostname)) {
+      return 1;
+    }
+    log();
+  }
+  fetch(target); // @silent
+}
+=== KEEP U12 guard in finally, handler completes
+const allowedHosts = ["example.com"];
+async function run(a) {
+  let target;
+  target = a; // @seed
+  const parsed = new URL(target);
+  try {
+    risk();
+  } catch (e) {
+    log();
+  } finally {
+    if (!allowedHosts.includes(parsed.hostname)) {
+      return 1;
+    }
+    log();
+  }
+  fetch(target); // @silent
+}
+=== KEEP U13 guard in handler that completes
+const allowedHosts = ["example.com"];
+async function run(a) {
+  let target;
+  target = a; // @seed
+  const parsed = new URL(target);
+  try {
+    risk();
+  } catch (e) {
+    if (!allowedHosts.includes(parsed.hostname)) {
+      return 1;
+    }
+    log();
+  }
+  fetch(target); // @missed
+}
+=== RED U14 guard in one arm before the try
+const allowedHosts = ["example.com"];
+async function run(a) {
+  let target;
+  target = a; // @seed
+  const parsed = new URL(target);
+  if (a) {
+    if (!allowedHosts.includes(parsed.hostname)) {
+      return 1;
+    }
+  }
+  try {
+    risk();
+  } catch (e) {
+    return 1;
+  }
+  fetch(target); // @found
+}
+=== KEEP U17 guard after the try
+const allowedHosts = ["example.com"];
+async function run(a) {
+  let target;
+  target = a; // @seed
+  const parsed = new URL(target);
+  try {
+    risk();
+  } catch (e) {
+    return 1;
+  }
+  if (!allowedHosts.includes(parsed.hostname)) {
+    return 1;
+  }
+  fetch(target); // @silent
+}
+=== KEEP U18 guard in body, sink in handler
+const allowedHosts = ["example.com"];
+async function run(a) {
+  let target;
+  target = a; // @seed
+  const parsed = new URL(target);
+  try {
+    if (!allowedHosts.includes(parsed.hostname)) {
+      return 1;
+    }
+    risk();
+  } catch (e) {
+    fetch(target); // @missed
+    return 1;
+  }
+}
+=== KEEP U19 AllowBranch around the try
+const allowedHosts = ["example.com"];
+async function run(a) {
+  let target;
+  target = a; // @seed
+  const parsed = new URL(target);
+  if (allowedHosts.includes(parsed.hostname)) {
+    try {
+      risk();
+    } catch (e) {
+      return 1;
+    }
+    fetch(target); // @silent
+  }
+}

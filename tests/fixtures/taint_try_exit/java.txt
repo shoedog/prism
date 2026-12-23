@@ -1,0 +1,1278 @@
+=== RED A01 one handler returns
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (E1 e) {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED A02 handler raises
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (E1 e) {
+        throw new E1();
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED A03 two handlers, both leave
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (E1 e) {
+        return 1;
+    } catch (E2 e) {
+        throw new E1();
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP A04 two, second completes
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (E1 e) {
+        return 1;
+    } catch (E2 e) {
+        log();
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED A05 two, first completes
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (E1 e) {
+        log();
+    } catch (E2 e) {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP A06 handler completes
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (E1 e) {
+        log();
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP A07 finally only
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        risk();
+    } finally {
+        log();
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED A08 handler ends in if, both arms leave
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (E1 e) {
+        if (cond()) {
+            return 1;
+        } else {
+            throw new E1();
+        }
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP A09 handler ends in if, one arm leaves
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (E1 e) {
+        if (cond()) {
+            return 1;
+        }
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP C01 finally completes
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (E1 e) {
+        return 1;
+    } finally {
+        Runtime.getRuntime().exec(cmd); // @found
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP C02 finally leaves (after is dead)
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (E1 e) {
+        return 1;
+    } finally {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @silent
+    return 0;
+    }
+}
+=== KEEP C04 finally only, body returns (after is dead)
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        risk();
+        return 1;
+    } finally {
+        Runtime.getRuntime().exec(cmd); // @found
+    }
+    Runtime.getRuntime().exec(cmd); // @found-dead
+    return 0;
+    }
+}
+=== KEEP C05 finally, body returns, handler completes
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        risk();
+        return 1;
+    } catch (E1 e) {
+        log();
+    } finally {
+        Runtime.getRuntime().exec(cmd); // @found
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED D01 nested in body, then more
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        try {
+            risk();
+        } catch (E1 e) {
+            return 1;
+        }
+        Runtime.getRuntime().exec(cmd); // @found
+    } catch (E1 e) {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED D02 nested is last in body
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        try {
+            risk();
+        } catch (E1 e) {
+            return 1;
+        }
+    } catch (E1 e) {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED D03 nested in handler
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (E1 e) {
+        try {
+            risk();
+        } catch (E1 e) {
+            return 1;
+        }
+        Runtime.getRuntime().exec(cmd); // @found
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED D04 nested in finally
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (E1 e) {
+        return 1;
+    } finally {
+        try {
+            risk();
+        } catch (E1 e) {
+            return 1;
+        }
+        Runtime.getRuntime().exec(cmd); // @found
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP D06 nested, all leaves pass two finally
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        try {
+            risk();
+            return 1;
+        } catch (E1 e) {
+            return 1;
+        } finally {
+            Runtime.getRuntime().exec(cmd); // @found
+        }
+    } finally {
+        Runtime.getRuntime().exec(cmd); // @found
+    }
+    Runtime.getRuntime().exec(cmd); // @found-dead
+    return 0;
+    }
+}
+=== RED D07 body returns, finally raises to the outer handler
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    try {
+        try {
+            risk();
+            cmd = a; // @seed
+            return 1;
+        } finally {
+            risk();
+        }
+    } catch (E1 e) {
+        Runtime.getRuntime().exec(cmd); // @found
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @silent
+    return 0;
+    }
+}
+=== KEEP D08 body throws, try in finally (after is dead)
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        try {
+            risk();
+            throw new E1();
+        } finally {
+            try {
+                risk();
+            } catch (E1 e) {
+                return 1;
+            }
+        }
+    } catch (E1 e) {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @silent
+    return 0;
+    }
+}
+=== KEEP E01 last in if arm
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    if (cond()) {
+        try {
+            risk();
+        } catch (E1 e) {
+            return 1;
+        }
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP E02 last in if arm, else arm
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    if (cond()) {
+        try {
+            risk();
+        } catch (E1 e) {
+            return 1;
+        }
+    } else {
+        log();
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED E03 last in else arm
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    if (cond()) {
+        return 1;
+    } else {
+        try {
+            risk();
+        } catch (E1 e) {
+            return 1;
+        }
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP E04 last in loop, sink on top
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    while (cond()) {
+        Runtime.getRuntime().exec(cmd); // @found
+        try {
+            risk();
+        } catch (E1 e) {
+            return 1;
+        }
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED E05 in loop, handler continues, sink below
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    while (cond()) {
+        try {
+            risk();
+        } catch (E1 e) {
+            continue;
+        }
+        Runtime.getRuntime().exec(cmd); // @found
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED E06 in loop, handler breaks, sink below
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    while (cond()) {
+        try {
+            risk();
+        } catch (E1 e) {
+            break;
+        }
+        Runtime.getRuntime().exec(cmd); // @found
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP E07 last in loop, handler continues
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    while (cond()) {
+        try {
+            risk();
+        } catch (E1 e) {
+            continue;
+        }
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP E08 retry: break in body, handler completes
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    while (true) {
+        try {
+            risk();
+            break;
+        } catch (E1 e) {
+            log();
+        }
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP E09 retry: break in body, handler continues
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    while (true) {
+        try {
+            risk();
+            break;
+        } catch (E1 e) {
+            continue;
+        }
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP E10 retry: return in body, forever (after is dead)
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    while (true) {
+        try {
+            risk();
+            return 1;
+        } catch (E1 e) {
+            log();
+        }
+    }
+    Runtime.getRuntime().exec(cmd); // @found-dead
+    return 0;
+    }
+}
+=== RED E11 last in with
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    synchronized (LOCK) {
+        try {
+            risk();
+        } catch (E1 e) {
+            return 1;
+        }
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED E12 with in body
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        synchronized (LOCK) {
+            risk();
+        }
+    } catch (E1 e) {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP E13 last in switch case
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            try {
+                risk();
+            } catch (E1 e) {
+                return 1;
+            }
+            break;
+        case 2:
+            log();
+            break;
+        default:
+            log();
+    }
+    Runtime.getRuntime().exec(cmd); // @missed
+    return 0;
+    }
+}
+=== KEEP F01 body returns (after is dead)
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        risk();
+        return 1;
+    } catch (E1 e) {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @silent
+    return 0;
+    }
+}
+=== KEEP F02 body throws, handler leaves (after is dead)
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        risk();
+        throw new E1();
+    } catch (E1 e) {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @silent
+    return 0;
+    }
+}
+=== KEEP F03 body returns, handler completes
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        risk();
+        return 1;
+    } catch (E1 e) {
+        log();
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP F04 body continues (below is dead)
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    while (cond()) {
+        try {
+            risk();
+            continue;
+        } catch (E1 e) {
+            return 1;
+        }
+        Runtime.getRuntime().exec(cmd); // @silent
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP F05 body breaks (below is dead)
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    while (cond()) {
+        try {
+            risk();
+            break;
+        } catch (E1 e) {
+            return 1;
+        }
+        Runtime.getRuntime().exec(cmd); // @silent
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP F06 body: if, both arms leave (dead)
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        risk();
+        if (cond()) {
+            return 1;
+        } else {
+            throw new E1();
+        }
+    } catch (E1 e) {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @silent
+    return 0;
+    }
+}
+=== RED F07 body: if, one arm leaves
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        risk();
+        if (cond()) {
+            return 1;
+        }
+    } catch (E1 e) {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP F08 body: endless loop (dead)
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        while (true) {
+            risk();
+        }
+    } catch (E1 e) {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @silent
+    return 0;
+    }
+}
+=== RED F09 body: loop with break
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        while (true) {
+            risk();
+            break;
+        }
+    } catch (E1 e) {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED F10 body: loop
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        while (cond()) {
+            risk();
+        }
+    } catch (E1 e) {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP F11 body: nested try, all leave (dead)
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        try {
+            risk();
+            return 1;
+        } catch (E1 e) {
+            return 1;
+        }
+    } catch (E1 e) {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @silent
+    return 0;
+    }
+}
+=== KEEP F12 body: switch, all arms leave (dead)
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        risk();
+        switch (pick()) {
+            case 1:
+                return 1;
+            case 2:
+                throw new E1();
+            default:
+                return 1;
+        }
+    } catch (E1 e) {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @silent
+    return 0;
+    }
+}
+=== KEEP F13 body: switch, one arm completes
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        risk();
+        switch (pick()) {
+            case 1:
+                return 1;
+            case 2:
+                log();
+                break;
+            default:
+                return 1;
+        }
+    } catch (E1 e) {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @missed
+    return 0;
+    }
+}
+=== RED G01 seed in body
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    try {
+        cmd = a; // @seed
+        risk();
+    } catch (E1 e) {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED G02 seed in body, sinks in handlers
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    try {
+        cmd = a; // @seed
+        risk();
+    } catch (E1 e) {
+        Runtime.getRuntime().exec(cmd); // @found
+        return 1;
+    } catch (E2 e) {
+        Runtime.getRuntime().exec(cmd); // @found
+        throw new E1();
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP G03 seed in handler that leaves
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    try {
+        risk();
+    } catch (E1 e) {
+        cmd = a; // @seed
+        return 1;
+    } finally {
+        Runtime.getRuntime().exec(cmd); // @found
+    }
+    Runtime.getRuntime().exec(cmd); // @found-dead
+    return 0;
+    }
+}
+=== KEEP G04 seed in handler that completes
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    try {
+        risk();
+    } catch (E1 e) {
+        cmd = a; // @seed
+    } catch (E2 e) {
+        return 1;
+    } finally {
+        Runtime.getRuntime().exec(cmd); // @found
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED G05 seed in 1st handler, 2nd leaves
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    try {
+        risk();
+    } catch (E1 e) {
+        cmd = a; // @seed
+    } catch (E2 e) {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP G07 seed in finally
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    try {
+        risk();
+    } catch (E1 e) {
+        return 1;
+    } finally {
+        cmd = a; // @seed
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP G08 seed in an arm that returns
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    try {
+        if (cond()) {
+            cmd = a; // @seed
+            return 1;
+        }
+        risk();
+    } catch (E1 e) {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @silent
+    return 0;
+    }
+}
+=== RED G09 seed before return in body
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    try {
+        risk();
+        cmd = a; // @seed
+        return 1;
+    } catch (E1 e) {
+        return 1;
+    } finally {
+        Runtime.getRuntime().exec(cmd); // @found
+    }
+    Runtime.getRuntime().exec(cmd); // @silent
+    return 0;
+    }
+}
+=== RED G10 seed in try in loop, sink on top
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    while (cond()) {
+        Runtime.getRuntime().exec(cmd); // @found
+        try {
+            cmd = a; // @seed
+            risk();
+        } catch (E1 e) {
+            continue;
+        }
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED G11 seed at end of body
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    try {
+        risk();
+        cmd = a; // @seed
+    } catch (E1 e) {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP G12 seed in 1st handler, sink in 2nd handler
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    try {
+        risk();
+    } catch (E1 e) {
+        cmd = a; // @seed
+    } catch (E2 e) {
+        Runtime.getRuntime().exec(cmd); // @found-dead
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP G14 seed in body, handler 1 completes
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    try {
+        cmd = a; // @seed
+        risk();
+    } catch (E1 e) {
+        Runtime.getRuntime().exec(cmd); // @found
+    } catch (E2 e) {
+        Runtime.getRuntime().exec(cmd); // @found
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED G15 seed in body with branch before leave
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    try {
+        if (cond()) {
+            cmd = a; // @seed
+            throw new E1();
+        }
+        risk();
+    } catch (E1 e) {
+        Runtime.getRuntime().exec(cmd); // @found
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED G16 seed in body, throw to the handler
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    try {
+        cmd = a; // @seed
+        throw new E1();
+    } catch (E1 e) {
+        Runtime.getRuntime().exec(cmd); // @found
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED G17 seed in body, handler 2 completes
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    try {
+        cmd = a; // @seed
+        risk();
+    } catch (E1 e) {
+        return 1;
+    } catch (E2 e) {
+        Runtime.getRuntime().exec(cmd); // @found
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED G18 seed in handler, inner leave to outer handler
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    try {
+        try {
+            risk();
+        } catch (E1 e) {
+            cmd = a; // @seed
+            throw new E1();
+        }
+    } catch (E1 e) {
+        Runtime.getRuntime().exec(cmd); // @found
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @silent
+    return 0;
+    }
+}
+=== RED G19 seed in body, inner try only finally, outer handler
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    try {
+        try {
+            cmd = a; // @seed
+            risk();
+        } finally {
+            log();
+        }
+    } catch (E1 e) {
+        Runtime.getRuntime().exec(cmd); // @found
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP N01 switch, all arms leave but one
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            return 1;
+        case 2:
+            log();
+            break;
+        default:
+            throw new E1();
+    }
+    Runtime.getRuntime().exec(cmd); // @missed
+    return 0;
+    }
+}
+=== KEEP N12 switch, every arm breaks
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            log();
+            break;
+        case 2:
+            log();
+            break;
+        default:
+            log();
+            break;
+    }
+    Runtime.getRuntime().exec(cmd); // @missed
+    return 0;
+    }
+}
+=== KEEP N13 switch, last arm falls out
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            log();
+            break;
+        case 2:
+            log();
+            break;
+        default:
+            log();
+    }
+    Runtime.getRuntime().exec(cmd); // @missed
+    return 0;
+    }
+}
+=== KEEP N20 loop: seed then break
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    while (cond()) {
+        cmd = a; // @seed
+        break;
+    }
+    Runtime.getRuntime().exec(cmd); // @missed
+    return 0;
+    }
+}
+=== KEEP N24 try in loop: seed, break; handler leaves
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    while (cond()) {
+        try {
+            risk();
+            cmd = a; // @seed
+            break;
+        } catch (E1 e) {
+            return 1;
+        }
+    }
+    Runtime.getRuntime().exec(cmd); // @missed
+    return 0;
+    }
+}
+=== RED V01 try with resources, catch leaves
+class A {
+  int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try (R r = open()) {
+      risk();
+    } catch (Exception e) {
+      return 1;
+    }
+  Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+  }
+}
+=== KEEP V02 try with resources only
+class A {
+  int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try (R r = open()) {
+      risk();
+    }
+  Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+  }
+}
+=== RED V03 with resources, finally
+class A {
+  int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try (R r = open()) {
+      risk();
+    } catch (Exception e) {
+      return 1;
+    } finally {
+    Runtime.getRuntime().exec(cmd); // @found
+    }
+  Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+  }
+}
+=== RED V04 multi catch
+class A {
+  int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+      risk();
+    } catch (E1 | E2 e) {
+      throw e;
+    }
+  Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+  }
+}
+=== KEEP V05 with resources, seed in body, sink in catch
+class A {
+  int run(String a) throws Exception {
+    String cmd = null;
+    try (R r = open()) {
+      cmd = a; // @seed
+      risk();
+    } catch (Exception e) {
+    Runtime.getRuntime().exec(cmd); // @found
+      return 1;
+    }
+    return 0;
+  }
+}
+=== KEEP V06 arrow switch, all but one leave
+class A {
+  int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+      case 1 -> { return 1; }
+      default -> { log(); }
+    }
+  Runtime.getRuntime().exec(cmd); // @missed
+    return 0;
+  }
+}
+=== RED V07 synchronized body with try last
+class A {
+  int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    synchronized (this) {
+    try {
+      risk();
+    } catch (Exception e) {
+      return 1;
+    }
+    }
+  Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+  }
+}
+=== RED V08 labelled loop, catch continues label
+class A {
+  int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    out: while (more()) {
+      while (more()) {
+    try {
+      risk();
+    } catch (Exception e) {
+      continue out;
+    }
+  Runtime.getRuntime().exec(cmd); // @found
+      }
+    }
+    return 0;
+  }
+}
