@@ -6,15 +6,24 @@ use crate::common::*;
 /// The `taint_sink` lines of `f(req, s)`: `const cmd = req.body.cmd;` on line 2 (the changed line), `body` from
 /// line 3, then `exec(cmd);`. Returns the lines and the sink's line.
 fn sinks_after(body: &str) -> (BTreeSet<usize>, usize) {
+    sinks_in(Language::JavaScript, body)
+}
+
+fn sinks_in(language: Language, body: &str) -> (BTreeSet<usize>, usize) {
+    let name = match language {
+        Language::TypeScript => "a.ts",
+        Language::Tsx => "a.tsx",
+        _ => "a.js",
+    };
     let source =
         format!("function f(req, s) {{\n  const cmd = req.body.cmd;\n{body}  exec(cmd);\n}}\n");
     let sink = 3 + body.lines().count();
-    let parsed = ParsedFile::parse("a.js", &source, Language::JavaScript).unwrap();
+    let parsed = ParsedFile::parse(name, &source, language).unwrap();
     assert_eq!(parsed.parse_error_count, 0, "{source}");
-    let files = BTreeMap::from([("a.js".to_string(), parsed)]);
+    let files = BTreeMap::from([(name.to_string(), parsed)]);
     let diff = DiffInput {
         files: vec![DiffInfo {
-            file_path: "a.js".to_string(),
+            file_path: name.to_string(),
             modify_type: ModifyType::Modified,
             diff_lines: BTreeSet::from([2]),
         }],
@@ -91,6 +100,22 @@ fn test_javascript_taint_sink_beside_a_constant_loop() {
         ("switch in the other arm", "  if (s.more()) {\n    while (true) {\n      if (s.done()) return;\n    }\n  } else {\n    switch (s.next()) {\n      case 1:\n        s.step();\n        break;\n      case 2:\n        s.skip();\n        break;\n    }\n  }\n"),
         ("loop in the first case", "  switch (s.next()) {\n    case 1:\n      while (true) {\n        if (s.done()) return;\n      }\n    case 2:\n      s.step();\n  }\n"),
     ]);
+}
+
+/// #1096 fold 2: the only way to the `break` is an arm whose end the CFG does not draw.
+#[test]
+fn test_js_ts_taint_sink_after_a_constant_loop_with_an_undrawn_arm() {
+    let rows = [
+        ("unbraced first arm", "  while (true) {\n    if (s.done())\n      void s.step();\n    else\n      return 0;\n    break;\n  }\n"),
+        ("arm holding an empty block", "  while (true) {\n    if (s.done()) {\n      {}\n    } else {\n      return 0;\n    }\n    break;\n  }\n"),
+        ("unbraced `else if` chain", "  while (true) {\n    if (s.done())\n      void s.step();\n    else if (s.more())\n      continue;\n    else\n      return 0;\n    break;\n  }\n"),
+    ];
+    for language in [Language::JavaScript, Language::TypeScript, Language::Tsx] {
+        for (name, body) in rows {
+            let (lines, sink) = sinks_in(language, body);
+            assert_eq!(lines, BTreeSet::from([sink]), "{name} {language:?}");
+        }
+    }
 }
 
 /// control: a drawn way out keeps the finding, and the code after a loop left only by `return` never runs.

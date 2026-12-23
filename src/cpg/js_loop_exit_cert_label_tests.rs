@@ -8,13 +8,13 @@
 use super::census_label_tests::{labels_of, labels_of_main_loops};
 use crate::languages::Language;
 
-struct Row {
+pub(super) struct Row {
     name: &'static str,
     edge: &'static str,
     source: &'static str,
 }
 
-const fn row(name: &'static str, edge: &'static str, source: &'static str) -> Row {
+pub(super) const fn row(name: &'static str, edge: &'static str, source: &'static str) -> Row {
     Row { name, edge, source }
 }
 
@@ -22,15 +22,36 @@ fn is_exact(labels: &[String]) -> bool {
     labels.iter().any(|l| l == "exact")
 }
 
-/// Every row is `exact` under main's loop CFG; each must be `exact` (`want`) or not at this head.
-fn check(rows: &[Row], want: bool) {
+pub(super) const TS: [Language; 2] = [Language::TypeScript, Language::Tsx];
+pub(super) const ALL: [Language; 3] = [Language::JavaScript, Language::TypeScript, Language::Tsx];
+
+/// Every row is `exact` under main's loop CFG; each must be `exact` (`want`) or not at this head, in JS, TS and
+/// TSX (three grammars, which spell some of these forms with different nodes).
+pub(super) fn check(rows: &[Row], want: bool) {
+    check_in(&ALL, rows, want);
+}
+
+pub(super) fn check_in(languages: &[Language], rows: &[Row], want: bool) {
+    for (r, &language) in rows
+        .iter()
+        .flat_map(|r| languages.iter().map(move |l| (r, l)))
+    {
+        let main = labels_of_main_loops(language, r.source, r.edge);
+        assert!(is_exact(&main), "{} {language:?}: main {main:?}", r.name);
+    }
+    check_head(languages, rows, want);
+}
+
+/// `check_in` for rows whose control main's loop CFG cannot give.
+pub(super) fn check_head(languages: &[Language], rows: &[Row], want: bool) {
     let mut wrong = Vec::new();
-    for r in rows {
-        let main = labels_of_main_loops(Language::JavaScript, r.source, r.edge);
-        assert!(is_exact(&main), "{}: main {main:?}", r.name);
-        let head = labels_of(Language::JavaScript, r.source, r.edge);
+    for (r, &language) in rows
+        .iter()
+        .flat_map(|r| languages.iter().map(move |l| (r, l)))
+    {
+        let head = labels_of(language, r.source, r.edge);
         if head.is_empty() || is_exact(&head) != want {
-            wrong.push(format!("{} {}: {head:?}", r.name, r.edge));
+            wrong.push(format!("{} {language:?} {}: {head:?}", r.name, r.edge));
         }
     }
     assert!(wrong.is_empty(), "want exact={want}:\n{}", wrong.join("\n"));

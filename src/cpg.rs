@@ -58,6 +58,8 @@ mod js_cfg_797_784_label_tests;
 #[cfg(test)]
 mod js_loop_exit_cert_label_tests;
 #[cfg(test)]
+mod js_loop_exit_route_label_tests;
+#[cfg(test)]
 mod js_param_defs_tests;
 #[cfg(test)]
 mod js_single_statement_tests;
