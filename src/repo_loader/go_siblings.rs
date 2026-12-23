@@ -92,7 +92,7 @@ impl GoSiblings {
         let mut needed: BTreeMap<String, bool> = BTreeMap::new();
         for (path, parsed) in go_files(files) {
             for spec in parsed.go_import_specs() {
-                if spec.name == GoImportName::Default {
+                if matches!(spec.name, GoImportName::Default | GoImportName::Dot) {
                     let own = needed.entry(dir_of(path).to_string()).or_default();
                     *own |= path.ends_with("_test.go");
                 }
@@ -213,7 +213,7 @@ fn read_directory(root: &Path, dir: &str, with_tests: bool) -> Directory {
         let Some(test) = GoHides::file_named(&path).file else {
             continue;
         };
-        if name.starts_with(['_', '.']) || (test && !with_tests) {
+        if test && !with_tests {
             continue;
         }
         // go/build skips a directory, and a link to one, whatever its name.

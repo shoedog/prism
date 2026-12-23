@@ -38,7 +38,7 @@
 use super::manifest_walk::Walked;
 use super::{LoadedRepo, SkipReason, SkippedFile};
 use crate::ast::ParsedFile;
-use crate::call_graph::go::import_index::{import_prefix, module_path_of_go_mod};
+use crate::call_graph::go::import_index::{go_reads, import_prefix, module_path_of_go_mod};
 use crate::languages::Language;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -83,11 +83,11 @@ impl GoHides {
     }
 
     /// A file the load did not read, by its name. The suffixes are Go's own, case-sensitive:
-    /// it reads no `x.GO`, and `x_TEST.go` is an ordinary file.
+    /// it reads no `x.GO`, and `x_TEST.go` is an ordinary file. Nor does it read `_x.go`.
     pub(crate) fn file_named(path: &str) -> Self {
         let base = path.rsplit('/').next().unwrap_or(path);
         Self {
-            file: base.ends_with(".go").then(|| base.ends_with("_test.go")),
+            file: go_reads(base).then(|| base.ends_with("_test.go")),
             manifest: base == "go.mod" || base == "go.work",
             ..Self::default()
         }
@@ -216,8 +216,25 @@ pub struct GoInventoryProbe {
     /// The files the load could not decode, parse or open, which no walk can tell.
     content: Vec<String>,
     loaded: Option<String>,
-    /// The last walk, repeated when something it rests on changed.
-    walked: Mutex<Walked>,
+    /// The last walk with the losses below `build` and `dist`, repeated when something they
+    /// rest on changed.
+    walked: Mutex<(Walked, BTreeMap<String, GoLoss>)>,
+}
+
+/// The walk a probe keeps. The trees skipped by name are read here, under its stamps, and
+/// leave its refusals.
+fn stamped_walk(root: &Path) -> (Walked, BTreeMap<String, GoLoss>) {
+    let mut walked = Walked::stamped(root);
+    let refused = std::mem::take(&mut walked.refused);
+    let (trees, refused): (Vec<_>, _) = refused.into_iter().partition(read_by_name);
+    walked.refused = refused;
+    let mut below = BTreeMap::new();
+    for tree in trees {
+        skipped_tree(root, &tree.path, &mut below, &mut |path| {
+            walked.rests_on(path)
+        });
+    }
+    (walked, below)
 }
 
 impl GoInventoryProbe {
@@ -233,7 +250,7 @@ impl GoInventoryProbe {
                 .map(|skip| skip.path.clone())
                 .collect(),
             loaded: repo.manifest_hashes.get(IDENTITY_KEY).cloned(),
-            walked: Mutex::new(Walked::stamped(&repo.root)),
+            walked: Mutex::new(stamped_walk(&repo.root)),
         })
     }
 
@@ -243,10 +260,11 @@ impl GoInventoryProbe {
     }
 
     pub(crate) fn identity(&self) -> Option<String> {
-        let mut walked = self.walked.lock().unwrap_or_else(|e| e.into_inner());
-        if !walked.holds() {
-            *walked = Walked::stamped(&self.root);
+        let mut kept = self.walked.lock().unwrap_or_else(|e| e.into_inner());
+        if !kept.0.holds() {
+            *kept = stamped_walk(&self.root);
         }
+        let (walked, below) = &*kept;
         let content = self.content.iter().filter_map(|path| {
             let reason = content_refusal(&self.root, path)?;
             let path = path.clone();
@@ -254,7 +272,8 @@ impl GoInventoryProbe {
         });
         // The walk's own record of the same path is the later one, and stands.
         let refused: Vec<_> = content.chain(walked.refused.iter().cloned()).collect();
-        let losses = classify(&self.root, &refused);
+        let mut losses = classify(&self.root, &refused);
+        losses.extend(below.clone());
         let lossy_paths = walked.lossy_paths.clone();
         GoTree {
             losses,
@@ -310,7 +329,7 @@ pub(super) fn classify(root: &Path, skipped: &[SkippedFile]) -> BTreeMap<String,
             continue;
         };
         if read_by_name(skip) {
-            skipped_tree(root, &skip.path, &mut out);
+            skipped_tree(root, &skip.path, &mut out, &mut |_| ());
             continue;
         }
         let hides = match &skip.reason {
@@ -349,12 +368,19 @@ fn insert(out: &mut BTreeMap<String, GoLoss>, path: String, reason: &'static str
 /// Reads the names below a skipped directory (`build/`): per directory the first `.go` file
 /// and the first `_test.go` one, each `go.mod` (its module line) and `go.work`, links and
 /// entries that cannot be read. Directories that no plain import path enters, or that the
-/// loader skips anywhere, are not entered.
-fn skipped_tree(root: &Path, dir: &str, out: &mut BTreeMap<String, GoLoss>) {
+/// loader skips anywhere, are not entered. `rests_on` hears of each path whose change could
+/// change the answer, before it is read.
+fn skipped_tree(
+    root: &Path,
+    dir: &str,
+    out: &mut BTreeMap<String, GoLoss>,
+    rests_on: &mut dyn FnMut(&Path),
+) {
     #[cfg(test)]
     tests::TREE_READS.with(|reads| reads.set(reads.get() + 1));
     const REASON: &str = "ignored";
     let dir = dir.trim_end_matches('/');
+    rests_on(&root.join(dir));
     let names = std::fs::read_dir(root.join(dir)).and_then(|entries| {
         let named = entries.map(|e| Ok(e?.file_name().to_string_lossy().into_owned()));
         named.collect::<std::io::Result<Vec<String>>>()
@@ -374,19 +400,24 @@ fn skipped_tree(root: &Path, dir: &str, out: &mut BTreeMap<String, GoLoss>) {
             if super::BUILTIN_SKIP_DIRS.contains(&name.as_str()) {
                 insert(out, format!("{path}/"), REASON, GoHides::tree());
             } else {
-                skipped_tree(root, &path, out);
+                skipped_tree(root, &path, out, rests_on);
             }
             continue;
         }
+        // A regular file changes its type only with its directory.
+        if name == "go.mod" || !meta.is_ok_and(|m| m.is_file()) {
+            rests_on(&root.join(&path));
+        }
         let mut hides = by_target_type(root, &path);
         if let Some(test) = hides.file {
-            // One loss of each kind covers the directory; go never reads `_*` and `.*`.
-            if name.starts_with(['_', '.']) || !seen.insert(test) {
+            // One loss of each kind covers the directory.
+            if !seen.insert(test) {
                 hides.file = None;
             }
         }
         if name == "go.mod" {
-            let declared = |path: &str| {
+            let mut declared = |path: &str| {
+                rests_on(&root.join(path));
                 let text = std::fs::read_to_string(root.join(path)).ok()?;
                 module_path_of_go_mod(&text)
             };

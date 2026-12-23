@@ -27,19 +27,27 @@ pub(super) struct Walked {
     seen: Option<Vec<(PathBuf, Stamp)>>,
 }
 
-/// Changes with a path's content, its entries, its type and its permissions.
-type Stamp = Option<(u64, Option<SystemTime>, [i64; 3])>;
+/// Changes with a path's content, its entries, its type and its permissions; for a link also
+/// with those of its target.
+type Stamp = (Option<Status>, Option<Status>);
+type Status = (u64, Option<SystemTime>, [i64; 3]);
 
 fn stamp(path: &Path) -> Stamp {
-    let meta = std::fs::symlink_metadata(path).ok()?;
+    let own = std::fs::symlink_metadata(path).ok();
+    let link = own.as_ref().is_some_and(std::fs::Metadata::is_symlink);
+    let target = link.then(|| std::fs::metadata(path).ok()).flatten();
+    (own.map(status), target.map(status))
+}
+
+fn status(meta: std::fs::Metadata) -> Status {
     #[cfg(unix)]
-    let status = {
+    let change = {
         use std::os::unix::fs::MetadataExt;
         [meta.ctime(), meta.ctime_nsec(), meta.ino() as i64]
     };
     #[cfg(not(unix))]
-    let status = [0; 3];
-    Some((meta.len(), meta.modified().ok(), status))
+    let change = [0; 3];
+    (meta.len(), meta.modified().ok(), change)
 }
 
 impl Walked {
@@ -75,7 +83,7 @@ impl Walked {
         self
     }
 
-    fn rests_on(&mut self, path: &Path) {
+    pub(super) fn rests_on(&mut self, path: &Path) {
         if let Some(seen) = &mut self.seen {
             seen.push((path.to_path_buf(), stamp(path)));
         }

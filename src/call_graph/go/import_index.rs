@@ -142,6 +142,11 @@ impl GoInventoryFile {
     pub(crate) fn is_test(&self) -> bool {
         self.base.ends_with("_test.go")
     }
+
+    /// Whether the file declares `name` as a package-level `var`, `const` or `type`.
+    pub(crate) fn declares(&self, name: &str) -> bool {
+        self.members.iter().any(|member| member.name == name)
+    }
 }
 
 /// Facts of one directory holding at least one loaded Go file.
@@ -236,6 +241,12 @@ pub(crate) fn dir_of(path: &str) -> &str {
 /// Base name of a repository-relative path.
 pub(crate) fn base_of(path: &str) -> &str {
     path.rsplit_once('/').map(|(_, b)| b).unwrap_or(path)
+}
+
+/// Whether Go reads a file of this base name as a source file: it ignores `_x.go` and
+/// `.x.go`, so they declare nothing and hide nothing.
+pub(crate) fn go_reads(base: &str) -> bool {
+    base.ends_with(".go") && !base.starts_with(['_', '.'])
 }
 
 impl GoImportIndex {
@@ -371,7 +382,9 @@ impl GoImportIndex {
         let test = caller.ends_with("_test.go");
         let files = self.dirs.get(dir_of(caller)).map(|facts| &facts.files);
         files.into_iter().flatten().filter(move |file| {
-            (test || !file.is_test()) && (file.clause.is_none() || file.clause == clause)
+            go_reads(&file.base)
+                && (test || !file.is_test())
+                && (file.clause.is_none() || file.clause == clause)
         })
     }
 
@@ -426,10 +439,10 @@ impl GoImportIndex {
         file.clause.as_deref()
     }
 
-    /// The files of `dir` that can be part of the package the caller imports from it: V(c, D),
-    /// for another directory without its `main` files, which no import names, and without its
-    /// `documentation` files where a file of a third clause is the package. Only a clause that
-    /// was read counts; a build constraint alone proves nothing.
+    /// The files of `dir` that can be part of the package the caller imports from it: V(c, D)
+    /// without its `documentation` files, which go ignores, and without its `main` files,
+    /// which only the external test of a `main` package imports (`package main_test`, its own
+    /// directory). Only a clause that was read counts; a build constraint alone proves nothing.
     pub(crate) fn importable<'a>(
         &'a self,
         dir: &str,
@@ -437,17 +450,17 @@ impl GoImportIndex {
         caller_clause: Option<&str>,
     ) -> Vec<&'a GoInventoryFile> {
         let mut files = self.visible(dir, caller, caller_clause);
-        if dir != dir_of(caller) {
-            let is =
-                |f: &GoInventoryFile, clause| !f.parse_error && f.clause.as_deref() == Some(clause);
-            files.retain(|f| !is(f, "main"));
-            let package = |f: &&GoInventoryFile| {
-                !f.is_test() && f.clause.is_some() && !is(f, "documentation")
-            };
-            if files.iter().any(package) {
-                files.retain(|f| !is(f, "documentation"));
-            }
-        }
+        let own_main = dir == dir_of(caller)
+            && caller.ends_with("_test.go")
+            && caller_clause == Some("main_test");
+        files.retain(|f| {
+            f.parse_error
+                || match f.clause.as_deref() {
+                    Some("documentation") => false,
+                    Some("main") => own_main,
+                    _ => true,
+                }
+        });
         files
     }
 
@@ -462,15 +475,10 @@ impl GoImportIndex {
             return Vec::new();
         };
         let same_dir_test = caller.ends_with("_test.go") && dir_of(caller) == dir;
-        let by_name = |base: &str| {
-            base.ends_with(".go")
-                && !(base.starts_with('_') || base.starts_with('.'))
-                && (!base.ends_with("_test.go") || same_dir_test)
-        };
         facts
             .files
             .iter()
-            .filter(|file| by_name(&file.base))
+            .filter(|file| go_reads(&file.base) && (!file.is_test() || same_dir_test))
             .filter(|file| !(file.is_test() && file.clause.as_deref() == caller_clause))
             .collect()
     }

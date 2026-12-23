@@ -132,15 +132,27 @@ impl GoModules {
         }
     }
 
-    /// Every directory (existing or not) whose own import path is `import`.
+    /// Every directory (existing or not) `import` names: by its own import path, or, without
+    /// a module path above it, by a trailing run of the segments (`GoImportIndex::lookup`).
     pub(crate) fn directories_of(&self, import: &str) -> Vec<String> {
-        self.modules
-            .iter()
-            .filter_map(|(root, module)| {
-                let dir = join(root, below(import, module.as_ref()?)?);
-                (self.root_of(&dir) == root).then_some(dir)
+        let own = self.modules.iter().filter_map(|(root, module)| {
+            let dir = join(root, below(import, module.as_ref()?)?);
+            (self.root_of(&dir) == root).then_some(dir)
+        });
+        let unnamed = self.modules.iter().filter(|(_, module)| module.is_none());
+        let mut roots: Vec<&str> = unnamed.map(|(root, _)| root.as_str()).collect();
+        if !self.modules.contains_key("") {
+            roots.push("");
+        }
+        let starts = || std::iter::once(0).chain(import.match_indices('/').map(|(at, _)| at + 1));
+        let named = roots.into_iter().flat_map(|root| {
+            starts().filter_map(move |at| {
+                let tail = &import[at..];
+                let dir = join(root, tail);
+                (self.split(&dir) == (None, tail)).then_some(dir)
             })
-            .collect()
+        });
+        own.chain(named).collect()
     }
 
     /// The import paths an unread input at `path` may hide.

@@ -682,9 +682,15 @@ fn a_dot_import_may_declare_an_exported_qualifier() {
         let temp = unbound("\"x\"", &[("app/app.go", &app), ("other/other.go", other)]);
         write_files(temp.path(), files);
         let got = edges(&load_graph(temp.path()), "app/app.go", "Lib.F");
-        let mut opts = ReviewOptions::new(temp.path());
-        opts.no_cache = true;
-        let inputs = load_review_inputs(&opts, &diff(&["app/app.go", "other/other.go"])).unwrap();
+        let mut loaded = vec!["app/app.go", "other/other.go"];
+        loaded.extend(
+            files
+                .iter()
+                .map(|(name, _)| *name)
+                .filter(|n| !n.starts_with("app/")),
+        );
+        let opts = ReviewOptions::new(temp.path());
+        let inputs = load_review_inputs(&opts, &diff(&loaded)).unwrap();
         let built = build_context(&inputs, &opts).unwrap();
         let review = edges(&built.ctx.cpg.call_graph, "app/app.go", "Lib.F");
         assert_eq!(got, review, "{imports}, review");
@@ -693,12 +699,14 @@ fn a_dot_import_may_declare_an_exported_qualifier() {
     let nameonly = ["other/other.go:5 nameonly"];
     let dot = "\t. \"other.test/v9\"\n";
     assert_eq!(run(dot, &[]), nameonly, "the only import");
-    // The path of another import ends with the name, and its package is `extra`.
+    // The path of another import ends with the name, and its package is `extra`: the
+    // ladder's edge by that spelling proves no more than a drop would.
     let stem = format!("{dot}\t\"example.test/m/Lib\"\n");
-    let extra = ("Lib/x.go", "package extra\n\nfunc Use() {}\n");
+    let extra = ("Lib/x.go", "package extra\n\nfunc F() {}\n");
+    let got = run(&stem, &[extra]);
     assert_eq!(
-        run(&stem, &[extra]),
-        nameonly,
+        got,
+        ["Lib/x.go:3 nameonly"],
         "beside the path's last segment"
     );
     // The package declares it, and a dot import may not declare it again.

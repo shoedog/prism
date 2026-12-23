@@ -25,9 +25,7 @@
 use crate::call_graph::go::import_index::{
     dir_of, plain_import_path, GoCoverage, GoLookupKind, GoMemberKind,
 };
-use crate::call_graph::go::import_sites::{
-    GoFileDefaults, GoSiteBinding, GoStoredName, GoStoredSpec,
-};
+use crate::call_graph::go::import_sites::{GoFileDefaults, GoSiteBinding, GoStoredName};
 use crate::call_graph::{CallGraph, CallSite, FunctionId};
 use std::collections::BTreeSet;
 
@@ -180,7 +178,8 @@ impl CallGraph {
     ///   directory that gave a candidate. Asked of every class.
     /// - A shadowed qualifier, a package-level name and a name nothing in the file block binds
     ///   rest on the caller file alone: the other premises are not asked of them.
-    /// - `module_path_unread`: every `go.mod` the loader saw gives its module path. One that
+    /// - `module_path_unread`: every `go.mod` the loader saw outside `testdata`
+    ///   and `vendor` gives its module path. One that
     ///   does not is a loss for the whole repository.
     /// - `path_not_one_to_one`: no path the loader saw needed a lossy normalisation. One that
     ///   did is a loss for the whole repository.
@@ -253,6 +252,10 @@ impl CallGraph {
             targets_read: true,
             own_incomplete: false,
         };
+        // A dot import may declare an exported `q`: `no_binder`, neither an import nor a
+        // declaration is excluded.
+        let dotted = q.starts_with(char::is_uppercase)
+            && specs.iter().any(|spec| spec.name == GoStoredName::Dot);
         let aliases: &[usize] = match binding {
             GoSiteBinding::Local(kind) => {
                 reading.class = GoImportClass::of(GoImportOutcome::Shadowed(kind.clone()));
@@ -263,7 +266,11 @@ impl CallGraph {
                 return Some(reading);
             }
             GoSiteBinding::Unresolved => {
-                reading.class = GoImportClass::of(GoImportOutcome::NotImport("unresolved"));
+                // Without a default import only a dot import or the package may declare `q`.
+                let mut own = facts.index.package_files(caller);
+                if !dotted || own.any(|f| f.declares(q)) {
+                    reading.class = GoImportClass::of(GoImportOutcome::NotImport("unresolved"));
+                }
                 return Some(reading);
             }
             GoSiteBinding::Alias(n) => std::slice::from_ref(n),
@@ -299,13 +306,15 @@ impl CallGraph {
             self.grade(&mut reading, &binders, caller, caller_clause, q, name);
         } else if !aliases.is_empty() || legacy.is_some_and(|map| map.contains_key(q)) {
             // An alias without a read path stays a drop until the premises refuse it.
-            reading.class = GoImportClass::of(GoImportOutcome::Drop(GoImportDrop::NoBinder));
+            if !aliases.is_empty() || !dotted {
+                reading.class = GoImportClass::of(GoImportOutcome::Drop(GoImportDrop::NoBinder));
+            }
         } else if site.receiver_materialized {
             // A file with a parse error has no binding facts, but the receiver scan proved
             // `q` a local.
             reading.class = GoImportClass::of(GoImportOutcome::NotImport("local_receiver"));
         } else {
-            self.unbound(&mut reading, specs, q);
+            self.unbound(&mut reading, dotted, q);
         }
         Some(reading)
     }
@@ -314,17 +323,16 @@ impl CallGraph {
     /// caller's package may, or a dot import; otherwise `q` is the package name of an import
     /// whose directory is not in the repository (`redis` of `"other.test/redis/v9"`), never
     /// the type of that name another package declares.
-    fn unbound(&self, reading: &mut Reading<'_>, specs: &[GoStoredSpec], q: &str) {
+    fn unbound(&self, reading: &mut Reading<'_>, dotted: bool, q: &str) {
         let index = &self.go_import_facts.index;
         let caller = reading.caller;
         let own = || index.package_files(caller);
-        if own().any(|f| f.members.iter().any(|m| m.name == q)) {
+        if own().any(|f| f.declares(q)) {
             reading.class = GoImportClass::of(GoImportOutcome::NotImport("package_level"));
             return;
         }
-        let exported = q.starts_with(char::is_uppercase);
-        if exported && specs.iter().any(|s| s.name == GoStoredName::Dot) {
-            return; // `no_binder`: neither an import nor a declaration is excluded
+        if dotted {
+            return;
         }
         reading.class = GoImportClass::of(GoImportOutcome::Drop(GoImportDrop::NoBinder));
         reading.targets_read = index.directory_is_read(dir_of(caller));
