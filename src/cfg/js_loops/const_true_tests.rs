@@ -141,3 +141,51 @@ fn a_nested_constant_true_do_is_no_completion_of_the_outer_body() {
     // Control: a two-way `do` condition completes the outer body.
     assert!(edges(&src.replace("while (true)", "while (c())")).contains(&(7, 3)));
 }
+
+/// A decimal literal is a double: `1e-4000` underflows to zero, `5e-324` is the smallest positive one.
+#[test]
+fn a_parsed_literal_that_underflows_is_no_constant_true_test() {
+    let e = edges(&break_loop("while (1e-4000)"));
+    assert!(e.contains(&(3, 7)), "header exit kept, {e:?}");
+    let e = edges(&break_loop("while (5e-324)"));
+    assert!(!e.contains(&(3, 7)), "no header exit, {e:?}");
+    assert!(e.contains(&(5, 7)), "break, {e:?}");
+}
+
+/// `exit_cert`: a constant-true loop with a way out the CFG does not draw keeps its header exit (line 3 -> the
+/// code after the loop), as main does. Each body starts on line 4.
+#[test]
+fn a_loop_with_an_undrawn_way_out_keeps_its_header_exit() {
+    let mut wrong = Vec::new();
+    for (name, label, body) in [
+        ("escaped jump", "outer: ", "    if (b()) break \\u006futer;\n"),
+        ("escaped jump, braced", "outer: ", "    if (b()) break \\u{6f}uter;\n"),
+        ("escaped declaration", "\\u006futer: ", "    if (b()) break outer;\n"),
+        ("both escaped", "\\u006futer: ", "    if (b()) break \\u006futer;\n"),
+        ("stacked continue", "p: q: ", "    if (b()) continue p;\n    break;\n"),
+        ("switch", "", "    switch (n()) {\n      default:\n        g();\n    }\n    break;\n"),
+        ("switch in an inner loop", "", "    while (c()) {\n      switch (n()) {\n        case 1:\n          g();\n      }\n    }\n    break;\n"),
+        ("rebinding inner iterator", "", "    for (x of xs) {\n      g();\n    }\n    break;\n"),
+        ("var inner iterator", "", "    for (var y of xs) {\n      g();\n    }\n    break;\n"),
+        ("one-line conditional write", "", "    if (c()) x = 4;\n    break;\n"),
+        ("short-circuit write", "", "    c() && x++;\n    break;\n"),
+        ("short-circuit delete", "", "    c() && delete o.x;\n    break;\n"),
+        ("inner update", "", "    for (; c(); x++) {\n      g();\n    }\n    break;\n"),
+        ("logical assignment", "", "    x ||= 4;\n    break;\n"),
+        ("empty arm", "", "    if (c()) {\n    } else {\n      g();\n    }\n    break;\n"),
+        ("joined line", "", "    if (c()) break; g();\n    break;\n"),
+    ] {
+        for (open, close) in [("while (true) {", "}"), ("for (;;) {", "}")] {
+            let src = format!("function f(o, xs) {{\n  let x = 2;\n  {label}{open}\n{body}  {close}\n  sink(x);\n}}\n");
+            let after = 5 + body.lines().count();
+            if !admitted(&src) || !edges(&src).contains(&(3, after)) {
+                wrong.push(format!("{name} ({open})"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "header exit left out: {wrong:#?}");
+    // An empty body: the header exit is the owner's only edge.
+    let empty = "function f(x) {\n  for (;; g(x)) {}\n  h();\n}\n";
+    assert!(admitted(empty));
+    assert_eq!(edges(empty), BTreeSet::from([(2, 3)]));
+}
