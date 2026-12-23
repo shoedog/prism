@@ -19,7 +19,8 @@ use crate::algorithms::taint::sink_match::{
 };
 use crate::algorithms::taint::{SafeFormatHtmlBinding, UrlSanitizerBinding};
 use prism::ast::tree_helpers::{
-    call_path_matches, call_path_text, call_value_arg_node, collect_calls, unwrap_parenthesized,
+    call_path_matches, call_path_text, call_value_arg_node, collect_calls_on_line,
+    unwrap_parenthesized,
 };
 use prism::ast::ParsedFile;
 use prism::cpg::CodePropertyGraph;
@@ -289,7 +290,7 @@ pub(in crate::algorithms::taint) fn python_safe_structured_sink_call_ranges(
     path: &FlowPath,
 ) -> Vec<(usize, usize)> {
     let mut calls = Vec::new();
-    collect_calls(parsed, parsed.tree.root_node(), &mut calls);
+    collect_calls_on_line(parsed, line, &mut calls);
     let mut ranges = Vec::new();
     for call in &calls {
         if !node_contains_line(call, line) {

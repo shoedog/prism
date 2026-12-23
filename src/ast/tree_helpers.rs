@@ -5,7 +5,7 @@
 
 use super::ParsedFile;
 use crate::languages::Language;
-use tree_sitter::Node;
+use tree_sitter::{Node, TreeCursor};
 
 /// `pub` since #734 PR 1a (was `pub(crate)`, P9): used by `framework_entries` and by
 /// prism-review's taint (`algorithms/taint/`) for the same parenthesized-expression
@@ -90,5 +90,62 @@ pub fn collect_calls<'a>(parsed: &ParsedFile, node: Node<'a>, out: &mut Vec<Node
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
         collect_calls(parsed, child, out);
+    }
+}
+
+/// The calls [`collect_calls`] finds in the whole file whose rows include `line`, in its order.
+/// A node's rows include those of its children, so nothing below a node off the line is visited.
+pub fn collect_calls_on_line<'a>(parsed: &'a ParsedFile, line: usize, out: &mut Vec<Node<'a>>) {
+    fn walk<'a>(
+        parsed: &ParsedFile,
+        cursor: &mut TreeCursor<'a>,
+        row: usize,
+        out: &mut Vec<Node<'a>>,
+    ) {
+        let node = cursor.node();
+        if row < node.start_position().row || row > node.end_position().row {
+            return;
+        }
+        if parsed.language.is_call_node(node.kind()) {
+            out.push(node);
+        }
+        if cursor.goto_first_child() {
+            loop {
+                walk(parsed, cursor, row, out);
+                if !cursor.goto_next_sibling() {
+                    break;
+                }
+            }
+            cursor.goto_parent();
+        }
+    }
+    walk(parsed, &mut parsed.tree.walk(), line.saturating_sub(1), out);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_calls_on_a_line_are_the_file_calls_that_span_it() {
+        for (path, language, source) in [
+            ("a.py", Language::Python, "@d(\n    e(1),\n)\ndef f(a):\n    return g(\n        h(a), i(\n            a,\n        ))\n\n\nj(); k(l())\n"),
+            ("a.tsx", Language::Tsx, "const f = (a) => (\n  <B c={d(a)}>\n    {e(\n      a)}\n  </B>\n);\ng(() => { h();\n  i(); }, j());\n"),
+            ("a.go", Language::Go, "package a\n\nfunc f() {\n\tg(func() {\n\t\th().\n\t\t\ti()\n\t}, j())\n}\n"),
+        ] {
+            let parsed = ParsedFile::parse(path, source, language).unwrap();
+            let mut all = Vec::new();
+            collect_calls(&parsed, parsed.tree.root_node(), &mut all);
+            assert!(all.len() > 3, "{path}");
+            for line in 1..=source.lines().count() + 1 {
+                let mut got = Vec::new();
+                collect_calls_on_line(&parsed, line, &mut got);
+                let on_line = |c: &&Node<'_>| {
+                    (c.start_position().row + 1..=c.end_position().row + 1).contains(&line)
+                };
+                let want: Vec<_> = all.iter().filter(on_line).copied().collect();
+                assert_eq!(got, want, "{path}:{line}");
+            }
+        }
     }
 }

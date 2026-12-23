@@ -64,6 +64,7 @@ pub use def_sites::{
     LegacyContributionId, LegacyMacroStatus,
 };
 mod call_args;
+mod callable_entry;
 mod calls;
 mod control_flow;
 mod fptr_text;

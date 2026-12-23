@@ -4,14 +4,14 @@ use crate::algorithms::taint::cleansing::{
     block_ends_with_return, cfg_line_reaches, collect_if_statements, first_statement_line,
     node_contains_line, safe_successor_line, GuardControl,
 };
-use crate::algorithms::taint::go::sinks::{collect_go_calls, go_call_path_text};
+use crate::algorithms::taint::go::sinks::go_call_path_text;
 use crate::algorithms::taint::sink_match::{
     assignment_lhs_identifiers, assignment_rhs_expressions, call_passes_sink_semantics,
     collect_assignments, path_targets_var_at_line, sink_call_has_tainted_arg_in_path,
     sink_call_uses_var_in_tainted_arg,
 };
 use crate::algorithms::taint::PathSanitizerBinding;
-use prism::ast::tree_helpers::unwrap_parenthesized;
+use prism::ast::tree_helpers::{collect_calls_on_line, unwrap_parenthesized};
 use prism::ast::ParsedFile;
 use prism::cpg::CodePropertyGraph;
 use prism::data_flow::FlowPath;
@@ -137,7 +137,7 @@ fn line_has_matching_sink_call_using_var(
     path: Option<&FlowPath>,
 ) -> bool {
     let mut calls = Vec::new();
-    collect_go_calls(parsed.tree.root_node(), &mut calls);
+    collect_calls_on_line(parsed, line, &mut calls);
     for call in &calls {
         if call.start_position().row + 1 != line {
             continue;

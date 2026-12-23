@@ -71,8 +71,21 @@ pub(super) fn js_ts_function_params(parsed: &ParsedFile, func: &Node<'_>) -> Vec
     let mut out = Vec::new();
     let mut cursor = params.walk();
     for child in params.named_children(&mut cursor) {
+        let has_nest_source_decorator = js_ts_param_has_nest_source_decorator(parsed, &child);
+        let pattern = child.child_by_field_name("pattern");
+        if let Some(pattern) = pattern.filter(|p| p.kind() == "object_pattern") {
+            // `@Body() { name }`: every name the pattern binds holds request data.
+            if has_nest_source_decorator {
+                let mut names = Vec::new();
+                pattern_bound_names(parsed, pattern, &mut names);
+                out.extend(names.into_iter().map(|name| JsTsParam {
+                    name,
+                    has_nest_source_decorator,
+                }));
+                continue;
+            }
+        }
         if let Some(name) = js_ts_param_name(parsed, &child) {
-            let has_nest_source_decorator = js_ts_param_has_nest_source_decorator(parsed, &child);
             out.push(JsTsParam {
                 name,
                 has_nest_source_decorator,
@@ -80,6 +93,28 @@ pub(super) fn js_ts_function_params(parsed: &ParsedFile, func: &Node<'_>) -> Vec
         }
     }
     out
+}
+
+/// The names an object pattern binds: neither its keys nor its default values.
+fn pattern_bound_names(parsed: &ParsedFile, node: Node<'_>, out: &mut Vec<String>) {
+    match node.kind() {
+        "identifier" | "shorthand_property_identifier_pattern" => {
+            out.push(parsed.node_text(&node).to_string());
+        }
+        "object_pattern" | "rest_pattern" => {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                pattern_bound_names(parsed, child, out);
+            }
+        }
+        "pair_pattern" | "object_assignment_pattern" | "assignment_pattern" => {
+            let bound = node.child_by_field_name("value");
+            if let Some(bound) = bound.or_else(|| node.child_by_field_name("left")) {
+                pattern_bound_names(parsed, bound, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn find_js_ts_parameters_node(node: Node<'_>) -> Option<Node<'_>> {
