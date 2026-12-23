@@ -1,9 +1,9 @@
 //! The class of a Go `q.F()` site under the identity cut (go-calls slice 1, rule 6d.1,
-//! steps 1 to 4; issue #1088). PR 1b computes the class and counts it; no rung applies it
-//! yet (PR 1c). The class reads only serialized state: the `CallGraph`'s import facts
+//! steps 1 to 4; issue #1088). `import_route.rs` turns the class into edges. The class reads
+//! only serialized state: the `CallGraph`'s import facts
 //! (`go_import_facts`), its function table and the legacy import map.
 //!
-//! 1. ENTRY: a local declaration of `q` at the site keeps today's outcome (`Shadowed`); a
+//! 1. ENTRY: a local declaration of `q` at the site is no import (`Shadowed`); a
 //!    package-level declaration or no binding at all is no import (`NotImport`).
 //! 2. SPEC: an alias binds `q`; a readable default spec binds it when some directory of its
 //!    lookup holds a file the caller can see with package clause `q` (the path's last
@@ -17,15 +17,15 @@
 //!
 //! A definitive class (`Exact`, `Pool`, any `Drop`) stands only when every premise of
 //! `CallGraph::go_unproved_premise` is proved; otherwise it is `Unknown(<first unproved
-//! premise>)` and today's outcome stands. That function is the closed list.
+//! premise>)`: nothing is Exact and nothing is removed. That function is the closed list.
 //!
 //! The class covers CALLS only (`q.F(..)` sites); qualified type keys (`q.T` in a type
-//! position) are classified by slice 1c.
+//! position) keep their own lookup.
 
 use crate::call_graph::go::import_index::{
-    base_of, dir_of, plain_import_path, GoLookupKind, GoMemberKind,
+    dir_of, plain_import_path, GoCoverage, GoLookupKind, GoMemberKind,
 };
-use crate::call_graph::go::import_sites::{GoSiteBinding, GoStoredName};
+use crate::call_graph::go::import_sites::{GoFileDefaults, GoSiteBinding, GoStoredName};
 use crate::call_graph::{CallGraph, CallSite, FunctionId};
 use std::collections::BTreeSet;
 
@@ -38,6 +38,8 @@ pub(crate) enum GoImportDrop {
     NoBinder,
     /// A binding spec names no repository directory.
     External,
+    /// Only a file outside the graph declares `F` (one a review did not load).
+    OutsideGraph,
     /// The directories declare `F` only as a package-level `var`, `const` or `type`.
     MemberIs(GoMemberKind),
     /// No declaration of `F` among the files the caller can see.
@@ -56,7 +58,7 @@ pub(crate) enum GoImportOutcome {
     Pool,
     NameOnly,
     Drop(GoImportDrop),
-    /// No definitive class, today's outcome stands: the first unproved premise
+    /// No definitive class: the first unproved premise
     /// (`CallGraph::go_unproved_premise`).
     Unknown(&'static str),
 }
@@ -91,7 +93,7 @@ impl GoImportClass {
     }
 
     /// `exact`, `pool`, `nameonly`, `drop`, `shadowed` or `not_import`.
-    #[cfg_attr(not(test), allow(dead_code))] // the row tests read it; PR 1c's route will
+    #[cfg_attr(not(test), allow(dead_code))] // the row tests read it
     pub(crate) fn outcome_label(&self) -> &'static str {
         match self.outcome {
             GoImportOutcome::Shadowed(_) => "shadowed",
@@ -114,6 +116,7 @@ impl GoImportClass {
                 GoImportDrop::PseudoC => "ImportExternal:pseudo_c".into(),
                 GoImportDrop::NoBinder => "ImportExternal:no_binder".into(),
                 GoImportDrop::External => "ImportExternal".into(),
+                GoImportDrop::OutsideGraph => "ImportOutsideGraph".into(),
                 GoImportDrop::MemberIs(kind) => format!("UnknownName:member_is_{}", kind.as_str()),
                 GoImportDrop::MemberNotFound => "UnknownName:member_not_found".into(),
             },
@@ -136,15 +139,23 @@ fn join(dir: &str, base: &str) -> String {
 }
 
 /// The rule's reading of a site, before its premises are checked.
-struct Reading<'a> {
-    class: GoImportClass,
-    /// Every import path the site may bind: its alias spec's, or every default spec's of the
-    /// file (except `import "C"`). `None`: a literal that was not read (an escape).
+pub(super) struct Reading<'a> {
+    pub(super) class: GoImportClass,
+    caller: &'a str,
+    /// The import path of every alias spec the site may bind. `None`: a literal that was not
+    /// read (an escape).
     named: Vec<Option<&'a str>>,
+    /// The site may bind any default spec of the file (except `import "C"`).
+    defaults: Option<&'a GoFileDefaults>,
     /// `binding_at` answered for the qualifier.
     binding_known: bool,
     /// No file the reading depends on holds a parse error.
     targets_parsed: bool,
+    /// The unloaded files of every directory that gave a candidate were read.
+    targets_read: bool,
+    /// The class rests on what the caller's own package declares, and an unread input may
+    /// hide a file of it.
+    own_incomplete: bool,
 }
 
 impl CallGraph {
@@ -162,25 +173,27 @@ impl CallGraph {
     /// (`Exact`, `Pool`, any `Drop`) rests on. Nothing else gives `Unknown`.
     ///
     /// - `partial_build`: the parsed files and the loader's inventory are one complete load
-    ///   (`GoImportIndex::full`: the loader's record, its file set, its `LoadId` on every
-    ///   file). Asked of every class.
+    ///   (`GoCoverage::Full`: the loader's record, its file set, its `LoadId` on every file),
+    ///   or a review whose unloaded siblings were read (`GoCoverage::Review`), then in every
+    ///   directory that gave a candidate. Asked of every class.
     /// - A shadowed qualifier, a package-level name and a name nothing in the file block binds
     ///   rest on the caller file alone: the other premises are not asked of them.
-    /// - `module_path_unread`: every `go.mod` the loader saw gives its module path. One that
+    /// - `module_path_unread`: every `go.mod` the loader saw outside `testdata`
+    ///   and `vendor` gives its module path. One that
     ///   does not is a loss for the whole repository.
     /// - `path_not_one_to_one`: no path the loader saw needed a lossy normalisation. One that
     ///   did is a loss for the whole repository.
     /// - `import_path_not_plain`: every import path the site may bind was read and is plain
     ///   (`plain_import_path`).
-    /// - `inventory_incomplete`: no loss of the load lies under the module root of an import
-    ///   path the site may bind.
+    /// - `inventory_incomplete`: no input the build did not read may hide, from the caller
+    ///   file, a directory or a declaration of an import path the site may bind.
     /// - `target_parse_error`: no visible file of a directory the reading used holds a parse
     ///   error.
     /// - `binding_unknown`: the qualifier's binding is known. A `NameOnly` class carries this
     ///   doubt itself, as a reason, and `NotImport` claims nothing.
-    fn go_unproved_premise(&self, reading: &Reading<'_>) -> Option<&'static str> {
+    pub(super) fn go_unproved_premise(&self, reading: &Reading<'_>) -> Option<&'static str> {
         let index = &self.go_import_facts.index;
-        if !index.full {
+        if index.coverage == GoCoverage::Partial || !reading.targets_read {
             return Some("partial_build");
         }
         if matches!(
@@ -197,11 +210,16 @@ impl CallGraph {
             return Some("path_not_one_to_one");
         }
         let mut named = reading.named.iter();
-        if !named.all(|path| path.is_some_and(plain_import_path)) {
+        if !named.all(|path| path.is_some_and(plain_import_path))
+            || reading.defaults.is_some_and(|defaults| !defaults.plain)
+        {
             return Some("import_path_not_plain");
         }
         let mut named = reading.named.iter().flatten();
-        if named.any(|path| index.incomplete_for(path)) {
+        if reading.own_incomplete
+            || named.any(|path| index.incomplete_for(path, reading.caller))
+            || reading.defaults.is_some_and(|defaults| defaults.incomplete)
+        {
             return Some("inventory_incomplete");
         }
         if !reading.targets_parsed {
@@ -215,22 +233,30 @@ impl CallGraph {
     }
 
     /// Steps 1 to 4 of the rule.
-    fn go_import_reading(&self, site: &CallSite) -> Option<Reading<'_>> {
+    pub(super) fn go_import_reading<'a>(&'a self, site: &'a CallSite) -> Option<Reading<'a>> {
         let facts = &self.go_import_facts;
         let binding = facts.site_binding(site)?;
         let q = site.qualifier.as_deref()?;
         let name = site.callee_name.as_str();
         let caller = site.caller.file.as_str();
-        let specs = &facts.files.get(caller)?.specs;
-        let caller_clause = self.go_caller_clause(caller);
-        let caller_clause = caller_clause.as_deref();
+        let file = facts.files.get(caller)?;
+        let specs = &file.specs;
+        let caller_clause = facts.index.clause_of(caller);
         let mut reading = Reading {
             class: GoImportClass::of(GoImportOutcome::NotImport("no_binder")),
+            caller,
             named: Vec::new(),
+            defaults: None,
             binding_known: true,
             targets_parsed: true,
+            targets_read: true,
+            own_incomplete: false,
         };
-        let (aliases, defaults): (&[usize], &[usize]) = match binding {
+        // A dot import may declare an exported `q`: `no_binder`, neither an import nor a
+        // declaration is excluded.
+        let dotted = q.starts_with(char::is_uppercase)
+            && specs.iter().any(|spec| spec.name == GoStoredName::Dot);
+        let aliases: &[usize] = match binding {
             GoSiteBinding::Local(kind) => {
                 reading.class = GoImportClass::of(GoImportOutcome::Shadowed(kind.clone()));
                 return Some(reading);
@@ -240,20 +266,18 @@ impl CallGraph {
                 return Some(reading);
             }
             GoSiteBinding::Unresolved => {
-                reading.class = GoImportClass::of(GoImportOutcome::NotImport("unresolved"));
+                // Without a default import only a dot import or the package may declare `q`.
+                let mut own = facts.index.package_files(caller);
+                if !dotted || own.any(|f| f.declares(q)) {
+                    reading.class = GoImportClass::of(GoImportOutcome::NotImport("unresolved"));
+                }
                 return Some(reading);
             }
-            GoSiteBinding::Alias(n) => (std::slice::from_ref(n), &[]),
-            GoSiteBinding::Default(list) => (&[], list),
-            GoSiteBinding::Unknown {
-                aliases, defaults, ..
-            } => {
+            GoSiteBinding::Alias(n) => std::slice::from_ref(n),
+            GoSiteBinding::Default(_) => &[],
+            GoSiteBinding::Unknown { aliases, .. } => {
                 reading.binding_known = false;
-                if aliases.is_empty() {
-                    (&[], defaults)
-                } else {
-                    (aliases, &[])
-                }
+                aliases
             }
         };
         if aliases.is_empty() && q == "C" && specs.iter().any(|s| s.is_pseudo_c()) {
@@ -267,21 +291,14 @@ impl CallGraph {
             reading.named.push(path);
             binders.extend(path.map(|path| (path, true)));
         }
-        for n in defaults {
-            let spec = specs.get(*n)?;
-            if spec.is_pseudo_c() {
-                continue;
-            }
-            let path = spec.path.as_deref();
-            reading.named.push(path);
-            let Some(path) = path else {
-                continue;
-            };
-            match self.go_default_spec_witness(path, caller, caller_clause, q) {
-                Witness::Binds => binders.push((path, false)),
-                // A damaged file may carry the clause `q`.
-                Witness::Damaged => reading.targets_parsed = false,
-                Witness::None => {}
+        if aliases.is_empty() {
+            // Every default spec of the file is a candidate.
+            let defaults = file.defaults(&facts.index, caller);
+            reading.defaults = Some(defaults);
+            // A damaged file may carry the clause `q`.
+            reading.targets_parsed = !defaults.damaged_for(q);
+            for n in defaults.binders(q) {
+                binders.extend(specs.get(*n)?.path.as_deref().map(|path| (path, false)));
             }
         }
         let legacy = self.imports.get(caller);
@@ -289,9 +306,38 @@ impl CallGraph {
             self.grade(&mut reading, &binders, caller, caller_clause, q, name);
         } else if !aliases.is_empty() || legacy.is_some_and(|map| map.contains_key(q)) {
             // An alias without a read path stays a drop until the premises refuse it.
-            reading.class = GoImportClass::of(GoImportOutcome::Drop(GoImportDrop::NoBinder));
+            if !aliases.is_empty() || !dotted {
+                reading.class = GoImportClass::of(GoImportOutcome::Drop(GoImportDrop::NoBinder));
+            }
+        } else if site.receiver_materialized {
+            // A file with a parse error has no binding facts, but the receiver scan proved
+            // `q` a local.
+            reading.class = GoImportClass::of(GoImportOutcome::NotImport("local_receiver"));
+        } else {
+            self.unbound(&mut reading, dotted, q);
         }
         Some(reading)
+    }
+
+    /// No spec binds `q`, and nothing in the caller's file declares it. A declaration of the
+    /// caller's package may, or a dot import; otherwise `q` is the package name of an import
+    /// whose directory is not in the repository (`redis` of `"other.test/redis/v9"`), never
+    /// the type of that name another package declares.
+    fn unbound(&self, reading: &mut Reading<'_>, dotted: bool, q: &str) {
+        let index = &self.go_import_facts.index;
+        let caller = reading.caller;
+        let own = || index.package_files(caller);
+        if own().any(|f| f.declares(q)) {
+            reading.class = GoImportClass::of(GoImportOutcome::NotImport("package_level"));
+            return;
+        }
+        if dotted {
+            return;
+        }
+        reading.class = GoImportClass::of(GoImportOutcome::Drop(GoImportDrop::NoBinder));
+        reading.targets_read = index.directory_is_read(dir_of(caller));
+        reading.targets_parsed &= own().all(|f| !f.parse_error);
+        reading.own_incomplete = index.package_incomplete_for(caller);
     }
 
     /// Steps 3 and 4 over the binding specs.
@@ -324,7 +370,8 @@ impl CallGraph {
             named |= lookup.kind == GoLookupKind::Named;
             for dir in &lookup.dirs {
                 all_dirs.push(dir.clone());
-                for file in index.visible(dir, caller, caller_clause) {
+                let mut clauses = BTreeSet::new();
+                for file in index.importable(dir, caller, caller_clause) {
                     reading.targets_parsed &= !file.parse_error;
                     if !aliased && file.clause.as_deref() != Some(q) {
                         if !file.is_test() {
@@ -332,7 +379,14 @@ impl CallGraph {
                         }
                         continue;
                     }
+                    // An alias takes whichever package the build finds there.
+                    if !file.is_test() && clauses.insert(&file.clause) && clauses.len() > 1 {
+                        why.insert("clause_mixed");
+                    }
                     let path = join(dir, &file.base);
+                    if file.outside.as_ref().is_some_and(|fs| fs.contains(name)) {
+                        why.insert("unloaded_declaration");
+                    }
                     for id in self.functions.get(name).into_iter().flatten() {
                         if id.file == path && !self.method_owners.contains_key(id) {
                             funcs.insert((target_key(&id.file, id.start_line, name), id.clone()));
@@ -348,10 +402,12 @@ impl CallGraph {
         class.dirs = all_dirs;
         if funcs.is_empty() {
             class.outcome = GoImportOutcome::Drop(match others.iter().next() {
+                _ if why.contains("unloaded_declaration") => GoImportDrop::OutsideGraph,
                 Some((_, kind)) => GoImportDrop::MemberIs(*kind),
                 None => GoImportDrop::MemberNotFound,
             });
-            class.member_test_only = others.is_empty()
+            let not_found = GoImportOutcome::Drop(GoImportDrop::MemberNotFound);
+            class.member_test_only = class.outcome == not_found
                 && self.functions.get(name).is_some_and(|ids| {
                     ids.iter().any(|id| {
                         id.file.ends_with("_test.go")
@@ -377,6 +433,9 @@ impl CallGraph {
         if !reading.binding_known {
             why.insert("binding_unknown");
         }
+        reading.targets_read = funcs
+            .iter()
+            .all(|(_, id)| index.directory_is_read(dir_of(&id.file)));
         class.targets = funcs.into_iter().map(|(_, id)| id).collect();
         let several = class.targets.len() > 1;
         class.reasons = why.into_iter().collect();
@@ -392,50 +451,7 @@ impl CallGraph {
     }
 }
 
-/// Whether a readable default spec binds `q` at a caller.
-enum Witness {
-    /// A file the caller can see in a directory of the spec's lookup has package clause `q`.
-    Binds,
-    /// No such file, but a visible file with a parse error and no clause may be one.
-    Damaged,
-    None,
-}
-
 impl CallGraph {
-    /// The package clause of the Go file `caller`, from the index.
-    fn go_caller_clause(&self, caller: &str) -> Option<String> {
-        let facts = self.go_import_facts.index.dirs.get(dir_of(caller))?;
-        facts
-            .files
-            .iter()
-            .find(|f| f.base == base_of(caller))
-            .and_then(|f| f.clause.clone())
-    }
-
-    fn go_default_spec_witness(
-        &self,
-        path: &str,
-        caller: &str,
-        caller_clause: Option<&str>,
-        q: &str,
-    ) -> Witness {
-        let index = &self.go_import_facts.index;
-        let lookup = index.lookup(path);
-        let mut damaged = false;
-        for dir in &lookup.dirs {
-            let visible = index.visible(dir, caller, caller_clause);
-            if visible.iter().any(|f| f.clause.as_deref() == Some(q)) {
-                return Witness::Binds;
-            }
-            damaged |= visible.iter().any(|f| f.parse_error && f.clause.is_none());
-        }
-        if damaged {
-            Witness::Damaged
-        } else {
-            Witness::None
-        }
-    }
-
     /// Whether the qualifier of `site` spells a name an import spec of its file binds in
     /// source: an explicit alias (whatever its literal), `C` for `import "C"`, or the package
     /// clause a readable default spec's directory witnesses. The census population of
@@ -445,23 +461,20 @@ impl CallGraph {
             return false;
         };
         let caller = site.caller.file.as_str();
-        let Some(file) = self.go_import_facts.files.get(caller) else {
+        let facts = &self.go_import_facts;
+        let Some(file) = facts.files.get(caller) else {
             return false;
         };
-        let caller_clause = self.go_caller_clause(caller);
         file.specs.iter().any(|spec| match &spec.name {
             GoStoredName::Alias(alias) => alias == q,
-            GoStoredName::Default if spec.is_pseudo_c() => q == "C",
-            GoStoredName::Default => spec.path.as_deref().is_some_and(|path| {
-                matches!(
-                    self.go_default_spec_witness(path, caller, caller_clause.as_deref(), q),
-                    Witness::Binds
-                )
-            }),
+            GoStoredName::Default => spec.is_pseudo_c() && q == "C",
             GoStoredName::Dot | GoStoredName::Blank => false,
-        })
+        }) || !file.defaults(&facts.index, caller).binders(q).is_empty()
     }
 }
+
+#[path = "import_route.rs"]
+mod route;
 
 #[cfg(test)]
 #[path = "import_identity_tests.rs"]
@@ -478,3 +491,15 @@ mod narrow_tests;
 #[cfg(test)]
 #[path = "import_identity_premise_tests.rs"]
 mod premise_tests;
+
+#[cfg(test)]
+#[path = "import_route_tests.rs"]
+mod route_tests;
+
+#[cfg(test)]
+#[path = "import_route_review_tests.rs"]
+mod route_review_tests;
+
+#[cfg(test)]
+#[path = "import_route_parity_tests.rs"]
+mod route_parity_tests;

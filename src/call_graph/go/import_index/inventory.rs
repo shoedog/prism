@@ -1,10 +1,12 @@
 //! Per-file readers of the directory inventory: the package clause and the package-level
 //! `var`, `const` and `type` names (the declaration forms `binding_at` reads as
-//! `GoBindingKind::PackageLevel`). Functions are not read here: they come from
-//! `CallGraph.functions` minus `method_owners`.
+//! `GoBindingKind::PackageLevel`). The functions of a file of the graph are not read here:
+//! they come from `CallGraph.functions` minus `method_owners`. Those of a file outside the
+//! graph are (`package_level_functions`).
 
 use super::{GoMember, GoMemberKind};
 use crate::ast::ParsedFile;
+use std::collections::BTreeSet;
 use tree_sitter::Node;
 
 /// The file's package clause, as the build profile reads it.
@@ -77,4 +79,15 @@ fn collect_kind<'t>(node: Node<'t>, kind: &str, out: &mut Vec<Node<'t>>) {
     for child in node.named_children(&mut cursor) {
         collect_kind(child, kind, out);
     }
+}
+
+/// The names of the file's package-level functions (methods excluded).
+pub(crate) fn package_level_functions(parsed: &ParsedFile) -> BTreeSet<String> {
+    let root = parsed.tree.root_node();
+    let mut cursor = root.walk();
+    root.children(&mut cursor)
+        .filter(|node| node.kind() == "function_declaration")
+        .filter_map(|node| node.child_by_field_name("name"))
+        .map(|name| parsed.node_text(&name).to_string())
+        .collect()
 }

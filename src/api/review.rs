@@ -198,6 +198,18 @@ pub fn load_review_inputs(opts: &ReviewOptions, diff_text: &str) -> Result<Revie
                 .manifest_hashes
                 .insert("c-census:review-incomplete".into(), gap);
         }
+        // #1088: the Go files a review does not parse can hold a build alternative of an
+        // imported function; their texts feed the Go import index and join the topology key.
+        let go_siblings = crate::repo_loader::go_siblings::GoSiblings::capture(
+            &repo_root,
+            &scope_graph_inputs.manifest_snapshot,
+            &files,
+            scope_graph_inputs.go_siblings.as_ref(),
+        );
+        scope_graph_inputs
+            .manifest_hashes
+            .extend(go_siblings.identity());
+        scope_graph_inputs.go_siblings = Some(go_siblings);
         // Taken after the census block so the private manifest hashes equal the published ones.
         let context_capture = super::review_loading::capture(
             &repo_root,
@@ -353,10 +365,11 @@ pub fn build_context<'a>(
                 }
                 CacheResult::Miss => {
                     let ctx = if opts.scoped_cpg {
-                        CpgContext::build_scoped(
+                        CpgContext::build_scoped_with_scope_inputs(
                             &inputs.files,
                             &inputs.diff,
                             inputs.type_db.as_ref(),
+                            Some(&inputs.scope_graph_inputs),
                         )
                     } else {
                         CpgContext::build_with_scope_graph_inputs(

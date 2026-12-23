@@ -111,10 +111,13 @@ pub(super) fn walk(
                             reason: SkipReason::Unsupported,
                         }));
                     }
-                    Err(_) => items.push(MergeItem::Skip(SkippedFile {
-                        path: relp,
-                        reason: SkipReason::Unreadable,
-                    })),
+                    Err(_) => {
+                        manifest_snapshot.insert_unread(relp.clone());
+                        items.push(MergeItem::Skip(SkippedFile {
+                            path: relp,
+                            reason: SkipReason::Unreadable,
+                        }));
+                    }
                 }
                 continue;
             }

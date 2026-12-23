@@ -11,6 +11,10 @@ use std::collections::BTreeMap;
 /// (no Rust file is ever added, so `cfg` and `complete` are not recomputed). The JS
 /// snapshot is a detached copy primed over the union, and its topology entries replace the
 /// captured ones; every other `manifest_hashes` entry, `c-census:*` included, stays as captured.
+///
+/// One bounded read: a Go context file brings its own directory into the union, and an Exact
+/// `q.F()` edge into it needs that directory's other `.go` files (`go_siblings`). Directories
+/// the review already read are not read again; the texts are an inventory, never graph files.
 #[cfg_attr(not(test), allow(dead_code))] // S4b1: the round driver is the first caller.
 pub(crate) fn rebase_scope_inputs(
     captured: &ScopeGraphBuildInputs,
@@ -27,6 +31,12 @@ pub(crate) fn rebase_scope_inputs(
         manifest_snapshot: captured.manifest_snapshot.clone(),
         skipped_go_testdata_files: captured.skipped_go_testdata_files,
         go_inventory: None,
+        go_siblings: Some(super::go_siblings::GoSiblings::capture(
+            &captured.repo_root,
+            &captured.manifest_snapshot,
+            union_files,
+            captured.go_siblings.as_ref(),
+        )),
         js_paths_snapshot,
         cfg: captured.cfg.clone(),
         complete: captured.complete,
