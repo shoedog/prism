@@ -668,3 +668,130 @@ fn test_value_feed_a_finding_keeps_its_source_beside_a_target_seed() {
         assert_eq!(sinks(base), sinks(head));
     });
 }
+
+/// The findings of a review whose diff changes `lines` of `file` only, each with its evidence.
+fn review_findings(ctx: &CpgContext, file: &str, lines: &[usize]) -> Vec<(SliceFinding, String)> {
+    let diff = DiffInput {
+        files: vec![DiffInfo {
+            file_path: file.to_string(),
+            modify_type: ModifyType::Modified,
+            diff_lines: lines.iter().copied().collect(),
+        }],
+    };
+    let config = algorithms::taint::TaintConfig::default();
+    let result = algorithms::taint::slice(ctx, &diff, &config).unwrap();
+    assert_eq!(result.findings.len(), result.evidence.len());
+    let evidence = result.evidence.iter().map(|e| format!("{e:?}"));
+    result.findings.iter().cloned().zip(evidence).collect()
+}
+
+/// The sink findings at the line marked `sink` of `function`: category, severity, description.
+fn sinks_of(ctx: &CpgContext, file: &str, function: &str, diff: usize) -> Vec<[String; 3]> {
+    let sink = marked(&ctx.files[file].source, Some(function), "sink")[0];
+    review_findings(ctx, file, &[diff])
+        .into_iter()
+        .map(|(finding, _)| finding)
+        .filter(|finding| finding.line == sink && is_taint_sink(finding))
+        .map(|f| [f.category.unwrap(), f.severity, f.description])
+        .collect()
+}
+
+const PREEXISTING: [&str; 2] = ["preexisting.py", "preexisting.go"];
+
+/// A sink that only a wrapped assignment reaches, in a review of a line elsewhere (#1119): the
+/// source of its own route is known and the diff has no part in it.
+#[test]
+fn test_value_feed_an_added_sink_the_diff_has_no_part_in_is_preexisting() {
+    for file in PREEXISTING {
+        with_and_without("value_feed_stages", file, |base, head| {
+            let text = &head.files[file].source;
+            let elsewhere = marked(text, None, "elsewhere")[0];
+            assert!(sinks_of(base, file, "added", elsewhere).is_empty());
+            let got = sinks_of(head, file, "added", elsewhere);
+            let (seed, sink) = (
+                marked(text, Some("added"), "seed")[0],
+                marked(text, Some("added"), "sink")[0],
+            );
+            let want = format!(
+                "tainted value from line {seed} reaches sink at line {sink} (pre-existing: no diff line on the route)"
+            );
+            assert_eq!(
+                got,
+                [["taint_sink_preexisting", "suggestion", &want[..]]],
+                "{file}"
+            );
+        });
+    }
+}
+
+/// Control: the same sink when the diff changes the source, or an argument of the wrapped call.
+#[test]
+fn test_value_feed_control_an_added_sink_of_the_diff_is_a_warning() {
+    for file in PREEXISTING {
+        with_and_without("value_feed_stages", file, |base, head| {
+            let text = &head.files[file].source;
+            for mark in ["seed", "argument"] {
+                let changed = marked(text, Some("added"), mark)[0];
+                assert!(sinks_of(base, file, "added", changed).is_empty(), "{file}");
+                let got = sinks_of(head, file, "added", changed);
+                let [[category, severity, _]] = &got[..] else {
+                    panic!("{file} {mark}: {got:?}");
+                };
+                let got = (&category[..], &severity[..]);
+                assert_eq!(got, ("taint_sink", "warning"), "{file} {mark}");
+            }
+        });
+    }
+}
+
+/// Control: a sink that ordinary hops reach too is one finding, the one it was: a source that only
+/// a wrapped assignment connects to it (`origin`) moves neither text nor category. The last row is
+/// a known limit: that source is the changed line, and the finding stays pre-existing.
+#[test]
+fn test_value_feed_control_a_sink_of_both_stages_keeps_its_category() {
+    let [py, go] = PREEXISTING;
+    let (kept, before) = ("taint_sink", "taint_sink_preexisting");
+    for (file, function, changed, category, origin) in [
+        // Django and Flask reads are no line seeds: they have no `taint_source` finding.
+        (py, "both", "elsewhere", before, None),
+        (go, "both", "elsewhere", before, Some("second")),
+        (py, "both", "second", kept, Some("second")),
+        (go, "both", "second", kept, Some("second")),
+        (py, "run", "changed", before, Some("changed")),
+    ] {
+        with_and_without("value_feed_stages", file, |base, head| {
+            let line = |mark| marked(&head.files[file].source, None, mark)[0];
+            let changed = line(changed);
+            let got = sinks_of(head, file, function, changed);
+            assert_eq!(got.len(), 1, "{file} {function}: {got:?}");
+            assert_eq!(got[0][0], category, "{file} {function}");
+            assert_eq!(got, sinks_of(base, file, function, changed));
+            if let Some(origin) = origin.map(line) {
+                let is_origin = |(finding, _): &(SliceFinding, String)| {
+                    finding.line == origin && finding.category.as_deref() == Some("taint_source")
+                };
+                let has = |ctx| review_findings(ctx, file, &[changed]).iter().any(is_origin);
+                assert_eq!((has(base), has(head)), (false, true), "{file} {function}");
+            }
+        });
+    }
+}
+
+/// Whatever line the diff changes, every finding of the review without the edges is there with
+/// them, word for word: category, severity, source, evidence.
+#[test]
+fn test_value_feed_every_finding_of_a_review_is_kept() {
+    for file in PREEXISTING.into_iter().chain(["target_seed.py"]) {
+        with_and_without("value_feed_stages", file, |base, head| {
+            for line in 1..=head.files[file].source.lines().count() {
+                let all = |ctx| -> Vec<String> {
+                    let found = review_findings(ctx, file, &[line]);
+                    found.iter().map(|finding| format!("{finding:?}")).collect()
+                };
+                let (before, after) = (all(base), all(head));
+                let lost: Vec<_> = before.iter().filter(|f| !after.contains(f)).collect();
+                assert!(lost.is_empty(), "{file}:{line}: {lost:#?}");
+            }
+        });
+    }
+}
