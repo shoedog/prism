@@ -52,6 +52,13 @@ fn every_refusal_and_its_nearest_admitted_form() {
     for (body, reason) in [
         ("a; a.b(c)", "line_shared"),
         ("a.b(c)", ""),
+        ("if False:\n    pass", "literal_test"),
+        ("if a:\n    pass\nelif (1.5):\n    pass", "literal_test"),
+        ("if \"a\" 'b':\n    pass", "literal_test"),
+        ("if None:\n    pass", "literal_test"),
+        ("if ...:\n    pass", "literal_test"),
+        ("if f\"{a}\":\n    pass\nelif a is None:\n    pass", ""),
+        ("while True:\n    pass", ""),
         ("x = (a b)", "syntax_error"),
         ("try:\n    g()\nexcept E:\n    pass", "try"),
         ("try:\n    g()\nfinally:\n    pass", "try"),
@@ -172,7 +179,7 @@ fn the_edges_of_every_kind() {
             "if a:\n  return\nelif c:\n  b = 1\nelse:\n  b = 2\nreturn b",
             "in>2 2>3 2>4 4>5 4>7 5>8 7>8",
         ),
-        ("if False:\n  b = 1\nreturn b", "in>2 2>3 2>4 3>4"),
+        ("if not True:\n  b = 1\nreturn b", "in>2 2>3 2>4 3>4"),
         // The false exit is absent only for a true literal.
         ("while a:\n  b = 1\nreturn b", "in>2 2>3 2>4 3>2"),
         ("while True:\n  b = 1\nreturn b", "in>2 2>3 3>2"),

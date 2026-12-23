@@ -4,18 +4,20 @@
 //! zero-edge path), then the closure under unflagged successors. Reversing the
 //! edges gives exactly the sources that can reach a target. No CFG is mutated.
 use super::graph::BitSet;
+use std::borrow::Cow;
 
 type Graph = [Vec<(usize, bool)>];
 
 pub(super) struct Reachability<'a> {
-    pub(super) successors: &'a Graph,
+    pub(super) successors: Cow<'a, Graph>,
     reverse: Vec<Vec<(usize, bool)>>,
     forward: Vec<Option<BitSet>>,
     backward: Vec<Option<BitSet>>,
 }
 
 impl<'a> Reachability<'a> {
-    pub(super) fn new(successors: &'a Graph) -> Self {
+    pub(super) fn new(successors: impl Into<Cow<'a, Graph>>) -> Self {
+        let successors = successors.into();
         let mut reverse = vec![Vec::new(); successors.len()];
         for (from, edges) in successors.iter().enumerate() {
             for &(to, incomplete) in edges {
@@ -23,16 +25,16 @@ impl<'a> Reachability<'a> {
             }
         }
         Self {
-            successors,
             reverse,
             forward: vec![None; successors.len()],
             backward: vec![None; successors.len()],
+            successors,
         }
     }
 
     pub(super) fn path_exists(&mut self, from: usize, to: usize) -> bool {
         self.forward[from]
-            .get_or_insert_with(|| reachable(self.successors, from))
+            .get_or_insert_with(|| reachable(&self.successors, from))
             .contains(to)
     }
 

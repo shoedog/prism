@@ -8,16 +8,18 @@
 //! - one node for both: `sameline`;
 //! - a definition that the entry does not reach: `cfg_incomplete`;
 //! - a definition that is live where the read's node starts: `exact`;
-//! - a route from the definition to the read, each one cut by a kill: `killed`, with the lowest such line;
+//! - a route from the definition to the read, each one cut by a kill: `killed`, with the lowest line on which
+//!   a killing statement starts;
 //! - no route: `cfg_incomplete`.
 //!
-//! The label replaces what `py_bind::Binds::withhold` left, on purpose: that rule keeps imports from `exact` in
-//! a file that names a hidden reader (`eval`, `exec`, `locals`, ..), where any spelling of a name counts as a
-//! read. Here the syntax decides what a read is, whatever else the file names.
+//! The label replaces what `py_bind::Binds::withhold` left, on purpose: that rule keeps every
+//! import from `exact`, because the line graph often has no node for it, and in a file that names a hidden reader
+//! (`eval`, `exec`, `locals`, ..) any spelling of a name counts as a read. Here an import is a node, and the
+//! syntax decides what a read is, whatever else the file names.
 use super::census_pass::Pass;
 use super::graph::BitSet;
 use super::py_inputs::{self, PyInputs};
-use super::py_trace;
+use super::py_trace::{self, Labels};
 use super::reach_memo::{lowest_kill, Reachability};
 use super::{solve_reaching_sets, DefSite, RD_MAX_LINES};
 use crate::ast::ParsedFile;
@@ -30,27 +32,39 @@ use tree_sitter::Node;
 
 /// The label of `edge`: its graph's where the pair is certified, else `line_graph`.
 pub(super) fn or_line_graph(
-    labels: &Option<PyLabels>,
+    labels: &mut Option<PyLabels>,
     edge: &FlowEdge,
     line_graph: FlowConfidence,
 ) -> FlowConfidence {
-    let Some((labels, label)) = labels.as_ref().and_then(|l| Some((l, l.label(edge)?))) else {
-        return line_graph;
-    };
-    if let Some(head) = &labels.trace {
-        py_trace::moved(head, edge, [line_graph, label]);
+    let label = labels.as_mut().and_then(|labels| labels.label(edge));
+    label.unwrap_or(line_graph)
+}
+
+/// For the trace: the label the line graph alone gives `edge`, one of those stored under its ends.
+pub(super) fn note(labels: &mut Option<PyLabels>, edge: &FlowEdge, line_graph: FlowConfidence) {
+    if let Some((_, before)) = labels.as_mut().and_then(|labels| labels.trace.as_mut()) {
+        let ends = (edge.from.clone(), edge.to.clone());
+        let label = before.entry(ends).or_insert(line_graph);
+        *label = label.worst(line_graph);
     }
-    label
+}
+
+/// Writes the trace of the labels that `stored` has instead of the noted ones.
+pub(super) fn write_moves(labels: Option<PyLabels>, stored: &Labels) {
+    if let Some((head, before)) = labels.and_then(|labels| labels.trace) {
+        py_trace::moved(head, &before, stored);
+    }
 }
 
 pub(super) struct PyLabels {
     inputs: PyInputs,
     /// (definition byte, name, index), sorted: the solver's definitions that have a node.
     defs: Vec<(usize, String, usize)>,
-    successors: Vec<Vec<(usize, bool)>>,
     live_in: Vec<BitSet>,
     reachable: BitSet,
-    trace: Option<serde_json::Value>,
+    paths: Reachability<'static>,
+    /// The owner's fields and the labels noted; `None` without the trace.
+    trace: Option<(serde_json::Value, Labels)>,
 }
 
 impl PyLabels {
@@ -90,15 +104,15 @@ impl PyLabels {
         Some(PyLabels {
             inputs,
             defs,
-            successors,
             live_in,
             reachable,
-            trace: py_trace::moves(pass, parsed, owner),
+            paths: Reachability::new(successors),
+            trace: py_trace::moves(pass, parsed, owner).map(|head| (head, Labels::new())),
         })
     }
 
     /// The label of a certified pair; `None` when the pair is not certified.
-    fn label(&self, edge: &FlowEdge) -> Option<FlowConfidence> {
+    fn label(&mut self, edge: &FlowEdge) -> Option<FlowConfidence> {
         let (from, to) = (&edge.from, &edge.to);
         let names = &self.inputs.names;
         let failed = names.conditions((&from.path, from.start_byte), (&to.path, to.line));
@@ -120,15 +134,23 @@ impl PyLabels {
             FlowDoubt::CfgIncomplete
         } else if self.live_in[use_node].contains(index) {
             return Some(FlowConfidence::Exact);
+        } else if !self.paths.path_exists(def_node, use_node) {
+            FlowDoubt::CfgIncomplete
         } else {
-            let mut paths = Reachability::new(&self.successors);
             let nodes = self.inputs.graph.nodes.iter().enumerate();
             let lines = nodes.filter_map(|(node, kind)| match *kind {
                 PyNode::Lines(first, _) | PyNode::Bind(first) => Some((first, node)),
                 PyNode::Entry | PyNode::Turn(_) => None,
             });
             let kill = &self.inputs.kill;
-            match lowest_kill(index, Some(def_node), use_node, kill, &mut paths, lines) {
+            match lowest_kill(
+                index,
+                Some(def_node),
+                use_node,
+                kill,
+                &mut self.paths,
+                lines,
+            ) {
                 Some(line) => FlowDoubt::Killed {
                     kill_line: line as u32,
                 },

@@ -16,10 +16,12 @@
 //! 5. `del` only of subscripts, `for` targets only of names;
 //! 6. no line belongs to two statements or to a statement and the signature. A compound statement holds the
 //!    lines of its header, through the end of its test or iterable;
-//! 7. two nodes or more (`py_single` serves the others) and at most the caller's limit.
+//! 7. two nodes or more (`py_single` serves the others) and at most the caller's limit;
+//! 8. no `if` or `elif` tests a literal (`if True`, `elif 0`, `if "a"`): the compiler drops an arm there.
 //!
-//! Every branch counts as possible, also one on a literal, except that `while True` has no false exit and
-//! `assert False` does not complete.
+//! Every other branch counts as possible, except that `while True` has no false exit and `assert False` does
+//! not complete. Known limit: a constant in another form (`if 0 and x`, `while 0`, `assert not True`) leaves a
+//! path in the graph that no run takes.
 use crate::ast::ParsedFile;
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -163,6 +165,9 @@ impl Survey {
             Rule::Def if holds(statement, "nonlocal_statement") => {
                 self.reasons.insert("nested_nonlocal");
             }
+            Rule::Branch if tests_a_literal(statement) => {
+                self.reasons.insert("literal_test");
+            }
             Rule::For
                 if !statement
                     .child_by_field_name("left")
@@ -200,6 +205,9 @@ impl Survey {
                 "block" if statement.kind() == "match_statement" => self.suites(child, in_loop),
                 "block" => self.suite(&named(child), in_loop),
                 "elif_clause" | "except_clause" | "except_group_clause" => {
+                    if child.kind() == "elif_clause" && tests_a_literal(child) {
+                        self.reasons.insert("literal_test");
+                    }
                     self.lines.push((line_of(child), header_end(child)));
                     self.suites(child, in_loop);
                 }
@@ -501,6 +509,16 @@ fn signature_end(function: Node<'_>) -> usize {
 
 fn end_of(expression: Option<Node<'_>>, whole: Node<'_>) -> usize {
     expression.map_or(whole.start_byte(), |e| e.end_byte())
+}
+
+/// Whether the test of an `if` or `elif` is a literal: the compiler drops an arm that the graph would keep.
+fn tests_a_literal(branch: Node<'_>) -> bool {
+    let test = branch.child_by_field_name("condition").map(bare);
+    test.is_some_and(|test| match test.kind() {
+        "true" | "false" | "none" | "integer" | "float" | "ellipsis" => true,
+        "string" | "concatenated_string" => !holds(test, "interpolation"),
+        _ => false,
+    })
 }
 
 /// The truth of a literal test: `True`, `False` or an integer.

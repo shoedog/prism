@@ -22,7 +22,9 @@
 //! and a line that reads the name in both is refused (`read_nested`).
 //!
 //! Last, one object per label that the owner's graph changed (`py_labels`), with the owner's three fields:
-//! `moved`: `[name, definition byte, use line, label before, label after]`.
+//! `moved`: `[name, definition byte, use line, label before, label after]`. Both are the label that the solve
+//! stores for the pair of lines (the worst of its edges: an alias twin may have the same ends), `killed` with its
+//! line: `killed@21`. A changed line alone has a row too.
 use super::census_pass::Pass;
 use super::py_inputs::{self, PyInputs};
 use super::DefSite;
@@ -31,10 +33,10 @@ use crate::ast::ParsedFile;
 use crate::cfg::py_owner::{last_line, PyNode, ENTRY};
 use crate::cpg::binding_facts::BindingFacts;
 use crate::cpg::FlowConfidence;
-use crate::data_flow::FlowEdge;
+use crate::data_flow::{FlowEdge, VarLocation};
 use crate::languages::Language;
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::sync::OnceLock;
 use tree_sitter::Node;
@@ -62,23 +64,24 @@ pub(super) fn moves(pass: Pass, parsed: &ParsedFile, owner: Node<'_>) -> Option<
     writes(pass).then(|| head(parsed, owner)).flatten()
 }
 
-pub(super) fn moved(head: &Value, edge: &FlowEdge, [before, after]: [FlowConfidence; 2]) {
-    let name = |label: FlowConfidence| label.doubt_spelling().unwrap_or("exact");
-    if name(before) == name(after) {
-        return;
+pub(super) type Labels = BTreeMap<(VarLocation, VarLocation), FlowConfidence>;
+
+/// The rows for what differs between two label maps of one owner.
+pub(super) fn moved(mut head: Value, before: &Labels, after: &Labels) {
+    let name = |label: FlowConfidence| match label.kill_line() {
+        Some(line) => format!("killed@{line}"),
+        None => label.doubt_spelling().unwrap_or("exact").to_owned(),
+    };
+    let mut text = String::new();
+    for ((from, to), &old) in before {
+        let new = after[&(from.clone(), to.clone())];
+        if old != new {
+            let ends = (&from.path.base, from.start_byte, to.line);
+            head["moved"] = json!([ends.0, ends.1, ends.2, name(old), name(new)]);
+            text += &format!("{head}\n");
+        }
     }
-    let (from, to) = (&edge.from, &edge.to);
-    let mut row = head.clone();
-    row["moved"] = json!([
-        from.path.base,
-        from.start_byte,
-        to.line,
-        name(before),
-        name(after)
-    ]);
-    let _ = std::io::stderr()
-        .lock()
-        .write_all(format!("{row}\n").as_bytes());
+    let _ = std::io::stderr().lock().write_all(text.as_bytes());
 }
 
 /// Write the rows of `owner`.
