@@ -1,4 +1,4 @@
-//! Python property accessors are never the target of a call (#1133).
+//! Full resolution removes call candidates that are Python property accessors (#1133).
 //!
 //! `x.prop(a)` reads `x.prop`, which runs the getter with no argument (or takes the value a
 //! `cached_property` kept), and then calls what the read gave; a setter runs only for `x.prop = v`, a deleter only for `del x.prop`. The
@@ -6,14 +6,15 @@
 //! resolution takes them out of the candidate pool. Rung, kind and confidence are the unfiltered
 //! pool's: a method left in it is not promoted, and an emptied pool consults no later rung.
 //!
-//! A getter taken out is kept as a NameOnly `property_access` record at the called attribute when
-//! the route knew the class of the object (`self`, an annotated formal, a constructed local). The
-//! record names the getter of that attribute; it does not prove that the getter runs at this read.
-//! It belongs to the innermost indexed function around the attribute (a lambda is not indexed). A
-//! route that only matched the name records nothing (`logger.exception(..)` reads no property).
-//! `cls.prop` and `C.prop` give the descriptor itself, except for a `classproperty`, the one class
-//! read that is recorded; a property of the metaclass and a `hybrid_property` read on the class
-//! run too and have no record.
+//! A qualifying receiver route (`self`, an annotated formal, a constructed local) can produce a
+//! NameOnly `property_access` at the called attribute, pointing to a definition prism classifies as
+//! a getter. Rebinding can make that attribution wrong, and a cached value can satisfy the read
+//! without running the getter. The record belongs to the innermost indexed function whose body
+//! contains the site, once per site and getter: a lambda body uses that enclosing function, and a
+//! nested definition's default or decorator is attributed to the enclosing function. A route that
+//! only matched the name records nothing (`logger.exception(..)` reads no property). At literal
+//! `cls` or through the class-qualified route the pass records only candidates classified as
+//! `classproperty`; a metaclass property or a class-side hybrid can execute and go unrecorded.
 
 use crate::ast::ParsedFile;
 use crate::call_graph::{
