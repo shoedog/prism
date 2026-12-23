@@ -45,6 +45,7 @@ use prism::diff::{DiffBlock, DiffInput, ModifyType};
 use prism::finding_confidence::EvidencePath;
 use prism::languages::Language;
 use prism::slice::{SliceFinding, SliceResult, SlicingAlgorithm};
+use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub fn slice(
@@ -303,8 +304,10 @@ pub(super) fn slice_attributed_impl(
                 let outcome = structured_sink_outcome(parsed, edge.to.line, Some(path));
                 #[cfg(test)]
                 let selected = old_visits::take_selected();
-                let cleansed_structured_ranges =
-                    cleansed_structured_sink_call_ranges(parsed, walk, edge.to.line, path);
+                // Asked for only once a flat sink stands on the line: it reads the whole file.
+                let cleansed_structured_ranges = LazyCell::new(|| {
+                    cleansed_structured_sink_call_ranges(parsed, walk, edge.to.line, path)
+                });
                 let structured_suppressed_by_cleanser = match outcome {
                     SinkMatchOutcome::Match(p) => {
                         structured_sink_line_cleansed_for_path(parsed, walk, path, edge.to.line, p)
@@ -331,9 +334,6 @@ pub(super) fn slice_attributed_impl(
                     is_framework_source_line && is_js_ts_language(parsed.language);
                 let ids = parsed.identifiers_on_line(edge.to.line);
                 for id in &ids {
-                    if node_in_ranges(id, &cleansed_structured_ranges) {
-                        continue;
-                    }
                     let text = parsed.node_text(id);
                     if is_framework_source_line
                         && (!is_js_ts_language(parsed.language)
@@ -349,6 +349,9 @@ pub(super) fn slice_attributed_impl(
                         .classify(&edge.to.file, parsed, *id, text, SINK_PATTERNS)
                         .is_some();
                     if !flat_sink && !extra_sinks.iter().any(|s| matches_sink(text, s)) {
+                        continue;
+                    }
+                    if node_in_ranges(id, &cleansed_structured_ranges) {
                         continue;
                     }
                     if is_js_ts_framework_source_line
