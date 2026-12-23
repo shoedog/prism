@@ -1,6 +1,7 @@
 mod boundary_warnings_test;
 mod keyed_common;
 mod keyed_fields_test;
+mod keyed_forms_test;
 mod keyed_py_test;
 mod keyed_shapes_test;
 mod keyed_writers_test;
