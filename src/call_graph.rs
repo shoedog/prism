@@ -349,11 +349,10 @@ pub struct ScopeGraphBuildInputs {
     pub js_paths_snapshot: crate::resolution::js_ts::paths_snapshot::JsPathsSnapshot,
     #[serde(default)]
     pub skipped_go_testdata_files: usize,
-    /// What a full repository load could not read, `path -> reason` (#1088 PR 1b,
-    /// `repo_loader/go_inventory.rs`). `None` for every other builder of the inputs: the Go
-    /// import class then treats the build as a partial one.
-    #[serde(default)]
-    pub go_inventory_losses: Option<BTreeMap<String, String>>,
+    /// What a full repository load could not read, with the load's identity (#1088 PR 1b).
+    /// `None` for every other builder: the Go import class then has a partial build.
+    #[serde(skip)]
+    pub go_inventory: Option<crate::repo_loader::GoInventory>,
     pub cfg: RustCrateConfig,
     pub complete: bool,
 }
@@ -367,7 +366,7 @@ impl ScopeGraphBuildInputs {
             manifest_snapshot: crate::ManifestSnapshot::default(),
             js_paths_snapshot: Default::default(),
             skipped_go_testdata_files: 0,
-            go_inventory_losses: None,
+            go_inventory: None,
             cfg: RustCrateConfig::from_convention(files),
             complete: true,
         }

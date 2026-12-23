@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::call_graph::CallGraph;
+use crate::repo_loader::{SkipReason, SkippedFile};
 use std::path::Path;
 
 fn write(root: &Path, files: &[(&str, &str)]) {
@@ -47,6 +48,24 @@ fn u08_the_module_line_is_read_whatever_follows_it() {
     // The strict reader and its published counters are untouched: it still refuses the file.
     assert_eq!(cg.go_import_path_proven_files, 0);
     assert_eq!(cg.go_import_path_unproven_files, 1);
+}
+
+#[test]
+fn a_module_word_inside_another_block_is_no_directive() {
+    let read = |go_mod: &str| module_path_of_go_mod(go_mod);
+    for block in ["ignore", "require", "retract"] {
+        let go_mod = format!("{block} ( // c\n\tmodule ./x\n\n) // d\nmodule a.test/x\n");
+        assert_eq!(read(&go_mod).as_deref(), Some("a.test/x"), "{block}");
+    }
+    // A closed one-line form opens no block; a second directive after a block still counts.
+    let one_line = "require ()\nmodule a.test/x\n";
+    assert_eq!(read(one_line).as_deref(), Some("a.test/x"));
+    assert_eq!(
+        read("module a.test/x\nuse (\n\tq v1\n)\nmodule a.test/y\n"),
+        None
+    );
+    // A block left open gives no module path, wherever the directive is.
+    assert_eq!(read("module a.test/x\nrequire (\n\tq v1\n"), None);
 }
 
 #[test]
@@ -297,58 +316,87 @@ fn a_directory_the_index_does_not_hold_has_no_visible_files() {
 
 #[test]
 fn losses_are_kept_with_their_module_roots_only_over_the_loaded_file_map() {
-    let parse = |path: &str, text: &str| {
-        (
-            path.to_string(),
-            ParsedFile::parse(path, text, Language::Go).unwrap(),
-        )
-    };
-    let files: BTreeMap<String, ParsedFile> =
-        [parse("lib/lib.go", LIB), parse("n/x/x.go", "package x\n")]
-            .into_iter()
-            .collect();
-    let mut inputs = ScopeGraphBuildInputs::from_files_convention(&files);
-    inputs
-        .manifest_snapshot
-        .insert_regular("go.mod".to_string(), b"module example.test/r\n".to_vec());
-    inputs
-        .manifest_snapshot
-        .insert_regular("n/go.mod".to_string(), b"module example.test/n\n".to_vec());
-    inputs
-        .manifest_snapshot
-        .insert_regular("q/go.mod".to_string(), b"no module line\n".to_vec());
-    // No losses carried (any builder but the full loader): not full, no losses.
-    let partial = GoImportIndex::build(&files, Some(&inputs));
+    let temp = tempfile::tempdir().unwrap();
+    write(
+        temp.path(),
+        &[
+            ("go.mod", "module example.test/r\n"),
+            ("lib/lib.go", LIB),
+            ("n/go.mod", "module example.test/n\n"),
+            ("n/x/x.go", "package x\n"),
+            ("_ex/go.mod", "module example.test/ex\n"),
+        ],
+    );
+    let repo = crate::repo_loader::load_repo(temp.path()).unwrap();
+    let conventional = ScopeGraphBuildInputs::from_files_convention(&repo.files);
+    // No loader record (any builder but the full loader): not full, no losses.
+    let partial = GoImportIndex::build(&repo.files, Some(&conventional));
     assert!(partial.computed && !partial.full);
     assert!(partial.losses.is_empty());
     assert!(!partial.incomplete_for("example.test/r/lib"));
-    inputs.go_inventory_losses = Some(BTreeMap::from([
-        ("lib/zz.go".to_string(), "too_large".to_string()),
-        ("n/x/logo.png".to_string(), "not_utf8".to_string()),
-        ("q/y/".to_string(), "unreadable".to_string()),
-        (".".to_string(), "unreadable".to_string()),
-        ("vendor/go.mod".to_string(), "unreadable".to_string()),
-    ]));
-    let index = GoImportIndex::build(&files, Some(&inputs));
+    let mut inputs = repo.scope_graph_inputs.clone().unwrap();
+    let skipped: Vec<SkippedFile> = [
+        "lib/zz.go",
+        "n/x/odd",
+        ".",
+        "_ex/y/",
+        "_tools/link",
+        "lib/.cache/x.go",
+        "lib/testdata/link",
+        "a/vendor/b/",
+    ]
+    .into_iter()
+    .map(|path| SkippedFile {
+        path: path.into(),
+        reason: SkipReason::Unreadable,
+    })
+    .collect();
+    inputs.go_inventory.as_mut().unwrap().add_skipped(&skipped);
+    let index = GoImportIndex::build(&repo.files, Some(&inputs));
     assert!(index.full);
-    let root = |p: &str| index.losses[p].module_root.clone();
-    assert_eq!(root("lib/zz.go").as_deref(), Some("example.test/r"));
-    assert_eq!(root("n/x/logo.png").as_deref(), Some("example.test/n"));
-    assert_eq!(root("."), Some("example.test/r".to_string()));
-    // Below a boundary without a module path: any import path.
-    assert_eq!(root("q/y/"), None);
-    // A `vendor` `go.mod` is no boundary, read or not.
-    assert_eq!(index.boundaries, 3);
+    let roots: Vec<(&str, Option<&str>)> = index
+        .losses
+        .iter()
+        .map(|(path, loss)| (path.as_str(), loss.module_root.as_deref()))
+        .collect();
+    // No plain import path reaches a place below a `_`, `.`, `testdata` or `vendor` segment of
+    // its module; the module rooted in `_ex` has plain import paths of its own.
+    assert_eq!(
+        roots,
+        vec![
+            (".", Some("example.test/r")),
+            ("_ex/y/", Some("example.test/ex")),
+            ("lib/zz.go", Some("example.test/r")),
+            ("n/x/odd", Some("example.test/n")),
+        ]
+    );
     // Module-root coverage is by whole path segments.
-    let n_only = GoInventoryLoss {
-        reason: "not_utf8".into(),
-        module_root: Some("example.test/n".into()),
-    };
+    let n_only = &index.losses["n/x/odd"];
     assert!(n_only.covers("example.test/n"));
     assert!(n_only.covers("example.test/n/x"));
     assert!(!n_only.covers("example.test/nx"));
     assert!(!n_only.covers("example.test/r/lib"));
     // A file map other than the loaded one is a partial build.
-    let fewer: BTreeMap<String, ParsedFile> = [parse("lib/lib.go", LIB)].into_iter().collect();
+    let mut fewer = repo.files.clone();
+    fewer.remove("n/x/x.go");
     assert!(!GoImportIndex::build(&fewer, Some(&inputs)).full);
+}
+
+#[test]
+fn a_go_mod_without_a_module_path_is_counted_wherever_the_loader_saw_it() {
+    let temp = tempfile::tempdir().unwrap();
+    write(
+        temp.path(),
+        &[
+            ("go.mod", "module example.test/r\n"),
+            ("lib/lib.go", LIB),
+            ("lib/testdata/bad/go.mod", "go 1.22\n"),
+            ("lib/testdata/good/go.mod", "module example.test/g\n"),
+        ],
+    );
+    let index = graph(temp.path()).go_import_facts.index;
+    assert_eq!(index.unread_go_mods, 1);
+    // A `testdata` `go.mod` is no boundary, read or not.
+    assert_eq!(index.boundaries, 1);
+    assert_eq!(index.boundaries_without_module_path, 0);
 }

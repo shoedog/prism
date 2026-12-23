@@ -2,9 +2,8 @@
 //! only under `PRISM_GO_IMPORT_TRACE=1`, so default output is unchanged. It counts the index
 //! (directories, specs) and the class of every Go `q.F()` site against the legacy matcher's
 //! outcome on the same site, so the movement PR 1c will make is known before it is made.
-//! Under the same switch, the first site of each NameOnly or Unknown reason, and the first
-//! unreadable alias literal, writes one stderr line naming #1088 per process (6a.8's tripwire
-//! rule).
+//! Under the same switch, the first site of each NameOnly or Unknown reason writes one stderr
+//! line naming #1088 per process (6a.8's tripwire rule).
 
 use super::import_identity::{GoImportClass, GoImportDrop, GoImportOutcome};
 use crate::call_graph::go::import_sites::GoStoredName;
@@ -121,6 +120,8 @@ fn inventory(cg: &CallGraph) -> Value {
         "full": index.full,
         "losses": by_reason,
         "losses_any_import_path": any_path,
+        "lossy_paths": index.lossy_paths,
+        "unread_go_mods": index.unread_go_mods,
         "loss_module_roots": roots.len(),
     })
 }
@@ -291,9 +292,6 @@ fn count_entered(
         GoImportOutcome::Drop(drop) => {
             bump(&mut c.drops, class.reason_label());
             match drop {
-                GoImportDrop::SpecUnreadable => {
-                    tripwire("spec_unreadable", &site.caller.file, site.line)
-                }
                 GoImportDrop::External if !class.name_in_repository => {
                     c.drop_external_name_absent += 1
                 }

@@ -6,11 +6,14 @@
 
 use super::import_index::GoImportIndex;
 use crate::ast::go::import_specs::{GoImportLiteral, GoImportName};
-use crate::ast::go::qualifier_scope::{binding_at, GoBindingKind, GoUnknownReason};
+use crate::ast::go::qualifier_scope::{
+    Descent, GoBinding, GoBindingKind, GoFileBindings, GoUnknownReason,
+};
 use crate::ast::ParsedFile;
 use crate::call_graph::{CallSite, CallSiteOrigin, FunctionId};
 use crate::languages::Language;
 use std::collections::{BTreeMap, BTreeSet};
+use tree_sitter::Node;
 
 /// How a stored spec names its package.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -107,26 +110,28 @@ pub(crate) fn is_bare_identifier(text: &str) -> bool {
 
 /// The byte of `q` in a `q.F(..)` site: the start of the selector's operand, found by the
 /// call expression's syntax node, so comments between the operand and the dot are allowed.
-/// `None` when the site's bytes are no call expression of the file or its operand is no bare
-/// identifier spelled `q` (a parenthesized callee, a chain).
-pub(crate) fn qualifier_byte(parsed: &ParsedFile, site: &CallSite, q: &str) -> Option<usize> {
-    let mut call = parsed
-        .tree
-        .root_node()
-        .descendant_for_byte_range(site.start_byte, site.end_byte)?;
-    while call.kind() != "call_expression" {
-        call = call.parent()?;
-    }
-    if call.start_byte() != site.start_byte || call.end_byte() != site.end_byte {
-        return None;
-    }
-    let operand = parsed.call_function_qualifier(&call)?;
+/// `path` holds the nodes at the site's first byte. `None` when the site's bytes are no call
+/// expression of the file or its operand is no bare identifier spelled `q` (a parenthesized
+/// callee, a chain).
+fn qualifier_byte(
+    parsed: &ParsedFile,
+    path: &[Node<'_>],
+    site: &CallSite,
+    q: &str,
+) -> Option<usize> {
+    let call = path.iter().rev().find(|node| {
+        node.kind() == "call_expression"
+            && node.start_byte() == site.start_byte
+            && node.end_byte() == site.end_byte
+    })?;
+    let operand = parsed.call_function_qualifier(call)?;
     (operand.kind() == "identifier" && parsed.node_text(&operand) == q)
         .then_some(operand.start_byte())
 }
 
 /// Computes the per-file facts for every Go file of `files` and every source site of
-/// `calls` whose qualifier is a bare identifier.
+/// `calls` whose qualifier is a bare identifier. Each file is read in one pass over its sites
+/// in byte order (`GoFileBindings`), so the cost does not grow with sites times declarations.
 pub(crate) fn compute_file_imports(
     files: &BTreeMap<String, ParsedFile>,
     calls: &BTreeMap<FunctionId, BTreeSet<CallSite>>,
@@ -158,42 +163,43 @@ pub(crate) fn compute_file_imports(
             },
         );
     }
+    let mut by_file: BTreeMap<&str, Vec<(&CallSite, &str)>> = BTreeMap::new();
     for (caller, sites) in calls {
-        let Some(parsed) = files.get(&caller.file) else {
-            continue;
-        };
-        if parsed.language != Language::Go {
-            continue;
-        }
         for site in sites {
             if site.origin != CallSiteOrigin::Source {
                 continue;
             }
-            let Some(q) = site.qualifier.as_deref().filter(|q| is_bare_identifier(q)) else {
-                continue;
-            };
-            let Some(byte) = qualifier_byte(parsed, site, q) else {
-                continue;
-            };
-            let file = out.entry(caller.file.clone()).or_default();
+            if let Some(q) = site.qualifier.as_deref().filter(|q| is_bare_identifier(q)) {
+                by_file.entry(&caller.file).or_default().push((site, q));
+            }
+        }
+    }
+    for (path, mut sites) in by_file {
+        let (Some(parsed), Some(file)) = (files.get(path), out.get_mut(path)) else {
+            continue;
+        };
+        sites.sort_by_key(|(site, _)| (site.start_byte, site.end_byte));
+        let mut descent = Descent::new(parsed);
+        let mut bindings = GoFileBindings::new(parsed);
+        for (site, q) in sites {
             let key = (site.start_byte, site.end_byte);
             if file.sites.contains_key(&key) {
                 continue;
             }
-            let binding = stored_binding(parsed, &file.specs, q, byte);
+            // No scope lies between a call and its operand: the nodes at the call's first
+            // byte hold every scope of `q`.
+            let nodes = descent.path(site.start_byte);
+            let Some(byte) = qualifier_byte(parsed, nodes, site, q) else {
+                continue;
+            };
+            let binding = stored_binding(bindings.binding(q, byte, nodes), &file.specs, q);
             file.sites.insert(key, binding);
         }
     }
     out
 }
 
-fn stored_binding(
-    parsed: &ParsedFile,
-    specs: &[GoStoredSpec],
-    q: &str,
-    byte: usize,
-) -> GoSiteBinding {
-    let binding = binding_at(parsed, q, byte);
+fn stored_binding(binding: GoBinding, specs: &[GoStoredSpec], q: &str) -> GoSiteBinding {
     match binding.kind {
         GoBindingKind::ImportAlias(n) => GoSiteBinding::Alias(n),
         GoBindingKind::ImportDefault(list) => GoSiteBinding::Default(list),

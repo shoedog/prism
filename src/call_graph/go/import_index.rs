@@ -13,11 +13,13 @@
 //! `CallGraph.functions`.
 //!
 //! The index is `full` only when its build holds a complete repository load: the scope
-//! inputs carry the loader's losses (`ScopeGraphBuildInputs::go_inventory_losses`, set by
-//! the full loader alone) and the build's file map is exactly the loaded one. Every loss is
-//! kept with its module root (the module path of the nearest `go.mod` boundary at or above
-//! it; none when that boundary has no module path or there is no boundary, so the loss may
-//! name any import path). Facts only: no resolution rung reads the index in PR 1b.
+//! inputs carry the full loader's record (`ScopeGraphBuildInputs::go_inventory`), the build's
+//! file map is exactly the loaded one and every file of it was parsed by that same load
+//! (`LoadId`). A loss a plain import path can reach is kept with its module root (the module
+//! path of the nearest `go.mod` boundary at or above it; none when there is no boundary, so
+//! the loss may name any import path). Facts only: no resolution rung reads the index in PR
+//! 1b. The premises a definitive class needs of the index are listed in one place,
+//! `CallGraph::go_unproved_premise` (`resolution/go/import_identity.rs`).
 
 use crate::ast::ParsedFile;
 use crate::call_graph::go::go_mod::{parse_module_path, PathKind};
@@ -137,14 +139,20 @@ pub(crate) struct GoImportIndex {
     /// The build held a complete repository load (see the module doc); otherwise the class
     /// of every site is `Unknown(partial_build)`.
     pub(crate) full: bool,
-    /// The full load's losses by the loader's path (empty unless `full`).
+    /// The full load's losses by the loader's path (empty unless `full`), without those no
+    /// plain import path reaches.
     pub(crate) losses: BTreeMap<String, GoInventoryLoss>,
+    /// Paths of the full load whose key is not their own spelling.
+    pub(crate) lossy_paths: usize,
     pub(crate) dirs: BTreeMap<String, GoDirFacts>,
     pub(crate) by_path: BTreeMap<String, Vec<String>>,
     pub(crate) by_tail: BTreeMap<String, Vec<String>>,
     /// `go.mod` boundaries (not under `vendor` or `testdata`), and those without a module path.
     pub(crate) boundaries: usize,
     pub(crate) boundaries_without_module_path: usize,
+    /// Every `go.mod` the build saw that gave no module path (symlinked, unreadable, not
+    /// UTF-8, no or two `module` lines, an invalid path), under `vendor` or `testdata` too.
+    pub(crate) unread_go_mods: usize,
 }
 
 /// The module path of one `go.mod`, read from its `module` directive only (single-line or
@@ -170,6 +178,29 @@ fn manifest_is_excluded(path: &str) -> bool {
         .any(|c| matches!(c, Component::Normal(name) if name == "vendor" || name == "testdata"))
 }
 
+/// A path segment that names no directory of a plain import path: a leading `.` or `_`,
+/// `testdata` or `vendor`. Go builds such a directory when a file imports it, but the loader
+/// does not enter all of them (`.x`, `testdata`, `vendor`).
+fn excluded_segment(segment: &str) -> bool {
+    segment.starts_with('.')
+        || segment.starts_with('_')
+        || segment == "testdata"
+        || segment == "vendor"
+}
+
+/// Whether every segment of an import path spells one directory name, the same in the source
+/// literal, on disk and in prism's path keys: not empty, not excluded, and made only of the
+/// ASCII letters, digits and `-._~+` of Go's own import-path rule.
+pub(crate) fn plain_import_path(path: &str) -> bool {
+    path.split('/').all(|segment| {
+        !segment.is_empty()
+            && !excluded_segment(segment)
+            && segment
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-._~+".contains(&b))
+    })
+}
+
 /// Directory of a repository-relative path (`""` for a root file).
 pub(crate) fn dir_of(path: &str) -> &str {
     path.rsplit_once('/').map(|(d, _)| d).unwrap_or("")
@@ -183,42 +214,50 @@ pub(crate) fn base_of(path: &str) -> &str {
 impl GoImportIndex {
     /// Builds the index over `files` (every loaded Go file) and the manifest snapshot of
     /// `scope_inputs` (none: every directory is without a module path). It is `full`, with
-    /// the loader's losses, only when `scope_inputs` carries them and `files` is exactly the
-    /// loaded file map.
+    /// the loader's losses, only when `scope_inputs` carries the loader's record and `files`
+    /// is exactly the file map of that load.
     pub(crate) fn build(
         files: &BTreeMap<String, ParsedFile>,
         scope_inputs: Option<&ScopeGraphBuildInputs>,
     ) -> Self {
         let empty = ManifestSnapshot::default();
         let snapshot = scope_inputs.map_or(&empty, |inputs| &inputs.manifest_snapshot);
-        let losses = scope_inputs.and_then(|inputs| {
-            let complete = inputs.all_file_paths.len() == files.len()
-                && inputs.all_file_paths.iter().eq(files.keys());
-            inputs.go_inventory_losses.as_ref().filter(|_| complete)
+        let inventory = scope_inputs.and_then(|inputs| {
+            inputs
+                .go_inventory
+                .as_ref()
+                .filter(|_| inputs.all_file_paths.iter().eq(files.keys()))
+                .filter(|inventory| inventory.is_of(files))
         });
         let mut index = Self {
             computed: true,
-            full: losses.is_some(),
+            full: inventory.is_some(),
+            lossy_paths: inventory.map_or(0, |i| i.lossy_paths().len()),
             ..Self::default()
         };
         let empty_losses = BTreeMap::new();
-        let losses = losses.unwrap_or(&empty_losses);
+        let losses = inventory.map_or(&empty_losses, |i| i.losses());
         // A `go.mod` the loader could not read (or refused as a symlink) is a boundary
         // without a module path.
-        let mut unread_boundaries: BTreeSet<String> = losses
+        let unread = losses
             .keys()
-            .filter(|p| !manifest_is_excluded(p))
-            .filter_map(|p| go_mod_dir(p))
+            .filter(|p| go_mod_dir(p).is_some())
+            .cloned()
             .collect();
-        let modules = index.read_boundaries(snapshot, &mut unread_boundaries);
+        let modules = index.read_boundaries(snapshot, unread);
         for (path, reason) in losses {
             let at = path.trim_end_matches('/');
             let at = if at == "." { "" } else { at };
+            let (module, below) = nearest_boundary(at, &modules);
+            // No plain import path names a directory below such a segment of its module.
+            if below.split('/').any(excluded_segment) {
+                continue;
+            }
             index.losses.insert(
                 path.clone(),
                 GoInventoryLoss {
                     reason: reason.clone(),
-                    module_root: module_root_of(at, &modules),
+                    module_root: module.cloned(),
                 },
             );
         }
@@ -269,45 +308,36 @@ impl GoImportIndex {
         self.losses.values().any(|loss| loss.covers(path))
     }
 
-    /// Reads every boundary: `dir -> Some(module path)`, or `None` for a boundary without one
-    /// (symlinked, unreadable, no or two `module` lines, an invalid path). `unread` holds the
-    /// directories of the `go.mod` files the loader could not read (absent from the snapshot)
-    /// and gains those of symlinked ones.
+    /// Reads every boundary: `dir -> Some(module path)`, or `None` for a boundary without one.
+    /// `unread` holds the `go.mod` files the loader could not read (absent from the snapshot).
     fn read_boundaries(
         &mut self,
         snapshot: &ManifestSnapshot,
-        unread: &mut BTreeSet<String>,
+        mut unread: BTreeSet<String>,
     ) -> BTreeMap<String, Option<String>> {
         let mut modules: BTreeMap<String, Option<String>> = BTreeMap::new();
         for (path, entry) in snapshot.entries() {
             let Some(dir) = go_mod_dir(path) else {
                 continue;
             };
-            if manifest_is_excluded(path) {
-                continue;
-            }
             let module = match entry {
                 ManifestSnapshotEntry::Regular { bytes, .. } => std::str::from_utf8(bytes)
                     .ok()
                     .and_then(module_path_of_go_mod),
-                ManifestSnapshotEntry::SymlinkRefused => {
-                    unread.insert(dir.clone());
-                    None
-                }
+                ManifestSnapshotEntry::SymlinkRefused => None,
             };
-            self.boundaries += 1;
             if module.is_none() {
-                self.boundaries_without_module_path += 1;
-            }
-            modules.insert(dir, module);
-        }
-        for dir in unread.iter() {
-            if !modules.contains_key(dir) {
-                self.boundaries += 1;
-                self.boundaries_without_module_path += 1;
-                modules.insert(dir.clone(), None);
+                unread.insert(path.to_string());
+            } else if !manifest_is_excluded(path) {
+                modules.insert(dir, module);
             }
         }
+        self.unread_go_mods = unread.len();
+        for path in unread.iter().filter(|p| !manifest_is_excluded(p)) {
+            self.boundaries_without_module_path += 1;
+            modules.insert(go_mod_dir(path).unwrap_or_default(), None);
+        }
+        self.boundaries = modules.len();
         modules
     }
 
@@ -363,41 +393,35 @@ impl GoImportIndex {
     }
 }
 
-/// The module root of a loss at `at` (`""` is the repository root): the module path of the
-/// nearest boundary at or above it; `None` when that boundary has no module path or there is
-/// none (a directory there is named by its tail, so any import path may name it).
-fn module_root_of(at: &str, modules: &BTreeMap<String, Option<String>>) -> Option<String> {
+/// The module path of the nearest boundary at or above `at` (`""` is the repository root;
+/// `None` when that boundary has no module path or there is none) and the path of `at` below
+/// that boundary (below the root without one).
+fn nearest_boundary<'m, 'a>(
+    at: &'a str,
+    modules: &'m BTreeMap<String, Option<String>>,
+) -> (Option<&'m String>, &'a str) {
     let mut boundary = at;
     loop {
         if let Some(module) = modules.get(boundary) {
-            return module.clone();
+            let below = at[boundary.len()..].trim_start_matches('/');
+            return (module.as_ref(), below);
         }
         if boundary.is_empty() {
-            return None;
+            return (None, at);
         }
         boundary = dir_of(boundary);
     }
 }
 
-/// (P(d), T(d)) by the walk from `dir` up to the repository root.
+/// (P(d), T(d)) of a directory.
 fn identity_of(
     dir: &str,
     modules: &BTreeMap<String, Option<String>>,
 ) -> (Option<String>, Option<String>) {
-    let mut boundary = dir;
-    loop {
-        if let Some(module) = modules.get(boundary) {
-            let below = dir[boundary.len()..].trim_start_matches('/');
-            return match module {
-                Some(module) if below.is_empty() => (Some(module.clone()), None),
-                Some(module) => (Some(format!("{module}/{below}")), None),
-                None => (None, Some(below.to_string())),
-            };
-        }
-        if boundary.is_empty() {
-            return (None, Some(dir.to_string()));
-        }
-        boundary = dir_of(boundary);
+    match nearest_boundary(dir, modules) {
+        (Some(module), "") => (Some(module.clone()), None),
+        (Some(module), below) => (Some(format!("{module}/{below}")), None),
+        (None, below) => (None, Some(below.to_string())),
     }
 }
 

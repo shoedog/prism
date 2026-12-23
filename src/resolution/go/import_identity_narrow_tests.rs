@@ -188,11 +188,10 @@ fn a_root_entry_read_failure_leaves_the_root_module_incomplete() {
         path: ".".into(),
         reason: SkipReason::Unreadable,
     }];
-    inputs
-        .go_inventory_losses
-        .as_mut()
-        .expect("a full load carries its losses")
-        .extend(crate::repo_loader::go_inventory_losses_for_tests(&skipped));
+    let inventory = inputs.go_inventory.as_mut();
+    inventory
+        .expect("a full load carries its record")
+        .add_skipped(&skipped);
     let cg = CallGraph::build_with_scope_graph_inputs(&repo.files, Some(&inputs));
     for call in ["lib.F", "a.X", "m.F"] {
         assert_eq!(outcome(&cg, call), INCOMPLETE, "{call}");

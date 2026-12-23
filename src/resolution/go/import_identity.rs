@@ -7,27 +7,24 @@
 //!    package-level declaration or no binding at all is no import (`NotImport`).
 //! 2. SPEC: an alias binds `q`; a readable default spec binds it when some directory of its
 //!    lookup holds a file the caller can see with package clause `q` (the path's last
-//!    segment is never read). `import "C"` is the cgo pseudo package. An escaped alias
-//!    literal is unreadable. No spec binds `q`: the legacy map's entry for `q` drops the
-//!    site, else it is no import call.
+//!    segment is never read). `import "C"` is the cgo pseudo package. No spec binds `q`: the
+//!    legacy map's entry for `q` drops the site, else it is no import call.
 //! 3. CANDIDATES: per binding spec and directory, the functions named F without receiver
 //!    in the files the caller can see (clause `q` only, for a default spec).
 //! 4. GRADE: Exact (one spec, an IDENTITY lookup of one directory, one candidate, nothing
 //!    else in doubt), Pool (the same with two or more candidates), NameOnly with reasons,
 //!    or a drop.
 //!
-//! The class is computed only over a complete repository load (review round 2, closed by
-//! construction): a build without the loader's inventory or over a subset of its files (every
-//! review build, scoped or not, and every direct subset) gives every site
-//! `Unknown(partial_build)`. Over a full load, a loss the loader recorded under the module root
-//! of an import path the site's binding or candidate default specs name (any loss that could
-//! hide Go input, `repo_loader/go_inventory.rs`) gives `Unknown(inventory_incomplete)`, and a visible file
-//! with a parse error `Unknown(target_parse_error)`.
+//! A definitive class (`Exact`, `Pool`, any `Drop`) stands only when every premise of
+//! `CallGraph::go_unproved_premise` is proved; otherwise it is `Unknown(<first unproved
+//! premise>)` and today's outcome stands. That function is the closed list.
 //!
 //! The class covers CALLS only (`q.F(..)` sites); qualified type keys (`q.T` in a type
 //! position) are classified by slice 1c.
 
-use crate::call_graph::go::import_index::{base_of, dir_of, GoLookupKind, GoMemberKind};
+use crate::call_graph::go::import_index::{
+    base_of, dir_of, plain_import_path, GoLookupKind, GoMemberKind,
+};
 use crate::call_graph::go::import_sites::{GoSiteBinding, GoStoredName};
 use crate::call_graph::{CallGraph, CallSite, FunctionId};
 use std::collections::BTreeSet;
@@ -37,8 +34,6 @@ use std::collections::BTreeSet;
 pub(crate) enum GoImportDrop {
     /// `C.F()` with `import "C"`.
     PseudoC,
-    /// An alias spec whose literal holds an escape.
-    SpecUnreadable,
     /// No spec binds `q`, while the legacy map has an entry for it.
     NoBinder,
     /// A binding spec names no repository directory.
@@ -61,9 +56,8 @@ pub(crate) enum GoImportOutcome {
     Pool,
     NameOnly,
     Drop(GoImportDrop),
-    /// No definitive class, today's outcome stands: a partial build (`partial_build`), a loss
-    /// under the module root of a named import path (`inventory_incomplete`), a visible file
-    /// with a parse error (`target_parse_error`).
+    /// No definitive class, today's outcome stands: the first unproved premise
+    /// (`CallGraph::go_unproved_premise`).
     Unknown(&'static str),
 }
 
@@ -118,7 +112,6 @@ impl GoImportClass {
             GoImportOutcome::NameOnly => self.reasons.join("+"),
             GoImportOutcome::Drop(drop) => match drop {
                 GoImportDrop::PseudoC => "ImportExternal:pseudo_c".into(),
-                GoImportDrop::SpecUnreadable => "ImportExternal:spec_unreadable".into(),
                 GoImportDrop::NoBinder => "ImportExternal:no_binder".into(),
                 GoImportDrop::External => "ImportExternal".into(),
                 GoImportDrop::MemberIs(kind) => format!("UnknownName:member_is_{}", kind.as_str()),
@@ -142,146 +135,197 @@ fn join(dir: &str, base: &str) -> String {
     }
 }
 
+/// The rule's reading of a site, before its premises are checked.
+struct Reading<'a> {
+    class: GoImportClass,
+    /// Every import path the site may bind: its alias spec's, or every default spec's of the
+    /// file (except `import "C"`). `None`: a literal that was not read (an escape).
+    named: Vec<Option<&'a str>>,
+    /// `binding_at` answered for the qualifier.
+    binding_known: bool,
+    /// No file the reading depends on holds a parse error.
+    targets_parsed: bool,
+}
+
 impl CallGraph {
     /// The identity cut's class of `site`; `None` when the site is not a Go `q.F(..)` with a
     /// bare identifier qualifier (or the facts were not computed for this graph).
     pub(crate) fn go_import_class(&self, site: &CallSite) -> Option<GoImportClass> {
+        let reading = self.go_import_reading(site)?;
+        Some(match self.go_unproved_premise(&reading) {
+            Some(premise) => GoImportClass::of(GoImportOutcome::Unknown(premise)),
+            None => reading.class,
+        })
+    }
+
+    /// The first unproved premise of a site's class: the closed list a definitive class
+    /// (`Exact`, `Pool`, any `Drop`) rests on. Nothing else gives `Unknown`.
+    ///
+    /// - `partial_build`: the parsed files and the loader's inventory are one complete load
+    ///   (`GoImportIndex::full`: the loader's record, its file set, its `LoadId` on every
+    ///   file). Asked of every class.
+    /// - A shadowed qualifier, a package-level name and a name nothing in the file block binds
+    ///   rest on the caller file alone: the other premises are not asked of them.
+    /// - `module_path_unread`: every `go.mod` the loader saw gives its module path. One that
+    ///   does not is a loss for the whole repository.
+    /// - `path_not_one_to_one`: no path the loader saw needed a lossy normalisation. One that
+    ///   did is a loss for the whole repository.
+    /// - `import_path_not_plain`: every import path the site may bind was read and is plain
+    ///   (`plain_import_path`).
+    /// - `inventory_incomplete`: no loss of the load lies under the module root of an import
+    ///   path the site may bind.
+    /// - `target_parse_error`: no visible file of a directory the reading used holds a parse
+    ///   error.
+    /// - `binding_unknown`: the qualifier's binding is known. A `NameOnly` class carries this
+    ///   doubt itself, as a reason, and `NotImport` claims nothing.
+    fn go_unproved_premise(&self, reading: &Reading<'_>) -> Option<&'static str> {
+        let index = &self.go_import_facts.index;
+        if !index.full {
+            return Some("partial_build");
+        }
+        if matches!(
+            reading.class.outcome,
+            GoImportOutcome::Shadowed(_)
+                | GoImportOutcome::NotImport("package_level" | "unresolved")
+        ) {
+            return None;
+        }
+        if index.unread_go_mods > 0 {
+            return Some("module_path_unread");
+        }
+        if index.lossy_paths > 0 {
+            return Some("path_not_one_to_one");
+        }
+        let mut named = reading.named.iter();
+        if !named.all(|path| path.is_some_and(plain_import_path)) {
+            return Some("import_path_not_plain");
+        }
+        let mut named = reading.named.iter().flatten();
+        if named.any(|path| index.incomplete_for(path)) {
+            return Some("inventory_incomplete");
+        }
+        if !reading.targets_parsed {
+            return Some("target_parse_error");
+        }
+        let claims = !matches!(
+            reading.class.outcome,
+            GoImportOutcome::NameOnly | GoImportOutcome::NotImport(_)
+        );
+        (claims && !reading.binding_known).then_some("binding_unknown")
+    }
+
+    /// Steps 1 to 4 of the rule.
+    fn go_import_reading(&self, site: &CallSite) -> Option<Reading<'_>> {
         let facts = &self.go_import_facts;
         let binding = facts.site_binding(site)?;
         let q = site.qualifier.as_deref()?;
         let name = site.callee_name.as_str();
         let caller = site.caller.file.as_str();
         let specs = &facts.files.get(caller)?.specs;
-        let index = &facts.index;
-        if !index.full {
-            return Some(GoImportClass::of(GoImportOutcome::Unknown("partial_build")));
-        }
         let caller_clause = self.go_caller_clause(caller);
         let caller_clause = caller_clause.as_deref();
-        let pseudo_c = || q == "C" && specs.iter().any(|s| s.is_pseudo_c());
-        let mut unknown = false;
-        // (spec path, aliased); `None` path: unreadable alias literal.
-        let mut binders: Vec<(Option<&str>, bool)> = Vec::new();
-        let defaults: &[usize] = match binding {
+        let mut reading = Reading {
+            class: GoImportClass::of(GoImportOutcome::NotImport("no_binder")),
+            named: Vec::new(),
+            binding_known: true,
+            targets_parsed: true,
+        };
+        let (aliases, defaults): (&[usize], &[usize]) = match binding {
             GoSiteBinding::Local(kind) => {
-                return Some(GoImportClass::of(GoImportOutcome::Shadowed(kind.clone())))
+                reading.class = GoImportClass::of(GoImportOutcome::Shadowed(kind.clone()));
+                return Some(reading);
             }
             GoSiteBinding::PackageLevel => {
-                return Some(GoImportClass::of(GoImportOutcome::NotImport(
-                    "package_level",
-                )))
+                reading.class = GoImportClass::of(GoImportOutcome::NotImport("package_level"));
+                return Some(reading);
             }
             GoSiteBinding::Unresolved => {
-                return Some(GoImportClass::of(GoImportOutcome::NotImport("unresolved")))
+                reading.class = GoImportClass::of(GoImportOutcome::NotImport("unresolved"));
+                return Some(reading);
             }
-            GoSiteBinding::Alias(n) => {
-                binders.push((specs.get(*n)?.path.as_deref(), true));
-                &[]
-            }
-            GoSiteBinding::Default(list) => list,
+            GoSiteBinding::Alias(n) => (std::slice::from_ref(n), &[]),
+            GoSiteBinding::Default(list) => (&[], list),
             GoSiteBinding::Unknown {
                 aliases, defaults, ..
             } => {
-                unknown = true;
-                for n in aliases {
-                    binders.push((specs.get(*n)?.path.as_deref(), true));
-                }
+                reading.binding_known = false;
                 if aliases.is_empty() {
-                    defaults
+                    (&[], defaults)
                 } else {
-                    &[]
+                    (aliases, &[])
                 }
             }
         };
-        if binders.is_empty() && pseudo_c() {
-            return Some(GoImportClass::of(GoImportOutcome::Drop(
-                GoImportDrop::PseudoC,
-            )));
+        if aliases.is_empty() && q == "C" && specs.iter().any(|s| s.is_pseudo_c()) {
+            reading.class = GoImportClass::of(GoImportOutcome::Drop(GoImportDrop::PseudoC));
+            return Some(reading);
         }
-        if matches!(binders.first(), Some((None, _))) {
-            return Some(GoImportClass::of(GoImportOutcome::Drop(
-                GoImportDrop::SpecUnreadable,
-            )));
-        }
-        // Every import path the site may bind: the binding specs and the readable default
-        // specs (before any witness is read).
-        let named = binders.iter().filter_map(|(path, _)| *path).chain(
-            defaults
-                .iter()
-                .filter_map(|n| specs.get(*n))
-                .filter(|spec| spec.name == GoStoredName::Default)
-                .filter_map(|spec| spec.path.as_deref())
-                .filter(|path| *path != "C"),
-        );
-        if named.into_iter().any(|path| index.incomplete_for(path)) {
-            return Some(GoImportClass::of(GoImportOutcome::Unknown(
-                "inventory_incomplete",
-            )));
+        // (spec path, aliased)
+        let mut binders: Vec<(&str, bool)> = Vec::new();
+        for n in aliases {
+            let path = specs.get(*n)?.path.as_deref();
+            reading.named.push(path);
+            binders.extend(path.map(|path| (path, true)));
         }
         for n in defaults {
-            let Some(path) = specs.get(*n).and_then(|s| s.path.as_deref()) else {
-                continue;
-            };
-            if path == "C" || specs[*n].name != GoStoredName::Default {
+            let spec = specs.get(*n)?;
+            if spec.is_pseudo_c() {
                 continue;
             }
+            let path = spec.path.as_deref();
+            reading.named.push(path);
+            let Some(path) = path else {
+                continue;
+            };
             match self.go_default_spec_witness(path, caller, caller_clause, q) {
-                Witness::Binds => binders.push((Some(path), false)),
+                Witness::Binds => binders.push((path, false)),
                 // A damaged file may carry the clause `q`.
-                Witness::Unseen(reason) => {
-                    return Some(GoImportClass::of(GoImportOutcome::Unknown(reason)))
-                }
+                Witness::Damaged => reading.targets_parsed = false,
                 Witness::None => {}
             }
         }
-        if binders.is_empty() {
-            let legacy = self
-                .imports
-                .get(caller)
-                .is_some_and(|map| map.contains_key(q));
-            return Some(GoImportClass::of(if legacy {
-                GoImportOutcome::Drop(GoImportDrop::NoBinder)
-            } else {
-                GoImportOutcome::NotImport("no_binder")
-            }));
+        let legacy = self.imports.get(caller);
+        if !binders.is_empty() {
+            self.grade(&mut reading, &binders, caller, caller_clause, q, name);
+        } else if !aliases.is_empty() || legacy.is_some_and(|map| map.contains_key(q)) {
+            // An alias without a read path stays a drop until the premises refuse it.
+            reading.class = GoImportClass::of(GoImportOutcome::Drop(GoImportDrop::NoBinder));
         }
-        Some(self.grade(&binders, caller, caller_clause, q, name, unknown))
+        Some(reading)
     }
 
     /// Steps 3 and 4 over the binding specs.
     fn grade(
         &self,
-        binders: &[(Option<&str>, bool)],
+        reading: &mut Reading<'_>,
+        binders: &[(&str, bool)],
         caller: &str,
         caller_clause: Option<&str>,
         q: &str,
         name: &str,
-        unknown: bool,
-    ) -> GoImportClass {
+    ) {
         let index = &self.go_import_facts.index;
         let mut funcs: BTreeSet<(String, FunctionId)> = BTreeSet::new();
         let mut others: BTreeSet<(String, GoMemberKind)> = BTreeSet::new();
         let mut why: BTreeSet<&'static str> = BTreeSet::new();
         let mut all_dirs = Vec::new();
         let mut named = false;
-        let mut incomplete: BTreeSet<&'static str> = BTreeSet::new();
         for (path, aliased) in binders {
-            let lookup = index.lookup(path.unwrap_or_default());
+            let lookup = index.lookup(path);
             if lookup.kind == GoLookupKind::None {
                 let mut class = GoImportClass::of(GoImportOutcome::Drop(GoImportDrop::External));
                 class.name_in_repository = self
                     .functions
                     .get(name)
                     .is_some_and(|ids| ids.iter().any(|id| !self.method_owners.contains_key(id)));
-                return class;
+                reading.class = class;
+                return;
             }
             named |= lookup.kind == GoLookupKind::Named;
             for dir in &lookup.dirs {
                 all_dirs.push(dir.clone());
                 for file in index.visible(dir, caller, caller_clause) {
-                    if file.parse_error {
-                        incomplete.insert("target_parse_error");
-                    }
+                    reading.targets_parsed &= !file.parse_error;
                     if !aliased && file.clause.as_deref() != Some(q) {
                         if !file.is_test() {
                             why.insert("clause_mixed");
@@ -302,10 +346,6 @@ impl CallGraph {
         }
         let mut class = GoImportClass::of(GoImportOutcome::Exact);
         class.dirs = all_dirs;
-        if let Some(reason) = incomplete.into_iter().next() {
-            class.outcome = GoImportOutcome::Unknown(reason);
-            return class;
-        }
         if funcs.is_empty() {
             class.outcome = GoImportOutcome::Drop(match others.iter().next() {
                 Some((_, kind)) => GoImportDrop::MemberIs(*kind),
@@ -319,7 +359,8 @@ impl CallGraph {
                             && class.dirs.iter().any(|d| d == dir_of(&id.file))
                     })
                 });
-            return class;
+            reading.class = class;
+            return;
         }
         if binders.len() > 1 {
             why.insert("two_specs");
@@ -333,7 +374,7 @@ impl CallGraph {
         if !others.is_empty() {
             why.insert("kind_conflict");
         }
-        if unknown {
+        if !reading.binding_known {
             why.insert("binding_unknown");
         }
         class.targets = funcs.into_iter().map(|(_, id)| id).collect();
@@ -347,7 +388,7 @@ impl CallGraph {
             }
             class.outcome = GoImportOutcome::NameOnly;
         }
-        class
+        reading.class = class;
     }
 }
 
@@ -356,7 +397,7 @@ enum Witness {
     /// A file the caller can see in a directory of the spec's lookup has package clause `q`.
     Binds,
     /// No such file, but a visible file with a parse error and no clause may be one.
-    Unseen(&'static str),
+    Damaged,
     None,
 }
 
@@ -380,17 +421,19 @@ impl CallGraph {
     ) -> Witness {
         let index = &self.go_import_facts.index;
         let lookup = index.lookup(path);
-        let mut unseen = None;
+        let mut damaged = false;
         for dir in &lookup.dirs {
             let visible = index.visible(dir, caller, caller_clause);
             if visible.iter().any(|f| f.clause.as_deref() == Some(q)) {
                 return Witness::Binds;
             }
-            if visible.iter().any(|f| f.parse_error && f.clause.is_none()) {
-                unseen.get_or_insert("target_parse_error");
-            }
+            damaged |= visible.iter().any(|f| f.parse_error && f.clause.is_none());
         }
-        unseen.map_or(Witness::None, Witness::Unseen)
+        if damaged {
+            Witness::Damaged
+        } else {
+            Witness::None
+        }
     }
 
     /// Whether the qualifier of `site` spells a name an import spec of its file binds in

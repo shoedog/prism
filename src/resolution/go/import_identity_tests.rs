@@ -303,12 +303,6 @@ fn shapes_repo() -> tempfile::TempDir {
                 "app/bad.go",
                 "package app\n\nimport (\n\tz \"example.test/c/lib\"\n\t\"example.test/c/lib\" +\n)\n\nfunc E() { z.F(); lib.F() }\n",
             ),
-            (
-                "app/named.go",
-                "package app\n\nimport \"example.test/other/nomod/x\"\n\nfunc N() { x.G() }\n",
-            ),
-            ("nomod/go.mod", "go 1.22\n"),
-            ("nomod/x/x.go", "package x\n\nfunc G() {}\n"),
         ],
     );
     // `big/` is a module of its own holding a `.go` file over the loader's size limit: a loss
@@ -422,12 +416,26 @@ fn the_cgo_pseudo_package_beside_a_default_spec_leaves_the_other_spec_to_bind() 
 
 #[test]
 fn a_directory_without_a_module_path_is_named_by_its_tail_only() {
-    let temp = shapes_repo();
+    // No `go.mod` at all: a repository without one, or one whose module file is elsewhere.
+    let temp = tempfile::tempdir().unwrap();
+    write_files(
+        temp.path(),
+        &[
+            (
+                "app/named.go",
+                "package app\n\nimport \"example.test/other/nomod/x\"\n\nfunc N() { x.G() }\n",
+            ),
+            ("nomod/x/x.go", "package x\n\nfunc G() {}\n"),
+        ],
+    );
     let cg = load_graph(temp.path());
     let class = class_of(&cg, "app/named.go", "x.G");
     assert_eq!(class.outcome, GoImportOutcome::NameOnly);
     assert_eq!(class.reasons, vec!["no_module_path"]);
     assert_eq!(class.reason_label(), "no_module_path");
+    let block = super::super::import_identity_trace::trace_block(&cg);
+    assert_eq!(block["directories"]["without_module_path"], 2);
+    assert_eq!(block["sites"]["nameonly"]["no_module_path"], 1);
 }
 
 #[test]
@@ -450,15 +458,16 @@ fn the_trace_block_counts_directories_specs_and_drops_of_the_shapes_repo() {
     let cg = load_graph(temp.path());
     let block = super::super::import_identity_trace::trace_block(&cg);
     let dirs = &block["directories"];
-    // `nomod/x` has no module path (its boundary has none), every other directory has one.
-    assert_eq!(dirs["without_module_path"], 1);
-    assert_eq!(dirs["boundaries"], 3);
-    assert_eq!(dirs["boundaries_without_module_path"], 1);
+    assert_eq!(dirs["without_module_path"], 0);
+    assert_eq!(dirs["boundaries"], 2);
+    assert_eq!(dirs["boundaries_without_module_path"], 0);
     // `big/` holds a `.go` file over the loader's size limit, a loss of its own module.
     let inventory = &block["inventory"];
     assert_eq!(inventory["full"], true);
     assert_eq!(inventory["losses"]["too_large"], 1);
     assert_eq!(inventory["loss_module_roots"], 1);
+    assert_eq!(inventory["unread_go_mods"], 0);
+    assert_eq!(inventory["lossy_paths"], 0);
     assert_eq!(block["sites"]["unknown_sites"], 0);
     assert_eq!(dirs["parity_files_differ"], 0);
     assert!(dirs["parity_files_equal"].as_u64().unwrap() > 0);
@@ -475,7 +484,6 @@ fn the_trace_block_counts_directories_specs_and_drops_of_the_shapes_repo() {
     assert_eq!(sites["drops"]["UnknownName:member_is_const"], 1);
     assert_eq!(sites["drops"]["ImportExternal"], 2);
     assert_eq!(sites["drops"]["ImportExternal:no_binder"], 1);
-    assert_eq!(sites["nameonly"]["no_module_path"], 1);
 }
 
 #[test]

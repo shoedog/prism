@@ -26,7 +26,7 @@ pub(crate) fn rebase_scope_inputs(
         manifest_hashes,
         manifest_snapshot: captured.manifest_snapshot.clone(),
         skipped_go_testdata_files: captured.skipped_go_testdata_files,
-        go_inventory_losses: captured.go_inventory_losses.clone(),
+        go_inventory: None,
         js_paths_snapshot,
         cfg: captured.cfg.clone(),
         complete: captured.complete,

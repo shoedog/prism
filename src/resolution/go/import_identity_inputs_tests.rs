@@ -108,16 +108,16 @@ fn an_unreadable_nested_go_mod_leaves_the_sites_unknown() {
     };
     let cg = load_graph(temp.path());
     // Read as the outer module, `nested/lib` would be `example.test/u/nested/lib` (Exact);
-    // read as nothing, `example.test/n/lib` would be external. The unread `go.mod` is a
-    // boundary without a module path, so its loss may name any import path.
+    // read as nothing, `example.test/n/lib` would be external. The unread `go.mod` may name
+    // any import path.
     for call in ["lib.F", "n.F", "own.O"] {
         let class = class_of(&cg, "app/app.go", call);
         assert_eq!(
             class.outcome,
-            GoImportOutcome::Unknown("inventory_incomplete"),
+            GoImportOutcome::Unknown("module_path_unread"),
             "{call}"
         );
-        assert_eq!(class.reason_label(), "inventory_incomplete");
+        assert_eq!(class.reason_label(), "module_path_unread");
         assert!(class.targets.is_empty());
     }
     // The boundary is kept without a module path: `nested/lib` does not inherit the outer one.
@@ -403,13 +403,6 @@ fn an_entry_of_unknown_type_leaves_its_module_root_incomplete() {
             reason: SkipReason::Unsupported,
         },
     ];
-    let losses = crate::repo_loader::go_inventory_losses_for_tests(&skipped);
-    assert_eq!(
-        losses.get("lib/odd").map(String::as_str),
-        Some("unreadable")
-    );
-    assert!(!losses.contains_key("notes.md"));
-
     let temp = tempfile::tempdir().unwrap();
     write_files(
         temp.path(),
@@ -427,11 +420,13 @@ fn an_entry_of_unknown_type_leaves_its_module_root_incomplete() {
     );
     let repo = crate::repo_loader::load_repo(temp.path()).unwrap();
     let mut inputs = repo.scope_graph_inputs.clone().unwrap();
-    inputs
-        .go_inventory_losses
-        .as_mut()
-        .expect("a full load carries its losses")
-        .extend(losses);
+    let inventory = inputs.go_inventory.as_mut();
+    let inventory = inventory.expect("a full load carries its record");
+    inventory.add_skipped(&skipped);
+    assert_eq!(
+        inventory.losses().iter().collect::<Vec<_>>(),
+        vec![(&"lib/odd".to_string(), &"unreadable".to_string())]
+    );
     let cg = CallGraph::build_with_scope_graph_inputs(&repo.files, Some(&inputs));
     for call in ["lib.F", "b.B", "o.F"] {
         assert_eq!(

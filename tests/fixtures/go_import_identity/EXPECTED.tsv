@@ -1,7 +1,7 @@
 # The identity cut (go-calls slice 1, rule 6d.1; issue #1088): the class of every q.F() row of the m1c and m1e
 # roots. columns: root, caller file, line, caller, q.F, outcome, reason, targets (file:start_line:name).
 # Root "m1e/sk1+big" is m1e/sk1 with lib/zz_big.go (over the loader size limit) written by the test.
-# outcome `unknown`: a loss of the full load lies under the module root of the import path (review round 2 of PR 1b), no targets.
+# outcome `unknown`: a premise of a definitive class is unproved (`CallGraph::go_unproved_premise`), no targets.
 m1c/plain	app/cg.go	8	CG01	cg.F	nameonly	kind_conflict	cg/f_cgo.go:5:F
 m1c/plain	app/cg.go	10	CG03	cg3.F	exact		cg3/f.go:3:F
 m1c/plain	app/default.go	5	BN01	realname.F	exact		misnamed/f.go:4:F
@@ -12,7 +12,7 @@ m1c/plain	app/kinds.go	5	ON05	kinds.Map	exact		kinds/kinds.go:3:Map
 m1c/plain	app/kinds.go	7	ON03v	kinds.Hook	drop	UnknownName:member_is_var	
 m1c/plain	app/kinds.go	9	ON03t	kinds.Num	drop	UnknownName:member_is_type	
 m1c/plain	app/kinds.go	11	ON04	kinds.Run	exact		kinds/kinds.go:10:Run
-m1c/plain	app/lit_esc.go	5	LT03	q.F	drop	ImportExternal:spec_unreadable	
+m1c/plain	app/lit_esc.go	5	LT03	q.F	unknown	import_path_not_plain	
 m1c/plain	app/lit_raw.go	5	LT02	syn.F	exact		syn/f.go:3:F
 m1c/plain	app/plain.go	5	P01	lib.F	exact		lib/lib.go:3:F
 m1c/plain	app/pool.go	5	ON02	plat.F	pool	one directory, several declarations (main's grade until 1g, then NameOnly)	plat/f_linux.go:3:F plat/f_other.go:5:F plat/f_windows.go:3:F
