@@ -1,5 +1,5 @@
 use super::capture_regions::{self, JsRegions, Placement, RegionKind};
-use super::census_trace;
+use super::{census_trace, py_nested_header};
 use crate::access_path::AccessPath;
 use crate::ast::ParsedFile;
 use crate::data_flow::FlowEdge;
@@ -38,22 +38,18 @@ pub(super) fn capture_facts_with<'p>(
     ) {
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
-            if child.id() != own_callable
+            if python_decorated(parsed, child) {
+                // Nested, for the walk starts at the owner's own wrapper: a capture as a whole, but
+                // for what runs in the owner.
+                facts.ranges.push((child.start_byte(), child.end_byte()));
+                let eager = py_nested_header::eager_parts(parsed, child);
+                collect_unless(parsed, child, &eager, &mut facts.references);
+            } else if child.id() != own_callable
                 && is_nested_callable_kind(boundary_kinds, child.kind())
-                && !python_decorated(parsed, child)
             {
                 let body = child.child_by_field_name("body").unwrap_or(child);
                 facts.ranges.push((body.start_byte(), body.end_byte()));
                 collect_reference_identities(parsed, body, &mut facts.references);
-                // The decorators and signature of a decorated Python definition run in the owner
-                // (#1118 review 2); a lambda or a further definition in them is judged there.
-                if python_decorated(parsed, node) {
-                    let mut cursor = child.walk();
-                    let header = child.children(&mut cursor).filter(|c| *c != body);
-                    for part in header.collect::<Vec<_>>() {
-                        visit(parsed, part, own_callable, boundary_kinds, facts);
-                    }
-                }
             } else {
                 visit(parsed, child, own_callable, boundary_kinds, facts);
             }
@@ -179,6 +175,36 @@ pub(super) fn is_capture_to(
         }
     }
     capture
+}
+
+/// The references of `node` outside the subtrees `eager`. The name of a formal is no read, so it does
+/// not stand for the read of its default (`def h(v=v)`).
+fn collect_unless(
+    parsed: &ParsedFile,
+    node: Node<'_>,
+    eager: &[usize],
+    references: &mut BTreeSet<(AccessPath, usize)>,
+) {
+    if eager.is_empty() {
+        return collect_reference_identities(parsed, node, references);
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        let formal = matches!(node.kind(), "default_parameter" | "typed_default_parameter")
+            && node.child_by_field_name("name") == Some(child);
+        if formal || eager.contains(&child.id()) {
+            continue;
+        }
+        if matches!(
+            child.kind(),
+            "decorator" | "function_definition" | "parameters" | "default_parameter"
+        ) || child.kind() == "typed_default_parameter"
+        {
+            collect_unless(parsed, child, eager, references);
+        } else {
+            collect_reference_identities(parsed, child, references);
+        }
+    }
 }
 
 fn collect_reference_identities(

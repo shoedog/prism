@@ -35,7 +35,7 @@ pub(super) struct Graph<'g> {
 pub(super) struct Binds {
     pub(super) nodes: Vec<(Line, usize)>,
     withheld: Option<Vec<bool>>,
-    unrecorded: Option<Vec<bool>>,
+    unrecorded: Option<super::py_unrecorded::Belt>,
 }
 
 /// Insert a bind node per eligible `for` of `owner` and move its target defs there (clearing their
@@ -53,7 +53,7 @@ pub(super) fn insert(
         return Binds {
             nodes: Vec::new(),
             withheld: None,
-            unrecorded: super::py_unrecorded::mask(parsed, owner, defs),
+            unrecorded: super::py_unrecorded::belt(parsed, owner, defs),
         };
     };
     let header = gen_only.to_vec();
@@ -102,7 +102,7 @@ pub(super) fn insert(
     Binds {
         nodes: out,
         withheld: withheld(parsed, &header, gen_only),
-        unrecorded: super::py_unrecorded::mask(parsed, owner, defs),
+        unrecorded: super::py_unrecorded::belt(parsed, owner, defs),
     }
 }
 
@@ -124,20 +124,28 @@ fn withheld(parsed: &ParsedFile, header: &[bool], after: &[bool]) -> Option<Vec<
 }
 
 impl Binds {
-    /// `label` of a pair with these candidate defs, or `cfg_incomplete` where a mask withholds it.
+    /// `label` of a pair with these candidate defs and a read on `use_line`, or `cfg_incomplete` where
+    /// a mask or the belt withholds it.
     pub(super) fn withhold(
         &self,
         label: crate::cpg::FlowConfidence,
         candidates: &[usize],
+        use_line: Line,
     ) -> crate::cpg::FlowConfidence {
         use crate::cpg::{FlowConfidence, FlowDoubt};
-        let hit = |mask: &Option<Vec<bool>>| {
-            mask.as_ref()
+        let withheld = || {
+            self.withheld
+                .as_ref()
                 .is_some_and(|mask| candidates.iter().any(|&i| mask[i]))
         };
+        let unrecorded = || {
+            self.unrecorded
+                .as_ref()
+                .is_some_and(|belt| candidates.iter().any(|&i| belt.holds(i, use_line)))
+        };
         let withheld = match label {
-            FlowConfidence::Exact => hit(&self.withheld) || hit(&self.unrecorded),
-            FlowConfidence::NameOnly(FlowDoubt::SameLine) => hit(&self.unrecorded),
+            FlowConfidence::Exact => withheld() || unrecorded(),
+            FlowConfidence::NameOnly(FlowDoubt::SameLine) => unrecorded(),
             _ => false,
         };
         if withheld {

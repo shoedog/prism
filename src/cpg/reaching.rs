@@ -60,6 +60,7 @@ pub(super) mod join_kind;
 #[cfg(test)]
 mod legacy_classify;
 mod py_bind;
+mod py_nested_header;
 mod py_unrecorded;
 mod reach_memo;
 #[cfg(test)]
@@ -606,7 +607,7 @@ fn reaching_definitions_impl(
             &candidates,
             &mut statements,
         );
-        let label = binds.withhold(label, &candidates);
+        let label = binds.withhold(label, &candidates, edge.to.line);
         let label = go_l2.refine(label, edge, &candidates, &mut statements, &mut paths);
         if label.is_exact()
             && edge.to.line < edge.from.line
@@ -675,7 +676,7 @@ fn reaching_definitions_impl(
             &candidates,
             &mut statements,
         );
-        let label = binds.withhold(label, &candidates);
+        let label = binds.withhold(label, &candidates, edge.to.line);
         let label = go_l2.refine(label, edge, &candidates, &mut statements, &mut paths);
         exact_labels
             .entry(key)
