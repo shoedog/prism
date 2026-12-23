@@ -364,7 +364,7 @@ const RECEIVERS: [&str; 10] = [
     "Box(X).v.w",
     "Box(boxes[X].v).w",
     "Box(k=X).v()",
-    "boxes[0][X].v",
+    "boxes[0 + X].v",
     "[X].v",
     "(X or c).v",
 ];

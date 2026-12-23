@@ -54,7 +54,7 @@ pub(super) fn capture_facts_with<'p>(
                 let eager = py_nested_header::eager_parts(parsed, child);
                 collect_unless(parsed, child, &eager, &mut facts.references);
             } else if python_lazy_alias(parsed, child) {
-                collect_reference_identities(parsed, child, &mut facts.references);
+                collect_with_receivers(parsed, child, &mut facts.references);
             } else if child.id() != own_callable
                 && is_nested_callable_kind(boundary_kinds, child.kind())
             {
@@ -188,33 +188,60 @@ pub(super) fn is_capture_to(
     capture
 }
 
-/// The references of `node` outside the subtrees `eager`. The name of a formal is no read, so it does
-/// not stand for the read of its default (`def h(v=v)`).
+/// The references of a nested decorated Python definition outside the subtrees `eager`: those of a
+/// function's body as in every nested callable, those of the rest with what stands in a receiver. The
+/// name of a formal is no read, so it does not stand for the read of its default (`def h(v=v)`).
 fn collect_unless(
     parsed: &ParsedFile,
     node: Node<'_>,
     eager: &[usize],
     references: &mut BTreeSet<(AccessPath, usize)>,
 ) {
-    if eager.is_empty() {
-        return collect_reference_identities(parsed, node, references);
-    }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
         let formal = matches!(node.kind(), "default_parameter" | "typed_default_parameter")
-            && node.child_by_field_name("name") == Some(child);
+            && node.child_by_field_name("name") == Some(child)
+            && !eager.is_empty();
         if formal || eager.contains(&child.id()) {
             continue;
         }
-        if matches!(
-            child.kind(),
-            "decorator" | "function_definition" | "parameters" | "default_parameter"
-        ) || child.kind() == "typed_default_parameter"
-        {
+        const PARTS: [&str; 6] = [
+            "decorator",
+            "function_definition",
+            "class_definition",
+            "parameters",
+            "default_parameter",
+            "typed_default_parameter",
+        ];
+        if PARTS.contains(&child.kind()) {
             collect_unless(parsed, child, eager, references);
-        } else {
+        } else if node.kind() == "function_definition"
+            && node.child_by_field_name("body") == Some(child)
+        {
             collect_reference_identities(parsed, child, references);
+        } else {
+            collect_with_receivers(parsed, child, references);
         }
+    }
+}
+
+/// `collect_reference_identities` for a refused part of Python code, together with the reads in the
+/// receiver of an attribute (`Box(x).value`, `boxes[x].v`, `(x).v`), which it leaves out (#1126).
+fn collect_with_receivers(
+    parsed: &ParsedFile,
+    node: Node<'_>,
+    references: &mut BTreeSet<(AccessPath, usize)>,
+) {
+    collect_reference_identities(parsed, node, references);
+    let mut stack = vec![node];
+    while let Some(node) = stack.pop() {
+        if node.kind() == "attribute" {
+            if let Some(receiver) = node.child_by_field_name("object") {
+                collect_reference_identities(parsed, receiver, references);
+            }
+        }
+        let mut cursor = node.walk();
+        stack.extend(node.named_children(&mut cursor));
     }
 }
 

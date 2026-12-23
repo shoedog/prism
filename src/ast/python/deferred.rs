@@ -5,7 +5,8 @@ use crate::ast::ParsedFile;
 use tree_sitter::Node;
 
 /// Builtins that exhaust or drop their first argument before they return, and hand out at most its
-/// elements.
+/// elements; `max` and `min` only when it is the one positional argument, for they return one of several.
+/// Replacing one at run time (`builtins.any = ..`, `globals()["any"] = ..`, `exec`) is out of model.
 const CONSUMERS: [&str; 11] = [
     "all",
     "any",
@@ -26,21 +27,24 @@ const CONSUMERS: [&str; 11] = [
 pub(crate) fn runs_on_the_spot(parsed: &ParsedFile, node: Node<'_>) -> bool {
     let consumer = || {
         let mut arguments = node.parent()?;
+        let mut alone = true;
         if arguments.kind() == "argument_list" {
             let mut cursor = arguments.walk();
-            let first = arguments
+            let mut given = arguments
                 .named_children(&mut cursor)
-                .find(|child| child.kind() != "comment");
-            if first != Some(node) {
+                .filter(|child| !child.is_extra());
+            if given.next() != Some(node) {
                 return None;
             }
+            alone = given.all(|c| matches!(c.kind(), "keyword_argument" | "dictionary_splat"));
             arguments = arguments.parent()?;
         }
         let function = arguments
             .child_by_field_name("function")
             .filter(|function| arguments.kind() == "call" && function.kind() == "identifier")?;
         let name = parsed.node_text(&function);
-        CONSUMERS.contains(&name).then_some(name)
+        let compares = matches!(name, "max" | "min") && !alone;
+        (CONSUMERS.contains(&name) && !compares).then_some(name)
     };
     consumer().is_some_and(|name| only_read(parsed, name))
 }

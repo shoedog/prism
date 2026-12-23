@@ -106,27 +106,30 @@ fn below_a_class_body(node: Node<'_>) -> bool {
 }
 
 /// How names are spelled at a place of the file.
-struct Spelling {
+pub(super) struct Spelling {
     /// Below a `class` at any depth, where `__x` is `_C__x`.
     mangles: bool,
 }
 
 impl Spelling {
-    fn at(node: Node<'_>) -> Self {
+    pub(super) fn at(node: Node<'_>) -> Self {
         Self {
             mangles: std::iter::successors(node.parent(), Node::parent)
                 .any(|outer| outer.kind() == "class_definition"),
         }
     }
 
-    /// Whether `node` is a name that another spelling can stand for: a private name in a class, or a
-    /// non-ASCII one, which Python compares in its NFKC form.
+    /// Whether `node` is a name of the scope that another spelling can stand for.
     fn ambiguous(&self, parsed: &ParsedFile, node: Node<'_>) -> bool {
-        let name = parsed.node_text(&node);
         node.kind() == "identifier"
             && !is_member_or_keyword(node)
-            && (!name.is_ascii()
-                || (self.mangles && name.starts_with("__") && !name.ends_with("__")))
+            && self.has_a_twin(parsed.node_text(&node))
+    }
+
+    /// Whether another spelling can stand for `name`: it is private in a class, or non-ASCII, which
+    /// Python compares in its NFKC form.
+    pub(super) fn has_a_twin(&self, name: &str) -> bool {
+        !name.is_ascii() || (self.mangles && name.starts_with("__") && !name.ends_with("__"))
     }
 }
 
