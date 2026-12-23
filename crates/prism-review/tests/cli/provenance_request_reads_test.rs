@@ -838,3 +838,64 @@ fn a_configuration_naming_another_algorithm_keeps_the_earlier_dispatch() {
     .unwrap();
     assert_eq!(result.algorithm, config.algorithm);
 }
+
+/// The text of the block of `app.py` that holds the registration line, in the text and the review
+/// format: the block of a fact.
+fn fact_blocks(source: &str, changed: &[usize]) -> [String; 2] {
+    let dir = repo(&[("app.py", source)]);
+    let diff: &[(&str, &[usize])] = &[("app.py", changed)];
+    let text = go(dir.path(), diff, "text", &[], &[]);
+    let text = String::from_utf8(text.stdout).unwrap();
+    let in_text = (text.split("# Block "))
+        .find(|block| block.contains("@r.get"))
+        .unwrap_or_else(|| panic!("{text}"));
+    let review = doc(&go(dir.path(), diff, "review", &[], &[]));
+    let in_review = (review["slices"].as_array().unwrap().iter())
+        .map(|slice| slice["slice_text"].as_str().unwrap().to_owned())
+        .find(|slice| slice.contains("@r.get"))
+        .unwrap_or_else(|| panic!("{review}"));
+    [in_text.to_owned(), in_review]
+}
+
+/// Review round 2: a changed line stays changed when it also proves the claim.
+#[test]
+fn a_changed_line_keeps_its_mark_in_the_block_of_a_fact() {
+    let one_line =
+        "from fastapi import APIRouter\nr = APIRouter()\n@r.get(\"/p\")\ndef f(q: str): return q\n";
+    let two_lines = "from fastapi import APIRouter\nr = APIRouter()\n@r.get(\"/p\")\ndef f(q: str):\n    return q\n";
+    // (source, changed lines, the block's lines with their marks)
+    let rows: [(&str, &[usize], &[&str]); 3] = [
+        // the formal is on the changed read line
+        (
+            one_line,
+            &[4],
+            &["    3|@r.get(\"/p\")", "+   4|def f(q: str): return q"],
+        ),
+        // the registration and the formal are changed too
+        (
+            two_lines,
+            &[3, 4, 5],
+            &[
+                "+   3|@r.get(\"/p\")",
+                "+   4|def f(q: str):",
+                "+   5|    return q",
+            ],
+        ),
+        // control: unchanged proof lines stay context
+        (
+            two_lines,
+            &[5],
+            &[
+                "    3|@r.get(\"/p\")",
+                "    4|def f(q: str):",
+                "+   5|    return q",
+            ],
+        ),
+    ];
+    for (source, changed, lines) in rows {
+        for block in fact_blocks(source, changed) {
+            let found: Vec<&str> = block.lines().filter(|line| line.contains('|')).collect();
+            assert_eq!(found, lines, "{changed:?}");
+        }
+    }
+}
