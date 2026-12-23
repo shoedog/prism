@@ -14,8 +14,9 @@
 //! limit, counted and not refused. The rest of the file (loader tests, chunk names, plugin
 //! options) declares no alias. Not read (known limits; the class is open): aliases a plugin or
 //! an imported file adds; mappings that match a relative specifier; `resolve.modules` and
-//! babel's `root`; webpack-chain `.set`/`.merge`,
-//! `.push`/`.unshift` onto an array table, `addWebpackAlias` and `mix.alias`; a config that is
+//! babel's `root`; `Object.assign` onto a table, webpack-chain `.set`/`.merge`, `.push`/`.unshift`
+//! onto an array table, `addWebpackAlias` and `mix.alias` (certificate A refuses a file that
+//! hands a table on in such a way, `values::Tables::hidden`); a config that is
 //! not above the importer; and files of other names (`webpack.common.js`, `webpack.mix.js`,
 //! `vue.config.*`, `quasar.config.*`, `.umirc.*`, `gatsby-node.js`, `.storybook/main.*`).
 pub(super) mod alias;

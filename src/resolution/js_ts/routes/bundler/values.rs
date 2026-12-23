@@ -562,10 +562,9 @@ impl<'s> Reader<'s> {
     }
 
     /// jest's `rootDir` as a value of `moduleNameMapper` takes it: the directory of the file, or
-    /// the one literal the object with the table sets itself. Unknown with `projects`, with
-    /// another mention of `rootDir`, a write through a computed name, or a spread that may
-    /// bring one: into an object that holds the table or is no setting of another one, before
-    /// no own `rootDir`.
+    /// the one readable `rootDir` that the object with the table sets itself. Unknown with
+    /// `projects`, another mention of `rootDir`, a write through a computed name, or a spread
+    /// that no own `rootDir` follows, unless it stands in a setting (`transform: { ...base }`).
     fn jest_root(&self) -> Option<String> {
         let (mut roots, mut spreads, mut unknown) = (Vec::new(), Vec::new(), false);
         let holds = |object: Node<'_>| {
@@ -618,7 +617,7 @@ impl<'s> Reader<'s> {
     }
 
     /// The extensions a list of the file may name. A list that is not all strings may take one
-    /// from anywhere in the file.
+    /// from anywhere in the file. Only listed ones count: `x.test.ts` beside `x.ts` is ordinary.
     fn extensions(&self) -> BTreeSet<String> {
         let (mut out, mut unread) = (BTreeSet::new(), false);
         let strings = |root: Node<'_>, out: &mut BTreeSet<String>| {
