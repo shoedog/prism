@@ -35,6 +35,7 @@ mod parse_quality_test;
 mod proto_key_use_test;
 mod py_decorated_labels_test;
 mod py_header_defs_test;
+mod py_label_guards_test;
 mod py_unrecorded_writes_test;
 mod python_type_provider_test;
 mod recall_frozen;

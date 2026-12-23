@@ -12,25 +12,34 @@
 //! name, package clause, package-level `var`, `const` and `type` names). Functions come from
 //! `CallGraph.functions`.
 //!
-//! The index is `full` only when its build holds a complete repository load: the scope
-//! inputs carry the full loader's record (`ScopeGraphBuildInputs::go_inventory`), the build's
-//! file map is exactly the loaded one and every file of it was parsed by that same load
-//! (`LoadId`). A loss a plain import path can reach is kept with its module root (the module
-//! path of the nearest `go.mod` boundary at or above it; none when there is no boundary, so
-//! the loss may name any import path). Facts only: no resolution rung reads the index in PR
-//! 1b. The premises a definitive class needs of the index are listed in one place,
+//! The index is complete (`GoCoverage`) in two cases. `Full`: the build holds a complete
+//! repository load, i.e. the scope inputs carry the full loader's record
+//! (`ScopeGraphBuildInputs::go_inventory`) and the build's file map is exactly the loaded one,
+//! every file parsed by that same load (`LoadId`). `Review`: a review build carries the
+//! capture of its unloaded Go siblings (`ScopeGraphBuildInputs::go_siblings`) made for its
+//! own Go files; the inventories then hold the unloaded files too, as `outside` files with
+//! their function names and no graph node, and completeness is claimed for the directories
+//! the capture read. Any other build is `Partial`.
+//!
+//! An input the load or the capture did not read is kept as a loss with what it can hide
+//! (`GoReach`): a lost `.go` file its own directory, a directory its subtree, a manifest its
+//! module root. The premises a definitive class needs of the index are listed in one place,
 //! `CallGraph::go_unproved_premise` (`resolution/go/import_identity.rs`).
 
 use crate::ast::ParsedFile;
 use crate::call_graph::go::go_mod::{parse_module_path, PathKind};
 use crate::call_graph::ScopeGraphBuildInputs;
 use crate::languages::Language;
-use crate::manifest_snapshot::{ManifestSnapshot, ManifestSnapshotEntry};
+use crate::manifest_snapshot::ManifestSnapshot;
+use crate::repo_loader::go_siblings::GoSiblings;
+use crate::repo_loader::{GoHides, GoLoss, SEVERE_PARSE_ERROR_RATE};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Component, Path};
 
 mod inventory;
-pub(crate) use inventory::{package_clause, package_level_members};
+mod modules;
+pub(crate) use inventory::{package_clause, package_level_functions, package_level_members};
+use modules::{below, go_mod_dir};
+pub(crate) use modules::{import_prefix, GoModules};
 
 /// Kind of a package-level declaration other than a function.
 #[derive(
@@ -70,35 +79,73 @@ pub(crate) struct GoInventoryFile {
     pub(crate) members: Vec<GoMember>,
     /// The file's tree holds a parse error: error recovery can hide a declaration.
     pub(crate) parse_error: bool,
+    /// `Some` for a file that is not part of the graph (an unloaded sibling of a review, a
+    /// file outside a scoped subset): the names of its package-level functions, which
+    /// `CallGraph.functions` does not hold.
+    pub(crate) outside: Option<BTreeSet<String>>,
 }
 
-/// One loss of the full load (`repo_loader/go_inventory.rs`).
+/// The import paths a loss may hide, for which callers.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct GoInventoryLoss {
-    /// The loader's reason (`symlink`, `unreadable`, `too_large`, ...).
-    pub(crate) reason: String,
-    /// The module path of the loss's module root; `None`: any import path.
-    pub(crate) module_root: Option<String>,
+pub(crate) enum GoReach {
+    /// Any import path (a manifest without a module path above it).
+    Everywhere,
+    /// The import path and those below it.
+    Tree(String),
+    /// Exactly the import path; with a directory, only for its own `_test.go` callers.
+    Package(String, Option<String>),
+    /// `Tree` and `Package` below an unknown module root: the path holds these segments
+    /// (none: the root itself, whose own path can be any).
+    TreeTail(String),
+    PackageTail(String, Option<String>),
 }
 
-impl GoInventoryLoss {
-    /// Whether the loss may hide a directory the import path `path` names.
-    pub(crate) fn covers(&self, path: &str) -> bool {
-        match &self.module_root {
-            None => true,
-            Some(root) => {
-                path == root
-                    || path
-                        .strip_prefix(root.as_str())
-                        .is_some_and(|rest| rest.starts_with('/'))
+impl GoReach {
+    fn covers(&self, path: &str, caller: &str) -> bool {
+        let sees = |dir: &Option<String>| {
+            dir.as_ref()
+                .is_none_or(|dir| caller.ends_with("_test.go") && dir_of(caller) == dir)
+        };
+        match self {
+            Self::Everywhere => true,
+            Self::Tree(root) => below(path, root).is_some(),
+            Self::Package(named, dir) => path == named && sees(dir),
+            Self::TreeTail(tail) => {
+                tail.is_empty() || format!("/{path}/").contains(&format!("/{tail}/"))
+            }
+            Self::PackageTail(tail, dir) => {
+                (tail.is_empty() || format!("/{path}").ends_with(&format!("/{tail}"))) && sees(dir)
             }
         }
     }
 }
 
+/// One input the build did not read (`repo_loader/go_inventory.rs`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct GoInventoryLoss {
+    /// The loader's reason (`symlink`, `unreadable`, `too_large`, ...).
+    pub(crate) reason: String,
+    pub(crate) reach: Vec<GoReach>,
+}
+
+/// How complete the inventories are (see the module doc).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum GoCoverage {
+    #[default]
+    Partial,
+    Full,
+    /// The directories whose unloaded files were read.
+    Review(BTreeSet<String>),
+}
+
 impl GoInventoryFile {
     pub(crate) fn is_test(&self) -> bool {
         self.base.ends_with("_test.go")
+    }
+
+    /// Whether the file declares `name` as a package-level `var`, `const` or `type`.
+    pub(crate) fn declares(&self, name: &str) -> bool {
+        self.members.iter().any(|member| member.name == name)
     }
 }
 
@@ -136,13 +183,13 @@ pub(crate) struct GoLookup {
 pub(crate) struct GoImportIndex {
     /// The pass ran over this graph's file map (a direct subset leaves it false).
     pub(crate) computed: bool,
-    /// The build held a complete repository load (see the module doc); otherwise the class
-    /// of every site is `Unknown(partial_build)`.
-    pub(crate) full: bool,
-    /// The full load's losses by the loader's path (empty unless `full`), without those no
-    /// plain import path reaches.
+    /// Whether the build is a complete repository load or a review with its siblings read;
+    /// otherwise the class of every site is `Unknown(partial_build)`.
+    pub(crate) coverage: GoCoverage,
+    /// The losses by the loader's path (none in a `Partial` build), without those no plain
+    /// import path reaches.
     pub(crate) losses: BTreeMap<String, GoInventoryLoss>,
-    /// Paths of the full load whose key is not their own spelling.
+    /// Paths the walk saw whose key is not their own spelling.
     pub(crate) lossy_paths: usize,
     pub(crate) dirs: BTreeMap<String, GoDirFacts>,
     pub(crate) by_path: BTreeMap<String, Vec<String>>,
@@ -151,7 +198,8 @@ pub(crate) struct GoImportIndex {
     pub(crate) boundaries: usize,
     pub(crate) boundaries_without_module_path: usize,
     /// Every `go.mod` the build saw that gave no module path (symlinked, unreadable, not
-    /// UTF-8, no or two `module` lines, an invalid path), under `vendor` or `testdata` too.
+    /// UTF-8, no or two `module` lines, an invalid path), but for those
+    /// under `vendor` or `testdata`.
     pub(crate) unread_go_mods: usize,
 }
 
@@ -160,22 +208,6 @@ pub(crate) struct GoImportIndex {
 /// them, or an invalid path. Every other directive is ignored (row U08).
 pub(crate) fn module_path_of_go_mod(source: &str) -> Option<String> {
     parse_module_path(source, PathKind::MainModule)
-}
-
-fn go_mod_dir(path: &str) -> Option<String> {
-    if path == "go.mod" {
-        Some(String::new())
-    } else {
-        path.strip_suffix("/go.mod").map(str::to_string)
-    }
-}
-
-/// The boundary set `GoModuleGraph::new` builds: every `go.mod` not under a `vendor` or
-/// `testdata` component.
-fn manifest_is_excluded(path: &str) -> bool {
-    Path::new(path)
-        .components()
-        .any(|c| matches!(c, Component::Normal(name) if name == "vendor" || name == "testdata"))
 }
 
 /// A path segment that names no directory of a plain import path: a leading `.` or `_`,
@@ -211,78 +243,94 @@ pub(crate) fn base_of(path: &str) -> &str {
     path.rsplit_once('/').map(|(_, b)| b).unwrap_or(path)
 }
 
+/// Whether Go reads a file of this base name as a source file: it ignores `_x.go` and
+/// `.x.go`, so they declare nothing and hide nothing.
+pub(crate) fn go_reads(base: &str) -> bool {
+    base.ends_with(".go") && !base.starts_with(['_', '.'])
+}
+
 impl GoImportIndex {
-    /// Builds the index over `files` (every loaded Go file) and the manifest snapshot of
-    /// `scope_inputs` (none: every directory is without a module path). It is `full`, with
-    /// the loader's losses, only when `scope_inputs` carries the loader's record and `files`
-    /// is exactly the file map of that load.
+    /// Builds the index over `files` (the graph's file map), `all_files` (every parsed file:
+    /// the same map but for a scoped subset), and the manifest snapshot of `scope_inputs`
+    /// (none: every directory is without a module path). See the module doc for `coverage`.
     pub(crate) fn build(
         files: &BTreeMap<String, ParsedFile>,
+        all_files: &BTreeMap<String, ParsedFile>,
         scope_inputs: Option<&ScopeGraphBuildInputs>,
     ) -> Self {
         let empty = ManifestSnapshot::default();
         let snapshot = scope_inputs.map_or(&empty, |inputs| &inputs.manifest_snapshot);
-        let inventory = scope_inputs.and_then(|inputs| {
-            inputs
-                .go_inventory
-                .as_ref()
-                .filter(|_| inputs.all_file_paths.iter().eq(files.keys()))
-                .filter(|inventory| inventory.is_of(files))
-        });
+        let inventory = scope_inputs
+            .and_then(|inputs| inputs.go_inventory.as_ref())
+            .filter(|inventory| files.len() == all_files.len() && inventory.is_of(files));
+        let siblings = scope_inputs
+            .filter(|_| inventory.is_none())
+            .and_then(|inputs| inputs.go_siblings.as_ref())
+            .filter(|siblings| siblings.is_of(all_files));
+        let mut losses: BTreeMap<String, GoLoss> = match (inventory, siblings) {
+            (Some(inventory), _) => inventory.losses().clone(),
+            (None, Some(siblings)) => siblings
+                .losses()
+                .map(|(p, l)| (p.clone(), l.clone()))
+                .collect(),
+            (None, None) => BTreeMap::new(),
+        };
+        let texts = siblings.map_or_else(Vec::new, parse_texts);
+        // A review keeps a file the full load refuses for its parse errors: the same loss.
+        let read = all_files
+            .iter()
+            .chain(texts.iter().map(|(path, parsed)| (path, parsed)));
+        for (path, parsed) in read.filter(|_| siblings.is_some()) {
+            let hides = GoHides::file_named(path);
+            if parsed.error_rate() > SEVERE_PARSE_ERROR_RATE && hides.file.is_some() {
+                let reason = "parse_failed";
+                losses.insert(path.clone(), GoLoss { reason, hides });
+            }
+        }
+        // A `go.mod` the build could not read (or refused as a symlink) is a boundary
+        // without a module path; so is one below a skipped directory with no module line.
+        let unread = losses
+            .iter()
+            .filter(|(path, loss)| loss.hides.manifest && go_mod_dir(path).is_some())
+            .map(|(path, _)| path.clone())
+            .collect();
+        let modules = GoModules::read(snapshot, &unread);
         let mut index = Self {
             computed: true,
-            full: inventory.is_some(),
-            lossy_paths: inventory.map_or(0, |i| i.lossy_paths().len()),
+            coverage: match (inventory, siblings) {
+                (Some(_), _) => GoCoverage::Full,
+                (None, Some(s)) => GoCoverage::Review(s.directories().cloned().collect()),
+                (None, None) => GoCoverage::Partial,
+            },
+            lossy_paths: match (inventory, siblings) {
+                (Some(inventory), _) => inventory.lossy_paths().len(),
+                (None, siblings) => siblings.map_or(0, |s| s.lossy_paths().len()),
+            },
+            boundaries: modules.modules.len(),
+            boundaries_without_module_path: modules
+                .modules
+                .values()
+                .filter(|m| m.is_none())
+                .count(),
+            unread_go_mods: modules.unread,
             ..Self::default()
         };
-        let empty_losses = BTreeMap::new();
-        let losses = inventory.map_or(&empty_losses, |i| i.losses());
-        // A `go.mod` the loader could not read (or refused as a symlink) is a boundary
-        // without a module path.
-        let unread = losses
-            .keys()
-            .filter(|p| go_mod_dir(p).is_some())
-            .cloned()
-            .collect();
-        let modules = index.read_boundaries(snapshot, unread);
-        for (path, reason) in losses {
-            let at = path.trim_end_matches('/');
-            let at = if at == "." { "" } else { at };
-            let (module, below) = nearest_boundary(at, &modules);
-            // No plain import path names a directory below such a segment of its module.
-            if below.split('/').any(excluded_segment) {
-                continue;
+        for (path, loss) in losses {
+            let reach = modules.reach(&path, &loss.hides);
+            if !reach.is_empty() {
+                let reason = loss.reason.to_string();
+                index.losses.insert(path, GoInventoryLoss { reason, reach });
             }
-            index.losses.insert(
-                path.clone(),
-                GoInventoryLoss {
-                    reason: reason.clone(),
-                    module_root: module.cloned(),
-                },
-            );
         }
-        for (path, parsed) in files {
-            if parsed.language != Language::Go {
-                continue;
-            }
-            let dir = dir_of(path).to_string();
-            let clause = package_clause(parsed);
-            let members = package_level_members(parsed);
-            index
-                .dirs
-                .entry(dir)
-                .or_default()
-                .files
-                .push(GoInventoryFile {
-                    base: base_of(path).to_string(),
-                    clause,
-                    members,
-                    parse_error: parsed.tree.root_node().has_error(),
-                });
+        for (path, parsed) in all_files {
+            index.add_file(path, parsed, !files.contains_key(path));
+        }
+        for (path, parsed) in texts {
+            index.add_file(&path, &parsed, true);
         }
         let dirs: Vec<String> = index.dirs.keys().cloned().collect();
         for dir in dirs {
-            let (import_path, tail) = identity_of(&dir, &modules);
+            let (import_path, tail) = modules.identity_of(&dir);
             if let Some(path) = &import_path {
                 index
                     .by_path
@@ -303,42 +351,57 @@ impl GoImportIndex {
         index
     }
 
-    /// Whether a loss may hide a directory the import path `path` names.
-    pub(crate) fn incomplete_for(&self, path: &str) -> bool {
-        self.losses.values().any(|loss| loss.covers(path))
+    fn add_file(&mut self, path: &str, parsed: &ParsedFile, outside: bool) {
+        if parsed.language != Language::Go {
+            return;
+        }
+        let file = GoInventoryFile {
+            base: base_of(path).to_string(),
+            clause: package_clause(parsed),
+            members: package_level_members(parsed),
+            parse_error: parsed.tree.root_node().has_error(),
+            outside: outside.then(|| package_level_functions(parsed)),
+        };
+        let facts = self.dirs.entry(dir_of(path).to_string()).or_default();
+        facts.files.push(file);
     }
 
-    /// Reads every boundary: `dir -> Some(module path)`, or `None` for a boundary without one.
-    /// `unread` holds the `go.mod` files the loader could not read (absent from the snapshot).
-    fn read_boundaries(
-        &mut self,
-        snapshot: &ManifestSnapshot,
-        mut unread: BTreeSet<String>,
-    ) -> BTreeMap<String, Option<String>> {
-        let mut modules: BTreeMap<String, Option<String>> = BTreeMap::new();
-        for (path, entry) in snapshot.entries() {
-            let Some(dir) = go_mod_dir(path) else {
-                continue;
-            };
-            let module = match entry {
-                ManifestSnapshotEntry::Regular { bytes, .. } => std::str::from_utf8(bytes)
-                    .ok()
-                    .and_then(module_path_of_go_mod),
-                ManifestSnapshotEntry::SymlinkRefused => None,
-            };
-            if module.is_none() {
-                unread.insert(path.to_string());
-            } else if !manifest_is_excluded(path) {
-                modules.insert(dir, module);
-            }
+    /// Whether an input the build did not read may hide, from the file `caller`, a directory
+    /// the import path `path` names or a declaration of it.
+    pub(crate) fn incomplete_for(&self, path: &str, caller: &str) -> bool {
+        self.losses
+            .values()
+            .flat_map(|loss| &loss.reach)
+            .any(|reach| reach.covers(path, caller))
+    }
+
+    /// The files whose package-level names are in scope in `caller`: those of its directory
+    /// with its clause, a test file only for a test caller. (`visible` is an importer's view.)
+    pub(crate) fn package_files(&self, caller: &str) -> impl Iterator<Item = &GoInventoryFile> {
+        let clause = self.clause_of(caller).map(str::to_string);
+        let test = caller.ends_with("_test.go");
+        let files = self.dirs.get(dir_of(caller)).map(|facts| &facts.files);
+        files.into_iter().flatten().filter(move |file| {
+            go_reads(&file.base)
+                && (test || !file.is_test())
+                && (file.clause.is_none() || file.clause == clause)
+        })
+    }
+
+    /// `incomplete_for` over the package of `caller` itself.
+    pub(crate) fn package_incomplete_for(&self, caller: &str) -> bool {
+        let own = self.dirs.get(dir_of(caller));
+        let path = own.and_then(|d| d.import_path.as_ref().or(d.tail.as_ref()));
+        self.incomplete_for(path.map_or("", String::as_str), caller)
+    }
+
+    /// Whether every Go file of `dir` is in its inventory, but for the losses.
+    pub(crate) fn directory_is_read(&self, dir: &str) -> bool {
+        match &self.coverage {
+            GoCoverage::Partial => false,
+            GoCoverage::Full => true,
+            GoCoverage::Review(read) => read.contains(dir),
         }
-        self.unread_go_mods = unread.len();
-        for path in unread.iter().filter(|p| !manifest_is_excluded(p)) {
-            self.boundaries_without_module_path += 1;
-            modules.insert(go_mod_dir(path).unwrap_or_default(), None);
-        }
-        self.boundaries = modules.len();
-        modules
     }
 
     /// Which directories the import literal `path` names.
@@ -369,6 +432,38 @@ impl GoImportIndex {
         }
     }
 
+    /// The package clause of the Go file `path`.
+    pub(crate) fn clause_of(&self, path: &str) -> Option<&str> {
+        let facts = self.dirs.get(dir_of(path))?;
+        let file = facts.files.iter().find(|f| f.base == base_of(path))?;
+        file.clause.as_deref()
+    }
+
+    /// The files of `dir` that can be part of the package the caller imports from it: V(c, D)
+    /// without its `documentation` files, which go ignores, and without its `main` files,
+    /// which only the external test of a `main` package imports (`package main_test`, its own
+    /// directory). Only a clause that was read counts; a build constraint alone proves nothing.
+    pub(crate) fn importable<'a>(
+        &'a self,
+        dir: &str,
+        caller: &str,
+        caller_clause: Option<&str>,
+    ) -> Vec<&'a GoInventoryFile> {
+        let mut files = self.visible(dir, caller, caller_clause);
+        let own_main = dir == dir_of(caller)
+            && caller.ends_with("_test.go")
+            && caller_clause == Some("main_test");
+        files.retain(|f| {
+            f.parse_error
+                || match f.clause.as_deref() {
+                    Some("documentation") => false,
+                    Some("main") => own_main,
+                    _ => true,
+                }
+        });
+        files
+    }
+
     /// V(c, D): the files of `dir` the Go caller file `caller` (clause `caller_clause`) can see.
     pub(crate) fn visible<'a>(
         &'a self,
@@ -380,49 +475,27 @@ impl GoImportIndex {
             return Vec::new();
         };
         let same_dir_test = caller.ends_with("_test.go") && dir_of(caller) == dir;
-        let by_name = |base: &str| {
-            !(base.starts_with('_') || base.starts_with('.'))
-                && (!base.ends_with("_test.go") || same_dir_test)
-        };
         facts
             .files
             .iter()
-            .filter(|file| by_name(&file.base))
+            .filter(|file| go_reads(&file.base) && (!file.is_test() || same_dir_test))
             .filter(|file| !(file.is_test() && file.clause.as_deref() == caller_clause))
             .collect()
     }
 }
 
-/// The module path of the nearest boundary at or above `at` (`""` is the repository root;
-/// `None` when that boundary has no module path or there is none) and the path of `at` below
-/// that boundary (below the root without one).
-fn nearest_boundary<'m, 'a>(
-    at: &'a str,
-    modules: &'m BTreeMap<String, Option<String>>,
-) -> (Option<&'m String>, &'a str) {
-    let mut boundary = at;
-    loop {
-        if let Some(module) = modules.get(boundary) {
-            let below = at[boundary.len()..].trim_start_matches('/');
-            return (module.as_ref(), below);
-        }
-        if boundary.is_empty() {
-            return (None, at);
-        }
-        boundary = dir_of(boundary);
-    }
-}
-
-/// (P(d), T(d)) of a directory.
-fn identity_of(
-    dir: &str,
-    modules: &BTreeMap<String, Option<String>>,
-) -> (Option<String>, Option<String>) {
-    match nearest_boundary(dir, modules) {
-        (Some(module), "") => (Some(module.clone()), None),
-        (Some(module), below) => (Some(format!("{module}/{below}")), None),
-        (None, below) => (None, Some(below.to_string())),
-    }
+/// The unloaded siblings' texts, parsed for their inventory only.
+fn parse_texts(siblings: &GoSiblings) -> Vec<(String, ParsedFile)> {
+    use rayon::iter::ParallelIterator;
+    let texts: Vec<_> = siblings.texts().collect();
+    crate::build_pool::per_item(texts)
+        .map(|(path, text)| {
+            // Damaged text parses with error nodes; only a missing grammar fails, and the
+            // loaded Go files were parsed with this one.
+            let parsed = ParsedFile::parse(path, text, Language::Go).expect("the Go grammar");
+            (path.clone(), parsed)
+        })
+        .collect()
 }
 
 #[cfg(test)]

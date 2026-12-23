@@ -1,11 +1,13 @@
 //! The `go_import_identity` block of `call-stats` (go-calls slice 1, PR 1b; #1088), written
 //! only under `PRISM_GO_IMPORT_TRACE=1`, so default output is unchanged. It counts the index
 //! (directories, specs) and the class of every Go `q.F()` site against the legacy matcher's
-//! outcome on the same site, so the movement PR 1c will make is known before it is made.
+//! outcome on the same site (the shared ladder, which the Go route no longer asks for a
+//! target of a decided site), so the movement of the identity route stays measurable.
 //! Under the same switch, the first site of each NameOnly or Unknown reason writes one stderr
 //! line naming #1088 per process (6a.8's tripwire rule).
 
 use super::import_identity::{GoImportClass, GoImportDrop, GoImportOutcome};
+use crate::call_graph::go::import_index::{GoCoverage, GoReach};
 use crate::call_graph::go::import_sites::GoStoredName;
 use crate::call_graph::CallGraph;
 use crate::resolution::{ResolutionConfidence, ResolutionKind};
@@ -100,29 +102,36 @@ fn directories(cg: &CallGraph) -> Value {
     })
 }
 
-/// Whether the build held a complete load, and its losses: by reason, those that may name
-/// any import path, and the module roots the others cover.
+/// Whether the build held a complete load, and its losses: by reason and by reach.
 fn inventory(cg: &CallGraph) -> Value {
     let index = &cg.go_import_facts.index;
     let mut by_reason: BTreeMap<String, usize> = BTreeMap::new();
-    let mut roots: BTreeSet<&str> = BTreeSet::new();
-    let mut any_path = 0usize;
+    let mut by_reach: BTreeMap<String, usize> = BTreeMap::new();
     for loss in index.losses.values() {
         bump(&mut by_reason, loss.reason.clone());
-        match &loss.module_root {
-            Some(root) => {
-                roots.insert(root);
-            }
-            None => any_path += 1,
+        for reach in &loss.reach {
+            let name = match reach {
+                GoReach::Everywhere => "any_import_path",
+                GoReach::PackageTail(tail, None) if tail.is_empty() => "any_import_path",
+                GoReach::Tree(_) | GoReach::TreeTail(_) => "tree",
+                GoReach::Package(_, None) | GoReach::PackageTail(_, None) => "package",
+                GoReach::Package(..) | GoReach::PackageTail(..) => "package_tests",
+            };
+            bump(&mut by_reach, name);
         }
     }
+    let outside = index.dirs.values().flat_map(|d| &d.files);
     json!({
-        "full": index.full,
+        "full": index.coverage == GoCoverage::Full,
+        "review_directories": match &index.coverage {
+            GoCoverage::Review(read) => read.len(),
+            _ => 0,
+        },
+        "files_outside_the_graph": outside.filter(|f| f.outside.is_some()).count(),
         "losses": by_reason,
-        "losses_any_import_path": any_path,
+        "loss_reach": by_reach,
         "lossy_paths": index.lossy_paths,
         "unread_go_mods": index.unread_go_mods,
-        "loss_module_roots": roots.len(),
     })
 }
 
@@ -184,7 +193,7 @@ fn sites(cg: &CallGraph) -> Value {
         let Some(class) = cg.go_import_class(site) else {
             continue;
         };
-        let legacy = cg.resolve_call_site_full(site);
+        let legacy = cg.resolve_call_site_ladder(site, None);
         let legacy_exact: BTreeSet<_> = legacy
             .resolved
             .iter()
@@ -218,7 +227,10 @@ fn sites(cg: &CallGraph) -> Value {
         if site.receiver_materialized {
             c.receiver_materialized_entered += 1;
         }
-        count_entered(&mut c, site, &class, &legacy_exact);
+        // Movement is counted from what the site publishes, not from its class.
+        let published = cg.resolve_call_site_full(site).resolved;
+        let published = published.iter().map(|r| (r.target.clone(), r.confidence));
+        count_entered(&mut c, site, &class, &legacy_exact, &published.collect());
     }
     json!({
         "entered": c.entered,
@@ -250,32 +262,26 @@ fn count_entered(
     site: &crate::call_graph::CallSite,
     class: &GoImportClass,
     legacy_exact: &BTreeSet<crate::call_graph::FunctionId>,
+    published: &BTreeMap<crate::call_graph::FunctionId, ResolutionConfidence>,
 ) {
+    for target in legacy_exact {
+        match published.get(target) {
+            Some(ResolutionConfidence::Exact) => c.legacy_exact_kept += 1,
+            Some(ResolutionConfidence::NameOnly) => c.legacy_exact_demoted += 1,
+            None => c.legacy_exact_removed += 1,
+        }
+    }
+    let exact = published
+        .iter()
+        .filter(|(_, confidence)| **confidence == ResolutionConfidence::Exact);
+    c.exact_added += exact.filter(|(t, _)| !legacy_exact.contains(*t)).count();
     if let GoImportOutcome::Unknown(reason) = class.outcome {
-        // No definitive class: today's outcome stands, so no edge moves.
         c.unknown_sites += 1;
         bump(&mut c.unknown, reason);
         c.legacy_exact_at_unknown += legacy_exact.len();
         tripwire(reason, &site.caller.file, site.line);
         return;
     }
-    let (exact_grade, nameonly_grade): (BTreeSet<_>, BTreeSet<_>) = match class.outcome {
-        GoImportOutcome::Exact | GoImportOutcome::Pool => {
-            (class.targets.iter().cloned().collect(), BTreeSet::new())
-        }
-        GoImportOutcome::NameOnly => (BTreeSet::new(), class.targets.iter().cloned().collect()),
-        _ => (BTreeSet::new(), BTreeSet::new()),
-    };
-    for target in legacy_exact {
-        if exact_grade.contains(target) {
-            c.legacy_exact_kept += 1;
-        } else if nameonly_grade.contains(target) {
-            c.legacy_exact_demoted += 1;
-        } else {
-            c.legacy_exact_removed += 1;
-        }
-    }
-    c.exact_added += exact_grade.difference(legacy_exact).count();
     match class.outcome {
         GoImportOutcome::Exact => c.exact += 1,
         GoImportOutcome::Pool => {

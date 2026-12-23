@@ -136,6 +136,9 @@ pub enum DropReason {
     ExternalReceiver,
     /// R3: qualifier is an import that narrows to no in-repo candidate.
     ImportExternal,
+    /// #1088: only a file outside the graph declares the function of the imported Go package
+    /// (one a review did not load).
+    ImportOutsideGraph,
     /// Name not defined in-repo at all (ordinary unresolved call).
     UnknownName,
     /// P5 S3: `(recovered_recv_type, call_name)` is a known Go func-typed

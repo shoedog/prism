@@ -10,8 +10,12 @@
 //! The closed list, found by asking the producer about each binding construct of the language:
 //! a `with .. as` target other than a bare name (tuple, list, starred, parenthesized; `async with`
 //! too), a `match` capture, a `type` alias, a walrus in the header of a nested definition, a lambda or
-//! a `with` (it has a def, but the header is no statement of the CFG), and a nested callable that
-//! declares the name `nonlocal` and writes it.
+//! a `with` (it has a def, but the header is no statement of the CFG), a walrus in a generator (it runs
+//! when the generator is consumed, #1126), and a nested callable that declares the name `nonlocal` and
+//! writes it. A generator that a listed builtin consumes on the spot (`any(..)`, `deferred.rs`) runs in
+//! its statement. For one that does not, an order is proved only for a read before it exists; a pair
+//! inside the generator is left alone. Such a walrus also stands against every name when its target has a
+//! second spelling (`Spelling`: NFKC, class-private mangling), and against a name that has one.
 //!
 //! Not in it: `del` and an annotated star formal, which have no def either but put no value between a
 //! def and a read; a nested `def` or `class` name, a known limit (on seven corpora it would take
@@ -23,7 +27,9 @@
 //! spelling. An annotated splat, a bare annotation, a `del` or a lambda's walrus of the name in a
 //! function in between, a non-ASCII or mangled spelling and `__class__` are misread. None of them
 //! stands beside one of the 121 `nonlocal` names of the seven corpora.
+use super::py_nested_header::Spelling;
 use super::DefSite;
+use crate::ast::python::deferred::{runs_on_the_spot, type_alias_name};
 use crate::ast::python::header_defs::python_target_identifiers;
 use crate::ast::ParsedFile;
 use crate::languages::Language;
@@ -37,6 +43,26 @@ struct Place {
     start: usize,
     end: usize,
     line: usize,
+    /// The generator around it that may run at any time after it is made.
+    deferred: Option<Turn>,
+    /// It runs later and its target has a second spelling, so it may write any name.
+    any_name: bool,
+}
+
+/// A generator: what stands in it runs in one turn, whenever that is.
+#[derive(Clone, Copy)]
+struct Turn {
+    start: usize,
+    end: usize,
+    first_line: usize,
+    last_line: usize,
+}
+
+impl Turn {
+    fn holds(&self, def: usize, use_line: usize) -> bool {
+        (self.start..self.end).contains(&def)
+            && (self.first_line..=self.last_line).contains(&use_line)
+    }
 }
 
 /// The writes behind one name: any place at any time (`None`), or these constructs.
@@ -67,9 +93,13 @@ impl Belt {
     /// Whether the construct cannot run between the def and the read: they are in source order with
     /// it on the outside, and no loop holds it together with either.
     fn apart(&self, place: Place, def: usize, use_line: usize) -> bool {
+        // The generator's own write and read: when it runs does not matter to them.
+        if place.deferred.is_some_and(|turn| turn.holds(def, use_line)) {
+            return true;
+        }
         let read_first =
             use_line < place.line && !self.deferred.iter().any(|lines| lines.contains(&use_line));
-        (def >= place.end || read_first)
+        (read_first || (def >= place.end && place.deferred.is_none()))
             && !self.loops.iter().any(|(bytes, lines)| {
                 bytes.contains(&place.start) && (bytes.contains(&def) || lines.contains(&use_line))
             })
@@ -99,15 +129,24 @@ pub(super) fn belt(parsed: &ParsedFile, owner: Node<'_>, defs: &[DefSite]) -> Op
     for nested in &scope.nested {
         nested.shadows(&names, defs, &mut shadows);
     }
+    let spelling = Spelling::at(owner);
+    let written = |base: &str| {
+        let twin = spelling.has_a_twin(base);
+        let all = scope.unrecorded.iter().flat_map(|(name, places)| {
+            let of_name = *name == base;
+            let may = move |p: &&Place| of_name || p.any_name || (twin && p.deferred.is_some());
+            places.iter().filter(may)
+        });
+        all.copied().collect::<Vec<_>>()
+    };
     let writes = |def: &DefSite| {
         let base = def.path.base.as_str();
         let shadowed = shadows
             .iter()
             .any(|(name, body)| *name == base && body.contains(&def.start_byte));
-        (names.contains(base) && !shadowed).then(|| {
-            let places = scope.unrecorded.get(base).cloned();
-            (def.start_byte, places.filter(|_| !anywhere.contains(base)))
-        })
+        let places = Some(written(base)).filter(|_| !anywhere.contains(base));
+        let none = places.as_ref().is_some_and(Vec::is_empty);
+        (!none && !shadowed).then_some((def.start_byte, places))
     };
     let defs: Vec<_> = defs.iter().map(writes).collect();
     if defs.iter().all(Option::is_none) {
@@ -145,6 +184,8 @@ impl Place {
             start: node.start_byte(),
             end: node.end_byte(),
             line: node.start_position().row + 1,
+            deferred: None,
+            any_name: false,
         }
     }
 
@@ -228,17 +269,13 @@ impl<'p> Scope<'p> {
                 self.header(parsed, node, place);
             }
             "case_pattern" => return self.captures(parsed, node, Place::of(node)),
-            // `type(x).a = v` and `type[x] = v` parse as this statement too, and bind no name.
             "type_alias_statement" => {
-                let mut name = node.child_by_field_name("left");
-                while let Some(outer) = name.filter(|n| n.kind() != "identifier") {
-                    name = matches!(outer.kind(), "type" | "generic_type" | "subscript")
-                        .then(|| outer.named_child(0))
-                        .flatten();
-                }
-                if let Some(name) = name {
+                if let Some(name) = type_alias_name(node) {
                     self.write(parsed, name, Place::of(node));
                 }
+            }
+            "generator_expression" if writes_later(parsed, node) => {
+                self.header(parsed, node, Place::statement(node));
             }
             "nonlocal_statement" => {
                 self.nonlocal
@@ -257,12 +294,22 @@ impl<'p> Scope<'p> {
         places.push(place);
     }
 
-    /// The walruses of the header of a nested definition or a `with`, which bind here; a lambda's
-    /// body binds its own.
-    fn header(&mut self, parsed: &'p ParsedFile, node: Node<'_>, place: Place) {
+    /// The walruses of a deferred generator or of the header of a nested definition or a `with`, which
+    /// bind here; a lambda's body binds its own.
+    fn header(&mut self, parsed: &'p ParsedFile, node: Node<'_>, mut place: Place) {
+        if node.kind() == "generator_expression" && writes_later(parsed, node) {
+            place.deferred = Some(Turn {
+                start: node.start_byte(),
+                end: node.end_byte(),
+                first_line: node.start_position().row + 1,
+                last_line: node.end_position().row + 1,
+            });
+        }
         if node.kind() == "named_expression" {
             if let Some(name) = node.child_by_field_name("name") {
-                self.write(parsed, name, place);
+                let twin = Spelling::at(name).has_a_twin(parsed.node_text(&name));
+                let any_name = twin && place.deferred.is_some();
+                self.write(parsed, name, Place { any_name, ..place });
             }
         }
         let deferred = (node.kind() == "lambda")
@@ -360,6 +407,11 @@ impl<'p> Scope<'p> {
             nested.shadows(names, defs, out);
         }
     }
+}
+
+/// Whether the generator `node` holds a walrus and may run after its statement.
+fn writes_later(parsed: &ParsedFile, node: Node<'_>) -> bool {
+    parsed.node_text(&node).contains(":=") && !runs_on_the_spot(parsed, node)
 }
 
 fn named<'t>(node: Node<'t>) -> Vec<Node<'t>> {

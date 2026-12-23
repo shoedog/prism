@@ -106,7 +106,8 @@ pub(crate) fn classes(
     out
 }
 
-fn check_root(label: &str, rows: &[Row], failures: &mut Vec<String>) {
+/// The full load's graph of one fixture root of the table.
+fn table_graph(label: &str) -> CallGraph {
     let (fixture, big) = match label.strip_suffix("+big") {
         Some(base) => (base, true),
         None => (label, false),
@@ -116,8 +117,11 @@ fn check_root(label: &str, rows: &[Row], failures: &mut Vec<String>) {
     if big {
         write_big_sk1_file(temp.path());
     }
-    let cg = load_graph(temp.path());
-    let got = classes(&cg);
+    load_graph(temp.path())
+}
+
+fn check_root(label: &str, rows: &[Row], failures: &mut Vec<String>) {
+    let got = classes(&table_graph(label));
     for row in rows {
         let key = (row.file.clone(), row.line, row.call.clone());
         let Some((outcome, reason, targets)) = got.get(&key) else {
@@ -127,11 +131,17 @@ fn check_root(label: &str, rows: &[Row], failures: &mut Vec<String>) {
             ));
             continue;
         };
+        // An unknown class names no target: the row has the site's edges.
+        let class_targets = if row.outcome == "unknown" {
+            ""
+        } else {
+            &row.targets
+        };
         // Pool and shadowed reasons are prose in the table; the outcome decides them.
         let reason_checked = matches!(row.outcome.as_str(), "nameonly" | "drop" | "unknown");
         if outcome != &row.outcome
             || (reason_checked && reason != &row.reason)
-            || targets != &row.targets
+            || targets != class_targets
         {
             failures.push(format!(
                 "{label} {}:{} {}: expected {} [{}] {{{}}}, got {} [{}] {{{}}}",
@@ -149,13 +159,60 @@ fn check_root(label: &str, rows: &[Row], failures: &mut Vec<String>) {
     }
 }
 
+/// PR 1c: the edges of every row follow its class (`import_route.rs`).
+#[test]
+fn every_m1c_and_m1e_row_has_the_edges_of_its_class() {
+    use crate::resolution::{ResolutionConfidence as Confidence, ResolutionKind};
+    let mut failures = Vec::new();
+    for (label, rows) in &rows() {
+        let cg = table_graph(label);
+        for row in rows {
+            let (q, name) = row.call.split_once('.').unwrap();
+            let mut sites = cg.calls.values().flatten().filter(|site| {
+                site.caller.file == row.file
+                    && site.line == row.line
+                    && site.callee_name == name
+                    && site.qualifier.as_deref() == Some(q)
+                    && cg.go_import_class(site).is_some()
+            });
+            let outcome = cg.resolve_call_site_full(sites.next().expect("a classified site"));
+            let edges = &outcome.resolved;
+            let mut targets: Vec<String> = edges
+                .iter()
+                .map(|r| format!("{}:{}:{}", r.target.file, r.target.start_line, name))
+                .collect();
+            targets.sort();
+            let all = |confidence| edges.iter().all(|r| r.confidence == confidence);
+            let same = targets.join(" ") == row.targets;
+            let ok = match row.outcome.as_str() {
+                "exact" => same && edges.len() == 1 && all(Confidence::Exact),
+                "nameonly" => same && all(Confidence::NameOnly),
+                "pool" => same && edges.len() > 1,
+                "drop" => edges.is_empty() && outcome.drop.is_some(),
+                "unknown" => same && all(Confidence::NameOnly),
+                "shadowed" => edges
+                    .iter()
+                    .all(|r| r.kind != ResolutionKind::ImportQualified),
+                other => panic!("outcome {other}"),
+            };
+            if !ok {
+                failures.push(format!(
+                    "{label} {}:{} {} {}: {edges:?}",
+                    row.file, row.line, row.call, row.outcome
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 #[test]
 fn every_m1c_and_m1e_row_has_the_class_of_rule_6d1() {
     let mut failures = Vec::new();
     let all = rows();
     assert_eq!(
         all.values().map(Vec::len).sum::<usize>(),
-        96,
+        97,
         "EXPECTED.tsv rows"
     );
     for (label, rows) in &all {
@@ -163,7 +220,7 @@ fn every_m1c_and_m1e_row_has_the_class_of_rule_6d1() {
     }
     assert!(
         failures.is_empty(),
-        "{} of 96 rows differ:\n{}",
+        "{} of 97 rows differ:\n{}",
         failures.len(),
         failures.join("\n")
     );
@@ -208,9 +265,11 @@ fn the_trace_block_counts_m1c_plain_and_is_absent_by_default() {
     let cg = load_graph(temp.path());
     let block = super::super::import_identity_trace::trace_block(&cg);
     let sites = &block["sites"];
-    assert_eq!(sites["entered"], 30);
-    assert_eq!(sites["exact"], 16);
-    assert_eq!(sites["pool_sites"], 5);
+    // `lit_u.go`'s default spec has no plain path: a candidate all the same, and no class.
+    assert_eq!(sites["entered"], 31);
+    assert_eq!(sites["unknown_sites"], 2);
+    assert_eq!(sites["exact"], 17);
+    assert_eq!(sites["pool_sites"], 4);
     assert_eq!(sites["nameonly_sites"], 6);
     // R7b and R7c `Build`: a shadowed site the legacy stem filter hits today (6d.2).
     assert_eq!(sites["shadowed_legacy_hit"], 2);
@@ -465,7 +524,7 @@ fn the_trace_block_counts_directories_specs_and_drops_of_the_shapes_repo() {
     let inventory = &block["inventory"];
     assert_eq!(inventory["full"], true);
     assert_eq!(inventory["losses"]["too_large"], 1);
-    assert_eq!(inventory["loss_module_roots"], 1);
+    assert_eq!(inventory["loss_reach"]["package"], 1);
     assert_eq!(inventory["unread_go_mods"], 0);
     assert_eq!(inventory["lossy_paths"], 0);
     assert_eq!(block["sites"]["unknown_sites"], 0);

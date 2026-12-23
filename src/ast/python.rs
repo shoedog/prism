@@ -1,8 +1,9 @@
 //! Python parts of `ParsedFile`.
 
 mod attributes;
+pub(crate) mod deferred;
 pub(crate) mod header_defs;
-mod hidden_readers;
+pub(crate) mod hidden_readers;
 mod imports;
 mod read_roles;
 mod scopes;

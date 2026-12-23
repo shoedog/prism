@@ -106,7 +106,30 @@ fn taint_findings_are_identical_for_named_and_anonymous_handlers() {
         named, anonymous,
         "the base-Def fan-out of a named handler adds no finding over the anonymous one"
     );
-    // The fan-out reaches only lines that are already request-source sinks; no finding is
-    // attributed to the signature line.
-    assert!(!named.iter().any(|(line, _)| *line == 4), "{named:?}");
+    // The fan-out reaches only lines that are already request-source sinks: every sink still
+    // names its own line. The signature is a diff line here, and its parameter starts at the
+    // body (#1122), so it is listed as a source too: line 4, once.
+    let sources = |line| {
+        (
+            line,
+            format!("taint source: origin of tainted data at line {line}"),
+        )
+    };
+    assert!(named.contains(&sources(4)), "{named:?}");
+    let sinks = |line| {
+        (
+            line,
+            format!("tainted value from line {line} reaches sink at line {line}"),
+        )
+    };
+    assert!(
+        named.contains(&sinks(5)) && named.contains(&sinks(6)),
+        "{named:?}"
+    );
+    assert!(
+        !named
+            .iter()
+            .any(|(_, text)| text.contains("tainted value from line 4")),
+        "{named:?}"
+    );
 }
