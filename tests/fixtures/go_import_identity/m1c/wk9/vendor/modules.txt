@@ -1,0 +1,5 @@
+## workspace
+# example.test/dep v0.0.0 => ./third_party/dep
+## explicit; go 1.22
+example.test/dep
+# example.test/dep => ./third_party/dep

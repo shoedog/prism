@@ -372,7 +372,9 @@ mod stream;
 /// - v209: Python bare-name calls lose cross-file candidates when the file never binds the spelling (#1087); cached call edges change.
 /// - v210: Python for-target producer defs and the read-role certificate (#1085); cached DataFlow changes.
 /// - v211: Go writes inside function literals no longer kill or decide labels as if run where the literal is created (A1, #1089); cached DataFlow labels change.
-const CACHE_VERSION: u32 = 211;
+/// - v212: a cross-file JS-family `free_single` Call/Return edge is NameOnly (#891); cached call edges change.
+/// - v213: `CallGraph::go_import_facts` joins the positional layout (#1088 PR 1b); facts only.
+const CACHE_VERSION: u32 = 213;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -905,7 +907,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 211);
+        assert_eq!(super::CACHE_VERSION, 213);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

@@ -519,6 +519,8 @@ pub struct ParsedFile {
     /// Stamped with the texts: the census inputs the loader could not read (an unreadable
     /// file, a symlink out of the repository, an oversize non-C input with a directive leader), so a freshness probe can stamp them too.
     c_census_lost: Option<std::sync::Arc<std::collections::BTreeSet<String>>>,
+    /// Stamped by the full repository loader: the load that parsed the file (#1088 PR 1b).
+    load: Option<crate::repo_loader::LoadId>,
     /// File-local extraction census, invalidated with loader stamps; never persisted.
     assignment_census: std::sync::OnceLock<crate::call_graph::c::macro_census::CMacroCensus>,
 }
@@ -553,6 +555,14 @@ impl ParsedFile {
     pub(crate) fn mark_c_family_skipped_in_repo(&mut self) {
         self.c_family_skipped_in_repo = true;
         self.assignment_census.take();
+    }
+
+    pub(crate) fn stamp_load(&mut self, load: crate::repo_loader::LoadId) {
+        self.load = Some(load);
+    }
+
+    pub(crate) fn load(&self) -> Option<crate::repo_loader::LoadId> {
+        self.load
     }
 
     pub(crate) fn c_family_skipped_in_repo(&self) -> bool {
@@ -638,6 +648,7 @@ impl ParsedFile {
             c_family_skipped_in_repo: false,
             c_census_texts: None,
             c_census_lost: None,
+            load: None,
             assignment_census: std::sync::OnceLock::new(),
         };
         pf.functions = pf.build_function_table();

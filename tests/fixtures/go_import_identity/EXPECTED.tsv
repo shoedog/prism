@@ -1,0 +1,100 @@
+# The identity cut (go-calls slice 1, rule 6d.1; issue #1088): the class of every q.F() row of the m1c and m1e
+# roots. columns: root, caller file, line, caller, q.F, outcome, reason, targets (file:start_line:name).
+# Root "m1e/sk1+big" is m1e/sk1 with lib/zz_big.go (over the loader size limit) written by the test.
+# outcome `unknown`: a premise of a definitive class is unproved (`CallGraph::go_unproved_premise`), no targets.
+m1c/plain	app/cg.go	8	CG01	cg.F	nameonly	kind_conflict	cg/f_cgo.go:5:F
+m1c/plain	app/cg.go	10	CG03	cg3.F	exact		cg3/f.go:3:F
+m1c/plain	app/default.go	5	BN01	realname.F	exact		misnamed/f.go:4:F
+m1c/plain	app/dotted.go	5	NM03	dotted.F2	exact		dotted/f.v2.go:3:F2
+m1c/plain	app/ign.go	5	ON06	ign.F	nameonly	clause_mixed	ign/f.go:3:F
+m1c/plain	app/kd.go	5	ON03k	kd.K	nameonly	kind_conflict	kd/a.go:5:K
+m1c/plain	app/kinds.go	5	ON05	kinds.Map	exact		kinds/kinds.go:3:Map
+m1c/plain	app/kinds.go	7	ON03v	kinds.Hook	drop	UnknownName:member_is_var	
+m1c/plain	app/kinds.go	9	ON03t	kinds.Num	drop	UnknownName:member_is_type	
+m1c/plain	app/kinds.go	11	ON04	kinds.Run	exact		kinds/kinds.go:10:Run
+m1c/plain	app/lit_esc.go	5	LT03	q.F	unknown	import_path_not_plain	
+m1c/plain	app/lit_raw.go	5	LT02	syn.F	exact		syn/f.go:3:F
+m1c/plain	app/plain.go	5	P01	lib.F	exact		lib/lib.go:3:F
+m1c/plain	app/pool.go	5	ON02	plat.F	pool	one directory, several declarations (main's grade until 1g, then NameOnly)	plat/f_linux.go:3:F plat/f_other.go:5:F plat/f_windows.go:3:F
+m1c/plain	app/pool.go	7	NM04	plat.Inv	exact		plat/common.go:3:Inv
+m1c/plain	app/pool_linux.go	5	ON02L	plat.F	pool	one directory, several declarations (main's grade until 1g, then NameOnly)	plat/f_linux.go:3:F plat/f_other.go:5:F plat/f_windows.go:3:F
+m1c/plain	app/vis_other_test.go	9	TestTS04	vis.Pub	exact		vis/vis.go:3:Pub
+m1c/plain	cg2use/use.go	7	CG02	cg2.F	pool	one directory, several declarations (main's grade until 1g, then NameOnly)	cg2/f_c.go:5:F cg2/f_pure.go:5:F
+m1c/plain	clzuse/alias.go	7	BN06	x.F	pool	one directory, several declarations (main's grade until 1g, then NameOnly)	clz/f_linux.go:3:F clz/g_windows.go:3:F
+m1c/plain	clzuse/def.go	7	BN06d	clz.F	nameonly	clause_mixed	clz/f_linux.go:3:F
+m1c/plain	dotuse/use_linux.go	5	NM03g	dotted.G2	exact		dotted/g_linux.v2.go:3:G2
+m1c/plain	f6/f6.go	13	R6a	self.F	shadowed	not in the rung: today's outcome	
+m1c/plain	f6/f6.go	18	R6b	o.F	shadowed	not in the rung: today's outcome	
+m1c/plain	f6/f6.go	22	R6c	o.F	shadowed	not in the rung: today's outcome	
+m1c/plain	f6/f6.go	24	R6d	self.F	exact		lib/lib.go:3:F
+m1c/plain	f7/f7.go	17	R7a	lib.Build	shadowed	not in the rung: today's outcome	
+m1c/plain	f7/f7.go	22	R7b	lib2.Build	shadowed	not in the rung: today's outcome	
+m1c/plain	f7/f7.go	28	R7c	lib2.Build	shadowed	not in the rung: today's outcome	
+m1c/plain	f7/f7.go	33	R7d	lib.Build	exact		f7/dep/v2/v2.go:8:Build
+m1c/plain	f7/f7.go	38	R7e	lib2.Build	exact		f7/lib2/lib2.go:7:Build
+m1c/plain	nmuse/use.v1_windows.go	5	NM01	plat.F	pool	one directory, several declarations (main's grade until 1g, then NameOnly)	plat/f_linux.go:3:F plat/f_other.go:5:F plat/f_windows.go:3:F
+m1c/plain	onlyuse/use_linux.go	5	NM02	only.H	exact		only/only_linux.go:3:H
+m1c/plain	swapuse/use.go	10	BN02a	q.F	nameonly	clause_mixed+several_directories+two_specs+several_declarations	swapa/a_linux.go:3:F swapb/b_windows.go:3:F
+m1c/plain	swapuse/use.go	12	BN02b	r.G	nameonly	clause_mixed+several_directories+two_specs+several_declarations	swapa/a_windows.go:4:G swapb/b_linux.go:4:G
+m1c/plain	vis/ext_test.go	11	TestTS01	vis.HookForTest	exact		vis/export_test.go:3:HookForTest
+m1c/plain	vis/ext_test.go	13	TestTS01b	vis.Pub	exact		vis/vis.go:3:Pub
+m1c/rp1	app/app.go	9	RP01	dep.F	exact		third_party/dep/dep.go:5:F
+m1c/rp1	app/app.go	11	RP02	dep2.F	exact		third_party/dep2/dep2.go:3:F
+m1c/rp1	app/app.go	13	RP04	lib.F	exact		lib/lib.go:3:F
+m1c/rp1	third_party/dep/dep.go	5	F	trans.G	exact		third_party/trans/trans.go:3:G
+m1c/rp3	app/app.go	5	RP03	pkg.F	nameonly	several_directories+several_declarations	elsewhere/pkg/pkg.go:3:F sub/pkg/pkg.go:3:F
+m1c/rp5	app/app.go	5	RP05	lib.F	nameonly	several_directories+several_declarations	fork/lib/lib.go:3:F lib/lib.go:3:F
+m1c/ts5	helper/helper.go	5	TS05	p.Hook	drop	UnknownName:member_not_found	
+m1c/ts5	p/p_ext_test.go	9	TestTS05	helper.TS05	exact		helper/helper.go:5:TS05
+m1c/ts5	unrelated/u.go	5	TS05u	p.Pub	exact		p/p.go:3:Pub
+m1c/vd1	app/app.go	9	VD01	dep.F	exact		fork/dep.go:3:F
+m1c/vd1	app/app.go	11	VD02	ext.F	drop	ImportExternal:no_binder	
+m1c/vd1	app/app.go	13	VD03	lib.F	exact		lib/lib.go:3:F
+m1c/vd4	app/app.go	5	VD04	dep.F	exact		fork/dep.go:3:F
+m1c/vd5	app/app.go	5	VD05	lib.F	exact		lib/lib.go:3:F
+m1c/wk2	a/app/app.go	5	WK02	pkg.F	exact		b/pkg/pkg.go:3:F
+m1c/wk2	a/solo/solo.go	5	WK02i	own.G	exact		a/own/own.go:3:G
+m1c/wk2	c/app/app.go	5	WK02c	pkg.F	exact		c/pkg/pkg.go:3:F
+m1c/wk2m	a/app/app.go	5	WK02m	dep.F	exact		third_party/dep/dep.go:3:F
+m1c/wk2m	b/app/app.go	5	WK02mb	dep.F	exact		third_party/dep/dep.go:3:F
+m1c/wk2r	a/app/app.go	5	WK02r	dep.F	nameonly	several_directories+several_declarations	depfork/dep.go:3:F deplocal/dep.go:3:F
+m1c/wk2x	a/app/app.go	5	WK02x	pkg.F	nameonly	several_directories+several_declarations	b/pkg/pkg.go:3:F bfork/pkg/pkg.go:3:F
+m1c/wk4	sub/a/app/app.go	5	WK04	pkg.F	exact		sub/b/pkg/pkg.go:3:F
+m1c/wk5	a/a.go	5	WK05	b.F	nameonly	no_module_path	b/b.go:3:F
+m1c/wk6	app/app.go	5	WK06r	lib.F	nameonly	several_directories+several_declarations	lib/lib.go:3:F nested/fork/lib/lib.go:3:F
+m1c/wk6	nested/app/app.go	8	WK06i	own.G	exact		nested/own/own.go:3:G
+m1c/wk6	nested/app/app.go	10	WK06x	lib.F	nameonly	several_directories+several_declarations	lib/lib.go:3:F nested/fork/lib/lib.go:3:F
+m1c/wk8v	a/app/app.go	5	WK08v	pkg.F	nameonly	several_directories+several_declarations	b/pkg/pkg.go:3:F bfork/pkg/pkg.go:3:F
+m1c/wk9	a/app/app.go	8	WK09d	dep.F	exact		third_party/dep/dep.go:3:F
+m1c/wk9	a/app/app.go	10	WK09	pkg.F	exact		b/pkg/pkg.go:3:F
+m1c/bnext/repo	app/a.go	8	BN04a	lib.F	exact		lib/lib.go:3:F
+m1c/bnext/repo	app2/b.go	8	BN04b	lib.F	exact		misnamed/m.go:3:F
+m1c/bnext/repo	app3/c.go	5	BN04c	q.F	drop	ImportExternal:no_binder	
+m1c/wk3/checkout	app/app.go	5	WK03	dep.F	exact		local/dep.go:3:F
+m1c/wk3/checkout	app/own.go	5	WK03i	lib.F	exact		lib/lib.go:3:F
+m1c/wk7/repo	a/app/app.go	5	WK07	pkg.F	exact		b/pkg/pkg.go:3:F
+m1e/tv1	app/app.go	7	TV02	lib.F	exact		lib/prod.go:5:F
+m1e/tv1	lib/caller_test.go	5	TV01	lib.F	pool	one directory, several declarations (main's grade until 1g, then NameOnly)	lib/alternate_test.go:5:F lib/prod.go:5:F
+m1e/tv1	lib/caller_test.go	7	TV01i	lib.Inv	exact		lib/doc.go:3:Inv
+m1e/tv1	other/other_test.go	7	TV03	lib.F	exact		lib/prod.go:5:F
+m1e/cg1	app/main.go	10	CG11	C.F	drop	ImportExternal:pseudo_c	
+m1e/fp2	app/app.go	5	FP02	q.Sprint	drop	ImportExternal	
+m1e/ov1	app/app.go	5	OV01	pkg.F	nameonly	several_directories+several_declarations	elsewhere/pkg/pkg.go:3:F sub/pkg/pkg.go:3:F
+m1e/ov1	elsewhere/use/use.go	5	OV02	pkg.F	nameonly	several_directories+several_declarations	elsewhere/pkg/pkg.go:3:F sub/pkg/pkg.go:3:F
+m1e/sk1	app/app.go	5	SK01	lib.F	exact		lib/f_std.go:5:F
+m1e/sk1	app/app.go	7	SK02	lib.Inv	exact		lib/doc.go:3:Inv
+m1e/tr1	app/app.go	10	TR01	alt.Run	pool	one directory, several declarations (main's grade until 1g, then NameOnly)	alt/a.go:7:Run alt/b.go:7:Run
+m1e/tr1	app/app.go	12	TR02	one.Run	exact		one/one.go:5:Run
+m1e/nm1	a/a.go	9	NM11	b.F	nameonly	clause_mixed+no_module_path+several_directories+two_specs	b/b.go:3:F
+m1e/nm1	a/a.go	11	NM12	xb.F	nameonly	clause_mixed+no_module_path+several_directories	deep/x/b/y.go:3:F
+m1e/nm1	a/a.go	13	NM13	ext.F	nameonly	no_module_path	b/b.go:3:F
+m1e/fp1/repo	app/app.go	5	FP01	lib.F	drop	ImportExternal:no_binder	
+m1e/bx1/repo	use/use.go	10	BX01	q.F	nameonly	clause_mixed	swapa/a_linux.go:3:F
+m1e/bx1/repo	use/use.go	12	BX02	r.G	nameonly	clause_mixed	swapa/a_windows.go:3:G
+m1e/bx1/repo	use2/use2.go	8	BX03	one.F	exact		one/one.go:3:F
+m1e/inv1/outer/repo	app/app.go	5	IV01	lib.F	exact		lib/lib.go:9:F
+m1e/inv1/outer/repo	app/app.go	7	IV03	lib.New	exact		lib/lib.go:7:New
+m1e/inv1/outer	repo/app/app.go	5	IV01	lib.F	nameonly	several_directories+several_declarations	otherlib/lib.go:9:F repo/lib/lib.go:9:F
+m1e/inv1/outer	repo/app/app.go	7	IV03	lib.New	nameonly	several_directories+several_declarations	otherlib/lib.go:7:New repo/lib/lib.go:7:New
+m1e/sk1+big	app/app.go	5	SK01	lib.F	unknown	inventory_incomplete	
+m1e/sk1+big	app/app.go	7	SK02	lib.Inv	unknown	inventory_incomplete	

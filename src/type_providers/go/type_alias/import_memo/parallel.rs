@@ -44,13 +44,20 @@ pub(crate) fn serial_reference_enabled() -> bool {
 
 #[cfg(test)]
 pub(crate) fn with_serial_reference<R>(op: impl FnOnce() -> R) -> R {
+    with_serial_reference_set(true, op)
+}
+
+/// Runs `op` with the switch set to `on` on this thread, restoring it afterwards
+/// (`build_pool::install` hands the caller's value to the worker that runs its op).
+#[cfg(test)]
+pub(crate) fn with_serial_reference_set<R>(on: bool, op: impl FnOnce() -> R) -> R {
     struct Reset(bool);
     impl Drop for Reset {
         fn drop(&mut self) {
             SERIAL_REFERENCE.with(|flag| flag.set(self.0));
         }
     }
-    let _reset = Reset(SERIAL_REFERENCE.with(|flag| flag.replace(true)));
+    let _reset = Reset(SERIAL_REFERENCE.with(|flag| flag.replace(on)));
     op()
 }
 

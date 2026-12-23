@@ -321,7 +321,7 @@ impl CodePropertyGraph {
                 return Err(LossReason::NoMatchingSite);
             }
             self.call_graph
-                .resolve_call_site(site)
+                .resolve_call_site_binding_targets(site)
                 .into_iter()
                 .any(|resolved| {
                     resolved.confidence == ResolutionConfidence::Exact
@@ -405,7 +405,7 @@ impl CodePropertyGraph {
         let owner = self.node_file_fn(from).ok_or(LossReason::NoMatchingSite)?;
         let mut candidate = false;
         for site in self.return_sites(to) {
-            let resolved = self.call_graph.resolve_call_site_full(site);
+            let resolved = self.call_graph.resolve_call_site_binding(site);
             let matches_owner = |target: &crate::call_graph::FunctionId| {
                 (&target.file, &target.name, target.start_line) == (&owner.0, &owner.1, owner.2)
             };

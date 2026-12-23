@@ -1,0 +1,5 @@
+go 1.22
+
+use ./a
+
+replace example.test/dep => ./depfork
