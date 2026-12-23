@@ -4,6 +4,7 @@
 //! does with a table leaves its tables open.
 use super::super::super::paths_syntax::{dir, norm};
 use super::ALIAS_KEYS;
+use std::collections::BTreeSet;
 use tree_sitter::Node;
 
 #[derive(Debug)]
@@ -29,6 +30,11 @@ pub(super) struct Tables {
     pub(super) entries: Vec<Entry>,
     /// A table was not read completely, or the file may change one.
     pub(super) open: bool,
+    /// A part of a table is in a form the reader of the names (`bundler.rs`) does not follow, so
+    /// the text may hold an entry that nothing names.
+    pub(super) hidden: bool,
+    /// The extensions a configured list may add to a path, with their dot; empty without a list.
+    pub(super) extensions: BTreeSet<String>,
 }
 
 /// How the text holds a table.
@@ -81,7 +87,7 @@ struct Reader<'s> {
     root: Node<'s>,
     /// The directory of the configuration.
     dir: &'s str,
-    /// jest's `rootDir`, `None` when the file sets one that was not read.
+    /// jest's `rootDir`, `None` when it is not known ([`Reader::jest_root`]).
     root_dir: Option<String>,
 }
 
@@ -432,7 +438,13 @@ impl<'s> Reader<'s> {
         let literal = self.constant(name)?;
         let mut other = false;
         walk(self.root, &mut |n| {
-            if n.kind() != "identifier" || self.text(n) != name {
+            let used = match n.kind() {
+                "identifier" => true,
+                // `{ alias }` is a table, `{ other }` hands the constant on.
+                "shorthand_property_identifier" => !ALIAS_KEYS.contains(&name),
+                _ => false,
+            };
+            if !used || self.text(n) != name {
                 return;
             }
             let table = |n: Node<'_>| {
@@ -462,6 +474,7 @@ impl<'s> Reader<'s> {
 
     fn table(&self, mapper: bool, value: Node<'_>, depth: usize, out: &mut Tables) {
         let value = peel(value);
+        let mut hidden = false;
         let mut add = |entry: Option<Entry>| match entry {
             Some(e) => out.entries.push(e),
             None => out.open = true,
@@ -470,12 +483,16 @@ impl<'s> Reader<'s> {
             "object" => {
                 for item in children(value) {
                     // These names belong to other forms of a table.
-                    let key = item.child_by_field_name("key").and_then(|k| self.key(k));
+                    let node = item.child_by_field_name("key");
+                    let key = node.and_then(|k| self.key(k));
                     if matches!(key.as_deref(), Some("entries" | "find" | "replacement")) {
                         add(None);
                     }
+                    // An escape in a key: its text is not the name.
+                    hidden |= key.is_none() && node.is_some_and(|k| k.kind() == "string");
                     add(self.object_item(mapper, item));
                 }
+                out.hidden |= hidden;
             }
             "array" => children(value)
                 .into_iter()
@@ -500,8 +517,10 @@ impl<'s> Reader<'s> {
 
     /// Places outside a table's own definition that hold it: `x.alias`, `x['alias']`, or a
     /// variable of that name. Each may change it (`x.alias.y = ..`, `Object.assign(x.alias)`).
-    fn mentioned(&self) -> bool {
-        let mut any = false;
+    /// The second answer is whether one is neither an import nor on the left of a plain
+    /// assignment, whose key and table are read where they stand.
+    fn mentioned(&self) -> (bool, bool) {
+        let (mut any, mut handed) = (false, false);
         walk(self.root, &mut |n| {
             let named = |f: &str| {
                 n.child_by_field_name(f).is_some_and(|k| {
@@ -527,9 +546,128 @@ impl<'s> Reader<'s> {
                 _ => false,
             };
             any |= hit;
+            let left = |n: Node<'_>| {
+                n.parent().is_some_and(|p| {
+                    p.kind() == "assignment_expression" && p.child_by_field_name("left") == Some(n)
+                })
+            };
+            let entry = |p: &Node<'_>| p.child_by_field_name("object") == Some(n) && left(*p);
+            handed |= hit
+                && !left(n)
+                && !n
+                    .parent()
+                    .is_some_and(|p| p.kind() == "import_specifier" || entry(&p));
         });
-        any
+        (any, handed)
     }
+
+    /// jest's `rootDir` as a value of `moduleNameMapper` takes it: the directory of the file, or
+    /// the one literal the object with the table sets itself. Unknown with `projects`, with
+    /// another mention of `rootDir`, a write through a computed name, or a spread that may
+    /// bring one: into an object that holds the table or is no setting of another one, before
+    /// no own `rootDir`.
+    fn jest_root(&self) -> Option<String> {
+        let (mut roots, mut spreads, mut unknown) = (Vec::new(), Vec::new(), false);
+        let holds = |object: Node<'_>| {
+            children(object).into_iter().any(|item| {
+                let key = item.child_by_field_name("key").unwrap_or(item);
+                self.key(key).as_deref() == Some("moduleNameMapper")
+            })
+        };
+        walk(self.root, &mut |n| match n.kind() {
+            "property_identifier"
+            | "identifier"
+            | "shorthand_property_identifier"
+            | "shorthand_property_identifier_pattern"
+            | "string" => match self.text(n).trim_matches(['\'', '"']) {
+                "rootDir" => roots.push(n),
+                "projects" => unknown = true,
+                _ => {}
+            },
+            "spread_element" => {
+                let object = n.parent().filter(|p| p.kind() == "object");
+                let setting = |o: Node<'_>| {
+                    std::iter::successors(o.parent(), |p| p.parent()).any(|p| p.kind() == "pair")
+                };
+                spreads.extend(object.filter(|o| holds(*o) || !setting(*o)).map(|o| (o, n)));
+            }
+            "assignment_expression" => {
+                let index = n
+                    .child_by_field_name("left")
+                    .and_then(|l| l.child_by_field_name("index"));
+                unknown |= index.is_some_and(|i| !matches!(i.kind(), "string" | "number"));
+            }
+            _ => {}
+        });
+        match roots[..] {
+            _ if unknown => None,
+            [] => spreads.is_empty().then(|| self.dir.to_owned()),
+            [name] => {
+                let pair = name.parent().filter(|p| p.kind() == "pair")?;
+                let object = pair.parent().filter(|o| holds(*o))?;
+                let before = |(o, s): &(Node<'_>, Node<'_>)| {
+                    *o == object && s.start_byte() < pair.start_byte()
+                };
+                let v = pair.child_by_field_name("value")?;
+                let literal = self.string(v).and_then(|s| norm(self.dir, s));
+                let own = spreads.iter().all(before);
+                own.then(|| literal.or_else(|| self.value(v, false, 0)))?
+            }
+            _ => None,
+        }
+    }
+
+    /// The extensions a list of the file may name. A list that is not all strings may take one
+    /// from anywhere in the file.
+    fn extensions(&self) -> BTreeSet<String> {
+        let (mut out, mut unread) = (BTreeSet::new(), false);
+        let strings = |root: Node<'_>, out: &mut BTreeSet<String>| {
+            walk(root, &mut |n| {
+                out.extend(self.string(n).and_then(extension));
+            });
+        };
+        walk(self.root, &mut |n| {
+            let key = match n.kind() {
+                "pair" => n.child_by_field_name("key"),
+                "member_expression" => n.child_by_field_name("property"),
+                "shorthand_property_identifier" => Some(n),
+                _ => None,
+            };
+            let named = key.and_then(|k| self.key(k));
+            if !named.is_some_and(|k| EXTENSION_KEYS.contains(&k.as_str())) {
+                return;
+            }
+            let list = n.child_by_field_name("value").map(peel);
+            let list = list.filter(|v| {
+                let plain = |i: &Node<'_>| self.string(*i).is_some_and(|s| s != "...");
+                v.kind() == "array" && children(*v).iter().all(plain)
+            });
+            match list {
+                Some(v) => strings(v, &mut out),
+                None => unread = true,
+            }
+        });
+        if unread {
+            out.insert(".json".to_owned());
+            strings(self.root, &mut out);
+        }
+        out
+    }
+}
+
+/// Keys whose value is the list of extensions a tool adds to a path.
+const EXTENSION_KEYS: [&str; 2] = ["moduleFileExtensions", "extensions"];
+
+/// `text` as an extension with its dot; `None` for text no extension has.
+fn extension(text: &str) -> Option<String> {
+    let name = text.strip_prefix('.').unwrap_or(text);
+    let plain = |part: &str| {
+        !part.is_empty()
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
+    };
+    name.split('.').all(plain).then(|| format!(".{name}"))
 }
 
 /// The tables of a script, given each place that holds one and its key.
@@ -544,32 +682,14 @@ pub(super) fn script<'s>(
         source,
         root,
         dir: config_dir,
-        root_dir: Some(config_dir.to_owned()),
+        root_dir: None,
     };
-    let (mut roots, mut projects) = (Vec::new(), false);
-    walk(root, &mut |n| {
-        let key = |f: &str, name: &str| {
-            n.child_by_field_name(f)
-                .is_some_and(|k| reader.text(k).trim_matches(['\'', '"']) == name)
-        };
-        match n.kind() {
-            "pair" if key("key", "rootDir") => roots.push(n.child_by_field_name("value")),
-            "pair" => projects |= key("key", "projects"),
-            "member_expression" if key("property", "rootDir") => roots.push(None),
-            "shorthand_property_identifier" if reader.text(n) == "rootDir" => roots.push(None),
-            _ => {}
-        }
-    });
-    reader.root_dir = match roots[..] {
-        [] => reader.root_dir,
-        [Some(v)] if !projects => reader
-            .string(v)
-            .and_then(|s| norm(config_dir, s))
-            .or_else(|| reader.value(v, false, 0)),
-        _ => None,
-    };
+    reader.root_dir = reader.jest_root();
+    let (open, hidden) = reader.mentioned();
     let mut out = Tables {
-        open: reader.mentioned(),
+        open,
+        hidden,
+        extensions: reader.extensions(),
         ..Tables::default()
     };
     for (kind, value, held) in found {
@@ -586,6 +706,10 @@ pub(super) fn script<'s>(
             };
             let Some(entries) = entries else {
                 out.open = true;
+                let shorthand = |c: &Node<'_>| c.kind() == "shorthand_property_identifier";
+                out.hidden |= children(value)
+                    .iter()
+                    .any(|c| shorthand(c) && reader.text(*c) == "entries");
                 continue;
             };
             value = entries;
@@ -609,18 +733,24 @@ pub(super) fn json(config_dir: &str, value: &serde_json::Value) -> Tables {
         }
     }
     let (mut roots, mut projects, mut tables) = (Vec::new(), false, Vec::new());
+    let mut out = Tables::default();
     walk(value, &mut |k, v| match k {
         "rootDir" => roots.push(v),
         "projects" => projects = true,
+        k if EXTENSION_KEYS.contains(&k) => {
+            let list = v.as_array().into_iter().flatten();
+            out.extensions
+                .extend(list.filter_map(|e| extension(e.as_str()?)));
+        }
         k if ALIAS_KEYS.contains(&k) => tables.push((k == "moduleNameMapper", v)),
         _ => {}
     });
     let root = match roots[..] {
+        _ if projects => None,
         [] => Some(config_dir.to_owned()),
-        [Value::String(v)] if !projects => norm(config_dir, v),
+        [Value::String(v)] => norm(config_dir, v),
         _ => None,
     };
-    let mut out = Tables::default();
     for (mapper, table) in tables {
         let Value::Object(table) = table else {
             out.open |= table.is_array();

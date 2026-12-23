@@ -35,7 +35,8 @@
 //!
 //! A specifier that a TypeScript config which can govern the importer (`routes/configs.rs`)
 //! claims, or may claim because it cannot be read, is certificate A's alone: its file or one of
-//! the `alias_*` reasons, never a package or external route.
+//! its reasons (`alias_*`, `no_file`, `ambient_claim`, `ambient_unread`, `browser_map`), never a
+//! package or external route.
 //!
 //! Claims on every other one, in the order they are asked (`decide`): `#` imports; an exact
 //! `declare module`; a bundler, jest or

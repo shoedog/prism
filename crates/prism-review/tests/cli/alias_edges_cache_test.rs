@@ -169,3 +169,73 @@ fn certified_alias_edges_are_the_same_warm_and_cold() {
     }
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
 }
+
+// The other import kinds ask the same table and are part of the cache key, though no edge goes
+// through a certified alias for them yet: their route counts are compared too.
+#[test]
+fn other_import_kinds_are_the_same_warm_and_cold() {
+    let importers = [
+        (
+            "a namespace",
+            "import * as ns from '@/lib';\nexport function run() { ns.f(); }\n",
+        ),
+        (
+            "a type-only import",
+            "import type { T } from '@/lib';\nexport function run(t: T) { return t; }\n",
+        ),
+        (
+            "a require",
+            "const { f } = require('@/lib');\nexport function run() { f(); }\n",
+        ),
+        (
+            "a named import",
+            "import { f } from '@/lib';\nexport function run() { f(); }\n",
+        ),
+    ];
+    let jest = r#"{"moduleFileExtensions":["json","ts"],"moduleNameMapper":{"^@/(.*)$":"<rootDir>/src/$1"}}"#;
+    // (what changes, path relative to the checkout, text): each refuses the alias.
+    let changes = [
+        (
+            "a sibling of the target",
+            "app/src/lib.js",
+            "export const f = 1;\n",
+        ),
+        (
+            "a bundler config",
+            "app/vite.config.ts",
+            "export default { resolve: { alias: { '@': process.env.SRC } } };\n",
+        ),
+        (
+            "a file of a listed extension beside the target",
+            "app/src/lib/index.json",
+            "{}",
+        ),
+        ("a manifest that does not parse", "app/package.json", "{,}"),
+    ];
+    let mut wrong = Vec::new();
+    for (kind, importer) in importers {
+        for (change, path, text) in changes {
+            let what = format!("{kind}, {change}");
+            let d = tempfile::TempDir::new().unwrap();
+            let root = d.path().join("w/r");
+            for (path, text) in BASE {
+                put(&root, path, text);
+            }
+            put(&root, "app/jest.config.json", jest);
+            put(&root, "app/src/main.ts", importer);
+            let cache = tempfile::TempDir::new().unwrap();
+            let first = run(&root, Some(cache.path()));
+            assert!(run(&root, Some(cache.path())).2, "{what}: control, a hit");
+            put(&root, path, text);
+            let warm = run(&root, Some(cache.path()));
+            let cold = run(&root, None);
+            if (&warm.0, &warm.1) != (&cold.0, &cold.1) {
+                wrong.push(format!("{what}: warm {warm:?}\ncold {cold:?}"));
+            }
+            if cold.1 == first.1 {
+                wrong.push(format!("{what}: control, the change moves no count"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}

@@ -14,7 +14,7 @@
 //! limit, counted and not refused. The rest of the file (loader tests, chunk names, plugin
 //! options) declares no alias. Not read (known limits; the class is open): aliases a plugin or
 //! an imported file adds; mappings that match a relative specifier; `resolve.modules` and
-//! babel's `root`; `Object.assign` onto a table, webpack-chain `.set`/`.merge`,
+//! babel's `root`; webpack-chain `.set`/`.merge`,
 //! `.push`/`.unshift` onto an array table, `addWebpackAlias` and `mix.alias`; a config that is
 //! not above the importer; and files of other names (`webpack.common.js`, `webpack.mix.js`,
 //! `vue.config.*`, `quasar.config.*`, `.umirc.*`, `gatsby-node.js`, `.storybook/main.*`).
@@ -541,6 +541,14 @@ pub(super) enum Verdict {
     },
 }
 
+/// The directory of `importer` and each one above it.
+fn above(importer: &str) -> impl Iterator<Item = &str> {
+    let dir = super::super::paths_syntax::dir;
+    std::iter::successors(Some(dir(importer)), move |d| {
+        (!d.is_empty()).then(|| dir(d))
+    })
+}
+
 pub(super) struct Bundlers<'a> {
     inv: &'a RouteInventory,
     by_dir: BTreeMap<&'a str, Vec<&'a str>>,
@@ -602,10 +610,7 @@ impl<'a> Bundlers<'a> {
 
     /// The tables of the configurations in the importer's directory and above it.
     fn tables_above(&self, importer: &str) -> Vec<Rc<Table>> {
-        let dir = super::super::paths_syntax::dir;
-        std::iter::successors(Some(dir(importer)), |d| (!d.is_empty()).then(|| dir(d)))
-            .flat_map(|d| self.tables_in(d))
-            .collect()
+        above(importer).flat_map(|d| self.tables_in(d)).collect()
     }
 
     pub(super) fn verdict(&self, importer: &str, spec: &str) -> Verdict {

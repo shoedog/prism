@@ -55,7 +55,7 @@ assignment through one, and the first argument of a call named `alias`. N also r
 Known limits, assumed and not refused: a base config outside the repository claims nothing (counted,
 `alias_external_parent`); a bundler alias whose name is computed (counted, `bundler_computed_alias`) or added by
 a plugin or an imported file, and one that maps a relative specifier; bundler alias forms not read, for which
-the package stays `External` or `InRepoPackage`: `Object.assign` onto a table, webpack-chain `.set` and
+the package stays `External` or `InRepoPackage`: webpack-chain `.set` and
 `.merge`, `.push`/`.unshift` onto an array table, `addWebpackAlias`, `mix.alias`, `resolve.modules`, babel's
 `root`, a config not above the importer, and config names not listed (`webpack.common.js`, `webpack.dev.js`,
 `webpack.prod.js`, `webpack.mix.js`, `vue.config.*`, `quasar.config.*`, `.umirc.*`, `gatsby-node.js`,
@@ -74,13 +74,19 @@ indexed `.ts`/`.tsx` file a tsconfig `paths` key maps a specifier to, for every 
 `alias_configs_disagree`, `alias_candidate_uncertifiable`, `alias_candidate_ambiguous`,
 `alias_target_dir_manifest`, `alias_declared_dependency`, `alias_classic_candidate`,
 `alias_package_conflict`, `ambient_claim`, `ambient_unread`, `alias_bundler_conflict`,
-`alias_bundler_unread`. A repository package that a manifest above the importer declares counts only when
+`alias_bundler_unread`, `browser_map`. A repository package that a manifest above the importer declares counts only when
 certificate P proves the link (else `alias_declared_dependency`); an undeclared one keeps the edge unless a copy
-is installed. Bundler tables are read as text (`routes/bundler/values.rs`), never executed: a configuration
-agrees only when every alias table of the file is read completely (literals, a `const` used for nothing else,
-conditionals of these) and EVERY entry some tool matches answers with the certified file; another file is
-`alias_bundler_conflict`, and a spread, a call, an assignment to a table, a value or regular expression outside
-the closed lists `alias_bundler_unread`. The table of the tools' rules is in `routes/bundler/alias.rs`.
+is installed. Bundler tables are read as text (`routes/bundler/values.rs`), never executed. EVERY entry the text
+spells that some tool matches must name the certified file or nothing on disk; another file is
+`alias_bundler_conflict`. A table is read completely when it is a literal, a `const` used for nothing else or a
+conditional of these. One with a spread, a call, an import, an assignment, or a value or regular expression outside
+the closed lists is `alias_bundler_unread` when a spelled entry matches the specifier or the unread text spells it;
+otherwise the edge stands and `bundler_computed_alias` counts it. A part no reader follows (the table handed to a
+variable or a call, `??=`, `alias({ entries })`) and an unread `package.json` above the importer refuse. So does a
+matching entry whose `<rootDir>` is not known (`projects`, a spread that may set `rootDir`, a second mention of
+`rootDir`), or whose value has no extension while a file of a configured one (`moduleFileExtensions`,
+`resolve.extensions`) stands beside the certified file. The table of the tools' rules is in
+`routes/bundler/alias.rs`.
 An ESM named or default import without a merged `Project` row then binds through the row
 (`PathVia::Certified`, `resolution/js_ts/path_modules.rs`; kind `import_member`, Exact), with an export table
 that follows only relative hops whose target, a `.ts` or `.tsx`, is the one occupant of every form of the path
@@ -93,7 +99,8 @@ Counted in `js_module_routes`, admitted although a program may
 name something else: `alias_reference_output` (the file or its terminal lies in a referenced project),
 `alias_bundler_elsewhere`, `alias_types_uninstalled`, `bundler_computed_alias`; `alias_merged_refused` counts
 merged rows the certificate refuses. A checkout with built packages, or one below a directory that has a
-`node_modules`, gets fewer edges.
+`node_modules`, gets fewer edges. The certificate's known limits that no counter shows are listed in
+`docs/features/language-coverage/js-ts-known-gaps.md`, section 2.
 Apart from those imports no resolution decision reads the table: the call-graph build stores it after `apply_js_paths` as
 `CallGraph::js_module_routes` (lookup `CallGraph::js_module_route(importer, specifier)`; a live router is
 `JsModuleRouter::new(&snapshot, &indexed).with_ambient(..).js_module_route(importer, specifier)`; cleared by

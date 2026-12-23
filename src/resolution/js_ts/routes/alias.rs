@@ -12,8 +12,8 @@
 //!   (`bundler/alias.rs`).
 //! - C8, the export behind the file, is `CallGraph::certify_path_modules`.
 //!
-//! The reasons are a closed list (`UnknownReason::Alias*`, `NoFile`, `Ambient*`); whatever is
-//! not read refuses. What prism answers although a program may name something else is counted
+//! The reasons are a closed list (`UnknownReason::Alias*`, `NoFile`, `Ambient*`, `BrowserMap`).
+//! What is not read refuses, except a bundler table filled in code. What prism answers although a program may name something else is counted
 //! per row ([`AliasLimits`]).
 pub(super) mod candidate;
 pub(super) mod package;

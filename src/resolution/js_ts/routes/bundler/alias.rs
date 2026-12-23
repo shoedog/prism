@@ -1,16 +1,23 @@
 //! C7 of the alias certificate: which path a bundler or test-runner configuration above the
 //! importer maps the specifier to, read as text and never executed.
 //!
-//! The contract is one closed core. A configuration agrees with the certified file for a
-//! specifier only when every alias table of the file is read completely (an object or array
-//! literal, a `const` that holds one and is used for nothing else, a conditional of these) and
-//! every entry that some tool matches to the specifier answers with that file. An entry that
-//! answers with another file is a conflict. Everything else that may claim the specifier is
-//! unread: a spread, a call, a computed key, an assignment, a value outside the closed list of
-//! `values.rs`, a regular expression of other parts than `^` (optional for jest), plain text, `(.*)`, `(.*?)`, `(.+)`,
-//! `([^/]+)` and `$`.
-//! A table filled in code whose text spells no entry for the specifier is a known limit, counted
-//! (`bundler_computed_alias`).
+//! Every entry the file spells that some tool matches to the specifier must name the certified
+//! file, or nothing that exists. An entry that names another file is a conflict.
+//!
+//! A table is read completely when it is an object or array literal, a `const` that holds one and
+//! is used for nothing else, or a conditional of these. A spread, a call, an import, a computed
+//! key, an assignment, a value outside the closed list of `values.rs`, or a regular expression of
+//! other parts than `^` (optional for jest), plain text, `(.*)`, `(.*?)`, `(.+)`, `([^/]+)` and
+//! `$` leaves it unread, and an unread table answers by three cases:
+//! - a spelled entry matches the specifier, or the unread text spells it: unread, a refusal;
+//! - otherwise, with a part whose names the text does not spell: it agrees, a known limit,
+//!   counted (`bundler_computed_alias`);
+//! - otherwise, with a part no reader follows (`Tables::hidden`: the table handed to a variable or
+//!   a call, `??=`, `alias({ entries })`): unread, a refusal.
+//!
+//! Two settings beside a table leave a matching entry unread: a jest root that is not known for a
+//! `<rootDir>` value (`Reader::jest_root`), and a list of extensions of which one stands beside
+//! the certified file, where the value has none. The order of that list is not modelled.
 //!
 //! The reader does not ask which tool owns a table, so it assumes no order: the tools disagree on
 //! what a key matches and on which of two matching entries wins. From the source or the
@@ -36,7 +43,8 @@ use super::super::alias::candidate::{meets, Meets, Occupancy};
 use super::super::manifest::{join, RouteInventory};
 use super::super::{identity, UnknownReason};
 use super::values::{Entry, Key};
-use super::{regex_name, Bundlers, Table};
+use super::{above, regex_name, Bundlers, Table};
+use std::collections::BTreeSet;
 
 /// What one configuration's entry for the specifier names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,10 +142,22 @@ pub(in super::super) struct Ask<'q> {
 
 impl Ask<'_> {
     /// What `path` names; a path below `<D>/node_modules/<name>` counts as the in-repo package
-    /// of that name only with evidence of the link.
-    fn names(&self, inv: &RouteInventory, path: &str) -> Names {
+    /// of that name only with evidence of the link. With a configured list of `extensions` a
+    /// file of a listed one beside the answer leaves the choice to the tool: unread.
+    fn names(&self, inv: &RouteInventory, path: &str, extensions: &BTreeSet<String>) -> Names {
+        let beside = |p: &str| {
+            let added = self.answer.strip_prefix(p).unwrap_or_default();
+            let taken = |stem: &str| {
+                let listed = extensions.iter().filter(|e| *e != ".d.ts");
+                let mut names = listed.map(|e| format!("{stem}{e}"));
+                names.any(|n| n != self.answer && (self.occupancy)(&n).is_some())
+            };
+            !added.is_empty()
+                && (taken(p) || (added.starts_with('/') && taken(&format!("{p}/index"))))
+        };
         let below = |p: &str| match meets(p, self.answer, self.occupancy) {
             Meets::Other => Names::Other,
+            Meets::Answer if beside(p) => Names::Unread,
             Meets::Answer | Meets::Nothing => Names::Agrees,
         };
         let split = if let Some(rest) = path.strip_prefix("node_modules/") {
@@ -185,27 +205,40 @@ impl Table {
         }
         let readings = self.tables.entries.iter().flat_map(|e| mapped(e, ask.spec));
         let hit = readings
-            .map(|to| to.map_or(Names::Unread, |p| ask.names(inv, &p)))
+            .map(|to| {
+                to.map_or(Names::Unread, |p| {
+                    ask.names(inv, &p, &self.tables.extensions)
+                })
+            })
             .reduce(worse);
+        let regex = || self.names.iter().any(|n| regex_name(n, ask.spec));
         match hit {
             Some(names) if self.tables.open => Some(worse(names, Names::Unread)),
-            None if self.claims(ask.spec) => Some(Names::Unread),
+            None if self.claims(ask.spec) || regex() => Some(Names::Unread),
+            None if self.tables.hidden && !self.computed => Some(Names::Unread),
             _ => hit,
         }
     }
 }
 
 impl Bundlers<'_> {
-    /// C7 for the configurations above `importer`.
+    /// C7 for the configurations above `importer`; a `package.json` there that was not read may
+    /// hold a table.
     pub(in super::super) fn certify(
         &self,
         importer: &str,
         ask: &Ask<'_>,
     ) -> Result<(), UnknownReason> {
+        let lost = |d: &str| self.inv.packages.contains_key(d) && self.inv.pkg(d).is_none();
+        let start = if above(importer).any(lost) {
+            Names::Unread
+        } else {
+            Names::Agrees
+        };
         let tables = self.tables_above(importer).into_iter();
         let all = tables
             .filter_map(|t| t.names(self.inv, ask))
-            .fold(Names::Agrees, worse);
+            .fold(start, worse);
         match all {
             Names::Agrees => Ok(()),
             Names::Other => Err(UnknownReason::AliasBundlerConflict),
@@ -225,7 +258,7 @@ impl Bundlers<'_> {
     pub(in super::super) fn elsewhere(&self, importer: &str, ask: &Ask<'_>) -> bool {
         let key = (ask.spec.to_owned(), ask.answer.to_owned());
         if !self.others.borrow().contains_key(&key) {
-            let dirs: std::collections::BTreeSet<&str> = self
+            let dirs: BTreeSet<&str> = self
                 .by_dir
                 .keys()
                 .copied()
