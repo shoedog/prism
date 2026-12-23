@@ -45,10 +45,20 @@ Python one-node owners (#1085, `src/cfg/py_single.rs`, the Python sibling of `cf
 ## JS/TS loop CFG
 
 Inside an admitted loop tree (`src/cfg/js_loops.rs`, #693/#697), a `while`, `for` or `do` whose test is certified
-constant-true (#797, `src/cfg/js_loops/const_true.rs`: an absent `for` test, `true`, a non-zero number literal,
-`!0`, `!false`, after stripping parentheses) has no header -> `after(loop)` exit (a `do` no condition -> `after`
-edge) and is no normal completion of what encloses it; a `break` still reaches `after(loop)` by its own edge. Any
-other test stays two-way, and an owner the loop plan refuses keeps main's edges. #784 (a position inside a callable
+constant-true (#797, `src/cfg/js_loops/const_true.rs`: an absent `for` test, `true`, a number literal whose value
+is not zero, `!` of any zero-valued number literal, `!false`, after stripping parentheses) has no header ->
+`after(loop)` exit (a `do` no condition -> `after` edge) and is no normal completion of what encloses it; a `break`
+still reaches `after(loop)` by its own edge. That exit also stood in for every real route the CFG does not draw, so it
+is left out only under a second positive certificate (`src/cfg/js_loops/exit_cert.rs`); otherwise the loop keeps it,
+as main does. Withheld when: the body is empty; a `switch` is in the loop or encloses it (no case dispatch); the body
+holds `with`, `try`, a parse error or any kind off the closed list; a jump has an escaped label or no target; two
+statements share a line; one `if` arm of two is empty; an inner `for..in/of` head, or one whose iteration a `break`
+ends, declares no `let`/`const`; a write may be skipped although its node runs (`if (c) x = 1;` on one line, `&&`,
+`||`, `??` and their assignments, `?:`, `?.`, a pattern default, an inner `for` update of an outer name). When you add
+an edge kind (a `switch` dispatch, say), relax the matching condition with it. Known limit: a missing route beside the
+loop (a `break` out of a labeled block outside every loop) is not examined. Rows:
+`src/cpg/js_loop_exit_cert_label_tests.rs` (labels) and `tests/algo/taxonomy/taint_js_constant_loop_test.rs`
+(findings). Any other test stays two-way, and an owner the loop plan refuses keeps main's edges. #784 (a position inside a callable
 nested in the owner given no statement node) is not implemented: that lookup rule moves only the outer owner's
 label, while the nested owner keeps its wrong `exact` through the outer owner's edge between two lines it shares
 (see the ignored test in `src/cpg/js_cfg_797_784_label_tests.rs`).
