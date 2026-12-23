@@ -13,6 +13,8 @@ pub(super) mod dispatch;
 mod emission;
 mod fence;
 mod formals;
+pub(super) mod member;
+mod member_facts;
 mod occurrence;
 mod python_binding;
 mod return_flow;
@@ -181,6 +183,8 @@ pub(super) struct ProofCache {
     verdicts: BTreeMap<ProofKey, Verdict>,
     /// Rule (v) depends on the walk's root, so its verdicts are keyed by it as well.
     versions: BTreeMap<(ProofKey, NodeIndex), Verdict>,
+    /// The member tag's syntax facts and steps (`member.rs`).
+    pub(super) member: member::MemberCache,
 }
 
 impl ProofCache {

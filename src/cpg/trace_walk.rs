@@ -15,6 +15,7 @@ use super::trace::{ReturnFlowMode, SameLineOrderView, Trace};
 use super::trace_cuts::{BoundaryEdge, CrossingLedger, SiteEvidence, TraceCut};
 use super::trace_descent::{DescentGateKey, LossReason};
 use super::trace_frames::StackId;
+use super::trace_members::TagId;
 use super::trace_vetoes::ReturnVetoes;
 use super::walk_proofs::{ProofCache, ProofCtx};
 use super::{
@@ -29,6 +30,15 @@ pub(super) enum ReturnStep {
     Mismatch,
     /// The stack after an admitted return.
     Next(StackId),
+}
+
+/// What the member tag decides for a hop every gate admitted (framed state only).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TagStep {
+    /// The hop enters a read of other literal keys only: a `member_diverges` cut.
+    Cut,
+    /// The tag of the state after the hop.
+    Next(TagId),
 }
 
 /// The per-root storage of a walk; it also answers the frame rule, which the node-keyed walk has
@@ -46,6 +56,19 @@ pub(super) trait WalkRun: Default {
         _hop: (NodeIndex, NodeIndex),
     ) -> Option<ReturnStep> {
         None
+    }
+    /// The member tag after the admitted hop `from -> to` out of the state `key`, or its cut;
+    /// always the whole value for a walk without tags.
+    fn member_step(
+        &mut self,
+        _key: &Self::Key,
+        _cpg: &CodePropertyGraph,
+        _view: Option<&dyn SameLineOrderView>,
+        _cache: &mut ProofCache,
+        _hop: (NodeIndex, NodeIndex),
+        _crossing: Option<Relation>,
+    ) -> TagStep {
+        TagStep::Next(TagId::WHOLE)
     }
 }
 
@@ -65,6 +88,8 @@ pub(super) struct Hop<'a> {
     /// The stack after an admitted return crossing, as the frame rule answers (`None` elsewhere,
     /// and for the node-keyed walk, which has no rule).
     pub ret: Option<StackId>,
+    /// The member tag after the hop (the whole value for a walk without tags).
+    pub tag: TagId,
     /// The depth-zero CFG gate of the root's seed line, for a target node.
     pub zero_gate: &'a dyn Fn(NodeIndex) -> bool,
 }
@@ -86,6 +111,10 @@ pub(super) trait WalkState: Copy {
     fn advance(&self, run: &mut Self::Run, hop: &Hop<'_>) -> Self;
     /// Whether `self` replaces the `old` state seen under the same key.
     fn better(&self, old: &Self) -> bool;
+    /// Whether a state already seen under another key makes `self` redundant.
+    fn covered(&self, _seen: &BTreeMap<Self::Key, Self>) -> bool {
+        false
+    }
     /// The root state was inserted.
     fn open(&self, _run: &mut Self::Run, _cpg: &CodePropertyGraph) {}
     /// A queued revision a better one has replaced since.
@@ -403,6 +432,38 @@ impl CodePropertyGraph {
                     continue;
                 }
 
+                // The member tag (framed state only), after every gate. The node-keyed replay of a
+                // fallback root holds no tag; it keeps the cuts every framed arrival agreed on.
+                let crossing = crossed.then_some(relation);
+                let member = (node, next);
+                let tag = match run.member_step(
+                    &state.key(),
+                    self,
+                    proof_view,
+                    proof_cache,
+                    member,
+                    crossing,
+                ) {
+                    TagStep::Cut => {
+                        record_cut(out, &mut run, LossReason::MemberDiverges);
+                        continue;
+                    }
+                    TagStep::Next(_) if !crossed && vetoes.cuts_member(member) => {
+                        let cut = TraceCut {
+                            root,
+                            from: node,
+                            to: next,
+                            reason: LossReason::MemberDiverges,
+                            relation: rel,
+                            site: site_for(node, next, rel).map(|site| site.location),
+                            depth,
+                        };
+                        vetoes.defer(cut, label);
+                        continue;
+                    }
+                    TagStep::Next(tag) => tag,
+                };
+
                 let hop = Hop {
                     cpg: self,
                     view: proof_view,
@@ -412,11 +473,12 @@ impl CodePropertyGraph {
                     label,
                     crossed,
                     ret,
+                    tag,
                     zero_gate: &zero_gate,
                 };
                 let next_state = state.advance(&mut run, &hop);
                 let first = match seen.get(&next_state.key()) {
-                    None => true,
+                    None => !next_state.covered(&seen),
                     Some(old) => next_state.better(old),
                 };
                 if first {

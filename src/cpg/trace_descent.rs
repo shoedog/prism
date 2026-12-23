@@ -37,6 +37,8 @@ pub enum LossReason {
     OperandGranularity,
     UncertifiedFlow,
     MatcherAdmission,
+    /// The taint sits under other literal keys of the object than the ones read.
+    MemberDiverges,
 }
 
 impl std::fmt::Display for LossReason {
@@ -65,6 +67,7 @@ impl std::fmt::Display for LossReason {
             Self::OperandGranularity => "operand_granularity",
             Self::UncertifiedFlow => "uncertified_flow",
             Self::MatcherAdmission => "matcher_admission",
+            Self::MemberDiverges => "member_diverges",
         })
     }
 }

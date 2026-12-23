@@ -9,6 +9,7 @@
 //! the end of the replay only when its receiver is not in the root's frontier (as a framed root
 //! publishes a refused return). A hop no arrival asked about is not vetoed. One set per root and
 //! walk, never shared between roots or between the primary and the sanitizer-bypass walk.
+//! The member cuts every arrival agreed on (`trace_members`) are vetoes of the same kind.
 //!
 //! A veto can change which arrival reaches a node first, so a replay with a vetoed hop runs
 //! [`ReplayState`]: the node-keyed walk in two lanes per node. In the positive lane a later arrival
@@ -53,6 +54,8 @@ struct Asked {
 #[derive(Debug, Default)]
 pub(super) struct ReturnVetoes {
     asked: BTreeMap<(NodeIndex, NodeIndex), Asked>,
+    /// The hops into a keyed read that every framed arrival cut (`member_diverges`).
+    members: BTreeSet<(NodeIndex, NodeIndex)>,
     /// The nodes the framed pass visited; `Some` only once that pass fell back.
     fallback: Option<BTreeSet<NodeIndex>>,
     /// The replay's vetoed hops, published when the replay is over.
@@ -78,7 +81,17 @@ impl ReturnVetoes {
 
     /// Whether some hop is vetoed (the replay then runs [`ReplayState`]).
     pub(super) fn any(&self) -> bool {
-        self.asked.keys().any(|&hop| self.vetoes(hop))
+        !self.members.is_empty() || self.asked.keys().any(|&hop| self.vetoes(hop))
+    }
+
+    /// The framed pass cut `hops` in every arrival.
+    pub(super) fn set_members(&mut self, hops: BTreeSet<(NodeIndex, NodeIndex)>) {
+        self.members = hops;
+    }
+
+    /// Whether every framed arrival cut the hop into a read of other members.
+    pub(super) fn cuts_member(&self, hop: (NodeIndex, NodeIndex)) -> bool {
+        self.fallback.is_some() && self.members.contains(&hop)
     }
 
     /// The vetoed hops.

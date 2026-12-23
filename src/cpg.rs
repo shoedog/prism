@@ -167,6 +167,9 @@ mod trace_frames_rows_tests;
 mod trace_frames_rule_tests;
 #[cfg(test)]
 mod trace_frames_tests;
+mod trace_members;
+#[cfg(test)]
+mod trace_members_tests;
 mod trace_proofs;
 #[cfg(test)]
 mod trace_proofs_tests;
