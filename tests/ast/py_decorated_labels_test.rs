@@ -392,6 +392,86 @@ fn d20_a_formal_keeps_its_label_beside_a_decorator_binding() {
     );
 }
 
+// --- the header of a nested definition runs in the enclosing function ---
+
+/// `v@d -> v@u` of `def f(a, z)` holding `body` under `if a:`, with and without a decorator on `f`.
+/// Both must agree; `u` is counted in the undecorated source.
+fn nested(body: &str, u: usize) -> &'static str {
+    let def = format!("def f(a, z):\n    v = z\n    if a:\n{body}    return a\n");
+    let plain = py(&def);
+    let decorated = py(&format!("@app\n{def}"));
+    let want = label(&plain, "v", 2, u);
+    assert_eq!(want.len(), 1, "{def}{plain:?}");
+    assert_eq!(label(&decorated, "v", 3, u + 1), want, "{def}{decorated:?}");
+    want[0]
+}
+
+#[test]
+fn d21_eager_reads_in_the_header_of_a_nested_decorated_definition_are_no_captures() {
+    for (body, u) in [
+        ("        @g(v)\n        def h(b):\n            return b\n", 4),
+        ("        @g\n        @k(v)\n        def h(b):\n            return b\n", 5),
+        ("        @g(v)\n        async def h(b):\n            return b\n", 4),
+        ("        @g\n        def h(b=v):\n            return b\n", 5),
+        ("        @g\n        def h(\n            b=v,\n        ):\n            return b\n", 6),
+        ("        @g\n        def h(b: v):\n            return b\n", 5),
+        ("        @g\n        def h(b) -> v:\n            return b\n", 5),
+        ("        @g([v for _ in a])\n        def h(b):\n            return b\n", 4),
+        ("        @g(v for _ in a)\n        def h(b):\n            return b\n", 4),
+        // The first decorator reads `v`, the body captures it on another line.
+        ("        @g(v)\n        def h(b):\n            return v\n", 4),
+        ("        @g(v)\n        class H:\n            pass\n", 4),
+        ("        @g\n        class H(v):\n            pass\n", 5),
+        ("        @g\n        class H:\n            b = v\n", 6),
+        ("        class H:\n            @g(v)\n            def m(self):\n                return 1\n", 5),
+    ] {
+        assert_eq!(nested(body, u), "exact", "{body}");
+    }
+}
+
+/// The shape of django's `SeleniumTestCaseBase.__init_subclass__`: `@wraps(func)` and a default
+/// inside a loop of a decorated method keep the base's labels.
+#[test]
+fn d22_wraps_and_a_default_of_a_nested_decorated_function() {
+    let l = py("class K:\n    @classmethod\n    def c(cls, xs):\n        for name in xs:\n            func = get(cls, name)\n            if func:\n                @wraps(func)\n                def test(self, _func=func):\n                    return _func(self)\n                put(cls, name, test)\n        return cls\n");
+    assert_eq!(label(&l, "func", 5, 7), ["exact"], "{l:?}");
+    assert_eq!(label(&l, "func", 5, 8), ["exact"], "{l:?}");
+}
+
+/// What the header defers stays a capture, and so does the body.
+#[test]
+fn control_c06_deferred_reads_in_a_nested_decorated_definition_stay_captures() {
+    for (body, u) in [
+        ("        @g(lambda: v)\n        def h(b):\n            return b\n", 4),
+        ("        @g\n        def h(b=lambda: v):\n            return b\n", 5),
+        ("        @g\n        def h(\n            b=lambda: v,\n        ):\n            return b\n", 6),
+        ("        @g\n        def h(b: k(lambda: v)):\n            return b\n", 5),
+        ("        @g\n        def h(b) -> k(lambda: v):\n            return b\n", 5),
+        ("        @g\n        def h(b):\n            return v\n", 6),
+        ("        @g(v)\n        def h(b):\n            return v\n", 6),
+        ("        @g\n        class H:\n            def m(self):\n                return v\n", 7),
+        ("        @g\n        class H(k(lambda: v)):\n            pass\n", 5),
+        // The graph keeps one use of a path per line, so an eager read beside a deferred one is
+        // refused with it (`d15`).
+        ("        @g(v, lambda: v)\n        def h(b):\n            return b\n", 4),
+    ] {
+        assert_eq!(nested(body, u), "incomplete", "{body}");
+    }
+}
+
+/// The header of a nested definition without a decorator is as on the base.
+#[test]
+fn control_c07_the_header_of_a_plain_nested_definition_is_unchanged() {
+    for (body, u) in [
+        ("        def h(b=v):\n            return b\n", 4),
+        ("        def h(b: v):\n            return b\n", 4),
+        ("        class H(v):\n            pass\n", 4),
+        ("        class H:\n            b = v\n", 5),
+    ] {
+        assert_eq!(nested(body, u), "exact", "{body}");
+    }
+}
+
 /// The other binding forms a decorator expression can hold (lambda parameters, comprehension
 /// targets) have no recorded def, so no pair starts at them.
 #[test]
