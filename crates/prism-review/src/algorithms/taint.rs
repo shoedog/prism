@@ -27,6 +27,7 @@ mod sink_match;
 mod sink_rules;
 #[allow(dead_code)] // `slice_scoped` has no production caller until S4.
 mod source_scope;
+mod stages;
 mod trace;
 
 pub use go::sinks::{GO_CWE22_SINKS, GO_CWE78_SINKS};

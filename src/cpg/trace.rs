@@ -649,7 +649,10 @@ impl CodePropertyGraph {
                 .filter(|&&node| node != *root)
                 .filter_map(|&node| self.to_var_location(node).map(|location| (location, node)))
                 .collect();
-            targets.sort_by(|left, right| left.0.cmp(&right.0));
+            // Of two nodes at one location, the one the walk reached in its first stage stands.
+            targets.sort_by_key(|(at, node)| {
+                (at.clone(), trace.added.nodes.contains(&(*root, *node)))
+            });
             targets.dedup_by(|left, right| left.0 == right.0);
             if targets.is_empty() {
                 continue;

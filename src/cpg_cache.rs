@@ -438,6 +438,7 @@ struct CacheMeta {
     cache_version: u32,
     file_count: usize,
     node_count: usize,
+    /// Every edge of the graph, whatever its kind (the `ValueFeed` ones of #1093 included).
     edge_count: usize,
     cache_size_bytes: u64,
     has_type_db: bool,

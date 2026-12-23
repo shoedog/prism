@@ -1,3 +1,6 @@
+import os
+
+
 def shorter_route():
     a = first()  # seed
     b = second()  # seed
@@ -15,3 +18,22 @@ def equal_route():
     t = (a +
          b)
     observe(t)
+
+
+def nearest_source():
+    a = first()  # seed
+    x = a
+    b = second()  # seed
+    x = (x +
+         b)
+    os.system(x)  # sink
+
+
+def two_sources_added():
+    a = first()  # seed
+    b = second()  # seed
+    x = wrap(
+        a,
+        b,
+    )
+    os.system(x)  # sink

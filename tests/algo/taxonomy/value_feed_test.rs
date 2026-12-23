@@ -3,6 +3,7 @@
 //! `rows.tsv` holds, per fixture function `r_<row>`, the verdict before the hop (`base_*`) and the
 //! expected one. A row where the two differ is RED without the hop; every other row is a control.
 use crate::common::*;
+use prism::cpg::CpgEdge;
 use prism::navigation::types::Reachability;
 use prism::navigation::{NavigationIndex, NavigationSession};
 use prism::reasoning::seeds::SeedSpec;
@@ -484,4 +485,117 @@ fn test_value_feed_an_item_keeps_its_source_and_score() {
             "{name}"
         );
     }
+}
+
+/// One fixture file as a context, without and with the edges of the wrapped assignments.
+fn with_and_without(dir: &str, file: &str, check: impl Fn(&CpgContext, &CpgContext)) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let text = std::fs::read_to_string(root.join(dir).join(file)).unwrap();
+    let language = match file.ends_with(".go") {
+        true => Language::Go,
+        false => Language::Python,
+    };
+    let parsed = ParsedFile::parse(file, &text, language).unwrap();
+    let files = BTreeMap::from([(file.to_string(), parsed)]);
+    let (mut base, head) = (
+        CpgContext::build(&files, None),
+        CpgContext::build(&files, None),
+    );
+    let wrapped = |edge: &CpgEdge| matches!(edge, CpgEdge::ValueFeed(_));
+    let graph = &mut base.cpg.graph;
+    graph.retain_edges(|graph, edge| !wrapped(&graph[edge]));
+    assert!(base.cpg.graph.edge_count() < head.cpg.graph.edge_count());
+    check(&base, &head);
+}
+
+/// The findings of the taint algorithm from the lines `sources`, each with its evidence.
+fn findings(ctx: &CpgContext, file: &str, sources: &[usize], return_flow: bool) -> Vec<String> {
+    let config = algorithms::taint::TaintConfig {
+        sources: sources.iter().map(|&at| (file.to_string(), at)).collect(),
+        taint_from_diff: false,
+        extra_sinks: vec!["sink".to_string()],
+        return_flow,
+        ..Default::default()
+    };
+    let result = algorithms::taint::slice(ctx, &DiffInput { files: vec![] }, &config).unwrap();
+    assert_eq!(result.findings.len(), result.evidence.len());
+    let both = result.findings.iter().zip(&result.evidence);
+    both.map(|finding| format!("{finding:?}")).collect()
+}
+
+/// Every finding without the edges is there with them, word for word and with its evidence: the
+/// source it names, its severity, its diagram.
+#[test]
+fn test_value_feed_every_finding_is_kept() {
+    for (dir, file) in [
+        ("value_feed", "m.py"),
+        ("value_feed", "m.go"),
+        ("value_feed_stages", "seed_scope.py"),
+        ("value_feed_stages", "seed_scope.go"),
+        ("value_feed_stages", "sanitizer.py"),
+        ("value_feed_stages", "join.py"),
+        ("value_feed_stages", "second_call.py"),
+        ("value_feed_stages", "sources.py"),
+    ] {
+        with_and_without(dir, file, |base, head| {
+            let text = &base.files[file].source;
+            // The seeds of the matrix; in the small files all lines, and those of each function.
+            let at = |(at, line): (usize, &str)| line.contains("source()").then_some(at + 1);
+            let mut functions: Vec<Vec<usize>> =
+                vec![text.lines().enumerate().filter_map(at).collect()];
+            if dir == "value_feed_stages" {
+                functions[0] = (1..=text.lines().count()).collect();
+                for (at, line) in text.lines().enumerate() {
+                    if line.starts_with("def ") || line.starts_with("func ") {
+                        functions.push(Vec::new());
+                    }
+                    if functions.len() > 1 {
+                        functions.last_mut().unwrap().push(at + 1);
+                    }
+                }
+            }
+            for sources in functions {
+                for return_flow in [false, true] {
+                    let before = findings(base, file, &sources, return_flow);
+                    let after = findings(head, file, &sources, return_flow);
+                    let lost: Vec<_> = before.iter().filter(|f| !after.contains(f)).collect();
+                    let at = (file, sources.first(), sources.len(), return_flow);
+                    // The matrix gains some; a line of the small files is mostly its own source.
+                    assert!(dir != "value_feed" || before.len() < after.len(), "{at:?}");
+                    assert!(lost.is_empty(), "{at:?}: {lost:#?}");
+                }
+            }
+        });
+    }
+}
+
+/// A sink that an ordinary hop explains keeps naming that source, not a nearer one that only a
+/// wrapped assignment connects to it; a sink only the wrapped assignment reaches names the nearest.
+#[test]
+fn test_value_feed_a_finding_keeps_the_source_it_names() {
+    with_and_without("value_feed_stages", "sources.py", |_, head| {
+        let text = &head.files["sources.py"].source;
+        for return_flow in [false, true] {
+            for (name, named) in [("nearest_source", 0), ("two_sources_added", 1)] {
+                let seeds = marked(text, Some(name), "seed");
+                let sink = marked(text, Some(name), "sink")[0];
+                let found = findings(head, "sources.py", &seeds, return_flow);
+                let text = format!(
+                    "tainted value from line {} reaches sink at line {sink}",
+                    seeds[named]
+                );
+                let sinks: Vec<_> = found
+                    .iter()
+                    .filter(|f| f.contains("reaches sink"))
+                    .collect();
+                assert_eq!(sinks.len(), 1, "{name}: {sinks:#?}");
+                assert!(sinks[0].contains(&text), "{name}: {sinks:#?}");
+                // Both sources reach it.
+                let origins = found
+                    .iter()
+                    .filter(|f| f.contains("origin of tainted data"));
+                assert_eq!(origins.count(), 2, "{name}");
+            }
+        }
+    });
 }

@@ -139,6 +139,25 @@ impl CodePropertyGraph {
             .0
     }
 
+    /// Forward reachability from `from` in two sets: the targets reached without the cross-line hops
+    /// of wrapped assignments, then the ones only those hops reach.
+    pub fn dfg_forward_reachable_in_stages(
+        &self,
+        from: &VarLocation,
+        policy: Option<&TaintCrossingPolicy<'_>>,
+    ) -> [BTreeSet<VarLocation>; 2] {
+        let (_, _, evidence) = self.dfg_forward_reachable_with_evidence_policy(from, policy);
+        let stage = |added| {
+            let nodes = evidence.iter().filter(move |(_, path)| path.added == added);
+            nodes.filter_map(|(&node, _)| self.to_var_location(node))
+        };
+        let first: BTreeSet<_> = stage(false).collect();
+        let second = stage(true)
+            .filter(|target| !first.contains(target))
+            .collect();
+        [first, second]
+    }
+
     /// `taint_forward_cfg_labeled` under a crossing policy (CFG-constrained, or the no-CFG
     /// fallback when the graph has no control-flow edges).
     pub fn taint_forward_cfg_labeled_with_policy(

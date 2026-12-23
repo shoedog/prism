@@ -1,0 +1,69 @@
+use super::*;
+use prism::access_path::AccessPath;
+use prism::data_flow::{FlowEdge, VarAccessKind};
+
+fn at(line: usize) -> VarLocation {
+    VarLocation {
+        file: "a.py".to_string(),
+        function: "f".to_string(),
+        function_start_line: 1,
+        line,
+        path: AccessPath::simple("x"),
+        start_byte: line,
+        end_byte: line + 1,
+        kind: VarAccessKind::Def,
+    }
+}
+
+fn path(from: usize, to: &[usize]) -> FlowPath {
+    let edge = |&to: &usize| FlowEdge {
+        from: at(from),
+        to: at(to),
+    };
+    FlowPath {
+        edges: to.iter().map(edge).collect(),
+        cleansed_for: BTreeSet::new(),
+    }
+}
+
+fn shape(paths: &[FlowPath]) -> Vec<(usize, Vec<usize>)> {
+    let lines = |path: &FlowPath| path.edges.iter().map(|edge| edge.to.line).collect();
+    paths
+        .iter()
+        .map(|path| (path.edges[0].from.line, lines(path)))
+        .collect()
+}
+
+/// The first part holds every path without its added targets, in order, and no empty path; the
+/// second the whole paths that had one, whether the walk or a target seed marked it.
+#[test]
+fn split_takes_the_added_targets_out_and_appends_the_whole_paths() {
+    let mut paths = vec![
+        path(1, &[2, 3]),
+        path(4, &[5]),
+        path(6, &[7, 8]),
+        path(9, &[2]),
+    ];
+    let mut across = EvidencePath::default();
+    across.added = true;
+    let evidence = FlowEvidence::from([
+        ((at(1), at(3)), across.clone()),
+        ((at(1), at(2)), EvidencePath::default()),
+        ((at(4), at(5)), across),
+    ]);
+    let added = AddedHops::from([(at(6), at(7))]);
+    let start = split(&mut paths, &evidence, &added);
+    let first = [(1, vec![2]), (6, vec![8]), (9, vec![2])];
+    assert_eq!(shape(&paths[..start]), first);
+    let whole = [(1, vec![2, 3]), (4, vec![5]), (6, vec![7, 8])];
+    assert_eq!(shape(&paths[start..]), whole);
+}
+
+/// Nothing added: the paths are untouched and there is no second part.
+#[test]
+fn split_leaves_paths_without_added_targets_alone() {
+    let mut paths = vec![path(1, &[2, 3]), path(4, &[5])];
+    let start = split(&mut paths, &FlowEvidence::new(), &AddedHops::new());
+    assert_eq!((start, paths.len()), (2, 2));
+    assert_eq!(shape(&paths), [(1, vec![2, 3]), (4, vec![5])]);
+}

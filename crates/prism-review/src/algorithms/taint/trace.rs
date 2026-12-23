@@ -59,11 +59,12 @@ type AmbiguousPairs = BTreeSet<(VarLocation, VarLocation)>;
 
 /// Source inputs of `capture`. `ipc` and `framework` arrive already admitted by the
 /// run's scope; `scope` re-admits the explicit and diff roots that `capture` rebuilds.
-#[derive(Clone, Copy)]
 pub(super) struct CaptureSources<'a> {
     pub(super) ipc: &'a BTreeSet<(String, usize)>,
     pub(super) framework: &'a [TaintSeed],
     pub(super) scope: RunScope<'a>,
+    /// Receives the target-seed hops that only a wrapped assignment gives (`stages`).
+    pub(super) added: &'a mut super::stages::AddedHops,
 }
 
 pub(super) fn capture(
@@ -78,6 +79,7 @@ pub(super) fn capture(
         ipc,
         framework,
         scope,
+        added: added_hops,
     } = sources;
     let mut trace = TaintTrace::default();
     let mut seeds = BTreeSet::new();
@@ -116,7 +118,8 @@ pub(super) fn capture(
         // Keep each synthetic seed's scope identity before flattening, while
         // preserving the legacy path construction order.
         let start = paths.len();
-        super::seeds::synthesize_target_seed_paths(std::slice::from_ref(seed), ctx, paths, scope);
+        let seed_only = std::slice::from_ref(seed);
+        super::seeds::synthesize_target_seed_paths(seed_only, ctx, paths, added_hops, scope);
         target_ranges.push((seed, start..paths.len()));
     }
     // Every frontier, including a single synthetic seed's subset, sees the

@@ -5,12 +5,12 @@
 //! function start, exactly the certified paths, exactly the certified lines. No node is created,
 //! and a missing endpoint gives no edge. Python and Go only.
 //!
-//! Only the two forward walkers read the edge (`taint_trace_from_root` with the boundary
-//! classification, and `dfg_forward_reachable_with_ledger`). They take these hops when their
-//! ordinary queue is empty, so whatever the line rule reaches keeps its parent, label and
-//! evidence. The hop is reported as `Relation::AssignmentPropagation`, as the line rule's is.
-//! Labels, statistics, chop, the backward walks and every other reader select edges by kind and do
-//! not see it.
+//! Only the two forward walkers read the edge, each in a second stage that starts when its first,
+//! which does not know the edge, has ended: `trace_feeds.rs` for the taint walk (and the boundary
+//! classification of what it adds), `dfg_forward_reachable_with_ledger` for the flat one. Nothing
+//! the line rule reaches changes. The hop is reported as `Relation::AssignmentPropagation`, as the
+//! line rule's is. Labels, statistics, chop, the backward walks and every other reader select edges
+//! by kind and do not see it; a raw `edge_count` of the graph counts it.
 
 use std::collections::BTreeMap;
 

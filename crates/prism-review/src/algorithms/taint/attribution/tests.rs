@@ -283,6 +283,7 @@ fn wire_js_without_paths(ctx: &mut CpgContext<'_>) {
             std::slice::from_ref(seed),
             ctx,
             &mut paths,
+            &mut BTreeSet::new(),
             RunScope::in_context(&original, &policy),
         );
         assert!(

@@ -6,7 +6,8 @@
 //! with a flag), every directed `edge` (endpoints carried as full typed records, duplicates kept)
 //! and a terminal `summary`. Identities are full records, never NodeIndex or `CpgNode` equality,
 //! and two nodes with one full identity are refused. It reads only public API and never
-//! reads `PRISM_EDGES_BYTES`; the output carries no path of the repository root.
+//! reads `PRISM_EDGES_BYTES`; the output carries no path of the repository root. The edges and their
+//! counts include the `value_feed` ones (#1093), so an arm before them has fewer.
 
 use anyhow::{bail, Context, Result};
 use petgraph::graph::{DiGraph, NodeIndex};

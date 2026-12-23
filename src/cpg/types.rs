@@ -227,7 +227,8 @@ pub enum CpgEdge {
     FieldOf,
 
     /// A read in the value of a wrapped assignment feeds the assignment's target on another line,
-    /// certified from the syntax (`value_feed.rs`). Read by the forward taint walkers only.
+    /// certified from the syntax (`value_feed.rs`). Read by the second stage of the forward taint
+    /// walkers only; a raw edge count includes it.
     ValueFeed(ValueFeedRole),
 }
 
