@@ -431,8 +431,7 @@ pub struct RegistrationRecord {
     pub field_key: Option<(crate::resolution::GoOwnerIdentity, String)>,
 }
 
-/// P7 S2: the source location of a recognized Python `@property`/
-/// `@cached_property` LOAD access (mirrors `RegistrationSite`, kept as a
+/// P7 S2: the source location of a recognized Python read of a property (mirrors `RegistrationSite`, kept as a
 /// separate type so the two features' wire shapes can evolve independently).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct PropertyAccessSite {
@@ -442,7 +441,9 @@ pub struct PropertyAccessSite {
     pub end_byte: usize,
 }
 
-/// P7 S2: one recognized Python `@property`/`@cached_property` LOAD access.
+/// P7 S2: one recognized Python read of a property: a LOAD of an `@property`/
+/// `@cached_property`, or the called attribute `x.prop` of `x.prop(..)`, which
+/// runs any getter spelling of `resolution::python::accessors`.
 ///
 /// Deliberately NOT a `CallSite` — mirrors the architecture note on
 /// `CallGraph::go_registrations`: minting a synthetic CallSite here would
@@ -455,9 +456,9 @@ pub struct PropertyAccessSite {
 /// consult path at all, unlike Go func-field snapshots/`FuncValueField`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct PropertyAccessRecord {
-    /// The function whose body contains the access.
+    /// The innermost function that runs the access.
     pub enclosing: FunctionId,
-    /// The `@property`/`@cached_property`-decorated getter.
+    /// The decorated getter.
     pub getter: FunctionId,
     pub site: PropertyAccessSite,
 }

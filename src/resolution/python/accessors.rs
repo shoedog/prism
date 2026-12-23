@@ -4,49 +4,63 @@
 //! getter returned; a setter runs only for `x.prop = v`, a deleter only for `del x.prop`. The
 //! resolver finds these `def`s by class and name like any method, so the last step of every full
 //! resolution takes them out of the candidate pool. Rung, kind and confidence are the unfiltered
-//! pool's: a method left in it is not promoted, and an emptied pool consults no later rung. The
-//! getters taken out are kept as `property_access` records at the called attribute.
+//! pool's: a method left in it is not promoted, and an emptied pool consults no later rung.
+//!
+//! A getter taken out is kept as a `property_access` record at the called attribute when it
+//! provably runs there: the route knew the class of the object (`self`, an annotated formal, a
+//! constructed local). A route that only matched the name records nothing (`logger.exception(..)`
+//! reads no property), and `cls.prop` or `C.prop` is the descriptor itself, so only a
+//! `classproperty` runs there.
 
 use crate::ast::ParsedFile;
 use crate::call_graph::{
     CallGraph, CallSite, FunctionId, PropertyAccessRecord, PropertyAccessSite,
 };
 use crate::languages::Language;
-use crate::resolution::{DropReason, ResolutionOutcome};
+use crate::resolution::{DropReason, ResolutionKind, ResolutionOutcome};
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Accessor {
-    /// Runs when the attribute is read.
+    /// Runs when the attribute of an instance is read.
     Getter,
-    /// A setter or a deleter: no read or call runs it.
+    /// A `classproperty`: runs when the attribute is read through an instance or the class.
+    ClassGetter,
+    /// A setter, a deleter or the SQL side of a hybrid property: no read or call runs it.
     Write,
 }
 
 pub(crate) type Accessors = BTreeMap<FunctionId, Accessor>;
 
-/// The last segment of a decorator that turns the `def` into a property-like descriptor. A
-/// closed list of the spellings that occur in measured code; any other decorator, one defined in
-/// the repository included, leaves an ordinary method. `called` is the configured form
-/// `@cached_property(ttl=60)`; a called `@registry.getter("name")` registers a function.
-fn accessor_of(decorator: &str, called: bool) -> Option<Accessor> {
+/// The last segment of a decorator that turns the `def` of `name` into a property-like
+/// descriptor. A closed list of the spellings that occur in measured code; any other decorator,
+/// one defined in the repository included, leaves an ordinary method. `called` is the configured
+/// form `@cached_property(ttl=60)`. `@x.getter` and its siblings are methods of a property only
+/// when `x` ends in the name they decorate: `@registry.getter def load` registers a function.
+fn accessor_of(decorator: &str, called: bool, name: &str) -> Option<Accessor> {
     let (owner, last) = match decorator.rsplit_once('.') {
-        Some((owner, last)) => (Some(owner), last.trim()),
+        Some((owner, last)) => (Some(owner.trim()), last.trim()),
         None => (None, decorator),
     };
-    let method_of_property = owner.is_some() && !called;
+    let method_of_property =
+        !called && owner.is_some_and(|owner| owner.rsplit('.').next().map(str::trim) == Some(name));
     match last {
-        "property" | "cached_property" | "cache_readonly" | "classproperty"
-        | "abstractproperty" | "hybrid_property" => Some(Accessor::Getter),
+        "classproperty" => Some(Accessor::ClassGetter),
+        "property" | "cached_property" | "cache_readonly" | "abstractproperty"
+        | "hybrid_property" => Some(Accessor::Getter),
         "getter" if method_of_property => Some(Accessor::Getter),
-        "setter" | "deleter" if method_of_property => Some(Accessor::Write),
+        "setter" | "deleter" | "expression" | "comparator" | "update_expression"
+            if method_of_property =>
+        {
+            Some(Accessor::Write)
+        }
         _ => None,
     }
 }
 
 /// The role of a `def` as `all_functions()` returns it: any decorator of the stack decides.
-fn accessor_role(parsed: &ParsedFile, function: &Node<'_>) -> Option<Accessor> {
+fn accessor_role(parsed: &ParsedFile, function: &Node<'_>, name: &str) -> Option<Accessor> {
     if function.kind() != "decorated_definition" {
         return None;
     }
@@ -55,30 +69,43 @@ fn accessor_role(parsed: &ParsedFile, function: &Node<'_>) -> Option<Accessor> {
         .named_children(&mut cursor)
         .filter(|child| child.kind() == "decorator")
         .filter_map(|decorator| decorator.named_child(0))
-        .find_map(|expression| match expression.kind() {
-            "identifier" | "attribute" => accessor_of(parsed.node_text(&expression), false),
-            "call" => expression
-                .child_by_field_name("function")
-                .and_then(|factory| accessor_of(parsed.node_text(&factory), true)),
-            _ => None,
+        .find_map(|mut expression| {
+            while expression.kind() == "parenthesized_expression" {
+                expression = expression.named_child(0)?;
+            }
+            match expression.kind() {
+                "identifier" | "attribute" => {
+                    accessor_of(parsed.node_text(&expression), false, name)
+                }
+                "call" => expression
+                    .child_by_field_name("function")
+                    .and_then(|factory| accessor_of(parsed.node_text(&factory), true, name)),
+                _ => None,
+            }
         });
     role
 }
 
+fn function_id(path: &str, parsed: &ParsedFile, function: &Node<'_>) -> Option<FunctionId> {
+    let name = parsed.language.function_name(function)?;
+    let (start_line, end_line) = parsed.node_line_range(function);
+    Some(FunctionId {
+        file: path.to_string(),
+        name: parsed.node_text(&name).to_string(),
+        start_line,
+        end_line,
+    })
+}
+
 /// The `x.attr` that the call at `site` calls.
-fn called_attribute(parsed: &ParsedFile, site: &CallSite) -> Option<PropertyAccessSite> {
+fn called_attribute<'a>(parsed: &'a ParsedFile, site: &CallSite) -> Option<Node<'a>> {
     let root = parsed.tree.root_node();
     let mut node = root.descendant_for_byte_range(site.start_byte, site.end_byte)?;
     while node.kind() != "call" {
         node = node.parent()?;
     }
     let attribute = node.child_by_field_name("function")?;
-    (attribute.kind() == "attribute").then(|| PropertyAccessSite {
-        file: site.caller.file.clone(),
-        line: attribute.start_position().row + 1,
-        start_byte: attribute.start_byte(),
-        end_byte: attribute.end_byte(),
-    })
+    (attribute.kind() == "attribute").then_some(attribute)
 }
 
 impl CallGraph {
@@ -104,18 +131,11 @@ impl CallGraph {
         let python = files.iter().filter(|(_, p)| p.language == Language::Python);
         for (path, parsed) in python {
             for function in parsed.all_functions() {
-                let Some(role) = accessor_role(parsed, &function) else {
+                let Some(id) = function_id(path, parsed, &function) else {
                     continue;
                 };
-                let Some(name) = parsed.language.function_name(&function) else {
+                let Some(role) = accessor_role(parsed, &function, &id.name) else {
                     continue;
-                };
-                let (start_line, end_line) = parsed.node_line_range(&function);
-                let id = FunctionId {
-                    file: path.clone(),
-                    name: parsed.node_text(&name).to_string(),
-                    start_line,
-                    end_line,
                 };
                 if self.method_owners.contains_key(&id) {
                     self.python_accessors.insert(id, role);
@@ -126,9 +146,9 @@ impl CallGraph {
         self.property_accesses.extend(reads);
     }
 
-    /// The getters that resolution finds at a call `x.attr(..)` and refuses as its target: they
-    /// run there as a read. Taken from the resolver's own candidates, so a call position gets no
-    /// wider name fan-out than a call already had.
+    /// The getters that run as a read at a call `x.attr(..)`, one record set per attribute. A
+    /// call in a nested function is a site of every function around it; its owner is the
+    /// innermost one that runs it, as for a plain read.
     fn python_getter_reads_at_calls(
         &self,
         files: &BTreeMap<String, ParsedFile>,
@@ -138,39 +158,113 @@ impl CallGraph {
             .keys()
             .map(|id| id.name.as_str())
             .collect();
-        let mut reads = Vec::new();
+        let mut called: BTreeMap<(&str, usize, usize), BTreeMap<&FunctionId, &CallSite>> =
+            BTreeMap::new();
         for site in self.calls.values().flatten() {
-            if !names.contains(site.callee_name.as_str()) {
-                continue;
+            if names.contains(site.callee_name.as_str()) {
+                called
+                    .entry((&site.caller.file, site.start_byte, site.end_byte))
+                    .or_default()
+                    .insert(&site.caller, site);
             }
-            let Some(parsed) = files
-                .get(&site.caller.file)
-                .filter(|parsed| parsed.language == Language::Python)
-            else {
+        }
+        let mut reads = Vec::new();
+        for ((path, _, _), sites) in called {
+            let parsed = files
+                .get(path)
+                .filter(|parsed| parsed.language == Language::Python);
+            let (Some(parsed), Some(site)) = (parsed, sites.values().next()) else {
                 continue;
             };
-            let candidates = self
-                .resolve_call_site_candidates(site)
-                .retain_family(&site.caller.file);
-            let mut getters = candidates
-                .resolved
-                .iter()
-                .filter(|callee| {
-                    self.python_accessors.get(callee.target) == Some(&Accessor::Getter)
-                })
-                .peekable();
-            if getters.peek().is_none() {
-                continue;
-            }
             let Some(attribute) = called_attribute(parsed, site) else {
                 continue;
             };
-            reads.extend(getters.map(|callee| PropertyAccessRecord {
-                enclosing: site.caller.clone(),
-                getter: callee.target.clone(),
-                site: attribute.clone(),
+            let Some((enclosing, getters)) = self.python_getters_run_at(parsed, attribute, &sites)
+            else {
+                continue;
+            };
+            reads.extend(getters.into_iter().map(|getter| PropertyAccessRecord {
+                enclosing: enclosing.clone(),
+                getter: getter.clone(),
+                site: PropertyAccessSite {
+                    file: path.to_string(),
+                    line: attribute.start_position().row + 1,
+                    start_byte: attribute.start_byte(),
+                    end_byte: attribute.end_byte(),
+                },
             }));
         }
         reads
+    }
+
+    /// The innermost function that runs `attribute` and the getters its receiver has. An outer
+    /// function lends its evidence as long as no scope in between binds the receiver's name.
+    fn python_getters_run_at<'a>(
+        &'a self,
+        parsed: &ParsedFile,
+        attribute: Node<'_>,
+        sites: &BTreeMap<&FunctionId, &CallSite>,
+    ) -> Option<(FunctionId, Vec<&'a FunctionId>)> {
+        let receiver = attribute
+            .child_by_field_name("object")
+            .filter(|object| object.kind() == "identifier")
+            .map(|object| parsed.node_text(&object));
+        let mut owner = None;
+        for scope in parsed.python_running_scopes(attribute) {
+            if scope.kind() != "lambda" {
+                let id = function_id(&parsed.path, parsed, &scope)?;
+                let instance =
+                    receiver != Some("self") || parsed.python_is_self_instance_method(&scope);
+                let getters = sites
+                    .get(&id)
+                    .filter(|_| instance)
+                    .map(|site| self.python_getters_of_known_receiver(site, receiver));
+                let owner = owner.get_or_insert(id);
+                if let Some(getters) = getters.filter(|getters| !getters.is_empty()) {
+                    return Some((owner.clone(), getters));
+                }
+            }
+            if parsed.python_scope_binds(scope, receiver?, attribute) {
+                return None;
+            }
+        }
+        None
+    }
+
+    fn python_getters_of_known_receiver(
+        &self,
+        site: &CallSite,
+        receiver: Option<&str>,
+    ) -> Vec<&FunctionId> {
+        let candidates = self
+            .resolve_call_site_candidates(site)
+            .retain_family(&site.caller.file);
+        let runs = |kind, accessor| match (kind, accessor) {
+            (_, Accessor::Write) => false,
+            (
+                ResolutionKind::SelfReceiver
+                | ResolutionKind::TypedParam
+                | ResolutionKind::ConstructorLocal,
+                Accessor::Getter,
+            ) => receiver != Some("cls"),
+            (
+                ResolutionKind::SelfReceiver
+                | ResolutionKind::TypedParam
+                | ResolutionKind::ConstructorLocal
+                | ResolutionKind::QualifierOwner,
+                Accessor::ClassGetter,
+            ) => true,
+            _ => false,
+        };
+        candidates
+            .resolved
+            .iter()
+            .filter(|callee| {
+                self.python_accessors
+                    .get(callee.target)
+                    .is_some_and(|accessor| runs(callee.kind, *accessor))
+            })
+            .map(|callee| callee.target)
+            .collect()
     }
 }

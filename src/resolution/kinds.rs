@@ -39,9 +39,11 @@ pub enum ResolutionKind {
     /// gated inside the interface-consult miss path. NameOnly — the target is
     /// one of 1..=3 distinct registration targets recorded for the field.
     FuncValueField,
-    /// P7 S2: a Python `@property`/`@cached_property` LOAD access
-    /// (`self.attr` same-class/single-base narrowed, or an unknown/`cls`
-    /// receiver capped fanout) surfaced as a NameOnly nav edge. Never
+    /// P7 S2: a Python read of a property, surfaced as a NameOnly nav edge: a
+    /// LOAD of an `@property`/`@cached_property` (`self.attr` same-class/
+    /// single-base narrowed, or an unknown/`cls` receiver capped fanout), or
+    /// the called attribute of `x.prop(..)` at a receiver of known class, for
+    /// any getter spelling of `resolution::python::accessors`. Never
     /// produced by `resolve_call_site_full` — mirrors `CallbackRegistration`:
     /// property accesses are not `CallSite`s (a synthetic CallSite here could
     /// mint a wrong-kind/Exact edge through the ordinary call ladder); this
