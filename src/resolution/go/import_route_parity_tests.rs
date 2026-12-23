@@ -166,6 +166,31 @@ fn a_review_is_as_unsure_as_a_full_load_of_every_input_it_did_not_read() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+#[test]
+fn a_review_that_holds_a_file_too_damaged_for_the_full_load_is_as_unsure() {
+    let temp = repo(&[(
+        "lib/bad.go",
+        "package lib\n\n)))) := := (((( func func {{{{ %% %% ]]]]\n",
+    )]);
+    let root = temp.path();
+    assert_eq!(full(root), NAMEONLY, "the full load refuses it");
+    let diff = ["app/app.go", "lib/x.go", "lib/bad.go"];
+    for scoped in [false, true] {
+        assert_eq!(
+            review_with(root, &diff, scoped, None),
+            NAMEONLY,
+            "in the diff"
+        );
+        assert_eq!(
+            review_with(root, &FILES, scoped, None),
+            NAMEONLY,
+            "beside the diff"
+        );
+    }
+    std::fs::remove_file(root.join("lib/bad.go")).unwrap();
+    assert_eq!(review_with(root, &FILES, false, None), EXACT, "control");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_review_doubts_a_qualifier_another_default_import_may_carry() {

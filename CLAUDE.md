@@ -509,11 +509,12 @@ named by the trailing segments of an import and is never Exact. Prism does not r
 `vendor/` or build constraints for this: the in-repository package is the target of its own import path
 whether a given build takes it from the workspace or from a published or vendored copy. A qualifier shadowed
 by a local at the site gets no edge from the ladder's import filter (`unknown_name`); its receiver rungs are
-unchanged. A class whose premises are not all proved (below) makes nothing Exact and removes nothing: its
-edges are the identity targets and the ladder's, all `NameOnly`. A NameOnly call publishes its Call, Return
-and argument edges as `nameonly/call_nameonly`, and the trace stops at it (`BoundaryExited`, `not_exact`): a
-site demoted from `Exact` therefore also loses its return-flow edges and its level-3 callback edges, which
-need an `Exact` call.
+unchanged, and so are those of a qualifier the receiver scan proves a local in a file with a parse error. A
+class whose premises are not all proved (below) makes nothing Exact and removes nothing: its edges are the
+identity targets and the ladder's, all `NameOnly`. A NameOnly call publishes its Call, Return and argument
+edges as `nameonly/call_nameonly`, and the trace stops at it (`BoundaryExited`, `not_exact`): a site demoted
+from `Exact` therefore also loses its return-flow edges and its level-3 callback edges, which need an `Exact`
+call.
 
 A Go bare call `f(..)` binds a function of the caller's own package or nothing (#1088 PR 0x, `src/resolution/go/bare_call.rs`). When the same-file rung (R4) and the same-package rung (R4.5: same directory, then package clause, build constraints and `_test.go` visibility, so a `_test.go` declaration only for a `_test.go` caller) find no function of that name while another package declares one, the site drops `UnknownName` when resolution reaches R5 (an earlier exit stands: a same-directory pool whose every candidate is filtered, such as a `_test.go` declaration seen by a non-test caller, drops `GoSamePkgAllFiltered` and is not counted), counted `go_bare_call_outside_package_drop` in `nav call-stats`, and never reaches the repository-wide rung R5 (`free_single`/`free_multi`). R5 had bound calls of the builtin `new`, of a local function value and of a parameter to a same-named function of another directory (on the six Go corpora 40 Exact edges, every one a call of a function value by the go/types oracle, and 2 NameOnly sites; no correct edge lost). Go never puts another package's declarations in scope under their bare name, except through a dot import: in a file with a dot import (`import . "p"`), an exported name (first letter upper case) may come from the imported package, so such a site keeps the earlier route, R5 included. The drop of an exported name also needs proof that the graph collected the caller file's dot-import facts (`go_dot_import_facts_files`, set by the full and incremental builds); a lightweight graph (`build_skeleton`, `build_direct_subset`, after `remove_files` or `merge`) has none, so an exported name keeps the earlier route there. An unexported name never comes from a dot import, and a dot import is file-scoped (a sibling file's gives nothing). A site whose only same-named functions are in other languages keeps the earlier route, where the family filter drops it (not counted). Other languages keep R5.
 
