@@ -228,7 +228,7 @@ impl CodePropertyGraph {
     /// `files` lets a parameter start at its function's body ([`Self::entry_def_scope`]);
     /// without them a source on a signature line reaches nothing in its own function.
     ///
-    /// `added` takes the paths of a second walk with the steps of a `try` that the graph lacks
+    /// `added` takes the paths of a second walk with the steps that the graph lacks
     /// ([`Self::review_reachable_lines`]): for each source that reaches more with them, the whole
     /// path. The paths that are returned do not depend on it; `evidence` covers both.
     pub(super) fn taint_forward_cfg_labeled_with_ledger(
@@ -261,7 +261,7 @@ impl CodePropertyGraph {
 
         for (file, line) in taint_sources {
             let parsed = files.and_then(|files| files.get(file));
-            let with_steps = parsed.filter(|p| added.is_some() && p.has_try_steps());
+            let with_steps = parsed.filter(|p| added.is_some() && p.has_exit_steps());
             let more_lines = with_steps.map(|p| self.review_reachable_lines(p, *line));
             let source_nodes = self.nodes_at(file, *line);
             let cfg_set = cfg_reachable

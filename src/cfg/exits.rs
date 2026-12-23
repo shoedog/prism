@@ -1,26 +1,32 @@
-//! Where control goes when a statement completes, read from the syntax (#1131).
+//! Where control goes when a statement completes, read from the syntax (#1131, #1137, #1151).
 //!
 //! The shared CFG joins a statement to the next line of the function, so the end of a `try` body
-//! leads into the first handler and never past the statement. This module lists the missing
-//! steps of every `try` for the review-time reach ([`crate::cpg`]'s `review_reach`). The stored
+//! leads into the first handler and never past the statement, and one arm of a `switch` into the
+//! next. This module lists the steps that are missing, those of `try` here, those of `if` in
+//! `branches`, those of `switch`, `match` and jumps in `jumps`, for the review-time reach ([`crate::cpg`]'s `review_reach`). The stored
 //! graph, and every analysis on it, keeps its edges.
 //!
-//! [`Exits::completions`] and [`Exits::after`] know every statement kind, not only `try`, so
-//! another construct with missing exits can use them.
+//! [`Exits::completions`] and [`Exits::after`] know every statement kind.
 
 use crate::ast::ParsedFile;
 use crate::languages::Language;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 use std::sync::{Arc, Mutex};
 use tree_sitter::Node;
 
+mod branches;
+mod jumps;
 mod raises;
 mod rows;
 
+use branches::{arms_of_if, Apart};
+use jumps::Jumps;
+
 /// A place control enters: the first statement, and the rows in front of it that run but hold no
 /// statement of their own (the header of a `with`).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Entry {
     pub(crate) rows: BTreeSet<usize>,
     pub(crate) first: Option<usize>,
@@ -36,7 +42,7 @@ pub(crate) struct Passage {
 
 /// The steps the CFG lacks, by the line of the statement they leave.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct TrySteps {
+pub(crate) struct ExitSteps {
     /// Taken when the statement completes.
     pub(crate) complete: BTreeMap<usize, Vec<Entry>>,
     /// Taken when it raises, so nothing it defines goes along.
@@ -44,6 +50,14 @@ pub(crate) struct TrySteps {
     /// The `finally` blocks passed when it raises or leaves, as indexes into `passages`.
     pub(crate) leave: BTreeMap<usize, Vec<usize>>,
     pub(crate) passages: Vec<Passage>,
+    /// By the first line of a `switch` whose header is no statement of the graph (Java): the steps
+    /// of the header, taken when control comes to that line from outside the rows, its arm.
+    pub(crate) header: BTreeMap<usize, Vec<(RangeInclusive<usize>, Entry)>>,
+    /// By the line of an `elif`: the line of its `if`, whose steps it takes part in, and where the
+    /// arms in front of it start.
+    pub(crate) elif: BTreeMap<usize, (usize, BTreeSet<usize>)>,
+    /// Joins of the graph from one arm to a later one, which no run takes.
+    pub(crate) not_taken: BTreeSet<(usize, usize)>,
     /// By the line of a check and the first line of its rejecting arm: the lines that control
     /// reaches past the check alone. Filled by the review, once for each check it asks about.
     pub(crate) checked: Arc<Mutex<BTreeMap<(usize, usize), CheckedLines>>>,
@@ -51,7 +65,7 @@ pub(crate) struct TrySteps {
 
 type CheckedLines = Arc<BTreeSet<(String, usize)>>;
 
-impl TrySteps {
+impl ExitSteps {
     pub(crate) fn is_empty(&self) -> bool {
         self.complete.is_empty() && self.raise.is_empty() && self.leave.is_empty()
     }
@@ -59,21 +73,23 @@ impl TrySteps {
 
 impl ParsedFile {
     /// Whether a `try` of the file adds a step to the graph.
-    pub fn has_try_steps(&self) -> bool {
-        !self.try_steps().is_empty()
+    pub fn has_exit_steps(&self) -> bool {
+        !self.exit_steps().is_empty()
     }
 
     /// The steps of every `try` of the file, computed once.
-    pub(crate) fn try_steps(&self) -> &TrySteps {
-        self.try_steps.get_or_init(|| {
-            let mut steps = TrySteps::default();
-            let has_try = matches!(self.language, Language::Python | Language::Java)
-                || self.language.is_js_family()
-                || self.language == Language::Cpp;
-            if has_try {
+    pub(crate) fn exit_steps(&self) -> &ExitSteps {
+        self.exit_steps.get_or_init(|| {
+            let mut steps = ExitSteps::default();
+            let read = matches!(
+                self.language,
+                Language::Python | Language::Java | Language::C | Language::Cpp
+            );
+            if read || self.language.is_js_family() {
                 let exits = Exits {
                     parsed: self,
                     left: rows::rows_after_a_leave(self),
+                    graph: OnceCell::new(),
                 };
                 collect(&exits, self.tree.root_node(), &mut steps);
             }
@@ -82,15 +98,49 @@ impl ParsedFile {
     }
 }
 
-fn collect(exits: &Exits<'_>, root: Node<'_>, steps: &mut TrySteps) {
+fn collect<'t>(exits: &Exits<'t>, root: Node<'t>, steps: &mut ExitSteps) {
+    // C and C++ have the steps of `switch`, `break` and `continue` in their graph, all but the one
+    // from the last arm of a `switch` that ends a loop or an arm.
+    let in_graph = matches!(exits.parsed.language, Language::C | Language::Cpp);
+    let mut jumps = Jumps::default();
+    let (mut switches, mut branches, mut tries) = (Vec::new(), Vec::new(), Vec::new());
     let mut open = vec![root];
     while let Some(node) = open.pop() {
-        if is_try(node) {
-            exits.try_statement(node, steps);
+        match node.kind() {
+            _ if is_try(node) => {
+                exits.try_statement(node, steps);
+                tries.push(node);
+            }
+            "if_statement" => branches.push(node),
+            kind if in_graph => branches.extend(is_switch(kind).then_some(node)),
+            kind if is_switch(kind) => {
+                exits.switch_statement(node, steps);
+                switches.push(node);
+            }
+            _ => exits.jump(node, &mut jumps),
         }
         let mut cursor = node.walk();
         open.extend(node.named_children(&mut cursor));
     }
+    exits.jumps(jumps, steps);
+    exits.branches(&branches, steps);
+    if exits.parsed.language == Language::Java {
+        exits.headers(&switches, steps);
+    }
+    if !in_graph && !steps.is_empty() {
+        let ifs = branches.into_iter();
+        let ifs = ifs.flat_map(|node| Apart::all(&arms_of_if(node)));
+        let arms = switches.into_iter().flat_map(|node| exits.apart(node));
+        let tries = tries.into_iter().flat_map(Apart::of_try);
+        steps.not_taken = exits.false_joins(ifs.chain(arms).chain(tries));
+    }
+}
+
+fn is_switch(kind: &str) -> bool {
+    matches!(
+        kind,
+        "switch_statement" | "switch_expression" | "match_statement"
+    )
 }
 
 fn is_try(node: Node<'_>) -> bool {
@@ -189,10 +239,12 @@ pub(crate) struct Exits<'p> {
     parsed: &'p ParsedFile,
     /// Rows whose last statement stands behind a leave: no step starts there.
     left: BTreeSet<usize>,
+    /// The joins of the stored graph.
+    graph: OnceCell<BTreeSet<(usize, usize)>>,
 }
 
 impl<'t> Exits<'t> {
-    fn try_statement(&self, node: Node<'t>, steps: &mut TrySteps) {
+    fn try_statement(&self, node: Node<'t>, steps: &mut ExitSteps) {
         let parts = Try::of(node);
         let Some(body) = parts.body else {
             return;
@@ -204,11 +256,7 @@ impl<'t> Exits<'t> {
             Some(otherwise) => self.entry(otherwise, end),
             None => end.clone(),
         };
-        let mut step = |from: Vec<usize>, to: &Entry| {
-            for from in from.into_iter().filter(|from| !self.left.contains(from)) {
-                steps.complete.entry(from).or_default().push(to.clone());
-            }
-        };
+        let mut step = |from: Vec<usize>, to: &Entry| self.step(steps, from, to);
         let of_body = self.block_completions(body, &[line(node)]);
         step(of_body, &body_end);
         for block in parts.handlers.iter().copied().chain(parts.otherwise) {
@@ -242,6 +290,13 @@ impl<'t> Exits<'t> {
             for from in passing {
                 steps.leave.entry(from).or_default().push(passage);
             }
+        }
+    }
+
+    /// Completing at one of the lines `from` leads to `to`.
+    fn step(&self, steps: &mut ExitSteps, from: Vec<usize>, to: &Entry) {
+        for from in from.into_iter().filter(|from| !self.left.contains(from)) {
+            steps.complete.entry(from).or_default().push(to.clone());
         }
     }
 
@@ -415,9 +470,7 @@ impl<'t> Exits<'t> {
                 }
                 ends
             }
-            "switch_statement" | "switch_expression" | "match_statement" => {
-                self.switch_completions(node)
-            }
+            kind if is_switch(kind) => self.switch_completions(node),
             _ if is_try(node) => {
                 let parts = Try::of(node);
                 let ends = self.ends_before_finally(&parts, &own);
@@ -470,50 +523,6 @@ impl<'t> Exits<'t> {
         }
     }
 
-    fn switch_completions(&self, node: Node<'t>) -> Vec<usize> {
-        let own = [line(node)];
-        let mut ends = Vec::new();
-        self.breaks(node, &mut ends);
-        let mut cursor = node.walk();
-        let body = node
-            .child_by_field_name("body")
-            .or_else(|| node.named_children(&mut cursor).find(|c| is_block(*c)));
-        let Some(body) = body else {
-            return own.to_vec();
-        };
-        let mut cursor = body.walk();
-        let arms: Vec<_> = body
-            .named_children(&mut cursor)
-            .filter(|c| !c.is_extra())
-            .collect();
-        let separate = |arm: &Node<'_>| matches!(arm.kind(), "case_clause" | "switch_rule");
-        for (index, arm) in arms.iter().enumerate() {
-            // Only the last of the arms that run into each other completes the statement.
-            if separate(arm) || index + 1 == arms.len() {
-                ends.extend(self.block_completions(*arm, &own));
-            }
-        }
-        if !arms.iter().any(|arm| self.is_default(*arm)) {
-            ends.extend(own);
-        }
-        ends
-    }
-
-    /// An arm taken whatever the value is.
-    fn is_default(&self, arm: Node<'_>) -> bool {
-        if arm.kind() == "switch_default" {
-            return true;
-        }
-        let text = self.parsed.node_text(&arm);
-        let rest = text.strip_prefix("default").or_else(|| {
-            let pattern = text.strip_prefix("case")?.trim_start();
-            pattern
-                .strip_prefix('_')
-                .filter(|_| arm.kind() == "case_clause")
-        });
-        rest.is_some_and(|rest| rest.trim_start().starts_with([':', '-']))
-    }
-
     fn is_endless(&self, looping: Node<'_>) -> bool {
         let Some(condition) = looping.child_by_field_name("condition") else {
             // `for (;;)`; every other loop without a condition runs over a collection.
@@ -527,40 +536,6 @@ impl<'t> Exits<'t> {
     fn is_assert_false(&self, node: Node<'_>) -> bool {
         self.parsed.language == Language::Python
             && node.named_child(0).is_some_and(|c| c.kind() == "false")
-    }
-
-    /// The lines of the `break` statements that end `target`.
-    fn breaks(&self, target: Node<'t>, out: &mut Vec<usize>) {
-        let jumps = self.nodes_under(target).into_iter();
-        let ending = jumps
-            .filter(|n| n.kind() == "break_statement")
-            .filter(|jump| self.break_target(*jump) == Some(target.id()));
-        out.extend(ending.map(line));
-    }
-
-    fn break_target(&self, jump: Node<'_>) -> Option<usize> {
-        let mut cursor = jump.walk();
-        let label = jump.named_children(&mut cursor).find(|c| !c.is_extra());
-        let mut node = jump;
-        while let Some(parent) = node.parent() {
-            node = parent;
-            let found = match label {
-                Some(label) => {
-                    node.kind() == "labeled_statement"
-                        && node.named_child(0).is_some_and(|own| {
-                            self.parsed.node_text(&own) == self.parsed.node_text(&label)
-                        })
-                }
-                None => {
-                    self.parsed.language.is_loop_node(node.kind())
-                        || matches!(node.kind(), "switch_statement" | "switch_expression")
-                }
-            };
-            if found {
-                return Some(node.id());
-            }
-        }
-        None
     }
 
     /// The lines under `node` of the statements that can raise.

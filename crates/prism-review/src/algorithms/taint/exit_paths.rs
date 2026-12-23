@@ -1,4 +1,4 @@
-//! What only the steps of a `try` bring into reach (#1131).
+//! What only the steps the graph lacks bring into reach (#1131).
 //!
 //! The run walks the stored graph first, and what it says about a sink is final. A second walk
 //! takes the steps too ([`prism::cpg`]'s `review_reach`); its paths judge every line on which the

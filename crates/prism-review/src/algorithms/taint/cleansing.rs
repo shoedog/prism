@@ -40,7 +40,7 @@ pub(super) enum GuardControl {
 #[derive(Clone, Copy)]
 pub(super) struct SinkWalk<'a> {
     pub(super) cpg: &'a CodePropertyGraph,
-    /// It took the steps of a `try` that the graph lacks (#1131).
+    /// It took the steps that the graph lacks (#1131).
     pub(super) steps: bool,
 }
 
@@ -248,12 +248,18 @@ pub(super) fn structured_sink_line_cleansed_for_path(
 }
 
 pub(super) fn collect_if_statements<'a>(node: Node<'a>, out: &mut Vec<Node<'a>>) {
-    if node.kind() == "if_statement" {
+    collect_checks(node, false, out);
+}
+
+/// The `if` statements and, when `elif` says so, the `elif` clauses. The stored graph has no
+/// statement for those, so only the walk with the steps can ask about them (#1151).
+pub(super) fn collect_checks<'a>(node: Node<'a>, elif: bool, out: &mut Vec<Node<'a>>) {
+    if node.kind() == "if_statement" || elif && node.kind() == "elif_clause" {
         out.push(node);
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        collect_if_statements(child, out);
+        collect_checks(child, elif, out);
     }
 }
 
@@ -293,8 +299,8 @@ fn last_statement_node<'a>(parsed: &ParsedFile, node: &Node<'a>) -> Option<Node<
 }
 
 /// Whether the check at `guard`, whose arm starting at `consequence` rejects or allows, decides
-/// if control reaches the sink. The stored graph answers for its own walk, and the steps of
-/// `try` for the walk that takes them.
+/// if control reaches the sink. The stored graph answers for its own walk, and the
+/// steps it lacks for the walk that takes them.
 pub(super) fn guard_controls_sink(
     walk: SinkWalk<'_>,
     parsed: &ParsedFile,

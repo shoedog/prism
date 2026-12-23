@@ -183,7 +183,7 @@ pub(super) fn slice_attributed_impl(
     // Forward propagation from each source (CFG-constrained when available).
     // An optional crossing ceiling applies the context-entry policy (#602 S3b-R).
     let policy = scope.crossing();
-    // Beside it a second walk with the steps of a `try` that the graph lacks (#1131).
+    // Beside it a second walk with the steps that the graph lacks (#1131).
     let mut exits = ExitPaths::default();
     let (mut paths, flow_evidence) = if taint_config.return_flow {
         ctx.taint_forward_cfg_with_return_flow_labeled(&taint_sources, policy)
@@ -611,7 +611,7 @@ pub(super) fn slice_attributed_impl(
     let mut sources_with_emitted_sinks: BTreeSet<(String, usize)> = BTreeSet::new();
     let mut evidence_for_sources: BTreeMap<(String, usize), EvidencePath> = BTreeMap::new();
     let mut evidence_for_added_sources: BTreeMap<(String, usize), EvidencePath> = BTreeMap::new();
-    // Apart from the added ones: a path over the steps of `try` changes no evidence of a source that an earlier stage reports.
+    // Apart from the added ones: a path of the second walk changes no evidence of a source that an earlier stage reports.
     let mut evidence_for_exit_sources: BTreeMap<(String, usize), EvidencePath> = BTreeMap::new();
 
     // Only a run seeded from the diff asks which flows the diff has a part in (#622).

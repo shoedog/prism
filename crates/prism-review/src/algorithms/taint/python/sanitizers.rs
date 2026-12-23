@@ -1,8 +1,8 @@
 //! Python XSS and SSRF sanitizers and guards, and the safe structured-sink call ranges.
 
 use crate::algorithms::taint::cleansing::{
-    collect_if_statements, flow_path_cleansed_for_sink_call, guard_controls_sink,
-    node_contains_line, GuardControl, SinkWalk,
+    collect_checks, flow_path_cleansed_for_sink_call, guard_controls_sink, node_contains_line,
+    GuardControl, SinkWalk,
 };
 use crate::algorithms::taint::python::sink_tables::{
     PY_CWE502_SINKS, PY_CWE79_SINKS, PY_CWE89_SINKS, PY_CWE918_SINKS,
@@ -202,7 +202,7 @@ fn python_url_guard_safely_controls_sink(
     sink_line: usize,
 ) -> bool {
     let mut guards = Vec::new();
-    collect_if_statements(*func_node, &mut guards);
+    collect_checks(*func_node, walk.steps, &mut guards);
 
     for guard in guards {
         let condition = match guard.child_by_field_name("condition") {

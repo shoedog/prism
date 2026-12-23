@@ -54,7 +54,7 @@ pub(super) fn synthesize_target_seed_paths(
     synthesize_with(seeds, ctx, paths, added, scope, false);
 }
 
-/// The paths of the seeds that reach more with the steps of a `try` (#1131).
+/// The paths of the seeds that reach more with the steps the graph lacks (#1131).
 pub(super) fn synthesize_exit_seed_paths(
     seeds: &[TaintSeed],
     ctx: &CpgContext,
@@ -81,7 +81,7 @@ fn synthesize_with(
             Some(p) => p,
             None => continue,
         };
-        if steps && !parsed.has_try_steps() {
+        if steps && !parsed.has_exit_steps() {
             continue;
         }
         let func = match parsed.enclosing_function(seed.line) {
