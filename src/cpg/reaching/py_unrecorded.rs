@@ -13,7 +13,8 @@
 //! Not in it: `del` and an annotated star formal, which have no def either but put no value between a
 //! def and a read; a nested `def` or `class` name, a known limit (on seven corpora it would take
 //! about 50 labels, and of the 39 pairs a bytecode oracle graded, 0 were wrong); and `with .. as x`,
-//! whose def is recorded and placed, yet does not kill.
+//! which has a def but no node of its own (a `with` header is no statement of the CFG): it kills
+//! nothing, or only from the header of an enclosing `if`, loop or `try`.
 use super::DefSite;
 use crate::ast::python::header_defs::python_target_identifiers;
 use crate::ast::ParsedFile;
