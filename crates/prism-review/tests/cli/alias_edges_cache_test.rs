@@ -1,0 +1,166 @@
+//! js-modules slice 1a (#352): the certified alias edges of a warm run are those of a cold one
+//! after a change to each kind of input the certificate reads, a partial hit included.
+use std::path::Path;
+
+/// The Exact callees of `run`, the route counts, and whether the graph was a full cache hit.
+fn run(repo: &Path, cache: Option<&Path>) -> (Vec<String>, serde_json::Value, bool) {
+    let nav = |query: &[&str]| {
+        let mut command = assert_cmd::Command::cargo_bin("prism").unwrap();
+        command.arg("nav");
+        match cache {
+            Some(dir) => command.arg("--cache-dir").arg(dir),
+            None => command.arg("--no-cache"),
+        };
+        let out = command.args(query).arg("--repo").arg(repo).assert();
+        let out = out.success().get_output().clone();
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        (v, String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let (stats, stderr) = nav(&["call-stats"]);
+    let (callees, _) = nav(&["callees", "--symbol", "run", "--format", "json"]);
+    let mut exact: Vec<String> = callees["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["score"] == 1.0)
+        .map(|n| n.to_string())
+        .collect();
+    exact.sort();
+    let hit = cache.is_some() && !stderr.contains("nav cache:");
+    (exact, stats["js_module_routes"].clone(), hit)
+}
+
+fn put(root: &Path, path: &str, text: &str) {
+    let path = root.join(path);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+const BASE: [(&str, &str); 10] = [
+    (
+        "package.json",
+        r#"{"name":"r","private":true,"workspaces":["config","app"]}"#,
+    ),
+    ("package-lock.json", "{}"),
+    ("config/package.json", r#"{"name":"@acme/tsconfig"}"#),
+    ("config/base.json", r#"{"compilerOptions":{"strict":true}}"#),
+    (
+        "app/package.json",
+        r#"{"name":"app","devDependencies":{"@acme/tsconfig":"*"}}"#,
+    ),
+    ("app/base.json", r#"{"extends":"@acme/tsconfig/base.json"}"#),
+    (
+        "app/tsconfig.json",
+        r#"{"extends":"./base.json","compilerOptions":{"moduleResolution":"bundler","module":"esnext","paths":{"@/*":["./src/*"]}}}"#,
+    ),
+    ("app/src/lib/index.ts", "export { f } from './impl';\n"),
+    ("app/src/lib/impl.ts", "export function f() { return 1; }\n"),
+    (
+        "app/src/main.ts",
+        "import { f } from '@/lib';\nexport function run() { f(); }\n",
+    ),
+];
+
+#[test]
+fn certified_alias_edges_are_the_same_warm_and_cold() {
+    // (what changes, path relative to the checkout, text, whether the edge survives)
+    let rows = [
+        (
+            "only a parent config",
+            "app/base.json",
+            r#"{"compilerOptions":{"moduleSuffixes":[".native",""]}}"#,
+            false,
+        ),
+        (
+            "a preset manifest",
+            "config/package.json",
+            r#"{"name":"@acme/tsconfig","exports":{"./base.json":"./base.json"}}"#,
+            false,
+        ),
+        (
+            "a preset file",
+            "config/base.json",
+            r#"{"compilerOptions":{"customConditions":["dev"]}}"#,
+            false,
+        ),
+        (
+            "a bundler config",
+            "app/vite.config.ts",
+            "export default { resolve: { alias: { '@': process.env.SRC } } };\n",
+            false,
+        ),
+        (
+            "a sibling of the target",
+            "app/src/lib.js",
+            "export const f = 1;\n",
+            false,
+        ),
+        (
+            "a sibling of a hop",
+            "app/src/lib/impl.js",
+            "export const f = 1;\n",
+            false,
+        ),
+        (
+            "an extension-less file beside a hop",
+            "app/src/lib/impl",
+            "x\n",
+            false,
+        ),
+        (
+            "an installed package that declares the alias",
+            "node_modules/@types/mock/index.d.ts",
+            "declare module '@/lib' { export function f(): string; }\n",
+            false,
+        ),
+        (
+            "node_modules above the checkout",
+            "../node_modules/x/index.d.ts",
+            "export {};\n",
+            false,
+        ),
+        (
+            "a partial hit: the terminal",
+            "app/src/lib/impl.ts",
+            "export const z = 1;\nexport function f() { return z; }\n",
+            true,
+        ),
+        (
+            "a partial hit: the barrel names another export",
+            "app/src/lib/index.ts",
+            "export { g as f } from './impl';\n",
+            false,
+        ),
+        ("an unrelated file", "docs/readme.md", "x\n", true),
+    ];
+    let mut wrong = Vec::new();
+    for (what, path, text, survives) in rows {
+        let d = tempfile::TempDir::new().unwrap();
+        let root = d.path().join("w/r");
+        for (path, text) in BASE {
+            put(&root, path, text);
+        }
+        let cache = tempfile::TempDir::new().unwrap();
+        let first = run(&root, Some(cache.path()));
+        if first.0.len() != 1 {
+            wrong.push(format!("{what}: no edge before the change: {:?}", first.0));
+        }
+        let again = run(&root, Some(cache.path()));
+        assert!(again.2, "{what}: control, a second run hits");
+        assert_eq!((&again.0, &again.1), (&first.0, &first.1), "{what}");
+        put(&root, path, text);
+        let warm = run(&root, Some(cache.path()));
+        let cold = run(&root, None);
+        if (&warm.0, &warm.1) != (&cold.0, &cold.1) {
+            wrong.push(format!("{what}: warm {warm:?}\ncold {cold:?}"));
+        }
+        if cold.0.len() != usize::from(survives) {
+            wrong.push(format!("{what}: cold {:?}", cold.0));
+        }
+        let hit = run(&root, Some(cache.path()));
+        if !hit.2 || hit.0 != cold.0 {
+            wrong.push(format!("{what}: the run after it is no full hit"));
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}

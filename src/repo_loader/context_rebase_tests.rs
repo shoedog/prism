@@ -328,3 +328,53 @@ fn rebase_is_deterministic_and_repeatable() {
     );
     assert!(!f.captured.js_paths_snapshot.was_probed("lib/first-only.ts"));
 }
+
+/// Slice 1a: a context round certifies an alias edge only over the round's own union: the
+/// target and every hop must be in it, and a file outside it still blocks.
+#[test]
+fn a_context_round_certifies_an_alias_over_its_union() {
+    let config = r#"{"compilerOptions":{"moduleResolution":"bundler","paths":{"@lib":["./lib/barrel.ts"]}}}"#;
+    let files = |extra: Option<(&'static str, &'static str)>| {
+        let mut files = vec![
+            ("tsconfig.json", config),
+            ("app.ts", "export function run(){return 1;}"),
+            (
+                "ctx.ts",
+                "import {real} from '@lib'; export function caller(){real();}",
+            ),
+            ("lib/barrel.ts", "export {real} from './leaf';"),
+            ("lib/leaf.ts", "export function real(){return 1;}"),
+        ];
+        files.extend(extra);
+        files
+    };
+    let exact = |extra, missing: &[&str]| {
+        let dir = write_repo(&files(extra));
+        let all = load_repo(dir.path()).unwrap().files;
+        let captured = scope_graph_build_inputs(dir.path(), &without(&all, &CONTEXT));
+        let union = without(&all, missing);
+        let rebased = rebase_scope_inputs(&captured, &union);
+        let graph =
+            crate::call_graph::CallGraph::build_with_scope_graph_inputs(&union, Some(&rebased));
+        let sites = graph.calls.values().flatten();
+        let mut targets: Vec<String> = sites
+            .filter(|s| s.caller.file == "ctx.ts" && s.callee_name == "real")
+            .flat_map(|s| graph.resolve_call_site_full(s).resolved)
+            .filter(|r| r.confidence == crate::resolution::ResolutionConfidence::Exact)
+            .map(|r| r.target.file.clone())
+            .collect();
+        targets.dedup();
+        targets
+    };
+    assert_eq!(exact(None, &[]), ["lib/leaf.ts"]);
+    assert!(exact(None, &["lib/leaf.ts"]).is_empty(), "a hop outside");
+    assert!(
+        exact(None, &["lib/barrel.ts"]).is_empty(),
+        "the target outside"
+    );
+    let twin = Some(("lib/leaf.js", "export const real = 1;"));
+    assert!(
+        exact(twin, &["lib/leaf.js"]).is_empty(),
+        "a competitor outside"
+    );
+}

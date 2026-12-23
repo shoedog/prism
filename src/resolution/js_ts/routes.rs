@@ -54,6 +54,8 @@
 //! [`CallGraph::js_module_route`](crate::call_graph::CallGraph::js_module_route)); `nav
 //! call-stats` counts it per import binding (`js_module_routes`). Consumers: track js-calls
 //! (non-relative module step, `iq_external_specifier`), lane 9 argument following.
+#[cfg(test)]
+mod alias_tests;
 mod bundler;
 mod configs;
 #[cfg(test)]
