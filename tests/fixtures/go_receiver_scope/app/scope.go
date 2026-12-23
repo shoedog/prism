@@ -330,3 +330,47 @@ func bareLocalConstructor() {
 	x := Newown()
 	x.M() // go B
 }
+
+func switchSameName(x kit.J) {
+	switch x := x.(type) {
+	case kit.I:
+		_ = x
+	default:
+		x.M() // want B
+	}
+}
+
+func switchOtherOperand(v kit.J) {
+	x := kit.GetA()
+	switch x := v.(type) {
+	case nil:
+		x.M() // want B
+	case *kit.B, interface{ Third() }:
+		x.M() // want B
+	case kit.I:
+		x.M() // go I
+	default:
+		x.M() // want B
+	}
+	x.M() // want A
+}
+
+func switchOfSwitch(v kit.J) {
+	switch y := v.(type) {
+	case nil:
+	default:
+		switch x := y.(type) {
+		default:
+			x.M() // want B
+		}
+	}
+}
+
+func switchOfCall() {
+	x := kit.GetA()
+	switch x := kit.GetJ().(type) {
+	default:
+		x.M() // go B
+	}
+	x.M() // want A
+}

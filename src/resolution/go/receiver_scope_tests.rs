@@ -12,7 +12,7 @@ fn target(name: &str) -> &'static str {
         "A" => "kit.go:7 exact",
         "B" => "kit.go:11 exact",
         "K" => "kit.go:15 exact",
-        "own" => "app/scope.go:12 exact",
+        "own" => "app/scope.go:11 exact",
         "I" => "an implementer",
         _ => panic!("unknown marker {name}"),
     }
@@ -58,7 +58,7 @@ fn misses(root: &Path) -> (usize, Vec<String>) {
 fn a_receiver_has_the_type_of_the_declaration_its_name_denotes_at_the_call() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/go_receiver_scope");
     let (marked, misses) = misses(&root);
-    assert_eq!(marked, 76);
+    assert_eq!(marked, 85);
     assert!(misses.is_empty(), "{}", misses.join("\n"));
 }
 

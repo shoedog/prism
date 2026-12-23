@@ -30,3 +30,13 @@ var Factory = func() *B { return &B{} }
 type Host struct{}
 
 func (h Host) Factory() *A { return &A{} }
+
+// J has one implementer, B: a call through J has the one edge to B.
+type J interface {
+	M() int
+	Only()
+}
+
+func (b *B) Only() {}
+
+func GetJ() J { return &B{} }
