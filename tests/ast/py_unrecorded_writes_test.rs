@@ -88,6 +88,7 @@ fn u01_a_binding_construct_without_a_def_withholds_exact() {
         "class x:\n        pass",
         "@q\n    class x:\n        pass",
         "type x = int",
+        "type x[T] = list[T]",
     ] {
         assert_eq!(over(statement), "incomplete", "{statement}");
     }
@@ -193,6 +194,22 @@ fn control_u07_del_and_star_formals_are_not_in_the_list() {
     assert_eq!(over("del x"), "exact");
     let def = "def f(*x: int):\n    if q():\n        x = 1\n        k = 2\n    return x\n";
     assert_eq!(label(def, "x", 3, 5), "exact");
+}
+
+/// `type` is a soft keyword: a store through `type(x)` or into a list named `type` parses as a `type`
+/// alias, and binds nothing.
+#[test]
+fn control_u09_a_store_through_type_is_no_alias() {
+    for store in [
+        "type(x).a = z",
+        "type(x)[0] = z",
+        "type(x.b).a.c = z",
+        "type (x) . a = z",
+        "type[x] = z",
+        "type[x].a = z",
+    ] {
+        assert_eq!(over(store), "exact", "{store}");
+    }
 }
 
 /// Constructs whose def the producer records and places keep the plain kill.

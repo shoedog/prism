@@ -104,14 +104,16 @@ impl<'p> Scope<'p> {
             "decorator" => return self.header(parsed, node),
             "with_clause" => self.with_targets(parsed, node),
             "case_pattern" => return self.captures(parsed, node),
+            // `type(x).a = v` and `type[x] = v` parse as this statement too, and bind no name.
             "type_alias_statement" => {
                 let mut name = node.child_by_field_name("left");
-                while let Some(inner) = name.filter(|n| n.kind() != "identifier") {
-                    name = inner.named_child(0);
+                while let Some(outer) = name.filter(|n| n.kind() != "identifier") {
+                    name = matches!(outer.kind(), "type" | "generic_type" | "subscript")
+                        .then(|| outer.named_child(0))
+                        .flatten();
                 }
                 self.unrecorded
                     .extend(name.map(|name| parsed.node_text(&name)));
-                return;
             }
             "nonlocal_statement" => {
                 self.nonlocal
