@@ -1,4 +1,10 @@
 //! C6 of the alias certificate: the routes a package name opens beside the alias.
+//!
+//! When a repository package has the name, certificate P (`identity.rs`) says whether an install
+//! links to it. A manifest above the importer that declares the name without that proof, an
+//! unknown package manager included, may install a registry copy: the alias refuses. A name no
+//! manifest declares keeps the edge unless a copy stands in a `node_modules` in reach: nothing
+//! names another file.
 use super::super::super::paths_syntax::{dir, norm};
 use super::super::configs::Effective;
 use super::super::external::{installed, package_name};
@@ -70,9 +76,10 @@ fn exports_leaves(exports: &Value, sub: &str) -> Vec<String> {
     out
 }
 
-/// Every manifest leaf for `sub`: `exports`, the entry fields, the plain subpath, `index`
-/// without a `main`, and what each `typesVersions` range redirects them to.
-fn leaves(pkg: &Value, sub: &str) -> Vec<String> {
+/// Every manifest leaf for `sub`: `exports`, the entry fields, the plain subpath, `index` when
+/// `main` is missing or names nothing (`absent`), and what each `typesVersions` range redirects
+/// them to.
+fn leaves(pkg: &Value, sub: &str, absent: impl Fn(&str) -> bool) -> Vec<String> {
     let mut out = pkg
         .get("exports")
         .map(|e| exports_leaves(e, sub))
@@ -84,7 +91,7 @@ fn leaves(pkg: &Value, sub: &str) -> Vec<String> {
                 .iter()
                 .filter_map(|k| field(k)),
         );
-        if field("main").is_none() {
+        if field("main").is_none_or(|m| absent(&m)) {
             out.push("index".to_owned());
         }
     } else {
@@ -144,14 +151,11 @@ pub(super) fn conflict(
         Some(scoped) => format!("@types/{}", scoped.replacen('/', "__", 1)),
         None => format!("@types/{name}"),
     };
-    // The declaration of an in-repo package is npm's when it installs something else.
-    let elsewhere = |d: &String| {
-        identity::certificate_p(inv, q.importer, name, d).err()
-            == Some(UnknownReason::PkgDeclaredElsewhere)
-    };
+    // A declared range that is not proved to install the in-repo package may install another.
+    let unproved = |d: &String| identity::certificate_p(inv, q.importer, name, d).is_err();
     if declares(&types)
         || (in_repo.is_empty() && declares(name))
-        || (declares(name) && in_repo.iter().any(elsewhere))
+        || (declares(name) && in_repo.iter().any(unproved))
     {
         return Some(UnknownReason::AliasDeclaredDependency);
     }
@@ -167,7 +171,11 @@ pub(super) fn conflict(
         }
     }
     for d in in_repo {
-        let leaves = inv.pkg(d).map(|p| leaves(p, sub)).unwrap_or_default();
+        let absent = |leaf: &str| {
+            norm(d, leaf).is_none_or(|p| meets(&p, q.answer, occupancy) == Meets::Nothing)
+        };
+        let leaves = inv.pkg(d).map(|p| leaves(p, sub, absent));
+        let leaves = leaves.unwrap_or_default();
         let other = |leaf: &String| {
             norm(d, leaf).is_none_or(|p| meets(&p, q.answer, occupancy) == Meets::Other)
         };

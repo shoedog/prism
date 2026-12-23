@@ -1,36 +1,79 @@
-//! The literal alias tables of a bundler or test-runner configuration, with the path each entry
-//! names. A value is read by the closed list of [`Reader::value`]; nothing is executed.
+//! The alias tables of a bundler or test-runner configuration, with the path each entry names.
+//! A table is an object or array literal, `const` names of one and conditionals of these; a value
+//! is read by the closed list of [`Reader::value`]. Nothing is executed. Whatever else a file
+//! does with a table leaves its tables open.
 use super::super::super::paths_syntax::{dir, norm};
 use super::ALIAS_KEYS;
 use tree_sitter::Node;
 
 #[derive(Debug)]
 pub(super) enum Key {
-    /// A name with webpack's `$` and one-star forms.
+    /// A string, which tools match by different rules (`bundler/alias.rs`).
     Name(String),
-    Pattern(regex::Regex),
+    /// A regular expression; `None` for one this crate cannot read, which may match.
+    Pattern(Option<regex::Regex>),
 }
 
 #[derive(Debug)]
-pub(super) enum Item {
-    /// A spread, a computed key, or an entry whose key was not read.
-    Open,
-    /// The value is a repository-relative path, `$1` and `*` unexpanded.
-    Entry(Key, Option<String>),
-}
-
-/// One literal alias table, in source order.
-#[derive(Debug)]
-pub(super) struct Literal {
-    /// jest's `moduleNameMapper`: the value replaces the whole specifier.
+pub(super) struct Entry {
+    /// Of jest's `moduleNameMapper`: the value replaces the whole specifier.
     pub(super) mapper: bool,
-    /// A later item can replace an earlier one (an object, not an array).
-    pub(super) object: bool,
-    /// The order of the entries was read (not in JSON, whose maps are kept sorted).
-    pub(super) ordered: bool,
-    /// The assignment that made the table, which is no change of it.
-    pub(super) own: usize,
-    pub(super) items: Vec<Item>,
+    pub(super) key: Key,
+    /// A repository-relative path, `$1` and `*` unexpanded.
+    pub(super) value: Option<String>,
+}
+
+/// Every entry of the tables one configuration spells.
+#[derive(Debug, Default)]
+pub(super) struct Tables {
+    pub(super) entries: Vec<Entry>,
+    /// A table was not read completely, or the file may change one.
+    pub(super) open: bool,
+}
+
+/// How the text holds a table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Held {
+    Value,
+    /// The right side of an assignment.
+    Assigned,
+    /// The argument of a call of `alias` (`@rollup/plugin-alias`).
+    Called,
+}
+
+/// Whether every engine gives the regular expression `source` one meaning: `^`, plain text and
+/// the four usual captures, and an optional `$`. jest's value replaces the whole specifier
+/// wherever the expression matches, so there the `^` may be missing.
+fn plain_shape(mapper: bool, source: &str) -> bool {
+    const GROUPS: [&str; 4] = ["(.*)", "(.*?)", "(.+)", "([^/]+)"];
+    const TEXT: [&str; 3] = ["\\/", "\\.", "\\-"];
+    let mut rest = match source.strip_prefix('^') {
+        Some(rest) => rest,
+        None if mapper => source,
+        None => return false,
+    };
+    while !matches!(rest, "" | "$") {
+        let known = GROUPS.iter().chain(&TEXT);
+        let plain = |c: char| c.is_ascii_alphanumeric() || "@~_-/".contains(c);
+        let Some(next) = known
+            .into_iter()
+            .find_map(|k| rest.strip_prefix(k))
+            .or_else(|| rest.strip_prefix(plain))
+        else {
+            return false;
+        };
+        rest = next;
+    }
+    true
+}
+
+/// An entry of a regular expression; outside the plain shapes its value counts as unread.
+fn pattern(mapper: bool, source: &str, prefix: &str, value: Option<String>) -> Entry {
+    Entry {
+        mapper,
+        key: Key::Pattern(regex::Regex::new(&format!("{prefix}{source}")).ok()),
+        value: value.filter(|_| plain_shape(mapper, source)),
+    }
 }
 
 struct Reader<'s> {
@@ -72,11 +115,8 @@ fn children(n: Node<'_>) -> Vec<Node<'_>> {
         .collect()
 }
 
-/// Whether the identifier `n` declares or writes its name.
-fn binds(n: Node<'_>) -> bool {
-    let Some(parent) = n.parent() else {
-        return false;
-    };
+/// Whether the identifier `n` below `parent` declares or writes its name.
+fn binds(n: Node<'_>, parent: Node<'_>) -> bool {
     let field = |f: &str| parent.child_by_field_name(f) == Some(n);
     match parent.kind() {
         "variable_declarator"
@@ -147,7 +187,7 @@ impl<'s> Reader<'s> {
                 n.kind(),
                 "identifier" | "shorthand_property_identifier_pattern" | "type_identifier"
             );
-            if identifier && self.text(n) == name && binds(n) {
+            if identifier && self.text(n) == name && n.parent().is_some_and(|p| binds(n, p)) {
                 out.push(n);
             }
         });
@@ -184,17 +224,11 @@ impl<'s> Reader<'s> {
     /// its default or namespace import, or the same through `require`; the local bound once.
     fn library(&self, callee: Node<'_>, modules: &[&str], name: &str) -> bool {
         let from = |n: Node<'_>| {
-            let mut up = n.parent();
-            while let Some(p) = up {
-                if p.kind() == "import_statement" {
-                    return p
-                        .child_by_field_name("source")
-                        .and_then(|s| self.string(s))
-                        .is_some_and(|m| modules.contains(&m));
-                }
-                up = p.parent();
-            }
-            false
+            std::iter::successors(n.parent(), |p| p.parent())
+                .find(|p| p.kind() == "import_statement")
+                .and_then(|p| p.child_by_field_name("source"))
+                .and_then(|s| self.string(s))
+                .is_some_and(|m| modules.contains(&m))
         };
         let required = |n: Node<'_>| {
             let declarator = n
@@ -206,12 +240,12 @@ impl<'s> Reader<'s> {
         };
         match callee.kind() {
             "identifier" => {
-                let [one] = self.bindings(self.text(callee))[..] else {
+                let bound = self.bindings(self.text(callee));
+                let ([one], Some(parent)) = (&bound[..], bound.first().and_then(|b| b.parent()))
+                else {
                     return false;
                 };
-                let Some(parent) = one.parent() else {
-                    return false;
-                };
+                let one = *one;
                 let named = |field: &str| {
                     parent
                         .child_by_field_name(field)
@@ -225,24 +259,22 @@ impl<'s> Reader<'s> {
                 }
             }
             "member_expression" => {
+                let module = |object: Node<'_>| {
+                    if object.kind() != "identifier" {
+                        return self.requires(object, modules);
+                    }
+                    let [one] = self.bindings(self.text(object))[..] else {
+                        return false;
+                    };
+                    match one.parent().map(|p| p.kind()) {
+                        Some("import_clause" | "namespace_import") => from(one),
+                        Some("variable_declarator") => required(one),
+                        _ => false,
+                    }
+                };
                 let field = |f| callee.child_by_field_name(f);
-                let (Some(object), Some(property)) = (field("object"), field("property")) else {
-                    return false;
-                };
-                if self.text(property) != name {
-                    return false;
-                }
-                if object.kind() != "identifier" {
-                    return self.requires(object, modules);
-                }
-                let [one] = self.bindings(self.text(object))[..] else {
-                    return false;
-                };
-                match one.parent().map(|p| p.kind()) {
-                    Some("import_clause" | "namespace_import") => from(one),
-                    Some("variable_declarator") => required(one),
-                    _ => false,
-                }
+                field("property").is_some_and(|p| self.text(p) == name)
+                    && field("object").is_some_and(module)
             }
             _ => false,
         }
@@ -256,7 +288,12 @@ impl<'s> Reader<'s> {
     fn url(&self, n: Node<'_>) -> Option<String> {
         let global = n.kind() == "new_expression"
             && self.is(n.child_by_field_name("constructor")?, "URL")
-            && self.bindings("URL").is_empty();
+            && (self.bindings("URL").is_empty()
+                || self.library(
+                    n.child_by_field_name("constructor")?,
+                    &["url", "node:url"],
+                    "URL",
+                ));
         let args = children(n.child_by_field_name("arguments")?);
         let [relative, base] = args[..] else {
             return None;
@@ -329,128 +366,142 @@ impl<'s> Reader<'s> {
         }
     }
 
-    fn entry_key(&self, mapper: bool, key: String) -> Option<Key> {
+    fn entry(&self, mapper: bool, key: String, value: Option<String>) -> Entry {
         if mapper {
-            regex::Regex::new(&key).ok().map(Key::Pattern)
-        } else {
-            Some(Key::Name(key))
+            return pattern(true, &key, "", value);
+        }
+        Entry {
+            mapper,
+            key: Key::Name(key),
+            value,
         }
     }
 
-    fn object_item(&self, mapper: bool, entry: Node<'_>) -> Item {
-        let (key, value) = match entry.kind() {
+    /// An entry of an object table; `None` for a spread or a computed key.
+    fn object_item(&self, mapper: bool, item: Node<'_>) -> Option<Entry> {
+        let (key, value) = match item.kind() {
             "pair" => (
-                entry.child_by_field_name("key"),
-                entry.child_by_field_name("value"),
+                item.child_by_field_name("key")?,
+                item.child_by_field_name("value")
+                    .and_then(|v| self.value(v, mapper, 0)),
             ),
-            "method_definition" => (entry.child_by_field_name("name"), None),
+            "method_definition" => (item.child_by_field_name("name")?, None),
             "shorthand_property_identifier" => {
-                let name = self.text(entry);
-                let value = self.constant(name);
-                let value = value.and_then(|v| self.value(v, mapper, 1));
-                return self
-                    .key(entry)
-                    .and_then(|k| self.entry_key(mapper, k))
-                    .map_or(Item::Open, |k| Item::Entry(k, value));
+                let value = self.constant(self.text(item));
+                (item, value.and_then(|v| self.value(v, mapper, 1)))
             }
-            _ => return Item::Open,
+            _ => return None,
         };
-        key.and_then(|k| self.key(k))
-            .and_then(|k| self.entry_key(mapper, k))
-            .map_or(Item::Open, |k| {
-                Item::Entry(k, value.and_then(|v| self.value(v, mapper, 0)))
-            })
+        Some(self.entry(mapper, self.key(key)?, value))
     }
 
-    /// `{ find, replacement }` (vite, rollup) or `{ name, alias, onlyModule }` (webpack).
-    fn array_item(&self, entry: Node<'_>) -> Item {
-        let entry = peel(entry);
-        if entry.kind() != "object" {
-            return Item::Open;
-        }
+    /// `{ find, replacement }` (Vite, Rollup) or `{ name, alias }` (webpack); `None` without a
+    /// readable key. A member of another name (`customResolver`, `onlyModule`) or a repeated
+    /// one leaves the value unread.
+    fn array_item(&self, item: Node<'_>) -> Option<Entry> {
         let (mut key, mut value, mut known) = (None, None, true);
-        for pair in children(entry) {
+        for pair in children(peel(item)) {
             let name = pair.child_by_field_name("key").and_then(|k| self.key(k));
             let v = pair.child_by_field_name("value");
             match (name.as_deref(), v) {
                 (Some("find" | "name"), Some(v)) if key.is_none() => key = Some(peel(v)),
                 (Some("replacement" | "alias"), Some(v)) if value.is_none() => value = Some(v),
-                _ => known = false, // a custom resolver, `onlyModule`, a spread
+                _ => known = false,
             }
         }
-        let Some(key) = key else {
-            return Item::Open;
-        };
-        let read = if key.kind() == "regex" {
-            self.regex(key).map(Key::Pattern)
-        } else {
-            self.string(key).map(|k| Key::Name(k.to_owned()))
-        };
         let value = value
             .filter(|_| known)
             .and_then(|v| self.value(v, false, 0));
-        read.map_or(Item::Open, |k| Item::Entry(k, value))
-    }
-
-    fn regex(&self, n: Node<'_>) -> Option<regex::Regex> {
-        let source = self
-            .text(n.child_by_field_name("pattern")?)
-            .replace("\\/", "/");
-        let flags = n.child_by_field_name("flags").map_or("", |f| self.text(f));
+        let key = key?;
+        if key.kind() != "regex" {
+            return Some(self.entry(false, self.string(key)?.to_owned(), value));
+        }
+        let source = self.text(key.child_by_field_name("pattern")?);
+        let flags = key.child_by_field_name("flags").map(|f| self.text(f));
         let prefix = match flags {
-            "" => "",
-            "i" => "(?i)",
-            _ => return None,
+            None => "",
+            Some("i") => "(?i)",
+            Some(_) => return None,
         };
-        regex::Regex::new(&format!("{prefix}{source}")).ok()
+        Some(pattern(false, &source.replace("\\/", "/"), prefix, value))
     }
 
-    fn tables(&self, kind: &str, value: Node<'_>, own: usize, out: &mut Vec<Literal>) {
-        let value = peel(value);
-        let mapper = kind == "moduleNameMapper";
-        let object = value.kind() == "object";
-        let items = match value.kind() {
-            "object" => {
-                let entries = children(value).into_iter().find(|p| {
-                    p.kind() == "pair"
-                        && p.child_by_field_name("key").and_then(|k| self.key(k))
-                            == Some("entries".to_owned())
+    /// The literal a `const` of one binding holds, when every other use of the name is as an
+    /// alias table: nothing else in the file can change it.
+    fn shared(&self, name: &str) -> Option<Node<'s>> {
+        let literal = self.constant(name)?;
+        let mut other = false;
+        walk(self.root, &mut |n| {
+            if n.kind() != "identifier" || self.text(n) != name {
+                return;
+            }
+            let table = |n: Node<'_>| {
+                let up = std::iter::successors(n.parent(), |p| p.parent());
+                let holder = up.into_iter().find(|p| {
+                    !matches!(
+                        p.kind(),
+                        "ternary_expression"
+                            | "parenthesized_expression"
+                            | "as_expression"
+                            | "satisfies_expression"
+                    )
                 });
-                if let Some(v) = entries.and_then(|p| p.child_by_field_name("value")) {
-                    return self.tables(kind, v, own, out);
+                holder.is_some_and(|p| match p.kind() {
+                    "variable_declarator" => p.child_by_field_name("name") == Some(n),
+                    "pair" => p
+                        .child_by_field_name("key")
+                        .and_then(|k| self.key(k))
+                        .is_some_and(|k| ALIAS_KEYS.contains(&k.as_str())),
+                    _ => false,
+                })
+            };
+            other |= !table(n);
+        });
+        (!other).then_some(literal)
+    }
+
+    fn table(&self, mapper: bool, value: Node<'_>, depth: usize, out: &mut Tables) {
+        let value = peel(value);
+        let mut add = |entry: Option<Entry>| match entry {
+            Some(e) => out.entries.push(e),
+            None => out.open = true,
+        };
+        match value.kind() {
+            "object" => {
+                for item in children(value) {
+                    // These names belong to other forms of a table.
+                    let key = item.child_by_field_name("key").and_then(|k| self.key(k));
+                    if matches!(key.as_deref(), Some("entries" | "find" | "replacement")) {
+                        add(None);
+                    }
+                    add(self.object_item(mapper, item));
                 }
-                children(value)
-                    .into_iter()
-                    .map(|e| self.object_item(mapper, e))
-                    .collect()
             }
             "array" => children(value)
                 .into_iter()
-                .map(|e| self.array_item(e))
-                .collect(),
+                .for_each(|item| add(self.array_item(item))),
             "ternary_expression" => {
                 for arm in ["consequence", "alternative"] {
                     if let Some(v) = value.child_by_field_name(arm) {
-                        self.tables(kind, v, own, out);
+                        self.table(mapper, v, depth, out);
                     }
                 }
-                return;
             }
-            _ => return,
-        };
-        out.push(Literal {
-            mapper,
-            object,
-            ordered: true,
-            own,
-            items,
-        });
+            "identifier" | "shorthand_property_identifier" => {
+                match self.shared(self.text(value)).filter(|_| depth < 3) {
+                    Some(v) => self.table(mapper, v, depth + 1, out),
+                    None => out.open = true,
+                }
+            }
+            "undefined" | "null" | "true" | "false" | "string" | "number" => {}
+            _ => out.open = true,
+        }
     }
 
     /// Places outside a table's own definition that hold it: `x.alias`, `x['alias']`, or a
     /// variable of that name. Each may change it (`x.alias.y = ..`, `Object.assign(x.alias)`).
-    fn mentions(&self) -> usize {
-        let mut count = 0;
+    fn mentioned(&self) -> bool {
+        let mut any = false;
         walk(self.root, &mut |n| {
             let named = |f: &str| {
                 n.child_by_field_name(f).is_some_and(|k| {
@@ -475,20 +526,19 @@ impl<'s> Reader<'s> {
                 }
                 _ => false,
             };
-            count += usize::from(hit);
+            any |= hit;
         });
-        count
+        any
     }
 }
 
-/// The literal tables of a script, given every `(table key, value, made by an assignment)`,
-/// and how often the file holds a table elsewhere.
+/// The tables of a script, given each place that holds one and its key.
 pub(super) fn script<'s>(
     path: &'s str,
     source: &'s str,
     root: Node<'s>,
-    found: &[(String, Node<'s>, bool)],
-) -> (Vec<Literal>, usize) {
+    found: &[(String, Node<'s>, Held)],
+) -> Tables {
     let config_dir = dir(path);
     let mut reader = Reader {
         source,
@@ -496,77 +546,100 @@ pub(super) fn script<'s>(
         dir: config_dir,
         root_dir: Some(config_dir.to_owned()),
     };
-    let mut roots = Vec::new();
+    let (mut roots, mut projects) = (Vec::new(), false);
     walk(root, &mut |n| {
-        let key = |f: &str| {
+        let key = |f: &str, name: &str| {
             n.child_by_field_name(f)
-                .is_some_and(|k| reader.text(k).trim_matches(['\'', '"']) == "rootDir")
+                .is_some_and(|k| reader.text(k).trim_matches(['\'', '"']) == name)
         };
         match n.kind() {
-            "pair" if key("key") => roots.push(n.child_by_field_name("value")),
-            "member_expression" if key("property") => roots.push(None),
+            "pair" if key("key", "rootDir") => roots.push(n.child_by_field_name("value")),
+            "pair" => projects |= key("key", "projects"),
+            "member_expression" if key("property", "rootDir") => roots.push(None),
             "shorthand_property_identifier" if reader.text(n) == "rootDir" => roots.push(None),
             _ => {}
         }
     });
     reader.root_dir = match roots[..] {
         [] => reader.root_dir,
-        [Some(v)] => reader
+        [Some(v)] if !projects => reader
             .string(v)
             .and_then(|s| norm(config_dir, s))
             .or_else(|| reader.value(v, false, 0)),
         _ => None,
     };
-    let mut out = Vec::new();
-    for (kind, value, assigned) in found {
-        reader.tables(kind, *value, usize::from(*assigned), &mut out);
+    let mut out = Tables {
+        open: reader.mentioned(),
+        ..Tables::default()
+    };
+    for (kind, value, held) in found {
+        let mut value = *value;
+        out.open |= *held == Held::Assigned;
+        if *held == Held::Called && value.kind() == "object" {
+            // `alias({ entries })`: any other option may change what an entry names.
+            let entries = match children(value)[..] {
+                [one] => one
+                    .child_by_field_name("key")
+                    .filter(|k| reader.text(*k) == "entries")
+                    .and_then(|_| one.child_by_field_name("value")),
+                _ => None,
+            };
+            let Some(entries) = entries else {
+                out.open = true;
+                continue;
+            };
+            value = entries;
+        }
+        reader.table(kind == "moduleNameMapper", value, 0, &mut out);
     }
-    (out, reader.mentions())
+    out
 }
 
 /// The tables of a JSON configuration: only `<rootDir>` values are read.
-pub(super) fn json(config_dir: &str, value: &serde_json::Value, out: &mut Vec<Literal>) {
-    fn visit(root: Option<&str>, value: &serde_json::Value, out: &mut Vec<Literal>) {
-        use serde_json::Value;
+pub(super) fn json(config_dir: &str, value: &serde_json::Value) -> Tables {
+    use serde_json::Value;
+    fn walk<'v>(value: &'v Value, visit: &mut dyn FnMut(&'v str, &'v Value)) {
         match value {
-            Value::Object(map) => {
-                for (k, v) in map {
-                    let Value::Object(table) = v else {
-                        visit(root, v, out);
-                        continue;
-                    };
-                    if !ALIAS_KEYS.contains(&k.as_str()) {
-                        visit(root, v, out);
-                        continue;
-                    }
-                    let mapper = k == "moduleNameMapper";
-                    let items = table.iter().map(|(key, v)| {
-                        let rest = v.as_str().and_then(|v| v.strip_prefix("<rootDir>/"));
-                        let value = rest.filter(|_| mapper).and_then(|r| norm(root?, r));
-                        let key = if mapper {
-                            regex::Regex::new(key).ok().map(Key::Pattern)
-                        } else {
-                            Some(Key::Name(key.clone()))
-                        };
-                        key.map_or(Item::Open, |k| Item::Entry(k, value))
-                    });
-                    out.push(Literal {
-                        mapper,
-                        object: true,
-                        ordered: false,
-                        own: 0,
-                        items: items.collect(),
-                    });
-                }
-            }
-            Value::Array(a) => a.iter().for_each(|v| visit(root, v, out)),
+            Value::Object(map) => map.iter().for_each(|(k, v)| {
+                visit(k, v);
+                walk(v, visit);
+            }),
+            Value::Array(a) => a.iter().for_each(|v| walk(v, visit)),
             _ => {}
         }
     }
-    let set = |v: &serde_json::Value| v.get("rootDir").cloned();
-    let root = match set(value).or_else(|| set(value.get("jest")?)) {
-        None => Some(config_dir.to_owned()),
-        Some(v) => v.as_str().and_then(|v| norm(config_dir, v)),
+    let (mut roots, mut projects, mut tables) = (Vec::new(), false, Vec::new());
+    walk(value, &mut |k, v| match k {
+        "rootDir" => roots.push(v),
+        "projects" => projects = true,
+        k if ALIAS_KEYS.contains(&k) => tables.push((k == "moduleNameMapper", v)),
+        _ => {}
+    });
+    let root = match roots[..] {
+        [] => Some(config_dir.to_owned()),
+        [Value::String(v)] if !projects => norm(config_dir, v),
+        _ => None,
     };
-    visit(root.as_deref(), value, out);
+    let mut out = Tables::default();
+    for (mapper, table) in tables {
+        let Value::Object(table) = table else {
+            out.open |= table.is_array();
+            continue;
+        };
+        for (key, v) in table {
+            let rest = v.as_str().and_then(|v| v.strip_prefix("<rootDir>/"));
+            let value = rest.filter(|_| mapper);
+            let value = value.and_then(|r| norm(root.as_deref()?, r));
+            out.entries.push(if mapper {
+                pattern(true, key, "", value)
+            } else {
+                Entry {
+                    mapper,
+                    key: Key::Name(key.clone()),
+                    value,
+                }
+            });
+        }
+    }
+    out
 }

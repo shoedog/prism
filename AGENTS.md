@@ -74,12 +74,20 @@ indexed `.ts`/`.tsx` file a tsconfig `paths` key maps a specifier to, for every 
 `alias_configs_disagree`, `alias_candidate_uncertifiable`, `alias_candidate_ambiguous`,
 `alias_target_dir_manifest`, `alias_declared_dependency`, `alias_classic_candidate`,
 `alias_package_conflict`, `ambient_claim`, `ambient_unread`, `alias_bundler_conflict`,
-`alias_bundler_unread`. Bundler tables are read as text (`routes/bundler/values.rs`), first literal match wins,
-never executed. An ESM named or default import without a merged `Project` row then binds through the row
+`alias_bundler_unread`. A repository package that a manifest above the importer declares counts only when
+certificate P proves the link (else `alias_declared_dependency`); an undeclared one keeps the edge unless a copy
+is installed. Bundler tables are read as text (`routes/bundler/values.rs`), never executed: a configuration
+agrees only when every alias table of the file is read completely (literals, a `const` used for nothing else,
+conditionals of these) and EVERY entry some tool matches answers with the certified file; another file is
+`alias_bundler_conflict`, and a spread, a call, an assignment to a table, a value or regular expression outside
+the closed lists `alias_bundler_unread`. The table of the tools' rules is in `routes/bundler/alias.rs`. An ESM named or default import without a merged `Project` row then binds through the row
 (`PathVia::Certified`, `resolution/js_ts/path_modules.rs`; kind `import_member`, Exact), with an export table
-that follows only relative hops whose target has one occupant, a `.ts` or `.tsx`; namespace imports, `require`,
-imported props and argument following still refuse a certified alias. Loading primes every path the certificate
-asks for, so the snapshot topology covers it. Counted in `js_module_routes`, admitted although a program may
+that follows only relative hops whose target, a `.ts` or `.tsx`, is the one occupant of every form of the path
+(other source extensions, the directory `index`, a `.json` a resolver reads before that directory, and
+`.web`/`.native`/`.ios`/`.android` variants compete; a `browser` map refuses); namespace imports, `require`,
+imported props and argument following still refuse a certified alias. Relative imports through the older lane do
+not have these checks (known limit). Loading asks the table for every import it answers, namespace and type-only
+ones included, and follows those hops, so the snapshot topology covers each path an answer depends on. Counted in `js_module_routes`, admitted although a program may
 name something else: `alias_reference_output` (the file or its terminal lies in a referenced project),
 `alias_bundler_elsewhere`, `alias_types_uninstalled`, `bundler_computed_alias`; `alias_merged_refused` counts
 merged rows the certificate refuses. A checkout with built packages, or one below a directory that has a

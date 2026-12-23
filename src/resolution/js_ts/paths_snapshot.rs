@@ -1025,6 +1025,19 @@ mod tests {
             }
         }
     }
+    /// What the walk did not finish proves no absence: every name may be occupied.
+    #[test]
+    fn an_incomplete_snapshot_proves_no_path_absent() {
+        let d = tempfile::TempDir::new().unwrap();
+        std::fs::write(d.path().join("a.ts"), "").unwrap();
+        let mut s = JsPathsSnapshot::capture(d.path());
+        assert_eq!((s.occupancy("a.ts"), s.occupancy("b.ts")), (Some(0), None));
+        s.complete = false;
+        assert_eq!(
+            (s.occupancy("a.ts"), s.occupancy("b.ts")),
+            (Some(2), Some(2))
+        );
+    }
     #[test]
     fn ambient_literals_and_tolerant_candidates() {
         for (source, expected) in [

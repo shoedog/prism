@@ -11,6 +11,7 @@ use super::routes::{is_relative, JsModuleRoute, RouteProof};
 use crate::ast::js_ts::exports::{resolve_js_exports_for, JsExportTarget, ResolvedJsExport};
 use crate::call_graph::{CallGraph, ImportBinding, ImportBindingKind, ScopeGraphBuildInputs};
 use crate::languages::Language;
+use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The proof behind a path module, which also selects its export table.
@@ -30,8 +31,8 @@ pub struct PathModule {
 /// Exports by file and name, re-exports followed.
 pub type ExportTable = BTreeMap<String, BTreeMap<String, ResolvedJsExport>>;
 
-/// The strict relative step of C8: the merged lane's, and nothing unread at any form of the
-/// target.
+/// The strict relative step of C8: the merged lane's, and its answer is the only occupant of
+/// every form of the target, platform variants included.
 pub(crate) fn strict_step(
     resolver: &Resolver<'_>,
     snapshot: &JsPathsSnapshot,
@@ -41,7 +42,7 @@ pub(crate) fn strict_step(
 ) -> Option<String> {
     let to = resolver.relative(from, spec, indexed, false)?;
     let p = super::paths_syntax::norm(super::paths_syntax::dir(from), spec)?;
-    (!super::routes::opaque_near(snapshot, &p)).then_some(to)
+    super::routes::sole_occupant(snapshot, &p, &to).then_some(to)
 }
 
 /// The module specifiers the exports of a file go on through.
@@ -80,10 +81,11 @@ impl CallGraph {
             return;
         };
         let mut resolver = Resolver::new(&inputs.js_paths_snapshot);
-        let mut modules = BTreeMap::new();
+        let (mut modules, mut projects) = (BTreeMap::new(), BTreeSet::new());
         for (file, b) in self.esm_member_imports() {
             if let Some(target) = resolver.resolve(file, &b.module_path, &self.indexed_files) {
                 let project = resolver.project(file).expect("resolved caller project");
+                projects.insert(project.clone());
                 modules.insert(
                     (file.clone(), b.module_path.clone()),
                     PathModule {
@@ -94,14 +96,6 @@ impl CallGraph {
             }
         }
         self.js_ts_path_modules = modules;
-        let projects: BTreeSet<String> = self
-            .js_ts_path_modules
-            .values()
-            .filter_map(|m| match &m.via {
-                PathVia::Project(p) => Some(p.clone()),
-                PathVia::Certified => None,
-            })
-            .collect();
         let indexed = self.indexed_files.clone();
         for project in projects {
             let step = |from: &str, spec: &str| resolver.hop(&project, from, spec, &indexed);
@@ -207,8 +201,9 @@ impl CallGraph {
     }
 }
 
-/// Runs certificate A for every import of `files`, and the strict hops behind each certified
-/// file, so that the snapshot records each path the edges depend on before it is hashed.
+/// Runs certificate A for every import the route table answers (`js_module_route_keys`: value
+/// and type-only bindings of every kind), and the strict hops behind each certified file an
+/// edge may use, so that the snapshot records each path they depend on before it is hashed.
 pub(crate) fn prime_certified(
     files: &BTreeMap<String, crate::ast::ParsedFile>,
     snapshot: &JsPathsSnapshot,
@@ -216,27 +211,44 @@ pub(crate) fn prime_certified(
 ) {
     let router = super::routes::JsModuleRouter::new(snapshot, indexed)
         .with_ambient(super::routes::ambient_names(files));
-    let mut pending = BTreeSet::new();
+    let mut frontier = BTreeSet::new();
     for (file, parsed) in files.iter().filter(|(_, p)| p.language.is_js_family()) {
+        let types = parsed.js_ts_type_only_imports().into_values().flatten();
+        for spec in types.map(|(module, _)| module) {
+            if !is_relative(&spec) {
+                router.js_module_route(file, &spec);
+            }
+        }
         for b in parsed.extract_import_bindings() {
-            if is_relative(&b.module_path) || b.kind != ImportBindingKind::MemberImport {
+            if is_relative(&b.module_path) {
                 continue;
             }
-            if let JsModuleRoute::File { file, .. } = router.js_module_route(file, &b.module_path) {
-                pending.insert(file);
+            let route = router.js_module_route(file, &b.module_path);
+            if let (JsModuleRoute::File { file, .. }, ImportBindingKind::MemberImport) =
+                (route, &b.kind)
+            {
+                frontier.insert(file);
             }
         }
     }
     let resolver = Resolver::new(snapshot);
     let mut seen = BTreeSet::new();
-    while let Some(file) = pending.pop_first() {
-        let Some(parsed) = files.get(&file).filter(|_| seen.insert(file.clone())) else {
-            continue;
-        };
-        let facts = parsed.extract_js_ts_export_facts();
-        for module in hops(&facts) {
-            let to = strict_step(&resolver, snapshot, indexed, &file, module);
-            pending.extend(to.filter(|t| !seen.contains(t)));
+    while !frontier.is_empty() {
+        // Extraction is memoized on the parsed file: each frontier runs in parallel, then the
+        // hops are followed in order.
+        let now: Vec<String> = std::mem::take(&mut frontier).into_iter().collect();
+        crate::build_pool::per_item(&now)
+            .filter_map(|file| files.get(file))
+            .for_each(|parsed| {
+                parsed.extract_js_ts_export_facts();
+            });
+        seen.extend(now.iter().cloned());
+        for file in &now {
+            let facts = files.get(file).map(|p| p.extract_js_ts_export_facts());
+            for module in facts.iter().flat_map(hops) {
+                let to = strict_step(&resolver, snapshot, indexed, file, module);
+                frontier.extend(to.filter(|t| !seen.contains(t)));
+            }
         }
     }
 }

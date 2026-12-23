@@ -90,7 +90,7 @@ pub(super) fn exact(cg: &CallGraph, file: &str, name: &str) -> Vec<(String, Vec<
 }
 
 /// The route as the row spells it: the file of an alias proof, else the reason.
-fn answer(cg: &CallGraph, importer: &str, spec: &str) -> String {
+pub(super) fn answer(cg: &CallGraph, importer: &str, spec: &str) -> String {
     let route = serde_json::to_value(cg.js_module_route(importer, spec).expect("a row")).unwrap();
     let text = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_owned();
     if route["file"]["proof"] == "alias" {
@@ -144,12 +144,12 @@ fn check(prefixes: &[char], count: usize) {
 
 #[test]
 fn admitted_rows_name_one_file_and_get_the_edge() {
-    check(&['A'], 26);
+    check(&['A'], 25);
 }
 
 #[test]
 fn refused_rows_carry_their_reason_and_no_edge() {
-    check(&['R'], 54);
+    check(&['R'], 55);
 }
 
 #[test]
@@ -179,6 +179,10 @@ fn require_namespace_and_type_imports_keep_refusing_an_alias() {
             "const { f } = require('@/x');\nconst m = require('@/x');\nfunction run() { f(); m.f(); }\n",
         ),
         (
+            "src/types.ts",
+            "import type { f } from '@/x';\nimport { type f as g } from '@/x';\nexport function run() { f(); g(); }\n",
+        ),
+        (
             "src/both.ts",
             "import * as ns from '@/x';\nimport { f as g } from '@/x';\nexport function run() { ns.f(); g(); }\nexport const h = () => ns.f();\n",
         ),
@@ -197,6 +201,8 @@ fn require_namespace_and_type_imports_keep_refusing_an_alias() {
     for (file, name) in [
         ("src/ns.ts", "ns.f"),
         ("src/ns.ts", "f"),
+        ("src/types.ts", "f"),
+        ("src/types.ts", "g"),
         ("src/req.js", "f"),
         ("src/req.js", "m.f"),
         ("src/both.ts", "ns.f"),
@@ -447,14 +453,14 @@ fn bundler_values_are_read_from_a_closed_list() {
             ),
             unread,
         ),
-        // A later assignment to the table, and a table that is no literal.
+        // A later assignment to the table, and a table behind its one name.
         (
             "import path from 'path';\nconst c = { resolve: { alias: { '@': path.resolve(__dirname, 'src') } } };\nc.resolve.alias['@'] = '/alt';\nexport default c;\n".to_owned(),
             unread,
         ),
         (
             "import path from 'path';\nconst shared = { '@': path.resolve(__dirname, 'alt') };\nexport default { resolve: { alias: shared } };\n".to_owned(),
-            unread,
+            "alias_bundler_conflict",
         ),
         // A regular expression replaces what it matches.
         (

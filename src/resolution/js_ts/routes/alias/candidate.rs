@@ -1,5 +1,5 @@
 //! C4 of the alias certificate: everything a resolver could take for the target path `p`.
-use super::super::UnknownReason;
+use super::super::{rule_f::PLATFORM_SUFFIXES, UnknownReason};
 use std::collections::BTreeSet;
 
 const SOURCES: [&str; 8] = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"];
@@ -70,12 +70,39 @@ fn occupants(p: &str, occupancy: Occupancy<'_>) -> BTreeSet<(String, u8)> {
 }
 
 /// The two neighbours that change nothing beside the answer: its own `.d.ts`, and a `.json`
-/// that is not the path as spelled.
+/// that is not the path as spelled and that no resolver tries before the answer (Node and
+/// webpack read `p.json` before the directory `p`).
 fn harmless(p: &str, name: &str, answer: &str) -> bool {
     let twin = name.strip_suffix(".d.ts").is_some_and(|s| {
         (answer.ends_with(".ts") || answer.ends_with(".tsx")) && stem(answer) == Some(s)
     });
-    twin || (name != p && name.ends_with(".json") && !name.ends_with("/package.json"))
+    let index = answer.strip_prefix(p).is_some_and(|r| r.starts_with('/'));
+    let data = name.ends_with(".json") && !name.ends_with("/package.json");
+    twin || (name != p && data && !(index && name.strip_suffix(".json") == Some(p)))
+}
+
+/// Whether `answer` is a form TypeScript gives the path `p` as spelled: the file itself, an
+/// added extension, the directory index, or the source a `.js`/`.jsx` name is emitted from.
+fn legal(p: &str, answer: &str) -> bool {
+    let rest = answer.strip_prefix(p);
+    rest.is_some_and(|r| matches!(r, "" | ".ts" | ".tsx" | "/index.ts" | "/index.tsx"))
+        || p.strip_suffix(".js")
+            .is_some_and(|s| matches!(answer.strip_prefix(s), Some(".ts" | ".tsx")))
+        || p.strip_suffix(".jsx")
+            .is_some_and(|s| answer.strip_prefix(s) == Some(".tsx"))
+}
+
+/// Whether a platform bundler may load a variant (`p.native.ts`, `p/index.web.tsx`) for `p`
+/// where the others load `answer`.
+fn platform(p: &str, answer: &str, occupancy: Occupancy<'_>) -> bool {
+    let variant = |stem: &str| {
+        PLATFORM_SUFFIXES
+            .iter()
+            .flat_map(|s| SOURCES.iter().map(move |e| format!("{stem}{s}{e}")))
+            .any(|n| occupancy(&n).is_some())
+    };
+    let index = answer.strip_prefix(p).is_some_and(|r| r.starts_with('/'));
+    answer != p && (variant(p) || (index && variant(&format!("{p}/index"))))
 }
 
 /// The one certified source at `target`; `Ok(None)` when every form is proved absent.
@@ -113,11 +140,12 @@ pub(super) fn certify(
     if !(answer.ends_with(".ts") || answer.ends_with(".tsx"))
         || !indexed.contains(answer)
         || (target.directory && !index)
+        || !legal(p, answer)
     {
         return Err(UnknownReason::AliasCandidateUncertifiable);
     }
     let other = |n: &String| n != answer && !harmless(p, n, answer);
-    if found.iter().any(|(n, _)| other(n)) {
+    if found.iter().any(|(n, _)| other(n)) || platform(p, answer, occupancy) {
         return Err(UnknownReason::AliasCandidateAmbiguous);
     }
     Ok(Some(answer.clone()))
@@ -153,7 +181,10 @@ pub(in super::super) fn meets(p: &str, answer: &str, occupancy: Occupancy<'_>) -
     }
 }
 
-/// Whether something unread stands at a form of `p` (C8: a hop below an opaque entry).
-pub(in super::super) fn opaque(p: &str, occupancy: Occupancy<'_>) -> bool {
-    names(p).iter().any(|n| occupancy(n) == Some(2))
+/// Whether `file` is all that stands at the forms of `p`, and nothing there was not read (C8:
+/// the hop of a re-export).
+pub(in super::super) fn sole(p: &str, file: &str, occupancy: Occupancy<'_>) -> bool {
+    !names(p).iter().any(|n| occupancy(n) == Some(2))
+        && meets(p, file, occupancy) == Meets::Answer
+        && !platform(p, file, occupancy)
 }

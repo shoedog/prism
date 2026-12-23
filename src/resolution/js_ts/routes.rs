@@ -62,6 +62,10 @@
 //! (non-relative module step, `iq_external_specifier`), lane 9 argument following.
 mod alias;
 #[cfg(test)]
+mod alias_reader_tests;
+#[cfg(test)]
+mod alias_review_tests;
+#[cfg(test)]
 mod alias_tests;
 mod bundler;
 mod configs;
@@ -296,9 +300,9 @@ pub fn ambient_names<'f>(
     out
 }
 
-/// Whether something unread stands at a form of `p`, so that a hop there proves nothing.
-pub(crate) fn opaque_near(snapshot: &JsPathsSnapshot, p: &str) -> bool {
-    alias::candidate::opaque(p, &|n| snapshot.occupancy(n))
+/// Whether `file` is all that a resolver could take for the path `p`.
+pub(crate) fn sole_occupant(snapshot: &JsPathsSnapshot, p: &str, file: &str) -> bool {
+    alias::candidate::sole(p, file, &|n| snapshot.occupancy(n)) && !browser_swaps(snapshot, file)
 }
 
 pub(crate) fn is_relative(spec: &str) -> bool {
@@ -352,32 +356,12 @@ impl<'a> JsModuleRouter<'a> {
         if let Some(reason) = self.configs.other_file(importer) {
             return JsModuleRoute::Unknown { reason };
         }
-        if self.browser_map(file, |dir, key| {
-            let stem = |p: &str| p.rsplit_once('.').map_or(p, |(s, _)| s).to_owned();
-            let key = super::paths_syntax::norm(dir, key);
-            key.is_some_and(|k| k == *file || k == stem(file) || stem(&k) == stem(file))
-        }) {
+        if browser_swaps(self.snapshot, file) {
             return JsModuleRoute::Unknown {
                 reason: UnknownReason::BrowserMap,
             };
         }
         route
-    }
-
-    /// Whether a `browser` map in a `package.json` above `file` has a key `hit` accepts.
-    fn browser_map(&self, file: &str, hit: impl Fn(&str, &str) -> bool) -> bool {
-        let mut d = super::paths_syntax::dir(file);
-        loop {
-            let map = self.snapshot.module_inventory.pkg(d);
-            let map = map.and_then(|p| p.get("browser")?.as_object());
-            if map.is_some_and(|m| m.keys().any(|k| hit(d, k))) {
-                return true;
-            }
-            if d.is_empty() {
-                return false;
-            }
-            d = super::paths_syntax::dir(d);
-        }
     }
 
     fn rows(&self, keys: BTreeSet<(String, String)>) -> BTreeMap<(String, String), RouteRecord> {
@@ -494,7 +478,7 @@ impl<'a> JsModuleRouter<'a> {
             bundler::Verdict::Unread => return unknown(UnknownReason::BundlerConfigUnread),
             bundler::Verdict::Silent { .. } => {}
         }
-        if self.browser_map(importer, |_, key| key == name || key == spec) {
+        if browser_map(self.snapshot, importer, |_, key| key == name || key == spec) {
             return unknown(UnknownReason::BrowserMap);
         }
         if external::classic_candidate(importer, spec, &|p| f.present(p)) {
@@ -522,6 +506,25 @@ impl<'a> JsModuleRouter<'a> {
             },
         }
     }
+}
+
+/// Whether a `browser` map in a `package.json` above `file` has a key `hit` accepts.
+fn browser_map(snapshot: &JsPathsSnapshot, file: &str, hit: impl Fn(&str, &str) -> bool) -> bool {
+    let dir = super::paths_syntax::dir;
+    std::iter::successors(Some(dir(file)), |d| (!d.is_empty()).then(|| dir(d))).any(|d| {
+        let map = snapshot.module_inventory.pkg(d);
+        let map = map.and_then(|p| p.get("browser")?.as_object());
+        map.is_some_and(|m| m.keys().any(|k| hit(d, k)))
+    })
+}
+
+/// Whether a `browser` map replaces the repository file `file`.
+fn browser_swaps(snapshot: &JsPathsSnapshot, file: &str) -> bool {
+    let stem = |p: &str| p.rsplit_once('.').map_or(p, |(s, _)| s).to_owned();
+    browser_map(snapshot, file, |dir, key| {
+        let key = super::paths_syntax::norm(dir, key);
+        key.is_some_and(|k| k == *file || k == stem(file) || stem(&k) == stem(file))
+    })
 }
 
 impl crate::call_graph::CallGraph {

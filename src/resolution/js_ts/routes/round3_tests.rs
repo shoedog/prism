@@ -87,6 +87,34 @@ fn an_overrides_key_outside_the_checked_subset_refuses() {
             format!("{PACKAGES}catalogMode: strict\roverrides:\r  {entry}\r"),
         ),
         (
+            "a flow key without a value",
+            format!("{PACKAGES}overrides: {{ other, {entry} }}\n"),
+        ),
+        (
+            "a list in a flow map",
+            format!("{PACKAGES}overrides: {{ other: ['a'], {entry} }}\n"),
+        ),
+        (
+            "a flow map without a comma",
+            format!("{PACKAGES}overrides: {{ other: 'a' {entry} }}\n"),
+        ),
+        (
+            "a deeper entry",
+            format!("{PACKAGES}overrides:\n  other: 'a'\n    {entry}\n"),
+        ),
+        (
+            "a list below the key",
+            format!("{PACKAGES}overrides:\n- {entry}\n"),
+        ),
+        (
+            "another key with a blank",
+            format!("{PACKAGES}some key: 1\noverrides:\n  {entry}\n"),
+        ),
+        (
+            "the key twice",
+            format!("{PACKAGES}overrides:\n  other: 'a'\noverrides:\n  {entry}\n"),
+        ),
+        (
             "an entry over two lines",
             format!("{PACKAGES}overrides:\n  other:\n    a\n  {entry}\n"),
         ),

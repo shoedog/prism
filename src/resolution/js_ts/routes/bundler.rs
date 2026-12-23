@@ -78,6 +78,13 @@ pub(super) fn config_name(name: &str) -> bool {
         })
 }
 
+/// Whether the string key `name` is a regular expression for babel's module-resolver (it
+/// starts with `^` or ends in `$`) and matches `spec`, or cannot be read.
+fn regex_name(name: &str, spec: &str) -> bool {
+    (name.starts_with('^') || name.ends_with('$'))
+        && regex::Regex::new(name).map_or(true, |p| p.is_match(spec))
+}
+
 /// The alias entries one configuration spells.
 #[derive(Debug, Default)]
 pub(super) struct Table {
@@ -88,10 +95,8 @@ pub(super) struct Table {
     /// Some entry's name is not spelled in the text.
     computed: bool,
     unread: bool,
-    /// The literal tables with their values, for certificate A (`bundler/values.rs`).
-    literal: Vec<values::Literal>,
-    /// How often the text holds a table outside its definition.
-    mentions: usize,
+    /// The tables as certificate A reads them (`bundler/values.rs`).
+    tables: values::Tables,
 }
 
 impl Table {
@@ -117,6 +122,9 @@ impl Table {
 
     fn claims(&self, spec: &str) -> bool {
         self.names.iter().any(|n| {
+            if n.starts_with('^') && regex_name(n, spec) {
+                return true;
+            }
             if let Some(exact) = n.strip_suffix('$') {
                 return spec == exact;
             }
@@ -131,7 +139,7 @@ impl Table {
                     !n.is_empty()
                         && spec
                             .strip_prefix(n.as_str())
-                            .is_some_and(|r| r.is_empty() || r.starts_with('/'))
+                            .is_some_and(|r| r.is_empty() || r.starts_with('/') || n.ends_with('/'))
                 }
             }
         }) || self
@@ -150,6 +158,13 @@ impl Table {
                                 self.key(k, key);
                             }
                         }
+                        // babel's list of tables.
+                        serde_json::Value::Array(tables) if ALIAS_KEYS.contains(&k.as_str()) => {
+                            let tables = tables.iter().filter_map(|t| t.as_object());
+                            tables
+                                .flat_map(|t| t.keys())
+                                .for_each(|key| self.key(k, key));
+                        }
                         _ => self.json(v),
                     }
                 }
@@ -166,8 +181,8 @@ struct Script<'s> {
     root: Node<'s>,
     /// Variables and functions already read for a table that is not a literal.
     followed: BTreeSet<&'s str>,
-    /// Every table as `(key, value, made by an assignment)`.
-    found: Vec<(String, Node<'s>, bool)>,
+    /// Every table as `(key, value, how the text holds it)`.
+    found: Vec<(String, Node<'s>, values::Held)>,
 }
 
 impl<'s> Script<'s> {
@@ -237,6 +252,7 @@ impl<'s> Script<'s> {
                 }
             }
             "undefined" | "null" | "true" | "false" | "string" | "number" => {}
+            "shorthand_property_identifier" => self.loose_name(value),
             "object" => {
                 for entry in value.named_children(&mut cursor) {
                     match entry.kind() {
@@ -245,8 +261,9 @@ impl<'s> Script<'s> {
                             let entries = key.and_then(|k| self.name(k)) == Some("entries");
                             match entry.child_by_field_name("value") {
                                 Some(v) if entries => self.region(kind, v),
-                                _ => self.add_key(kind, key),
+                                _ => {}
                             }
+                            self.add_key(kind, key);
                         }
                         "method_definition" => {
                             self.add_key(kind, entry.child_by_field_name("name"))
@@ -310,6 +327,10 @@ impl<'s> Script<'s> {
     /// The alias table an assignment target goes through: `(table key, entry key)`.
     fn target<'t>(&self, left: Node<'t>) -> Option<(&'s str, Option<Node<'t>>)> {
         let key = match left.kind() {
+            "identifier" => {
+                let name = self.text(left);
+                return ALIAS_KEYS.contains(&name).then_some((name, None));
+            }
             "member_expression" => left.child_by_field_name("property")?,
             "subscript_expression" => left.child_by_field_name("index")?,
             _ => return None,
@@ -338,16 +359,23 @@ impl<'s> Script<'s> {
                     let key = n.child_by_field_name("key").and_then(|k| self.name(k));
                     if let (Some(k), Some(v)) = (key, n.child_by_field_name("value")) {
                         if ALIAS_KEYS.contains(&k) {
-                            self.found.push((k.to_owned(), v, false));
+                            self.found.push((k.to_owned(), v, values::Held::Value));
                             self.region(k, v);
                         }
+                    }
+                }
+                "shorthand_property_identifier" => {
+                    let k = self.text(n);
+                    if ALIAS_KEYS.contains(&k) {
+                        self.found.push((k.to_owned(), n, values::Held::Value));
+                        self.region(k, n);
                     }
                 }
                 "variable_declarator" => {
                     let name = n.child_by_field_name("name").and_then(|k| self.name(k));
                     if let (Some(k), Some(v)) = (name, n.child_by_field_name("value")) {
                         if ALIAS_KEYS.contains(&k) {
-                            self.found.push((k.to_owned(), v, false));
+                            self.found.push((k.to_owned(), v, values::Held::Value));
                             self.region(k, v);
                         }
                     }
@@ -358,7 +386,8 @@ impl<'s> Script<'s> {
                     if let (Some("alias"), Some(first)) =
                         (callee, args.and_then(|a| a.named_child(0)))
                     {
-                        self.found.push(("alias".to_owned(), first, false));
+                        self.found
+                            .push(("alias".to_owned(), first, values::Held::Called));
                         self.region("alias", first);
                     }
                 }
@@ -368,7 +397,8 @@ impl<'s> Script<'s> {
                     if let (Some(left), Some(right)) = (left, right) {
                         match self.target(left) {
                             Some((kind, None)) => {
-                                self.found.push((kind.to_owned(), right, true));
+                                self.found
+                                    .push((kind.to_owned(), right, values::Held::Assigned));
                                 self.region(kind, right);
                             }
                             // `alias[name] = ..`: a variable index spells no name.
@@ -385,6 +415,12 @@ impl<'s> Script<'s> {
             let mut cursor = n.walk();
             pending.extend(n.named_children(&mut cursor));
         }
+    }
+
+    /// `{ alias }`: the variable's own declaration is read where it stands; without one (an
+    /// import, a parameter) the table is not in the text.
+    fn loose_name(&mut self, name: Node<'_>) {
+        self.table.computed |= self.declared(self.text(name)).is_empty();
     }
 
     /// A table, or an entry of one, that is not a literal: every string, key and regular
@@ -469,11 +505,7 @@ fn read(path: &str, bytes: Option<&[u8]>) -> Table {
             };
             let mut table = Table::default();
             table.json(&v);
-            values::json(
-                super::super::paths_syntax::dir(path),
-                &v,
-                &mut table.literal,
-            );
+            table.tables = values::json(super::super::paths_syntax::dir(path), &v);
             return table;
         }
     };
@@ -490,8 +522,8 @@ fn read(path: &str, bytes: Option<&[u8]>) -> Table {
                 found: Vec::new(),
             };
             script.visit(file.tree.root_node());
-            let read = values::script(path, source, file.tree.root_node(), &script.found);
-            (script.table.literal, script.table.mentions) = read;
+            let root = file.tree.root_node();
+            script.table.tables = values::script(path, source, root, &script.found);
             script.table
         }
         _ => Table::unread(),
@@ -561,7 +593,7 @@ impl<'a> Bundlers<'a> {
                     .collect();
                 let map = serde_json::Value::Object(map);
                 t.json(&map);
-                values::json(d, &map, &mut t.literal);
+                t.tables = values::json(d, &map);
                 t
             }));
         }

@@ -59,7 +59,7 @@ pub(super) struct RuleF<'a> {
 }
 
 /// Suffixes React Native's and other platform bundlers put before the extension.
-const PLATFORM_SUFFIXES: [&str; 4] = [".ios", ".android", ".native", ".web"];
+pub(super) const PLATFORM_SUFFIXES: [&str; 4] = [".ios", ".android", ".native", ".web"];
 /// What Node's CommonJS lookup adds to a path besides `.js`.
 const NODE_EXTS: [&str; 2] = [".json", ".node"];
 

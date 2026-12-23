@@ -65,8 +65,18 @@ pub(super) struct Effective {
     /// `types` and `typeRoots` with the directory of the config that sets them.
     pub(super) types: Option<(String, Vec<String>)>,
     pub(super) type_roots: Option<(String, Vec<String>)>,
+    /// The workspace packages an `extends` of the chain goes through.
+    pub(super) package_parents: Vec<PackageParent>,
     /// The project references of the config itself (they are not inherited), as paths.
     pub(super) references: Vec<String>,
+}
+
+/// An `extends` entry that names a file of the workspace package `name`, linked to `dir`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct PackageParent {
+    pub(super) config: String,
+    pub(super) name: String,
+    pub(super) dir: String,
 }
 
 /// `paths` keys with their targets, in the order of the parsed map.
@@ -132,24 +142,34 @@ fn well_formed(value: &serde_json::Value) -> bool {
             .all(|k| opts.get(k).is_none_or(|v| strings(v).is_some()))
 }
 
-/// Whether `extends` names a parent through a package without an explicit subpath, or through
-/// one whose link from the config's directory certificate P does not prove.
-fn unproven_parent(inv: &RouteInventory, path: &str, value: &serde_json::Value) -> bool {
+/// The in-repo packages `extends` names a parent through, each with whether it is proved: the
+/// entry has an explicit subpath and certificate P proves the link from the config's directory.
+fn package_parents(
+    inv: &RouteInventory,
+    path: &str,
+    value: &serde_json::Value,
+) -> Vec<(PackageParent, bool)> {
     let entries = match value.get("extends") {
         Some(serde_json::Value::Array(a)) => a.iter().collect(),
         Some(v) => vec![v],
         None => Vec::new(),
     };
-    entries.into_iter().filter_map(|v| v.as_str()).any(|ext| {
-        let package = super::external::package_name(ext).filter(|_| !ext.starts_with('.'));
-        let Some((name, rest)) = package else {
-            return false;
-        };
-        let dir = inv.package_named(name).ok().flatten();
-        dir.is_some_and(|d| {
-            rest.is_empty() || super::identity::certificate_p(inv, path, name, d).is_err()
+    let texts = entries.into_iter().filter_map(|v| v.as_str());
+    texts
+        .filter(|ext| !ext.starts_with('.'))
+        .filter_map(|ext| {
+            let (name, rest) = super::external::package_name(ext)?;
+            let dir = inv.package_named(name).ok().flatten()?;
+            let proved =
+                !rest.is_empty() && super::identity::certificate_p(inv, path, name, dir).is_ok();
+            let parent = PackageParent {
+                config: path.to_owned(),
+                name: name.to_owned(),
+                dir: dir.to_owned(),
+            };
+            Some((parent, proved))
         })
-    })
+        .collect()
 }
 
 /// The text every path a pattern matches starts with (up to a character that is not plain).
@@ -251,6 +271,7 @@ impl<'a> Configs<'a> {
                     e.files.clone_from(&parent.files);
                 }
                 e.unproven |= parent.unproven;
+                e.package_parents.extend_from_slice(&parent.package_parents);
                 e.custom_conditions |= parent.custom_conditions;
                 e.exclude = parent.exclude.clone().or(e.exclude);
                 e.out_dir = parent.out_dir.clone().or(e.out_dir);
@@ -276,9 +297,11 @@ impl<'a> Configs<'a> {
         e.include = list("include").or(e.include);
         e.files = list("files").or(e.files);
         e.exclude = list("exclude").or(e.exclude);
-        e.unproven |= bytes.windows(12).any(|w| w == b"${configDir}")
-            || !well_formed(&value)
-            || unproven_parent(self.inv, path, &value);
+        e.unproven |= bytes.windows(12).any(|w| w == b"${configDir}") || !well_formed(&value);
+        for (parent, proved) in package_parents(self.inv, path, &value) {
+            e.unproven |= !proved;
+            e.package_parents.push(parent);
+        }
         let references = value.get("references").and_then(|v| v.as_array());
         e.references = references
             .into_iter()

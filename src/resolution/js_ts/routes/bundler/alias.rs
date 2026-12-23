@@ -1,17 +1,42 @@
 //! C7 of the alias certificate: which path a bundler or test-runner configuration above the
 //! importer maps the specifier to, read as text and never executed.
 //!
-//! In each literal alias table the first literal entry that matches the specifier is its entry
-//! `E`. `E` is established when nothing the text leaves open (a spread, a computed or unread
-//! key) can come before it or, in an object table, replace it, and the file does not touch the
-//! table elsewhere. A specifier that only an unread form spells (`Table::claims` without a
-//! literal entry) is unread. The tables are read by `values.rs`.
-use super::super::super::paths_syntax::{dir, norm};
+//! The contract is one closed core. A configuration agrees with the certified file for a
+//! specifier only when every alias table of the file is read completely (an object or array
+//! literal, a `const` that holds one and is used for nothing else, a conditional of these) and
+//! every entry that some tool matches to the specifier answers with that file. An entry that
+//! answers with another file is a conflict. Everything else that may claim the specifier is
+//! unread: a spread, a call, a computed key, an assignment, a value outside the closed list of
+//! `values.rs`, a regular expression of other parts than `^` (optional for jest), plain text, `(.*)`, `(.*?)`, `(.+)`,
+//! `([^/]+)` and `$`.
+//! A table filled in code whose text spells no entry for the specifier is a known limit, counted
+//! (`bundler_computed_alias`).
+//!
+//! The reader does not ask which tool owns a table, so it assumes no order: the tools disagree on
+//! what a key matches and on which of two matching entries wins. From the source or the
+//! documentation of each, December 2026:
+//!
+//! | Tool (table) | Key | Winner | Join |
+//! |---|---|---|---|
+//! | Vite, Vitest, Rollup and what builds on Vite (`alias`) | a string is literal: the name, or the name and `/`; a `RegExp` `find` matches anywhere | first | `replace(find, replacement)` |
+//! | webpack, Next, craco (`resolve.alias`) | name or name and `/`; in an object a final `$` is exact; one `*` in newer versions, literal before | first | replacement and rest; `*` once |
+//! | Rspack, Rsbuild, Rolldown (`resolve.alias`) | as webpack | first; a replacement that is a file takes no rest | as webpack |
+//! | Turbopack (`resolveAlias`) | the whole name, or one `*` | longest prefix | `*` |
+//! | esbuild, tsup, tsdown (`alias`) | name or name and `/` | longest | replacement and rest |
+//! | jest (`moduleNameMapper`) | regular expression, searched anywhere | first | the value, `$1`.. expanded, is the whole path |
+//! | babel module-resolver (`alias`) | `^..` and `..$` are regular expressions, else name or name and `/` | first | value and rest |
+//! | Metro (`extraNodeModules`) | the package name | one | value and subpath |
+//! | module-alias (`_moduleAliases`), Nuxt | name or name and `/` | longest | value and rest |
+//! | SvelteKit (`kit.alias`) | name or name and `/`; `/*` for what is below | most specific | value and rest |
+//!
+//! All matches of the second column count. babel's regular expressions and every relative string
+//! value (Parcel, `_moduleAliases`, most of babel, Rsbuild, Turbopack and SvelteKit) are unread.
+use super::super::super::paths_syntax::norm;
 use super::super::alias::candidate::{meets, Meets, Occupancy};
 use super::super::manifest::{join, RouteInventory};
 use super::super::{identity, UnknownReason};
-use super::values::{Item, Key, Literal};
-use super::{Bundlers, Table};
+use super::values::{Entry, Key};
+use super::{regex_name, Bundlers, Table};
 
 /// What one configuration's entry for the specifier names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,14 +47,16 @@ enum Names {
     Unread,
 }
 
-/// `$1`..`$9` of `value` from the captures; `None` for any other use of `$`.
-fn expand(value: &str, captures: &regex::Captures<'_>) -> Option<String> {
+/// `$1`..`$9` of `value` from the captures; `None` for any other use of `$`. A group the
+/// expression does not have is empty for jest and stays `$N` for `String.replace`: unread there.
+fn expand(value: &str, captures: &regex::Captures<'_>, mapper: bool) -> Option<String> {
     let mut parts = value.split('$');
     let mut out = parts.next()?.to_owned();
     for part in parts {
         let digit = part.chars().next()?.to_digit(10).filter(|d| *d > 0)?;
         let rest = &part[1..];
-        if rest.starts_with(|c: char| c.is_ascii_digit()) {
+        let missing = !mapper && digit as usize >= captures.len();
+        if missing || rest.starts_with(|c: char| c.is_ascii_digit()) {
             return None;
         }
         out += captures.get(digit as usize).map_or("", |m| m.as_str());
@@ -38,42 +65,60 @@ fn expand(value: &str, captures: &regex::Captures<'_>) -> Option<String> {
     Some(out)
 }
 
-/// The path an entry maps `spec` to: outer `None` when it does not match, inner when its
-/// value was not read.
-fn mapped(mapper: bool, key: &Key, value: Option<&str>, spec: &str) -> Option<Option<String>> {
-    match key {
-        Key::Pattern(p) => {
-            let captures = p.captures(spec)?;
-            let hit = captures.get(0)?;
-            Some(value.and_then(|v| {
-                let to = expand(v, &captures)?;
-                if mapper {
-                    return norm("", &to);
-                }
-                // `specifier.replace(find, replacement)`.
-                (hit.start() == 0).then(|| norm("", &format!("{to}{}", &spec[hit.end()..])))?
-            }))
+/// The paths an entry may map `spec` to, one per reading some tool gives it (the table in the
+/// module documentation): empty when no tool matches it, `None` for a value that was not read.
+fn mapped(entry: &Entry, spec: &str) -> Vec<Option<String>> {
+    let value = entry.value.as_deref();
+    match &entry.key {
+        Key::Pattern(None) => vec![None],
+        Key::Pattern(Some(p)) => {
+            let (Some(hit), Some(captures)) = (p.find(spec), p.captures(spec)) else {
+                // `\W` and `\b` differ between the engines beyond ASCII.
+                return if value.is_none() && !spec.is_ascii() {
+                    vec![None]
+                } else {
+                    Vec::new()
+                };
+            };
+            let to = value.and_then(|v| expand(v, &captures, entry.mapper));
+            if entry.mapper {
+                return vec![to.and_then(|to| norm("", &to))];
+            }
+            // `specifier.replace(find, replacement)`; whether the replacement ends in `/` is
+            // not kept, so what follows the match is joined both ways.
+            let rest = &spec[hit.end()..];
+            let joined = to
+                .as_deref()
+                .and_then(|to| norm(to, rest.trim_start_matches('/')));
+            if rest.is_empty() || rest.starts_with('/') {
+                return vec![joined];
+            }
+            vec![to.and_then(|to| norm("", &format!("{to}{rest}"))), joined]
         }
         Key::Name(name) => {
             let value = value.filter(|v| !v.contains('$'));
+            let below = |rest: &str| value.and_then(|v| norm(v, rest.trim_start_matches('/')));
+            let mut out = Vec::new();
             if let Some(exact) = name.strip_suffix('$') {
-                return (spec == exact).then(|| value.map(str::to_owned));
+                if spec == exact {
+                    return vec![below("")];
+                }
+            } else if let Some((pre, post)) = name.split_once('*') {
+                let rest = spec.strip_prefix(pre);
+                if let Some(capture) = rest.and_then(|r| r.strip_suffix(post)) {
+                    out.push(value.and_then(|v| norm("", &v.replacen('*', capture, 1))));
+                }
+            } else if let Some(rest) = spec.strip_prefix(name.as_str()) {
+                if !name.is_empty()
+                    && (rest.is_empty() || (rest.starts_with('/') || name.ends_with('/')))
+                {
+                    out.push(below(rest));
+                }
             }
-            if let Some((pre, post)) = name.split_once('*') {
-                let hit = !post.contains('*')
-                    && spec.len() >= pre.len() + post.len()
-                    && spec.starts_with(pre)
-                    && spec.ends_with(post);
-                return hit.then(|| {
-                    let capture = &spec[pre.len()..spec.len() - post.len()];
-                    norm("", &value?.replace('*', capture))
-                });
+            if regex_name(name, spec) {
+                out.push(None);
             }
-            let rest = spec.strip_prefix(name.trim_end_matches('/'))?;
-            if name.is_empty() || !(rest.is_empty() || rest.starts_with('/')) {
-                return None;
-            }
-            Some(value.and_then(|v| norm(v, rest.trim_start_matches('/'))))
+            out
         }
     }
 }
@@ -124,47 +169,6 @@ impl Ask<'_> {
     }
 }
 
-impl Literal {
-    fn names(&self, inv: &RouteInventory, ask: &Ask<'_>, mentions: usize) -> Option<Names> {
-        let hits = self.items.iter().enumerate().filter_map(|(i, item)| {
-            let Item::Entry(key, value) = item else {
-                return None;
-            };
-            let to = mapped(self.mapper, key, value.as_deref(), ask.spec)?;
-            Some((i, to.map_or(Names::Unread, |p| ask.names(inv, &p))))
-        });
-        if !self.ordered {
-            let open = self.items.iter().any(|i| matches!(i, Item::Open));
-            let worst = hits.map(|(_, n)| n).reduce(worse)?;
-            return Some(if open {
-                worse(worst, Names::Unread)
-            } else {
-                worst
-            });
-        }
-        let (at, names) = { hits }.next()?;
-        let open = |items: &[Item]| items.iter().any(|i| matches!(i, Item::Open));
-        let again = |items: &[Item]| {
-            items.iter().any(|i| match (i, &self.items[at]) {
-                (Item::Entry(Key::Name(a), _), Item::Entry(Key::Name(b), _)) => a == b,
-                (Item::Entry(Key::Pattern(a), _), Item::Entry(Key::Pattern(b), _)) => {
-                    a.as_str() == b.as_str()
-                }
-                _ => false,
-            })
-        };
-        let later = &self.items[at + 1..];
-        let established = !open(&self.items[..at])
-            && !(self.object && (open(later) || again(later)))
-            && mentions <= self.own;
-        Some(if established {
-            names
-        } else {
-            worse(names, Names::Unread)
-        })
-    }
-}
-
 fn worse(a: Names, b: Names) -> Names {
     match (a, b) {
         (Names::Other, _) | (_, Names::Other) => Names::Other,
@@ -179,12 +183,15 @@ impl Table {
         if self.unread {
             return Some(Names::Unread);
         }
-        let literal = self
-            .literal
-            .iter()
-            .filter_map(|t| t.names(inv, ask, self.mentions))
+        let readings = self.tables.entries.iter().flat_map(|e| mapped(e, ask.spec));
+        let hit = readings
+            .map(|to| to.map_or(Names::Unread, |p| ask.names(inv, &p)))
             .reduce(worse);
-        literal.or_else(|| self.claims(ask.spec).then_some(Names::Unread))
+        match hit {
+            Some(names) if self.tables.open => Some(worse(names, Names::Unread)),
+            None if self.claims(ask.spec) => Some(Names::Unread),
+            _ => hit,
+        }
     }
 }
 

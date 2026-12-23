@@ -19,9 +19,9 @@ pub(super) mod candidate;
 pub(super) mod package;
 
 use super::bundler::alias::Ask;
-use super::configs::{best_key, tied, Effective, Participants, Target as Written};
+use super::configs::{best_key, tied, Effective, PackageParent, Participants, Target as Written};
 use super::manifest::join;
-use super::{external, JsModuleRouter, UnknownReason};
+use super::{browser_map, browser_swaps, external, JsModuleRouter, UnknownReason};
 use crate::resolution::js_ts::paths_syntax::{dir, exclude_matches, pattern_matches};
 use candidate::Target;
 use std::cell::RefCell;
@@ -92,6 +92,11 @@ impl JsModuleRouter<'_> {
         let participants = self.configs.participants(importer);
         let file = self.agreement(&participants, spec)?;
         let occupancy = self.occupancy();
+        if browser_swaps(self.snapshot, &file)
+            || browser_map(self.snapshot, importer, |_, key| key == spec)
+        {
+            return Err(UnknownReason::BrowserMap);
+        }
         if self
             .ambient_anywhere
             .iter()
@@ -183,6 +188,9 @@ impl JsModuleRouter<'_> {
         if e.external_parent {
             return Says::Undecided(UnknownReason::AliasConfigExternalParent);
         }
+        if e.package_parents.iter().any(|p| self.shadowed(p)) {
+            return Says::Undecided(UnknownReason::AliasConfigUnread);
+        }
         if e.suffixes.is_some() || e.root_dirs.is_some() || e.custom_conditions {
             return Says::Undecided(UnknownReason::AliasConfigOption);
         }
@@ -212,8 +220,8 @@ impl JsModuleRouter<'_> {
                         let base = e.base_url.as_deref().unwrap_or(origin);
                         Target::new(base, &t.replacen('*', capture, 1))
                     }
-                    Written::Rooted(t) => Target::new("", &t.replacen('*', capture, 1)),
-                    Written::Outside => None,
+                    // `${configDir}` leaves the config unproven above.
+                    Written::Rooted(_) | Written::Outside => None,
                 };
                 return answer(target, true);
             }
@@ -222,6 +230,17 @@ impl JsModuleRouter<'_> {
             Some(base) => answer(Target::new(base, spec), false),
             None => Says::Silent,
         }
+    }
+
+    /// Whether the first `node_modules` that holds the package of an `extends` entry holds
+    /// something else than the workspace link the entry was read through.
+    fn shadowed(&self, parent: &PackageParent) -> bool {
+        let up = std::iter::successors(Some(dir(&parent.config)), |d| {
+            (!d.is_empty()).then(|| dir(d))
+        });
+        up.map(|d| join(d, &format!("node_modules/{}", parent.name)))
+            .find(|at| self.snapshot.occupancy(at).is_some())
+            .is_some_and(|at| self.snapshot.link_at(&at).as_deref() != Some(&parent.dir))
     }
 
     fn candidate(&self, target: &Target) -> Result<Option<String>, UnknownReason> {
