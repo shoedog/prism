@@ -1,0 +1,8 @@
+go 1.22
+
+use (
+	./a
+	./b
+)
+
+replace example.test/wk8v/b v1.0.0 => ./bfork

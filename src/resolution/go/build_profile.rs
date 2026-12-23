@@ -150,7 +150,7 @@ pub fn visibility_allows_exact(
     visibility.certain && profile_allows_exact(profile)
 }
 
-fn package_clause(parsed: &ParsedFile) -> Option<String> {
+pub(crate) fn package_clause(parsed: &ParsedFile) -> Option<String> {
     let root = parsed.tree.root_node();
     let mut cursor = root.walk();
     for child in root.children(&mut cursor) {

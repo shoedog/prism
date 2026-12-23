@@ -71,21 +71,58 @@ impl<'a> RecoveryFacts<'a> {
     }
 }
 
+// Test-only scan counting. A measurement owns an id; the thread running it carries the id,
+// and `build_pool::install` hands the caller's id to the worker that runs the installed op.
+// A job of another test that a blocked worker steals and runs inline arrives through its own
+// `install`, so it runs under its own id (0, uncounted, unless it measures too) and never
+// adds to this measurement's count.
 #[cfg(test)]
 thread_local! {
-    static SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static SCAN_OWNER: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
+static SCANS: std::sync::Mutex<BTreeMap<u64, usize>> = std::sync::Mutex::new(BTreeMap::new());
+
+#[cfg(test)]
 pub(super) fn record_scans(n: usize) {
-    SCANS.with(|count| count.set(count.get() + n));
+    let owner = SCAN_OWNER.with(std::cell::Cell::get);
+    if owner != 0 {
+        let mut scans = SCANS.lock().unwrap_or_else(|e| e.into_inner());
+        *scans.entry(owner).or_default() += n;
+    }
+}
+
+/// The measurement id of this thread (0: none), for `build_pool::install` to hand on.
+#[cfg(test)]
+pub(crate) fn current_scan_owner() -> u64 {
+    SCAN_OWNER.with(std::cell::Cell::get)
+}
+
+/// Runs `op` with this thread's measurement id set to `owner`, restoring it afterwards.
+#[cfg(test)]
+pub(crate) fn inherit_scan_owner<R>(owner: u64, op: impl FnOnce() -> R) -> R {
+    struct Restore(u64);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SCAN_OWNER.with(|id| id.set(self.0));
+        }
+    }
+    let _restore = Restore(SCAN_OWNER.with(|id| id.replace(owner)));
+    op()
 }
 
 #[cfg(test)]
 fn measured<R>(op: impl FnOnce() -> R) -> (R, usize) {
-    SCANS.with(|count| count.set(0));
-    let result = op();
-    (result, SCANS.with(std::cell::Cell::get))
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let result = inherit_scan_owner(id, op);
+    let scans = SCANS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&id)
+        .unwrap_or(0);
+    (result, scans)
 }
 
 #[cfg(test)]
