@@ -477,3 +477,29 @@ fn a_known_class_is_not_cut_by_the_cap_and_a_settled_read_is_counted() {
     assert_eq!(cg.property_access_fanout_skips, 1);
     assert_eq!(cg.property_access_settled_without_accessor, 1);
 }
+
+/// `x: T` without a value binds nothing: the accessor of a base in another file still runs, so a
+/// read keeps it. A value replaces it, and unrelated getters of the name go in both cases.
+#[test]
+fn an_annotation_keeps_the_accessor_of_a_base_in_another_file() {
+    let lib = format!("class B:\n{GET}class M(B):\n    pass\n{OTHER}");
+    let run = |head: &str, body: &str| {
+        let user = format!("{head}{body}def run(o: K):\n    return o.x\n");
+        accesses(&[("lib.py", &lib), ("u.py", &user)])
+    };
+    let inherited = ["run: o.x may read B @property"];
+    let direct = "from lib import B\nclass K(B):\n";
+    assert_eq!(run(direct, "    x: int\n"), inherited);
+    assert_eq!(
+        run("from lib import M\nclass K(M):\n", "    x: int\n"),
+        inherited
+    );
+    assert_eq!(
+        run("import lib\nclass K(lib.M):\n", "    x: int\n"),
+        inherited
+    );
+    let none: [&str; 0] = [];
+    assert_eq!(run(direct, "    x: int = 1\n"), none);
+    assert_eq!(run(direct, "    x = 1\n"), none);
+    assert_eq!(run("class K(Far):\n", "    x: int\n"), none);
+}
