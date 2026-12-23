@@ -313,8 +313,8 @@ impl CallGraph {
     fn unbound(&self, reading: &mut Reading<'_>, specs: &[GoStoredSpec], q: &str) {
         let index = &self.go_import_facts.index;
         let caller = reading.caller;
-        let own = index.visible(dir_of(caller), caller, index.clause_of(caller));
-        if own.iter().any(|f| f.members.iter().any(|m| m.name == q)) {
+        let own = || index.package_files(caller);
+        if own().any(|f| f.members.iter().any(|m| m.name == q)) {
             reading.class = GoImportClass::of(GoImportOutcome::NotImport("package_level"));
             return;
         }
@@ -324,7 +324,7 @@ impl CallGraph {
         }
         reading.class = GoImportClass::of(GoImportOutcome::Drop(GoImportDrop::NoBinder));
         reading.targets_read = index.directory_is_read(dir_of(caller));
-        reading.targets_parsed &= own.iter().all(|f| !f.parse_error);
+        reading.targets_parsed &= own().all(|f| !f.parse_error);
         reading.own_incomplete = index.package_incomplete_for(caller);
     }
 

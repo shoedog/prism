@@ -364,6 +364,17 @@ impl GoImportIndex {
             .any(|reach| reach.covers(path, caller))
     }
 
+    /// The files whose package-level names are in scope in `caller`: those of its directory
+    /// with its clause, a test file only for a test caller. (`visible` is an importer's view.)
+    pub(crate) fn package_files(&self, caller: &str) -> impl Iterator<Item = &GoInventoryFile> {
+        let clause = self.clause_of(caller).map(str::to_string);
+        let test = caller.ends_with("_test.go");
+        let files = self.dirs.get(dir_of(caller)).map(|facts| &facts.files);
+        files.into_iter().flatten().filter(move |file| {
+            (test || !file.is_test()) && (file.clause.is_none() || file.clause == clause)
+        })
+    }
+
     /// `incomplete_for` over the package of `caller` itself.
     pub(crate) fn package_incomplete_for(&self, caller: &str) -> bool {
         let own = self.dirs.get(dir_of(caller));
