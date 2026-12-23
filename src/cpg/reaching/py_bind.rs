@@ -29,11 +29,13 @@ pub(super) struct Graph<'g> {
     pub(super) mapped_defs: &'g mut [Option<usize>],
 }
 
-/// What `insert` did: (header line, bind node) per loop for kill attribution, and the defs whose
-/// pairs never take `exact` (`withheld`).
+/// What `insert` did: (header line, bind node) per loop for kill attribution, the defs whose pairs
+/// never take `exact` (`withheld`), and those of a name with an unrecorded write, whose pairs take
+/// neither `exact` nor `sameline` (`py_unrecorded`).
 pub(super) struct Binds {
     pub(super) nodes: Vec<(Line, usize)>,
-    pub(super) withheld: Option<Vec<bool>>,
+    withheld: Option<Vec<bool>>,
+    unrecorded: Option<Vec<bool>>,
 }
 
 /// Insert a bind node per eligible `for` of `owner` and move its target defs there (clearing their
@@ -51,6 +53,7 @@ pub(super) fn insert(
         return Binds {
             nodes: Vec::new(),
             withheld: None,
+            unrecorded: super::py_unrecorded::mask(parsed, owner, defs),
         };
     };
     let header = gen_only.to_vec();
@@ -99,6 +102,7 @@ pub(super) fn insert(
     Binds {
         nodes: out,
         withheld: withheld(parsed, &header, gen_only),
+        unrecorded: super::py_unrecorded::mask(parsed, owner, defs),
     }
 }
 
@@ -119,17 +123,28 @@ fn withheld(parsed: &ParsedFile, header: &[bool], after: &[bool]) -> Option<Vec<
     mask.contains(&true).then_some(mask)
 }
 
-/// An `exact` label of a pair with a withheld candidate def becomes `cfg_incomplete`.
-pub(super) fn withhold(
-    label: crate::cpg::FlowConfidence,
-    candidates: &[usize],
-    withheld: Option<&[bool]>,
-) -> crate::cpg::FlowConfidence {
-    match withheld {
-        Some(mask) if label.is_exact() && candidates.iter().any(|&i| mask[i]) => {
-            crate::cpg::FlowConfidence::NameOnly(crate::cpg::FlowDoubt::CfgIncomplete)
+impl Binds {
+    /// `label` of a pair with these candidate defs, or `cfg_incomplete` where a mask withholds it.
+    pub(super) fn withhold(
+        &self,
+        label: crate::cpg::FlowConfidence,
+        candidates: &[usize],
+    ) -> crate::cpg::FlowConfidence {
+        use crate::cpg::{FlowConfidence, FlowDoubt};
+        let hit = |mask: &Option<Vec<bool>>| {
+            mask.as_ref()
+                .is_some_and(|mask| candidates.iter().any(|&i| mask[i]))
+        };
+        let withheld = match label {
+            FlowConfidence::Exact => hit(&self.withheld) || hit(&self.unrecorded),
+            FlowConfidence::NameOnly(FlowDoubt::SameLine) => hit(&self.unrecorded),
+            _ => false,
+        };
+        if withheld {
+            FlowConfidence::NameOnly(FlowDoubt::CfgIncomplete)
+        } else {
+            label
         }
-        _ => label,
     }
 }
 

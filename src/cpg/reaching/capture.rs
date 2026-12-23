@@ -18,6 +18,11 @@ pub(super) struct CaptureFacts<'p> {
     trace: bool,
 }
 
+/// Whether `node` is Python's `decorated_definition`: a wrapper that holds a definition, no callable.
+fn python_decorated(parsed: &ParsedFile, node: Node<'_>) -> bool {
+    parsed.language == Language::Python && node.kind() == "decorated_definition"
+}
+
 /// The capture facts, with the trace switch injected (tests do not race on the process environment).
 pub(super) fn capture_facts_with<'p>(
     parsed: &'p ParsedFile,
@@ -33,10 +38,22 @@ pub(super) fn capture_facts_with<'p>(
     ) {
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
-            if child.id() != own_callable && is_nested_callable_kind(boundary_kinds, child.kind()) {
+            if child.id() != own_callable
+                && is_nested_callable_kind(boundary_kinds, child.kind())
+                && !python_decorated(parsed, child)
+            {
                 let body = child.child_by_field_name("body").unwrap_or(child);
                 facts.ranges.push((body.start_byte(), body.end_byte()));
                 collect_reference_identities(parsed, body, &mut facts.references);
+                // The decorators and signature of a decorated Python definition run in the owner
+                // (#1118 review 2); a lambda or a further definition in them is judged there.
+                if python_decorated(parsed, node) {
+                    let mut cursor = child.walk();
+                    let header = child.children(&mut cursor).filter(|c| *c != body);
+                    for part in header.collect::<Vec<_>>() {
+                        visit(parsed, part, own_callable, boundary_kinds, facts);
+                    }
+                }
             } else {
                 visit(parsed, child, own_callable, boundary_kinds, facts);
             }
