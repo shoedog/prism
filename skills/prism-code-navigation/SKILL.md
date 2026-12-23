@@ -105,6 +105,8 @@ prism **`slicing` CLI**. You want *literal* text, comments, strings, or config â
 
 ## Gotchas (don't skip)
 
+- **Default output is compact `agent_markdown` (with `why` reasons preserved).** The six graph/evidence navigation tools (`nav_nodes_at`, `nav_callers`, `nav_callees`, `nav_ego_graph`, `nav_module_deps`, `nav_repo_map`) render `content[0].text` as `agent_markdown` by default (grouped with trust/role summaries, call-site lines, unresolved callee names, and resolution kinds) while keeping canonical `Evidence` in `structuredContent`. Pass `"snippets": "line"` to inline source lines, `"format": "agent_json"` for structured view JSON, or `"format": "canonical_json"` for raw `Evidence` JSON (`concise` verbosity also preserves `why` items).
+
 - **Read the `score` field.** Scores start from resolution confidence (`1.0` exact, `0.6` name-only);
   callers/callees decay that by hop, so a lower score means farther-away exact evidence or weaker
   name-only evidence. Read the cited site before relying on any score below `1.0`. A warning like

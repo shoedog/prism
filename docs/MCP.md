@@ -152,8 +152,12 @@ Kiro names the tools **bare** (`nav_repo_map`), not `mcp__prism__*`.
 Anonymous JS/TS callable owners may appear as `<anon@LINE:COL>` in callers/callees results, `taint_reaches` Variable.function and MCP Evidence variable descriptions. The identity uses a 1-based UTF-8 byte column. Symbol seeds reject it; file/line seeds select the enclosing named function. Anonymous invocation edges and contextual display labels remain follow-on work.
 The earlier spelling was `<cb@LINE:COL>`.
 
-The seven navigation tools plus `taint_reaches` are read-only. Six graph/evidence queries and
-`taint_reaches` return a Prism `Evidence` JSON envelope; `nav_symbol_spans` returns its dedicated
+The seven navigation tools plus `taint_reaches` are read-only. By default, the six graph/evidence
+navigation tools (`nav_nodes_at`, `nav_callers`, `nav_callees`, `nav_ego_graph`, `nav_module_deps`,
+`nav_repo_map`) render compact `agent_markdown` in `content[0].text` while carrying canonical Prism
+`Evidence` in `structuredContent` (pass `"format": "canonical_json"` for raw `Evidence` JSON or
+`"format": "agent_json"` for structured view JSON; `concise` verbosity preserves `why` reasons).
+`taint_reaches` returns a Prism `Evidence` JSON envelope; `nav_symbol_spans` returns its dedicated
 coordinate-only `SymbolSpans` v1 result. `refresh_index` is the exception — it changes local server
 state (not the repo) and returns a refresh summary.
 

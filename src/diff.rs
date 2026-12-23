@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Type of modification to a file.
@@ -87,7 +88,7 @@ impl DiffInput {
             HunkEvent::File(path) => {
                 files.extend(current.take());
                 current = Some(DiffInfo {
-                    file_path: path.to_string(),
+                    file_path: path.into_owned(),
                     modify_type: ModifyType::Modified,
                     diff_lines: BTreeSet::new(),
                 });
@@ -131,13 +132,71 @@ impl DiffInput {
 /// One step of [`walk_hunks`].
 enum HunkEvent<'a> {
     /// The hunks of this file follow.
-    File(&'a str),
+    File(Cow<'a, str>),
     /// An added line, by its number in the new file.
     Added { line: usize },
     /// The text of a deleted line.
     Deleted(&'a str),
     /// A run of changed lines, if there is one, ends before this line of the new file.
     Unchanged { next: usize },
+}
+
+/// Extract the repository-relative file path from a `+++ ` header payload.
+///
+/// Strips POSIX `diff -u` tab-separated timestamps (`b/foo.py\t2026-...`) and decodes C-quoted
+/// Git paths (`"b/dir with spaces/foo.py"`, including standard backslash and 3-digit octal UTF-8
+/// byte escapes).
+fn parse_plus_header_path(raw: &str) -> Cow<'_, str> {
+    if let Some(rest) = raw.strip_prefix('"') {
+        let mut bytes = Vec::with_capacity(rest.len());
+        let src = rest.as_bytes();
+        let mut i = 0;
+        while i < src.len() {
+            match src[i] {
+                b'"' => break,
+                b'\\' if i + 1 < src.len() => {
+                    i += 1;
+                    match src[i] {
+                        b'\\' => bytes.push(b'\\'),
+                        b'"' => bytes.push(b'"'),
+                        b't' => bytes.push(b'\t'),
+                        b'n' => bytes.push(b'\n'),
+                        b'r' => bytes.push(b'\r'),
+                        b'a' => bytes.push(0x07),
+                        b'b' => bytes.push(0x08),
+                        b'f' => bytes.push(0x0c),
+                        b'v' => bytes.push(0x0b),
+                        d @ b'0'..=b'7' => {
+                            let mut val = u32::from(d - b'0');
+                            for _ in 0..2 {
+                                if i + 1 < src.len() && (b'0'..=b'7').contains(&src[i + 1]) {
+                                    i += 1;
+                                    val = (val << 3) | u32::from(src[i] - b'0');
+                                } else {
+                                    break;
+                                }
+                            }
+                            bytes.push((val & 0xff) as u8);
+                        }
+                        other => bytes.push(other),
+                    }
+                    i += 1;
+                }
+                b => {
+                    bytes.push(b);
+                    i += 1;
+                }
+            }
+        }
+        let mut decoded = String::from_utf8_lossy(&bytes).into_owned();
+        if let Some(stripped) = decoded.strip_prefix("b/") {
+            decoded = stripped.to_owned();
+        }
+        Cow::Owned(decoded)
+    } else {
+        let without_ts = raw.split_once('\t').map_or(raw, |(path, _)| path);
+        Cow::Borrowed(without_ts.strip_prefix("b/").unwrap_or(without_ts))
+    }
 }
 
 /// Walk the hunk lines of a unified diff: the one reader of its line numbers.
@@ -158,7 +217,7 @@ fn walk_hunks<'a>(diff_text: &'a str, mut visit: impl FnMut(HunkEvent<'a>)) {
         let counted = old_left > 0 || new_left > 0;
         if let Some(path) = line.strip_prefix("+++ ").filter(|_| !counted) {
             visit(HunkEvent::Unchanged { next });
-            visit(HunkEvent::File(path.strip_prefix("b/").unwrap_or(path)));
+            visit(HunkEvent::File(parse_plus_header_path(path)));
             hunk = None;
             continue;
         }
@@ -220,13 +279,13 @@ fn ends_early(lines: &[&str], owed: (usize, usize)) -> bool {
 /// the diff text; a JSON diff spec has none.
 pub fn deletion_anchors(diff_text: &str) -> DeletionAnchors {
     let mut anchors = DeletionAnchors::new();
-    let mut file = "";
+    let mut file: Cow<'_, str> = Cow::Borrowed("");
     let mut run = DeletionRun::default();
     walk_hunks(diff_text, |event| match event {
         HunkEvent::File(path) => file = path,
         HunkEvent::Added { .. } => run.added = true,
         HunkEvent::Deleted(text) => run.deleted.push(text),
-        HunkEvent::Unchanged { next } => std::mem::take(&mut run).finish(file, next, &mut anchors),
+        HunkEvent::Unchanged { next } => std::mem::take(&mut run).finish(&file, next, &mut anchors),
     });
     anchors
 }
@@ -526,5 +585,30 @@ mod tests {
         };
         input.filter_files(None);
         assert_eq!(input.files.len(), 2);
+    }
+
+    #[test]
+    fn test_parse_unified_diff_strips_posix_timestamp_and_unquotes_git_paths() {
+        let posix_diff = "--- a/src/utils.py\t2026-12-23 03:00:00.000000000 -0700\n\
+                          +++ b/src/utils.py\t2026-12-23 03:01:00.000000000 -0700\n\
+                          @@ -1,2 +1,2 @@\n\
+                           def helper(x):\n\
+                          -    return str(x)\n\
+                          +    return str(x).strip()\n";
+        let parsed = DiffInput::parse_unified_diff(posix_diff);
+        assert_eq!(parsed.files.len(), 1);
+        assert_eq!(parsed.files[0].file_path, "src/utils.py");
+        assert!(parsed.files[0].diff_lines.contains(&2));
+
+        let quoted_diff = "diff --git \"a/dir with spaces/caf\\303\\251.py\" \"b/dir with spaces/caf\\303\\251.py\"\n\
+                           --- \"a/dir with spaces/caf\\303\\251.py\"\n\
+                           +++ \"b/dir with spaces/caf\\303\\251.py\"\t2026-12-23 03:01:00 -0700\n\
+                           @@ -1,1 +1,2 @@\n\
+                            x = 1\n\
+                           +y = 2\n";
+        let quoted = DiffInput::parse_unified_diff(quoted_diff);
+        assert_eq!(quoted.files.len(), 1);
+        assert_eq!(quoted.files[0].file_path, "dir with spaces/café.py");
+        assert!(quoted.files[0].diff_lines.contains(&2));
     }
 }

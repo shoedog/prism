@@ -1045,7 +1045,7 @@ fn initialize_result_carries_snapshot_and_view_instructions_once() {
         "instructions must state the snapshot notice: {instructions}"
     );
     assert!(
-        instructions.contains("Optional LLM views are opt-in"),
+        instructions.contains("Navigation tools default to format=agent_markdown"),
         "instructions must state the view notice: {instructions}"
     );
     // Stated ONCE, not once per tool.
@@ -1091,21 +1091,21 @@ fn freshness_probe_does_not_mark_unedited_session_stale() {
 
 #[test]
 fn omit_default_path_wire_omits_structured_content_but_keeps_content_text_intact() {
-    // S2: default (canonical_json) path under `omit-default-path` drops `structuredContent` from
+    // S2: canonical_json path under `omit-default-path` drops `structuredContent` from
     // the wire; `content[0].text` still carries the identical JSON (nothing is lost, only the
     // redundant second copy).
     let (_dir, mut provider) = provider(&[("a.py", "def f():\n    return 1\n")]);
     let always = call_tool_at_cap_with_mode(
         &mut provider,
         &ToolRegistry::nav_v1(),
-        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nav_nodes_at","arguments":{"file":"a.py","line":1}}}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nav_nodes_at","arguments":{"file":"a.py","line":1,"format":"canonical_json"}}}"#,
         crate::output::MAX_RESULT_CHARS,
         crate::output::StructuredContentMode::Always,
     );
     let omitted = call_tool_at_cap_with_mode(
         &mut provider,
         &ToolRegistry::nav_v1(),
-        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nav_nodes_at","arguments":{"file":"a.py","line":1}}}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nav_nodes_at","arguments":{"file":"a.py","line":1,"format":"canonical_json"}}}"#,
         crate::output::MAX_RESULT_CHARS,
         crate::output::StructuredContentMode::OmitDefaultPath,
     );
@@ -1163,7 +1163,7 @@ fn omit_default_path_still_emits_freshness_warnings_and_metadata() {
     let response = call_tool_at_cap_with_mode(
         &mut provider,
         &ToolRegistry::nav_v1(),
-        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nav_nodes_at","arguments":{"file":"a.py","line":1}}}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nav_nodes_at","arguments":{"file":"a.py","line":1,"format":"canonical_json"}}}"#,
         crate::output::MAX_RESULT_CHARS,
         crate::output::StructuredContentMode::OmitDefaultPath,
     );
@@ -1271,7 +1271,7 @@ fn stale_index_metadata_warning_and_text_are_visible_after_edit() {
     assert!(result["content"][0]["text"]
         .as_str()
         .unwrap()
-        .contains("StaleIndex"));
+        .contains("MCP index may be stale"));
 }
 
 #[test]

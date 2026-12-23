@@ -19,7 +19,7 @@ use serde_json::json;
 // unverified (codex MAJOR) — the hedge preserves discoverability even for a client that never
 // surfaces it.
 pub(crate) const SNAPSHOT_NOTICE: &str = "Results reflect the repository snapshot loaded when prism-mcp started or last refreshed. If indexed files change during the server session, Prism marks tool results with stale-index metadata and warnings; restart/re-add the MCP server or use CLI nav for a fresh snapshot.";
-pub(crate) const VIEW_NOTICE: &str = "Optional LLM views are opt-in: set format to agent_markdown or agent_json. Agent views change only content text and view metadata; structuredContent remains canonical Evidence. agent_json includes normalized locations, canonical symbol_ref handles, deterministic reasons, group summaries, and parser-valid next_queries.";
+pub(crate) const VIEW_NOTICE: &str = "Navigation tools default to format=agent_markdown (set format to canonical_json for raw Evidence JSON or agent_json for structured view JSON). Agent views change only content text and view metadata; structuredContent remains canonical Evidence. agent_json includes normalized locations, canonical symbol_ref handles, deterministic reasons, group summaries, and parser-valid next_queries.";
 const SNAPSHOT_VIEW_HEDGE: &str = "Snapshot/view details: see server instructions.";
 
 pub fn register_all(r: &mut ToolRegistry) {
@@ -534,9 +534,20 @@ mod tests {
     #[test]
     fn nodes_at_ok() {
         let s = test_support::session(&[("a.py", "def f():\n    return 1\n")]);
-        let out = (ToolRegistry::nav_v1().get("nav_nodes_at").unwrap().handler)(
+        let default_out = (ToolRegistry::nav_v1().get("nav_nodes_at").unwrap().handler)(
             &ToolContext::for_test(&s),
             &json!({"file":"a.py","line":1}),
+        );
+        assert!(!default_out.is_error);
+        assert!(default_out.content_text.starts_with("# Prism Evidence"));
+        assert_eq!(
+            default_out.meta["prism/content_text_format"],
+            json!("agent_markdown")
+        );
+
+        let out = (ToolRegistry::nav_v1().get("nav_nodes_at").unwrap().handler)(
+            &ToolContext::for_test(&s),
+            &json!({"file":"a.py","line":1,"format":"canonical_json"}),
         );
         assert!(!out.is_error);
         let v: serde_json::Value = serde_json::from_str(&out.content_text).unwrap();
@@ -633,7 +644,7 @@ mod tests {
         let s = test_support::session(&[("a.py", "def f():\n    return 1\n")]);
         let out = (ToolRegistry::nav_v1().get("nav_nodes_at").unwrap().handler)(
             &ToolContext::for_test(&s),
-            &json!({"file":"/etc/passwd","line":1}),
+            &json!({"file":"/etc/passwd","line":1,"format":"canonical_json"}),
         );
         assert!(!out.is_error);
         let v: serde_json::Value = serde_json::from_str(&out.content_text).unwrap();
@@ -656,7 +667,7 @@ mod tests {
         ]);
         let out = (ToolRegistry::nav_v1().get("nav_callees").unwrap().handler)(
             &ToolContext::for_test(&s),
-            &json!({"seed":{"kind":"symbol","name":"run","file":"main.py"}}),
+            &json!({"seed":{"kind":"symbol","name":"run","file":"main.py"},"format":"canonical_json"}),
         );
         let v: serde_json::Value = serde_json::from_str(&out.content_text).unwrap();
         assert!(v["items"]
@@ -701,7 +712,7 @@ mod tests {
         ]);
         let out = (ToolRegistry::nav_v1().get("nav_repo_map").unwrap().handler)(
             &ToolContext::for_test(&s),
-            &json!({"max_results":1}),
+            &json!({"max_results":1,"format":"canonical_json"}),
         );
         let v: serde_json::Value = serde_json::from_str(&out.content_text).unwrap();
         let n = v["graph"]["nodes"].as_array().unwrap().len();
@@ -725,7 +736,10 @@ mod tests {
         let out = (ToolRegistry::nav_v1()
             .get("nav_module_deps")
             .unwrap()
-            .handler)(&ToolContext::for_test(&s), &json!({"file":"main.py"}));
+            .handler)(
+            &ToolContext::for_test(&s),
+            &json!({"file":"main.py","format":"canonical_json"}),
+        );
         let v: serde_json::Value = serde_json::from_str(&out.content_text).unwrap();
         let items = v["items"].as_array().unwrap();
         assert!(items.iter().any(|i| i["location"]["file"] == "util.py"));
@@ -1284,15 +1298,15 @@ mod tests {
 
     #[test]
     fn default_path_slim_mode_slims_default_concise_items() {
-        // S3: default verbosity is Concise (no `verbosity` argument), and the default-path
-        // (canonical_json) response is what `PRISM_MCP_CONCISE_SHAPE=slim` transforms.
+        // S3: default verbosity is Concise (no `verbosity` argument), and the canonical_json
+        // response is what `PRISM_MCP_CONCISE_SHAPE=slim` transforms.
         let s = test_support::session(&[(
             "a.py",
             "def target():\n    return 1\n\ndef caller():\n    return target()\n",
         )]);
         let out = (ToolRegistry::nav_v1().get("nav_callers").unwrap().handler)(
             &ctx_with_concise_shape(&s, crate::concise_shape::ConciseShapeMode::Slim),
-            &json!({"seed":{"kind":"symbol","name":"target","file":"a.py"}}),
+            &json!({"seed":{"kind":"symbol","name":"target","file":"a.py"},"format":"canonical_json"}),
         );
         assert!(!out.is_error);
         let v: serde_json::Value = serde_json::from_str(&out.content_text).unwrap();
@@ -1304,6 +1318,7 @@ mod tests {
             "location duplicating the symbol span must be dropped: {item}"
         );
         assert!(!item.as_object().unwrap().contains_key("snippet"));
+        assert!(!item["why"].as_array().unwrap().is_empty());
         // Structured (when present) mirrors the same slim projection.
         assert_eq!(out.structured.as_ref(), Some(&v));
     }
@@ -1317,7 +1332,7 @@ mod tests {
             "a.py",
             "def target():\n    return 1\n\ndef caller():\n    return target()\n",
         )]);
-        let args = json!({"seed":{"kind":"symbol","name":"target","file":"a.py"}});
+        let args = json!({"seed":{"kind":"symbol","name":"target","file":"a.py"},"format":"canonical_json"});
         let default_ctx_out = (ToolRegistry::nav_v1().get("nav_callers").unwrap().handler)(
             &ToolContext::for_test(&s),
             &args,
@@ -1371,9 +1386,19 @@ mod tests {
     #[test]
     fn view_controls_require_agent_format() {
         let s = test_support::session(&[("a.py", "def f():\n    return 1\n")]);
-        let out = (ToolRegistry::nav_v1().get("nav_nodes_at").unwrap().handler)(
+        let implicit_default = (ToolRegistry::nav_v1().get("nav_nodes_at").unwrap().handler)(
             &ToolContext::for_test(&s),
             &json!({"file":"a.py","line":1,"snippets":"line"}),
+        );
+        assert!(!implicit_default.is_error);
+        assert_eq!(
+            implicit_default.meta["prism/content_text_format"],
+            json!("agent_markdown")
+        );
+
+        let out = (ToolRegistry::nav_v1().get("nav_nodes_at").unwrap().handler)(
+            &ToolContext::for_test(&s),
+            &json!({"file":"a.py","line":1,"format":"canonical_json","snippets":"line"}),
         );
         assert!(out.is_error);
         assert!(out.content_text.contains("agent_markdown"));

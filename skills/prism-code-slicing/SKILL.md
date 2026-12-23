@@ -87,7 +87,8 @@ code review; compact by default, see below) · `sarif` (SARIF 2.1 — upload fin
 code-scanning annotations; one rule per algorithm/category pair).
 
 ```bash
-prism --repo . --diff /tmp/change.patch --algorithm review --format json | jq '.findings[]'
+prism --repo . --diff /tmp/change.patch --algorithm review --format json | jq '.all_findings[]'
+# Single-algorithm runs (e.g. --algorithm taint) emit top-level `.findings[]` instead of `.all_findings[]`.
 ```
 
 `--format review` is compact by default: findings below `warning` severity (`info`, `suggestion`) are
