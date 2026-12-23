@@ -346,3 +346,10 @@ row!(
     callee!("def f(p):\n    with ctx(p[\"a\"]) as p[\"b\"]:\n        sink(p[\"b\"])  # @K\n"),
     Reached
 );
+row!(
+    /// A type test of a member's local writes nothing into it.
+    member_alias_type_test_cut,
+    "m.py",
+    callee!("def f(p):\n    x = p[\"b\"]\n    y = p[\"a\"]\n    if isinstance(x, list) and isinstance(y, list):\n        sink(p[\"b\"])  # @K\n"),
+    NotReached
+);

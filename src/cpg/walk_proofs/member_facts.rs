@@ -474,6 +474,14 @@ fn flows_of(parsed: &ParsedFile, function: Node<'_>, name: &str) -> Flows {
                 node.child_by_field_name("right"),
             ),
             "as_pattern" => (node.child_by_field_name("alias"), Some(node)),
+            // A listed builtin writes into no argument.
+            "call"
+                if node.child_by_field_name("function").is_some_and(|f| {
+                    f.kind() == "identifier" && PURE.contains(&parsed.node_text(&f))
+                }) =>
+            {
+                continue;
+            }
             "call" => {
                 let list = node.child_by_field_name("arguments");
                 let mut into = names(
