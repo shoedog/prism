@@ -66,6 +66,8 @@ pub(crate) mod manifest;
 mod round1_tests;
 #[cfg(test)]
 mod round2_tests;
+#[cfg(test)]
+mod round3_tests;
 mod rule_f;
 mod stats;
 #[cfg(test)]
