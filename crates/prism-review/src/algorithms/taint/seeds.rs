@@ -43,8 +43,26 @@ pub(super) fn detect_framework_sources(ctx: &CpgContext) -> Vec<TaintSeed> {
     sources
 }
 
-/// `steps` asks for the paths that only the steps of a `try` complete (#1131).
 pub(super) fn synthesize_target_seed_paths(
+    seeds: &[TaintSeed],
+    ctx: &CpgContext,
+    paths: &mut Vec<FlowPath>,
+    scope: RunScope<'_>,
+) {
+    synthesize_with(seeds, ctx, paths, scope, false);
+}
+
+/// The paths of the seeds that reach more with the steps of a `try` (#1131).
+pub(super) fn synthesize_added_seed_paths(
+    seeds: &[TaintSeed],
+    ctx: &CpgContext,
+    paths: &mut Vec<FlowPath>,
+    scope: RunScope<'_>,
+) {
+    synthesize_with(seeds, ctx, paths, scope, true);
+}
+
+fn synthesize_with(
     seeds: &[TaintSeed],
     ctx: &CpgContext,
     paths: &mut Vec<FlowPath>,

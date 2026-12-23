@@ -26,7 +26,9 @@ use crate::algorithms::taint::python::sinks::python_sink_with_inline_flask_sourc
 use crate::algorithms::taint::report::{
     build_taint_chain_diagram, keep_best_evidence, source_line_text,
 };
-use crate::algorithms::taint::seeds::{detect_framework_sources, synthesize_target_seed_paths};
+use crate::algorithms::taint::seeds::{
+    detect_framework_sources, synthesize_added_seed_paths, synthesize_target_seed_paths,
+};
 use crate::algorithms::taint::sink_match::{structured_sink_outcome, SinkMatchOutcome};
 #[cfg(test)]
 use crate::algorithms::taint::sink_rules::old_visits;
@@ -195,9 +197,9 @@ pub(super) fn slice_attributed_impl(
         *trace =
             super::trace::capture(ctx, diff, taint_config, sources, &mut paths, &flow_evidence);
     } else {
-        synthesize_target_seed_paths(&framework_seeds, ctx, &mut paths, scope, false);
+        synthesize_target_seed_paths(&framework_seeds, ctx, &mut paths, scope);
     }
-    synthesize_target_seed_paths(&framework_seeds, ctx, &mut added.paths, scope, true);
+    synthesize_added_seed_paths(&framework_seeds, ctx, &mut added.paths, scope);
     added.settle(&paths, &taint_sources, ctx.files);
 
     let mut evidence_by_lines: BTreeMap<(String, usize, String, usize), EvidencePath> =
