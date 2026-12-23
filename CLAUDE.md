@@ -585,12 +585,14 @@ path is that import's. So `caddy.Context` of `".../caddy/v2"` is a type of the r
 with the same last segment are told apart. Two directories of one import path, or a directory with two
 clauses, name no owner. An import without a directory makes the receiver external. Where a premise of the call
 class is not proved (a partial build, an unread `go.mod`, a path with a `_x`, `.x`, `testdata` or `vendor`
-segment, a parse error, a lost file), the lookup by the spelled import map stays as it was. A result whose
+segment, a parse error, a lost file), the lookup by the spelled import map stays as it was. A doubt about
+another import of the file does not count once one import is known to bind `q`: Go rejects a second. A result whose
 type prism does not read (two values that are not a value and an error) gives no type; where only the import
 facts found the callee, the site then drops instead of being looked up by the spelling of the local. When the
 qualifier of the right side is itself a local at that call, there is no type. A local typed by a `:=` has the
 type of its own declaration: the nearest one whose block holds the use and whose statement ends before it
-(`go_short_var_call_rhs`), never a declaration of the same name in another block. Known limits: a variable of
+(`go_short_var_call_rhs`), never a declaration of the same name in another block. A later `x, err := q.F(..)`
+that reuses the local types it only where a composite literal declared it. Known limits: a variable of
 a `range` clause and one assigned from an index expression have no type here, and interface satisfaction still
 compares the type names of signatures by spelling (`http.Dir.Open` counts as `fs.FS.Open`, whose `File` is
 another package's).

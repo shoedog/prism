@@ -80,7 +80,7 @@ impl GoTypeNames<'_> {
     }
 
     /// The package of `q` in `file`, under the premises of the call class
-    /// (`go_unproved_premise`). A type name has no nearer `q`, Go would reject it; a callee
+    /// (`go_unproved_premise`), but for the doubt about an import that cannot bind `q`. A type name has no nearer `q`, Go would reject it; a callee
     /// has `callee_is_of_import`.
     pub(crate) fn package_of(self, file: &str, q: &str) -> GoTypePackage {
         let index = &self.import_facts.index;
@@ -97,12 +97,15 @@ impl GoTypeNames<'_> {
             .filter(|n| matches!(&imports.specs[*n].name, GoStoredName::Alias(a) if a == q))
             .collect();
         let binders = if aliases.is_empty() {
-            // Any default spec may bind the name: the doubt of one is a doubt of all.
+            // With one spec known to bind the name no other does (Go rejects the second), so
+            // the doubt about another counts only without one. Its own is asked below.
             let defaults = imports.defaults(index, file);
-            if !defaults.plain || defaults.incomplete || defaults.damaged_for(q) {
+            let doubt = !defaults.plain || defaults.incomplete || defaults.damaged_for(q);
+            let binders = defaults.binders(q);
+            if binders.len() != 1 && doubt {
                 return GoTypePackage::Unread;
             }
-            defaults.binders(q)
+            binders
         } else {
             aliases.as_slice()
         };

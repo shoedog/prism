@@ -258,10 +258,8 @@ impl Collector<'_> {
                                 },
                             });
                     }
-                    // Visible from the end of its statement to the end of its scope. A name
-                    // that is not the first has no one call of its own.
-                    let declared: BTreeSet<_> = names.iter().collect();
-                    for name in declared.into_iter().filter(|name| !reuses.contains(*name)) {
+                    // Visible from the end of its statement to the end of its scope.
+                    for name in names.iter().collect::<BTreeSet<_>>() {
                         let (lo, hi) = scoped();
                         self.names
                             .entry(name.clone())
@@ -270,7 +268,7 @@ impl Collector<'_> {
                             .push(SpanValue {
                                 lo: lo.max(n.end_byte()),
                                 hi,
-                                value: (first == Some(name)).then(|| p.go_call_rhs(n)).flatten(),
+                                value: p.go_local_rhs(n, &names, name, reuses.contains(name)),
                             });
                     }
                 }

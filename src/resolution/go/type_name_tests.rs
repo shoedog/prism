@@ -5,7 +5,7 @@
 
 use super::route_review_tests::diff;
 use super::route_tests::edges;
-use super::tests::{load_graph, write_files};
+use super::tests::{load_graph, write_files, write_oversize_go_file};
 use crate::api::{build_context, load_review_inputs, ReviewOptions};
 use crate::call_graph::CallGraph;
 use crate::resolution::ResolutionConfidence;
@@ -44,6 +44,8 @@ func (b *B) M() {}
 func GetB() *B { return nil }
 
 func Wrap(int) *B { return nil }
+
+func TwoB() (*B, error) { return nil, nil }
 ";
 
 /// A repository whose root package `m` is imported as `example.test/m/v2`, with decoys that
@@ -276,6 +278,34 @@ fn control_a_result_list_without_a_readable_type_gives_no_edge_by_the_locals_nam
     assert_eq!(row(&cg, "Unread", "Close"), ["none"]);
 }
 
+/// `big` holds a file over the size limit: its other files name it `tool`, but not all of it is
+/// read. That is no doubt about `m`, which another import is known to bind.
+#[test]
+fn an_import_that_was_not_read_in_full_is_no_doubt_about_another() {
+    let mut files = base(
+        "package app
+
+import (
+	\"example.test/m/v2\"
+	\"example.test/m/v2/big\"
+)
+
+func Other(c m.Ctx) { c.Logger() }
+
+func Own(c tool.Ctx) { c.Logger() }
+",
+    );
+    let tool = "package tool\n\ntype Ctx struct{}\n\nfunc (c Ctx) Logger() {}\n";
+    files.push(("big/a.go".to_string(), tool.to_string()));
+    let temp = tempfile::tempdir().unwrap();
+    let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (&**p, &**t)).collect();
+    write_files(temp.path(), &files);
+    write_oversize_go_file(temp.path(), "big/zz_big.go");
+    let cg = load_graph(temp.path());
+    assert_eq!(row(&cg, "Other", "Logger"), [LOGGER]);
+    assert_eq!(row(&cg, "Own", "Logger"), ["none"]);
+}
+
 // ---- A local declared more than once in one function: the nearest declaration. ----
 
 const TWICE: &str = "func Blocks(b bool) {
@@ -380,6 +410,32 @@ func Right() {
 }",
     );
     assert_eq!(row(&cg, "Right", "M"), ["app/app.go:9 nameonly", B_M]);
+}
+
+/// A `:=` that reuses the local assigns it. The call's result is the local's type only where a
+/// composite literal declared it; an interface variable keeps its interface.
+#[test]
+fn a_call_assigned_to_a_local_types_it_only_after_a_composite_literal() {
+    let cg = app_graph(
+        "\tv2 \"example.test/m/v2\"",
+        "type own interface{ M() int }
+
+func Reused() {
+	x := &v2.B{}
+	x, err := v2.TwoB()
+	_ = err
+	x.M()
+}
+
+func Interface(v any) {
+	x := v.(own)
+	x, err := v2.TwoB()
+	_ = err
+	x.M()
+}",
+    );
+    assert_eq!(row(&cg, "Reused", "M"), [B_M]);
+    assert!(!row(&cg, "Interface", "M").contains(&B_M.to_string()));
 }
 
 // ---- The cached graph of a review. ----

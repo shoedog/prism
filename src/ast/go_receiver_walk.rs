@@ -24,12 +24,13 @@
 //! same (receiver, call_line, call_start_byte); this helper does not recount it.
 //! The binding can be untyped or provisionally typed by the NewX heuristic.
 //! The declaration is the nearest one: its binding scope holds the call, its statement ends
-//! before the call, and a := that reuses the variable of its own scope declares nothing.
+//! before the call. A := that reuses the variable of its own scope declares nothing; its call
+//! counts only for a variable a composite literal declared (GoLocalRhs::then).
 //!
 //! Recovery text is interned during collection and shared with Rc through
 //! seeds, events, segment-tree nodes and checkpoints. Only returned evidence
 //! owns String copies; retained payload bytes follow distinct type text.
-use super::go::receiver_scope::GoCallRhs;
+use super::go::receiver_scope::{GoCallRhs, GoLocalRhs};
 use super::ParsedFile;
 use crate::languages::Language;
 use crate::resolution::ReceiverRecovery;
@@ -59,9 +60,9 @@ struct NameFacts {
     seed: timeline::Summary,
     events: Vec<timeline::Event>,
     reuses: Vec<SpanValue<Result<GoCallRhs, ()>>>,
-    rhs: Vec<SpanValue<Option<GoCallRhs>>>,
+    rhs: Vec<SpanValue<GoLocalRhs>>,
     reuse_index: intervals::Intervals<Result<GoCallRhs, ()>>,
-    rhs_index: intervals::Intervals<Option<GoCallRhs>>,
+    rhs_index: intervals::Intervals<GoLocalRhs>,
     timelines: [OnceCell<timeline::Timeline>; 4],
 }
 struct Facts {
@@ -207,14 +208,14 @@ pub(super) fn rhs(
         return None;
     }
     with_facts(p, function, |rows| {
-        let mut result = None;
+        let mut state = GoLocalRhs::Other;
         if let Some(row) = rows.names.get(name) {
             row.rhs_index.visit(byte, |value| {
-                result.clone_from(value);
+                state.then(value);
                 true
             });
         }
-        result
+        state.call()
     })
 }
 
