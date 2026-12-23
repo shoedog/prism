@@ -4117,8 +4117,8 @@ impl CallGraph {
             return;
         }
         self.apply_python_property_getters(files);
-        self.apply_python_property_access_sites(files);
-        self.apply_python_called_accessors(files);
+        self.index_python_accessors(files);
+        self.apply_python_attribute_accesses(files);
     }
 
     fn clear_framework_entries(&mut self) {
@@ -4180,192 +4180,6 @@ impl CallGraph {
                     self.cached_property_getters.insert(fid);
                 }
             }
-        }
-    }
-
-    /// S2: walk every Python function body for LOAD accesses of an S1-indexed
-    /// property name and record them, narrowed per the receiver tiers (see
-    /// `self_property_owner_getters` for tier 1; tier 2 — persisted receiver-
-    /// type recovery — is deliberately never consulted here, since there is
-    /// no `CallSite` to recover a type onto; tier 3 is the capped unknown-
-    /// receiver fanout below).
-    fn apply_python_property_access_sites(&mut self, files: &BTreeMap<String, ParsedFile>) {
-        if self.property_getters.is_empty() {
-            return;
-        }
-        let attr_names: BTreeSet<String> = self
-            .property_getters
-            .keys()
-            .map(|(_, name)| name.clone())
-            .collect();
-        for (file_path, parsed) in files {
-            if parsed.language != crate::languages::Language::Python {
-                continue;
-            }
-            for func_node in parsed.all_functions() {
-                let Some(name_node) = parsed.language.function_name(&func_node) else {
-                    continue;
-                };
-                let func_name = parsed.node_text(&name_node).to_string();
-                let (start, end) = parsed.node_line_range(&func_node);
-                let caller_id = FunctionId {
-                    file: file_path.clone(),
-                    name: func_name,
-                    start_line: start,
-                    end_line: end,
-                };
-                // F2 (codex MAJOR 2; re-fixed per codex re-review): tier-1
-                // same-class narrowing requires a genuine instance method —
-                // not `@staticmethod`/`@classmethod`, first POSITIONAL param
-                // literally `self` (`python_is_self_instance_method`), AND
-                // owned by a class at all (`method_owners.contains_key`). A
-                // `self`-named parameter in a function `method_owners` has
-                // no entry for (e.g. a top-level `def f(self)`) is not a
-                // genuine receiver — it must route straight to the tier-3
-                // fanout below, not enter tier-1 only to drop when
-                // `self_property_owner_getters` finds no owner. Computed
-                // once per function, not per candidate.
-                let is_instance_method = parsed.python_is_self_instance_method(&func_node)
-                    && self.method_owners.contains_key(&caller_id);
-                let scan = parsed.python_attribute_load_candidates(&func_node, &attr_names);
-                // F5: every store/delete-context access of an indexed
-                // property name is telemetry, whole-program derived like the
-                // rest of this table (recomputed from scratch each build).
-                self.property_access_store_skips += scan.store_skips;
-                for cand in scan.candidates {
-                    self.apply_python_property_access_candidate(
-                        &caller_id,
-                        is_instance_method,
-                        cand,
-                    );
-                }
-            }
-        }
-    }
-
-    /// One raw S2 candidate -> zero or more `PropertyAccessRecord`s (fanout
-    /// tier can mint up to 3).
-    fn apply_python_property_access_candidate(
-        &mut self,
-        caller_id: &FunctionId,
-        is_instance_method: bool,
-        cand: crate::ast::PythonAttributeLoadCandidate,
-    ) {
-        let getters: BTreeSet<FunctionId> =
-            if is_instance_method && cand.receiver_identifier.as_deref() == Some("self") {
-                // Tier 1: `self.attr` narrows to the enclosing class's own
-                // getter (or its single same-file base's). A known, non-matching
-                // receiver type is a NEGATIVE result, not "unknown" — it must
-                // NOT fall through to the tier-3 fanout (that would misattribute
-                // the access to unrelated classes we positively know it isn't).
-                match self.self_property_owner_getters(caller_id, &cand.attr_name) {
-                    Some(fids) => fids,
-                    None => return,
-                }
-            } else {
-                // Tier 3: unknown receiver, `cls` INCLUDED (spec-review MAJOR —
-                // no cls-like-self shortcut here; class access returns the
-                // descriptor object, not the getter, so `cls` gets no narrowing
-                // privilege over any other unrecognized receiver). Also reached
-                // by `self.attr` when `is_instance_method` is false (F2:
-                // `@staticmethod`/`@classmethod` — `self` there is an ordinary
-                // parameter of unknown type, not a receiver). All classes
-                // defining the property name, capped.
-                self.property_getters
-                    .iter()
-                    .filter(|((_, name), _)| name == &cand.attr_name)
-                    .flat_map(|(_, fids)| fids.iter().cloned())
-                    .collect()
-            };
-        if getters.is_empty() {
-            return;
-        }
-        if getters.len() > 3 {
-            self.property_access_fanout_skips += 1;
-            return;
-        }
-        let site = PropertyAccessSite {
-            file: caller_id.file.clone(),
-            line: cand.line,
-            start_byte: cand.start_byte,
-            end_byte: cand.end_byte,
-        };
-        for getter in getters {
-            self.property_accesses.insert(PropertyAccessRecord {
-                enclosing: caller_id.clone(),
-                accessor: getter,
-                site: site.clone(),
-                kind: PropertyAccessKind::Read,
-                confidence: crate::resolution::ResolutionConfidence::NameOnly,
-            });
-        }
-    }
-
-    /// Tier-1 owner lookup for `self.attr`: the enclosing method's own class,
-    /// falling back to its single same-file base (mirrors
-    /// `inherited_direct_base`'s depth-1, single-inheritance-only limits).
-    /// `None` means neither the class nor its base defines the property —
-    /// the caller must NOT fall through to the unknown-receiver fanout tier.
-    fn self_property_owner_getters(
-        &self,
-        caller: &FunctionId,
-        attr: &str,
-    ) -> Option<BTreeSet<FunctionId>> {
-        let owner = self.method_owners.get(caller)?;
-        // F1 (codex MAJOR 1): the ambiguity check must gate the OWN-CLASS
-        // hit too, not just the inherited-base fallback below — checked
-        // before either lookup.
-        if self.method_class_span_ambiguous.contains(caller) {
-            return None;
-        }
-        let caller_span = *self.method_class_span.get(caller)?;
-        if let Some(fids) = self
-            .property_getters
-            .get(&(owner.clone(), attr.to_string()))
-        {
-            // The bare `(owner, attr)` key collides across files (two
-            // same-named classes in different files both defining the
-            // property) — filter to getters in the CALLER's own file whose
-            // class span equals the caller's, the same discipline the
-            // inherited-base fallback below already applies.
-            let same_class: BTreeSet<FunctionId> = fids
-                .iter()
-                .filter(|fid| {
-                    fid.file == caller.file
-                        && self.method_class_span.get(*fid) == Some(&caller_span)
-                        && !self.method_class_span_ambiguous.contains(*fid)
-                })
-                .cloned()
-                .collect();
-            if !same_class.is_empty() {
-                return Some(same_class);
-            }
-        }
-
-        let bases = self.class_bases.get(&(caller.file.clone(), caller_span))?;
-        if bases.len() != 1 {
-            return None;
-        }
-        let (base_span, base_owner) = match &bases[0] {
-            ClassBaseLink::SameFile { span, owner } => (*span, owner.as_str()),
-            ClassBaseLink::Barrier => return None,
-        };
-        let ids = self
-            .property_getters
-            .get(&(base_owner.to_string(), attr.to_string()))?;
-        let in_base: BTreeSet<FunctionId> = ids
-            .iter()
-            .filter(|fid| {
-                fid.file == caller.file
-                    && self.method_class_span.get(*fid) == Some(&base_span)
-                    && !self.method_class_span_ambiguous.contains(*fid)
-            })
-            .cloned()
-            .collect();
-        if in_base.is_empty() {
-            None
-        } else {
-            Some(in_base)
         }
     }
 
@@ -5686,7 +5500,7 @@ fn python_namespace_submodule_path(
     Some(format!("{module_path}.{member}"))
 }
 
-fn python_imported_receiver_types(
+pub(crate) fn python_imported_receiver_types(
     import_bindings: &BTreeMap<String, Vec<ImportBinding>>,
     indexed_files: &BTreeSet<String>,
     clean_class_spans: &BTreeMap<(String, String), (usize, usize)>,
