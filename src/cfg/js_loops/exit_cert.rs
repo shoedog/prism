@@ -34,7 +34,7 @@ impl<'a, 'tree> Cx<'a, 'tree> {
                 .is_some_and(|body| !Self::is_empty_body(body))
             && self
                 .top_statement(node)
-                .is_some_and(|top| self.routed(top, 0))
+                .is_some_and(|top| self.routed(top, 0, node))
     }
 
     /// The statement of the owner's body that holds `node`, or `None` when an `else` arm on the way follows a
@@ -74,8 +74,8 @@ impl<'a, 'tree> Cx<'a, 'tree> {
     /// writes a variable that outlives it (the header node writes it even when the iterator is empty or
     /// exhausted).
     /// `guard` is the line of the innermost `if` holding `node` in an arm: a statement on that line shares the
-    /// `if`'s node and may be skipped although the node runs.
-    fn routed(&self, node: Node<'tree>, guard: usize) -> bool {
+    /// `if`'s node and may be skipped although the node runs. `forever` is the loop whose exit is in question.
+    fn routed(&self, node: Node<'tree>, guard: usize, forever: Node<'tree>) -> bool {
         let skippable = line(node) == guard;
         let field = |name: &str| node.child_by_field_name(name);
         let kind = node.kind();
@@ -88,7 +88,7 @@ impl<'a, 'tree> Cx<'a, 'tree> {
                 let own_lines = children.windows(2).all(|w| {
                     w[0].kind() == "comment" || w[0].end_position().row < w[1].start_position().row
                 });
-                own_lines && children.into_iter().all(|c| self.routed(c, guard))
+                own_lines && children.into_iter().all(|c| self.routed(c, guard, forever))
             }
             "if_statement" => {
                 let (Some(then), alternative) = (field("consequence"), field("alternative")) else {
@@ -101,16 +101,21 @@ impl<'a, 'tree> Cx<'a, 'tree> {
                 });
                 arms_drawn
                     && field("condition").is_some_and(|c| self.settled(c, skippable))
-                    && self.routed(then, line(node))
-                    && alternative.is_none_or(|alt| self.routed(alt, line(node)))
+                    && self.routed(then, line(node), forever)
+                    && alternative.is_none_or(|alt| self.routed(alt, line(node), forever))
             }
-            "labeled_statement" => field("body").is_some_and(|body| self.routed(body, guard)),
+            "labeled_statement" => {
+                field("body").is_some_and(|body| self.routed(body, guard, forever))
+            }
             kind if is_loop(kind) => {
                 let Some(body) = field("body") else {
                     return false;
                 };
-                // The update shares the header node and is skipped when the body never runs.
-                let update_settled = self.update_stays_in_header(node)
+                // The update shares the header node and is skipped when the body never runs. The header of a loop
+                // that holds `forever` is passed on the way to its exit, so that exit never led round the write.
+                let holds = node.byte_range().contains(&forever.start_byte());
+                let update_settled = holds
+                    || self.update_stays_in_header(node)
                     || field("increment").is_none_or(|u| self.settled(u, true));
                 let mut cursor = node.walk();
                 update_settled
@@ -118,7 +123,7 @@ impl<'a, 'tree> Cx<'a, 'tree> {
                     && node
                         .named_children(&mut cursor)
                         .all(|c| c.id() == body.id() || self.settled(c, skippable))
-                    && self.routed(body, guard)
+                    && self.routed(body, guard, forever)
             }
             "break_statement" | "continue_statement" => self.jump_routed(node),
             kind if is_simple(kind) => self.settled(node, skippable),

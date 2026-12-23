@@ -55,13 +55,13 @@ statement holds a `switch` (no case dispatch), `with`, `try`, a parse error or a
 has an escaped label, no target, or no loop around it; two statements share a line; one `if` arm of two is empty; the
 loop is in an `else` arm after a first arm that ends in a compound statement; a `for..in/of` head declares no
 `let`/`const`; a write may be skipped although its node runs (`if (c) x = 1;` on one line, `&&`, `||`, `??` and their
-assignments, `?:`, `?.`, a pattern default, a `for` update of an outer name). When you add an edge kind (a `switch`
-dispatch, say), relax the matching condition with it. Rows: `src/cpg/js_loop_exit_cert_label_tests.rs` (labels) and
-`tests/algo/taxonomy/taint_js_constant_loop_test.rs` (findings). Any other test stays two-way, and an owner the loop
-plan refuses keeps main's edges. #784 (a position inside a callable nested in the owner given no statement node) is
-not implemented: that lookup rule moves only the outer owner's label, while the nested owner keeps its wrong `exact`
-through the outer owner's edge between two lines it shares (see the ignored test in
-`src/cpg/js_cfg_797_784_label_tests.rs`).
+assignments, `?:`, `?.`, a pattern default, an outer-name update of a `for` that does not hold the loop). When you add
+an edge kind (a `switch` dispatch, say), relax the matching condition with it. Rows:
+`src/cpg/js_loop_exit_cert_label_tests.rs` (labels) and `tests/algo/taxonomy/taint_js_constant_loop_test.rs`
+(findings). Any other test stays two-way, and an owner the loop plan refuses keeps main's edges. #784 (a position
+inside a callable nested in the owner given no statement node) is not implemented: that lookup rule moves only the
+outer owner's label, while the nested owner keeps its wrong `exact` through the outer owner's edge between two lines
+it shares (see the ignored test in `src/cpg/js_cfg_797_784_label_tests.rs`).
 
 ## Accuracy Harness (Tier-A)
 

@@ -81,9 +81,9 @@ fn a_loop_holding_a_switch_keeps_its_exit() {
 }
 
 /// A route that never enters the loop but is not drawn past it borrows the loop's exit: the cases after the
-/// loop's or in a sibling arm (no dispatch), a `continue` in a later case before the loop, a `break` out of a
-/// labeled block, a write the sibling arm may skip, and a first `if` arm that is empty or ends in a compound
-/// statement, whose exits the builder draws into the `else` arm.
+/// loop's or in a sibling arm (no dispatch), a `break` out of a labeled block, a write the sibling arm may skip,
+/// and a first `if` arm that is empty or ends in a compound statement, whose exits the builder draws into the
+/// `else` arm.
 #[test]
 fn a_loop_whose_exit_another_route_borrows_keeps_it() {
     check(
@@ -94,10 +94,18 @@ fn a_loop_whose_exit_another_route_borrows_keeps_it() {
             row("else-after-empty-arm", "x@2->x@10", "function f() {\n  let x = 2;\n  if (c()) {\n  } else {\n    while (true) {\n      foo();\n      if (b()) return;\n    }\n  }\n  sink(10, x);\n}\n"),
             row("sibling-switch", "x@2->x@17", "function f() {\n  let x = 2;\n  if (c()) {\n    while (true) {\n      foo();\n      if (b()) return;\n    }\n  } else {\n    switch (n()) {\n      case 0:\n        foo();\n        break;\n      case 1:\n        x = 14;\n    }\n  }\n  sink(17, x);\n}\n"),
             row("sibling-write", "x@2->x@11", "function f() {\n  let x = 2;\n  if (c()) {\n    while (true) {\n      foo();\n      if (b()) return;\n    }\n  } else {\n    c() && (x = 9);\n  }\n  sink(11, x);\n}\n"),
-            row("earlier-switch", "x@4->x@17", "function f() {\n  let x = 2;\n  while (c()) {\n    x = 4;\n    switch (n()) {\n      case 0:\n        foo();\n        break;\n      case 1:\n        continue;\n    }\n    while (true) {\n      x = 13;\n      if (b()) break;\n    }\n  }\n  sink(17, x);\n}\n"),
         ],
         true,
     );
+}
+
+/// A `continue` in a later case before the loop, inside an enclosing loop. No control here: the pair became `exact`
+/// with the loop rewrite (#785), which the control's CFG is older than.
+#[test]
+fn a_switch_before_the_loop_keeps_its_exit() {
+    let r = row("earlier-switch", "x@4->x@17", "function f() {\n  let x = 2;\n  while (c()) {\n    x = 4;\n    switch (n()) {\n      case 0:\n        foo();\n        break;\n      case 1:\n        continue;\n    }\n    while (true) {\n      x = 13;\n      if (b()) break;\n    }\n  }\n  sink(17, x);\n}\n");
+    let head = labels_of(Language::JavaScript, r.source, r.edge);
+    assert!(is_exact(&head), "{head:?}");
 }
 
 /// The header -> `foo()` edge is the owner's only CFG edge: without it reaching definitions refuses the owner.
