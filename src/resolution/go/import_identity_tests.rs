@@ -187,7 +187,7 @@ fn every_m1c_and_m1e_row_has_the_edges_of_its_class() {
             let ok = match row.outcome.as_str() {
                 "exact" => same && edges.len() == 1 && all(Confidence::Exact),
                 "nameonly" => same && all(Confidence::NameOnly),
-                "pool" => same && edges.len() > 1,
+                "pool" => same && edges.len() > 1 && all(Confidence::NameOnly),
                 "drop" => edges.is_empty() && outcome.drop.is_some(),
                 "unknown" => same && all(Confidence::NameOnly),
                 "shadowed" => edges

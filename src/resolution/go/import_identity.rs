@@ -503,3 +503,7 @@ mod route_review_tests;
 #[cfg(test)]
 #[path = "import_route_parity_tests.rs"]
 mod route_parity_tests;
+
+#[cfg(test)]
+#[path = "import_route_pool_tests.rs"]
+mod route_pool_tests;
