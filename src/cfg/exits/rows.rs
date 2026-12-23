@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
 impl ParsedFile {
-    /// Whether exactly one statement starts on `row` and no block ends there or starts there in
+    /// Whether exactly one statement, or one header of a `with`, starts on `row` and no block ends there or starts there in
     /// front of it, so that what is known of the row is known of the statement.
     pub fn row_of_one(&self, row: usize) -> bool {
         let braces = self.language != crate::languages::Language::Python;

@@ -99,6 +99,119 @@ fn python_statements_that_complete_and_that_do_not() {
     python_body("a()\ndef g():\n    return 1", &["3 -> 9"]);
 }
 
+#[test]
+fn a_call_that_ends_the_run_completes_nothing() {
+    let ends_of = |import: &str, parameter: &str, call: &str| {
+        let source = format!(
+            "{import}\ndef f({parameter}):\n    try:\n        {call}\n    except E:\n        return\n    g()\n"
+        );
+        ends(Language::Python, &source)
+    };
+    let none: &[&str] = &[];
+    assert_eq!(ends_of("import sys", "a", "sys.exit(0)"), none);
+    assert_eq!(ends_of("import os, sys", "a", "os._exit(1)"), none);
+    assert_eq!(ends_of("from sys import argv, exit", "a", "exit()"), none);
+    for (import, parameter, call) in [
+        ("", "a", "sys.exit(0)"),
+        ("import sys", "sys", "sys.exit(0)"),
+        ("import other as sys", "a", "sys.exit(0)"),
+        ("from other import sys", "a", "sys.exit(0)"),
+        ("from other import exit", "a", "exit()"),
+        ("from sys import exit", "exit", "exit()"),
+        ("", "a", "exit()"),
+        ("import sys", "a", "sys.exit"),
+        ("import sys", "a", "a.sys.exit(0)"),
+    ] {
+        let got = ends_of(import, parameter, call);
+        assert_eq!(got, ["4 -> 7"], "{import} | {parameter} | {call}");
+    }
+}
+
+/// `sys.exit` raises `SystemExit`; the other calls end the process where they stand.
+#[test]
+fn only_a_system_exit_passes_a_finally_and_an_open_handler() {
+    let source = |call: &str, handler: &str| {
+        format!("import os, sys\ndef f():\n    try:\n        {call}\n    {handler}:\n        a()\n    finally:\n        b()\n")
+    };
+    let of_call = |call: &str, handler: &str| {
+        let all = steps(Language::Python, &source(call, handler)).into_iter();
+        all.filter(|s| s.starts_with('4')).collect::<Vec<_>>()
+    };
+    let none: &[&str] = &[];
+    assert_eq!(of_call("sys.exit(0)", "except"), ["4 => 6", "4 ~> 8"]);
+    let base = "except BaseException as e";
+    assert_eq!(of_call("sys.exit(0)", base), ["4 => 6", "4 ~> 8"]);
+    assert_eq!(of_call("sys.exit(0)", "except Exception"), ["4 ~> 8"]);
+    let named = "except ValueError";
+    assert_eq!(of_call("sys.exit(g())", named), ["4 => 6", "4 ~> 8"]);
+    assert_eq!(of_call("os._exit(0)", "except"), none);
+}
+
+#[test]
+fn a_finally_hands_on_only_a_raise_that_is_proved_to_be_under_way() {
+    // The body of the inner `try` and what follows it, on lines 4 to 6; its `finally` is line 8.
+    let pending = |inner: &str| {
+        let inner: String = inner
+            .lines()
+            .map(|l| format!("            {l}\n"))
+            .collect();
+        let inner = inner.replacen("            except", "        except", 1);
+        let pad = "            # pad\n".repeat(3 - inner.lines().count());
+        let source = format!(
+            "def f():\n    try:\n        try:\n{inner}{pad}        finally:\n            v = 1\n    except E:\n        return\n"
+        );
+        let parsed = ParsedFile::parse("a.py", &source, Language::Python).unwrap();
+        assert_eq!(parsed.parse_error_count, 0, "{source}");
+        parsed.try_steps().pending.contains_key(&8)
+    };
+    assert!(pending("a()"));
+    assert!(pending("raise a"));
+    assert!(pending("return a()"));
+    assert!(pending("a()\nexcept F:\n    b()"));
+    assert!(!pending("return"));
+    assert!(!pending("pass"));
+    assert!(!pending("a()\nexcept F:\n    return 1"));
+}
+
+#[test]
+fn a_row_that_holds_one_statement() {
+    let rows = |language, source: &str| -> Vec<usize> {
+        let parsed = ParsedFile::parse("a", source, language).unwrap();
+        assert_eq!(parsed.parse_error_count, 0, "{source}");
+        let all = 1..=source.lines().count();
+        all.filter(|row| parsed.row_of_one(*row)).collect()
+    };
+    let js = "\
+f(g(a));
+const x = f(y);
+if (a) f(a);
+if (a) { f(a); }
+if (f(a)) {
+  x = f(a);
+  f(a); }
+for (const b of f(a)) { f(b);
+  c.map((d) => { f(d); });
+} f(a);
+f(
+  a);
+";
+    assert_eq!(rows(Language::JavaScript, js), [1, 2, 5, 6, 11]);
+    let py = "\
+f(g(a))
+x = f(y)
+if a: f(a)
+if f(a):
+    f(a); f(b)
+    f(a)
+else: f(c)
+with f(a) as b:
+    f(b)
+f(
+    a)
+";
+    assert_eq!(rows(Language::Python, py), [1, 2, 4, 6, 7, 8, 9, 10]);
+}
+
 /// The same for JavaScript: the body is on lines 3 to 6, line 9 follows.
 #[track_caller]
 fn js_body(body: &str, want: &[&str]) {

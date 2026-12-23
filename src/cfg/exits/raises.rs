@@ -1,6 +1,6 @@
 //! Which calls end the run, and whether a raise can leave a `try` (#1131).
 
-use super::{is_constant, is_try, Exits, Try};
+use super::{is_block, is_constant, is_try, Exits, Try};
 use crate::languages::Language;
 use tree_sitter::Node;
 
@@ -134,8 +134,14 @@ impl<'t> Exits<'t> {
         !plain && kind != "pass_statement" && !self.only_ends_run(statement)
     }
 
-    /// A call that ends the run and whose arguments cannot raise.
-    pub(super) fn only_ends_run(&self, statement: Node<'t>) -> bool {
+    /// Whether `node` is a call that ends the run, or a part of one, and nothing else in it can
+    /// raise.
+    fn only_ends_run(&self, node: Node<'t>) -> bool {
+        let mut around = std::iter::successors(Some(node), |node| node.parent());
+        let statement = around.find(|n| is_block(*n) || n.kind() == "expression_statement");
+        let Some(statement) = statement else {
+            return false;
+        };
         let arguments = || {
             let call = statement.named_child(0)?;
             call.child_by_field_name("arguments")
