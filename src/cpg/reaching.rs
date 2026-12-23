@@ -60,6 +60,8 @@ pub(super) mod join_kind;
 #[cfg(test)]
 mod legacy_classify;
 mod py_bind;
+mod py_nested_header;
+mod py_unrecorded;
 mod reach_memo;
 #[cfg(test)]
 mod reach_memo_tests;
@@ -407,10 +409,14 @@ fn reaching_definitions_impl(
     work_tests::bump(|counts| counts.statement_span_entries = spans.len());
     let mut statements = statement_lookup::StatementLookup::new(&spans);
     let (function_start, _) = parsed.node_line_range(func_node);
+    // A name bound in the decorators is the enclosing scope's (#1118): it never starts in this body.
+    let decorators = parsed.decorator_bytes(*func_node);
     let mut mapped_defs: Vec<Option<usize>> = defs
         .iter()
         .map(|def| {
-            if def.s1_entry {
+            if decorators.contains(&def.start_byte) {
+                None
+            } else if def.s1_entry {
                 pattern_entry
             } else if def.line == function_start && !line_index.contains_key(&def.line) {
                 Some(entry)
@@ -601,7 +607,7 @@ fn reaching_definitions_impl(
             &candidates,
             &mut statements,
         );
-        let label = py_bind::withhold(label, &candidates, binds.withheld.as_deref());
+        let label = binds.withhold(label, &candidates, edge.to.line);
         let label = go_l2.refine(label, edge, &candidates, &mut statements, &mut paths);
         if label.is_exact()
             && edge.to.line < edge.from.line
@@ -670,7 +676,7 @@ fn reaching_definitions_impl(
             &candidates,
             &mut statements,
         );
-        let label = py_bind::withhold(label, &candidates, binds.withheld.as_deref());
+        let label = binds.withhold(label, &candidates, edge.to.line);
         let label = go_l2.refine(label, edge, &candidates, &mut statements, &mut paths);
         exact_labels
             .entry(key)

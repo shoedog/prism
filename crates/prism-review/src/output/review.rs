@@ -163,7 +163,7 @@ pub(crate) fn taint_line_annotations(
         if finding.file == file {
             match finding.category.as_deref() {
                 Some("taint_source") => source_lines.push(finding.line),
-                Some("taint_sink") => sink_lines.push(finding.line),
+                Some("taint_sink" | "taint_sink_preexisting") => sink_lines.push(finding.line),
                 _ => {}
             }
         }

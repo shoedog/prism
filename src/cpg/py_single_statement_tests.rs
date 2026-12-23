@@ -206,9 +206,8 @@ fn methods_are_one_node_and_inline_if_is_unchanged() {
 
 #[test]
 fn decorated_owner_keeps_the_fallback() {
-    // A decorated owner's formal edge is `cfg_incomplete` with RD available on the base too, for a
-    // two-statement body (`f:v@1->v@3`, the def sits on the decorator line), so admitting it gains no
-    // `exact`; #1105 fold 1 admits a plain `function_definition` owner only.
+    // #1105 fold 1 admits a plain `function_definition` owner only. A decorated owner with a
+    // two-statement body has RD, and its formal is `exact` (the def sits on the decorator line).
     let (rows, without_cfg) = py("@deco(v)\ndef f(v):\n    return v\n");
     assert_eq!(
         rows,
@@ -216,7 +215,7 @@ fn decorated_owner_keeps_the_fallback() {
     );
     assert_eq!(without_cfg, 1);
     let (rows, _) = py("@deco\ndef f(v):\n    w = g(v)\n    return w\n");
-    assert_eq!(rows, [cfg_incomplete("f:v@1->v@3"), exact("f:w@3->w@4")]);
+    assert_eq!(rows, [exact("f:v@1->v@3"), exact("f:w@3->w@4")]);
 }
 
 /// Review round 1 of #1105, finding class 1: a binding the producer records no def for. Every row

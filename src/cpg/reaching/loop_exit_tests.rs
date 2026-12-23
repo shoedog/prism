@@ -23,6 +23,10 @@
 //! (every `do` condition without an execution point, the `finally` jumps, the multi-line `for` header, the
 //! unrewirable statement) are REFUSED rows now, no longer RESIDUAL ones. Fold 2 of slice 2 refuses the owner of EVERY tree main's own policy refuses (a `for` initializer hazard, a jump through a `finally`, an unrouted form): such a tree is not rewired and keeps main's bypass edges, so no label of its owner may be `exact`; the 98 former RESIDUAL rows (six fixtures) are REFUSED rows, and no RESIDUAL row remains. FIX rows (round 1 of PR #785) are the
 //! rows whose label differs from 8f1deff0's: each is a wrong `exact` or a false kill that commit made.
+//! CONST rows (#797, js-cfg slice F1): an admitted tree draws no header exit for a constant-true test, so a
+//! pair carried only through that exit loses its route (`ctl_header_no_write`: the read after a `for (;; n++)`
+//! with no `break` is dead; `break_labeled`: the outer update never runs, the inner `for (;;)` leaves only by
+//! `break outer`). Both were wrong `exact`s.
 use super::census_defs_tests::{trace_lines, trace_lines_main_loops};
 use crate::cpg::census_label_tests::labels_of;
 use crate::languages::Language;
@@ -109,6 +113,9 @@ fn the_rule_moves_the_rows_it_names_and_no_others() {
             "TRYFLOW" => assert_ne!(r.expected, "-", "{} {}", r.fixture, r.edge),
             // #783 slice 4c: a label the removal of a binding twin moved (the row's own loop rule is a HOLD).
             "TWIN" => assert_ne!(r.main, r.expected, "{} {}", r.fixture, r.edge),
+            // #797 (js-cfg slice F1): a constant-true loop has no header exit, so a pair that main and #693
+            // carried only through it lost its route (the code after it is dead, or the header update never runs).
+            "CONST" => assert_ne!(r.main, r.expected, "{} {}", r.fixture, r.edge),
             other => panic!("kind {other}"),
         }
     }
@@ -129,10 +136,17 @@ fn the_rule_moves_the_rows_it_names_and_no_others() {
         37,
         "rows of try-affected owners (T2)"
     );
-    for r in all
-        .iter()
-        .filter(|r| !matches!(r.kind.as_str(), "REFUSED" | "ABSENT" | "TRYFLOW" | "TWIN"))
-    {
+    assert_eq!(
+        all.iter().filter(|r| r.kind == "CONST").count(),
+        2,
+        "rows the constant-true rule moved (#797)"
+    );
+    for r in all.iter().filter(|r| {
+        !matches!(
+            r.kind.as_str(),
+            "REFUSED" | "ABSENT" | "TRYFLOW" | "TWIN" | "CONST"
+        )
+    }) {
         assert_eq!(
             r.fix,
             r.first_head != r.expected,
@@ -143,7 +157,9 @@ fn the_rule_moves_the_rows_it_names_and_no_others() {
     }
     assert_eq!(
         all.iter()
-            .filter(|r| r.fix && !matches!(r.kind.as_str(), "ABSENT" | "TRYFLOW" | "TWIN"))
+            .filter(|r| {
+                r.fix && !matches!(r.kind.as_str(), "ABSENT" | "TRYFLOW" | "TWIN" | "CONST")
+            })
             .count(),
         34,
         "round-1 FIX rows that still have a pair"
@@ -229,9 +245,19 @@ fn the_trace_names_the_loop_mechanism_of_each_moved_edge() {
         mechanisms(js, one_line).is_empty(),
         "a refused owner keeps main's labels: nothing moves"
     );
+    // #797: a constant-true `for` with no `break` has no exit, so the read after it lost its only route.
+    let m = mechanisms(
+        js,
+        "function f(n) {\n  log();\n  for (;; n++) {\n    j = g();\n  }\n  sink(j);\n}\n",
+    );
+    assert!(
+        m.iter()
+            .any(|(k, e)| k == "loop-exit" && e.starts_with("j@4:") && e.contains("j@6:")),
+        "{m:?}"
+    );
     // Controls name nothing: a header that writes nothing the body defines, a loop-free owner.
     for src in [
-        "function f(n) {\n  log();\n  for (;; n++) {\n    j = g();\n  }\n  sink(j);\n}\n",
+        "function f(n) {\n  log();\n  for (; c(); n++) {\n    j = g();\n  }\n  sink(j);\n}\n",
         "function f(a) {\n  log();\n  a++;\n  sink(a);\n}\n",
     ] {
         assert!(

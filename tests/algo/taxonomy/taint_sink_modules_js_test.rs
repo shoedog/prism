@@ -30,7 +30,7 @@ fn sink_findings(path: &str, lang: Language, source: &str) -> usize {
     findings(path, lang, source)
         .findings
         .iter()
-        .filter(|f| f.category.as_deref() == Some("taint_sink") && f.line == sink)
+        .filter(|f| is_taint_sink(f) && f.line == sink)
         .count()
 }
 

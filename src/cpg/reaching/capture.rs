@@ -1,5 +1,5 @@
 use super::capture_regions::{self, JsRegions, Placement, RegionKind};
-use super::census_trace;
+use super::{census_trace, py_nested_header};
 use crate::access_path::AccessPath;
 use crate::ast::ParsedFile;
 use crate::data_flow::FlowEdge;
@@ -18,6 +18,11 @@ pub(super) struct CaptureFacts<'p> {
     trace: bool,
 }
 
+/// Whether `node` is Python's `decorated_definition`: a wrapper that holds a definition, no callable.
+fn python_decorated(parsed: &ParsedFile, node: Node<'_>) -> bool {
+    parsed.language == Language::Python && node.kind() == "decorated_definition"
+}
+
 /// The capture facts, with the trace switch injected (tests do not race on the process environment).
 pub(super) fn capture_facts_with<'p>(
     parsed: &'p ParsedFile,
@@ -27,17 +32,26 @@ pub(super) fn capture_facts_with<'p>(
     fn visit(
         parsed: &ParsedFile,
         node: Node<'_>,
+        own_callable: usize,
         boundary_kinds: &[&str],
         facts: &mut CaptureFacts,
     ) {
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
-            if is_nested_callable_kind(boundary_kinds, child.kind()) {
+            if python_decorated(parsed, child) {
+                // Nested, for the walk starts at the owner's own wrapper: a capture as a whole, but
+                // for what runs in the owner.
+                facts.ranges.push((child.start_byte(), child.end_byte()));
+                let eager = py_nested_header::eager_parts(parsed, child);
+                collect_unless(parsed, child, &eager, &mut facts.references);
+            } else if child.id() != own_callable
+                && is_nested_callable_kind(boundary_kinds, child.kind())
+            {
                 let body = child.child_by_field_name("body").unwrap_or(child);
                 facts.ranges.push((body.start_byte(), body.end_byte()));
                 collect_reference_identities(parsed, body, &mut facts.references);
             } else {
-                visit(parsed, child, boundary_kinds, facts);
+                visit(parsed, child, own_callable, boundary_kinds, facts);
             }
         }
     }
@@ -49,7 +63,10 @@ pub(super) fn capture_facts_with<'p>(
         trace,
     };
     let boundary_kinds = parsed.language.callable_boundary_node_types();
-    visit(parsed, func_node, &boundary_kinds, &mut facts);
+    // A decorated Python owner's `function_definition` is the owner itself, not a nested callable.
+    // The walk still starts at the wrapper, so a lambda in a decorator stays a nested body.
+    let own_callable = parsed.unwrap_decorated(func_node).id();
+    visit(parsed, func_node, own_callable, &boundary_kinds, &mut facts);
     // A region needs a nested callable (main's walk above found none when `ranges` is empty, in any
     // position) or an instance field, and a field needs a class body, hence the `class` keyword.
     if parsed.language.is_js_family()
@@ -158,6 +175,36 @@ pub(super) fn is_capture_to(
         }
     }
     capture
+}
+
+/// The references of `node` outside the subtrees `eager`. The name of a formal is no read, so it does
+/// not stand for the read of its default (`def h(v=v)`).
+fn collect_unless(
+    parsed: &ParsedFile,
+    node: Node<'_>,
+    eager: &[usize],
+    references: &mut BTreeSet<(AccessPath, usize)>,
+) {
+    if eager.is_empty() {
+        return collect_reference_identities(parsed, node, references);
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        let formal = matches!(node.kind(), "default_parameter" | "typed_default_parameter")
+            && node.child_by_field_name("name") == Some(child);
+        if formal || eager.contains(&child.id()) {
+            continue;
+        }
+        if matches!(
+            child.kind(),
+            "decorator" | "function_definition" | "parameters" | "default_parameter"
+        ) || child.kind() == "typed_default_parameter"
+        {
+            collect_unless(parsed, child, eager, references);
+        } else {
+            collect_reference_identities(parsed, child, references);
+        }
+    }
 }
 
 fn collect_reference_identities(

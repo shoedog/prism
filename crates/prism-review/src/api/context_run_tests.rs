@@ -13,7 +13,7 @@ use crate::api::{
 };
 use prism::api::{ContextReadOutcome, ReviewContextLoader, ReviewContextRound};
 use prism::finding_confidence::{EvidenceHop, EvidencePath, MinConfidence, ResolutionMode};
-use prism::slice::{SliceConfig, SliceFinding};
+use prism::slice::SliceConfig;
 use std::path::Path;
 #[path = "context_run_tests/edges.rs"]
 mod edges;

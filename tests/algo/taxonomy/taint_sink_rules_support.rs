@@ -267,7 +267,7 @@ pub fn sink_on_marker(path: &str, language: Language, source: &str) -> bool {
     findings(path, language, source)
         .findings
         .iter()
-        .any(|f| f.category.as_deref() == Some("taint_sink") && f.line == sink)
+        .any(|f| is_taint_sink(f) && f.line == sink)
 }
 
 /// Labels of the cases whose result differs from `expect`.
