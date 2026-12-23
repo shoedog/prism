@@ -80,18 +80,16 @@ fn a_route_through_context_replaces_the_preexisting_finding() {
     assert_eq!(nodes[1].label, "original.py:9\ntext of original.py:9");
 }
 
-/// The gate asks for one route that has both: a source the diff touches and context on the way.
+/// Review round 2: the expanded run's word is enough. One witness per pair of lines is recorded,
+/// so the route that counts may be a different one from the route that is shown.
 #[test]
-fn a_route_without_context_or_without_the_diff_replaces_nothing() {
-    let kept = rows(&[("taint_sink", 3), (OLD, 9), ("taint_sink", 12)]);
-    for routes in [
-        vec![],
-        vec![route("other.py", true)],
-        vec![route("ctx.py", false)],
-        vec![route("other.py", true), route("ctx.py", false)],
-    ] {
+fn a_diff_dependent_finding_replaces_whatever_route_it_shows() {
+    let replaced = rows(&[("taint_sink", 3), ("taint_sink", 12), ("taint_sink", 9)]);
+    for routes in [vec![], vec![route("other.py", true)]] {
         let f = fixture(OLD, "taint_sink", routes);
-        assert_eq!(summary(&f.run().unwrap().result), kept);
+        let result = f.run().unwrap().result;
+        assert_eq!(summary(&result), replaced);
+        assert!(!result.findings[2].description.contains("witness"));
     }
 }
 

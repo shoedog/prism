@@ -389,8 +389,15 @@ mod tests {
             [11]
         );
         assert_eq!(one("@@ -11 +10,0 @@\n-  #[guard]\n"), [11]);
-        // The decorator went with its own function, or the text is no decorator.
-        assert!(one("@@ -11,3 +10,0 @@\n-@guard\n-def f():\n-    pass\n").is_empty());
+        // Whose decorator it was is not asked, and no bracket is counted.
+        assert_eq!(
+            one("@@ -11,3 +10,0 @@\n-@guard\n-def f():\n-    pass\n"),
+            [11]
+        );
+        assert_eq!(
+            one("@@ -11,3 +11 @@\n-@guard(\n-    \"write)\",\n-)\n+# open\n"),
+            [12]
+        );
         assert!(one("@@ -11,2 +10,0 @@\n-# @guard\n-x = 1\n").is_empty());
         assert!(one("@@ -11 +11 @@\n-x = 1\n+x = 2\n").is_empty());
     }
@@ -444,6 +451,29 @@ mod tests {
         // The added text is `++ i;`, not the header of a file named `i;`.
         let diff = "--- a/a.c\n+++ b/a.c\n@@ -1,2 +1,4 @@\n a\n+++ i;\n+b\n c\n";
         assert_eq!(added(diff), [2, 3]);
+    }
+
+    /// While a hunk owes rows, a row that looks like a header is a row.
+    #[test]
+    fn test_hunk_counts_decide_what_is_a_row() {
+        let head = "--- a/a.js\n+++ b/a.js\n";
+        let next = "@@ -9 +10 @@\n-old\n+new\n";
+        let one = |hunk: &str| added(&format!("{head}{hunk}{next}"));
+        assert_eq!(one("@@ -1,0 +2 @@\n+++ i;\n"), [2, 10]);
+        assert_eq!(one("@@ -2 +2 @@\n--- i;\n+++ i;\n"), [2, 10]);
+        assert_eq!(one("@@ -2 +1,0 @@\n--- i;\n"), [10]);
+        // Counts written by hand that promise more rows: the header of a file ends the hunk.
+        for header in ["", "diff --git a/b.js b/b.js\n"] {
+            let text = format!(
+                "{head}@@ -1,9 +1,9 @@\n x\n+y\n{header}--- a/b.js\n+++ b/b.js\n@@ -3,0 +4 @@\n+z\n"
+            );
+            let parsed = DiffInput::parse_unified_diff(&text);
+            let of = |f: &DiffInfo| (f.file_path.clone(), Vec::from_iter(f.diff_lines.clone()));
+            assert_eq!(
+                parsed.files.iter().map(of).collect::<Vec<_>>(),
+                [("a.js".to_string(), vec![2]), ("b.js".to_string(), vec![4])]
+            );
+        }
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! #622 D1, review round 1 of PR #1119: rows made from diffs that `git diff` really produced.
+//! #622 D1, review rounds 1 and 2 of PR #1119: rows made from diffs that `git diff` really produced.
 //!
 //! Each row commits the before tree, writes the after tree and reviews what git prints between
 //! them. Rows marked "control" hold with the rule as it was before the round.
@@ -214,19 +214,25 @@ fn a_middleware_line_beside_an_inline_handler_keeps_the_sink() {
     preexisting("control: another line", &[other], "eval(");
 }
 
-/// Controls: the name occurs on a changed line, but the line hands the function to nobody.
+/// Round 2: a mention is a mention. What the name is used for is not asked.
 #[test]
-fn a_changed_line_that_only_calls_or_imports_the_name_does_not_keep_the_sink() {
-    let row = |name: &str, new: &str| {
-        let change = edit("app.js", EXPRESS, "const version = 1;", new);
-        preexisting(name, &[change], "child.exec");
-    };
-    row("another route", "app.get('/version', requireAdmin);");
+fn a_changed_statement_that_mentions_the_name_keeps_the_sink() {
+    let change = |new: &str| edit("app.js", EXPRESS, "const version = 1;", new);
+    let other = change("app.get('/version', requireAdmin);");
+    preexisting("control: another route", &[other], "child.exec");
+    let part = change("const runTools = 1, rerunTool = 2;");
+    preexisting("control: a part of a word", &[part], "child.exec");
+    let row = |name: &str, new: &str| stays(name, &[change(new)], "child.exec");
     row("an ordinary call", "const version = () => runTool();");
     row("a method of the same name", "tools.runTool(1);");
     row("an object key", "const labels = { runTool: 1 };");
     row("a string", "const label = 'runTool';");
     row("a comment", "const version = 2; // runTool");
+    row(
+        "a function that forwards",
+        "app.get('/run', (req, res) => runTool(req, res));",
+    );
+    row("a member by key", "app.get('/run', exports['runTool']);");
 }
 
 const FASTIFY: &str = "const fastify = require('fastify')();
@@ -373,7 +379,7 @@ fn a_django_route_in_another_file_keeps_the_sink() {
     let function = [views(), urls("path('run', views.run),")];
     stays("function view", &function, "os.system");
     preexisting("control: the other view", &function, "os.popen");
-    let class = [views(), urls("path('run', views.RunView.as_view()),")];
+    let class = [views(), urls("path('tool', views.RunView.as_view()),")];
     stays("class view", &class, "os.popen");
     preexisting("control: the other view", &class, "os.system");
 }
@@ -491,9 +497,10 @@ fn a_deleted_decorator_belongs_to_the_definition_below_it() {
     stays("a decorator of several lines", &[change], "os.system");
 }
 
-/// Control: a whole function goes, its decorator included. The handler below it is untouched.
+/// Whether the decorator belonged to the function deleted with it is not asked (round 2).
+/// Control: the same function without a decorator.
 #[test]
-fn a_whole_decorated_function_deleted_above_the_handler_does_not_keep_the_sink() {
+fn a_whole_function_deleted_above_the_handler_keeps_the_sink_only_with_its_decorator() {
     let before = GUARDED.replace("@login_required\n\n", "").replace(
         "def run(",
         "@login_required\ndef old(request):\n    return None\n\n\ndef run(",
@@ -505,7 +512,142 @@ fn a_whole_decorated_function_deleted_above_the_handler_does_not_keep_the_sink()
         "",
     );
     let after = change.2.replace("VERSION = 1", "VERSION = 2");
-    preexisting("deleted", &[("views.py", &*before, after)], "os.system");
+    stays(
+        "decorated",
+        &[("views.py", &*before, after.clone())],
+        "os.system",
+    );
+    let before = before.replace("@login_required\n", "");
+    preexisting("control", &[("views.py", &*before, after)], "os.system");
+}
+
+/// Review round 2: brackets in the strings and comments of a deleted decorator.
+#[test]
+fn a_deleted_decorator_with_brackets_in_its_text_belongs_to_the_definition_below_it() {
+    for argument in ["    \"write)\",\n", "    # the usual ones)\n    'write',\n"] {
+        let decorator = format!("@require_permission(\n{argument})\n");
+        let before = FLASK.replace("@app.route", &format!("{decorator}@app.route"));
+        let change = edit("app.py", &before, &decorator, "# open to everybody\n");
+        stays(argument, &[change], "os.system");
+    }
+}
+
+/// Review round 2: the changed line is one argument of a call inside the registration, or the
+/// handler is.
+#[test]
+fn a_change_anywhere_in_a_registration_keeps_the_sink() {
+    let express = |name: &str, route: &str, old: &str, new: &str, sink: &str| {
+        let before = EXPRESS.replace("app.get('/old', requireAdmin, runTool);", route);
+        stays(name, &[edit("app.js", &before, old, new)], sink);
+    };
+    let guarded = "app.get(\n  '/old',\n  auth(\n    true,\n  ),\n  runTool,\n);";
+    express(
+        "a nested argument",
+        guarded,
+        "    true,",
+        "    false,",
+        "child.exec",
+    );
+    let wrapped = "app.get(\n  '/old',\n  wrap(runTool),\n);";
+    express(
+        "a wrapped handler",
+        wrapped,
+        "'/old'",
+        "'/new'",
+        "child.exec",
+    );
+    let inline = "app.get(\n  '/old',\n  auth(\n    true,\n  ),\n  wrap((req, res) => {\n    eval(req.query.code);\n  }),\n);";
+    express(
+        "an inline handler",
+        inline,
+        "    true,",
+        "    false,",
+        "eval(",
+    );
+    let flask = FLASK.replace(
+        "    return VERSION",
+        "    app.add_url_rule(\n        '/two',\n        view_func=wrap(run),\n    )\n    return VERSION",
+    );
+    let change = edit("app.py", &flask, "'/two'", "'/three'");
+    stays("flask", &[change], "os.system");
+    let go = NET_HTTP.replace(
+        "\thttp.Listen",
+        "\thttp.Handle(\n\t\t\"/old\",\n\t\thttp.HandlerFunc(t.runTool),\n\t)\n\thttp.Listen",
+    );
+    let change = edit("main.go", &go, "\"/old\"", "\"/new\"");
+    stays("go", &[change], "exec.Command");
+}
+
+/// Review round 2: more ways to publish a handler that is there already.
+#[test]
+fn an_indirect_publication_keeps_the_sink() {
+    for view in ["run.__call__", "lambda: run()", "handlers[\"run\"]"] {
+        let rule = format!("    app.add_url_rule('/new', view_func={view})\n    return VERSION\n");
+        let change = edit("app.py", FLASK, "    return VERSION\n", &rule);
+        stays(view, &[change], "os.system");
+    }
+    let forward = "\thttp.HandleFunc(\"/new\", func(w http.ResponseWriter, r *http.Request) { t.runTool(w, r) })\n\thttp.Listen";
+    let change = edit("main.go", NET_HTTP, "\thttp.Listen", forward);
+    stays("a function literal", &[change], "exec.Command");
+    let generic = NET_HTTP
+        .replace("type tools struct{}", "type RunView[T any] struct{}")
+        .replace("(t *tools) runTool(", "(t *RunView[T]) ServeHTTP(")
+        .replace("\tt := &tools{}\n", "");
+    let handle = "\thttp.Handle(\"/new\", &RunView[Config]{})\n\thttp.Listen";
+    let change = edit("main.go", &generic, "\thttp.Listen", handle);
+    stays("a generic type", &[change], "exec.Command");
+    let views = "package views
+
+import (
+\t\"net/http\"
+\t\"os/exec\"
+)
+
+const version = 1
+
+type RunView struct{}
+
+func (v *RunView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+\tcmd := r.FormValue(\"cmd\")
+\texec.Command(\"sh\", \"-c\", cmd).Run()
+}
+";
+    let main = "package main
+
+import \"net/http\"
+
+func main() {
+\thttp.ListenAndServe(\":80\", nil)
+}
+";
+    let handle = "\thttp.Handle(\"/new\", &views.RunView{})\n\thttp.Listen";
+    let changes = [
+        edit("views/run.go", views, "version = 1", "version = 2"),
+        edit("main.go", main, "\thttp.Listen", handle),
+    ];
+    stays("a qualified type", &changes, "exec.Command");
+}
+
+/// Review round 2: `++ i;` is printed as `+++ i;`, and with `-U0` the next hunk header follows it.
+#[test]
+fn an_added_line_that_looks_like_a_file_header_is_a_line_of_its_hunk() {
+    for (name, old) in [("added", ""), ("replaced", "-- i;\n")] {
+        let before = EXPRESS.replace("const version = 1;\n", &format!("let i = 0;\n{old}"));
+        let after = before
+            .replace(&format!("let i = 0;\n{old}"), "let i = 0;\n++ i;\n")
+            .replace("  res.end();", "  res.send('ok');");
+        let change = || ("app.js", &*before, after.clone());
+        stays(name, &[change()], "child.exec");
+        for shape in SHAPES {
+            let (_, diff, _) = review(&[change()], shape, &[]);
+            let parsed = prism::diff::DiffInput::parse_unified_diff(&diff);
+            let files: Vec<_> = parsed.files.iter().map(|f| f.file_path.as_str()).collect();
+            assert_eq!(files, ["app.js"], "{diff}");
+            let line = |text| after.lines().position(|l| l == text).unwrap() + 1;
+            let lines: Vec<_> = parsed.files[0].diff_lines.iter().copied().collect();
+            assert_eq!(lines, [line("++ i;"), line("  res.send('ok');")], "{diff}");
+        }
+    }
 }
 
 const NEST: &str = "import { Controller, Post, Body, UseGuards } from '@nestjs/common';
@@ -606,6 +748,16 @@ func get(c *gin.Context) {
     let change = || edit("main.go", source, "version = 1", "version = 2");
     stays("unrelated read", &[change()], "fixed.txt");
     preexisting("control: read in the argument", &[change()], "c.Param");
+    // Round 2: the finding names the line that reads the request, not the changed one.
+    let (findings, ..) = review(&[change()], &[], &[]);
+    let inline = findings.iter().find(|f| f["line"] == 12).unwrap();
+    let text = inline["description"].as_str().unwrap();
+    assert!(
+        text.contains("from line 12 reaches sink at line 12"),
+        "{text}"
+    );
+    let diagram = inline["diagrams"][0].to_string();
+    assert!(!diagram.contains("version"), "{diagram}");
 }
 
 const TWO_ROUTES: &str = "import os
@@ -647,7 +799,7 @@ def new():
 ";
 
 /// The sink has an unchanged route in its own file, and the changed caller reaches it through a
-/// file outside the diff. The finding names the route the diff has a part in.
+/// file outside the diff.
 #[test]
 fn a_changed_route_through_context_replaces_the_unchanged_one() {
     let sinks = |jobs: Change| {
@@ -664,14 +816,35 @@ fn a_changed_route_through_context_replaces_the_unchanged_one() {
     let found = sinks(edit("jobs.py", JOBS, "request.form", "request.args"));
     assert_eq!(found.len(), 1, "{found:#?}");
     assert_eq!(found[0]["category"], "taint_sink", "{found:#?}");
-    let text = found[0]["description"].as_str().unwrap();
-    assert!(text.contains("from jobs.py:9 "), "{text}");
-    assert!(text.contains("through taint context: ctx.py"), "{text}");
-    let diagram = found[0]["diagrams"][0].to_string();
-    assert!(diagram.contains("jobs.py:9"), "{diagram}");
     // Control: the caller changes outside the route, so both routes were there before.
     let far = JOBS.replace("app = Flask('jobs')", "app = Flask('jobs')\nLIMIT = 1");
     let found = sinks(edit("jobs.py", &far, "LIMIT = 1", "LIMIT = 2"));
     assert_eq!(found.len(), 1, "{found:#?}");
     assert_eq!(found[0]["category"], "taint_sink_preexisting", "{found:#?}");
+}
+
+/// Review round 2: the changed value reaches a log call on the sink's line directly, and the
+/// argument of the sink through the file outside the diff.
+#[test]
+fn a_changed_value_that_reaches_the_sink_line_twice_keeps_the_sink() {
+    let app = TWO_ROUTES
+        .replace("run_cmd(cmd)", "run_cmd(cmd, 'old')")
+        .replace("def run_cmd(value):", "def run_cmd(value, label):")
+        .replace("os.system(value)", "os.system(value); log(label)");
+    let context = "def build(value):\n    return value\n";
+    let jobs = JOBS
+        .replace("import forward", "import build\nfrom app import run_cmd")
+        .replace("forward(cmd)", "run_cmd(build(cmd), cmd)");
+    let changes = [
+        edit("app.py", &app, "VERSION = 1", "VERSION = 2"),
+        ("ctx.py", context, context.to_string()),
+        edit("jobs.py", &jobs, "request.form", "request.args"),
+    ];
+    let (findings, diff, _) = review(&changes, &[], &["--taint-context", "imports"]);
+    let found: Vec<_> = findings
+        .iter()
+        .filter(|f| f["file"] == "app.py" && f["line"] == 16)
+        .collect();
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0]["category"], "taint_sink", "{found:#?}\n{diff}");
 }
