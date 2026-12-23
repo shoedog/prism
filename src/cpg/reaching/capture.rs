@@ -27,17 +27,18 @@ pub(super) fn capture_facts_with<'p>(
     fn visit(
         parsed: &ParsedFile,
         node: Node<'_>,
+        own_callable: usize,
         boundary_kinds: &[&str],
         facts: &mut CaptureFacts,
     ) {
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
-            if is_nested_callable_kind(boundary_kinds, child.kind()) {
+            if child.id() != own_callable && is_nested_callable_kind(boundary_kinds, child.kind()) {
                 let body = child.child_by_field_name("body").unwrap_or(child);
                 facts.ranges.push((body.start_byte(), body.end_byte()));
                 collect_reference_identities(parsed, body, &mut facts.references);
             } else {
-                visit(parsed, child, boundary_kinds, facts);
+                visit(parsed, child, own_callable, boundary_kinds, facts);
             }
         }
     }
@@ -49,7 +50,10 @@ pub(super) fn capture_facts_with<'p>(
         trace,
     };
     let boundary_kinds = parsed.language.callable_boundary_node_types();
-    visit(parsed, func_node, &boundary_kinds, &mut facts);
+    // A decorated Python owner's `function_definition` is the owner itself, not a nested callable.
+    // The walk still starts at the wrapper, so a lambda in a decorator stays a nested body.
+    let own_callable = parsed.unwrap_decorated(func_node).id();
+    visit(parsed, func_node, own_callable, &boundary_kinds, &mut facts);
     // A region needs a nested callable (main's walk above found none when `ranges` is empty, in any
     // position) or an instance field, and a field needs a class body, hence the `class` keyword.
     if parsed.language.is_js_family()

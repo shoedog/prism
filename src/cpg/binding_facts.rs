@@ -132,7 +132,7 @@ impl<'a> RootFunction<'a> {
             parsed
                 .all_functions()
                 .iter()
-                .any(|f| f.id() == function.id()),
+                .any(|f| parsed.unwrap_decorated(*f).id() == function.id()),
             "root function must remain indexed"
         );
         Self {
@@ -172,6 +172,10 @@ impl BindingFacts {
     ) -> Self {
         #[cfg(test)]
         super::reaching::work_tests::bump(|counts| counts.binding_facts += 1);
+        // A decorated Python owner binds in its `function_definition` (#1085). From the wrapper, a
+        // formal and a body assignment of its name got two scopes (so the assignment read as a kill
+        // at the scope boundary), and the walks below stopped at the definition as at a nested one.
+        let func_node = &parsed.unwrap_decorated(*func_node);
         let function_scope = function_scope(parsed, func_node);
         let seeds: Vec<Option<(ScopeSpan, DeclarationKind, usize)>> = defs
             .iter()

@@ -51,7 +51,10 @@ impl ParsedFile {
         self.all_functions_inner().0
     }
 
-    pub(super) fn unwrap_decorated<'a>(&self, node: Node<'a>) -> Node<'a> {
+    /// The owner's own callable: a Python `decorated_definition` (the owner node of a decorated
+    /// function) gives its `function_definition`; every other node is itself. A walk that starts at
+    /// the owner and stops at nested callables must not take this node for one (#1085).
+    pub(crate) fn unwrap_decorated<'a>(&self, node: Node<'a>) -> Node<'a> {
         if self.language == Language::Python && node.kind() == "decorated_definition" {
             let mut cursor = node.walk();
             for child in node.children(&mut cursor) {

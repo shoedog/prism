@@ -170,7 +170,8 @@ fn d10_an_unconditional_rebind_kills_the_formal() {
 }
 
 /// `with .. as` and `except .. as` targets have no producer def; the binding facts note their lines
-/// so that a pair they may cut takes the flat sets. For a decorated owner they were not looked at.
+/// so that a pair they may cut takes the flat sets. Parity rows: they fail on the base through the
+/// formals and do not separate this list from the capture rule.
 #[test]
 fn d11_unclassified_binders_are_seen_under_the_decorator() {
     twin(
