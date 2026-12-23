@@ -24,8 +24,8 @@
     ],
     "GRW-err-ok": [
       "src/ast/go_receiver_walk/collect.rs",
-      "return Err(());",
-      "return Ok(String::new());",
+      "p.go_call_rhs(n).ok_or(())",
+      "Ok(p.go_call_rhs(n).unwrap_or(crate::ast::go::receiver_scope::GoCallRhs { callee: String::new(), span: (0, 0) }))",
       "ast::go_receiver_walk::tests::semantic_boundaries"
     ],
     "GRW-new-name": [
@@ -58,11 +58,17 @@
       "(false && event.var && !var)",
       "ast::go_receiver_walk::tests::semantic_boundaries"
     ],
-    "GRW-rhs-pruning": [
+    "GRW-rhs-after-statement": [
       "src/ast/go_receiver_walk/collect.rs",
-      "if !blocked_rhs.contains(&name) {",
-      "if true {",
+      "lo: lo.max(n.end_byte()),",
+      "lo,",
       "ast::go_receiver_walk::tests::malformed_and_nested_declarations_equivalence"
+    ],
+    "GRW-rhs-reuse": [
+      "src/ast/go_receiver_walk/collect.rs",
+      "reuses.contains(name)),",
+      "false),",
+      "ast::go_receiver_walk::tests::semantic_boundaries"
     ],
     "GRW-first-binding": [
       "src/ast/go_receiver_walk/timeline.rs",
