@@ -385,7 +385,11 @@ mod stream;
 ///   resolved Go edges and their argument, return and callback flow change.
 /// - v220: JS/TS calls bind through certified tsconfig `paths` aliases (js-modules slice 1a, #352);
 ///   `CallGraph`'s path-module and path-export tables change their layout.
-const CACHE_VERSION: u32 = 220;
+/// - v221: a Python property accessor is no call target (#1133 step 1); `CallGraph` gains the
+///   accessor table and its layout changes.
+/// - v222: a value written over several lines carries its reads to the assignment (stmt-span S2-min, #1093).
+/// - v223: a Go function declared once per build constraint is a set of `build_alternative` candidates; inventory files keep their build profile (#1088 1g).
+const CACHE_VERSION: u32 = 223;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -449,6 +453,7 @@ struct CacheMeta {
     cache_version: u32,
     file_count: usize,
     node_count: usize,
+    /// Every edge of the graph, whatever its kind (the `ValueFeed` ones of #1093 included).
     edge_count: usize,
     cache_size_bytes: u64,
     has_type_db: bool,
@@ -918,7 +923,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 220);
+        assert_eq!(super::CACHE_VERSION, 223);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

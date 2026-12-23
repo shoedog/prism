@@ -70,7 +70,7 @@ pub(super) struct Frame {
 
 /// The stack interner of one root's walk. Two empty bases: `ROOT` (known) and `UNKNOWN` (after
 /// an admitted descent with no recorded site); frames push above either.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(super) struct Stacks {
     frames: Vec<(StackId, Frame)>, // id - 2 -> (base, top frame)
     ids: BTreeMap<(StackId, Frame), StackId>,
@@ -292,18 +292,14 @@ pub(super) fn project(root: NodeIndex, visits: &[Visit]) -> Projection {
 /// The hops from `root` to `node`, first hop first; panics on a missing parent or a cycle.
 #[cfg(test)]
 pub(super) fn chain_of(t: &Trace, root: NodeIndex, node: NodeIndex) -> Vec<(NodeIndex, Relation)> {
-    let (mut out, mut at, mut seen) = (Vec::new(), node, BTreeSet::from([node]));
-    while at != root {
-        let &(parent, rel) = t.parents_by_root.get(&(root, at)).expect("no parent");
-        out.push((at, rel));
-        assert!(seen.insert(parent), "cyclic parent chain at {parent:?}");
-        at = parent;
-    }
-    out.reverse();
-    out
+    let hops = t.witness_hops(root, node);
+    let whole = node == root || hops.last().is_some_and(|hop| hop.0 == root);
+    assert!(whole, "no chain to the root: a missing parent or a cycle");
+    hops.iter().rev().map(|hop| (hop.1, hop.2)).collect()
 }
 
 /// A crossing-ledger line buffered by the expansion that logged it.
+#[derive(Debug)]
 struct Attempt {
     hop: (NodeIndex, NodeIndex, Relation),
     label: Option<FlowConfidence>,
@@ -312,7 +308,8 @@ struct Attempt {
 }
 
 /// What one expanded revision recorded; published only if it ends as its key's best.
-struct Buffer {
+#[derive(Debug)]
+pub(super) struct Buffer {
     cuts: BTreeSet<TraceCut>,
     boundary: BTreeSet<BoundaryEdge>,
     ordering: Vec<OrderingWarning>,
@@ -320,12 +317,12 @@ struct Buffer {
 }
 
 /// The framed walk of one root: stacks, visits, each key's best visit and the buffers.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(super) struct FramedRun {
     stacks: Stacks,
     visits: Vec<Visit>,
     best: BTreeMap<(NodeIndex, StackId, bool), usize>,
-    buffers: BTreeMap<usize, Buffer>,
+    pub(super) buffers: BTreeMap<usize, Buffer>,
     events: Vec<Attempt>,
     /// The descents the walk took, each hop once: whether it pushed a frame.
     descents: BTreeMap<(NodeIndex, NodeIndex), bool>,
@@ -501,6 +498,7 @@ impl WalkState for FramedState {
             // the return vetoes every arrival of this walk agreed on.
             *vetoes = std::mem::take(&mut run.vetoes);
             vetoes.fell_back(run.visits.iter().map(|visit| visit.node).collect());
+            vetoes.framed = cpg.value_feeds.then(|| Box::new(run));
             return true;
         }
         let frontier = trace.frontier_by_root.entry(root).or_default();
@@ -511,15 +509,52 @@ impl WalkState for FramedState {
         // projection did not reach. Refusals of other relations do not depend on the stack and
         // are published as the node-keyed walk publishes them.
         let reached = frontier.clone();
-        let refused_return_reached = |relation: Relation, to: NodeIndex| {
-            relation == Relation::ReturnFlow && reached.contains(&to)
-        };
         for (&child, &parent) in &projection.parents {
             trace.parents_by_root.insert((root, child), parent);
         }
+        run.publish_buffers(cpg, trace, root, ledger, &reached);
+        // The second stage goes on from the states of this walk (`trace_feeds`).
+        vetoes.framed = cpg.value_feeds.then(|| Box::new(run));
+        false
+    }
+}
+
+impl FramedRun {
+    /// Every visit, in the order the walk made them: the chain of `pred` is the route one state
+    /// took.
+    pub(super) fn visits(&self) -> &[Visit] {
+        &self.visits
+    }
+
+    /// The best state of each key, with the rank of its visit.
+    pub(super) fn states(&self) -> Vec<(FramedState, (usize, usize, usize))> {
+        let state = |(&(node, stack, _), &i): (&(NodeIndex, StackId, bool), &usize)| {
+            let visit = &self.visits[i];
+            let depth = visit.crossings;
+            (
+                FramedState { node, depth, stack },
+                (depth, visit.path_len, i),
+            )
+        };
+        self.best.iter().map(state).collect()
+    }
+
+    /// Publishes the records of each key's best visit, a refused return only for a target that is
+    /// not `reached`.
+    pub(super) fn publish_buffers(
+        &mut self,
+        cpg: &CodePropertyGraph,
+        trace: &mut Trace,
+        root: NodeIndex,
+        ledger: Option<CrossingLedger<'_>>,
+        reached: &BTreeSet<NodeIndex>,
+    ) {
+        let refused_return_reached = |relation: Relation, to: NodeIndex| {
+            relation == Relation::ReturnFlow && reached.contains(&to)
+        };
         let mut logged = BTreeSet::new();
-        for id in run.best.values().copied().collect::<BTreeSet<_>>() {
-            let Some(buffer) = run.buffers.remove(&id) else {
+        for id in self.best.values().copied().collect::<BTreeSet<_>>() {
+            let Some(buffer) = self.buffers.remove(&id) else {
                 continue;
             };
             trace.cuts.extend(
@@ -559,6 +594,5 @@ impl WalkState for FramedState {
                 );
             }
         }
-        false
     }
 }

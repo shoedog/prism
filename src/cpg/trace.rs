@@ -10,7 +10,7 @@ use petgraph::visit::EdgeRef;
 use super::trace_cuts::{BoundaryEdge, CrossingLedger, TraceCut};
 use super::trace_frames::FramedState;
 use super::trace_vetoes::{ReplayState, ReturnVetoes};
-use super::trace_walk::NodeState;
+use super::trace_walk::{ExcludedHops, NodeState};
 use super::walk_proofs::ProofCache;
 use super::{CodePropertyGraph, CpgEdge, CpgNode, TaintCrossingPolicy, VarAccess};
 
@@ -20,7 +20,8 @@ pub const MAX_TAINT_DESCENT_DEPTH: usize = 2;
 /// framed root whose projection dropped a node published nothing and is walked node-keyed, with
 /// the return vetoes its framed pass left (one set per root and walk); a replay with a vetoed hop
 /// lets a later arrival with fewer crossings, or a late depth-zero one, expand a node again
-/// ([`ReplayState`]).
+/// ([`ReplayState`]). Then the second stage adds what the wrapped assignments feed across lines
+/// (`trace_feeds`).
 macro_rules! walk_root {
     ($cpg:expr, $framed:expr, $($arg:expr),+ $(,)?) => {
         let mut vetoes = ReturnVetoes::default();
@@ -31,6 +32,7 @@ macro_rules! walk_root {
         } else if !$framed || fallback {
             $cpg.taint_trace_from_root::<NodeState>($($arg),+, &mut vetoes);
         }
+        $cpg.add_wrapped_reach($framed, $($arg),+, &mut vetoes);
     };
 }
 
@@ -123,6 +125,10 @@ pub struct Trace {
     pub degraded: bool,
     pub warnings: Vec<String>,
     pub ordering_warnings: Vec<OrderingWarning>,
+    /// What the second stage added, with the routes of its nodes. Of the maps above only
+    /// `frontier_by_root` and `data_flow_hops` hold anything for it; every other entry is the one
+    /// the walk without the cross-line hops of wrapped assignments has.
+    pub added: super::trace_feeds::AddedReach,
 }
 
 impl Trace {
@@ -139,12 +145,12 @@ impl Trace {
 
 impl CodePropertyGraph {
     fn attach_data_flow_hops(&self, trace: &mut Trace) {
-        let pairs: BTreeSet<_> = trace
-            .parents_by_root
-            .iter()
-            .filter_map(|(&(_, child), &(parent, relation))| {
-                (relation == Relation::DataFlow).then_some((parent, child))
-            })
+        let parents = trace.parents_by_root.iter();
+        let pairs: BTreeSet<_> = parents
+            .map(|(&(_, child), &(parent, relation))| (parent, child, relation))
+            .chain(trace.added.hops())
+            .filter(|&(_, _, relation)| relation == Relation::DataFlow)
+            .map(|(parent, child, _)| (parent, child))
             .collect();
         for (parent, child) in pairs {
             let confidence = self
@@ -296,7 +302,7 @@ impl CodePropertyGraph {
             } else {
                 self.cfg_scope_for_seed(file, line, has_cfg, &mut trace)
             };
-            let no_exclusions = BTreeSet::new();
+            let no_exclusions: ExcludedHops = &|_, _, _| false;
             for root in roots {
                 walk_root!(
                     self,
@@ -310,7 +316,7 @@ impl CodePropertyGraph {
                     None,
                     (site_view, &mut proof_cache),
                     &mut descent_gate_cache,
-                    &no_exclusions,
+                    no_exclusions,
                     return_flow_mode,
                     policy,
                     ledger,
@@ -338,17 +344,16 @@ impl CodePropertyGraph {
         order: Option<&dyn SameLineOrderView>,
         return_flow_mode: ReturnFlowMode,
     ) -> Trace {
-        let no_exclusions = BTreeSet::new();
-        self.taint_trace_nodes_impl(roots, order, &no_exclusions, return_flow_mode, "primary")
+        self.taint_trace_nodes_impl(roots, order, &|_, _, _| false, return_flow_mode, "primary")
     }
 
     /// P14 fix-wave BLOCKER fix: like [`Self::taint_trace_nodes`], but every hop `(from, to)` in
     /// `excluded_hops` is skipped outright, as if the edge did not exist — it is not merely refused
     /// as a boundary, it is never even considered (no `BoundaryEdge` is recorded for it either).
-    /// Used by `reasoning::taint_reaches::witness_mode` to test whether a sink stays reachable from
-    /// a single source root after cutting every proven sanitizer-transition hop, i.e. whether a
-    /// `Sanitized` downgrade is bypass-proven (see
-    /// `reasoning::sanitizer_walk::sanitizer_bypass_exclusions`). Shares the SAME core
+    /// `reasoning::taint_reaches::witness_mode` uses the per-hop form
+    /// (`taint_trace_nodes_excluding_where`) to test whether a sink stays reachable from a single
+    /// source root after cutting every proven sanitizer-transition hop, i.e. whether a `Sanitized`
+    /// downgrade is bypass-proven (see `reasoning::sanitizer_walk::SanitizerHops`). Shares the SAME core
     /// (`taint_trace_from_root`) as [`Self::taint_trace`]/[`Self::taint_trace_nodes`] — doctrine-6,
     /// exactly one walk implementation.
     pub fn taint_trace_nodes_excluding(
@@ -367,14 +372,27 @@ impl CodePropertyGraph {
         excluded_hops: &BTreeSet<(NodeIndex, NodeIndex)>,
         return_flow_mode: ReturnFlowMode,
     ) -> Trace {
-        self.taint_trace_nodes_impl(roots, order, excluded_hops, return_flow_mode, "bypass")
+        let excluded = |from, to, _| excluded_hops.contains(&(from, to));
+        self.taint_trace_nodes_excluding_where(roots, order, &excluded, return_flow_mode)
+    }
+
+    /// The same with the exclusion decided per candidate hop `(from, to, relation)`, whether or not
+    /// some published entry is that hop.
+    pub(crate) fn taint_trace_nodes_excluding_where(
+        &self,
+        roots: &[NodeIndex],
+        order: Option<&dyn SameLineOrderView>,
+        excluded: ExcludedHops<'_>,
+        return_flow_mode: ReturnFlowMode,
+    ) -> Trace {
+        self.taint_trace_nodes_impl(roots, order, excluded, return_flow_mode, "bypass")
     }
 
     fn taint_trace_nodes_impl(
         &self,
         roots: &[NodeIndex],
         order: Option<&dyn SameLineOrderView>,
-        excluded_hops: &BTreeSet<(NodeIndex, NodeIndex)>,
+        excluded_hops: ExcludedHops<'_>,
         return_flow_mode: ReturnFlowMode,
         walk: &'static str,
     ) -> Trace {
@@ -565,22 +583,6 @@ impl CodePropertyGraph {
         })
     }
 
-    /// Function-scoped forward reachability over the SAME edges [`CodePropertyGraph::taint_trace`]
-    /// traverses: DataFlow edges plus function-scoped same-line assignment propagation (including the
-    /// Def → same-line-Use arm that re-supplies `data_flow.rs`'s dropped same-line def→use edges),
-    /// staying within `start`'s `(file,function,function_start_line)`. Boundary classification
-    /// ([`crate::reasoning::shape::reachability_for_node`]) uses this instead of the legacy
-    /// `dfg_forward_reachable`, whose same-line propagation keys on `(file,line)` alone and so leaks
-    /// across functions that share a line in minified one-line-per-file JS/TS — there it would
-    /// classify a sink in a *different* function as `BoundaryExited` off an unrelated boundary.
-    /// Routing both the trace BFS and boundary classification through one function-scoped primitive
-    /// — and through one shared `taint_neighbors` — keeps them from diverging. The same-line def→use
-    /// recovery lives in `taint_neighbors`, so this primitive needs no special seeding.
-    pub(crate) fn forward_reachable_in_function(&self, start: NodeIndex) -> BTreeSet<NodeIndex> {
-        let mut warnings = Vec::new();
-        self.forward_reachable_in_function_ordered(start, None, &mut warnings)
-    }
-
     /// Tier-1 opt-in adapter: preserve the existing FlowPath fan shape while
     /// sourcing reachability from the same mode-aware trace walker as Tier-2.
     pub fn taint_forward_cfg_with_return_flow(
@@ -632,7 +634,8 @@ impl CodePropertyGraph {
                 .filter(|&&node| node != *root)
                 .filter_map(|&node| self.to_var_location(node).map(|location| (location, node)))
                 .collect();
-            targets.sort_by(|left, right| left.0.cmp(&right.0));
+            // Of two nodes at one location, the one the walk reached in its first stage stands.
+            targets.sort_by_key(|(at, node)| (at.clone(), trace.added.contains(*root, *node)));
             targets.dedup_by(|left, right| left.0 == right.0);
             if targets.is_empty() {
                 continue;
@@ -657,6 +660,17 @@ impl CodePropertyGraph {
         (paths, evidence)
     }
 
+    /// Function-scoped forward reachability over the SAME edges [`CodePropertyGraph::taint_trace`]
+    /// traverses: DataFlow edges plus function-scoped same-line assignment propagation (including the
+    /// Def → same-line-Use arm that re-supplies `data_flow.rs`'s dropped same-line def→use edges),
+    /// staying within `start`'s `(file,function,function_start_line)`. Boundary classification
+    /// ([`crate::reasoning::shape::reachability_for_node`]) uses this instead of the legacy
+    /// `dfg_forward_reachable`, whose same-line propagation keys on `(file,line)` alone and so leaks
+    /// across functions that share a line in minified one-line-per-file JS/TS — there it would
+    /// classify a sink in a *different* function as `BoundaryExited` off an unrelated boundary.
+    /// Routing both the trace BFS and boundary classification through one function-scoped primitive
+    /// — and through one shared `taint_neighbors` — keeps them from diverging. The same-line def→use
+    /// recovery lives in `taint_neighbors`, so this primitive needs no special seeding.
     pub(crate) fn forward_reachable_in_function_ordered(
         &self,
         start: NodeIndex,
@@ -684,6 +698,35 @@ impl CodePropertyGraph {
         }
         visited.remove(&start);
         visited
+    }
+
+    /// What the closure `reached` of [`Self::forward_reachable_in_function_ordered`] from `start`
+    /// gains when the cross-line hops of wrapped assignments (`value_feed.rs`) count.
+    pub(crate) fn forward_reachable_across_lines(
+        &self,
+        start: NodeIndex,
+        reached: &BTreeSet<NodeIndex>,
+        order: Option<&dyn SameLineOrderView>,
+        ordering_warnings: &mut Vec<OrderingWarning>,
+    ) -> BTreeSet<NodeIndex> {
+        let fed = |node: NodeIndex| self.value_feed_targets(node, ReturnFlowMode::Off);
+        let mut queue: VecDeque<_> = std::iter::once(start)
+            .chain(reached.iter().copied())
+            .flat_map(fed)
+            .collect();
+        let mut added = BTreeSet::new();
+        while let Some((node, _)) = queue.pop_front() {
+            if node == start || reached.contains(&node) || !added.insert(node) {
+                continue;
+            }
+            queue.extend(fed(node));
+            for next in self.forward_reachable_in_function_ordered(node, order, ordering_warnings) {
+                if next != start && !reached.contains(&next) && added.insert(next) {
+                    queue.extend(fed(next));
+                }
+            }
+        }
+        added
     }
 
     /// Same-function, same-path `Use` nodes for a `Def` on ANY line — re-supplies the field def→use

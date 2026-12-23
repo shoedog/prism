@@ -1,8 +1,12 @@
 //! Python resolution facts.
 
+pub(crate) mod accessors;
 pub(crate) mod bare_import;
 pub(crate) mod local_names;
 
+#[cfg(test)]
+#[path = "python/accessors_tests.rs"]
+mod accessors_tests;
 #[cfg(test)]
 #[path = "python/bare_import_census_tests.rs"]
 mod bare_import_census_tests;

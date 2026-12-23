@@ -6,13 +6,15 @@
 //! with a flag), every directed `edge` (endpoints carried as full typed records, duplicates kept)
 //! and a terminal `summary`. Identities are full records, never NodeIndex or `CpgNode` equality,
 //! and two nodes with one full identity are refused. It reads only public API and never
-//! reads `PRISM_EDGES_BYTES`; the output carries no path of the repository root.
+//! reads `PRISM_EDGES_BYTES`; the output carries no path of the repository root. The edges and their
+//! counts include the `value_feed` ones (#1093), so an arm before them has fewer.
 
 use anyhow::{bail, Context, Result};
 use petgraph::graph::{DiGraph, NodeIndex};
 use petgraph::visit::EdgeRef;
 use petgraph::Direction;
 use prism::access_path::AccessPath;
+use prism::ast::ValueFeedRole;
 use prism::cpg::{CpgEdge, CpgNode, FlowConfidence, FlowDoubt, StmtKind, VarAccess};
 use prism::navigation::NavigationIndex;
 use prism::repo_loader::{load_repo, LoadedRepo};
@@ -179,6 +181,9 @@ enum EdgeRec {
     ReturnInput,
     Contains,
     FieldOf,
+    ValueFeed {
+        role: ValueFeedRole,
+    },
 }
 
 fn resolution(confidence: ResolutionConfidence) -> &'static str {
@@ -223,6 +228,7 @@ fn edge_rec(edge: &CpgEdge) -> EdgeRec {
         CpgEdge::ReturnInput => EdgeRec::ReturnInput,
         CpgEdge::Contains => EdgeRec::Contains,
         CpgEdge::FieldOf => EdgeRec::FieldOf,
+        CpgEdge::ValueFeed(role) => EdgeRec::ValueFeed { role: *role },
     }
 }
 

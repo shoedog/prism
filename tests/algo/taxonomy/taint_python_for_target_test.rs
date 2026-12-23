@@ -85,7 +85,7 @@ fn test_python_taint_async_for_target_reaches_sink() {
 }
 
 /// A header whose iterable is read on other lines than the target, beside the plain multi-line
-/// assignment it must behave like, and the one-line forms of both.
+/// assignment, and the one-line forms of both.
 const SPLIT: &str = r#"import os
 from flask import request
 
@@ -130,12 +130,19 @@ fn test_python_taint_one_line_for_header_reaches_sink() {
     assert!(taint_sink_lines(SPLIT, &[30]).contains(&32));
 }
 
+/// The wrapped-assignment hop (`src/cpg/value_feed.rs`) joins the read of `cmd` to `x` two lines up.
 #[test]
-fn test_python_taint_control_known_limit_multi_line_assign_and_header_lose_the_flow() {
-    // Existing limit: the walk joins a read to a def only on the same line, and the read of
-    // `cmd` sits on a later line than the def of `x` in both forms. Not fixed here.
-    let sinks = taint_sink_lines(SPLIT, &[6, 15]);
-    assert!(!sinks.contains(&11) && !sinks.contains(&20), "{sinks:?}");
+fn test_python_taint_multi_line_assign_reaches_sink() {
+    let sinks = taint_sink_lines(SPLIT, &[6]);
+    assert!(sinks.contains(&11), "{sinks:?}");
+}
+
+#[test]
+fn test_python_taint_control_known_limit_multi_line_header_loses_the_flow() {
+    // Existing limit: the walk joins a read to a def only on the same line, except in a wrapped
+    // assignment; the read of `cmd` sits on a later line than the def of `x`. Not fixed here.
+    let sinks = taint_sink_lines(SPLIT, &[15]);
+    assert!(!sinks.contains(&20), "{sinks:?}");
 }
 
 /// A parenthesized tuple target split over lines, beside the same split tuple assignment.

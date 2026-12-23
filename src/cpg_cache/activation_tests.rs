@@ -123,10 +123,10 @@ fn old_and_future_prefixes_emit_the_existing_diagnostic_exactly_once() {
 
 #[test]
 fn a_cache_at_the_base_layout_version_never_reaches_the_payload_decoder() {
-    // The path-module and path-export tables of js-modules slice 1a (#352) change `CallGraph`
-    // inside the positional bincode layout, so a file written by main before it (v219) holds
-    // another layout: the version prefix must reject it before the payload decoder runs.
-    const BASE_LAYOUT: u32 = 219;
+    // The Go inventory of #1088 1g keeps the build profile of each file inside the
+    // positional bincode layout, so a file written by main before it (v222) holds another
+    // layout: the version prefix must reject it before the payload decoder runs.
+    const BASE_LAYOUT: u32 = 222;
     assert!(super::super::CACHE_VERSION > BASE_LAYOUT);
     let (graph, hashes) = fixture();
     let mut bytes = owned_encoding(&graph, &hashes);
