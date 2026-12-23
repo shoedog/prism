@@ -189,7 +189,9 @@ impl CallGraph {
             };
             reads.extend(getters.into_iter().map(|getter| PropertyAccessRecord {
                 enclosing: enclosing.clone(),
-                getter: getter.clone(),
+                accessor: getter.clone(),
+                kind: crate::call_graph::PropertyAccessKind::Read,
+                confidence: crate::resolution::ResolutionConfidence::NameOnly,
                 site: PropertyAccessSite {
                     file: path.to_string(),
                     line: attribute.start_position().row + 1,

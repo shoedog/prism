@@ -493,32 +493,33 @@ impl NavigationIndex {
         // `cg.callers`/`cg.calls` loops above either — this is the only
         // place they reach `direct_callers`/`direct_callees`).
         for acc in &cg.property_accesses {
+            let kind = acc.kind.resolution_kind();
             idx.incoming_by_target
-                .entry(acc.getter.clone())
+                .entry(acc.accessor.clone())
                 .or_default()
                 .push(IndexedIncomingCall {
                     caller: acc.enclosing.clone(),
-                    callee_name: acc.getter.name.clone(),
+                    callee_name: acc.accessor.name.clone(),
                     call_site_line: acc.site.line,
                     start_byte: acc.site.start_byte,
                     end_byte: acc.site.end_byte,
                     qualifier: None,
-                    confidence: ResolutionConfidence::NameOnly,
-                    kind: ResolutionKind::PropertyAccess,
+                    confidence: acc.confidence,
+                    kind,
                 });
             idx.outgoing_by_caller
                 .entry(acc.enclosing.clone())
                 .or_default()
                 .push(IndexedOutgoingCallSite {
-                    callee_name: acc.getter.name.clone(),
+                    callee_name: acc.accessor.name.clone(),
                     call_site_line: acc.site.line,
                     start_byte: acc.site.start_byte,
                     end_byte: acc.site.end_byte,
                     qualifier: None,
                     resolved: vec![IndexedResolvedTarget {
-                        target: acc.getter.clone(),
-                        confidence: ResolutionConfidence::NameOnly,
-                        kind: ResolutionKind::PropertyAccess,
+                        target: acc.accessor.clone(),
+                        confidence: acc.confidence,
+                        kind,
                     }],
                 });
         }
@@ -1130,22 +1131,22 @@ mod tests {
     }
 
     /// #1133: the accessor index is whole-program state too. The getter is declared in the
-    /// unchanged file and the edited file calls through it.
+    /// unchanged file and the edited file calls through it and writes it.
     #[test]
-    fn incremental_from_previous_refuses_calls_of_python_accessors() {
+    fn incremental_from_previous_resolves_python_accessors_again() {
         let dir = tempfile::tempdir().unwrap();
-        let getter = "class R:\n    @property\n    def ex(self):\n        return self._ex\n";
+        let getter = "class R:\n    @property\n    def ex(self):\n        return self._ex\n    @ex.setter\n    def ex(self, v):\n        self._ex = v\n";
         let user = |n: u8| {
-            format!("from resp import R\n\n\ndef f(r: R, x):\n    r.ex(x)\n    return {n}\n")
+            format!("from resp import R\n\n\ndef f(r: R, x):\n    r.ex(x)\n    r.ex = {n}\n")
         };
         write_files(dir.path(), &[("resp.py", getter), ("main.py", &user(1))]);
         let v1 = full_session(dir.path());
         write_files(dir.path(), &[("main.py", &user(2))]);
         let incremental = incremental_session(&v1, dir.path(), &["main.py"]);
         let full = full_session(dir.path());
-        let callers = |s| queries::callers(s, Some("ex"), None, None, 1).unwrap();
-        assert_eq!(callers(&full), callers(&incremental));
-        let kinds: Vec<_> = callers(&incremental)
+        let callees = |s| queries::callees(s, Some("f"), None, None, 1).unwrap();
+        assert_eq!(callees(&full), callees(&incremental));
+        let kinds: Vec<_> = callees(&incremental)
             .items
             .iter()
             .flat_map(|item| item.why.clone())
@@ -1154,7 +1155,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(kinds, ["property_access"]);
+        assert_eq!(kinds, ["property_access", "property_write"]);
     }
 
     /// P9 plumbing: framework-entry state (Flask/FastAPI/Express route

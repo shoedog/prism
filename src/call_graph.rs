@@ -446,26 +446,46 @@ pub struct PropertyAccessSite {
     pub end_byte: usize,
 }
 
-/// P7 S2: one recognized Python read of a property: a LOAD of an `@property`/
-/// `@cached_property`, or the called attribute `x.prop` of `x.prop(..)`, which
-/// runs any getter spelling of `resolution::python::accessors`.
+/// What a Python attribute access runs.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+pub enum PropertyAccessKind {
+    /// A getter: `x.prop`, also as the called attribute of `x.prop(..)`.
+    Read,
+    /// A setter (`x.prop = v`) or a deleter (`del x.prop`).
+    Write,
+}
+
+impl PropertyAccessKind {
+    /// The kind of the nav edge.
+    pub fn resolution_kind(self) -> crate::resolution::ResolutionKind {
+        match self {
+            Self::Read => crate::resolution::ResolutionKind::PropertyAccess,
+            Self::Write => crate::resolution::ResolutionKind::PropertyWrite,
+        }
+    }
+}
+
+/// P7 S2, #1133: one recognized Python access that runs an accessor.
 ///
 /// Deliberately NOT a `CallSite` — mirrors the architecture note on
 /// `CallGraph::go_registrations`: minting a synthetic CallSite here would
-/// resolve through the ordinary call ladder and could mint a wrong-kind/
-/// Exact edge (the exact hole P5's spec review caught). Surfaced as NameOnly
-/// `property_access` nav edges at query time
-/// (`NavigationIndex::build_resolved_call_edges`). Nav-only per the
+/// resolve through the ordinary call ladder and could mint a wrong-kind
+/// edge. Surfaced as `property_access`/`property_write` nav edges at query
+/// time (`NavigationIndex::build_resolved_call_edges`). Nav-only per the
 /// consumer-visibility doctrine — never consulted by CPG Call/Return edges,
-/// Step-5b DataFlow, or any non-nav consumer (there is no S3 resolve-time
-/// consult path at all, unlike Go func-field snapshots/`FuncValueField`).
+/// Step-5b DataFlow, or any non-nav consumer.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct PropertyAccessRecord {
     /// The innermost function that runs the access.
     pub enclosing: FunctionId,
-    /// The decorated getter.
-    pub getter: FunctionId,
+    /// The getter, setter or deleter.
+    pub accessor: FunctionId,
     pub site: PropertyAccessSite,
+    pub kind: PropertyAccessKind,
+    /// `Exact` when the receiver's class is known and holds one accessor.
+    pub confidence: crate::resolution::ResolutionConfidence,
 }
 
 /// The call graph for a set of parsed files.
@@ -811,6 +831,10 @@ pub struct CallGraph {
     /// comprehension targets, and `with ... as` alias targets (F4).
     #[serde(default)]
     pub property_access_store_skips: usize,
+    /// #1133: plain reads at a receiver whose class is known to have no accessor
+    /// of the name; they get no edge by name.
+    #[serde(default)]
+    pub property_access_settled_without_accessor: usize,
     /// P8: Rust macro-argument call-extraction telemetry, keyed by file path.
     /// Unlike the whole-program-derived P5/P7 facts above, this is purely
     /// per-file/per-function derived (a pure function of that file's own
@@ -1041,6 +1065,7 @@ impl CallGraph {
             property_accesses: BTreeSet::new(),
             property_access_fanout_skips: 0,
             property_access_store_skips: 0,
+            property_access_settled_without_accessor: 0,
             macro_arg_facts: BTreeMap::new(),
             macro_shadow_intersection: BTreeSet::new(),
             framework_entries: BTreeSet::new(),
@@ -1336,6 +1361,7 @@ impl CallGraph {
             property_accesses: BTreeSet::new(),
             property_access_fanout_skips: 0,
             property_access_store_skips: 0,
+            property_access_settled_without_accessor: 0,
             macro_arg_facts: BTreeMap::new(),
             macro_shadow_intersection: rust::macro_args::transparent_shadow_intersection(
                 &macro_shadow,
@@ -1787,6 +1813,7 @@ impl CallGraph {
             property_accesses: BTreeSet::new(),
             property_access_fanout_skips: 0,
             property_access_store_skips: 0,
+            property_access_settled_without_accessor: 0,
             macro_arg_facts,
             macro_shadow_intersection: initial.macro_shadow,
             // P9: whole-program framework-entry state — left empty here,
@@ -4071,6 +4098,7 @@ impl CallGraph {
         self.property_accesses.clear();
         self.property_access_fanout_skips = 0;
         self.property_access_store_skips = 0;
+        self.property_access_settled_without_accessor = 0;
     }
 
     /// P7: scan `files` for Python `@property`/`@cached_property` getters
@@ -4265,8 +4293,10 @@ impl CallGraph {
         for getter in getters {
             self.property_accesses.insert(PropertyAccessRecord {
                 enclosing: caller_id.clone(),
-                getter,
+                accessor: getter,
                 site: site.clone(),
+                kind: PropertyAccessKind::Read,
+                confidence: crate::resolution::ResolutionConfidence::NameOnly,
             });
         }
     }
@@ -4754,6 +4784,7 @@ impl CallGraph {
             property_accesses: BTreeSet::new(),
             property_access_fanout_skips: 0,
             property_access_store_skips: 0,
+            property_access_settled_without_accessor: 0,
             macro_arg_facts,
             // P8: like the JS/Go/Python whole-program facts left empty above,
             // this is NOT left empty — `build_direct_subset` scans the FULL

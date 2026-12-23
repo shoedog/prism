@@ -447,10 +447,15 @@ pub(crate) fn call_stats_with_go_import_trace(
     // way to reach call-stats.
     let mut property_access_cached_property_recorded = 0usize;
     for acc in &cg.property_accesses {
-        *kinds.entry("property_access").or_default() += 1;
-        *kind_nameonly.entry("property_access").or_default() += 1;
-        demoted += 1;
-        if cg.cached_property_getters.contains(&acc.getter) {
+        let kind = acc.kind.resolution_kind().as_str();
+        *kinds.entry(kind).or_default() += 1;
+        if acc.confidence == ResolutionConfidence::Exact {
+            *kind_exact.entry(kind).or_default() += 1;
+        } else {
+            *kind_nameonly.entry(kind).or_default() += 1;
+            demoted += 1;
+        }
+        if cg.cached_property_getters.contains(&acc.accessor) {
             property_access_cached_property_recorded += 1;
         }
     }
@@ -529,6 +534,7 @@ pub(crate) fn call_stats_with_go_import_trace(
         "property_accesses_recorded": cg.property_accesses.len(),
         "property_access_fanout_skips": cg.property_access_fanout_skips,
         "property_access_store_skips": cg.property_access_store_skips,
+        "property_access_settled_without_accessor": cg.property_access_settled_without_accessor,
         "property_access_cached_property_recorded": property_access_cached_property_recorded,
         "framework_entries_recorded": cg.framework_entries.len(),
         "framework_entry_unresolved_handlers": cg.framework_entry_unresolved_handlers,

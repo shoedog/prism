@@ -39,20 +39,18 @@ pub enum ResolutionKind {
     /// gated inside the interface-consult miss path. NameOnly — the target is
     /// one of 1..=3 distinct registration targets recorded for the field.
     FuncValueField,
-    /// P7 S2: a Python read of a property, surfaced as a NameOnly nav edge: a
-    /// LOAD of an `@property`/`@cached_property` (`self.attr` same-class/
-    /// single-base narrowed, or an unknown/`cls` receiver capped fanout), or
-    /// the called attribute of `x.prop(..)` at a receiver of known class, for
-    /// any getter spelling of `resolution::python::accessors`. Never
-    /// produced by `resolve_call_site_full` — mirrors `CallbackRegistration`:
-    /// property accesses are not `CallSite`s (a synthetic CallSite here could
-    /// mint a wrong-kind/Exact edge through the ordinary call ladder); this
-    /// kind labels edges synthesized directly from
+    /// P7 S2, #1133: a Python read that runs a getter (`x.prop`, also as the
+    /// called attribute of `x.prop(..)`). Exact when the receiver's class is
+    /// known and holds one getter of the name, else NameOnly. Never produced
+    /// by `resolve_call_site_full` — mirrors `CallbackRegistration`: these are
+    /// not `CallSite`s; the kind labels edges synthesized from
     /// `CallGraph::property_accesses` in
-    /// `NavigationIndex::build_resolved_call_edges`. Unlike `FuncValueField`,
-    /// there is no S3 resolve-time consult path at all (nav-only, no CPG/
-    /// DataFlow consumer ever sees it).
+    /// `NavigationIndex::build_resolved_call_edges` (nav-only, no CPG/
+    /// DataFlow consumer ever sees them).
     PropertyAccess,
+    /// #1133: `x.prop = v` or `del x.prop`, which runs a setter or deleter.
+    /// Only at a receiver of known class; otherwise as `PropertyAccess`.
+    PropertyWrite,
     /// P9 S3: a Flask/FastAPI/Express route registration
     /// (`@app.route("/x")`, `app.get("/x", handler)`) surfaced as a NameOnly
     /// nav edge. Never produced by `resolve_call_site_full` — mirrors
@@ -115,6 +113,7 @@ impl ResolutionKind {
             ResolutionKind::CallbackRegistration => "callback_registration",
             ResolutionKind::FuncValueField => "func_value_field",
             ResolutionKind::PropertyAccess => "property_access",
+            ResolutionKind::PropertyWrite => "property_write",
             ResolutionKind::FrameworkEntry => "framework_entry",
             ResolutionKind::ReturnTyped => "return_typed",
             ResolutionKind::FieldTyped => "field_typed",
