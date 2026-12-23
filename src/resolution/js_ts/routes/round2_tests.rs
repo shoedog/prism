@@ -239,3 +239,141 @@ fn an_unread_override_refuses() {
     let flow = map("overrides: { widget: 'link:./w' }\n");
     assert_eq!(at(&[APP, M, flow], M.0, "widget"), unread, "pnpm flow map");
 }
+
+/// npm's `$name` override names a dependency of the install root, and counts as its spec.
+/// Fields and the root rule: `@npmcli/arborist` `lib/edge.js`.
+#[test]
+fn an_npm_override_reference_is_read_at_the_install_root() {
+    const LOCK: File<'static> = ("package-lock.json", "{}");
+    let (external, unread) = ("external:dependency", "unknown:override_unread");
+    let local = "unknown:dependency_not_registry";
+    let root =
+        |fields: &str| format!(r#"{{"name":"app","dependencies":{{"widget":"^1.0.0"}},{fields}}}"#);
+    let same = r#""overrides":{"widget":"$widget"}"#;
+    let mut misses = Vec::new();
+    let mut row = |what: &str, files: &[File<'_>], importer: &str, want: &str| {
+        let got = at(files, importer, "widget");
+        if got != want {
+            misses.push(format!("{what}: got {got}, want {want}"));
+        }
+    };
+    for (what, fields, want) in [
+        ("the dependency itself", same, external),
+        (
+            "nested in another package's overrides",
+            r#""overrides":{"other":{"widget":"$widget"}}"#,
+            external,
+        ),
+        (
+            "devDependencies",
+            r#""devDependencies":{"fork":"1.2.0"},"overrides":{"widget":"$fork"}"#,
+            external,
+        ),
+        (
+            "optionalDependencies",
+            r#""optionalDependencies":{"fork":"1.2.0"},"overrides":{"widget":"$fork"}"#,
+            external,
+        ),
+        (
+            "peerDependencies",
+            r#""peerDependencies":{"@s/fork":"1"},"overrides":{"widget":{".":"$@s/fork"}}"#,
+            external,
+        ),
+        (
+            "two entries that agree",
+            r#""devDependencies":{"widget":"^1.0.0"},"overrides":{"widget":"$widget"}"#,
+            external,
+        ),
+        (
+            "file:",
+            r#""devDependencies":{"fork":"file:./w"},"overrides":{"widget":"$fork"}"#,
+            local,
+        ),
+        (
+            "link:",
+            r#""devDependencies":{"fork":"link:./w"},"overrides":{"widget":"$fork"}"#,
+            local,
+        ),
+        (
+            "workspace:",
+            r#""devDependencies":{"fork":"workspace:*"},"overrides":{"widget":"$fork"}"#,
+            local,
+        ),
+        (
+            "control: no entry",
+            r#""overrides":{"widget":"$fork"}"#,
+            unread,
+        ),
+        (
+            "control: two entries that disagree",
+            r#""devDependencies":{"widget":"^2.0.0"},"overrides":{"widget":"$widget"}"#,
+            unread,
+        ),
+        (
+            "control: a reference to a reference",
+            r#""devDependencies":{"fork":"$widget"},"overrides":{"widget":"$fork"}"#,
+            unread,
+        ),
+        (
+            "control: an entry that is no string",
+            r#""devDependencies":{"fork":{}},"overrides":{"widget":"$fork"}"#,
+            unread,
+        ),
+        (
+            "control: no package name",
+            r#""devDependencies":{"fork":"1"},"overrides":{"widget":"$fork/x"}"#,
+            unread,
+        ),
+        (
+            "control: a field npm does not read",
+            r#""resolutions":{"widget":"$widget"}"#,
+            unread,
+        ),
+    ] {
+        let pkg = root(fields);
+        row(what, &[("package.json", &pkg), LOCK, M], M.0, want);
+    }
+
+    let pkg = root(same);
+    row(
+        "control: no lock file names the manager",
+        &[("package.json", &pkg), M],
+        M.0,
+        unread,
+    );
+    let pnpm: File<'_> = ("pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
+    let files = [("package.json", pkg.as_str()), pnpm, M];
+    row("control: pnpm installs", &files, M.0, unread);
+
+    // A workspace in a subdirectory: its root is the install root, a member is not.
+    let importer = "web/packages/a/src/main.ts";
+    let ws = |overrides: &str| {
+        format!(
+            r#"{{"workspaces":["packages/*"],"dependencies":{{"widget":"^1.0.0"}}{overrides}}}"#
+        )
+    };
+    let (at_root, plain) = (ws(&format!(",{same}")), ws(""));
+    let lock: File<'_> = ("web/package-lock.json", "{}");
+    let main: File<'_> = (importer, "import 'widget';");
+    let member: File<'_> = ("web/packages/a/package.json", r#"{"name":"a"}"#);
+    row(
+        "the workspace root",
+        &[("web/package.json", &at_root), lock, member, main],
+        importer,
+        external,
+    );
+    let files = [
+        ("web/package.json", plain.as_str()),
+        lock,
+        ("web/packages/a/package.json", pkg.as_str()),
+        ("web/packages/a/package-lock.json", "{}"),
+        main,
+    ];
+    row(
+        "control: a member is not the install root",
+        &files,
+        importer,
+        unread,
+    );
+    assert!(misses.is_empty(), "\n{}", misses.join("\n"));
+}
