@@ -392,6 +392,13 @@ impl GoImportIndex {
         }
     }
 
+    /// The package clause of the Go file `path`.
+    pub(crate) fn clause_of(&self, path: &str) -> Option<&str> {
+        let facts = self.dirs.get(dir_of(path))?;
+        let file = facts.files.iter().find(|f| f.base == base_of(path))?;
+        file.clause.as_deref()
+    }
+
     /// V(c, D): the files of `dir` the Go caller file `caller` (clause `caller_clause`) can see.
     pub(crate) fn visible<'a>(
         &'a self,

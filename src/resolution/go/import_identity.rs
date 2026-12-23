@@ -23,9 +23,9 @@
 //! position) keep their own lookup.
 
 use crate::call_graph::go::import_index::{
-    base_of, dir_of, plain_import_path, GoCoverage, GoLookupKind, GoMemberKind,
+    dir_of, plain_import_path, GoCoverage, GoLookupKind, GoMemberKind,
 };
-use crate::call_graph::go::import_sites::{GoSiteBinding, GoStoredName};
+use crate::call_graph::go::import_sites::{GoFileDefaults, GoSiteBinding, GoStoredName};
 use crate::call_graph::{CallGraph, CallSite, FunctionId};
 use std::collections::BTreeSet;
 
@@ -139,9 +139,11 @@ fn join(dir: &str, base: &str) -> String {
 pub(super) struct Reading<'a> {
     pub(super) class: GoImportClass,
     caller: &'a str,
-    /// Every import path the site may bind: its alias spec's, or every default spec's of the
-    /// file (except `import "C"`). `None`: a literal that was not read (an escape).
+    /// The import path of every alias spec the site may bind. `None`: a literal that was not
+    /// read (an escape).
     named: Vec<Option<&'a str>>,
+    /// The site may bind any default spec of the file (except `import "C"`).
+    defaults: Option<&'a GoFileDefaults>,
     /// `binding_at` answered for the qualifier.
     binding_known: bool,
     /// No file the reading depends on holds a parse error.
@@ -201,11 +203,15 @@ impl CallGraph {
             return Some("path_not_one_to_one");
         }
         let mut named = reading.named.iter();
-        if !named.all(|path| path.is_some_and(plain_import_path)) {
+        if !named.all(|path| path.is_some_and(plain_import_path))
+            || reading.defaults.is_some_and(|defaults| !defaults.plain)
+        {
             return Some("import_path_not_plain");
         }
         let mut named = reading.named.iter().flatten();
-        if named.any(|path| index.incomplete_for(path, reading.caller)) {
+        if named.any(|path| index.incomplete_for(path, reading.caller))
+            || reading.defaults.is_some_and(|defaults| defaults.incomplete)
+        {
             return Some("inventory_incomplete");
         }
         if !reading.targets_parsed {
@@ -225,18 +231,19 @@ impl CallGraph {
         let q = site.qualifier.as_deref()?;
         let name = site.callee_name.as_str();
         let caller = site.caller.file.as_str();
-        let specs = &facts.files.get(caller)?.specs;
-        let caller_clause = self.go_caller_clause(caller);
-        let caller_clause = caller_clause.as_deref();
+        let file = facts.files.get(caller)?;
+        let specs = &file.specs;
+        let caller_clause = facts.index.clause_of(caller);
         let mut reading = Reading {
             class: GoImportClass::of(GoImportOutcome::NotImport("no_binder")),
             caller,
             named: Vec::new(),
+            defaults: None,
             binding_known: true,
             targets_parsed: true,
             targets_read: true,
         };
-        let (aliases, defaults): (&[usize], &[usize]) = match binding {
+        let aliases: &[usize] = match binding {
             GoSiteBinding::Local(kind) => {
                 reading.class = GoImportClass::of(GoImportOutcome::Shadowed(kind.clone()));
                 return Some(reading);
@@ -249,17 +256,11 @@ impl CallGraph {
                 reading.class = GoImportClass::of(GoImportOutcome::NotImport("unresolved"));
                 return Some(reading);
             }
-            GoSiteBinding::Alias(n) => (std::slice::from_ref(n), &[]),
-            GoSiteBinding::Default(list) => (&[], list),
-            GoSiteBinding::Unknown {
-                aliases, defaults, ..
-            } => {
+            GoSiteBinding::Alias(n) => std::slice::from_ref(n),
+            GoSiteBinding::Default(_) => &[],
+            GoSiteBinding::Unknown { aliases, .. } => {
                 reading.binding_known = false;
-                if aliases.is_empty() {
-                    (&[], defaults)
-                } else {
-                    (aliases, &[])
-                }
+                aliases
             }
         };
         if aliases.is_empty() && q == "C" && specs.iter().any(|s| s.is_pseudo_c()) {
@@ -273,21 +274,14 @@ impl CallGraph {
             reading.named.push(path);
             binders.extend(path.map(|path| (path, true)));
         }
-        for n in defaults {
-            let spec = specs.get(*n)?;
-            if spec.is_pseudo_c() {
-                continue;
-            }
-            let path = spec.path.as_deref();
-            reading.named.push(path);
-            let Some(path) = path else {
-                continue;
-            };
-            match self.go_default_spec_witness(path, caller, caller_clause, q) {
-                Witness::Binds => binders.push((path, false)),
-                // A damaged file may carry the clause `q`.
-                Witness::Damaged => reading.targets_parsed = false,
-                Witness::None => {}
+        if aliases.is_empty() {
+            // Every default spec of the file is a candidate.
+            let defaults = file.defaults(&facts.index, caller);
+            reading.defaults = Some(defaults);
+            // A damaged file may carry the clause `q`.
+            reading.targets_parsed = !defaults.damaged_for(q);
+            for n in defaults.binders(q) {
+                binders.extend(specs.get(*n)?.path.as_deref().map(|path| (path, false)));
             }
         }
         let legacy = self.imports.get(caller);
@@ -404,50 +398,7 @@ impl CallGraph {
     }
 }
 
-/// Whether a readable default spec binds `q` at a caller.
-enum Witness {
-    /// A file the caller can see in a directory of the spec's lookup has package clause `q`.
-    Binds,
-    /// No such file, but a visible file with a parse error and no clause may be one.
-    Damaged,
-    None,
-}
-
 impl CallGraph {
-    /// The package clause of the Go file `caller`, from the index.
-    fn go_caller_clause(&self, caller: &str) -> Option<String> {
-        let facts = self.go_import_facts.index.dirs.get(dir_of(caller))?;
-        facts
-            .files
-            .iter()
-            .find(|f| f.base == base_of(caller))
-            .and_then(|f| f.clause.clone())
-    }
-
-    fn go_default_spec_witness(
-        &self,
-        path: &str,
-        caller: &str,
-        caller_clause: Option<&str>,
-        q: &str,
-    ) -> Witness {
-        let index = &self.go_import_facts.index;
-        let lookup = index.lookup(path);
-        let mut damaged = false;
-        for dir in &lookup.dirs {
-            let visible = index.visible(dir, caller, caller_clause);
-            if visible.iter().any(|f| f.clause.as_deref() == Some(q)) {
-                return Witness::Binds;
-            }
-            damaged |= visible.iter().any(|f| f.parse_error && f.clause.is_none());
-        }
-        if damaged {
-            Witness::Damaged
-        } else {
-            Witness::None
-        }
-    }
-
     /// Whether the qualifier of `site` spells a name an import spec of its file binds in
     /// source: an explicit alias (whatever its literal), `C` for `import "C"`, or the package
     /// clause a readable default spec's directory witnesses. The census population of
@@ -457,21 +408,15 @@ impl CallGraph {
             return false;
         };
         let caller = site.caller.file.as_str();
-        let Some(file) = self.go_import_facts.files.get(caller) else {
+        let facts = &self.go_import_facts;
+        let Some(file) = facts.files.get(caller) else {
             return false;
         };
-        let caller_clause = self.go_caller_clause(caller);
         file.specs.iter().any(|spec| match &spec.name {
             GoStoredName::Alias(alias) => alias == q,
-            GoStoredName::Default if spec.is_pseudo_c() => q == "C",
-            GoStoredName::Default => spec.path.as_deref().is_some_and(|path| {
-                matches!(
-                    self.go_default_spec_witness(path, caller, caller_clause.as_deref(), q),
-                    Witness::Binds
-                )
-            }),
+            GoStoredName::Default => spec.is_pseudo_c() && q == "C",
             GoStoredName::Dot | GoStoredName::Blank => false,
-        })
+        }) || !file.defaults(&facts.index, caller).binders(q).is_empty()
     }
 }
 

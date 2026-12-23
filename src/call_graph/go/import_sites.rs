@@ -4,6 +4,9 @@
 //! binding of `q` (`binding_at`, PR 1a). A resolution that runs on a cache hit, without
 //! files, reads these instead of the syntax.
 
+mod defaults;
+pub(crate) use defaults::GoFileDefaults;
+
 use super::import_index::GoImportIndex;
 use crate::ast::go::import_specs::{GoImportLiteral, GoImportName};
 use crate::ast::go::qualifier_scope::{
@@ -67,6 +70,9 @@ pub(crate) struct GoFileImports {
     pub(crate) specs: Vec<GoStoredSpec>,
     /// `(start_byte, end_byte)` of a call site -> the binding of its qualifier.
     pub(crate) sites: BTreeMap<(usize, usize), GoSiteBinding>,
+    /// Computed from the specs and the index on first use.
+    #[serde(skip)]
+    defaults: defaults::GoDefaultsCell,
 }
 
 /// Everything PR 1b computes: the directory index and the per-file import facts.
@@ -167,7 +173,7 @@ pub(crate) fn compute_file_imports(
             path.clone(),
             GoFileImports {
                 specs,
-                sites: BTreeMap::new(),
+                ..GoFileImports::default()
             },
         );
     }
