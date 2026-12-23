@@ -39,6 +39,9 @@ pub struct AliasLimits {
     /// A declared `@types/*` package above the importer is not installed, and a config takes
     /// automatic types in: it might declare the name.
     pub types_uninstalled: bool,
+    /// A bundler configuration above the importer fills its table in code, and none of its
+    /// literal entries matches (`bundler_computed_alias`).
+    pub bundler_computed: bool,
 }
 
 type Certified = Result<(String, AliasLimits), UnknownReason>;
@@ -140,6 +143,7 @@ impl JsModuleRouter<'_> {
             bundler_elsewhere: self.bundlers.elsewhere(importer, &ask),
             types_uninstalled: participants.iter().any(|(_, e)| e.types.is_none())
                 && self.types_uninstalled(dir(importer)),
+            bundler_computed: self.bundlers.computed(importer, &ask),
         };
         Ok((file, limits))
     }

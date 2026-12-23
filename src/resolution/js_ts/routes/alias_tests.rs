@@ -313,6 +313,15 @@ fn call_stats_counts_the_alias_rows() {
     }
     let v = of("A22");
     assert_eq!(v["bundler_computed_alias"], 1, "{v:#}");
+    // The limit is per configuration: an entry of jest's table hides no computed webpack table.
+    let mut both = row("A22");
+    let jest =
+        "module.exports = { moduleNameMapper: { '^@acme/core$': '<rootDir>/packages/core/src' } };";
+    both.tree.insert("jest.config.js".into(), Some(jest.into()));
+    let (_d, root) = write(&both);
+    let v = counters(&root);
+    assert_eq!(v["proof"]["alias"], 1, "{v:#}");
+    assert_eq!(v["bundler_computed_alias"], 1, "{v:#}");
     let v = of("A23");
     assert_eq!(v["alias_bundler_elsewhere"], 1, "{v:#}");
     let v = of("R25");

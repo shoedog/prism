@@ -568,21 +568,22 @@ impl<'a> Bundlers<'a> {
         tables
     }
 
+    /// The tables of the configurations in the importer's directory and above it.
+    fn tables_above(&self, importer: &str) -> Vec<Rc<Table>> {
+        let dir = super::super::paths_syntax::dir;
+        std::iter::successors(Some(dir(importer)), |d| (!d.is_empty()).then(|| dir(d)))
+            .flat_map(|d| self.tables_in(d))
+            .collect()
+    }
+
     pub(super) fn verdict(&self, importer: &str, spec: &str) -> Verdict {
         let (mut unread, mut computed) = (false, false);
-        let mut d = super::super::paths_syntax::dir(importer);
-        loop {
-            for t in self.tables_in(d) {
-                if t.claims(spec) {
-                    return Verdict::Alias;
-                }
-                unread |= t.unread;
-                computed |= t.computed;
+        for t in self.tables_above(importer) {
+            if t.claims(spec) {
+                return Verdict::Alias;
             }
-            if d.is_empty() {
-                break;
-            }
-            d = super::super::paths_syntax::dir(d);
+            unread |= t.unread;
+            computed |= t.computed;
         }
         if unread {
             Verdict::Unread

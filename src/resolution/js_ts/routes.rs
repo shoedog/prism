@@ -245,7 +245,7 @@ pub struct RouteRecord {
     #[serde(default)]
     pub manager: Option<Manager>,
     /// A bundler configuration on the chain computes an alias whose name it does not spell
-    /// (counted as `bundler_computed_alias` for a proven package or dependency).
+    /// (counted as `bundler_computed_alias` for a proven route).
     #[serde(default)]
     pub computed_alias: bool,
     /// The known limits an alias route touches.
@@ -458,7 +458,8 @@ impl<'a> JsModuleRouter<'a> {
             link: link.map(|(l, _)| l),
             external_parent: claim.external_parent,
             manager: link.map(|(_, m)| m),
-            computed_alias: proven && bundler == bundler::Verdict::Silent { computed: true },
+            computed_alias: limits.bundler_computed
+                || proven && bundler == bundler::Verdict::Silent { computed: true },
             limits,
         }
     }

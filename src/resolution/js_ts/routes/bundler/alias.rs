@@ -195,22 +195,22 @@ impl Bundlers<'_> {
         importer: &str,
         ask: &Ask<'_>,
     ) -> Result<(), UnknownReason> {
-        let mut all = Names::Agrees;
-        let mut d = dir(importer);
-        loop {
-            for table in self.tables_in(d) {
-                all = worse(all, table.names(self.inv, ask).unwrap_or(Names::Agrees));
-            }
-            if d.is_empty() {
-                break;
-            }
-            d = dir(d);
-        }
+        let tables = self.tables_above(importer).into_iter();
+        let all = tables
+            .filter_map(|t| t.names(self.inv, ask))
+            .fold(Names::Agrees, worse);
         match all {
             Names::Agrees => Ok(()),
             Names::Other => Err(UnknownReason::AliasBundlerConflict),
             Names::Unread => Err(UnknownReason::AliasBundlerUnread),
         }
+    }
+
+    /// Known limit 2: a configuration above `importer` fills its table in code and spells no
+    /// entry for the specifier.
+    pub(in super::super) fn computed(&self, importer: &str, ask: &Ask<'_>) -> bool {
+        let mut tables = self.tables_above(importer).into_iter();
+        tables.any(|t| t.computed && t.names(self.inv, ask).is_none())
     }
 
     /// Known limit 3: a configuration that is not above the importer maps the specifier to
