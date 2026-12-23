@@ -30,7 +30,7 @@ fn session(files: &[(&str, &str)]) -> NavigationSession {
 // `NavigationIndex::build_incremental_from_previous` is `pub(crate)`.
 
 #[test]
-fn self_attr_property_access_surfaces_as_nameonly_caller() {
+fn self_attr_property_access_surfaces_as_exact_caller() {
     let s = session(&[(
         "resp.py",
         "class Response:\n    @property\n    def text(self):\n        return self._text\n\n    def dump(self):\n        return self.text\n",
@@ -42,8 +42,8 @@ fn self_attr_property_access_surfaces_as_nameonly_caller() {
         .find(|i| matches!(&i.symbol, Some(SymbolRef::Function { name, .. }) if name == "dump"))
         .expect("dump() surfaces as a caller of text via the property access");
     assert!(
-        (hit.score - 0.6).abs() < 1e-6,
-        "property_access is NameOnly -> score 0.6, got {}",
+        (hit.score - 1.0).abs() < 1e-6,
+        "`self` names the class, so the access is Exact -> score 1.0, got {}",
         hit.score
     );
     assert!(hit.why.iter().any(|r| matches!(r,

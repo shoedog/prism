@@ -29,6 +29,7 @@ fn every_resolution_kind_has_its_exact_wire_name() {
         (CallbackRegistration, "callback_registration"),
         (FuncValueField, "func_value_field"),
         (PropertyAccess, "property_access"),
+        (PropertyWrite, "property_write"),
         (FrameworkEntry, "framework_entry"),
         (ReturnTyped, "return_typed"),
         (FieldTyped, "field_typed"),

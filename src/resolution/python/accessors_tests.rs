@@ -145,7 +145,7 @@ fn reads(cg: &CallGraph) -> Vec<(&str, usize)> {
     let mut out: Vec<_> = cg
         .property_accesses
         .iter()
-        .map(|access| (access.getter.name.as_str(), access.getter.start_line))
+        .map(|access| (access.accessor.name.as_str(), access.accessor.start_line))
         .collect();
     out.dedup();
     out
@@ -195,9 +195,6 @@ fn getter_runs(spelling: &str, route: &str) -> bool {
         && match route {
             "single owner" => false,
             "cls" | "class qualified" => spelling == "classproperty",
-            // Known limit: this route wants one `def` of the name, which a getter with a setter
-            // is not; the call falls to the pool, where the class is unknown.
-            "typed parameter" | "constructed local" => spelling != "getter, setter, deleter",
             _ => true,
         }
 }
