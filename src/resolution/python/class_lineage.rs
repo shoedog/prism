@@ -1,7 +1,8 @@
-//! The classes above a Python class, by name (#1133 step 2). A base is named by the class it is
-//! imported or assigned from: `import Base as Core`, `Core = Base` and a module that hands `Base`
-//! on under another name all give `Base`. A class of the same name elsewhere counts too, and a base
-//! that is computed or bound by a formal can be any class: the answer is only used to keep a guess.
+//! The classes above a Python class (#1133 step 2). A base is looked up by its last name in the
+//! header, so a class of the same name elsewhere counts too: the answer is only used to keep a
+//! guess. It is also followed to the class it is imported or assigned from: `import Base as Core`,
+//! `Core = Base` and a module that hands `Base` on under another name all give `Base`. A base that
+//! is computed or bound by a formal can be any class.
 
 use crate::ast::ParsedFile;
 use crate::languages::Language;
@@ -33,32 +34,46 @@ pub(super) struct Lineage<'a> {
     /// Python files by the last part of their module name.
     modules: BTreeMap<&'a str, Vec<&'a str>>,
     names: RefCell<BTreeMap<&'a str, Rc<Names<'a>>>>,
-    above: RefCell<BTreeMap<String, Rc<Above<'a>>>>,
+    /// By file and start of the class.
+    above: RefCell<BTreeMap<(String, usize), Rc<Above<'a>>>>,
 }
 
-/// The names of all classes above one.
+/// The classes above one.
 #[derive(Default)]
 pub(super) struct Above<'a> {
-    names: BTreeSet<&'a str>,
+    /// The names in the headers, followed through all namesakes.
+    spelled: BTreeSet<&'a str>,
+    bases: Bases<'a>,
+    /// The class names `Protocol` as a base.
+    pub(super) is_protocol: bool,
+}
+
+/// What names in class headers stand for.
+#[derive(Default)]
+struct Bases<'a> {
+    /// Classes by file and name.
+    known: BTreeSet<(&'a str, &'a str)>,
+    /// Names whose file is not known.
+    named: BTreeSet<&'a str>,
     /// Some base is not known.
     open: bool,
 }
 
-/// The names found so far, and what has been looked up: file and name.
-#[derive(Default)]
-struct Search<'a> {
-    above: Above<'a>,
-    seen: BTreeSet<(&'a str, &'a str)>,
+impl Above<'_> {
+    /// Whether the class `name` of `file` can be above.
+    pub(super) fn can_be(&self, file: &str, name: &str) -> bool {
+        self.bases.open
+            || self.spelled.contains(name)
+            || self.bases.named.contains(name)
+            || self.bases.known.contains(&(file, name))
+    }
 }
 
-impl Above<'_> {
-    pub(super) fn can_be(&self, class: &str) -> bool {
-        self.open || self.names.contains(class)
-    }
-
-    pub(super) fn holds(&self, class: &str) -> bool {
-        self.names.contains(class)
-    }
+#[derive(Default)]
+struct Search<'a> {
+    bases: Bases<'a>,
+    /// File and name of what has been looked up.
+    seen: BTreeSet<(&'a str, &'a str)>,
 }
 
 impl<'a> Lineage<'a> {
@@ -88,33 +103,51 @@ impl<'a> Lineage<'a> {
         lineage
     }
 
-    /// The classes above every class called `class`.
-    pub(super) fn above(&self, class: &str) -> Rc<Above<'a>> {
-        if let Some(above) = self.above.borrow().get(class) {
+    /// The classes above the class `name` that starts at `start` in `file`.
+    pub(super) fn above(&self, file: &str, start: usize, name: &str) -> Rc<Above<'a>> {
+        let key = (file.to_string(), start);
+        if let Some(above) = self.above.borrow().get(&key) {
             return above.clone();
         }
+        let called = |name: &str| self.classes.get(name).into_iter().flatten().copied();
         let mut above = Above::default();
-        let mut pending = vec![class.to_string()];
+        let mut pending = vec![name];
         while let Some(name) = pending.pop() {
-            for (path, node) in self.classes.get(name.as_str()).into_iter().flatten() {
-                let mut bases = Search::default();
-                self.bases(path, *node, &mut bases);
-                above.open |= bases.above.open;
-                let names = bases.above.names.into_iter();
-                let new = names.filter(|name| above.names.insert(name));
-                pending.extend(new.map(str::to_string));
+            for (path, node) in called(name) {
+                for base in base_names(&self.files[path], node) {
+                    if above.spelled.insert(base) {
+                        pending.push(base);
+                    }
+                }
+            }
+        }
+        let mut pending: Vec<_> = called(name)
+            .filter(|(path, node)| (*path, node.start_byte()) == (file, start))
+            .collect();
+        above.bases.open = pending.is_empty();
+        let mut seen = BTreeSet::new();
+        while let Some((path, node)) = pending.pop() {
+            let bases = self.bases(path, node);
+            above.is_protocol |= seen.is_empty() && bases.named.contains("Protocol");
+            if seen.insert((path, node.start_byte())) {
+                for (file, name) in &bases.known {
+                    pending.extend(called(name).filter(|(path, _)| path == file));
+                }
+                pending.extend(bases.named.iter().flat_map(|name| called(name)));
+                above.bases.open |= bases.open;
+                above.bases.known.extend(bases.known);
+                above.bases.named.extend(bases.named);
             }
         }
         let above = Rc::new(above);
-        self.above
-            .borrow_mut()
-            .insert(class.to_string(), above.clone());
+        self.above.borrow_mut().insert(key, above.clone());
         above
     }
 
-    fn bases(&self, path: &'a str, class: Node<'a>, found: &mut Search<'a>) {
+    fn bases(&self, path: &'a str, class: Node<'a>) -> Bases<'a> {
+        let mut found = Search::default();
         let Some(bases) = class.child_by_field_name("superclasses") else {
-            return;
+            return found.bases;
         };
         let mut cursor = bases.walk();
         for base in bases.named_children(&mut cursor) {
@@ -122,9 +155,10 @@ impl<'a> Lineage<'a> {
                 base.kind(),
                 "keyword_argument" | "dictionary_splat" | "comment"
             ) {
-                self.value(path, base, found);
+                self.value(path, base, &mut found);
             }
         }
+        found.bases
     }
 
     /// The classes an expression can be.
@@ -135,11 +169,11 @@ impl<'a> Lineage<'a> {
             "identifier" => self.name(path, module.parsed.node_text(&node), found),
             "subscript" => match field("value") {
                 Some(value) => self.value(path, value, found),
-                None => found.above.open = true,
+                None => found.bases.open = true,
             },
             "attribute" => {
                 let (Some(object), Some(name)) = (field("object"), field("attribute")) else {
-                    found.above.open = true;
+                    found.bases.open = true;
                     return;
                 };
                 let object = module.parsed.node_text(&object);
@@ -160,7 +194,7 @@ impl<'a> Lineage<'a> {
                 }
             }
             "none" => {}
-            _ => found.above.open = true,
+            _ => found.bases.open = true,
         }
     }
 
@@ -171,17 +205,20 @@ impl<'a> Lineage<'a> {
         let module = self.module(path);
         let Some(bounds) = module.names.get(name) else {
             // A builtin, or behind `import *`.
-            found.above.names.insert(name);
+            found.bases.named.insert(name);
             return;
         };
         for bound in bounds {
             match bound {
-                Bound::Class | Bound::Module(_) => {
-                    found.above.names.insert(name);
+                Bound::Class => {
+                    found.bases.known.insert((path, name));
+                }
+                Bound::Module(_) => {
+                    found.bases.named.insert(name);
                 }
                 Bound::Member(from, name) => self.member(from, name, found),
                 Bound::Value(value) => self.value(path, *value, found),
-                Bound::Unknown => found.above.open = true,
+                Bound::Unknown => found.bases.open = true,
             }
         }
     }
@@ -190,17 +227,20 @@ impl<'a> Lineage<'a> {
     fn member(&self, from: &str, name: &'a str, found: &mut Search<'a>) {
         let from = from.trim_start_matches('.').replace('.', "/");
         let stem = from.rsplit('/').next().unwrap_or_default();
-        let mut known = false;
+        let mut files = 0;
+        let mut binding = 0;
         for path in self.modules.get(stem).into_iter().flatten() {
             let before = module_path(path).strip_suffix(from.as_str());
-            let is_module = before.is_some_and(|before| before.is_empty() || before.ends_with('/'));
-            if is_module && self.module(path).names.contains_key(name) {
-                known = true;
-                self.name(path, name, found);
+            if before.is_some_and(|before| before.is_empty() || before.ends_with('/')) {
+                files += 1;
+                if self.module(path).names.contains_key(name) {
+                    binding += 1;
+                    self.name(path, name, found);
+                }
             }
         }
-        if !known {
-            found.above.names.insert(name);
+        if binding == 0 || binding < files {
+            found.bases.named.insert(name);
         }
     }
 
@@ -215,6 +255,25 @@ impl<'a> Lineage<'a> {
             names: names.clone(),
         }
     }
+}
+
+/// The last name of each base in the class header: `Base`, `m.Base`, `Base[T]`.
+fn base_names<'a>(parsed: &'a ParsedFile, class: Node<'a>) -> Vec<&'a str> {
+    let Some(bases) = class.child_by_field_name("superclasses") else {
+        return Vec::new();
+    };
+    let mut cursor = bases.walk();
+    let names = bases.named_children(&mut cursor).filter_map(|mut base| {
+        if base.kind() == "subscript" {
+            base = base.child_by_field_name("value")?;
+        }
+        match base.kind() {
+            "identifier" => Some(parsed.node_text(&base)),
+            "attribute" => Some(parsed.node_text(&base.child_by_field_name("attribute")?)),
+            _ => None,
+        }
+    });
+    names.collect()
 }
 
 /// `pkg/mod.py` as `pkg/mod`, `pkg/__init__.py` as `pkg`.

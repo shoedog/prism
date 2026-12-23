@@ -50,6 +50,8 @@ pub(super) struct Slot {
     pub(super) maybe_unbound: bool,
     /// `x: T` without a value: names an instance field and binds nothing.
     pub(super) annotated: bool,
+    /// `__slots__` lists the name: an instance field.
+    pub(super) listed: bool,
 }
 
 impl Slot {
@@ -58,12 +60,14 @@ impl Slot {
             objects: BTreeSet::new(),
             maybe_unbound: true,
             annotated: false,
+            listed: false,
         }
     }
 
     fn bind(&mut self, objects: impl IntoIterator<Item = Object>) {
         self.objects = objects.into_iter().collect();
         self.maybe_unbound = false;
+        self.listed = false;
     }
 
     /// The slot after two alternative paths. A path that only annotates the name leaves an
@@ -78,6 +82,7 @@ impl Slot {
         self.objects.extend(other.objects);
         self.maybe_unbound |= other.maybe_unbound;
         self.annotated |= other.annotated;
+        self.listed &= other.listed;
         self
     }
 }
@@ -101,6 +106,7 @@ impl SlotReader<'_> {
         if !bindings.iter().all(PythonBinding::is_plain) {
             slot.objects.insert(UNRESOLVED);
             slot.maybe_unbound = true;
+            slot.listed = false;
         }
         slot
     }
@@ -220,8 +226,10 @@ impl SlotReader<'_> {
         match node.child_by_field_name("right") {
             Some(right) => {
                 self.assign(right, slot);
-                if binds || self.is_slots(node) && self.holds_string(right) {
+                let listed = self.is_slots(node) && self.holds_string(right);
+                if binds || listed {
                     slot.bind([Object::Plain]);
+                    slot.listed = listed;
                 }
             }
             None => slot.annotated |= binds,

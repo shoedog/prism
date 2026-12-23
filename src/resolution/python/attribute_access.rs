@@ -271,7 +271,7 @@ impl<'a> Resolver<'a> {
             add(chosen.functions, chosen.exact, PropertyAccessKind::Write);
         }
         found.fanout_skips += usize::from(over_cap);
-        found.settled += usize::from(settled && access.role == Role::Read);
+        found.settled += usize::from(settled && access.role == Role::Read && !access.in_target);
         let skipped_target = write.is_some() || access.in_target;
         found.store_skips +=
             usize::from(skipped_target && !recorded && self.fanout.contains_key(name));
@@ -587,6 +587,9 @@ impl<'a> Resolver<'a> {
                 break;
             };
             let slot = self.slot(&base, name, depth);
+            if slot.listed {
+                return Held::Nothing;
+            }
             if !slot.objects.is_empty() {
                 return if step == 0 && !class.imported {
                     Held::Slot(slot)
@@ -664,15 +667,24 @@ impl<'a> Resolver<'a> {
             return (BTreeSet::new(), class.is_none());
         }
         let lineage = self.lineage();
-        let above = class.map(|class| (class, lineage.above(&class.owner)));
+        let above = |class: &Class<'_>| {
+            let start = class.node.start_byte();
+            lineage.above(class.path, start, &class.owner)
+        };
         // An implementer of a `Protocol` need not name it.
-        let related = above.filter(|(_, above)| !above.holds("Protocol"));
+        let related = class
+            .map(|class| (class, above(class)))
+            .filter(|(_, above)| !above.is_protocol);
         let kept = getters.iter().filter(|getter| {
             related.as_ref().is_none_or(|(class, above)| {
-                let owner = self.graph.method_owners.get(**getter);
-                owner.is_some_and(|owner| {
-                    lineage.above(owner).can_be(&class.owner)
-                        || chosen.from_above && above.can_be(owner)
+                let (owner, span) = (
+                    self.graph.method_owners.get(**getter),
+                    self.graph.method_class_span.get(**getter),
+                );
+                owner.zip(span).is_some_and(|(owner, (start, _))| {
+                    let owner_above = lineage.above(&getter.file, *start, owner);
+                    owner_above.can_be(class.path, &class.owner)
+                        || chosen.from_above && above.can_be(&getter.file, owner)
                 })
             })
         });

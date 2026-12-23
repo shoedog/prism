@@ -228,6 +228,14 @@ fn a_binding_the_reader_does_not_follow_leaves_the_slot_unknown() {
         ),
         ("__slots__ of a string", below("    __slots__ = 'x'\n"), &[]),
         (
+            "__slots__ two bases up",
+            format!(
+                "{HEAD}{OTHER}class A:\n    __slots__ = ('x',)\n    def __init__(self):\n        self.x = 1\n\
+                 class B(A):\n    pass\nclass K(B):\n    pass\n{run}"
+            ),
+            &[],
+        ),
+        (
             "__slots__ of other names",
             below("    __slots__ = ('z',)\n"),
             &["run: o.x reads B @property"],
@@ -349,13 +357,18 @@ fn a_base_under_another_name_is_the_same_base() {
     let annotated =
         "from a import B as _B\nclass K(_B):\n    x: int\ndef run(o: K):\n    return o.x\n";
     let protocol = |head: &str, base: &str| {
-        format!("{head}class K({base}):\n    y: int\ndef run(o: K):\n    return o.x\n")
+        format!("{head}class K({base}):\n    x = 1\ndef run(o: K):\n    return o.x\n")
     };
     let p_as = protocol("from typing import Protocol as P\n", "P");
     let p_sub = protocol(
         "from typing import Protocol\nclass Q(Protocol):\n    z: int\n",
-        "Q",
+        "Q, Protocol",
     );
+    let implements = p_sub.replace("(Q, Protocol)", "(Q)");
+    let property_k = format!("class K:\n{GET}");
+    let derived_k =
+        format!("from a import K as Core\nclass K(Core):\n{GET}def run(o: K):\n    return o.x\n");
+    let namesake = "from p import make\nBase = make()\nclass Z(Base):\n    pass\n";
     check_files(&[
         (
             "import as",
@@ -405,6 +418,21 @@ fn a_base_under_another_name_is_the_same_base() {
             "a protocol of a protocol",
             &[("a.py", OTHER), ("b.py", &p_sub)],
             &[Z_MAY],
+        ),
+        (
+            "a class that implements a protocol is none itself",
+            &[("a.py", OTHER), ("b.py", &implements)],
+            &[],
+        ),
+        (
+            "a base called like the class itself",
+            &[("a.py", &property_k), ("b.py", &derived_k)],
+            &["run: o.x reads K @property"],
+        ),
+        (
+            "a namesake with a computed base",
+            &[("a.py", empty), ("b.py", OTHER), ("c.py", namesake)],
+            &[],
         ),
     ]);
 }

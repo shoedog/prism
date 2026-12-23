@@ -466,7 +466,7 @@ fn a_known_class_is_not_cut_by_the_cap_and_a_settled_read_is_counted() {
     let more: String = ["C", "D", "E"]
         .map(|n| format!("class {n}:\n{GET}"))
         .concat();
-    let src = format!("{OTHER}{more}class K:\n{GET}class P:\n    x = 1\ndef run(o: K, p: P, q):\n    return o.x, p.x, q.x\n");
+    let src = format!("{OTHER}{more}class K:\n{GET}class P:\n    x = 1\ndef run(o: K, p: P, q):\n    p.x[0] = q\n    return o.x, p.x, q.x\n");
     assert_eq!(accesses(&[("m.py", &src)]), [K_READS]);
     let cg = graph(&[("m.py", &src)]);
     assert_eq!(cg.property_access_fanout_skips, 1);
