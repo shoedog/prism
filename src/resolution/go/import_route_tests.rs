@@ -100,6 +100,31 @@ fn a_version_directory_and_a_clause_that_is_not_the_last_segment_bind() {
 }
 
 #[test]
+fn the_go_distribution_imports_its_std_module_without_a_prefix() {
+    let temp = tempfile::tempdir().unwrap();
+    write_files(
+        temp.path(),
+        &[
+            ("src/go.mod", "module std\n\ngo 1.26\n"),
+            ("src/cmd/go.mod", "module cmd\n\ngo 1.26\n"),
+            ("src/a/path/p.go", "package path\n\nfunc F() {}\n"),
+            ("src/cmd/internal/obj/o.go", "package obj\n\nfunc G() {}\n"),
+            (
+                "src/cmd/app/app.go",
+                "package app\n\nimport (\n\t\"a/path\"\n\t\"cmd/internal/obj\"\n)\n\nfunc A() {\n\tpath.F()\n\tobj.G()\n}\n",
+            ),
+        ],
+    );
+    let cg = load_graph(temp.path());
+    let app = "src/cmd/app/app.go";
+    assert_eq!(edges(&cg, app, "path.F"), ["src/a/path/p.go:3 exact"]);
+    assert_eq!(
+        edges(&cg, app, "obj.G"),
+        ["src/cmd/internal/obj/o.go:3 exact"]
+    );
+}
+
+#[test]
 fn an_external_import_drops_beside_a_directory_of_its_last_segment() {
     let caller = app("\"other.test/z/lib\"", "lib.F");
     let temp = repo(&[

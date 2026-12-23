@@ -39,6 +39,16 @@ pub(super) fn below<'a>(path: &'a str, root: &str) -> Option<&'a str> {
     rest.strip_prefix('/')
 }
 
+/// What a module path puts before its packages' import paths. The Go distribution's own
+/// `module std` (`src/go.mod`) puts nothing there: `src/fmt` is imported as `fmt`.
+fn import_prefix(module: String) -> String {
+    if module == "std" {
+        String::new()
+    } else {
+        module
+    }
+}
+
 fn join(head: &str, tail: &str) -> String {
     match (head.is_empty(), tail.is_empty()) {
         (true, _) => tail.to_string(),
@@ -66,7 +76,7 @@ impl GoModules {
             if module.is_none() {
                 unread.insert(path);
             } else if !manifest_is_excluded(path) {
-                modules.insert(dir, module);
+                modules.insert(dir, module.map(import_prefix));
             }
         }
         for path in unread.iter().filter(|p| !manifest_is_excluded(p)) {
