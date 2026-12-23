@@ -21,7 +21,7 @@ const CONSUMERS: [&str; 11] = [
 ];
 
 /// Whether the `generator_expression` `node` has run, or never will, once its statement is done: it is
-/// the first argument of a listed builtin, whose name the file uses only as a callee. An expression
+/// the first argument of a listed builtin, whose name nothing in the file can bind. An expression
 /// around the call can still be deferred.
 pub(crate) fn runs_on_the_spot(parsed: &ParsedFile, node: Node<'_>) -> bool {
     let consumer = || {
@@ -42,26 +42,22 @@ pub(crate) fn runs_on_the_spot(parsed: &ParsedFile, node: Node<'_>) -> bool {
         let name = parsed.node_text(&function);
         CONSUMERS.contains(&name).then_some(name)
     };
-    consumer().is_some_and(|name| only_called(parsed, name))
+    consumer().is_some_and(|name| only_read(parsed, name))
 }
 
-/// Whether nothing in the file can bind `name`: each occurrence is a callee, the member of an attribute
-/// or the name of a keyword argument, and there is no star import. Fails closed: a read of the name as
-/// a value (`map(any, xs)`) and a non-ASCII identifier (NFKC) count as bindings.
-fn only_called(parsed: &ParsedFile, name: &str) -> bool {
+/// Whether nothing in the file can bind `name`: each occurrence is a listed read (`is_read`), the member
+/// of an attribute or the name of a keyword argument, and there is no star import. Fails closed: any
+/// other position and a non-ASCII identifier (NFKC) count as bindings.
+fn only_read(parsed: &ParsedFile, name: &str) -> bool {
     let mut stack = vec![parsed.tree.root_node()];
     while let Some(node) = stack.pop() {
         match node.kind() {
             "wildcard_import" => return false,
             "identifier" => {
                 let text = parsed.node_text(&node);
-                let callee = || {
-                    node.parent().is_some_and(|parent| {
-                        parent.kind() == "call"
-                            && parent.child_by_field_name("function") == Some(node)
-                    })
-                };
-                if !text.is_ascii() || (text == name && !callee() && !is_member_or_keyword(node)) {
+                if !text.is_ascii()
+                    || (text == name && !is_read(node) && !is_member_or_keyword(node))
+                {
                     return false;
                 }
             }
@@ -71,6 +67,25 @@ fn only_called(parsed: &ParsedFile, name: &str) -> bool {
         stack.extend(node.named_children(&mut cursor));
     }
     true
+}
+
+/// Whether the identifier `node` is a callee, an argument, an operand, the object of a subscript, or a
+/// name in the annotation of a parameter, a result or a variable (`frozenset[str]`), but no type
+/// parameter or alias.
+fn is_read(node: Node<'_>) -> bool {
+    let is =
+        |parent: Node<'_>, field: &str, child| parent.child_by_field_name(field) == Some(child);
+    let mut top = node;
+    while let Some(parent) = top.parent() {
+        match parent.kind() {
+            "type" | "generic_type" | "type_parameter" | "union_type" => top = parent,
+            "argument_list" | "binary_operator" => return true,
+            "call" => return is(parent, "function", top),
+            "subscript" => return is(parent, "value", top),
+            _ => return is(parent, "type", top) || is(parent, "return_type", top),
+        }
+    }
+    false
 }
 
 /// The name a `type_alias_statement` binds. `type(x).a = v` and `type[x] = v` parse as this statement

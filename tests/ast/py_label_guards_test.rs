@@ -25,6 +25,7 @@ fn labels(src: &str, name: &str, d: usize, u: usize) -> Vec<&'static str> {
             FlowConfidence::Exact => "exact",
             FlowConfidence::NameOnly(FlowDoubt::Killed { .. }) => "killed",
             FlowConfidence::NameOnly(FlowDoubt::CfgIncomplete) => "incomplete",
+            FlowConfidence::NameOnly(FlowDoubt::SameLine) => "sameline",
             FlowConfidence::NameOnly(_) => "other",
         })
         .collect();
@@ -140,6 +141,18 @@ fn g03_a_rebound_consumer_consumes_nothing() {
         (format!("def any(it):\n    return it\ndef f(z):\n{body}"), 5),
         (format!("any = q\ndef f(z):\n{body}"), 4),
         (format!("def f(z):\n    global any\n{body}"), 4),
+        (format!("type any = int\ndef f(z):\n{body}"), 4),
+        (format!("type any[T] = int\ndef f(z):\n{body}"), 4),
+        (format!("def f[any](z):\n{body}"), 3),
+        (
+            format!("class K[any: int]:\n    pass\ndef f(z):\n{body}"),
+            5,
+        ),
+        (format!("for any in q:\n    pass\ndef f(z):\n{body}"), 5),
+        (
+            format!("match q:\n    case any:\n        pass\ndef f(z):\n{body}"),
+            6,
+        ),
     ];
     expect(
         "incomplete",
@@ -175,6 +188,19 @@ fn control_g04_a_write_that_has_run_or_binds_elsewhere() {
         "exact",
         constructs.map(|construct| (construct.to_owned(), written_later(construct))),
     );
+    // The consumer's name can be read elsewhere.
+    for read in [
+        "def g(a: frozenset[str]) -> dict[str, frozenset[str]]:\n    return a",
+        "def g(a: frozenset = 1, *b: frozenset) -> frozenset | None:\n    return a",
+        "w: frozenset[str] = q(frozenset, *map(frozenset, w))",
+        "w = q(frozenset[int])",
+    ] {
+        let src = format!(
+            "{read}\ndef f(z):\n    k = frozenset((x := n) for n in z)\n    x = 1\n    run(k)\n    return x\n"
+        );
+        let last = src.lines().count();
+        assert_eq!(label(&src, "x", last - 2, last), "exact", "{src}");
+    }
     let member = "def f(z, np):\n    k = any((x := n) for n in z)\n    x = 1\n    run(np.any, any=k)\n    return x\n";
     assert_eq!(both(member, "x", 3, 5), "exact");
 }
@@ -190,6 +216,15 @@ fn g05_only_a_read_before_the_generator_is_released() {
     // Another name of the owner is untouched.
     let other = "def f(z):\n    g = ((x := n) for n in z)\n    y = 1\n    run(g)\n    return y\n";
     assert_eq!(both(other, "y", 3, 5), "exact");
+}
+
+/// Inside the generator its own write reaches its own read, whenever it runs: the pair keeps the doubt
+/// of one statement (django's `tuple_lookups.py`; five pairs of the seven corpora are inside one).
+#[test]
+fn control_g16_a_pair_inside_a_deferred_generator() {
+    let src = "def f(z):\n    g = chain.from_iterable(\n        (\n            x\n            if q((x := n))\n            else [x]\n        )\n        for n in z\n    )\n    return g\n";
+    assert_eq!(both(src, "x", 5, 4), "sameline");
+    assert_eq!(both(src, "x", 5, 6), "sameline");
 }
 
 /// Accepted cost: consumers that are no listed builtin called by its name.

@@ -13,7 +13,8 @@
 //! a `with` (it has a def, but the header is no statement of the CFG), a walrus in a generator (it runs
 //! when the generator is consumed, #1126), and a nested callable that declares the name `nonlocal` and
 //! writes it. A generator that a listed builtin consumes on the spot (`any(..)`, `deferred.rs`) runs in
-//! its statement. For one that does not, only the read that ends before it exists is proved.
+//! its statement. For one that does not, an order is proved only for a read before it exists; a pair
+//! inside the generator is left alone.
 //!
 //! Not in it: `del` and an annotated star formal, which have no def either but put no value between a
 //! def and a read; a nested `def` or `class` name, a known limit (on seven corpora it would take
@@ -40,8 +41,24 @@ struct Place {
     start: usize,
     end: usize,
     line: usize,
-    /// In a generator that may run at any time after it is made.
-    deferred: bool,
+    /// The generator around it that may run at any time after it is made.
+    deferred: Option<Turn>,
+}
+
+/// A generator: what stands in it runs in one turn, whenever that is.
+#[derive(Clone, Copy)]
+struct Turn {
+    start: usize,
+    end: usize,
+    first_line: usize,
+    last_line: usize,
+}
+
+impl Turn {
+    fn holds(&self, def: usize, use_line: usize) -> bool {
+        (self.start..self.end).contains(&def)
+            && (self.first_line..=self.last_line).contains(&use_line)
+    }
 }
 
 /// The writes behind one name: any place at any time (`None`), or these constructs.
@@ -72,9 +89,13 @@ impl Belt {
     /// Whether the construct cannot run between the def and the read: they are in source order with
     /// it on the outside, and no loop holds it together with either.
     fn apart(&self, place: Place, def: usize, use_line: usize) -> bool {
+        // The generator's own write and read: when it runs does not matter to them.
+        if place.deferred.is_some_and(|turn| turn.holds(def, use_line)) {
+            return true;
+        }
         let read_first =
             use_line < place.line && !self.deferred.iter().any(|lines| lines.contains(&use_line));
-        (read_first || (def >= place.end && !place.deferred))
+        (read_first || (def >= place.end && place.deferred.is_none()))
             && !self.loops.iter().any(|(bytes, lines)| {
                 bytes.contains(&place.start) && (bytes.contains(&def) || lines.contains(&use_line))
             })
@@ -150,7 +171,7 @@ impl Place {
             start: node.start_byte(),
             end: node.end_byte(),
             line: node.start_position().row + 1,
-            deferred: false,
+            deferred: None,
         }
     }
 
@@ -262,7 +283,14 @@ impl<'p> Scope<'p> {
     /// The walruses of a deferred generator or of the header of a nested definition or a `with`, which
     /// bind here; a lambda's body binds its own.
     fn header(&mut self, parsed: &'p ParsedFile, node: Node<'_>, mut place: Place) {
-        place.deferred |= node.kind() == "generator_expression" && writes_later(parsed, node);
+        if node.kind() == "generator_expression" && writes_later(parsed, node) {
+            place.deferred = Some(Turn {
+                start: node.start_byte(),
+                end: node.end_byte(),
+                first_line: node.start_position().row + 1,
+                last_line: node.end_position().row + 1,
+            });
+        }
         if node.kind() == "named_expression" {
             if let Some(name) = node.child_by_field_name("name") {
                 self.write(parsed, name, place);
