@@ -1,0 +1,7 @@
+{"var": "y", "def": 6, "use": 7, "scope": "local", "owner": "inner", "in": "inner"}
+{"var": "inner", "def": 6, "use": 8, "scope": "local", "owner": "ph01", "in": "ph01"}
+{"var": "c", "def": 11, "use": 12, "scope": "local", "owner": "ph02", "in": "ph02"}
+{"var": "x", "def": 11, "use": 15, "scope": "local", "owner": "ph02", "in": "ph02"}
+{"var": "x", "def": 13, "use": 15, "scope": "local", "owner": "ph02", "in": "ph02"}
+{"var": "y", "def": 15, "use": 16, "scope": "local", "owner": "inner", "in": "inner"}
+{"var": "inner", "def": 15, "use": 18, "scope": "local", "owner": "ph02", "in": "ph02"}

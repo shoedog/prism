@@ -60,7 +60,9 @@ pub(super) mod join_kind;
 #[cfg(test)]
 mod legacy_classify;
 mod py_bind;
+mod py_inputs;
 mod py_nested_header;
+mod py_trace;
 mod py_unrecorded;
 mod reach_memo;
 #[cfg(test)]
@@ -302,6 +304,7 @@ fn reaching_definitions_impl(
         func_node,
         deduplicate_definitions(defs),
     );
+    py_trace::owner(pass, parsed, func_node, &defs, (dfg_edges, exact_edges));
     let n_recorded = census.n_recorded;
     // The census never changes availability or the def cap (#660 S1b-1): a completed list that would
     // overflow runs RD on the recorded defs as main does, and the owner's edges take a refusal label.
