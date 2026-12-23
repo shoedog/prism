@@ -6,8 +6,8 @@
 //! reached through a qualified identifier `p.F`, which binds on an earlier rung, or through a
 //! dot import (`import . "p"`), which puts p's EXPORTED names into the importing file's block.
 //!
-//! The hook runs after R4 (same file) and R4.5 (same directory, filtered by package clause,
-//! build constraints and `_test.go` visibility) found no function of the name in the caller's
+//! The hook runs after R4 (same file) and R4.5 (same directory, filtered by the file names Go
+//! reads (`declares_for`), package clause, build constraints and `_test.go` visibility) found no function of the name in the caller's
 //! package. Certificate for the drop: the caller is a Go file and either the name is
 //! unexported (its first letter is not upper case), so no dot import can supply it, or the
 //! graph proves it collected the caller file's dot-import facts
@@ -22,6 +22,7 @@
 //! already drops it, so `go_bare_call_outside_package_drop` counts exactly the sites this rule
 //! changes.
 
+use crate::call_graph::go::import_index::{base_of, dir_of, go_reads};
 use crate::call_graph::{CallGraph, FunctionId};
 use crate::languages::Language;
 use crate::resolution::{DropReason, ResolutionOutcome, ResolutionTelemetry};
@@ -56,6 +57,15 @@ impl CallGraph {
             telemetry,
         ))
     }
+}
+
+/// Whether `file` stands beside the Go file `caller` as a candidate for a bare name: it lies in
+/// the same directory and is no Go file Go ignores (`_x.go`, `.x.go`: no part of the package).
+/// A caller Go itself ignores is built from files named by hand, so there every file counts. A
+/// file of another language stays; the family filter judges it.
+pub(crate) fn declares_for(caller: &str, file: &str) -> bool {
+    let ignored = |path: &str| path.ends_with(".go") && !go_reads(base_of(path));
+    dir_of(file) == dir_of(caller) && (!ignored(file) || ignored(caller))
 }
 
 /// A dot import supplies exported names only (Go spec, "Import declarations" and "Exported

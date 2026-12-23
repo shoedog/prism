@@ -148,6 +148,7 @@ fn crossed_unlabeled_is_unlabeled_even_with_exact_hops() {
     let evidence = EvidencePath {
         hops: vec![flow_hop(FlowConfidence::Exact)],
         crossed_unlabeled: true,
+        ..Default::default()
     };
     assert_eq!(
         classify_with_evidence("taint", ParseQuality::Clean, &evidence),
@@ -162,6 +163,7 @@ fn exact_hops_plus_clean_parse_are_exact_asserted() {
             call_hop(ResolutionConfidence::Exact),
         ],
         crossed_unlabeled: false,
+        ..Default::default()
     };
     assert_eq!(
         classify_with_evidence("taint", ParseQuality::Clean, &evidence),
@@ -173,10 +175,12 @@ fn any_nameonly_flow_or_call_hop_is_nameonly_candidate() {
     let nameonly_flow = EvidencePath {
         hops: vec![flow_hop(FlowConfidence::NameOnly(FlowDoubt::SameLine))],
         crossed_unlabeled: false,
+        ..Default::default()
     };
     let nameonly_call = EvidencePath {
         hops: vec![call_hop(ResolutionConfidence::NameOnly)],
         crossed_unlabeled: false,
+        ..Default::default()
     };
     for evidence in [nameonly_flow, nameonly_call] {
         assert_eq!(
@@ -190,6 +194,7 @@ fn a_non_clean_parse_prevents_asserted() {
     let evidence = EvidencePath {
         hops: vec![flow_hop(FlowConfidence::Exact)],
         crossed_unlabeled: false,
+        ..Default::default()
     };
     assert_eq!(
         classify_with_evidence("taint", ParseQuality::Degraded, &evidence),

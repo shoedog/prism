@@ -33,6 +33,7 @@ use petgraph::graph::NodeIndex;
 use super::trace::MAX_TAINT_DESCENT_DEPTH;
 use super::trace_cuts::{CrossingLedger, SiteEvidence, TraceCut};
 use super::trace_descent::LossReason;
+use super::trace_frames::FramedRun;
 use super::trace_walk::{Hop, NodeState, ReturnStep, WalkRun, WalkState};
 use super::{CodePropertyGraph, FlowConfidence, Relation, Trace};
 
@@ -57,6 +58,9 @@ pub(super) struct ReturnVetoes {
     fallback: Option<BTreeSet<NodeIndex>>,
     /// The replay's vetoed hops, published when the replay is over.
     deferred: Vec<(TraceCut, Option<FlowConfidence>)>,
+    /// The framed pass, once it is over; only in a graph with cross-line hops, whose second stage
+    /// goes on from it (`trace_feeds`).
+    pub(super) framed: Option<Box<FramedRun>>,
 }
 
 impl ReturnVetoes {

@@ -33,6 +33,7 @@ use crate::languages::Language;
 use crate::manifest_snapshot::ManifestSnapshot;
 use crate::repo_loader::go_siblings::GoSiblings;
 use crate::repo_loader::{GoHides, GoLoss, SEVERE_PARSE_ERROR_RATE};
+use crate::resolution::go::build_profile::{extract_go_file_profile, GoBuildProfile};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod inventory;
@@ -83,6 +84,9 @@ pub(crate) struct GoInventoryFile {
     /// file outside a scoped subset): the names of its package-level functions, which
     /// `CallGraph.functions` does not hold.
     pub(crate) outside: Option<BTreeSet<String>>,
+    /// The build constraint of such a file; one of the graph has it in
+    /// `CallGraph.go_file_profiles`.
+    pub(crate) outside_build: Option<GoBuildProfile>,
 }
 
 /// The import paths a loss may hide, for which callers.
@@ -361,6 +365,7 @@ impl GoImportIndex {
             members: package_level_members(parsed),
             parse_error: parsed.tree.root_node().has_error(),
             outside: outside.then(|| package_level_functions(parsed)),
+            outside_build: outside.then(|| extract_go_file_profile(path, parsed).0),
         };
         let facts = self.dirs.entry(dir_of(path).to_string()).or_default();
         facts.files.push(file);

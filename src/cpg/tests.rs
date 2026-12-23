@@ -1013,7 +1013,7 @@ fn test_forward_reachable_in_function_is_function_scoped() {
         })
         .expect("t use in function a");
     let reached_fns: std::collections::BTreeSet<String> = cpg
-        .forward_reachable_in_function(t_use)
+        .forward_reachable_in_function_ordered(t_use, None, &mut Vec::new())
         .into_iter()
         .filter_map(|n| cpg.to_var_location(n).map(|l| l.function))
         .collect();

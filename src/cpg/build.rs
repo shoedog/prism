@@ -358,6 +358,8 @@ struct PendingArgumentFlow {
 pub struct CodePropertyGraph {
     /// Sticky cache refusal: clearing the call-graph sidecar cannot erase edges.
     pub(crate) ephemeral_owner: bool,
+    /// The graph has `ValueFeed` edges; without them no reader looks for one.
+    pub(crate) value_feeds: bool,
     /// The underlying petgraph directed graph. Indexed `Variable` nodes must
     /// not be mutated after the build (see `cpg::var_index`).
     pub graph: DiGraph<CpgNode, CpgEdge>,
@@ -537,6 +539,7 @@ impl CodePropertyGraph {
         dfg: DataFlowGraph,
     ) -> Self {
         CodePropertyGraph {
+            value_feeds: super::value_feed::has_value_feeds(&graph),
             graph,
             func_index,
             name_index,
@@ -567,6 +570,7 @@ impl CodePropertyGraph {
             type_db: None,
             return_flow_stats: ReturnFlowStats::default(),
             dfg_label_stats: DfgLabelStats::default(),
+            value_feeds: false,
         }
     }
 
@@ -1389,6 +1393,8 @@ impl CodePropertyGraph {
             });
         }
 
+        let value_feeds = Self::add_value_feeds(files, &mut graph, &location_index);
+
         // Vec doubling leaves up to ~50% slack in node/edge storage that the
         // finished graph never uses.
         graph.shrink_to_fit();
@@ -1405,6 +1411,7 @@ impl CodePropertyGraph {
             type_db,
             return_flow_stats,
             dfg_label_stats,
+            value_feeds,
         }
     }
 
