@@ -34,7 +34,10 @@ fn module_routes_are_the_same_warm_and_cold() {
         r#"{"name":"root","workspaces":["packages/*"],"dependencies":{"ui":"*","widget":"^1.0.0"}}"#,
     );
     write("package-lock.json", "{}");
-    write("packages/ui/package.json", r#"{"name":"ui","version":"1.0.0"}"#);
+    write(
+        "packages/ui/package.json",
+        r#"{"name":"ui","version":"1.0.0"}"#,
+    );
     write("util.ts", "export function u() { return 1; }\n");
     write(
         "main.ts",
