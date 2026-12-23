@@ -188,7 +188,7 @@ def xh03(a, c):
     if c:
         x = 1
     else:
-        assert False, "never"
+        assert False, "never"  # known limit: a path past it exists only without assertions (-O)
     return x
 
 

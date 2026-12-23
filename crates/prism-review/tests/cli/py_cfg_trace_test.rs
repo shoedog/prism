@@ -3,7 +3,8 @@
 //! fixtures (`tests/fixtures/py_cfg/expected.dump.jsonl`). Nothing reads the certificates yet: stdout is
 //! the same with the variable set.
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
@@ -121,6 +122,56 @@ fn the_dump_equals_the_second_implementations() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(wrong.is_empty(), "{} rows differ\n{first}", wrong.len());
+}
+
+/// The coverage the guides state: when the innermost function around both lines of an edge between bare names
+/// is certified, the edge has a row, wherever in it the lines lie. (An edge between two functions has none.)
+#[test]
+fn every_edge_of_a_certified_owner_has_a_row() {
+    let mut rows = BTreeSet::new();
+    let mut owners = Vec::new();
+    for line in run(Some("1")).1.lines().filter(|l| l.starts_with('{')) {
+        let row: Value = serde_json::from_str(line).unwrap();
+        if let Some(pair) = row["pair"].as_array() {
+            rows.insert(json!([row["file"], pair[0], pair[1], pair[2]]).to_string());
+        } else {
+            let line = |field: &str| row[field].as_u64().unwrap();
+            let lines = line("first")..=line("last");
+            owners.push((row["file"].clone(), lines, row["refused"] == json!([])));
+        }
+    }
+    let (mut with, mut certified) = (0, 0);
+    for line in run(None).0.lines() {
+        let edge: Value = serde_json::from_str(line).unwrap();
+        let (from, to) = (&edge["from"], &edge["to"]);
+        let bare = from["path"]["fields"] == json!([]);
+        if from["path"] != to["path"] || !bare || from["file"] != to["file"] {
+            continue;
+        }
+        let row = json!([
+            from["file"],
+            from["path"]["base"],
+            from["start_byte"],
+            to["line"]
+        ]);
+        let has_row = rows.contains(&row.to_string());
+        with += usize::from(has_row);
+        let holds = |lines: &RangeInclusive<u64>| {
+            [from, to].map(|end| lines.contains(&end["line"].as_u64().unwrap())) == [true, true]
+        };
+        let around = owners
+            .iter()
+            .filter(|(file, lines, _)| *file == from["file"] && holds(lines));
+        let innermost = around.min_by_key(|(_, lines, _)| lines.end() - lines.start());
+        if innermost.is_some_and(|owner| owner.2) {
+            certified += 1;
+            assert!(has_row, "no row for {row}");
+        }
+    }
+    assert!(
+        with >= certified && certified > 900,
+        "control: {certified} of {with}"
+    );
 }
 
 /// P8, the review's two transfer witnesses and their controls.

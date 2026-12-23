@@ -105,3 +105,90 @@ def nk01(xs, ys):
         ys = [(u, t)]
     h()
     return t
+
+
+def wrap(value):
+    return lambda function: function
+
+
+def aw01(c):
+    y = 1
+    def inner(p: (y := 2)):
+        return p
+    return y, inner(c)
+
+
+def aw02(c):
+    y = 1
+    def inner(p: (c and (y := 2)) = 0):
+        return p
+    return y, inner(c)
+
+
+def aw03(c):
+    y = z = 1
+    def inner(*p: (y := 2), **q: (z := 3)):
+        return p, q
+    return y, z, inner(c)
+
+
+def aw04(c):
+    y = 1
+    def inner(p) -> (y := 2):
+        return p
+    return y, inner(c)
+
+
+def aw05(c):
+    y = 1
+
+    @wrap(c)
+    async def inner(p: (y := 2)):
+        return p
+    return y
+
+
+def aw06(c):
+    y = 1
+    def inner(p: c = 0, *q: y) -> y:
+        y = p
+        return y
+    return y, inner(c)
+
+
+def ct01(xs, box, key):
+    before = key
+    result = [key for box[key] in xs]
+    return before, result
+
+
+def ct02(xs, box, key):
+    result = [box for (key, box[key]) in xs]
+    return result, key
+
+
+def ct03(xs, box):
+    result = [box.x for (_, *box.x) in xs]
+    return result
+
+
+def hd01(a, c):
+    if c:
+        a = 1
+
+    @wrap(a)
+    def inner(v=a, *, w=c):
+        return v, w, a, c
+    a = 2
+    return inner(), a
+
+
+def as01(text, c):
+    bits = 0
+    for one in text:
+        if one == c:
+            i = 1
+        else:
+            assert False, one  # known limit: a path past it exists only without assertions (-O)
+        bits = bits + i
+    return bits

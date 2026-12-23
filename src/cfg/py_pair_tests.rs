@@ -195,6 +195,14 @@ fn p6_every_read_on_the_line_is_the_owners_and_runs_there() {
         ("return [a for c in a]", ""),
         ("return [c for c in a if a for a in c]", "read_shadowed"),
         ("return {a: 1 for c in c if a}", ""),
+        // A target that is an attribute or an index binds no name: its parts are read.
+        ("return [a for g.x in c]", ""),
+        ("return [c for a.x in c]", ""),
+        ("return [a for g[a] in c]", ""),
+        ("return [c for a[0] in c]", ""),
+        ("return [c for (g, [a.x, *c[a]]) in c]", ""),
+        ("return [c for (a, a.x) in c]", "read_shadowed"),
+        ("return (c for a.x in c)", "read_genexp"),
         ("return [a for c in g(a for a in c)]", "read_shadowed"),
         ("return (a for c in c)", "read_genexp"),
         ("return (c for c in a)", ""),
@@ -217,7 +225,9 @@ fn p6_every_read_on_the_line_is_the_owners_and_runs_there() {
         ("def h(p: c = a): pass", ""),
         ("def h() -> a: pass", "read_annotation"),
         ("def h[T: a](): pass", "read_typeparam"),
-        ("def h(): return a", "no_read"),
+        ("def h(): return a", "read_nested"),
+        ("def h(p=a): return a", "read_nested"),
+        ("def h(p=a): return c", ""),
         ("def h(a): pass", "no_read"),
     ] {
         read(line, expected);
@@ -227,6 +237,20 @@ fn p6_every_read_on_the_line_is_the_owners_and_runs_there() {
             "def f(a):\n  g()\n  @d(a)\n  def h(): pass\n",
             ("a", 0),
             3,
+            "",
+        ),
+        // The line of a nested body is no line of the owner's.
+        (
+            "def f(a):\n  g()\n  def h(p=a):\n    return a\n",
+            ("a", 0),
+            4,
+            "read_nested",
+        ),
+        // Its own function's name, formals and stores are not the owner's, at any depth.
+        (
+            "def f(a):\n  g()\n  def h():\n    def a(): pass\n    import a\n  return a\n",
+            ("a", 0),
+            6,
             "",
         ),
         // A file that names `eval` counts every spelling as a read elsewhere; not here.
