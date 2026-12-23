@@ -33,9 +33,10 @@ pub(crate) enum GoTypePackage {
     External,
     /// The import facts were read and do not name one package.
     Refused,
-    /// The facts cannot say: a partial build, a path the index does not vouch for, a loss, a
-    /// syntax error in the file or in a file of the package, or a directory the module graph
-    /// names another way (`replace`). The caller keeps the lookup by the spelled import map.
+    /// The facts cannot say: a partial build, an unread `go.mod`, a path the index does not
+    /// vouch for, a lost file, a file of the package whose clause is not read, or a directory
+    /// the module graph names another way (`replace`). The caller keeps the lookup by the
+    /// spelled import map. A syntax error elsewhere in a file is no such premise.
     Unread,
 }
 
@@ -93,7 +94,6 @@ impl<'a> GoTypeNames<'a> {
         if index.coverage == GoCoverage::Partial
             || index.unread_go_mods > 0
             || index.lossy_paths > 0
-            || index.has_syntax_error(file)
         {
             return GoTypePackage::Unread;
         }
@@ -157,9 +157,6 @@ impl<'a> GoTypeNames<'a> {
         for member in index.importable(dir, file, index.clause_of(file)) {
             if member.is_test() {
                 continue;
-            }
-            if member.parse_error {
-                return GoTypePackage::Unread;
             }
             match &member.clause {
                 Some(clause) => clauses.insert(clause.as_str()),

@@ -89,46 +89,51 @@ fn found(files: &[(&str, &str)], call: &str) -> Vec<String> {
 /// not proved to be the import, and the call on the right side gives no type.
 #[test]
 fn a_file_with_a_syntax_error_proves_no_import() {
-    let app = "package app
+    for (module, path, dir) in PATHS {
+        let app = format!(
+            "package app
 
-import \"example.test/r/kit\"
+import \"{path}\"
 
-type maker struct{}
+type maker struct{{}}
 
-func (m maker) Must() kit.W { return kit.W{} }
+func (m maker) Must() kit.W {{ return kit.W{{}} }}
 
-func Shadowed(kit maker) {
+func Shadowed(kit maker) {{
 	c := kit.Must()
 	c.M()
-}
-";
-    let go_mod = ("go.mod", "module example.test/r\n\ngo 1.22\n");
-    let broken = format!("{app}{BROKEN}");
-    let edges = found(
-        &[go_mod, ("kit/kit.go", KIT), ("app/app.go", &broken)],
-        "c.M",
-    );
-    assert!(!edges.iter().any(|e| e.ends_with(" exact")), "{edges:?}");
+}}
+{BROKEN}"
+        );
+        let go_mod = format!("module {module}\n\ngo 1.22\n");
+        let kit = format!("{dir}kit.go");
+        let files = [("go.mod", &*go_mod), (&*kit, KIT), ("app/app.go", &*app)];
+        let edges = found(&files, "c.M");
+        assert!(
+            !edges.iter().any(|e| e.ends_with(" exact")),
+            "{path}: {edges:?}"
+        );
+    }
 }
 
-/// A syntax error in the caller's file or in a file of the imported package keeps the lookup by
-/// the spelled import map: it finds `kit` under its own name and not under a version path.
+/// Module line, import path and directory of `kit`: the last segment of the path is the package
+/// name, or a version.
+const PATHS: [(&str, &str, &str); 2] = [
+    ("example.test/r", "example.test/r/kit", "kit/"),
+    ("example.test/kit/v2", "example.test/kit/v2", ""),
+];
+
+/// A type name has no nearer `kit` (Go rejects it), so a syntax error elsewhere in the caller's
+/// file or in a file of the imported package does not hide the package.
 #[test]
-fn a_syntax_error_keeps_the_lookup_by_the_spelled_path() {
+fn a_syntax_error_elsewhere_does_not_hide_the_package_of_a_type() {
     let sibling = format!("package kit\n{BROKEN}");
-    for (module, path, dir, right) in [
-        ("example.test/r", "example.test/r/kit", "kit/", true),
-        ("example.test/kit/v2", "example.test/kit/v2", "", false),
-    ] {
+    for (module, path, dir) in PATHS {
         let app = format!("package app\n\nimport \"{path}\"\n\nfunc P(a kit.A) {{ a.M() }}\n");
         let go_mod = format!("module {module}\n\ngo 1.22\n");
         let kit = format!("{dir}kit.go");
         let other = format!("{dir}other.go");
-        let expected = if right {
-            vec!["kit/kit.go:5 exact"]
-        } else {
-            Vec::new()
-        };
+        let expected = [format!("{kit}:5 exact")];
         let broken_app = format!("{app}{BROKEN}");
         let caller = [
             ("go.mod", &*go_mod),

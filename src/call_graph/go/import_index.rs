@@ -444,13 +444,6 @@ impl GoImportIndex {
         file.clause.as_deref()
     }
 
-    /// Whether the Go file `path` has a syntax error.
-    pub(crate) fn has_syntax_error(&self, path: &str) -> bool {
-        let files = self.dirs.get(dir_of(path)).map(|facts| &facts.files);
-        let mut files = files.into_iter().flatten();
-        files.any(|f| f.base == base_of(path) && f.parse_error)
-    }
-
     /// The files of `dir` that can be part of the package the caller imports from it: V(c, D)
     /// without its `documentation` files, which go ignores, and without its `main` files,
     /// which only the external test of a `main` package imports (`package main_test`, its own
