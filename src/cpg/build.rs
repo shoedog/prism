@@ -59,6 +59,8 @@ mod recall_hidden;
 #[path = "scoped_build.rs"]
 mod scoped_build;
 
+#[path = "property_flow.rs"]
+mod property_flow;
 #[path = "step5c.rs"]
 mod step5c;
 
@@ -1238,6 +1240,7 @@ impl CodePropertyGraph {
             &mut location_index,
             files,
         );
+        property_flow::assemble(&cg.property_accesses, files, &hidden_nodes, &mut graph);
         // Put the hidden entries back before anything reads `var_index` again.
         drop(detached);
         drop(go_satisfiers);
