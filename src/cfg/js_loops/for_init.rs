@@ -52,13 +52,7 @@ impl<'a, 'tree> Cx<'a, 'tree> {
         // there (an inner `for (const i of xs)`, a `let i` in a block) is another binding: not a body write of it.
         // Binding positions only: the declarator NAMES, never a write inside an initial value.
         if init.kind() == "lexical_declaration" {
-            let mut cursor = init.walk();
-            let mut names = BTreeSet::new();
-            for d in init.named_children(&mut cursor) {
-                if let Some(name) = d.child_by_field_name("name") {
-                    self.binding_names(name, &mut names);
-                }
-            }
+            let names = self.header_names(init);
             body_writes.retain(|t| {
                 !(t.declares
                     && !t.recorded.is_empty()
@@ -80,6 +74,36 @@ impl<'a, 'tree> Cx<'a, 'tree> {
         body_writes.iter().any(|d| {
             init_writes.iter().any(|i| may_affect(i, d))
                 && !repeated.iter().any(|&w| self.proves(w, d, &clean))
+        })
+    }
+
+    /// The names a `for` header's `let`/`const` declaration binds (none for any other initializer).
+    fn header_names(&self, init: Node<'tree>) -> BTreeSet<String> {
+        let mut names = BTreeSet::new();
+        if init.kind() == "lexical_declaration" {
+            let mut cursor = init.walk();
+            for d in init.named_children(&mut cursor) {
+                if let Some(name) = d.child_by_field_name("name") {
+                    self.binding_names(name, &mut names);
+                }
+            }
+        }
+        names
+    }
+
+    /// Whether a `for` update writes only names its own header declares, which do not outlive the loop.
+    pub(super) fn update_stays_in_header(&self, node: Node<'tree>) -> bool {
+        let field = |name: &str| node.child_by_field_name(name);
+        let names = field("initializer").map_or_else(BTreeSet::new, |i| self.header_names(i));
+        let mut writes = Vec::new();
+        if let Some(update) = field("increment") {
+            self.collect_targets(update, &mut writes);
+        }
+        writes.iter().all(|t| {
+            !t.recorded.is_empty()
+                && t.recorded
+                    .iter()
+                    .all(|r| r.fields.is_empty() && names.contains(&r.base))
         })
     }
 
