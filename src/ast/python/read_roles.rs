@@ -10,8 +10,12 @@
 //! identifier, directly or through a supertype (`expression`, `primary_expression`, `pattern`,
 //! `parameter`) or through a node the walk climbs (`Up`), has a row; `read_roles_tests.rs` checks
 //! that against the grammar's `NODE_TYPES`, so a grammar bump that adds a slot fails a test.
+//!
+//! A row also says when its slot runs (`When`), for the pair certificate of `cfg/py_pair.rs`.
 use crate::ast::ParsedFile;
 use crate::languages::Language;
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
 use tree_sitter::Node;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,122 +63,193 @@ use Role::{
     AfterAs, AsTarget, AssignTarget, Constrained, Dotted, MemberType, NotRead, Read, TypeParam, Up,
 };
 
-/// (parent kind, field of the child, role). `""` is a child outside every field.
-pub(super) const SLOTS: &[(&str, &str, Role)] = &[
+/// When the child of a slot runs, seen from the scope its parent stands in (Refs #1085, S4.1). Read off
+/// the syntax alone, whatever the file names: a hidden reader changes no value here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum When {
+    /// Where its parent does.
+    Eager,
+    /// When the lambda is called.
+    Lambda,
+    /// When the generator is consumed: the body, the filters and every iterable but the first. The same
+    /// clauses of a list, set or dict comprehension run in place, and so does the first iterable.
+    Genexp,
+    /// Never, at once or on demand: it depends on the Python version and on a `__future__` import.
+    Annotation,
+    /// On demand: a type parameter's bound or default, the value of a `type` alias.
+    TypeParam,
+    /// In a scope of its own: the body of a nested `def` or `class`, a formal of one.
+    Nested,
+}
+
+use When::{Annotation, Eager, Genexp, Lambda, Nested, TypeParam as OnDemand};
+
+impl When {
+    /// The time of a slot with this value inside a position that runs at `outer`. A nested body wins over
+    /// everything and a lambda over the rest; otherwise the outermost deferral decides.
+    pub(crate) fn within(self, outer: When) -> When {
+        match (outer, self) {
+            (Nested, _) | (_, Nested) => Nested,
+            (Lambda, _) | (_, Lambda) => Lambda,
+            (Eager, slot) => slot,
+            (outer, _) => outer,
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Eager => "eager",
+            Lambda => "lambda",
+            Genexp => "genexp",
+            Annotation => "annotation",
+            OnDemand => "typeparam",
+            Nested => "nested",
+        }
+    }
+}
+
+/// When the child in `field` of a `kind` node runs (`Genexp` as documented there). A slot without a row
+/// holds no name itself (`if_statement.consequence`) and runs in place.
+pub(crate) fn evaluated(kind: &str, field: &str) -> When {
+    type Deferred = BTreeMap<&'static str, Vec<(&'static str, When)>>;
+    static DEFERRED: OnceLock<Deferred> = OnceLock::new();
+    let deferred = DEFERRED.get_or_init(|| {
+        let mut out = Deferred::new();
+        for &(kind, field, _, when) in SLOTS.iter().filter(|row| row.3 != Eager) {
+            out.entry(kind).or_default().push((field, when));
+        }
+        out
+    });
+    let rows = deferred.get(kind).map_or(&[][..], Vec::as_slice);
+    rows.iter()
+        .find(|row| row.0 == field)
+        .map_or(Eager, |row| row.1)
+}
+
+/// Whether the identifier `node` stands in a read slot, whatever the file names.
+pub(crate) fn reads_name(node: Node<'_>) -> bool {
+    python_role(node) == Verdict::Read
+}
+
+/// (parent kind, field of the child, role, time). `""` is a child outside every field.
+pub(super) const SLOTS: &[(&str, &str, Role, When)] = &[
     // Containers: the slot of the container decides.
-    ("parenthesized_expression", "", Up),
-    ("tuple", "", Up),
-    ("list", "", Up),
-    ("expression_list", "", Up),
-    ("pattern_list", "", Up),
-    ("tuple_pattern", "", Up),
-    ("list_pattern", "", Up),
-    ("list_splat", "", Up),
-    ("parenthesized_list_splat", "", Up),
-    ("type", "", Up),
-    ("type_parameter", "", TypeParam),
-    ("generic_type", "", Up),
-    ("union_type", "", Up),
-    ("constrained_type", "", Constrained),
-    ("splat_type", "", Up),
-    ("member_type", "", MemberType),
-    ("dotted_name", "", Dotted),
-    ("as_pattern", "", AfterAs),
-    ("except_group_clause", "", AfterAs),
-    ("as_pattern_target", "", AsTarget),
-    ("as_pattern_target", "object", AsTarget),
-    ("as_pattern_target", "attribute", AsTarget),
-    ("as_pattern_target", "value", AsTarget),
-    ("as_pattern_target", "subscript", AsTarget),
+    ("parenthesized_expression", "", Up, Eager),
+    ("tuple", "", Up, Eager),
+    ("list", "", Up, Eager),
+    ("expression_list", "", Up, Eager),
+    ("pattern_list", "", Up, Eager),
+    ("tuple_pattern", "", Up, Eager),
+    ("list_pattern", "", Up, Eager),
+    ("list_splat", "", Up, Eager),
+    ("parenthesized_list_splat", "", Up, Eager),
+    ("type", "", Up, Eager),
+    ("type_parameter", "", TypeParam, Eager),
+    ("generic_type", "", Up, Eager),
+    ("union_type", "", Up, Eager),
+    ("constrained_type", "", Constrained, Eager),
+    ("splat_type", "", Up, Eager),
+    ("member_type", "", MemberType, Eager),
+    ("dotted_name", "", Dotted, Eager),
+    ("as_pattern", "", AfterAs, Eager),
+    ("except_group_clause", "", AfterAs, Eager),
+    ("as_pattern_target", "", AsTarget, Eager),
+    ("as_pattern_target", "object", AsTarget, Eager),
+    ("as_pattern_target", "attribute", AsTarget, Eager),
+    ("as_pattern_target", "value", AsTarget, Eager),
+    ("as_pattern_target", "subscript", AsTarget, Eager),
     // Reads.
-    ("argument_list", "", Read),
-    ("keyword_argument", "value", Read),
-    ("dictionary_splat", "", Read),
-    ("call", "function", Read),
-    ("attribute", "object", Read),
-    ("subscript", "value", Read),
-    ("subscript", "subscript", Read),
-    ("slice", "", Read),
-    ("binary_operator", "left", Read),
-    ("binary_operator", "right", Read),
-    ("boolean_operator", "left", Read),
-    ("boolean_operator", "right", Read),
-    ("comparison_operator", "", Read),
-    ("not_operator", "argument", Read),
-    ("unary_operator", "argument", Read),
-    ("conditional_expression", "", Read),
-    ("await", "", Read),
-    ("pair", "key", Read),
-    ("pair", "value", Read),
-    ("set", "", Read),
-    ("list_comprehension", "body", Read),
-    ("set_comprehension", "body", Read),
-    ("generator_expression", "body", Read),
-    ("for_in_clause", "right", Read),
-    ("if_clause", "", Read),
-    ("for_statement", "right", Read),
-    ("while_statement", "condition", Read),
-    ("if_statement", "condition", Read),
-    ("elif_clause", "condition", Read),
-    ("return_statement", "", Read),
-    ("yield", "", Read),
-    ("raise_statement", "", Read),
-    ("raise_statement", "cause", Read),
-    ("assert_statement", "", Read),
-    ("expression_statement", "", Read),
-    ("assignment", "right", Read),
-    ("assignment", "type", Read),
-    ("augmented_assignment", "left", Read),
-    ("augmented_assignment", "right", Read),
-    ("named_expression", "value", Read),
-    ("lambda", "body", Read),
-    ("default_parameter", "value", Read),
-    ("typed_default_parameter", "value", Read),
-    ("typed_default_parameter", "type", Read),
-    ("typed_parameter", "type", Read),
-    ("function_definition", "return_type", Read),
-    ("decorator", "", Read),
-    ("with_item", "value", Read),
-    ("except_clause", "value", Read),
-    ("match_statement", "subject", Read),
-    ("interpolation", "expression", Read),
-    ("format_expression", "expression", Read),
-    ("type_alias_statement", "right", Read),
-    ("print_statement", "argument", Read),
-    ("chevron", "", Read),
-    ("exec_statement", "code", Read),
-    ("exec_statement", "", Read),
+    ("argument_list", "", Read, Eager),
+    ("keyword_argument", "value", Read, Eager),
+    ("dictionary_splat", "", Read, Eager),
+    ("call", "function", Read, Eager),
+    ("attribute", "object", Read, Eager),
+    ("subscript", "value", Read, Eager),
+    ("subscript", "subscript", Read, Eager),
+    ("slice", "", Read, Eager),
+    ("binary_operator", "left", Read, Eager),
+    ("binary_operator", "right", Read, Eager),
+    ("boolean_operator", "left", Read, Eager),
+    ("boolean_operator", "right", Read, Eager),
+    ("comparison_operator", "", Read, Eager),
+    ("not_operator", "argument", Read, Eager),
+    ("unary_operator", "argument", Read, Eager),
+    ("conditional_expression", "", Read, Eager),
+    ("await", "", Read, Eager),
+    ("pair", "key", Read, Eager),
+    ("pair", "value", Read, Eager),
+    ("set", "", Read, Eager),
+    ("list_comprehension", "body", Read, Eager),
+    ("set_comprehension", "body", Read, Eager),
+    ("generator_expression", "body", Read, Genexp),
+    ("for_in_clause", "right", Read, Genexp),
+    ("if_clause", "", Read, Genexp),
+    ("for_statement", "right", Read, Eager),
+    ("while_statement", "condition", Read, Eager),
+    ("if_statement", "condition", Read, Eager),
+    ("elif_clause", "condition", Read, Eager),
+    ("return_statement", "", Read, Eager),
+    ("yield", "", Read, Eager),
+    ("raise_statement", "", Read, Eager),
+    ("raise_statement", "cause", Read, Eager),
+    ("assert_statement", "", Read, Eager),
+    ("expression_statement", "", Read, Eager),
+    ("assignment", "right", Read, Eager),
+    ("assignment", "type", Read, Annotation),
+    ("augmented_assignment", "left", Read, Eager),
+    ("augmented_assignment", "right", Read, Eager),
+    ("named_expression", "value", Read, Eager),
+    ("lambda", "body", Read, Lambda),
+    ("default_parameter", "value", Read, Eager),
+    ("typed_default_parameter", "value", Read, Eager),
+    ("typed_default_parameter", "type", Read, Annotation),
+    ("typed_parameter", "type", Read, Annotation),
+    ("function_definition", "return_type", Read, Annotation),
+    ("decorator", "", Read, Eager),
+    ("with_item", "value", Read, Eager),
+    ("except_clause", "value", Read, Eager),
+    ("match_statement", "subject", Read, Eager),
+    ("interpolation", "expression", Read, Eager),
+    ("format_expression", "expression", Read, Eager),
+    ("type_alias_statement", "right", Read, OnDemand),
+    ("print_statement", "argument", Read, Eager),
+    ("chevron", "", Read, Eager),
+    ("exec_statement", "code", Read, Eager),
+    ("exec_statement", "", Read, Eager),
     // No reads.
-    ("function_definition", "name", NotRead),
-    ("function_definition", "type_parameters", NotRead),
-    ("class_definition", "name", NotRead),
-    ("class_definition", "type_parameters", NotRead),
-    ("type_alias_statement", "left", NotRead),
-    ("keyword_argument", "name", NotRead),
-    ("attribute", "attribute", NotRead),
-    ("assignment", "left", AssignTarget),
-    ("named_expression", "name", NotRead),
-    ("for_statement", "left", NotRead),
-    ("for_in_clause", "left", NotRead),
-    ("parameters", "", NotRead),
-    ("lambda_parameters", "", NotRead),
-    ("typed_parameter", "", NotRead),
-    ("default_parameter", "name", NotRead),
-    ("typed_default_parameter", "name", NotRead),
-    ("list_splat_pattern", "", NotRead),
-    ("dictionary_splat_pattern", "", NotRead),
-    ("splat_pattern", "", NotRead),
-    ("keyword_pattern", "", NotRead),
+    ("function_definition", "name", NotRead, Eager),
+    ("function_definition", "type_parameters", NotRead, OnDemand),
+    ("class_definition", "name", NotRead, Eager),
+    ("class_definition", "type_parameters", NotRead, OnDemand),
+    ("type_alias_statement", "left", NotRead, OnDemand),
+    ("keyword_argument", "name", NotRead, Eager),
+    ("attribute", "attribute", NotRead, Eager),
+    ("assignment", "left", AssignTarget, Eager),
+    ("named_expression", "name", NotRead, Eager),
+    ("for_statement", "left", NotRead, Eager),
+    ("for_in_clause", "left", NotRead, Genexp),
+    ("parameters", "", NotRead, Eager),
+    ("lambda_parameters", "", NotRead, Eager),
+    ("typed_parameter", "", NotRead, Nested),
+    ("default_parameter", "name", NotRead, Nested),
+    ("typed_default_parameter", "name", NotRead, Nested),
+    ("list_splat_pattern", "", NotRead, Eager),
+    ("dictionary_splat_pattern", "", NotRead, Eager),
+    ("splat_pattern", "", NotRead, Eager),
+    ("keyword_pattern", "", NotRead, Eager),
     // A `match` sequence or union pattern that climbs here holds captures (value and class
     // patterns are dotted names, `Dotted`).
-    ("case_pattern", "", NotRead),
-    ("union_pattern", "", NotRead),
-    ("dict_pattern", "key", NotRead),
-    ("except_clause", "alias", NotRead),
-    ("aliased_import", "alias", NotRead),
-    ("global_statement", "", NotRead),
-    ("nonlocal_statement", "", NotRead),
-    ("delete_statement", "", NotRead),
+    ("case_pattern", "", NotRead, Eager),
+    ("union_pattern", "", NotRead, Eager),
+    ("dict_pattern", "key", NotRead, Eager),
+    ("except_clause", "alias", NotRead, Eager),
+    ("aliased_import", "alias", NotRead, Eager),
+    ("global_statement", "", NotRead, Eager),
+    ("nonlocal_statement", "", NotRead, Eager),
+    ("delete_statement", "", NotRead, Eager),
+    // Bodies that run when they are called or as a scope of their own. They hold statements, no name.
+    ("function_definition", "body", NotRead, Nested),
+    ("class_definition", "body", NotRead, Nested),
 ];
 
 /// Pattern parents under which a dotted name is a value, class or capture pattern.

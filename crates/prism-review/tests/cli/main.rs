@@ -27,6 +27,7 @@ mod nav_sidecar_cache_parity_test;
 mod output_test;
 mod owner_activation_test;
 mod provenance_request_reads_test;
+mod py_cfg_trace_test;
 mod readme_test;
 mod review_compact_test;
 mod review_no_diagrams_test;
