@@ -1,3 +1,4 @@
+use crate::common::is_taint_sink;
 use prism::ast::ParsedFile;
 use prism::cpg::{CpgContext, CpgNode};
 use prism::diff::{DiffInfo, DiffInput, ModifyType};
@@ -112,6 +113,7 @@ impl Row {
             taint_from_diff: false,
             extra_sinks: vec![],
             return_flow,
+            ..TaintConfig::default()
         }
     }
 
@@ -218,9 +220,7 @@ fn review_with(row: &Row, fixture: &Fixture, config: &TaintConfig) -> Finding {
         .iter()
         .zip(&result.evidence)
         .filter(|(finding, _)| {
-            finding.category.as_deref() == Some("taint_sink")
-                && finding.file == row.sink.file
-                && finding.line == row.sink.line
+            is_taint_sink(finding) && finding.file == row.sink.file && finding.line == row.sink.line
         });
     let Some((_, evidence)) = findings.next() else {
         return Finding::None;

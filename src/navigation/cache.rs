@@ -1,4 +1,4 @@
-use crate::cpg::CpgContext;
+use crate::cpg::{CodePropertyGraph, CpgContext};
 use crate::cpg_cache;
 #[cfg(not(test))]
 use crate::cpg_cache as cache_load;
@@ -78,12 +78,22 @@ impl NavigationIndex {
                 type_db.cache_fingerprint(),
             );
         }
-        match cache_load::load_cache_with_topology(
+        let loaded = cache_load::load_cache_with_topology(
             &repo.file_hashes,
             &topology_key,
             has_type_db,
             cache_dir,
-        ) {
+        );
+        let routes_current = |cpg: &CodePropertyGraph| {
+            cpg.call_graph
+                .js_module_routes_current(&repo.files, repo.scope_graph_inputs.as_ref())
+        };
+        // Drops the stale graph before the rebuild.
+        let loaded = match loaded {
+            CacheResult::Hit(cpg) if !routes_current(&cpg) => CacheResult::Miss,
+            loaded => loaded,
+        };
+        match loaded {
             CacheResult::Hit(cpg) => (
                 Self::from_ctx_with_call_edge_cache(
                     CpgContext::build_with_cached_cpg(&repo.files, cpg, repo.type_db.as_ref()),

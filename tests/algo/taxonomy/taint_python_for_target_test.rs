@@ -22,7 +22,7 @@ fn taint_sink_lines(source: &str, diff_lines: &[usize]) -> BTreeSet<usize> {
     result
         .findings
         .iter()
-        .filter(|f| f.category.as_deref() == Some("taint_sink"))
+        .filter(|f| is_taint_sink(f))
         .map(|f| f.line)
         .collect()
 }

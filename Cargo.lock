@@ -625,6 +625,7 @@ dependencies = [
  "predicates",
  "prism-review",
  "rayon",
+ "regex",
  "serde",
  "serde_json",
  "sha2",

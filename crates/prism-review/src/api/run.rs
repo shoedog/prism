@@ -207,6 +207,7 @@ fn run_algorithm_raw(
                     taint_from_diff: params.taint_sources.is_empty(),
                     extra_sinks: Vec::new(),
                     return_flow: params.taint_return_flow,
+                    deletion_anchors: inputs.deletion_anchors.clone(),
                 };
                 if diagnostics.needs_collection() {
                     let (result, trace) = crate::algorithms::taint::slice_with_trace(
@@ -326,6 +327,20 @@ fn run_algorithm_raw(
                 crate::algorithms::contract_slice::slice(ctx.files, &inputs.diff)
             }
         }
+        // A configuration that names another algorithm takes the fallback below, which
+        // dispatches by the configuration.
+        SlicingAlgorithm::ProvenanceSlice
+            if config.algorithm == SlicingAlgorithm::ProvenanceSlice =>
+        {
+            // The certified request reads count only for the context built from the review's own
+            // file map; any other context gets today's heuristics unchanged.
+            let facts = if std::ptr::eq(ctx.files, &inputs.files) {
+                prism::api::request_read_facts(inputs)
+            } else {
+                prism::api::RequestReadFacts::none()
+            };
+            crate::algorithms::provenance_slice::slice_with_reads(ctx, &inputs.diff, facts)
+        }
         // Fallback: use run_slicing_inner (not run_slicing) so that the
         // finalize_diagrams call below is the single owner.  run_slicing
         // would finalize and then the call below would finalize again,
@@ -413,6 +428,27 @@ pub fn filter_result_findings(
     );
 }
 
+/// Whether the confidence floor keeps a finding with this evidence.
+pub(crate) fn admits(
+    finding: &SliceFinding,
+    evidence: Option<&EvidencePath>,
+    view: crate::api::map_view::MapView<'_>,
+    min_confidence: MinConfidence,
+    resolution: ResolutionMode,
+) -> bool {
+    let parse_quality =
+        parse_quality_for_selected_evidence(finding, evidence, view.parse_quality, view.files);
+    let algorithm = &finding.algorithm;
+    admit_finding_for_resolution(
+        algorithm,
+        parse_quality,
+        evidence,
+        min_confidence,
+        resolution,
+    )
+    .is_some()
+}
+
 pub(crate) fn filter_result_findings_in(
     result: &mut SliceResult,
     view: crate::api::map_view::MapView<'_>,
@@ -427,20 +463,13 @@ pub(crate) fn filter_result_findings_in(
     let evidence = std::mem::take(&mut result.evidence);
     for (index, finding) in findings.into_iter().enumerate() {
         let selected_evidence = evidence.get(index).and_then(Option::as_ref);
-        let parse_quality = parse_quality_for_selected_evidence(
+        if admits(
             &finding,
             selected_evidence,
-            view.parse_quality,
-            view.files,
-        );
-        let admitted = admit_finding_for_resolution(
-            &finding.algorithm,
-            parse_quality,
-            selected_evidence,
+            view,
             min_confidence,
             resolution,
-        );
-        if admitted.is_some() {
+        ) {
             result.findings.push(finding);
             result
                 .evidence

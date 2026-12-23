@@ -2,7 +2,7 @@ use crate::ast::ParsedFile;
 use crate::call_graph::ScopeGraphBuildInputs;
 use crate::cpg::{CodePropertyGraph, CpgContext};
 use crate::cpg_cache::{self, CacheResult};
-use crate::diff::DiffInput;
+use crate::diff::{DeletionAnchors, DiffInput};
 use crate::finding_confidence::{
     MinConfidence, ResolutionMode, DEFAULT_MIN_CONFIDENCE, DEFAULT_RESOLUTION,
 };
@@ -52,6 +52,8 @@ pub struct ReviewInputs {
     pub sources: BTreeMap<String, String>,
     pub type_db: Option<TypeDatabase>,
     pub diff: DiffInput,
+    /// Where the diff only deleted lines; empty for a JSON diff spec.
+    pub deletion_anchors: DeletionAnchors,
     pub diff_text_sha256: String,
     pub parse_warnings: Vec<String>,
     pub load_warnings: Vec<String>,
@@ -66,6 +68,8 @@ pub struct ReviewInputs {
     build_warnings: Vec<String>,
     /// The original root, listing and scope inputs for later context reads (#602 S4a).
     pub(super) context_capture: super::review_loading::ContextCapture,
+    /// The request-read facts of this review, computed on first use (S3).
+    pub(super) request_reads: std::sync::OnceLock<super::review_request_reads::RequestReadFacts>,
 }
 
 pub fn load_review_inputs(opts: &ReviewOptions, diff_text: &str) -> Result<ReviewInputs> {
@@ -75,10 +79,13 @@ pub fn load_review_inputs(opts: &ReviewOptions, diff_text: &str) -> Result<Revie
     let observed_root = super::review_loading::observe_root(&repo_root);
     crate::build_pool::install(|| {
         let profile_load = crate::profile::Phase::serial("load_parse");
-        let mut diff_input = if diff_text.trim_start().starts_with('{') {
-            DiffInput::from_json(diff_text)?
+        let (mut diff_input, deletion_anchors) = if diff_text.trim_start().starts_with('{') {
+            (DiffInput::from_json(diff_text)?, DeletionAnchors::new())
         } else {
-            DiffInput::parse_unified_diff(diff_text)
+            (
+                DiffInput::parse_unified_diff(diff_text),
+                crate::diff::deletion_anchors(diff_text),
+            )
         };
 
         // Apply --files filter early so algorithms only see the selected files
@@ -205,6 +212,7 @@ pub fn load_review_inputs(opts: &ReviewOptions, diff_text: &str) -> Result<Revie
             sources,
             type_db,
             diff: diff_input,
+            deletion_anchors,
             diff_text_sha256,
             parse_warnings,
             load_warnings,
@@ -215,6 +223,7 @@ pub fn load_review_inputs(opts: &ReviewOptions, diff_text: &str) -> Result<Revie
             resolution: opts.resolution,
             build_warnings,
             context_capture,
+            request_reads: std::sync::OnceLock::new(),
         })
     })
 }
@@ -271,6 +280,18 @@ pub fn build_context<'a>(
                 CacheResult::Miss
             };
 
+            // Drops the stale graph before the rebuild.
+            let cache_result = match cache_result {
+                CacheResult::Hit(cpg)
+                    if !cpg.call_graph.js_module_routes_current(
+                        &inputs.files,
+                        Some(&inputs.scope_graph_inputs),
+                    ) =>
+                {
+                    CacheResult::Miss
+                }
+                loaded => loaded,
+            };
             match cache_result {
                 CacheResult::Hit(cpg) => {
                     let hashes = file_hashes.as_ref().unwrap();

@@ -335,7 +335,7 @@ fn maps_provenance_taint_peer_and_fallback_rows() {
         .kind,
         "data_origin"
     );
-    for category in ["taint_sink", "unquoted_expansion"] {
+    for category in ["taint_sink", "taint_sink_preexisting", "unquoted_expansion"] {
         let mapped = map_finding(&finding("taint", Some(category), "verbatim taint row"));
         assert_eq!(
             (mapped.kind, mapped.property),

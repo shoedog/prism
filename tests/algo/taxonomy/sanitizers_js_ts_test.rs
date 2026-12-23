@@ -38,10 +38,7 @@ fn run_taint_tsx(source: &str, diff_lines: BTreeSet<usize>) -> prism::slice::Sli
 }
 
 fn has_taint_sink(result: &prism::slice::SliceResult) -> bool {
-    result
-        .findings
-        .iter()
-        .any(|f| f.category.as_deref() == Some("taint_sink"))
+    result.findings.iter().any(|f| is_taint_sink(f))
 }
 
 #[test]

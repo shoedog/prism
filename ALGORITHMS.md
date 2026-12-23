@@ -171,7 +171,8 @@ Standard program-slicing types. Use these when you have a specific question (sec
 
 **Output.** Blocks containing every line on a tainted path. **Findings:**
   - `category: "taint_source"`, severity `info` — origin annotation per source.
-  - `category: "taint_sink"`, severity `warning` — tainted value reaches a known sink.
+  - `category: "taint_sink"`, severity `warning` — tainted value reaches a known sink (`suggestion` when the sink's argument shape defuses it).
+  - `category: "taint_sink_preexisting"`, severity `suggestion` — the same, for a flow the diff has no part in: no diff line is a source of the path or the sink line, lies in a function holding either (or in its class or the statement it stands in), and no changed statement mentions such a function, its class or a caller by name (a route registration). Hidden by the default `--format review` floor and counted in `findings_below_floor`.
   - `category: "unquoted_expansion"`, severity `warning` — Bash-only: `$VAR` inside a `command` not wrapped in a `string` node.
 
 **Limitations.** Generic name/access-path DFG with no framework-aware modeling. Pydantic / dataclass validators are invisible (treated as opaque calls); decorator chains are not edges, so `@app.route` / `@retry` and similar wrappers do not connect dispatcher → handler; ORM session managers propagate through ordinary alias tracking but session/transaction lifecycles are not modeled; `await` is transparent (taint crosses iff the awaited callee resolves in the call graph); JS/TS Promise `.then(cb)` does not connect the resolved value to `cb`'s parameter. Sink list and source list are flat tables — `crates/prism-review/src/algorithms/taint/flat.rs:15` (`SINK_PATTERNS`) and `:226` (`IPC_SOURCE_PATTERNS`).
@@ -464,6 +465,10 @@ Diff-aware patterns that don't map cleanly onto the established taxonomy. These 
   - `FunctionParam` / `EnvVar` / `Config` → `info`.
   - `Constant` / `Unknown` → no finding.
   Category: `untrusted_origin`.
+
+**FastAPI request reads (Python).** On a changed line, a whole-value read of an unmarked builtin-scalar path or query parameter of a certified module-level FastAPI handler is reported as `UserInput` / `concern`, whatever the keyword tables and the signature heuristic say: `variable 'q' has user_input origin: HIGH — requires validation/sanitization (FastAPI request parameter of handler 'f')`. The message says `path parameter` when the registration's own path captures the name and `request parameter` otherwise, because a prefix added where the router is included can still capture it. A registration with an option that is not proved inert (for example `generate_unique_id_function` or `route_class_override`) gives no finding of this kind. The related lines are the parameter and the route registration. The finding is ungraded, so `--min-confidence exact` drops it; under `--resolution scoped` that includes a line where it replaces an `exact` function-parameter finding. No such finding means "not proved", never "not request data". The claim reads the working tree on disk under the review root (no git call) and assumes files Python accepts.
+
+**Cost and opt-out.** A diff that holds a candidate read makes the review parse every `.py` file under the root once. Measured on a loaded host: median 10.3 s of added wall time over three diffs, about 87 s on one run over 3,696 files. A load over 2 s prints one stderr line. `PRISM_REQUEST_READS=off` skips it and restores the previous output byte for byte.
 
 **Limitations.** Keyword-based classification is conservative — `request` matches anywhere unless suppressed (Python web-framework suppression handles the most common false positives). `~`-prefixed patterns require a word boundary (`~form` doesn't match `transform`). HCL `var.` and `data.` are treated as user input and database respectively, which fits Terraform but may surprise users from other contexts.
 

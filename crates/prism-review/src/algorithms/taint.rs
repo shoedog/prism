@@ -9,6 +9,7 @@ pub(crate) mod boundary;
 mod cleansing;
 #[allow(dead_code)] // S4c2 is the first production caller.
 pub(crate) mod context_budget;
+mod diff_dependence;
 mod flat;
 #[allow(dead_code)] // S4c2 supplies the first production caller.
 pub(crate) mod frontier;
@@ -44,6 +45,7 @@ use go::sanitizers::PathSanitizerKind;
 use prism::access_path::AccessPath;
 use prism::ast::ParsedFile;
 use prism::data_flow::VarLocation;
+use prism::diff::DeletionAnchors;
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
@@ -71,6 +73,9 @@ pub struct TaintConfig {
     /// Opt in to singleton-Exact callee-return flow. Default-off preserves the
     /// Tier-1/review wire until the separate default-on decision.
     pub return_flow: bool,
+    /// Where the diff only deleted lines (`prism::diff::deletion_anchors`). They seed nothing;
+    /// they count as diff lines when a finding is classed as pre-existing.
+    pub deletion_anchors: DeletionAnchors,
 }
 
 impl Default for TaintConfig {
@@ -80,6 +85,7 @@ impl Default for TaintConfig {
             taint_from_diff: true,
             extra_sinks: Vec::new(),
             return_flow: false,
+            deletion_anchors: DeletionAnchors::new(),
         }
     }
 }

@@ -10,8 +10,8 @@
   "mutations": {
     "UU01-baseline-replaced": [
       "crates/prism-review/src/algorithms/taint/result_union.rs",
-      "let mut included = BTreeSet::new();\n    for (index, finding) in input.expanded.findings.iter().enumerate() {\n        if baseline_keys.contains(&key(finding)) {\n            continue;\n        }",
-      "let mut included = BTreeSet::new();\n    for (index, finding) in input.expanded.findings.iter().enumerate() {\n        if baseline_keys.contains(&key(finding)) {\n            if let Some(at) = result.findings.iter().position(|f| key(f) == key(finding)) { result.findings[at] = finding.clone(); result.evidence[at] = input.expanded.evidence[index].clone(); }\n            continue;\n        }",
+      "let mut superseded = BTreeSet::new();\n    for (index, finding) in input.expanded.findings.iter().enumerate() {\n        let key = key(finding);\n        let upgrade = upgradable.contains(&key) && !is_preexisting(finding);\n        if baseline_keys.contains(&key) && !upgrade {\n            continue;\n        }",
+      "let mut superseded = BTreeSet::new();\n    for (index, finding) in input.expanded.findings.iter().enumerate() {\n        let key = key(finding);\n        let upgrade = upgradable.contains(&key) && !is_preexisting(finding);\n        if baseline_keys.contains(&key) && !upgrade {\n            if let Some(at) = result.findings.iter().position(|f| self::key(f) == key) { result.findings[at] = finding.clone(); result.evidence[at] = input.expanded.evidence[index].clone(); }\n            continue;\n        }",
       "algorithms::taint::result_union::tests::u03_baseline_key_is_never_added_twice"
     ],
     "UU02-category-omitted": [

@@ -626,6 +626,10 @@ pub struct CallGraph {
         String,
         BTreeMap<String, BTreeMap<String, crate::ast::js_ts::exports::ResolvedJsExport>>,
     >,
+    /// js-modules slice 0: the module route of every `(JS-family importer, specifier)`
+    /// import pair (`resolution::js_ts::routes`). Recorded only; no resolution reads it.
+    #[serde(default)]
+    pub js_module_routes: crate::resolution::js_ts::routes::JsModuleRoutes,
     /// P4: JS/TS raw (per-file, un-resolved) export facts — default exports,
     /// named export lists (incl. renames), exported const-arrow/
     /// function-expression declarations, CommonJS assignments, and re-export
@@ -990,6 +994,7 @@ impl CallGraph {
             indexed_files: BTreeSet::new(),
             js_ts_path_modules: BTreeMap::new(),
             js_ts_path_exports: BTreeMap::new(),
+            js_module_routes: Default::default(),
             js_ts_exports: BTreeMap::new(),
             js_ts_resolved_exports: BTreeMap::new(),
             js_ts_namespace_exports: BTreeMap::new(),
@@ -1283,6 +1288,7 @@ impl CallGraph {
             indexed_files: BTreeSet::new(),
             js_ts_path_modules: BTreeMap::new(),
             js_ts_path_exports: BTreeMap::new(),
+            js_module_routes: Default::default(),
             js_ts_exports: BTreeMap::new(),
             js_ts_resolved_exports: BTreeMap::new(),
             js_ts_namespace_exports: BTreeMap::new(),
@@ -1731,6 +1737,7 @@ impl CallGraph {
             indexed_files,
             js_ts_path_modules: BTreeMap::new(),
             js_ts_path_exports: BTreeMap::new(),
+            js_module_routes: Default::default(),
             js_ts_exports,
             js_ts_resolved_exports: BTreeMap::new(),
             js_ts_namespace_exports: BTreeMap::new(),
@@ -1845,6 +1852,7 @@ impl CallGraph {
         // whole-program derived, same rationale as the Go passes above.
         profile.next("call_graph.apply_js_paths");
         cg.apply_js_paths(scope_inputs);
+        cg.apply_js_module_routes(files, scope_inputs);
         profile.next("call_graph.apply_js_export_resolution");
         cg.apply_js_export_resolution();
         // Recompute the remaining whole-program indirect passes after all
@@ -2103,6 +2111,8 @@ impl CallGraph {
     /// Used by incremental cache update: when a file changes, its call graph
     /// contributions are stripped out before fresh data is merged in.
     pub fn remove_files(&mut self, exclude: &BTreeSet<String>) {
+        // A route depends on the whole file set: the caller recomputes the table.
+        self.js_module_routes = Default::default();
         self.js_anonymous.remove_files(exclude);
         self.executable_owner = None;
         // Both are whole-program pass products and are repopulated from the
@@ -2266,6 +2276,7 @@ impl CallGraph {
     /// Entries from `other` are added to the existing data. Typically called
     /// after `remove_files` to splice in freshly-built data for changed files.
     pub fn merge(&mut self, other: CallGraph) {
+        self.js_module_routes = Default::default();
         self.executable_owner = None;
         // PR 0x (#1088): a merged-in file may replace a retained one, so no
         // retained dot-import proof survives a merge; `apply_go_receiver_indices`
@@ -4734,6 +4745,7 @@ impl CallGraph {
             indexed_files,
             js_ts_path_modules: BTreeMap::new(),
             js_ts_path_exports: BTreeMap::new(),
+            js_module_routes: Default::default(),
             js_ts_exports,
             // P4: whole-program resolved export facts — left empty here,
             // exactly like the Go whole-program state below:

@@ -70,6 +70,7 @@ pub(super) fn controlled_original_anchor(
         attribution: &attribution,
         original_files: &originals,
         context_files: &native.bundle.context_files,
+        admits: &|_, _| true,
     })
     .unwrap();
     crate::algorithms::finalize_diagrams(
