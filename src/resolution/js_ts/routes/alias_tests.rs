@@ -180,7 +180,7 @@ fn require_namespace_and_type_imports_keep_refusing_an_alias() {
         ),
         (
             "src/both.ts",
-            "import * as ns from '@/x';\nimport { f } from '@/x';\nexport function run() { ns.f(); f(); }\nexport const h = () => ns.f();\n",
+            "import * as ns from '@/x';\nimport { f as g } from '@/x';\nexport function run() { ns.f(); g(); }\nexport const h = () => ns.f();\n",
         ),
     ]);
     let cg = graph(&root);
@@ -193,13 +193,14 @@ fn require_namespace_and_type_imports_keep_refusing_an_alias() {
     };
     assert_eq!(one("src/esm.ts", "g"), run(&["src/x.ts#f"]));
     assert_eq!(one("src/esm.ts", "d"), run(&["src/x.ts#d"]));
-    assert_eq!(one("src/both.ts", "f"), run(&["src/x.ts#f"]));
+    assert_eq!(one("src/both.ts", "g"), run(&["src/x.ts#f"]));
     for (file, name) in [
         ("src/ns.ts", "ns.f"),
         ("src/ns.ts", "f"),
         ("src/req.js", "f"),
         ("src/req.js", "m.f"),
         ("src/both.ts", "ns.f"),
+        ("src/both.ts", "f"),
     ] {
         let sites = one(file, name);
         assert!(

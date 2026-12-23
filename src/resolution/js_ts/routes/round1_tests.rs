@@ -232,7 +232,9 @@ fn a_classic_candidate_comes_before_a_package_and_after_name_substitution() {
 #[test]
 fn a_config_that_reaches_the_importer_claims_it() {
     let paths = r#"{"compilerOptions":{"paths":{"widget":["./shim.ts"]}}}"#;
-    let claim = "unknown:alias_may_claim";
+    // A config that only reaches the importer takes no part in certificate A.
+    let claim = "unknown:no_file";
+    let unread = "unknown:alias_config_unread";
     let external = "external:dependency";
     let cfg = |manifest: &'static str| ("packages/cfg/package.json", manifest);
     let ext = |v: &'static str| ("tsconfig.json", v);
@@ -289,7 +291,7 @@ fn a_config_that_reaches_the_importer_claims_it() {
             vec![M, APP, ("tsconfig-build.json", paths)],
             M.0,
             "widget",
-            claim,
+            unread,
         ),
         (
             "`tsconfig` field of an extended package",
@@ -303,7 +305,7 @@ fn a_config_that_reaches_the_importer_claims_it() {
             ],
             M.0,
             "widget",
-            claim,
+            unread,
         ),
         (
             "`exports` of an extended package",
@@ -317,14 +319,14 @@ fn a_config_that_reaches_the_importer_claims_it() {
             ],
             M.0,
             "widget",
-            claim,
+            unread,
         ),
         (
             "absolute target",
             vec![M, APP, absolute],
             M.0,
             "widget",
-            claim,
+            "unknown:alias_candidate_uncertifiable",
         ),
         (
             "base URL in a skipped directory",
@@ -336,7 +338,7 @@ fn a_config_that_reaches_the_importer_claims_it() {
             ],
             M.0,
             "widget",
-            claim,
+            "unknown:alias_candidate_uncertifiable",
         ),
         (
             "base URL with module suffixes",
@@ -348,7 +350,7 @@ fn a_config_that_reaches_the_importer_claims_it() {
             ],
             M.0,
             "widget",
-            claim,
+            "unknown:alias_config_option",
         ),
     ]);
 }

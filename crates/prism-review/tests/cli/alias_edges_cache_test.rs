@@ -18,11 +18,12 @@ fn run(repo: &Path, cache: Option<&Path>) -> (Vec<String>, serde_json::Value, bo
     };
     let (stats, stderr) = nav(&["call-stats"]);
     let (callees, _) = nav(&["callees", "--symbol", "run", "--format", "json"]);
-    let mut exact: Vec<String> = callees["results"]
+    let mut exact: Vec<String> = callees["items"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|n| n["score"] == 1.0)
+        // An unresolved callee is listed without a symbol.
+        .filter(|n| n["score"] == 1.0 && !n["symbol"].is_null())
         .map(|n| n.to_string())
         .collect();
     exact.sort();
@@ -42,7 +43,10 @@ const BASE: [(&str, &str); 10] = [
         r#"{"name":"r","private":true,"workspaces":["config","app"]}"#,
     ),
     ("package-lock.json", "{}"),
-    ("config/package.json", r#"{"name":"@acme/tsconfig"}"#),
+    (
+        "config/package.json",
+        r#"{"name":"@acme/tsconfig","version":"1.0.0"}"#,
+    ),
     ("config/base.json", r#"{"compilerOptions":{"strict":true}}"#),
     (
         "app/package.json",
@@ -74,7 +78,7 @@ fn certified_alias_edges_are_the_same_warm_and_cold() {
         (
             "a preset manifest",
             "config/package.json",
-            r#"{"name":"@acme/tsconfig","exports":{"./base.json":"./base.json"}}"#,
+            r#"{"name":"@acme/tsconfig","version":"1.0.0","exports":{"./base.json":"./base.json"}}"#,
             false,
         ),
         (
@@ -145,6 +149,7 @@ fn certified_alias_edges_are_the_same_warm_and_cold() {
         if first.0.len() != 1 {
             wrong.push(format!("{what}: no edge before the change: {:?}", first.0));
         }
+        assert!(!first.2, "{what}: control, the first run misses");
         let again = run(&root, Some(cache.path()));
         assert!(again.2, "{what}: control, a second run hits");
         assert_eq!((&again.0, &again.1), (&first.0, &first.1), "{what}");

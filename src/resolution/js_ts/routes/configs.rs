@@ -31,7 +31,7 @@ pub(super) enum AliasMatch {
 
 /// One `paths` target.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Target {
+pub(super) enum Target {
     /// As written, resolved against `baseUrl` or the defining config's directory.
     Relative(String),
     /// Repository-relative (`${configDir}`).
@@ -41,21 +41,36 @@ enum Target {
 }
 
 #[derive(Debug, Default, Clone)]
-struct Effective {
-    base_url: Option<String>,
+pub(super) struct Effective {
+    pub(super) base_url: Option<String>,
     /// Directory of the config that defines `paths`, and the keys with their targets.
-    paths: Option<(String, Vec<(String, Vec<Target>)>)>,
+    pub(super) paths: Option<(String, Keys)>,
     /// `moduleSuffixes`, when a config sets it: whether it is other than `[""]`.
-    suffixes: Option<bool>,
+    pub(super) suffixes: Option<bool>,
     /// `rootDirs`, when a config sets it: whether it has a second root.
-    root_dirs: Option<bool>,
+    pub(super) root_dirs: Option<bool>,
     /// `include` and `files`, as repository-relative patterns.
-    include: Option<Vec<String>>,
-    files: Option<Vec<String>>,
-    unreadable: bool,
+    pub(super) include: Option<Vec<String>>,
+    pub(super) files: Option<Vec<String>>,
+    pub(super) exclude: Option<Vec<String>>,
+    pub(super) unreadable: bool,
     /// The chain passes a base config from outside the repository.
-    external_parent: bool,
+    pub(super) external_parent: bool,
+    /// Certificate A refuses the chain although slice 0 reads it: `${configDir}`, a malformed
+    /// option it depends on, or a package-style parent whose link is not proved.
+    pub(super) unproven: bool,
+    pub(super) custom_conditions: bool,
+    pub(super) out_dir: Option<String>,
+    pub(super) declaration_dir: Option<String>,
+    /// `types` and `typeRoots` with the directory of the config that sets them.
+    pub(super) types: Option<(String, Vec<String>)>,
+    pub(super) type_roots: Option<(String, Vec<String>)>,
+    /// The project references of the config itself (they are not inherited), as paths.
+    pub(super) references: Vec<String>,
 }
+
+/// `paths` keys with their targets, in the order of the parsed map.
+pub(super) type Keys = Vec<(String, Vec<Target>)>;
 
 /// The claim test's answer, with whether the chain passed an external base config.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,9 +88,69 @@ pub(super) struct Configs<'a> {
     memo: RefCell<BTreeMap<(String, String), Rc<Effective>>>,
     /// The last importer asked about and its configs: the table asks importer by importer.
     last: RefCell<Option<(String, Governing)>>,
+    /// The configs above each importer directory.
+    above: RefCell<BTreeMap<String, Participants>>,
 }
 
 type Governing = Rc<Vec<Rc<Effective>>>;
+/// The configs above an importer with their paths, nearest directory first.
+pub(super) type Participants = Rc<Vec<(String, Rc<Effective>)>>;
+
+/// A list of strings, or `None` for any other value.
+fn strings(v: &serde_json::Value) -> Option<Vec<String>> {
+    let items = v.as_array()?.iter();
+    items.map(|v| v.as_str().map(str::to_owned)).collect()
+}
+
+/// Whether the options certificate A reads have the shape TypeScript gives them.
+fn well_formed(value: &serde_json::Value) -> bool {
+    let Some(opts) = value.get("compilerOptions") else {
+        return value.is_object();
+    };
+    let one_star = |s: &str| s.matches('*').count() <= 1;
+    let paths = opts.get("paths").is_none_or(|p| {
+        p.as_object().is_some_and(|map| {
+            map.iter().all(|(k, v)| {
+                let targets = strings(v);
+                one_star(k)
+                    && targets.is_some_and(|t| {
+                        t.iter()
+                            .all(|t| one_star(t) && (k.contains('*') || !t.contains('*')))
+                    })
+            })
+        })
+    });
+    let text = ["baseUrl", "outDir", "declarationDir"];
+    let lists = ["types", "typeRoots"];
+    opts.is_object()
+        && paths
+        && text
+            .iter()
+            .all(|k| opts.get(k).is_none_or(|v| v.is_string()))
+        && lists
+            .iter()
+            .all(|k| opts.get(k).is_none_or(|v| strings(v).is_some()))
+}
+
+/// Whether `extends` names a parent through a package without an explicit subpath, or through
+/// one whose link from the config's directory certificate P does not prove.
+fn unproven_parent(inv: &RouteInventory, path: &str, value: &serde_json::Value) -> bool {
+    let entries = match value.get("extends") {
+        Some(serde_json::Value::Array(a)) => a.iter().collect(),
+        Some(v) => vec![v],
+        None => Vec::new(),
+    };
+    entries.into_iter().filter_map(|v| v.as_str()).any(|ext| {
+        let package = super::external::package_name(ext).filter(|_| !ext.starts_with('.'));
+        let Some((name, rest)) = package else {
+            return false;
+        };
+        let dir = inv.package_named(name).ok().flatten();
+        dir.is_some_and(|d| {
+            rest.is_empty() || super::identity::certificate_p(inv, path, name, d).is_err()
+        })
+    })
+}
 
 /// The text every path a pattern matches starts with (up to a character that is not plain).
 fn literal(pattern: &str) -> &str {
@@ -113,6 +188,7 @@ impl<'a> Configs<'a> {
             reaching: std::cell::OnceCell::new(),
             memo: RefCell::new(BTreeMap::new()),
             last: RefCell::new(None),
+            above: RefCell::default(),
         }
     }
 
@@ -174,6 +250,13 @@ impl<'a> Configs<'a> {
                 if parent.files.is_some() {
                     e.files.clone_from(&parent.files);
                 }
+                e.unproven |= parent.unproven;
+                e.custom_conditions |= parent.custom_conditions;
+                e.exclude = parent.exclude.clone().or(e.exclude);
+                e.out_dir = parent.out_dir.clone().or(e.out_dir);
+                e.declaration_dir = parent.declaration_dir.clone().or(e.declaration_dir);
+                e.types = parent.types.clone().or(e.types);
+                e.type_roots = parent.type_roots.clone().or(e.type_roots);
                 e.suffixes = parent.suffixes.or(e.suffixes);
                 e.root_dirs = parent.root_dirs.or(e.root_dirs);
             }
@@ -192,6 +275,16 @@ impl<'a> Configs<'a> {
         };
         e.include = list("include").or(e.include);
         e.files = list("files").or(e.files);
+        e.exclude = list("exclude").or(e.exclude);
+        e.unproven |= bytes.windows(12).any(|w| w == b"${configDir}")
+            || !well_formed(&value)
+            || unproven_parent(self.inv, path, &value);
+        let references = value.get("references").and_then(|v| v.as_array());
+        e.references = references
+            .into_iter()
+            .flatten()
+            .filter_map(|r| norm(config_dir, r.get("path")?.as_str()?))
+            .collect();
         if let Some(opts) = value.get("compilerOptions").and_then(|v| v.as_object()) {
             if let Some(b) = opts.get("baseUrl").and_then(|v| v.as_str()) {
                 match substitute(b, config_dir, leaf_dir) {
@@ -199,6 +292,13 @@ impl<'a> Configs<'a> {
                     None => e.unreadable = true,
                 }
             }
+            let below = |k: &str| norm(config_dir, opts.get(k)?.as_str()?);
+            e.out_dir = below("outDir").or(e.out_dir);
+            e.declaration_dir = below("declarationDir").or(e.declaration_dir);
+            e.custom_conditions |= opts.contains_key("customConditions");
+            let origin = |k: &str| Some((config_dir.to_owned(), strings(opts.get(k)?)?));
+            e.types = origin("types").or(e.types);
+            e.type_roots = origin("typeRoots").or(e.type_roots);
             if let Some(v) = opts.get("moduleSuffixes") {
                 e.suffixes = Some(v != &serde_json::json!([""]));
             }
@@ -230,6 +330,39 @@ impl<'a> Configs<'a> {
             }
         }
         e
+    }
+
+    /// Every config in the importer's directory and above it, nearest directory first.
+    pub(super) fn participants(&self, importer: &str) -> Participants {
+        let from = dir(importer);
+        if let Some(p) = self.above.borrow().get(from) {
+            return p.clone();
+        }
+        let mut out = Vec::new();
+        let mut d = from;
+        loop {
+            for path in self.by_dir.get(d).into_iter().flatten() {
+                out.push((path.clone(), self.effective(path, d, 0)));
+            }
+            if d.is_empty() {
+                break;
+            }
+            d = dir(d);
+        }
+        let out = Rc::new(out);
+        self.above.borrow_mut().insert(from.to_owned(), out.clone());
+        out
+    }
+
+    /// Whether the snapshot captured `path` as a TypeScript config by its name.
+    pub(super) fn captured(&self, path: &str) -> bool {
+        self.configs.contains_key(path)
+    }
+
+    /// The effective options of the config at `path`, `None` when there is none.
+    pub(super) fn project(&self, path: &str) -> Option<Rc<Effective>> {
+        self.inv.config_bytes(self.configs, path)?;
+        Some(self.effective(path, dir(path), 0))
     }
 
     /// Whether a config on `importer`'s chain claims `spec`; `exists` says whether a path
@@ -357,8 +490,24 @@ impl<'a> Configs<'a> {
     }
 }
 
+/// Whether two one-star keys with the prefix length of the chosen `key` match `spec`.
+pub(super) fn tied<T>(keys: &[(String, Vec<T>)], key: &str, spec: &str) -> bool {
+    let Some((prefix, _)) = key.split_once('*') else {
+        return false;
+    };
+    let same = keys.iter().filter(|(k, _)| {
+        k.split_once('*').is_some_and(|(pre, post)| {
+            pre == prefix
+                && spec.len() >= pre.len() + post.len()
+                && spec.starts_with(pre)
+                && spec.ends_with(post)
+        })
+    });
+    same.count() > 1
+}
+
 /// TypeScript's key choice: an exact key, else the one-star key with the longest prefix.
-fn best_key<'k, T>(
+pub(super) fn best_key<'k, T>(
     keys: &'k [(String, Vec<T>)],
     spec: &'k str,
 ) -> Option<(&'k str, &'k str, &'k [T])> {

@@ -282,13 +282,19 @@ fn nonrelative_imports_require_the_same_real_binder_proof() {
             .into_iter()
             .filter(|n| n.kind() != "program" && p.language.function_name(n).is_none())
             .collect();
+        use crate::resolution::js_ts::path_modules::{PathModule, PathVia};
         let mut cg = CallGraph::build(&fs);
         cg.js_ts_path_modules.insert(
             ("a.ts".into(), "lib".into()),
-            ("lib.ts".into(), "project".into()),
+            PathModule {
+                file: "lib.ts".into(),
+                via: PathVia::Project("project".into()),
+            },
         );
-        cg.js_ts_path_exports
-            .insert("project".into(), cg.js_ts_resolved_exports.clone());
+        cg.js_ts_path_exports.insert(
+            PathVia::Project("project".into()),
+            cg.js_ts_resolved_exports.clone(),
+        );
         for (i, node) in nodes.iter().enumerate() {
             let site = inject(&mut cg, p, node, "f");
             cg.js_ts_function_locals.remove(&site.caller);

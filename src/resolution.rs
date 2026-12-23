@@ -3407,24 +3407,10 @@ impl CallGraph {
         {
             return Ok(Vec::new());
         }
-        let Some(candidate_file) =
-            self.resolve_js_ts_member_module(&binding.module_path, &caller.file)
+        let Some((candidate_file, exports)) =
+            self.js_ts_import_module(&binding.module_path, &caller.file)
         else {
             return Ok(Vec::new());
-        };
-        let exports = if binding.module_path.trim().starts_with('.') {
-            &self.js_ts_resolved_exports
-        } else {
-            let Some((_, project)) = self
-                .js_ts_path_modules
-                .get(&(caller.file.clone(), binding.module_path.clone()))
-            else {
-                return Ok(Vec::new());
-            };
-            let Some(exports) = self.js_ts_path_exports.get(project) else {
-                return Ok(Vec::new());
-            };
-            exports
         };
         let Some(resolved) = exports
             .get(&candidate_file)

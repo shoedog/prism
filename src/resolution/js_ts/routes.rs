@@ -54,6 +54,7 @@
 //! [`CallGraph::js_module_route`](crate::call_graph::CallGraph::js_module_route)); `nav
 //! call-stats` counts it per import binding (`js_module_routes`). Consumers: track js-calls
 //! (non-relative module step, `iq_external_specifier`), lane 9 argument following.
+mod alias;
 #[cfg(test)]
 mod alias_tests;
 mod bundler;
@@ -79,6 +80,7 @@ mod tests;
 use crate::resolution::js_ts::paths_snapshot::JsPathsSnapshot;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub use alias::AliasLimits;
 pub use manager::Manager;
 pub(crate) use stats::route_stats;
 
@@ -170,6 +172,32 @@ pub enum UnknownReason {
     OverrideUnread,
     PackageImports,
     SpecifierOther,
+    // Certificate A (`routes/alias.rs`), the closed list of slice 1a.
+    /// `#..`, `node:..` or a Node builtin that a config also claims.
+    AliasSpecifierForm,
+    /// A config above the importer, or a parent of it, is missing, malformed or outside what
+    /// certificate A reads.
+    AliasConfigUnread,
+    AliasConfigExternalParent,
+    /// `moduleSuffixes`, `rootDirs` or `customConditions`.
+    AliasConfigOption,
+    AliasTargetList,
+    AliasKeyTie,
+    /// Claimed through `baseUrl` alone.
+    AliasBaseUrl,
+    /// No config in the nearest directory that has one claims the specifier.
+    AliasNearestSilent,
+    AliasConfigsDisagree,
+    AliasCandidateUncertifiable,
+    AliasCandidateAmbiguous,
+    AliasTargetDirManifest,
+    AliasDeclaredDependency,
+    AliasClassicCandidate,
+    AliasPackageConflict,
+    /// A type input or a `node_modules` above the checkout may declare the specifier.
+    AmbientUnread,
+    AliasBundlerConflict,
+    AliasBundlerUnread,
 }
 
 /// How certificate P linked the package to the importer (counted, not part of the route).
@@ -214,6 +242,9 @@ pub struct RouteRecord {
     /// (counted as `bundler_computed_alias` for a proven package or dependency).
     #[serde(default)]
     pub computed_alias: bool,
+    /// The known limits an alias route touches.
+    #[serde(default)]
+    pub limits: AliasLimits,
 }
 
 /// The route table of a call graph.
@@ -223,6 +254,10 @@ pub struct JsModuleRoutes {
     /// The file and directory names the rows were computed over
     /// (`JsPathsSnapshot::entry_names`): the names no topology entry holds.
     names: Option<String>,
+    /// Alias rows whose exported callable lies in a referenced project although the row's
+    /// file does not (counted in `alias_reference_output`).
+    #[serde(default)]
+    terminal_referenced: BTreeSet<(String, String)>,
 }
 
 /// Answers routes over one snapshot and one indexed file set; memoizes config reads.
@@ -232,6 +267,9 @@ pub struct JsModuleRouter<'a> {
     configs: configs::Configs<'a>,
     bundlers: bundler::Bundlers<'a>,
     ambient: BTreeSet<String>,
+    /// `ambient` with the declarations installed packages carry (certificate A only).
+    ambient_anywhere: BTreeSet<String>,
+    alias_memo: alias::Memo,
 }
 
 /// The names of `declare module '<name>'` in indexed TS files, `*` patterns included.
@@ -252,6 +290,11 @@ pub fn ambient_names<'f>(
     out
 }
 
+/// Whether something unread stands at a form of `p`, so that a hop there proves nothing.
+pub(crate) fn opaque_near(snapshot: &JsPathsSnapshot, p: &str) -> bool {
+    alias::candidate::opaque(p, &|n| snapshot.occupancy(n))
+}
+
 pub(crate) fn is_relative(spec: &str) -> bool {
     spec == "." || spec == ".." || spec.starts_with("./") || spec.starts_with("../")
 }
@@ -270,11 +313,14 @@ impl<'a> JsModuleRouter<'a> {
                 .filter(|(p, _)| !p.split('/').any(|s| s == "node_modules"))
                 .flat_map(|(_, names)| names.iter().cloned())
                 .collect(),
+            ambient_anywhere: snapshot.ambient.values().flatten().cloned().collect(),
+            alias_memo: alias::Memo::default(),
         }
     }
 
     /// Adds the ambient module names of the indexed files ([`ambient_names`]).
     pub fn with_ambient(mut self, ambient: BTreeSet<String>) -> Self {
+        self.ambient_anywhere.extend(ambient.iter().cloned());
         self.ambient.extend(ambient);
         self
     }
@@ -328,6 +374,15 @@ impl<'a> JsModuleRouter<'a> {
         }
     }
 
+    fn rows(&self, keys: BTreeSet<(String, String)>) -> BTreeMap<(String, String), RouteRecord> {
+        keys.into_iter()
+            .map(|(file, spec)| {
+                let record = self.record(&file, &spec);
+                ((file, spec), record)
+            })
+            .collect()
+    }
+
     /// The route of `specifier` imported by `importer` (repository-relative path).
     pub fn js_module_route(&self, importer: &str, specifier: &str) -> JsModuleRoute {
         self.record(importer, specifier).route
@@ -348,6 +403,7 @@ impl<'a> JsModuleRouter<'a> {
                 external_parent: false,
                 manager: None,
                 computed_alias: false,
+                limits: AliasLimits::default(),
             };
         }
         let inv = &self.snapshot.module_inventory;
@@ -370,7 +426,25 @@ impl<'a> JsModuleRouter<'a> {
             SpecClass::Other
         };
         let bundler = self.bundlers.verdict(importer, spec);
-        let (route, link) = self.decide(importer, spec, &f, claim.matched, bundler, builtin, named);
+        let mut limits = AliasLimits::default();
+        let (route, link) = if claim.matched == configs::AliasMatch::None {
+            self.decide(importer, spec, &f, bundler, builtin, named)
+        } else {
+            let answer = if builtin || spec.starts_with('#') {
+                Err(UnknownReason::AliasSpecifierForm)
+            } else {
+                self.alias(importer, spec)
+            };
+            let route = match answer {
+                Ok((file, l)) => {
+                    limits = l;
+                    let proof = RouteProof::Alias;
+                    JsModuleRoute::File { file, proof }
+                }
+                Err(reason) => JsModuleRoute::Unknown { reason },
+            };
+            (route, None)
+        };
         let proven = !matches!(route, JsModuleRoute::Unknown { .. });
         RouteRecord {
             route,
@@ -379,16 +453,16 @@ impl<'a> JsModuleRouter<'a> {
             external_parent: claim.external_parent,
             manager: link.map(|(_, m)| m),
             computed_alias: proven && bundler == bundler::Verdict::Silent { computed: true },
+            limits,
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// The route of a specifier no TypeScript config claims.
     fn decide(
         &self,
         importer: &str,
         spec: &str,
         f: &rule_f::RuleF<'_>,
-        claim: configs::AliasMatch,
         bundler: bundler::Verdict,
         builtin: bool,
         named: Option<(&str, Result<Option<&str>, ()>)>,
@@ -398,10 +472,6 @@ impl<'a> JsModuleRouter<'a> {
         let inv = &self.snapshot.module_inventory;
         if spec.starts_with('#') {
             return unknown(UnknownReason::PackageImports);
-        }
-        // Competing claims come first: no package or external route stands beside them.
-        if claim != configs::AliasMatch::None {
-            return unknown(UnknownReason::AliasMayClaim);
         }
         if self.ambient.contains(spec) {
             return unknown(UnknownReason::AmbientClaim);
@@ -458,17 +528,32 @@ impl crate::call_graph::CallGraph {
             .map(|r| &r.route)
     }
 
-    /// Recompute the route table after `apply_js_paths` (JS-family importers only).
+    /// Recompute the route table after `apply_js_paths` (JS-family importers only), and add a
+    /// certified row to the path modules for each alias the merged paths lane left open.
     pub(crate) fn apply_js_module_routes(
         &mut self,
         files: &BTreeMap<String, crate::ast::ParsedFile>,
         inputs: Option<&crate::call_graph::ScopeGraphBuildInputs>,
     ) {
-        self.js_module_routes = inputs.map_or_else(JsModuleRoutes::default, |inputs| {
-            let names = inputs.js_paths_snapshot.entry_names();
-            let rows = self.js_module_route_rows(files, inputs);
-            JsModuleRoutes { rows, names }
-        });
+        self.js_module_routes = JsModuleRoutes::default();
+        let Some(inputs) = inputs else {
+            return;
+        };
+        let snapshot = &inputs.js_paths_snapshot;
+        let keys = self.js_module_route_keys();
+        if !keys.is_empty() {
+            let indexed = self.indexed_files.clone();
+            let router = JsModuleRouter::new(snapshot, &indexed).with_ambient(ambient_names(files));
+            self.js_module_routes.rows = router.rows(keys);
+            self.certify_path_modules(snapshot);
+            let terminals = self.certified_terminals();
+            self.js_module_routes.terminal_referenced = terminals
+                .into_iter()
+                .filter(|(importer, _, terminal)| router.terminal_referenced(importer, terminal))
+                .map(|(importer, spec, _)| (importer, spec))
+                .collect();
+        }
+        self.js_module_routes.names = snapshot.entry_names();
     }
 
     /// Whether the table of a graph read from the cache is the one a build over `inputs`
@@ -483,15 +568,21 @@ impl crate::call_graph::CallGraph {
         let Some(inputs) = inputs else {
             return self.js_module_routes.rows.is_empty();
         };
-        self.js_module_routes.names == inputs.js_paths_snapshot.entry_names()
-            || self.js_module_routes.rows == self.js_module_route_rows(files, inputs)
+        self.js_module_routes.names == inputs.js_paths_snapshot.entry_names() || {
+            let keys = self.js_module_route_keys();
+            let rows = if keys.is_empty() {
+                BTreeMap::new()
+            } else {
+                JsModuleRouter::new(&inputs.js_paths_snapshot, &self.indexed_files)
+                    .with_ambient(ambient_names(files))
+                    .rows(keys)
+            };
+            self.js_module_routes.rows == rows
+        }
     }
 
-    fn js_module_route_rows(
-        &self,
-        files: &BTreeMap<String, crate::ast::ParsedFile>,
-        inputs: &crate::call_graph::ScopeGraphBuildInputs,
-    ) -> BTreeMap<(String, String), RouteRecord> {
+    /// Every `(importer, specifier)` pair the table answers.
+    fn js_module_route_keys(&self) -> BTreeSet<(String, String)> {
         let js =
             |f: &str| crate::languages::Language::from_path(f).is_some_and(|l| l.is_js_family());
         let mut keys = BTreeSet::new();
@@ -515,16 +606,6 @@ impl crate::call_graph::CallGraph {
                 );
             }
         }
-        if keys.is_empty() {
-            return BTreeMap::new();
-        }
-        let router = JsModuleRouter::new(&inputs.js_paths_snapshot, &self.indexed_files)
-            .with_ambient(ambient_names(files));
-        keys.into_iter()
-            .map(|(file, spec)| {
-                let record = router.record(&file, &spec);
-                ((file, spec), record)
-            })
-            .collect()
+        keys
     }
 }

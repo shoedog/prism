@@ -69,8 +69,10 @@ fn multiple_projects_and_cached_graph_match_uncached_oracle_bytes() {
     assert_eq!(candidate.call_graph.js_ts_path_exports.len(), 3);
     for (project, target) in [("one", "a"), ("two", "b"), ("three", "c")] {
         assert_eq!(
-            candidate.call_graph.js_ts_path_exports[&format!("{project}/tsconfig.json")]
-                ["barrel.ts"]["real"]
+            candidate.call_graph.js_ts_path_exports
+                [&crate::resolution::js_ts::path_modules::PathVia::Project(format!(
+                    "{project}/tsconfig.json"
+                ))]["barrel.ts"]["real"]
                 .file,
             format!("{target}.ts")
         );
@@ -93,7 +95,10 @@ fn multiple_projects_and_cached_graph_match_uncached_oracle_bytes() {
     let candidate = crate::build_pool::install(|| rebuild(candidate));
     let oracle = crate::build_pool::install(|| oracle::with_uncached(|| rebuild(oracle)));
     assert_eq!(
-        candidate.call_graph.js_ts_path_exports["one/tsconfig.json"]["barrel.ts"]["real"].file,
+        candidate.call_graph.js_ts_path_exports
+            [&crate::resolution::js_ts::path_modules::PathVia::Project("one/tsconfig.json".into())]
+            ["barrel.ts"]["real"]
+            .file,
         "c.ts"
     );
     assert_graphs(&oracle, &candidate);
