@@ -70,7 +70,7 @@ impl<'a> CpgContext<'a> {
         let site_view = AstOrderView::new(&self.cpg, self.files);
         let ledger = CrossingLedger::start("primary", Some(&site_view), false);
         self.cpg
-            .taint_forward_cfg_labeled_with_ledger(sources, policy, ledger)
+            .taint_forward_cfg_labeled_with_ledger(sources, policy, ledger, Some(self.files))
     }
 
     /// Review's line-seeded return walk uses the parsed files for ledger diagnostics only.

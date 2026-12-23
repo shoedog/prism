@@ -29,7 +29,7 @@ const NAMESPACE_NAMES: [&str; 5] = [
 
 /// Whether `node` is the member of an attribute (`model.eval`) or a keyword argument's name
 /// (`f(eval=True)`): neither is the builtin.
-fn is_member_or_keyword(node: Node<'_>) -> bool {
+pub(crate) fn is_member_or_keyword(node: Node<'_>) -> bool {
     node.parent().is_some_and(|p| {
         (p.kind() == "attribute"
             && p.child_by_field_name("attribute")
