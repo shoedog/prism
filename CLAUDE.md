@@ -525,46 +525,60 @@ classification; `prism nav interface-manifest --repo <dir>` emits the PR-2 in-sc
 interface-dispatch manifest (the §8a denominator for the precision gate report).
 
 A Go `q.F()` call resolves by the import its file really holds, never by a file stem or a directory's base
-name (#1088 PR 1c; route `src/resolution/go/import_route.rs`, class `src/resolution/go/import_identity.rs`,
-index `src/call_graph/go/import_index.rs`). The qualifier must be an import of the file at that site
-(`binding_at`; `import "C"` is never a repository package). A directory's import path is the module path of
-its nearest enclosing `go.mod` (the `module` line as written, `/vN` included; nothing for `module std` with a
-`cmd/go.mod` declaring `module cmd` beside it, which is the Go distribution) plus its path below that file,
-and an import names the directories whose import path EQUALS its own. One such directory with one function `F`
-among the files the caller can see (non-test files; `_test.go` files only for a `_test.go` caller of that
-directory; `.go` and `_test.go` are matched by case, as Go does) is one `Exact` edge. Two directories of one
-import path, or two declarations of `F` in one (build alternatives whatever their tags; a `var` or `type` of
-the name counts), are a pool. In a proved pool, each target the shared ladder already resolved keeps its prior
-confidence. Each target first resolved by this route is `NameOnly`. The reported Go distribution census
-counted 125 sites with 2,002 retained `Exact` edges, chiefly in `syscall`. Slice 1g will revisit those grades.
-No directory drops the site: as `import_external` when the repository has a function named `F`, else as
-`unknown_name`, like any name it does not have. A directory without a function `F` drops it as `unknown_name`,
-and one whose `F` is in a file outside the graph as `import_outside_graph` (`dropped_import_outside_graph` in
-`nav call-stats`). The default name of an import is the package clause of the directory, never the path's last
-segment, and is proved only when every non-test file an importer can get carries it. A file read as `package
-documentation` is part of no package (go ignores it), and one read as `package main` only of the package that
-its own external test (`package main_test`, in that directory) imports; so a `lib_test` file importing its own
-directory beside a `package main` generator is Exact. A file with a parse error counts as a possible part of
-the package whatever its clause, so a damaged `package main` or `package documentation` file can keep a right
-edge at `NameOnly`. An aliased import of a directory with several other clauses is `NameOnly` too. Files go
-ignores by name (`_x.go`, `.x.go`) declare nothing and hide nothing. A `//go:build ignore` line alone proves
-nothing. A qualifier that no local, no package-level name of the caller's package (any of its files) and no
-import with a known name binds is an external package whose clause prism cannot read (`redis` of
-`"github.com/redis/go-redis/v9"`): the site drops with the reason of a missing directory, and never reaches
-the receiver rungs for an unrelated type of that name; with a dot import that may declare it (an exported
-qualifier the caller's package does not declare), or an unread file in the caller's package, the ladder's
-edges stay as `NameOnly`. A directory with no `go.mod` above it is only named by the trailing segments of an
-import and is never Exact. Prism does not read `go.work`, `replace`, `vendor/` or build constraints for this:
-the in-repository package is the target of its own import path whether a given build takes it from the
-workspace or from a published or vendored copy. A qualifier shadowed by a local at the site gets no edge from
-the ladder's import filter (`unknown_name`); its receiver rungs are unchanged, and so are those of a qualifier
-the receiver scan proves a local in a file with a parse error. A class whose premises are not all proved
-(below) makes nothing Exact and removes nothing: its edges are the identity targets and the ladder's, all
-`NameOnly`. A NameOnly call publishes its Call, Return and argument edges as `nameonly/call_nameonly`, and the
-trace stops at it (`BoundaryExited`, `not_exact`): a site demoted from `Exact` therefore also loses its
-return-flow edges and its level-3 callback edges, which need an `Exact` call.
+name (#1088 PRs 1c and 1g; route `src/resolution/go/import_route.rs`, class
+`src/resolution/go/import_identity.rs`, index `src/call_graph/go/import_index.rs`). The qualifier must be an
+import of the file at that site (`binding_at`; `import "C"` is never a repository package). A directory's
+import path is the module path of its nearest enclosing `go.mod` (the `module` line as written, `/vN`
+included; nothing for `module std` with a `cmd/go.mod` declaring `module cmd` beside it, which is the Go
+distribution) plus its path below that file, and an import names the directories whose import path EQUALS its
+own. One such directory with one function `F` among the files the caller can see (non-test files; `_test.go`
+files only for a `_test.go` caller of that directory; `.go` and `_test.go` are matched by case, as Go does)
+is one `Exact` edge. Two directories of one import path, or one function beside a `var` or `type` of the
+name, are `NameOnly`. Two or more functions `F` in one directory are build alternatives, of which each build
+compiles one: every one is a `NameOnly` edge of kind `build_alternative`. The caller's own build decides
+first: when a declaration of `F` can be compiled with the caller's file, a file that cannot
+(`go_builds_together` in `src/resolution/go/build_profile.rs`, the reader of the bare-call rung, finds no
+build that satisfies both build lines and file names) is no part of the package for it, neither its
+declaration nor its package clause. So a `linux` caller of a `linux`/`windows` pair has one `Exact` edge, in
+a review too when it did not load the `windows` file. The builds considered: GOOS, GOARCH and `unix` have the
+values of one platform, and a build that passes a platform name through `-tags` (`-tags=windows` on linux) is
+out of model; every GOOS/GOARCH pair counts, supported or not, and every other tag is free (`cgo`, `race`,
+`gc`/`gccgo`, release and architecture feature tags; `boringcrypto` is `goexperiment.boringcrypto`), so an
+alternative that no real build combines with the caller can stay. A constraint prism cannot read, one of more
+than eight other tags and the `cgo` need of an `import "C"` file exclude nothing, and a single declaration is
+never excluded. Known limits: a file that no build compiles (`g_windows.go` with `//go:build linux`) stays an
+alternative for an unconstrained caller, and a byte-order mark hides a file's constraint. File names are read
+as go/build does, up to the first dot (`v1.x_linux.go` is unconstrained, `z_linux.pb.go` is for linux). No
+directory drops the site: as `import_external` when the repository has a function named `F`, else as
+`unknown_name`, like any name it does not have. A directory without a function `F` drops it as
+`unknown_name`, and one whose `F` is in a file outside the graph as `import_outside_graph`
+(`dropped_import_outside_graph` in `nav call-stats`). The default name of an import is the package clause of
+the directory, never the path's last segment, and is proved only when every non-test file an importer can get
+carries it. A file read as `package documentation` is part of no package (go ignores it), and one read as
+`package main` only of the package that its own external test (`package main_test`, in that directory)
+imports; so a `lib_test` file importing its own directory beside a `package main` generator is Exact. A file
+with a parse error counts as a possible part of the package whatever its clause, so a damaged `package main`
+or `package documentation` file can keep a right edge at `NameOnly`. An aliased import of a directory with
+several other clauses is `NameOnly` too. Files go ignores by name (`_x.go`, `.x.go`) declare nothing and hide
+nothing. A `//go:build ignore` line alone proves nothing. A qualifier that no local, no package-level name of
+the caller's package (any of its files) and no import with a known name binds is an external package whose
+clause prism cannot read (`redis` of `"github.com/redis/go-redis/v9"`): the site drops with the reason of a
+missing directory, and never reaches the receiver rungs for an unrelated type of that name; with a dot import
+that may declare it (an exported qualifier the caller's package does not declare), or an unread file in the
+caller's package, the ladder's edges stay as `NameOnly`, but with every premise proved not those its import
+filter draws from the spelling of another import's path. A directory with no `go.mod` above it is only named
+by the trailing segments of an import and is never Exact. Prism does not read `go.work`, `replace` or
+`vendor/` for this: the in-repository package is the target of its own import path whether a given build
+takes it from the workspace or from a published or vendored copy. A qualifier shadowed by a local at the
+site, or declared by the caller's package, gets no edge from the ladder's import filter (`unknown_name`); its
+receiver rungs are unchanged, and so are those of a qualifier the receiver scan proves a local in a file with
+a parse error. A class whose premises are not all proved (below) makes nothing Exact and removes nothing: its
+edges are the identity targets, those of other builds included, and the ladder's, all `NameOnly`. One case narrows all the same: where the only doubt is how the qualifier is bound (`binding_unknown`: a parse error in the file, a disputed line break, conflicting bindings), the class is `NameOnly` already and the declarations of builds that exclude the caller's file are left out of it (known limit; no occurrence known). A NameOnly
+call publishes its Call, Return and argument edges as `nameonly/call_nameonly`, and the trace stops at it
+(`BoundaryExited`, `not_exact`): a site demoted from `Exact` therefore also loses its return-flow edges and
+its level-3 callback edges, which need an `Exact` call.
 
-A Go bare call `f(..)` binds a function of the caller's own package or nothing (#1088 PR 0x, `src/resolution/go/bare_call.rs`). When the same-file rung (R4) and the same-package rung (R4.5: same directory, then package clause, build constraints and `_test.go` visibility, so a `_test.go` declaration only for a `_test.go` caller) find no function of that name while another package declares one, the site drops `UnknownName` when resolution reaches R5 (an earlier exit stands: a same-directory pool whose every candidate is filtered, such as a `_test.go` declaration seen by a non-test caller, drops `GoSamePkgAllFiltered` and is not counted), counted `go_bare_call_outside_package_drop` in `nav call-stats`, and never reaches the repository-wide rung R5 (`free_single`/`free_multi`). R5 had bound calls of the builtin `new`, of a local function value and of a parameter to a same-named function of another directory (on the six Go corpora 40 Exact edges, every one a call of a function value by the go/types oracle, and 2 NameOnly sites; no correct edge lost). Go never puts another package's declarations in scope under their bare name, except through a dot import: in a file with a dot import (`import . "p"`), an exported name (first letter upper case) may come from the imported package, so such a site keeps the earlier route, R5 included. The drop of an exported name also needs proof that the graph collected the caller file's dot-import facts (`go_dot_import_facts_files`, set by the full and incremental builds); a lightweight graph (`build_skeleton`, `build_direct_subset`, after `remove_files` or `merge`) has none, so an exported name keeps the earlier route there. An unexported name never comes from a dot import, and a dot import is file-scoped (a sibling file's gives nothing). A site whose only same-named functions are in other languages keeps the earlier route, where the family filter drops it (not counted). Other languages keep R5.
+A Go bare call `f(..)` binds a function of the caller's own package or nothing (#1088 PR 0x, `src/resolution/go/bare_call.rs`). When the same-file rung (R4) and the same-package rung (R4.5: same directory without the files Go ignores, `_x.go` and `.x.go` (the same-package rung skips files Go ignores by name unless the caller's file is also ignored; the repository-wide rung can still return an ignored declaration when a dot import may supply the name), then package clause, build constraints and `_test.go` visibility, so a `_test.go` declaration only for a `_test.go` caller) find no function of that name while another package declares one, the site drops `UnknownName` when resolution reaches R5 (an earlier exit stands: a same-directory pool whose every candidate is filtered, such as a `_test.go` declaration seen by a non-test caller, drops `GoSamePkgAllFiltered` and is not counted), counted `go_bare_call_outside_package_drop` in `nav call-stats`, and never reaches the repository-wide rung R5 (`free_single`/`free_multi`). R5 had bound calls of the builtin `new`, of a local function value and of a parameter to a same-named function of another directory (on the six Go corpora 40 Exact edges, every one a call of a function value by the go/types oracle, and 2 NameOnly sites; no correct edge lost). Go never puts another package's declarations in scope under their bare name, except through a dot import: in a file with a dot import (`import . "p"`), an exported name (first letter upper case) may come from the imported package, so such a site keeps the earlier route, R5 included. The drop of an exported name also needs proof that the graph collected the caller file's dot-import facts (`go_dot_import_facts_files`, set by the full and incremental builds); a lightweight graph (`build_skeleton`, `build_direct_subset`, after `remove_files` or `merge`) has none, so an exported name keeps the earlier route there. An unexported name never comes from a dot import, and a dot import is file-scoped (a sibling file's gives nothing). A site whose only same-named functions are in other languages keeps the earlier route, where the family filter drops it (not counted). Other languages keep R5.
 
 `prism nav proto-writes --repo <dir> [--format json|text]` is an unstable JS/TS/TSX
 syntax listing. It reports each nested-key or walked write by target byte span and
@@ -773,7 +787,7 @@ mutation of module objects (monkey-patching, reflective writes, `eval`, host glo
 idiom (CJS `module.exports`, `src/ast/js_cjs_export_barriers.rs`). A slice that wants to model runtime
 mutation proposes it as a new contract, not as a precision fix to an existing rung.
 JS-family property-write guards assume an intrinsic is intact unless the analyzed file rebinds, assigns, deletes or shadows its name or a global-object alias of it, with replacement through input data, another script or an accessor outside the proof model.
-For Go, Exact does not depend on the workspace, on `replace` lines, on vendor mode or on the directory `go` is started in, and it is not evaluated per build configuration: a pool of build alternatives is graded by the pool rule of the import route (#1088 PR 1c).
+For Go, Exact does not depend on the workspace, on `replace` lines, on vendor mode or on the directory `go` is started in, and prism chooses no build configuration: only the caller's own constraints narrow the declarations of an imported function, and the build alternatives left are `NameOnly` (#1088 PR 1g).
 Rust Exact does not depend on build configuration: a site is Exact only if, in every configuration in
 which the site itself compiles, it binds the same callable; conditions implied by the caller's own `#[cfg]`
 context are assumed true. Rungs do not evaluate `#[cfg]`/`#[cfg_attr]`: every cfg-gated item is a candidate,
@@ -838,7 +852,7 @@ findings. Its default, `nameonly`, retains all three confidence values, includin
 findings. The filter is supported only by finding-bearing `json`, `review`, `sarif`, and `targets`;
 the CLI rejects it for `text`, `paper`, `mermaid`, and `callers`.
 
-CPG cache (currently v222) persists DataFlow labels and per-file RD statistics across cold, full-hit, and
+CPG cache (currently v223) persists DataFlow labels and per-file RD statistics across cold, full-hit, and
 partial-hit builds. The B8 rule that capture reads in deferred or nested callables become
 `NameOnly(CfgIncomplete)` is **PROVISIONAL** pending callable-timing work.
 
@@ -882,10 +896,11 @@ files of every directory its Go files import (without a `go.mod` above, every di
 the path names), and of the directory of a file with a default or dot import, for this index alone
 (`src/repo_loader/go_siblings.rs`: each directory once, no graph node, no edge; again for the files a context
 round admits): a sibling that declares `F` (`unloaded_declaration`) or carries another package clause makes
-the edge `NameOnly`, one that cannot be read or parsed is a loss, and the texts join the review cache key as
-`go-inventory:siblings`. A `--scoped-cpg` review counts its out-of-scope loaded files the same way.
-`CallGraph::build` and any build without either record is `Unknown(partial_build)`; a graph that does not run
-the pass (`build_skeleton`, `build_direct_subset`, or after `remove_files` or `merge`, until
+the edge `NameOnly` unless its constraint, read with its text, excludes it for the caller, one that cannot be
+read or parsed is a loss (a regular file where the directory would be is none), and the texts join the review
+cache key as `go-inventory:siblings`. A `--scoped-cpg` review counts its out-of-scope loaded files the same
+way. `CallGraph::build` and any build without either record is `Unknown(partial_build)`; a graph that does
+not run the pass (`build_skeleton`, `build_direct_subset`, or after `remove_files` or `merge`, until
 `apply_go_interface_dispatch` recomputes the facts) has no class and keeps the ladder. Known limits: an
 unread directory that holds its own `go.mod` with a module path outside its place is not seen for that path
 (read only below `build` and `dist`); a vendor-mode repository with a replaced local copy binds the copy, not

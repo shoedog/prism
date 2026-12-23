@@ -699,18 +699,17 @@ fn a_dot_import_may_declare_an_exported_qualifier() {
     let nameonly = ["other/other.go:5 nameonly"];
     let dot = "\t. \"other.test/v9\"\n";
     assert_eq!(run(dot, &[]), nameonly, "the only import");
-    // The path of another import ends with the name, and its package is `extra`: the
-    // ladder's edge by that spelling proves no more than a drop would.
+    // The path of another import ends with the name, but its package is `extra`: the
+    // spelling is no evidence for `extra.F`. An external import of that spelling is none.
     let stem = format!("{dot}\t\"example.test/m/Lib\"\n");
     let extra = ("Lib/x.go", "package extra\n\nfunc F() {}\n");
-    let got = run(&stem, &[extra]);
-    assert_eq!(
-        got,
-        ["Lib/x.go:3 nameonly"],
-        "beside the path's last segment"
-    );
+    let none: [&str; 0] = [];
+    assert_eq!(run(&stem, &[extra]), none, "beside another package");
+    let external = format!("{dot}\t\"other.test/Lib\"\n");
+    assert_eq!(run(&external, &[extra]), none, "beside an external package");
     // The package declares it, and a dot import may not declare it again.
     let own = ("app/b.go", "package app\n\ntype Lib struct{}\n");
+    assert_eq!(run(&stem, &[extra, own]), none, "a name of the package");
     assert_eq!(
         run(dot, &[own]),
         ["other/other.go:5 exact"],
@@ -747,6 +746,29 @@ fn a_review_of_a_repository_without_a_module_finds_the_directories_a_full_load_f
     assert_eq!(drop, "Some(ImportOutsideGraph)", "but it is known");
     let (got, _) = review(&["app/app.go", "lib/f.go"]);
     assert_eq!(got, ["lib/f.go:3 nameonly"], "control: loaded");
+}
+
+/// Without a module every trailing run of an import path is a candidate directory; a regular
+/// file at one, or on the way to it, proves that there is none.
+#[test]
+fn a_regular_file_where_a_directory_would_be_is_no_unread_input() {
+    let app = "package app\n\nimport \"net/http\"\n\nfunc A() {\n\thttp.F()\n}\n";
+    let decoy = ("alt/http/h.go", "package http\n\nfunc F() {}\n");
+    let review = |file: &str| {
+        let temp = tempfile::tempdir().unwrap();
+        write_files(temp.path(), &[("app/app.go", app), decoy, (file, "text\n")]);
+        let loaded = edges(&load_graph(temp.path()), "app/app.go", "http.F");
+        let opts = ReviewOptions::new(temp.path());
+        let inputs = load_review_inputs(&opts, &diff(&["app/app.go", decoy.0])).unwrap();
+        let built = build_context(&inputs, &opts).unwrap();
+        let got = edges(&built.ctx.cpg.call_graph, "app/app.go", "http.F");
+        assert_eq!(got, loaded, "{file}: as a full load");
+        got
+    };
+    let none: [&str; 0] = [];
+    assert_eq!(review("notes"), none, "control");
+    assert_eq!(review("net"), none, "a file on the way");
+    assert_eq!(review("http"), none, "a file at the end");
 }
 
 #[test]
