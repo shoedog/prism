@@ -66,6 +66,8 @@ mod alias_reader_tests;
 #[cfg(test)]
 mod alias_review_tests;
 #[cfg(test)]
+mod alias_round2_tests;
+#[cfg(test)]
 mod alias_tests;
 mod bundler;
 mod configs;

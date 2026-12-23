@@ -24,7 +24,7 @@ fn ask(files: &[(&str, &str)], importer: &str, spec: &str) -> (String, Vec<Strin
 }
 
 /// Rows of `(files beside BASE, specifier, answer)`; an edge exists exactly for a file.
-fn rows(rows: &[(&[(&str, &str)], &str, &str)]) {
+pub(super) fn rows(rows: &[(&[(&str, &str)], &str, &str)]) {
     let mut wrong = Vec::new();
     for (files, spec, want) in rows {
         let mut tree: Vec<_> = BASE.into_iter().collect();
@@ -44,7 +44,7 @@ fn rows(rows: &[(&[(&str, &str)], &str, &str)]) {
 }
 
 /// Rows of `(configuration, text, specifier, answer)`.
-fn configs(table: &[(&str, String, &str, &str)]) {
+pub(super) fn configs(table: &[(&str, String, &str, &str)]) {
     let files: Vec<_> = table.iter().map(|(n, t, ..)| [(*n, t.as_str())]).collect();
     let table = files
         .iter()
