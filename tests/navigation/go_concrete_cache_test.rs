@@ -436,3 +436,66 @@ fn navigation_sidecar_go_proven_interface_parity() {
     assert_eq!(no_cache_edges, hit_edges);
     assert!(hit.index.call_graph().go_interface_live_types.contains("S"));
 }
+
+/// The Go import route (#1088): the call-edge sidecar and a partial CPG hit give the targets and
+/// the grades of a run without a cache.
+#[test]
+fn go_import_edges_match_no_cache_sidecar_hit_and_partial_hit() {
+    let _guard = ENV_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
+    let _restore = EnvRestore(std::env::var_os(DIRTY_LOAD_OVERRIDE));
+    std::env::set_var(DIRTY_LOAD_OVERRIDE, "1");
+
+    let (repo_dir, cache_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let app = "package app\n\nimport (\n\t\"example.test/m/lib\"\n\tt \"example.test/m/two\"\n)\n\nfunc A() {\n\tlib.F()\n\tt.G()\n}\n";
+    for (path, source) in [
+        ("go.mod", "module example.test/m\n"),
+        ("lib/lib.go", "package lib\n\nfunc F() {}\n"),
+        ("two/a.go", "package two\n\nfunc G() {}\n"),
+        (
+            "two/b.go",
+            "//go:build other\n\npackage two2\n\nfunc G() {}\n",
+        ),
+        ("app/app.go", app),
+    ] {
+        write(repo_dir.path(), path, source);
+    }
+    // The callees of `A`, and whether the call-edge index came from its sidecar.
+    let callees = |cached: bool| {
+        let repo = load_repo(repo_dir.path()).unwrap();
+        let index = if cached {
+            NavigationIndex::build_cached_under(&repo, cache_dir.path())
+        } else {
+            NavigationIndex::build(&repo)
+        };
+        let session = NavigationSession {
+            repo: Arc::new(repo),
+            index: Arc::new(index),
+        };
+        let found = queries::callees(&session, Some("A"), Some("app/app.go"), None, 1).unwrap();
+        let mut edges: Vec<(String, f64)> = found
+            .items
+            .iter()
+            .map(|item| match item.symbol.as_ref() {
+                Some(SymbolRef::Function { file, .. }) => (file.clone(), item.score.into()),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        edges.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let rounded: Vec<String> = edges.iter().map(|(f, s)| format!("{f} {s:.1}")).collect();
+        (rounded, session.index.call_edges_loaded_from_cache())
+    };
+    let expected = ["lib/lib.go 1.0", "two/a.go 0.6", "two/b.go 0.6"];
+    for (cached, from_sidecar) in [(false, false), (true, false), (true, true)] {
+        let (edges, loaded) = callees(cached);
+        assert_eq!(edges, expected);
+        assert_eq!(loaded, Some(from_sidecar));
+    }
+    write(
+        repo_dir.path(),
+        "app/app.go",
+        &app.replace("lib.F()", "_ = 0"),
+    );
+    let partial = callees(true);
+    assert_eq!(partial.0, expected[1..]);
+    assert_eq!(partial, callees(false));
+}

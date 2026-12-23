@@ -497,32 +497,84 @@ fn an_aliased_import_binds_one_package_of_its_directory() {
     );
 }
 
-#[test]
-fn a_qualifier_no_readable_import_binds_leaves_the_ladder_unsure() {
-    let app = |spec: &str| {
-        format!("package app\n\nimport \"example.test/m/{spec}\"\n\nfunc A() {{\n\tlib.F()\n}}\n")
-    };
+/// `lib.F()` below `spec`, beside an unrelated type `lib` with a method `F`.
+fn unbound(spec: &str, files: &[(&str, &str)]) -> tempfile::TempDir {
+    let app = format!("package app\n\nimport {spec}\n\nfunc A() {{\n\tlib.F()\n}}\n");
     let other = "package other\n\ntype lib struct{}\n\nfunc (lib) F() {}\n";
-    // The import that binds `lib` has an escaped path, or a directory of no plain path.
-    for (spec, dir, expected) in [
-        ("\\u0078", "x", "nameonly"),
-        ("testdata", "testdata", "nameonly"),
-        // Control: every import was read, and none binds `lib`.
-        ("other", "x", "exact"),
+    let temp = tempfile::tempdir().unwrap();
+    let all = [
+        ("go.mod", "module example.test/m\n"),
+        ("app/app.go", &app),
+        ("other/other.go", other),
+    ];
+    write_files(temp.path(), &all);
+    write_files(temp.path(), files);
+    temp
+}
+
+#[test]
+fn a_qualifier_an_unread_import_may_bind_leaves_the_ladder_unsure() {
+    // An escaped literal, and a directory no plain import path names.
+    for (spec, dir) in [
+        ("\"example.test/m/\\u0078\"", "x"),
+        ("\"example.test/m/testdata\"", "testdata"),
     ] {
-        let temp = tempfile::tempdir().unwrap();
-        write_files(
-            temp.path(),
-            &[
-                ("go.mod", "module example.test/m\n"),
-                (&format!("{dir}/x.go"), "package lib\n\nfunc F() {}\n"),
-                ("other/other.go", other),
-                ("app/app.go", &app(spec)),
-            ],
-        );
-        let got = full(temp.path());
-        assert_eq!(got, [format!("other/other.go:5 {expected}")], "{spec}");
+        let lib = (format!("{dir}/x.go"), "package lib\n\nfunc F() {}\n");
+        let temp = unbound(spec, &[(&lib.0, lib.1)]);
+        assert_eq!(full(temp.path()), ["other/other.go:5 nameonly"], "{spec}");
     }
+}
+
+#[test]
+fn a_qualifier_no_declaration_binds_is_an_external_package() {
+    // Only the package clause of the import names it, and the path tells nothing.
+    let review = |temp: &tempfile::TempDir| {
+        let files = ["app/app.go", "other/other.go"];
+        review_with(temp.path(), &files, false, None)
+    };
+    for spec in [
+        "\"other.test/lib/v9\"",
+        "\"other.test/go-lib\"",
+        "\"other.test/lib.v3\"",
+        "`other.test/lib/v9`",
+    ] {
+        let temp = unbound(spec, &[]);
+        assert!(full(temp.path()).is_empty(), "{spec}, full load");
+        assert!(review(&temp).is_empty(), "{spec}, review");
+    }
+    // A package-level name of the caller's package is a receiver, in any of its files.
+    let external = "\"other.test/v9\"";
+    let main_today = ["other/other.go:5 exact"];
+    for (name, text) in [
+        ("app/b.go", "package app\n\nvar lib = load()\n"),
+        (
+            "app/b_other.go",
+            "//go:build other\n\npackage app\n\ntype lib struct{}\n",
+        ),
+    ] {
+        let temp = unbound(external, &[(name, text)]);
+        assert_eq!(full(temp.path()), main_today, "{name}, full load");
+        assert_eq!(
+            review(&temp),
+            main_today,
+            "{name}, review: a file it did not load"
+        );
+    }
+    // It may be there: a file of the package nothing read, or a dot import.
+    let nameonly = ["other/other.go:5 nameonly"];
+    let temp = unbound(external, &[]);
+    write_oversize_go_file(temp.path(), "app/big.go");
+    assert_eq!(full(temp.path()), nameonly, "unread sibling, full load");
+    assert_eq!(review(&temp), nameonly, "unread sibling, review");
+    let temp = unbound(
+        external,
+        &[
+            ("app/app.go", "package app\n\nimport (\n\t. \"other.test/v9\"\n\t\"other.test/x/v9\"\n)\n\nfunc A() {\n\tLib.F()\n}\n"),
+            ("other/other.go", "package other\n\ntype Lib struct{}\n\nfunc (Lib) F() {}\n"),
+        ],
+    );
+    let got = edges(&load_graph(temp.path()), "app/app.go", "Lib.F");
+    assert_eq!(got, nameonly, "dot import");
 }
 
 // ---- What a review says of a function outside its graph. ----
