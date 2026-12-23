@@ -312,3 +312,31 @@ fn a_bare_call_reads_the_same_file_names() {
     assert!(bare("plat/z_linux.pb.go").is_empty(), "linux only");
     assert!(bare("plat/z_linux.go").is_empty(), "control");
 }
+
+/// The kind says "one of these per build" of one proved directory, whatever else is in doubt.
+#[test]
+fn alternatives_of_two_clauses_or_beside_a_variable_have_the_same_kind() {
+    let kinds = |files: &[(&str, &str)]| {
+        let app = "package app\n\nimport p \"example.test/m/plat\"\n\nfunc A() {\n\tp.F()\n}\n";
+        let mut all = vec![("app/app.go", app)];
+        all.extend(files);
+        let cg = graph(&all);
+        let site = cg.calls.values().flatten().next().unwrap();
+        let resolved = cg.resolve_call_site_full(site).resolved;
+        let got = edges(&cg, "app/app.go", "p.F");
+        assert!(got.iter().all(|e| e.ends_with(" nameonly")), "{got:?}");
+        resolved.iter().map(|r| r.kind.as_str()).collect::<Vec<_>>()
+    };
+    let renamed = "package other\n\nfunc F() {}\n";
+    let two = [("plat/a_linux.go", F), ("plat/b_windows.go", renamed)];
+    assert_eq!(kinds(&two), ["build_alternative"; 2], "two clauses");
+    let var = tagged("!linux && !windows", "package plat\n\nvar F = func() {}\n");
+    let beside = [
+        ("plat/a_linux.go", F),
+        ("plat/b_windows.go", F),
+        ("plat/c.go", var.as_str()),
+    ];
+    assert_eq!(kinds(&beside), ["build_alternative"; 2], "a variable");
+    let one = [("plat/a_linux.go", F), ("plat/c.go", var.as_str())];
+    assert_eq!(kinds(&one), ["import_qualified"], "control: one function");
+}

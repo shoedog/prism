@@ -268,9 +268,9 @@ fn the_trace_block_counts_m1c_plain_and_is_absent_by_default() {
     // `lit_u.go`'s default spec has no plain path: a candidate all the same, and no class.
     assert_eq!(sites["entered"], 31);
     assert_eq!(sites["unknown_sites"], 2);
-    assert_eq!(sites["exact"], 17);
-    assert_eq!(sites["pool_sites"], 4);
-    assert_eq!(sites["nameonly_sites"], 6);
+    assert_eq!(sites["exact"], 19);
+    assert_eq!(sites["pool_sites"], 3);
+    assert_eq!(sites["nameonly_sites"], 5);
     // R7b and R7c `Build`: a shadowed site the legacy stem filter hits today (6d.2).
     assert_eq!(sites["shadowed_legacy_hit"], 2);
     assert_eq!(block["specs"]["pseudo_c"], 3);
