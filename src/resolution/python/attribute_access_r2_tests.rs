@@ -290,6 +290,11 @@ fn a_second_name_of_an_accessor_runs_the_same_functions() {
             &[reads],
         ),
         (
+            "in a chain",
+            class(&format!("{y}    x = z = y\n")),
+            &[reads],
+        ),
+        (
             "before the other name is finished",
             class(&format!("{y}    x = y\n{set}")),
             &[Z_MAY],
@@ -372,6 +377,11 @@ fn a_getattribute_beside_the_accessor_is_not_exact() {
             "in the class",
             format!("{HEAD}{OTHER}class K:\n{hook}{GET}{SET}def run(o: K, v):\n    o.x = v\n    return o.x\n"),
             &["run: o.x may read K @property", "run: o.x may read Z @property", "run: o.x writes K @x.setter"],
+        ),
+        (
+            "a read through the class",
+            format!("{HEAD}{OTHER}class K:\n{hook}    @classproperty\n    def x(cls):\n        return 1\ndef run():\n    return K.x\n"),
+            &["run: K.x may read Z @property", "run: K.x reads K @classproperty"],
         ),
         (
             "in the base",
