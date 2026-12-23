@@ -169,9 +169,8 @@ fn d10_an_unconditional_rebind_kills_the_formal() {
     assert_eq!(label(&l, "x", 1, 5), ["killed"], "{l:?}");
 }
 
-/// `with .. as` and `except .. as` targets have no producer def; the binding facts note their lines
-/// so that a pair they may cut takes the flat sets. Parity rows: they fail on the base through the
-/// formals and do not separate this list from the capture rule.
+/// Parity rows for `with .. as` and `except .. as` binders. The labels do not depend on the list of
+/// unclassified binders; `python_decorated_owner_lists_its_unclassified_binders` (library) pins that.
 #[test]
 fn d11_unclassified_binders_are_seen_under_the_decorator() {
     twin(
@@ -214,6 +213,20 @@ fn d14_a_lambda_capture_of_a_body_local_is_a_capture() {
     twin("@deco\n", def);
 }
 
+/// A line that reads a name directly and in a lambda: the capture rule is keyed by line, so the pair
+/// is refused, decorated or not.
+#[test]
+fn d15_a_direct_read_beside_a_capture_on_one_line_is_refused_as_without_the_decorator() {
+    let def = "def f(x):\n    q = x\n    k = 1\n    h(q, lambda: q.id)\n    return k\n";
+    assert_eq!(
+        label(&py(&format!("\n{def}")), "q", 3, 5),
+        ["incomplete"],
+        "the undecorated function"
+    );
+    let l = twin("@deco\n", def);
+    assert_eq!(label(&l, "q", 3, 5), ["incomplete"], "{l:?}");
+}
+
 #[test]
 fn control_c01_captures_of_a_formal_stay_captures() {
     let l = twin(
@@ -250,6 +263,162 @@ fn control_c03_the_owners_decorator_never_reads_its_formal() {
 fn control_c04_a_default_value_is_not_a_read_of_the_formal() {
     let l = py("@deco\ndef f(x, y=x):\n    k = 1\n    return k\n");
     assert!(l.iter().all(|r| r.0 != "x" || r.3 != "exact"), "{l:?}");
+}
+
+// --- names bound by the decorator expression itself (#1118 review 1) ---
+
+/// The body the binding rows share: `w` is a local of `f` (bound on one arm), `y` a formal.
+const REBINDS_W: &str =
+    "def f(c, y=0):\n    if c:\n        w = 1\n    k = 2\n    g(y)\n    return w\n";
+
+/// A name bound in a decorator belongs to the scope around the function. Every pair from it into the
+/// function is kept and `incomplete`; the function's own pairs have the undecorated labels.
+fn binds_outside(decorators: &str, def: &str) {
+    let n = decorators.lines().count();
+    let plain = py(&format!("{}{def}", "\n".repeat(n)));
+    let l = py(&format!("{decorators}{def}"));
+    let own = |d: usize| if d == n + 1 { 1 } else { d };
+    let foreign: Vec<_> = l
+        .iter()
+        .filter(|r| r.0 == "w" && r.1 <= n && r.2 > n)
+        .collect();
+    assert!(!foreign.is_empty(), "the pairs are kept: {decorators}{l:?}");
+    for r in foreign {
+        assert_eq!(r.3, "incomplete", "{decorators}{def}{l:?}");
+    }
+    for (name, d, u, want) in &plain {
+        assert_eq!(
+            label(&l, name, own(*d), *u),
+            [*want],
+            "{name}@{d}->{name}@{u}\n{decorators}{def}{l:?}"
+        );
+    }
+}
+
+/// `:=` is the only form with a recorded def. Python allows it at every one of these positions.
+#[test]
+fn d16_a_walrus_in_a_decorator_is_not_the_functions_binding() {
+    for decorator in [
+        "@(w := deco)",
+        "@(w := deco).m",
+        "@(w := deco).m(1)",
+        "@d[w := 1]",
+        "@d[(w := 1):2]",
+        "@route(w := 1)",
+        "@route(k=(w := 1))",
+        "@route(*(w := []))",
+        "@route(**(w := {}))",
+        "@route((w := 1), w)",
+        "@route((1, (w := 1)))",
+        "@route([w := 1])",
+        "@route({w := 1})",
+        "@route({1: (w := 1)})",
+        "@route(f'{(w := 1)}')",
+        "@route(1 if (w := 1) else 2)",
+        "@route(a and (w := 1))",
+        "@route(not (w := 1))",
+        "@route(1 < (w := 1))",
+        "@route(-(w := 1))",
+        "@route([(w := q) for q in xs])",
+        "@route([q for q in xs if (w := q)])",
+        "@route({(w := q) for q in xs})",
+        "@route({q: (w := q) for q in xs})",
+        "@route((w := q) for q in xs)",
+        "@route(lambda a=(w := 1): a)",
+        "@route(lambda: (w := 1))",
+        "@route(\n    w := 1)",
+        "@route(1,\n    k=(w := 1))",
+    ] {
+        binds_outside(&format!("{decorator}\n"), REBINDS_W);
+    }
+}
+
+#[test]
+fn d17_stacked_decorators_that_bind() {
+    for decorators in [
+        "@(w := deco)\n@other\n",
+        "@other\n@(w := deco)\n",
+        // Two bindings outside the function are not two bindings of the function: the body's own
+        // pair was `killed` by the first line.
+        "@(w := deco)\n@(w := deco2)\n",
+        "@route((w := 1), (w := 2))\n",
+    ] {
+        binds_outside(decorators, REBINDS_W);
+    }
+}
+
+#[test]
+fn d18_a_decorator_binding_and_the_shapes_of_the_function() {
+    for def in [
+        // read only: the value is the enclosing name's, which prism does not prove
+        "def f(c):\n    k = 2\n    return w\n",
+        "def f(c):\n    w = 2\n    return w\n",
+        "async def f(c):\n    if c:\n        w = 1\n    k = 2\n    return w\n",
+        "def f(c):\n    for w in c:\n        g(w)\n    return w\n",
+        "def f(c):\n    if c:\n        w = q()\n    k = 2\n    return w.a\n",
+    ] {
+        binds_outside("@(w := deco)\n", def);
+    }
+}
+
+#[test]
+fn d19_a_binding_decorator_on_a_method_and_on_a_nested_function() {
+    let l = py("class K:\n    @(w := deco)\n    def f(self, c):\n        if c:\n            w = 1\n        k = c\n        return w\n");
+    assert_eq!(label(&l, "w", 2, 5), ["incomplete"], "{l:?}");
+    assert_eq!(label(&l, "w", 2, 7), ["incomplete"], "{l:?}");
+    assert_eq!(label(&l, "w", 5, 7), ["exact"], "{l:?}");
+    assert_eq!(label(&l, "c", 2, 6), ["exact"], "{l:?}");
+    // Both owners hold the nested pairs: neither the enclosing nor the nested one may prove them.
+    let l = py("def outer(c):\n    z = 1\n    @(w := deco)\n    def f(v):\n        if v:\n            w = 1\n        k = 2\n        return w\n    return w\n");
+    for u in [6, 8] {
+        assert_eq!(label(&l, "w", 3, u), ["incomplete"], "{l:?}");
+    }
+}
+
+/// A genuine formal on the reported line (the first decorator's) beside a decorator binding.
+#[test]
+fn d20_a_formal_keeps_its_label_beside_a_decorator_binding() {
+    let l = twin(
+        "@(w := deco)\n",
+        "def f(x, c):\n    k = 2\n    g(x)\n    return c\n",
+    );
+    assert_eq!(label(&l, "x", 1, 4), ["exact"], "{l:?}");
+    assert_eq!(label(&l, "c", 1, 5), ["exact"], "{l:?}");
+    // The same name: the graph keeps one pair for both defs (path and line), so it cannot be `exact`.
+    let l = py("@(x := deco)\ndef f(x):\n    k = 2\n    return x\n");
+    assert!(
+        matches!(label(&l, "x", 1, 4)[..], ["incomplete" | "sameline"]),
+        "{l:?}"
+    );
+}
+
+/// The other binding forms a decorator expression can hold (lambda parameters, comprehension
+/// targets) have no recorded def, so no pair starts at them.
+#[test]
+fn control_c05_decorator_binders_without_a_def_add_no_pair() {
+    for decorator in [
+        "@route(lambda w: w)",
+        "@route(lambda w=1: w)",
+        "@route(lambda w, /: w)",
+        "@route(lambda *, w: w)",
+        "@route(lambda *w: w)",
+        "@route(lambda **w: w)",
+        "@route([w for w in xs])",
+        "@route({w for w in xs})",
+        "@route({w: 1 for w in xs})",
+        "@route(w for w in xs)",
+        "@route([w for (w) in xs])",
+        "@route([w for w, z in xs])",
+        "@route([w for [w, z] in xs])",
+        "@route([w for z, *w in xs])",
+        "@route([w for z in xs for w in z])",
+        "@route([1 for w.a in xs])",
+        "@route([1 for w[0] in xs])",
+    ] {
+        let l = py(&format!("{decorator}\n{REBINDS_W}"));
+        assert!(l.iter().all(|r| r.0 != "w" || r.1 != 1), "{decorator}{l:?}");
+        assert_eq!(label(&l, "w", 4, 7), ["exact"], "{decorator}{l:?}");
+    }
 }
 
 #[test]
