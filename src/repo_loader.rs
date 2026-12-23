@@ -439,7 +439,8 @@ mod paths_projection_tests {
             &loaded.files,
             loaded.scope_graph_inputs.as_ref(),
         );
-        let projection = &graph.js_ts_path_exports["tsconfig.json"];
+        let projection = &graph.js_ts_path_exports
+            [&crate::resolution::js_ts::path_modules::PathVia::Project("tsconfig.json".into())];
         assert_eq!(
             projection.keys().map(String::as_str).collect::<Vec<_>>(),
             ["lib/barrel.ts"]

@@ -15,6 +15,7 @@ pub(super) fn prime_js_paths(
     if !js_paths_snapshot.configs.is_empty() {
         let indexed = files.keys().cloned().collect();
         let mut resolver = crate::resolution::js_ts::paths::Resolver::new(&js_paths_snapshot);
+        crate::resolution::js_ts::path_modules::prime_certified(files, js_paths_snapshot, &indexed);
         let mut pending = BTreeSet::new();
         for (file, parsed) in files {
             if !matches!(

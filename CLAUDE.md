@@ -364,6 +364,7 @@ A Rust `#[path = "x.rs"] mod m;` resolves relative to the DECLARING FILE'S direc
 A Rust local is in scope only after the statement that binds it: `let report = report(2);`, `for x in x(..)`, `if let Some(x) = x(..)` and a `let .. else` block call the fn, not the new local (#765 PR D). A std expression macro that can introduce no item or binding (`env! option_env! concat! include_str! include_bytes! cfg! line! column! file! module_path! stringify! matches! compile_error!`, unqualified or `std::`/`core::`/`alloc::`) does not poison the lookup of the names after it, unless the repo can bind the spelling to another macro: a `macro_rules!` definition, or a `use` item that can bring a macro under it (a path rooted outside the repo other than the std item of that name, `use other::env;` and `use ext::anything as env;` included, or an in-repo `as <spelling>` alias of an in-repo macro, chains followed; an unaliased in-repo `use super::write;` of a fn and an in-repo alias of a fn taint nothing), or a `#[macro_use] extern crate` of a non-std crate anywhere (an unqualified spelling then; `std::env!` stays trusted). A glob import of a macro named like a prelude macro is rustc error E0659 and cannot occur in a compiling crate, so `use ext::*;` taints nothing. This census applies to the E2 list only: `TRANSPARENT_ARG_MACROS` keeps main's `macro_rules!`-names-only shadow set (a `use pretty_assertions::assert_eq;` must not stop call extraction repo-wide; main's alias hole on that list is #773). `thread_local!`, `include!`, user macros, imported or aliased names and every item-position macro still poison (an item-position `thread_local!` poisoning the fns after it is the largest recall loss, #771). The list is `NON_BINDING_EXPR_MACROS` (`call_graph/rust/macro_args.rs`), separate from `TRANSPARENT_ARG_MACROS` so call extraction does not move. Out of model (owner 2026-11-08, #772): three import-provenance forms under which a user macro reaches a listed spelling that the census still trusts: an external macro re-exported under another name and then aliased to the spelling (`pub use ext::make as bridge;` then `use crate::a::bridge as env;`), a named in-repo import of the spelling from a module whose only source for it is an external glob re-export (`pub use ext::*;` then `use crate::a::env;`), and an external crate whose name also occurs as an unrelated in-repo module spelling (`mod unrelated { pub mod ext {} }` then `use ext::env;`); none occurs on prism's tree or the Tier-A corpora.
 A Python bare-name call is judged from its OWN lexical position, whatever function owns the record (`src/resolution/python/local_names.rs` and `local_names/extract.rs`, #1069): the facts are one scope tree per file indexed by source byte, so every copy of a call inside a nested function gets the verdict of the scope Python evaluates it in. The scope is found by syntax ancestry: the innermost function whose BODY holds the call (a nested definition's default, decorator, annotation, return annotation, class bases and keywords are evaluated in the enclosing scope, and a lambda or comprehension inside such a header is walked there), then a lambda or comprehension region around the call (a lambda default and a comprehension's first iterable belong to the enclosing scope), searched outwards through enclosing functions, never class bodies. If the nearest scope that mentions the name binds it by a parameter, assignment, `for`/`with`/`except .. as` including tuple and list targets, walrus or `match` target, or a lambda or comprehension variable, the call is a call of that local and gets no repository callee. If it binds the name only by exactly one nested `def`, the only target kept is that definition, identified by its function id (a decorated nested def is treated as the def, exactly as a decorated module-level def is: decorators are not modelled) (sibling closures, a module function of the same name and every other target drop; a site left with one true target becomes a certificate site); only by exactly one nested `class`, the call builds the class and gets no callee. A call directly in a class body keeps the earlier route (class-body lookup), as does a file with a non-ASCII identifier and a mangled (`__x`) callee name inside a class. A local import, a `global` declaration, two or more defs of the name, or a def beside a rebinding in the nearest scope that mentions the name keeps the earlier route (a known limit on #1069, pinned by `-known-limit` matrix rows); `nonlocal` defers to the enclosing function. This is a static-binding rule: a call through a local variable or parameter is not a binding of that name to a function whatever value it holds, so following a local alias (`f = original`, `def run(handler=handler)`) is not modelled (measured on the two Python corpora: no site C1 drops has a local that provably holds the dropped function).
 A Python bare-name call loses its cross-file candidates only when its file never binds the spelling (`src/resolution/python/bare_import.rs`, #1087); every other site keeps the ladder's outcome (same targets, kind and confidence), and nothing is added or regraded. The rule applies only to a source call record whose call node's function child is the bare identifier with the call's spelling (a witness the census records per call node); a record the indirect or callback resolvers synthesize (`box.cb = relay` in another module, then `box.cb()`, a local alias, indexed dispatch) and every record without that witness keep the ladder's outcome exactly. The cross-file rung (R5) drops its Python candidates (`UnknownName`) when the caller's file binds the call's spelling nowhere, so the name is a builtin or undefined: the census covers every binding form in any scope (assignment, annotated and augmented targets with unpacking, `for` and comprehension targets, `with`/`except`/`case` aliases, walrus, `import` and `from` imports and their aliases wherever the module lives, `def`/`class`, parameters, `global`/`nonlocal`, `del`, type aliases and type parameters, and every identifier of a `case` pattern). The census is kept per file with the #1069 scope facts (`FileScopes::bare`). Inside a class the compiler mangles a private name (`__x`, not ending in `__`) to `_Class__x`, so a private name bound inside a class also counts under its mangled spelling for every enclosing class, and a private call lexically inside a class keeps the ladder's outcome. A file with a star import, a parse error, a non-ASCII identifier, a Python 2 `exec` statement, or ANY identifier token spelled `globals`, `locals`, `vars`, `exec`, `execfile`, `eval`, `__import__`, `__builtins__`, `builtins` or `__dict__`, or both `sys` and `modules` (each anywhere as an identifier token: a call, an attribute name, a keyword, whatever the formatting, grouping or comments around it), makes no claim for any of its sites. This token belt is conservative (`vars(obj)` and `obj.__dict__` also make no claim), not a model of reflection. Reflective writes are out of model, under the static-binding contract (runtime mutation and reflective writes are out of model for every rung): a write the caller's file does not spell, such as an alias of `globals` imported from another module or a name another module injects into `builtins` (`builtins.relay = relay` in `donor.py`, then a bare `relay()` in a file that imports `donor`); such a site drops (pinned by `known_limit_a_name_another_module_injects_into_builtins_drops`). Non-Python callers are untouched.
+Full resolution removes the candidates of a Python call `x.prop(..)` that prism classifies as property accessors (`src/resolution/python/accessors.rs`, #1133): Python reads `x.prop`, which runs the getter with no argument (or takes a cached value), and calls what it returned, so a class-owned `def` decorated `property`, `cached_property`, `cache_readonly`, `classproperty`, `abstractproperty` or `hybrid_property` (last segment, any place in the stack) or `@x.getter`/`.setter`/`.deleter`/`.expression`/`.comparator`/`.update_expression` with `x` ending in the decorated name leaves every candidate pool after the ladder, with no promotion and no later rung; a site left empty drops as `PythonAccessor` (`dropped_python_accessor` in `nav call-stats`). A qualifying receiver route (`self`, an annotated formal, a constructed local) can produce a NameOnly `property_access` at the called attribute, pointing to a definition prism classifies as a getter; rebinding can make that attribution wrong, and a cached value can satisfy the read without running the getter. The record belongs to the innermost indexed function whose body contains the site, once per site and getter: a lambda body uses that enclosing function, and a nested definition's default or decorator is attributed to the enclosing function. A route that only matched the name records no read. At literal `cls` or through the class-qualified route (`C.x()`) only candidates classified as `classproperty` are recorded; a metaclass property or a class-side hybrid can execute and go unrecorded. `ex = property(_ex)` and an in-repo decorator that wraps `property` are not recognised.
 Import-qualified `pkg.f()` narrows by file
 stem with no permissive fall-through (a Go `q.F()` by import identity, below); `Class.m()` binds
 when the qualifier is itself an owner key; unqualified calls prefer a local free
@@ -395,11 +396,11 @@ path that is not indexed finds the same-stem `.ts` then `.tsx`, `.`/`..` find th
 `//`, `/./`, `/../` segments are normalized within the repo root. Import-forwarding uses it for
 `./`-spelled specifiers and refuses the bare `.`/`..` forms; the tsconfig `paths` lane keeps its own
 rules; a namespace import whose module only this fallback finds and whose proof fails stays NameOnly.
-JS/TS module routes (js-modules slice 0, #352, `src/resolution/js_ts/routes.rs` and `routes/`) compute, for
+JS/TS module routes (js-modules slices 0 and 1a, #352, `src/resolution/js_ts/routes.rs` and `routes/`) compute, for
 every import binding prism records in a JS/TS/TSX file, one route for its specifier (a specifier with no
 binding, such as a side-effect or dynamic import, has no row and no verdict). The table is positive: it lists
 what is proven to resolve, and every other shape is `Unknown` with a reason, which is unproven, never external.
-`File { file, proof }` (slice 0 proves only the relative form) is rule F. `File` names the file that runs; a
+`File { file, proof }` with the `relative` proof is rule F (the `alias` proof is certificate A, below). `File` names the file that runs; a
 `.d.ts` describes it and never competes (TypeScript may stop at the declaration, which holds no callable).
 Exactly one candidate among the path with a source extension, its emitted-name substitution and the path plus an
 extension some profile adds (never `.cjs`/`.cts`; an added `.mjs`, `.mts` or `.jsx` beside a directory index is
@@ -421,17 +422,19 @@ and yarn 2+ `nodeLinker: node-modules` without hoisting limits; or self-referenc
 with `exports`). Under Plug'n'Play the importer's own `package.json` must declare the name. An unknown or bun
 manager proves only `workspace:*`, `^`, `~` or a range in the importer's own `package.json`, and self-reference.
 Every other shape is `link_unproven`; an `overrides`/`resolutions` entry naming the package is
-`pkg_declared_elsewhere`, and an `overrides` of `pnpm-workspace.yaml` that is not a plain block map is
-`override_unread` (P and N). `reason` stays `entry_uncertified` until certificate E.
+`pkg_declared_elsewhere`, and a `pnpm-workspace.yaml` that could hold an `overrides` key outside a closed YAML
+subset (plain or simply quoted keys; a block of `key: scalar` lines or a one-line flow map) is `override_unread`
+(P and N). `reason` stays `entry_uncertified` until certificate E.
 `External { builtin | dependency }` is certificate N: the nearest `package.json` that declares the name does so
 only with registry versions (a closed list: semver range, dist-tag, `npm:`, `catalog:`, `patch:` of one);
 `@types/<name>` counts only when nothing declares the name. An override of it must be a registry version too. An
 npm `$name` override counts as the spec that the install root (npm's lock file or `packageManager`, and the
 workspace manifest if there is one) declares for `name` in any of its four dependency maps. No entry, entries
-that disagree, an entry that is itself a reference, another manager or another directory is `override_unread`.
+that disagree, an entry that is itself a reference, another manager or another directory is `override_unread`, and
+so is a top-level npm override that changes the spec of the root's own dependency (npm: `EOVERRIDE`).
 Competing claims come before P and N: a TypeScript config that can govern the importer (`tsconfig*.json` or
 `jsconfig*.json` above it, or one whose `include`/`files` reach it) and claims the specifier or cannot be read
-gives `alias_may_claim` (independent of the merged `paths` lane, whose `None` is not absence); `declare module`
+goes to certificate A alone, and a relative import under a config that cannot be read gives `alias_may_claim`; `declare module`
 gives `ambient_claim` (a `*` pattern refuses N only); TypeScript's Classic walk finding a file above the
 importer `classic_candidate`; a bundler, jest or babel config above the importer, under a file name listed in
 `routes/bundler.rs`, whose TEXT names the package in an alias table it reads `bundler_alias`, and one that
@@ -452,7 +455,45 @@ file's import; an off-chain config that does not parse; `.mts`/`.cts` files (not
 other extensions (`.vue`, `.css`) and case-folded names; caches marked `CACHEDIR.TAG`. Resolver profiles
 covered: Node ESM and CommonJS, TypeScript `node10`, `node16`, `bundler` and Classic; profiles that name
 different files refuse, a profile that names nothing does not.
-No resolution decision reads the table: the call-graph build stores it after `apply_js_paths` as
+Certificate A (slice 1a, `routes/alias.rs`; contract and closed reason list in the module docs) names the one
+indexed `.ts`/`.tsx` file a tsconfig `paths` key maps a specifier to, for every config above the importer
+(included or not) and every module mode, or refuses with one reason: `alias_specifier_form`,
+`alias_config_unread`, `alias_config_external_parent`, `alias_config_option`, `alias_target_list`,
+`alias_key_tie`, `alias_base_url` (claimed by `baseUrl` alone), `no_file`, `alias_nearest_silent`,
+`alias_configs_disagree`, `alias_candidate_uncertifiable`, `alias_candidate_ambiguous`,
+`alias_target_dir_manifest`, `alias_declared_dependency`, `alias_classic_candidate`,
+`alias_package_conflict`, `ambient_claim`, `ambient_unread`, `alias_bundler_conflict`,
+`alias_bundler_unread`, `browser_map`. A repository package that a manifest above the importer declares counts only when
+certificate P proves the link (else `alias_declared_dependency`); an undeclared one keeps the edge unless a copy
+is installed. Bundler tables are read as text (`routes/bundler/values.rs`), never executed. EVERY entry the text
+spells that some tool matches must name the certified file or nothing on disk; another file is
+`alias_bundler_conflict`. A table is read completely when it is a literal, a `const` used for nothing else or a
+conditional of these. One with a spread, a call, an import, an assignment, or a value or regular expression outside
+the closed lists is `alias_bundler_unread` when a spelled entry matches the specifier or the unread text spells it;
+otherwise the edge stands, and `bundler_computed_alias` counts it when the table has a part whose names the text does
+not spell. A part no reader follows (the table handed to a variable or a call, `??=`, `alias({ entries })`) refuses
+only when nothing else in the same file is counted that way; some forms are not seen (`js-ts-known-gaps.md`). An
+unread `package.json` above the importer refuses. So does a
+matching entry whose `<rootDir>` is not known (`projects`, a spread that may set `rootDir`, a second mention of
+`rootDir`), or whose value has no extension while a file of a configured one (`moduleFileExtensions`,
+`resolve.extensions`; from a list that is not a literal in place, `.json` and every string of the file that could be one) stands
+beside the certified file. The table of the tools' rules is in
+`routes/bundler/alias.rs`.
+An ESM named or default import without a merged `Project` row then binds through the row
+(`PathVia::Certified`, `resolution/js_ts/path_modules.rs`; kind `import_member`, Exact), with an export table
+that follows only relative hops whose target, a `.ts` or `.tsx`, is the one occupant of every form of the path
+(other source extensions, the directory `index`, a `.json` a resolver reads before that directory, and
+`.web`/`.native`/`.ios`/`.android` variants compete; a `browser` map refuses); namespace imports, `require`,
+imported props and argument following still refuse a certified alias. Relative imports through the older lane do
+not have these checks (known limit). Loading asks the table for every import it answers, namespace and type-only
+ones included, and follows those hops, so the snapshot topology covers each path an answer depends on.
+Counted in `js_module_routes`, admitted although a program may
+name something else: `alias_reference_output` (the file or its terminal lies in a referenced project),
+`alias_bundler_elsewhere`, `alias_types_uninstalled`, `bundler_computed_alias`; `alias_merged_refused` counts
+merged rows the certificate refuses. A checkout with built packages, or one below a directory that has a
+`node_modules`, gets fewer edges. The certificate's known limits that no counter shows are listed in
+`docs/features/language-coverage/js-ts-known-gaps.md`, section 2.
+Apart from those imports no resolution decision reads the table: the call-graph build stores it after `apply_js_paths` as
 `CallGraph::js_module_routes` (lookup `CallGraph::js_module_route(importer, specifier)`; a live router is
 `JsModuleRouter::new(&snapshot, &indexed).with_ambient(..).js_module_route(importer, specifier)`; cleared by
 `remove_files` and `merge`), and `nav call-stats` counts it per import binding under `js_module_routes` (class,
@@ -797,7 +838,7 @@ findings. Its default, `nameonly`, retains all three confidence values, includin
 findings. The filter is supported only by finding-bearing `json`, `review`, `sarif`, and `targets`;
 the CLI rejects it for `text`, `paper`, `mermaid`, and `callers`.
 
-CPG cache (currently v219) persists DataFlow labels and per-file RD statistics across cold, full-hit, and
+CPG cache (currently v222) persists DataFlow labels and per-file RD statistics across cold, full-hit, and
 partial-hit builds. The B8 rule that capture reads in deferred or nested callables become
 `NameOnly(CfgIncomplete)` is **PROVISIONAL** pending callable-timing work.
 

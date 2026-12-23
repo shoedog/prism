@@ -357,6 +357,22 @@ fn call_stats_counts_python_property_accesses_and_cached_property_getters() {
 }
 
 #[test]
+fn call_stats_counts_a_python_call_whose_only_target_is_an_accessor() {
+    let files = parse(
+        &[(
+            "r.py",
+            "class R:\n    @property\n    def ex(self):\n        return 1\n    def dump(self, x):\n        return self.ex(x)\n",
+        )],
+        Language::Python,
+    );
+    let stats = call_stats(&CallGraph::build(&files));
+    assert_eq!(stats["dropped_python_accessor"], 1);
+    assert_eq!(stats["unresolved_unknown_name"], 0);
+    assert_eq!(stats["property_accesses_recorded"], 1);
+    assert_eq!(stats["kinds"], serde_json::json!({"property_access": 1}));
+}
+
+#[test]
 fn call_stats_counts_func_value_field_fan_out_beyond_the_cap_as_a_drop() {
     let files = parse(
         &[(

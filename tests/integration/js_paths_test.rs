@@ -55,11 +55,10 @@ fn js_paths_strictly_nearer_or_only_jsconfig_preserves_base() {
             if !tsconfig_present {
                 std::fs::remove_file(d.path().join("tsconfig.json")).unwrap();
             }
-            let loaded = load_repo(d.path()).unwrap();
-            assert_eq!(
-                outcome(&graph(d.path()), &app, "picked"),
-                outcome(&CallGraph::build(&loaded.files), &app, "picked")
-            );
+            // With a tsconfig above, the two configs name different files. Without it, both
+            // jsconfigs name decoy/real, and the certificate reads a jsconfig as TypeScript does.
+            let certified = certified_tsx(ext, "decoy/real.tsx").filter(|_| !tsconfig_present);
+            assert_merged_refuses(d.path(), &app, "@lib", "picked", certified);
         }
     }
 }
@@ -265,14 +264,12 @@ fn js_paths_unproven_configs_preserve_complete_base_row() {
         let cfgs=[r#"{"extends":"./tsconfig.json"}"#.to_string(),r#"{"extends":"missing-package"}"#.to_string(),r#"{"compilerOptions":{"moduleResolution":"node","allowJs":true,"paths":{"@lib":["lib/real"],"@lib":["decoy/real"]}}}"#.to_string(),config(serde_json::json!({"@lib":["missing","lib/real"]})),config(serde_json::json!({"@*ib":["lib/real"],"@*lib":["decoy/real"]})),config(serde_json::json!({"@lib":["../lib/real"]})),config(serde_json::json!({"@lib":["lib/real.js"]})),r#"{"compilerOptions":{"moduleResolution":"NodeNext","allowJs":true,"paths":{"@lib":["lib/real"]}},"include":["**/*"]}"#.to_string(),r#"{"compilerOptions":{"moduleResolution":"node","allowJs":true,"baseUrl":"lib"},"include":["**/*"]}"#.to_string()];
         for cfg in cfgs {
             let d = fixture(ext, "@lib", &cfg);
-            let loaded = load_repo(d.path()).unwrap();
-            let base = CallGraph::build(&loaded.files);
-            let head = graph(d.path());
-            assert_eq!(
-                outcome(&head, &format!("app.{ext}"), "picked"),
-                outcome(&base, &format!("app.{ext}"), "picked"),
-                "{cfg}"
-            );
+            // Two of these are proven by the certificate: an emitted name (`lib/real.js` finds
+            // `lib/real.tsx`), and NodeNext, whose modes find the file or nothing.
+            let proven = cfg.contains("lib/real.js") || cfg.contains("NodeNext");
+            let certified = certified_tsx(ext, "lib/real.tsx").filter(|_| proven);
+            eprintln!("config: {cfg}");
+            assert_merged_refuses(d.path(), &format!("app.{ext}"), "@lib", "picked", certified);
         }
     }
 }
@@ -294,12 +291,11 @@ fn js_paths_competing_extensions_declarations_and_package_json_preserve_base() {
                     "export function real() {}\n"
                 },
             );
-            let loaded = load_repo(d.path()).unwrap();
-            let base = CallGraph::build(&loaded.files);
-            assert_eq!(
-                outcome(&graph(d.path()), &format!("app.{ext}"), "picked"),
-                outcome(&base, &format!("app.{ext}"), "picked")
-            );
+            // A `.d.ts` beside the `.tsx` of the same name describes it: TypeScript takes the `.tsx`.
+            // Beside a `.jsx` TypeScript takes the `.d.ts`, so that twin stays refused.
+            let certified =
+                certified_tsx(ext, "lib/real.tsx").filter(|_| blocker == "lib/real.d.ts");
+            assert_merged_refuses(d.path(), &format!("app.{ext}"), "@lib", "picked", certified);
         }
     }
 }
@@ -462,15 +458,10 @@ fn js_paths_explicit_exclude_preserves_base() {
     for ext in ["jsx", "tsx"] {
         let cfg = serde_json::json!({"compilerOptions":{"moduleResolution":"node","allowJs":true,"paths":{"@lib":["lib/real"]}},"include":["**/*"],"exclude":[format!("app.{ext}")]});
         let d = fixture(ext, "@lib", &cfg.to_string());
-        let loaded = load_repo(d.path()).unwrap();
-        assert_eq!(
-            outcome(&graph(d.path()), &format!("app.{ext}"), "picked"),
-            outcome(
-                &CallGraph::build(&loaded.files),
-                &format!("app.{ext}"),
-                "picked"
-            )
-        );
+        // The certificate asks every config above the importer, whether or not it includes it.
+        // No other config is here; one elsewhere that includes the file is known limit 5.
+        let certified = certified_tsx(ext, "lib/real.tsx");
+        assert_merged_refuses(d.path(), &format!("app.{ext}"), "@lib", "picked", certified);
     }
 }
 

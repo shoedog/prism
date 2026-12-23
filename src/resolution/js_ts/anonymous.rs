@@ -376,14 +376,18 @@ impl CallGraph {
     }
     fn proof_imports_match(&self, file: &str, imports: &[ImportEvidence]) -> bool {
         imports.iter().all(|proof| {
-            self.resolve_js_ts_member_module(&proof.binding.module_path, file)
-                .is_some_and(|module| {
-                    self.anonymous_module_supported(&module, &mut BTreeSet::new())
-                })
-                && self
-                    .import_bindings
-                    .get(file)
-                    .is_some_and(|bindings| bindings.iter().any(|b| b.eligible && proof.matches(b)))
+            let module = &proof.binding.module_path;
+            // A namespace import (no member) keeps refusing a certified alias.
+            let module = match proof.binding.member {
+                Some(_) => self.js_ts_import_module(module, file).map(|(m, _)| m),
+                None => self.resolve_js_ts_member_module(module, file),
+            };
+            module.is_some_and(|module| {
+                self.anonymous_module_supported(&module, &mut BTreeSet::new())
+            }) && self
+                .import_bindings
+                .get(file)
+                .is_some_and(|bindings| bindings.iter().any(|b| b.eligible && proof.matches(b)))
         })
     }
     pub(crate) fn anonymous_return_supported(
@@ -546,6 +550,8 @@ impl CallGraph {
                             && binding.kind == crate::call_graph::ImportBindingKind::MemberImport
                     })
                 })
+                // Imported props through a certified alias are not bound (#352, slice 1a).
+                .filter(|binding| !self.js_ts_certified_module(&binding.module_path, file))
                 .and_then(|binding| self.anonymous_import_export(site, binding, target))
                 .is_some_and(|(_, export)| {
                     !export.via_unresolved_star && (!export.wrapped || site.jsx_element)
@@ -566,15 +572,7 @@ impl CallGraph {
         binding: &ImportBinding,
         target: &FunctionId,
     ) -> Option<(String, crate::ast::js_ts::exports::ResolvedJsExport)> {
-        let file = self.resolve_js_ts_member_module(&binding.module_path, &site.caller.file)?;
-        let exports = if binding.module_path.trim().starts_with('.') {
-            &self.js_ts_resolved_exports
-        } else {
-            let (_, project) = self
-                .js_ts_path_modules
-                .get(&(site.caller.file.clone(), binding.module_path.clone()))?;
-            self.js_ts_path_exports.get(project)?
-        };
+        let (file, exports) = self.js_ts_import_module(&binding.module_path, &site.caller.file)?;
         let member = binding.member.as_ref()?;
         let export = exports.get(&file)?.get(member)?;
         export_matches(export, target).then(|| (member.clone(), export.clone()))

@@ -490,9 +490,7 @@ impl ParsedFile {
         found
     }
 
-    pub(in crate::ast) fn js_ts_type_only_imports(
-        &self,
-    ) -> BTreeMap<String, Option<(String, String)>> {
+    pub(crate) fn js_ts_type_only_imports(&self) -> BTreeMap<String, Option<(String, String)>> {
         let mut imports = BTreeMap::new();
         if !matches!(self.language, Language::TypeScript | Language::Tsx)
             || self.tree.root_node().has_error()

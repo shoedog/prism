@@ -349,7 +349,7 @@ fn an_in_repo_package_named_like_a_builtin_is_a_collision() {
 }
 
 #[test]
-fn an_alias_match_may_claim_in_slice_0() {
+fn an_alias_of_a_declared_dependency_is_refused() {
     let files = [
         (
             "tsconfig.json",
@@ -365,9 +365,8 @@ fn an_alias_match_may_claim_in_slice_0() {
     let d = tree(&files);
     assert_eq!(
         route_in(&d, "src/a.ts", "@app/x"),
-        unknown(UnknownReason::AliasMayClaim)
+        unknown(UnknownReason::AliasDeclaredDependency)
     );
-    // A matched `*` pattern counts only when a target resolves: `lodash` is not claimed.
 }
 
 #[test]
@@ -384,7 +383,10 @@ fn an_alias_in_an_extended_config_with_another_name_is_seen() {
     ];
     assert_eq!(
         route(&files, "src/a.ts", "~/x"),
-        unknown(UnknownReason::AliasMayClaim)
+        JsModuleRoute::File {
+            file: "src/x.ts".into(),
+            proof: RouteProof::Alias
+        }
     );
 }
 
@@ -741,7 +743,7 @@ fn an_unreadable_input_refuses_certificates_p_and_n() {
     ];
     assert_eq!(
         route(&files, "src/a.ts", "x"),
-        unknown(UnknownReason::AliasMayClaim)
+        unknown(UnknownReason::AliasConfigUnread)
     );
 }
 
@@ -765,7 +767,7 @@ fn config_dir_and_base_url_claims() {
     // `${configDir}` is the leaf config's directory: `app/src/lib.ts` is reached.
     assert_eq!(
         route_in(&d, "app/src/a.ts", "lib"),
-        unknown(UnknownReason::AliasMayClaim)
+        unknown(UnknownReason::AliasConfigUnread)
     );
     assert_eq!(
         route_in(&d, "app/src/b.ts", "other"),
@@ -903,7 +905,7 @@ fn w01(extra: &[(&'static str, &'static str)]) -> Vec<(&'static str, &'static st
 }
 
 // P-alias-paths, P-alias-baseurl, P-alias-unreadable: a possible alias claim refuses
-// the package route (the merged lane refuses `bundler`; its `None` is not absence).
+// the package route, and certificate A refuses the alias beside the package.
 #[test]
 fn p_a_possible_alias_claim_refuses_the_package_route() {
     let paths = w01(&[
@@ -921,10 +923,14 @@ fn p_a_possible_alias_claim_refuses_the_package_route() {
         ("shadow/ui.ts", "export function f() { return 1; }"),
     ]);
     let unreadable = w01(&[("apps/web/tsconfig.json", r#"{"extends":"./missing.json"}"#)]);
-    for files in [paths, base_url, unreadable] {
+    for (files, reason) in [
+        (paths, UnknownReason::AliasPackageConflict),
+        (base_url, UnknownReason::AliasBaseUrl),
+        (unreadable, UnknownReason::AliasConfigUnread),
+    ] {
         assert_eq!(
             route(&files, W01_MAIN.0, "ui"),
-            unknown(UnknownReason::AliasMayClaim),
+            unknown(reason),
             "{files:?}"
         );
     }

@@ -7,11 +7,11 @@ Explicit entries require one evidenced FastAPI application and exclude Flask row
 
 ## JS/TS module routes
 
-JS/TS module routes (js-modules slice 0, #352, `src/resolution/js_ts/routes.rs` and `routes/`) compute, for
+JS/TS module routes (js-modules slices 0 and 1a, #352, `src/resolution/js_ts/routes.rs` and `routes/`) compute, for
 every import binding prism records in a JS/TS/TSX file, one route for its specifier (a specifier with no
 binding, such as a side-effect or dynamic import, has no row and no verdict). The table is positive: it lists
 what is proven to resolve, and every other shape is `Unknown` with a reason, which is unproven, never external.
-`File { file, proof }` (slice 0 proves only the relative form) is rule F. `File` names the file that runs; a
+`File { file, proof }` with the `relative` proof is rule F (the `alias` proof is certificate A, below). `File` names the file that runs; a
 `.d.ts` describes it and never competes (TypeScript may stop at the declaration, which holds no callable).
 Exactly one candidate among the path with a source extension, its emitted-name substitution and the path plus an
 extension some profile adds (never `.cjs`/`.cts`; an added `.mjs`, `.mts` or `.jsx` beside a directory index is
@@ -33,17 +33,19 @@ and yarn 2+ `nodeLinker: node-modules` without hoisting limits; or self-referenc
 with `exports`). Under Plug'n'Play the importer's own `package.json` must declare the name. An unknown or bun
 manager proves only `workspace:*`, `^`, `~` or a range in the importer's own `package.json`, and self-reference.
 Every other shape is `link_unproven`; an `overrides`/`resolutions` entry naming the package is
-`pkg_declared_elsewhere`, and an `overrides` of `pnpm-workspace.yaml` that is not a plain block map is
-`override_unread` (P and N). `reason` stays `entry_uncertified` until certificate E.
+`pkg_declared_elsewhere`, and a `pnpm-workspace.yaml` that could hold an `overrides` key outside a closed YAML
+subset (plain or simply quoted keys; a block of `key: scalar` lines or a one-line flow map) is `override_unread`
+(P and N). `reason` stays `entry_uncertified` until certificate E.
 `External { builtin | dependency }` is certificate N: the nearest `package.json` that declares the name does so
 only with registry versions (a closed list: semver range, dist-tag, `npm:`, `catalog:`, `patch:` of one);
 `@types/<name>` counts only when nothing declares the name. An override of it must be a registry version too. An
 npm `$name` override counts as the spec that the install root (npm's lock file or `packageManager`, and the
 workspace manifest if there is one) declares for `name` in any of its four dependency maps. No entry, entries
-that disagree, an entry that is itself a reference, another manager or another directory is `override_unread`.
+that disagree, an entry that is itself a reference, another manager or another directory is `override_unread`, and
+so is a top-level npm override that changes the spec of the root's own dependency (npm: `EOVERRIDE`).
 Competing claims come before P and N: a TypeScript config that can govern the importer (`tsconfig*.json` or
 `jsconfig*.json` above it, or one whose `include`/`files` reach it) and claims the specifier or cannot be read
-gives `alias_may_claim` (independent of the merged `paths` lane, whose `None` is not absence); `declare module`
+goes to certificate A alone, and a relative import under a config that cannot be read gives `alias_may_claim`; `declare module`
 gives `ambient_claim` (a `*` pattern refuses N only); TypeScript's Classic walk finding a file above the
 importer `classic_candidate`; a bundler, jest or babel config above the importer, under a file name listed in
 `routes/bundler.rs`, whose TEXT names the package in an alias table it reads `bundler_alias`, and one that
@@ -64,7 +66,45 @@ file's import; an off-chain config that does not parse; `.mts`/`.cts` files (not
 other extensions (`.vue`, `.css`) and case-folded names; caches marked `CACHEDIR.TAG`. Resolver profiles
 covered: Node ESM and CommonJS, TypeScript `node10`, `node16`, `bundler` and Classic; profiles that name
 different files refuse, a profile that names nothing does not.
-No resolution decision reads the table: the call-graph build stores it after `apply_js_paths` as
+Certificate A (slice 1a, `routes/alias.rs`; contract and closed reason list in the module docs) names the one
+indexed `.ts`/`.tsx` file a tsconfig `paths` key maps a specifier to, for every config above the importer
+(included or not) and every module mode, or refuses with one reason: `alias_specifier_form`,
+`alias_config_unread`, `alias_config_external_parent`, `alias_config_option`, `alias_target_list`,
+`alias_key_tie`, `alias_base_url` (claimed by `baseUrl` alone), `no_file`, `alias_nearest_silent`,
+`alias_configs_disagree`, `alias_candidate_uncertifiable`, `alias_candidate_ambiguous`,
+`alias_target_dir_manifest`, `alias_declared_dependency`, `alias_classic_candidate`,
+`alias_package_conflict`, `ambient_claim`, `ambient_unread`, `alias_bundler_conflict`,
+`alias_bundler_unread`, `browser_map`. A repository package that a manifest above the importer declares counts only when
+certificate P proves the link (else `alias_declared_dependency`); an undeclared one keeps the edge unless a copy
+is installed. Bundler tables are read as text (`routes/bundler/values.rs`), never executed. EVERY entry the text
+spells that some tool matches must name the certified file or nothing on disk; another file is
+`alias_bundler_conflict`. A table is read completely when it is a literal, a `const` used for nothing else or a
+conditional of these. One with a spread, a call, an import, an assignment, or a value or regular expression outside
+the closed lists is `alias_bundler_unread` when a spelled entry matches the specifier or the unread text spells it;
+otherwise the edge stands, and `bundler_computed_alias` counts it when the table has a part whose names the text does
+not spell. A part no reader follows (the table handed to a variable or a call, `??=`, `alias({ entries })`) refuses
+only when nothing else in the same file is counted that way; some forms are not seen (`js-ts-known-gaps.md`). An
+unread `package.json` above the importer refuses. So does a
+matching entry whose `<rootDir>` is not known (`projects`, a spread that may set `rootDir`, a second mention of
+`rootDir`), or whose value has no extension while a file of a configured one (`moduleFileExtensions`,
+`resolve.extensions`; from a list that is not a literal in place, `.json` and every string of the file that could be one) stands
+beside the certified file. The table of the tools' rules is in
+`routes/bundler/alias.rs`.
+An ESM named or default import without a merged `Project` row then binds through the row
+(`PathVia::Certified`, `resolution/js_ts/path_modules.rs`; kind `import_member`, Exact), with an export table
+that follows only relative hops whose target, a `.ts` or `.tsx`, is the one occupant of every form of the path
+(other source extensions, the directory `index`, a `.json` a resolver reads before that directory, and
+`.web`/`.native`/`.ios`/`.android` variants compete; a `browser` map refuses); namespace imports, `require`,
+imported props and argument following still refuse a certified alias. Relative imports through the older lane do
+not have these checks (known limit). Loading asks the table for every import it answers, namespace and type-only
+ones included, and follows those hops, so the snapshot topology covers each path an answer depends on.
+Counted in `js_module_routes`, admitted although a program may
+name something else: `alias_reference_output` (the file or its terminal lies in a referenced project),
+`alias_bundler_elsewhere`, `alias_types_uninstalled`, `bundler_computed_alias`; `alias_merged_refused` counts
+merged rows the certificate refuses. A checkout with built packages, or one below a directory that has a
+`node_modules`, gets fewer edges. The certificate's known limits that no counter shows are listed in
+`docs/features/language-coverage/js-ts-known-gaps.md`, section 2.
+Apart from those imports no resolution decision reads the table: the call-graph build stores it after `apply_js_paths` as
 `CallGraph::js_module_routes` (lookup `CallGraph::js_module_route(importer, specifier)`; a live router is
 `JsModuleRouter::new(&snapshot, &indexed).with_ambient(..).js_module_route(importer, specifier)`; cleared by
 `remove_files` and `merge`), and `nav call-stats` counts it per import binding under `js_module_routes` (class,
@@ -228,6 +268,8 @@ A Go bare call `f(..)` binds a function of the caller's own package or nothing (
 ## Python bare-name calls
 
 A Python bare-name call `f(..)` loses its cross-file candidates only when its file never binds the spelling (#1087, `src/resolution/python/bare_import.rs`); every other site keeps the ladder's outcome (same targets, kind and confidence), and nothing is added or regraded. The rule applies only to a source call record whose call node's function child is the bare identifier with the call's spelling; records the indirect or callback resolvers synthesize (`box.cb = relay` in another module, then `box.cb()`) and any record without that source witness keep the ladder's outcome exactly. The cross-file rung (R5) drops its Python candidates as `UnknownName` when no binding form in any scope of the caller's file names the spelling (assignment, annotated or augmented target, unpacking, `for` or comprehension target, `with`/`except`/`case` alias, walrus, `import` or `from` import and alias wherever the module lives, `def`, `class`, parameter, `global`, `nonlocal`, `del`, type alias or type parameter), so the name is a builtin or undefined. A private name (`__x`, not ending in `__`) bound inside a class also counts under its mangled spelling (`_Class__x`), and a private call inside a class keeps the ladder's outcome. A file with a star import, a parse error, a non-ASCII identifier, a Python 2 `exec` statement, or any identifier token spelled `globals`, `locals`, `vars`, `exec`, `execfile`, `eval`, `__import__`, `__builtins__`, `builtins` or `__dict__`, or both `sys` and `modules` (anywhere, whatever the formatting, grouping or comments around them), makes no claim; this token belt is conservative, not a model of reflection. Reflective writes are out of model under the static-binding contract: a write the caller's file does not spell (an alias of `globals` imported from another module, a name another module injects into `builtins`) drops, pinned by a known-limit test. See the matching paragraph of `CLAUDE.md`.
+
+Full resolution removes the candidates of a Python call `x.prop(..)` that prism classifies as property accessors (`src/resolution/python/accessors.rs`, #1133): Python reads `x.prop`, which runs the getter with no argument (or takes a cached value), and calls what it returned, so a class-owned `def` decorated `property`, `cached_property`, `cache_readonly`, `classproperty`, `abstractproperty` or `hybrid_property` (last segment, any place in the stack) or `@x.getter`/`.setter`/`.deleter`/`.expression`/`.comparator`/`.update_expression` with `x` ending in the decorated name leaves every candidate pool after the ladder, with no promotion and no later rung; a site left empty drops as `PythonAccessor` (`dropped_python_accessor` in `nav call-stats`). A qualifying receiver route (`self`, an annotated formal, a constructed local) can produce a NameOnly `property_access` at the called attribute, pointing to a definition prism classifies as a getter; rebinding can make that attribution wrong, and a cached value can satisfy the read without running the getter. The record belongs to the innermost indexed function whose body contains the site, once per site and getter: a lambda body uses that enclosing function, and a nested definition's default or decorator is attributed to the enclosing function. A route that only matched the name records no read. At literal `cls` or through the class-qualified route (`C.x()`) only candidates classified as `classproperty` are recorded; a metaclass property or a class-side hybrid can execute and go unrecorded. `ex = property(_ex)` and an in-repo decorator that wraps `property` are not recognised.
 
 ## File size
 
