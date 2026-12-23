@@ -132,7 +132,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v90: a cross-file JS-family `free_single` call reports NameOnly (#891, CPG v212).
 // v91: a Go qualified call binds the function of the imported package (#1088 PR 1c, CPG v219).
 // v92: a JS/TS call binds through a certified tsconfig `paths` alias (js-modules 1a, CPG v220).
-const NAV_CALL_EDGE_CACHE_VERSION: u32 = 92;
+// v93: a Python property accessor is no call target, its getter may be a read (#1133, CPG v221).
+const NAV_CALL_EDGE_CACHE_VERSION: u32 = 93;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
 const CACHE_META: &str = "resolved-call-edge-index-meta.json";
 pub const LOAD_DIRTY_OVERRIDE: &str = "PRISM_NAV_EDGE_CACHE_LOAD_DIRTY";
@@ -770,7 +771,7 @@ mod tests {
 
     #[test]
     fn sidecar_version_is_pinned_for_receiver_authority() {
-        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 92);
+        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 93);
     }
 
     #[test]

@@ -246,6 +246,7 @@ pub(crate) fn call_stats_with_go_import_trace(
     let mut jsx_intrinsic = 0usize;
     let mut local_binding_unproven = 0usize;
     let mut arg_fanout = 0usize;
+    let mut python_accessor = 0usize;
     let mut import_outside_graph = 0usize;
     // S1b-3b (SPEC §5): bindings kept at base behavior, by reason, observable regardless of
     // the resolution outcome a site lands on (a `MayCall`/`Position` site can still drop for
@@ -313,6 +314,7 @@ pub(crate) fn call_stats_with_go_import_trace(
                 Some(DropReason::JsxIntrinsic) => jsx_intrinsic += 1,
                 Some(DropReason::LocalBindingUnproven) => local_binding_unproven += 1,
                 Some(DropReason::ArgFanout) => arg_fanout += 1,
+                Some(DropReason::PythonAccessor) => python_accessor += 1,
                 Some(
                     DropReason::ConcreteReceiverPromotedDeferred
                     | DropReason::ConcreteReceiverNoSelector,
@@ -582,6 +584,7 @@ pub(crate) fn call_stats_with_go_import_trace(
         "dropped_jsx_intrinsic": jsx_intrinsic,
         "dropped_local_binding_unproven": local_binding_unproven,
         "dropped_arg_fanout": arg_fanout,
+        "dropped_python_accessor": python_accessor,
         "local_binding_unchecked_position": local_binding_unchecked_position,
         "local_binding_may_call": local_binding_may_call,
         "js_alias_follow": js_alias_follow,

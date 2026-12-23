@@ -385,7 +385,9 @@ mod stream;
 ///   resolved Go edges and their argument, return and callback flow change.
 /// - v220: JS/TS calls bind through certified tsconfig `paths` aliases (js-modules slice 1a, #352);
 ///   `CallGraph`'s path-module and path-export tables change their layout.
-const CACHE_VERSION: u32 = 220;
+/// - v221: a Python property accessor is no call target (#1133 step 1); `CallGraph` gains the
+///   accessor table and its layout changes.
+const CACHE_VERSION: u32 = 221;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -918,7 +920,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 220);
+        assert_eq!(super::CACHE_VERSION, 221);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
