@@ -1,7 +1,7 @@
 //! `PRISM_PY_CFG_TRACE=1` (Refs #1085): the owner and pair certificates of Python functions and the
 //! solver inputs built from them, compared line by line with a second implementation's dump of the same
-//! fixtures (`tests/fixtures/py_cfg/expected.dump.jsonl`). Nothing reads the certificates yet: stdout is
-//! the same with the variable set.
+//! fixtures (`tests/fixtures/py_cfg/expected.dump.jsonl`), and the labels the certificates give
+//! (`expected.labels.jsonl`). stdout is the same with the variable set.
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
