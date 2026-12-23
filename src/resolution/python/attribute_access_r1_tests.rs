@@ -496,3 +496,59 @@ fn a_starred_target_writes_the_attribute() {
         ("last", write("b, *self.x = v"), writes),
     ]);
 }
+
+/// Every way a header can name a base: each `Sub` is below `K` or can be.
+#[test]
+fn every_spelling_of_a_base_is_followed() {
+    let empty = "class K:\n    pass\ndef run(o: K):\n    return o.x\n";
+    let sub = |head: &str, base: &str| format!("{head}class Sub({base}):\n{GET}");
+    let kept = [
+        ("subscript", sub("from a import K as Core\n", "Core[int]")),
+        ("a module of a package", sub("from p import a\n", "a.K")),
+        ("a dotted module", sub("import p.a\n", "p.a.K")),
+        (
+            "a tuple of names",
+            sub("from a import K\nCore, D = K, int\n", "Core"),
+        ),
+        ("a chain", sub("from a import K\nCore = D = K\n", "Core")),
+        (
+            "a loop",
+            sub("from a import K\nfor Core in (K,):\n    pass\n", "Core"),
+        ),
+        ("an attribute", sub("import a as m\nCore = m.K\n", "Core")),
+        (
+            "a name that gives itself",
+            sub("from a import K as Core\nCore = Core\n", "Core"),
+        ),
+        (
+            "or nothing",
+            sub(
+                "try:\n    from a import K as Core\nexcept E:\n    Core = None\n",
+                "Core",
+            ),
+        ),
+        ("behind a star", sub("from a import *\n", "K")),
+        ("a call of an attribute", sub("import a\n", "a.make().K")),
+    ];
+    let mut wrong = Vec::new();
+    for (row, source) in &kept {
+        let found = accesses(&[("p/a.py", empty), ("p/b.py", source)]);
+        if found != [SUB_MAY] {
+            wrong.push(format!("{row}: {found:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    let away = [
+        ("a module as a base", sub("import a\n", "a")),
+        ("a keyword", sub("", "object, metaclass=M")),
+        ("no base", format!("class Sub:\n{GET}")),
+        (
+            "an alias of another class",
+            sub("Far = Near = object\n", "Far"),
+        ),
+    ];
+    for (row, source) in &away {
+        let found = accesses(&[("p/a.py", empty), ("p/b.py", source)]);
+        assert!(found.is_empty(), "{row}: {found:?}");
+    }
+}
