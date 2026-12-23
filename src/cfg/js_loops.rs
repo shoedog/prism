@@ -50,6 +50,7 @@ use std::collections::BTreeSet;
 use tree_sitter::Node;
 
 mod const_true;
+mod exit_cert;
 mod facts;
 mod for_init;
 mod placement;
@@ -162,7 +163,8 @@ struct Loop<'tree> {
     exit: Next,
     /// The first statement of the body (a `do` condition enters it).
     entry: Next,
-    /// The test is certified constant-true (`const_true`, #797): the header (a `do`'s condition) never exits.
+    /// The header (a `do`'s condition) never exits: the test is constant-true and every other way out is
+    /// routed (`exit_cert`, #797).
     forever: bool,
 }
 
@@ -298,7 +300,7 @@ fn build_inner<'p>(owner: Node<'p>, parsed: &'p ParsedFile, edges: &mut EdgeSink
                     emit(c.line, *to, edges, why);
                 }
             }
-            // A certified constant-true test never exits through the header (#797): only a jump leaves the loop.
+            // A loop certified to be left only by its jumps has no header exit (`exit_cert`, #797).
             if let (false, Next::Line(to)) = (l.forever, &l.exit) {
                 let to = *to;
                 let why = Emit::new(Producer::JsLoops, Role::LoopExit, l.node)
@@ -468,9 +470,7 @@ impl<'a, 'tree> Cx<'a, 'tree> {
             return Err(Legacy::Unrouted);
         }
         let mut completions = Vec::new();
-        let empty = body.kind() == "empty_statement"
-            || (body.kind() == "statement_block" && Self::last_statement(body).is_none());
-        if !empty && !self.completions(body, &mut completions) {
+        if !Self::is_empty_body(body) && !self.completions(body, &mut completions) {
             return Err(Legacy::Unrouted);
         }
         Ok(Loop {
@@ -479,7 +479,7 @@ impl<'a, 'tree> Cx<'a, 'tree> {
             completions,
             exit,
             entry,
-            forever: const_true::is_constant_true(&self.parsed.source, node),
+            forever: self.never_exits(node),
         })
     }
 
@@ -632,17 +632,17 @@ impl<'a, 'tree> Cx<'a, 'tree> {
                     }
                 }
             }
-            // A loop whose test is certified constant-true completes only by a jump, never through its
-            // header or condition (#797); the jump's own edge reaches what follows it.
+            // A loop certified to be left only by its jumps never completes through its header or condition
+            // (`exit_cert`, #797); the jump's own edge reaches what follows it.
             "while_statement" | "for_statement" | "for_in_statement" => {
-                if !const_true::is_constant_true(&self.parsed.source, node) {
+                if !self.never_exits(node) {
                     out.push(Comp::at(node));
                 }
                 true
             }
             "do_statement" => match self.parsed.do_geometry_line(&node) {
                 Some(cond) => {
-                    if !const_true::is_constant_true(&self.parsed.source, node) {
+                    if !self.never_exits(node) {
                         out.push(Comp { line: cond, node });
                     }
                     true
@@ -680,6 +680,12 @@ impl<'a, 'tree> Cx<'a, 'tree> {
 
     fn last_statement(node: Node<'tree>) -> Option<Node<'tree>> {
         Self::statements(node).pop()
+    }
+
+    /// Whether a loop body holds no statement of the universe (`;`, `{}`, comments, hoisted declarations).
+    fn is_empty_body(body: Node<'tree>) -> bool {
+        body.kind() == "empty_statement"
+            || (body.kind() == "statement_block" && Self::last_statement(body).is_none())
     }
 
     fn next_statement(node: Node<'tree>) -> Option<Node<'tree>> {
