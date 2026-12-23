@@ -129,3 +129,20 @@ fn a_write_outside_the_optional_chain_stays_corrected() {
         false,
     );
 }
+
+/// Statements that share a line share a node: a write there counts for both, so the exit stays. The last two rows
+/// are controls, kept before this rule too.
+#[test]
+fn statements_that_share_a_line_keep_the_exit() {
+    check(
+        &[
+            row("else-on-the-arms-last-line", "x@2->x@8", "function f() {\n  let x = 2;\n  while (true) {\n    if (c()) {\n      foo(); } else x = 5;\n    if (b()) break;\n  }\n  sink(8, x);\n}\n"),
+            row("else-after-an-unbraced-arm", "x@2->x@8", "function f() {\n  let x = 2;\n  while (true) {\n    if (c())\n      x = 5; else foo();\n    if (b()) break;\n  }\n  sink(8, x);\n}\n"),
+            row("write-where-a-call-ends-beside-else", "x@2->x@8", "function f() {\n  let x = 2;\n  while (true) {\n    if (c()) {\n      foo(\n      x = 6); } else break;\n  }\n  sink(8, x);\n}\n"),
+            row("condition-ends-on-the-arms-line", "x@2->x@8", "function f() {\n  let x = 2;\n  while (true) {\n    if (c(\n    )) x = 5; else foo();\n    if (b()) break;\n  }\n  sink(8, x);\n}\n"),
+            row("one-line-block", "x@2->x@7", "function f() {\n  let x = 2;\n  while (true) {\n    q: { if (c()) break q; x = 4; }\n    if (b()) break;\n  }\n  sink(7, x);\n}\n"),
+            row("one-line-inner-loop", "x@2->x@7", "function f() {\n  let x = 2;\n  while (true) {\n    while (c()) x = 4;\n    if (b()) break;\n  }\n  sink(7, x);\n}\n"),
+        ],
+        true,
+    );
+}
