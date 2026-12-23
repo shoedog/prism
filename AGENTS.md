@@ -55,12 +55,17 @@ execution can take between two statement lines of that statement and looks each 
 would have without the exit: a missing step, a jump with no target or a statement kind with no rule (`switch`, `with`,
 `try`, a parse error) refuses. Do not add a shape test for something the builder does not draw (an unbraced or empty
 arm's end, an inner arm's end when a first arm ends in an `if`): the lookup finds it, and stops refusing when the
-builder draws it. A new statement kind needs a rule there. It also refuses a write that may be skipped although its
-node runs: two statements that share a line, sibling arms included, unless one holds the other, a one-line `if (c) x =
-1;` or `while (c) x = 1;`, `&&`, `||`, `??` and their assignments, `?:`, an argument or index after `?.` in a chain
-(an anonymous token in a TS/TSX call), a pattern default, a `for..in/of` head without `let`/`const`, an outer-name
-update of a `for` that does not hold the loop. Rows (JS, TS and TSX): `src/cpg/js_loop_exit_cert_label_tests.rs`,
-`src/cpg/js_loop_exit_route_label_tests.rs` (labels) and `tests/algo/taxonomy/taint_js_constant_loop_test.rs`
+builder draws it. A new statement kind needs a rule there. Two statements that share a line refuse, unless one holds
+the other. The exit also led round every kill that is no write each execution of its node performs, so every kill
+reaching definitions has in that statement (the producer's recorded defs, nested callables' included, and every write
+census site) must be on a closed accept list: for a name or a static member chain, the write that is a whole
+expression statement (`=`, arithmetic compound, `++`/`--`), a plain declarator with a value, `let x;` (never `var
+x;`), a write that is the whole update of a `for`, and the names a `let`/`const` head of a `for..in/of` binds. A
+statement on the line of the test that may skip it has no accepted write, a block's own name counts only if every
+other kill of that spelling in the owner lies inside its block or loop, and an outer-name update admits only the loops
+inside its `for`. To admit more, add an accepted position with the argument that every execution of its node performs
+the write; never add a refused form. Rows (JS, TS and TSX): `src/cpg/js_loop_exit_{cert,route,kill}_label_tests.rs`
+(labels), `tests/algo/taxonomy/taint_js_constant_loop_test.rs` and prism-review's `js_constant_loop_confidence_test`
 (findings). Any other test stays two-way, and an owner the loop plan refuses keeps main's edges. #784 (a position
 inside a callable nested in the owner given no statement node) is not implemented: that lookup rule moves only the
 outer owner's label, while the nested owner keeps its wrong `exact` through the outer owner's edge between two lines

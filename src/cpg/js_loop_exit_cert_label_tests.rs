@@ -189,6 +189,20 @@ fn a_loop_whose_if_has_an_undrawn_exit_keeps_its_exit() {
     );
 }
 
+/// Known cost, not a loss: a kill off the accept list (a condition, a `for` initializer, a callback's own formal)
+/// keeps the exit, so main's wrong `exact` stays.
+#[test]
+fn a_kill_off_the_accept_list_is_not_corrected() {
+    check(
+        &[
+            row("condition-write", "x@2->x@6", "function f() {\n  let x = 2;\n  while (true) {\n    if ((x = 4) && b()) break;\n  }\n  sink(6, x);\n}\n"),
+            row("inner-for-own-update", "x@2->x@10", "function f() {\n  let x = 2;\n  while (true) {\n    x = 4;\n    for (let i = 0; c(); i++) {\n      foo();\n    }\n    if (b()) break;\n  }\n  sink(10, x);\n}\n"),
+            row("callable-switch", "x@2->x@12", "function f() {\n  let x = 2;\n  while (true) {\n    x = 4;\n    foo((k) => {\n      switch (k) {\n        case 1: return 2;\n      }\n    });\n    if (b()) break;\n  }\n  sink(12, x);\n}\n"),
+        ],
+        true,
+    );
+}
+
 /// Forms near a refused one that the certificate still covers: main's wrong `exact` stays corrected.
 #[test]
 fn covered_forms_near_a_refused_one_stay_corrected() {
@@ -199,9 +213,6 @@ fn covered_forms_near_a_refused_one_stay_corrected() {
             row("break-of-the-iterator", "x@4->x@11", "function f() {\n  let x = 2;\n  out: while (c()) {\n    x = 4;\n    while (true) {\n      x = 6;\n      if (b()) break out;\n    }\n    foo();\n  }\n  sink(11, x);\n}\n"),
             row("stacked-break", "x@2->x@7", "function f() {\n  let x = 2;\n  a: b: while (true) {\n    x = 4;\n    if (b()) break a;\n  }\n  sink(7, x);\n}\n"),
             row("one-line-jump-arms", "x@2->x@8", "function f() {\n  let x = 2;\n  while (true) {\n    x = 4;\n    if (c()) return;\n    if (b()) break;\n  }\n  sink(8, x);\n}\n"),
-            row("condition-write", "x@2->x@6", "function f() {\n  let x = 2;\n  while (true) {\n    if ((x = 4) && b()) break;\n  }\n  sink(6, x);\n}\n"),
-            row("inner-for-own-update", "x@2->x@10", "function f() {\n  let x = 2;\n  while (true) {\n    x = 4;\n    for (let i = 0; c(); i++) {\n      foo();\n    }\n    if (b()) break;\n  }\n  sink(10, x);\n}\n"),
-            row("callable-switch", "x@2->x@12", "function f() {\n  let x = 2;\n  while (true) {\n    x = 4;\n    foo((k) => {\n      switch (k) {\n        case 1: return 2;\n      }\n    });\n    if (b()) break;\n  }\n  sink(12, x);\n}\n"),
         ],
         false,
     );

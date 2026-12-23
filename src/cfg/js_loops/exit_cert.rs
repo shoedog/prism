@@ -9,15 +9,20 @@
 //! * every step an execution can take between two statement lines, derived here from the syntax alone (`flow`), is
 //!   an edge of the final list that reaching definitions accepts (`drawn`). No shape is assumed to be drawn. A
 //!   form with no rule, or a jump whose target is not found, refuses;
-//! * no node kills a value that an execution of the node may keep (`settled`, the shared lines, the head of a
-//!   `for`..`in`/`of`, a `for` update): the exit also led round such a kill.
+//! * every kill reaching definitions has in the statement (`kills_of`: the producer's recorded defs, those of nested
+//!   callables included, and the write census's sites) is on the closed accept list (`accept`): a write of a plain
+//!   name or a static member chain that every execution of its node performs. The exit also led round every other
+//!   kill, so one kill off the list refuses the statement. Do not list refused forms here.
 //!
 //! A loop the certificate does not cover keeps the exit, which is main's answer. The statement is walked once,
 //! whatever number of loops it holds.
 use super::{const_true, is_loop, is_skipped, line, Cx, Next, Tree};
+use crate::access_path::AccessPath;
 use crate::ast::ParsedFile;
 use crate::cfg::js_ownership::Emit;
 use crate::cfg::{span_of, ArmProvenance, EdgeOrigin, EdgeSink, UNKNOWN_FROM_ARM, UNKNOWN_TO_ARM};
+use crate::js_write_census::{completion::access_path, tables::Tables, walk::census_with};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Range, RangeInclusive};
 use tree_sitter::Node;
@@ -84,6 +89,7 @@ pub(super) fn left_by_jumps_only(
         return out;
     }
     let drawn = drawn(owner, cx.parsed, edges, planned);
+    let kills = OnceCell::new();
     let mut judged: BTreeMap<usize, Option<Vec<Range<usize>>>> = BTreeMap::new();
     for tree in trees {
         let Some(top) = cx.top_statement(tree.loops[0].node) else {
@@ -91,7 +97,7 @@ pub(super) fn left_by_jumps_only(
         };
         let updates = judged
             .entry(top.id())
-            .or_insert_with(|| cx.certify(top, &drawn));
+            .or_insert_with(|| cx.certify(top, &drawn, &kills, owner));
         let Some(updates) = updates else { continue };
         // The header of a loop that holds this one is passed on the way to the exit, so the exit never led round
         // that header's update.
@@ -136,6 +142,10 @@ struct Flow<'w, 'a, 'tree> {
     any_edge: bool,
     /// The `for` loops with an update write that is skipped when the body never runs.
     updates: Vec<Range<usize>>,
+    /// The kills on the accept list, by the start of the target: its end and what it names.
+    accepted: BTreeMap<usize, (usize, AccessPath)>,
+    /// The accepted names that live in a block or a loop only, with its span.
+    scoped: Vec<(String, Range<usize>)>,
     /// The lines taken by the text of a statement seen so far (the statements it holds excluded): the innermost one
     /// that starts there, by node id, or `None` where one continues.
     lines: BTreeMap<usize, Option<usize>>,
@@ -169,6 +179,8 @@ impl<'a, 'tree> Cx<'a, 'tree> {
         &self,
         top: Node<'tree>,
         drawn: &BTreeSet<(usize, usize)>,
+        kills: &OnceCell<Option<Vec<(Range<usize>, AccessPath)>>>,
+        owner: Node<'_>,
     ) -> Option<Vec<Range<usize>>> {
         // Entered from the statement before it at its first line, left for the one after it at a line of its own.
         let (mut before, mut after) = (top.prev_named_sibling(), top.next_named_sibling());
@@ -193,83 +205,75 @@ impl<'a, 'tree> Cx<'a, 'tree> {
             drawn,
             any_edge: false,
             updates: Vec::new(),
+            accepted: BTreeMap::new(),
+            scoped: Vec::new(),
             lines: BTreeMap::new(),
         };
         flow.statement(top, next, (0, 0), None)?;
-        flow.any_edge.then_some(flow.updates)
-    }
-
-    /// Whether a `for`..`in`/`of` head declares its own `let`/`const` binding.
-    fn binds_afresh(node: Node<'tree>) -> bool {
-        node.child_by_field_name("kind")
-            .is_some_and(|k| matches!(k.kind(), "let" | "const"))
-    }
-
-    /// Whether no write under `node` may be skipped although its node runs (`conditional`: `node` itself may
-    /// be). Reaching definitions kills at the node, so such a write hides the value the skipping path keeps.
-    /// Conditional positions are JavaScript's: the right side of `&&`, `||`, `??` and of their assignments, the
-    /// arms of `?:`, what follows `?.`, and a pattern default. A nested callable's writes are its own owner's.
-    fn settled(&self, node: Node<'tree>, conditional: bool) -> bool {
-        let kind = node.kind();
-        if self.boundaries.contains(&kind) {
-            return true;
+        // A parameter's def stands on the owner's first line.
+        if !flow.any_edge || line(top) == line(owner) {
+            return None;
         }
-        let operator = || {
-            node.child_by_field_name("operator")
-                .map_or("", |o| &self.parsed.source[o.byte_range()])
-        };
-        let (writes, first) = match kind {
-            "assignment_expression" | "update_expression" => (true, None),
-            "variable_declarator" => (node.child_by_field_name("value").is_some(), None),
-            "augmented_assignment_expression" => {
-                if matches!(operator(), "&&=" | "||=" | "??=") {
-                    return false;
-                }
-                (true, None)
-            }
-            "unary_expression" => (operator() == "delete", None),
-            "binary_expression" if matches!(operator(), "&&" | "||" | "??") => {
-                (false, Some("left"))
-            }
-            "ternary_expression" => (false, Some("condition")),
-            "call_expression" if Self::optional(node) => (false, Some("function")),
-            "subscript_expression" if Self::optional(node) => (false, Some("object")),
-            "assignment_pattern" | "object_assignment_pattern" => (false, Some("left")),
-            _ => (false, None),
-        };
-        if writes && conditional {
-            return false;
-        }
-        let first = first.map(|f| node.child_by_field_name(f).map(|c| c.id()));
-        let mut cursor = node.walk();
-        let settled = node.named_children(&mut cursor).all(|c| {
-            let skipped = first.is_some_and(|f| f != Some(c.id()));
-            self.settled(c, conditional || skipped)
+        let kills = kills
+            .get_or_init(|| kills_of(self.parsed, owner))
+            .as_ref()?;
+        let mut here = kills
+            .iter()
+            .filter(|(at, _)| top.start_byte() <= at.start && at.end <= top.end_byte());
+        let listed = here.all(|(at, path)| {
+            let listed = flow.accepted.get(&at.start);
+            listed.is_some_and(|(end, place)| (*end, place) == (at.end, path))
         });
-        settled
+        // Reaching definitions cannot always tell a block's own name from an outer one of the same spelling.
+        let apart = flow.scoped.iter().all(|(name, scope)| {
+            let mut same = kills.iter().filter(|(_, path)| path.base == *name);
+            same.all(|(at, _)| scope.contains(&at.start))
+        });
+        (listed && apart).then_some(flow.updates)
     }
+}
 
-    /// Whether a `?.` stands in the chain up to `node`'s arguments or index. The token is the named node
-    /// `optional_chain`, except in a TS/TSX call, where it is anonymous. A `!` is part of the chain; parentheses
-    /// (and a cast, which needs them) end it.
-    fn optional(node: Node<'tree>) -> bool {
-        let mut at = Some(node);
-        while let Some(n) = at {
-            let mut cursor = n.walk();
-            if n.children(&mut cursor)
-                .any(|c| matches!(c.kind(), "optional_chain" | "?."))
-            {
-                return true;
-            }
-            at = match n.kind() {
-                "non_null_expression" => n.named_child(0),
-                _ => n
-                    .child_by_field_name("function")
-                    .or_else(|| n.child_by_field_name("object")),
-            };
+/// The arithmetic assignment operators: the write is performed whenever the assignment is evaluated.
+const ARITHMETIC: [&str; 12] = [
+    "+=", "-=", "*=", "/=", "%=", "**=", "<<=", ">>=", ">>>=", "&=", "|=", "^=",
+];
+
+/// The place an execution of `target` names: a name, or a member chain from a name or `this` with no computed part.
+fn place(parsed: &ParsedFile, target: Node<'_>) -> Option<AccessPath> {
+    let text = |n: Node<'_>| parsed.source[n.byte_range()].to_string();
+    let (mut at, mut fields) = (target, Vec::new());
+    while at.kind() == "member_expression" {
+        let property = at.child_by_field_name("property")?;
+        if property.kind() != "property_identifier" || at.named_child_count() != 2 {
+            return None;
         }
-        false
+        fields.push(text(property));
+        at = at.child_by_field_name("object")?;
     }
+    fields.reverse();
+    let named = at.kind() == "identifier" || at.kind() == "this" && !fields.is_empty();
+    named.then(|| AccessPath::with_fields(text(at), fields))
+}
+
+/// Every kill reaching definitions can have in `owner`, by the bytes of its target: the defs the producer records
+/// (it takes a nested callable's for the owner's; alias twins never kill) and every site of the census, which holds
+/// its kill-only defs and the declarations. `None` when the census refuses the owner.
+fn kills_of(parsed: &ParsedFile, owner: Node<'_>) -> Option<Vec<(Range<usize>, AccessPath)>> {
+    let census = census_with(parsed, Tables::shared(), owner, false);
+    if census.refused() {
+        return None;
+    }
+    let (first, last) = parsed.node_line_range(&owner);
+    let recorded = parsed.assignment_lvalue_spans_on_lines(&owner, &(first..=last).collect());
+    let sites = census.sites.iter();
+    let written = sites.map(|s| (s.target_start..s.target_end, access_path(&s.path)));
+    Some(
+        recorded
+            .into_iter()
+            .map(|s| (s.start_byte..s.end_byte, s.path))
+            .chain(written)
+            .collect(),
+    )
 }
 
 impl<'tree> Flow<'_, '_, 'tree> {
@@ -284,6 +288,91 @@ impl<'tree> Flow<'_, '_, 'tree> {
         }
     }
 
+    /// Accepts the write that is the whole of `expression`: `x = v`, `x += v`, `x++`, in parentheses or not.
+    fn accept_write(&mut self, expression: Node<'tree>) {
+        let mut at = expression;
+        while let ("parenthesized_expression", Some(inner)) = (at.kind(), at.named_child(0)) {
+            at = inner;
+        }
+        let field = |name: &str| at.child_by_field_name(name);
+        let operator = field("operator").map(|o| &self.cx.parsed.source[o.byte_range()]);
+        let target = match at.kind() {
+            "assignment_expression" => field("left"),
+            "augmented_assignment_expression"
+                if operator.is_some_and(|o| ARITHMETIC.contains(&o)) =>
+            {
+                field("left")
+            }
+            "update_expression" => field("argument"),
+            _ => None,
+        };
+        if let Some(target) = target {
+            self.accept(target);
+        }
+    }
+
+    /// Accepts the writes of a one-node statement that every execution of it performs: the write that is the whole
+    /// expression statement, each `name = value` of a declaration, and `let name;`, which stores `undefined` in a
+    /// fresh binding each time (`var name;` stores nothing).
+    fn accept_statement(&mut self, node: Node<'tree>) {
+        let mut cursor = node.walk();
+        let children: Vec<_> = node.named_children(&mut cursor).collect();
+        match node.kind() {
+            "expression_statement" => children.into_iter().for_each(|c| self.accept_write(c)),
+            "lexical_declaration" | "variable_declaration" => {
+                let word = node.child_by_field_name("kind").map(|k| k.byte_range());
+                let word = word.map(|k| &self.cx.parsed.source[k]);
+                for declarator in children {
+                    let field = |name: &str| declarator.child_by_field_name(name);
+                    let Some(name) = field("name") else { continue };
+                    if field("value").is_some() || word == Some("let") {
+                        self.accept(name);
+                        if let ("lexical_declaration", Some(scope)) = (node.kind(), node.parent()) {
+                            self.scope(name, scope);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Accepts the names the head of the `for`..`in`/`of` loop `of` binds afresh: they write no name that outlives
+    /// it. A default or a computed key in the pattern is an expression of its own, whose writes stay off the list.
+    fn accept_fresh(&mut self, pattern: Node<'tree>, of: Node<'tree>) {
+        match pattern.kind() {
+            "identifier" | "shorthand_property_identifier_pattern" => {
+                let name = self.cx.parsed.source[pattern.byte_range()].to_string();
+                let name = (pattern.end_byte(), AccessPath::simple(name));
+                self.accepted.insert(pattern.start_byte(), name);
+                self.scope(pattern, of);
+            }
+            "array_pattern" | "object_pattern" | "rest_pattern" => {
+                let mut cursor = pattern.walk();
+                let parts: Vec<_> = pattern.named_children(&mut cursor).collect();
+                parts.into_iter().for_each(|p| self.accept_fresh(p, of));
+            }
+            "pair_pattern" => {
+                if let Some(value) = pattern.child_by_field_name("value") {
+                    self.accept_fresh(value, of);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn scope(&mut self, name: Node<'tree>, scope: Node<'tree>) {
+        let name = self.cx.parsed.source[name.byte_range()].to_string();
+        self.scoped.push((name, scope.byte_range()));
+    }
+
+    fn accept(&mut self, target: Node<'tree>) {
+        if let Some(place) = place(self.cx.parsed, target) {
+            let place = (target.end_byte(), place);
+            self.accepted.insert(target.start_byte(), place);
+        }
+    }
+
     /// Takes `lines`, where the text of a statement continues; `None` when another statement has one of them.
     fn continues(&mut self, mut lines: RangeInclusive<usize>) -> Option<()> {
         lines
@@ -293,11 +382,12 @@ impl<'tree> Flow<'_, '_, 'tree> {
 
     /// Checks every step inside `node` and out of its normal completions, which reach `next`, and returns where
     /// control enters it (`next` itself for a statement the CFG does not hold); `None` refuses. The closed list:
-    /// no rule for a `switch`, `with`, `try` or a parse error, nor for a `for`..`in`/`of` whose head writes a
-    /// variable that outlives it (the header node writes it even when the iterator is empty or exhausted).
+    /// no rule for a `switch`, `with`, `try` or a parse error. On the way it accepts the writes that every execution
+    /// of their node performs. The head of a `for`..`in`/`of` that writes a variable outliving it is not one: the
+    /// header node writes it even when the iterator is empty or exhausted.
     /// `above`: the line of the innermost `if` or loop that may skip `node`, and the id of the statement holding it.
     /// Statements that share a line share a node. That is read rightly only when they start there and each is held by
-    /// the one before it: one that a test skips may not write (`skippable`). Any other two on a line refuse.
+    /// the one before it; one that a test skips gets no accepted write (`skippable`). Any other two on a line refuse.
     fn statement(
         &mut self,
         node: Node<'tree>,
@@ -338,9 +428,6 @@ impl<'tree> Flow<'_, '_, 'tree> {
                     }
                     None => next,
                 };
-                if !self.cx.settled(condition, skippable) {
-                    return None;
-                }
                 self.step(at, then)?;
                 self.step(at, otherwise)?;
             }
@@ -364,23 +451,23 @@ impl<'tree> Flow<'_, '_, 'tree> {
             }
             kind if is_loop(kind) => {
                 let (body, head) = (field("body")?, self.cx.continue_point(node)?);
-                if kind == "for_in_statement" && !Cx::binds_afresh(node) {
-                    return None;
-                }
-                // The update shares the header node and is skipped when the body never runs.
-                if !self.cx.update_stays_in_header(node)
-                    && field("increment").is_some_and(|u| !self.cx.settled(u, true))
+                if let (Some(left), Some("let" | "const")) =
+                    (field("left"), field("kind").map(text))
                 {
-                    self.updates.push(node.byte_range());
+                    self.accept_fresh(left, node);
+                }
+                if let (Some(update), false) = (field("increment"), skippable) {
+                    self.accept_write(update);
+                    // It shares the header node and is skipped when the body never runs.
+                    if !self.cx.update_stays_in_header(node) {
+                        self.updates.push(node.byte_range());
+                    }
                 }
                 let mut cursor = node.walk();
                 let parts: Vec<_> = node
                     .named_children(&mut cursor)
                     .filter(|c| c.id() != body.id() && c.kind() != "comment")
                     .collect();
-                if !parts.iter().all(|&c| self.cx.settled(c, skippable)) {
-                    return None;
-                }
                 let first = match kind {
                     "do_statement" => line(field("condition")?),
                     _ => at + 1,
@@ -422,8 +509,8 @@ impl<'tree> Flow<'_, '_, 'tree> {
             _ => {
                 let completes = simple(kind)?;
                 self.continues(at + 1..=last_line(node))?;
-                if !self.cx.settled(node, skippable) {
-                    return None;
+                if !skippable {
+                    self.accept_statement(node);
                 }
                 if completes {
                     self.step(at, next)?;

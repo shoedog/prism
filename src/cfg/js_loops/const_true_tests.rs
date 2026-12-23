@@ -42,7 +42,7 @@ fn a_constant_true_test_has_no_header_exit_and_its_break_reaches_after() {
         "while ((true))",
         "while (( !0 ))",
         "while (0x1)",
-        "for (let i = 0; ; i++)",
+        "for (; ; i++)",
         "for (; true; )",
     ] {
         let src = break_loop(header);
@@ -106,7 +106,7 @@ fn a_constant_true_loop_left_only_by_return_has_no_route_past_it() {
 #[test]
 fn a_nested_constant_true_loop_exits_only_through_its_break() {
     // The inner loop's exit would be the outer continue point (line 3): only the break reaches it.
-    let src = "function f(n) {\n  let x = 2;\n  while (n-- > 0) {\n    for (;;) {\n      x = 5;\n      if (b()) break;\n    }\n  }\n  sink(9, x);\n}\n";
+    let src = "function f(n) {\n  let x = 2;\n  while (n > 0) {\n    for (;;) {\n      x = 5;\n      if (b()) break;\n    }\n  }\n  sink(9, x);\n}\n";
     assert!(admitted(src));
     let e = edges(src);
     assert!(!e.contains(&(4, 3)), "inner header exit gone, {e:?}");
@@ -131,7 +131,7 @@ fn an_owner_the_plan_refuses_keeps_mains_edges() {
 fn a_nested_constant_true_do_is_no_completion_of_the_outer_body() {
     // The `do` ends the outer body: its condition (line 7) never completes, only the break reaches the
     // outer continue point.
-    let src = "function f(n) {\n  let x = 2;\n  while (n-- > 0) {\n    do {\n      x = 5;\n      if (b()) break;\n    } while (true);\n  }\n  sink(9, x);\n}\n";
+    let src = "function f(n) {\n  let x = 2;\n  while (n > 0) {\n    do {\n      x = 5;\n      if (b()) break;\n    } while (true);\n  }\n  sink(9, x);\n}\n";
     assert!(admitted(src));
     let e = edges(src);
     assert!(!e.contains(&(7, 3)), "no condition completion, {e:?}");
@@ -175,6 +175,8 @@ fn a_loop_with_an_undrawn_way_out_keeps_its_header_exit() {
         ("arm holding an empty block", "", "    if (c()) {\n      {}\n    } else {\n      return;\n    }\n    break;\n"),
         ("unbraced arm", "", "    if (c())\n      void g();\n    else\n      return;\n    break;\n"),
         ("arm ending in an `if`", "", "    if (c()) {\n      if (b()) {\n        g();\n      }\n    } else {\n      continue;\n    }\n    break;\n"),
+        ("initializer of an inner `for`", "", "    for (let i = 0; c(); ) {\n      g();\n    }\n    break;\n"),
+        ("condition write", "", "    if (x--) {\n      g();\n    }\n    break;\n"),
         ("joined line", "", "    if (c()) break; g();\n    break;\n"),
     ] {
         for (open, close) in [("while (true) {", "}"), ("for (;;) {", "}")] {
@@ -186,10 +188,10 @@ fn a_loop_with_an_undrawn_way_out_keeps_its_header_exit() {
         }
     }
     assert!(wrong.is_empty(), "header exit left out: {wrong:#?}");
-    // Labels compare as spelled: two equal escaped spellings draw the jump, so the exit goes.
+    // Two equal escaped spellings draw the jump, but the write census refuses an owner that holds an escape.
     let both = "function f() {\n  let x = 2;\n  \\u006futer: while (true) {\n    if (b()) break \\u006futer;\n  }\n  sink(x);\n}\n";
     assert!(admitted(both));
-    assert!(edges(both).contains(&(4, 6)) && !edges(both).contains(&(3, 6)));
+    assert!(edges(both).contains(&(4, 6)) && edges(both).contains(&(3, 6)));
     // An empty body: the header exit is the owner's only edge.
     let empty = "function f(x) {\n  for (;; g(x)) {}\n  h();\n}\n";
     assert!(admitted(empty));
