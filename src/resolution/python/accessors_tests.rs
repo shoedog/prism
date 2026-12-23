@@ -10,7 +10,14 @@ use std::collections::BTreeMap;
 const HEAD: &str = "\
 import abc, builtins, functools
 from functools import cached_property
-from lib import cache_readonly, classproperty, hybrid_property, doc, Other
+from lib import cache_readonly, classproperty, hybrid_property, doc, registry, Other
+class caches:
+    @staticmethod
+    def cached_property(ttl):
+        return property
+    @staticmethod
+    def memoized(ttl):
+        return lambda fn: fn
 ";
 
 /// Class bodies defining the accessor `ex`.
@@ -25,14 +32,21 @@ const ACCESSORS: &[(&str, &str)] = &[
     ("hybrid_property", "    @hybrid_property\n    def ex(self):\n        return real\n"),
     (
         "configured",
-        "    @cached_property(ttl=60)\n    def ex(self):\n        return real\n",
+        "    @caches.cached_property(ttl=60)\n    def ex(self):\n        return real\n",
     ),
     ("commented", "    @property  # cheap\n    def ex(self):\n        return real\n"),
     ("decorator below", "    @property\n    @doc('x')\n    def ex(self):\n        return real\n"),
     ("decorator above", "    @doc('x')\n    @property\n    def ex(self):\n        return real\n"),
     ("inherited getter", "    @Other.ex.getter\n    def ex(self):\n        return real\n"),
+    ("parenthesized", "    @(property)\n    def ex(self):\n        return real\n"),
     ("setter only", "    @Other.ex.setter\n    def ex(self, v):\n        self._v = v\n"),
     ("deleter only", "    @Other.ex.deleter\n    def ex(self):\n        self._v = 0\n"),
+    ("expression only", "    @Other.ex.expression\n    def ex(cls):\n        return real\n"),
+    ("comparator only", "    @Other.ex.comparator\n    def ex(cls):\n        return real\n"),
+    (
+        "update_expression only",
+        "    @Other.ex.update_expression\n    def ex(cls, v):\n        return []\n",
+    ),
     (
         "getter, setter, deleter",
         "    @property\n    def ex(self):\n        return real\n    @ex.setter\n    def ex(self, v):\n        self._v = v\n    @ex.deleter\n    def ex(self):\n        self._v = 0\n",
@@ -61,6 +75,18 @@ const METHODS: &[(&str, &str)] = &[
     (
         "called registry",
         "    @registry.getter('ex')\n    def ex(self, x):\n        return x\n",
+    ),
+    (
+        "registry of another name",
+        "    @registry.getter\n    def ex(self, x):\n        return x\n",
+    ),
+    (
+        "setter of another name",
+        "    @registry.items.setter\n    def ex(self, x):\n        return x\n",
+    ),
+    (
+        "configured cache of a method",
+        "    @caches.memoized(ttl=60)\n    def ex(self, x):\n        return x\n",
     ),
     (
         "called factory",
@@ -130,7 +156,7 @@ fn owner_of(cg: &CallGraph, target: &FunctionId) -> String {
 }
 
 #[test]
-fn no_route_binds_a_call_to_an_accessor_and_the_getter_stays_a_read() {
+fn no_route_binds_a_call_to_an_accessor_and_a_known_receiver_reads_the_getter() {
     let mut wrong = Vec::new();
     for (spelling, body) in ACCESSORS {
         for (route, tail, _) in ROUTES {
@@ -140,8 +166,7 @@ fn no_route_binds_a_call_to_an_accessor_and_the_getter_stays_a_read() {
             if !called.is_empty() {
                 wrong.push(format!("{spelling} / {route}: called {called:?}"));
             }
-            let getter = !spelling.ends_with(" only");
-            if reads(&cg).len() != usize::from(getter) {
+            if reads(&cg).len() != usize::from(getter_runs(spelling, route)) {
                 wrong.push(format!("{spelling} / {route}: reads {:?}", reads(&cg)));
             }
         }
@@ -161,6 +186,20 @@ fn an_ordinary_method_keeps_its_edge_on_every_route() {
             assert!(reads(&cg).is_empty(), "{spelling} / {route}");
         }
     }
+}
+
+/// Whether the getter runs at the call. A receiver whose class is not known proves no read, and a
+/// class receiver reads the descriptor object unless that is a `classproperty`.
+fn getter_runs(spelling: &str, route: &str) -> bool {
+    !spelling.ends_with(" only")
+        && match route {
+            "single owner" => false,
+            "cls" | "class qualified" => spelling == "classproperty",
+            // Known limit: this route wants one `def` of the name, which a getter with a setter
+            // is not; the call falls to the pool, where the class is unknown.
+            "typed parameter" | "constructed local" => spelling != "getter, setter, deleter",
+            _ => true,
+        }
 }
 
 const PROPERTY: &str = "    @property\n    def ex(self):\n        return real\n";
@@ -214,7 +253,7 @@ fn a_pool_keeps_the_method_at_its_old_grade_and_never_promotes_it() {
     assert_eq!(owner_of(&cg, &called[0].0), "M");
     assert_eq!(called[0].1, ResolutionConfidence::NameOnly);
     assert_eq!(called[0].2, ResolutionKind::R6MultiOwnerCandidate);
-    assert_eq!(reads(&cg), vec![("ex", 2)]);
+    assert_eq!(reads(&cg), vec![], "the name alone is no read");
 }
 
 #[test]
@@ -228,6 +267,120 @@ fn the_read_is_recorded_at_the_attribute_not_at_the_call() {
         &src[access.site.start_byte..access.site.end_byte],
         "self.ex"
     );
+}
+
+/// A call in a nested function is in the call inventory of the outer function too. The read
+/// belongs to the innermost function that runs it, once; the outer one only lends its evidence
+/// for a receiver name that nothing in between binds again.
+#[test]
+fn the_read_belongs_to_the_innermost_function_that_runs_it() {
+    let method = |body: &str| format!("    def run(self, g: G, x):\n{body}");
+    let rows: &[(&str, &str, &[&str])] = &[
+        (
+            "nested def",
+            "        def inner():\n            self.ex(x)\n",
+            &["inner"],
+        ),
+        (
+            "nested twice",
+            "        def mid():\n            def inner():\n                self.ex(x)\n",
+            &["inner"],
+        ),
+        (
+            "nested def stores a field",
+            "        def inner():\n            self.y = 1\n            self.ex(x)\n",
+            &["inner"],
+        ),
+        ("lambda", "        return lambda: self.ex(x)\n", &["run"]),
+        (
+            "lambda in a nested def",
+            "        def inner():\n            return lambda: self.ex(x)\n",
+            &["inner"],
+        ),
+        (
+            "default value",
+            "        def inner(y=self.ex(x)):\n            return y\n",
+            &["run"],
+        ),
+        (
+            "decorator",
+            "        @self.ex(x)\n        def inner():\n            return 1\n",
+            &["run"],
+        ),
+        (
+            "body of a nested class",
+            "        class K:\n            y = self.ex(x)\n",
+            &["run"],
+        ),
+        (
+            "captured typed formal",
+            "        def inner():\n            g.ex(x)\n",
+            &["inner"],
+        ),
+        (
+            "own typed formal",
+            "        def inner(g: G):\n            g.ex(x)\n",
+            &["inner"],
+        ),
+        (
+            "nested def rebinds self",
+            "        def inner(self):\n            self.ex(x)\n",
+            &[],
+        ),
+        (
+            "nested def rebinds the formal",
+            "        def inner(g):\n            g.ex(x)\n",
+            &[],
+        ),
+        (
+            "nested def assigns the name",
+            "        def inner():\n            g = x()\n            g.ex(x)\n",
+            &[],
+        ),
+        (
+            "lambda rebinds self",
+            "        return lambda self: self.ex(x)\n",
+            &[],
+        ),
+        (
+            "comprehension rebinds the formal",
+            "        def inner():\n            return [g.ex(x) for g in x]\n",
+            &[],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (row, body, expected) in rows {
+        let src = format!("class G:\n{PROPERTY}{}", method(body));
+        let cg = graph(&[("m.py", &src)]);
+        let found: Vec<_> = cg
+            .property_accesses
+            .iter()
+            .map(|a| {
+                (
+                    a.enclosing.name.as_str(),
+                    &src[a.site.start_byte..a.site.end_byte],
+                )
+            })
+            .collect();
+        let receiver = if body.contains("self.ex") {
+            "self.ex"
+        } else {
+            "g.ex"
+        };
+        let expected: Vec<_> = expected.iter().map(|name| (*name, receiver)).collect();
+        if found != expected {
+            wrong.push(format!("{row}: {found:?}, expected {expected:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+#[test]
+fn self_of_a_static_method_is_no_instance() {
+    let src = format!(
+        "class G:\n{PROPERTY}    @staticmethod\n    def run(self, x):\n        self.ex(x)\n"
+    );
+    assert_eq!(reads(&graph(&[("m.py", &src)])), vec![]);
 }
 
 /// The value passed at the call must not enter the setter's formal (or the getter's `self`).
@@ -258,8 +411,9 @@ class G:
 
 /// Known limits, pinned (#1133): `ex = property(_ex)` defines no `def ex`, so the class's
 /// attribute is invisible and a base method of the name is still taken; a decorator defined in
-/// the repository that wraps `property` reads as an ordinary decorator. No call site of either
-/// form exists in the nine measured repositories.
+/// the repository that wraps `property` reads as an ordinary decorator. In the nine measured
+/// repositories django's `FileProxyMixin` has the first form for `read` and `seek`, called through
+/// `self` in `files/base.py` and `files/uploadedfile.py`; no base method takes those calls.
 #[test]
 fn known_limits_assignment_form_and_in_repo_wrappers() {
     let assigned = format!(
