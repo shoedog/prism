@@ -590,7 +590,7 @@ def run(a):
     except ValueError:
         return 1
     os.system(cmd) # @silent
-=== KEEP F13 body: switch, one arm completes
+=== RED F13 body: switch, one arm completes
 import os
 def run(a):
     cmd = a # @seed
@@ -605,7 +605,7 @@ def run(a):
                 return 1
     except ValueError:
         return 1
-    os.system(cmd) # @missed
+    os.system(cmd) # @found
 === RED G01 seed in body
 import os
 def run(a):
@@ -976,7 +976,7 @@ def run(a):
   while True:
     return 1
   os.system(cmd) # @found-dead
-=== KEEP H18 match last in body, one completes
+=== RED H18 match last in body, one completes
 import os
 def run(a):
   cmd = a # @seed
@@ -988,8 +988,8 @@ def run(a):
         x = 1
   except ValueError:
     return 1
-  os.system(cmd) # @missed
-=== KEEP H19 match, no wildcard, all leave
+  os.system(cmd) # @found
+=== RED H19 match, no wildcard, all leave
 import os
 def run(a):
   cmd = a # @seed
@@ -998,7 +998,7 @@ def run(a):
       return 1
     case 2:
       return 2
-  os.system(cmd) # @missed
+  os.system(cmd) # @found
 === RED H20 finally with nested return in handler, seed handler
 import os
 def run(a):
@@ -1020,7 +1020,7 @@ def run(a):
   def g():
     return 1
   os.system(cmd) # @found
-=== KEEP N01 switch, all arms leave but one
+=== RED N01 switch, all arms leave but one
 import os
 def run(a):
     cmd = a # @seed
@@ -1031,7 +1031,7 @@ def run(a):
             log()
         case _:
             raise ValueError()
-    os.system(cmd) # @missed
+    os.system(cmd) # @found
 === KEEP N12 switch, every arm breaks
 import os
 def run(a):
@@ -1056,14 +1056,14 @@ def run(a):
         case _:
             log()
     os.system(cmd) # @found
-=== KEEP N20 loop: seed then break
+=== RED N20 loop: seed then break
 import os
 def run(a):
     while cond():
         cmd = a # @seed
         break
-    os.system(cmd) # @missed
-=== KEEP N24 try in loop: seed, break; handler leaves
+    os.system(cmd) # @found
+=== RED N24 try in loop: seed, break; handler leaves
 import os
 def run(a):
     while cond():
@@ -1073,7 +1073,7 @@ def run(a):
             break
         except ValueError:
             return 1
-    os.system(cmd) # @missed
+    os.system(cmd) # @found
 === KEEP U00 no guard, no try
 import requests
 from urllib.parse import urlparse

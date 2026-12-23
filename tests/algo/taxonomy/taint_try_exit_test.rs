@@ -74,7 +74,7 @@ fn sinks(path: &str, language: Language, source: &str) -> BTreeSet<usize> {
 }
 
 #[track_caller]
-fn check(text: &str, path: &str, language: Language, red: bool, count: usize) {
+pub(crate) fn check(text: &str, path: &str, language: Language, red: bool, count: usize) {
     let rows: Vec<Row> = rows(text).into_iter().filter(|r| r.red == red).collect();
     assert_eq!(rows.len(), count, "rows of {path}");
     let mut wrong = Vec::new();
@@ -104,47 +104,47 @@ const CPP: &str = include_str!("../../fixtures/taint_try_exit/cpp.txt");
 
 #[test]
 fn red_python_rows() {
-    check(PYTHON, "app.py", Language::Python, true, 56);
+    check(PYTHON, "app.py", Language::Python, true, 62);
 }
 
 #[test]
 fn keep_python_rows() {
-    check(PYTHON, "app.py", Language::Python, false, 100);
+    check(PYTHON, "app.py", Language::Python, false, 94);
 }
 
 /// New code (the `Y` rows): every line is changed, but in `Y09` and `Y10` the marked ones.
 #[test]
 fn red_python_rows_of_new_code() {
-    check(PYTHON_NEW_CODE, "app.py", Language::Python, true, 6);
+    check(PYTHON_NEW_CODE, "app.py", Language::Python, true, 7);
 }
 
 #[test]
 fn keep_python_rows_of_new_code() {
-    check(PYTHON_NEW_CODE, "app.py", Language::Python, false, 6);
+    check(PYTHON_NEW_CODE, "app.py", Language::Python, false, 8);
 }
 
 #[test]
 fn red_javascript_rows() {
-    check(JAVASCRIPT, "a.js", Language::JavaScript, true, 44);
-    check(JAVASCRIPT, "a.ts", Language::TypeScript, true, 44);
-    check(JAVASCRIPT, "a.tsx", Language::Tsx, true, 44);
+    check(JAVASCRIPT, "a.js", Language::JavaScript, true, 51);
+    check(JAVASCRIPT, "a.ts", Language::TypeScript, true, 51);
+    check(JAVASCRIPT, "a.tsx", Language::Tsx, true, 51);
 }
 
 #[test]
 fn keep_javascript_rows() {
-    check(JAVASCRIPT, "a.js", Language::JavaScript, false, 80);
-    check(JAVASCRIPT, "a.ts", Language::TypeScript, false, 80);
-    check(JAVASCRIPT, "a.tsx", Language::Tsx, false, 80);
+    check(JAVASCRIPT, "a.js", Language::JavaScript, false, 73);
+    check(JAVASCRIPT, "a.ts", Language::TypeScript, false, 73);
+    check(JAVASCRIPT, "a.tsx", Language::Tsx, false, 73);
 }
 
 #[test]
 fn red_java_rows() {
-    check(JAVA, "A.java", Language::Java, true, 36);
+    check(JAVA, "A.java", Language::Java, true, 44);
 }
 
 #[test]
 fn keep_java_rows() {
-    check(JAVA, "A.java", Language::Java, false, 43);
+    check(JAVA, "A.java", Language::Java, false, 35);
 }
 
 #[test]

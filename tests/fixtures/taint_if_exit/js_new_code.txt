@@ -1,0 +1,76 @@
+=== KEEP Y01 behind a nested if
+const express = require("express");
+const app = express();
+const allowedHosts = ["example.com"];
+app.get("/a", async (req, res) => {
+  const url = req.query.u;
+  const k = req.query.k;
+  if (k) {
+    if (k > 1) {
+      log();
+    }
+  } else {
+    return res.status(404).end();
+  }
+  const upstream = await fetch(url); // @found
+  res.end();
+});
+=== KEEP Y02 the same behind a check
+const express = require("express");
+const app = express();
+const allowedHosts = ["example.com"];
+app.get("/a", async (req, res) => {
+  const url = req.query.u;
+  const k = req.query.k;
+  const parsed = new URL(url);
+  if (!allowedHosts.includes(parsed.hostname)) {
+    return res.status(400).end();
+  }
+  if (k) {
+    if (k > 1) {
+      log();
+    }
+  } else {
+    return res.status(404).end();
+  }
+  const upstream = await fetch(url); // @silent
+  res.end();
+});
+=== KEEP Y03 the check stands behind the nested if
+const express = require("express");
+const app = express();
+const allowedHosts = ["example.com"];
+app.get("/a", async (req, res) => {
+  const url = req.query.u;
+  const k = req.query.k;
+  if (k) {
+    if (k > 1) {
+      log();
+    }
+  } else {
+    return res.status(404).end();
+  }
+  const parsed = new URL(url);
+  if (!allowedHosts.includes(parsed.hostname)) {
+    return res.status(400).end();
+  }
+  const upstream = await fetch(url); // @silent
+  res.end();
+});
+=== KEEP Y04 the value is set in a nested if
+const express = require("express");
+const app = express();
+const allowedHosts = ["example.com"];
+app.get("/a", async (req, res) => {
+  let url = "/";
+  const k = req.query.k;
+  if (k) {
+    if (k > 1) {
+      url = req.query.u;
+    }
+  } else {
+    return res.status(404).end();
+  }
+  const upstream = await fetch(url); // @found
+  res.end();
+});

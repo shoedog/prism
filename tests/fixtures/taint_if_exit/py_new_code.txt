@@ -1,0 +1,131 @@
+=== RED Y01 behind a chain whose arms leave
+import requests
+from urllib.parse import urlparse
+from flask import request
+ALLOWED = {"example.com"}
+def run(k):
+    url = request.args.get("u")
+    if k == 1:
+        return 1
+    elif k == 2:
+        return 2
+    resp = requests.get(url) # @found
+    return resp.text
+=== KEEP Y02 the same behind a check
+import requests
+from urllib.parse import urlparse
+from flask import request
+ALLOWED = {"example.com"}
+def run(k):
+    url = request.args.get("u")
+    parsed = urlparse(url)
+    if parsed.hostname not in ALLOWED:
+        return None
+    if k == 1:
+        return 1
+    elif k == 2:
+        return 2
+    resp = requests.get(url) # @silent
+    return resp.text
+=== KEEP Y03 the check is an arm of the chain
+import requests
+from urllib.parse import urlparse
+from flask import request
+ALLOWED = {"example.com"}
+def run(k):
+    url = request.args.get("u")
+    parsed = urlparse(url)
+    if k == 1:
+        return 1
+    elif parsed.hostname not in ALLOWED:
+        return None
+    resp = requests.get(url) # @silent
+    return resp.text
+=== KEEP Y04 behind a nested if
+import requests
+from urllib.parse import urlparse
+from flask import request
+ALLOWED = {"example.com"}
+def run(k):
+    url = request.args.get("u")
+    if k:
+        if k > 1:
+            log()
+    else:
+        return 2
+    resp = requests.get(url) # @found
+    return resp.text
+=== KEEP Y05 the same behind a check
+import requests
+from urllib.parse import urlparse
+from flask import request
+ALLOWED = {"example.com"}
+def run(k):
+    url = request.args.get("u")
+    parsed = urlparse(url)
+    if parsed.hostname not in ALLOWED:
+        return None
+    if k:
+        if k > 1:
+            log()
+    else:
+        return 2
+    resp = requests.get(url) # @silent
+    return resp.text
+=== RED Y06 in the with of an else
+import requests
+from urllib.parse import urlparse
+from flask import request
+ALLOWED = {"example.com"}
+def run(k):
+    url = request.args.get("u")
+    if k:
+        return 1
+    else:
+        with ctx():
+            resp = requests.get(url) # @found
+            return resp.text
+=== KEEP Y07 the same behind a check
+import requests
+from urllib.parse import urlparse
+from flask import request
+ALLOWED = {"example.com"}
+def run(k):
+    url = request.args.get("u")
+    parsed = urlparse(url)
+    if parsed.hostname not in ALLOWED:
+        return None
+    if k:
+        return 1
+    else:
+        with ctx():
+            resp = requests.get(url) # @silent
+            return resp.text
+=== RED Y08 in the third arm of a chain
+import requests
+from urllib.parse import urlparse
+from flask import request
+ALLOWED = {"example.com"}
+def run(k):
+    url = request.args.get("u")
+    if k == 1:
+        return 1
+    elif k == 2:
+        return 2
+    else:
+        resp = requests.get(url) # @found
+        return resp.text
+=== KEEP Y09 the value is set in a nested if
+import requests
+from urllib.parse import urlparse
+from flask import request
+ALLOWED = {"example.com"}
+def run(k):
+    url = DEFAULT
+    if k:
+        if k > 1:
+            url = request.args["u"]
+    else:
+        return 2
+    resp = requests.get(url) # @found
+    return resp.text

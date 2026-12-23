@@ -1,0 +1,32 @@
+=== KEEP E01 every case returns but one
+package main
+
+import "os/exec"
+
+func run(a string, k int) {
+	cmd := a // @seed
+	switch k {
+	case 1:
+		return
+	case 2:
+		exec.Command("sh", "-c", cmd).Run() // @found
+	default:
+		return
+	}
+	exec.Command("sh", "-c", cmd).Run() // @found
+}
+=== KEEP E02 every case returns
+package main
+
+import "os/exec"
+
+func run(a string, k int) {
+	cmd := a // @seed
+	switch k {
+	case 1:
+		return
+	default:
+		return
+	}
+	exec.Command("sh", "-c", cmd).Run() // @silent
+}

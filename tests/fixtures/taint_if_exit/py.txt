@@ -1,0 +1,431 @@
+=== RED I01 a nested if ends the arm, the other returns
+import os
+def run(a):
+    if cond():
+        if cond():
+            cmd = a # @seed
+    else:
+        return 1
+    os.system(cmd) # @found
+=== RED I02 a nested if ends the arm, the other raises
+import os
+def run(a):
+    if cond():
+        if cond():
+            cmd = a # @seed
+    else:
+        raise ValueError()
+    os.system(cmd) # @found
+=== KEEP I03 a statement stands behind the nested if
+import os
+def run(a):
+    if cond():
+        if cond():
+            cmd = a # @seed
+        log()
+    else:
+        return 1
+    os.system(cmd) # @found
+=== KEEP I04 the changed line stands before both
+import os
+def run(a):
+    cmd = a # @seed
+    if cond():
+        if cond():
+            log()
+    else:
+        return 1
+    os.system(cmd) # @found
+=== RED I05 three deep
+import os
+def run(a):
+    if cond():
+        if cond():
+            if cond():
+                cmd = a # @seed
+        else:
+            return 1
+    else:
+        return 1
+    os.system(cmd) # @found
+=== KEEP I06 a nested if ends the second arm
+import os
+def run(a):
+    if cond():
+        return 1
+    else:
+        log()
+        if cond():
+            cmd = a # @seed
+    os.system(cmd) # @found
+=== RED I07 both arms end in a nested if, one leaves
+import os
+def run(a):
+    if cond():
+        if cond():
+            cmd = a # @seed
+        else:
+            return 1
+    elif cond():
+        return 1
+    else:
+        raise ValueError()
+    os.system(cmd) # @found
+=== KEEP I08 a loop ends the arm
+import os
+def run(a):
+    if cond():
+        while cond():
+            cmd = a # @seed
+    else:
+        return 1
+    os.system(cmd) # @found
+=== RED I09 a with ends the arm
+import os
+def run(a):
+    if cond():
+        with ctx():
+            cmd = a # @seed
+    else:
+        return 1
+    os.system(cmd) # @found
+=== RED I10 two arms of a chain leave, a sink after
+import os
+def run(a):
+    cmd = a # @seed
+    if cond():
+        return 1
+    elif cond():
+        raise ValueError()
+    os.system(cmd) # @found
+=== RED I11 two arms of a chain leave, a sink in the else
+import os
+def run(a):
+    cmd = a # @seed
+    if cond():
+        return 1
+    elif cond():
+        raise ValueError()
+    else:
+        os.system(cmd) # @found
+    os.system(cmd) # @found
+=== RED I12 three arms leave, a sink in the fourth
+import os
+def run(a):
+    cmd = a # @seed
+    if cond():
+        return 1
+    elif cond():
+        raise ValueError()
+    elif cond():
+        return 1
+    elif cond():
+        os.system(cmd) # @found
+    os.system(cmd) # @found
+=== RED I13 the second arm of a chain goes on, the else leaves
+import os
+def run(a):
+    if cond():
+        log()
+    elif cond():
+        cmd = a # @seed
+    else:
+        return 1
+    os.system(cmd) # @found
+=== RED I14 the third arm goes on, the else leaves
+import os
+def run(a):
+    if cond():
+        log()
+    elif cond():
+        log()
+    elif cond():
+        cmd = a # @seed
+    else:
+        return 1
+    os.system(cmd) # @found
+=== RED I15 the else starts with a with
+import os
+def run(a):
+    cmd = a # @seed
+    if cond():
+        return 1
+    else:
+        with ctx():
+            os.system(cmd) # @found
+    os.system(cmd) # @found
+=== RED I16 the else starts with two
+import os
+def run(a):
+    cmd = a # @seed
+    if cond():
+        return 1
+    else:
+        with ctx():
+            with ctx():
+                os.system(cmd) # @found
+    os.system(cmd) # @found
+=== KEEP I17 every arm leaves (dead)
+import os
+def run(a):
+    cmd = a # @seed
+    if cond():
+        return 1
+    elif cond():
+        raise ValueError()
+    else:
+        return 1
+    os.system(cmd) # @silent
+=== KEEP I18 the value of one arm, a sink in the next (dead)
+import os
+def run(a):
+    if cond():
+        cmd = a # @seed
+    else:
+        os.system(cmd) # @found-dead
+=== RED I19 the value of a nested if, a sink in the else (dead)
+import os
+def run(a):
+    if cond():
+        log()
+        if cond():
+            cmd = a # @seed
+    else:
+        os.system(cmd) # @found-dead
+        return 1
+    os.system(cmd) # @found
+=== KEEP I20 the value of one arm, a sink in a later one (dead)
+import os
+def run(a):
+    if cond():
+        cmd = a # @seed
+    elif cond():
+        log()
+    elif cond():
+        os.system(cmd) # @found-dead
+    else:
+        os.system(cmd) # @found-dead
+=== RED I21 a nested if ends the body of a loop, a sink at its top
+import os
+def run(a):
+    while cond():
+        os.system(cmd) # @found
+        if cond():
+            cmd = a # @seed
+    return 1
+=== RED I22 a chain ends the body of a loop
+import os
+def run(a):
+    while cond():
+        os.system(cmd) # @found
+        if cond():
+            log()
+        elif cond():
+            cmd = a # @seed
+        else:
+            return 1
+    return 1
+=== RED I23 a nested if ends an arm in an arm of a switch
+import os
+def run(a):
+    match pick():
+        case 1:
+            if cond():
+                if cond():
+                    cmd = a # @seed
+            else:
+                return 1
+            os.system(cmd) # @found
+        case _:
+            return 1
+    os.system(cmd) # @found
+=== RED I24 a nested if ends an arm in a try
+import os
+def run(a):
+    try:
+        if cond():
+            if cond():
+                cmd = a # @seed
+        else:
+            return 1
+        os.system(cmd) # @found
+    except ValueError:
+        return 1
+    os.system(cmd) # @found
+=== KEEP I25 a nested if ends an arm in a handler
+import os
+def run(a):
+    try:
+        risk()
+    except ValueError:
+        if cond():
+            if cond():
+                cmd = a # @seed
+        else:
+            return 1
+    os.system(cmd) # @found
+=== KEEP I26 the seed in the last arm, no else
+import os
+def run(a):
+    if cond():
+        return 1
+    elif cond():
+        return 1
+    elif cond():
+        cmd = a # @seed
+    os.system(cmd) # @found
+=== RED I27 a switch ends the arm
+import os
+def run(a):
+    if cond():
+        match pick():
+            case 1:
+                return 1
+            case 2:
+                cmd = a # @seed
+            case _:
+                return 1
+    else:
+        return 1
+    os.system(cmd) # @found
+=== KEEP I28 a try ends the arm
+import os
+def run(a):
+    if cond():
+        try:
+            cmd = a # @seed
+        except ValueError:
+            return 1
+    else:
+        return 1
+    os.system(cmd) # @found
+=== RED P01 an arm that only passes
+import os
+def run(a):
+    cmd = a # @seed
+    if cond():
+        pass
+    else:
+        return 1
+    os.system(cmd) # @found
+=== KEEP P02 an arm with a comment and an ellipsis
+import os
+def run(a):
+    cmd = a # @seed
+    if cond():
+        # nothing to do
+        ...
+    elif cond():
+        return 2
+    else:
+        return 1
+    os.system(cmd) # @found
+=== RED P03 the value is replaced in the arm that goes on
+import os
+def run(a):
+    cmd = a # @seed
+    if cond():
+        return 1
+    elif cond():
+        return 2
+    else:
+        cmd = "x"
+    os.system(cmd) # @found-dead
+=== RED P04 a chain whose arms continue and break
+import os
+def run(a):
+    for i in (1, 2, 3):
+        cmd = a # @seed
+        if cond():
+            continue
+        elif cond():
+            break
+        os.system(cmd) # @found
+    return 1
+=== KEEP P05 one row per arm
+import os
+def run(a):
+    cmd = a # @seed
+    if cond(): return 1
+    elif cond(): return 2
+    else: log()
+    os.system(cmd) # @found
+=== KEEP P06 the first statement of the else is a function
+import os
+def run(a):
+    cmd = a # @seed
+    if cond():
+        return 1
+    else:
+        def inner():
+            return 2
+        os.system(cmd) # @found
+    os.system(cmd) # @found
+=== KEEP G01 a check in the arm that goes on
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, k):
+    url = a # @seed
+    parsed = urlparse(url)
+    if k:
+        if parsed.hostname not in ALLOWED:
+            return 1
+    else:
+        return 2
+    requests.get(url) # @found-dead
+=== KEEP G02 a check in one of two arms that go on
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, k):
+    url = a # @seed
+    parsed = urlparse(url)
+    if k == 1:
+        if parsed.hostname not in ALLOWED:
+            return 1
+    elif k == 2:
+        log()
+    else:
+        return 2
+    requests.get(url) # @found
+=== KEEP G03 a check as the last arm of a chain
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, k):
+    url = a # @seed
+    parsed = urlparse(url)
+    if k == 1:
+        return 1
+    elif parsed.hostname not in ALLOWED:
+        return 2
+    requests.get(url) # @silent
+=== KEEP G04 a check in front of a chain
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, k):
+    url = a # @seed
+    parsed = urlparse(url)
+    if parsed.hostname not in ALLOWED:
+        return 0
+    if k == 1:
+        return 1
+    elif k == 2:
+        return 2
+    requests.get(url) # @silent
+=== KEEP G05 an arm around the check in the chain
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, k):
+    url = a # @seed
+    parsed = urlparse(url)
+    if k == 1:
+        log()
+    elif parsed.hostname not in ALLOWED:
+        return 2
+    else:
+        return 3
+    requests.get(url) # @found
