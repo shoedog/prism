@@ -129,3 +129,5 @@ mod tests_js_supertest;
 mod tests_py_file_scope;
 #[cfg(test)]
 mod tests_py_modules;
+#[cfg(test)]
+mod tests_py_remove;

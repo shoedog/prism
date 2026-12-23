@@ -1,5 +1,6 @@
 //! #622 S1 hybrid-policy matrix, Python: a sink needs call position; only proven non-sinks are
-//! suppressed, an unknown receiver keeps firing. Rows marked `probe:` replay the review r1 harness
+//! suppressed, an unknown receiver keeps firing, except for `remove`, which needs a file system
+//! (#1158). Rows marked `probe:` replay the review r1 harness
 //! (expectation = the pre-change result unless a drop is deliberate).
 
 use super::taint_sink_rules_support::*;
@@ -34,7 +35,7 @@ const PY_ROWS: &[Row] = &[
     Row { sink: true, label: "unknown receiver send", path: "a.py", lang: Language::Python, source: "def h(client, inp):\n    x = inp.v  # SEED\n    client.send(x)  # SINK\n" },
     Row { sink: true, label: "untyped file param write", path: "a.py", lang: Language::Python, source: "def h(f, inp):\n    x = inp.v  # SEED\n    f.write(x)  # SINK\n" },
     Row { sink: true, label: "jinja2 Template(x)", path: "a.py", lang: Language::Python, source: "from jinja2 import Template\ndef h(inp):\n    x = inp.v  # SEED\n    return Template(x).render()  # SINK\n" },
-    Row { sink: true, label: "list.remove on an untyped param", path: "a.py", lang: Language::Python, source: "def h(items, inp):\n    x = inp.v  # SEED\n    items.remove(x)  # SINK\n" },
+    Row { sink: false, label: "list.remove on an untyped param", path: "a.py", lang: Language::Python, source: "def h(items, inp):\n    x = inp.v  # SEED\n    items.remove(x)  # SINK\n" },
     Row { sink: true, label: "obj.eval(x)", path: "a.py", lang: Language::Python, source: "def h(obj, inp):\n    x = inp.v  # SEED\n    obj.eval(x)  # SINK\n" },
     Row { sink: true, label: "builtins.exec", path: "a.py", lang: Language::Python, source: "import builtins\ndef h(inp):\n    x = inp.v  # SEED\n    builtins.exec(x)  # SINK\n" },
     Row { sink: true, label: "owner decision: orm .filter(expression) stays a weak TP", path: "a.py", lang: Language::Python, source: "def h(q, inp):\n    x = inp.v  # SEED\n    return q.filter(User.id == x)  # SINK\n" },
@@ -92,7 +93,7 @@ const PY_ROWS: &[Row] = &[
     Row { sink: true, label: "r2: query lower var percent", path: "a.py", lang: Language::Python, source: "def h(db, inp):\n    x = inp.v  # SEED\n    db.query(sql % x)  # SINK\n" },
     Row { sink: true, label: "r2: query CONST percent", path: "a.py", lang: Language::Python, source: "def h(client, inp):\n    x = inp.v  # SEED\n    client.query(QUERY % x)  # SINK\n" },
     Row { sink: true, label: "r2: query CONST plus var", path: "a.py", lang: Language::Python, source: "def h(db, inp):\n    x = inp.v  # SEED\n    db.query(SQL_PREFIX + x)  # SINK\n" },
-    Row { sink: true, label: "r2: AssetStore annotation remove", path: "a.py", lang: Language::Python, source: "def h(store: AssetStore, inp):\n    x = inp.v  # SEED\n    store.remove(x)  # SINK\n" },
+    Row { sink: false, label: "r2: AssetStore annotation remove", path: "a.py", lang: Language::Python, source: "def h(store: AssetStore, inp):\n    x = inp.v  # SEED\n    store.remove(x)  # SINK\n" },
     Row { sink: false, label: "r2d: query keyword parameterized (tainted job_config)", path: "a.py", lang: Language::Python, source: "def h(client, inp):\n    x = inp.v  # SEED\n    client.query(query='SELECT * FROM t WHERE a = @a', job_config=x)  # SINK\n" },
     Row { sink: false, label: "r2d: query attribute arithmetic (tainted attribute operand)", path: "a.py", lang: Language::Python, source: "def h(session, inp):\n    x = inp.v  # SEED\n    session.query(User.a + x.b)  # SINK\n" },
     Row { sink: true, label: "r2d: with-as then plain rebinding", path: "a.py", lang: Language::Python, source: "def h(inp, conn):\n    x = inp.v  # SEED\n    with open('log') as out:\n        pass\n    out = conn\n    out.write(x)  # SINK\n" },
@@ -103,7 +104,7 @@ const PY_ROWS: &[Row] = &[
     Row { sink: true, label: "r2d: parenthesized implicit-concat SQL keyword", path: "a.py", lang: Language::Python, source: "def h(client, inp):\n    x = inp.v  # SEED\n    client.query(query=(\"SELECT * FROM t \" f\"WHERE id = '{x}'\"))  # SINK\n" },
     Row { sink: true, label: "r2d: parenthesized concatenation SQL", path: "a.py", lang: Language::Python, source: "def h(db, inp):\n    x = inp.v  # SEED\n    db.query(('SELECT ' + x))  # SINK\n" },
     Row { sink: true, label: "r2d: generic argument is not the base (Storage[list])", path: "a.py", lang: Language::Python, source: "def h(store: Storage[list], inp):\n    x = inp.v  # SEED\n    store.remove(x)  # SINK\n" },
-    Row { sink: true, label: "r2d: union with a non-collection alternative", path: "a.py", lang: Language::Python, source: "def h(p: Store | list[str], inp):\n    x = inp.v  # SEED\n    p.remove(x)  # SINK\n" },
+    Row { sink: false, label: "r2d: union with a non-collection alternative", path: "a.py", lang: Language::Python, source: "def h(p: Store | list[str], inp):\n    x = inp.v  # SEED\n    p.remove(x)  # SINK\n" },
     Row { sink: false, label: "r2d: list[str] | None annotation remove", path: "a.py", lang: Language::Python, source: "def h(s: list[str] | None, inp):\n    x = inp.v  # SEED\n    s.remove(x)  # SINK\n" },
     Row { sink: false, label: "r2d: Optional[set] annotation remove", path: "a.py", lang: Language::Python, source: "def h(s: Optional[set], inp):\n    x = inp.v  # SEED\n    s.remove(x)  # SINK\n" },
     Row { sink: false, label: "r2: set[str] annotation remove", path: "a.py", lang: Language::Python, source: "def h(s: set[str], inp):\n    x = inp.v  # SEED\n    s.remove(x)  # SINK\n" },

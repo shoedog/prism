@@ -366,10 +366,8 @@ fn hybrid_policy_python_and_go() {
     );
     let items = "items = [1]\nitems.remove(x)\n";
     assert_eq!(tag(hit(py, items, 2, "remove")), None);
-    assert_eq!(
-        tag(hit(py, "items.remove(x)\n", 1, "remove")),
-        Some(("py-file-remove", "CWE-22"))
-    );
+    // #1158: an unknown receiver of `remove` is a collection far more often than a file system.
+    assert_eq!(tag(hit(py, "items.remove(x)\n", 1, "remove")), None);
     assert_eq!(tag(hit(py, "session.query(User)\n", 1, "query")), None);
     assert_eq!(
         tag(hit(py, "client.query(f'select {x}')\n", 1, "query")),
