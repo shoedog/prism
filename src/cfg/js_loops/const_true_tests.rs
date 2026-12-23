@@ -152,8 +152,8 @@ fn a_parsed_literal_that_underflows_is_no_constant_true_test() {
     assert!(e.contains(&(5, 7)), "break, {e:?}");
 }
 
-/// `exit_cert`: a constant-true loop with a way out the CFG does not draw keeps its header exit (line 3 -> the
-/// code after the loop), as main does. Each body starts on line 4.
+/// `exit_cert`: a constant-true loop with a way out the CFG does not draw, or a write its node may skip, keeps
+/// its header exit (line 3 -> the code after the loop), as main does. Each body starts on line 4.
 #[test]
 fn a_loop_with_an_undrawn_way_out_keeps_its_header_exit() {
     let mut wrong = Vec::new();
@@ -161,7 +161,6 @@ fn a_loop_with_an_undrawn_way_out_keeps_its_header_exit() {
         ("escaped jump", "outer: ", "    if (b()) break \\u006futer;\n"),
         ("escaped jump, braced", "outer: ", "    if (b()) break \\u{6f}uter;\n"),
         ("escaped declaration", "\\u006futer: ", "    if (b()) break outer;\n"),
-        ("both escaped", "\\u006futer: ", "    if (b()) break \\u006futer;\n"),
         ("stacked continue", "p: q: ", "    if (b()) continue p;\n    break;\n"),
         ("switch", "", "    switch (n()) {\n      default:\n        g();\n    }\n    break;\n"),
         ("switch in an inner loop", "", "    while (c()) {\n      switch (n()) {\n        case 1:\n          g();\n      }\n    }\n    break;\n"),
@@ -173,6 +172,9 @@ fn a_loop_with_an_undrawn_way_out_keeps_its_header_exit() {
         ("inner update", "", "    for (; c(); x++) {\n      g();\n    }\n    break;\n"),
         ("logical assignment", "", "    x ||= 4;\n    break;\n"),
         ("empty arm", "", "    if (c()) {\n    } else {\n      g();\n    }\n    break;\n"),
+        ("arm holding an empty block", "", "    if (c()) {\n      {}\n    } else {\n      return;\n    }\n    break;\n"),
+        ("unbraced arm", "", "    if (c())\n      void g();\n    else\n      return;\n    break;\n"),
+        ("arm ending in an `if`", "", "    if (c()) {\n      if (b()) {\n        g();\n      }\n    } else {\n      continue;\n    }\n    break;\n"),
         ("joined line", "", "    if (c()) break; g();\n    break;\n"),
     ] {
         for (open, close) in [("while (true) {", "}"), ("for (;;) {", "}")] {
@@ -184,6 +186,10 @@ fn a_loop_with_an_undrawn_way_out_keeps_its_header_exit() {
         }
     }
     assert!(wrong.is_empty(), "header exit left out: {wrong:#?}");
+    // Labels compare as spelled: two equal escaped spellings draw the jump, so the exit goes.
+    let both = "function f() {\n  let x = 2;\n  \\u006futer: while (true) {\n    if (b()) break \\u006futer;\n  }\n  sink(x);\n}\n";
+    assert!(admitted(both));
+    assert!(edges(both).contains(&(4, 6)) && !edges(both).contains(&(3, 6)));
     // An empty body: the header exit is the owner's only edge.
     let empty = "function f(x) {\n  for (;; g(x)) {}\n  h();\n}\n";
     assert!(admitted(empty));

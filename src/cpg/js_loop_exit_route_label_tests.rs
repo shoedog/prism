@@ -56,11 +56,23 @@ fn arms_whose_ends_are_drawn_stay_corrected() {
             row("simple-first-arm-else-leaves", "x@2->x@12", "function f() {\n  let x = 2;\n  while (true) {\n    x = 4;\n    if (c()) {\n      step();\n    } else {\n      return 0;\n    }\n    break;\n  }\n  sink(12, x);\n}\n"),
             row("simple-first-arm-else-if-leaves", "x@2->x@14", "function f() {\n  let x = 2;\n  while (true) {\n    x = 4;\n    if (c()) {\n      step();\n    } else if (c()) {\n      continue;\n    } else {\n      return 0;\n    }\n    break;\n  }\n  sink(14, x);\n}\n"),
             row("first-arm-ends-in-a-loop", "x@2->x@14", "function f() {\n  let x = 2;\n  while (true) {\n    x = 4;\n    if (c()) {\n      for (; c();) {\n        step();\n      }\n    } else {\n      continue;\n    }\n    break;\n  }\n  sink(14, x);\n}\n"),
-            row("nested-if-both-arms-go-on", "x@2->x@14", "function f() {\n  let x = 2;\n  while (true) {\n    x = 4;\n    if (c()) {\n      if (b()) {\n        step();\n      }\n    } else {\n      foo();\n    }\n    if (b()) break;\n  }\n  sink(14, x);\n}\n"),
             row("first-arm-leaves", "x@2->x@12", "function f() {\n  let x = 2;\n  while (true) {\n    x = 4;\n    if (c()) {\n      return 0;\n    } else {\n      step();\n    }\n    if (b()) break;\n  }\n  sink(12, x);\n}\n"),
             row("unbraced-arms-own-lines", "x@2->x@10", "function f() {\n  let x = 2;\n  while (true) {\n    x = 4;\n    if (c())\n      step();\n    if (b())\n      break;\n  }\n  sink(10, x);\n}\n"),
+            row("trailing-comments", "x@2->x@10", "function f() {\n  let x = 2;\n  while (true) { // read\n    x = 4; // set\n    if (c()) { // more\n      foo(); // one\n    }\n    if (b()) break; // done\n  } // end\n  sink(10, x);\n}\n"),
         ],
         false,
+    );
+}
+
+/// Known cost, not a loss: a first arm that ends in an `if` beside an arm that goes on. The end of the inner arm
+/// is drawn into the other arm, not past the `if`, so the certificate refuses and main's wrong `exact` stays.
+#[test]
+fn an_arm_that_ends_in_an_if_beside_one_that_goes_on_is_not_corrected() {
+    check(
+        &[
+            row("nested-if-both-arms-go-on", "x@2->x@14", "function f() {\n  let x = 2;\n  while (true) {\n    x = 4;\n    if (c()) {\n      if (b()) {\n        step();\n      }\n    } else {\n      foo();\n    }\n    if (b()) break;\n  }\n  sink(14, x);\n}\n"),
+        ],
+        true,
     );
 }
 

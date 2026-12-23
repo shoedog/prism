@@ -50,18 +50,21 @@ not zero, `!` of any zero-valued number literal, `!false`, after stripping paren
 exit (a `do` no condition -> `after` edge) and is no normal completion of what encloses it; a `break` still reaches
 `after(loop)` by its own edge. That exit also stood in for every real route the CFG does not draw, so it is left out
 only under a second positive certificate (`src/cfg/js_loops/exit_cert.rs`) over the owner's whole top-level statement
-that holds the loop; otherwise the loop keeps it, as main does. Withheld when: the loop's body is empty; that
-statement holds a `switch` (no case dispatch), `with`, `try`, a parse error or any kind off the closed list; a jump
-has an escaped label, no target, or no loop around it; two statements share a line; one `if` arm of two is empty; the
-loop is in an `else` arm after a first arm that ends in a compound statement; a `for..in/of` head declares no
-`let`/`const`; a write may be skipped although its node runs (`if (c) x = 1;` on one line, `&&`, `||`, `??` and their
-assignments, `?:`, `?.`, a pattern default, an outer-name update of a `for` that does not hold the loop). When you add
-an edge kind (a `switch` dispatch, say), relax the matching condition with it. Rows:
-`src/cpg/js_loop_exit_cert_label_tests.rs` (labels) and `tests/algo/taxonomy/taint_js_constant_loop_test.rs`
-(findings). Any other test stays two-way, and an owner the loop plan refuses keeps main's edges. #784 (a position
-inside a callable nested in the owner given no statement node) is not implemented: that lookup rule moves only the
-outer owner's label, while the nested owner keeps its wrong `exact` through the outer owner's edge between two lines
-it shares (see the ignored test in `src/cpg/js_cfg_797_784_label_tests.rs`).
+that holds the loop; otherwise the loop keeps it, as main does. The certificate derives from the syntax every step an
+execution can take between two statement lines of that statement and looks each one up in the edge list the owner
+would have without the exit: a missing step, a jump with no target or a statement kind with no rule (`switch`, `with`,
+`try`, a parse error) refuses. Do not add a shape test for something the builder does not draw (an unbraced or empty
+arm's end, an inner arm's end when a first arm ends in an `if`): the lookup finds it, and stops refusing when the
+builder draws it. A new statement kind needs a rule there. It also refuses a write that may be skipped although its
+node runs: two statements on one line, `if (c) x = 1;` on one line, `&&`, `||`, `??` and their assignments, `?:`, an
+argument or index after `?.` in a chain (an anonymous token in a TS/TSX call), a pattern default, a `for..in/of` head
+without `let`/`const`, an outer-name update of a `for` that does not hold the loop. Rows (JS, TS and TSX):
+`src/cpg/js_loop_exit_cert_label_tests.rs`, `src/cpg/js_loop_exit_route_label_tests.rs` (labels) and
+`tests/algo/taxonomy/taint_js_constant_loop_test.rs` (findings). Any other test stays two-way, and an owner the loop
+plan refuses keeps main's edges. #784 (a position inside a callable nested in the owner given no statement node) is
+not implemented: that lookup rule moves only the outer owner's label, while the nested owner keeps its wrong `exact`
+through the outer owner's edge between two lines it shares (see the ignored test in
+`src/cpg/js_cfg_797_784_label_tests.rs`).
 
 ## Go header initializer writes
 
