@@ -19,6 +19,7 @@ mod anon_prep_tests;
 mod boundary;
 pub mod c;
 pub(crate) mod go;
+use go::import_sites::GoImportInputs;
 mod indirect;
 #[path = "call_graph/profile_initializers.rs"]
 mod init_profile;
@@ -353,6 +354,9 @@ pub struct ScopeGraphBuildInputs {
     /// `None` for every other builder: the Go import class then has a partial build.
     #[serde(skip)]
     pub go_inventory: Option<crate::repo_loader::GoInventory>,
+    /// The unloaded `.go` siblings a review build read for their inventory (#1088 PR 1c).
+    #[serde(skip)]
+    pub go_siblings: Option<crate::repo_loader::go_siblings::GoSiblings>,
     pub cfg: RustCrateConfig,
     pub complete: bool,
 }
@@ -367,6 +371,7 @@ impl ScopeGraphBuildInputs {
             js_paths_snapshot: Default::default(),
             skipped_go_testdata_files: 0,
             go_inventory: None,
+            go_siblings: None,
             cfg: RustCrateConfig::from_convention(files),
             complete: true,
         }
@@ -1355,6 +1360,7 @@ impl CallGraph {
         files: &BTreeMap<String, ParsedFile>,
         receiver_config: &crate::resolution::ReceiverRecoveryConfig,
         scope_inputs: Option<&ScopeGraphBuildInputs>,
+        go_inputs: GoImportInputs<'_>,
     ) -> Self {
         let mut profile = crate::profile::Stages::new("call_graph", "call_graph.prelude");
         let classifier = receiver_config.classifier();
@@ -1808,7 +1814,7 @@ impl CallGraph {
         // (the plain one is built only after the dispatch construction has
         // been dropped).
         profile.next("call_graph.go_dispatch_embedding");
-        cg.apply_go_interface_dispatch_with_scope_inputs(files, scope_inputs);
+        cg.apply_go_interface_dispatch_in(files, scope_inputs, go_inputs);
         // P15a: extract the plain Go type data ONCE per build and share it
         // between embedding promotion and receiver rematerialization (both use
         // the import-path-free `from_parsed_files` extraction). A cheap
@@ -3349,6 +3355,19 @@ impl CallGraph {
         files: &BTreeMap<String, ParsedFile>,
         scope_inputs: Option<&ScopeGraphBuildInputs>,
     ) {
+        let go_inputs = GoImportInputs {
+            all_files: None,
+            scope_inputs,
+        };
+        self.apply_go_interface_dispatch_in(files, scope_inputs, go_inputs);
+    }
+
+    fn apply_go_interface_dispatch_in(
+        &mut self,
+        files: &BTreeMap<String, ParsedFile>,
+        scope_inputs: Option<&ScopeGraphBuildInputs>,
+        go_inputs: GoImportInputs<'_>,
+    ) {
         self.clear_interface_dispatch();
         self.skipped_go_testdata_files = scope_inputs
             .map(|inputs| inputs.skipped_go_testdata_files)
@@ -3357,7 +3376,7 @@ impl CallGraph {
         // build_direct_subset graph leaves this false (review MINOR 6 signal).
         self.interface_dispatch_computed = true;
         self.go_import_facts =
-            go::import_sites::GoImportFacts::compute(files, scope_inputs, &self.calls);
+            go::import_sites::GoImportFacts::compute(files, go_inputs, &self.calls);
         if !files
             .values()
             .any(|p| p.language == crate::languages::Language::Go)

@@ -4,13 +4,16 @@
 //! binding of `q` (`binding_at`, PR 1a). A resolution that runs on a cache hit, without
 //! files, reads these instead of the syntax.
 
+mod defaults;
+pub(crate) use defaults::GoFileDefaults;
+
 use super::import_index::GoImportIndex;
 use crate::ast::go::import_specs::{GoImportLiteral, GoImportName};
 use crate::ast::go::qualifier_scope::{
     Descent, GoBinding, GoBindingKind, GoFileBindings, GoUnknownReason,
 };
 use crate::ast::ParsedFile;
-use crate::call_graph::{CallSite, CallSiteOrigin, FunctionId};
+use crate::call_graph::{CallSite, CallSiteOrigin, FunctionId, ScopeGraphBuildInputs};
 use crate::languages::Language;
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
@@ -67,6 +70,9 @@ pub(crate) struct GoFileImports {
     pub(crate) specs: Vec<GoStoredSpec>,
     /// `(start_byte, end_byte)` of a call site -> the binding of its qualifier.
     pub(crate) sites: BTreeMap<(usize, usize), GoSiteBinding>,
+    /// Computed from the specs and the index on first use.
+    #[serde(skip)]
+    defaults: defaults::GoDefaultsCell,
 }
 
 /// Everything PR 1b computes: the directory index and the per-file import facts.
@@ -76,17 +82,25 @@ pub(crate) struct GoImportFacts {
     pub(crate) files: BTreeMap<String, GoFileImports>,
 }
 
+/// What the import facts read besides the files of the graph.
+#[derive(Clone, Copy)]
+pub(crate) struct GoImportInputs<'a> {
+    /// Every parsed file, when the graph holds a subset of them (a scoped review).
+    pub(crate) all_files: Option<&'a BTreeMap<String, ParsedFile>>,
+    pub(crate) scope_inputs: Option<&'a ScopeGraphBuildInputs>,
+}
+
 impl GoImportFacts {
-    /// The index over `files` and the scope inputs' manifest snapshot (`full`, with the
-    /// loader's losses, only over a complete repository load), and the per-file facts of
-    /// every Go file and source site of `calls`.
+    /// The index over the graph's `files` and `inputs`, and the per-file facts of every Go
+    /// file of `files` and source site of `calls`.
     pub(crate) fn compute(
         files: &BTreeMap<String, ParsedFile>,
-        scope_inputs: Option<&crate::call_graph::ScopeGraphBuildInputs>,
+        inputs: GoImportInputs<'_>,
         calls: &BTreeMap<FunctionId, BTreeSet<CallSite>>,
     ) -> Self {
+        let all_files = inputs.all_files.unwrap_or(files);
         Self {
-            index: GoImportIndex::build(files, scope_inputs),
+            index: GoImportIndex::build(files, all_files, inputs.scope_inputs),
             files: compute_file_imports(files, calls),
         }
     }
@@ -159,7 +173,7 @@ pub(crate) fn compute_file_imports(
             path.clone(),
             GoFileImports {
                 specs,
-                sites: BTreeMap::new(),
+                ..GoFileImports::default()
             },
         );
     }
@@ -215,7 +229,8 @@ fn stored_binding(binding: GoBinding, specs: &[GoStoredSpec], q: &str) -> GoSite
             let defaults = specs
                 .iter()
                 .enumerate()
-                .filter(|(_, s)| s.name == GoStoredName::Default && s.path.is_some())
+                // An unreadable literal stays a candidate: its path is a premise of the class.
+                .filter(|(_, s)| s.name == GoStoredName::Default)
                 .map(|(i, _)| i)
                 .collect();
             GoSiteBinding::Unknown {
