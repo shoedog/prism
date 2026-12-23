@@ -5,4 +5,4 @@ pub(crate) mod deferred;
 pub(crate) mod header_defs;
 pub(crate) mod hidden_readers;
 mod imports;
-mod read_roles;
+pub(crate) mod read_roles;

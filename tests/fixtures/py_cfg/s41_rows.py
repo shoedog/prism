@@ -95,3 +95,13 @@ def dw05(c):
         x = 2
     f = lambda: (x := 1)
     return x, f()
+
+
+def nk01(xs, ys):
+    def h():
+        for t, u in ys:
+            t + u
+    for t, u in xs:
+        ys = [(u, t)]
+    h()
+    return t

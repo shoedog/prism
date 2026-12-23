@@ -21,6 +21,8 @@ pub(crate) mod js_disposition;
 pub(crate) mod js_loops;
 pub(crate) mod js_ownership;
 pub(crate) mod js_single;
+pub(crate) mod py_owner;
+pub(crate) mod py_pair;
 pub(crate) mod py_single;
 
 use js_ownership::{Doubt, Emit, Own, Producer, Role};

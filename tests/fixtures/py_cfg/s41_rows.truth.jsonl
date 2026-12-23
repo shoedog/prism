@@ -56,3 +56,12 @@
 {"var": "x", "def": 93, "use": 97, "scope": "local", "owner": "dw05", "in": "dw05"}
 {"var": "x", "def": 95, "use": 97, "scope": "local", "owner": "dw05", "in": "dw05"}
 {"var": "f", "def": 96, "use": 97, "scope": "local", "owner": "dw05", "in": "dw05"}
+{"var": "ys", "def": 100, "use": 101, "scope": "local", "owner": "nk01", "in": "nk01"}
+{"var": "xs", "def": 100, "use": 104, "scope": "local", "owner": "nk01", "in": "nk01"}
+{"var": "h", "def": 101, "use": 106, "scope": "local", "owner": "nk01", "in": "nk01"}
+{"var": "t", "def": 102, "use": 103, "scope": "local", "owner": "h", "in": "h"}
+{"var": "u", "def": 102, "use": 103, "scope": "local", "owner": "h", "in": "h"}
+{"var": "t", "def": 104, "use": 105, "scope": "local", "owner": "nk01", "in": "nk01"}
+{"var": "u", "def": 104, "use": 105, "scope": "local", "owner": "nk01", "in": "nk01"}
+{"var": "t", "def": 104, "use": 107, "scope": "local", "owner": "nk01", "in": "nk01"}
+{"var": "ys", "def": 105, "use": 102, "scope": "closure", "owner": "nk01", "in": "h"}
