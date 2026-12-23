@@ -270,3 +270,54 @@ def ma22(c):
     elif not c == "a":
         x = 2
     return x
+
+
+def ma23(c):
+    if c:
+        import math as x
+        assert True, x
+    return c
+
+
+def ma24(c):
+    x = 0
+    if c:
+        x = 1
+    assert 1, x
+    return c
+
+
+def ma25(c):
+    if c:
+        import math as x
+        assert (("text")), x
+    return c
+
+
+def ma26(c):
+    if c:
+        import math as x
+        assert False, x
+    return c
+
+
+def ma27(c):
+    if c:
+        import math as x
+        assert 0, x
+    return c
+
+
+def ma28(c):
+    if c:
+        import math as x
+        assert True
+        c = x
+    return c
+
+
+def ma29(c):
+    if c:
+        import math as x
+        assert not c, x
+    return c

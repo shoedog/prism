@@ -721,6 +721,28 @@
 {"pair": ["x", 3316, 272, []], "file": "s42_rows.py", "owner": "ma22", "first": 266}
 {"pair": ["x", 3348, 272, []], "file": "s42_rows.py", "owner": "ma22", "first": 266}
 {"pair": ["x", 3385, 272, []], "file": "s42_rows.py", "owner": "ma22", "first": 266}
+{"owner": "ma23", "file": "s42_rows.py", "first": 275, "last": 279, "refused": ["literal_test"]}
+{"owner": "ma24", "file": "s42_rows.py", "first": 282, "last": 287, "refused": ["literal_test"]}
+{"owner": "ma25", "file": "s42_rows.py", "first": 290, "last": 294, "refused": ["literal_test"]}
+{"owner": "ma26", "file": "s42_rows.py", "first": 297, "last": 301, "refused": [], "nodes": ["298-298", "299-299", "300-300", "301-301", "entry"], "edges": [["298-298", "299-299"], ["298-298", "301-301"], ["299-299", "300-300"], ["entry", "298-298"]], "stores": [["x", 3708, "299-299"]], "reads": [["c", 3682, "eager", "298-298"], ["c", 3745, "eager", "301-301"], ["x", 3732, "eager", "300-300"]], "gen": [["c", 3671, "entry", "real"], ["x", 3708, "299-299", "real"]], "kill": [], "names": []}
+{"pair": ["c", 3671, 298, []], "file": "s42_rows.py", "owner": "ma26", "first": 297}
+{"pair": ["c", 3671, 301, []], "file": "s42_rows.py", "owner": "ma26", "first": 297}
+{"pair": ["x", 3708, 300, []], "file": "s42_rows.py", "owner": "ma26", "first": 297}
+{"owner": "ma27", "file": "s42_rows.py", "first": 304, "last": 308, "refused": [], "nodes": ["305-305", "306-306", "307-307", "308-308", "entry"], "edges": [["305-305", "306-306"], ["305-305", "308-308"], ["306-306", "307-307"], ["entry", "305-305"]], "stores": [["x", 3795, "306-306"]], "reads": [["c", 3769, "eager", "305-305"], ["c", 3828, "eager", "308-308"], ["x", 3815, "eager", "307-307"]], "gen": [["c", 3758, "entry", "real"], ["x", 3795, "306-306", "real"]], "kill": [], "names": []}
+{"pair": ["c", 3758, 305, []], "file": "s42_rows.py", "owner": "ma27", "first": 304}
+{"pair": ["c", 3758, 308, []], "file": "s42_rows.py", "owner": "ma27", "first": 304}
+{"pair": ["x", 3795, 307, []], "file": "s42_rows.py", "owner": "ma27", "first": 304}
+{"owner": "ma28", "file": "s42_rows.py", "first": 311, "last": 316, "refused": [], "nodes": ["312-312", "313-313", "314-314", "315-315", "316-316", "entry"], "edges": [["312-312", "313-313"], ["312-312", "316-316"], ["313-313", "314-314"], ["314-314", "315-315"], ["315-315", "316-316"], ["entry", "312-312"]], "stores": [["c", 3908, "315-315"], ["x", 3878, "313-313"]], "reads": [["c", 3852, "eager", "312-312"], ["c", 3925, "eager", "316-316"], ["x", 3912, "eager", "315-315"]], "gen": [["c", 3841, "entry", "real"], ["c", 3908, "315-315", "real"], ["x", 3878, "313-313", "real"]], "kill": [["315-315", "c", 3841]], "names": []}
+{"pair": ["c", 3841, 312, []], "file": "s42_rows.py", "owner": "ma28", "first": 311}
+{"pair": ["c", 3841, 316, []], "file": "s42_rows.py", "owner": "ma28", "first": 311}
+{"pair": ["x", 3878, 315, []], "file": "s42_rows.py", "owner": "ma28", "first": 311}
+{"pair": ["c", 3908, 312, []], "file": "s42_rows.py", "owner": "ma28", "first": 311}
+{"pair": ["c", 3908, 316, []], "file": "s42_rows.py", "owner": "ma28", "first": 311}
+{"owner": "ma29", "file": "s42_rows.py", "first": 319, "last": 323, "refused": [], "nodes": ["320-320", "321-321", "322-322", "323-323", "entry"], "edges": [["320-320", "321-321"], ["320-320", "323-323"], ["321-321", "322-322"], ["322-322", "323-323"], ["entry", "320-320"]], "stores": [["x", 3975, "321-321"]], "reads": [["c", 3949, "eager", "320-320"], ["c", 3996, "eager", "322-322"], ["c", 4012, "eager", "323-323"], ["x", 3999, "eager", "322-322"]], "gen": [["c", 3938, "entry", "real"], ["x", 3975, "321-321", "real"]], "kill": [], "names": []}
+{"pair": ["c", 3938, 320, []], "file": "s42_rows.py", "owner": "ma29", "first": 319}
+{"pair": ["c", 3938, 322, []], "file": "s42_rows.py", "owner": "ma29", "first": 319}
+{"pair": ["c", 3938, 323, []], "file": "s42_rows.py", "owner": "ma29", "first": 319}
+{"pair": ["x", 3975, 322, []], "file": "s42_rows.py", "owner": "ma29", "first": 319}
 {"owner": "boom", "file": "s4_later.py", "first": 4, "last": 7, "refused": [], "nodes": ["5-5", "6-6", "7-7", "entry"], "edges": [["5-5", "6-6"], ["5-5", "7-7"], ["entry", "5-5"]], "stores": [], "reads": [["KeyError", 148, "eager", "6-6"], ["c", 131, "eager", "5-5"], ["c", 173, "eager", "7-7"]], "gen": [["c", 120, "entry", "real"]], "kill": [], "names": []}
 {"pair": ["c", 120, 5, []], "file": "s4_later.py", "owner": "boom", "first": 4}
 {"pair": ["c", 120, 7, []], "file": "s4_later.py", "owner": "boom", "first": 4}
