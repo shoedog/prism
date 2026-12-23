@@ -105,14 +105,14 @@ prism resolves a bare call `f()` or element `<F />` by asking what the nearest b
 | `const { f } = require('./x')` at the top level of a CommonJS file | Bound through the module's CommonJS exports (`import_member`) | — |
 | `const m = require('./x'); m(…)`, `m.f(…)`, `require('./x').f(…)`, `const f = require('./x').f; f(…)` with the `require` bound by a top-level `const`, `let` or `var` | Bound Exact (`import_member`) when the producer's CommonJS export is a declared function or a `{ f }` / `exports.f = f` member; a named caller takes `const`, `let` or `var`; an anonymous or module-level caller (#597) takes only a direct top-level `const` or `var` (and `const`/`var { f } = require('./x')`, `{ k: f }`) declared once in the resolved program scope (hoisted declarations included), with no write resolving to that binding and no shadowing between the site and the program scope (#598, #597) | `let` bindings and inline `require('./x').f(…)` from anonymous callers keep the earlier outcome |
 | `const { f } = require(…)` inside a function, `await import('./x')` | Not followed (§1.2) | #436 |
-| `import x = N.y` (TypeScript) | Not followed; resolved by the repository-wide name search as if unbound (§1.3), so a same-named function elsewhere can get a **wrong** Exact edge | not tracked |
+| `import x = N.y` (TypeScript) | Not followed; resolved by the repository-wide name search as if unbound (§1.3); a same-named function in another file gets a NameOnly edge (#891) | not tracked |
 | A parameter: `function g(cb) { cb() }` | Dropped (`UnknownName` or `LocalBindingUnproven`) | Slice E1 records bounded argument-follow evidence; slice E2 resolves the proved sites as NameOnly `argument_follow` (at most eight callables, else `ArgFanout`). See §6 for the E1 evidence, the E2 route and slice D's receiver-to-callback flow. |
 
 ### 1.2 Name-search fallback for a binding whose value is not proven (wrong edges)
 
 When the nearest binding is a declaration in the file whose value prism cannot prove, resolution falls back to spelling:
 1. a function of that name in the same file (`local_def`, Exact), at any scope;
-2. otherwise, only when the binding is declared in an *enclosing* function (the call is in a nested function), the one function of that name anywhere in the repository (`free_single`, Exact), or several of them (`free_multi`, NameOnly);
+2. otherwise, only when the binding is declared in an *enclosing* function (the call is in a nested function), the one function of that name anywhere in the repository (`free_single`), or several of them (`free_multi`, NameOnly); a `free_single` hit in another file is NameOnly (§1.3, #891);
 3. otherwise, when the binding is in the calling function itself or at module scope, the call is dropped (`UnknownName`) by the lexical guard.
 
 The result is often right, because a value usually carries the name of the function it holds, but not always:
@@ -121,13 +121,13 @@ The result is often right, because a value usually carries the name of the funct
 export function a() { let shared = () => 0; /* … */ }
 export function b() {
   const shared = thing();                  // value unknown
-  return function inner() { return shared(); };   // Exact → the arrow `shared` inside a()
+  return function inner() { return shared(); };   // Exact local_def → the arrow `shared` inside a()
 }
 ```
 
 The older textual alias path (`h = f` read from source text, "Level 1" in `compute_indirect_call_sites`) has the same weakness: it does not look at scopes.
 
-**Plan (owner, 2026-10-13):** after the value-following slices, such sites are demoted to NameOnly instead of Exact (JS, JSX, TS, TSX only; other languages unchanged). A follow-on slice then measures which demoted edges value following can prove, and restores those to Exact. Tracked: #376 item 8; branch `feat/js-bound-name-refusal`.
+**Plan (owner, 2026-10-13):** after the value-following slices, such sites are demoted to NameOnly instead of Exact (JS, JSX, TS, TSX only; other languages unchanged). A follow-on slice then measures which demoted edges value following can prove, and restores those to Exact. Tracked: #376 item 8; branch `feat/js-bound-name-refusal`. **Done for the cross-file case (#891):** a `free_single` hit in another file is NameOnly (§1.3). The same-file `local_def` fallback of step 1 is still Exact.
 
 ### 1.3 Names with no binding in the file (script globals)
 
@@ -135,12 +135,16 @@ A name with no binding in its file is resolved by a repository-wide name search,
 
 ```js
 // app.js (a module)
-export function f() { return helper(); }   // Exact → helper() in other.js
+export function f() { return helper(); }   // NameOnly free_single → helper() in other.js
 // other.js
 function helper() { return 1; }
 ```
 
-That is right for classic `<script>` globals and wrong for modules. **Left as is for now (owner, 2026-10-13).** The fix is a declared-globals model, so that only real script-file declarations bind across files; estimated at 250–450 lines plus tests. Tracked: #376 item 7.
+That is right for classic `<script>` globals and wrong for modules. **#891:** from a caller parsed as JS/TS/TSX every cross-file `free_single` hit reports NameOnly with the same kind and target (owner decision 2026-10-13: demote, do not drop). Two classic scripts that do share a global lose their Exact grade: prism does not know which files load into one realm, whether a `.js` file is a module by `package.json` `"type"` or `tsconfig` `moduleDetection`, or what code outside the analyzed JS writes to the global, so a name match is no binding proof. Same-file (`local_def`), import-proven and non-JS resolutions are unchanged.
+
+The demotion changes only the reported call-resolution grade. What reports NameOnly: the public resolution (`resolve_call_site_full`, so the navigation score and grade of the call edge in callers, callees and their evidence, and the `call-stats` grade counters; `ego` prints its edges without a grade), the CPG Call/Return edges (a CHA override edge minted from such a hit too, `src/cpg/free_single_cha.rs`), and the confidence of review findings that come from the call edge's own grade (`--min-confidence exact` drops them). The slice algorithms that keep only Exact Call/Return edges (`barrier_slice`, `spiral_slice`, `threed_slice`, `vertical_slice` through `ConfidenceFilter::ExactOnly`, and `barrier_slice`'s Exact caller filter) no longer follow these cross-file JS calls (not measured).
+
+What stays main's: every DataFlow edge and its label, and every walk decision. The CPG decides by the binding grade (`CallGraph::resolve_call_site_binding`, Exact for these hits), so the same DataFlow edges exist with main's labels (an argument edge into a fixed slot, a pattern destination or a literal leaf keeps `exact`; Step 5b with the outgoing-source guard seeds, the rest-formal veto, the bare-arrow refusal and the literal-leaf transfers), Step 5c builds the same return flow and certificates, argument-follow grounds the same callers, props bind the same edges, and the taint walk (descent gate, crossing kind, frames, filed proofs, the explicit Exact context ceiling and the crossing ledger's `edge_grade`) decides on main's labels in the node-keyed and the framed walk. Known limit: a finding whose evidence runs only through a demoted call's DataFlow edges keeps main's Exact grade, since the edge label does not carry the call's grade. Labelling the data-flow edges of demoted calls is left to a later slice that carries the grade on each edge. Tracked: #376 item 7.
 
 ### 1.4 Declarations a JS engine rejects (early errors), deferred
 

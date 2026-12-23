@@ -45,7 +45,7 @@ impl CodePropertyGraph {
                     continue;
                 };
 
-                let outcome = cg.resolve_call_site_full(site);
+                let outcome = cg.resolve_call_site_binding(site);
                 let Some(resolved) = singleton_exact(&outcome) else {
                     let has_exact = outcome
                         .resolved

@@ -143,6 +143,8 @@ fn props_s3_target_identity_alias_and_unread_controls() {
     let mut errors = Vec::new();
     for grammar in ["jsx", "tsx"] {
         for (case, import, formal, read, refusal) in [
+            // #891: the foreign hit reports NameOnly, and S3 refuses it at target
+            // identity as on main (its binding grade is Exact).
             ("foreign", "", "{a}", "a", Some("refused_target_identity")),
             ("imported", "import {D} from './ui';\n", "{a}", "a", None),
             (
@@ -187,7 +189,15 @@ fn props_s3_target_identity_alias_and_unread_controls() {
                     ResolutionKind::ImportMember
                 }
             );
-            assert_eq!(target[0].confidence, ResolutionConfidence::Exact);
+            // #891: the foreign row's cross-file `free_single` hit is NameOnly.
+            assert_eq!(
+                target[0].confidence,
+                if case == "foreign" {
+                    ResolutionConfidence::NameOnly
+                } else {
+                    ResolutionConfidence::Exact
+                }
+            );
             let expected = BTreeMap::from([
                 ("sites_jsx".to_owned(), 1),
                 (refusal.unwrap_or("edges_to_def").to_owned(), 1),
