@@ -34,7 +34,7 @@ row!(
     /// W0 route: one loop holds the later store and the read.
     w0_store_later_in_the_same_loop_kept,
     "m.py",
-    callee!("def f(p):\n    for i in r:\n        sink(p[\"b\"])  # @K\n        p[\"b\"] = p[\"a\"]\n"),
+    callee!("def f(p):\n    while r:\n        sink(p[\"b\"])  # @K\n        p[\"b\"] = p[\"a\"]\n"),
     Reached
 );
 row!(
