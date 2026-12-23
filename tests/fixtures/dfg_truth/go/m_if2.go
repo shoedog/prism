@@ -501,3 +501,144 @@ func if2TwoToOne(n int) {
 		use(x) // @u1
 	}
 }
+
+// ---- PR review round 1: an address or a method value the refusals must not miss ----
+
+type if2Box struct{ a [2]int }
+type if2Emb struct{ if2N }
+type if2NAlias = if2N
+
+func if2MkT(v int) T            { return T{f: v} }
+func if2TVal(t T) int           { return t.f }
+func if2MkArr(v int) [2]int     { return [2]int{v, v} }
+func if2ArrVal(a [2]int) int    { return a[0] }
+func if2MkBox(v int) if2Box     { return if2Box{a: if2MkArr(v)} }
+func if2BoxVal(b if2Box) int    { return b.a[0] }
+func if2MkEmb(v if2N) if2Emb    { return if2Emb{v} }
+func if2EmbVal(e if2Emb) if2N   { return e.if2N }
+
+// B3: each function takes the address of the name behind a comment, then its header initializer
+// reads d1's 7 through the pointer and writes 8 (the function returns true).
+// T: x d1>uh +
+func if2AddrComment() bool {
+	x := 7 // @d1
+	p := &(/* keep the address */ x)
+	if x = *p + 1; x == 8 { // @uh
+		return true
+	}
+	return false
+}
+
+// T: x d1>uh +
+func if2AddrLineCommentNested() bool {
+	x := 7 // @d1
+	p := &( // keep the address
+	(/* inner */ x))
+	if x = *p + 1; x == 8 { // @uh
+		return true
+	}
+	return false
+}
+
+// T: s d1>uh +
+func if2AddrCommentField() bool {
+	s := if2MkT(7) // @d1
+	p := &(/* struct */ s).f
+	if s = if2MkT(*p + 1); if2TVal(s) == 8 { // @uh
+		return true
+	}
+	return false
+}
+
+// T: a d1>uh +
+func if2AddrCommentElement() bool {
+	a := if2MkArr(7) // @d1
+	p := &(/* array */ a)[0]
+	if a = if2MkArr(*p + 1); if2ArrVal(a) == 8 { // @uh
+		return true
+	}
+	return false
+}
+
+// T: a d1>uh +
+func if2SliceComment() bool {
+	a := if2MkArr(7) // @d1
+	q := (/* array */ a)[:]
+	if a = if2MkArr(q[0] + 1); if2ArrVal(a) == 8 { // @uh
+		return true
+	}
+	return false
+}
+
+// T: a d1>uh +
+func if2SliceThreeIndexComment() bool {
+	a := if2MkArr(7) // @d1
+	q := (/* array */ a)[0:1:1]
+	if a = if2MkArr(q[0] + 1); if2ArrVal(a) == 8 { // @uh
+		return true
+	}
+	return false
+}
+
+// T: b d1>uh +
+func if2SliceCommentField() bool {
+	b := if2MkBox(7) // @d1
+	q := (/* struct */ b).a[0:2]
+	if b = if2MkBox(q[0] + 1); if2BoxVal(b) == 8 { // @uh
+		return true
+	}
+	return false
+}
+
+// B4: a method value of a pointer receiver saves the address of the name; the method is declared
+// in another file (`sibPtr`, helpers.go), promoted, reached through an alias, or imported.
+// T: x d1>uh +
+func if2MethodValueSibling() bool {
+	x := if2N(7) // @d1
+	g := x.sibPtr
+	if x = *g() + 1; x == 8 { // @uh
+		return true
+	}
+	return false
+}
+
+// T: x d1>uh +
+func if2MethodValuePromoted() bool {
+	x := if2MkEmb(7) // @d1
+	g := x.sibPtr
+	if x = if2MkEmb(*g() + 1); if2EmbVal(x) == 8 { // @uh
+		return true
+	}
+	return false
+}
+
+// T: x d1>uh +
+func if2MethodValueAlias() bool {
+	x := if2NAlias(7) // @d1
+	g := (/* alias */ x).sibPtr
+	if x = *g() + 1; x == 8 { // @uh
+		return true
+	}
+	return false
+}
+
+// T: x d1>uh +
+func if2MethodValueImported() bool {
+	x := if2MkBuf("7") // @d1
+	g := x.String
+	if x = if2MkBuf(g() + "8"); if2BufVal(x) == "78" { // @uh
+		return true
+	}
+	return false
+}
+
+// A plain field read elsewhere is a selector the rule does not tell from a method value.
+// T: s d1>uh -
+func if2FieldReadElsewhere() bool {
+	s := if2MkT(1) // @d1
+	use(s.f)
+	if s = if2MkT(8); if2TVal(s) == 8 { // @uh
+		return true
+	}
+	return false
+}
