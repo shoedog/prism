@@ -236,3 +236,37 @@ def ma18(c, d, e):
         x = 4
         return x
     return 0
+
+
+def ma19(c):
+    x = c
+    if True:
+        x = 1
+    return x
+
+
+def ma20(c):
+    x = c
+    if c:
+        x = 1
+    elif (0.5):
+        import math as x
+    return x
+
+
+def ma21(c):
+    x = c
+    if "a" "b":
+        x = 1
+    elif None:
+        x = 2
+    return x
+
+
+def ma22(c):
+    x = c
+    if c is None:
+        x = 1
+    elif not c == "a":
+        x = 2
+    return x

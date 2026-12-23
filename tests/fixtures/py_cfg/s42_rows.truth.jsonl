@@ -127,3 +127,17 @@
 {"var": "x", "def": 230, "use": 231, "scope": "local", "owner": "ma18", "in": "ma18"}
 {"var": "x", "def": 233, "use": 234, "scope": "local", "owner": "ma18", "in": "ma18"}
 {"var": "x", "def": 236, "use": 237, "scope": "local", "owner": "ma18", "in": "ma18"}
+{"var": "c", "def": 241, "use": 242, "scope": "local", "owner": "ma19", "in": "ma19"}
+{"var": "x", "def": 244, "use": 245, "scope": "local", "owner": "ma19", "in": "ma19"}
+{"var": "c", "def": 248, "use": 249, "scope": "local", "owner": "ma20", "in": "ma20"}
+{"var": "c", "def": 248, "use": 250, "scope": "local", "owner": "ma20", "in": "ma20"}
+{"var": "x", "def": 251, "use": 254, "scope": "local", "owner": "ma20", "in": "ma20"}
+{"var": "x", "def": 253, "use": 254, "scope": "local", "owner": "ma20", "in": "ma20"}
+{"var": "c", "def": 257, "use": 258, "scope": "local", "owner": "ma21", "in": "ma21"}
+{"var": "x", "def": 260, "use": 263, "scope": "local", "owner": "ma21", "in": "ma21"}
+{"var": "c", "def": 266, "use": 267, "scope": "local", "owner": "ma22", "in": "ma22"}
+{"var": "c", "def": 266, "use": 268, "scope": "local", "owner": "ma22", "in": "ma22"}
+{"var": "c", "def": 266, "use": 270, "scope": "local", "owner": "ma22", "in": "ma22"}
+{"var": "x", "def": 267, "use": 272, "scope": "local", "owner": "ma22", "in": "ma22"}
+{"var": "x", "def": 269, "use": 272, "scope": "local", "owner": "ma22", "in": "ma22"}
+{"var": "x", "def": 271, "use": 272, "scope": "local", "owner": "ma22", "in": "ma22"}

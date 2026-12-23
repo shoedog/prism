@@ -5,7 +5,7 @@
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 fn fixtures() -> PathBuf {
@@ -14,10 +14,14 @@ fn fixtures() -> PathBuf {
 
 /// stdout and stderr of `nav dfg-stats --edges` on the fixtures.
 fn run(trace: Option<&str>) -> (String, String) {
+    run_on(&fixtures(), trace)
+}
+
+fn run_on(repo: &Path, trace: Option<&str>) -> (String, String) {
     let mut command = crate::prism_bin().unwrap();
     command
         .args(["nav", "--no-cache", "dfg-stats", "--edges", "--repo"])
-        .arg(fixtures())
+        .arg(repo)
         .env("PRISM_EDGES_BYTES", "1")
         .env_remove("PRISM_PY_CFG_TRACE");
     if let Some(value) = trace {
@@ -222,8 +226,9 @@ fn the_kelvin_sign_is_refused_by_its_spelling() {
     assert_eq!(row["names"], all);
 }
 
-/// Every label of the fixtures, edge by edge. In a function without a loop a certified pair has the label of the
-/// second implementation's graph (`expected.labels.jsonl`, column `why`: `graph`); every other label is the one
+/// Every edge of the fixtures from a definition to a read, and no other, with its label (the few edges from a read
+/// back to a definition carry none). In a function without a loop a certified pair has the label of the second
+/// implementation's graph (`expected.labels.jsonl`, column `why`: `graph`); every other label is the one
 /// from before, also in a function the solver refuses (`refused`).
 #[test]
 fn a_certified_pair_without_a_loop_takes_the_graphs_label() {
@@ -237,6 +242,9 @@ fn a_certified_pair_without_a_loop_takes_the_graphs_label() {
     for line in run(None).0.lines() {
         let edge: Value = serde_json::from_str(line).unwrap();
         let (from, to) = (&edge["from"], &edge["to"]);
+        if from["access"] != "def" || to["access"] != "use" {
+            continue;
+        }
         let path = |end: &Value| {
             let fields = end["path"]["fields"].as_array().unwrap();
             let parts = std::iter::once(&end["path"]["base"]).chain(fields);
@@ -261,39 +269,78 @@ fn a_certified_pair_without_a_loop_takes_the_graphs_label() {
             *kinds.entry(kind).or_default() += 1;
         }
     }
-    let mut wrong = Vec::new();
-    for (key, labels) in &mut want {
-        let got = got.entry(key.clone()).or_default();
+    for labels in want.values_mut().chain(got.values_mut()) {
         labels.sort();
-        got.sort();
-        if labels != got {
-            wrong.push(format!("{key}: want {labels:?}, got {got:?}"));
-        }
     }
-    // The trace names the owner of each label that changed.
+    let keys: BTreeSet<_> = want.keys().chain(got.keys()).collect();
+    let differ = keys.iter().filter(|key| want.get(**key) != got.get(**key));
+    let wrong: Vec<_> = differ
+        .map(|key| format!("{key}: want {:?}, got {:?}", want.get(*key), got.get(*key)))
+        .collect();
+    // The trace names the owner of each stored label that changed, a kill line alone included.
     let changed = rows.iter().filter(|row| row[8] != row[9]);
     let want: BTreeSet<_> = changed
         .map(|row| json!([row[0], row[1], row[2], row[3], row[7], row[6], row[8], row[9]]))
         .map(|row| row.to_string())
         .collect();
     let traced = run(Some("1")).1.replace("cfg_incomplete", "cfg");
-    let traced: BTreeSet<_> = traced
-        .lines()
-        .filter(|line| line.contains("\"moved\""))
-        .map(|line| {
-            let row: Value = serde_json::from_str(line).unwrap();
-            let mut out = vec![&row["file"], &row["owner"], &row["first"]];
-            out.extend(row["moved"].as_array().unwrap());
-            json!(out).to_string()
-        })
-        .collect();
+    let (mut moved, mut lines) = (BTreeSet::new(), BTreeSet::new());
+    for line in traced.lines().filter(|line| line.contains("\"moved\"")) {
+        let row: Value = serde_json::from_str(line).unwrap();
+        let edge = row["moved"].as_array().unwrap();
+        let text = |at: usize| edge[at].as_str().unwrap();
+        let kind = |at: usize| text(at).split('@').next().unwrap();
+        let (file, owner, first) = (&row["file"], &row["owner"], &row["first"]);
+        let ends = (&edge[0], &edge[1], &edge[2]);
+        if kind(3) == kind(4) {
+            lines.insert(format!(
+                "{} {} to {}",
+                owner.as_str().unwrap(),
+                text(3),
+                text(4)
+            ));
+        } else {
+            let row = json!([file, owner, first, ends.0, ends.1, ends.2, kind(3), kind(4)]);
+            moved.insert(row.to_string());
+        }
+    }
     let list = wrong.join("\n");
     assert!(wrong.is_empty(), "{} labels\n{list}", wrong.len());
     assert_eq!(kinds.len(), 7, "control: every kind of move, {kinds:?}");
-    assert_eq!(traced, want);
+    assert_eq!(moved, want);
+    assert_eq!(
+        lines,
+        BTreeSet::from(["ma02 killed@23 to killed@21".to_owned()])
+    );
 }
 
-/// A `killed` label names the lowest line that stores the name on a route from the definition to the read.
+/// A `moved` row says what is stored. The import's own pair with the `return` is `exact` on the graph, but the
+/// alias twin of `hexdigits` has the same ends and is not certified; the worse label is stored, as before.
+#[test]
+fn a_moved_row_has_the_stored_label() {
+    let repo = tempfile::tempdir().unwrap();
+    let source = "def f(c):\n    digits = 1\n    hexdigits = digits\n    if c:\n        from string import digits, hexdigits\n    return digits\n";
+    std::fs::write(repo.path().join("twin.py"), source).unwrap();
+    let (out, err) = run_on(repo.path(), Some("1"));
+    let edges = out
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap());
+    let line = |end: &Value| end["line"].as_u64().unwrap();
+    let stored: Vec<_> = edges
+        .filter(|e| (line(&e["from"]), line(&e["to"])) == (5, 6))
+        .map(|e| e["doubt"].clone())
+        .collect();
+    assert_eq!(stored, ["sameline"]);
+    let pair = |line: &&str| line.contains("\"pair\"") && line.contains(",6,[]]");
+    assert!(
+        err.lines().any(|line| pair(&line)),
+        "control: a certified pair, {err}"
+    );
+    assert!(!err.contains("\"moved\""), "{err}");
+}
+
+/// A `killed` label names the lowest line on which a statement that stores the name starts, of those on a route
+/// from the definition to the read.
 #[test]
 fn a_killed_label_names_the_line_of_the_store() {
     let killed: BTreeSet<_> = run(None)
