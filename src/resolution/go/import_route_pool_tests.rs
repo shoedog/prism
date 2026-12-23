@@ -340,3 +340,174 @@ fn alternatives_of_two_clauses_or_beside_a_variable_have_the_same_kind() {
     let one = [("plat/a_linux.go", F), ("plat/c.go", var.as_str())];
     assert_eq!(kinds(&one), ["import_qualified"], "control: one function");
 }
+
+// ---- Review round 1 of #1139. ----
+
+/// An unproved premise removes nothing: the candidates of another build are back, also where
+/// the ladder's spelling (file stem, directory name) finds none of them.
+#[test]
+fn an_unproved_premise_keeps_the_alternatives_of_another_build() {
+    let run = |import: &str, second: &str| {
+        let app = format!(
+            "//go:build flavor\n\npackage app\n\nimport (\n\t\"example.test/m\"\n{import})\n\nfunc A() {{\n\troot.F()\n}}\n"
+        );
+        let one = tagged("flavor", "package root\n\nfunc F() {}\n");
+        let two = tagged("!flavor", second);
+        let cg = graph(&[
+            ("one.go", one.as_str()),
+            ("two.go", two.as_str()),
+            ("app/a.go", app.as_str()),
+        ]);
+        edges(&cg, "app/a.go", "root.F")
+    };
+    let func = "package root\n\nfunc F() {}\n";
+    let both = ["one.go:5 nameonly", "two.go:5 nameonly"];
+    assert_eq!(run("\t\"\\x66mt\"\n", func), both, "an unread import");
+    assert_eq!(run("", func), ["one.go:5 exact"], "control: proved");
+    // A file of another package is no candidate of a default import, pruned or not.
+    let other = "package other\n\nfunc F() {}\n";
+    let one = ["one.go:5 nameonly"];
+    assert_eq!(
+        run("\t\"\\x66mt\"\n", other),
+        one,
+        "control: another clause"
+    );
+}
+
+/// The own build declares a variable, the function is another build's: no edge when that is
+/// proved, the function as a doubt when it is not.
+#[test]
+fn an_unproved_premise_keeps_the_function_beside_the_own_builds_variable() {
+    let run = |import: &str| {
+        let app = format!(
+            "package app\n\nimport (\n\t\"example.test/m\"\n{import})\n\nfunc A() {{\n\troot.F()\n}}\n"
+        );
+        let cg = graph(&[
+            ("one_linux.go", "package root\n\nvar F = func() {}\n"),
+            ("two_windows.go", "package root\n\nfunc F() {}\n"),
+            ("app/a_linux.go", app.as_str()),
+        ]);
+        edges(&cg, "app/a_linux.go", "root.F")
+    };
+    assert!(run("").is_empty(), "control: proved");
+    let doubted = ["two_windows.go:3 nameonly"];
+    assert_eq!(run("\t\"\\x66mt\"\n"), doubted, "an unread import");
+}
+
+/// Go ignores `_x.go` and `.x.go`: they declare nothing for a call or a function value.
+#[test]
+fn a_file_go_ignores_is_no_alternative_of_a_bare_name() {
+    let g = "package plat\n\nfunc G() {}\n";
+    let caller = "package plat\n\nfunc A() {\n\tG()\n\tkeep(G)\n}\n\nfunc keep(func()) {}\n";
+    for ignored in ["plat/_v1.x_linux.go", "plat/_v1.go", "plat/.v1.go"] {
+        let cg = graph(&[
+            ("plat/a_windows.go", caller),
+            ("plat/g.go", g),
+            (ignored, g),
+        ]);
+        let site = cg.calls.values().flatten().find(|s| s.callee_name == "G");
+        let resolved = cg.resolve_call_site_full(site.unwrap()).resolved;
+        let got = resolved
+            .iter()
+            .map(|r| (r.target.file.as_str(), r.confidence));
+        let exact = crate::resolution::ResolutionConfidence::Exact;
+        assert_eq!(got.collect::<Vec<_>>(), [("plat/g.go", exact)], "{ignored}");
+        let value = crate::resolution::resolve_go_bare_value_ref(
+            &cg.functions,
+            &cg.method_owners,
+            &cg.go_file_profiles,
+            &mut 0,
+            "plat/a_windows.go",
+            "G",
+        );
+        assert_eq!(
+            value.map(|v| v.file).as_deref(),
+            Some("plat/g.go"),
+            "{ignored}"
+        );
+    }
+    // A caller Go ignores is run by hand, with files named by hand.
+    let cg = graph(&[("plat/_a.go", caller), ("plat/_g.go", g)]);
+    let site = cg.calls.values().flatten().find(|s| s.callee_name == "G");
+    let resolved = cg.resolve_call_site_full(site.unwrap()).resolved;
+    assert_eq!(resolved.len(), 1, "control: an ignored caller");
+}
+
+/// `boringcrypto` is go/build's old name of `goexperiment.boringcrypto`.
+#[test]
+fn the_two_spellings_of_boringcrypto_are_one_tag() {
+    let on = tagged("goexperiment.boringcrypto", F);
+    let off = tagged("!goexperiment.boringcrypto", F);
+    let plus = format!("// +build !boringcrypto\n\n{F}");
+    let on_only = ["plat/a.go:5 exact"];
+    let plat = [("plat/a.go", on.as_str()), ("plat/b.go", off.as_str())];
+    assert_eq!(from("app/a.go", "boringcrypto", &plat), on_only);
+    let plat = [("plat/a.go", on.as_str()), ("plat/b.go", plus.as_str())];
+    assert_eq!(
+        from("app/a.go", "goexperiment.boringcrypto", &plat),
+        on_only
+    );
+}
+
+/// A review reads the unloaded sibling's constraint as a full load does.
+#[test]
+fn a_review_excludes_an_unloaded_sibling_of_another_build() {
+    let renamed = "package other\n\nfunc F() {}\n";
+    let also = tagged("linux && x", F);
+    let var = "package plat\n\nvar F = func() {}\n";
+    let exact = ["plat/f_linux.go:3 exact"];
+    let nameonly = ["plat/f_linux.go:3 nameonly"];
+    let rows: [(&str, &str, &str, &[&str]); 6] = [
+        ("app/a_linux.go", "plat/f_windows.go", F, &exact),
+        ("app/a_linux.go", "plat/f_windows.go", renamed, &exact),
+        ("app/a_linux.go", "plat/f_windows.go", var, &exact),
+        ("app/a_linux.go", "plat/g.go", &also, &nameonly),
+        ("app/a.go", "plat/f_windows.go", F, &nameonly),
+        ("app/a.go", "plat/f_windows.go", renamed, &nameonly),
+    ];
+    let caller = format!("package app\n\n{IMPORT}\n\nfunc A() {{\n\tplat.F()\n}}\n");
+    for (name, sibling, text, want) in rows {
+        let files = [
+            ("go.mod", MODULE),
+            (name, caller.as_str()),
+            ("plat/f_linux.go", F),
+            (sibling, text),
+        ];
+        let temp = tempfile::tempdir().unwrap();
+        write_files(temp.path(), &files);
+        // The full load holds the sibling's function as well, when it is a candidate.
+        let full = edges(&load_graph(temp.path()), name, "plat.F");
+        let loaded: Vec<_> = full.iter().filter(|e| e.contains("f_linux")).collect();
+        assert_eq!(loaded, want, "{name}, {sibling}: full load");
+        let review = |scoped: bool, changed: &[&str]| {
+            let mut opts = ReviewOptions::new(temp.path());
+            opts.scoped_cpg = scoped;
+            let inputs = load_review_inputs(&opts, &diff(changed)).unwrap();
+            let built = build_context(&inputs, &opts).unwrap();
+            edges(&built.ctx.cpg.call_graph, name, "plat.F")
+        };
+        for scoped in [false, true] {
+            let got = review(scoped, &[name, "plat/f_linux.go"]);
+            assert_eq!(got, want, "{name}, {sibling}, scoped {scoped}");
+        }
+    }
+}
+
+/// A sibling whose text the review did not read keeps the doubt, whatever its name says.
+#[test]
+fn control_an_unread_sibling_of_another_build_keeps_the_doubt() {
+    let caller = format!("package app\n\n{IMPORT}\n\nfunc A() {{\n\tplat.F()\n}}\n");
+    let temp = tempfile::tempdir().unwrap();
+    let files = [
+        ("go.mod", MODULE),
+        ("app/a_linux.go", caller.as_str()),
+        ("plat/f_linux.go", F),
+    ];
+    write_files(temp.path(), &files);
+    super::tests::write_oversize_go_file(temp.path(), "plat/f_windows.go");
+    let opts = ReviewOptions::new(temp.path());
+    let inputs = load_review_inputs(&opts, &diff(&["app/a_linux.go", "plat/f_linux.go"])).unwrap();
+    let built = build_context(&inputs, &opts).unwrap();
+    let got = edges(&built.ctx.cpg.call_graph, "app/a_linux.go", "plat.F");
+    assert_eq!(got, ["plat/f_linux.go:3 nameonly"]);
+}
