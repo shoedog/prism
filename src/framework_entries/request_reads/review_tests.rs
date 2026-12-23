@@ -281,7 +281,7 @@ fn review_reads(source: &str) -> usize {
 
 const OPTIONS_HEAD: &str = "from fastapi import APIRouter, Depends\nfrom fastapi.responses import PlainTextResponse\nfrom fastapi.routing import APIRoute\nr = APIRouter()\ndef dep():\n    return 1\ndef make(name):\n    return dep\ndef wrap(route):\n    return \"x\"\nclass Custom(APIRoute):\n    pass\nextra = {}\n";
 
-/// Round 1, ruling 2: every keyword the registration signatures of FastAPI 0.115.12 to 0.138.0
+/// Round 1, ruling 2: every keyword the registration signatures of FastAPI 0.138.0
 /// accept (`get` and the other verbs, `api_route`, `add_api_route`, `websocket`), and an unknown
 /// one, `**kw` and `*args`, classified. A review takes a read only where the native option ruling
 /// proves the site's options inert.
