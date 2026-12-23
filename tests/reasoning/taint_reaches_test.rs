@@ -871,6 +871,32 @@ fn js_declaration_form_path_proven_sanitizer_is_sanitized() {
     assert_eq!(source.sanitized_by[0].line, 3);
 }
 
+/// A comment is no argument: the value after it is still the first one.
+#[test]
+fn a_comment_before_the_sanitizer_argument_is_not_counted() {
+    for (file, source, sink) in [
+        (
+            "app.js",
+            "function f() {\n  var user = input();\n  const safe = escape(/* note */ user);\n  sink(safe);\n}\n",
+            4,
+        ),
+        (
+            "app.py",
+            "def f():\n    user = input()\n    safe = html.escape(\n        # note\n        user)\n    sink(safe)\n",
+            6,
+        ),
+    ] {
+        let fixture = fixture(&[(file, source)]);
+        let at = |line| SeedSpec::Loc {
+            file: file.into(),
+            line,
+        };
+        let evidence = taint_reaches(&fixture.session, &[at(2)], Some(&[at(sink)])).unwrap();
+        let source = sink_source(&evidence);
+        assert_eq!(source.reachability, Reachability::Sanitized, "{file}");
+    }
+}
+
 #[test]
 fn js_declaration_form_bypass_stays_reached() {
     let fixture = fixture(&[(

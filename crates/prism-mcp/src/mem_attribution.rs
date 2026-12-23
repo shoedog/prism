@@ -19,6 +19,7 @@ pub struct Attribution {
     /// is not a size.
     pub tree_visible_nodes: u64,
     pub cpg_nodes: u64,
+    /// Every edge of the graph, whatever its kind (the `ValueFeed` ones of #1093 included).
     pub cpg_edges: u64,
     /// `size_of::<CpgNode>()` times the node count: the inline payload, strings' heap excluded.
     pub cpg_node_inline_bytes: u64,

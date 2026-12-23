@@ -387,7 +387,8 @@ mod stream;
 ///   `CallGraph`'s path-module and path-export tables change their layout.
 /// - v221: a Python property accessor is no call target (#1133 step 1); `CallGraph` gains the
 ///   accessor table and its layout changes.
-const CACHE_VERSION: u32 = 221;
+/// - v222: a value written over several lines carries its reads to the assignment (stmt-span S2-min, #1093).
+const CACHE_VERSION: u32 = 222;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -451,6 +452,7 @@ struct CacheMeta {
     cache_version: u32,
     file_count: usize,
     node_count: usize,
+    /// Every edge of the graph, whatever its kind (the `ValueFeed` ones of #1093 included).
     edge_count: usize,
     cache_size_bytes: u64,
     has_type_db: bool,
@@ -920,7 +922,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 221);
+        assert_eq!(super::CACHE_VERSION, 222);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

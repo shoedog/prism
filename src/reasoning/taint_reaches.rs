@@ -13,9 +13,7 @@ use crate::navigation::types::{
 use crate::navigation::NavigationSession;
 use crate::reasoning::boundary_warnings::boundary_warnings;
 use crate::reasoning::order::AstOrderView;
-use crate::reasoning::sanitizer_walk::{
-    sanitized_hits_on_chain, sanitizer_bypass_exclusions, SanitizerHit,
-};
+use crate::reasoning::sanitizer_walk::{sanitized_hits_on_chain, SanitizerHit, SanitizerHops};
 use crate::reasoning::scope_honesty;
 use crate::reasoning::seeds::{resolve, ResolvedSeed, SeedRole, SeedSpec};
 use crate::reasoning::shape::{
@@ -163,6 +161,7 @@ fn witness_mode(
     };
     let mut node_map = BTreeMap::new();
     let mut per_sink = Vec::new();
+    let sanitizers = SanitizerHops::new(&session.repo.files, &session.index.cpg);
 
     for sink in sinks {
         let mut source_results = Vec::new();
@@ -204,7 +203,8 @@ fn witness_mode(
                     // sibling branch at a confluence node (a shared callee parameter under descent,
                     // or an intra-function fan-in target, T-F4) invisible on any one witness chain.
                     // Bypass-prove the downgrade: cut EVERY genuinely-proven sanitizer hop reachable
-                    // from this root (`sanitizer_bypass_exclusions`, not just this chain's window)
+                    // from this root (`SanitizerHops` judges every candidate hop of the re-walk, not
+                    // just this chain's window or the hops some published entry happens to hold)
                     // and re-walk, classified with the SAME three-valued helper the raw verdict uses
                     // (`reachability_for_node_from_ordered`), not raw frontier membership: a residual
                     // that only reaches a callee BOUNDARY (e.g. an unsanitized NameOnly-backed hop
@@ -215,16 +215,10 @@ fn witness_mode(
                     let mut rewalk_trace: Option<Trace> = None;
                     let mut skip_graph = false;
                     if !hits.is_empty() {
-                        let excluded = sanitizer_bypass_exclusions(
-                            &session.repo.files,
-                            &session.index.cpg,
-                            trace,
-                            source.node,
-                        );
-                        let rewalk = session.index.cpg.taint_trace_nodes_excluding_with_mode(
+                        let rewalk = session.index.cpg.taint_trace_nodes_excluding_where(
                             &[source.node],
                             order,
-                            &excluded,
+                            &|from, to, relation| sanitizers.cuts(from, to, relation),
                             ReturnFlowMode::On,
                         );
                         let mut bypass_ordering_warnings = Vec::new();
@@ -379,6 +373,8 @@ fn concrete_seeds(seeds: &[ResolvedSeed]) -> Vec<ConcreteSeed> {
     out
 }
 
+/// The source that explains `node`: the nearest one, a source that reaches it by a cross-line hop
+/// of a wrapped assignment only after every other.
 fn nearest_source<'a>(
     trace: &Trace,
     sources: &'a [ConcreteSeed],
@@ -393,27 +389,15 @@ fn nearest_source<'a>(
                 .is_some_and(|frontier| frontier.contains(&node))
         })
         .filter_map(|source| depth(trace, source.node, node).map(|depth| (source, depth)))
-        .min_by_key(|(_, depth)| *depth)
+        .min_by_key(|(source, depth)| {
+            let added = trace.added.contains(source.node, node);
+            (added, *depth)
+        })
 }
 
 fn depth(trace: &Trace, root: NodeIndex, node: NodeIndex) -> Option<usize> {
-    if root == node {
-        return Some(0);
-    }
-    let mut cur = node;
-    let mut depth = 0usize;
-    let mut seen = std::collections::BTreeSet::new();
-    while let Some((parent, _)) = trace.parents_by_root.get(&(root, cur)) {
-        if !seen.insert(cur) {
-            return None;
-        }
-        depth += 1;
-        if *parent == root {
-            return Some(depth);
-        }
-        cur = *parent;
-    }
-    None
+    let hops = trace.witness_hops(root, node);
+    (root == node || hops.last().is_some_and(|hop| hop.0 == root)).then_some(hops.len())
 }
 
 /// P10: append a `"SanitizedBy"` witness step for each proven sanitizer hit — a new `GraphNode` for
@@ -525,7 +509,8 @@ fn trace_warnings(trace: &Trace) -> Vec<Warning> {
             location: None,
         });
     }
-    for warning in &trace.ordering_warnings {
+    let added = &trace.added.ordering_warnings;
+    for warning in trace.ordering_warnings.iter().chain(added) {
         warnings.push(ordering_warning(warning));
     }
     warnings

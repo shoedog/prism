@@ -875,3 +875,48 @@ fn a_changed_route_through_context_replaces_the_unchanged_one() {
     assert_eq!(found.len(), 1, "{found:#?}");
     assert_eq!(found[0]["category"], "taint_sink_preexisting", "{found:#?}");
 }
+
+const WRAPPED_ROUTE: &str = "import os
+from flask import Flask, request
+
+app = Flask(__name__)
+VERSION = 1
+
+
+@app.route('/view')
+def view():
+    name = request.args['name']
+    run(name)
+
+
+def job(value):
+    command = 'ls {}'.format(
+        value,
+    )
+    run(command)
+
+
+def load():
+    text = read_text(1)
+    job(text)
+
+
+def run(command):
+    os.system(command)
+";
+
+/// Known limit (#1093): only a wrapped assignment connects the changed line to a sink that has an
+/// unchanged route of its own. The finding keeps its category, and stderr names the changed source.
+#[test]
+fn a_changed_source_that_a_wrapped_assignment_connects_is_noted() {
+    let noted = |old, new| {
+        let change = edit("app.py", WRAPPED_ROUTE, old, new);
+        let (findings, _, stderr) = review(&[change], &[], &[]);
+        let found: Vec<_> = findings.iter().filter(|f| f["line"] == 27).collect();
+        assert_eq!(found.len(), 1, "{findings:#?}");
+        assert_eq!(found[0]["category"], "taint_sink_preexisting");
+        stderr.contains("app.py:27 is shown as a suggestion although a wrapped assignment")
+    };
+    assert!(noted("read_text(1)", "read_text(2)"));
+    assert!(!noted("VERSION = 1", "VERSION = 2"), "control");
+}

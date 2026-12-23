@@ -2,7 +2,8 @@
 //! size the reaching-definitions caps (`RD_MAX_DEFS`, `RD_MAX_LINES`) with data.
 //!
 //! Emits one CSV row per function the DFG builds over, plus a per-repo summary
-//! JSON with cold (no-cache) build wall times.
+//! JSON with cold (no-cache) build wall times. Its `cpg_edges` counts every edge kind, the
+//! `ValueFeed` ones (#1093) included.
 //!
 //! Usage:
 //!   cargo run --release --example dfg_census -- <repo-root> <label> <out-dir>

@@ -1,0 +1,116 @@
+file	row	truth	base_walk	walk	base_flat	flat	note
+m.py	p01	R	R	R	R	R	-
+m.py	p02	R	N	R	N	R	-
+m.py	p03	R	R	R	R	R	-
+m.py	p04	R	N	R	N	R	-
+m.py	p05	R	N	R	N	R	-
+m.py	p06	R	N	N	N	N	receiver
+m.py	p06x	R	R	R	R	R	-
+m.py	p07	R	N	R	N	R	-
+m.py	p08	R	N	R	N	R	-
+m.py	p09	R	N	R	N	R	-
+m.py	p10	R	N	R	N	R	-
+m.py	p11	R	N	N	N	N	chained target
+m.py	p12	R	N	R	N	R	-
+m.py	p13a	R	N	N	N	N	unpacking
+m.py	p13b	N	N	N	N	N	unpacking
+m.py	p14	R	N	N	N	N	unpacking
+m.py	p15	N	R	R	R	R	-
+m.py	p16	R	N	N	N	N	with target
+m.py	p17	R	N	N	N	N	for target
+m.py	p17x	R	R	R	R	R	-
+m.py	p18	R	N	N	N	N	walrus
+m.py	p19	R	R	R	R	R	-
+m.py	p19x	R	R	R	R	R	-
+m.py	p21b	R	R	R	N	R	-
+m.py	p22a	N	R	R	R	R	-
+m.py	p22b	N	N	N	N	N	lambda
+m.py	p22c	R	N	R	N	R	-
+m.py	p23a	R	N	N	N	N	comprehension
+m.py	p23b	N	N	N	N	N	-
+m.py	p24	N	R	R	R	R	-
+m.py	p25	N	R	R	R	R	-
+m.py	p27	R	N	N	N	N	collection
+m.py	p28	R	N	R	N	R	-
+m.py	p34	R	N	N	N	N	tuple after %
+m.py	p36	N	N	N	N	N	second statement on the last line
+m.py	p37	R	N	N	N	N	subscript target
+m.py	p38	R	N	R	N	R	-
+m.py	p39	R	N	R	N	R	-
+m.py	p40	N	R	R	R	R	-
+m.py	p41	N	N	R	N	R	in-repo callee returns a clean value (#1027), as p40
+m.py	p42	R	R	R	R	R	-
+extra.py	e01	R	N	R	N	R	-
+extra.py	e02	R	N	R	N	R	-
+extra.py	e03	R	N	R	N	R	-
+extra.py	e04	R	N	R	N	R	-
+extra.py	e06	R	N	R	N	R	-
+extra.py	e07	R	N	R	N	R	-
+extra.py	e08	R	N	R	N	R	-
+extra.py	e09	R	N	R	N	R	-
+extra.py	e10	R	N	R	N	R	-
+extra.py	e12	R	N	R	N	R	-
+extra.py	x02	N	N	N	N	N	walrus, tuple of effects
+extra.py	x03	N	N	N	N	N	second statement on the first line
+extra.py	x04	N	N	N	N	N	conditional test
+extra.py	x05	R	N	N	N	N	left operand of or
+extra.py	x06	N	N	N	N	N	comprehension
+extra.py	x07	N	N	N	N	N	lambda parameter
+extra.py	x08	R	N	N	N	N	the name also occurs in a lambda on the line
+extra.py	x09	R	N	N	N	N	len
+extra.py	x11	N	N	N	N	N	class body
+extra.py	x12	R	N	N	N	N	callee
+extra.py	x13	R	N	N	N	N	subscript index
+extra.py	x14	R	N	N	N	N	receiver
+extra.py	x15	R	N	N	N	N	base of a member read
+extra.py	x16	R	N	N	N	N	star argument
+extra.py	x17	R	N	N	N	N	subscript target
+extra.py	x19	R	N	N	N	N	header on the first line
+extra.py	x20	N	N	N	N	N	comparison, not
+extra.py	x21	R	N	N	N	N	target name in a lambda on its line
+extra.py	x22	R	N	N	N	N	format spec
+m.go	g01	R	R	R	R	R	-
+m.go	g02	R	N	R	N	R	-
+m.go	g03	R	R	R	R	R	-
+m.go	g04a	R	R	R	R	R	-
+m.go	g04b	R	N	R	N	R	-
+m.go	g05	R	N	N	N	N	argument inside a receiver chain
+m.go	g05x	R	R	R	R	R	-
+m.go	g06	R	N	R	N	R	-
+m.go	g07a	N	R	R	R	R	-
+m.go	g07b	R	N	N	N	N	two targets
+m.go	g08	R	N	N	N	N	two targets, if initialiser
+m.go	g09	R	R	R	R	R	-
+m.go	g10	R	R	R	R	R	-
+m.go	g10x	R	R	R	R	R	-
+m.go	g11b	R	R	R	N	R	-
+m.go	g12a	N	R	R	R	R	-
+m.go	g12b	N	N	N	N	N	function literal
+m.go	g13	N	R	R	R	R	-
+m.go	g14	R	N	N	N	N	composite literal
+m.go	g15	R	N	R	N	R	-
+m.go	g16	R	N	R	N	R	-
+m.go	g17	R	N	N	N	N	range target
+m.go	g17x	R	R	R	R	R	-
+m.go	g20	N	R	R	R	R	-
+m.go	g22	N	R	R	R	R	-
+m.go	g23	R	N	R	N	R	-
+m.go	g40	N	R	R	R	R	-
+m.go	g41	N	N	R	N	R	in-repo callee returns a clean value (#1027), as g40
+extra.go	e01	R	N	R	N	R	-
+extra.go	e02	R	N	R	N	R	-
+extra.go	e03	R	N	R	N	R	-
+extra.go	e04	R	N	R	N	R	-
+extra.go	e05	R	N	R	N	R	-
+extra.go	x01	R	N	N	N	N	composite literal
+extra.go	x03	R	N	N	N	N	len
+extra.go	x06	R	N	N	N	N	address-of
+extra.go	x07	R	N	N	N	N	two targets
+extra.go	x08	N	N	N	N	N	literal parameter
+extra.go	x09	R	N	N	N	N	two targets, one blank
+extra.go	x10	R	N	N	N	N	spread argument
+extra.go	x12	N	N	N	N	N	second statement on the last line
+extra.go	x13	N	N	N	N	N	comparison
+extra.go	x14	R	N	N	N	N	unsafe
+extra.go	x15	N	N	N	N	N	two targets
+extra.go	x16	R	N	N	N	N	called function literal
