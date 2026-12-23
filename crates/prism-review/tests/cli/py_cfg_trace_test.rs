@@ -36,7 +36,8 @@ type Dump = BTreeMap<String, Value>;
 
 fn read(text: &str) -> Dump {
     let mut out = Dump::new();
-    for line in text.lines().filter(|line| line.starts_with('{')) {
+    let certificates = |line: &&str| line.starts_with('{') && !line.contains("\"moved\"");
+    for line in text.lines().filter(certificates) {
         let mut row: Value = serde_json::from_str(line).unwrap();
         let fields = row.as_object_mut().unwrap();
         let mut key = String::new();
@@ -269,9 +270,52 @@ fn a_certified_pair_without_a_loop_takes_the_graphs_label() {
             wrong.push(format!("{key}: want {labels:?}, got {got:?}"));
         }
     }
+    // The trace names the owner of each label that changed.
+    let changed = rows.iter().filter(|row| row[8] != row[9]);
+    let want: BTreeSet<_> = changed
+        .map(|row| json!([row[0], row[1], row[2], row[3], row[7], row[6], row[8], row[9]]))
+        .map(|row| row.to_string())
+        .collect();
+    let traced = run(Some("1")).1.replace("cfg_incomplete", "cfg");
+    let traced: BTreeSet<_> = traced
+        .lines()
+        .filter(|line| line.contains("\"moved\""))
+        .map(|line| {
+            let row: Value = serde_json::from_str(line).unwrap();
+            let mut out = vec![&row["file"], &row["owner"], &row["first"]];
+            out.extend(row["moved"].as_array().unwrap());
+            json!(out).to_string()
+        })
+        .collect();
     let list = wrong.join("\n");
     assert!(wrong.is_empty(), "{} labels\n{list}", wrong.len());
     assert_eq!(kinds.len(), 7, "control: every kind of move, {kinds:?}");
+    assert_eq!(traced, want);
+}
+
+/// A `killed` label names the lowest line that stores the name on a route from the definition to the read.
+#[test]
+fn a_killed_label_names_the_line_of_the_store() {
+    let killed: BTreeSet<_> = run(None)
+        .0
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|edge| edge["doubt"] == "killed" && edge["from"]["file"] == "s42_hidden.py")
+        .map(|edge| {
+            [
+                &edge["from"]["line"],
+                &edge["to"]["line"],
+                &edge["kill_line"],
+            ]
+            .map(|l| l.as_u64())
+        })
+        .collect();
+    let row = |lines: [u64; 3]| lines.map(Some);
+    // The first is the refused `ha07`'s, the second `ha08`'s, which was `cfg_incomplete`.
+    assert_eq!(
+        killed,
+        BTreeSet::from([row([50, 56, 55]), row([60, 62, 61]), row([87, 89, 88])])
+    );
 }
 
 /// Labels that are wrong today, pinned with what CPython does; the slice that changes each is in the file.

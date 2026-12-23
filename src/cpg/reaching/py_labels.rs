@@ -1,0 +1,140 @@
+//! The labels of certified Python pairs (Refs #1085, S4.2): a pair of a bare name whose owner has a certified
+//! graph without a loop and that fails no condition of `cfg/py_pair.rs` takes the label its own graph gives.
+//! Everything else keeps the label of the line graph: refused owners and pairs, owners with a loop (S4.3),
+//! fields and indexes, and every owner whose solve is refused (`RdUnavailable` returns before this runs).
+//! Labels only: the edges, `reaching_edges`, `loop_carried_edges` and the recall facts stay the line graph's.
+//!
+//! On the graph a definition and a read each stand on one node, by byte:
+//! - one node for both: `sameline`;
+//! - a definition that the entry does not reach: `cfg_incomplete`;
+//! - a definition that is live where the read's node starts: `exact`;
+//! - a route from the definition to the read, each one cut by a kill: `killed`, with the lowest such line;
+//! - no route: `cfg_incomplete`.
+//!
+//! The label replaces what `py_bind::Binds::withhold` left, on purpose: that rule keeps imports from `exact` in
+//! a file that names a hidden reader (`eval`, `exec`, `locals`, ..), where any spelling of a name counts as a
+//! read. Here the syntax decides what a read is, whatever else the file names.
+use super::census_pass::Pass;
+use super::graph::BitSet;
+use super::py_inputs::{self, PyInputs};
+use super::py_trace;
+use super::reach_memo::{lowest_kill, Reachability};
+use super::{solve_reaching_sets, DefSite, RD_MAX_LINES};
+use crate::ast::ParsedFile;
+use crate::cfg::py_owner::{self, PyNode, ENTRY};
+use crate::cpg::binding_facts::BindingFacts;
+use crate::cpg::{FlowConfidence, FlowDoubt};
+use crate::data_flow::FlowEdge;
+use crate::languages::Language;
+use tree_sitter::Node;
+
+/// The label of `edge`: its graph's where the pair is certified, else `line_graph`.
+pub(super) fn or_line_graph(
+    labels: &Option<PyLabels>,
+    edge: &FlowEdge,
+    line_graph: FlowConfidence,
+) -> FlowConfidence {
+    let Some((labels, label)) = labels.as_ref().and_then(|l| Some((l, l.label(edge)?))) else {
+        return line_graph;
+    };
+    if let Some(head) = &labels.trace {
+        py_trace::moved(head, edge, [line_graph, label]);
+    }
+    label
+}
+
+pub(super) struct PyLabels {
+    inputs: PyInputs,
+    /// (definition byte, name, index), sorted: the solver's definitions that have a node.
+    defs: Vec<(usize, String, usize)>,
+    successors: Vec<Vec<(usize, bool)>>,
+    live_in: Vec<BitSet>,
+    reachable: BitSet,
+    trace: Option<serde_json::Value>,
+}
+
+impl PyLabels {
+    /// `None`: no label of this owner comes from its graph.
+    pub(super) fn solve(
+        pass: Pass,
+        parsed: &ParsedFile,
+        owner: Node<'_>,
+        defs: &[DefSite],
+        facts: &BindingFacts,
+    ) -> Option<Self> {
+        if parsed.language != Language::Python {
+            return None;
+        }
+        let graph = py_owner::certify(parsed, parsed.unwrap_decorated(owner), RD_MAX_LINES);
+        let graph = graph.ok().filter(|graph| !graph.has_loop)?;
+        let inputs = py_inputs::build_on(graph, parsed, owner, defs, facts);
+        let nodes = inputs.graph.nodes.len();
+        let mut successors = vec![Vec::new(); nodes];
+        let mut predecessors = vec![Vec::new(); nodes];
+        for (from, list) in inputs.graph.successors.iter().enumerate() {
+            for &to in list {
+                successors[from].push((to, false));
+                predecessors[to].push(from);
+            }
+        }
+        let (gen, kill) = (&inputs.gen, &inputs.kill);
+        let (live_in, reachable) =
+            solve_reaching_sets(gen, kill, &predecessors, &successors, ENTRY, defs.len());
+        let placed = defs.iter().enumerate().filter(|(index, def)| {
+            inputs.placed[*index].is_some() && def.path.is_simple() && !def.alias_derived
+        });
+        let mut defs: Vec<_> = placed
+            .map(|(index, def)| (def.start_byte, def.path.base.clone(), index))
+            .collect();
+        defs.sort_unstable();
+        Some(PyLabels {
+            inputs,
+            defs,
+            successors,
+            live_in,
+            reachable,
+            trace: py_trace::moves(pass, parsed, owner),
+        })
+    }
+
+    /// The label of a certified pair; `None` when the pair is not certified.
+    fn label(&self, edge: &FlowEdge) -> Option<FlowConfidence> {
+        let (from, to) = (&edge.from, &edge.to);
+        let names = &self.inputs.names;
+        let failed = names.conditions((&from.path, from.start_byte), (&to.path, to.line));
+        if !failed.is_empty() {
+            return None;
+        }
+        let name = from.path.base.as_str();
+        let at = self.defs.binary_search_by(|(byte, base, _)| {
+            (*byte, base.as_str()).cmp(&(from.start_byte, name))
+        });
+        let index = self.defs[at.ok()?].2;
+        let def_node = self.inputs.placed[index]?;
+        // The reads of one line stand on one node: no line belongs to two statements.
+        let read = names.reads[name].iter().find(|read| read.line == to.line)?;
+        let use_node = self.inputs.graph.node_at(read.byte)?;
+        let doubt = if def_node == use_node {
+            FlowDoubt::SameLine
+        } else if !self.reachable.contains(def_node) {
+            FlowDoubt::CfgIncomplete
+        } else if self.live_in[use_node].contains(index) {
+            return Some(FlowConfidence::Exact);
+        } else {
+            let mut paths = Reachability::new(&self.successors);
+            let nodes = self.inputs.graph.nodes.iter().enumerate();
+            let lines = nodes.filter_map(|(node, kind)| match *kind {
+                PyNode::Lines(first, _) | PyNode::Bind(first) => Some((first, node)),
+                PyNode::Entry | PyNode::Turn(_) => None,
+            });
+            let kill = &self.inputs.kill;
+            match lowest_kill(index, Some(def_node), use_node, kill, &mut paths, lines) {
+                Some(line) => FlowDoubt::Killed {
+                    kill_line: line as u32,
+                },
+                None => FlowDoubt::CfgIncomplete,
+            }
+        };
+        Some(FlowConfidence::NameOnly(doubt))
+    }
+}

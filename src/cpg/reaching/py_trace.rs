@@ -20,6 +20,9 @@
 //! own solve made, wherever its lines lie: `pair`: `[name, definition byte, use line, [failed conditions]]`. An
 //! edge into a nested function's header (a default, a decorator) or body has a row too; bytes tell them apart,
 //! and a line that reads the name in both is refused (`read_nested`).
+//!
+//! Last, one object per label that the owner's graph changed (`py_labels`), with the owner's three fields:
+//! `moved`: `[name, definition byte, use line, label before, label after]`.
 use super::census_pass::Pass;
 use super::py_inputs::{self, PyInputs};
 use super::DefSite;
@@ -27,6 +30,7 @@ use crate::ast::python::read_roles::When;
 use crate::ast::ParsedFile;
 use crate::cfg::py_owner::{last_line, PyNode, ENTRY};
 use crate::cpg::binding_facts::BindingFacts;
+use crate::cpg::FlowConfidence;
 use crate::data_flow::FlowEdge;
 use crate::languages::Language;
 use serde_json::{json, Value};
@@ -40,7 +44,44 @@ fn enabled() -> bool {
     *ENABLED.get_or_init(|| std::env::var("PRISM_PY_CFG_TRACE").is_ok_and(|v| v == "1"))
 }
 
-/// Write the rows of `owner`, once per owner: only from the production pass.
+/// Whether this solve writes: the switch is on and it is the production pass (one per owner).
+fn writes(pass: Pass) -> bool {
+    enabled() && matches!(pass, Pass::Census | Pass::CensusLogged)
+}
+
+/// The fields that name an owner in every row.
+fn head(parsed: &ParsedFile, owner: Node<'_>) -> Option<Value> {
+    let name = parsed.unwrap_decorated(owner).child_by_field_name("name")?;
+    Some(json!({
+        "file": parsed.path, "owner": parsed.node_text(&name), "first": parsed.node_line_range(&owner).0,
+    }))
+}
+
+/// Writes the `moved` rows of one owner; `None` when nothing is to be written.
+pub(super) fn moves(pass: Pass, parsed: &ParsedFile, owner: Node<'_>) -> Option<Value> {
+    writes(pass).then(|| head(parsed, owner)).flatten()
+}
+
+pub(super) fn moved(head: &Value, edge: &FlowEdge, [before, after]: [FlowConfidence; 2]) {
+    let name = |label: FlowConfidence| label.doubt_spelling().unwrap_or("exact");
+    if name(before) == name(after) {
+        return;
+    }
+    let (from, to) = (&edge.from, &edge.to);
+    let mut row = head.clone();
+    row["moved"] = json!([
+        from.path.base,
+        from.start_byte,
+        to.line,
+        name(before),
+        name(after)
+    ]);
+    let _ = std::io::stderr()
+        .lock()
+        .write_all(format!("{row}\n").as_bytes());
+}
+
+/// Write the rows of `owner`.
 pub(super) fn owner(
     pass: Pass,
     parsed: &ParsedFile,
@@ -48,10 +89,7 @@ pub(super) fn owner(
     defs: &[DefSite],
     edges: (&[FlowEdge], &[FlowEdge]),
 ) {
-    if parsed.language != Language::Python
-        || !enabled()
-        || !matches!(pass, Pass::Census | Pass::CensusLogged)
-    {
+    if parsed.language != Language::Python || !writes(pass) {
         return;
     }
     let mut text = String::new();
@@ -68,18 +106,13 @@ fn rows(
     defs: &[DefSite],
     (edges, exact_edges): (&[FlowEdge], &[FlowEdge]),
 ) -> Vec<Value> {
-    let function = parsed.unwrap_decorated(owner);
-    let Some(name) = function.child_by_field_name("name") else {
+    let Some(mut head) = head(parsed, owner) else {
         return Vec::new();
     };
-    let (first, last) = (parsed.node_line_range(&owner).0, last_line(owner));
-    let mut head = json!({
-        "file": parsed.path, "owner": parsed.node_text(&name), "first": first,
-    });
     let facts = BindingFacts::new(parsed, &owner, defs, edges.iter().chain(exact_edges));
     let built = py_inputs::build(parsed, owner, defs, &facts);
     let mut row = head.clone();
-    row["last"] = json!(last);
+    row["last"] = json!(last_line(owner));
     row["refused"] = json!(built.as_ref().err().cloned().unwrap_or_default());
     let Ok(inputs) = built else {
         return vec![row];
