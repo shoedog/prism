@@ -486,23 +486,34 @@ A Go `q.F()` call resolves by the import its file really holds, never by a file 
 name (#1088 PR 1c; route `src/resolution/go/import_route.rs`, class `src/resolution/go/import_identity.rs`,
 index `src/call_graph/go/import_index.rs`). The qualifier must be an import of the file at that site
 (`binding_at`; `import "C"` is never a repository package). A directory's import path is the module path of
-its nearest enclosing `go.mod` (the `module` line as written, `/vN` included; nothing for the Go
-distribution's own `module std`) plus its path below that file, and an import names the directories whose
-import path EQUALS its own. One such directory with one function `F` among the files the caller can see
-(non-test files; `_test.go` files only for a `_test.go` caller of that directory) is one `Exact` edge. Two
-directories of one import path, or two declarations of `F` in one (build alternatives whatever their tags; a
-`var` or `type` of the name counts), are `NameOnly` on all of them, except that a pool the shared ladder
-already bound keeps its earlier grade until slice 1g; a pool this route finds first is `NameOnly`. No
-directory drops the site as `import_external`; a directory without a function `F` drops it as `unknown_name`.
-The default name of an import is the package clause of the directory, never the path's last segment, and is
-proved only when every non-test file there carries it. A directory with no `go.mod` above it is only named by
-the trailing segments of an import and is never Exact. Prism does not read `go.work`, `replace`, `vendor/` or
-build constraints for this: the in-repository package is the target of its own import path whether a given
-build takes it from the workspace or from a published or vendored copy. A qualifier shadowed by a local at the
-site gets no edge from the ladder's import filter (`unknown_name`); its receiver rungs are unchanged. A class
-whose premises are not all proved (below) makes nothing Exact and removes nothing: its edges are the identity
-targets and the ladder's, all `NameOnly`. A NameOnly call publishes its Call, Return and argument edges as
-`nameonly/call_nameonly`, and the trace stops at it (`BoundaryExited`, `not_exact`).
+its nearest enclosing `go.mod` (the `module` line as written, `/vN` included; nothing for `module std` with a
+`cmd/go.mod` declaring `module cmd` beside it, which is the Go distribution) plus its path below that file,
+and an import names the directories whose import path EQUALS its own. One such directory with one function
+`F` among the files the caller can see (non-test files; `_test.go` files only for a `_test.go` caller of that
+directory; `.go` and `_test.go` are matched by case, as Go does) is one `Exact` edge. Two directories of one
+import path, or two declarations of `F` in one (build alternatives whatever their tags; a `var` or `type` of
+the name counts), are `NameOnly` on all of them, except that a pool the shared ladder already bound keeps its
+earlier grade until slice 1g; a pool this route finds first is `NameOnly`. No directory drops the site as
+`import_external`; a directory without a function `F` drops it as `unknown_name`, and one whose `F` is in a
+file outside the graph as `import_outside_graph` (`dropped_import_outside_graph` in `nav call-stats`). The
+default name of an import is the package clause of the directory, never the path's last segment, and is
+proved only when every non-test file an importer can get carries it: a file read as `package main` is never
+part of an imported package of another directory, and neither is `package documentation` beside a third
+clause. An aliased import of a directory with several such clauses is `NameOnly` too. A `//go:build ignore`
+line alone proves nothing. A qualifier that no local, no package-level name of the caller's package (any of
+its files) and no import with a known name binds is an external package whose clause prism cannot read
+(`redis` of `"github.com/redis/go-redis/v9"`): the site drops as `import_external`, and never reaches the
+receiver rungs for an unrelated type of that name; with a dot import that may declare it, or an unread file
+in the caller's package, the ladder's edges stay as `NameOnly`. A directory with no `go.mod` above it is only
+named by the trailing segments of an import and is never Exact. Prism does not read `go.work`, `replace`,
+`vendor/` or build constraints for this: the in-repository package is the target of its own import path
+whether a given build takes it from the workspace or from a published or vendored copy. A qualifier shadowed
+by a local at the site gets no edge from the ladder's import filter (`unknown_name`); its receiver rungs are
+unchanged. A class whose premises are not all proved (below) makes nothing Exact and removes nothing: its
+edges are the identity targets and the ladder's, all `NameOnly`. A NameOnly call publishes its Call, Return
+and argument edges as `nameonly/call_nameonly`, and the trace stops at it (`BoundaryExited`, `not_exact`): a
+site demoted from `Exact` therefore also loses its return-flow edges and its level-3 callback edges, which
+need an `Exact` call.
 
 A Go bare call `f(..)` binds a function of the caller's own package or nothing (#1088 PR 0x, `src/resolution/go/bare_call.rs`). When the same-file rung (R4) and the same-package rung (R4.5: same directory, then package clause, build constraints and `_test.go` visibility, so a `_test.go` declaration only for a `_test.go` caller) find no function of that name while another package declares one, the site drops `UnknownName` when resolution reaches R5 (an earlier exit stands: a same-directory pool whose every candidate is filtered, such as a `_test.go` declaration seen by a non-test caller, drops `GoSamePkgAllFiltered` and is not counted), counted `go_bare_call_outside_package_drop` in `nav call-stats`, and never reaches the repository-wide rung R5 (`free_single`/`free_multi`). R5 had bound calls of the builtin `new`, of a local function value and of a parameter to a same-named function of another directory (on the six Go corpora 40 Exact edges, every one a call of a function value by the go/types oracle, and 2 NameOnly sites; no correct edge lost). Go never puts another package's declarations in scope under their bare name, except through a dot import: in a file with a dot import (`import . "p"`), an exported name (first letter upper case) may come from the imported package, so such a site keeps the earlier route, R5 included. The drop of an exported name also needs proof that the graph collected the caller file's dot-import facts (`go_dot_import_facts_files`, set by the full and incremental builds); a lightweight graph (`build_skeleton`, `build_direct_subset`, after `remove_files` or `merge`) has none, so an exported name keeps the earlier route there. An unexported name never comes from a dot import, and a dot import is file-scoped (a sibling file's gives nothing). A site whose only same-named functions are in other languages keeps the earlier route, where the family filter drops it (not counted). Other languages keep R5.
 
@@ -784,45 +795,49 @@ Go import identity facts (#1088, PRs 1b and 1c): the Go dispatch pass builds a m
 (`src/call_graph/go/import_index.rs`, boundaries in `import_index/modules.rs`; a directory without a `go.mod`
 above it is only named by trailing path segments), per-directory inventories (package clause, package-level
 names) and, per Go `q.F()` site, the site-local binding of `q` (`src/call_graph/go/import_sites.rs`, one pass
-per file over its sites in byte order, the qualifier found by the selector operand's syntax node, so a comment
-before the dot is allowed), all serialized on the `CallGraph`. `PRISM_GO_IMPORT_TRACE=1` adds a
+per file over its sites in byte order, the qualifier found by the selector operand's syntax node, so a
+comment before the dot is allowed), all serialized on the `CallGraph`. `PRISM_GO_IMPORT_TRACE=1` adds a
 `go_import_identity` block to `nav call-stats` (its legacy columns are the shared ladder's answer) and writes
 one stderr line naming #1088 for the first site of each NameOnly or Unknown reason. CALLS only: a qualified
 type key (`q.T` in a type position) keeps its own lookup. A definitive class (`Exact`, a pool, any drop)
 stands only when every premise of one function, `CallGraph::go_unproved_premise`, is proved; else it is
-`Unknown(<the first unproved premise>)`. The closed list, in order: `partial_build` (the build is one complete
-load: the loader's record `ScopeGraphBuildInputs::go_inventory`, set by `load_repo` alone and never
+`Unknown(<the first unproved premise>)`. The closed list, in order: `partial_build` (the build is one
+complete load: the loader's record `ScopeGraphBuildInputs::go_inventory`, set by `load_repo` alone and never
 serialized, its file set, and its process-unique `LoadId` on every parsed file; or a review whose unloaded
 siblings were read, below); `module_path_unread` (every `go.mod` prism saw, `testdata` included, gives its
-module path; a symlinked, unreadable or non-UTF-8 one, or one with no or two `module` lines, is a loss for the
-whole repository); `path_not_one_to_one` (no path needed a lossy normalisation, such as a literal backslash);
-`import_path_not_plain` (every import path the site may bind, its alias spec's or every default spec's of its
-file, was read and is plain: each segment without a leading `.` or `_`, not `testdata` or `vendor`, and made
-only of ASCII letters, digits and `-._~+`); `inventory_incomplete` (no unread input may hide a directory or
-declaration of such an import path); `target_parse_error` (no visible target file with a parse error);
-`binding_unknown` (the qualifier's binding is known; a `NameOnly` class carries this doubt as a reason
-instead). Unread inputs (`src/repo_loader/go_inventory.rs`) are judged by what they can hide: a `.go` file
-(over the size limit, not UTF-8, unreadable, unparsable, or a symlink to a file) its own directory, and a
-`_test.go` one only from that directory's `_test.go` callers; a symlink to a directory, an unreadable
-directory and a skipped `node_modules`, `target` or `vendor` the subtree at its own path; an entry of unknown
-type both; `go.work` its module root; any other file nothing. A root `build` or `dist`, which the loader
-skips, is read for the names of Go input only: each directory below it that holds a `.go` file, and the module
-path of each `go.mod`. A default import also asks for the packages of the file's other default imports, since
-an unread one could carry the name. Losses exist only in a repository with a parsed Go file, and their
-identity is the `go-inventory:aggregate` entry of `LoadedRepo::manifest_hashes` (navigation cache topology),
-which prism-mcp's freshness probe recomputes from the disk (`current_go_inventory_identity`). A review parses
-the diff's files only, so it reads the texts of the unloaded `.go` files beside its import targets for this
-index alone (`src/repo_loader/go_siblings.rs`: each directory of a target import path once, no graph node, no
-edge; again for the files a context round admits): a sibling that declares `F` (`unloaded_declaration`) or
-carries another package clause makes the edge `NameOnly`, one that cannot be read is a loss, and the texts
-join the review cache key as `go-inventory:siblings`. A `--scoped-cpg` review counts its out-of-scope loaded
-files the same way. `CallGraph::build` and any build without either record is `Unknown(partial_build)`; a
-graph that does not run the pass (`build_skeleton`, `build_direct_subset`, or after `remove_files` or `merge`,
-until `apply_go_interface_dispatch` recomputes the facts) has no class and keeps the ladder. Known limits: an
+module path; a symlinked, unreadable or non-UTF-8 one, or one with no or two `module` lines, is a loss for
+the whole repository); `path_not_one_to_one` (no path needed a lossy normalisation, such as a literal
+backslash); `import_path_not_plain` (every import path the site may bind, its alias spec's or every default
+spec's of its file, was read and is plain: each segment without a leading `.` or `_`, not `testdata` or
+`vendor`, and made only of ASCII letters, digits and `-._~+`); `inventory_incomplete` (no unread input may
+hide a directory or declaration of such an import path); `target_parse_error` (no visible target file with a
+parse error); `binding_unknown` (the qualifier's binding is known; a `NameOnly` class carries this doubt as a
+reason instead). Unread inputs (`src/repo_loader/go_inventory.rs`) are judged by what they can hide: a `.go`
+file (over the size limit, not UTF-8, unreadable, unparsable, or a symlink to a file) its own directory, and
+a `_test.go` one only from that directory's `_test.go` callers; a symlink to a directory, an unreadable
+directory and a skipped `node_modules`, `target` or `vendor` the subtree at its own path; an entry of unknown type both; `go.work` its module
+root; any other file nothing. A root `build` or `dist`, which the loader skips, is read for the names of Go
+input only: each directory below it that holds a `.go` file, and the module path of each `go.mod`. A default
+import also asks for the packages of the file's other default imports, since an unread one could carry the
+name. Losses exist only in a repository with a parsed Go file, and their identity is the
+`go-inventory:aggregate` entry of `LoadedRepo::manifest_hashes` (navigation cache topology), which
+prism-mcp's freshness probe recomputes from the disk on each check (`GoInventoryProbe::is_current`, the
+loader's own walk and classifier, so an input that starts or stops being readable is seen). One manifest walk
+(`src/repo_loader/manifest_walk.rs`) makes the loader's skip records for the builds that load no whole tree,
+and one classifier reads both, so a review gives a definitive class only where a full load does. A review
+parses the diff's files only, so it reads the texts of the unloaded `.go` files of every directory its Go
+files import, and of the directory of a file with an import that spells no name, for this index alone
+(`src/repo_loader/go_siblings.rs`: each directory once, no graph node, no edge; again for the files a context
+round admits): a sibling that declares `F` (`unloaded_declaration`) or carries another package clause makes
+the edge `NameOnly`, one that cannot be read or parsed is a loss, and the texts join the review cache key as
+`go-inventory:siblings`. A `--scoped-cpg` review counts its out-of-scope loaded files the same way.
+`CallGraph::build` and any build without either record is `Unknown(partial_build)`; a graph that does not run
+the pass (`build_skeleton`, `build_direct_subset`, or after `remove_files` or `merge`, until
+`apply_go_interface_dispatch` recomputes the facts) has no class and keeps the ladder. Known limits: an
 unread directory that holds its own `go.mod` with a module path outside its place is not seen for that path
 (read only below `build` and `dist`); a vendor-mode repository with a replaced local copy binds the copy, not
-the vendored files the compiler builds; a target file that a review did not load is no graph node, so its site
-has no edge.
+the vendored files the compiler builds; a target file that a review did not load is no graph node, so its
+site has no edge.
 
 The C/C++ macro census (`src/call_graph/c/macro_census.rs`, `CMacroCensus`, #630 slice 6a) records per in-repo `#define` its parameters, transitive free identifiers and `control`/`poisoned` flags, and (#829) the closed bracket facts `unbalanced`, `loose_comma`, `arg_split` and `paren_open` (`macro_census/brackets.rs`); slice 6b consumes it. S1m requires a complete census and hazard-free replacement lists in every definition and reading, limited to the definition’s own parameters, literals, parentheses and the closed pure operator set, so writes, calls, free names, variadics, address-taking, grouping hazards and unknown tokens keep the invocation opaque. S1m inherits S1a’s C parse of `.h` files, so its purity certificate treats `<<` and `>>` in a macro body as built-in operators and is incorrect when a C++ header uses an overload of either operator. Its digest (tag `c-macro-census-v4`, seven flag bytes per macro including purity) is persisted with the cached DFG (`c_macro_census_digest`), and a partial cache hit that finds a different digest rebuilds in full. Its `incomplete` flag is repo-wide: any `#define` line the textual pass cannot read into a name, an unreadable macro parameter, an unterminated comment, an uncertain raw string, or a census input the loader lost (unparsable or symlinked C/C++, an unreadable file or directory, an oversize file with `define`; stamped on every parsed C/C++ `ParsedFile`) means slice 6b disables rules U and D for ALL C/C++. Definition lines are the union of comment-stripped and unstripped text after phase-1 normalization (BOM, CRLF/CR, trigraphs, splices with any blank), and one identifier rule (ASCII, non-ASCII bytes, UCNs; a UCN or non-ASCII name or parameter poisons the macro) serves the name, parameter and body readers. Fold 3 also sets `incomplete` for: any directive line holding a non-ASCII byte or UCN outside string/char literals and comments (either dialect pass; any non-ASCII byte when a pass cannot read the line's literal boundaries) or a trigraph anywhere (an exotic-lexing belt); a define-looking line no pass can read; any `Unreadable` loader skip (a directory too), ParseFailed/Symlink skips of C/C++ files, and the census-input losses below; and `prism review` when the repository lists a C/C++ file it did not parse or holds another unread census input. Census inputs follow the hybrid rule (slice 6b; "every file is a header" measured incomplete on redis and cpython and cost +14% on prism's own tree): (1) parsed C/C++ files use the full census lexer; (2) include discovery is the primary input: the `#include`/`#include_next`/`#import` targets (quoted or angle) of every parsed C/C++ file, found on comment-kept and comment-stripped variants in both dialects, splice modes and trigraph modes, and transitively of every census text, are normalized (`.` and empty segments dropped, `..` resolved lexically, `\` read as `/`) and matched against EVERY in-repo directory (a repository file whose path equals the target or ends with `/<target>`, quoted targets too so `-I` directories are covered); a leading `..` that cannot be resolved is dropped for quoted and angle targets alike (the include directory can be anywhere in the repository, so the match is by suffix); every resolved target that is not a parsed C/C++ file is read as census text whatever its extension or language (`macros.py` included); (3) the C-like-extension net: every in-repo file with a C-like extension (`.c .h .cc .cpp .cxx .hh .hpp .hxx .h++ .c++ .inl .inc .ipp .tcc .tpp .txx .def .cu .cuh .x`, any case) that is not a parsed C/C++ file is read as census text even when nothing visibly includes it (computed includes, `.git/` at any depth and `eval/secbench` excluded; hidden and gitignored directories included); (4) census texts use a PERMISSIVE scan (`collect_permissive`): after phase-1 normalization (BOM, CR/CRLF, trigraphs, lenient and strict splices, unioned; a NUL-stripped variant for BOM-less UTF-16) any `#`/`%:`/`??=` + blanks + `define`/`undef` (read on the comment-kept and a comment-erased variant, `/* .. */` incl. across newlines and `// ..` erased best-effort, so `#/**/define`, `#define/**/N` and `#include /**/ <x>` work in a text input and in transitive include discovery) + an identifier name anywhere on a line is a definition whose body's identifier-like runs are free names, `##` poisons, the control spellings set control, a non-identifier name is no fact, there is no comment or string tracking (a define in a comment counts), and such a file NEVER sets `incomplete` from lexer state; a non-UTF-8 file is decoded lossily and UTF-16 with a BOM as UTF-16; only an unreadable file or directory, a symlink that points outside the repository or cannot be read, a symlinked directory pointing outside the root or into `.git`/`eval/secbench` (an in-repo directory link is followed: an include target is walked segment by segment from every directory, a directory link entered at its target, so `#include "link/x.h"`, a link to the root, a link inside another link's target and a link cycle all resolve, bounded by the segment count), or a non-C input over 64 MiB that contains ANY directive leader byte sequence (`#`, `%:`, `??=`, also NUL-interleaved; scanned by streaming; a file with no leader holds no directives and is skipped), is `incomplete`. A symlinked file with a C-like extension, or one an include resolves to, is read through the link when its target lies inside the repository (a C-like symlink is also a loader loss, `is_loss`). A header with an unusual extension reached only through a form prism cannot resolve (a computed include, a generated header absent from the repository) acts like an external header, the same boundary as D2 (precise follow-ups #813, residual lexing shapes #812). The walk reads only parsed files, resolved targets and C-like files (a directory listing finds them); a repository with no parsed C/C++ file does no census walk (load or freshness). The cache identity is ONE aggregate `c-census:aggregate` entry of `LoadedRepo::manifest_hashes` (digest of the facts the texts yield, the files read, the contributing files, the lost inputs), so an unrelated edit leaves the topology alone and a new, edited-with-different-facts or removed define-bearing input moves it. The freshness bootstrap recomputes the aggregate (and compares the kept texts with the disk through the census's own decoding), so a new define-bearing C-like file or a newly resolvable target marks the session stale and an unrelated edit does not; census identity stays apart from `scope_graph_inputs`. Review mode fails closed (`c-census:review-incomplete`) when the repository holds an unparsed C/C++ file or any other input that yields a fact or a loss. A delimited (`\u{..}`, `\U{..}`) or named (`\N{..}`) UCN counts as a UCN everywhere a UCN does (hazardous on define/undef lines, a poisoning non-ASCII spelling in a name), while a bare `\u`, `\U` or `\N` not followed by hex digits or `{` is not one. Their hashes and the skipped-file aggregate are `c-census:` topology entries, so a full cache hit cannot replay a stale census. Each pass also runs in C dialect (no raw strings or digit separators), and the results are unioned. A C++ raw string in a file parsed as C++ (`Language::Cpp`) is lexed per [lex.pptoken]/3 (`macro_census/raw_string.rs`, #630 slice 6d-1; a file parsed as C, a `.h`, and the owner-side and include readers keep the base behaviour: any raw-string candidate with an interior splice is uncertain, `incomplete`, a conservative rule kept from review: in C `R` can be a macro that expands away, so the C reading of such text differs; a `#` after a block comment that began mid-line is not a directive (C 6.10p2, C++ [cpp.pre], checked with `clang -E`), which the census's one-space comment replacement already matches): line splicing is reverted between its opening quote and closing delimiter, so a backslash-newline in the body is content, but an as-written end is accepted only when it is the same place as the naive end (the first closing `)delim"` of the spliced buffer, which every reader of spliced text finds); when the readings disagree, a splice falls inside the delimiter, the delimiter is ill-formed or longer than 16 characters, or the literal is unterminated, it stays `incomplete` (`uncertain_raw_string`); a splice before the quote (`R\` newline `"(..)"`) is applied normally. Trigraphs are not reverted: a text where some pass recognised a raw string and that holds a trigraph sequence is `incomplete` (`raw_string_trigraph`). The define-body and line-hazard readers see only already-spliced text, so a raw string with an interior splice that starts on a line holding any `#`, `%:` or `??=` before it (a directive-like line) sets `incomplete` (`raw_string_splice_in_directive`; one in ordinary code stays complete), and a C/C++ owner whose own text holds a raw string with an interior splice, an uncertain one, or one beside a trigraph is off for U and D (`Off::RawStringSplice`, `has_spliced_raw_string`), because the owner-side token readers (`spelled_identifiers`, `macro_call_arguments`) re-lex spliced text. Soft poison is cleared only when the same source definition was read cleanly by another pass. Control is any identifier containing `setjmp`, `vfork`, `getcontext` or `savectx`, plus `goto`, `case`, `default` and the asm spellings.
 
