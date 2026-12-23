@@ -389,7 +389,8 @@ pub(in crate::cpg) fn parameters<'a>(
             &parsed
                 .all_functions()
                 .into_iter()
-                .find(|function| function.id() == root.id())
+                // A decorated Python owner is indexed by its wrapper (#1085).
+                .find(|function| parsed.unwrap_decorated(*function).id() == root.id())
                 .expect("root function must remain indexed"),
         )
     } else {

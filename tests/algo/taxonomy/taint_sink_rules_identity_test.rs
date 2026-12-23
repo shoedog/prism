@@ -3,7 +3,7 @@
 use super::taint_sink_rules_support::{
     assert_matrix_selection, assert_rows, findings_with_sinks, marker_line, Row,
 };
-use crate::common::Language;
+use crate::common::{is_taint_sink, Language};
 
 const WRAPPER_ONLY: &str = r#"#include <stdarg.h>
 #include <stdio.h>
@@ -154,9 +154,10 @@ fn config_rows_fire_as_marked() {
     for (row, extra_sinks) in CONFIG_ROWS {
         let sink_line = marker_line(row.source, "SINK");
         let result = findings_with_sinks(row.path, row.lang, row.source, extra_sinks);
-        let has_sink = result.findings.iter().any(|finding| {
-            finding.line == sink_line && finding.category.as_deref() == Some("taint_sink")
-        });
+        let has_sink = result
+            .findings
+            .iter()
+            .any(|finding| finding.line == sink_line && is_taint_sink(finding));
         if has_sink != row.sink {
             wrong.push(format!("{} (expected sink={})", row.label, row.sink));
         }

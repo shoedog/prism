@@ -46,9 +46,12 @@
 use super::js_ownership::{Emit, Producer, Role};
 use super::{CfgEdge, EdgeSink};
 use crate::ast::ParsedFile;
+use exit_cert::Planned;
 use std::collections::BTreeSet;
 use tree_sitter::Node;
 
+mod const_true;
+mod exit_cert;
 mod facts;
 mod for_init;
 mod placement;
@@ -258,22 +261,17 @@ fn build_inner<'p>(owner: Node<'p>, parsed: &'p ParsedFile, edges: &mut EdgeSink
         "own",
     );
     edges.retain_flags(&drops.keep);
-    let mut have: BTreeSet<(usize, usize)> = edges
-        .edges
-        .iter()
-        .map(|e| (e.from_line, e.to_line))
-        .collect();
-    let mut emit = |from: usize, to: usize, edges: &mut EdgeSink, why: Emit<'_>| {
-        let edge = CfgEdge {
-            file: parsed.path.clone(),
-            from_line: from,
-            to_line: to,
-        };
-        if have.insert((from, to)) {
-            edges.push_rec(edge, why);
-        } else {
-            edges.suppress(&edge, why);
-        }
+    // Every edge is planned first: whether a constant-true loop's exit is left out is decided on the edges the
+    // owner would have without it (`exit_cert`, #797).
+    let constant = exit_cert::constant_loops(parsed, &trees);
+    let mut planned: Vec<Planned<'_>> = Vec::new();
+    let mut plan = |from: usize, to: usize, why: Emit<'p>, leaves: Option<Node<'p>>| {
+        planned.push(Planned {
+            from,
+            to,
+            why,
+            exit_of: leaves.map(|n| n.id()).filter(|id| constant.contains(id)),
+        });
     };
     for tree in &trees {
         let root = tree.loops[0].node;
@@ -284,7 +282,7 @@ fn build_inner<'p>(owner: Node<'p>, parsed: &'p ParsedFile, edges: &mut EdgeSink
                     .to(Some(l.node))
                     .depends_on(l.node)
                     .tree(root);
-                emit(c.line, l.head, edges, repeat);
+                plan(c.line, l.head, repeat, Some(c.node));
                 // A `for`..`in`/`of` head rebinds its target on entering an iteration, not when the
                 // iterator is exhausted: the body's end leaves the loop with no header write.
                 if let (true, Next::Line(to)) = (l.node.kind() == "for_in_statement", &l.exit) {
@@ -292,7 +290,7 @@ fn build_inner<'p>(owner: Node<'p>, parsed: &'p ParsedFile, edges: &mut EdgeSink
                         .from(c.node)
                         .depends_on(l.node)
                         .tree(root);
-                    emit(c.line, *to, edges, why);
+                    plan(c.line, *to, why, Some(c.node));
                 }
             }
             if let Next::Line(to) = l.exit {
@@ -300,7 +298,7 @@ fn build_inner<'p>(owner: Node<'p>, parsed: &'p ParsedFile, edges: &mut EdgeSink
                     .from(l.node)
                     .depends_on(l.node)
                     .tree(root);
-                emit(l.head, to, edges, why);
+                plan(l.head, to, why, Some(l.node));
             }
             if let (true, Next::Line(first)) = (l.node.kind() == "do_statement", &l.entry) {
                 let why = Emit::new(Producer::JsLoops, Role::Repetition, l.node)
@@ -308,7 +306,7 @@ fn build_inner<'p>(owner: Node<'p>, parsed: &'p ParsedFile, edges: &mut EdgeSink
                     .to(l.node.child_by_field_name("body"))
                     .depends_on(l.node)
                     .tree(root);
-                emit(l.head, *first, edges, why);
+                plan(l.head, *first, why, None);
             }
         }
         for &jump in &tree.jumps {
@@ -324,21 +322,17 @@ fn build_inner<'p>(owner: Node<'p>, parsed: &'p ParsedFile, edges: &mut EdgeSink
             };
             if is_continue {
                 if let Some(to) = cx.continue_point(target) {
-                    emit(
-                        line(jump),
-                        to,
-                        edges,
-                        jumps(Role::Continue).to(Some(target)),
-                    );
+                    let why = jumps(Role::Continue).to(Some(target));
+                    plan(line(jump), to, why, None);
                 }
                 // Exhaustion after a `continue` performs no head write either.
                 if target.kind() == "for_in_statement" {
                     if let Next::Line(to) = cx.after(target) {
-                        emit(line(jump), to, edges, jumps(Role::Continue));
+                        plan(line(jump), to, jumps(Role::Continue), None);
                     }
                 }
             } else if let Next::Line(to) = cx.after(target) {
-                emit(line(jump), to, edges, jumps(Role::Break));
+                plan(line(jump), to, jumps(Role::Break), None);
             }
         }
     }
@@ -363,14 +357,35 @@ fn build_inner<'p>(owner: Node<'p>, parsed: &'p ParsedFile, edges: &mut EdgeSink
                 .from(c.node)
                 .depends_on(w)
                 .tree(tree.loops[0].node);
-            emit(c.line, delegated.to, edges, why);
+            plan(c.line, delegated.to, why, Some(c.node));
         }
         for &(jump, to) in &delegated.jumps {
             let why = Emit::new(Producer::Jump, Role::Break, jump)
                 .from(jump)
                 .depends_on(w)
                 .tree(tree.loops[0].node);
-            emit(line(jump), to, edges, why);
+            plan(line(jump), to, why, None);
+        }
+    }
+    let left_out = exit_cert::left_by_jumps_only(&cx, owner, edges, &trees, &constant, &planned);
+    let mut have: BTreeSet<(usize, usize)> = edges
+        .edges
+        .iter()
+        .map(|e| (e.from_line, e.to_line))
+        .collect();
+    for p in planned {
+        if p.exit_of.is_some_and(|id| left_out.contains(&id)) {
+            continue;
+        }
+        let edge = CfgEdge {
+            file: parsed.path.clone(),
+            from_line: p.from,
+            to_line: p.to,
+        };
+        if have.insert((p.from, p.to)) {
+            edges.push_rec(edge, p.why);
+        } else {
+            edges.suppress(&edge, p.why);
         }
     }
 }
@@ -463,9 +478,7 @@ impl<'a, 'tree> Cx<'a, 'tree> {
             return Err(Legacy::Unrouted);
         }
         let mut completions = Vec::new();
-        let empty = body.kind() == "empty_statement"
-            || (body.kind() == "statement_block" && Self::last_statement(body).is_none());
-        if !empty && !self.completions(body, &mut completions) {
+        if !Self::is_empty_body(body) && !self.completions(body, &mut completions) {
             return Err(Legacy::Unrouted);
         }
         Ok(Loop {
@@ -626,10 +639,6 @@ impl<'a, 'tree> Cx<'a, 'tree> {
                     }
                 }
             }
-            "while_statement" | "for_statement" | "for_in_statement" => {
-                out.push(Comp::at(node));
-                true
-            }
             "do_statement" => match self.parsed.do_geometry_line(&node) {
                 Some(cond) => {
                     out.push(Comp { line: cond, node });
@@ -637,7 +646,12 @@ impl<'a, 'tree> Cx<'a, 'tree> {
                 }
                 None => false,
             },
-            "expression_statement" | "lexical_declaration" | "variable_declaration" => {
+            "while_statement"
+            | "for_statement"
+            | "for_in_statement"
+            | "expression_statement"
+            | "lexical_declaration"
+            | "variable_declaration" => {
                 out.push(Comp::at(node));
                 true
             }
@@ -668,6 +682,12 @@ impl<'a, 'tree> Cx<'a, 'tree> {
 
     fn last_statement(node: Node<'tree>) -> Option<Node<'tree>> {
         Self::statements(node).pop()
+    }
+
+    /// Whether a loop body holds no statement of the universe (`;`, `{}`, comments, hoisted declarations).
+    fn is_empty_body(body: Node<'tree>) -> bool {
+        body.kind() == "empty_statement"
+            || (body.kind() == "statement_block" && Self::last_statement(body).is_none())
     }
 
     fn next_statement(node: Node<'tree>) -> Option<Node<'tree>> {
@@ -755,6 +775,9 @@ impl<'a, 'tree> Cx<'a, 'tree> {
 #[path = "js_loops_tests.rs"]
 mod tests;
 
+#[cfg(test)]
+#[path = "js_loops/const_true_tests.rs"]
+mod const_true_tests;
 #[cfg(test)]
 #[path = "js_loops/for_init_tests.rs"]
 mod for_init_tests;

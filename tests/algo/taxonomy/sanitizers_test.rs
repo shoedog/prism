@@ -32,7 +32,7 @@ fn has_structured_sink(result: &prism::slice::SliceResult, line: usize) -> bool 
     result
         .findings
         .iter()
-        .any(|f| f.category.as_deref() == Some("taint_sink") && f.line == line)
+        .any(|f| is_taint_sink(f) && f.line == line)
 }
 
 #[test]
@@ -67,7 +67,7 @@ func handler(c *gin.Context) {
         result
             .findings
             .iter()
-            .filter(|f| f.category.as_deref() == Some("taint_sink"))
+            .filter(|f| is_taint_sink(f))
             .collect::<Vec<_>>()
     );
 }
@@ -216,7 +216,7 @@ func handler(c *gin.Context, db *sql.DB) {
         result
             .findings
             .iter()
-            .filter(|f| f.category.as_deref() == Some("taint_sink"))
+            .filter(|f| is_taint_sink(f))
             .collect::<Vec<_>>()
     );
 }

@@ -15,7 +15,7 @@
 //! load. The certificate is POSITIVE (#1105 fold 1, replacing a deny-list of
 //! node kinds): an owner is admitted only when all of these hold.
 //! - (a) The owner is a plain `function_definition` without parse errors (a
-//!   decorated owner gains no `exact`: its formals sit on the decorator line),
+//!   decorated owner is not admitted yet: a slice of its own),
 //!   and its body is exactly one statement with no `;` (a second statement can
 //!   rebind a name or never run: `return; g(v)`). The statement universe is one
 //!   line.

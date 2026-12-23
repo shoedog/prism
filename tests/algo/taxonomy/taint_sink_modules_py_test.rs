@@ -88,7 +88,7 @@ fn sink_count(source: &str, line_marker: &str) -> Vec<String> {
     findings("a.py", Language::Python, source)
         .findings
         .iter()
-        .filter(|f| f.category.as_deref() == Some("taint_sink") && f.line == line)
+        .filter(|f| is_taint_sink(f) && f.line == line)
         .map(|f| f.severity.clone())
         .collect()
 }
