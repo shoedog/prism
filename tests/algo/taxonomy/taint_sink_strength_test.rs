@@ -154,3 +154,49 @@ fn other_languages_are_always_strong() {
         severity: W,
     }]);
 }
+
+/// #1014: Python `write` and `send` are weak unless something says web response. This is the one
+/// weak grade without a proof: of 117 such findings in real code, 109 write no web response.
+#[test]
+fn python_output_is_strong_only_with_a_reason_to_be_a_web_response() {
+    assert_severities(&[
+        py("file parameter", "def h(f, d):\n    x = d.v  # SEED\n    f.write(x)  # SINK\n", S),
+        py("own write", "class H:\n    def get(self, d):\n        x = d.v  # SEED\n        self.write(x)  # SINK\n", S),
+        py("list function", "def h(out, d):\n    x = d.v  # SEED\n    write = out.append\n    write(x)  # SINK\n", S),
+        py("client send", "def h(client, d):\n    x = d.v  # SEED\n    client.send(x)  # SINK\n", S),
+        // The receiver's own name.
+        py("response.write", "def h(response, d):\n    x = d.v  # SEED\n    response.write(x)  # SINK\n", W),
+        py("self.wfile.write", "class H:\n    def do_GET(self, d):\n        x = d.v  # SEED\n        self.wfile.write(x)  # SINK\n", W),
+        py("api_resp.write", "def h(api_resp, d):\n    x = d.v  # SEED\n    api_resp.write(x)  # SINK\n", W),
+        // The imports of the file.
+        py("tornado handler", "import tornado.web\nclass H(tornado.web.RequestHandler):\n    def get(self, d):\n        x = d.v  # SEED\n        self.write(x)  # SINK\n", W),
+        py("aiohttp", "from aiohttp import web\nasync def h(out, d):\n    x = d.v  # SEED\n    await out.write(x)  # SINK\n", W),
+        py("django page", "from django.http import HttpResponse\ndef page(out, d):\n    x = d.v  # SEED\n    out.write(x)  # SINK\n", W),
+        py("http.server", "import http.server as hs\ndef page(out, d):\n    x = d.v  # SEED\n    out.write(x)  # SINK\n", W),
+        py("typed ASGI send", "from starlette.types import Send\nasync def app(send: Send, d):\n    x = d.v  # SEED\n    await send(x)  # SINK\n", W),
+        py("import in a function", "def page(out, d):\n    from flask import request\n    x = d.v  # SEED\n    out.write(x)  # SINK\n", W),
+        // A client of the web, and a name that only begins alike, are no reason.
+        py("http client", "import aiohttp\nimport http.client\ndef h(out, d):\n    x = d.v  # SEED\n    out.write(x)  # SINK\n", S),
+        py("other package", "import flasky\nimport django.dispatch\ndef h(out, d):\n    x = d.v  # SEED\n    out.write(x)  # SINK\n", S),
+        // The ASGI message says it itself.
+        py("raw ASGI message", "async def app(scope, receive, send, d):\n    x = d.v  # SEED\n    await send({'type': 'http.response.body', 'body': x})  # SINK\n", W),
+        py("other message", "async def h(send, d):\n    x = d.v  # SEED\n    await send({'type': 'tick', 'body': x})  # SINK\n", S),
+        // Another strong sink on the line.
+        py("strong sink inside", "def h(f, d):\n    x = d.v  # SEED\n    f.write(eval(x))  # SINK\n", W),
+        // Silent before, silent still.
+        py("stdout", "import sys\ndef h(d):\n    x = d.v  # SEED\n    sys.stdout.write(x)  # SINK\n", NONE),
+        py("open file", "def h(d):\n    x = d.v  # SEED\n    with open('o', 'w') as f:\n        f.write(x)  # SINK\n", NONE),
+    ]);
+}
+
+/// The rule of #1014 is Python's: `send` and `write` elsewhere keep their grade.
+#[test]
+fn output_in_javascript_keeps_its_grade() {
+    assert_severities(&[Sev {
+        label: "unknown receiver send",
+        path: "a.js",
+        lang: Language::JavaScript,
+        source: "function h(client, d) {\n  const x = d.v; // SEED\n  client.send(x); // SINK\n}\n",
+        severity: W,
+    }]);
+}
