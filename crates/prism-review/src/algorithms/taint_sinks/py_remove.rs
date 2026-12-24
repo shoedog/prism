@@ -8,12 +8,13 @@
 //! - the receiver is `os`, or `os` stands in a value that its spelling is given in the file;
 //! - the receiver's own name says file system (`self._fs`, `tf.io.gfile`, `sftp_client`);
 //! - the file imports a file-system library, or something whose name says file system;
-//! - a bare `remove` is imported from one of these, or given a function that removes files.
+//! - a bare `remove` is imported from one of these, or given a function that removes files;
+//! - the call has a keyword that no collection takes (`path.remove(rec=1)`).
 //!
 //! `python.rs` asks here last, after its own guards (loggers, proved collections, a `def` of the
 //! file), so this module can silence a finding but never add one.
 
-use super::callee::{walk, Callee, Src};
+use super::callee::{args, peel, walk, Callee, Src};
 use super::python::{last_segment, Facts};
 use tree_sitter::Node;
 
@@ -28,12 +29,14 @@ const LIBRARIES: &[&str] = &[
     "adlfs",
     "aioftp",
     "asyncssh",
+    "fabric",
     "fs",
     "fsspec",
     "ftputil",
     "gcsfs",
     "mailbox",
     "paramiko",
+    "py",
     "pyftpdlib",
     "pysftp",
     "s3fs",
@@ -44,6 +47,9 @@ const LIBRARIES: &[&str] = &[
 ];
 /// Functions that remove files, besides `remove` itself.
 const REMOVERS: &[&str] = &["unlink", "rmdir", "removedirs", "rmtree"];
+/// Keywords of a `remove` that removes a file: `LocalPath.remove(rec, ignore_errors)` of `py` and
+/// pytest, `os.remove(path, dir_fd)`.
+const KEYWORDS: &[&str] = &["rec", "ignore_errors", "dir_fd"];
 
 /// The last segment of a dotted name says file system: an import, a receiver. A plural (`storages`) and a word that only
 /// ends in the letters `fs` (`prefs`) do not.
@@ -64,6 +70,7 @@ pub(super) fn is_file_system_module(module: &str) -> bool {
 
 /// `node` is `os` under any import name, `aiofiles.os` included, or a field called `os`.
 fn is_os(p: Src<'_>, facts: &Facts, node: Node<'_>) -> bool {
+    let node = peel(node);
     match node.kind() {
         "identifier" => {
             let name = p.node_text(&node);
@@ -117,8 +124,12 @@ fn is_called_file_system(p: Src<'_>, facts: &Facts, node: Node<'_>) -> bool {
 fn stands_in(value: Node<'_>, found: &dyn Fn(Node<'_>) -> bool) -> bool {
     let mut any = false;
     walk(value, &mut |n| {
-        let part = n.parent().is_some_and(|parent| match parent.kind() {
-            "attribute" => n != value,
+        let (mut whole, mut parent) = (n, n.parent());
+        while let Some(up) = parent.filter(|p| p.kind() == "parenthesized_expression") {
+            (whole, parent) = (up, up.parent());
+        }
+        let part = parent.is_some_and(|parent| match parent.kind() {
+            "attribute" => whole != value,
             "keyword_argument" => parent.child_by_field_name("name") == Some(n),
             _ => false,
         });
@@ -184,7 +195,7 @@ fn is_file_system(p: Src<'_>, facts: &Facts, receiver: Node<'_>) -> bool {
     facts.file_system
         || is_os(p, facts, receiver)
         || is_called_file_system(p, facts, receiver)
-        || some_value(p, receiver, p.node_text(&receiver), &|v| {
+        || some_value(p, receiver, p.node_text(&peel(receiver)), &|v| {
             stands_in(v, &|n| is_os(p, facts, n))
         })
 }
@@ -200,22 +211,40 @@ fn is_remover(p: Src<'_>, facts: &Facts, node: Node<'_>) -> bool {
             || (member == "remove" && is_file_system(p, facts, object));
     }
     let name = p.node_text(&node);
-    let name = facts.names.get(name).map_or(name, |(_, orig)| orig);
-    REMOVERS.contains(&name)
+    match facts.names.get(name) {
+        Some((module, orig)) => {
+            REMOVERS.contains(&orig.as_str()) || (orig == "remove" && removes_files(module))
+        }
+        None => REMOVERS.contains(&name),
+    }
 }
 
-/// A bare `remove(..)`, imported from `module` or bound in the file.
+/// A `remove` imported from `module` removes a file.
+fn removes_files(module: &str) -> bool {
+    last_segment(module) == "os" || is_file_system_module(module)
+}
+
+/// A bare `remove(..)`, imported from `module` or bound in the file, or both.
 fn is_bare_remover(p: Src<'_>, facts: &Facts, c: &Callee<'_>, module: Option<&str>) -> bool {
-    let from = |m: &str| last_segment(m) == "os" || is_file_system_module(m);
-    if let Some(module) = module {
-        return from(module);
-    }
-    facts.wildcards.iter().any(|m| from(m))
+    let imported = match module {
+        Some(module) => removes_files(module),
+        None => facts.wildcards.iter().any(|m| removes_files(m)),
+    };
+    imported
         || c.call.child_by_field_name("function").is_some_and(|f| {
-            some_value(p, f, p.node_text(&f), &|v| {
+            some_value(p, f, p.node_text(&peel(f)), &|v| {
                 stands_in(v, &|n| is_remover(p, facts, n))
             })
         })
+}
+
+/// A keyword of the call says that it removes a file.
+fn has_file_keyword(p: Src<'_>, call: Node<'_>) -> bool {
+    args(call).iter().any(|a| {
+        a.kind() == "keyword_argument"
+            && a.child_by_field_name("name")
+                .is_some_and(|k| KEYWORDS.contains(&p.node_text(&k)))
+    })
 }
 
 /// The call `c` of a function named `remove` may remove a file. `module` is the one that a bare
@@ -226,8 +255,9 @@ pub(super) fn may_remove_a_file(
     c: &Callee<'_>,
     module: Option<&str>,
 ) -> bool {
-    match c.receiver {
-        Some(receiver) => is_file_system(p, facts, receiver),
-        None => is_bare_remover(p, facts, c, module),
-    }
+    has_file_keyword(p, c.call)
+        || match c.receiver {
+            Some(receiver) => is_file_system(p, facts, receiver),
+            None => is_bare_remover(p, facts, c, module),
+        }
 }
