@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use petgraph::graph::NodeIndex;
 
-use crate::cpg::go_returns::{omission_notes, GoReturnGap};
 use crate::cpg::{OrderingWarning, Relation, ReturnFlowMode, SameLineOrderView, Trace};
 use crate::data_flow::VarLocation;
 use crate::navigation::types::{
@@ -131,19 +130,7 @@ fn frontier_mode(
     });
 
     let frontier_count = items.len();
-    if !marked_lines.is_empty() {
-        let count = marked_lines.len();
-        let lines = if count == 1 {
-            "frontier line include"
-        } else {
-            "frontier lines include"
-        };
-        warnings.push(Warning {
-            kind: WarningKind::Reasoning(ReasoningWarning::GoInterfaceReturn),
-            message: format!("Go: recorded paths to {count} {lines} a return from one of several possible methods"),
-            location: None,
-        });
-    }
+    warnings.extend(go_return_lines(&marked_lines));
     Evidence {
         query: "taint_reaches".into(),
         items,
@@ -169,11 +156,7 @@ fn witness_mode(
     order: Option<&dyn SameLineOrderView>,
 ) -> Result<Evidence, QueryError> {
     let mut warnings = seed_warnings.to_vec();
-    let primary_go_notes = omission_notes(trace.go_return_gaps.values().flatten());
-    warnings.extend(trace_warnings_without_go_omissions(
-        trace,
-        &primary_go_notes,
-    ));
+    warnings.extend(trace_warnings(trace));
     warnings.extend(boundary_warnings(&session.index.cpg, trace));
     warnings.extend(scope_honesty::warnings_for_trace(
         &session.repo.files,
@@ -187,7 +170,7 @@ fn witness_mode(
     };
     let mut node_map = BTreeMap::new();
     let mut per_sink = Vec::new();
-    let mut bypass_go_gaps = BTreeSet::new();
+    let mut marked_lines = BTreeSet::new();
     let sanitizers = SanitizerHops::new(&session.repo.files, &session.index.cpg);
 
     for sink in sinks {
@@ -258,10 +241,6 @@ fn witness_mode(
                             &mut bypass_ordering_warnings,
                         );
                         warnings.extend(bypass_ordering_warnings.iter().map(ordering_warning));
-                        let bypass_gaps = rewalk.go_return_gaps.get(&source.node);
-                        bypass_go_gaps.extend(bypass_gaps.into_iter().flatten().cloned());
-                        let incomplete_go_returns = bypass_gaps.is_some()
-                            || trace.go_return_gaps.contains_key(&source.node);
                         match bypass_reachability {
                             // Bypass exists: verdict stays `Reached`, `sanitized_by` stays empty
                             // below; the graph re-renders along the bypass chain and `descent_depth`
@@ -276,7 +255,6 @@ fn witness_mode(
                                 descent_depth = 0;
                                 skip_graph = true;
                             }
-                            Reachability::NotReached if incomplete_go_returns => {}
                             Reachability::NotReached => {
                                 reachability = Reachability::Sanitized;
                                 sanitized_by = hits.iter().map(|hit| hit.site.clone()).collect();
@@ -322,11 +300,12 @@ fn witness_mode(
                         if !display_hits.is_empty() {
                             attach_sanitizer_steps(&mut witness, &idx_of, display_hits);
                         }
-                        for (from, to, relation) in
-                            display_trace.witness_hops(source.node, sink.node)
-                        {
+                        let hops = display_trace.witness_hops(source.node, sink.node);
+                        let mut through_return = false;
+                        for &(from, to, relation) in hops.iter().rev() {
                             if relation == Relation::ReturnFlow {
                                 if let Some(note) = display_trace.go_return_hops.get(&(from, to)) {
+                                    through_return = true;
                                     warnings.push(Warning {
                                         kind: WarningKind::Reasoning(
                                             ReasoningWarning::GoInterfaceReturn,
@@ -335,6 +314,10 @@ fn witness_mode(
                                         location: None,
                                     });
                                 }
+                            }
+                            if through_return && idx_of.contains_key(&to) {
+                                let node = session.index.cpg.node(to);
+                                marked_lines.insert((node.file().to_owned(), node.line()));
                             }
                         }
                         let sink_key =
@@ -388,13 +371,7 @@ fn witness_mode(
         });
     }
 
-    warnings.extend(go_omission_warnings(
-        trace
-            .go_return_gaps
-            .values()
-            .flatten()
-            .chain(&bypass_go_gaps),
-    ));
+    warnings.extend(go_return_lines(&marked_lines));
     let reachability = ReasoningSummary::aggregate(&per_sink, 0);
     Ok(Evidence {
         query: "taint_reaches".into(),
@@ -429,6 +406,26 @@ fn concrete_seeds(seeds: &[ResolvedSeed]) -> Vec<ConcreteSeed> {
 
 /// The source that explains `node`: the nearest one, a source that reaches it by a cross-line hop
 /// of a wrapped assignment only after every other.
+fn go_return_lines(lines: &BTreeSet<(String, usize)>) -> Option<Warning> {
+    if lines.is_empty() {
+        return None;
+    }
+    let shown: Vec<_> = lines
+        .iter()
+        .take(5)
+        .map(|(file, line)| format!("{file}:{line}"))
+        .collect();
+    let mut locations = shown.join(", ");
+    if lines.len() > shown.len() {
+        locations.push_str(&format!(" and {} more", lines.len() - shown.len()));
+    }
+    Some(Warning {
+        kind: WarningKind::Reasoning(ReasoningWarning::GoInterfaceReturn),
+        message: format!("Go interface return on the recorded paths to {locations}"),
+        location: None,
+    })
+}
+
 fn nearest_source<'a>(
     trace: &Trace,
     sources: &'a [ConcreteSeed],
@@ -560,27 +557,9 @@ fn graph_node_key(node: &GraphNode) -> String {
     )
 }
 
-fn go_omission_warnings<'a>(
-    gaps: impl IntoIterator<Item = &'a GoReturnGap>,
-) -> impl Iterator<Item = Warning> {
-    omission_notes(gaps).into_iter().map(|message| Warning {
-        kind: WarningKind::SkippedPath,
-        message,
-        location: None,
-    })
-}
-
 fn trace_warnings(trace: &Trace) -> Vec<Warning> {
-    trace_warnings_without_go_omissions(trace, &[])
-}
-
-fn trace_warnings_without_go_omissions(trace: &Trace, go_omissions: &[String]) -> Vec<Warning> {
     let mut warnings = Vec::new();
-    for message in trace
-        .warnings
-        .strip_suffix(go_omissions)
-        .unwrap_or(&trace.warnings)
-    {
+    for message in &trace.warnings {
         warnings.push(Warning {
             kind: WarningKind::SkippedPath,
             message: message.clone(),

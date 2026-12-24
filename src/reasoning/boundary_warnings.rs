@@ -1,4 +1,4 @@
-use crate::cpg::{BoundaryKind, CodePropertyGraph, LossReason, Relation, Trace};
+use crate::cpg::{BoundaryKind, CodePropertyGraph, Trace};
 use crate::navigation::types::{Warning, WarningKind};
 use crate::reasoning::types::ReasoningWarning;
 
@@ -10,13 +10,6 @@ pub(super) fn boundary_warnings(cpg: &CodePropertyGraph, trace: &Trace) -> Vec<W
         .iter()
         .chain(&trace.added.boundary)
         .filter_map(|edge| {
-            // The Go return omission summary already accounts for these calls.
-            if edge.relation == Relation::ReturnFlow
-                && edge.reason == LossReason::DepthCap
-                && cpg.go_return_sites.is_result(edge.to)
-            {
-                return None;
-            }
             let target = cpg.to_var_location(edge.to)?;
             let kind = match edge.kind {
                 BoundaryKind::CrossFunction => "cross-function",

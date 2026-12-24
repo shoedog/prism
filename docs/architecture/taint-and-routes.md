@@ -11,9 +11,21 @@
 
   The walk cannot follow a value that leaves in a response and comes back in a later request (#1065). One of 226 examined removals was such a flow. The frame rule leaves uncertified singleton returns to the ordinary gates. The crossing cap permits at most two frames.
 
-  Go interface returns (#1172) use the binding outcome for each source call that supplies an entire assigned value. A sole call can supply the full tuple. In a list of right-hand values, the call supplies only the corresponding left-hand slot. Every candidate must be `Exact` and `InterfaceDispatch`. Count distinct declarations before checking whether their bodies can supply return operands. With two to five declarations, Step 5c emits the supported components for each body into byte-matched result definitions, skipping Go `_` slots. Direct argument-to-result flow stays live. `nav call-stats` reports over-limit sites in `return_flow_skipped_go_target_limit`, mixed-grade sites in `return_flow_skipped_mixed`, and admitted sites with incomplete bodies or returns in `return_flow_go_partial`. An omission requires the one-target destination rule to admit the assignment. At least one slot must receive a result, and each non-blank slot must match a simple variable definition by bytes. An otherwise eligible site skipped for source syntax counts toward `return_flow_skipped_multi`.
+  Go interface returns (#1172) use calls with two to five distinct, exact interface-dispatch
+  targets and byte-matched result definitions. A sole call can supply the tuple. A call among
+  several right-hand values supplies its corresponding slot. Step 5c uses the same operands as
+  for a singleton, including its usual CFG rules and Go blank slots. Call statistics count
+  sites above the limit, mixed pools, and partial return sets.
 
-  An exact argument descent at an admitted Go interface call records the selected callee, including at calls that discard the result. A callee-local root may ascend through a certified return. A descended value must return to its entered site. The depth-zero CFG gate uses the owning return statement for new synthetic return paths. The same checks apply in the wrapped-assignment stage and sanitizer bypass. The CPG retains the targets of Go interface calls that produced result definitions or omission evidence. The walk uses those bindings to certify returns and find affected calls. Node-keyed walks and replay omit these return hops. When the walk visits a returned operand or a read within that operand, navigation reports the affected calls once per reason, with a count, the first call location and the method name. The warning explains when the selected analysis skips these returns, when Prism retries with a simpler analysis, when it cannot match a returned value to its call, or when it reaches the limit on steps between functions. A sanitizer bypass with incomplete Go return coverage cannot establish `Sanitized`. Navigation and return-enabled review identify the selected method, call and return locations, result slot and number of possible targets on the displayed witness. Frontier answers count distinct listed lines whose recorded paths include one of these return hops. Text, Markdown and JSON include this note whenever the count is positive.
+  The Go step runs after the ordinary framed walk and wrapped-assignment stage. It considers
+  singleton projections for methods the root reached. A projected return can leave a method
+  where the source started or go back to the exact call the value entered. The step keeps
+  complete paths to additional nodes while preserving the ordinary walk's reachability,
+  boundaries and diagnostics. A later return on an added path must also have an entered call.
+  To descend into another Go call, the added path requires a proved concrete or free-function
+  binding. A sanitizer bypass must pass the same exclusions. Parsed
+  files are required to certify the extra paths. Witness notes identify the selected method
+  and result slot and list up to five affected lines, with a count of any remaining lines.
 
   Set `PRISM_TAINT_CROSSING_TRACE=1` to write accepted crossings, return-value inputs and refusals to stderr. The walk records snake_case loss reasons and local cuts. Navigation and sanitizer-bypass re-walks print `site=`, `slot=` and `grades=`. The grades describe resolver candidates of any grade and are the binding grades the walk decides by: a cross-file JS `free_single` call prints `Exact` there although navigation reports it NameOnly (#891). The empty form `site=- slot=- grades=[]` means “not established”. Review mode (`--format review`, either return-flow setting) prints the reason and `edge_grade` and omits site fields.
 

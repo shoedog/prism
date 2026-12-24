@@ -53,6 +53,7 @@ struct Asked {
 /// The per-root return vetoes: recorded by the framed pass, consulted by its replay.
 #[derive(Debug, Default)]
 pub(super) struct ReturnVetoes {
+    pub(super) go_variant: Option<std::rc::Rc<super::go_returns::GoVariant>>,
     asked: BTreeMap<(NodeIndex, NodeIndex), Asked>,
     /// The nodes the framed pass visited; `Some` only once that pass fell back.
     fallback: Option<BTreeSet<NodeIndex>>,
@@ -107,10 +108,6 @@ impl ReturnVetoes {
         self.fallback = Some(visited);
     }
 
-    pub(super) fn is_fallback(&self) -> bool {
-        self.fallback.is_some()
-    }
-
     /// A vetoed hop of the replay, published by [`Self::publish`].
     pub(super) fn defer(&mut self, cut: TraceCut, label: Option<FlowConfidence>) {
         self.deferred.push((cut, label));
@@ -159,7 +156,7 @@ impl ReturnVetoes {
         let Some(visited) = &self.fallback else {
             return;
         };
-        if CodePropertyGraph::walk_proof_frame_diagnostics() {
+        if self.go_variant.is_none() && CodePropertyGraph::walk_proof_frame_diagnostics() {
             // A diagnostic only: it has no bearing on the walk, including when stderr is closed.
             let unreached = visited.iter().filter(|&&n| !reached(trace, n)).count();
             let _ = writeln!(

@@ -1,5 +1,5 @@
 use super::*;
-use crate::cpg::{CpgEdge, LossReason};
+use crate::cpg::CpgEdge;
 
 fn go(source: &str) -> Case {
     let files = parse_files(Language::Go, &[("a", source)], "go");
@@ -26,74 +26,44 @@ func run(i I) string {
 "#;
 
 #[test]
-fn go_multi_return_bare_and_compound_keep_tuple_slot() {
-    // A{}.M supplies a; B{}.M supplies b plus the suffix. The integer is dropped.
+fn go_multi_return_tuple_requires_source_and_obeys_the_cfg_gate() {
     let case = go(TUPLE);
-    let sink = case.def(TUPLE, "result :=", 0);
-    for (def, synthetic) in [("a :=", false), ("b :=", true)] {
-        let root = case.def(TUPLE, def, 0);
-        let trace = case.walk(true, true, &[root]);
-        let hops = trace.witness_hops(root, sink);
-        assert!(
-            hops.iter().any(|hop| hop.2 == RF),
-            "missing tuple return from {def}"
-        );
-        assert_eq!(
-            hops.iter()
-                .any(|hop| hop.2 == super::super::Relation::ReturnInput),
-            synthetic
-        );
+    let result = case.def(TUPLE, "result :=", 0);
+    let bare = case.def(TUPLE, "a :=", 0);
+    let compound = case.def(TUPLE, "b :=", 0);
+    let trace = case.walk(true, true, &[bare, compound]);
+    assert!(trace
+        .witness_hops(bare, result)
+        .iter()
+        .any(|hop| hop.2 == RF));
+    assert!(!trace.frontier_by_root[&compound].contains(&result));
+    for (framed, source) in [(true, false), (false, true)] {
+        let control = case.walk(framed, source, &[bare]);
+        assert!(control.go_return_hops.is_empty());
+        assert!(!control.frontier_by_root[&bare].contains(&result));
     }
     assert_eq!(case.cpg.return_flow_stats.return_flow_edges, 2);
 }
 
 #[test]
-fn go_multi_return_warning_when_the_return_cannot_be_matched() {
+fn go_multi_return_respects_bypass_exclusions() {
     let case = go(TUPLE);
     let root = case.def(TUPLE, "a :=", 0);
-    let trace = case.walk(true, false, &[root]);
-    assert_eq!(
-        trace.warnings,
-        ["Go: returns from 1 call were left out because Prism could not match the returned value to its call, first at a.go:14 (M)"]
-    );
-    assert!(case.walk(true, true, &[root]).warnings.is_empty());
-}
-
-#[test]
-fn go_multi_return_walk_does_not_resolve_a_site_again() {
-    use crate::resolution::js_ts::anonymous::BINDING_CALLS;
-
-    let case = go(TUPLE);
-    let roots = [case.def(TUPLE, "a :=", 0), case.def(TUPLE, "b :=", 0)];
-    let sink = case.def(TUPLE, "result :=", 0);
-    BINDING_CALLS.with(|calls| calls.replace(Some(Default::default())));
-    let trace = case.walk(true, true, &roots);
-    let calls = BINDING_CALLS.with(|calls| calls.take().unwrap());
-    for root in roots {
-        assert!(trace.frontier_by_root[&root].contains(&sink));
-    }
-    assert!(
-        calls.is_empty(),
-        "re-resolved retained return sites: {calls:?}"
-    );
-
-    let position = TUPLE.find("i.M()").unwrap();
-    let site = case
-        .cpg
-        .call_graph
-        .calls
-        .values()
-        .flatten()
-        .find(|site| site.start_byte == position)
-        .unwrap();
-    BINDING_CALLS.with(|calls| calls.replace(Some(Default::default())));
-    let binding = case.cpg.call_graph.resolve_call_site_binding(site);
-    let calls = BINDING_CALLS.with(|calls| calls.take().unwrap());
-    assert_eq!(binding.resolved.len(), 2);
-    assert_eq!(
-        calls.into_iter().collect::<Vec<_>>(),
-        [(("a.go".to_owned(), (position, position + "i.M()".len())), 1)]
-    );
+    let returned = case.use_(TUPLE, "return 1, a", 10);
+    let result = case.def(TUPLE, "result :=", 0);
+    let view = AstOrderView::new(&case.cpg, &case.files);
+    let bypass = |exclude| {
+        with_walk_proofs(Some(framed_proofs()), || {
+            case.cpg.taint_trace_nodes_excluding_with_mode(
+                &[root],
+                Some(&view),
+                &exclude,
+                ReturnFlowMode::On,
+            )
+        })
+    };
+    assert!(bypass(BTreeSet::new()).in_frontier(result));
+    assert!(!bypass(BTreeSet::from([(returned, result)])).in_frontier(result));
 }
 
 const PAIRED: &str = r#"package p
@@ -240,18 +210,9 @@ fn go_multi_return_ignores_nested_assignment_call() {
         .any(|hop| hop.2 == RF));
     assert!(!trace.frontier_by_root[&root].contains(&clean));
     assert!(trace.warnings.is_empty(), "{:?}", trace.warnings);
-    assert!(trace.go_return_gaps.is_empty());
     assert_eq!(case.cpg.return_flow_stats.return_flow_skipped_multi, 0);
-    let debug = format!("{trace:?}");
-    assert!(debug.contains("go_return_hops"));
-    assert!(!debug.contains("go_return_gaps"));
-    let debug_control = format!("{:?}", Trace::default());
-    assert!(!debug_control.contains("go_return_hops"));
-    assert!(!debug_control.contains("go_return_gaps"));
-
-    let no_source = case.walk(true, false, &[root]);
-    assert_eq!(no_source.warnings, ["Go: returns from 1 call were left out because Prism could not match the returned value to its call, first at a.go:12 (M)"]);
-    assert!(format!("{no_source:?}").contains("go_return_gaps"));
+    assert!(format!("{trace:?}").contains("go_return_hops"));
+    assert!(!format!("{:?}", Trace::default()).contains("go_return_hops"));
 }
 
 #[test]
@@ -285,9 +246,7 @@ fn go_multi_return_counts_only_assigned_calls_above_the_target_limit() {
             .return_flow_skipped_non_simple_lhs,
         1
     );
-    assert_eq!(trace.warnings, [
-        "Go: 2 calls take a result from one of more than 5 possible methods and were not followed, first at a.go:11 (M, 6 methods)",
-    ]);
+    assert!(trace.go_return_hops.is_empty());
 }
 
 #[test]
@@ -312,45 +271,6 @@ fn go_multi_return_ignores_unsupported_and_discarded_destinations() {
     );
     assert_eq!(case.cpg.return_flow_stats.return_flow_skipped_blank_lhs, 1);
     assert!(trace.warnings.is_empty(), "{:?}", trace.warnings);
-    assert!(trace.go_return_gaps.is_empty());
-}
-
-#[test]
-fn go_multi_return_warning_at_the_limit_between_functions() {
-    let source = r#"package p
-type I interface { M() string }
-type A struct{}
-type B struct{}
-func origin() string {
-    seed := "one"
-    return seed
-}
-func relay() string {
-    value := origin()
-    return value
-}
-func (A) M() string {
-    value := relay()
-    return value
-}
-func (B) M() string { return "safe" }
-func run(i I) {
-    result := i.M()
-    _ = result
-}
-"#;
-    let case = go(source);
-    let root = case.def(source, "seed :=", 0);
-    let result = case.def(source, "result :=", 0);
-    let trace = case.walk(true, true, &[root]);
-    assert!(trace.boundary.iter().any(|edge| edge.to == result
-        && edge.relation == RF
-        && edge.reason == LossReason::DepthCap));
-    assert!(!trace.frontier_by_root[&root].contains(&result));
-    assert_eq!(
-        trace.warnings,
-        ["Go: returns from 1 call were left out because Prism reached its limit on steps between functions, first at a.go:19 (M)"]
-    );
 }
 
 #[test]
@@ -386,65 +306,13 @@ fn go_multi_return_pairs_with_entered_call_and_keeps_direct_flow() {
         !trace.frontier_by_root[&root].contains(&clean),
         "taint escaped to the clean invocation"
     );
-    assert!(trace
-        .cuts
-        .iter()
-        .any(|cut| cut.to == clean && cut.reason == LossReason::ReturnNotEnteredSite));
-}
-
-#[test]
-fn go_multi_return_replay_does_not_cross_into_clean_invocation() {
-    // A returns user to first and second. B returns a constant. clean receives a literal
-    // under either implementer. Remove only the two direct shortcuts to expose projection loss.
-    let source = PAIRED
-        .replace("return v + \" suffix\"", "return \"safe\"")
-        .replace("    clean :=", "    second := i.M(user)\n    clean :=")
-        .replace("return first + clean", "return first + second + clean");
-    let case = go(&source);
-    let root = case.def(&source, "user :=", 0);
-    let first = case.def(&source, "first :=", 0);
-    let second = case.def(&source, "second :=", 0);
-    let clean = case.def(&source, "clean :=", 0);
-    let first_arg = case.use_(&source, "first := i.M(user)", 13);
-    let second_arg = case.use_(&source, "second := i.M(user)", 14);
-    let excluded = BTreeSet::from([(first_arg, first), (second_arg, second)]);
-    let view = AstOrderView::new(&case.cpg, &case.files);
-    assert!(
-        crate::cpg::trace_frames_fallback_tests::framed_pass_falls_back(
-            &case.cpg,
-            Some(&view),
-            root,
-            &excluded,
-        ),
-        "paired Go returns must produce a projection conflict in this fixture"
-    );
-    let trace = with_walk_proofs(Some(framed_proofs()), || {
-        case.cpg.taint_trace_nodes_excluding_with_mode(
-            &[root],
-            Some(&view),
-            &excluded,
-            ReturnFlowMode::On,
-        )
-    });
-    let reached = &trace.frontier_by_root[&root];
-    assert!([first, second, clean]
-        .into_iter()
-        .all(|result| !reached.contains(&result)));
-    assert!(trace
-        .cuts
-        .iter()
-        .any(|cut| cut.to == clean && cut.reason == LossReason::ReturnNotEnteredSite));
-    assert_eq!(
-        trace.warnings,
-        ["Go: returns from 2 calls were left out because Prism retried with a simpler analysis after finding conflicting paths, first at a.go:9 (M)"]
-    );
 }
 
 #[test]
 fn go_multi_return_mixed_binding_pool_is_counted_and_refused() {
     // Start with a real Go interface site. Lower one resolver grade at the shared admission
     // boundary to test a mixed outcome independently of the current homogeneous Go ladder.
-    use crate::cpg::go_returns::{omission_notes, GoReturnGap, ReturnPool};
+    use crate::cpg::go_returns::ReturnPool;
     let case = go(PAIRED);
     let site = case
         .cpg
@@ -467,11 +335,7 @@ fn go_multi_return_mixed_binding_pool_is_counted_and_refused() {
         panic!("mixed Go dispatch pool must omit every return");
     };
     let mut stats = crate::cpg::ReturnFlowStats::default();
-    let gap = reason
-        .record(&mut stats)
-        .expect("mixed Go dispatch must report an omission");
-    let note = GoReturnGap::new(site.into(), gap);
-    assert_eq!(omission_notes([&note]), ["Go: returns from 1 call were left out because the possible methods could not all be confirmed, first at a.go:9 (M, 2 methods)"]);
+    reason.record(&mut stats);
     assert_eq!(stats.return_flow_skipped_mixed, 1);
     assert_eq!(stats.return_flow_skipped_go_target_limit, 0);
 
@@ -480,13 +344,13 @@ fn go_multi_return_mixed_binding_pool_is_counted_and_refused() {
         panic!("mixed grades must still be refused without a tracked site");
     };
     let mut stats = crate::cpg::ReturnFlowStats::default();
-    assert!(untracked.record(&mut stats).is_none());
+    untracked.record(&mut stats);
     assert_eq!(stats.return_flow_skipped_mixed, 1);
 }
 
 #[test]
 fn go_multi_return_rejects_unmatched_call_syntax() {
-    use crate::cpg::go_returns::{omission_notes, GoReturnGap, ReturnPool};
+    use crate::cpg::go_returns::ReturnPool;
     let case = go(PAIRED);
     let site = case
         .cpg
@@ -511,12 +375,8 @@ fn go_multi_return_rejects_unmatched_call_syntax() {
         panic!("a span that is not the source call cannot admit the dispatch pool");
     };
     let mut stats = crate::cpg::ReturnFlowStats::default();
-    let gap = reason
-        .record(&mut stats)
-        .expect("unmatched source syntax needs an omission");
+    reason.record(&mut stats);
     assert_eq!(stats.return_flow_skipped_multi, 1);
-    let note = GoReturnGap::new((&mismatched).into(), gap);
-    assert_eq!(omission_notes([&note]), ["Go: returns from 1 call were left out because Prism could not match the call to valid Go syntax, first at a.go:9 (M)"]);
 }
 
 #[test]
@@ -547,40 +407,8 @@ fn go_multi_return_keeps_explicit_branch_with_naked_alternative() {
             suppress_shortcut: false
         }
     )));
-    assert!(
-        trace.warnings.iter().any(
-            |warning| warning.contains("B.M: returns a named result without an explicit value")
-        ),
-        "missing partial Go return coverage warning"
-    );
+    assert_eq!(case.cpg.return_flow_stats.return_flow_go_partial, 2);
 }
 
-#[test]
-fn go_multi_return_recursive_route_keeps_self_cut() {
-    // With A entered, i may select A again when n > 0; both A and B can return v.
-    let source = r#"package p
-type I interface { M(I, string, int) string }
-type A struct{}
-type B struct{}
-func (A) M(i I, v string, n int) string {
-    if n > 0 {
-        child := i.M(i, v, n-1)
-        return child
-    }
-    return v
-}
-func (B) M(i I, v string, n int) string { return v }
-"#;
-    let case = go(source);
-    let root = case.use_(source, "return v\n", 7);
-    let child = case.def(source, "child :=", 0);
-    let trace = case.walk(true, true, &[root]);
-    assert!(
-        trace
-            .boundary
-            .iter()
-            .any(|edge| edge.to == child && edge.reason == LossReason::SelfReturn),
-        "missing bounded recursive interface self-return"
-    );
-    assert!(!trace.frontier_by_root[&root].contains(&child));
-}
+#[path = "trace_go_return_bounds_tests.rs"]
+mod bounds;

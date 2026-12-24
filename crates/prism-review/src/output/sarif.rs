@@ -232,7 +232,7 @@ pub fn to_sarif(inputs: &SarifInputs) -> serde_json::Value {
                 inputs.min_confidence,
                 inputs.resolution,
             )?;
-            let result = build_result(
+            let mut result = build_result(
                 finding,
                 quality,
                 confidence,
@@ -241,6 +241,9 @@ pub fn to_sarif(inputs: &SarifInputs) -> serde_json::Value {
                 view.sources,
                 &mut escaping,
             );
+            if let Some(evidence) = evidence {
+                super::review::append_go_return_notes(&mut result.message.text, evidence);
+            }
             let category = finding.category.as_deref().unwrap_or(UNCATEGORIZED);
             rule_meta
                 .entry(result.rule_id.clone())

@@ -364,6 +364,8 @@ impl EvidencePath {
         evidence.crossed_unlabeled |= current != root;
         evidence.hops.reverse();
         evidence.go_return_notes.reverse();
+        // This flag controls the review stage for wrapped assignments.
+        evidence.added &= evidence.go_return_notes.is_empty();
         evidence
     }
 }

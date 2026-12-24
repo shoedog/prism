@@ -836,10 +836,6 @@ pub(super) fn slice_attributed_impl(
             .or_else(|| own.evidence.get(&sink))
             .cloned()
             .unwrap_or_else(|| EvidencePath::unlabeled_for("taint"));
-        for note in &finding_evidence.go_return_notes {
-            finding.description.push_str(". ");
-            finding.description.push_str(note);
-        }
         let at = (file.as_str(), *line);
         rec.sink(result.findings.len(), category, at, source_location);
         result.findings.push(finding);

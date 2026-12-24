@@ -81,14 +81,7 @@ fn go_multi_return_cache_five_six_five() {
                     trace.frontier_by_root[&seed].contains(&result),
                     expected != 0
                 );
-                assert_eq!(
-                    trace
-                        .warnings
-                        .iter()
-                        .any(|note| note.contains("more than 5 possible methods")
-                            && note.contains(", 6 methods)")),
-                    expected == 0
-                );
+                assert_eq!(!trace.go_return_hops.is_empty(), expected != 0);
             }
         };
         assert_returns(&cold);
@@ -181,8 +174,8 @@ fn go_multi_return_cache_parallel_call_positions() {
                 prism::cpg::ReturnFlowMode::On,
             );
             assert_eq!(
-                trace.parents_by_root.get(&(seed, results[i / 2])),
-                Some(&(seed, prism::cpg::Relation::ReturnFlow)),
+                trace.go_return_hops.contains_key(&(seed, results[i / 2])),
+                true,
                 "{kind}: no return from method on line {line}"
             );
             assert!(!trace.frontier_by_root[&seed].contains(&results[1 - i / 2]));

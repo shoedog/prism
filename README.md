@@ -180,9 +180,8 @@ frames, which the crossing cap prevents.
 
 Go interface calls with two to five possible methods can carry a returned value to the variable
 that receives it. With `--sink`, the witness names the method and reports the number of possible
-targets. Without a sink, the answer counts the listed lines whose recorded paths include one of
-these returns. If a returned operand reaches a limit of the model, the answer reports the number
-of affected calls once per reason.
+targets. The answer lists up to five locations reached through these returns and counts any
+remaining affected lines.
 
 `onboard` packages one cached navigation build into a bounded project-orientation report: inventory,
 language counts, module connectivity, call-resolution totals, warnings, and suggested follow-up queries.
@@ -959,7 +958,7 @@ Cache behavior:
 - **Miss:** Cache stale or absent → full rebuild
 
 The current CPG cache format is v239. DataFlow confidence labels, reaching-definition function
-statistics, and bounded Go interface return coverage agree across cold builds, full hits, and
+statistics, and bounded Go interface return bindings agree across cold builds, full hits, and
 partial hits. Capture reads inside deferred or nested
 callables currently use `NameOnly(CfgIncomplete)`; this B8 capture rule is **PROVISIONAL** pending
 callable-timing work.

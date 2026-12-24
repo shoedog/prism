@@ -72,7 +72,8 @@ pub(super) fn collect<'a>(
                             // The old path queried these reads only after admitting a
                             // singleton exact callee and simple LHS. Keep that gate so
                             // unresolved calls never trigger semantic-use walks.
-                            let rhs_uses = if singleton_exact(&outcome).is_some()
+                            let rhs_uses = if (singleton_exact(&outcome).is_some()
+                                || metadata.interface.contains_key(&facts.len()))
                                 && !assignment.lvalues.is_empty()
                                 && assignment
                                     .lvalues

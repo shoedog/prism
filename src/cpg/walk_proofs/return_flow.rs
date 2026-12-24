@@ -15,7 +15,6 @@ use petgraph::graph::NodeIndex;
 
 use super::syntax::{function_at, returned_operand};
 use super::SiteCert;
-#[cfg(test)]
 use super::Verdict;
 use crate::ast::AssignmentCallInfo;
 use crate::call_graph::FunctionId;
@@ -26,7 +25,6 @@ use crate::data_flow::VarAccessKind;
 
 const FAMILY: &str = "return_flow";
 
-#[cfg(test)]
 pub(in crate::cpg) fn prove_return_flow(
     cpg: &CodePropertyGraph,
     view: &dyn SameLineOrderView,

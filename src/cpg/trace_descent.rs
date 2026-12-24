@@ -473,7 +473,6 @@ impl CodePropertyGraph {
         depth: usize,
         cache: &mut BTreeMap<DescentGateKey, Result<(), LossReason>>,
         policy: Option<&super::TaintCrossingPolicy<'_>>,
-        proved_go_return: bool,
     ) -> Result<(), LossReason> {
         use super::BoundaryKind::*;
         match kind {
@@ -485,9 +484,6 @@ impl CodePropertyGraph {
             return Err(LossReason::DepthCap);
         }
         if relation == Relation::ReturnFlow {
-            if proved_go_return {
-                return Ok(());
-            }
             return self.return_flow_ascent(from, to);
         }
         self.descend_target(from, to, label, cache)?;

@@ -74,6 +74,24 @@ impl AddedReach {
         self.hops.iter().map(|hop| hop.hop)
     }
 
+    /// Share identical witness prefixes without merging different arrivals at a node.
+    pub(super) fn keep_path(
+        &mut self,
+        reached: (NodeIndex, NodeIndex),
+        path: &[WitnessHop],
+        prefixes: &mut BTreeMap<(Option<usize>, WitnessHop), usize>,
+    ) {
+        let mut before = None;
+        for &hop in path {
+            let index = *prefixes.entry((before, hop)).or_insert_with(|| {
+                self.hops.push(AddedHop { hop, before });
+                self.hops.len() - 1
+            });
+            before = Some(index);
+        }
+        self.nodes.extend(before.map(|last| (reached, last)));
+    }
+
     /// Keeps the route that ends at `last` in the walk's own record, in which `up` gives the hop
     /// into a place and the place before it; `kept` holds the places of this record kept so far.
     fn keep<P: Copy + Ord>(
@@ -206,9 +224,7 @@ impl CodePropertyGraph {
         // The new entries go to a trace of their own. The node-keyed state reads its parents there.
         let mut stage = Trace::default();
         let mut stage_vetoes = ReturnVetoes::default();
-        if vetoes.is_fallback() {
-            stage_vetoes.fell_back(BTreeSet::new());
-        }
+        stage_vetoes.go_variant = vetoes.go_variant.clone();
         let starts = |node: &NodeIndex| published.contains(node) && self.feeds_across_lines(*node);
         macro_rules! walk_on {
             ($walk:expr) => {
@@ -313,10 +329,6 @@ impl CodePropertyGraph {
             .added
             .ordering_warnings
             .extend(stage.ordering_warnings);
-        trace.go_return_hops.extend(stage.go_return_hops);
-        for (seed, gaps) in stage.go_return_gaps {
-            trace.go_return_gaps.entry(seed).or_default().extend(gaps);
-        }
     }
 
     /// The one line of the targets `root` feeds, if a CFG statement stands there.

@@ -23,16 +23,34 @@ pub const MAX_TAINT_DESCENT_DEPTH: usize = 2;
 /// ([`ReplayState`]). Then the second stage adds what the wrapped assignments feed across lines
 /// (`trace_feeds`).
 macro_rules! walk_root {
-    ($cpg:expr, $framed:expr, $($arg:expr),+ $(,)?) => {
-        let mut vetoes = ReturnVetoes::default();
-        let fallback =
-            $framed && $cpg.taint_trace_from_root::<FramedState>($($arg),+, &mut vetoes);
+    ($cpg:expr, $framed:expr, $vetoes:expr; $($arg:expr),+ $(,)?) => {
+        let vetoes = $vetoes;
+        let fallback = $framed && $cpg.taint_trace_from_root::<FramedState>($($arg),+, vetoes);
         if fallback && vetoes.any() {
-            $cpg.taint_trace_from_root::<ReplayState>($($arg),+, &mut vetoes);
+            $cpg.taint_trace_from_root::<ReplayState>($($arg),+, vetoes);
         } else if !$framed || fallback {
-            $cpg.taint_trace_from_root::<NodeState>($($arg),+, &mut vetoes);
+            $cpg.taint_trace_from_root::<NodeState>($($arg),+, vetoes);
         }
-        $cpg.add_wrapped_reach($framed, $($arg),+, &mut vetoes);
+        $cpg.add_wrapped_reach($framed, $($arg),+, vetoes);
+    };
+}
+
+pub(super) use walk_root;
+
+macro_rules! walk_and_add_go_returns {
+    ($cpg:expr, $framed:expr, $add:expr, $trace:expr, $root:expr, $file:expr, $line:expr,
+     $scope:expr, $cfg:expr, $order:expr, ($view:expr, $proof:expr), $descent:expr,
+     $excluded:expr, $mode:expr, $policy:expr, $ledger:expr $(,)?) => {
+        walk_root!(
+            $cpg, $framed, &mut ReturnVetoes::default();
+            $trace, $root, $file, $line, $scope, $cfg, $order,
+            ($view, $proof), $descent, $excluded, $mode, $policy, $ledger,
+        );
+        if $add && $framed && !$cpg.go_return_sites.is_empty() {
+            $cpg.add_go_returns(
+                $trace, $root, $file, $line, $scope, $cfg, $order, $view, $excluded, $mode, $policy,
+            );
+        }
     };
 }
 
@@ -120,8 +138,6 @@ pub struct Trace {
     pub data_flow_hops: BTreeMap<(NodeIndex, NodeIndex), EvidenceHop>,
     /// Target-specific Go interface return notes, keyed by the graph hop.
     pub go_return_hops: BTreeMap<(NodeIndex, NodeIndex), String>,
-    /// Incomplete Go interface return coverage observed by each root's walk.
-    pub go_return_gaps: BTreeMap<NodeIndex, BTreeSet<super::go_returns::GoReturnGap>>,
     /// Distinct refused-hop records per root. Parallel hops may retain different reasons
     /// or diagnostics. Warning emission deduplicates separately.
     pub boundary: BTreeSet<BoundaryEdge>,
@@ -150,9 +166,6 @@ impl std::fmt::Debug for Trace {
         // Keep legacy traces byte-identical when the Go return rule contributed no evidence.
         if !self.go_return_hops.is_empty() {
             debug.field("go_return_hops", &self.go_return_hops);
-        }
-        if !self.go_return_gaps.is_empty() {
-            debug.field("go_return_gaps", &self.go_return_gaps);
         }
         debug.finish()
     }
@@ -331,9 +344,10 @@ impl CodePropertyGraph {
             };
             let no_exclusions: ExcludedHops = &|_, _, _| false;
             for root in roots {
-                walk_root!(
+                walk_and_add_go_returns!(
                     self,
                     framed,
+                    true,
                     &mut trace,
                     root,
                     file,
@@ -350,7 +364,6 @@ impl CodePropertyGraph {
                 );
             }
         }
-        trace.publish_go_return_limits();
         self.attach_data_flow_hops(&mut trace);
         trace
     }
@@ -372,7 +385,14 @@ impl CodePropertyGraph {
         order: Option<&dyn SameLineOrderView>,
         return_flow_mode: ReturnFlowMode,
     ) -> Trace {
-        self.taint_trace_nodes_impl(roots, order, &|_, _, _| false, return_flow_mode, "primary")
+        self.taint_trace_nodes_impl(
+            roots,
+            order,
+            &|_, _, _| false,
+            return_flow_mode,
+            "primary",
+            true,
+        )
     }
 
     /// P14 fix-wave BLOCKER fix: like [`Self::taint_trace_nodes`], but every hop `(from, to)` in
@@ -413,16 +433,17 @@ impl CodePropertyGraph {
         excluded: ExcludedHops<'_>,
         return_flow_mode: ReturnFlowMode,
     ) -> Trace {
-        self.taint_trace_nodes_impl(roots, order, excluded, return_flow_mode, "bypass")
+        self.taint_trace_nodes_impl(roots, order, excluded, return_flow_mode, "bypass", true)
     }
 
-    fn taint_trace_nodes_impl(
+    pub(super) fn taint_trace_nodes_impl(
         &self,
         roots: &[NodeIndex],
         order: Option<&dyn SameLineOrderView>,
         excluded_hops: ExcludedHops<'_>,
         return_flow_mode: ReturnFlowMode,
         walk: &'static str,
+        add_go_returns: bool,
     ) -> Trace {
         super::trace_proofs::check_walk_proofs();
         let framed = Self::walk_proof_frames(return_flow_mode);
@@ -480,9 +501,10 @@ impl CodePropertyGraph {
             };
 
             for root in selected_roots {
-                walk_root!(
+                walk_and_add_go_returns!(
                     self,
                     framed,
+                    add_go_returns,
                     &mut trace,
                     root,
                     &file,
@@ -499,7 +521,6 @@ impl CodePropertyGraph {
                 );
             }
         }
-        trace.publish_go_return_limits();
         self.attach_data_flow_hops(&mut trace);
         trace
     }
@@ -614,6 +635,8 @@ impl CodePropertyGraph {
 
     /// Tier-1 opt-in adapter: preserve the existing FlowPath fan shape while
     /// sourcing reachability from the same mode-aware trace walker as Tier-2.
+    /// Follows singleton returns. The additional Go interface returns require parsed
+    /// files to certify the call and its return operands, which this entry point lacks.
     pub fn taint_forward_cfg_with_return_flow(
         &self,
         sources: &[(String, usize)],
@@ -621,6 +644,8 @@ impl CodePropertyGraph {
         self.taint_forward_cfg_with_return_flow_labeled(sources).0
     }
 
+    /// The labeled form of [Self::taint_forward_cfg_with_return_flow], with the same
+    /// parsed-file requirement for Go interface returns.
     pub fn taint_forward_cfg_with_return_flow_labeled(
         &self,
         sources: &[(String, usize)],
@@ -879,20 +904,6 @@ impl CodePropertyGraph {
         target: NodeIndex,
         view: Option<&dyn SameLineOrderView>,
     ) -> bool {
-        self.cfg_valid_with_go_return(src_file, src_line, cfg_set, has_cfg, target, view, false)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn cfg_valid_with_go_return(
-        &self,
-        src_file: &str,
-        src_line: usize,
-        cfg_set: Option<&BTreeSet<(String, usize)>>,
-        has_cfg: bool,
-        target: NodeIndex,
-        view: Option<&dyn SameLineOrderView>,
-        go_return: bool,
-    ) -> bool {
         if !has_cfg {
             return true;
         }
@@ -904,9 +915,7 @@ impl CodePropertyGraph {
             // Under the `return_input` rule the owning return STATEMENT's line stands for it (the
             // component's own line can be a later one). Without the source or a node the file's
             // own return list holds, the hop is refused (main's behaviour for a `ReturnValue`).
-            node @ CpgNode::ReturnValue { file, .. }
-                if go_return || self.walk_proof_maps_return_values() =>
-            {
+            node @ CpgNode::ReturnValue { file, .. } if self.walk_proof_maps_return_values() => {
                 let statement = view
                     .and_then(|view| view.ledger_file(file))
                     .and_then(|parsed| super::walk_proofs::return_statement_line(parsed, node));

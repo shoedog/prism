@@ -13,9 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use petgraph::graph::NodeIndex;
-use petgraph::visit::EdgeRef;
 
-use super::go_returns::{GapKind, GoReturnGap};
 use super::trace::{ReturnFlowMode, SameLineOrderView, Trace};
 use super::trace_cuts::{BoundaryEdge, CrossingLedger, SiteEvidence, TraceCut};
 use super::trace_descent::{DescentGateKey, LossReason};
@@ -50,7 +48,7 @@ pub(super) trait WalkRun: Default {
         _cpg: &CodePropertyGraph,
         _view: Option<&dyn SameLineOrderView>,
         _hop: (NodeIndex, NodeIndex),
-    ) -> Option<(ReturnStep, Option<String>)> {
+    ) -> Option<ReturnStep> {
         None
     }
 }
@@ -62,6 +60,7 @@ impl WalkRun for () {
 /// An accepted hop, as `advance` and `record` see it; `relation` is the admitted one.
 pub(super) struct Hop<'a> {
     pub cpg: &'a CodePropertyGraph,
+    pub go_variant: Option<&'a super::go_returns::GoVariant>,
     pub view: Option<&'a dyn SameLineOrderView>,
     pub from: NodeIndex,
     pub to: NodeIndex,
@@ -287,10 +286,6 @@ impl CodePropertyGraph {
             mut feeds,
         } = walk;
         let mut logged_crossings = BTreeSet::new();
-        let go_returns = S::FRAMED && !vetoes.is_fallback();
-        let mut go_gaps = BTreeSet::new();
-        let mut go_hops = BTreeMap::new();
-        let mut go_owners = BTreeSet::new();
         let site_for = |from, to, relation| self.ledger_site(from, to, relation, ledger?.site_view);
         let zero_gate = |n| self.cfg_valid(src_file, src_line, cfg_scope, has_cfg, n, proof_view);
         while let Some(state) = queue.pop_front() {
@@ -302,22 +297,36 @@ impl CodePropertyGraph {
                 logged_crossings.clear();
             }
             let mut scratch = Trace::default();
-            let (node, depth) = (state.node(), state.depth());
-            if return_flow_mode == ReturnFlowMode::On {
-                self.go_return_sites.observe_gaps(
-                    self,
-                    proof_view,
-                    node,
-                    &mut go_owners,
-                    &mut go_gaps,
-                );
-            }
             let out = if S::FRAMED { &mut scratch } else { &mut *trace };
+            let (node, depth) = (state.node(), state.depth());
             let hops = match feeds {
                 None => self.taint_neighbors(node, return_flow_mode),
                 Some(_) => self.wrapped_neighbors(node, return_flow_mode, resumed),
             };
-            for (next, rel, label, shortcut) in hops {
+            for (next, rel, label, mut shortcut) in hops {
+                let interface_return =
+                    rel == Relation::ReturnFlow && self.go_return_sites.is_result(next);
+                let interface_input = rel == Relation::ReturnInput
+                    && self.go_return_sites.extra_inputs.contains(&next.index());
+                if let Some(variant) = vetoes.go_variant.as_deref() {
+                    if self
+                        .node_file_fn(next)
+                        .is_some_and(|owner| variant.removes_owner(&owner))
+                    {
+                        continue;
+                    }
+                    if (interface_return
+                        && !variant.admits(&self.go_return_sites, self, node, next))
+                        || (interface_input && !variant.supplies_input(self, next))
+                    {
+                        continue;
+                    }
+                    shortcut |= return_flow_mode == ReturnFlowMode::On
+                        && rel == Relation::AssignmentPropagation
+                        && variant.suppresses(&self.go_return_sites, self, node, next);
+                } else if interface_return || interface_input {
+                    continue;
+                }
                 if excluded_hops(node, next, rel) {
                     continue;
                 }
@@ -359,8 +368,6 @@ impl CodePropertyGraph {
                 }
                 let mut relation = rel;
                 let mut crossed = false;
-                let go_return = rel == Relation::ReturnFlow && self.go_return_sites.is_result(next);
-                let mut return_note = None;
                 let kind = self.crossing_kind(node, next, rel, label).or_else(|| {
                     // OFF (no real rule): None, so the walk is main's. At depth zero only a hop
                     // that survives the CFG test is fenced: a CFG-impossible one keeps main's
@@ -382,14 +389,11 @@ impl CodePropertyGraph {
                         // of a fallback root has no rule; at the same point it cuts a return every
                         // framed arrival refused, published once the replay is over.
                         match run.return_step(&state.key(), self, proof_view, (node, next)) {
-                            Some((ReturnStep::Mismatch, _)) => {
+                            Some(ReturnStep::Mismatch) => {
                                 record_cut(out, &mut run, LossReason::ReturnNotEnteredSite);
                                 continue;
                             }
-                            Some((ReturnStep::Next(stack), note)) => {
-                                ret = Some(stack);
-                                return_note = note;
-                            }
+                            Some(ReturnStep::Next(stack)) => ret = Some(stack),
                             None if vetoes.vetoes((node, next)) => {
                                 let site = site_for(node, next, rel);
                                 let cut = TraceCut {
@@ -407,44 +411,26 @@ impl CodePropertyGraph {
                             None => {}
                         }
                     }
-                    if go_return
-                        && (!go_returns
-                            || (kind == BoundaryKind::CrossFunction
-                                && (return_note.is_none()
-                                    || ret == Some(super::trace_frames::Stacks::UNKNOWN))))
-                    {
-                        if let Some(call) = self.go_return_sites.result_call(next) {
-                            let reason = if vetoes.is_fallback() {
-                                GapKind::WalkRetried
-                            } else if !go_returns {
-                                GapKind::WalkDisabled
-                            } else {
-                                GapKind::ReturnUnmatched
-                            };
-                            go_gaps.insert(GoReturnGap::new(call.clone(), reason));
-                        }
-                        continue;
-                    }
-                    // A synthetic value shared with a singleton keeps that edge's legacy CFG gate.
-                    if rel == Relation::ReturnFlow
-                        && !go_return
-                        && depth == 0
-                        && matches!(self.node(node), CpgNode::ReturnValue { .. })
-                        && !zero_gate(node)
-                    {
-                        continue;
-                    }
-                    let gate = self.crossing_gate(
-                        kind,
-                        relation,
-                        node,
-                        next,
-                        label,
-                        depth,
-                        descent_gate_cache,
-                        policy,
-                        go_return,
-                    );
+                    let gate = if interface_return
+                        && kind == BoundaryKind::CrossFunction
+                        && depth < super::trace::MAX_TAINT_DESCENT_DEPTH
+                        && proof_view.is_some_and(|view| {
+                            super::walk_proofs::return_flow_certificate(self, view, node, next)
+                                .is_ok()
+                        }) {
+                        Ok(())
+                    } else {
+                        self.crossing_gate(
+                            kind,
+                            relation,
+                            node,
+                            next,
+                            label,
+                            depth,
+                            descent_gate_cache,
+                            policy,
+                        )
+                    };
                     // Walk proofs, OFF by default; never enter the gate cache.
                     let mut proofs = ProofCtx {
                         view: proof_view,
@@ -461,12 +447,6 @@ impl CodePropertyGraph {
                     let site = site_for(node, next, relation);
                     let location = site.as_ref().map(|site| site.location);
                     if let Err(reason) = gate {
-                        if rel == Relation::ReturnFlow && reason == LossReason::DepthCap {
-                            if let Some(call) = self.go_return_sites.result_call(next) {
-                                go_gaps
-                                    .insert(GoReturnGap::new(call.clone(), GapKind::CrossingLimit));
-                            }
-                        }
                         let first = out.boundary.insert(BoundaryEdge {
                             root,
                             from: node,
@@ -507,20 +487,7 @@ impl CodePropertyGraph {
                     }
                     crossed = true;
                 } else if depth == 0
-                    && !self.cfg_valid_with_go_return(
-                        src_file,
-                        src_line,
-                        cfg_scope,
-                        has_cfg,
-                        next,
-                        proof_view,
-                        go_returns
-                            && rel == Relation::ReturnInput
-                            && self.graph.edges(next).any(|edge| {
-                                matches!(edge.weight(), super::CpgEdge::ReturnFlow { .. })
-                                    && self.go_return_sites.is_result(edge.target())
-                            }),
-                    )
+                    && !self.cfg_valid(src_file, src_line, cfg_scope, has_cfg, next, proof_view)
                 {
                     record_cut(out, &mut run, LossReason::CfgPruned);
                     continue;
@@ -551,6 +518,7 @@ impl CodePropertyGraph {
 
                 let hop = Hop {
                     cpg: self,
+                    go_variant: vetoes.go_variant.as_deref(),
                     view: proof_view,
                     from: node,
                     to: next,
@@ -570,9 +538,6 @@ impl CodePropertyGraph {
                     state.record(&mut run, &next_state, &hop);
                     out.frontier_by_root.entry(root).or_default().insert(next);
                     out.parents_by_root.insert((root, next), (node, relation));
-                    if let Some(note) = return_note {
-                        go_hops.insert((node, next), note);
-                    }
                     queue.push_back(next_state);
                     if let (Relation::ReturnInput, Some(ledger)) = (rel, ledger) {
                         S::log(
@@ -590,14 +555,6 @@ impl CodePropertyGraph {
             }
             state.expanded(&mut run, scratch);
         }
-        if !go_gaps.is_empty() {
-            trace
-                .go_return_gaps
-                .entry(root)
-                .or_default()
-                .extend(go_gaps);
-        }
-        trace.go_return_hops.extend(go_hops);
         run
     }
 }

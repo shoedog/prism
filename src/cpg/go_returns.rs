@@ -1,19 +1,16 @@
-//! Shared admission and the incomplete-site evidence a walk cannot get from return edges.
+//! Admission and cached bindings for the additive Go interface return walk.
+mod walk;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use petgraph::graph::NodeIndex;
 
-use super::{CodePropertyGraph, CpgNode, ReturnFlowStats, SameLineOrderView, VarAccess};
+use super::{CodePropertyGraph, CpgEdge, ReturnFlowStats};
 use crate::ast::ParsedFile;
 use crate::call_graph::{CallGraph, CallSite, CallSiteOrigin, FunctionId};
 use crate::languages::Language;
 use crate::resolution::{ResolutionConfidence, ResolutionKind, ResolvedCallee};
-
-mod omissions;
-
-pub(crate) use omissions::omission_notes;
-pub use omissions::GoReturnGap;
-pub(super) use omissions::{GapKind, PartialReason};
+use petgraph::visit::EdgeRef;
 
 pub(super) const MAX_GO_INTERFACE_RETURN_TARGETS: usize = 5;
 
@@ -65,30 +62,19 @@ pub(super) enum ReturnPool<'a> {
 pub(super) enum Skipped {
     NameOnly,
     Multi,
-    Mixed(Option<usize>),
-    GoTargetLimit(usize),
+    Mixed,
+    GoTargetLimit,
     UnsupportedCall,
 }
 
 impl Skipped {
-    pub(super) fn record(self, stats: &mut ReturnFlowStats) -> Option<GapKind> {
+    pub(super) fn record(self, stats: &mut ReturnFlowStats) {
         match self {
             Self::NameOnly => stats.return_flow_skipped_nameonly += 1,
-            Self::Multi => stats.return_flow_skipped_multi += 1,
-            Self::Mixed(count) => {
-                stats.return_flow_skipped_mixed += 1;
-                return count.map(GapKind::Mixed);
-            }
-            Self::GoTargetLimit(count) => {
-                stats.return_flow_skipped_go_target_limit += 1;
-                return Some(GapKind::TargetLimit(count));
-            }
-            Self::UnsupportedCall => {
-                stats.return_flow_skipped_multi += 1;
-                return Some(GapKind::UnsupportedCall);
-            }
+            Self::Multi | Self::UnsupportedCall => stats.return_flow_skipped_multi += 1,
+            Self::Mixed => stats.return_flow_skipped_mixed += 1,
+            Self::GoTargetLimit => stats.return_flow_skipped_go_target_limit += 1,
         }
-        None
     }
 }
 
@@ -119,18 +105,18 @@ impl<'a> ReturnPool<'a> {
                 .iter()
                 .all(|entry| entry.kind == ResolutionKind::InterfaceDispatch);
             if !dispatch_only || candidates.iter().any(|entry| entry.confidence != Exact) {
-                return Self::Skipped(Skipped::Mixed(Some(targets.len())));
+                return Self::Skipped(Skipped::Mixed);
             }
             match targets.len() {
                 2..=MAX_GO_INTERFACE_RETURN_TARGETS => return Self::Interface(targets),
                 count if count > MAX_GO_INTERFACE_RETURN_TARGETS => {
-                    return Self::Skipped(Skipped::GoTargetLimit(count))
+                    return Self::Skipped(Skipped::GoTargetLimit)
                 }
                 _ => {}
             }
         }
         Self::Skipped(if mixed {
-            Skipped::Mixed(None)
+            Skipped::Mixed
         } else if has_exact && candidates.len() > 1 {
             Skipped::Multi
         } else {
@@ -172,159 +158,130 @@ pub(super) fn method_name(cg: &CallGraph, target: &FunctionId) -> String {
     )
 }
 
-/// Working facts for one admitted call. Both assemblers file these after emitting the edges.
-#[derive(Default)]
-pub(super) struct Coverage<'a> {
-    pub(super) results: BTreeSet<NodeIndex>,
-    missing: Option<(&'a FunctionId, PartialReason)>,
-}
-
-impl<'a> Coverage<'a> {
-    pub(super) fn miss(&mut self, target: &'a FunctionId, reason: PartialReason) {
-        self.missing.get_or_insert((target, reason));
-    }
-
-    pub(super) fn record(
-        self,
-        ledger: &mut GoReturnSites,
-        site: &CallSite,
-        targets: impl IntoIterator<Item = &'a ResolvedCallee<'a>>,
-        graph: &CallGraph,
-        stats: &mut ReturnFlowStats,
-    ) {
-        let targets: Vec<_> = targets.into_iter().map(|entry| entry.target).collect();
-        let call = GoCall::from(site);
-        if let Some((target, reason)) = self.missing {
-            stats.return_flow_go_partial += 1;
-            ledger.record_gap(
-                site,
-                GapKind::Partial(method_name(graph, target), reason),
-                targets.iter().copied(),
-            );
-        }
-        if !self.results.is_empty() {
-            for result in self.results {
-                ledger.results.insert(result.index(), call.clone());
-            }
-            ledger
-                .bindings
-                .insert(call, targets.into_iter().cloned().collect());
-        }
-    }
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct GoReturnSites {
     results: BTreeMap<usize, GoCall>,
     bindings: BTreeMap<GoCall, Vec<FunctionId>>,
-    gaps: Vec<GoReturnGap>,
-    /// Reverse index from the build's candidate set, including for calls with no return edges.
-    by_callee: BTreeMap<Owner, Vec<usize>>,
+    // Only methods that produced a return edge can start an extra walk.
+    by_owner: BTreeMap<Owner, BTreeSet<GoCall>>,
+    /// ReturnValue endpoints that no singleton call uses.
+    pub(super) extra_inputs: BTreeSet<usize>,
+    /// Sites whose shortcut the one-target assembly would suppress.
+    certified: BTreeSet<(GoCall, FunctionId)>,
 }
 
 impl GoReturnSites {
+    pub(super) fn is_empty(&self) -> bool {
+        self.results.is_empty()
+    }
+
     pub(crate) fn is_result(&self, node: NodeIndex) -> bool {
         self.results.contains_key(&node.index())
     }
 
-    pub(super) fn result_call(&self, node: NodeIndex) -> Option<&GoCall> {
-        self.results.get(&node.index())
-    }
-
     pub(super) fn result_binding(&self, node: NodeIndex) -> Option<(&GoCall, &[FunctionId])> {
-        let call = self.result_call(node)?;
+        let call = self.results.get(&node.index())?;
         Some((call, &self.bindings.get(call)?[..]))
     }
 
-    pub(super) fn record_gap<'a>(
+    pub(super) fn pools(&self, owner: &Owner) -> impl Iterator<Item = &[FunctionId]> {
+        self.by_owner
+            .get(owner)
+            .into_iter()
+            .flatten()
+            .map(|call| self.bindings[call].as_slice())
+    }
+
+    pub(super) fn certified(&self, call: &GoCall, target: &FunctionId) -> bool {
+        self.certified.contains(&(call.clone(), target.clone()))
+    }
+
+    pub(super) fn record(
         &mut self,
         site: &CallSite,
-        kind: GapKind,
-        targets: impl IntoIterator<Item = &'a FunctionId>,
+        targets: &[&ResolvedCallee<'_>],
+        target: &FunctionId,
+        certified: bool,
+        results: impl IntoIterator<Item = NodeIndex>,
     ) {
-        let index = self.gaps.len();
-        self.gaps.push(GoReturnGap::new(site.into(), kind));
-        for target in targets {
-            let indices = self
-                .by_callee
-                .entry((target.file.clone(), target.name.clone(), target.start_line))
-                .or_default();
-            if indices.last() != Some(&index) {
-                indices.push(index);
-            }
+        let call = GoCall::from(site);
+        for result in results {
+            self.results.insert(result.index(), call.clone());
         }
-    }
-
-    pub(super) fn record_site_gap(
-        &mut self,
-        site: Option<&CallSite>,
-        kind: GapKind,
-        candidates: &[ResolvedCallee<'_>],
-    ) {
-        if let Some(site) = site {
-            self.record_gap(site, kind, candidates.iter().map(|entry| entry.target));
-        }
-    }
-
-    pub(super) fn observe_gaps(
-        &self,
-        cpg: &CodePropertyGraph,
-        view: Option<&dyn SameLineOrderView>,
-        node: NodeIndex,
-        observed: &mut BTreeSet<Owner>,
-        gaps: &mut BTreeSet<GoReturnGap>,
-    ) {
-        if self.by_callee.is_empty() || !cpg.node(node).file().ends_with(".go") {
-            return;
-        }
-        let Some(owner) = cpg.node_file_fn(node) else {
-            return;
-        };
-        let Some(indices) = self.by_callee.get(&owner) else {
-            return;
-        };
-        if !observed.contains(&owner) && visits_operand(cpg.node(node), view, &owner) {
-            observed.insert(owner);
-            gaps.extend(indices.iter().map(|&index| self.gaps[index].clone()));
+        self.by_owner
+            .entry((target.file.clone(), target.name.clone(), target.start_line))
+            .or_default()
+            .insert(call.clone());
+        self.bindings
+            .entry(call.clone())
+            .or_insert_with(|| targets.iter().map(|entry| entry.target.clone()).collect());
+        if certified {
+            self.certified.insert((call, target.clone()));
         }
     }
 }
 
-fn visits_operand(node: &CpgNode, view: Option<&dyn SameLineOrderView>, owner: &Owner) -> bool {
-    let (start, end) = match node {
-        CpgNode::ReturnValue { .. } => return true,
-        CpgNode::Variable {
-            access: VarAccess::Use,
-            start_byte,
-            end_byte,
-            ..
-        } => (*start_byte, *end_byte),
-        _ => return false,
-    };
-    let Some(parsed) = view.and_then(|view| view.ledger_file(&owner.0)) else {
-        return false;
-    };
-    if parsed.language != Language::Go || start >= end || !parsed.is_semantic_value_use(start, end)
-    {
-        return false;
+/// A singleton projection of an admitted interface pool. This view is used in a separate
+/// walk, so selection and replay cannot change the original root's parents or refusals.
+#[derive(Debug)]
+pub(super) struct GoVariant {
+    pub(super) kept: FunctionId,
+    pub(super) removed: Vec<FunctionId>,
+}
+
+impl GoVariant {
+    pub(super) fn removes(&self, target: &FunctionId) -> bool {
+        self.removed.contains(target)
     }
-    let mut syntax = parsed
-        .tree
-        .root_node()
-        .descendant_for_byte_range(start, end);
-    let mut is_return = false;
-    while let Some(node) = syntax {
-        match node.kind() {
-            "return_statement" => is_return = true,
-            "func_literal" => return false,
-            "method_declaration" | "function_declaration" => {
-                return is_return
-                    && super::build::callee_returns::function_key(parsed, &node)
-                        .is_some_and(|(line, name)| line == owner.2 && name == owner.1);
-            }
-            _ => {}
-        }
-        syntax = node.parent();
+
+    pub(super) fn removes_owner(&self, owner: &Owner) -> bool {
+        self.removed
+            .iter()
+            .any(|target| matches_owner(target, owner))
     }
-    false
+
+    fn only_target(&self, targets: &[FunctionId]) -> bool {
+        targets.contains(&self.kept)
+            && targets
+                .iter()
+                .all(|target| target == &self.kept || self.removes(target))
+    }
+
+    pub(super) fn admits(
+        &self,
+        sites: &GoReturnSites,
+        cpg: &CodePropertyGraph,
+        from: NodeIndex,
+        to: NodeIndex,
+    ) -> bool {
+        sites.result_binding(to).is_some_and(|(_, targets)| {
+            self.only_target(targets)
+                && cpg
+                    .node_file_fn(from)
+                    .is_some_and(|owner| matches_owner(&self.kept, &owner))
+        })
+    }
+
+    pub(super) fn supplies_input(&self, cpg: &CodePropertyGraph, node: NodeIndex) -> bool {
+        cpg.graph.edges(node).any(|edge| {
+            matches!(edge.weight(), CpgEdge::ReturnFlow { .. })
+                && self.admits(&cpg.go_return_sites, cpg, node, edge.target())
+        })
+    }
+
+    pub(super) fn suppresses(
+        &self,
+        sites: &GoReturnSites,
+        cpg: &CodePropertyGraph,
+        from: NodeIndex,
+        to: NodeIndex,
+    ) -> bool {
+        sites.result_binding(to).is_some_and(|(call, targets)| {
+            let (start, end) = super::trace_cuts::byte_span(cpg.node(from));
+            self.only_target(targets)
+                && call.span.0 <= start
+                && end <= call.span.1
+                && sites.certified(call, &self.kept)
+        })
+    }
 }

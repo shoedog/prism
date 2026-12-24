@@ -12,9 +12,9 @@
 //! rule, `return_step`): a `return_not_entered_site` cut, with no successor, before the depth cap.
 //! Values that leave in a response and come back in a later request are beyond this walk
 //! (#1065). One of 226 examined removals was such a flow. The rule leaves uncertain or mixed
-//! stacks and returns without a certificate to the legacy gates. Bounded Go interface return
-//! hops require a certificate and a known root or matching frame. The crossing cap permits at
-//! most two frames.
+//! stacks, name-only or multiple-target entry sites, recursion across a frame, and returns
+//! without a certificate to the ordinary gates. There are no dedicated counters for these cases
+//! or for stacks above two frames, which the two-crossing cap prevents.
 //! Everything else the node-keyed walk admits is admitted, so stack, depth and key otherwise only
 //! stop one arrival from hiding another. A cut or boundary buffered by an expansion is published
 //! only when its target is not in the root's projected frontier (an arrival by another stack
@@ -27,8 +27,8 @@
 //! stderr adds ` fallback=node-keyed`) and the caller walks it node-keyed, keeping the return
 //! vetoes every arrival of this walk agreed on (`trace_vetoes`): a certified return into a call
 //! no arrival entered is a `return_not_entered_site` cut there too, while a return some arrival
-//! matched or could not decide stays eligible under the legacy gates. Multi-target Go returns
-//! are omitted during replay. A root with nothing dropped keeps its framed output. A second line,
+//! matched or could not decide stays. So the arm never reaches less than main except through a
+//! unanimous veto; a root with nothing dropped keeps its framed output. A second line,
 //! `taint-walk-frames-descents framed=<n> unframed=<m> frame_lost=<k>`, counts the distinct
 //! descents the walk took with and without a frame, and `frame_lost`: the dropped nodes of a root
 //! that fell back (above) while the frame rule had cut a return in its walk, so a root that falls
@@ -42,12 +42,11 @@ use std::io::Write;
 
 use petgraph::graph::NodeIndex;
 
-use super::go_returns::{matches_owner, source_call, GapKind, GoReturnGap, ReturnPool};
 use super::trace_cuts::TraceCut;
 use super::trace_cuts::{byte_span, BoundaryEdge, CrossingLedger, CrossingSite, SiteEvidence};
 use super::trace_vetoes::ReturnVetoes;
 use super::trace_walk::{Hop, ReturnStep, WalkRun, WalkState};
-use super::walk_proofs::return_flow_certificate;
+use super::walk_proofs::{prove_return_flow, Verdict};
 use super::{
     CodePropertyGraph, FlowConfidence, LossReason, OrderingWarning, Relation, SameLineOrderView,
     Trace,
@@ -134,27 +133,32 @@ impl FramedState {
 
 /// The frame an admitted descent pushes; `None` is an unframed (unknown) descent. It needs the
 /// parsed view (never the ledger), an Exact edge and the gate's call site (one source call node of
-/// its exact span) that admits the actual callee; the slot is not required.
+/// its exact span) that resolves to exactly one Exact callee; the slot is not required.
+#[cfg(test)]
 pub(super) fn frame_for_descent(
     cpg: &CodePropertyGraph,
     view: Option<&dyn SameLineOrderView>,
     (from, to, label): (NodeIndex, NodeIndex, Option<FlowConfidence>),
 ) -> Option<Frame> {
+    descent_frame(cpg, view, (from, to, label), None)
+}
+
+fn descent_frame(
+    cpg: &CodePropertyGraph,
+    view: Option<&dyn SameLineOrderView>,
+    (from, to, label): (NodeIndex, NodeIndex, Option<FlowConfidence>),
+    variant: Option<&super::go_returns::GoVariant>,
+) -> Option<Frame> {
     let site = cpg.binding_site(from, to).ok()?;
     let caller = view?.ledger_file(cpg.node(from).file())?;
-    source_call(caller, site)?;
-    let resolved = cpg.call_graph.resolve_call_site_binding(site);
-    let callee = match ReturnPool::classify(caller, Some(site), &resolved.resolved) {
-        ReturnPool::Single(entry) => entry.target,
-        ReturnPool::Interface(entries) => {
-            let owner = cpg.node_file_fn(to)?;
-            entries
-                .iter()
-                .find(|entry| matches_owner(entry.target, &owner))?
-                .target
-        }
-        ReturnPool::Skipped(_) => return None,
-    };
+    super::go_returns::source_call(caller, site)?;
+    let mut resolved = cpg.call_graph.resolve_call_site_binding(site);
+    if let Some(variant) = variant {
+        resolved
+            .resolved
+            .retain(|entry| !variant.removes(entry.target));
+    }
+    let callee = super::build::singleton_exact(&resolved)?;
     (label == Some(FlowConfidence::Exact)).then(|| Frame {
         caller: site.caller.clone(),
         site: CrossingSite {
@@ -162,45 +166,35 @@ pub(super) fn frame_for_descent(
             end_byte: site.end_byte,
             slot: None,
         },
-        callee: callee.clone(),
+        callee: callee.target.clone(),
     })
 }
 
 /// The frame a return `from -> to` leaves: the one call whose result `to` receives, certified by
 /// `prove_return_flow`; `None` when the evidence does not decide (no view, no site, several).
-#[cfg(test)]
 pub(super) fn frame_for_return(
     cpg: &CodePropertyGraph,
     view: Option<&dyn SameLineOrderView>,
     (from, to): (NodeIndex, NodeIndex),
 ) -> Option<Frame> {
-    return_frame(cpg, view, (from, to)).map(|(frame, _)| frame)
-}
-
-fn return_frame(
-    cpg: &CodePropertyGraph,
-    view: Option<&dyn SameLineOrderView>,
-    (from, to): (NodeIndex, NodeIndex),
-) -> Option<(Frame, Option<String>)> {
-    let (cert, note) = return_flow_certificate(cpg, view?, from, to).ok()?;
+    let Verdict::Proved(cert) = prove_return_flow(cpg, view?, from, to) else {
+        return None;
+    };
     let function = |(file, name, start_line)| FunctionId {
         file,
         name,
         start_line,
         end_line: 0,
     };
-    Some((
-        Frame {
-            caller: function(cert.caller),
-            site: CrossingSite {
-                start_byte: cert.site.0,
-                end_byte: cert.site.1,
-                slot: None,
-            },
-            callee: function(cert.target),
+    Some(Frame {
+        caller: function(cert.caller),
+        site: CrossingSite {
+            start_byte: cert.site.0,
+            end_byte: cert.site.1,
+            slot: None,
         },
-        note,
-    ))
+        callee: function(cert.target),
+    })
 }
 
 /// The frame rule's table for a return out of the stack `stack` (the returning function is the
@@ -349,12 +343,11 @@ impl WalkRun for FramedRun {
         cpg: &CodePropertyGraph,
         view: Option<&dyn SameLineOrderView>,
         hop: (NodeIndex, NodeIndex),
-    ) -> Option<(ReturnStep, Option<String>)> {
-        let (ret, note) =
-            return_frame(cpg, view, hop).map_or((None, None), |(frame, note)| (Some(frame), note));
+    ) -> Option<ReturnStep> {
+        let ret = frame_for_return(cpg, view, hop);
         let step = return_step(&mut self.stacks, key.1, ret.as_ref());
         self.vetoes.record(hop, step);
-        Some((step, note))
+        Some(step)
     }
 }
 
@@ -408,7 +401,12 @@ impl WalkState for FramedState {
             // mismatch before here and only a cross-function return reaches the rule's gate.
             (true, Relation::ReturnFlow) => hop.ret.unwrap_or(Stacks::UNKNOWN),
             (true, _) => {
-                let frame = frame_for_descent(hop.cpg, hop.view, (hop.from, hop.to, hop.label));
+                let frame = descent_frame(
+                    hop.cpg,
+                    hop.view,
+                    (hop.from, hop.to, hop.label),
+                    hop.go_variant,
+                );
                 run.descents.insert((hop.from, hop.to), frame.is_some());
                 match frame {
                     Some(frame) => run.stacks.push(self.stack, frame),
@@ -477,7 +475,7 @@ impl WalkState for FramedState {
     ) -> bool {
         let projection = project(root, &run.visits);
         let fallback = projection.dropped > 0;
-        if CodePropertyGraph::walk_proof_frame_diagnostics() {
+        if vetoes.go_variant.is_none() && CodePropertyGraph::walk_proof_frame_diagnostics() {
             // Count frame losses when the root falls back and the frame rule cut a return.
             let frame_lost = if fallback
                 && run.buffers.values().any(|buffer| {
@@ -508,18 +506,7 @@ impl WalkState for FramedState {
         if fallback {
             // Nothing of this walk is published: the caller walks the root node-keyed, keeping
             // the return vetoes every arrival of this walk agreed on.
-            for call in run
-                .visits
-                .iter()
-                .filter(|visit| visit.relation == Relation::ReturnFlow)
-                .filter_map(|visit| cpg.go_return_sites.result_call(visit.node))
-            {
-                trace
-                    .go_return_gaps
-                    .entry(root)
-                    .or_default()
-                    .insert(GoReturnGap::new(call.clone(), GapKind::WalkRetried));
-            }
+            run.vetoes.go_variant = vetoes.go_variant.take();
             *vetoes = std::mem::take(&mut run.vetoes);
             vetoes.fell_back(run.visits.iter().map(|visit| visit.node).collect());
             vetoes.framed = cpg.value_feeds.then(|| Box::new(run));

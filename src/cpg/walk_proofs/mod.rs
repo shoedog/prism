@@ -30,9 +30,7 @@ pub(super) use dispatch::prove_pool;
 pub(super) use fence::element_fence;
 #[cfg(test)]
 pub(super) use fence::read_only;
-#[cfg(test)]
-pub(super) use return_flow::prove_return_flow;
-pub(super) use return_flow::return_flow_certificate;
+pub(super) use return_flow::{prove_return_flow, return_flow_certificate};
 pub(super) use returns::return_statement_line;
 pub(super) use slot::prove_slot;
 pub(super) use value_role::prove_return_input;

@@ -93,12 +93,16 @@ fn go_multi_return_frontier_marks_distinct_lines() {
     for format in ["text", "json"] {
         let out = go_return_frontier(dir.path(), "app.go:7", format);
         assert_eq!(
-            out.matches("Go: recorded paths to 2 frontier lines include a return from one of several possible methods").count(),
+            out.matches("Go interface return on the recorded paths to app.go:12, app.go:13")
+                .count(),
             1,
             "missing Go return frontier note in {format}: {out}"
         );
         let control = go_return_frontier(dir.path(), "app.go:12", format);
-        assert!(!control.contains("frontier lines include"), "{control}");
+        assert!(
+            !control.contains("Go interface return on the recorded paths"),
+            "{control}"
+        );
     }
 
     let one_line = GO_MULTI_RETURN.replace(
@@ -107,8 +111,28 @@ fn go_multi_return_frontier_marks_distinct_lines() {
     );
     std::fs::write(dir.path().join("app.go"), one_line).unwrap();
     let out = go_return_frontier(dir.path(), "app.go:7", "json");
-    assert_eq!(out.matches("Go: recorded paths to 1 frontier line include a return from one of several possible methods").count(), 1, "{out}");
-    assert!(!out.contains("frontier lines include"), "{out}");
+    assert_eq!(
+        out.matches("Go interface return on the recorded paths to app.go:12")
+            .count(),
+        1,
+        "{out}"
+    );
+    assert!(!out.contains("and 1 more"), "{out}");
+}
+
+#[test]
+fn go_multi_return_frontier_caps_location_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = GO_MULTI_RETURN.replace(
+        "exec.Command(cmd)",
+        "a := cmd\n    b := a\n    c := b\n    d := c\n    e := d\n    exec.Command(e)",
+    );
+    std::fs::write(dir.path().join("app.go"), source).unwrap();
+    let json = go_return_frontier(dir.path(), "app.go:7", "json");
+    assert!(
+        json.contains("app.go:12, app.go:13, app.go:14, app.go:15, app.go:16 and 2 more"),
+        "{json}"
+    );
 }
 
 fn go_return_frontier(repo: &std::path::Path, seed: &str, format: &str) -> String {
@@ -125,241 +149,6 @@ fn go_return_frontier(repo: &std::path::Path, seed: &str, format: &str) -> Strin
         String::from_utf8_lossy(&out.stderr)
     );
     String::from_utf8(out.stdout).unwrap()
-}
-
-#[test]
-fn go_multi_return_walk_warning_in_text_and_json() {
-    let source = GO_MULTI_RETURN.replace(
-        "exec.Command(cmd)",
-        "exec.Command(cmd)\n    other := i.M()\n    exec.Command(other)",
-    );
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("app.go"), source).unwrap();
-    let expected = "Go: returns from 2 calls were left out because the selected analysis does not follow these returns, first at app.go:12 (M)";
-    let mut warnings = Vec::new();
-    for format in ["text", "json"] {
-        let out = crate::prism_bin()
-            .unwrap()
-            .env("PRISM_TAINT_WALK_PROOFS_REAL", "off")
-            .args(["nav", "--no-cache", "taint-reaches", "--repo"])
-            .arg(dir.path())
-            .args(["--source", "app.go:7", "--format", format])
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        let body = String::from_utf8(out.stdout).unwrap();
-        let messages: Vec<String> = if format == "json" {
-            let doc: serde_json::Value = serde_json::from_str(&body).unwrap();
-            doc["warnings"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|warning| warning["message"].as_str().unwrap().to_owned())
-                .collect()
-        } else {
-            body.lines()
-                .filter_map(|line| line.trim().strip_prefix("! SkippedPath: "))
-                .map(str::to_owned)
-                .collect()
-        };
-        warnings.push(messages);
-    }
-    assert_eq!(
-        warnings,
-        [vec![expected], vec![expected]],
-        "text and JSON warnings"
-    );
-}
-
-#[test]
-fn go_multi_return_frontier_ignores_bare_condition_and_return_calls() {
-    let source = r#"package m
-
-type W interface{ Write(b string) int }
-type A struct{}
-type B struct{}
-
-func (A) Write(b string) int {
-    n := len(b)
-    return n
-}
-func (B) Write(b string) int { return 0 }
-func use(w W, s string) int {
-    w.Write(s)
-    if w.Write(s) > 0 {
-        return w.Write(s)
-    }
-    k := w.Write(s)
-    return k
-}
-"#;
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("m.go"), source).unwrap();
-    for format in ["text", "json"] {
-        let out = go_return_frontier(dir.path(), "m.go:8", format);
-        assert!(out.contains("recorded paths to"), "{out}");
-        assert!(!out.contains("left out"), "{out}");
-    }
-}
-
-#[test]
-fn go_multi_return_skips_warnings_for_values_that_do_not_return() {
-    let source = over_limit_go_source().replace(
-        "return input",
-        "unused := input\n    _ = unused\n    return \"safe\"",
-    );
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("app.go"), source).unwrap();
-    let out = go_return_frontier(dir.path(), "app.go:7", "text");
-    assert!(
-        !out.contains("! "),
-        "unrelated body value got an omission: {out}"
-    );
-}
-
-#[test]
-fn go_multi_return_counts_calls_once_with_first_example() {
-    let source = over_limit_go_source().replace(
-        "exec.Command(cmd)",
-        "exec.Command(cmd)\n    other := i.M()\n    exec.Command(other)",
-    );
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("app.go"), source).unwrap();
-    let out = go_return_frontier(dir.path(), "app.go:7", "text");
-    assert_eq!(
-        out.matches("! ").count(),
-        1,
-        "expected one Go omission: {out}"
-    );
-    assert!(out.contains("Go: 2 calls take a result from one of more than 5 possible methods and were not followed, first at app.go:12 (M, 6 methods)"), "{out}");
-}
-
-#[test]
-fn go_multi_return_partial_names_the_method_and_reason() {
-    let source = GO_MULTI_RETURN
-        .replace("M() string", "M() (string, error)")
-        .replace("return input", "return input, nil")
-        .replace("return \"true\"", "return other()")
-        .replace("cmd :=", "cmd, _ :=")
-        + "func other() (string, error) { return \"true\", nil }\n";
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("app.go"), source).unwrap();
-    let out = go_return_frontier(dir.path(), "app.go:7", "text");
-    assert!(
-        out.contains("first at app.go:12 (B.M: result of another call)"),
-        "missing the method and skipped return form: {out}"
-    );
-    let caller_only = go_return_frontier(dir.path(), "app.go:12", "text");
-    assert!(
-        !caller_only.contains("! "),
-        "visiting the assignment alone reported an omission: {caller_only}"
-    );
-}
-
-#[test]
-fn go_multi_return_nav_does_not_repeat_a_crossing_limit_as_a_boundary() {
-    let source = r#"package p
-type I interface { M() string }
-type A struct{}
-type B struct{}
-func origin() string {
-    seed := "one"
-    return seed
-}
-func relay() string {
-    value := origin()
-    return value
-}
-func (A) M() string {
-    value := relay()
-    return value
-}
-func (B) M() string { return "safe" }
-func run(i I) {
-    result := i.M()
-    _ = result
-}
-"#;
-    let dir = tempfile::tempdir().unwrap();
-    for receiver in ["I", "A"] {
-        std::fs::write(
-            dir.path().join("app.go"),
-            source.replace("run(i I)", &format!("run(i {receiver})")),
-        )
-        .unwrap();
-        let out = go_return_frontier(dir.path(), "app.go:6", "text");
-        let omission = "Go: returns from 1 call were left out because Prism reached its limit on steps between functions, first at app.go:19 (M)";
-        let boundary = "taint reached a cross-function boundary at result";
-        assert_eq!(
-            out.matches(omission).count(),
-            usize::from(receiver == "I"),
-            "{out}"
-        );
-        assert_eq!(
-            out.matches(boundary).count(),
-            usize::from(receiver == "A"),
-            "{out}"
-        );
-    }
-}
-
-#[test]
-fn go_multi_return_nav_witness_names_empty_and_wrong_arity_alternatives() {
-    let original = "return \"true\"";
-    for (body, expected) in [
-        (original, None),
-        ("panic(\"stopped\")", Some("no return statement found")),
-        (
-            "return \"true\", nil",
-            Some("number of returned values could not be matched to the assignment"),
-        ),
-    ] {
-        let dir = tempfile::tempdir().unwrap();
-        let source = GO_MULTI_RETURN.replace(original, body);
-        std::fs::write(dir.path().join("app.go"), source).unwrap();
-        let out = crate::prism_bin()
-            .unwrap()
-            .args(["nav", "--no-cache", "taint-reaches", "--repo"])
-            .arg(dir.path())
-            .args([
-                "--source",
-                "app.go:7",
-                "--sink",
-                "app.go:13",
-                "--format",
-                "json",
-            ])
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        let evidence: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(evidence["reasoning"]["reachability"], "Reached", "{body}");
-        let warnings = evidence["warnings"].as_array().unwrap();
-        assert!(
-            warnings.iter().any(|warning| warning["message"]
-                .as_str()
-                .unwrap()
-                .contains("Go interface return via `A.M`")),
-            "{body}"
-        );
-        let omissions: Vec<_> = warnings
-            .iter()
-            .filter(|warning| warning["kind"] == "SkippedPath")
-            .map(|warning| warning["message"].as_str().unwrap())
-            .collect();
-        let expected: Vec<_> = expected.into_iter().map(|reason| format!(
-            "Go: at 1 call some of the possible methods return their value in a form that prism does not follow, first at app.go:12 (B.M: {reason})"
-        )).collect();
-        assert_eq!(omissions, expected, "{body}");
-    }
 }
 
 #[test]
@@ -425,7 +214,7 @@ fn over_limit_go_source() -> String {
 }
 
 #[test]
-fn go_multi_return_nav_warns_when_reached_site_has_six_targets() {
+fn go_multi_return_site_with_six_targets_is_counted() {
     // With i holding A, the body-local input would reach cmd but the whole set is omitted.
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("app.go"), over_limit_go_source()).unwrap();
@@ -450,14 +239,6 @@ fn go_multi_return_nav_warns_when_reached_site_has_six_targets() {
     );
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(doc["reasoning"]["reachability"], "NotReached");
-    assert!(
-        doc["warnings"].as_array().unwrap().iter().any(|warning| {
-            warning["message"].as_str().is_some_and(|message| {
-                message.contains("more than 5 possible methods") && message.contains("M, 6 methods")
-            })
-        }),
-        "missing over-cap warning: {doc}"
-    );
     let stats = crate::prism_bin()
         .unwrap()
         .args(["nav", "--no-cache", "call-stats", "--repo"])
