@@ -102,29 +102,32 @@ fn exact_callees_prune_name_only_paths_and_unresolved_sites() {
     let mut args = json!({"seed":seed("root"), "depth":2});
     let all = call(&s, "nav_callees", &args);
     assert!(
-        all.content_text.contains("trust=name_only"),
+        all.content_text.contains("matched by name"),
         "{}",
         all.content_text
     );
     assert!(
-        all.content_text.contains("trust=unresolved"),
+        all.content_text
+            .contains("outside this repository or not resolved"),
         "{}",
         all.content_text
     );
     args["confidence"] = json!("exact");
     let exact = call(&s, "nav_callees", &args);
     assert!(!exact.is_error, "{}", exact.content_text);
-    assert!(!exact.content_text.contains("trust=name_only"));
-    assert!(!exact.content_text.contains("trust=unresolved"));
+    assert!(!exact.content_text.contains("matched by name"));
+    assert!(!exact
+        .content_text
+        .contains("outside this repository or not resolved"));
     assert!(!exact.content_text.contains("execute_job"));
     assert!(!exact.content_text.contains("missing"));
     assert!(
-        exact.content_text.contains("score=0.50; trust=exact"),
+        exact.content_text.contains("called by bridge at 11"),
         "{}",
         exact.content_text
     );
     assert!(
-        exact.content_text.contains("items: 2 of 2"),
+        exact.content_text.contains("sites: 2 of 2"),
         "{}",
         exact.content_text
     );
@@ -157,7 +160,7 @@ fn exact_follow_ups_preserve_filter_and_leave_locator_arguments_valid() {
 #[test]
 fn exact_empty_markdown_explains_recovery_but_depth_zero_does_not() {
     let s = python();
-    let hint = "retry with confidence=\"all\" to include name-only matches";
+    let hint = "retry with confidence=\"all\"";
     for (tool, name) in [
         ("nav_callers", "execute_job"),
         ("nav_callees", "only_guess"),
@@ -169,14 +172,14 @@ fn exact_empty_markdown_explains_recovery_but_depth_zero_does_not() {
         args["depth"] = json!(0);
         let depth_zero = call(&s, tool, &args);
         assert!(!depth_zero.is_error, "{tool}: {}", depth_zero.content_text);
-        assert!(depth_zero.content_text.contains("items: 0 of 0"));
+        assert!(depth_zero.content_text.contains("sites: 0 of 0"));
         assert!(!depth_zero.content_text.contains(hint));
         args["depth"] = json!(1);
         args["confidence"] = json!("all");
         let recovered = call(&s, tool, &args);
         assert!(!recovered.is_error, "{}", recovered.content_text);
         assert!(
-            recovered.content_text.contains("trust=name_only"),
+            recovered.content_text.contains("matched by name"),
             "{}",
             recovered.content_text
         );

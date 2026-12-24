@@ -21,6 +21,7 @@ fn prism_mcp_protocol_smoke() {
         // (omit-default-path + slim) resolved in transport.rs.
         .env_remove("PRISM_MCP_STRUCTURED_CONTENT")
         .env_remove("PRISM_MCP_CONCISE_SHAPE")
+        .env_remove("PRISM_MCP_MAX_RESULT_CHARS")
         .write_stdin(lifecycle_messages())
         .assert()
         .success()
@@ -52,6 +53,7 @@ fn prism_mcp_protocol_smoke() {
         "tools/list should include refresh_index"
     );
     for tool in tools {
+        assert_eq!(tool["_meta"]["anthropic/maxResultSizeChars"], 80_000);
         if tool["name"] == "refresh_index" {
             assert_eq!(
                 tool["annotations"]["readOnlyHint"], false,
@@ -89,8 +91,10 @@ fn prism_mcp_protocol_smoke() {
     );
     assert!(result.get("structuredContent").is_none(), "{result}");
     let markdown = result["content"][0]["text"].as_str().unwrap();
-    assert!(markdown.contains("function helper"), "{markdown}");
-    assert!(markdown.contains("calls `helper` at line 4"), "{markdown}");
+    assert!(
+        markdown.contains("- util.py:1 helper, called at 4"),
+        "{markdown}"
+    );
 
     let canonical_call = response_with_id(&responses, 5);
     let canonical_result = &canonical_call["result"];
@@ -301,15 +305,15 @@ fn initialize_message() -> String {
 }
 
 fn eager_instructions() -> String {
-    "Results reflect the repository snapshot loaded when prism-mcp started or last refreshed. If indexed files change during the server session, Prism marks tool results with stale-index metadata and warnings; restart/re-add the MCP server or use CLI nav for a fresh snapshot. The six navigation evidence tools, nav_onboard, and taint_reaches default to Markdown. Use format=canonical_json for JSON. nav_symbol_spans and refresh_index always return JSON. Set PRISM_MCP_STRUCTURED_CONTENT=always to also send structuredContent. Suggested queries may include symbol_ref handles.".to_string()
+    "Results reflect the repository snapshot loaded when prism-mcp started or last refreshed. If indexed files change during the server session, Prism marks tool results with stale-index metadata and warnings; restart/re-add the MCP server or use CLI nav for a fresh snapshot. The six navigation evidence tools, nav_onboard, and taint_reaches default to Markdown. Use format=canonical_json for JSON. nav_symbol_spans and refresh_index always return JSON. Set PRISM_MCP_STRUCTURED_CONTENT=always to also send structuredContent. Build a loc seed from the file and line of a shown site.".to_string()
 }
 
 fn background_instructions() -> String {
-    "The repository snapshot is loaded by a background build started at server startup or by the first tool call after an idle unload; until it completes, tool calls return an `index warming` result — retry shortly. Freshness warnings compare the working tree against the most recently completed build or refresh snapshot. The six navigation evidence tools, nav_onboard, and taint_reaches default to Markdown. Use format=canonical_json for JSON. nav_symbol_spans and refresh_index always return JSON. Set PRISM_MCP_STRUCTURED_CONTENT=always to also send structuredContent. Suggested queries may include symbol_ref handles.".to_string()
+    "The repository snapshot is loaded by a background build started at server startup or by the first tool call after an idle unload; until it completes, tool calls return an `index warming` result — retry shortly. Freshness warnings compare the working tree against the most recently completed build or refresh snapshot. The six navigation evidence tools, nav_onboard, and taint_reaches default to Markdown. Use format=canonical_json for JSON. nav_symbol_spans and refresh_index always return JSON. Set PRISM_MCP_STRUCTURED_CONTENT=always to also send structuredContent. Build a loc seed from the file and line of a shown site.".to_string()
 }
 
 fn lazy_instructions() -> String {
-    "The repository snapshot is loaded by a background build started by the first tool call; until it completes, tool calls return an `index warming` result — retry shortly. Freshness warnings compare the working tree against the most recently completed build or refresh snapshot. The six navigation evidence tools, nav_onboard, and taint_reaches default to Markdown. Use format=canonical_json for JSON. nav_symbol_spans and refresh_index always return JSON. Set PRISM_MCP_STRUCTURED_CONTENT=always to also send structuredContent. Suggested queries may include symbol_ref handles.".to_string()
+    "The repository snapshot is loaded by a background build started by the first tool call; until it completes, tool calls return an `index warming` result — retry shortly. Freshness warnings compare the working tree against the most recently completed build or refresh snapshot. The six navigation evidence tools, nav_onboard, and taint_reaches default to Markdown. Use format=canonical_json for JSON. nav_symbol_spans and refresh_index always return JSON. Set PRISM_MCP_STRUCTURED_CONTENT=always to also send structuredContent. Build a loc seed from the file and line of a shown site.".to_string()
 }
 
 fn lifecycle_messages() -> String {

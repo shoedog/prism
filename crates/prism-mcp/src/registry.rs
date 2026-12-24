@@ -102,13 +102,17 @@ pub enum ToolRuntimeBehavior {
 
 impl ToolDescriptor {
     pub fn to_listed(&self) -> serde_json::Value {
+        self.to_listed_with_cap(crate::output::resolve_cap())
+    }
+
+    pub(crate) fn to_listed_with_cap(&self, cap: usize) -> serde_json::Value {
         serde_json::json!({
             "name": self.name,
             "title": &self.annotations.title,
             "description": &self.description,
             "inputSchema": &self.input_schema,
             "annotations": &self.annotations,
-            "_meta": { "prism/x-stability": "experimental" }
+            "_meta": { "prism/x-stability": "experimental", "anthropic/maxResultSizeChars": cap.min(crate::output::CLIENT_RESULT_CEILING) }
         })
     }
 }

@@ -8,10 +8,9 @@ Whole-repo `prism nav` indexes use a prism-owned per-repo cache at
 `dirs::cache_dir()/prism/nav/<hash(canonical repo root)>/`, with `--no-cache`
 and `--cache-dir` gating that navigation store specifically.
 Navigation queries include `nodes-at`, `symbol-spans`, `callers`, `callees`, `ego`,
-`module-deps`, `repo-map`, `dfg-stats`, `routes`, and the CLI-only `onboard` report.
+`module-deps`, `repo-map`, `dfg-stats`, `routes`, and the `onboard` report, also available as `nav_onboard` over MCP.
 `module-deps`/`repo-map` live in `src/navigation/module_graph.rs`; onboarding report
-construction lives in `src/navigation/onboarding.rs` and deterministic Markdown/JSON
-rendering in `crates/prism-review/src/output/onboarding.rs`. `onboard --out` is explicit create-new-only
+construction and rendering live in `src/navigation/onboarding.rs`. `onboard --out` is explicit create-new-only
 output and must never overwrite an existing file.
 
 ## MCP Adapter, Startup/Idle Modes, Transport, Shared Daemon & Shim (`crates/prism-mcp/`)
@@ -54,7 +53,7 @@ The text limit for Markdown views defaults to 32,000 bytes. A cut answer gives t
 counts and one next step. It can suggest raising `max_view_bytes` or `max_results` when that would
 show more, or narrowing the query when the server cap cuts it. A very small limit can leave only a
 short notice. The view and wire budgets reserve room for a stale notice on stale answers.
-The graph and evidence fitter checks complete candidates in `crates/prism-mcp/src/evidence_view_fit.rs`.
+The graph and evidence fitter checks candidate size in `crates/prism-mcp/src/evidence_view_fit.rs`.
 `freshness.rs` adds the stale notice as the final section of a Markdown answer.
 
 `agent_json` is still accepted by the six graph and evidence navigation tools.

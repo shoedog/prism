@@ -50,7 +50,7 @@ way around for callers — that misses cross-file/aliased call sites and burns t
 
 1. `nav_repo_map` once for the module layout (skip if you already know it).
 2. `nav_callers` / `nav_callees` / `nav_ego_graph` on the symbol(s) the change touches → you now have the
-   exact call sites, dependents, and blast radius as `file:line`.
+   indexed sites and dependents as `file:line`, with notes for name-only matches.
 3. THEN read only those specific sites and write the spec/plan grounded in them.
 
 "List every site a change would update", "what breaks if I change X", "plan splitting this module", "what
@@ -96,7 +96,9 @@ implementors, references through generics) → **lsp-nav**. The input is a *diff
 
 1. **Orient** with `nav_repo_map` once, if you don't know the layout.
 2. **Seed** the symbol: by name `{kind: "symbol", name: "process_order"}` (add `{file}` to disambiguate),
-   or by location `nav_nodes_at({file, line})` → take a node from the result.
+   or by location. From a site shown as `src/orders.py:42`, pass
+   `{"seed":{"kind":"loc","file":"src/orders.py","line":42}}`. A returned node or `symbol_ref`
+   describes the site. Use its file and line, or build a symbol seed with the callable name.
 3. **Expand** with the *one* tool that answers the question — `nav_callers` for impact-of-change,
    `nav_callees` for dependencies, `nav_ego_graph` for the neighborhood. One hop usually suffices.
 4. **Locate an edit only when needed** with `nav_symbol_spans` on the resolved callable. Use its
@@ -108,27 +110,29 @@ implementors, references through generics) → **lsp-nav**. The input is a *diff
 
 - **Use the default Markdown.** The six graph and evidence tools, `nav_onboard`, and `taint_reaches`
   use it. Read the cited sites, reasons, and confidence in the answer. `"snippets": "line"`
-  puts the source line beside each site of the six. Leave `format` out: only a
+  adds the call-site line for `nav_callers`, and for `nav_callees` at depth 1 with a file in
+  the seed. It adds the matched line for `nav_nodes_at` and the item file's first line for
+  `nav_module_deps`. The two graph views have no snippets. Leave `format` out: only a
   program that parses the answer needs `format: "canonical_json"`. `nav_symbol_spans` and
   `refresh_index` always return JSON text.
 
-- **Read the `score` field.** Scores start from resolution confidence (`1.0` exact, `0.6` name-only);
+- **Read the call notes.** In the audit profile and JSON, scores start from resolution confidence (`1.0` exact, `0.6` name-only);
   callers/callees decay that by hop, so a lower score means farther-away exact evidence or weaker
   name-only evidence. Read the cited site before relying on any score below `1.0`. A warning like
   `N same-name receiver call site(s) with unknown receiver type across multiple owner types; not
   attributed as callers` means real callers may be missing: treat "no callers" plus that warning as
   *unknown*, not *none*.
-- **Candidate edges are labeled, not certain.** Python/JS/TS/Tsx unknown-receiver calls with a
-  same-name method on 2-3 owner classes surface as a caller/callee with kind `r6_multi_owner_candidate`
-  at name-only confidence — verify at the cited site; more than 3 same-name owners are still dropped
-  and reported in the warning above.
+- **Candidate edges carry a note.** For Python and the JS/TS family, an unknown receiver can yield
+  `r6_multi_owner_candidate` when the name still matches several owners and at most three method
+  definitions after the resolver's local and family filters. Wider collisions can leave a warning
+  in place of caller edges.
 - **One repo only.** The server sees only its `--repo` tree — not sibling repos, dependencies, or std.
   "No callers" outside the tree means *out of scope*, not *none*.
 - **Framework route handlers now show a caller.** A Flask/FastAPI/Express route handler
   (`@app.route(...)`, `app.get(path, handler)`) surfaces a `nav_callers` edge (kind
   `framework_entry`, name-only) at the registration site — the registration is a real
-  entrypoint even though it isn't itself a call. A module-level registration's caller is the
-  synthetic `<module>` symbol (not independently navigable); it never appears in `nav_callees`.
+  entrypoint. A module-level registration appears under `module-level` in the caller view.
+  Registrations inside named functions also appear in that function's callee view.
 - **Lines are 1-indexed; `nav_nodes_at` matches the exact line.** Empty result ⇒ aim at the definition
   or a call line, not a blank/comment/brace line.
 - **`NoEnclosingCallable` means no recognized callable encloses the indexed line.** Seed a named
@@ -152,7 +156,8 @@ implementors, references through generics) → **lsp-nav**. The input is a *diff
   `unavailable`. It never returns body text or edits source.
 - **Follow the cut notice.** Markdown views default to 32,000 bytes. A cut answer says how many items
   it shows out of the total and gives one next step. Raise `max_view_bytes` or `max_results` when
-  the notice identifies that limit, or narrow the query when it says so.
+  the notice offers a higher value. A server cap can require a narrower query. Tiny budgets may
+  leave room for a short notice alone.
 - **The first call on a fresh checkout can take seconds to minutes** (building the CPG); fast while
   loaded. After 10 minutes idle, the next call reloads the index.
 - **A retryable answer is not a result.** `_meta` `prism/retryable: true` with `status` `warming` or

@@ -297,6 +297,15 @@ pub fn render(report: &ProjectOverview, format: &str) -> Result<String> {
 
 /// Render the overview with at most the requested number of connected modules.
 pub fn render_markdown(report: &ProjectOverview, connected_limit: usize) -> String {
+    render_overview(report, connected_limit, true)
+}
+
+#[doc(hidden)]
+pub fn render_overview(
+    report: &ProjectOverview,
+    connected_limit: usize,
+    cli_commands: bool,
+) -> String {
     let mut output = String::new();
     writeln!(output, "# Prism project overview").unwrap();
     writeln!(output).unwrap();
@@ -339,6 +348,10 @@ pub fn render_markdown(report: &ProjectOverview, connected_limit: usize) -> Stri
         report.modules.isolated_files
     )
     .unwrap();
+    let connected = report.modules.nodes - report.modules.isolated_files;
+    if !cli_commands && connected > report.modules.connected.len() {
+        writeln!(output, "- Connected modules: {connected}").unwrap();
+    }
     if report.modules.connected.is_empty() {
         writeln!(output, "- Connected modules: none").unwrap();
     } else if connected_limit > 0 {
@@ -399,10 +412,12 @@ pub fn render_markdown(report: &ProjectOverview, connected_limit: usize) -> Stri
     }
     writeln!(output).unwrap();
 
-    writeln!(output, "## Next commands").unwrap();
-    writeln!(output).unwrap();
-    for command in &report.next_commands {
-        writeln!(output, "- {}", inline_code(command)).unwrap();
+    if cli_commands {
+        writeln!(output, "## Next commands").unwrap();
+        writeln!(output).unwrap();
+        for command in &report.next_commands {
+            writeln!(output, "- {}", inline_code(command)).unwrap();
+        }
     }
     output
 }

@@ -226,3 +226,8 @@ mod overview_reasoning_tests;
 
 mod reasoning_view;
 mod tools_onboard;
+
+#[cfg(test)]
+mod markdown_fold_tests;
+
+mod cut_recovery;

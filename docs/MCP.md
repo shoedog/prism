@@ -163,10 +163,10 @@ and `taint_reaches` return `Evidence` JSON on that request, and `nav_onboard` re
 > The copy is sent only with that setting. If you parse the text of `taint_reaches` as JSON,
 > request `format: "canonical_json"` on those calls.
 
-Markdown views allow 32,000 bytes by default. When an answer is cut, it says how many items it shows
-out of the total and gives one next step. Follow that step to raise `max_view_bytes` or `max_results`
-when the corresponding limit cut the answer, or narrow the query when the server cap cut it.
-A very small limit may leave room for only a short notice.
+Markdown views allow 32,000 bytes by default. A cut answer gives shown and total counts and a
+recovery step when there is room. Raise `max_view_bytes` or `max_results` when the notice gives a
+higher value. A server cap can require a narrower query. Very small budgets may leave only a short
+notice.
 
 `agent_json` is still accepted by the six graph and evidence navigation tools.
 
@@ -183,9 +183,13 @@ A very small limit may leave room for only a short notice.
 | `taint_reaches` | Forward taint reachability from a seed. The default walk cuts certified returns into another call of the callee it entered. Set `PRISM_TAINT_WALK_PROOFS_REAL` to `off` or empty in the server or daemon environment to opt out. | `sources[]`: symbol or location, optional `sinks[]`: symbol or location |
 | `refresh_index` | Re-indexes the repo snapshot for this server session. (local state change, not read-only; returns a refresh summary) | *(none)* |
 
-**Seeding.** Most tools accept either `{kind: "symbol", name: "X"}` (optionally `{file}` to disambiguate)
-or a node returned by `nav_nodes_at`. `nav_nodes_at` is **exact-line** — if it returns empty, aim at the
-symbol's *definition* or *call* line, not a blank/comment line.
+**Seeding.** For a site shown as `src/server.rs:18`, pass `{"seed":{"kind":"loc","file":"src/server.rs","line":18}}`.
+For a shown callable named `run`, use `{"seed":{"kind":"symbol","name":"run","file":"src/server.rs"}}`.
+The parser expects those seed fields. Returned nodes and `symbol_ref` values describe the evidence.
+`nav_nodes_at` matches the exact line. Aim at the definition or call line if a blank or comment line returns empty.
+
+**Call filters.** `nav_callers` and `nav_callees` accept `confidence: "exact"` to keep only proved
+targets. The default is `"all"` and includes labeled name-only evidence.
 
 **Symbol coordinates.** `nav_symbol_spans` is callable-only and read-only. Its UTF-8 byte offsets are
 end-exclusive; lines are 1-indexed and inclusive. `symbol_span` includes a Python decorator wrapper,
@@ -202,17 +206,18 @@ while `name_span` and `body_span` point to the inner grammar nodes. `body_span` 
 - **One repo per server.** The server knows only the repo it was launched with (`--repo`). It cannot see
   sibling repos, dependencies outside the tree, or the standard library.
 - **Graphs have size limits.** `nav_ego_graph` and `nav_repo_map` default to 50 items under
-  `max_results`, which accepts up to 1,000. The whole result has a separate 80,000-byte default cap.
-- **Scores carry resolution confidence, not certainty.** Scores start from resolution confidence
+  `max_results`, which accepts up to 1,000. The whole result has a separate 80,000-byte default cap. Each entry in `tools/list` advertises
+  the effective cap to Claude Code. The server caps configured results at 500,000 bytes.
+- **Read the call notes.** Compact Markdown labels the resolution alongside the site. Scores in
+  the audit profile and JSON start from resolution confidence
   (`1.0` exact, `0.6` name-only); callers/callees decay that by hop, so a lower score means
   farther-away exact evidence or weaker name-only evidence. Read the cited site before relying on
   any score below `1.0`. A warning like `N same-name receiver call site(s) with unknown receiver
   type across multiple owner types; not attributed as callers` means real callers may be missing:
   treat "no callers" plus that warning as *unknown*, not *none*.
-- **`nav_callers` reports call expressions only.** A function named as a value, such as
-  `.filter(EvidenceHop::is_exact)` or `.map(parse)`, is not a call site, so that use is not a caller
-  edge. A 2026-11 count of Prism's own tree found about 119 such spellings; grep for the symbol when you need every
-  reference rather than every call.
+- **Callers can include registrations and property accesses.** Labeled rows identify these
+  sites. Reading a function as a value can still leave no caller edge. Search for the symbol
+  when you need every reference.
 - **Read-only.** The server never modifies the repo. It also never executes code.
 - **Coordinates are snapshot-relative.** Apply `nav_symbol_spans` offsets only to the indexed snapshot;
   stale-session responses carry the same `StaleIndex` warning and metadata as other navigation tools.
@@ -261,7 +266,7 @@ while `name_span` and `body_span` point to the inner grammar nodes. `body_span` 
 | `PRISM_TAINT_WALK_PROOFS_REAL` | Unset selects `return_flow` | The standalone server or shared daemon process environment decides at the first taint walk. The framed-walk summary and diagnostic counters are printed only when this variable explicitly selects `return_flow`. `off` or an empty string selects the node-keyed walk with all real rules disabled. An unset value yields to compare mode or an active filed `return_flow` rule with one stderr line. |
 | `PRISM_MCP_MALLOC_SPACE_EFFICIENT` | `1` on macOS | On macOS, when `MallocSpaceEfficient` is absent, this variable being unset, empty or `1` re-execs `prism-mcp` with `MallocSpaceEfficient=1` before subcommand dispatch or threads start. `0` opts out; any other value warns once and keeps the default allocator settings. A caller's `MallocSpaceEfficient` always wins, even when empty. No allocator policy change on other operating systems. |
 | `PRISM_MCP_INDEX_IDLE_SECS` | `600` | Tool-idle seconds before unloading; the next tool call reloads the index. `0` keeps it resident. `--index-idle-secs` overrides this value. Ignored in Eager/owner modes. |
-| `PRISM_MCP_MAX_RESULT_CHARS` | `80000` | Wire byte cap per tool result (floor `12000`). |
+| `PRISM_MCP_MAX_RESULT_CHARS` | `80000` | Wire byte cap per tool result (floor `12000`, ceiling `500000`). |
 | `PRISM_MCP_STRUCTURED_CONTENT` | `omit-default-path` | The default omits `structuredContent` from every tool result. `always` includes the structured result alongside the text. |
 | `PRISM_MCP_CONCISE_SHAPE` | `slim` | Shape of items in `Verbosity::Concise` `canonical_json` results (`concise` is the MCP default when a tool call omits `verbosity`, and retains `why` reasons). `slim` drops each item's `symbol` byte-offset and `ordinal` fields and omits duplicate `location` fields and null snippets. `legacy` retains those fields. |
 | `PRISM_MCP_RUNTIME_DIR` | the user runtime or temporary directory | Base of the shared daemon's runtime directory (`<base>/prism-mcpd`). Every launcher that should share a daemon must resolve the same one. |

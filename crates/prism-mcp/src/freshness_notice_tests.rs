@@ -108,11 +108,8 @@ fn stale_callees_keep_the_item_for_a_file_named_freshness() {
         result["content"][0]["text"].as_str().unwrap().to_string()
     };
     let text = call();
-    assert!(text.contains("items: 1 of 1"), "{text}");
-    assert!(
-        text.contains("- `Freshness.py:1-2` function load"),
-        "{text}"
-    );
+    assert!(text.contains("sites: 1 of 1"), "{text}");
+    assert!(text.contains("- Freshness.py:1 load"), "{text}");
     assert_eq!(text.matches("MCP index may be stale").count(), 1, "{text}");
     assert_eq!(call(), text);
 }

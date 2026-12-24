@@ -222,10 +222,14 @@ fn schemas_and_instructions_advertise_both_markdown_tools() {
         assert_eq!(props["max_view_bytes"]["default"], 32_000);
         assert_eq!(
             props["max_view_bytes"]["description"],
-            "Leave out unless an answer tells you to set it."
+            "Leave out unless an answer says that it was clipped."
         );
     }
-    assert!(registry.get("taint_reaches").unwrap().description.contains("A sanitizer elsewhere in the function only yields a Cleansed warning; the verdict stays Reached."));
+    assert!(registry
+        .get("taint_reaches")
+        .unwrap()
+        .description
+        .contains("An advisory Cleansed warning leaves a reached witness Reached."));
     assert!(crate::tools::VIEW_NOTICE.contains("nav_onboard"));
     assert!(!crate::tools::VIEW_NOTICE.contains("taint_reaches, and refresh_index return JSON"));
 }
@@ -237,10 +241,10 @@ fn onboard_drops_followups_and_trims_only_displayed_modules() {
         let total = report.modules.connected.len();
         assert!(total >= 2);
         let cut_line = |count| {
-            format!("\nShowing {count} of {total} connected modules. Suggested queries omitted. Set max_view_bytes=80000.\n")
+            format!("\nShowing {count} of {total} ranked modules. Suggested queries omitted. Set max_view_bytes=80000.\n")
         };
         for shown in [total, total - 1] {
-            let expected = prism::navigation::onboarding::render_markdown(&report, shown);
+            let expected = prism::navigation::onboarding::render_overview(&report, shown, false);
             let max = expected.len() + cut_line(shown).len();
             for mode in [Always, OmitDefaultPath] {
                 let ctx = ToolContext::new(ctx.session, 12_000, Default::default(), mode);

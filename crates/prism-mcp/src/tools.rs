@@ -1,5 +1,5 @@
 use super::error::query_error_result;
-use super::evidence_view::{shape_navigation_result_with_reserve, NavigationViewKind};
+use super::evidence_view::{shape_navigation_result_with_reserve, NavigationViewKind, ViewDetails};
 use super::input::{
     parse_callees, parse_callers, parse_ego, parse_module_deps, parse_nodes_at, parse_repo_map,
     parse_symbol_spans, CallConfidence, SeedInput, Verbosity as InputVerbosity,
@@ -13,6 +13,10 @@ use super::tool_schemas::{
 use prism::navigation::types::Evidence;
 use prism::navigation::{module_graph, queries};
 
+#[path = "tools_calls.rs"]
+mod call_tools;
+use call_tools::{nav_callees, nav_callers};
+
 // S1: these two notices are stated ONCE, in `initialize`'s `instructions` field
 // (`transport::initialize_response`) — the protocol-legal home for state-once server text —
 // instead of being appended in full to every nav tool description on every `tools/list` (they
@@ -22,7 +26,7 @@ use prism::navigation::{module_graph, queries};
 // unverified (codex MAJOR) — the hedge preserves discoverability even for a client that never
 // surfaces it.
 pub(crate) const SNAPSHOT_NOTICE: &str = "Results reflect the repository snapshot loaded when prism-mcp started or last refreshed. If indexed files change during the server session, Prism marks tool results with stale-index metadata and warnings; restart/re-add the MCP server or use CLI nav for a fresh snapshot.";
-pub(crate) const VIEW_NOTICE: &str = "The six navigation evidence tools, nav_onboard, and taint_reaches default to Markdown. Use format=canonical_json for JSON. nav_symbol_spans and refresh_index always return JSON. Set PRISM_MCP_STRUCTURED_CONTENT=always to also send structuredContent. Suggested queries may include symbol_ref handles.";
+pub(crate) const VIEW_NOTICE: &str = "The six navigation evidence tools, nav_onboard, and taint_reaches default to Markdown. Use format=canonical_json for JSON. nav_symbol_spans and refresh_index always return JSON. Set PRISM_MCP_STRUCTURED_CONTENT=always to also send structuredContent. Build a loc seed from the file and line of a shown site.";
 const SNAPSHOT_VIEW_HEDGE: &str = "Snapshot/view details: see server instructions.";
 
 pub fn register_all(r: &mut ToolRegistry) {
@@ -64,14 +68,14 @@ pub fn register_all(r: &mut ToolRegistry) {
     r.register(tool_with_handler(
         "nav_module_deps",
         "Module Dependencies",
-        "Lists target files of cross-file calls and unresolved import labels for one file. Do NOT use for symbol-level calls. Example: {\"file\":\"src/main.rs\"}.",
+        "Lists cross-file calls, resolved imports and unresolved import labels for one file. Do NOT use for symbol-level calls. Example: {\"file\":\"src/main.rs\"}.",
         module_deps_schema(),
         Box::new(nav_module_deps),
     ));
     r.register(tool_with_handler(
         "nav_repo_map",
         "Repo Map",
-        "Maps indexed files and their resolved cross-file call dependencies. Do NOT use for exact symbols or call chains. Example: {\"max_results\":200}.",
+        "Maps indexed files and cross-file call or import dependencies. Do NOT use for exact symbols or call chains. Example: {\"max_results\":200}.",
         repo_map_schema(),
         Box::new(nav_repo_map),
     ));
@@ -116,6 +120,7 @@ fn nav_nodes_at(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResul
         ctx.concise_shape_mode,
         ctx.structured_content_mode,
         ctx.view_text_reserve,
+        ViewDetails::Plain,
     )
 }
 
@@ -133,84 +138,6 @@ fn nav_symbol_spans(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolR
         serde_json::to_value(result).expect("SymbolSpans serializes"),
         ctx.cap,
         ctx.structured_content_mode,
-    )
-}
-
-fn nav_callers(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResult {
-    let input = match parse_callers(args) {
-        Ok(input) => input,
-        Err(error) => return error.into_result(),
-    };
-    let (symbol, file, location) = input.seed.to_triple();
-    let evidence = match queries::callers_with_confidence(
-        ctx.session,
-        symbol,
-        file,
-        location.as_deref(),
-        input.depth,
-        input.confidence == CallConfidence::Exact,
-    ) {
-        Ok(evidence) => evidence,
-        Err(error) => return query_error_result(error),
-    };
-    let (canonical, total, max_results_clipped) = clip_flat(evidence.clone(), input.max_results);
-    shape_navigation_result_with_reserve(
-        ctx.session,
-        &evidence,
-        canonical,
-        total,
-        0,
-        max_results_clipped,
-        output_verbosity(input.verbosity),
-        ctx.cap,
-        input.view,
-        NavigationViewKind::Callers {
-            depth: input.depth,
-            confidence: input.confidence,
-        },
-        ctx.concise_shape_mode,
-        ctx.structured_content_mode,
-        ctx.view_text_reserve,
-    )
-}
-
-fn nav_callees(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResult {
-    let input = match parse_callees(args) {
-        Ok(input) => input,
-        Err(error) => return error.into_result(),
-    };
-    let view_kind = NavigationViewKind::Callees {
-        depth: input.depth,
-        seed_file: seed_file(&input.seed),
-        confidence: input.confidence,
-    };
-    let (symbol, file, location) = input.seed.to_triple();
-    let evidence = match queries::callees_with_confidence(
-        ctx.session,
-        symbol,
-        file,
-        location.as_deref(),
-        input.depth,
-        input.confidence == CallConfidence::Exact,
-    ) {
-        Ok(evidence) => evidence,
-        Err(error) => return query_error_result(error),
-    };
-    let (canonical, total, max_results_clipped) = clip_flat(evidence.clone(), input.max_results);
-    shape_navigation_result_with_reserve(
-        ctx.session,
-        &evidence,
-        canonical,
-        total,
-        0,
-        max_results_clipped,
-        output_verbosity(input.verbosity),
-        ctx.cap,
-        input.view,
-        view_kind,
-        ctx.concise_shape_mode,
-        ctx.structured_content_mode,
-        ctx.view_text_reserve,
     )
 }
 
@@ -248,6 +175,7 @@ fn nav_ego_graph(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResu
         ctx.concise_shape_mode,
         ctx.structured_content_mode,
         ctx.view_text_reserve,
+        ViewDetails::Plain,
     )
 }
 
@@ -256,7 +184,7 @@ fn nav_module_deps(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolRe
         Ok(input) => input,
         Err(error) => return error.into_result(),
     };
-    let evidence = module_graph::module_deps(ctx.session, &input.file);
+    let (evidence, calls) = module_graph::module_deps_with_calls(ctx.session, &input.file);
     let (canonical, total, max_results_clipped) = clip_flat(evidence.clone(), input.max_results);
     shape_navigation_result_with_reserve(
         ctx.session,
@@ -274,6 +202,7 @@ fn nav_module_deps(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolRe
         ctx.concise_shape_mode,
         ctx.structured_content_mode,
         ctx.view_text_reserve,
+        ViewDetails::Module(&calls),
     )
 }
 
@@ -299,6 +228,7 @@ fn nav_repo_map(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResul
         ctx.concise_shape_mode,
         ctx.structured_content_mode,
         ctx.view_text_reserve,
+        ViewDetails::Plain,
     )
 }
 
@@ -627,7 +557,7 @@ mod tests {
         assert!(!agent.content_text.contains("## a.py (items="));
         assert!(agent.content_text.contains("code: production="));
         assert!(agent.content_text.contains("production="));
-        assert!(agent.content_text.contains("code=production"));
+        assert!(agent.content_text.contains("code: production=1"));
     }
 
     #[test]
@@ -1258,7 +1188,7 @@ mod tests {
             schema["properties"]["profile"]["enum"],
             json!(["impact", "edit_context", "audit"])
         );
-        assert!(VIEW_NOTICE.contains("symbol_ref"));
+        assert!(VIEW_NOTICE.contains("loc seed"));
         assert!(registry
             .get("nav_callers")
             .unwrap()
@@ -1336,12 +1266,13 @@ mod tests {
             out.content_text
         );
         assert!(
-            out.content_text.contains("trust=name_only"),
+            out.content_text
+                .contains("[matched by name, one owner or function selected]"),
             "{}",
             out.content_text
         );
         assert!(
-            out.content_text.contains("(r6_single_owner)"),
+            out.content_text.contains("called at 6"),
             "{}",
             out.content_text
         );
@@ -1359,7 +1290,7 @@ mod tests {
         );
         assert!(!out.is_error);
         assert!(
-            out.content_text.contains("items: 1 of 2 shown."),
+            out.content_text.contains("sites: 1 of 2 shown."),
             "{}",
             out.content_text
         );
@@ -1372,7 +1303,7 @@ mod tests {
         let bullet_count = out
             .content_text
             .lines()
-            .filter(|line| line.starts_with("- `a.py:"))
+            .filter(|line| line.starts_with("- a.py:"))
             .count();
         assert_eq!(bullet_count, 1, "{}", out.content_text);
     }
@@ -1433,7 +1364,7 @@ mod tests {
             "agent_markdown carrier must not double-charge discarded pretty JSON"
         );
         assert!(
-            markdown.content_text.contains("items: 16 of 16\n"),
+            markdown.content_text.contains("sites: 16 of 16\n"),
             "{}",
             markdown.content_text
         );

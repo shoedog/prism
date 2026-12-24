@@ -1,11 +1,10 @@
 use super::input::{
     parse_callees, parse_callers, parse_module_deps, parse_nodes_at, CallConfidence,
-    EvidenceProfile, GroupPolicy, SnippetPolicy, ViewFormat, ViewOptions, MAX_RESULTS_CAP,
-    MAX_VIEW_BYTES_CAP,
+    EvidenceProfile, GroupPolicy, SnippetPolicy, ViewFormat, ViewOptions, MAX_VIEW_BYTES_CAP,
 };
 use super::output::{
-    build_agent_carrier_with_count, shape_agent_carrier, shape_result, terminal_over_cap_result,
-    McpToolResult, StructuredContentMode, Verbosity, CONTENT_TEXT_FORMAT_META_KEY,
+    build_agent_carrier_with_count, shape_agent_carrier, terminal_over_cap_result, McpToolResult,
+    StructuredContentMode, Verbosity, CONTENT_TEXT_FORMAT_META_KEY,
 };
 use prism::navigation::code_context::{classify_file, CodeRole};
 use prism::navigation::render::clean_variable_path;
@@ -28,6 +27,12 @@ mod fit;
 #[path = "evidence_view_markdown.rs"]
 mod markdown;
 use markdown::render_markdown;
+#[path = "evidence_view_reasons.rs"]
+mod reasons;
+use reasons::{view_reason, view_reasons};
+#[path = "evidence_view_details.rs"]
+mod details;
+pub(crate) use details::{dedup_callers, ViewDetails};
 
 #[derive(Debug, Clone)]
 pub enum NavigationViewKind {
@@ -72,6 +77,10 @@ struct EvidenceView {
     cut_advice: Option<String>,
     #[serde(skip)]
     empty_exact_hint: Option<&'static str>,
+    #[serde(skip)]
+    exact_only: bool,
+    #[serde(skip)]
+    compact_calls: Option<(bool, usize)>,
     meta: ViewMeta,
 }
 
@@ -119,6 +128,12 @@ struct ViewItem {
     code: ViewCodeContext,
     #[serde(skip_serializing_if = "Option::is_none")]
     snippet: Option<String>,
+    #[serde(skip)]
+    site: Option<prism::navigation::queries::CallSiteContext>,
+    #[serde(skip)]
+    module_facts: Vec<details::ModuleFact>,
+    #[serde(skip)]
+    detail_limit: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -244,6 +259,7 @@ pub fn shape_navigation_result(
         concise_shape_mode,
         structured_content_mode,
         0,
+        ViewDetails::Plain,
     )
 }
 
@@ -262,9 +278,12 @@ pub(crate) fn shape_navigation_result_with_reserve(
     concise_shape_mode: super::concise_shape::ConciseShapeMode,
     structured_content_mode: StructuredContentMode,
     view_text_reserve: usize,
+    details: ViewDetails<'_>,
 ) -> McpToolResult {
     if !view.agent_requested() {
-        let canonical_result = shape_result(
+        let canonical_result = details::canonical_result(
+            full,
+            &kind,
             canonical,
             total,
             max_results_clipped,
@@ -292,6 +311,7 @@ pub(crate) fn shape_navigation_result_with_reserve(
         kind: &kind,
         mode: structured_content_mode,
         view_text_reserve,
+        details,
     }
     .shape()
 }
@@ -325,10 +345,11 @@ fn build_view(
     max_results_clipped: bool,
     canonical_items: Option<usize>,
     clipped_to_fit: bool,
+    details: ViewDetails<'_>,
 ) -> EvidenceView {
     let policy = profile_policy(view.profile);
     let group_by = effective_group_by(view, full, policy);
-    let items = build_items(session, full, view, kind, item_limit);
+    let items = build_items(session, full, view, kind, item_limit, details);
     let graph = build_graph(full, item_limit, total, total_edges);
     let groups = group_items(&items, group_by);
     let loose_items = if groups.is_empty() { items } else { Vec::new() };
@@ -368,11 +389,11 @@ fn build_view(
         warnings: full.warnings.clone(),
         next_queries: next_queries(full, item_limit, view, kind, truncated),
         cut_advice: None,
-        empty_exact_hint: if total == 0 && !truncated {
-            markdown::empty_exact_hint(kind)
-        } else {
-            None
-        },
+        empty_exact_hint: (total == 0 && !truncated)
+            .then(|| details.empty_exact_hint(kind))
+            .flatten(),
+        exact_only: details::exact_only(kind),
+        compact_calls: details.compact_calls(kind, view),
         meta: ViewMeta {
             schema_version: VIEW_SCHEMA_VERSION,
             content_text_format: view.format.as_str(),
@@ -390,11 +411,13 @@ fn build_items(
     view: ViewOptions,
     kind: &NavigationViewKind,
     item_limit: usize,
+    details: ViewDetails<'_>,
 ) -> Vec<ViewItem> {
     full.items
         .iter()
         .take(item_limit)
-        .map(|item| {
+        .enumerate()
+        .map(|(index, item)| {
             let location = view_location(&item.location);
             ViewItem {
                 loc: location.display.clone(),
@@ -407,6 +430,9 @@ fn build_items(
                 reasons: view_reasons(item, view.profile),
                 code: view_code_context(&item.location.file),
                 snippet: snippet_for_item(session, item, view.snippets, kind),
+                site: details.site(index).cloned(),
+                module_facts: details.module_facts(item),
+                detail_limit: usize::MAX,
             }
         })
         .collect()
@@ -1132,142 +1158,6 @@ fn symbol_file_line(symbol: &SymbolRef) -> (String, usize) {
         } => (file.clone(), *start_line),
         SymbolRef::Statement { file, line, .. } | SymbolRef::Variable { file, line, .. } => {
             (file.clone(), *line)
-        }
-    }
-}
-
-fn view_reasons(item: &EvidenceItem, profile: EvidenceProfile) -> Vec<ViewReason> {
-    let mut reasons = Vec::new();
-    if matches!(profile, EvidenceProfile::Audit) {
-        reasons.extend(item.why.iter().map(view_reason));
-    } else if let Some(first) = item.why.first() {
-        reasons.push(view_reason(first));
-        if !matches!(first, Reason::Resolution { .. }) {
-            if let Some(resolution) = item
-                .why
-                .iter()
-                .find(|reason| matches!(reason, Reason::Resolution { .. }))
-            {
-                reasons.push(view_reason(resolution));
-            }
-        }
-    }
-    if reasons.is_empty() {
-        reasons.push(ViewReason {
-            kind: "matched_evidence".into(),
-            label: "matched evidence".into(),
-            detail: None,
-            target: None,
-            file: None,
-            line: None,
-        });
-    }
-    reasons
-}
-
-fn view_reason(reason: &Reason) -> ViewReason {
-    match reason {
-        Reason::Calls {
-            callee,
-            call_site_line,
-            qualifier,
-        } => {
-            let display_callee = qualifier
-                .as_ref()
-                .map(|qualifier| format!("{qualifier}.{callee}"))
-                .unwrap_or_else(|| callee.clone());
-            ViewReason {
-                kind: "calls".into(),
-                label: format!("calls `{display_callee}` at line {call_site_line}"),
-                detail: qualifier
-                    .as_ref()
-                    .map(|qualifier| format!("qualifier={qualifier}")),
-                target: Some(callee.clone()),
-                file: None,
-                line: Some(*call_site_line),
-            }
-        }
-        Reason::CalledBy {
-            caller,
-            call_site_line,
-        } => ViewReason {
-            kind: "called_by".into(),
-            label: format!("called by `{caller}` at line {call_site_line}"),
-            detail: None,
-            target: Some(caller.clone()),
-            file: None,
-            line: Some(*call_site_line),
-        },
-        Reason::Resolution { kind } => ViewReason {
-            kind: "resolution".into(),
-            label: format!("resolution {kind}"),
-            detail: Some(kind.clone()),
-            target: None,
-            file: None,
-            line: None,
-        },
-        Reason::EnclosingFunction { function } => {
-            let target = symbol_label(function);
-            let (file, line) = symbol_file_line(function);
-            ViewReason {
-                kind: "enclosing_function".into(),
-                label: format!("enclosing function {target}"),
-                detail: None,
-                target: Some(target),
-                file: Some(file),
-                line: Some(line),
-            }
-        }
-        Reason::Containment { parent } => {
-            let target = symbol_label(parent);
-            let (file, line) = symbol_file_line(parent);
-            ViewReason {
-                kind: "containment".into(),
-                label: format!("contained by {target}"),
-                detail: None,
-                target: Some(target),
-                file: Some(file),
-                line: Some(line),
-            }
-        }
-        Reason::ResolvedImport {
-            module,
-            target_file,
-        } => ViewReason {
-            kind: "resolved_import".into(),
-            label: format!("import `{module}` resolves to `{target_file}`"),
-            detail: None,
-            target: Some(module.clone()),
-            file: Some(target_file.clone()),
-            line: None,
-        },
-        Reason::UnresolvedImport { module } => ViewReason {
-            kind: "unresolved_import".into(),
-            label: format!("unresolved import `{module}`"),
-            detail: None,
-            target: Some(module.clone()),
-            file: None,
-            line: None,
-        },
-        Reason::Reasoning(ReasoningReason::TaintedBy {
-            source,
-            sanitizers_present_in_source_fn,
-            path_proven,
-        }) => {
-            let target = symbol_label(source);
-            let (file, line) = symbol_file_line(source);
-            ViewReason {
-                kind: "reasoning".into(),
-                label: format!("tainted by {target}"),
-                detail: Some(format!(
-                    "path_proven={} sanitizers={}",
-                    path_proven,
-                    sanitizers_present_in_source_fn.len()
-                )),
-                target: Some(target),
-                file: Some(file),
-                line: Some(line),
-            }
         }
     }
 }

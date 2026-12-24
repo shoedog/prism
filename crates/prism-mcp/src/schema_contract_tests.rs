@@ -34,7 +34,7 @@ fn every_property_has_a_one_line_description() {
             }
         });
     }
-    assert_eq!(count, 96, "include nested properties");
+    assert_eq!(count, 94, "include nested properties");
     assert!(missing.is_empty(), "missing descriptions: {missing:?}");
 }
 
@@ -69,7 +69,7 @@ fn parser_defaults(tool: &str) -> Value {
                 input.view,
                 json!({
                     "depth":input.depth, "max_results":input.max_results,
-                    "verbosity":verbosity(input.verbosity), "confidence":input.confidence.as_str()
+                    "verbosity":verbosity(input.verbosity)
                 }),
             )
         }
@@ -79,7 +79,7 @@ fn parser_defaults(tool: &str) -> Value {
                 input.view,
                 json!({
                     "depth":input.depth, "max_results":input.max_results,
-                    "verbosity":verbosity(input.verbosity), "confidence":input.confidence.as_str()
+                    "verbosity":verbosity(input.verbosity)
                 }),
             )
         }

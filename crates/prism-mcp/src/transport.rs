@@ -455,7 +455,10 @@ pub(super) fn handle_control<'r>(
             Control::Response(response)
         }
         "ping" => Control::Response(success_response(id, json!({}))),
-        "tools/list" => Control::Response(success_response(id, list_tools(registry))),
+        "tools/list" => Control::Response(success_response(
+            id,
+            list_tools(registry, settings.result_cap),
+        )),
         "tools/call" => parse_tool_call(obj, id, registry, settings),
         _ => Control::Response(error_response(id, -32601, "Method not found")),
     }
@@ -514,7 +517,7 @@ fn server_instructions(startup_mode: StartupMode, idle_enabled: bool) -> String 
     format!("{snapshot_notice} {}", crate::tools::VIEW_NOTICE)
 }
 
-fn list_tools(registry: &ToolRegistry) -> Value {
+fn list_tools(registry: &ToolRegistry, cap: usize) -> Value {
     Value::Object(
         [(
             "tools".into(),
@@ -522,7 +525,7 @@ fn list_tools(registry: &ToolRegistry) -> Value {
                 registry
                     .list()
                     .iter()
-                    .map(|tool| tool.to_listed())
+                    .map(|tool| tool.to_listed_with_cap(cap))
                     .collect(),
             ),
         )]

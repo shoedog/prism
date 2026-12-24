@@ -72,6 +72,7 @@ impl Case {
                     self.clipped(),
                     (mode == StructuredContentMode::Always).then_some(carried),
                     clipped,
+                    ViewDetails::Plain,
                 );
                 result.content_text = render_view(&view_data, view.format);
                 insert_view_meta(&mut result.meta, view, clipped);
@@ -499,6 +500,7 @@ fn shown(result: &McpToolResult) -> usize {
     text.lines()
         .find_map(|line| {
             line.strip_prefix("items: ")
+                .or_else(|| line.strip_prefix("sites: "))
                 .or_else(|| line.strip_prefix("Shown "))
         })
         .unwrap()
@@ -520,7 +522,7 @@ fn advised_limit(text: &str, option: &str) -> usize {
 fn cut_advice_names_the_effective_limit() {
     let view = ViewOptions::default_markdown(EvidenceProfile::Impact);
     let case = callers_case("view byte cut", view, None);
-    let byte_cut = case.shape(1_250, WIDE_CAP);
+    let byte_cut = case.shape(900, WIDE_CAP);
     assert!(byte_cut.content_text.contains("shown."));
     let more_bytes = advised_limit(&byte_cut.content_text, "max_view_bytes");
     assert!(shown(&case.shape(more_bytes, WIDE_CAP)) > shown(&byte_cut));

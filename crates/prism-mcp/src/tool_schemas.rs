@@ -1,6 +1,6 @@
 use super::input::{
-    CallConfidence, DEFAULT_EDGES, DEPTH_DEFAULT, DEPTH_MAX, HOPS_DEFAULT, HOPS_MAX,
-    MAX_RESULTS_CAP, MAX_RESULTS_DEFAULT, MAX_VIEW_BYTES_CAP, MAX_VIEW_BYTES_DEFAULT, VALID_EDGES,
+    DEFAULT_EDGES, DEPTH_DEFAULT, DEPTH_MAX, HOPS_DEFAULT, HOPS_MAX, MAX_RESULTS_CAP,
+    MAX_RESULTS_DEFAULT, MAX_VIEW_BYTES_CAP, MAX_VIEW_BYTES_DEFAULT, VALID_EDGES,
 };
 use serde_json::{json, Value};
 
@@ -12,8 +12,8 @@ fn seed_schema(description: &str) -> Value {
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
-                    "kind": { "const": "symbol", "description": "Select by name." },
-                    "name": { "type": "string", "description": "Symbol name." },
+                    "kind": { "const": "symbol", "description": "By name." },
+                    "name": { "type": "string", "description": "Callable name." },
                     "file": { "type": "string", "description": "Optional file scope." }
                 },
                 "required": ["kind", "name"]
@@ -22,7 +22,7 @@ fn seed_schema(description: &str) -> Value {
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
-                    "kind": { "const": "loc", "description": "Select by line." },
+                    "kind": { "const": "loc", "description": "By shown file and line." },
                     "file": file_schema(),
                     "line": line_schema()
                 },
@@ -45,14 +45,14 @@ fn verbosity_schema(description: &str) -> Value {
 }
 
 fn nav_verbosity_schema() -> Value {
-    verbosity_schema("Only affects canonical_json. Leave out.")
+    verbosity_schema("Controls canonical JSON detail.")
 }
 
 fn format_schema() -> Value {
     json!({
         "enum": ["canonical_json", "agent_markdown"],
         "default": "agent_markdown",
-        "description": "Leave out. The default, Markdown, is complete and the shortest. canonical_json is for programs that parse the answer."
+        "description": "Leave out. The default, Markdown, is the one to read. canonical_json is for programs that parse the answer."
     })
 }
 
@@ -60,18 +60,18 @@ fn profile_schema(values: &[&str]) -> Value {
     json!({ "enum": values, "default": values[0], "description": "View layout and follow-ups." })
 }
 
-fn snippets_schema() -> Value {
+fn snippets_schema(description: &str) -> Value {
     json!({
         "enum": ["none", "line", "symbol_header"],
         "default": "none",
-        "description": "Attach a source line or symbol header."
+        "description": description
     })
 }
 
-fn group_by_schema() -> Value {
+fn group_by_schema(description: &str) -> Value {
     json!({
         "enum": ["none", "file", "symbol"],
-        "description": "Omit for profile grouping. none disables it."
+        "description": description
     })
 }
 
@@ -87,7 +87,7 @@ fn max_view_bytes_schema() -> Value {
         1,
         MAX_VIEW_BYTES_CAP,
         MAX_VIEW_BYTES_DEFAULT,
-        "Leave out unless an answer tells you to set it.",
+        "Leave out unless an answer says that it was clipped.",
     )
 }
 
@@ -102,14 +102,6 @@ fn depth_schema() -> Value {
         DEPTH_DEFAULT,
         "1 = direct callers or callees only.",
     )
-}
-
-fn confidence_schema() -> Value {
-    json!({
-        "enum": ["all", "exact"],
-        "default": CallConfidence::default().as_str(),
-        "description": "Exact excludes name-only and unresolved calls."
-    })
 }
 
 fn edges_schema() -> Value {
@@ -131,8 +123,8 @@ pub(crate) fn nodes_at_schema() -> Value {
             "verbosity": nav_verbosity_schema(),
             "format": format_schema(),
             "profile": profile_schema(&["seed", "edit_context", "audit"]),
-            "snippets": snippets_schema(),
-            "group_by": group_by_schema(),
+            "snippets": snippets_schema("Attach the source line at the item location."),
+            "group_by": group_by_schema("Omit for profile grouping. none disables it."),
             "max_view_bytes": max_view_bytes_schema()
         },
         "required": ["file", "line"]
@@ -151,27 +143,29 @@ pub(crate) fn symbol_spans_schema() -> Value {
 }
 
 pub(crate) fn callers_schema() -> Value {
-    calls_schema(&["impact", "edit_context", "audit"])
+    calls_schema(
+        &["impact", "edit_context", "audit"],
+        "Attach the call-site line or caller definition header.",
+    )
 }
 
 pub(crate) fn callees_schema() -> Value {
-    calls_schema(&["dependencies", "edit_context", "audit"])
+    calls_schema(&["dependencies", "edit_context", "audit"], "line attaches the call site at depth 1 with a file-scoped seed. symbol_header attaches the item header.")
 }
 
-fn calls_schema(profiles: &[&str]) -> Value {
+fn calls_schema(profiles: &[&str], snippets: &str) -> Value {
     json!({
         "type": "object",
         "additionalProperties": false,
         "properties": {
             "seed": seed_schema("Callable name or location."),
             "depth": depth_schema(),
-            "confidence": confidence_schema(),
             "max_results": max_results_schema("Item limit before byte cap."),
             "verbosity": nav_verbosity_schema(),
             "format": format_schema(),
             "profile": profile_schema(profiles),
-            "snippets": snippets_schema(),
-            "group_by": group_by_schema(),
+            "snippets": snippets_schema(snippets),
+            "group_by": group_by_schema("Grouping in the audit profile."),
             "max_view_bytes": max_view_bytes_schema()
         },
         "required": ["seed"]
@@ -189,8 +183,8 @@ pub(crate) fn ego_graph_schema() -> Value {
             "max_results": max_results_schema("Node limit before byte cap."),
             "format": format_schema(),
             "profile": profile_schema(&["graph", "audit"]),
-            "snippets": snippets_schema(),
-            "group_by": group_by_schema(),
+            "snippets": snippets_schema("Graph nodes have no snippets."),
+            "group_by": group_by_schema("Graph nodes are listed together."),
             "max_view_bytes": max_view_bytes_schema()
         },
         "required": ["seed"]
@@ -207,8 +201,8 @@ pub(crate) fn module_deps_schema() -> Value {
             "verbosity": nav_verbosity_schema(),
             "format": format_schema(),
             "profile": profile_schema(&["dependencies", "orientation", "audit"]),
-            "snippets": snippets_schema(),
-            "group_by": group_by_schema(),
+            "snippets": snippets_schema("Attach the first source line of the dependency item file."),
+            "group_by": group_by_schema("Omit for profile grouping. none disables it."),
             "max_view_bytes": max_view_bytes_schema()
         },
         "required": ["file"]
@@ -223,8 +217,8 @@ pub(crate) fn repo_map_schema() -> Value {
             "max_results": max_results_schema("Node limit before byte cap."),
             "format": format_schema(),
             "profile": profile_schema(&["orientation", "graph", "audit"]),
-            "snippets": snippets_schema(),
-            "group_by": group_by_schema(),
+            "snippets": snippets_schema("Graph nodes have no snippets."),
+            "group_by": group_by_schema("Graph nodes are listed together."),
             "max_view_bytes": max_view_bytes_schema()
         }
     })

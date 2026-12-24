@@ -3,7 +3,7 @@ use super::input::{parse_taint_reaches, SeedInput, TwoViewFormat, Verbosity as I
 use super::output::{shape_result, McpToolResult, Verbosity};
 use super::registry::{ToolAnnotations, ToolContext, ToolDescriptor, ToolRegistry};
 use super::tool_schemas::taint_reaches_schema;
-use prism::navigation::types::{Evidence, Warning, WarningKind};
+use prism::navigation::types::Evidence;
 use prism::reasoning::seeds::SeedSpec;
 
 const SNAPSHOT_HEDGE: &str = "Snapshot details: see server instructions.";
@@ -12,7 +12,7 @@ pub fn register_all(r: &mut ToolRegistry) {
     r.register(tool_with_handler(
         "taint_reaches",
         "Taint Reaches",
-        "Traces taint to a frontier or to per-sink Reached, BoundaryExited, Sanitized, or NotReached verdicts. Sanitized means the witness passes through a recognized sanitizer. A sanitizer elsewhere in the function only yields a Cleansed warning; the verdict stays Reached. Do NOT use for call hierarchy or module dependencies. Example: {\"sources\":[{\"kind\":\"loc\",\"file\":\"app.py\",\"line\":2}],\"sinks\":[{\"kind\":\"loc\",\"file\":\"app.py\",\"line\":4}]}.",
+        "Traces taint to a frontier or to per-sink Reached, BoundaryExited, Sanitized, or NotReached verdicts. Sanitized means the witness passes through a recognized sanitizer. An advisory Cleansed warning leaves a reached witness Reached. Do NOT use for call hierarchy or module dependencies. Example: {\"sources\":[{\"kind\":\"loc\",\"file\":\"app.py\",\"line\":2}],\"sinks\":[{\"kind\":\"loc\",\"file\":\"app.py\",\"line\":4}]}.",
         taint_reaches_schema(),
         Box::new(taint_reaches),
     ));
@@ -67,12 +67,27 @@ fn taint_reaches(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResu
             verbosity,
         );
     }
-    let (evidence, total, max_results_clipped) = clip_taint_reaches(evidence, input.max_results);
-    let result = shape_result(
-        evidence,
-        total,
-        max_results_clipped,
-        verbosity,
+    let (clipped, total, max_results_clipped) =
+        clip_taint_reaches(evidence.clone(), input.max_results);
+    let shape = |evidence, clipped| {
+        shape_result(
+            evidence,
+            total,
+            clipped,
+            verbosity,
+            ctx.cap,
+            ctx.structured_content_mode,
+        )
+    };
+    let limit = max_results_clipped.then_some((input.max_results, total));
+    let result = crate::cut_recovery::advise_json(
+        shape(clipped, max_results_clipped),
+        limit,
+        |limit| {
+            let (retry, _, clipped) = clip_taint_reaches(evidence, limit);
+            shape(retry, clipped)
+        },
+        crate::cut_recovery::taint_narrow(sinks.is_some()),
         ctx.cap,
         ctx.structured_content_mode,
     );
@@ -111,28 +126,14 @@ pub(crate) fn clip_taint_reaches(
             if let Some(reasoning) = &mut evidence.reasoning {
                 reasoning.truncate_sinks(retained);
             }
-            evidence.truncated = true;
-            evidence
-                .warnings
-                .push(reasoning_truncated_warning(retained, total_sinks));
         }
-        return (evidence, total_sinks, false);
+        return (evidence, total_sinks, retained < total_sinks);
     }
 
     let total = evidence.items.len();
     let retained = max_results.min(total);
     evidence.items.truncate(retained);
     (evidence, total, retained < total)
-}
-
-fn reasoning_truncated_warning(retained: usize, total: usize) -> Warning {
-    Warning {
-        kind: WarningKind::ResultTruncated,
-        message: format!(
-            "showing {retained} of {total} sinks; raise max_results or narrow the sink seeds"
-        ),
-        location: None,
-    }
 }
 
 fn output_verbosity(verbosity: InputVerbosity) -> Verbosity {

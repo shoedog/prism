@@ -1,7 +1,7 @@
 mod projection;
 
 use crate::freshness::FreshnessShape;
-use prism::navigation::types::{Evidence, GraphEdge, GraphPayload, Warning, WarningKind};
+use prism::navigation::types::{Evidence, GraphEdge, GraphPayload, WarningKind};
 use prism::reasoning::types::SourceWarningKey;
 pub(crate) use projection::project_evidence;
 use serde_json::{Map, Value};
@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// their historical spelling.
 pub const MAX_RESULT_CHARS: usize = 80_000;
 pub const MAX_RESULT_CHARS_FLOOR: usize = 12_000;
+pub(crate) const CLIENT_RESULT_CEILING: usize = 500_000;
 // S2: navigation symbols/locations carry byte ranges (additive).
 pub const SCHEMA_VERSION: &str = "0.2";
 
@@ -128,7 +129,7 @@ pub fn resolve_cap_from(value: Option<&str>) -> usize {
         return MAX_RESULT_CHARS;
     };
     match value.parse::<usize>() {
-        Ok(cap) if cap >= MAX_RESULT_CHARS_FLOOR => cap,
+        Ok(cap) if cap >= MAX_RESULT_CHARS_FLOOR => cap.min(CLIENT_RESULT_CEILING),
         Ok(cap) => {
             eprintln!(
                 "PRISM_MCP_MAX_RESULT_CHARS={cap} is below the floor of {MAX_RESULT_CHARS_FLOOR}; using {MAX_RESULT_CHARS}"
@@ -530,21 +531,6 @@ fn retain_edge(edge: &GraphEdge, kept: usize) -> Option<GraphEdge> {
     }
 }
 
-fn result_truncated_warning(retained: usize, total: usize, source_clipped: bool) -> Warning {
-    let detail = if source_clipped {
-        "; per-sink source detail was also truncated to fit the result cap"
-    } else {
-        ""
-    };
-    Warning {
-        kind: WarningKind::ResultTruncated,
-        message: format!(
-            "showing {retained} of {total}{detail}; raise max_results or narrow - e.g. lower depth/hops or a more specific seed"
-        ),
-        location: None,
-    }
-}
-
 pub(crate) fn result_meta(cap: usize) -> Map<String, Value> {
     let mut meta = Map::new();
     meta.insert(
@@ -576,6 +562,7 @@ pub(crate) fn terminal_over_cap_result() -> McpToolResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use prism::navigation::types::Warning;
     use prism::navigation::types::*;
 
     fn item(n: usize) -> EvidenceItem {

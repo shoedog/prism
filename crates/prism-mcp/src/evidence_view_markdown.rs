@@ -1,21 +1,21 @@
 use super::*;
 
-pub(super) fn empty_exact_hint(kind: &NavigationViewKind) -> Option<&'static str> {
-    match kind {
-        NavigationViewKind::Callers { depth: 1.., confidence: CallConfidence::Exact } =>
-            Some("No statically resolved callers found. You can retry with confidence=\"all\" to include name-only matches."),
-        NavigationViewKind::Callees { depth: 1.., confidence: CallConfidence::Exact, .. } =>
-            Some("No statically resolved callees found. You can retry with confidence=\"all\" to include name-only matches."),
-        _ => None,
-    }
-}
+#[path = "evidence_view_call_rows.rs"]
+mod call_rows;
+#[path = "evidence_view_module_rows.rs"]
+mod module_rows;
 
 pub(super) fn render_markdown(view: &EvidenceView, short_cut: bool) -> String {
     let mut out = String::new();
     out.push_str("# Prism Evidence\n");
     let shown = view.summary.visible_items;
     let total = view.summary.total_items;
-    let count = format!("items: {shown} of {total}");
+    let unit = if view.compact_calls.is_some() {
+        "sites"
+    } else {
+        "items"
+    };
+    let count = format!("{unit}: {shown} of {total}");
     let status = match &view.cut_advice {
         Some(advice) if short_cut => {
             let advice = advice
@@ -45,6 +45,9 @@ pub(super) fn render_markdown(view: &EvidenceView, short_cut: bool) -> String {
         view.summary.production,
         view.summary.test
     ));
+    if view.exact_only && shown > 0 {
+        out.push_str("Only proved targets are listed.\n");
+    }
     if let Some(hint) = view.empty_exact_hint {
         out.push_str(hint);
         out.push('\n');
@@ -88,6 +91,24 @@ pub(super) fn render_markdown(view: &EvidenceView, short_cut: bool) -> String {
             }
         }
     }
+    if let Some((callers, depth)) = view.compact_calls {
+        call_rows::render(&mut out, view, callers, depth);
+    } else {
+        render_items(&mut out, view);
+    }
+    if !view.next_queries.is_empty() {
+        out.push_str("\n## Next Queries\n");
+        for query in &view.next_queries {
+            out.push_str(&format!(
+                "- {} reason={} {}\n",
+                query.tool, query.reason, query.arguments
+            ));
+        }
+    }
+    out
+}
+
+fn render_items(out: &mut String, view: &EvidenceView) {
     let mut ungrouped = view
         .items
         .iter()
@@ -101,7 +122,7 @@ pub(super) fn render_markdown(view: &EvidenceView, short_cut: bool) -> String {
     if ungrouped.peek().is_some() {
         out.push_str("\n## Items\n");
         for item in ungrouped {
-            render_markdown_item(&mut out, item);
+            render_markdown_item(out, item);
         }
     }
     for group in view.groups.iter().filter(|group| group.item_count > 1) {
@@ -121,19 +142,9 @@ pub(super) fn render_markdown(view: &EvidenceView, short_cut: bool) -> String {
             group.item_count, group.file_count
         ));
         for item in &group.items {
-            render_markdown_item(&mut out, item);
+            render_markdown_item(out, item);
         }
     }
-    if !view.next_queries.is_empty() {
-        out.push_str("\n## Next Queries\n");
-        for query in &view.next_queries {
-            out.push_str(&format!(
-                "- {} reason={} {}\n",
-                query.tool, query.reason, query.arguments
-            ));
-        }
-    }
-    out
 }
 
 fn markdown_trust_counts(counts: &TrustCounts) -> String {
@@ -183,8 +194,30 @@ fn render_markdown_item(out: &mut String, item: &ViewItem) {
         item.score,
         item.trust,
         item.code.role,
-        reason_at(item)
+        if item.module_facts.is_empty() {
+            reason_at(item)
+        } else {
+            let mut facts = module_rows::facts(item);
+            if let Some((_, audit)) = item.reason.split_once("; source=") {
+                facts.push_str("; source=");
+                facts.push_str(audit);
+            }
+            facts.into()
+        }
     ));
+    if let Some(site) = &item.site {
+        let incoming = item.reasons.iter().any(|reason| reason.kind == "called_by");
+        let relation = match (incoming, call_rows::registration(item)) {
+            (true, true) => "registers",
+            (true, false) => "calls",
+            (false, true) => "registered by",
+            (false, false) => "called by",
+        };
+        out.push_str(&format!(
+            "  {relation} {}\n",
+            call_rows::peer_label(site, &item.location.file)
+        ));
+    }
     if let Some(snippet) = &item.snippet {
         out.push_str("  ");
         out.push_str(snippet);

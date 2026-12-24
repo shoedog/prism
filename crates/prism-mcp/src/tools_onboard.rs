@@ -38,6 +38,12 @@ fn onboard(ctx: &ToolContext<'_>, args: &Value) -> McpToolResult {
     }
 
     let total = report.modules.connected.len();
+    let connected = report.modules.nodes - report.modules.isolated_files;
+    let connected_note = if connected > total {
+        format!(" ({connected} connected modules)")
+    } else {
+        String::new()
+    };
     let hints = next_queries(&report);
     let budget = |max: usize| {
         ViewBudget::new(
@@ -58,15 +64,18 @@ fn onboard(ctx: &ToolContext<'_>, args: &Value) -> McpToolResult {
     let fit = |max, advice: &str| {
         let budget = budget(max);
         let with_hints = compose(
-            format!("{}\n{hints}", onboarding::render_markdown(&report, total)),
+            format!(
+                "{}\n{hints}",
+                onboarding::render_overview(&report, total, false)
+            ),
             false,
         );
         if budget.fits(&with_hints) {
             return Some((total, true, with_hints));
         }
         fitted_prefix(total, |shown| {
-            let mut text = onboarding::render_markdown(&report, shown);
-            writeln!(text, "\nShowing {shown} of {total} connected modules. Suggested queries omitted. {advice}").unwrap();
+            let mut text = onboarding::render_overview(&report, shown, false);
+            writeln!(text, "\nShowing {shown} of {total} ranked modules{connected_note}. Suggested queries omitted. {advice}").unwrap();
             let result = compose(text, true);
             budget.fits(&result).then_some((shown, false, result))
         })

@@ -110,6 +110,7 @@ fn stale_freshness_reserve_keeps_final_view_text_within_max_view_bytes() {
             ConciseShapeMode::Slim,
             StructuredContentMode::OmitDefaultPath,
             view_text_reserve(&report),
+            ViewDetails::Plain,
         );
         apply_freshness_report(&mut result, &report, 40_000);
         assert!(

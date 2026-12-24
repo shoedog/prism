@@ -132,7 +132,7 @@ fn witness_steps_are_complete_sorted_edges_and_tolerate_unknown_and_invalid_edge
     assert!(edges.windows(2).all(|window| window[0] < window[1]));
     assert!(edges
         .iter()
-        .all(|edge| edge.contains(" (value)` → `") && !edge.contains("Invalid endpoint")));
+        .all(|edge| edge.contains(" (value in f)` → `") && !edge.contains("Invalid endpoint")));
     assert!(edges
         .iter()
         .any(|edge| edge.ends_with("Unknown witness edge")));
@@ -177,7 +177,7 @@ fn fitting_removes_edges_then_sources_then_sink_rows_without_recomputing_verdict
             assert!(text.contains("Verdict: Reached"));
         }
         if sources == 2 {
-            assert!(text.contains("(reached)` · Reached"));
+            assert!(text.contains("(reached in f)` · Reached"));
             assert!(text.contains("descent depth 1"));
             assert!(text.contains("boundary depth_cap"));
             assert!(text.contains("Sanitized by"));
@@ -212,8 +212,35 @@ fn tight_wire_cap_is_measured_in_each_mode_and_has_an_effective_recovery_step() 
                 .is_some(),
             mode == StructuredContentMode::Always
         );
-        assert!(result.content_text.contains("Narrow the query."));
+        assert!(result.content_text.contains(taint_narrow(true)));
         assert!(!result.content_text.contains("Set max_view_bytes="));
         assert!(result.content_text.contains("Verdict: Reached"));
     }
+}
+
+#[test]
+fn markdown_keeps_query_truncation_boundary_reason_and_variable_owner() {
+    let session = crate::tools::test_support::session(&[]);
+    let ctx = ToolContext::for_test(&session);
+    let mut evidence = witness();
+    evidence.graph = None;
+    evidence.truncated = true;
+    evidence.warnings.push(Warning {
+        kind: WarningKind::Reasoning(ReasoningWarning::InterproceduralBoundary {
+            sink: "sink".into(),
+            reason: Some(prism::cpg::LossReason::DepthCap),
+        }),
+        message: "Reached an interprocedural boundary".into(),
+        location: None,
+    });
+    let text = shape(&ctx, evidence, 100, 32_000, Verbosity::Concise).content_text;
+    assert!(
+        text.lines().any(|line| {
+            line.contains("Reached an interprocedural boundary") && line.contains("(depth_cap)")
+        }),
+        "{text}"
+    );
+    assert!(text.contains("(sink in f)"), "{text}");
+    assert!(text.contains("query truncated"), "{text}");
+    assert!(!text.contains("verbosity="), "{text}");
 }

@@ -1,5 +1,6 @@
+use crate::cut_recovery::{result_advice, taint_narrow};
 use crate::freshness::FreshnessShape;
-use crate::input::{MAX_RESULTS_CAP, MAX_VIEW_BYTES_CAP};
+use crate::input::MAX_VIEW_BYTES_CAP;
 use crate::output::{project_evidence, McpToolResult, StructuredContentMode, Verbosity};
 use crate::registry::ToolContext;
 use crate::tools_reasoning::clip_taint_reaches;
@@ -15,7 +16,6 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 
 const MORE_BYTES: &str = "Set max_view_bytes=80000.";
-const NARROW: &str = "Narrow the query.";
 
 pub(crate) fn shape(
     ctx: &ToolContext<'_>,
@@ -41,24 +41,25 @@ pub(crate) fn shape(
         && improves(view.fit(MAX_VIEW_BYTES_CAP, MORE_BYTES), shown)
     {
         MORE_BYTES.to_owned()
-    } else if max_results < available.min(MAX_RESULTS_CAP) {
-        let retry_limit = available.min(MAX_RESULTS_CAP);
-        let (retry, _, clipped) = clip_taint_reaches(evidence, retry_limit);
-        let retry = View::new(ctx, &retry, total, clipped, verbosity);
-        let advice = format!("Set max_results={retry_limit}.");
-        let current_rows = view
-            .fit(max_view_bytes, &advice)
-            .map_or(0, |candidate| candidate.shown.rows);
-        if retry
-            .fit(max_view_bytes, &advice)
-            .is_some_and(|candidate| candidate.shown.rows > current_rows)
-        {
-            advice
-        } else {
-            NARROW.to_owned()
-        }
     } else {
-        NARROW.to_owned()
+        result_advice(max_results, available, |retry_limit, advice| {
+            let (retry, _, clipped) = clip_taint_reaches(evidence, retry_limit);
+            let retry = View::new(ctx, &retry, total, clipped, verbosity);
+            let current_rows = view
+                .fit(max_view_bytes, advice)
+                .map_or(0, |candidate| candidate.shown.rows);
+            // The retry can itself be cut. Measure with the longest recovery line it can add.
+            let narrow = taint_narrow(view.witness);
+            let longest = if narrow.len() > MORE_BYTES.len() {
+                narrow
+            } else {
+                MORE_BYTES
+            };
+            retry
+                .fit(max_view_bytes, longest)
+                .is_some_and(|candidate| candidate.shown.rows > current_rows)
+        })
+        .unwrap_or_else(|| taint_narrow(view.witness).to_owned())
     };
 
     if advice != MORE_BYTES {
@@ -196,6 +197,9 @@ impl<'a> View<'a> {
         if edges < total_edges {
             cuts.push(format!("{edges} of {total_edges} witness edges"));
         }
+        if self.evidence.truncated {
+            text.push_str("\nThe query truncated its result.\n");
+        }
         let cut = !cuts.is_empty();
         if cut {
             writeln!(text, "\nShowing {}. {advice}", cuts.join(", ")).unwrap();
@@ -281,7 +285,13 @@ impl<'a> View<'a> {
                 writeln!(text, "- {edge}").unwrap();
             }
         }
-        if self.verbosity == Verbosity::Concise {
+        if self.verbosity == Verbosity::Concise
+            && self
+                .evidence
+                .graph
+                .as_ref()
+                .is_some_and(|graph| !graph.edges.is_empty())
+        {
             text.push_str("\nRequest verbosity=\"detailed\" for witness graph steps.\n");
         }
         (source_shown, source_total)
@@ -319,6 +329,23 @@ impl<'a> View<'a> {
                 _ => "",
             };
             write!(text, "- {label}{}", inline_code(&warning.message)).unwrap();
+            if let WarningKind::Reasoning(ReasoningWarning::InterproceduralBoundary {
+                sink,
+                reason,
+                ..
+            }) = &warning.kind
+            {
+                write!(text, " · boundary {}", inline_code(sink)).unwrap();
+                if let Some(reason) = reason {
+                    write!(text, " ({reason})").unwrap();
+                }
+            }
+            if let WarningKind::Reasoning(ReasoningWarning::OrderingUnavailable {
+                reason, ..
+            }) = &warning.kind
+            {
+                write!(text, " ({reason:?})").unwrap();
+            }
             if let Some(location) = &warning.location {
                 write!(
                     text,
@@ -340,7 +367,13 @@ impl<'a> View<'a> {
     }
 
     fn compose(&self, canonical: &Value, text: String, cut: bool) -> McpToolResult {
-        markdown_result(canonical, self.ctx.cap, FreshnessShape::Evidence, text, cut)
+        markdown_result(
+            canonical,
+            self.ctx.cap,
+            FreshnessShape::Evidence,
+            text,
+            cut || self.evidence.truncated,
+        )
     }
 
     fn budget(&self, max: usize) -> ViewBudget {
@@ -446,22 +479,25 @@ fn write_frontier_item(text: &mut String, item: &EvidenceItem, verbosity: Verbos
     .unwrap();
     if verbosity == Verbosity::Detailed {
         write!(text, " · score {:.3}", item.score).unwrap();
-        for reason in &item.why {
-            if let Reason::Reasoning(ReasoningReason::TaintedBy {
-                source,
-                sanitizers_present_in_source_fn,
-                ..
-            }) = reason
-            {
-                write!(text, " · source {}", symbol_site(source)).unwrap();
-                if !sanitizers_present_in_source_fn.is_empty() {
-                    write!(
-                        text,
-                        " · sanitizers present: {}",
-                        inline_code(&sanitizers_present_in_source_fn.join(", "))
-                    )
-                    .unwrap();
-                }
+    }
+    for reason in &item.why {
+        if let Reason::Reasoning(ReasoningReason::TaintedBy {
+            source,
+            sanitizers_present_in_source_fn,
+            path_proven,
+        }) = reason
+        {
+            write!(text, " · source {}", symbol_site(source)).unwrap();
+            if *path_proven {
+                text.push_str(" (path proved)");
+            }
+            if !sanitizers_present_in_source_fn.is_empty() {
+                write!(
+                    text,
+                    " · sanitizers present in source function: {}",
+                    inline_code(&sanitizers_present_in_source_fn.join(", "))
+                )
+                .unwrap();
             }
         }
     }
@@ -520,7 +556,9 @@ fn symbol_site(symbol: &SymbolRef) -> String {
 
 fn symbol_name(symbol: &SymbolRef) -> String {
     match symbol {
-        SymbolRef::Variable { path, .. } => clean_variable_path(path),
+        SymbolRef::Variable { path, function, .. } => {
+            format!("{} in {function}", clean_variable_path(path))
+        }
         SymbolRef::Statement { kind, .. } => kind.clone(),
         SymbolRef::Function { name, .. } => name.clone(),
     }
