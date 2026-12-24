@@ -1,5 +1,6 @@
 //! JS/TS structured sink tables and their text-level semantic checks.
 
+use super::node_text_without_comments;
 use crate::algorithms::taint::js_ts::bindings::{
     js_ts_identifier_binds_imported_member_at_call, js_ts_identifier_binds_module_at_call,
 };
@@ -10,21 +11,24 @@ use prism::frameworks::{CallSite, SanitizerCategory, SinkPattern};
 use tree_sitter::Node;
 
 fn js_spawn_uses_shell_true(call: &CallSite) -> bool {
-    call.call_node
-        .utf8_text(call.source.as_bytes())
-        .is_ok_and(|text| text.contains("shell") && text.contains("true"))
+    let text = node_text_without_comments(&call.call_node, call.source);
+    text.contains("shell") && text.contains("true")
 }
 
 fn js_yaml_load_uses_unsafe_schema(call: &CallSite) -> bool {
-    let source = call.source.as_bytes();
-    let receiver = call
+    let callee = call
         .call_node
         .child_by_field_name("function")
-        .and_then(|callee| callee.utf8_text(source).ok())
-        .and_then(|callee| callee.trim().strip_suffix(".load"));
-    call_arg_node(&call.call_node, 1)
-        .and_then(|arg| arg.utf8_text(source).ok())
-        .is_none_or(|arg| !js_yaml_schema_arg_is_safe(arg, receiver))
+        .map(|callee| node_text_without_comments(&callee, call.source));
+    let receiver = callee
+        .as_deref()
+        .and_then(|callee| callee.rsplit_once('.'))
+        .filter(|(_, method)| method.trim() == "load")
+        .map(|(receiver, _)| receiver.trim());
+    call_arg_node(&call.call_node, 1).is_none_or(|arg| {
+        let text = node_text_without_comments(&arg, call.source);
+        !js_yaml_schema_arg_is_safe(&text, receiver)
+    })
 }
 
 fn js_yaml_schema_arg_is_safe(arg: &str, yaml_receiver: Option<&str>) -> bool {
@@ -36,12 +40,14 @@ fn js_yaml_schema_arg_is_safe(arg: &str, yaml_receiver: Option<&str>) -> bool {
 
 fn js_yaml_schema_expr_is_exact_safe(expr: &str, yaml_receiver: Option<&str>) -> bool {
     let expr = expr.trim().trim_end_matches(';').trim();
-    let Some(yaml_receiver) = yaml_receiver else {
+    let Some((receiver, schema)) = expr.rsplit_once('.') else {
         return false;
     };
-    ["SAFE_SCHEMA", "FAILSAFE_SCHEMA", "JSON_SCHEMA"]
-        .iter()
-        .any(|schema| expr == format!("{yaml_receiver}.{schema}"))
+    yaml_receiver == Some(receiver.trim())
+        && matches!(
+            schema.trim(),
+            "SAFE_SCHEMA" | "FAILSAFE_SCHEMA" | "JSON_SCHEMA"
+        )
 }
 
 pub(in crate::algorithms::taint) fn js_yaml_load_call_uses_unsafe_schema(
@@ -52,9 +58,9 @@ pub(in crate::algorithms::taint) fn js_yaml_load_call_uses_unsafe_schema(
 }
 
 fn js_yaml_schema_arg_node_is_safe(parsed: &ParsedFile, call: &Node<'_>, arg: &Node<'_>) -> bool {
-    let text = parsed.node_text(arg).trim();
-    js_yaml_schema_expr_text_is_safe(parsed, call, text)
-        || js_trusted_object_property_value_text(text, "schema")
+    let text = node_text_without_comments(arg, &parsed.source);
+    js_yaml_schema_expr_text_is_safe(parsed, call, &text)
+        || js_trusted_object_property_value_text(&text, "schema")
             .is_some_and(|value| js_yaml_schema_expr_text_is_safe(parsed, call, value))
 }
 
@@ -66,7 +72,11 @@ fn js_yaml_schema_expr_text_is_safe(parsed: &ParsedFile, call: &Node<'_>, expr: 
         {
             return true;
         }
-        if let Some(receiver) = expr.strip_suffix(schema).and_then(|p| p.strip_suffix('.')) {
+        if let Some(receiver) = expr
+            .strip_suffix(schema)
+            .and_then(|prefix| prefix.trim_end().strip_suffix('.'))
+            .map(str::trim_end)
+        {
             if !receiver.is_empty()
                 && js_ts_identifier_binds_module_at_call(parsed, call, receiver, "js-yaml")
             {
@@ -166,11 +176,8 @@ pub(super) fn js_find_top_level_colon(text: &str) -> Option<usize> {
 }
 
 fn js_sql_call_is_not_parametrized(call: &CallSite) -> bool {
-    call.call_node
-        .utf8_text(call.source.as_bytes())
-        .map_or(true, |text| {
-            !(text.contains("bind") || text.contains("parameters"))
-        })
+    let text = node_text_without_comments(&call.call_node, call.source);
+    !(text.contains("bind") || text.contains("parameters"))
 }
 
 pub const JS_CWE79_SINKS: &[SinkPattern] = &[

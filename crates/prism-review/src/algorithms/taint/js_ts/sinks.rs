@@ -1,5 +1,6 @@
 //! JS/TS sink outcomes and cleansed structured-sink ranges.
 
+use super::node_text_without_comments;
 use crate::algorithms::taint::cleansing::{
     flow_path_cleansed_for_sink_call, node_contains_line, SinkWalk,
 };
@@ -174,7 +175,7 @@ fn js_ts_dangerously_set_inner_html_outcome(
         if !node_contains_line(attr, line) {
             continue;
         }
-        let text = parsed.node_text(attr);
+        let text = node_text_without_comments(attr, &parsed.source);
         if !text.contains("dangerouslySetInnerHTML") || !text.contains("__html") {
             continue;
         }
@@ -195,6 +196,20 @@ fn js_ts_dangerously_set_inner_html_outcome(
         Some(SinkMatchOutcome::SemanticallyExcluded)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn comment_round2_jsx_html_keys() {
+    for comment in ["", "/* dangerouslySetInnerHTML __html */"] {
+        let source = format!("<div title={{{comment} value}} />");
+        let parsed =
+            ParsedFile::parse("test.tsx", &source, prism::languages::Language::Tsx).unwrap();
+        assert!(
+            js_ts_dangerously_set_inner_html_outcome(&parsed, 1, None).is_none(),
+            "{source}"
+        );
     }
 }
 
@@ -279,8 +294,8 @@ pub(in crate::algorithms::taint) fn js_ts_safe_structured_sink_call_ranges(
     collect_nodes_of_kind(parsed.tree.root_node(), "jsx_attribute", &mut attrs);
     for attr in &attrs {
         if node_contains_line(attr, line)
-            && parsed.node_text(attr).contains("dangerouslySetInnerHTML")
             && path.cleansed_for.contains(&SanitizerCategory::Xss)
+            && node_text_without_comments(attr, &parsed.source).contains("dangerouslySetInnerHTML")
         {
             ranges.push((attr.start_byte(), attr.end_byte()));
         }

@@ -618,3 +618,180 @@ fn comment_round1_js_yaml_safe_schema() {
         false,
     );
 }
+
+fn check_js_comment_review_pair(import: &str, body: &str, comment: &str, expected: bool) {
+    let source = format!(
+        "import express from 'express';\n{import}\nconst app = express();\n\
+         app.get('/', (req, res) => {{\n  const value = req.query.value;\n{body}\n}});\n"
+    );
+    check_js_comment_source_pair(&source, comment, expected);
+}
+
+fn check_js_comment_source_pair(source: &str, comment: &str, expected: bool) {
+    for (language, path) in [
+        (Language::JavaScript, "test.js"),
+        (Language::TypeScript, "test.ts"),
+    ] {
+        for (variant, source) in [
+            ("twin", source.replace(comment, "")),
+            ("commented", source.into()),
+        ] {
+            let parsed = ParsedFile::parse(path, &source, language).unwrap();
+            assert!(!parsed.tree.root_node().has_error(), "{source}");
+            let files = BTreeMap::from([(path.to_string(), parsed)]);
+            let diff = DiffInput {
+                files: vec![DiffInfo {
+                    file_path: path.to_string(),
+                    modify_type: ModifyType::Modified,
+                    diff_lines: (1..=source.lines().count()).collect(),
+                }],
+            };
+            let result = algorithms::run_slicing_compat(
+                &files,
+                &diff,
+                &SliceConfig::default().with_algorithm(SlicingAlgorithm::Taint),
+                None,
+            )
+            .unwrap();
+            let sink_lines: Vec<_> = result
+                .findings
+                .iter()
+                .filter(|finding| is_taint_sink(finding))
+                .map(|finding| finding.line)
+                .collect();
+            assert_eq!(
+                !sink_lines.is_empty(),
+                expected,
+                "{path} {variant}: expected finding={expected}, got sink lines {sink_lines:?}\n{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn comment_round2_yaml_schema() {
+    check_js_comment_review_pair(
+        "import yaml from 'js-yaml';",
+        "  yaml.load(value, { /* c */ schema: yaml.JSON_SCHEMA });",
+        "/* c */",
+        false,
+    );
+}
+
+#[test]
+fn comment_round2_yaml_spread() {
+    check_js_comment_review_pair(
+        "import yaml from 'js-yaml';",
+        "  const options = {schema: yaml.UNSAFE_SCHEMA};\n  yaml.load(value, {schema: yaml.JSON_SCHEMA, /* c */ ...options});",
+        "/* c */",
+        true,
+    );
+}
+
+#[test]
+fn comment_round2_exec_file_shell_option() {
+    check_js_comment_review_pair(
+        "import { execFile } from 'child_process';",
+        "  const opts = { /* c */ shell: true };\n  execFile(\"psql\", [\"-c\", value], opts);",
+        "/* c */",
+        true,
+    );
+}
+
+#[test]
+fn comment_round2_exec_file_object_assign() {
+    check_js_comment_review_pair(
+        "import { execFile } from 'child_process';",
+        "  const opts = {shell: false};\n  Object.assign((/* target */ opts), {shell: true});\n  execFile(\"psql\", [\"-c\", value], opts);",
+        "/* target */",
+        true,
+    );
+}
+
+#[test]
+fn comment_round2_exec_file_property_write() {
+    check_js_comment_review_pair(
+        "import { execFile } from 'child_process';",
+        "  const opts = {shell: false};\n  const alias = opts;\n  alias./* c */shell = true;\n  execFile(\"psql\", [\"-c\", value], opts);",
+        "/* c */",
+        true,
+    );
+}
+
+#[test]
+fn comment_round2_spawn_shell_predicate() {
+    use algorithms::taint::JS_CWE78_SINKS;
+    use prism::frameworks::CallSite;
+
+    let comment = "/* shell: true is disabled */";
+    for sink in JS_CWE78_SINKS
+        .iter()
+        .filter(|sink| matches!(sink.call_path, "spawn" | "spawnSync"))
+    {
+        let check = sink.semantic_check.unwrap();
+        for (language, path) in [
+            (Language::JavaScript, "test.js"),
+            (Language::TypeScript, "test.ts"),
+        ] {
+            for (argv, shell, expected) in [
+                (format!("{comment} [value]"), false, false),
+                (format!("{comment} [value]"), true, true),
+                (format!("{comment} [value, '/* true */']"), false, true),
+                (format!("{comment} [value, `/* true */`]"), false, true),
+            ] {
+                let call = format!("{}(\"echo\", {argv}, {{shell: {shell}}})", sink.call_path);
+                for source in [call.replace(comment, ""), call] {
+                    let parsed = ParsedFile::parse(path, &source, language).unwrap();
+                    let expression = parsed.tree.root_node().named_child(0).unwrap();
+                    let call_node = expression.named_child(0).unwrap();
+                    assert_eq!(call_node.kind(), "call_expression", "{source}");
+                    assert_eq!(
+                        check(&CallSite {
+                            call_node,
+                            source: &source
+                        }),
+                        expected,
+                        "{path}: {source}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn comment_round2_sql_template() {
+    for method in ["query", "execute"] {
+        check_js_comment_review_pair(
+            "const db = connection;",
+            &format!("  db.{method}(\n    // TODO: use bind parameters\n    `SELECT * FROM u WHERE id = ${{value}}`);"),
+            "// TODO: use bind parameters",
+            true,
+        );
+    }
+}
+
+#[test]
+fn comment_round2_guard_parenthesized() {
+    check_js_comment_guard("(/* c */ !allowed.has(url.hostname))", "/* c */");
+}
+
+#[test]
+fn comment_round2_guard_negated() {
+    check_js_comment_guard("(!/* c */ allowed.has(url.hostname))", "/* c */");
+}
+
+#[test]
+fn comment_round2_guard_operator_text() {
+    check_js_comment_guard("(!allowed.has(/* && || */ url.hostname))", "/* && || */");
+}
+
+fn check_js_comment_guard(condition: &str, comment: &str) {
+    let source = format!(
+        "import Koa from 'koa';\nconst app = new Koa();\n\
+         const allowed = new Set(['example.com']);\n\
+         app.use(async (ctx, next) => {{\n  const value = ctx.request.body.url;\n\
+         const url = new URL(value);\n  if {condition} {{\n    return;\n  }}\n  return fetch(value);\n}});\n"
+    );
+    check_js_comment_source_pair(&source, comment, false);
+}

@@ -1,5 +1,6 @@
 //! JS/TS child_process shell options and SQL parametrisation checks.
 
+use super::node_text_without_comments;
 use crate::algorithms::taint::js_ts::bindings::{
     js_ts_assignment_visible_before_context, js_ts_enclosing_function_id,
 };
@@ -143,10 +144,6 @@ fn js_ts_node_has_unsafe_shell_option(
     context: &Node<'_>,
 ) -> bool {
     let node = unwrap_parenthesized(*node);
-    let text = parsed.node_text(&node);
-    if text.trim_start().starts_with('{') && js_ts_object_text_has_unsafe_shell_option(text) {
-        return true;
-    }
     if node.kind() != "identifier" {
         return true;
     }
@@ -176,11 +173,8 @@ fn js_ts_identifier_bound_to_unsafe_shell_options(
         {
             continue;
         }
-        let rhs_text = parsed.node_text(&rhs);
-        if !rhs_text.trim_start().starts_with('{') {
-            return true;
-        }
-        if js_ts_object_text_has_unsafe_shell_option(rhs_text) {
+        let rhs_text = node_text_without_comments(&rhs, &parsed.source);
+        if js_ts_object_text_has_unsafe_shell_option(&rhs_text) {
             return true;
         }
         saw_inspectable_safe_options = true;
@@ -223,10 +217,15 @@ fn js_ts_shell_options_have_unsafe_mutation(
         let Some((lhs, _rhs)) = js_ts_assignment_target_and_value(parsed, &assignment) else {
             continue;
         };
-        let lhs_text = parsed.node_text(&lhs);
+        let lhs_text = node_text_without_comments(&lhs, &parsed.source);
         if receiver_names.iter().any(|name| {
-            lhs_text.starts_with(&format!("{name}.shell"))
-                || lhs_text.starts_with(&format!("{name}["))
+            lhs_text.strip_prefix(name.as_str()).is_some_and(|suffix| {
+                let suffix = suffix.trim_start();
+                suffix.starts_with('[')
+                    || suffix
+                        .strip_prefix('.')
+                        .is_some_and(|key| key.trim_start().starts_with("shell"))
+            })
         }) {
             return true;
         }
@@ -350,7 +349,7 @@ pub(in crate::algorithms::taint) fn js_ts_sql_call_is_parametrized(
     {
         return false;
     }
-    let text = parsed.node_text(call);
+    let text = node_text_without_comments(call, &parsed.source);
     (text.contains("bind") || text.contains("parameters"))
         && call_literal_arg(parsed, call, 0)
             .as_deref()
@@ -369,8 +368,11 @@ pub(super) fn js_ts_prisma_tagged_template_is_safe(parsed: &ParsedFile, call: &N
         Some(s) => s,
         None => return false,
     };
-    (call_path_matches(parsed, &actual, "$queryRaw")
-        || call_path_matches(parsed, &actual, "$executeRaw"))
-        && parsed.node_text(call).contains('`')
-        && !parsed.node_text(call).contains("Prisma.raw")
+    if !call_path_matches(parsed, &actual, "$queryRaw")
+        && !call_path_matches(parsed, &actual, "$executeRaw")
+    {
+        return false;
+    }
+    let text = node_text_without_comments(call, &parsed.source);
+    text.contains('`') && !text.contains("Prisma.raw")
 }

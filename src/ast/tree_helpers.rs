@@ -15,7 +15,11 @@ pub fn unwrap_parenthesized(mut node: Node<'_>) -> Node<'_> {
         if node.kind() != "parenthesized_expression" {
             return node;
         }
-        node = match node.named_child(0) {
+        let mut cursor = node.walk();
+        node = match node
+            .named_children(&mut cursor)
+            .find(Language::is_positional_list_child)
+        {
             Some(child) => child,
             None => return node,
         };
