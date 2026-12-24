@@ -1,6 +1,6 @@
 use super::{
     GoEmbeddedInterfaceMethod, GoPromotedEmbeddedField, GoPromotedMethodSnapshot,
-    GoPromotedProfileSnapshot, RawProfile,
+    GoPromotedProfileSnapshot, RawProfile, RawProfileKind,
 };
 use crate::call_graph::FunctionId;
 use crate::resolution::go::build_profile::GoBuildProfile;
@@ -17,6 +17,7 @@ pub(super) struct PromotedSelectors {
     pub(super) ambiguous: BTreeSet<String>,
     pub(super) interface: BTreeMap<String, BTreeSet<GoEmbeddedInterfaceMethod>>,
     pub(super) conflict: bool,
+    pub(super) unread_embed: bool,
 }
 
 /// What an embedded field supplies: a method, or a method of an interface value.
@@ -99,6 +100,12 @@ struct WorldOutcome {
     variants: Variants,
 }
 
+struct WalkEvidence {
+    uncertain: bool,
+    unread_depth: usize,
+    defined_depth: usize,
+}
+
 pub(super) fn promoted_for_profile(
     outer: &GoOwnerIdentity,
     outer_profile: &RawProfile,
@@ -113,7 +120,15 @@ pub(super) fn promoted_for_profile(
     record_fields(&outer_profile.snapshot, 0, &outer_required, &mut fields);
     let mut candidates = BTreeSet::new();
     let mut root_alternatives = BTreeSet::new();
-    let mut uncertain = false;
+    let mut evidence = WalkEvidence {
+        uncertain: false,
+        unread_depth: if outer_profile.snapshot.unresolved_embedded_fields.is_empty() {
+            usize::MAX
+        } else {
+            1
+        },
+        defined_depth: usize::MAX,
+    };
     let mut path = BTreeSet::from([outer.clone()]);
     for embedded in &outer_profile.snapshot.embedded_fields {
         let mut selector_path = vec![embedded.clone()];
@@ -132,15 +147,22 @@ pub(super) fn promoted_for_profile(
             &mut root_alternatives,
             &mut fields,
             &mut candidates,
-            &mut uncertain,
+            &mut evidence,
         );
     }
 
+    let unread_embed = evidence.unread_depth != usize::MAX;
+    let proof_depth = if unread_embed {
+        evidence.unread_depth.min(evidence.defined_depth)
+    } else {
+        usize::MAX
+    };
     candidates.retain(|candidate| {
-        !outer_profile
-            .snapshot
-            .own_methods
-            .contains(&candidate.method)
+        candidate.depth < proof_depth
+            && !outer_profile
+                .snapshot
+                .own_methods
+                .contains(&candidate.method)
     });
     let method_names = candidates
         .iter()
@@ -148,7 +170,8 @@ pub(super) fn promoted_for_profile(
         .collect::<BTreeSet<_>>();
     if method_names.is_empty() {
         return PromotedSelectors {
-            conflict: uncertain,
+            conflict: evidence.uncertain,
+            unread_embed,
             ..Default::default()
         };
     }
@@ -191,7 +214,8 @@ pub(super) fn promoted_for_profile(
     }
 
     let mut out = PromotedSelectors {
-        conflict: uncertain,
+        conflict: evidence.uncertain,
+        unread_embed,
         ..Default::default()
     };
     for method in method_names {
@@ -335,7 +359,7 @@ fn walk_target(
     root_alternatives: &mut BTreeSet<BTreeSet<String>>,
     fields: &mut BTreeSet<ProfiledField>,
     candidates: &mut BTreeSet<ProfiledCandidate>,
-    uncertain: &mut bool,
+    evidence: &mut WalkEvidence,
 ) {
     if conflicts.get(&embedded.target).copied().unwrap_or(true)
         || !path.insert(embedded.target.clone())
@@ -344,7 +368,7 @@ fn walk_target(
     }
     let mode = reference_mode(consumer_file, &embedded.target, profiles);
     let Some(target_profiles) = raw.get(&embedded.target) else {
-        *uncertain = true;
+        evidence.uncertain = true;
         path.remove(&embedded.target);
         return;
     };
@@ -358,7 +382,7 @@ fn walk_target(
             profiles,
         );
         if visible && !exact {
-            *uncertain = true;
+            evidence.uncertain = true;
             continue;
         }
         if !exact {
@@ -369,7 +393,7 @@ fn walk_target(
         if depth == 1 {
             root_alternatives.insert(next_required.clone());
         }
-        if target_profile.interface {
+        if target_profile.kind == RawProfileKind::Interface {
             interface_methods(
                 &embedded.target,
                 target_profile,
@@ -380,11 +404,25 @@ fn walk_target(
                 selector_path,
                 &next_required,
                 candidates,
-                uncertain,
+                &mut evidence.uncertain,
             );
             continue;
         }
         record_fields(&target_profile.snapshot, depth, &next_required, fields);
+        if target_profile.kind == RawProfileKind::Defined {
+            // A named definition can retain underlying fields at this depth.
+            // The snapshot of its own methods does not account for those fields.
+            evidence.defined_depth = evidence.defined_depth.min(depth);
+        }
+        if !target_profile
+            .snapshot
+            .unresolved_embedded_fields
+            .is_empty()
+        {
+            // The written field selector is at this depth. Its unread type
+            // can introduce any field or method starting one level deeper.
+            evidence.unread_depth = evidence.unread_depth.min(depth + 1);
+        }
         let target_mode = reference_mode(target_file, &embedded.target, profiles);
         let (visible_methods, methods_uncertain) = super::visible_methods(
             &embedded.target,
@@ -393,7 +431,7 @@ fn walk_target(
             methods,
             profiles,
         );
-        *uncertain |= methods_uncertain;
+        evidence.uncertain |= methods_uncertain;
         for method in visible_methods {
             let mut method_profiles = next_required.clone();
             method_profiles.insert(method.defining_file.clone());
@@ -424,7 +462,7 @@ fn walk_target(
                 root_alternatives,
                 fields,
                 candidates,
-                uncertain,
+                evidence,
             );
             selector_path.pop();
         }

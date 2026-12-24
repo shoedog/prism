@@ -54,6 +54,10 @@ pub enum GoPromotedSnapshotVerdict {
 pub struct GoPromotedOwnerSnapshot {
     pub verdict: GoPromotedSnapshotVerdict,
     pub declarations: Vec<GoPromotedProfileSnapshot>,
+    /// Unread named embeds are the sole source of conflict. Every recorded,
+    /// unshadowed promotion is shallower than those embeds' method sets.
+    #[serde(default)]
+    pub partial_method_set: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,6 +145,13 @@ pub(crate) fn consult_promoted_snapshot<'a>(
     owner: &GoOwnerIdentity,
     method: &str,
 ) -> GoPromotedSnapshotConsult<'a> {
+    if snapshot
+        .owners
+        .get(owner)
+        .is_some_and(|entry| entry.partial_method_set)
+    {
+        return GoPromotedSnapshotConsult::ConflictDrop;
+    }
     match consult_promoted_snapshot_method(snapshot, methods, owner, method) {
         GoPromotedSnapshotMethodConsult::Hit(hit) => {
             let target = &hit.promoted.target;
@@ -170,7 +181,9 @@ pub(crate) fn consult_promoted_snapshot_method<'a>(
     let Some(owner_snapshot) = snapshot.owners.get(owner) else {
         return GoPromotedSnapshotMethodConsult::Miss;
     };
-    if owner_snapshot.verdict == GoPromotedSnapshotVerdict::ProfileConflict {
+    if owner_snapshot.verdict == GoPromotedSnapshotVerdict::ProfileConflict
+        && !owner_snapshot.partial_method_set
+    {
         return GoPromotedSnapshotMethodConsult::ConflictDrop;
     }
     if owner_snapshot.declarations.len() != 1 {
@@ -233,7 +246,14 @@ struct RawProfile {
     snapshot: GoPromotedProfileSnapshot,
     comparison: ComparisonKey,
     unresolved: bool,
-    interface: bool,
+    kind: RawProfileKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RawProfileKind {
+    Struct,
+    Interface,
+    Defined,
 }
 
 pub(crate) fn build(
@@ -268,6 +288,14 @@ pub(crate) fn build(
         for declaration in declarations {
             let mut embedded_fields = BTreeSet::new();
             let mut unresolved_embedded_fields = declaration.unresolved_embedded_fields.clone();
+            let mut ordinary_fields = declaration
+                .fields
+                .keys()
+                .filter(|name| {
+                    name.as_str() != "_" && !declaration.embedded_fields.contains_key(*name)
+                })
+                .cloned()
+                .collect::<BTreeSet<_>>();
             let file_imports = imports.get(&declaration.defining_file);
             for (selector, raw_type) in &declaration.embedded_fields {
                 match aliases.resolve_embedded_owner(
@@ -288,17 +316,11 @@ pub(crate) fn build(
                     }
                     _ => {
                         unresolved_embedded_fields.insert(raw_type.clone());
+                        // The selector is known even though the field's type is unread.
+                        ordinary_fields.insert(selector.clone());
                     }
                 }
             }
-            let ordinary_fields = declaration
-                .fields
-                .keys()
-                .filter(|name| {
-                    name.as_str() != "_" && !declaration.embedded_fields.contains_key(*name)
-                })
-                .cloned()
-                .collect::<BTreeSet<_>>();
             let (visible_methods, methods_uncertain) = visible_methods(
                 owner,
                 &declaration.defining_file,
@@ -337,8 +359,8 @@ pub(crate) fn build(
                     interface_methods: BTreeMap::new(),
                 },
                 comparison,
-                unresolved: methods_uncertain || !unresolved_embedded_fields.is_empty(),
-                interface: false,
+                unresolved: methods_uncertain || !declaration.unresolved_embedded_fields.is_empty(),
+                kind: RawProfileKind::Struct,
             });
         }
     }
@@ -397,7 +419,7 @@ pub(crate) fn build(
                     interface_method_signatures: BTreeMap::new(),
                 },
                 unresolved: methods_uncertain,
-                interface: false,
+                kind: RawProfileKind::Defined,
             });
         }
     }
@@ -412,11 +434,8 @@ pub(crate) fn build(
         if !structs.contains_key(owner) {
             continue;
         }
-        let mut verdict = if conflicts.get(owner).copied().unwrap_or(true) {
-            GoPromotedSnapshotVerdict::ProfileConflict
-        } else {
-            GoPromotedSnapshotVerdict::ProfileUnique
-        };
+        let mut hard_conflict = conflicts.get(owner).copied().unwrap_or(true);
+        let mut unread_embed = false;
         let mut declarations = Vec::new();
         for raw_profile in profiles_for_owner {
             let mut declaration = raw_profile.snapshot.clone();
@@ -428,9 +447,8 @@ pub(crate) fn build(
                 methods,
                 profiles,
             );
-            if selectors.conflict {
-                verdict = GoPromotedSnapshotVerdict::ProfileConflict;
-            }
+            hard_conflict |= selectors.conflict;
+            unread_embed |= selectors.unread_embed;
             declaration.promoted_methods = selectors.promoted;
             declaration.ambiguous_promoted_methods = selectors.ambiguous;
             declaration.interface_methods = selectors.interface;
@@ -440,8 +458,13 @@ pub(crate) fn build(
         owners.insert(
             owner.clone(),
             GoPromotedOwnerSnapshot {
-                verdict,
+                verdict: if hard_conflict || unread_embed {
+                    GoPromotedSnapshotVerdict::ProfileConflict
+                } else {
+                    GoPromotedSnapshotVerdict::ProfileUnique
+                },
                 declarations,
+                partial_method_set: unread_embed && !hard_conflict,
             },
         );
     }
@@ -550,7 +573,12 @@ fn owner_conflicts(
     };
     let keys = profiles
         .iter()
-        .map(|profile| profile.comparison.clone())
+        .map(|profile| {
+            (
+                &profile.comparison,
+                &profile.snapshot.unresolved_embedded_fields,
+            )
+        })
         .collect::<BTreeSet<_>>();
     let direct = profiles.iter().any(|profile| profile.unresolved) || keys.len() != 1;
     let downstream = profiles

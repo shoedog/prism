@@ -1,4 +1,6 @@
-use super::{ComparisonKey, GoPromotedEmbeddedField, GoPromotedProfileSnapshot, RawProfile};
+use super::{
+    ComparisonKey, GoPromotedEmbeddedField, GoPromotedProfileSnapshot, RawProfile, RawProfileKind,
+};
 use crate::resolution::go::owner_partition::{GoInterfaceDeclarations, GoStructDeclarations};
 use crate::resolution::GoOwnerIdentity;
 use std::collections::{BTreeMap, BTreeSet};
@@ -61,7 +63,7 @@ pub(super) fn extend(
                     || !unresolved_embedded_fields.is_empty()
                     || structs.contains_key(owner)
                     || !type_declarations.contains_key(owner),
-                interface: true,
+                kind: RawProfileKind::Interface,
             });
         }
     }

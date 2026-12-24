@@ -317,10 +317,30 @@ finds to satisfy the interface as an `Exact` target (#1155). Whether some code m
 asked: Go converts to an interface without a word in the source, and a type can be made by `new`, a composite
 element, a zero value, a generic or `reflect`. A set has no size limit. Another build is no
 reason to drop a target, since that build may have it. An implementer in a `_test.go` file is a target only for a call in a
-`_test.go` file that can see it. Not targets: a type that declares a method the interface asks for more than
-once (one per platform), a generic type, and a type that gets some or all of the methods by embedding on the
-usual route (`go_visible_s4_implementers_with_memo` leaves promoted methods out; the route of a proven
-interface owner, `go_proven_interface_consult`, counts them).
+`_test.go` file that can see it.
+
+Both dispatch routes count declared methods and methods promoted from embedded fields. Either `T` or
+`*T` can supply an interface value, so satisfaction uses the pointer method set. A field or method of
+the same name at a shallower depth hides a promotion, even if the method has a different signature.
+Competing selectors at the same depth prevent promotion. An embedded interface supplies its methods
+at one depth, including methods it inherits from other interfaces. Its methods can complete the
+satisfier's method set, but the embedded value's dynamic type determines the body that runs.
+
+An unread named embed in a struct, such as one from the standard library or an unloaded module,
+can affect methods at its own depth and deeper. A promotion counts only if it lies strictly
+above every unread embed. The embed's written field name can still hide a promotion at the
+depth of the struct that declares the field. This proof also stops at a named type definition whose
+underlying shape is unknown. Existing build-profile conflicts and unclear embedded interface
+signatures still prevent using the promoted method set.
+
+Limits include methods declared once per platform, methods that appear to satisfy only when combined
+across platforms, generic receivers and instantiated generic embeds, and recursive embed
+graphs. Aliases resolved to a known named type preserve its methods. Go retains the underlying fields
+of a defined struct type. Prism considers its own declared methods and omits those fields, so it can
+miss a promotion or a field that would hide another promotion. Satisfaction checks an unexported
+method supplier against the required method's package. Selector comparison by spelling can suppress
+promotions when different packages use the same unexported name. Return flow for a call with several
+targets is tracked in #1172.
 
 A value in `x` of `x.(T).M()` has the methods of the type of `x` too, so a target goes when neither its type
 nor a struct known to embed it can have a method of each of their names

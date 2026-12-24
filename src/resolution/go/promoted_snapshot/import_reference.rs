@@ -29,6 +29,14 @@ pub(super) fn build_reference(
         for declaration in declarations {
             let mut embedded_fields = BTreeSet::new();
             let mut unresolved_embedded_fields = declaration.unresolved_embedded_fields.clone();
+            let mut ordinary_fields = declaration
+                .fields
+                .keys()
+                .filter(|name| {
+                    name.as_str() != "_" && !declaration.embedded_fields.contains_key(*name)
+                })
+                .cloned()
+                .collect::<BTreeSet<_>>();
             let imports = files
                 .get(&declaration.defining_file)
                 .map(|parsed| {
@@ -56,17 +64,11 @@ pub(super) fn build_reference(
                     }
                     _ => {
                         unresolved_embedded_fields.insert(raw_type.clone());
+                        // The selector is known even though the field's type is unread.
+                        ordinary_fields.insert(selector.clone());
                     }
                 }
             }
-            let ordinary_fields = declaration
-                .fields
-                .keys()
-                .filter(|name| {
-                    name.as_str() != "_" && !declaration.embedded_fields.contains_key(*name)
-                })
-                .cloned()
-                .collect::<BTreeSet<_>>();
             let (visible_methods, methods_uncertain) = visible_methods(
                 owner,
                 &declaration.defining_file,
@@ -105,8 +107,8 @@ pub(super) fn build_reference(
                     interface_methods: BTreeMap::new(),
                 },
                 comparison,
-                unresolved: methods_uncertain || !unresolved_embedded_fields.is_empty(),
-                interface: false,
+                unresolved: methods_uncertain || !declaration.unresolved_embedded_fields.is_empty(),
+                kind: RawProfileKind::Struct,
             });
         }
     }
@@ -166,7 +168,7 @@ pub(super) fn build_reference(
                     interface_method_signatures: BTreeMap::new(),
                 },
                 unresolved: methods_uncertain,
-                interface: false,
+                kind: RawProfileKind::Defined,
             });
         }
     }
@@ -181,11 +183,8 @@ pub(super) fn build_reference(
         if !structs.contains_key(owner) {
             continue;
         }
-        let mut verdict = if conflicts.get(owner).copied().unwrap_or(true) {
-            GoPromotedSnapshotVerdict::ProfileConflict
-        } else {
-            GoPromotedSnapshotVerdict::ProfileUnique
-        };
+        let mut hard_conflict = conflicts.get(owner).copied().unwrap_or(true);
+        let mut unread_embed = false;
         let mut declarations = Vec::new();
         for raw_profile in profiles_for_owner {
             let mut declaration = raw_profile.snapshot.clone();
@@ -197,9 +196,8 @@ pub(super) fn build_reference(
                 methods,
                 profiles,
             );
-            if selectors.conflict {
-                verdict = GoPromotedSnapshotVerdict::ProfileConflict;
-            }
+            hard_conflict |= selectors.conflict;
+            unread_embed |= selectors.unread_embed;
             declaration.promoted_methods = selectors.promoted;
             declaration.ambiguous_promoted_methods = selectors.ambiguous;
             declaration.interface_methods = selectors.interface;
@@ -209,8 +207,13 @@ pub(super) fn build_reference(
         owners.insert(
             owner.clone(),
             GoPromotedOwnerSnapshot {
-                verdict,
+                verdict: if hard_conflict || unread_embed {
+                    GoPromotedSnapshotVerdict::ProfileConflict
+                } else {
+                    GoPromotedSnapshotVerdict::ProfileUnique
+                },
                 declarations,
+                partial_method_set: unread_embed && !hard_conflict,
             },
         );
     }
@@ -283,7 +286,7 @@ fn extend_interfaces(
                     || !unresolved_embedded_fields.is_empty()
                     || structs.contains_key(owner)
                     || !type_declarations.contains_key(owner),
-                interface: true,
+                kind: RawProfileKind::Interface,
             });
         }
     }
