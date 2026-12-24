@@ -30,6 +30,7 @@ mod js_supertest;
 mod legacy;
 mod py_modules;
 mod py_output;
+mod py_remove;
 mod py_scope;
 mod python;
 mod sqla;
@@ -130,3 +131,5 @@ mod tests_js_supertest;
 mod tests_py_file_scope;
 #[cfg(test)]
 mod tests_py_modules;
+#[cfg(test)]
+mod tests_py_remove;

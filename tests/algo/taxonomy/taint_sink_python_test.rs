@@ -435,3 +435,30 @@ def safe(value):
         "format_html with literal format string must not fire for tainted arg1"
     );
 }
+
+/// A method named `remove` that removes a file (pandas' benchmark base class): the call of it is
+/// no file removal by name, and the `os.remove` inside is reported in its place (#1158).
+#[test]
+fn test_python_own_remove_method_is_reported_at_its_os_remove() {
+    let source = "\
+import os
+
+class Base:
+    def remove(self, f):
+        try:
+            os.remove(f)
+        except OSError:
+            pass
+
+class Hdf(Base):
+    def teardown(self, name):
+        path = name
+        self.remove(path)
+";
+    let only_the_caller = run_taint_python_single(source, "hdf.py", BTreeSet::from([12]));
+    assert!(has_taint_sink_on(&only_the_caller, 6));
+    assert!(!has_taint_sink_on(&only_the_caller, 13));
+    let whole_file = run_taint_python_single(source, "hdf.py", (1..=13).collect());
+    assert!(has_taint_sink_on(&whole_file, 6));
+    assert!(!has_taint_sink_on(&whole_file, 13));
+}
