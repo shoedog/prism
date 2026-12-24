@@ -230,3 +230,78 @@ fn a_bare_remove_of_another_origin_is_not_a_file_removal() {
         ],
     );
 }
+
+/// No collection's `remove` takes these: `LocalPath.remove(rec, ignore_errors)` of pytest and
+/// `py`, `os.remove(path, dir_fd)`. The other keywords of the pinned repositories are django's
+/// `bulk` and pandas' `where`.
+#[test]
+fn a_keyword_of_a_file_removal_is_a_reason() {
+    each(
+        FILE,
+        &[
+            "def f(path):\n    path.remove(rec=1)  # SINK\n",
+            "def f(self, path):\n    self.garbage(path).remove(ignore_errors=True)  # SINK\n",
+            "def f(posix, x, d):\n    posix.remove(x, dir_fd=d)  # SINK\n",
+        ],
+    );
+    each(
+        None,
+        &[
+            "def f(books, b):\n    books.remove(b, bulk=False)  # SINK\n",
+            "def f(store, k):\n    store.remove(k, where=\"a == 1\")  # SINK\n",
+            "def f(names, rec):\n    names.remove(rec)  # SINK\n",
+            "def f(names, o):\n    names.remove(o(rec=1))  # SINK\n",
+            "def f(rec):\n    items = [1]\n    items.remove(rec=1)  # SINK\n",
+        ],
+    );
+}
+
+#[test]
+fn py_and_fabric_are_file_system_libraries() {
+    each(
+        FILE,
+        &[
+            "import py\ndef f(p, x):\n    p.remove(x)  # SINK\n",
+            "from fabric import Connection\ndef f(h, x):\n    c = Connection(h).sftp()\n    c.remove(x)  # SINK\n",
+        ],
+    );
+}
+
+#[test]
+fn a_bare_remove_is_given_a_remover_whatever_it_was_imported_as() {
+    each(
+        FILE,
+        &[
+            "from os import remove as delete_file\nremove = delete_file\ndef f(x):\n    remove(x)  # SINK\n",
+            "from paramiko import remove as gone\ndef f(x, remove=gone):\n    remove(x)  # SINK\n",
+            "from .registry import remove\nremove = os.remove\ndef f(x):\n    remove(x)  # SINK\n",
+            "from .registry import remove\ndef f(x):\n    remove = shutil.rmtree\n    remove(x)  # SINK\n",
+        ],
+    );
+    each(
+        None,
+        &[
+            "from .registry import remove as gone\nremove = gone\ndef f(x):\n    remove(x)  # SINK\n",
+            "from .registry import remove\nother = os.remove\ndef f(x):\n    remove(x)  # SINK\n",
+        ],
+    );
+}
+
+#[test]
+fn parentheses_do_not_hide_os_nor_the_object_of_a_member() {
+    each(
+        FILE,
+        &[
+            "import os as backend\ndef f(x):\n    (backend).remove(x)  # SINK\n",
+            "def f(x, m):\n    m = (os)\n    ((m)).remove(x)  # SINK\n",
+            "import os as backend\nremove = (backend).remove\ndef f(x):\n    remove(x)  # SINK\n",
+        ],
+    );
+    each(
+        None,
+        &[
+            "import os\ndef f(x, d):\n    names = (os).listdir(d)\n    names.remove(x)  # SINK\n",
+            "import os\ndef f(x, d):\n    names = ((os)).environ\n    (names).remove(x)  # SINK\n",
+        ],
+    );
+}
