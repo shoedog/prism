@@ -85,10 +85,7 @@ mod wrapped_value;
 #[cfg(test)]
 pub(crate) use fptr_text::candidate_fields_on_line;
 pub(crate) use fptr_text::line_field_targets;
-pub use fptr_text::{
-    find_assignment_eq, resolve_array_dispatch, resolve_fptr_assignment,
-    resolve_struct_field_assignment,
-};
+pub use fptr_text::{find_assignment_eq, resolve_fptr_assignment, resolve_struct_field_assignment};
 pub use wrapped_value::ValueFeedRole;
 pub(crate) use wrapped_value::WrappedValue;
 

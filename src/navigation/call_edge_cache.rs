@@ -140,7 +140,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v98: a Go interface call keeps implementers that no code is seen to construct, and on an asserted
 //      value those that its operand can hold (#1155, CPG v230).
 // v101: call arity excludes argument-list comments (#1181, CPG v234).
-const NAV_CALL_EDGE_CACHE_VERSION: u32 = 101;
+// v103: a dispatch table is read in C and C++ only, from its braced initializer (#1174, CPG v236).
+const NAV_CALL_EDGE_CACHE_VERSION: u32 = 103;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
 const CACHE_META: &str = "resolved-call-edge-index-meta.json";
 pub const LOAD_DIRTY_OVERRIDE: &str = "PRISM_NAV_EDGE_CACHE_LOAD_DIRTY";
@@ -778,7 +779,7 @@ mod tests {
 
     #[test]
     fn sidecar_version_is_pinned_for_receiver_authority() {
-        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 101);
+        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 103);
     }
 
     #[test]
