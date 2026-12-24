@@ -162,6 +162,7 @@ struct SectionMeta<'a> {
     in_git_section: bool,
     git_has_ab_prefix: bool,
     seen_plus: bool,
+    rename_or_copy_to: Option<Cow<'a, str>>,
     minus_header: Option<(Cow<'a, str>, bool)>,
     target_mode: Option<&'a str>,
     target_oid: Option<&'a str>,
@@ -249,10 +250,15 @@ fn resolve_plus_header_path<'a>(raw_plus: &'a str, meta: &SectionMeta<'a>) -> Op
     if decoded.as_ref() == "/dev/null" {
         return None;
     }
+    if let Some(dest) = &meta.rename_or_copy_to {
+        return Some(dest.clone());
+    }
     let strip_b = match &meta.minus_header {
         Some((minus_path, minus_had_ts)) => {
             if meta.in_git_section {
-                minus_path.starts_with("a/")
+                minus_path
+                    .strip_prefix("a/")
+                    .is_some_and(|after_a| Some(after_a) == decoded.strip_prefix("b/"))
                     || (minus_path.as_ref() == "/dev/null" && meta.git_has_ab_prefix)
             } else {
                 !minus_had_ts
@@ -361,7 +367,7 @@ fn walk_hunks<'a>(diff_text: &'a str, mut visit: impl FnMut(HunkEvent<'a>)) {
             }
             if line.starts_with("diff --cc ")
                 || line.starts_with("diff --combined ")
-                || (hunk.is_none() && line.starts_with("@@@ -"))
+                || line.starts_with("@@@ -")
             {
                 visit(HunkEvent::Unchanged { next });
                 visit(HunkEvent::CombinedDiff);
@@ -372,6 +378,13 @@ fn walk_hunks<'a>(diff_text: &'a str, mut visit: impl FnMut(HunkEvent<'a>)) {
             if meta.in_git_section && hunk.is_none() && !meta.seen_plus {
                 if line.starts_with("Binary files ") {
                     meta = SectionMeta::default();
+                    continue;
+                }
+                if let Some(raw_dest) = line
+                    .strip_prefix("rename to ")
+                    .or_else(|| line.strip_prefix("copy to "))
+                {
+                    meta.rename_or_copy_to = decode_header_raw(raw_dest).map(|(p, _)| p);
                     continue;
                 }
                 if let Some(mode) = line
@@ -873,5 +886,28 @@ index 0000000..abcdef0123456789
 
         let combined = "diff --cc a.py\nindex 11,22..33\n--- a/a.py\n+++ b/a.py\n@@@ -1,1 -1,1 +1,1 @@@\n++x = 1\n";
         assert!(contains_combined_merge_diff(combined));
+
+        // Bare `@@@ -` combined hunk appended after a completed ordinary hunk is still detected.
+        let appended_combined =
+            "--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-x = 0\n+x = 1\n@@@ -2,1 -2,1 +2,1 @@@\n++y = 2\n";
+        assert!(contains_combined_merge_diff(appended_combined));
+
+        // `git diff --no-prefix` content-changing rename from `a/service.py` to `b/service.py`
+        // preserves the real `b/service.py` destination directory via `rename to`.
+        let no_prefix_rename = "\
+diff --git a/service.py b/service.py
+similarity index 63%
+rename from a/service.py
+rename to b/service.py
+index 59d6fb5..eb83b90 100644
+--- a/service.py
++++ b/service.py
+@@ -1,2 +1,2 @@
+ x = 1
+-y = 2
++y = 99
+";
+        let np_parsed = DiffInput::parse_unified_diff(no_prefix_rename);
+        assert_eq!(np_parsed.files[0].file_path, "b/service.py");
     }
 }

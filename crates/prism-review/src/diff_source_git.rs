@@ -1,6 +1,9 @@
 //! Git revision resolution, `--full-index` diff execution, regular-file checks,
 //! and streaming `git cat-file --batch` blob verification for [`super::acquire_diff`].
 
+#[path = "git_blob_oid.rs"]
+mod git_blob_oid;
+
 use super::{reject_combined_merge_diff, validate_git_revision, AcquiredDiff, SnapshotKind};
 use anyhow::{Context, Result};
 use prism::diff::DiffInput;
@@ -122,7 +125,7 @@ fn resolve_git_diff_plan(repo: &Path, rev: Option<&str>, staged: bool) -> Result
                 target_label,
             })
         }
-        (2, 0) => {
+        (2, 0) if raw_rev.ends_with("^@") => {
             if staged {
                 anyhow::bail!(
                     "--staged cannot be combined with a commit range ('--git {}')",
@@ -136,6 +139,23 @@ fn resolve_git_diff_plan(repo: &Path, rev: Option<&str>, staged: bool) -> Result
             Ok(GitDiffPlan::Range {
                 left_sha,
                 right_sha,
+                raw_rev: raw_rev.to_owned(),
+                target_label,
+            })
+        }
+        (2, 0) => {
+            // `A...B` across unrelated histories (or shallow history with no reachable merge-base)
+            // emits `[B, A]` with zero negative commits; pass `raw_rev` through to `git diff` so
+            // Git reports its native `no merge base` error rather than diffing `B -> A`.
+            if staged {
+                anyhow::bail!(
+                    "--staged cannot be combined with a commit range ('--git {}')",
+                    raw_rev
+                );
+            }
+            let right_sha = pos.into_iter().next().unwrap();
+            let target_label = display_range_target(raw_rev, &right_sha);
+            Ok(GitDiffPlan::SymmetricMultiBase {
                 raw_rev: raw_rev.to_owned(),
                 target_label,
             })
@@ -417,10 +437,14 @@ fn verify_git_targets_against_disk(
     let mut digests = BTreeMap::new();
     if matches!(snapshot_kind, SnapshotKind::Worktree) {
         let mut mismatched = Vec::new();
-        for (path, _) in &oid_queries {
+        for (path, expected_oid) in &oid_queries {
             match read_regular_worktree_bytes(repo, path)? {
                 DiskFileRead::Regular(bytes) => {
-                    digests.insert(path.clone(), Sha256::digest(&bytes).into());
+                    if !git_blob_oid::matches_git_blob_oid(&bytes, expected_oid) {
+                        mismatched.push(path.as_str());
+                    } else {
+                        digests.insert(path.clone(), Sha256::digest(&bytes).into());
+                    }
                 }
                 DiskFileRead::Missing => mismatched.push(path.as_str()),
                 DiskFileRead::NonRegular(reason) => {
