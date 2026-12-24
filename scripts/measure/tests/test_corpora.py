@@ -64,7 +64,11 @@ class CorporaTests(Workbench):
         self.assertEqual(registry["EX"]["commit"], "18e5985b8a9d5e8423db0a9121f22bdaecd5b120")
         self.assertSetEqual(set(registry), set(
             "X EX T P1 P2 G1 G2 R RS R4B G GIN D M GO PY C leveldb click httpx clap "
-            "apache-answer calcom-cal.com directus-directus miniflux-v2".split()))
+            "apache-answer calcom-cal.com directus-directus miniflux-v2 "
+            "axum black botocore cockroach cpython delve fastapi fxa go go-github go-redis "
+            "hapijs-starterkit hapipal-realworld-example-app hugo kubernetes packaging pandas "
+            "prometheus pydantic rich ruff rust-analyzer screwdriver starlette tokio ty typer "
+            "uv vitess zap".split()))
 
     def test_sb_registrations_bind_individual_package_roots(self):
         entries = {}

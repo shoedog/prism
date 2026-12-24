@@ -90,6 +90,7 @@ TypeScript) for measuring a prism change on pinned corpora. Run its commands fro
 
 - `run`: run a prism binary on a pinned corpus and keep a receipt (inputs, version, command, output
   digests); `corpora list` and `corpora verify` show and check the pinned corpora.
+- `corpora fetch KEY... --corpora-root DIR` creates missing public Git checkouts at their pinned commits.
 - `diff-edges` and `diff-stats`: compare two runs' data-flow and call edges and their statistics
   counters; you supply only a classifier file (see `scripts/measure/examples/classify_783_4b.py`).
 - `oracle ts-edges` and `oracle ts-calls`: grade JS/TS edges with the TypeScript compiler. PROVISIONAL, as

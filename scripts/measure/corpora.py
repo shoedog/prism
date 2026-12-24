@@ -76,24 +76,35 @@ def load_manifest(path):
     return entries
 
 
-def lookup(entry, search_roots):
-    suffix = entry["root"]
-    if not relative(suffix):
-        raise PinError("query root escapes the selected checkout or enters .git")
+def local_candidates(entry, search_roots):
     env_roots = os.environ.get("PRISM_MEASURE_CORPORA", "").split(os.pathsep)
     bases = [*search_roots, *(Path(path) for path in env_roots if path), REPO]
+    paths = entry["local"]
+    folder = PurePosixPath(paths[0]).name
+    if entry["kind"] == "git" and folder and folder not in paths:
+        paths = [*paths, folder]
     for base in bases:
-        for path in entry["local"]:
-            checkout = (base / path).resolve()
-            if not checkout.is_dir():
-                continue
-            current = checkout
-            for part in PurePosixPath(suffix).parts:
-                current /= part
-                if current.is_symlink():
-                    raise PinError("linked query root is not a bound directory")
-            if current.is_dir():
-                return checkout, current
+        for path in paths:
+            yield base / path
+
+
+def query_root(checkout, suffix):
+    if not relative(suffix):
+        raise PinError("query root escapes the selected checkout or enters .git")
+    current = checkout
+    for part in PurePosixPath(suffix).parts:
+        current /= part
+        if current.is_symlink():
+            raise PinError("linked query root is not a bound directory")
+    return current
+
+
+def lookup(entry, search_roots):
+    for candidate in local_candidates(entry, search_roots):
+        checkout = candidate.resolve()
+        root = query_root(checkout, entry["root"])
+        if root.is_dir():
+            return checkout, root
     raise PinError("no local query root")
 
 
@@ -109,15 +120,23 @@ class Corpus:
 def verify(key, entry, search_roots):
     try:
         checkout, root = lookup(entry, search_roots)
+        return verify_checkout(key, entry, checkout, root)
+    except (OSError, RuntimeError) as error:
+        raise PinError(str(error)) from error
+
+
+def verify_checkout(key, entry, checkout, root, *, env=None):
+    try:
         git_checkout = entry["kind"] == "git" and os.path.lexists(checkout / ".git")
         if entry["kind"] == "git" and not git_checkout and os.path.lexists(root / ".git"):
             raise PinError("Git metadata is not at the registered checkout root")
         tree_pin = entry["tree_sha256"]
         if git_checkout:
-            top = os.fsdecode(git(checkout, "rev-parse", "--show-toplevel").rstrip(b"\n"))
-            if Path(top).resolve() != checkout or git(checkout, "rev-parse", "HEAD").strip().decode() != entry["commit"]:
+            top = os.fsdecode(git(checkout, "rev-parse", "--show-toplevel", env=env).rstrip(b"\n"))
+            head = git(checkout, "rev-parse", "HEAD", env=env).strip().decode()
+            if Path(top).resolve() != checkout or head != entry["commit"]:
                 raise PinError("Git checkout or commit pin mismatch")
-            expected, gitlinks = git_tree_inventory(checkout, entry["commit"], entry["root"])
+            expected, gitlinks = git_tree_inventory(checkout, entry["commit"], entry["root"], env=env)
             if tree_pin is not None and expected != tree_pin:
                 raise PinError("registered tree pin disagrees with the Git commit")
         else:
@@ -133,7 +152,7 @@ def verify(key, entry, search_roots):
                          "--untracked-files=all", "--ignored=matching",
                          # A gitlink is opaque: the submodule's own state is not examined.
                          "--ignore-submodules=all" if gitlinks else "--ignore-submodules=none",
-                         "--", entry["root"])
+                         "--", entry["root"], env=env)
             if status:
                 raise PinError("dirty Git query root")
         if entry["manifest_sha256"] is not None:

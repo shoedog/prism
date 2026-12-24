@@ -6,6 +6,7 @@ standard library, Git for Git-backed pins, and the repository memory guard.
 ```sh
 python3 -m measure corpora list
 python3 -m measure corpora verify EX T --corpora-root /path/to/clones
+python3 -m measure corpora fetch axum fastapi --corpora-root /path/to/clones
 python3 -m measure run --binary /path/to/prism --corpus EX \
   --corpora-root /path/to/clones --out /path/to/new-run \
   --expect-version 1234567 --prediction /path/to/prediction.md
@@ -25,14 +26,28 @@ anything below it (a populated, empty or absent directory is the same digest). E
 perf-cloud manifest is an additional check when supplied. `RS` and `R`
 select the same ripgrep registration. `GIN` selects gin and `G` selects guava.
 
-Register each `SB.<class>.<entry>` with the acquired package's own tree digest
-and package path. The registry ships the public Git pins and the R4B tree pin. It holds no `SB`
-entries, so `run --corpus SB.<class>.<entry>` against it exits 2 (unknown key)
-until S6b registers digests computed from the authenticated acquired trees (S1 verifies any
-per-package registration now; default `SB` registration follows authenticated acquisition).
-A manifest supplied with `--manifest` can register them earlier. The source-only
-`R4B` fixture is registered against its measured `repo/` tree, and package and extraction registrations
-require digests from the actual acquired trees. An extracted tree with a
+The default registry looks for bench copies under `bench-repos/` alongside the
+Prism checkout when given their common parent as a corpus root. Use
+`--manifest measure/corpora-studies.json` before `corpora` or `run` for the
+provenance, routes and JSX study copies. Those registrations also record the
+relative locations of the original study checkouts, including nested copies.
+
+`corpora fetch KEY... --corpora-root DIR` checks existing candidates and
+publishes a verified depth-one, detached checkout at `DIR/<folder>` for a
+missing copy. The folder is the basename of the first registered local path.
+Replace `KEY...` with `--all` to select the entire manifest.
+Fetch uses public HTTPS and leaves existing copies in place. Disposable copies
+can be deleted and fetched again. `history` describes a measurement input
+expectation, and fetch always retrieves a single pinned revision. Make an
+archive when a cloud session needs the snapshot or the upstream address may
+vanish. Record a whole-tree asset only when the snapshot can be verified by
+its registered pin.
+
+The shipped manifests exclude private code and the security benchmark. Fetch
+refuses tree and `SB.` entries. For a separately acquired security benchmark,
+verification accepts a separate `--manifest` with the acquired package's own
+tree digest and package path under `SB.<class>.<entry>`. The source-only `R4B`
+fixture is registered against its measured `repo/` tree. An extracted tree with a
 perf-cloud `manifest_sha256` must hold no `.git` file or directory, because the
 reference checksum counts them and the section 2 digest does not.
 
