@@ -6,8 +6,7 @@ use crate::output::MAX_RESULT_CHARS_FLOOR;
 
 #[test]
 fn cap_constrained_repo_map_retains_near_maximal_visible_nodes_with_composed_sizing() {
-    // 80 nested paths exceed the 12,000-byte wire cap when combined with canonical
-    // `structuredContent`, exercising the composed carrier + view binary search.
+    // The composed Markdown view includes a row per path and suggested queries.
     let files_owned: Vec<(String, String)> = (0..80)
         .map(|i| {
             (
@@ -44,9 +43,9 @@ fn cap_constrained_repo_map_retains_near_maximal_visible_nodes_with_composed_siz
     assert!(!result.is_error);
     let budget = crate::transport::payload_budget(MAX_RESULT_CHARS_FLOOR);
     assert!(
-        result.wire_len(StructuredContentMode::Always) <= budget,
+        result.wire_len(StructuredContentMode::OmitDefaultPath) <= budget,
         "wire_len {} exceeded budget {budget}",
-        result.wire_len(StructuredContentMode::Always)
+        result.wire_len(StructuredContentMode::OmitDefaultPath)
     );
     let nodes_line = result
         .content_text
@@ -62,8 +61,8 @@ fn cap_constrained_repo_map_retains_near_maximal_visible_nodes_with_composed_siz
         .parse()
         .unwrap();
     assert!(
-        visible >= 25 && visible < 80,
-        "expected clipped cap-boundary visible count in 25..80 (previously collapsed to ~2), got {visible} ({nodes_line})"
+        (25..=80).contains(&visible),
+        "expected clipped cap-boundary visible count in 25..=80 (previously collapsed to ~2), got {visible} ({nodes_line})"
     );
 }
 
@@ -111,6 +110,7 @@ fn stale_freshness_reserve_keeps_final_view_text_within_max_view_bytes() {
             ConciseShapeMode::Slim,
             StructuredContentMode::OmitDefaultPath,
             view_text_reserve(&report),
+            ViewDetails::Plain,
         );
         apply_freshness_report(&mut result, &report, 40_000);
         assert!(

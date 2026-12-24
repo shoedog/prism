@@ -20,6 +20,14 @@ const MAX_RESULT_KEY: &str = "anthropic/maxResultSizeChars";
 const AGENT_JSON_FORMAT: &str = "agent_json";
 const AGENT_MARKDOWN_FORMAT: &str = "agent_markdown";
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) enum FreshnessShape {
+    #[default]
+    Evidence,
+    ProjectOverview,
+    MetadataOnly,
+}
+
 #[derive(Debug)]
 pub struct FreshnessProbe {
     root: PathBuf,
@@ -219,7 +227,6 @@ pub(crate) fn apply_freshness_report(
     }
 
     let warning = stale_warning(report);
-    let warning_value = serde_json::to_value(&warning).expect("warning serializes");
 
     result
         .meta
@@ -244,6 +251,11 @@ pub(crate) fn apply_freshness_report(
         Value::Number(serde_json::Number::from(original_cap)),
     );
 
+    let warning_value = match result.freshness_shape {
+        FreshnessShape::Evidence => serde_json::to_value(&warning).expect("warning serializes"),
+        FreshnessShape::ProjectOverview => Value::String(warning.message.clone()),
+        FreshnessShape::MetadataOnly => return,
+    };
     if let Some(structured) = &mut result.structured {
         upsert_stale_warning(structured, &warning_value);
     }
@@ -337,7 +349,7 @@ fn apply_agent_json_text(result: &mut McpToolResult, warning: &Value) {
             Value::Number(serde_json::Number::from(count)),
         );
     }
-    if let Ok(text) = serde_json::to_string_pretty(&value) {
+    if let Ok(text) = serde_json::to_string(&value) {
         result.content_text = text;
     }
 }
@@ -351,9 +363,20 @@ fn apply_agent_markdown_text(content: &str, message: &str) -> String {
     let view = match content.rfind(MARKDOWN_NOTICE_START) {
         // The message is one line, and the last one of the text.
         Some(start) if content[start..].trim_end().lines().count() == 4 => &content[..start],
+        _ if content.starts_with(MARKDOWN_NOTICE_START.trim_start_matches('\n'))
+            && content.trim_end().lines().count() == 3 =>
+        {
+            ""
+        }
         _ => content,
     };
-    let separator = if view.ends_with('\n') { "\n" } else { "\n\n" };
+    let separator = if view.is_empty() {
+        ""
+    } else if view.ends_with('\n') {
+        "\n"
+    } else {
+        "\n\n"
+    };
     format!("{view}{separator}## Freshness\n\n{message}\n")
 }
 
@@ -362,10 +385,15 @@ fn upsert_stale_warning(value: &mut Value, warning: &Value) -> usize {
         return 0;
     };
     let warnings = warnings_array(obj);
-    if let Some(existing) = warnings
-        .iter_mut()
-        .find(|candidate| is_stale_warning(candidate))
-    {
+    if let Some(existing) = warnings.iter_mut().find(|candidate| {
+        if warning.is_string() {
+            candidate
+                .as_str()
+                .is_some_and(|message| message.starts_with("MCP index may be stale; "))
+        } else {
+            is_stale_warning(candidate)
+        }
+    }) {
         *existing = warning.clone();
     } else {
         warnings.push(warning.clone());
@@ -459,6 +487,7 @@ mod tests {
             content_text: serde_json::to_string_pretty(&structured).unwrap(),
             structured: Some(structured),
             is_error: false,
+            freshness_shape: crate::freshness::FreshnessShape::Evidence,
             meta: [
                 (
                     "prism/schema_version".into(),
@@ -626,6 +655,7 @@ mod tests {
         let text: Value = serde_json::from_str(&result.content_text).unwrap();
         assert_eq!(text["warnings"][0]["kind"], "StaleIndex");
         assert_eq!(text["summary"]["warnings"], 1);
+        assert_eq!(result.content_text, serde_json::to_string(&text).unwrap());
     }
 
     #[test]
@@ -697,14 +727,9 @@ mod tests {
                     result.content_text = "# Evidence\n\ncontent\n".into();
                 }
             }
-            // F1 (controller-adjudicated): this growth check intentionally stays on the
-            // conservative Always-mode `serialized_len()` rather than the resolved
-            // `StructuredContentMode` — it measures the byte delta `apply_freshness_report` adds
-            // (meta + warning growth), which is identical in both modes since neither mode strips
-            // `structuredContent` from a result that already carries it going in; sizing `before`
-            // and `after` with the same (any) mode is what matters, and `Always` keeps this
-            // independent of `shape_result`'s resolved-mode threading elsewhere.
-            let before = result.serialized_len();
+            use crate::output::StructuredContentMode::{Always, OmitDefaultPath};
+            let modes = [Always, OmitDefaultPath];
+            let before = modes.map(|mode| result.wire_len(mode));
             let paths = vec![
                 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.py",
                 "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.py",
@@ -714,11 +739,13 @@ mod tests {
             ];
             let report = FreshnessReport::stale_for_tests(20, paths);
             apply_freshness_report(&mut result, &report, 80_000);
-            let growth = result.serialized_len().saturating_sub(before);
-            assert!(
-                growth <= FRESHNESS_RESERVE_BYTES,
-                "growth {growth} must fit reserve {FRESHNESS_RESERVE_BYTES}"
-            );
+            for (mode, before) in modes.into_iter().zip(before) {
+                let growth = result.wire_len(mode).saturating_sub(before);
+                assert!(
+                    growth <= FRESHNESS_RESERVE_BYTES,
+                    "{mode:?} growth {growth} must fit reserve {FRESHNESS_RESERVE_BYTES}"
+                );
+            }
         }
     }
 }

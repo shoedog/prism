@@ -9,11 +9,11 @@ pub const HOPS_DEFAULT: usize = 1;
 pub const HOPS_MAX: usize = 5;
 pub const MAX_RESULTS_DEFAULT: usize = 50;
 pub const MAX_RESULTS_CAP: usize = 1000;
-pub const MAX_VIEW_BYTES_DEFAULT: usize = 12_000;
+pub const MAX_VIEW_BYTES_DEFAULT: usize = 32_000;
 pub const MAX_VIEW_BYTES_CAP: usize = 80_000;
 
-const DEFAULT_EDGES: [&str; 4] = ["Call", "Return", "DataFlow", "Contains"];
-const VALID_EDGES: [&str; 6] = [
+pub(crate) const DEFAULT_EDGES: [&str; 4] = ["Call", "Return", "DataFlow", "Contains"];
+pub(crate) const VALID_EDGES: [&str; 6] = [
     "Call",
     "Return",
     "DataFlow",
@@ -42,6 +42,22 @@ impl SeedInput {
 pub enum Verbosity {
     Concise,
     Detailed,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CallConfidence {
+    #[default]
+    All,
+    Exact,
+}
+
+impl CallConfidence {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Exact => "exact",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,6 +156,7 @@ pub struct SymbolSpansInput {
 pub struct CallersInput {
     pub seed: SeedInput,
     pub depth: usize,
+    pub confidence: CallConfidence,
     pub max_results: usize,
     pub verbosity: Verbosity,
     pub view: ViewOptions,
@@ -149,6 +166,7 @@ pub struct CallersInput {
 pub struct CalleesInput {
     pub seed: SeedInput,
     pub depth: usize,
+    pub confidence: CallConfidence,
     pub max_results: usize,
     pub verbosity: Verbosity,
     pub view: ViewOptions,
@@ -177,8 +195,59 @@ pub struct RepoMapInput {
     pub view: ViewOptions,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TwoViewFormat {
+    AgentMarkdown,
+    CanonicalJson,
+}
+
+#[cfg(test)]
+impl TwoViewFormat {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::AgentMarkdown => "agent_markdown",
+            Self::CanonicalJson => "canonical_json",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TwoViewOptions {
+    pub format: TwoViewFormat,
+    pub max_view_bytes: usize,
+}
+
+pub fn parse_onboard(args: &Value) -> Result<TwoViewOptions, ToolError> {
+    parse_two_view(object(args, "nav_onboard", &["format", "max_view_bytes"])?)
+}
+
+fn parse_two_view(obj: &Map<String, Value>) -> Result<TwoViewOptions, ToolError> {
+    let format = match parse_view_format(obj.get("format"))? {
+        ViewFormat::AgentMarkdown => TwoViewFormat::AgentMarkdown,
+        ViewFormat::CanonicalJson => TwoViewFormat::CanonicalJson,
+        ViewFormat::AgentJson => {
+            return bad_args("argument `format` must be `canonical_json` or `agent_markdown`");
+        }
+    };
+    if format == TwoViewFormat::CanonicalJson && obj.contains_key("max_view_bytes") {
+        return bad_args("argument `max_view_bytes` requires Markdown");
+    }
+    let max_view_bytes = optional_usize(
+        obj,
+        "max_view_bytes",
+        MAX_VIEW_BYTES_DEFAULT,
+        1,
+        MAX_VIEW_BYTES_CAP,
+    )?;
+    Ok(TwoViewOptions {
+        format,
+        max_view_bytes,
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaintReachesInput {
+    pub view: TwoViewOptions,
     pub sources: Vec<SeedInput>,
     pub sinks: Option<Vec<SeedInput>>,
     pub max_results: usize,
@@ -235,6 +304,7 @@ pub fn parse_callers(args: &Value) -> Result<CallersInput, ToolError> {
         &[
             "seed",
             "depth",
+            "confidence",
             "max_results",
             "verbosity",
             "format",
@@ -247,6 +317,7 @@ pub fn parse_callers(args: &Value) -> Result<CallersInput, ToolError> {
     Ok(CallersInput {
         seed: parse_seed(required_value(obj, "seed")?)?,
         depth: optional_usize(obj, "depth", DEPTH_DEFAULT, 0, DEPTH_MAX)?,
+        confidence: parse_call_confidence(obj.get("confidence"))?,
         max_results: optional_usize(obj, "max_results", MAX_RESULTS_DEFAULT, 1, MAX_RESULTS_CAP)?,
         verbosity: parse_verbosity(obj.get("verbosity"))?,
         view: parse_view_options(
@@ -269,6 +340,7 @@ pub fn parse_callees(args: &Value) -> Result<CalleesInput, ToolError> {
         &[
             "seed",
             "depth",
+            "confidence",
             "max_results",
             "verbosity",
             "format",
@@ -281,6 +353,7 @@ pub fn parse_callees(args: &Value) -> Result<CalleesInput, ToolError> {
     Ok(CalleesInput {
         seed: parse_seed(required_value(obj, "seed")?)?,
         depth: optional_usize(obj, "depth", DEPTH_DEFAULT, 0, DEPTH_MAX)?,
+        confidence: parse_call_confidence(obj.get("confidence"))?,
         max_results: optional_usize(obj, "max_results", MAX_RESULTS_DEFAULT, 1, MAX_RESULTS_CAP)?,
         verbosity: parse_verbosity(obj.get("verbosity"))?,
         view: parse_view_options(
@@ -390,9 +463,17 @@ pub fn parse_taint_reaches(args: &Value) -> Result<TaintReachesInput, ToolError>
     let obj = object(
         args,
         "taint_reaches",
-        &["sources", "sinks", "max_results", "verbosity"],
+        &[
+            "sources",
+            "sinks",
+            "max_results",
+            "verbosity",
+            "format",
+            "max_view_bytes",
+        ],
     )?;
     Ok(TaintReachesInput {
+        view: parse_two_view(obj)?,
         sources: parse_seed_array(required_value(obj, "sources")?, "sources")?,
         sinks: match obj.get("sinks") {
             Some(value) => Some(parse_seed_array(value, "sinks")?),
@@ -496,6 +577,15 @@ fn parse_seed_array(value: &Value, key: &str) -> Result<Vec<SeedInput>, ToolErro
     values.iter().map(parse_seed).collect()
 }
 
+fn parse_call_confidence(value: Option<&Value>) -> Result<CallConfidence, ToolError> {
+    match value {
+        None => Ok(CallConfidence::default()),
+        Some(Value::String(s)) if s == "all" => Ok(CallConfidence::All),
+        Some(Value::String(s)) if s == "exact" => Ok(CallConfidence::Exact),
+        Some(_) => bad_args("argument `confidence` must be `all` or `exact`"),
+    }
+}
+
 fn parse_verbosity(value: Option<&Value>) -> Result<Verbosity, ToolError> {
     match value {
         None => Ok(Verbosity::Concise),
@@ -531,7 +621,7 @@ fn parse_view_options(
             return Ok(ViewOptions::canonical(default_profile));
         }
         return bad_args(
-            "view controls require argument `format` to be `agent_markdown` or `agent_json`",
+            "view controls require a view format. Omit `format` to use `agent_markdown`",
         );
     }
 
@@ -565,9 +655,7 @@ fn parse_view_format(value: Option<&Value>) -> Result<ViewFormat, ToolError> {
         Some(Value::String(s)) if s == "canonical_json" => Ok(ViewFormat::CanonicalJson),
         Some(Value::String(s)) if s == "agent_markdown" => Ok(ViewFormat::AgentMarkdown),
         Some(Value::String(s)) if s == "agent_json" => Ok(ViewFormat::AgentJson),
-        Some(_) => bad_args(
-            "argument `format` must be `canonical_json`, `agent_markdown`, or `agent_json`",
-        ),
+        Some(_) => bad_args("argument `format` must be `canonical_json` or `agent_markdown`"),
     }
 }
 

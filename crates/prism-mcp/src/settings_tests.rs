@@ -34,15 +34,21 @@ fn a_result_cap_below_the_floor_is_refused() {
 }
 
 #[test]
-fn a_result_cap_at_or_above_the_floor_is_kept_exactly() {
+fn a_result_cap_is_kept_up_to_the_client_ceiling() {
     for cap in [
         MAX_RESULT_CHARS_FLOOR,
         MAX_RESULT_CHARS_FLOOR + 1,
         MAX_RESULT_CHARS,
+        CLIENT_RESULT_CEILING,
+        CLIENT_RESULT_CEILING + 1,
         usize::MAX,
     ] {
         let settings = ClientSettings::new(output(cap), 20, false).expect("accepted");
-        assert_eq!(settings.output().result_cap, cap);
+        assert_eq!(settings.output().result_cap, cap.min(CLIENT_RESULT_CEILING));
+        assert_eq!(
+            settings.output().result_cap,
+            resolve_cap_from(Some(&cap.to_string()))
+        );
     }
 }
 

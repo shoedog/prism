@@ -94,7 +94,7 @@ fn one_lifecycle_state_lasts_the_whole_connection_and_starts_before_initialize()
     assert!(responses[1]["result"]["instructions"].is_string());
     assert_eq!(
         responses[2]["result"]["tools"].as_array().map(Vec::len),
-        Some(9),
+        Some(10),
         "tools/list after the handshake: the state carried over"
     );
 }

@@ -1,9 +1,9 @@
 use super::input::{
-    parse_callees, parse_callers, parse_module_deps, parse_nodes_at, EvidenceProfile, GroupPolicy,
-    SnippetPolicy, ViewFormat, ViewOptions,
+    parse_callees, parse_callers, parse_module_deps, parse_nodes_at, CallConfidence,
+    EvidenceProfile, GroupPolicy, SnippetPolicy, ViewFormat, ViewOptions, MAX_VIEW_BYTES_CAP,
 };
 use super::output::{
-    build_agent_carrier_with_count, shape_agent_carrier, shape_result, McpToolResult,
+    build_agent_carrier_with_count, shape_agent_carrier, terminal_over_cap_result, McpToolResult,
     StructuredContentMode, Verbosity, CONTENT_TEXT_FORMAT_META_KEY,
 };
 use prism::navigation::code_context::{classify_file, CodeRole};
@@ -24,14 +24,29 @@ const MAX_NEXT_QUERIES: usize = 5;
 
 #[path = "evidence_view_fit.rs"]
 mod fit;
+#[path = "evidence_view_markdown.rs"]
+mod markdown;
+use markdown::render_markdown;
+#[path = "evidence_view_reasons.rs"]
+mod reasons;
+#[cfg(test)]
+use reasons::view_reason;
+use reasons::{reason_label, view_reasons};
+#[path = "evidence_view_details.rs"]
+mod details;
+pub(crate) use details::{dedup_callers, ViewDetails};
 
 #[derive(Debug, Clone)]
 pub enum NavigationViewKind {
     NodesAt,
-    Callers,
+    Callers {
+        depth: usize,
+        confidence: CallConfidence,
+    },
     Callees {
         depth: usize,
         seed_file: Option<String>,
+        confidence: CallConfidence,
     },
     EgoGraph,
     ModuleDeps {
@@ -60,6 +75,14 @@ struct EvidenceView {
     warnings: Vec<Warning>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     next_queries: Vec<NextQuery>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cut_advice: Option<String>,
+    #[serde(skip)]
+    empty_exact_hint: Option<&'static str>,
+    #[serde(skip)]
+    exact_only: bool,
+    #[serde(skip)]
+    compact_calls: Option<(bool, usize)>,
     meta: ViewMeta,
 }
 
@@ -67,7 +90,8 @@ struct EvidenceView {
 struct ViewSummary {
     visible_items: usize,
     total_items: usize,
-    canonical_items: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    canonical_items: Option<usize>,
     truncated: bool,
     warnings: usize,
     visible_files: usize,
@@ -106,6 +130,12 @@ struct ViewItem {
     code: ViewCodeContext,
     #[serde(skip_serializing_if = "Option::is_none")]
     snippet: Option<String>,
+    #[serde(skip)]
+    site: Option<prism::navigation::queries::CallSiteContext>,
+    #[serde(skip)]
+    module_facts: Vec<details::ModuleFact>,
+    #[serde(skip)]
+    detail_limit: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -199,9 +229,6 @@ struct ViewMeta {
     snippets: &'static str,
     group_by: &'static str,
     clipped_to_fit: bool,
-    /// `max_view_bytes`, when the Markdown of a cut view is to name its limits.
-    #[serde(skip)]
-    limit_named: Option<usize>,
     indexing_policy: &'static str,
 }
 
@@ -234,6 +261,7 @@ pub fn shape_navigation_result(
         concise_shape_mode,
         structured_content_mode,
         0,
+        ViewDetails::Plain,
     )
 }
 
@@ -252,9 +280,12 @@ pub(crate) fn shape_navigation_result_with_reserve(
     concise_shape_mode: super::concise_shape::ConciseShapeMode,
     structured_content_mode: StructuredContentMode,
     view_text_reserve: usize,
+    details: ViewDetails<'_>,
 ) -> McpToolResult {
     if !view.agent_requested() {
-        let canonical_result = shape_result(
+        let canonical_result = details::canonical_result(
+            full,
+            &kind,
             canonical,
             total,
             max_results_clipped,
@@ -269,15 +300,7 @@ pub(crate) fn shape_navigation_result_with_reserve(
         );
     }
 
-    let mut canonical_result =
-        shape_agent_carrier(&canonical, total, max_results_clipped, verbosity, cap, 0);
-    if canonical_result.is_error {
-        return canonical_result;
-    }
-
-    let budget = super::transport::payload_budget(cap);
-    let effective_max_view_bytes = view.max_view_bytes.saturating_sub(view_text_reserve);
-    let request = fit::ViewRequest {
+    fit::ViewRequest {
         session,
         full,
         canonical: &canonical,
@@ -288,75 +311,18 @@ pub(crate) fn shape_navigation_result_with_reserve(
         cap,
         view,
         kind: &kind,
-    };
-    let fit = fit::ViewFit::new(request, &canonical_result, effective_max_view_bytes, budget);
-    if let Some(result) = fit.best() {
-        return result;
+        mode: structured_content_mode,
+        view_text_reserve,
+        details,
     }
-
-    let notice = bounded_notice(view.max_view_bytes);
-    if canonical_result.wire_len(StructuredContentMode::Always) + notice.len() > budget {
-        canonical_result = shape_agent_carrier(
-            &canonical,
-            total,
-            max_results_clipped,
-            verbosity,
-            cap,
-            notice.len(),
-        );
-        if canonical_result.is_error {
-            return canonical_result;
-        }
-    }
-    let mut fallback = canonical_result;
-    fallback.content_text = notice;
-    insert_view_meta(&mut fallback.meta, view, true);
-    fallback
-        .meta
-        .insert("prism/view_notice_only".into(), Value::Bool(true));
-    fallback
-}
-
-#[allow(clippy::too_many_arguments)]
-fn compose_view_result(
-    session: &NavigationSession,
-    full: &Evidence,
-    mut canonical_result: McpToolResult,
-    view: ViewOptions,
-    kind: &NavigationViewKind,
-    item_limit: usize,
-    total: usize,
-    total_edges: usize,
-    max_results_clipped: bool,
-    canonical_items: usize,
-    clipped_to_fit: bool,
-) -> McpToolResult {
-    let evidence_view = build_view(
-        session,
-        full,
-        view,
-        kind,
-        item_limit,
-        total,
-        total_edges,
-        max_results_clipped,
-        canonical_items,
-        clipped_to_fit,
-    );
-    canonical_result.content_text = render_view(&evidence_view, view.format);
-    insert_view_meta(
-        &mut canonical_result.meta,
-        view,
-        clipped_to_fit || item_limit < view_count(full),
-    );
-    canonical_result
+    .shape()
 }
 
 /// The text of an agent view. `CanonicalJson` is no agent view and never gets here.
 fn render_view(view: &EvidenceView, format: ViewFormat) -> String {
     match format {
-        ViewFormat::AgentJson => serde_json::to_string_pretty(view).unwrap_or_else(|_| "{}".into()),
-        ViewFormat::AgentMarkdown | ViewFormat::CanonicalJson => render_markdown(view),
+        ViewFormat::AgentJson => serde_json::to_string(view).unwrap_or_else(|_| "{}".into()),
+        ViewFormat::AgentMarkdown | ViewFormat::CanonicalJson => render_markdown(view, false),
     }
 }
 
@@ -379,12 +345,13 @@ fn build_view(
     total: usize,
     total_edges: usize,
     max_results_clipped: bool,
-    canonical_items: usize,
+    canonical_items: Option<usize>,
     clipped_to_fit: bool,
+    details: ViewDetails<'_>,
 ) -> EvidenceView {
     let policy = profile_policy(view.profile);
     let group_by = effective_group_by(view, full, policy);
-    let items = build_items(session, full, view, kind, item_limit);
+    let items = build_items(session, full, view, kind, item_limit, details);
     let graph = build_graph(full, item_limit, total, total_edges);
     let groups = group_items(&items, group_by);
     let loose_items = if groups.is_empty() { items } else { Vec::new() };
@@ -399,7 +366,7 @@ fn build_view(
         .as_ref()
         .map(|graph| code_counts_for_nodes(&graph.nodes))
         .unwrap_or_else(|| code_counts(&loose_items, &groups));
-    let truncated = full.truncated || max_results_clipped || item_limit < view_count(full);
+    let truncated = full.truncated || max_results_clipped || item_limit < total;
     EvidenceView {
         query: full.query.clone(),
         profile: view.profile.as_str().into(),
@@ -423,13 +390,18 @@ fn build_view(
         graph,
         warnings: full.warnings.clone(),
         next_queries: next_queries(full, item_limit, view, kind, truncated),
+        cut_advice: None,
+        empty_exact_hint: (total == 0 && !truncated)
+            .then(|| details.empty_exact_hint(kind))
+            .flatten(),
+        exact_only: details::exact_only(kind),
+        compact_calls: details.compact_calls(kind, view),
         meta: ViewMeta {
             schema_version: VIEW_SCHEMA_VERSION,
             content_text_format: view.format.as_str(),
             snippets: view.snippets.as_str(),
             group_by: group_by.as_str(),
             clipped_to_fit,
-            limit_named: None,
             indexing_policy: VIEW_INDEXING_POLICY,
         },
     }
@@ -441,11 +413,13 @@ fn build_items(
     view: ViewOptions,
     kind: &NavigationViewKind,
     item_limit: usize,
+    details: ViewDetails<'_>,
 ) -> Vec<ViewItem> {
     full.items
         .iter()
         .take(item_limit)
-        .map(|item| {
+        .enumerate()
+        .map(|(index, item)| {
             let location = view_location(&item.location);
             ViewItem {
                 loc: location.display.clone(),
@@ -458,6 +432,9 @@ fn build_items(
                 reasons: view_reasons(item, view.profile),
                 code: view_code_context(&item.location.file),
                 snippet: snippet_for_item(session, item, view.snippets, kind),
+                site: details.site(index).cloned(),
+                module_facts: details.module_facts(item),
+                detail_limit: usize::MAX,
             }
         })
         .collect()
@@ -644,168 +621,6 @@ fn file_count_for_items(items: &[ViewItem]) -> usize {
         .len()
 }
 
-fn render_markdown(view: &EvidenceView) -> String {
-    let mut out = String::new();
-    out.push_str("# Prism Evidence\n");
-    out.push_str(&format!(
-        "query: `{}`\nprofile: `{}`\nitems: {} of {}\nfiles: {}\ntrust: exact={} name_only={} fallback={} unresolved={} heuristic={}\ncode: production={} test={}\n",
-        view.query,
-        view.profile,
-        view.summary.visible_items,
-        view.summary.total_items,
-        view.summary.visible_files,
-        view.summary.exact,
-        view.summary.name_only,
-        view.summary.fallback,
-        view.summary.unresolved,
-        view.summary.heuristic,
-        view.summary.production,
-        view.summary.test
-    ));
-    if view.summary.truncated {
-        out.push_str("truncated: true\n");
-    }
-    if let Some(max_view_bytes) = view.meta.limit_named {
-        out.push_str(&format!(
-            "clipped: by max_view_bytes={max_view_bytes} or the MCP result cap\n"
-        ));
-    }
-    if !view.warnings.is_empty() {
-        out.push_str("\n## Warnings\n");
-        for warning in &view.warnings {
-            out.push_str(&format!("- {}\n", warning.message));
-        }
-    }
-    if let Some(graph) = &view.graph {
-        out.push_str("\n## Graph\n");
-        out.push_str(&format!(
-            "nodes: {} of {}, edges: {} of {}\n",
-            graph.visible_nodes,
-            graph.total_nodes,
-            graph.edges_shown.len(),
-            graph.edges
-        ));
-        for node in &graph.nodes {
-            out.push_str(&format!(
-                "- `{}` {} code={}\n",
-                node.loc,
-                node.symbol.as_deref().unwrap_or(""),
-                node.code.role
-            ));
-        }
-        if !graph.edges_shown.is_empty() {
-            out.push_str("\n### Edges\n");
-            for edge in &graph.edges_shown {
-                let from_sym = edge
-                    .from_symbol
-                    .as_deref()
-                    .map(|sym| format!(" {sym}"))
-                    .unwrap_or_default();
-                let to_sym = edge
-                    .to_symbol
-                    .as_deref()
-                    .map(|sym| format!(" {sym}"))
-                    .unwrap_or_default();
-                out.push_str(&format!(
-                    "- `{}`{} -> `{}`{} ({})\n",
-                    edge.from_loc, from_sym, edge.to_loc, to_sym, edge.kind
-                ));
-            }
-        }
-    }
-    for group in &view.groups {
-        let trust = markdown_trust_counts(&group.trust);
-        let code = markdown_code_counts(&group.code);
-        let counts = join_non_empty([trust.as_str(), code.as_str()]);
-        if counts.is_empty() {
-            out.push_str(&format!(
-                "\n## {} (items={} files={})\n",
-                group.key, group.item_count, group.file_count
-            ));
-        } else {
-            out.push_str(&format!(
-                "\n## {} (items={} files={} {})\n",
-                group.key, group.item_count, group.file_count, counts
-            ));
-        }
-        for item in &group.items {
-            render_markdown_item(&mut out, item);
-        }
-    }
-    if !view.items.is_empty() {
-        out.push_str("\n## Items\n");
-        for item in &view.items {
-            render_markdown_item(&mut out, item);
-        }
-    }
-    if !view.next_queries.is_empty() {
-        out.push_str("\n## Next Queries\n");
-        for query in &view.next_queries {
-            out.push_str(&format!(
-                "- {} reason={} {}\n",
-                query.tool, query.reason, query.arguments
-            ));
-        }
-    }
-    out
-}
-
-fn markdown_trust_counts(counts: &TrustCounts) -> String {
-    let mut parts = Vec::new();
-    if counts.exact > 0 {
-        parts.push(format!("exact={}", counts.exact));
-    }
-    if counts.name_only > 0 {
-        parts.push(format!("name_only={}", counts.name_only));
-    }
-    if counts.fallback > 0 {
-        parts.push(format!("fallback={}", counts.fallback));
-    }
-    if counts.unresolved > 0 {
-        parts.push(format!("unresolved={}", counts.unresolved));
-    }
-    if counts.heuristic > 0 {
-        parts.push(format!("heuristic={}", counts.heuristic));
-    }
-    parts.join(" ")
-}
-
-fn markdown_code_counts(counts: &CodeCounts) -> String {
-    let mut parts = Vec::new();
-    if counts.production > 0 {
-        parts.push(format!("production={}", counts.production));
-    }
-    if counts.test > 0 {
-        parts.push(format!("test={}", counts.test));
-    }
-    parts.join(" ")
-}
-
-fn join_non_empty<const N: usize>(parts: [&str; N]) -> String {
-    parts
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn render_markdown_item(out: &mut String, item: &ViewItem) {
-    out.push_str(&format!(
-        "- `{}` {} score={:.2}; trust={}; code={}; {}\n",
-        item.loc,
-        item.symbol.as_deref().unwrap_or(""),
-        item.score,
-        item.trust,
-        item.code.role,
-        item.reason
-    ));
-    if let Some(snippet) = &item.snippet {
-        out.push_str("  ");
-        out.push_str(snippet);
-        out.push('\n');
-    }
-}
-
 fn snippet_for_item(
     session: &NavigationSession,
     item: &EvidenceItem,
@@ -827,13 +642,17 @@ fn line_snippet(
     kind: &NavigationViewKind,
 ) -> Option<String> {
     match kind {
-        NavigationViewKind::Callers => item.why.iter().find_map(|reason| match reason {
+        NavigationViewKind::Callers { .. } => item.why.iter().find_map(|reason| match reason {
             Reason::CalledBy { call_site_line, .. } => {
                 source_line(session, &item.location.file, *call_site_line)
             }
             _ => None,
         }),
-        NavigationViewKind::Callees { depth, seed_file } if *depth == 1 => {
+        NavigationViewKind::Callees {
+            depth: 1,
+            seed_file,
+            ..
+        } => {
             let file = seed_file.as_deref()?;
             item.why.iter().find_map(|reason| match reason {
                 Reason::Calls { call_site_line, .. } => source_line(session, file, *call_site_line),
@@ -861,12 +680,28 @@ fn next_queries(
     let mut queries = Vec::new();
     let mut seen = BTreeSet::new();
     match view.profile {
-        EvidenceProfile::Impact if matches!(kind, NavigationViewKind::Callers) => {
-            add_callers_hints(full, item_limit, &mut queries, &mut seen);
+        EvidenceProfile::Impact => {
+            if let NavigationViewKind::Callers { confidence, .. } = kind {
+                add_callers_hints(full, item_limit, *confidence, &mut queries, &mut seen);
+            } else {
+                add_item_locator_hints(full, item_limit, "edit_locator", &mut queries, &mut seen);
+            }
         }
         EvidenceProfile::Dependencies => match kind {
-            NavigationViewKind::Callees { .. } => {
-                add_callees_hints(full, item_limit, kind, &mut queries, &mut seen);
+            NavigationViewKind::Callees {
+                depth,
+                seed_file,
+                confidence,
+            } => {
+                let call_site_file = seed_file.as_deref().filter(|_| *depth == 1);
+                add_callees_hints(
+                    full,
+                    item_limit,
+                    call_site_file,
+                    *confidence,
+                    &mut queries,
+                    &mut seen,
+                );
             }
             NavigationViewKind::ModuleDeps { .. } => {
                 add_module_deps_hints(full, item_limit, kind, &mut queries, &mut seen);
@@ -882,16 +717,12 @@ fn next_queries(
             }
             _ => add_graph_locator_hints(full, item_limit, &mut queries, &mut seen),
         },
-        EvidenceProfile::Seed | EvidenceProfile::EditContext => {
+        EvidenceProfile::Seed | EvidenceProfile::EditContext | EvidenceProfile::Audit => {
             add_item_locator_hints(full, item_limit, "edit_locator", &mut queries, &mut seen);
         }
         EvidenceProfile::Graph => {
             add_graph_locator_hints(full, item_limit, &mut queries, &mut seen)
         }
-        EvidenceProfile::Audit => {
-            add_item_locator_hints(full, item_limit, "edit_locator", &mut queries, &mut seen);
-        }
-        _ => add_item_locator_hints(full, item_limit, "edit_locator", &mut queries, &mut seen),
     }
 
     if truncated {
@@ -903,6 +734,7 @@ fn next_queries(
 fn add_callers_hints(
     full: &Evidence,
     item_limit: usize,
+    confidence: CallConfidence,
     queries: &mut Vec<NextQuery>,
     seen: &mut BTreeSet<String>,
 ) {
@@ -927,6 +759,7 @@ fn add_callers_hints(
             seen,
             "nav_callers",
             "caller_symbol",
+            confidence,
             &item.symbol,
             Some(item_source_location(item)),
         );
@@ -936,16 +769,13 @@ fn add_callers_hints(
 fn add_callees_hints(
     full: &Evidence,
     item_limit: usize,
-    kind: &NavigationViewKind,
+    call_site_file: Option<&str>,
+    confidence: CallConfidence,
     queries: &mut Vec<NextQuery>,
     seen: &mut BTreeSet<String>,
 ) {
     for item in full.items.iter().take(item_limit) {
-        if let NavigationViewKind::Callees {
-            depth: 1,
-            seed_file: Some(seed_file),
-        } = kind
-        {
+        if let Some(seed_file) = call_site_file {
             for reason in &item.why {
                 if let Reason::Calls { call_site_line, .. } = reason {
                     push_nodes_at_query(
@@ -970,6 +800,7 @@ fn add_callees_hints(
             seen,
             "nav_callees",
             "callee_symbol",
+            confidence,
             &item.symbol,
             Some(item_source_location(item)),
         );
@@ -1130,6 +961,7 @@ fn push_symbol_query(
     seen: &mut BTreeSet<String>,
     tool: &'static str,
     reason: &'static str,
+    confidence: CallConfidence,
     symbol: &Option<SymbolRef>,
     source_location: Option<ViewSourceLocation>,
 ) {
@@ -1138,16 +970,19 @@ fn push_symbol_query(
     };
     // Anonymous callables are reached by location only; a symbol seed spelling
     // one is rejected, so never suggest it.
-    if prism::anon_owner::is_anonymous_owner_name(name) {
+    if details::is_module_caller(name) || prism::anon_owner::is_anonymous_owner_name(name) {
         return;
     }
-    let arguments = json!({
+    let mut arguments = json!({
         "seed": {
             "kind": "symbol",
             "name": name,
             "file": file,
         }
     });
+    if confidence == CallConfidence::Exact {
+        arguments["confidence"] = json!(confidence.as_str());
+    }
     push_query(queries, seen, tool, reason, arguments, source_location);
 }
 
@@ -1329,142 +1164,6 @@ fn symbol_file_line(symbol: &SymbolRef) -> (String, usize) {
     }
 }
 
-fn view_reasons(item: &EvidenceItem, profile: EvidenceProfile) -> Vec<ViewReason> {
-    let mut reasons = Vec::new();
-    if matches!(profile, EvidenceProfile::Audit) {
-        reasons.extend(item.why.iter().map(view_reason));
-    } else if let Some(first) = item.why.first() {
-        reasons.push(view_reason(first));
-        if !matches!(first, Reason::Resolution { .. }) {
-            if let Some(resolution) = item
-                .why
-                .iter()
-                .find(|reason| matches!(reason, Reason::Resolution { .. }))
-            {
-                reasons.push(view_reason(resolution));
-            }
-        }
-    }
-    if reasons.is_empty() {
-        reasons.push(ViewReason {
-            kind: "matched_evidence".into(),
-            label: "matched evidence".into(),
-            detail: None,
-            target: None,
-            file: None,
-            line: None,
-        });
-    }
-    reasons
-}
-
-fn view_reason(reason: &Reason) -> ViewReason {
-    match reason {
-        Reason::Calls {
-            callee,
-            call_site_line,
-            qualifier,
-        } => {
-            let display_callee = qualifier
-                .as_ref()
-                .map(|qualifier| format!("{qualifier}.{callee}"))
-                .unwrap_or_else(|| callee.clone());
-            ViewReason {
-                kind: "calls".into(),
-                label: format!("calls `{display_callee}` at line {call_site_line}"),
-                detail: qualifier
-                    .as_ref()
-                    .map(|qualifier| format!("qualifier={qualifier}")),
-                target: Some(callee.clone()),
-                file: None,
-                line: Some(*call_site_line),
-            }
-        }
-        Reason::CalledBy {
-            caller,
-            call_site_line,
-        } => ViewReason {
-            kind: "called_by".into(),
-            label: format!("called by `{caller}` at line {call_site_line}"),
-            detail: None,
-            target: Some(caller.clone()),
-            file: None,
-            line: Some(*call_site_line),
-        },
-        Reason::Resolution { kind } => ViewReason {
-            kind: "resolution".into(),
-            label: format!("resolution {kind}"),
-            detail: Some(kind.clone()),
-            target: None,
-            file: None,
-            line: None,
-        },
-        Reason::EnclosingFunction { function } => {
-            let target = symbol_label(function);
-            let (file, line) = symbol_file_line(function);
-            ViewReason {
-                kind: "enclosing_function".into(),
-                label: format!("enclosing function {target}"),
-                detail: None,
-                target: Some(target),
-                file: Some(file),
-                line: Some(line),
-            }
-        }
-        Reason::Containment { parent } => {
-            let target = symbol_label(parent);
-            let (file, line) = symbol_file_line(parent);
-            ViewReason {
-                kind: "containment".into(),
-                label: format!("contained by {target}"),
-                detail: None,
-                target: Some(target),
-                file: Some(file),
-                line: Some(line),
-            }
-        }
-        Reason::ResolvedImport {
-            module,
-            target_file,
-        } => ViewReason {
-            kind: "resolved_import".into(),
-            label: format!("import `{module}` resolves to `{target_file}`"),
-            detail: None,
-            target: Some(module.clone()),
-            file: Some(target_file.clone()),
-            line: None,
-        },
-        Reason::UnresolvedImport { module } => ViewReason {
-            kind: "unresolved_import".into(),
-            label: format!("unresolved import `{module}`"),
-            detail: None,
-            target: Some(module.clone()),
-            file: None,
-            line: None,
-        },
-        Reason::Reasoning(ReasoningReason::TaintedBy {
-            source,
-            sanitizers_present_in_source_fn,
-            path_proven,
-        }) => {
-            let target = symbol_label(source);
-            let (file, line) = symbol_file_line(source);
-            ViewReason {
-                kind: "reasoning".into(),
-                label: format!("tainted by {target}"),
-                detail: Some(format!(
-                    "path_proven={} sanitizers={}",
-                    path_proven,
-                    sanitizers_present_in_source_fn.len()
-                )),
-                target: Some(target),
-                file: Some(file),
-                line: Some(line),
-            }
-        }
-    }
-}
-
 fn trust_label(item: &EvidenceItem) -> &'static str {
     if item
         .why
@@ -1492,223 +1191,9 @@ fn trust_label(item: &EvidenceItem) -> &'static str {
     }
 }
 
-fn reason_label(item: &EvidenceItem, profile: EvidenceProfile) -> String {
-    let Some(reason) = item.why.first() else {
-        return "matched evidence".into();
-    };
-    let resolution_suffix = if !matches!(reason, Reason::Resolution { .. }) {
-        item.why.iter().find_map(|entry| match entry {
-            Reason::Resolution { kind } => Some(format!(" ({kind})")),
-            _ => None,
-        })
-    } else {
-        None
-    };
-    let mut base = match reason {
-        Reason::Calls {
-            callee,
-            call_site_line,
-            qualifier,
-        } => {
-            let callee = match qualifier {
-                Some(qualifier) => format!("{qualifier}.{callee}"),
-                None => callee.clone(),
-            };
-            if matches!(profile, EvidenceProfile::Dependencies) && trust_label(item) == "unresolved"
-            {
-                format!("unresolved call `{callee}` at line {call_site_line}")
-            } else {
-                format!("calls `{callee}` at line {call_site_line}")
-            }
-        }
-        Reason::CalledBy {
-            caller,
-            call_site_line,
-        } if matches!(profile, EvidenceProfile::Impact) => {
-            format!("caller `{caller}` at call site line {call_site_line}")
-        }
-        Reason::CalledBy {
-            caller,
-            call_site_line,
-        } => format!("called by `{caller}` at line {call_site_line}"),
-        Reason::Resolution { kind } => format!("resolution {kind}"),
-        Reason::EnclosingFunction { function } => {
-            format!("inside {}", symbol_label(function))
-        }
-        Reason::Containment { parent } => format!("contained by {}", symbol_label(parent)),
-        Reason::ResolvedImport {
-            module,
-            target_file,
-        } => format!("import `{module}` resolves to `{target_file}`"),
-        Reason::UnresolvedImport { module } => format!("unresolved import `{module}`"),
-        Reason::Reasoning(_) => view_reason(reason).label,
-    };
-    if let Some(suffix) = resolution_suffix {
-        base.push_str(&suffix);
-    }
-    match profile {
-        EvidenceProfile::Audit => format!(
-            "{base}; source={}; fallback={}",
-            source_label(&item.source),
-            item.fallback
-        ),
-        EvidenceProfile::EditContext => format!("edit locator; {base}"),
-        _ => base,
-    }
-}
-
-fn source_label(source: &Source) -> &'static str {
-    match source {
-        Source::PrismCpg => "prism_cpg",
-        Source::HeuristicImport => "heuristic_import",
-        Source::ExternalIndex { .. } => "external_index",
-    }
-}
-
-/// The text of a view without room: the fullest of these messages that fits, never a part of one.
-/// Its bytes count against the result cap, so a long message would cost canonical items.
-fn bounded_notice(max_view_bytes: usize) -> String {
-    [
-        format!(
-            "Clipped by max_view_bytes={max_view_bytes} or the MCP result cap; \
-             see structuredContent."
-        ),
-        format!("max_view_bytes={max_view_bytes} or MCP result cap"),
-        "clipped".to_string(),
-    ]
-    .into_iter()
-    .find(|notice| notice.len() <= max_view_bytes)
-    .unwrap_or_default()
-}
-
-trait CloneMcpToolResult {
-    fn clone_like(&self) -> McpToolResult;
-}
-
-impl CloneMcpToolResult for McpToolResult {
-    fn clone_like(&self) -> McpToolResult {
-        McpToolResult {
-            content_text: self.content_text.clone(),
-            structured: self.structured.clone(),
-            is_error: self.is_error,
-            meta: self.meta.clone(),
-        }
-    }
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn function_symbol(name: &str, file: &str, start_line: usize) -> SymbolRef {
-        SymbolRef::Function {
-            file: file.into(),
-            name: name.into(),
-            start_line,
-            end_line: start_line + 1,
-            start_byte: 10,
-            end_byte: 20,
-            ordinal: 0,
-        }
-    }
-
-    fn statement_symbol(kind: &str, file: &str, line: usize) -> SymbolRef {
-        SymbolRef::Statement {
-            file: file.into(),
-            line,
-            kind: kind.into(),
-            start_byte: 30,
-            end_byte: 40,
-            ordinal: 0,
-        }
-    }
-
-    #[test]
-    fn view_reason_maps_reasoning_without_debug_output() {
-        let reason = Reason::Reasoning(ReasoningReason::TaintedBy {
-            source: function_symbol("source", "a.py", 3),
-            sanitizers_present_in_source_fn: vec!["clean".into(), "escape".into()],
-            path_proven: true,
-        });
-
-        let mapped = view_reason(&reason);
-        assert_eq!(mapped.kind, "reasoning");
-        assert!(mapped.label.contains("tainted by function source @ a.py:3"));
-        assert!(!mapped.label.contains("TaintedBy"));
-        assert_eq!(mapped.file.as_deref(), Some("a.py"));
-        assert_eq!(mapped.line, Some(3));
-        assert_eq!(
-            mapped.detail.as_deref(),
-            Some("path_proven=true sanitizers=2")
-        );
-    }
-
-    #[test]
-    fn view_reason_extracts_symbol_location_fields() {
-        let enclosing = view_reason(&Reason::EnclosingFunction {
-            function: function_symbol("outer", "a.py", 11),
-        });
-        assert_eq!(enclosing.kind, "enclosing_function");
-        assert_eq!(
-            enclosing.label,
-            "enclosing function function outer @ a.py:11"
-        );
-        assert_eq!(enclosing.file.as_deref(), Some("a.py"));
-        assert_eq!(enclosing.line, Some(11));
-
-        let containment = view_reason(&Reason::Containment {
-            parent: statement_symbol("if_statement", "b.py", 7),
-        });
-        assert_eq!(containment.kind, "containment");
-        assert_eq!(
-            containment.label,
-            "contained by statement if_statement @ b.py:7"
-        );
-        assert_eq!(containment.file.as_deref(), Some("b.py"));
-        assert_eq!(containment.line, Some(7));
-    }
-
-    #[test]
-    fn call_site_source_location_is_line_only() {
-        let location = call_site_source_location("main.py", 4);
-        assert_eq!(location.kind, "call_site");
-        assert_eq!(location.display, "main.py:4");
-        assert_eq!(location.start_byte, None);
-        assert_eq!(location.end_byte, None);
-    }
-
-    #[test]
-    fn symbol_next_queries_are_never_suggested_for_anonymous_owners() {
-        for name in ["<anon@2:21>", "<anon@2:21>"] {
-            let mut queries = Vec::new();
-            let mut seen = BTreeSet::new();
-            push_symbol_query(
-                &mut queries,
-                &mut seen,
-                "nav_callers",
-                "caller_symbol",
-                &Some(function_symbol(name, "a.js", 2)),
-                None,
-            );
-            assert!(queries.is_empty(), "{name}: {queries:?}");
-        }
-    }
-
-    #[test]
-    fn symbol_next_queries_are_still_suggested_for_named_functions() {
-        let mut queries = Vec::new();
-        let mut seen = BTreeSet::new();
-        push_symbol_query(
-            &mut queries,
-            &mut seen,
-            "nav_callers",
-            "caller_symbol",
-            &Some(function_symbol("outer", "a.js", 1)),
-            None,
-        );
-        assert_eq!(queries.len(), 1);
-    }
-}
+#[path = "evidence_view_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 #[path = "evidence_view_cap_tests.rs"]

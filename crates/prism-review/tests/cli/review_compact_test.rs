@@ -406,6 +406,66 @@ fn quoted_expansion_source_gets_no_taint_source_finding() {
 
 // --- Change 3: severity floor -----------------------------------------------
 
+fn review_hidden_info(algorithms: &str, source: &str, lines: &[usize]) -> Value {
+    let (_tmp, repo, diff) = write_repo(&[("app.py", source)], &[("app.py", lines)]);
+    let output = prism_cmd()
+        .args([
+            "--repo",
+            repo.to_str().unwrap(),
+            "--diff",
+            diff.to_str().unwrap(),
+        ])
+        .args(["--algorithm", algorithms, "--format", "review"])
+        .assert()
+        .success();
+    serde_json::from_slice(&output.get_output().stdout).unwrap()
+}
+
+#[test]
+fn hidden_info_is_counted_at_the_multi_run_root_when_all_findings_are_info() {
+    let json = review_hidden_info(
+        "provenance,primitive",
+        "def f(item_id):\n    return item_id\n",
+        &[2],
+    );
+    assert_eq!(json["all_findings"], serde_json::json!([]), "{json}");
+    assert!(json.get("findings_below_floor").is_none(), "{json}");
+    assert_eq!(json["info_findings_below_floor"], 1, "{json}");
+}
+
+#[test]
+fn hidden_info_is_counted_only_in_the_info_only_result_of_a_mixed_run() {
+    let json = review_hidden_info(
+        "provenance,taint",
+        "import os\ndef handle(data):\n    cmd = data\n    os.system(cmd)\n",
+        &[3, 4],
+    );
+    assert!(
+        json["all_findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["severity"] == "warning"),
+        "{json}"
+    );
+    assert!(json.get("info_findings_below_floor").is_none(), "{json}");
+    let results = json["results"].as_array().unwrap();
+    let provenance = results
+        .iter()
+        .find(|r| r["algorithm"] == "ProvenanceSlice")
+        .unwrap();
+    assert_eq!(
+        provenance["findings"],
+        serde_json::json!([]),
+        "{provenance}"
+    );
+    assert!(
+        provenance.get("findings_below_floor").is_none(),
+        "{provenance}"
+    );
+    assert_eq!(provenance["info_findings_below_floor"], 1, "{provenance}");
+}
+
 #[test]
 fn default_format_review_hides_info_and_suggestion_findings() {
     let (_tmp, repo, diff) = write_taint_and_suggestion_repo();

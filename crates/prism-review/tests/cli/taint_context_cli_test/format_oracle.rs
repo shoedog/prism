@@ -233,6 +233,7 @@ impl Oracle {
                     .cloned()
                     .collect(),
                 findings_below_floor: output::count_below_floor(&run.findings, rank),
+                info_findings_below_floor: output::count_hidden_info(&run.findings, rank),
                 errors: run.errors.clone(),
                 warnings: run.warnings.clone(),
                 parse_quality: run.parse_quality.clone(),

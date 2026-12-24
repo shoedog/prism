@@ -132,19 +132,29 @@ claude mcp add --transport stdio prism \
   -- /abs/path/to/prism/target/release/prism-mcp --repo /abs/path/to/your/repo
 ```
 
-**See [`docs/MCP.md`](docs/MCP.md)** for the full guide: the plugin, Codex/Kiro config, all nine
+**See [`docs/MCP.md`](docs/MCP.md)** for the full guide: the plugin, Codex/Kiro config, all ten
 tools, cache warming, the gotchas, and the bundled **skills** ([`skills/`](skills/)) that teach an agent
 *how* to use the connection. One server instance navigates one repo.
 
-`prism-mcp` registers **nine tools**: seven read-only navigation tools (`nav_nodes_at`,
+`prism-mcp` registers **ten tools**: eight read-only navigation tools (`nav_nodes_at`,
 `nav_symbol_spans`, `nav_callers`, `nav_callees`, `nav_ego_graph`, `nav_module_deps`,
-`nav_repo_map`), one read-only reasoning tool (`taint_reaches`), and one non-destructive local-state
+`nav_repo_map`, `nav_onboard`), one read-only reasoning tool (`taint_reaches`), and one non-destructive local-state
 tool (`refresh_index`).
+
+`nav_onboard`, `taint_reaches`, and the six graph and evidence tools answer in Markdown by default.
+Programs that parse JSON text from those tools, including `taint_reaches`, need `format: "canonical_json"`.
+Programs that read `structuredContent` from default answers need `PRISM_MCP_STRUCTURED_CONTENT=always`,
+the only setting that sends the JSON copy. Markdown views default to 32,000 bytes. A cut answer
+gives the shown and total counts and a next step to recover more, or a short notice at a very small limit.
+
+Callers and callees count matches. One site can match several targets, and rows without a note
+indicate exact static resolution.
+
+`agent_json` is still accepted by the six graph and evidence navigation tools.
 
 ### `prism nav` — the same navigation, no MCP client needed
 
-The seven `nav_*` queries are also a direct, first-class CLI subcommand — useful for scripting or when
-there's no MCP client in the loop:
+All eight MCP navigation queries also have `prism nav` subcommands for scripting and local use:
 
 ```bash
 prism nav callers --repo . --symbol handle_request
@@ -432,6 +442,9 @@ prism --repo . --diff changes.patch --algorithm review --format review
 prism --repo . --diff changes.patch --format callers
 prism --repo . --diff changes.patch --format mermaid
 ```
+
+When a review result has only `info` findings and the severity floor hides them, it reports
+their count in `info_findings_below_floor`. Use `--review-min-severity info` to see those findings.
 
 **Taint context diagnostics.** A boundary note identifies a tainted argument whose call Prism
 could not follow. An import hint suggests a file to inspect. Neither establishes a finding, a

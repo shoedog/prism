@@ -1,10 +1,7 @@
 //! S3: MCP-only Concise-mode item slimming (`PRISM_MCP_CONCISE_SHAPE`).
 //!
-//! **Grounded fact:** Concise IS the MCP default verbosity (`input::parse_verbosity` returns
-//! `Concise` when a tool call omits `verbosity`), so an unconditional slim projection would
-//! silently change the default response shape for every existing MCP client. The slim shape is
-//! therefore env-gated DEFAULT-OFF (`legacy`), exactly like S2's `StructuredContentMode`
-//! (codex MAJOR).
+//! The server uses `slim` by default for concise JSON items. Each connection can select
+//! `legacy` through `PRISM_MCP_CONCISE_SHAPE` to keep the full item fields.
 //!
 //! This operates on the already-shaped `serde_json::Value` (not the typed `Evidence`/
 //! `EvidenceItem` structs) because those output types intentionally have no `Deserialize` impl
@@ -53,12 +50,8 @@ pub fn resolve_concise_shape_mode_from(value: Option<&str>) -> ConciseShapeMode 
 /// Applies the S3 item-slimming transform to a FINAL (non-agent-view) canonical `McpToolResult`.
 /// No-op unless BOTH: `verbosity` is `Concise` AND `mode` is `Slim`.
 ///
-/// Call this ONLY at a true terminal default-path return point
-/// (`tools_reasoning::taint_reaches`'s return, `evidence_view::shape_navigation_result`'s early
-/// non-agent-view return) — NEVER on an intermediate `McpToolResult` that might still be cloned
-/// into an agent-view response (`evidence_view::clone_like`), or the slim shape would leak into
-/// agent views' only canonical-Evidence carrier (`structuredContent`), which must stay UNCHANGED
-/// always (codex-adjudicated).
+/// Apply only to the final canonical JSON result. Agent views retain full Evidence
+/// internally and include it on the wire when the connection requests a copy.
 pub fn apply_concise_shape(
     mut result: McpToolResult,
     verbosity: Verbosity,
@@ -366,6 +359,7 @@ mod tests {
             content_text: "boom".into(),
             structured: None,
             is_error: true,
+            freshness_shape: crate::freshness::FreshnessShape::MetadataOnly,
             meta,
         };
         let after =

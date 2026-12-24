@@ -99,6 +99,18 @@ fn two_clients_share_one_build() {
         "B was served from the build A's call started"
     );
 
+    let markdown_a = a.request(CALLEES);
+    let markdown_b = b.request(CALLEES);
+    assert_eq!(
+        markdown_a["result"]["structuredContent"]["query"],
+        RUN_CALLEES
+    );
+    assert!(markdown_b["result"].get("structuredContent").is_none());
+    assert_eq!(
+        markdown_a["result"]["content"],
+        markdown_b["result"]["content"]
+    );
+
     // A client that arrives after the build is served from it too.
     let (mut c, c_worker) = connect(&state, client_settings(600));
     c.handshake();
@@ -138,7 +150,7 @@ fn the_handshake_listing_and_ping_are_answered_while_the_build_is_blocked() {
     );
     b.send(INITED);
     let listed = b.request(LIST);
-    assert_eq!(listed["result"]["tools"].as_array().map(Vec::len), Some(9));
+    assert_eq!(listed["result"]["tools"].as_array().map(Vec::len), Some(10));
     assert_eq!(b.request(PING)["result"], json!({}));
     let unknown = b.request(NO_SUCH_TOOL);
     assert_eq!(unknown["result"]["isError"], true, "{unknown}");

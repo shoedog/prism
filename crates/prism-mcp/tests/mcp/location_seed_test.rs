@@ -4,6 +4,15 @@ use serde_json::{json, Value};
 #[path = "../../../../tests/common/callable_wrappers.rs"]
 mod callable_wrappers;
 
+fn has_graph_nodes(text: &str) -> bool {
+    text.lines().any(|line| {
+        line.strip_prefix("nodes: ")
+            .and_then(|counts| counts.split_once(" of "))
+            .and_then(|(shown, _)| shown.parse::<usize>().ok())
+            .is_some_and(|shown| shown > 0)
+    })
+}
+
 fn check(tool: &str) {
     let repo = tempfile::tempdir().unwrap();
     std::fs::write(
@@ -144,11 +153,9 @@ fn anonymous_only(file: &str, source: &str) {
         if tool == "nav_ego_graph" && file == "a.js" && line == 5 {
             assert_eq!(response["result"]["isError"], false);
             assert!(text.starts_with("# Prism Evidence"), "{text}");
-            let value = &response["result"]["structuredContent"];
-            assert_eq!(value["query"], "ego:a.js:5");
-            assert!(value["graph"]["nodes"]
-                .as_array()
-                .is_some_and(|nodes| !nodes.is_empty()));
+            assert!(response["result"].get("structuredContent").is_none());
+            assert!(text.contains("query: `ego:a.js:5`"), "{text}");
+            assert!(has_graph_nodes(text), "{text}");
             continue;
         }
         let wanted = json!({"error":{"NoNamedEnclosingCallable":{"file":file,"line":line}}});
@@ -280,15 +287,8 @@ fn wrapper_requests(file: &str, source: &str, lines: &[usize], named: Option<&st
                 } else {
                     text.starts_with("# Prism Evidence")
                         && (tool == "nav_ego_graph" || text.contains(name))
-                        && result.get("structuredContent").is_some_and(|value| {
-                            if tool == "nav_ego_graph" {
-                                value["graph"]["nodes"]
-                                    .as_array()
-                                    .is_some_and(|nodes| !nodes.is_empty())
-                            } else {
-                                true
-                            }
-                        })
+                        && result.get("structuredContent").is_none()
+                        && (tool != "nav_ego_graph" || has_graph_nodes(text))
                 }
         } else {
             result["isError"] == true

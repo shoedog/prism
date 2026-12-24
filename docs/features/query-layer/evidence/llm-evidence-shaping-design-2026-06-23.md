@@ -4,8 +4,8 @@ Status: Historical implemented design; updated 2026-07-01
 Date: 2026-06-23
 Scope: MCP/navigation output ergonomics only; no source changes in this document
 
-> Current status: opt-in MCP `EvidenceView` rendering is implemented in the current codebase, and later slices
-> advanced `VIEW_SCHEMA_VERSION` to `0.4`. This file is retained for the original evidence-shaping design.
+> This file records the original evidence-shaping design. See the [current MCP guide](../../../MCP.md)
+> for defaults and options.
 
 ## Executive Summary
 
@@ -286,7 +286,7 @@ Shape:
 - warnings about truncation and repo coverage
 - no snippets by default
 
-Good output format: `agent_markdown` for humans/LLMs, `agent_json` for downstream agents.
+The original design rendered this packet as Markdown and as view JSON.
 
 ### 2. Seed Packet
 

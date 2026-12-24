@@ -95,6 +95,9 @@ pub struct CompactReviewOutput {
     /// Omitted when zero, so output that hides nothing is unchanged.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub findings_below_floor: usize,
+    /// Hidden findings when every finding in this result has severity `info`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub info_findings_below_floor: usize,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -114,6 +117,9 @@ pub struct CompactMultiReviewOutput {
     /// See [`CompactReviewOutput::findings_below_floor`].
     #[serde(default, skip_serializing_if = "is_zero")]
     pub findings_below_floor: usize,
+    /// Hidden findings when every finding across the run has severity `info`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub info_findings_below_floor: usize,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub errors: Vec<AlgorithmError>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -129,8 +135,7 @@ fn is_zero(n: &usize) -> bool {
 }
 
 /// Findings of severity `suggestion` or above that the floor `min_severity_rank` hides (#636).
-/// `info` findings (a `taint_source` accompanying each sink) are context, not a view tier, so
-/// they are never counted.
+/// This count excludes `info` findings such as a `taint_source` accompanying each sink.
 pub fn count_below_floor(findings: &[SliceFinding], min_severity_rank: u8) -> usize {
     findings
         .iter()
@@ -139,6 +144,17 @@ pub fn count_below_floor(findings: &[SliceFinding], min_severity_rank: u8) -> us
             rank >= 1 && rank < min_severity_rank
         })
         .count()
+}
+
+/// Count hidden findings when all findings have severity `info`.
+pub fn count_hidden_info(findings: &[SliceFinding], min_severity_rank: u8) -> usize {
+    if min_severity_rank > severity_rank("info")
+        && findings.iter().all(|finding| finding.severity == "info")
+    {
+        findings.len()
+    } else {
+        0
+    }
 }
 
 /// Clear `diagrams` from every finding in place, leaving every other field
@@ -223,6 +239,7 @@ pub fn to_compact_review_output(
         slices,
         findings: retained_findings,
         findings_below_floor: count_below_floor(&result.findings, min_severity_rank),
+        info_findings_below_floor: count_hidden_info(&result.findings, min_severity_rank),
         warnings: result.warnings.clone(),
         parse_quality: BTreeMap::new(),
         diagrams: if no_diagrams {
@@ -341,6 +358,52 @@ mod tests {
             diagrams: vec![graph_with_one_node()],
             rules: Vec::new(),
         }
+    }
+
+    #[test]
+    fn hidden_info_severity_floor_matrix() {
+        let cases = [
+            (&["info", "info"][..], "warning", Some(2), None, 0),
+            (&["info"], "suggestion", Some(1), None, 0),
+            (&["info"], "info", None, None, 1),
+            (&[], "warning", None, None, 0),
+            (&["info", "suggestion"], "warning", None, Some(1), 0),
+            (&["info", "warning"], "warning", None, None, 1),
+            (&["suggestion"], "warning", None, Some(1), 0),
+            (&["warning"], "warning", None, None, 1),
+        ];
+        let mut mismatches = Vec::new();
+        for (severities, floor, hidden_info, below_floor, visible) in cases {
+            let mut result = SliceResult::new(SlicingAlgorithm::Taint);
+            result.findings = severities
+                .iter()
+                .map(|severity| SliceFinding {
+                    severity: (*severity).to_string(),
+                    ..finding_with_diagram()
+                })
+                .collect();
+            let compact = to_compact_review_output(
+                &result,
+                &BTreeMap::new(),
+                severity_rank(floor),
+                false,
+                false,
+            );
+            let json = serde_json::to_value(compact).unwrap();
+            let actual = (
+                json.get("info_findings_below_floor")
+                    .and_then(|v| v.as_u64()),
+                json.get("findings_below_floor").and_then(|v| v.as_u64()),
+                json["findings"].as_array().unwrap().len(),
+            );
+            let expected = (hidden_info, below_floor, visible);
+            if actual != expected {
+                mismatches.push(format!(
+                    "{severities:?} at {floor}: expected {expected:?}, got {actual:?}"
+                ));
+            }
+        }
+        assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
     }
 
     #[test]

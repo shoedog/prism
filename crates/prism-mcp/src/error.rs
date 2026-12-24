@@ -145,6 +145,7 @@ pub fn query_error_result(error: QueryError) -> McpToolResult {
         content_text,
         structured: None,
         is_error: true,
+        freshness_shape: crate::freshness::FreshnessShape::MetadataOnly,
         meta: error_meta(),
     }
 }
@@ -157,6 +158,7 @@ fn bad_arguments_result(message: String) -> McpToolResult {
         ),
         structured: None,
         is_error: true,
+        freshness_shape: crate::freshness::FreshnessShape::MetadataOnly,
         meta: error_meta(),
     }
 }

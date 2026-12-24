@@ -50,6 +50,7 @@ const FIXTURE: &[(&str, &str)] = &[
 ];
 
 pub fn write_fixture(root: &Path) {
+    std::fs::create_dir(root).expect("create fixture repository");
     for (name, contents) in FIXTURE {
         std::fs::write(root.join(name), contents).expect("write fixture file");
     }
@@ -67,7 +68,7 @@ fn call(id: u64, name: &str, arguments: Value) -> Step {
     )
 }
 
-/// Twenty-five responses: framing and lifecycle errors, the handshake, every tool once, input
+/// Twenty-nine responses: framing and lifecycle errors, the handshake, every tool once, input
 /// errors, both agent views, then an edit that makes the index stale, a refresh, and a re-query.
 pub fn script() -> Vec<Step> {
     let run = || json!({"kind": "symbol", "name": "run", "file": "main.py"});
@@ -99,6 +100,13 @@ pub fn script() -> Vec<Step> {
                 "verbosity": "detailed"
             }),
         ),
+        call(22, "nav_onboard", json!({})),
+        call(23, "nav_onboard", json!({"format":"canonical_json"})),
+        call(24, "taint_reaches", json!({
+            "format":"canonical_json",
+            "sources":[{"kind":"loc","file":"app.py","line":2}],
+            "sinks":[{"kind":"loc","file":"app.py","line":4}]
+        })),
         call(12, "no_such_tool", json!({})),
         Step::Request(
             r#"{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"nav_callees","arguments":[]}}"#
@@ -121,6 +129,7 @@ pub fn script() -> Vec<Step> {
             contents: "def helper():\n    return 1\n\n\ndef extra():\n    return helper()\n",
         },
         call(18, "nav_callers", json!({"seed": helper()})),
+        call(25, "nav_onboard", json!({})),
         call(19, "refresh_index", json!({})),
         call(20, "nav_callers", json!({"seed": helper()})),
         Step::Request(r#"{"jsonrpc":"2.0","id":21,"method":"no/such/method"}"#.into()),

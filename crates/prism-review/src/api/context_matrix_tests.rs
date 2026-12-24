@@ -286,6 +286,7 @@ impl Documents {
             results: compact_results,
             all_findings: findings,
             findings_below_floor: output::count_below_floor(&run.findings, settings.min_rank),
+            info_findings_below_floor: output::count_hidden_info(&run.findings, settings.min_rank),
             errors: run.errors.clone(),
             warnings: run.warnings.clone(),
             parse_quality: inputs.parse_quality.clone(),

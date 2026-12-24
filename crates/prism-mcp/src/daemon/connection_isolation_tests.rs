@@ -137,6 +137,7 @@ fn registry_with_a_meeting_tool(rendezvous: &Arc<Rendezvous>) -> Arc<ToolRegistr
                     content_text: if met { "met" } else { "alone" }.to_string(),
                     structured: None,
                     is_error: !met,
+                    freshness_shape: crate::freshness::FreshnessShape::MetadataOnly,
                     meta: serde_json::Map::new(),
                 }
             },

@@ -130,6 +130,14 @@ fn authoritative_rust_scope_graph<'a>(
 /// Mirrors `nodes_at`'s §5 contract: a skipped or unknown file returns empty
 /// `items` + a `SkippedPath` warning - never a hard error.
 pub fn module_deps(s: &NavigationSession, file: &str) -> Evidence {
+    module_deps_with_calls(s, file).0
+}
+
+#[doc(hidden)]
+pub fn module_deps_with_calls(
+    s: &NavigationSession,
+    file: &str,
+) -> (Evidence, BTreeMap<String, Vec<ModuleCallReason>>) {
     let query = format!("module-deps:{file}");
     if !s.repo.files.contains_key(file) {
         let message = s
@@ -139,30 +147,34 @@ pub fn module_deps(s: &NavigationSession, file: &str) -> Evidence {
             .find(|sk| sk.path == file)
             .map(|sk| format!("file excluded: {:?}: {file}", sk.reason))
             .unwrap_or_else(|| format!("file not in nav index: {file}"));
-        return Evidence {
-            query,
-            items: vec![],
-            truncated: false,
-            warnings: vec![Warning {
-                kind: WarningKind::SkippedPath,
-                message,
-                location: Some(Location {
-                    file: file.into(),
-                    start_line: 1,
-                    end_line: 1,
-                    start_byte: 0,
-                    end_byte: 0,
-                }),
-            }],
-            graph: None,
-            reasoning: None,
-        };
+        return (
+            Evidence {
+                query,
+                items: vec![],
+                truncated: false,
+                warnings: vec![Warning {
+                    kind: WarningKind::SkippedPath,
+                    message,
+                    location: Some(Location {
+                        file: file.into(),
+                        start_line: 1,
+                        end_line: 1,
+                        start_byte: 0,
+                        end_byte: 0,
+                    }),
+                }],
+                graph: None,
+                reasoning: None,
+            },
+            BTreeMap::new(),
+        );
     }
 
     let cg = s.index.call_graph();
     // Project the shared edge collector to edges whose SOURCE is the queried file;
     // each distinct target file becomes one PrismCpg item carrying its Calls reasons.
     let mut items = Vec::new();
+    let mut calls = BTreeMap::new();
     for ((source, target), reasons) in collect_module_edges(s) {
         if source != file {
             continue;
@@ -179,6 +191,7 @@ pub fn module_deps(s: &NavigationSession, file: &str) -> Evidence {
                 .chain(std::iter::once(resolution_kind_reason(&reason.kind)))
             })
             .collect();
+        calls.insert(target.clone(), reasons.reasons.into_iter().collect());
         items.push(EvidenceItem {
             symbol: None,
             location: Location {
@@ -298,14 +311,17 @@ pub fn module_deps(s: &NavigationSession, file: &str) -> Evidence {
     }
 
     sort_items(&mut items);
-    Evidence {
-        query,
-        items,
-        truncated: false,
-        warnings,
-        graph: None,
-        reasoning: None,
-    }
+    (
+        Evidence {
+            query,
+            items,
+            truncated: false,
+            warnings,
+            graph: None,
+            reasoning: None,
+        },
+        calls,
+    )
 }
 
 /// Whole-repo module graph: one file node per indexed file (isolated files

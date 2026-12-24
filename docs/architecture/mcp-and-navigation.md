@@ -8,10 +8,9 @@ Whole-repo `prism nav` indexes use a prism-owned per-repo cache at
 `dirs::cache_dir()/prism/nav/<hash(canonical repo root)>/`, with `--no-cache`
 and `--cache-dir` gating that navigation store specifically.
 Navigation queries include `nodes-at`, `symbol-spans`, `callers`, `callees`, `ego`,
-`module-deps`, `repo-map`, `dfg-stats`, `routes`, and the CLI-only `onboard` report.
+`module-deps`, `repo-map`, `dfg-stats`, `routes`, and the `onboard` report, also available as `nav_onboard` over MCP.
 `module-deps`/`repo-map` live in `src/navigation/module_graph.rs`; onboarding report
-construction lives in `src/navigation/onboarding.rs` and deterministic Markdown/JSON
-rendering in `crates/prism-review/src/output/onboarding.rs`. `onboard --out` is explicit create-new-only
+construction and rendering live in `src/navigation/onboarding.rs`. `onboard --out` is explicit create-new-only
 output and must never overwrite an existing file.
 
 ## MCP Adapter, Startup/Idle Modes, Transport, Shared Daemon & Shim (`crates/prism-mcp/`)
@@ -40,23 +39,26 @@ a few MB); `--warm-at-startup` starts the background build at process start; `--
 before answering `initialize`. See `docs/MCP.md`. `--shared` (opt-in, Unix) serves through the
 shared per-repository daemon instead of an index of the process's own (the shim, below).
 
-The server exposes nine tools: seven read-only navigation tools (six graph/evidence queries over
-Prism `Evidence`, and `nav_symbol_spans`, which returns a dedicated coordinate result), one
-read-only reasoning tool `taint_reaches` (returns `Evidence` JSON), and one
-non-destructive local-state-changing tool `refresh_index` (returns a refresh summary).
+The server exposes ten tools. The six graph and evidence queries, `nav_onboard`, and `taint_reaches`
+return Markdown in `content[0].text` by default. Programs can request `format: "canonical_json"` for
+JSON text and must do so if they parse the text of `taint_reaches` as JSON. `nav_symbol_spans`
+and `refresh_index` always return JSON text.
 
-The six graph/evidence queries take `format`; the other three tools do not. `agent_markdown` is the
-default: `content[0].text` is a Markdown view, and `structuredContent` always carries canonical
-`Evidence`. `agent_json` gives the view as JSON, also with `structuredContent`. Each format fits its own
-view and its own carrier, so under a tight limit `agent_json` can show and carry fewer items than
-Markdown. `canonical_json` returns the `Evidence` JSON as the text; `structuredContent` repeats it only with
-`PRISM_MCP_STRUCTURED_CONTENT=always`. Which part a client gives to its model is the client's choice:
-Claude Code 2.1.357 was seen to pass on `structuredContent` and to drop the Markdown (#1165).
-A view shows the largest number of items whose text fits `max_view_bytes` and whose wire form fits the
-result cap, both less the room kept for a stale notice when the index is stale
-(`crates/prism-mcp/src/evidence_view_fit.rs`; "fits" is not monotone in that number, so the search does
-not assume it). A stale notice is appended to a Markdown view as its last section
-(`freshness.rs`).
+Programs that read `structuredContent` from default answers need `PRISM_MCP_STRUCTURED_CONTENT=always`.
+Only that setting sends the copy, and it applies per connection, including through the shared daemon.
+The server measures the result in that connection's mode, so only the copies sent use the wire budget.
+Claude Code 2.1.357 gave the model the structured copy when one was present (#1165).
+
+The text limit for Markdown views defaults to 32,000 bytes. A cut answer gives the shown and total
+counts and one next step. It can suggest raising `max_view_bytes` or `max_results` when that would
+show more, or narrowing the query when the server cap cuts it. A very small limit can leave only a
+short notice. The view and wire budgets reserve room for a stale notice on stale answers.
+Callers and callees count matches, since one call site can match multiple targets. Compact rows
+without a note indicate exact static resolution.
+The graph and evidence fitter checks candidate size in `crates/prism-mcp/src/evidence_view_fit.rs`.
+`freshness.rs` adds the stale notice as the final section of a Markdown answer.
+
+`agent_json` is still accepted by the six graph and evidence navigation tools.
 
 - `nav_nodes_at` — evidence for a repository file and 1-indexed line.
 - `nav_symbol_spans` — exact read-only callable coordinates without source text.
@@ -65,6 +67,7 @@ not assume it). A stale notice is appended to a Markdown view as its last sectio
 - `nav_ego_graph` — local graph around a symbol or location seed.
 - `nav_module_deps` — outbound module dependencies for one file.
 - `nav_repo_map` — whole-repository module dependency graph.
+- `nav_onboard` — repository overview and suggested next queries.
 - `taint_reaches` — forward taint reachability from a seed.
 - `refresh_index` — re-indexes the repo snapshot for this server session.
 

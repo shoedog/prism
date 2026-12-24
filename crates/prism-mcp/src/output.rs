@@ -1,15 +1,17 @@
-use prism::navigation::types::{Evidence, GraphEdge, GraphPayload, Warning, WarningKind};
+mod projection;
+
+use crate::freshness::FreshnessShape;
+use prism::navigation::types::{Evidence, GraphEdge, GraphPayload, WarningKind};
 use prism::reasoning::types::SourceWarningKey;
+pub(crate) use projection::{match_unit, project_evidence};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The result-size cap is measured in **serialized UTF-8 wire bytes** (what the shaper compares via
-/// `String::len()`), not Unicode scalar values. For the common ASCII JSON case bytes == chars; the
-/// `_CHARS`/`Chars` names below (and the `PRISM_MCP_MAX_RESULT_CHARS` env var / `maxResultSizeChars`
-/// meta key) are kept for experimental-v1 wire-contract stability. A separate pre-serialization
-/// character limit is a documented follow-up (holistic re-review MINOR).
+/// The result cap counts serialized UTF-8 bytes. The environment and metadata names retain
+/// their historical spelling.
 pub const MAX_RESULT_CHARS: usize = 80_000;
 pub const MAX_RESULT_CHARS_FLOOR: usize = 12_000;
+pub(crate) const CLIENT_RESULT_CEILING: usize = 500_000;
 // S2: navigation symbols/locations carry byte ranges (additive).
 pub const SCHEMA_VERSION: &str = "0.2";
 
@@ -46,19 +48,7 @@ pub enum Verbosity {
     Detailed,
 }
 
-/// S2: whether the wire response repeats canonical Evidence in BOTH `content[0].text` (always
-/// required) AND `structuredContent` (protocol-OPTIONAL — no tool declares `outputSchema`), or
-/// omits the latter on the default (non-agent-view) path since `content_text` already carries the
-/// identical JSON there. Gated by `PRISM_MCP_STRUCTURED_CONTENT`.
-///
-/// `OmitDefaultPath` is the live DEFAULT since the 2026-07-03 owner-approved `claude -p`
-/// verification pass (bare default-path `nav_callers` probe: `structuredContent` absent from the
-/// wire, the Claude Code host surfaced `content[0].text` and the model answered correctly; see
-/// `docs/MCP.md`'s environment-variables section). Opt out with
-/// `PRISM_MCP_STRUCTURED_CONTENT=always`. The `Default` derive stays `Always` deliberately: it
-/// feeds `ToolContext::for_test` and agent-view sizing, which pin the always-shape; the live wire
-/// default is decided only by `ConnectionSettings::from_env` (`settings.rs`, once per
-/// connection), which calls `resolve_structured_content_mode`.
+/// Controls whether the wire includes `structuredContent` alongside the text.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum StructuredContentMode {
     #[default]
@@ -66,13 +56,7 @@ pub enum StructuredContentMode {
     OmitDefaultPath,
 }
 
-/// Meta key that marks a result as having gone through the agent-view composition
-/// (`evidence_view::compose_view_result` / its clipped-fallback branch), which rewrites
-/// `content_text` into markdown/agent_json prose. Only those results carry this key; the
-/// default/canonical-json path never does. `structuredContent` is the ONLY canonical-Evidence
-/// carrier once `content_text` has been rewritten, so agent-view results always keep it regardless
-/// of `StructuredContentMode` — this key is how the wire-serialization gate (below) tells the two
-/// paths apart without threading an extra bool through every tool handler.
+/// Identifies the text format so freshness can update it.
 pub(crate) const CONTENT_TEXT_FORMAT_META_KEY: &str = "prism/content_text_format";
 
 pub fn resolve_structured_content_mode() -> StructuredContentMode {
@@ -97,20 +81,18 @@ pub fn resolve_structured_content_mode_from(value: Option<&str>) -> StructuredCo
     }
 }
 
+#[derive(Clone)]
 pub struct McpToolResult {
     pub content_text: String,
     pub structured: Option<serde_json::Value>,
     pub is_error: bool,
+    pub(crate) freshness_shape: FreshnessShape,
     pub meta: serde_json::Map<String, serde_json::Value>,
 }
 
 impl McpToolResult {
-    /// Builds the wire `CallToolResult` value. `mode` gates ONLY whether `structuredContent` is
-    /// written to the wire (S2) — the internal `self.structured` field is never cleared by this
-    /// (transport freshness checks `structured.is_some()`, and `structured_count` reads it; both
-    /// must see it regardless of the wire gate). Agent-view results (`CONTENT_TEXT_FORMAT_META_KEY`
-    /// present in `meta`) always keep `structuredContent` — it is their only canonical-Evidence
-    /// carrier once `content_text` has been rewritten into markdown/agent_json prose.
+    /// Serialize the result using the connection's mode. Freshness and counts
+    /// still read the internal `structured` field.
     pub fn to_call_tool_result_value(&self, mode: StructuredContentMode) -> serde_json::Value {
         let mut value = Map::new();
         value.insert(
@@ -128,28 +110,7 @@ impl McpToolResult {
     }
 
     fn emit_structured_content_on_wire(&self, mode: StructuredContentMode) -> bool {
-        match mode {
-            StructuredContentMode::Always => true,
-            StructuredContentMode::OmitDefaultPath => {
-                self.meta.contains_key(CONTENT_TEXT_FORMAT_META_KEY)
-            }
-        }
-    }
-
-    /// CONSERVATIVE (structuredContent-always-included) wire size, independent of the live
-    /// `PRISM_MCP_STRUCTURED_CONTENT` setting. Correct for callers whose FINAL wire response always
-    /// carries `structuredContent` regardless of mode — the agent-view cap-fit in
-    /// `evidence_view::compose_view_result` (agent views are its only canonical-Evidence carrier
-    /// once `content_text` is rewritten into prose, so `Always` there is not merely conservative but
-    /// exactly correct) and the freshness-growth check in `freshness.rs` (a bounded-reserve
-    /// assertion for which `Always` is a safe, if occasionally loose, upper bound).
-    ///
-    /// F1 (controller-adjudicated): the canonical/default-path cap-fit inside `shape_result` must
-    /// NOT use this — it needs the RESOLVED mode so the `omit-default-path` item-retention win
-    /// actually materializes (dropping the redundant structuredContent copy from the SIZING, not
-    /// just from the final wire bytes, lets more items survive the cap). Use `wire_len(mode)` there.
-    pub fn serialized_len(&self) -> usize {
-        self.wire_len(StructuredContentMode::Always)
+        mode == StructuredContentMode::Always
     }
 
     /// Sizes the result EXACTLY as `to_call_tool_result_value(mode)` will serialize it — a pure
@@ -169,7 +130,7 @@ pub fn resolve_cap_from(value: Option<&str>) -> usize {
         return MAX_RESULT_CHARS;
     };
     match value.parse::<usize>() {
-        Ok(cap) if cap >= MAX_RESULT_CHARS_FLOOR => cap,
+        Ok(cap) if cap >= MAX_RESULT_CHARS_FLOOR => cap.min(CLIENT_RESULT_CEILING),
         Ok(cap) => {
             eprintln!(
                 "PRISM_MCP_MAX_RESULT_CHARS={cap} is below the floor of {MAX_RESULT_CHARS_FLOOR}; using {MAX_RESULT_CHARS}"
@@ -193,22 +154,7 @@ pub fn shape_result(
     cap: usize,
     mode: StructuredContentMode,
 ) -> McpToolResult {
-    // The transport wraps `to_call_tool_result_value()` in a JSON-RPC success envelope
-    // (`{"jsonrpc","id","result":…}`) before writing, so the wire bytes exceed the McpToolResult's
-    // own length. The transport owns the envelope reserve (it builds the envelope) and exposes the net
-    // payload budget, so the *wire* response stays under `cap` (holistic re-review MAJOR). `cap` is the
-    // wire ceiling, reported verbatim in `_meta`. Production caps are floored at construction
-    // (`resolve_cap_from` >= `MAX_RESULT_CHARS_FLOOR`); a sub-floor `cap` (only from tests) degrades
-    // safely to the terminal `is_error` path rather than misbehaving. Enforcing the floor via a cap
-    // newtype is a documented follow-up (holistic re-review MINOR).
-    //
-    // F1 (controller-adjudicated): `mode` must be the RESOLVED `StructuredContentMode` for whichever
-    // wire response this call's result actually becomes (the default/canonical path uses the live
-    // env-resolved mode; callers whose result always keeps structuredContent regardless of mode —
-    // agent-view's own basis, taint_reaches has no agent-view branch so is always the resolved mode
-    // — pass accordingly). Sizing with `wire_len(mode)` instead of the Always-only `serialized_len()`
-    // is what lets `omit-default-path` retain MORE items for the same cap: the redundant
-    // structuredContent copy never counts against budget in the first place.
+    // Transport reserves the JSON-RPC envelope before measuring the result.
     let budget = super::transport::payload_budget(cap);
     let n = retained_count(&ev);
     let full = build_result(&ev, n, total, max_results_clipped, verbosity, cap);
@@ -251,7 +197,7 @@ pub fn shape_result(
     terminal_over_cap_result()
 }
 
-/// Build an agent-view `structuredContent` carrier retaining exactly `count` canonical items/nodes
+/// Build the Evidence for an agent view retaining exactly `count` canonical items/nodes
 /// (with placeholder `content_text` cleared so the caller can compose and measure the exact wire
 /// payload including JSON string escaping and view `_meta` fields).
 pub(crate) fn build_agent_carrier_with_count(
@@ -267,27 +213,22 @@ pub(crate) fn build_agent_carrier_with_count(
     candidate
 }
 
-/// Shape the canonical `structuredContent` carrier for an agent-view response
-/// (`agent_markdown` / `agent_json`) without double-charging discarded pretty
-/// `canonical_json` text against `cap`.
+/// Find an upper bound on the canonical Evidence the agent result can include.
 pub(crate) fn shape_agent_carrier(
     ev: &Evidence,
     total: usize,
     max_results_clipped: bool,
     verbosity: Verbosity,
     cap: usize,
-    reserved_text_bytes: usize,
+    mode: StructuredContentMode,
 ) -> McpToolResult {
     let budget = super::transport::payload_budget(cap);
     let n = retained_count(ev);
-    let reserved = "x".repeat(reserved_text_bytes);
-    let build_for_view = |count: usize| {
-        let mut candidate = build_result(ev, count, total, max_results_clipped, verbosity, cap);
-        candidate.content_text.clone_from(&reserved);
-        candidate
+    let build_for_view = |count| {
+        build_agent_carrier_with_count(ev, count, total, max_results_clipped, verbosity, cap)
     };
     let full = build_for_view(n);
-    if full.wire_len(StructuredContentMode::Always) <= budget {
+    if full.wire_len(mode) <= budget {
         return full;
     }
 
@@ -298,7 +239,7 @@ pub(crate) fn shape_agent_carrier(
         while lo <= hi {
             let mid = lo + (hi - lo) / 2;
             let candidate = build_for_view(mid);
-            if candidate.wire_len(StructuredContentMode::Always) <= budget {
+            if candidate.wire_len(mode) <= budget {
                 best = Some(mid);
                 lo = mid + 1;
             } else {
@@ -325,6 +266,7 @@ pub(crate) fn shape_structured_value(
         content_text,
         structured: Some(structured),
         is_error: false,
+        freshness_shape: FreshnessShape::Evidence,
         meta: result_meta(cap),
     };
     if result.wire_len(mode) <= super::transport::payload_budget(cap) {
@@ -452,77 +394,22 @@ fn build_result_with_options(
     source_retained: Option<usize>,
     force_compact_reasoning: bool,
 ) -> McpToolResult {
-    let original_n = retained_count(ev);
-    let mut shaped = ev.clone();
-    shaped.items.truncate(retained);
-
-    let mut source_clipped = false;
-    if shaped
-        .reasoning
-        .as_ref()
-        .is_some_and(|reasoning| !reasoning.per_sink.is_empty())
-    {
-        if let Some(reasoning) = &mut shaped.reasoning {
-            reasoning.truncate_sinks(retained);
-            let source_limit =
-                source_retained.or_else(|| (retained < original_n).then_some(retained.max(1)));
-            if let Some(source_limit) = source_limit {
-                source_clipped = reasoning
-                    .per_sink
-                    .iter()
-                    .any(|sink| source_limit < sink.sources.len());
-                reasoning.truncate_sources(source_limit);
-            }
-            if matches!(verbosity, Verbosity::Concise) || force_compact_reasoning || source_clipped
-            {
-                reasoning.compact_non_verdict_detail();
-            }
-        }
-        if source_clipped {
-            retain_visible_source_warnings(&mut shaped);
-        }
-        if matches!(verbosity, Verbosity::Concise) || force_compact_reasoning || source_clipped {
-            shaped.graph = None;
-        } else {
-            prune_graph_to_reasoning(&mut shaped);
-        }
-    } else if let Some(graph) = &mut shaped.graph {
-        let kept = retained.min(graph.nodes.len());
-        graph.nodes.truncate(kept);
-        graph.edges = graph
-            .edges
-            .iter()
-            .filter_map(|edge| retain_edge(edge, kept))
-            .collect();
-        if let Some(reasoning) = &mut shaped.reasoning {
-            reasoning.repair_after_clip(kept);
-        }
-    }
-
-    let adapter_clipped =
-        max_results_clipped || retained < original_n || source_clipped || force_compact_reasoning;
-    // Compose with the query's own truncation rather than clobbering it (round-6 MAJOR): a future nav
-    // query may set truncated/ResultTruncated itself; don't reset it to false or drop its warning.
-    shaped.truncated = ev.truncated || adapter_clipped;
-    if adapter_clipped {
-        // The adapter's own clip is authoritative (carries retained/total/detail state); replace
-        // earlier adapter ResultTruncated warnings so max_results and byte-cap passes cannot emit
-        // conflicting "showing N of M" counts.
-        shaped
-            .warnings
-            .retain(|warning| warning.kind != WarningKind::ResultTruncated);
-        shaped
-            .warnings
-            .push(result_truncated_warning(retained, total, source_clipped));
-    }
-    // else: leave the query's own warnings (including any ResultTruncated) intact.
-
+    let shaped = project_evidence(
+        ev,
+        retained,
+        total,
+        max_results_clipped,
+        verbosity,
+        source_retained,
+        force_compact_reasoning,
+    );
     let content_text = prism::navigation::render::render(&shaped, "json");
     let structured = Some(serde_json::to_value(&shaped).unwrap_or_else(|_| serde_json::json!({})));
     McpToolResult {
         content_text,
         structured,
         is_error: false,
+        freshness_shape: FreshnessShape::Evidence,
         meta: result_meta(cap),
     }
 }
@@ -645,22 +532,7 @@ fn retain_edge(edge: &GraphEdge, kept: usize) -> Option<GraphEdge> {
     }
 }
 
-fn result_truncated_warning(retained: usize, total: usize, source_clipped: bool) -> Warning {
-    let detail = if source_clipped {
-        "; per-sink source detail was also truncated to fit the result cap"
-    } else {
-        ""
-    };
-    Warning {
-        kind: WarningKind::ResultTruncated,
-        message: format!(
-            "showing {retained} of {total}{detail}; raise max_results or narrow - e.g. lower depth/hops or a more specific seed"
-        ),
-        location: None,
-    }
-}
-
-fn result_meta(cap: usize) -> Map<String, Value> {
+pub(crate) fn result_meta(cap: usize) -> Map<String, Value> {
     let mut meta = Map::new();
     meta.insert(
         "prism/schema_version".into(),
@@ -673,7 +545,7 @@ fn result_meta(cap: usize) -> Map<String, Value> {
     meta
 }
 
-fn terminal_over_cap_result() -> McpToolResult {
+pub(crate) fn terminal_over_cap_result() -> McpToolResult {
     let mut meta = Map::new();
     meta.insert(
         "prism/schema_version".into(),
@@ -683,6 +555,7 @@ fn terminal_over_cap_result() -> McpToolResult {
         content_text: "result exceeds size cap even at 1 item; narrow the query - e.g. lower depth/hops or a more specific seed".into(),
         structured: None,
         is_error: true,
+        freshness_shape: FreshnessShape::MetadataOnly,
         meta,
     }
 }
@@ -690,6 +563,7 @@ fn terminal_over_cap_result() -> McpToolResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use prism::navigation::types::Warning;
     use prism::navigation::types::*;
 
     fn item(n: usize) -> EvidenceItem {
@@ -1147,7 +1021,7 @@ mod tests {
             8_000,
             StructuredContentMode::Always,
         );
-        assert!(!r.is_error && r.serialized_len() <= 8_000);
+        assert!(!r.is_error && r.wire_len(StructuredContentMode::Always) <= 8_000);
         let v: serde_json::Value = serde_json::from_str(&r.content_text).unwrap();
         assert_eq!(v["truncated"], true);
     }
@@ -1162,7 +1036,11 @@ mod tests {
             300,
             StructuredContentMode::Always,
         );
-        assert!(r.is_error && r.structured.is_none() && r.serialized_len() < 4_000);
+        assert!(
+            r.is_error
+                && r.structured.is_none()
+                && r.wire_len(StructuredContentMode::Always) < 4_000
+        );
     }
 
     #[test]
@@ -1464,7 +1342,7 @@ mod tests {
             8_000,
             StructuredContentMode::Always,
         );
-        assert!(!r.is_error && r.serialized_len() <= 8_000);
+        assert!(!r.is_error && r.wire_len(StructuredContentMode::Always) <= 8_000);
 
         let v: serde_json::Value = serde_json::from_str(&r.content_text).unwrap();
         let retained = v["reasoning"]["per_sink"].as_array().unwrap().len();
@@ -1495,7 +1373,7 @@ mod tests {
             8_000,
             StructuredContentMode::Always,
         );
-        assert!(!r.is_error && r.serialized_len() <= 8_000);
+        assert!(!r.is_error && r.wire_len(StructuredContentMode::Always) <= 8_000);
 
         let v: serde_json::Value = serde_json::from_str(&r.content_text).unwrap();
         assert_eq!(v["truncated"], true);
@@ -1539,7 +1417,7 @@ mod tests {
             8_000,
             StructuredContentMode::Always,
         );
-        assert!(!r.is_error && r.serialized_len() <= 8_000);
+        assert!(!r.is_error && r.wire_len(StructuredContentMode::Always) <= 8_000);
 
         let v: serde_json::Value = serde_json::from_str(&r.content_text).unwrap();
         let visible_sources = v["reasoning"]["per_sink"][0]["sources"]
@@ -1766,34 +1644,7 @@ mod tests {
     }
 
     #[test]
-    fn structured_content_always_kept_for_agent_view_marked_result() {
-        // Agent-view results carry `CONTENT_TEXT_FORMAT_META_KEY`; they must keep
-        // structuredContent (their only canonical-Evidence carrier) even under
-        // `OmitDefaultPath` — the gate is default-path-only.
-        let mut r = shape_result(
-            flat(2),
-            2,
-            false,
-            Verbosity::Detailed,
-            100_000,
-            StructuredContentMode::Always,
-        );
-        r.meta.insert(
-            CONTENT_TEXT_FORMAT_META_KEY.into(),
-            Value::String("agent_json".into()),
-        );
-        let omitted = r.to_call_tool_result_value(StructuredContentMode::OmitDefaultPath);
-        assert!(omitted.get("structuredContent").is_some());
-    }
-
-    #[test]
     fn wire_len_is_a_pure_mode_aware_mirror_of_the_real_wire_shape() {
-        // F1 (controller-adjudicated) pin, superseding the old frozen-Always contract: `shape_result`'s
-        // internal cap-fitting binary search must stay a pure function of its ARGUMENTS (never an
-        // ambient env read — `mode` is threaded in explicitly, exactly like `ConciseShapeMode`
-        // already flows through `ToolContext`), but it is no longer hard-wired to `Always`. `wire_len`
-        // mirrors `to_call_tool_result_value(mode)` exactly for BOTH modes; `serialized_len()` remains
-        // the Always-only convenience for callers that need the conservative/exact-agent-view size.
         let r = shape_result(
             flat(2),
             2,
@@ -1812,10 +1663,6 @@ mod tests {
                 "wire_len must exactly mirror to_call_tool_result_value for mode {mode:?}"
             );
         }
-        assert_eq!(
-            r.serialized_len(),
-            r.wire_len(StructuredContentMode::Always)
-        );
     }
 
     #[test]

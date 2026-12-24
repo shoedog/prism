@@ -11,6 +11,7 @@ struct Case {
     name: &'static str,
     session: NavigationSession,
     evidence: Evidence,
+    full: Evidence,
     total: usize,
     total_edges: usize,
     view: ViewOptions,
@@ -23,22 +24,10 @@ struct Candidate {
     carried: usize,
     text: String,
     wire: usize,
+    structured_cut: bool,
 }
 
 impl Candidate {
-    /// This view with the line that names the limits, when it is a cut Markdown view.
-    fn with_limits_named(&self, max_view_bytes: usize) -> Option<Self> {
-        let head = "truncated: true\n";
-        let line = format!("clipped: by max_view_bytes={max_view_bytes} or the MCP result cap\n");
-        let text = self.text.replacen(head, &format!("{head}{line}"), 1);
-        (text != self.text).then(|| Self {
-            // The newline is two bytes in JSON.
-            wire: self.wire + line.len() + 1,
-            text,
-            ..*self
-        })
-    }
-
     fn fits(&self, max_view_bytes: usize, budget: usize) -> bool {
         self.text.len() <= max_view_bytes && self.wire <= budget
     }
@@ -61,29 +50,40 @@ impl Case {
     }
 
     /// Every view, best first: most shown items, then most canonical items.
-    fn candidates(&self, view: ViewOptions, cap: usize) -> Vec<Candidate> {
+    fn candidates(
+        &self,
+        view: ViewOptions,
+        cap: usize,
+        mode: StructuredContentMode,
+    ) -> Vec<Candidate> {
         let all = view_count(&self.evidence);
         let mut out = Vec::new();
         for shown in (0..=all).rev() {
             for carried in (shown..=all).rev() {
-                let result = compose_view_result(
+                let mut result = self.carrier(carried, cap);
+                let clipped = shown < all;
+                let view_data = build_view(
                     &self.session,
                     &self.evidence,
-                    self.carrier(carried, cap),
                     view,
                     &self.kind,
                     shown,
                     self.total,
                     self.total_edges,
                     self.clipped(),
-                    carried,
-                    shown < all,
+                    (mode == StructuredContentMode::Always).then_some(carried),
+                    clipped,
+                    ViewDetails::Plain,
                 );
+                result.content_text = render_view(&view_data, view.format);
+                insert_view_meta(&mut result.meta, view, clipped);
                 out.push(Candidate {
                     shown,
                     carried,
-                    wire: result.wire_len(StructuredContentMode::Always),
+                    wire: result.wire_len(mode),
                     text: result.content_text,
+                    structured_cut: mode == StructuredContentMode::Always
+                        && (self.clipped() || carried < all),
                 });
             }
         }
@@ -91,9 +91,18 @@ impl Case {
     }
 
     fn shape(&self, max_view_bytes: usize, cap: usize) -> McpToolResult {
+        self.shape_mode(max_view_bytes, cap, StructuredContentMode::OmitDefaultPath)
+    }
+
+    fn shape_mode(
+        &self,
+        max_view_bytes: usize,
+        cap: usize,
+        mode: StructuredContentMode,
+    ) -> McpToolResult {
         shape_navigation_result(
             &self.session,
-            &self.evidence,
+            &self.full,
             self.evidence.clone(),
             self.total,
             self.total_edges,
@@ -103,7 +112,7 @@ impl Case {
             self.at(max_view_bytes),
             self.kind.clone(),
             ConciseShapeMode::Slim,
-            StructuredContentMode::OmitDefaultPath,
+            mode,
         )
     }
 
@@ -114,30 +123,66 @@ impl Case {
     }
 
     #[track_caller]
-    fn check(&self, candidates: &[Candidate], max_view_bytes: usize, cap: usize) {
+    fn check(
+        &self,
+        candidates: &[Candidate],
+        max_view_bytes: usize,
+        cap: usize,
+        mode: StructuredContentMode,
+    ) {
         let budget = crate::transport::payload_budget(cap);
-        let label = format!("{} max_view_bytes={max_view_bytes} cap={cap}", self.name);
-        let got = self.shape(max_view_bytes, cap);
+        let label = format!(
+            "{} max_view_bytes={max_view_bytes} cap={cap} mode={mode:?}",
+            self.name
+        );
+        let retry_count = if mode == StructuredContentMode::Always && self.clipped() {
+            let widened = shape_navigation_result(
+                &self.session,
+                &self.full,
+                self.full.clone(),
+                self.total,
+                self.total_edges,
+                false,
+                Verbosity::Concise,
+                cap,
+                self.at(max_view_bytes),
+                self.kind.clone(),
+                ConciseShapeMode::Slim,
+                mode,
+            );
+            structured_count(&widened)
+        } else {
+            0
+        };
+        let fits = |candidate: &&Candidate| {
+            let advice = if !candidate.structured_cut {
+                0
+            } else if candidate.carried < retry_count {
+                format!(" Set max_results={}.", self.total).len()
+            } else {
+                1 + details::narrow(&self.kind).len()
+            };
+            candidate.fits(max_view_bytes, budget.saturating_sub(advice))
+        };
+        let got = self.shape_mode(max_view_bytes, cap, mode);
+        let best = candidates.iter().find(fits);
         if got.is_error {
-            let one = self.carrier(1, cap).wire_len(StructuredContentMode::Always);
-            assert!(one > budget, "{label}: an error although one item fits");
+            let one = self.carrier(1, cap).wire_len(mode);
+            assert!(
+                one > budget || best.is_none(),
+                "{label}: an error although a candidate fits"
+            );
             return;
         }
-        let best = candidates.iter().find(|c| c.fits(max_view_bytes, budget));
+        assert!(got.content_text.len() <= max_view_bytes, "{label}");
+        assert!(got.wire_len(mode) <= budget, "{label}");
         let Some(best) = best else {
             assert_eq!(got.meta["prism/view_notice_only"], json!(true), "{label}");
             return;
         };
         assert!(!got.meta.contains_key("prism/view_notice_only"), "{label}");
-        // The line that names the limits is there when it costs nothing.
-        let named = (best.shown < view_count(&self.evidence))
-            .then(|| best.with_limits_named(max_view_bytes))
-            .flatten()
-            .filter(|named| named.fits(max_view_bytes, budget));
-        let text = &named.as_ref().unwrap_or(best).text;
-        assert_eq!(&got.content_text, text, "{label}: best {}", best.shown);
+        assert_eq!(shown(&got), best.shown, "{label}: {}", got.content_text);
         assert_eq!(structured_count(&got), best.carried, "{label}");
-        assert!(got.wire_len(StructuredContentMode::Always) <= budget);
     }
 }
 
@@ -169,6 +214,7 @@ fn callers_case(name: &'static str, view: ViewOptions, max_results: Option<usize
             .unwrap();
     let total = evidence.items.len();
     assert_eq!(total, 6);
+    let full = evidence.clone();
     evidence.items.truncate(max_results.unwrap_or(total));
     Case {
         name,
@@ -177,7 +223,11 @@ fn callers_case(name: &'static str, view: ViewOptions, max_results: Option<usize
         total,
         total_edges: 0,
         view,
-        kind: NavigationViewKind::Callers,
+        full,
+        kind: NavigationViewKind::Callers {
+            depth: 1,
+            confidence: CallConfidence::All,
+        },
     }
 }
 
@@ -189,6 +239,7 @@ fn repo_map_case(name: &'static str, files: &[(&str, &str)], view: ViewOptions) 
     Case {
         name,
         session,
+        full: evidence.clone(),
         evidence,
         total,
         total_edges,
@@ -243,27 +294,32 @@ fn the_shown_count_is_the_largest_that_fits() {
         callers_case("callers, json", agent_json(EvidenceProfile::Impact), None),
         callers_case("callers after max_results", impact, Some(4)),
     ] {
-        // The byte limit alone: every size at which a view starts to fit, and steps between.
-        let candidates = case.candidates(case.view, WIDE_CAP);
-        let mut limits: BTreeSet<usize> = candidates
-            .iter()
-            .flat_map(|c| [c.text.len() - 1, c.text.len()])
-            .collect();
-        limits.extend((1..candidates[0].text.len()).step_by(97));
-        for limit in limits {
-            case.check(&candidates, limit, WIDE_CAP);
-        }
-        // The wire cap alone, and both limits together.
-        let envelope = WIDE_CAP - crate::transport::payload_budget(WIDE_CAP);
-        let caps: BTreeSet<usize> = candidates
-            .iter()
-            .flat_map(|c| [c.wire + envelope - 1, c.wire + envelope])
-            .collect();
-        let longest = candidates.iter().map(|c| c.text.len()).max().unwrap();
-        for cap in caps {
-            let candidates = case.candidates(case.view, cap);
-            for limit in [longest, candidates[0].text.len() * 2 / 3] {
-                case.check(&candidates, limit, cap);
+        for mode in [
+            StructuredContentMode::Always,
+            StructuredContentMode::OmitDefaultPath,
+        ] {
+            // The byte limit alone: every size at which a view starts to fit, and steps between.
+            let candidates = case.candidates(case.view, WIDE_CAP, mode);
+            let mut limits: BTreeSet<usize> = candidates
+                .iter()
+                .flat_map(|c| [c.text.len() - 1, c.text.len()])
+                .collect();
+            limits.extend((1..candidates[0].text.len()).step_by(97));
+            for limit in limits {
+                case.check(&candidates, limit, WIDE_CAP, mode);
+            }
+            // The wire cap alone, and both limits together.
+            let envelope = WIDE_CAP - crate::transport::payload_budget(WIDE_CAP);
+            let caps: BTreeSet<usize> = candidates
+                .iter()
+                .flat_map(|c| [c.wire + envelope - 1, c.wire + envelope])
+                .collect();
+            let longest = candidates.iter().map(|c| c.text.len()).max().unwrap();
+            for cap in caps {
+                let candidates = case.candidates(case.view, cap, mode);
+                for limit in [longest, candidates[0].text.len() * 2 / 3] {
+                    case.check(&candidates, limit, cap, mode);
+                }
             }
         }
     }
@@ -281,26 +337,6 @@ fn a_view_that_fits_whole_is_shown_whole() {
     let text = case.shape(640, WIDE_CAP).content_text;
     assert!(text.contains("nodes: 2 of 2"), "{text}");
     assert!(!text.contains("truncated"), "{text}");
-}
-
-#[test]
-fn a_cut_markdown_view_names_the_limit_to_raise() {
-    let case = callers_case(
-        "cut",
-        ViewOptions::default_markdown(EvidenceProfile::Impact),
-        None,
-    );
-    let cut = case.shape(1_400, WIDE_CAP).content_text;
-    assert!(
-        cut.contains("clipped: by max_view_bytes=1400 or the MCP result cap\n"),
-        "{cut}"
-    );
-    let whole = case.shape(12_000, WIDE_CAP).content_text;
-    assert!(!whole.contains("clipped"), "{whole}");
-    // `max_results` cuts before the view does: that is another limit.
-    let fewer = callers_case("fewer", case.view, Some(4)).shape(12_000, WIDE_CAP);
-    assert!(fewer.content_text.contains("truncated: true\n"));
-    assert!(!fewer.content_text.contains("clipped"));
 }
 
 /// Review round 1 of #1166: a view of one node fits in 550 bytes, but not with the line that names
@@ -331,37 +367,45 @@ fn naming_the_limits_costs_no_item() {
     let graph = case.evidence.graph.as_mut().unwrap();
     graph.nodes.truncate(2);
     graph.edges.retain(|edge| edge.from < 2 && edge.to < 2);
-    let tight = case.shape(550, WIDE_CAP).content_text;
-    assert!(tight.contains("nodes: 1 of 11"), "{tight}");
-    assert!(!tight.contains("clipped"), "{tight}");
-    let roomy = case.shape(620, WIDE_CAP).content_text;
-    assert!(roomy.contains("nodes: 1 of 11"), "{roomy}");
-    assert!(roomy.contains("clipped: by max_view_bytes=620"), "{roomy}");
+    let candidates = case.candidates(case.view, WIDE_CAP, StructuredContentMode::OmitDefaultPath);
+    let one = candidates.iter().find(|c| c.shown == 1).unwrap();
+    let tight = case.shape(one.text.len(), WIDE_CAP);
+    assert!(
+        tight.content_text.contains("nodes: 1 of 11"),
+        "{}",
+        tight.content_text
+    );
+    assert!(
+        tight
+            .content_text
+            .contains("Shown 1/11. max_view_bytes=80000"),
+        "{}",
+        tight.content_text
+    );
+    let roomy = case.shape(one.text.len() + 80, WIDE_CAP);
+    assert_eq!(shown(&roomy), 1, "{}", roomy.content_text);
+    assert!(
+        roomy.content_text.contains("Set max_view_bytes=80000."),
+        "{}",
+        roomy.content_text
+    );
 }
 
 /// A view without room for its header gives a notice: the fullest one that fits, never cut.
 #[test]
-fn the_notice_is_whole_and_names_both_limits() {
+fn the_notice_is_whole_at_each_limit() {
     let case = repo_map_case(
         "notice",
         &[("a.py", PLAIN), ("z.py", PLAIN)],
         ViewOptions::default_markdown(EvidenceProfile::Orientation),
     );
     for (max_view_bytes, notice) in [
-        (
-            200,
-            "Clipped by max_view_bytes=200 or the MCP result cap; see structuredContent.",
-        ),
-        (
-            74,
-            "Clipped by max_view_bytes=74 or the MCP result cap; see structuredContent.",
-        ),
-        (73, "max_view_bytes=73 or MCP result cap"),
-        (40, "max_view_bytes=40 or MCP result cap"),
-        (35, "max_view_bytes=35 or MCP result cap"),
-        (34, "clipped"),
-        (7, "clipped"),
-        (6, ""),
+        (200, "0 of 2 shown. Set max_view_bytes=80000."),
+        (40, "0 of 2 shown. Set max_view_bytes=80000."),
+        (20, "0 of 2 shown."),
+        (7, "Cut"),
+        (3, "Cut"),
+        (2, ""),
         (1, ""),
     ] {
         let result = case.shape(max_view_bytes, WIDE_CAP);
@@ -383,12 +427,213 @@ fn the_notice_costs_no_carried_item() {
     );
     let envelope = WIDE_CAP - crate::transport::payload_budget(WIDE_CAP);
     // The cap stands in the payload: take the size at a cap of as many digits.
-    let carrier = case
-        .carrier(7, 9_999)
-        .wire_len(StructuredContentMode::Always);
-    let cap = carrier + 98 + envelope;
+    let mode = StructuredContentMode::Always;
+    let with_empty_notice = |cap| {
+        let mut carrier = case.carrier(7, cap);
+        insert_view_meta(&mut carrier.meta, case.view, true);
+        carrier
+            .meta
+            .insert("prism/view_notice_only".into(), json!(true));
+        carrier.wire_len(mode)
+    };
+    let cap = with_empty_notice(9_999) + 98 + envelope;
     assert!((1_000..10_000).contains(&cap), "{cap}");
-    let result = case.shape(200, cap);
-    assert_eq!(result.meta["prism/view_notice_only"], json!(true));
-    assert_eq!(structured_count(&result), 7);
+    for cap in [cap, cap - 96] {
+        let result = case.shape_mode(200, cap, mode);
+        assert_eq!(result.meta["prism/view_notice_only"], json!(true));
+        assert_eq!(structured_count(&result), 7);
+        assert!(result.wire_len(mode) <= crate::transport::payload_budget(cap));
+    }
+}
+
+#[test]
+fn default_view_budget_is_32k() {
+    assert_eq!(
+        crate::input::parse_nodes_at(&json!({"file":"a.py","line":1}))
+            .unwrap()
+            .view
+            .max_view_bytes,
+        32_000
+    );
+}
+
+#[test]
+fn markdown_item_prints_its_location_once() {
+    let case = callers_case(
+        "locations",
+        ViewOptions::default_markdown(EvidenceProfile::Impact),
+        None,
+    );
+    let result = case.shape(32_000, WIDE_CAP);
+    for row in result
+        .content_text
+        .lines()
+        .filter(|line| line.contains("score="))
+    {
+        let location = row.split('`').nth(1).unwrap();
+        let start = location
+            .rsplit_once('-')
+            .map_or(location, |(start, _)| start);
+        assert_eq!(row.matches(start).count(), 1, "{row}");
+        assert!(
+            row.contains("function ") && row.contains("call site line"),
+            "{row}"
+        );
+    }
+    assert!(!result
+        .content_text
+        .lines()
+        .any(|line| line.starts_with("## function ")));
+}
+
+#[test]
+fn omitted_copy_leaves_room_for_more_visible_items() {
+    let paths: Vec<_> = (0..90)
+        .map(|i| format!("module_{i:02}_{}.py", "x".repeat(80)))
+        .collect();
+    let files: Vec<_> = paths.iter().map(|path| (path.as_str(), PLAIN)).collect();
+    let case = repo_map_case(
+        "tight wire",
+        &files,
+        ViewOptions::default_markdown(EvidenceProfile::Orientation),
+    );
+    let cap = 12_000;
+    let omitted = case.shape(32_000, cap);
+    let always = shape_navigation_result(
+        &case.session,
+        &case.evidence,
+        case.evidence.clone(),
+        case.total,
+        case.total_edges,
+        false,
+        Verbosity::Concise,
+        cap,
+        case.at(32_000),
+        case.kind,
+        ConciseShapeMode::Slim,
+        StructuredContentMode::Always,
+    );
+    assert!(
+        shown(&omitted) > shown(&always),
+        "shown in both modes: {}",
+        shown(&always)
+    );
+    assert!(
+        omitted.wire_len(StructuredContentMode::OmitDefaultPath)
+            <= crate::transport::payload_budget(cap)
+    );
+}
+
+fn shown(result: &McpToolResult) -> usize {
+    let text = &result.content_text;
+    if result.meta[CONTENT_TEXT_FORMAT_META_KEY] == json!("agent_json") {
+        let view: Value = serde_json::from_str(text).unwrap();
+        return view["summary"]["visible_items"].as_u64().unwrap() as usize;
+    }
+    text.lines()
+        .find_map(|line| {
+            line.strip_prefix("items: ")
+                .or_else(|| line.strip_prefix("matches: "))
+                .or_else(|| line.strip_prefix("Shown "))
+                .or_else(|| line.split_once(" matches.").map(|(count, _)| count))
+        })
+        .unwrap()
+        .split([' ', '/'])
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+fn advised_limit(text: &str, option: &str) -> usize {
+    let (_, after) = text
+        .split_once(&format!("Set {option}="))
+        .unwrap_or_else(|| panic!("{text}"));
+    after.split('.').next().unwrap().parse().unwrap()
+}
+
+#[test]
+fn cut_advice_names_the_effective_limit() {
+    let view = ViewOptions::default_markdown(EvidenceProfile::Impact);
+    let case = callers_case("view byte cut", view, None);
+    let byte_cut = case.shape(900, WIDE_CAP);
+    assert!(byte_cut.content_text.contains("shown."));
+    let more_bytes = advised_limit(&byte_cut.content_text, "max_view_bytes");
+    assert!(shown(&case.shape(more_bytes, WIDE_CAP)) > shown(&byte_cut));
+
+    let result_cut = callers_case("max results", view, Some(2)).shape(32_000, WIDE_CAP);
+    assert!(result_cut.content_text.contains("2 of 6 shown."));
+    let more_results = advised_limit(&result_cut.content_text, "max_results");
+    let more = callers_case("max results retry", view, Some(more_results)).shape(32_000, WIDE_CAP);
+    assert!(shown(&more) > shown(&result_cut));
+
+    let json_cut = callers_case(
+        "JSON max results",
+        agent_json(EvidenceProfile::Impact),
+        Some(2),
+    )
+    .shape(32_000, WIDE_CAP);
+    let text: Value = serde_json::from_str(&json_cut.content_text).unwrap();
+    assert_eq!(
+        text["cut_advice"],
+        format!("Set max_results={more_results}.")
+    );
+    assert!(text["summary"].get("canonical_items").is_none());
+}
+
+#[test]
+fn a_server_cut_advises_narrowing_even_at_the_max_view_bytes() {
+    let paths: Vec<_> = (0..12)
+        .map(|idx| format!("a{idx:02}_{}.py", "x".repeat(175)))
+        .collect();
+    let mut files: Vec<_> = paths.iter().map(|path| (path.as_str(), PLAIN)).collect();
+    files.extend([
+        ("b.py", PLAIN),
+        ("c.py", PLAIN),
+        ("d.py", PLAIN),
+        (
+            "z.py",
+            "import b\nimport c\nimport d\n\ndef run():\n    return b.f() + c.f() + d.f()\n",
+        ),
+    ]);
+    let broad = repo_map_case(
+        "broad",
+        &files,
+        ViewOptions::default_markdown(EvidenceProfile::Orientation),
+    );
+    let narrow = |cap| {
+        let tool = crate::registry::ToolRegistry::nav_v1();
+        let ctx = crate::registry::ToolContext::new(
+            &broad.session,
+            cap,
+            ConciseShapeMode::Slim,
+            StructuredContentMode::OmitDefaultPath,
+        );
+        (tool.get("nav_module_deps").unwrap().handler)(&ctx, &json!({"file":"z.py"}))
+    };
+    // Pick a tight cap at which the narrower scope both fits and shows more entries.
+    let cap = (700..1_600)
+        .find(|&cap| {
+            let result = broad.shape(MAX_VIEW_BYTES_CAP, cap);
+            let narrower = narrow(cap);
+            result.content_text.contains("shown. Narrow the query.")
+                && !result.meta.contains_key("prism/view_notice_only")
+                && !narrower.meta.contains_key("prism/view_notice_only")
+                && shown(&narrower) > shown(&result)
+        })
+        .expect("a cap where narrowing increases the shown count");
+    let result = broad.shape(MAX_VIEW_BYTES_CAP, cap);
+    assert!(result.content_text.contains("shown. Narrow the query."));
+    assert!(!result.content_text.contains("Set max_view_bytes="));
+}
+
+#[test]
+fn forty_byte_view_has_a_whole_notice() {
+    let case = callers_case(
+        "tiny",
+        ViewOptions::default_markdown(EvidenceProfile::Impact),
+        None,
+    );
+    let result = case.shape(40, WIDE_CAP);
+    assert_eq!(result.content_text, "0/6 matches. max_view_bytes=80000");
 }

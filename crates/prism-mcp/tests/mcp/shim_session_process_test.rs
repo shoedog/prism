@@ -51,8 +51,7 @@ fn shims_started_together_with_an_orphan_daemon_share_one_daemon() {
 }
 
 /// Spec §9 test 9 through real shims: two shims whose environments ask for different output
-/// settings are served by one daemon, each in its own shape (the default path omits
-/// `structuredContent`; `always` keeps it).
+/// settings are served by one daemon, each in its own mode.
 #[test]
 fn two_shims_with_different_output_settings_get_their_own_shapes_from_one_daemon() {
     let setup = setup();
@@ -69,7 +68,6 @@ fn two_shims_with_different_output_settings_get_their_own_shapes_from_one_daemon
         without["result"].get("structuredContent").is_none(),
         "{without}"
     );
-    // Default bare requests render `agent_markdown` and keep `structuredContent` as carrier.
     let bare = default.request(CALLEES);
     assert!(
         bare["result"]["content"][0]["text"]
@@ -77,7 +75,13 @@ fn two_shims_with_different_output_settings_get_their_own_shapes_from_one_daemon
             .is_some_and(|text| text.starts_with("# Prism Evidence")),
         "{bare}"
     );
-    assert!(bare["result"]["structuredContent"].is_object(), "{bare}");
+    assert!(bare["result"].get("structuredContent").is_none(), "{bare}");
+    let bare_with = always.request(CALLEES);
+    assert!(
+        bare_with["result"]["structuredContent"].is_object(),
+        "{bare_with}"
+    );
+    assert_eq!(bare["result"]["content"], bare_with["result"]["content"]);
 }
 
 /// Spec §5 ("preserved, for the same indexed snapshot, the same connection settings and the same
@@ -96,7 +100,8 @@ fn a_scripted_session_through_a_shim_matches_the_standalone_server_byte_for_byte
     ] {
         let transcript = |shared: bool| {
             let repo = tempfile::tempdir().expect("a repository");
-            write_fixture(repo.path());
+            let root = repo.path().join("fixture-repo");
+            write_fixture(&root);
             let cache = tempfile::tempdir().expect("a cache");
             let base = tempfile::Builder::new()
                 .prefix("s5a")
@@ -105,7 +110,7 @@ fn a_scripted_session_through_a_shim_matches_the_standalone_server_byte_for_byte
             let mut command = Command::new(env!("CARGO_BIN_EXE_prism-mcp"));
             command
                 .arg("--repo")
-                .arg(repo.path())
+                .arg(&root)
                 .arg("--cache-dir")
                 .arg(cache.path())
                 .args(["--first-call-wait", "60"])
@@ -127,10 +132,10 @@ fn a_scripted_session_through_a_shim_matches_the_standalone_server_byte_for_byte
                 command.env(name, value);
             }
             let label = if shared { "shared" } else { "standalone" };
-            let output = drive(command, label, repo.path(), &script(), RESPONSE_TIMEOUT);
+            let output = drive(command, label, &root, &script(), RESPONSE_TIMEOUT);
             // The daemon of a shared run is ended with its runtime directory.
             let key = {
-                let mut cfg = prism_mcp::ServerConfig::new(repo.path().to_path_buf());
+                let mut cfg = prism_mcp::ServerConfig::new(root);
                 cfg.cache = prism_mcp::CacheMode::Dir(cache.path().to_path_buf());
                 prism_mcp::shared::identity::DaemonIdentity::resolve(&cfg)
                     .expect("an identity")

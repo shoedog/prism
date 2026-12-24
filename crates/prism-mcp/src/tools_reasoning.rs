@@ -1,21 +1,18 @@
 use super::error::query_error_result;
-use super::input::{parse_taint_reaches, SeedInput, Verbosity as InputVerbosity};
+use super::input::{parse_taint_reaches, SeedInput, TwoViewFormat, Verbosity as InputVerbosity};
 use super::output::{shape_result, McpToolResult, Verbosity};
 use super::registry::{ToolAnnotations, ToolContext, ToolDescriptor, ToolRegistry};
-use prism::navigation::types::{Evidence, Warning, WarningKind};
+use super::tool_schemas::taint_reaches_schema;
+use prism::navigation::types::Evidence;
 use prism::reasoning::seeds::SeedSpec;
-use serde_json::json;
 
-// S1: see `crate::tools`'s notice consts — the full snapshot notice now lives once in
-// `initialize`'s `instructions`; `taint_reaches` (no `format` argument, so the view notice never
-// applied here) keeps only a short hedge.
 const SNAPSHOT_HEDGE: &str = "Snapshot details: see server instructions.";
 
 pub fn register_all(r: &mut ToolRegistry) {
     r.register(tool_with_handler(
         "taint_reaches",
         "Taint Reaches",
-        "Traces tainted variable flow from source seeds. Use without sinks to inspect the frontier; use with sinks to get per-sink Reached, BoundaryExited, Sanitized, or NotReached verdicts and witness graphs. Sanitized means the witness chain proves a recognized sanitizer call sits ON this specific path (see the sanitized_by site); a sanitizer merely present elsewhere in the source function only produces an advisory Cleansed warning and leaves the verdict Reached. Sink seed resolution is all-or-nothing; unresolved source seeds warn and continue when at least one source resolves. Do NOT use this for call hierarchy or module dependency questions. Seed grammar is {\"kind\":\"symbol\",\"name\":\"handler\",\"file\":\"src/app.py\"} for function parameters or {\"kind\":\"loc\",\"file\":\"src/app.py\",\"line\":42} for variable nodes at a line. Inputs are sources array, optional sinks array, optional max_results 1..1000, and optional verbosity concise or detailed. Example: {\"sources\":[{\"kind\":\"loc\",\"file\":\"app.py\",\"line\":2}],\"sinks\":[{\"kind\":\"loc\",\"file\":\"app.py\",\"line\":4}],\"verbosity\":\"detailed\"}.",
+        "Traces taint to a frontier or to per-sink Reached, BoundaryExited, Sanitized, or NotReached verdicts. Sanitized means the witness passes through a recognized sanitizer. An advisory Cleansed warning leaves a reached witness Reached. Do NOT use for call hierarchy or module dependencies. Example: {\"sources\":[{\"kind\":\"loc\",\"file\":\"app.py\",\"line\":2}],\"sinks\":[{\"kind\":\"loc\",\"file\":\"app.py\",\"line\":4}]}.",
         taint_reaches_schema(),
         Box::new(taint_reaches),
     ));
@@ -60,21 +57,41 @@ fn taint_reaches(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResu
         Ok(evidence) => evidence,
         Err(error) => return query_error_result(error),
     };
-    let (evidence, total, max_results_clipped) = clip_taint_reaches(evidence, input.max_results);
     let verbosity = output_verbosity(input.verbosity);
-    // F1: taint_reaches has no agent-view branch, so this result IS always the final default-path
-    // response — size the cap-fit against the RESOLVED mode (not the frozen `Always`) so the
-    // omit-default-path item-retention win applies here too.
-    let result = shape_result(
-        evidence,
-        total,
-        max_results_clipped,
-        verbosity,
+    if input.view.format == TwoViewFormat::AgentMarkdown {
+        return crate::reasoning_view::shape(
+            ctx,
+            evidence,
+            input.max_results,
+            input.view.max_view_bytes,
+            verbosity,
+        );
+    }
+    let (clipped, total, max_results_clipped) =
+        clip_taint_reaches(evidence.clone(), input.max_results);
+    let limit = max_results_clipped.then_some((input.max_results, total));
+    let result = crate::cut_recovery::advise_json(
+        |retry, budget| {
+            let (clipped, max_results_clipped) = if let Some(limit) = retry {
+                let (evidence, _, clipped) = clip_taint_reaches(evidence.clone(), limit);
+                (evidence, clipped)
+            } else {
+                (clipped.clone(), max_results_clipped)
+            };
+            shape_result(
+                clipped,
+                total,
+                max_results_clipped,
+                verbosity,
+                budget,
+                ctx.structured_content_mode,
+            )
+        },
+        limit,
+        crate::cut_recovery::taint_narrow(sinks.is_some()),
         ctx.cap,
         ctx.structured_content_mode,
     );
-    // S3: taint_reaches has no agent-view branch (no `format` argument), so this IS always the
-    // final default-path return — safe to apply the Concise item-slimming transform directly.
     super::concise_shape::apply_concise_shape(result, verbosity, ctx.concise_shape_mode)
 }
 
@@ -91,7 +108,10 @@ fn seed_spec(seed: &SeedInput) -> SeedSpec {
     }
 }
 
-fn clip_taint_reaches(mut evidence: Evidence, max_results: usize) -> (Evidence, usize, bool) {
+pub(crate) fn clip_taint_reaches(
+    mut evidence: Evidence,
+    max_results: usize,
+) -> (Evidence, usize, bool) {
     if evidence
         .reasoning
         .as_ref()
@@ -107,28 +127,14 @@ fn clip_taint_reaches(mut evidence: Evidence, max_results: usize) -> (Evidence, 
             if let Some(reasoning) = &mut evidence.reasoning {
                 reasoning.truncate_sinks(retained);
             }
-            evidence.truncated = true;
-            evidence
-                .warnings
-                .push(reasoning_truncated_warning(retained, total_sinks));
         }
-        return (evidence, total_sinks, false);
+        return (evidence, total_sinks, retained < total_sinks);
     }
 
     let total = evidence.items.len();
     let retained = max_results.min(total);
     evidence.items.truncate(retained);
     (evidence, total, retained < total)
-}
-
-fn reasoning_truncated_warning(retained: usize, total: usize) -> Warning {
-    Warning {
-        kind: WarningKind::ResultTruncated,
-        message: format!(
-            "showing {retained} of {total} sinks; raise max_results or narrow the sink seeds"
-        ),
-        location: None,
-    }
 }
 
 fn output_verbosity(verbosity: InputVerbosity) -> Verbosity {
@@ -138,55 +144,6 @@ fn output_verbosity(verbosity: InputVerbosity) -> Verbosity {
     }
 }
 
-fn seed_schema() -> serde_json::Value {
-    json!({
-        "oneOf": [
-            {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                    "kind": { "const": "symbol" },
-                    "name": { "type": "string" },
-                    "file": { "type": "string" }
-                },
-                "required": ["kind", "name"]
-            },
-            {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                    "kind": { "const": "loc" },
-                    "file": { "type": "string" },
-                    "line": { "type": "integer", "minimum": 1 }
-                },
-                "required": ["kind", "file", "line"]
-            }
-        ]
-    })
-}
-
-fn taint_reaches_schema() -> serde_json::Value {
-    json!({
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-            "sources": {
-                "type": "array",
-                "minItems": 1,
-                "items": seed_schema()
-            },
-            "sinks": {
-                "type": "array",
-                "minItems": 1,
-                "items": seed_schema()
-            },
-            "max_results": { "type": "integer", "minimum": 1, "maximum": 1000 },
-            "verbosity": { "enum": ["concise", "detailed"] }
-        },
-        "required": ["sources"]
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -194,9 +151,6 @@ mod tests {
 
     #[test]
     fn taint_reaches_description_hedges_to_instructions_not_full_notice() {
-        // S1: the full snapshot notice moved to `initialize`'s `instructions`; the tool
-        // description keeps only a short hedge (taint_reaches has no agent-view notice, unlike
-        // the nav tools, since it never accepts a `format` argument).
         let registry = ToolRegistry::all_v1();
         let desc = &registry.get("taint_reaches").unwrap().description;
         assert!(
@@ -220,6 +174,7 @@ mod tests {
             &json!({
                 "sources":[{"kind":"loc","file":"app.py","line":2}],
                 "sinks":[{"kind":"loc","file":"app.py","line":4}],
+                "format":"canonical_json",
                 "verbosity":"detailed"
             }),
         );
@@ -242,6 +197,7 @@ mod tests {
             &json!({
                 "sources":[{"kind":"loc","file":"app.py","line":2}],
                 "sinks":[{"kind":"loc","file":"app.py","line":4}],
+                "format":"canonical_json",
                 "verbosity":"detailed"
             }),
         );
@@ -277,6 +233,7 @@ mod tests {
             &json!({
                 "sources":[{"kind":"loc","file":"app.py","line":5}],
                 "sinks":[{"kind":"loc","file":"app.py","line":2}],
+                "format":"canonical_json",
                 "verbosity":"detailed"
             }),
         );
@@ -310,6 +267,7 @@ mod tests {
             &json!({
                 "sources":[{"kind":"loc","file":"app.py","line":2}],
                 "sinks":[{"kind":"loc","file":"app.py","line":4}],
+                "format":"canonical_json",
                 "verbosity":"detailed"
             }),
         );
@@ -324,9 +282,7 @@ mod tests {
     }
 
     #[test]
-    fn taint_reaches_default_verbosity_slim_mode_slims_frontier_items() {
-        // S3: taint_reaches has no `format`/agent-view branch, so its default-path (Concise)
-        // result is always the terminal response — safe to apply the slim transform directly.
+    fn taint_reaches_canonical_concise_slims_frontier_items() {
         let s = crate::tools::test_support::session(&[(
             "app.py",
             "def f():\n    user = input()\n    a = user\n    b = a\n",
@@ -339,7 +295,7 @@ mod tests {
         );
         let out = (ToolRegistry::all_v1().get("taint_reaches").unwrap().handler)(
             &ctx,
-            &json!({"sources":[{"kind":"loc","file":"app.py","line":2}]}),
+            &json!({"format":"canonical_json","sources":[{"kind":"loc","file":"app.py","line":2}]}),
         );
         assert!(!out.is_error);
         let value: serde_json::Value = serde_json::from_str(&out.content_text).unwrap();
@@ -357,7 +313,7 @@ mod tests {
         )]);
         let out = (ToolRegistry::all_v1().get("taint_reaches").unwrap().handler)(
             &ToolContext::for_test(&s),
-            &json!({"sources":[{"kind":"loc","file":"app.py","line":2}],"max_results":1}),
+            &json!({"format":"canonical_json","sources":[{"kind":"loc","file":"app.py","line":2}],"max_results":1}),
         );
         assert!(!out.is_error);
         let value: serde_json::Value = serde_json::from_str(&out.content_text).unwrap();

@@ -173,6 +173,7 @@ fn idle_stdio_production_lease_and_release_clock() {
                     content_text: "owned response".into(),
                     structured: None,
                     is_error: false,
+                    freshness_shape: crate::freshness::FreshnessShape::MetadataOnly,
                     meta: Default::default(),
                 }
             }),

@@ -3,7 +3,8 @@
 //! client's output shape never depends on which client started the daemon.
 use super::concise_shape::{resolve_concise_shape_mode, ConciseShapeMode};
 use super::output::{
-    resolve_cap, resolve_structured_content_mode, StructuredContentMode, MAX_RESULT_CHARS_FLOOR,
+    resolve_cap, resolve_structured_content_mode, StructuredContentMode, CLIENT_RESULT_CEILING,
+    MAX_RESULT_CHARS_FLOOR,
 };
 use super::FIRST_CALL_WAIT_MAX;
 use std::fmt;
@@ -13,7 +14,7 @@ use std::time::Duration;
 pub struct ConnectionSettings {
     /// Wire byte cap per tool result (`PRISM_MCP_MAX_RESULT_CHARS`).
     pub result_cap: usize,
-    /// Whether the default path carries `structuredContent` (`PRISM_MCP_STRUCTURED_CONTENT`).
+    /// Whether tool answers carry `structuredContent` (`PRISM_MCP_STRUCTURED_CONTENT`).
     pub structured_content: StructuredContentMode,
     /// Item shape of concise results (`PRISM_MCP_CONCISE_SHAPE`).
     pub concise_shape: ConciseShapeMode,
@@ -96,7 +97,10 @@ impl ClientSettings {
             });
         }
         Ok(Self {
-            output,
+            output: ConnectionSettings {
+                result_cap: output.result_cap.min(CLIENT_RESULT_CEILING),
+                ..output
+            },
             first_call_wait_secs,
             warm_at_startup,
         })

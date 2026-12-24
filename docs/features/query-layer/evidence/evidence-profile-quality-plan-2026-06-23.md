@@ -4,8 +4,8 @@ Status: Historical implemented plan; updated 2026-07-01
 Date: 2026-06-23
 Branch: `evidence-profile-quality`, based on `origin/main`
 
-> Current status: the paired handoff records this slice as implemented and validated. Current
-> `EvidenceView` schema has since advanced to `0.4`; this file is retained for the original implementation plan.
+> The paired handoff records this slice as implemented and validated. The defaults below describe
+> that slice. See the [current MCP guide](../../../MCP.md) for defaults and options.
 
 ## Goal
 

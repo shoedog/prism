@@ -12,14 +12,7 @@ pub struct ToolContext<'a> {
     /// legacy canonical shapes (the live env default is `slim` since 2026-07-03; the wire
     /// default is decided only by `ConnectionSettings::from_env` in `settings.rs`).
     pub concise_shape_mode: ConciseShapeMode,
-    /// F1 (controller-adjudicated): resolved ONCE per connection (`ConnectionSettings::from_env`
-    /// in `settings.rs`, beside `result_cap` and `concise_shape`) and threaded down so cap-fitting
-    /// sizing (`output::shape_result`, `evidence_view::shape_navigation_result`) can size against the mode that will ACTUALLY reach
-    /// the wire, instead of the frozen `StructuredContentMode::Always` that made the
-    /// `omit-default-path` item-retention win never materialize. Defaults to `Always` (via
-    /// `StructuredContentMode::default()`) in `for_test`, pinning the always-shape for the
-    /// existing call sites (the live env default is `omit-default-path` since 2026-07-03; the
-    /// wire default is decided only by `ConnectionSettings::from_env` in `settings.rs`).
+    /// The connection's mode for both result sizing and wire serialization.
     pub structured_content_mode: StructuredContentMode,
     /// Bytes reserved against `view.max_view_bytes` for post-handler stale freshness prose.
     pub(crate) view_text_reserve: usize,
@@ -109,13 +102,17 @@ pub enum ToolRuntimeBehavior {
 
 impl ToolDescriptor {
     pub fn to_listed(&self) -> serde_json::Value {
+        self.to_listed_with_cap(crate::output::resolve_cap())
+    }
+
+    pub(crate) fn to_listed_with_cap(&self, cap: usize) -> serde_json::Value {
         serde_json::json!({
             "name": self.name,
             "title": &self.annotations.title,
             "description": &self.description,
             "inputSchema": &self.input_schema,
             "annotations": &self.annotations,
-            "_meta": { "prism/x-stability": "experimental" }
+            "_meta": { "prism/x-stability": "experimental", "anthropic/maxResultSizeChars": cap.min(crate::output::CLIENT_RESULT_CEILING) }
         })
     }
 }
@@ -128,6 +125,7 @@ impl ToolRegistry {
     pub fn nav_v1() -> Self {
         let mut registry = Self { tools: Vec::new() };
         crate::tools::register_all(&mut registry);
+        crate::tools_onboard::register(&mut registry);
         registry
     }
 
@@ -162,7 +160,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registry_lists_seven_tools_with_annotations() {
+    fn registry_lists_eight_tools_with_annotations() {
         let r = ToolRegistry::nav_v1();
         assert_eq!(
             r.list().iter().map(|d| d.name).collect::<Vec<_>>(),
@@ -173,7 +171,8 @@ mod tests {
                 "nav_callees",
                 "nav_ego_graph",
                 "nav_module_deps",
-                "nav_repo_map"
+                "nav_repo_map",
+                "nav_onboard"
             ]
         );
         let listed = r.get("nav_callers").unwrap().to_listed();
@@ -218,12 +217,12 @@ mod tests {
         let reason = ToolRegistry::reason_v1();
         let all = ToolRegistry::all_v1();
 
-        assert_eq!(nav.list().len(), 7);
+        assert_eq!(nav.list().len(), 8);
         assert_eq!(
             reason.list().iter().map(|d| d.name).collect::<Vec<_>>(),
             ["taint_reaches"]
         );
-        assert_eq!(all.list().len(), 9);
+        assert_eq!(all.list().len(), 10);
         assert!(all.get("taint_reaches").is_some());
         assert_eq!(
             all.get("refresh_index").unwrap().runtime_behavior,
@@ -234,6 +233,6 @@ mod tests {
         assert_eq!(refresh["annotations"]["destructiveHint"], false);
         assert_eq!(refresh["annotations"]["idempotentHint"], false);
         assert_eq!(refresh["annotations"]["openWorldHint"], false);
-        assert_eq!(nav.list().len(), 7);
+        assert_eq!(nav.list().len(), 8);
     }
 }

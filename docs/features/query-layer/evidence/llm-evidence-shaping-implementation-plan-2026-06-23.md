@@ -4,8 +4,8 @@ Status: Historical implemented plan; updated 2026-07-01
 Date: 2026-06-23
 Branch: `evidence-shaping`, based on `origin/main`
 
-> Current status: the opt-in MCP evidence view slice is implemented; later evidence-profile and contract
-> hardening work extended the same surface. This file is retained for the original implementation plan.
+> This file records the original implementation plan. See the [current MCP guide](../../../MCP.md)
+> for defaults and options.
 
 ## Scope
 

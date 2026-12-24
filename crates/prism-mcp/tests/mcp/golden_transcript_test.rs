@@ -112,8 +112,9 @@ fn standalone_transcripts_match_the_goldens_recorded_before_the_transport_refact
     let bless = std::env::var("PRISM_MCP_BLESS_GOLDEN").is_ok_and(|value| value == "1");
     for mode in MODES {
         let repo = tempfile::tempdir().expect("temp repo");
-        write_fixture(repo.path());
-        let actual = normalize_version(run_transcript(repo.path(), mode, &script()));
+        let root = repo.path().join("fixture-repo");
+        write_fixture(&root);
+        let actual = normalize_version(run_transcript(&root, mode, &script()));
         let golden = golden_path(mode.name);
         if bless {
             std::fs::create_dir_all(golden.parent().expect("golden dir")).expect("create dir");
@@ -156,19 +157,20 @@ fn transcript_comparison_names_the_first_differing_line_and_byte() {
 #[test]
 fn every_scripted_request_gets_exactly_one_response_line() {
     let repo = tempfile::tempdir().expect("temp repo");
-    write_fixture(repo.path());
-    let transcript = run_transcript(repo.path(), &MODES[0], &script());
+    let root = repo.path().join("fixture-repo");
+    write_fixture(&root);
+    let transcript = run_transcript(&root, &MODES[0], &script());
     let requests = script()
         .iter()
         .filter(|step| matches!(step, crate::transcript::Step::Request(_)))
         .count();
-    assert_eq!(requests, 25);
+    assert_eq!(requests, 29);
     assert_eq!(
         transcript.iter().filter(|byte| **byte == b'\n').count(),
         requests,
         "a notification was answered or a request was not"
     );
-    let repo_path = repo.path().to_string_lossy().into_owned();
+    let repo_path = root.to_string_lossy().into_owned();
     assert!(
         !String::from_utf8_lossy(&transcript).contains(&repo_path),
         "the temp repository path leaked into a response"
@@ -186,13 +188,14 @@ fn stdio_background_instructions_follow_effective_idle_policy() {
         ),
     ] {
         let repo = tempfile::tempdir().unwrap();
-        write_fixture(repo.path());
+        let root = repo.path().join("fixture-repo");
+        write_fixture(&root);
         let mode = Mode {
             name,
             flags,
             env: &[],
         };
-        let bytes = run_transcript(repo.path(), &mode, &script()[3..4]);
+        let bytes = run_transcript(&root, &mode, &script()[3..4]);
         let response: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         let text = response["result"]["instructions"].as_str().unwrap();
         assert!(text.contains("started at server startup"));

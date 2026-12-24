@@ -455,7 +455,10 @@ pub(super) fn handle_control<'r>(
             Control::Response(response)
         }
         "ping" => Control::Response(success_response(id, json!({}))),
-        "tools/list" => Control::Response(success_response(id, list_tools(registry))),
+        "tools/list" => Control::Response(success_response(
+            id,
+            list_tools(registry, settings.result_cap),
+        )),
         "tools/call" => parse_tool_call(obj, id, registry, settings),
         _ => Control::Response(error_response(id, -32601, "Method not found")),
     }
@@ -514,7 +517,7 @@ fn server_instructions(startup_mode: StartupMode, idle_enabled: bool) -> String 
     format!("{snapshot_notice} {}", crate::tools::VIEW_NOTICE)
 }
 
-fn list_tools(registry: &ToolRegistry) -> Value {
+fn list_tools(registry: &ToolRegistry, cap: usize) -> Value {
     Value::Object(
         [(
             "tools".into(),
@@ -522,7 +525,7 @@ fn list_tools(registry: &ToolRegistry) -> Value {
                 registry
                     .list()
                     .iter()
-                    .map(|tool| tool.to_listed())
+                    .map(|tool| tool.to_listed_with_cap(cap))
                     .collect(),
             ),
         )]
@@ -531,10 +534,7 @@ fn list_tools(registry: &ToolRegistry) -> Value {
     )
 }
 
-/// Test-only entry point that fixes the cap but not the S2/S3 env-gated modes (always
-/// `StructuredContentMode::Always` and `ConciseShapeMode::Legacy`, i.e. today's unconditional
-/// behavior) — existing `transport_tests.rs` callers inject a deterministic `cap` this way without
-/// touching either gate.
+/// Test-only entry point with an injected cap and explicit Always and Legacy modes.
 #[cfg(test)]
 fn call_tool_response_with_cap(
     obj: &Map<String, Value>,
@@ -953,6 +953,7 @@ fn unknown_tool_result(name: &str, registry: &ToolRegistry) -> McpToolResult {
         content_text: format!("unknown tool '{name}'; available [{available}]"),
         structured: None,
         is_error: true,
+        freshness_shape: crate::freshness::FreshnessShape::MetadataOnly,
         meta,
     }
 }
@@ -1002,6 +1003,7 @@ fn retryable_status_result(status: Value, index_state: &'static str) -> McpToolR
         content_text,
         structured: Some(status),
         is_error: true,
+        freshness_shape: crate::freshness::FreshnessShape::MetadataOnly,
         meta,
     }
 }

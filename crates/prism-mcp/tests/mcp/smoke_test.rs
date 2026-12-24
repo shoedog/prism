@@ -21,6 +21,7 @@ fn prism_mcp_protocol_smoke() {
         // (omit-default-path + slim) resolved in transport.rs.
         .env_remove("PRISM_MCP_STRUCTURED_CONTENT")
         .env_remove("PRISM_MCP_CONCISE_SHAPE")
+        .env_remove("PRISM_MCP_MAX_RESULT_CHARS")
         .write_stdin(lifecycle_messages())
         .assert()
         .success()
@@ -40,8 +41,8 @@ fn prism_mcp_protocol_smoke() {
         .expect("tools/list result tools array");
     assert_eq!(
         tools.len(),
-        9,
-        "tools/list should return the seven nav tools plus taint_reaches and refresh_index"
+        10,
+        "tools/list should return the eight nav tools plus taint_reaches and refresh_index"
     );
     assert!(
         tools.iter().any(|tool| tool["name"] == "taint_reaches"),
@@ -52,6 +53,7 @@ fn prism_mcp_protocol_smoke() {
         "tools/list should include refresh_index"
     );
     for tool in tools {
+        assert_eq!(tool["_meta"]["anthropic/maxResultSizeChars"], 80_000);
         if tool["name"] == "refresh_index" {
             assert_eq!(
                 tool["annotations"]["readOnlyHint"], false,
@@ -87,20 +89,11 @@ fn prism_mcp_protocol_smoke() {
             .starts_with("# Prism Evidence"),
         "default content text must be agent_markdown: {result}"
     );
-    let default_evidence = result
-        .get("structuredContent")
-        .cloned()
-        .expect("default agent_markdown view keeps canonical structuredContent");
-    let default_items = default_evidence["items"]
-        .as_array()
-        .expect("default structuredContent Evidence items");
-    let default_cross_file = default_items
-        .iter()
-        .find(|item| cross_file_function_item(item))
-        .expect("expected cross-file callee in structuredContent");
+    assert!(result.get("structuredContent").is_none(), "{result}");
+    let markdown = result["content"][0]["text"].as_str().unwrap();
     assert!(
-        !default_cross_file["why"].as_array().unwrap().is_empty(),
-        "default structuredContent preserves why reasons: {default_cross_file}"
+        markdown.contains("- util.py:1 helper, called at 4"),
+        "{markdown}"
     );
 
     let canonical_call = response_with_id(&responses, 5);
@@ -132,30 +125,18 @@ fn prism_mcp_protocol_smoke() {
         agent_result["isError"], false,
         "agent tools/call should succeed"
     );
-    let agent_evidence = agent_result
-        .get("structuredContent")
-        .cloned()
-        .expect("agent tools/call structuredContent Evidence (agent views always keep it)");
-    assert_eq!(
-        agent_evidence["query"], evidence["query"],
-        "agent view answers the same query as the default path"
-    );
-    let agent_items = agent_evidence["items"]
-        .as_array()
-        .expect("agent Evidence items array");
-    let agent_cross_file = agent_items
-        .iter()
-        .find(|item| cross_file_function_item(item))
-        .expect("agent view carries the same cross-file callee");
     assert!(
-        agent_cross_file["symbol"]["Function"]
-            .get("start_byte")
-            .is_some(),
-        "agent structuredContent stays FULL canonical (slim never reaches it): {agent_cross_file}"
+        agent_result.get("structuredContent").is_none(),
+        "{agent_result}"
     );
     let agent_view: Value =
         serde_json::from_str(agent_result["content"][0]["text"].as_str().unwrap())
             .expect("agent_json content text");
+    assert_eq!(agent_view["query"], evidence["query"]);
+    assert!(agent_result["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("helper"));
     assert_eq!(agent_view["meta"]["schema_version"], "0.4");
     assert_eq!(agent_view["meta"]["indexing_policy"], "code_role_v1");
     assert_eq!(agent_result["_meta"]["prism/view_schema_version"], "0.4");
@@ -244,7 +225,7 @@ fn prism_mcp_handshake_only_session_never_touches_the_cache_dir() {
         response_with_id(&responses, 2)["result"]["tools"]
             .as_array()
             .map(Vec::len),
-        Some(9)
+        Some(10)
     );
     assert!(
         !cache_dir.exists(),
@@ -324,15 +305,15 @@ fn initialize_message() -> String {
 }
 
 fn eager_instructions() -> String {
-    "Results reflect the repository snapshot loaded when prism-mcp started or last refreshed. If indexed files change during the server session, Prism marks tool results with stale-index metadata and warnings; restart/re-add the MCP server or use CLI nav for a fresh snapshot. Navigation tools default to format=agent_markdown (set format to canonical_json for raw Evidence JSON or agent_json for structured view JSON). Agent views change only content text and view metadata; structuredContent remains canonical Evidence. agent_json includes normalized locations, canonical symbol_ref handles, deterministic reasons, group summaries, and parser-valid next_queries.".to_string()
+    "Results reflect the repository snapshot loaded when prism-mcp started or last refreshed. If indexed files change during the server session, Prism marks tool results with stale-index metadata and warnings; restart/re-add the MCP server or use CLI nav for a fresh snapshot. The six navigation evidence tools, nav_onboard, and taint_reaches default to Markdown. Use format=canonical_json for JSON. nav_symbol_spans and refresh_index always return JSON. Set PRISM_MCP_STRUCTURED_CONTENT=always to also send structuredContent. Build a loc seed from the file and line of a shown site.".to_string()
 }
 
 fn background_instructions() -> String {
-    "The repository snapshot is loaded by a background build started at server startup or by the first tool call after an idle unload; until it completes, tool calls return an `index warming` result — retry shortly. Freshness warnings compare the working tree against the most recently completed build or refresh snapshot. Navigation tools default to format=agent_markdown (set format to canonical_json for raw Evidence JSON or agent_json for structured view JSON). Agent views change only content text and view metadata; structuredContent remains canonical Evidence. agent_json includes normalized locations, canonical symbol_ref handles, deterministic reasons, group summaries, and parser-valid next_queries.".to_string()
+    "The repository snapshot is loaded by a background build started at server startup or by the first tool call after an idle unload; until it completes, tool calls return an `index warming` result — retry shortly. Freshness warnings compare the working tree against the most recently completed build or refresh snapshot. The six navigation evidence tools, nav_onboard, and taint_reaches default to Markdown. Use format=canonical_json for JSON. nav_symbol_spans and refresh_index always return JSON. Set PRISM_MCP_STRUCTURED_CONTENT=always to also send structuredContent. Build a loc seed from the file and line of a shown site.".to_string()
 }
 
 fn lazy_instructions() -> String {
-    "The repository snapshot is loaded by a background build started by the first tool call; until it completes, tool calls return an `index warming` result — retry shortly. Freshness warnings compare the working tree against the most recently completed build or refresh snapshot. Navigation tools default to format=agent_markdown (set format to canonical_json for raw Evidence JSON or agent_json for structured view JSON). Agent views change only content text and view metadata; structuredContent remains canonical Evidence. agent_json includes normalized locations, canonical symbol_ref handles, deterministic reasons, group summaries, and parser-valid next_queries.".to_string()
+    "The repository snapshot is loaded by a background build started by the first tool call; until it completes, tool calls return an `index warming` result — retry shortly. Freshness warnings compare the working tree against the most recently completed build or refresh snapshot. The six navigation evidence tools, nav_onboard, and taint_reaches default to Markdown. Use format=canonical_json for JSON. nav_symbol_spans and refresh_index always return JSON. Set PRISM_MCP_STRUCTURED_CONTENT=always to also send structuredContent. Build a loc seed from the file and line of a shown site.".to_string()
 }
 
 fn lifecycle_messages() -> String {

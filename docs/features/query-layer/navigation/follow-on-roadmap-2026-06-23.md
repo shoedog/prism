@@ -31,7 +31,7 @@ Scope:
 - Add deterministic reason arrays.
 - Add group summaries and representative locations.
 - Add source locations to next-query hints.
-- Keep all behavior opt-in through `format: "agent_json"` or `format: "agent_markdown"`.
+- The original scope made evidence views opt-in. See the [current MCP guide](../../../MCP.md) for defaults and options.
 
 Conflict surface:
 

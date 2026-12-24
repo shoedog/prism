@@ -59,9 +59,9 @@ pub use review::{
     FunctionCallerEntry, MultiReviewOutput, ReviewBlock, ReviewOutput,
 };
 pub use review_compact::{
-    count_below_floor, severity_rank, strip_finding_diagrams, to_compact_review_output,
-    to_compact_review_output_for, CompactMultiReviewOutput, CompactReviewBlock,
-    CompactReviewOutput,
+    count_below_floor, count_hidden_info, severity_rank, strip_finding_diagrams,
+    to_compact_review_output, to_compact_review_output_for, CompactMultiReviewOutput,
+    CompactReviewBlock, CompactReviewOutput,
 };
 
 #[cfg(test)]

@@ -382,6 +382,7 @@ int = = = ;
                         })
                         .collect(),
                     findings_below_floor: output::count_below_floor(&findings, min_rank),
+                    info_findings_below_floor: output::count_hidden_info(&findings, min_rank),
                     all_findings: findings
                         .into_iter()
                         .filter(|f| output::severity_rank(&f.severity) >= min_rank)
