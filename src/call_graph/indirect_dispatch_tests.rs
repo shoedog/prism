@@ -146,6 +146,14 @@ fn level2_opens_nothing_without_an_initializer_of_that_name() {
             "an element given a call's result",
             "void run(fn_t *t, int i) {\n    t[0] = make(h1);\n    helper();\n    t[i](1);\n}\n",
         ),
+        (
+            "an element given a call on a compound literal, in parentheses",
+            "void run(fn_t *t, int i) {\n    t[0] = (pick((struct arg){ h1 }));\n    t[i](1);\n}\n",
+        ),
+        (
+            "braces that do not balance, an opening brace in each #if arm",
+            "void run(int i) {\n    t[i](1);\n}\nstatic struct row t[] = {\n#ifdef FAST\n    { h1, {\n#else\n    { h2, {\n#endif\n    0 } },\n};\n",
+        ),
     ];
     assert_rows(&rows, &[]);
 }
