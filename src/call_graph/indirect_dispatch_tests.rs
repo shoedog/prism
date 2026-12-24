@@ -62,6 +62,10 @@ fn level2_reads_every_table_form_that_holds_an_initializer() {
             "void (*t[])(int) = { h1, h2 };\nvoid run(int i) {\n    (*t[i])(1);\n}\n",
         ),
         (
+            "the element in parentheses",
+            "static fn_t t[] = { h1, h2 };\nvoid run(int i) {\n    (t[i])(1);\n}\n",
+        ),
+        (
             "const pointers, a sized array and an attribute",
             "void (*const t[sizeof(int[2])])(int) __attribute__((unused)) = { h1, h2 };\nvoid run(int i) {\n    t[i](1);\n}\n",
         ),
