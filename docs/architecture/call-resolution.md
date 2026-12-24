@@ -312,6 +312,15 @@ type under a version path is not followed; `x := &T[A]{}` has no type and keeps 
 name; a syntax error in the caller's own file drops the type of `x := q.F()`, and beside an import of a
 version path the older scan can type a receiver there by a wrong declaration.
 
+A Go call on an interface value (`src/resolution/go/satisfiers.rs`) has every method of the repository whose
+type satisfies the interface as an `Exact` target (#1155). Whether some code makes a value of the type is not
+asked: Go converts to an interface without a word in the source, and a type can be made by `new`, a composite
+element, a zero value, a generic or `reflect`. A set has no size limit. A target in a file of another build
+stays, since it is right in that build. An implementer in a `_test.go` file is a target only for a call in a
+`_test.go` file that can see it. A type that has only some methods of the interface itself and the others by
+embedding is missed on the usual route (`go_visible_s4_implementers_with_memo` leaves promoted methods out);
+the route of a proven interface owner (`go_proven_interface_consult`) counts them.
+
 A call `b.f.M(..)` or `b.f1.f2.M(..)` whose `b` is the receiver of the method around it gets its edge from the
 declared type of the field (#1088 PR 4b, `src/resolution/go/receiver_base.rs`): `Exact` when every step is
 proved. `b` must be the receiver by the declaration at that byte (a shadowing local, a parameter or a loop
