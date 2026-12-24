@@ -15,6 +15,8 @@ mod concrete_receiver_manifest_test;
 mod concrete_receiver_qualified_fix2_test;
 mod concrete_receiver_route_test;
 mod concrete_receiver_unproven_test;
+mod embedded_implementer_review_test;
+mod embedded_implementer_test;
 mod generic_call_shapes_test;
 mod indexed_builtin_grammar_test;
 mod indexed_value_compat_test;

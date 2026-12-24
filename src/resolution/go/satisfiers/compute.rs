@@ -1,6 +1,6 @@
-//! Caller-dependent selection, unchanged from the pre-memo implementation.
+//! Caller-dependent selection of declared and promoted method suppliers.
+use super::supply::Supply;
 use super::*;
-use crate::resolution::go::promoted_snapshot::GoPromotedSnapshotMethodConsult;
 
 impl CallGraph {
     pub(in crate::resolution) fn go_compute_caller_scoped_satisfiers<'a>(
@@ -11,16 +11,10 @@ impl CallGraph {
         include_promoted: bool,
     ) -> GoCallerScopedSatisfiers<'a> {
         let mut evidence = crate::resolution::go::owner_partition::GoPartitionEvidence::default();
+        let mut path_is_visible = self.go_path_visibility(caller_file);
         let mut promoted_telemetry = GoProvenPromotedSupplyTelemetry::default();
-        let mode = self.go_owner_reference_mode(interface_owner, caller_file);
-        let interface =
-            crate::resolution::go::owner_partition::select_interface_signatures_with_mode(
-                interface_owner,
-                caller_file,
-                mode,
-                &self.go_interface_declarations,
-                &self.go_file_profiles,
-            );
+        let (interface, defining_files) =
+            self.go_satisfier_requirements(interface_owner, caller_file, include_promoted);
         evidence.merge(interface.evidence);
         let Some(required) = interface.value else {
             return GoCallerScopedSatisfiers {
@@ -38,15 +32,21 @@ impl CallGraph {
         let mut all_satisfiers: BTreeSet<&'a FunctionId> = BTreeSet::new();
         let mut conflicting_owners = 0usize;
         let mut uncertain_owners = 0usize;
-        let mut concrete_owners: BTreeSet<&GoOwnerIdentity> =
-            self.go_method_declarations.keys().collect();
-        if include_promoted {
-            concrete_owners.extend(self.go_promoted_selector_snapshot().owners.keys());
-        }
-        for concrete_owner in concrete_owners {
+        let methods = &self.go_method_declarations;
+        let promoted_owners = include_promoted
+            .then(|| self.go_promoted_selector_snapshot().supply_owners.iter())
+            .into_iter()
+            .flatten()
+            .filter(|owner| !methods.contains_key(*owner));
+        for concrete_owner in methods.keys().chain(promoted_owners) {
             if requires_interface_namespace
                 && (concrete_owner.package_dir != interface_owner.package_dir
                     || concrete_owner.package_clause != interface_owner.package_clause)
+                && !(include_promoted
+                    && self
+                        .go_promoted_selector_snapshot()
+                        .interface_owners
+                        .contains_key(concrete_owner))
             {
                 continue;
             }
@@ -98,55 +98,34 @@ impl CallGraph {
                 conflicting_owners += 1;
                 continue;
             }
-            let mut supplied: BTreeMap<&str, &'a FunctionId> = BTreeMap::new();
-            for (name, signature) in &required {
-                if let Some(method) = visible_methods
-                    .get(name.as_str())
-                    .and_then(|methods| methods.first())
-                {
-                    if !method.generic
-                        && self.go_method_supplies(method, interface_owner, signature)
-                    {
-                        supplied.insert(name, &method.function_id);
-                    }
-                    // An own method shadows a promoted method even when its
-                    // signature does not satisfy this interface.
-                    continue;
+            let mut target = None;
+            let satisfies = required.iter().all(|(name, signature)| {
+                let own = visible_methods.get(name.as_str());
+                let of_package = self.go_may_supply_name(concrete_owner, interface_owner, name);
+                let supply =
+                    if let Some(method) = own.filter(|_| of_package).and_then(|own| own.first()) {
+                        // An own method shadows a promoted method even when its
+                        // signature does not satisfy this interface.
+                        let supplies = !method.generic
+                            && self.go_method_supplies(method, interface_owner, signature);
+                        supplies.then_some(Supply::Method(&method.function_id))
+                    } else if include_promoted {
+                        self.go_promoted_supply(
+                            concrete_owner,
+                            interface_owner,
+                            (name, signature, defining_files[name.as_str()].as_ref()),
+                            &mut path_is_visible,
+                            &mut promoted_telemetry,
+                        )
+                    } else {
+                        None
+                    };
+                if let (Some(Supply::Method(method)), true) = (&supply, name == method_name) {
+                    target = Some(*method);
                 }
-                if !include_promoted {
-                    continue;
-                }
-                match crate::resolution::go::promoted_snapshot::consult_promoted_snapshot_method(
-                    self.go_promoted_selector_snapshot(),
-                    &self.go_method_declarations,
-                    concrete_owner,
-                    name,
-                ) {
-                    GoPromotedSnapshotMethodConsult::Hit(hit) => {
-                        if self.go_method_supplies(hit.declaration, interface_owner, signature) {
-                            supplied.insert(name, &hit.promoted.target);
-                        } else {
-                            promoted_telemetry.signature_drop += 1;
-                        }
-                    }
-                    GoPromotedSnapshotMethodConsult::ConflictDrop => {
-                        promoted_telemetry.conflict_drop += 1;
-                    }
-                    GoPromotedSnapshotMethodConsult::VariantDrop => {
-                        promoted_telemetry.variant_drop += 1;
-                    }
-                    GoPromotedSnapshotMethodConsult::InvariantDrop => {
-                        promoted_telemetry.invariant_drop += 1;
-                    }
-                    GoPromotedSnapshotMethodConsult::Miss => {}
-                }
-            }
-            let satisfies = required
-                .keys()
-                .all(|name| supplied.contains_key(name.as_str()));
-            if let Some(target) = supplied.get(method_name).filter(|_| satisfies) {
-                all_satisfiers.insert(target);
-            }
+                supply.is_some()
+            });
+            all_satisfiers.extend(target.filter(|_| satisfies));
         }
         if all_satisfiers.is_empty() && (conflicting_owners > 0 || uncertain_owners > 0) {
             evidence.conflict |= conflicting_owners > 0;

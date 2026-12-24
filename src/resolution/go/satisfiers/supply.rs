@@ -1,12 +1,147 @@
 //! Whether one declared method supplies one method of an interface (#1088).
 
-use crate::call_graph::CallGraph;
+use crate::call_graph::{CallGraph, FunctionId};
+use crate::resolution::go::build_profile::{profile_allows_exact, profiles_share_build};
 use crate::resolution::go::concrete_receiver::GoDeclarationKind;
 use crate::resolution::go::owner_partition::GoMethodDeclaration;
-use crate::resolution::{dir_of, GoOwnerIdentity};
+use crate::resolution::go::promoted_snapshot::{
+    consult_promoted_snapshot_method, GoPromotedSnapshotMethodConsult,
+};
+use crate::resolution::{dir_of, GoOwnerIdentity, GoProvenPromotedSupplyTelemetry};
 use crate::type_providers::go::GoTypeProvider;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// How a type has a method of an interface.
+pub(super) enum Supply<'a> {
+    Method(&'a FunctionId),
+    /// By an embedded interface: the method that runs is not known.
+    Interface,
+}
 
 impl CallGraph {
+    /// A type outside the package of an interface with the unexported method `name` can have it
+    /// only by an embed.
+    pub(super) fn go_may_supply_name(
+        &self,
+        owner: &GoOwnerIdentity,
+        interface: &GoOwnerIdentity,
+        name: &str,
+    ) -> bool {
+        name.starts_with(char::is_uppercase)
+            || (&owner.package_dir, &owner.package_clause)
+                == (&interface.package_dir, &interface.package_clause)
+    }
+
+    /// The method `name` that `owner` has by an embed, if it supplies that of the interface.
+    pub(super) fn go_promoted_supply<'a>(
+        &'a self,
+        owner: &GoOwnerIdentity,
+        interface: &GoOwnerIdentity,
+        (name, required, defining_files): (&str, &str, Option<&BTreeSet<&str>>),
+        path_is_visible: &mut impl FnMut(&'a BTreeSet<String>) -> bool,
+        telemetry: &mut GoProvenPromotedSupplyTelemetry,
+    ) -> Option<Supply<'a>> {
+        let snapshot = self.go_promoted_selector_snapshot();
+        let of_package = |file: &str| {
+            let clause = self.go_file_profiles.get(file).map(|p| &p.package_clause);
+            name.starts_with(char::is_uppercase)
+                || dir_of(file) == interface.package_dir
+                    && clause == Some(&interface.package_clause)
+        };
+        let methods = &self.go_method_declarations;
+        match consult_promoted_snapshot_method(snapshot, methods, owner, name) {
+            GoPromotedSnapshotMethodConsult::Hit(hit)
+                if of_package(&hit.declaration.defining_file)
+                    && hit.promoted.profile_paths.iter().any(&mut *path_is_visible) =>
+            {
+                let file = &hit.declaration.defining_file;
+                if !hit.declaration.signature.as_deref().is_some_and(|written| {
+                    !hit.declaration.alias_array_length
+                        && self.go_promoted_signatures_match(
+                            written,
+                            file,
+                            required,
+                            defining_files,
+                        )
+                        && !self.go_signature_names_two_types(file, interface, required)
+                }) {
+                    telemetry.signature_drop += 1;
+                    return None;
+                }
+                Some(Supply::Method(&hit.promoted.target))
+            }
+            GoPromotedSnapshotMethodConsult::Interface(declared) => {
+                let supplies = declared.iter().any(|declared| {
+                    let (file, written) = (&declared.defining_file, &declared.signature);
+                    of_package(file)
+                        && !declared.alias_array_length
+                        && self.go_promoted_signatures_match(
+                            written,
+                            file,
+                            required,
+                            defining_files,
+                        )
+                        && !self.go_signature_names_two_types(file, interface, required)
+                        && path_is_visible(&declared.required_profiles)
+                });
+                supplies.then_some(Supply::Interface)
+            }
+            GoPromotedSnapshotMethodConsult::ConflictDrop => {
+                telemetry.conflict_drop += 1;
+                None
+            }
+            GoPromotedSnapshotMethodConsult::VariantDrop => {
+                telemetry.variant_drop += 1;
+                None
+            }
+            GoPromotedSnapshotMethodConsult::InvariantDrop => {
+                telemetry.invariant_drop += 1;
+                None
+            }
+            GoPromotedSnapshotMethodConsult::Hit(_) | GoPromotedSnapshotMethodConsult::Miss => None,
+        }
+    }
+
+    /// Memoize paths across all suppliers checked for this caller in one selection.
+    pub(super) fn go_path_visibility<'a, 'caller>(
+        &'a self,
+        caller_file: &'caller str,
+    ) -> impl FnMut(&'a BTreeSet<String>) -> bool + 'caller
+    where
+        'a: 'caller,
+    {
+        let profiles = &self.go_file_profiles;
+        let mut visible = BTreeMap::new();
+        move |path| {
+            *visible.entry(path).or_insert_with(|| {
+                let Some(caller) = profiles
+                    .get(caller_file)
+                    .filter(|p| profile_allows_exact(Some(p)))
+                else {
+                    return false;
+                };
+                let mut active = vec![caller];
+                for file in path {
+                    let Some(profile) = profiles.get(file) else {
+                        return false;
+                    };
+                    if !profile_allows_exact(Some(profile))
+                        || profile.is_test_file
+                            && (!caller.is_test_file
+                                || caller.package_clause != profile.package_clause
+                                || dir_of(caller_file) != dir_of(file))
+                    {
+                        return false;
+                    }
+                    if profile.is_constrained() && file != caller_file {
+                        active.push(profile);
+                    }
+                }
+                !path.is_empty() && profiles_share_build(&active)
+            })
+        }
+    }
+
     /// The signatures agree by their text, and no name in them is proved to be two types:
     /// `File` of `net/http` is not `File` of `io/fs`.
     pub(super) fn go_method_supplies(

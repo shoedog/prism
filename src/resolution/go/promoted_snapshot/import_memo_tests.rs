@@ -47,6 +47,8 @@ fn promoted_snapshot_matches_reference_and_scans_once_across_aliases_structs_and
                 "provider aliases and signatures share scans"
             );
             let types = provider.go_type_declaration_files();
+            let kinds =
+                provider.go_declaration_kind_index(&BTreeMap::new(), &BTreeMap::new(), &profiles);
             let structs = provider.go_struct_declarations();
             let interfaces = provider.go_interface_declarations();
             let methods = provider.go_method_declarations();
@@ -55,6 +57,7 @@ fn promoted_snapshot_matches_reference_and_scans_once_across_aliases_structs_and
                 &paths,
                 &profiles,
                 &types,
+                &kinds,
                 &structs,
                 &interfaces,
                 &methods,
@@ -65,6 +68,7 @@ fn promoted_snapshot_matches_reference_and_scans_once_across_aliases_structs_and
                     &paths,
                     &profiles,
                     &types,
+                    &kinds,
                     &structs,
                     &interfaces,
                     &methods,
@@ -104,11 +108,13 @@ fn missing_declaration_files_match_the_old_empty_map_fallback() {
     let empty = BTreeMap::new();
     let paths = BTreeMap::new();
     let profiles = BTreeMap::new();
+    let kinds = provider.go_declaration_kind_index(&BTreeMap::new(), &BTreeMap::new(), &profiles);
     let expected = import_reference::build_reference(
         &empty,
         &paths,
         &profiles,
         &types,
+        &kinds,
         &structs,
         &interfaces,
         &methods,
@@ -119,6 +125,7 @@ fn missing_declaration_files_match_the_old_empty_map_fallback() {
             &paths,
             &profiles,
             &types,
+            &kinds,
             &structs,
             &interfaces,
             &methods,

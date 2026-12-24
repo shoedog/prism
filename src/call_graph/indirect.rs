@@ -5,7 +5,12 @@ use super::{
     go, level4, CallGraph, CallKind, CallSite, CallSiteOrigin, FunctionId, JsLocalBinding,
 };
 use crate::ast::ParsedFile;
-use std::collections::{BTreeMap, BTreeSet};
+use crate::languages::Language;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+#[path = "c_dispatch_table.rs"]
+mod c_dispatch_table;
+use c_dispatch_table::DispatchTables;
 
 impl CallGraph {
     pub(crate) fn recompute_indirect_calls(&mut self, files: &BTreeMap<String, ParsedFile>) {
@@ -45,6 +50,7 @@ impl CallGraph {
         // then 3 parameter-passed function pointers.
         let known_fn_names: BTreeSet<String> = self.functions.keys().cloned().collect();
         let mut extra_sites: Vec<(FunctionId, CallSite)> = Vec::new();
+        let mut dispatch = HashMap::new();
 
         for (caller_id, sites) in self
             .calls
@@ -52,43 +58,35 @@ impl CallGraph {
             .filter(|(id, _)| crate::anon_owner::permits_legacy_indirect(id))
         {
             for site in sites {
-                if self.functions.contains_key(&site.callee_name) {
+                let Some(parsed) = files.get(&caller_id.file) else {
                     continue;
-                }
-
-                let parsed = match files.get(&caller_id.file) {
-                    Some(p) => p,
-                    None => continue,
                 };
 
-                // Level 2: array dispatch table — callee_name like "handlers[0]".
-                if site.callee_name.contains('[') {
-                    let array_name = site.callee_name.split('[').next().unwrap_or("");
-                    if array_name.is_empty() {
-                        continue;
-                    }
-
-                    let func_source = Self::extract_func_source(parsed, caller_id);
-                    let targets = crate::ast::resolve_array_dispatch(
-                        &func_source,
-                        array_name,
-                        &known_fn_names,
-                    );
-                    let file_targets = if targets.is_empty() {
-                        crate::ast::resolve_array_dispatch(
+                // The bracket is only a lazy-index hint. The tree and the source
+                // call span determine whether the callee reads a dispatch table.
+                let bracket = site.callee_name.contains('[');
+                if parsed.language == Language::C
+                    && (bracket || site.qualifier.as_ref().is_some_and(|q| q.contains('[')))
+                {
+                    let table = dispatch.entry(caller_id.file.as_str()).or_insert_with(|| {
+                        DispatchTables::new(
+                            parsed.tree.root_node(),
                             &parsed.source,
-                            array_name,
                             &known_fn_names,
                         )
-                    } else {
-                        Vec::new()
-                    };
-                    for target in targets.iter().chain(file_targets.iter()) {
-                        extra_sites.push((
-                            caller_id.clone(),
-                            Self::indirect_call_site(caller_id, target.clone(), site),
-                        ));
+                    });
+                    let span = (site.start_byte, site.end_byte);
+                    if table.certifies(span) {
+                        extra_sites.extend(table.targets(span).map(|target| {
+                            (
+                                caller_id.clone(),
+                                Self::indirect_call_site(caller_id, target.to_owned(), site),
+                            )
+                        }));
+                        continue;
                     }
+                }
+                if bracket || self.functions.contains_key(&site.callee_name) {
                     continue;
                 }
 
@@ -131,6 +129,12 @@ impl CallGraph {
                     continue;
                 }
                 if site.qualifier.is_none() {
+                    continue;
+                }
+                if dispatch
+                    .get(caller_id.file.as_str())
+                    .is_some_and(|table| table.certifies((site.start_byte, site.end_byte)))
+                {
                     continue;
                 }
                 if !site
@@ -217,7 +221,7 @@ impl CallGraph {
                         drop_reason: None,
                     };
                     let result: Result<_, go::callback::GoLevel3DropReason> = (|| {
-                        if parsed.language != crate::languages::Language::Go {
+                        if parsed.language != Language::Go {
                             return Err(go::callback::GoLevel3DropReason::NonGoOrTest);
                         }
                         if site.arg_spread {
@@ -381,16 +385,12 @@ impl CallGraph {
             local_binding: JsLocalBinding::Unchecked,
         }
     }
-
-    /// Extract the source text for a function from its parsed file.
-    fn extract_func_source(parsed: &ParsedFile, func_id: &FunctionId) -> String {
-        let lines: Vec<&str> = parsed.source.lines().collect();
-        let start = func_id.start_line.saturating_sub(1); // 1-indexed to 0-indexed
-        let end = func_id.end_line.min(lines.len());
-        lines[start..end].join("\n")
-    }
 }
 
 #[cfg(test)]
 #[path = "indirect_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "indirect_dispatch_tests.rs"]
+mod dispatch_tests;

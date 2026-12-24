@@ -401,6 +401,10 @@ mod stream;
 ///   edges and their argument, return and callback flow change, and `CallGraph` loses the Go live types and
 ///   the counters of their choice and gains the types of asserted operands, so its layout changes.
 /// - v234: comment trivia occupies no argument or parameter position (#1181); call and flow edges change.
+/// - v236: a dispatch table is read in C and C++ only, from its braced initializer (#1174); indirect call edges
+///   and their argument and return flow change. Same layout.
+/// - v237: Go interface dispatch counts promoted methods (#1155 slice 1). Call edges and their
+///   flows change, and the Go selector snapshot holds a second table of owners for interface calls.
 /// - v238: Go function-literal assignment slots and write order constrain same-line flow (#1187).
 const CACHE_VERSION: u32 = 238;
 

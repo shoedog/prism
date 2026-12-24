@@ -315,3 +315,22 @@ fn phase_observation_excludes_unrelated_graphs() {
         assert!(PHASE_COUNTS.with(|slot| slot.borrow().is_none()));
     });
 }
+
+#[test]
+fn promotion_walk_skips_owners_without_any_supplier() {
+    let source = "package p
+import \"io\"
+type I interface{ M() }
+type PartlyRead interface{ io.Reader }
+type NoSupplier struct{ PartlyRead }
+type Base struct{}
+func (Base) M() {}
+";
+    let graph = CallGraph::build(&BTreeMap::from([(
+        "p/a.go".into(),
+        ParsedFile::parse("p/a.go", source, Language::Go).unwrap(),
+    )]));
+    let result = graph.go_compute_caller_scoped_satisfiers(&owner("I"), "M", "p/a.go", true);
+    assert_eq!(targets(&result), ["p/a.go:7"]);
+    assert_eq!(result.promoted.conflict_drop, 0, "visited NoSupplier");
+}

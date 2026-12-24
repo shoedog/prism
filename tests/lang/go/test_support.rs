@@ -2,6 +2,7 @@ use prism::ast::ParsedFile;
 use prism::call_graph::CallGraph;
 use prism::repo_loader::load_repo;
 use std::collections::BTreeMap;
+use std::path::Path;
 
 pub(crate) fn build_go(sources: &[(&str, &str)]) -> CallGraph {
     build_go_with_module(sources, "example")
@@ -20,7 +21,11 @@ pub(crate) fn build_go_with_module(sources: &[(&str, &str)], module: &str) -> Ca
             .expect("create fixture directory");
         std::fs::write(path, source).expect("write Go fixture");
     }
-    let repo = load_repo(root.path()).expect("load Go fixture through repo_loader");
+    load_graph(root.path())
+}
+
+pub(crate) fn load_graph(root: &Path) -> CallGraph {
+    let repo = load_repo(root).expect("load Go fixture through repo_loader");
     CallGraph::build_with_scope_graph_inputs(&repo.files, repo.scope_graph_inputs.as_ref())
 }
 

@@ -47,6 +47,7 @@ pub struct GoInterfaceDeclaration {
     pub embedded_types: BTreeSet<String>,
     pub generic: bool,
     pub dispatchable: bool,
+    pub(crate) alias_array_methods: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -57,6 +58,7 @@ pub struct GoMethodDeclaration {
     pub generic: bool,
     pub is_pointer_receiver: bool,
     pub function_id: crate::call_graph::FunctionId,
+    pub(crate) alias_array_length: bool,
 }
 
 pub type GoStructDeclarations = BTreeMap<GoOwnerIdentity, BTreeSet<GoStructDeclaration>>;

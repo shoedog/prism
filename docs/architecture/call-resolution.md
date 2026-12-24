@@ -315,12 +315,56 @@ version path the older scan can type a receiver there by a wrong declaration.
 A Go call on an interface value (`src/resolution/go/satisfiers.rs`) has the method of every type that prism
 finds to satisfy the interface as an `Exact` target (#1155). Whether some code makes a value of the type is not
 asked: Go converts to an interface without a word in the source, and a type can be made by `new`, a composite
-element, a zero value, a generic or `reflect`. A set has no size limit. Another build is no
-reason to drop a target, since that build may have it. An implementer in a `_test.go` file is a target only for a call in a
-`_test.go` file that can see it. Not targets: a type that declares a method the interface asks for more than
-once (one per platform), a generic type, and a type that gets some or all of the methods by embedding on the
-usual route (`go_visible_s4_implementers_with_memo` leaves promoted methods out; the route of a proven
-interface owner, `go_proven_interface_consult`, counts them).
+element, a zero value, a generic or `reflect`. A set has no size limit. Declared methods are checked
+in builds visible to the caller. An implementer in a `_test.go` file is a target only for a call in a
+`_test.go` file that can see it.
+
+Concrete receiver calls use the concrete selector snapshot. Interface satisfaction also counts
+methods promoted from embedded fields. Either `T` or `*T` can supply an interface value, so
+satisfaction uses the pointer method set. A field or method of
+the same name at a shallower depth hides a promotion, even if the method has a different signature.
+Competing selectors at the same depth prevent promotion. An embedded interface supplies its methods
+at one depth, including methods it inherits from other interfaces. Its methods can complete the
+satisfier's method set, but the embedded value's dynamic type determines the body that runs.
+The interface manifest and dispatch oracle identify each target by its method body's declaring type and location.
+
+For interface satisfaction, an unread named embed in a struct, such as one from the standard library
+or an unloaded module,
+can affect methods at its own depth and deeper. A promotion counts only if it lies strictly
+above every unread embed. The embed's written field name can still hide a promotion at the
+depth of the struct that declares the field. An embedded defined type supplies its own methods if its
+underlying type cannot have fields or interface methods. A chain of uniquely declared definitions in
+the same package can establish this. Other defined types count as unread at their embed depth. A promotion requires one build that includes the caller, the type
+declarations along its recorded path, and the file declaring the method. The snapshot omits the
+declaration files of aliases resolved along that path. If a selector outcome varies across builds
+considered by the owner walk, or an embedded interface is missing a part in one of those builds, the
+owner supplies no embedded methods. Methods the owner declares itself still count.
+For a promoted method, array lengths in its signature must match as literals, as expressions
+bound in the same package, or as references to the same imported constant. Prism uses the
+signature declaration files and their imports for this comparison without evaluating constants.
+A constant from a package outside the repository matches only when the import explicitly names the
+package, so `[sha256.Size]byte` with a plain `import "crypto/sha256"` does not match (#1179).
+
+The remaining embedding cases are tracked in #1179.
+
+- An optional tagged method can suppress otherwise stable promotions even at a call in a file with the same tag.
+- An owner snapshot or caller path above the build solver’s eight-free-tag budget supplies no promotion.
+- Methods declared once per platform can be missed, and separately proved methods can come from incompatible builds.
+- Selector comparison uses the spelling of private names, and inherited private interface requirements can lose their declaring package.
+- Methods in `_test.go` can supply or hide promotions in a Go test build that the selector snapshot misses.
+- A method declared on a receiver alias can be missed when that alias is indexed apart from the receiver type.
+- Files or directories whose names start with `_` or `.` can supply or hide methods in Prism when the Go tool skips them.
+- Generic receivers and instantiated generic embeds can leave methods out of the snapshot.
+- An embedded predeclared `error` can cause Prism to miss an implementer because it has no source declaration of `Error() string`.
+- An embedded interface with an unread part can prevent use of otherwise readable methods.
+- An alias of an inline interface can leave its methods unread.
+- A promoted signature or its interface requirement with a nonliteral array length introduced by
+  an alias is withheld, even when both signatures use the same alias.
+- An array length written as an expression with a decimal point, such as `[1.0 + 31]byte`, does
+  not match in a promoted signature.
+- A recursive pointer embed can prevent use of an otherwise valid promotion.
+
+Return flow for a call with several targets is tracked in #1172.
 
 A value in `x` of `x.(T).M()` has the methods of the type of `x` too, so a target goes when neither its type
 nor a struct known to embed it can have a method of each of their names
@@ -329,8 +373,8 @@ that stay. The type of `x` is
 the one a receiver `x` would have, or the `I` of `x := v.(I)` (`src/call_graph/go/asserted_operand.rs`). The
 set stays whole where that gives no type (a range variable, an element of a map, a field of the method's own
 receiver, the name of a type switch, a call `f().(T)`) or an interface that embeds one of another package. A
-target stays when its type was not read in full: it embeds a type of another module, or is defined by a named
-type (but a name like `string` is always read as the predeclared type, also where the package declares its own).
+target stays when its type was not read in full, for example when it embeds a type of another module or
+is defined by a named type whose underlying shape is unknown.
 Not seen (#1175): a wrapper that forwards to the target through an embedded interface, and an embedder that
 is anonymous, local, a defined type of a struct or an instance of a generic one; such a target can go although
 it runs.
@@ -354,6 +398,59 @@ A Go bare call `f(..)` binds a function of the caller's own package or nothing (
 ## Go Import Specs & Site-Local Binding
 
 Go import specs and site-local binding (#1088, `src/ast/go/import_specs.rs`, `src/ast/go/qualifier_scope.rs`; read by the import-identity facts) assume source the Go compiler accepts: a file Tree-sitter parses without an error that Go rejects can still get an import answer from `binding_at` (a pinned known limit). `binding_at` answers `Unknown` for every query of a file that is not boundary-agreed (`src/ast/go/boundary_cert.rs`; a file whose tree holds any parse error is never agreed, since error recovery can hide a missed separator and the clean declarations beside the damaged one are refused too; the verdict is computed once per `ParsedFile`): at some semicolon Go inserts at a line break (after an identifier, a literal, `)`, `]`, `}`, `break`, `continue`, `fallthrough`, `return`, `++` or `--`, at a newline, a line comment or a general comment holding a newline), Tree-sitter ends no statement, spec, declaration, field or interface element.
+
+## Dispatch Tables (C and C++)
+
+Level 2 adds targets from certified C array initializers (#1174). C++ gets no targets from
+this rule. The index accounts for uses of the table name across the parsed file and keys
+calls by their byte spans.
+
+- A one-dimensional file-scope array needs exactly one braced initializer. File-scope
+  declarations of the same array without an initializer may accompany it. The declaration,
+  initializer and containing function must parse cleanly. Preprocessor nodes around the
+  declaration or inside the initializer disqualify the table.
+- Other uses of the table name must be subscript reads, uses in `sizeof`, or a sole argument
+  to a count-like call. A local declaration, macro use of the spelling, write or address taken
+  disqualifies the table. An `asm` output writes its operand. Access through a proved pointer
+  field reads that field. A count-like call must have a bare callee with no same-file declaration
+  and no known repository function. A same-file counting macro must contain `sizeof` and be
+  free of `=`, `++`, `--`, `&`, `{`, `;` and calls other than `sizeof`. For the check on
+  counting macros, `(name)(` is treated as a call unless the name is a C type word or ends
+  in `_t`. A subscript read passed to a same-file function-like macro requires a body free of
+  assignments, `++`, `--`, `&` and calls other than `sizeof`. Comparisons and `&&` are read tokens.
+  An object-like macro whose body is a single macro name inherits that macro's read check.
+  Cycles and conflicting alias definitions disqualify the table. Comments and literals are ignored
+  when checking replacement tokens.
+- Array slots are all positional or all distinct `[X] =` designators. A decimal integer
+  spelling or a plain identifier can be used, and plain ASCII character literals can be used
+  in tables that use character designators throughout. For rows, a struct defined once in
+  the file must establish the field layout. Same-file typedef chains can identify row and
+  field types. A same-file macro matching the row tag, a typedef used by the layout or any field
+  name disqualifies the table. Each row uses positional entries or unique `.field =` designators.
+  A designator can name a field of unknown type and supplies its value directly. Positional entries
+  require a known field type. Standard scalar typedef spellings such as `size_t`, `uint32_t`
+  and `bool` count as scalar when the file has no definition for them. Aggregate fields consume
+  one braced entry, and a string literal consumes one one-dimensional array of `char`, `signed char`
+  or `unsigned char`. A row containing only a positional integer zero or `NULL` contributes no targets.
+- Calls select `t[i]` or `t[i].field`, with optional parentheses and dereference around
+  the callee. Each selected slot across the initializer contributes a known function name
+  or its address, optionally parenthesized or cast. A scalar row field can wrap its initializer
+  in a single pair of braces. A nonfunction declarator of the same name anywhere in the file
+  disqualifies the table when that name initializes a selected slot. Empty slots, integer zero
+  (including spellings such as `0L`, `0UL` and `0x0`), and `NULL` contribute no target. Any other
+  selected initializer that cannot be resolved to a known function disqualifies the table.
+  A certified site uses the certificate as its sole source of indirect targets. Level 4's
+  field-name fallback also skips other calls in the same caller on a line with a Level 1 or
+  Level 2 target.
+
+Symbolic designators are compared by spelling, so `[CMD_A]` and `[CMD_ALIAS]` may denote the
+same slot. The certificate trusts a callee absent from the file's macro definitions for a
+subscript argument and trusts an otherwise eligible count-like call without a same-file macro.
+It does not track macros that forward an argument as an lvalue, as in `SLOT(t[0]) = h2`.
+Whole-array typedefs, nested subscripts and mutations outside the file are beyond this proof.
+The certificate compares names as spelled, so line splices within names, `\u` escapes,
+`##`, header macros and linker names are outside its model, and it names both definitions
+of a function under `#if` as it would for a direct call.
 
 ## Static-Binding `Exact` Contract, JS/TS Aliases, `require` & Module Routes
 

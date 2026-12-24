@@ -33,6 +33,28 @@ impl GoTypeDeclarationForm {
                     .is_some_and(|bits| matches!(bits, "" | "8" | "16" | "32" | "64" | "128"))
             })
     }
+
+    /// A same-package chain of single definitions can prove a fieldless embed.
+    fn embed_is_fieldless(owner: &GoOwnerIdentity, declarations: &GoTypeDeclarations) -> bool {
+        let mut owner = owner.clone();
+        let mut seen = BTreeSet::new();
+        while seen.insert(owner.name.clone()) {
+            let Some(definitions) = declarations.get(&owner) else {
+                return false;
+            };
+            let Some(declaration) = definitions.first().filter(|_| definitions.len() == 1) else {
+                return false;
+            };
+            let Self::Defined { target } = &declaration.form else {
+                return false;
+            };
+            owner.name.clone_from(target);
+            if !declarations.contains_key(&owner) {
+                return target.starts_with("chan<-") || declaration.form.is_fieldless();
+            }
+        }
+        false
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -70,6 +92,8 @@ pub struct GoDeclarationKindEntry {
     /// A type defined by a type without fields: it has no methods but the declared ones.
     #[serde(default)]
     pub fieldless: bool,
+    #[serde(default)]
+    pub(super) embed_fieldless: bool,
 }
 
 pub type GoDeclarationKindIndex = BTreeMap<GoOwnerIdentity, GoDeclarationKindEntry>;
@@ -162,6 +186,7 @@ pub(crate) fn declaration_kind_index(
                     kind,
                     underlying_func,
                     fieldless,
+                    embed_fieldless: GoTypeDeclarationForm::embed_is_fieldless(owner, declarations),
                 },
             )
         })
