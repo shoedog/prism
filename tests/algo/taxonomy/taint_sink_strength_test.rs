@@ -168,6 +168,7 @@ fn python_output_is_strong_only_with_a_reason_to_be_a_web_response() {
         py("response.write", "def h(response, d):\n    x = d.v  # SEED\n    response.write(x)  # SINK\n", W),
         py("self.wfile.write", "class H:\n    def do_GET(self, d):\n        x = d.v  # SEED\n        self.wfile.write(x)  # SINK\n", W),
         py("api_resp.write", "def h(api_resp, d):\n    x = d.v  # SEED\n    api_resp.write(x)  # SINK\n", W),
+        py("a whole word only", "def h(apiResponse, d):\n    x = d.v  # SEED\n    apiResponse.write(x)  # SINK\n", S),
         // The imports of the file.
         py("tornado handler", "import tornado.web\nclass H(tornado.web.RequestHandler):\n    def get(self, d):\n        x = d.v  # SEED\n        self.write(x)  # SINK\n", W),
         py("aiohttp", "from aiohttp import web\nasync def h(out, d):\n    x = d.v  # SEED\n    await out.write(x)  # SINK\n", W),
@@ -175,11 +176,22 @@ fn python_output_is_strong_only_with_a_reason_to_be_a_web_response() {
         py("http.server", "import http.server as hs\ndef page(out, d):\n    x = d.v  # SEED\n    out.write(x)  # SINK\n", W),
         py("typed ASGI send", "from starlette.types import Send\nasync def app(send: Send, d):\n    x = d.v  # SEED\n    await send(x)  # SINK\n", W),
         py("import in a function", "def page(out, d):\n    from flask import request\n    x = d.v  # SEED\n    out.write(x)  # SINK\n", W),
+        py("typed response of aiohttp", "from aiohttp.web_response import StreamResponse\ndef h(out, d):\n    x = d.v  # SEED\n    out.write(x)  # SINK\n", W),
+        py("django template response", "from django.template.response import TemplateResponse\ndef h(out, d):\n    x = d.v  # SEED\n    out.write(x)  # SINK\n", W),
+        py("flask_socketio", "from flask_socketio import send\ndef h(d):\n    x = d.v  # SEED\n    send(x)  # SINK\n", W),
+        // A plain import of the package, and a web module named through it.
+        py("tornado hello world", "import asyncio\nimport tornado\nclass H(tornado.web.RequestHandler):\n    def get(self, d):\n        x = d.v  # SEED\n        self.write(x)  # SINK\n", W),
+        py("aiohttp through the package", "import aiohttp\nasync def h(d):\n    x = d.v  # SEED\n    out = aiohttp.web.StreamResponse()\n    await out.write(x)  # SINK\n", W),
+        py("package under another name", "import tornado as t\nclass H(t.web.RequestHandler):\n    def get(self, d):\n        x = d.v  # SEED\n        self.write(x)  # SINK\n", W),
+        py("another module of the package", "import tornado.ioloop\nclass H(tornado.web.RequestHandler):\n    def get(self, d):\n        x = d.v  # SEED\n        self.write(x)  # SINK\n", W),
         // A client of the web, and a name that only begins alike, are no reason.
+        py("client through the package", "import aiohttp\nimport tornado\ndef h(out, d):\n    c = aiohttp.ClientSession(), tornado.httpclient.HTTPClient()\n    x = d.v  # SEED\n    out.write(x)  # SINK\n", S),
+        py("web of something else", "import tornado\ndef h(self, out, d):\n    self.tornado.web.start()\n    x = d.v  # SEED\n    out.write(x)  # SINK\n", S),
         py("http client", "import aiohttp\nimport http.client\ndef h(out, d):\n    x = d.v  # SEED\n    out.write(x)  # SINK\n", S),
         py("other package", "import flasky\nimport django.dispatch\ndef h(out, d):\n    x = d.v  # SEED\n    out.write(x)  # SINK\n", S),
         // The ASGI message says it itself.
         py("raw ASGI message", "async def app(scope, receive, send, d):\n    x = d.v  # SEED\n    await send({'type': 'http.response.body', 'body': x})  # SINK\n", W),
+        py("message in a variable", "async def app(send, d):\n    x = d.v  # SEED\n    m = {'type': 'http.response.body', 'body': x}\n    await send(m)  # SINK\n", S),
         py("other message", "async def h(send, d):\n    x = d.v  # SEED\n    await send({'type': 'tick', 'body': x})  # SINK\n", S),
         // Another strong sink on the line.
         py("strong sink inside", "def h(f, d):\n    x = d.v  # SEED\n    f.write(eval(x))  # SINK\n", W),
