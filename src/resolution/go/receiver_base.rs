@@ -88,7 +88,7 @@ impl CallGraph {
         }
     }
 
-    /// Lines R2 to I; the owner of the last hop, or the first line not proved.
+    /// Lines R2 to B; the owner of the last hop, or the first line not proved.
     fn prove_receiver_base(
         &self,
         ctx: &GoReceiverCtx<'_>,
@@ -154,6 +154,11 @@ impl CallGraph {
             // set without them would hide the ones the site has by the method's name.
             GoConcreteReceiverRoute::InterfaceDispatch { .. } => Err("receiver_base_interface"),
             GoConcreteReceiverRoute::ConcreteDirect { owner: direct, .. }
+                if !self.sole_type_and_aliases(&owner, &direct, facts) =>
+            {
+                Err("receiver_base_build")
+            }
+            GoConcreteReceiverRoute::ConcreteDirect { owner: direct, .. }
                 if self.one_visible_method(&direct, method, ctx.caller_file) =>
             {
                 Ok(owner)
@@ -169,6 +174,23 @@ impl CallGraph {
         entry
             .and_then(|entry| entry.declaring_file.as_deref())
             .is_some_and(|file| self.no_other_build_unread(file))
+    }
+
+    /// Line B for the type of the last hop: `direct`, or an alias of it. An alias between the two
+    /// is not known by name, so every alias of `direct` has to pass.
+    fn sole_type_and_aliases(
+        &self,
+        owner: &GoOwnerIdentity,
+        direct: &GoOwnerIdentity,
+        facts: &GoReceiverFacts<'_>,
+    ) -> bool {
+        self.sole_type_declaration(direct, facts)
+            && (owner == direct
+                || facts.declaration_kinds.iter().all(|(alias, entry)| {
+                    !matches!(&entry.kind, GoDeclarationKind::AliasToConcrete { target }
+                        if target.owner == *direct)
+                        || self.sole_type_declaration(alias, facts)
+                }))
     }
 
     /// Whether no unread file can declare, for another build, a name `file` declares.
