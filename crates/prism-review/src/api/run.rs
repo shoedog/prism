@@ -164,6 +164,35 @@ fn run_algorithm_raw(
     diagnostics: &mut RunDiagnostics,
     expansion: &mut RunExpansion<'_>,
 ) -> Result<SliceResult> {
+    let uses_fallback = !matches!(
+        algorithm,
+        SlicingAlgorithm::BarrierSlice
+            | SlicingAlgorithm::Chop
+            | SlicingAlgorithm::Taint
+            | SlicingAlgorithm::ConditionedSlice
+            | SlicingAlgorithm::DeltaSlice
+            | SlicingAlgorithm::SpiralSlice
+            | SlicingAlgorithm::QuantumSlice
+            | SlicingAlgorithm::HorizontalSlice
+            | SlicingAlgorithm::VerticalSlice
+            | SlicingAlgorithm::AngleSlice
+            | SlicingAlgorithm::ThreeDSlice
+            | SlicingAlgorithm::ResonanceSlice
+            | SlicingAlgorithm::PhantomSlice
+            | SlicingAlgorithm::ContractSlice
+    ) && !(algorithm == SlicingAlgorithm::ProvenanceSlice
+        && config.algorithm == SlicingAlgorithm::ProvenanceSlice);
+    let effective_algo = if uses_fallback {
+        config.algorithm
+    } else {
+        algorithm
+    };
+    if (ctx.is_cpg_skipped() || inputs.is_cpg_skipped()) && effective_algo.needs_cpg() {
+        anyhow::bail!(
+            "ReviewOptions::skip_cpg cannot be used with CPG-dependent algorithm {}",
+            effective_algo.name()
+        );
+    }
     let mut result = match algorithm {
         SlicingAlgorithm::BarrierSlice => {
             let barrier_config = crate::algorithms::barrier_slice::BarrierConfig {
@@ -370,9 +399,9 @@ pub fn annotate_finding_parse_quality(
     }
 }
 
-fn parse_file_line(s: &str) -> Result<(String, usize)> {
+pub(crate) fn parse_file_line(s: &str) -> Result<(String, usize)> {
     let parts: Vec<&str> = s.rsplitn(2, ':').collect();
-    if parts.len() != 2 {
+    if parts.len() != 2 || parts[1].is_empty() {
         anyhow::bail!("Expected file:line format, got: {}", s);
     }
     let line: usize = parts[0]
@@ -706,6 +735,14 @@ pub fn review(
     config: &SliceConfig,
     params: &AlgorithmParams,
 ) -> Result<ReviewOutcome> {
+    if opts.skip_cpg {
+        if let Some(algo) = algorithms.iter().find(|a| a.needs_cpg()) {
+            anyhow::bail!(
+                "ReviewOptions::skip_cpg cannot be used with CPG-dependent algorithm {}",
+                algo.name()
+            );
+        }
+    }
     prism::build_pool::install(|| {
         let request = super::context_route::validate_for_review(params)?;
         let inputs = load_review_inputs(opts, diff_text)?;

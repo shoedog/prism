@@ -474,7 +474,26 @@ Upload it as a GitHub code-scanning annotation from a workflow:
 
 ## Diff input formats
 
-### Unified diff (from git)
+### Direct from Git or stdin
+
+```bash
+# Uncommitted tracked changes in --repo (working tree + index vs HEAD; stage new untracked files first)
+prism --repo . --git
+
+# Compare against an explicit revision or range (working-tree files must match the range's target commit)
+prism --repo . --git HEAD~1
+prism --repo . --git main..HEAD
+prism targets --repo . --git HEAD~1
+
+# Staged changes only (git diff --cached [REV]; fails closed if staged files also have unstaged edits on disk)
+prism --repo . --staged
+prism --repo . --staged --git main
+
+# Read a non-empty unified diff or JSON diff spec from stdin
+prism --repo . --diff -
+```
+
+### Unified diff file (from git)
 
 ```bash
 git diff > changes.patch
@@ -505,7 +524,9 @@ git show abc123 --format="" > changes.patch
 | Flag | Default | Description |
 |---|---|---|
 | `--repo`, `-r` | (required) | Path to the repository root |
-| `--diff`, `-d` | (required) | Path to unified diff or JSON diff file |
+| `--diff`, `-d` | (required unless `--git`/`--staged`) | Path to unified diff or JSON diff file, or `-` for stdin |
+| `--git [REV]` | | Read a two-tree unified diff directly via `git -C <repo> diff [REV]` (`REV` defaults to `HEAD`; conflicts with `--diff`). Selected working-tree files must match the target snapshot; combined merge diffs (`<merge>^!`) are rejected (use `<merge>^1..<merge>` or `<merge>^-`). |
+| `--staged` | off | Read staged diff via `git -C <repo> diff --cached [REV]` (conflicts with `--diff` and commit ranges). Selected working-tree files must match the staged index. |
 | `--algorithm`, `-a` | `leftflow` | Algorithm name (see `--list-algorithms`) |
 | `--format`, `-f` | `text` | `text`, `json`, `paper`, `review`, `callers`, `mermaid`, `sarif` |
 | `--list-algorithms` | | Print all algorithms and exit |

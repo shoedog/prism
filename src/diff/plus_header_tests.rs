@@ -36,7 +36,8 @@ fn escapes_of_a_quoted_path() {
         ("/dev/null\t1970-01-01", None),
     ];
     for (raw, path) in rows {
-        assert_eq!(parse_plus_header_path(raw).as_deref(), path, "{raw}");
+        let got = resolve_plus_header_path(raw, &SectionMeta::default());
+        assert_eq!(got.as_deref(), path, "{raw}");
     }
 }
 

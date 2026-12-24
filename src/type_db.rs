@@ -241,6 +241,23 @@ impl TypeDatabase {
         format!("{:x}", hasher.finalize())
     }
 
+    /// Validate that `compile_commands_path` can be read and parsed as a JSON
+    /// compilation database without invoking `clang` on each translation unit.
+    ///
+    /// Used by the AST-only review fast path (`ReviewOptions::skip_cpg`) so an
+    /// unreadable or malformed `--compile-commands` path still emits a build
+    /// warning without spawning unused `clang` subprocesses.
+    pub fn validate_compile_commands(compile_commands_path: &Path) -> Result<()> {
+        let _ = Self::read_compile_commands(compile_commands_path)?;
+        Ok(())
+    }
+
+    fn read_compile_commands(compile_commands_path: &Path) -> Result<Vec<CompileCommand>> {
+        let content = std::fs::read_to_string(compile_commands_path)
+            .with_context(|| format!("reading {}", compile_commands_path.display()))?;
+        serde_json::from_str(&content).with_context(|| "parsing compile_commands.json")
+    }
+
     /// Build a TypeDatabase from a `compile_commands.json` file.
     ///
     /// For each translation unit in the compile commands:
@@ -253,11 +270,7 @@ impl TypeDatabase {
         compile_commands_path: &Path,
         filter_files: Option<&[&str]>,
     ) -> Result<Self> {
-        let content = std::fs::read_to_string(compile_commands_path)
-            .with_context(|| format!("reading {}", compile_commands_path.display()))?;
-
-        let commands: Vec<CompileCommand> =
-            serde_json::from_str(&content).with_context(|| "parsing compile_commands.json")?;
+        let commands = Self::read_compile_commands(compile_commands_path)?;
 
         let mut db = TypeDatabase::default();
 

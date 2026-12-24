@@ -56,6 +56,7 @@ pub struct CpgContext<'a> {
     /// the parsed file set. Algorithms can pass this to `DispatchProvider::
     /// resolve_dispatch()` to prune dispatch targets to only live types.
     pub live_types: BTreeSet<String>,
+    cpg_skipped: bool,
 }
 
 impl<'a> CpgContext<'a> {
@@ -173,6 +174,7 @@ impl<'a> CpgContext<'a> {
             types,
             scope,
             live_types,
+            cpg_skipped: false,
         }
     }
 
@@ -221,6 +223,7 @@ impl<'a> CpgContext<'a> {
             types,
             scope: None,
             live_types,
+            cpg_skipped: false,
         }
     }
 
@@ -248,6 +251,7 @@ impl<'a> CpgContext<'a> {
             types: registry,
             scope: None,
             live_types,
+            cpg_skipped: false,
         }
     }
 
@@ -351,6 +355,7 @@ impl<'a> CpgContext<'a> {
                 changed_files,
             }),
             live_types,
+            cpg_skipped: false,
         }
     }
 
@@ -369,7 +374,27 @@ impl<'a> CpgContext<'a> {
             types,
             scope: None,
             live_types,
+            cpg_skipped: true,
         }
+    }
+
+    /// Create a minimal AST-only CpgContext without CPG, TypeRegistry, or RTA live types.
+    ///
+    /// Used by `build_context` when `ReviewOptions::skip_cpg = true`.
+    pub(crate) fn ast_only(files: &'a BTreeMap<String, ParsedFile>) -> Self {
+        CpgContext {
+            cpg: CodePropertyGraph::empty(),
+            files,
+            types: TypeRegistry::empty(),
+            scope: None,
+            live_types: BTreeSet::new(),
+            cpg_skipped: true,
+        }
+    }
+
+    /// Whether this context was constructed without building a CPG.
+    pub fn is_cpg_skipped(&self) -> bool {
+        self.cpg_skipped
     }
 
     /// Get the parse quality grade for a file.

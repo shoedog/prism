@@ -18,8 +18,9 @@ pub(crate) fn run_targets(args: &TargetsArgs, matches: &ArgMatches) -> Result<()
         .as_ref()
         .map(|_| inventory_options(args))
         .transpose()?;
-    let document = if let Some(diff) = &args.diff {
-        run_review(args, diff, inventory.as_ref())?
+    let has_diff_source = args.diff.is_some() || args.git.is_some() || args.staged;
+    let document = if has_diff_source {
+        run_review(args, inventory.as_ref())?
     } else {
         for (option, flag) in [
             ("algorithm", "algorithm"),
@@ -34,7 +35,7 @@ pub(crate) fn run_targets(args: &TargetsArgs, matches: &ArgMatches) -> Result<()
             ("max_files", "taint-context-max-files"),
         ] {
             if matches.value_source(option) == Some(ValueSource::CommandLine) {
-                anyhow::bail!("targets: --{flag} requires --diff");
+                anyhow::bail!("targets: --{flag} requires --diff, --git, or --staged");
             }
         }
         let repo = canonical_repo(args)?;
@@ -42,7 +43,7 @@ pub(crate) fn run_targets(args: &TargetsArgs, matches: &ArgMatches) -> Result<()
         let out = collect_inventory(
             args,
             &meta.repo_root,
-            &inventory.expect("clap requires --inventory or --diff"),
+            &inventory.expect("clap requires --inventory or --diff/--git/--staged"),
         )?;
         targets::inventory_document(&meta, &out)
     };
@@ -108,11 +109,7 @@ fn targets_meta(args: &TargetsArgs, repo: PathBuf) -> TargetsMeta {
     meta
 }
 
-fn run_review(
-    args: &TargetsArgs,
-    diff: &Path,
-    inventory: Option<&InventoryOptions>,
-) -> Result<TargetsDocument> {
+fn run_review(args: &TargetsArgs, inventory: Option<&InventoryOptions>) -> Result<TargetsDocument> {
     const ACCEPTED: &str = "echo, absence, contract, provenance, membrane, taint, symmetry, peer (peer_consistency), callback (callback_dispatcher), primitive, angle, delta";
 
     // The acceptance table is deliberately evaluated before canonicalizing the
@@ -167,22 +164,24 @@ fn run_review(
 
     let algorithms = prism_review::api::parse_algorithms(&requested.join(","))?;
     let repo = canonical_repo(args)?;
-    let diff_text =
-        fs::read_to_string(diff).with_context(|| format!("Failed to read diff: {:?}", diff))?;
+    let files_filter = prism_review::diff_source::parse_files_filter(args.files.as_deref());
+    let acquired = prism_review::diff_source::acquire_diff(
+        &repo,
+        args.diff.as_deref(),
+        args.git.as_deref(),
+        args.staged,
+        files_filter.as_ref(),
+    )?;
 
     let mut review_options = prism::api::ReviewOptions::new(&repo);
-    review_options.files_filter = args.files.as_ref().map(|files| {
-        files
-            .split(',')
-            .map(|file| file.trim().to_string())
-            .collect()
-    });
+    review_options.files_filter = files_filter;
     review_options.compile_commands = args.compile_commands.clone();
     review_options.scoped_cpg = args.scoped_cpg;
     review_options.cache_dir = args.cache_dir.clone();
     review_options.no_cache = args.no_cache;
     review_options.min_confidence = args.min_confidence;
     review_options.resolution = args.resolution;
+    review_options.skip_cpg = !algorithms.iter().any(|a| a.needs_cpg());
 
     let mut algorithm_params = prism_review::api::AlgorithmParams::default();
     algorithm_params.old_repo = args.old_repo.clone();
@@ -194,11 +193,12 @@ fn run_review(
     };
     let outcome = prism_review::api::review(
         &review_options,
-        &diff_text,
+        &acquired.diff_text,
         &algorithms,
         &config,
         &algorithm_params,
     )?;
+    acquired.verify_loaded_sources(&outcome.inputs.sources)?;
 
     let mut run_warnings = outcome.inputs.parse_warnings.clone();
     run_warnings.extend(outcome.inputs.load_warnings.clone());

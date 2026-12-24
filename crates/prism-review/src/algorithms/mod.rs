@@ -73,6 +73,12 @@ pub fn run_slicing_inner(
     diff: &DiffInput,
     config: &SliceConfig,
 ) -> Result<SliceResult> {
+    if ctx.is_cpg_skipped() && config.algorithm.needs_cpg() {
+        anyhow::bail!(
+            "CPG-dependent algorithm {} cannot run on a CpgContext built without a CPG",
+            config.algorithm.name()
+        );
+    }
     let mut result = match config.algorithm {
         SlicingAlgorithm::OriginalDiff => original_diff::slice(ctx.files, diff),
         SlicingAlgorithm::ParentFunction => parent_function::slice(ctx.files, diff),
@@ -230,6 +236,33 @@ pub fn run_slicing_compat(
     } else {
         let ctx = CpgContext::without_cpg(files, type_db);
         run_slicing(&ctx, diff, config)
+    }
+}
+
+#[cfg(test)]
+mod dispatch_tests {
+    use super::*;
+
+    #[test]
+    fn inner_dispatch_rejects_cpg_dependent_algorithm_on_ast_only_context() {
+        let files = BTreeMap::new();
+        let context = CpgContext::without_cpg(&files, None);
+        let diff = DiffInput::parse_unified_diff(
+            "--- a/sample.py\n+++ b/sample.py\n@@ -7 +7 @@\n-x = 1\n+x = 2\n",
+        );
+        let config = SliceConfig::default().with_algorithm(SlicingAlgorithm::Taint);
+
+        assert_eq!(
+            run_slicing_inner(&context, &diff, &config)
+                .unwrap_err()
+                .to_string(),
+            "CPG-dependent algorithm Taint cannot run on a CpgContext built without a CPG"
+        );
+        let config = config.with_algorithm(SlicingAlgorithm::OriginalDiff);
+        let result = run_slicing_inner(&context, &diff, &config).unwrap();
+        assert_eq!(result.algorithm, SlicingAlgorithm::OriginalDiff);
+        assert_eq!(result.blocks.len(), 1);
+        assert!(result.blocks[0].file_line_map["sample.py"][&7]);
     }
 }
 

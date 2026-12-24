@@ -139,9 +139,27 @@ pub struct ReviewArgs {
     #[arg(short, long, default_value = "leftflow")]
     pub algorithm: String,
 
-    /// Diff input: path to a unified diff file, or a JSON diff spec
-    #[arg(short, long, required_unless_present = "list_algorithms")]
+    /// Diff input: path to a unified diff file or JSON diff spec, or `-` for stdin
+    #[arg(
+        short,
+        long,
+        required_unless_present_any = ["list_algorithms", "git", "staged"]
+    )]
     pub diff: Option<PathBuf>,
+
+    /// Read unified diff directly from git (`git -C <repo> diff --relative [REV] --`, default `HEAD`; untracked files are excluded; historical ranges require matching working-tree files)
+    #[arg(
+        long,
+        num_args = 0..=1,
+        default_missing_value = "HEAD",
+        value_name = "REV",
+        conflicts_with = "diff"
+    )]
+    pub git: Option<String>,
+
+    /// Read staged unified diff from git (`git -C <repo> diff --relative --cached [REV] --`; fails closed if staged files also have unstaged working-tree edits)
+    #[arg(long, conflicts_with = "diff")]
+    pub staged: bool,
 
     /// Output format: text, json, paper, review, callers, mermaid, sarif
     #[arg(
@@ -348,9 +366,26 @@ pub struct TargetsArgs {
     #[arg(long)]
     pub repo: PathBuf,
 
-    /// Diff input: path to a unified diff file, or a JSON diff spec.
-    #[arg(long, required_unless_present = "inventory")]
+    /// Diff input: path to a unified diff file or JSON diff spec, or `-` for stdin.
+    #[arg(
+        long,
+        required_unless_present_any = ["inventory", "git", "staged"]
+    )]
     pub diff: Option<PathBuf>,
+
+    /// Read unified diff directly from git (`git -C <repo> diff [REV]`, default `HEAD`; combine with `--staged` for `--cached [REV]`).
+    #[arg(
+        long,
+        num_args = 0..=1,
+        default_missing_value = "HEAD",
+        value_name = "REV",
+        conflicts_with = "diff"
+    )]
+    pub git: Option<String>,
+
+    /// Read staged unified diff from git (`git -C <repo> diff --cached [REV]`).
+    #[arg(long, conflicts_with = "diff")]
+    pub staged: bool,
 
     /// Add an AST inventory of Python dependency calls.
     #[arg(long, value_parser = ["python-deps"])]
@@ -738,5 +773,88 @@ mod tests {
         let mut incomplete = OwnerArgs::default();
         incomplete.owner_config = Some("tsconfig.json".into());
         assert!(incomplete.options().is_err());
+    }
+
+    #[test]
+    fn diff_git_and_staged_cli_grammar_matrix() {
+        // `--diff -` (stdin) on review and targets.
+        let stdin_review = Cli::try_parse_from(["prism", "--repo", ".", "--diff", "-"]).unwrap();
+        assert_eq!(
+            stdin_review.review.diff.as_deref(),
+            Some(std::path::Path::new("-"))
+        );
+        assert!(stdin_review.review.git.is_none());
+        assert!(!stdin_review.review.staged);
+
+        let stdin_targets =
+            Cli::try_parse_from(["prism", "targets", "--repo", ".", "--diff", "-"]).unwrap();
+        let Some(Command::Targets(t)) = stdin_targets.command else {
+            panic!("targets");
+        };
+        assert_eq!(t.diff.as_deref(), Some(std::path::Path::new("-")));
+
+        // `--git` without explicit value defaults to "HEAD", even when followed by another flag.
+        let git_default =
+            Cli::try_parse_from(["prism", "--repo", ".", "--git", "--algorithm", "absence"])
+                .unwrap();
+        assert_eq!(git_default.review.git.as_deref(), Some("HEAD"));
+        assert_eq!(git_default.review.algorithm, "absence");
+
+        // `--git <REV>` and `--staged --git <REV>`.
+        let git_rev = Cli::try_parse_from(["prism", "--repo", ".", "--git", "HEAD~1"]).unwrap();
+        assert_eq!(git_rev.review.git.as_deref(), Some("HEAD~1"));
+        assert!(!git_rev.review.staged);
+
+        let staged_only = Cli::try_parse_from(["prism", "--repo", ".", "--staged"]).unwrap();
+        assert!(staged_only.review.git.is_none());
+        assert!(staged_only.review.staged);
+
+        let staged_rev =
+            Cli::try_parse_from(["prism", "--repo", ".", "--staged", "--git", "main"]).unwrap();
+        assert_eq!(staged_rev.review.git.as_deref(), Some("main"));
+        assert!(staged_rev.review.staged);
+
+        // `targets` supports `--git`, `--staged`, and `--inventory` combinations.
+        let targets_git =
+            Cli::try_parse_from(["prism", "targets", "--repo", ".", "--git", "HEAD~1"]).unwrap();
+        let Some(Command::Targets(tg)) = targets_git.command else {
+            panic!("targets");
+        };
+        assert_eq!(tg.git.as_deref(), Some("HEAD~1"));
+
+        let targets_inv_git = Cli::try_parse_from([
+            "prism",
+            "targets",
+            "--repo",
+            ".",
+            "--inventory",
+            "python-deps",
+            "--git",
+        ])
+        .unwrap();
+        let Some(Command::Targets(tig)) = targets_inv_git.command else {
+            panic!("targets");
+        };
+        assert_eq!(tig.git.as_deref(), Some("HEAD"));
+        assert_eq!(tig.inventory.as_deref(), Some("python-deps"));
+
+        // Conflicts and missing diff source rejections.
+        for bad in [
+            vec!["prism", "--repo", "."],
+            vec!["prism", "--repo", ".", "--diff", "a.patch", "--git"],
+            vec!["prism", "--repo", ".", "--diff", "a.patch", "--staged"],
+            vec!["prism", "targets", "--repo", "."],
+            vec![
+                "prism", "targets", "--repo", ".", "--diff", "a.patch", "--git",
+            ],
+            vec![
+                "prism", "targets", "--repo", ".", "--diff", "a.patch", "--staged",
+            ],
+        ] {
+            assert!(
+                Cli::try_parse_from(bad.clone()).is_err(),
+                "expected clap rejection for {bad:?}"
+            );
+        }
     }
 }
