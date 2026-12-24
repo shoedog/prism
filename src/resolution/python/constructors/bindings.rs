@@ -37,12 +37,33 @@ impl<'a> Suite<'a> {
         suite
     }
 
+    pub(super) fn damaged(&self, name: &str) -> bool {
+        self.damaged_names.contains(name)
+    }
+
     pub(super) fn single(&self, name: &str) -> Option<Binding<'a>> {
         let [binding] = self.names.get(name)?.as_slice() else {
             return None;
         };
         (binding.direct && !binding.statement.has_error() && !self.damaged_names.contains(name))
             .then_some(*binding)
+    }
+
+    // Multiple imports of submodules can bind the same package object.
+    pub(super) fn package_import(&self, name: &str, at: usize) -> Option<Binding<'a>> {
+        if self.damaged_names.contains(name) {
+            return None;
+        }
+        let entries = self.names.get(name)?;
+        entries.iter().copied().filter(|b| b.statement.end_byte() <= at).next()
+            .filter(|first| {
+                entries.iter().all(|b| {
+                    b.direct
+                        && !b.statement.has_error()
+                        && matches!(b.value, Value::Import { module, member: None } if module == name)
+                        && b.statement.kind() == first.statement.kind()
+                })
+            })
     }
 
     fn visit(&mut self, node: Node<'a>, direct: bool, file: &'a ParsedFile) {
@@ -214,9 +235,12 @@ pub(super) fn imports<'a>(node: Node<'a>, file: &'a ParsedFile) -> Vec<(&'a str,
         .collect()
 }
 
-pub(super) fn global_writes<'a>(root: Node<'a>, file: &'a ParsedFile) -> BTreeSet<&'a str> {
+pub(super) fn global_writes<'a>(
+    declarations: Vec<Node<'a>>,
+    file: &'a ParsedFile,
+) -> BTreeSet<&'a str> {
     let mut scopes = BTreeMap::<_, (Node<'a>, BTreeSet<&'a str>)>::new();
-    for node in descendants(root).filter(|n| n.kind() == "global_statement") {
+    for node in declarations {
         let scope = ancestors(node)
             .find(|p| matches!(p.kind(), "function_definition" | "class_definition"));
         if let Some(body) = scope.and_then(|s| s.child_by_field_name("body")) {

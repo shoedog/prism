@@ -1,49 +1,97 @@
-use super::bindings::{children, descendants, imports, Value};
+use super::bindings::{children, descendants, global_writes, imports, Value};
 use super::routes::{import_path, route, test_file, Route};
-use super::{Module, INIT};
+use super::INIT;
+use crate::ast::ParsedFile;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
 use tree_sitter::Node;
 
 pub(super) type Writes<'a> = BTreeMap<(String, String), BTreeSet<&'a str>>;
 
+#[derive(Clone, Copy)]
+enum Kind {
+    Import,
+    Assignment,
+    OtherWrite,
+    Alias,
+    Delete,
+    Call,
+    Global,
+}
+
+static KINDS: LazyLock<Vec<Option<Kind>>> = LazyLock::new(|| {
+    let grammar = crate::languages::Language::Python.tree_sitter_language();
+    let mut kinds = vec![None; grammar.node_kind_count()];
+    for (name, kind) in [
+        ("import_statement", Kind::Import),
+        ("import_from_statement", Kind::Import),
+        ("assignment", Kind::Assignment),
+        ("augmented_assignment", Kind::OtherWrite),
+        ("for_statement", Kind::OtherWrite),
+        ("as_pattern", Kind::Alias),
+        ("delete_statement", Kind::Delete),
+        ("call", Kind::Call),
+        ("global_statement", Kind::Global),
+    ] {
+        kinds[grammar.id_for_node_kind(name, true) as usize] = Some(kind);
+    }
+    kinds
+});
+
 pub(super) fn collect<'a>(
-    modules: &BTreeMap<&'a str, Module<'a>>,
+    path: &'a str,
+    file: &'a ParsedFile,
     paths: &BTreeSet<String>,
-) -> Writes<'a> {
-    let mut writes = Writes::new();
-    for (&path, module) in modules {
-        let file = module.file;
-        if !file.source.contains('.')
-            && !file.source.contains("setattr")
-            && !file.source.contains("delattr")
-        {
+    roots: &BTreeSet<&str>,
+    writes: &mut Writes<'a>,
+) -> (BTreeSet<&'a str>, bool) {
+    let source = &file.source;
+    let package = path.ends_with("/__init__.py") && source.contains("__path__");
+    let calls_can_write = ["setattr", "delattr", "patch"]
+        .iter()
+        .any(|name| source.contains(name));
+    let track_attributes = source.contains('.') || calls_can_write;
+    if !track_attributes && !package && !source.contains("global") {
+        return (BTreeSet::new(), false);
+    }
+    let mut aliases = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut assignments = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut globals = Vec::new();
+    let mut dotted = Vec::new();
+    let mut calls = Vec::new();
+    let mut path_changed = false;
+    let kinds = &*KINDS;
+    for node in descendants(file.tree.root_node()) {
+        let Some(Some(kind)) = kinds.get(node.kind_id() as usize).copied() else {
             continue;
-        }
-        let root = file.tree.root_node();
-        let mut aliases: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
-        let mut assignments: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-        for node in descendants(root) {
-            match node.kind() {
-                "import_statement" | "import_from_statement" => {
-                    for (name, value) in imports(node, file) {
-                        if let Value::Import { module, member } = value {
-                            if let Some(mut dotted) = import_path(path, module) {
-                                if let Some(member) = member {
-                                    dotted.push('.');
-                                    dotted.push_str(member);
-                                }
-                                aliases.entry(name).or_default().insert(dotted);
+        };
+        let mut target = |left| {
+            attribute_targets(left, &mut |n| dotted.push(file.node_text(&n)));
+            if package && path_target(file, left) {
+                path_changed = true;
+            }
+        };
+        match kind {
+            Kind::Import if track_attributes => {
+                for (name, value) in imports(node, file) {
+                    if let Value::Import { module, member } = value {
+                        if let Some(mut path) = import_path(path, module) {
+                            if let Some(member) = member {
+                                path.push('.');
+                                path.push_str(member);
                             }
+                            aliases.entry(name).or_default().insert(path);
                         }
                     }
                 }
-                "assignment" => {
-                    if let (Some(left), Some(right)) = (
-                        node.child_by_field_name("left"),
-                        node.child_by_field_name("right"),
-                    ) {
-                        if left.kind() == "identifier"
-                            && matches!(right.kind(), "identifier" | "attribute")
+            }
+            Kind::Assignment | Kind::OtherWrite => {
+                if let Some(left) = node.child_by_field_name("left") {
+                    target(left);
+                    if matches!(kind, Kind::Assignment) && left.kind() == "identifier" {
+                        if let Some(right) = node
+                            .child_by_field_name("right")
+                            .filter(|n| matches!(n.kind(), "identifier" | "attribute"))
                         {
                             assignments
                                 .entry(file.node_text(&left))
@@ -52,79 +100,111 @@ pub(super) fn collect<'a>(
                         }
                     }
                 }
-                _ => {}
             }
-        }
-        let mut writer = Writer {
-            path,
-            paths,
-            aliases: &aliases,
-            assignments: &assignments,
-            writes: &mut writes,
-        };
-        let mut record = |target: &str| writer.record(target, &mut BTreeSet::new());
-        for node in descendants(root) {
-            match node.kind() {
-                "assignment" | "augmented_assignment" | "for_statement" => {
-                    if let Some(left) = node.child_by_field_name("left") {
-                        attribute_targets(left, &mut |n| record(file.node_text(&n)));
-                    }
+            Kind::Alias => {
+                if let Some(alias) = node.child_by_field_name("alias") {
+                    target(alias);
                 }
-                "as_pattern" => {
-                    if let Some(alias) = node.child_by_field_name("alias") {
-                        attribute_targets(alias, &mut |n| record(file.node_text(&n)));
-                    }
-                }
-                "delete_statement" => {
-                    for target in children(node) {
-                        attribute_targets(target, &mut |n| record(file.node_text(&n)));
-                    }
-                }
-                "call" => {
-                    let Some(op) = node.child_by_field_name("function") else {
-                        continue;
-                    };
-                    let op = file.node_text(&op);
-                    let Some(args) = node.child_by_field_name("arguments") else {
-                        continue;
-                    };
-                    let mut args = children(args);
-                    let Some(first) = args.next() else { continue };
-                    let tail = op.rsplit('.').next().unwrap_or(op);
-                    let patch_object = op.ends_with(".object")
-                        && (op.ends_with("patch.object")
-                            || op
-                                .split_once('.')
-                                .and_then(|(head, _)| aliases.get(head))
-                                .is_some_and(|a| a.iter().any(|s| s.ends_with(".patch"))));
-                    if matches!(tail, "setattr" | "delattr") || patch_object {
-                        let first = literal(file, first).unwrap_or_else(|| file.node_text(&first));
-                        if let Some(name) = args.next().and_then(|n| literal(file, n)) {
-                            record(&format!("{first}.{name}"));
-                            // pytest accepts a dotted target as its first and only path operand.
-                        } else if first.contains('.') {
-                            record(first);
-                        }
-                    } else if tail == "patch"
-                        || aliases
-                            .get(op)
-                            .is_some_and(|a| a.iter().any(|s| s.ends_with(".patch")))
-                    {
-                        if let Some(name) = literal(file, first) {
-                            record(name);
-                        }
-                    }
-                }
-                _ => {}
             }
+            Kind::Delete => children(node).for_each(target),
+            Kind::Call if calls_can_write || package => {
+                let Some(op) = node
+                    .child_by_field_name("function")
+                    .map(|n| file.node_text(&n))
+                else {
+                    continue;
+                };
+                let tail = op.rsplit('.').next().unwrap_or(op);
+                if calls_can_write {
+                    calls.push((node, op, tail));
+                }
+                if package && package_path_call(file, node, op, tail) {
+                    path_changed = true;
+                }
+            }
+            Kind::Global => globals.push(node),
+            _ => {}
         }
     }
-    writes
+    let mut writer = Writer {
+        path,
+        paths,
+        roots,
+        aliases: &aliases,
+        assignments: &assignments,
+        writes,
+    };
+    let mut record = |target: &str| writer.record(target, &mut BTreeSet::new());
+    dotted.into_iter().for_each(&mut record);
+    for (call, op, tail) in calls {
+        let patch_object = tail == "object"
+            && (op.ends_with("patch.object")
+                || op
+                    .split_once('.')
+                    .and_then(|(head, _)| aliases.get(head))
+                    .is_some_and(|a| a.iter().any(|s| s.ends_with(".patch"))));
+        let slot_write = matches!(tail, "setattr" | "delattr") || patch_object;
+        let patch = tail == "patch"
+            || aliases
+                .get(op)
+                .is_some_and(|a| a.iter().any(|s| s.ends_with(".patch")));
+        if !slot_write && !patch {
+            continue;
+        }
+        let Some(args) = call.child_by_field_name("arguments") else {
+            continue;
+        };
+        let mut args = children(args);
+        let Some(first) = args.next() else { continue };
+        if slot_write {
+            let first = literal(file, first).unwrap_or_else(|| file.node_text(&first));
+            if let Some(name) = args.next().and_then(|n| literal(file, n)) {
+                record(&format!("{first}.{name}"));
+            } else if first.contains('.') {
+                record(first);
+            }
+        } else if let Some(name) = literal(file, first) {
+            record(name);
+        }
+    }
+    (global_writes(globals, file), path_changed)
+}
+
+fn path_target(file: &ParsedFile, node: Node<'_>) -> bool {
+    match node.kind() {
+        "identifier" => file.node_text(&node) == "__path__",
+        "subscript" => node
+            .child_by_field_name("value")
+            .is_some_and(|n| path_target(file, n)),
+        "pattern_list"
+        | "tuple_pattern"
+        | "list_pattern"
+        | "list_splat_pattern"
+        | "as_pattern_target"
+        | "tuple"
+        | "list"
+        | "expression_list"
+        | "parenthesized_expression" => children(node).any(|n| path_target(file, n)),
+        _ => false,
+    }
+}
+
+fn package_path_call(file: &ParsedFile, call: Node<'_>, op: &str, tail: &str) -> bool {
+    let Some(args) = call.child_by_field_name("arguments") else {
+        return false;
+    };
+    op.starts_with("__path__.")
+        && matches!(
+            tail,
+            "extend" | "append" | "insert" | "remove" | "clear" | "pop" | "sort" | "reverse"
+        )
+        || tail == "extend_path" && children(args).next().is_some_and(|n| path_target(file, n))
 }
 
 struct Writer<'a, 'b> {
     path: &'a str,
     paths: &'b BTreeSet<String>,
+    roots: &'b BTreeSet<&'b str>,
     aliases: &'b BTreeMap<&'a str, BTreeSet<String>>,
     assignments: &'b BTreeMap<&'a str, BTreeSet<&'a str>>,
     writes: &'b mut Writes<'a>,
@@ -138,11 +218,15 @@ impl Writer<'_, '_> {
         if !active.insert(head.to_owned()) {
             return;
         }
-        record_dotted(target, self.paths, self.path, self.writes);
+        if self.roots.contains(head) {
+            record_dotted(target, self.paths, self.path, self.writes);
+        }
         if let Some(bases) = self.aliases.get(head) {
             for base in bases {
                 let dotted = qualified(base, tail);
-                record_dotted(&dotted, self.paths, self.path, self.writes);
+                if self.roots.contains(base.split('.').next().unwrap_or(base)) {
+                    record_dotted(&dotted, self.paths, self.path, self.writes);
+                }
             }
         }
         if special_slot(tail) {

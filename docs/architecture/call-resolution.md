@@ -597,18 +597,30 @@ site has no edge.
 ## Python constructor execution links (#1087, S7)
 
 A source call of a bare Python identifier can have an Exact `python_constructor_call` edge
-to the class's own `__init__`. The call must be in an executable function body and its
-lexical lookup must reach the calling module. The module binds that name once, through
+to the class's own `__init__`. The call must execute in a function body, including an
+ordinary class suite executed by that function, and its lexical lookup must reach the
+calling module. Calls in decorators, parameter defaults and annotations are excluded. The module binds that name once, through
 a class declaration or an absolute from-import. Imported classes must be declared in
 the repository-root module (`a/b.py` or `a/b/__init__.py`), with unique leaf and unshadowed
-prefixes. Standard-library top-level names cannot be repository import targets.
-The defining module's binding is checked independently. A module class binding preempts
-same-name function lookup even when the initializer proof refuses. A builtin spelling must be
+prefixes. A non-root namesake does not affect an absolute standard-library import. A root
+namesake makes the route ambiguous. The defining module's binding is checked
+independently. Class-only module bindings preempt same-name function lookup even
+when the initializer proof refuses. Mixed class and function bindings retain the
+ordinary resolution ladder. A builtin spelling must be
 bound before the outer declaration containing the call.
+
+The proof needs loaded source for the caller, class, repository bases, and package
+initializers and re-export modules along the routes it reads. An unread repository file
+elsewhere is unknown, like external code. The write census covers the loaded sources.
+A package initializer's writes to `__path__` block its route. Reads are allowed.
+Base lookup follows explicit re-exports and unique star sources, with ambiguity,
+cycles, and unread providers refusing the proof.
 
 The proof checks visible writes to the class and its initializer, and checks resolved
 repository bases and metaclasses for custom allocation, dispatch or slot-replacing hooks.
-Enum member lookups and known generated or abstract construction paths are excluded.
+Enum member lookups and known generated construction paths are excluded. For a
+known ABC lineage, each abstract name needs a concrete binding in Python's method
+resolution order. Decorated overrides and class-body assignments can supply that binding.
 The class needs one plain, unconditional, synchronous, non-generator initializer. Each
 decorator on it must be identified through an external import on the S7 allowlist.
 External non-enum bases are evaluated under the static model in the S7 ruling.

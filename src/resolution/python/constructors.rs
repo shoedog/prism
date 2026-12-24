@@ -10,11 +10,12 @@ use tree_sitter::Node;
 mod bindings;
 mod classes;
 mod mutations;
+mod reexports;
 mod routes;
 mod stdlib;
 
-use bindings::{ancestors, children, global_writes, Binding, Suite, Value};
-use routes::{import_path, route, test_file, Route};
+use bindings::{ancestors, children, Binding, Suite, Value};
+use routes::{import_path, route, Route};
 
 const INIT: &str = "__init__";
 type Position = (usize, usize);
@@ -65,6 +66,7 @@ struct Module<'a> {
     suite: Suite<'a>,
     globals: BTreeSet<&'a str>,
     normalized_names: bool,
+    path_changed: bool,
 }
 
 impl<'a> Module<'a> {
@@ -86,7 +88,13 @@ impl<'a> Module<'a> {
 
     fn imported_member(&self, expression: &str, at: usize) -> Option<(String, String)> {
         let (head, tail) = expression.split_once('.').unwrap_or((expression, ""));
-        let binding = self.unique(head)?;
+        if !self.normalized_names || self.globals.contains(head) || !self.suite.stars.is_empty() {
+            return None;
+        }
+        let binding = self
+            .suite
+            .single(head)
+            .or_else(|| self.suite.package_import(head, at))?;
         if binding.statement.end_byte() > at {
             return None;
         }
@@ -127,7 +135,8 @@ impl Universe<'_> {
     }
 
     fn has_alternate_module(&self, module: &str) -> bool {
-        self.alternate_modules.contains(&module.replace('.', "/"))
+        !stdlib::module(module.split('.').next().unwrap_or_default())
+            && self.alternate_modules.contains(&module.replace('.', "/"))
     }
 
     fn import_route(&self, module: &str) -> Route {
@@ -139,7 +148,8 @@ impl Universe<'_> {
                     && self.paths.contains(&init)
                     && !self.modules.get(init.as_str()).is_some_and(|module| {
                         !module.file.tree.root_node().has_error()
-                            && !module.file.source.contains("__path__")
+                            && !module.path_changed
+                            && !self.mutated(&init, "__path__")
                     })
                 {
                     return Route::Unproved;
@@ -201,10 +211,13 @@ impl Universe<'_> {
         &'a self,
         file: &'a str,
         name: &'a str,
-        value: Value<'_>,
-    ) -> Option<(&'a str, String, bool)> {
-        match value {
-            Value::Class(_) => Some((file, name.to_owned(), true)),
+        entries: &[Binding<'a>],
+    ) -> Option<(&'a str, &'a str, bool)> {
+        if entries.iter().all(|b| matches!(b.value, Value::Class(_))) {
+            return Some((file, name, true));
+        }
+        let [binding] = entries else { return None };
+        match binding.value {
             Value::Import {
                 module,
                 member: Some(member),
@@ -217,15 +230,15 @@ impl Universe<'_> {
                 let bindings = module_facts.suite.names.get(member)?;
                 bindings
                     .iter()
-                    .any(|b| matches!(b.value, Value::Class(_)))
-                    .then_some((path, member.to_owned(), !module.starts_with('.')))
+                    .all(|b| matches!(b.value, Value::Class(_)))
+                    .then_some((path, member, !module.starts_with('.')))
             }
             _ => None,
         }
     }
 }
 
-fn function_at_call<'a>(site: &CallSite, module: &Module<'a>) -> Option<(Node<'a>, usize)> {
+fn function_at_call<'a>(site: &CallSite, module: &Module<'a>) -> Option<(Node<'a>, usize, usize)> {
     let file = module.file;
     let call = file
         .tree
@@ -241,6 +254,9 @@ fn function_at_call<'a>(site: &CallSite, module: &Module<'a>) -> Option<(Node<'a
     let mut child = call;
     let mut function = None;
     let mut outer_start = 0;
+    let mut class_body = None;
+    let mut deferred_scope = false;
+    let mut lookup = site.start_byte;
     for parent in ancestors(call) {
         match parent.kind() {
             "class_definition" | "function_definition" => {
@@ -255,22 +271,56 @@ fn function_at_call<'a>(site: &CallSite, module: &Module<'a>) -> Option<(Node<'a
                     function.get_or_insert(parent);
                     outer_start = parent.start_byte();
                 } else {
-                    if function.is_none()
-                        || site.callee_name == "__class__"
+                    if site.callee_name == "__class__"
                         || site.callee_name.starts_with("__") && !site.callee_name.ends_with("__")
                     {
                         return None;
                     }
+                    if function.is_none() {
+                        if class_body.is_none() {
+                            if deferred_scope
+                                || parent
+                                    .child_by_field_name("superclasses")
+                                    .is_some_and(|bases| {
+                                        children(bases)
+                                            .any(|base| file.node_text(&base) != "object")
+                                    })
+                            {
+                                return None;
+                            }
+                            class_body = Some(body);
+                        }
+                        lookup = parent
+                            .parent()
+                            .filter(|p| p.kind() == "decorated_definition")
+                            .unwrap_or(parent)
+                            .start_byte();
+                    }
                     outer_start = parent.start_byte();
                 }
             }
-            "decorator" => return None,
+            "lambda"
+            | "list_comprehension"
+            | "set_comprehension"
+            | "dictionary_comprehension"
+            | "generator_expression"
+                if function.is_none() =>
+            {
+                deferred_scope = true
+            }
+            "decorator" | "type" | "type_alias_statement" => return None,
             "decorated_definition" => outer_start = parent.start_byte(),
             _ => {}
         }
         child = parent;
     }
-    Some((function?, outer_start))
+    if class_body.is_some_and(|body| {
+        let suite = Suite::read(body, file);
+        !suite.stars.is_empty() || suite.names.contains_key(site.callee_name.as_str())
+    }) {
+        return None;
+    }
+    Some((function?, outer_start, lookup))
 }
 
 impl CallGraph {
@@ -290,21 +340,40 @@ impl CallGraph {
         files: &BTreeMap<String, ParsedFile>,
         inputs: Option<&ScopeGraphBuildInputs>,
     ) {
-        let modules: BTreeMap<_, _> = files
+        self.python_constructors = ConstructorCalls::default();
+        if !files.values().any(|file| file.language == Language::Python) {
+            return;
+        }
+        let convention;
+        let paths = if let Some(listed) = inputs.and_then(|i| i.python_source_paths.as_deref()) {
+            listed
+        } else {
+            convention = files.keys().cloned().collect();
+            &convention
+        };
+        let roots = paths
             .iter()
-            .filter(|(_, f)| f.language == Language::Python)
+            .filter_map(|path| {
+                path.split_once('/')
+                    .map(|(root, _)| root)
+                    .or_else(|| path.strip_suffix(".py"))
+            })
+            .collect();
+        let mut writes = mutations::Writes::new();
+        let modules = files
+            .iter()
+            .filter(|(_, file)| file.language == Language::Python)
             .map(|(path, file)| {
                 let root = file.tree.root_node();
+                let (globals, path_changed) =
+                    mutations::collect(path, file, paths, &roots, &mut writes);
                 (
                     path.as_str(),
                     Module {
                         file,
                         suite: Suite::read(root, file),
-                        globals: if file.source.contains("global") {
-                            global_writes(root, file)
-                        } else {
-                            BTreeSet::new()
-                        },
+                        globals,
+                        path_changed,
                         normalized_names: file.source.is_ascii()
                             || !super::local_names::extract::has_non_ascii_identifier(
                                 &root,
@@ -314,19 +383,6 @@ impl CallGraph {
                 )
             })
             .collect();
-        self.python_constructors = ConstructorCalls::default();
-        if modules.is_empty() {
-            return;
-        }
-
-        let convention: BTreeSet<_> = files.keys().cloned().collect();
-        let listed = inputs.and_then(|i| i.python_source_paths.as_deref());
-        let paths = listed.unwrap_or(&convention);
-        let complete = (inputs.is_none_or(|i| i.repo_root.as_os_str().is_empty())
-            || listed.is_some())
-            && paths
-                .iter()
-                .all(|p| !p.ends_with(".py") || test_file(p) || modules.contains_key(p.as_str()));
         let alternate_modules = paths
             .iter()
             .filter_map(|p| {
@@ -340,7 +396,6 @@ impl CallGraph {
             })
             .flatten()
             .collect();
-        let writes = mutations::collect(&modules, paths);
         let universe = Universe {
             modules,
             paths,
@@ -348,6 +403,7 @@ impl CallGraph {
             alternate_modules,
         };
         let mut memo = BTreeMap::new();
+        let mut bindings = BTreeMap::new();
         let mut index = ConstructorCalls::default();
         for (caller, sites) in &self.calls {
             let Some(module) = universe.modules.get(caller.file.as_str()) else {
@@ -365,15 +421,14 @@ impl CallGraph {
                 let Some(entries) = module.suite.names.get(name) else {
                     continue;
                 };
-                let [binding] = entries.as_slice() else {
-                    continue;
-                };
-                let Some((file, class, absolute)) =
-                    universe.class_binding(&caller.file, name, binding.value)
+                let Some(&(file, class, absolute)) = bindings
+                    .entry((caller.file.as_str(), name))
+                    .or_insert_with(|| universe.class_binding(&caller.file, name, entries))
+                    .as_ref()
                 else {
                     continue;
                 };
-                let Some((function, outer)) = function_at_call(site, module) else {
+                let Some((function, outer, lookup)) = function_at_call(site, module) else {
                     continue;
                 };
                 let owner = function
@@ -385,19 +440,19 @@ impl CallGraph {
                 {
                     continue;
                 }
-                if !scope.is_some_and(|s| s.looks_up_module(site.start_byte, name)) {
+                if !scope.is_some_and(|s| s.looks_up_module(lookup, name)) {
                     continue;
                 }
                 // A later builtin shadow may still resolve to the builtin during module load.
-                let target = if complete
-                    && absolute
-                    && module.unique(name).is_some()
+                let target = if absolute
+                    && module.unique(name).is_some_and(|binding| {
+                        !stdlib::builtin(name) || binding.statement.end_byte() <= outer
+                    })
                     && !universe.mutated(&caller.file, name)
-                    && (!stdlib::builtin(name) || binding.statement.end_byte() <= outer)
                 {
-                    memo.entry((file, class.clone()))
+                    memo.entry((file, class))
                         .or_insert_with(|| {
-                            classes::initializer(&universe, file, &class).filter(|id| {
+                            classes::initializer(&universe, file, class).filter(|id| {
                                 self.functions.get(INIT).is_some_and(|ids| ids.contains(id))
                             })
                         })

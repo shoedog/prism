@@ -353,8 +353,8 @@ pub struct ScopeGraphBuildInputs {
     /// `None` for every other builder: the Go import class then has a partial build.
     #[serde(skip)]
     pub go_inventory: Option<crate::repo_loader::GoInventory>,
-    #[serde(skip)]
     /// Repository source inventory used to prove Python constructor import routes.
+    #[serde(skip)]
     pub python_source_paths: Option<std::sync::Arc<BTreeSet<String>>>,
     /// The unloaded `.go` siblings a review build read for their inventory (#1088 PR 1c).
     #[serde(skip)]
@@ -690,9 +690,11 @@ pub struct CallGraph {
     /// JS/TS R4c: caller function -> conservative parameter/local binding names.
     #[serde(default)]
     pub js_ts_function_locals: BTreeMap<FunctionId, BTreeSet<String>>,
-    /// Python lexical scope and binding facts at source byte positions, keyed by file.
+    /// Proved Python constructor execution links and class-only call sites.
     #[serde(default)]
     pub(crate) python_constructors: crate::resolution::python::constructors::ConstructorCalls,
+    /// Python lexical scope and binding facts at source byte positions, keyed by file.
+    #[serde(default)]
     pub(crate) python_local_names:
         BTreeMap<String, crate::resolution::python::local_names::FileScopes>,
     /// Source-backed anonymous proof evidence; partial builds refresh it from all current files.

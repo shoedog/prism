@@ -406,7 +406,7 @@ mod stream;
 /// - v237: Go interface dispatch counts promoted methods (#1155 slice 1). Call edges and their
 ///   flows change, and the Go selector snapshot holds a second table of owners for interface calls.
 /// - v238: Remove write-only Uses from Go function literals, Python lambdas and Rust closures.
-// v241: structural Python constructor links and their target-keyed caller index.
+/// - v241: Python class calls get a link to the initializer they run, with an index by target.
 const CACHE_VERSION: u32 = 241;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
