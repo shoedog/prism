@@ -1,5 +1,5 @@
 import json
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import os
 from pathlib import PurePosixPath
@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 from measure.cli import main
 from measure.corpora import DEFAULT_MANIFEST, load_manifest, verify
-from measure.corpora_fetch import fetch_checkout, fetch_one, publish
+from measure.corpora_fetch import fetch_checkout, fetch_one, fetchable_keys, public_https, publish
 from measure.inputs import PinError, git
 
 from .helpers import Workbench, executable
@@ -40,8 +40,6 @@ class FetchTests(Workbench):
         return fetch_one(self.key, self.entry, self.base)
 
     def test_fetches_only_older_pin_detached_and_verifies(self):
-        self.entry["local"] = ["bench-repos/pinned"]
-        self.destination = self.base / self.entry["local"][0]
         self.commit_files({".gitmodules": '[submodule "nested"]\n\tpath = nested\n'
                            '\turl = https://example.invalid/nested\n'})
         self.git("update-index", "--add", "--cacheinfo", f"160000,{self.commit},nested")
@@ -86,13 +84,53 @@ class FetchTests(Workbench):
             os.umask(previous)
         self.assertEqual(self.destination.stat().st_mode & 0o777, 0o750)
 
-    def test_fetch_resolves_a_linked_parent_of_the_destination(self):
+    def test_fetch_refuses_a_nested_first_path(self):
         self.bare_with_new_tip()
-        self.base.mkdir()
-        (self.base / "group").symlink_to(self.work, target_is_directory=True)
         self.entry["local"] = ["group/pinned"]
-        self.assertEqual(self.fetch(), "fetched git-clean")
-        self.assertEqual(verify(self.key, self.entry, [self.base]).root, self.work / "pinned")
+        with self.subTest(selection="explicit"):
+            with self.assertRaisesRegex(PinError, "single checkout folder"):
+                self.fetch()
+            self.assertFalse(self.base.exists())
+        with self.subTest(selection="all"):
+            self.assertEqual(fetchable_keys({self.key: self.entry}), [])
+
+    def test_fetch_requires_git_2_32_and_checks_once_per_invocation(self):
+        self.base = self.work
+        self.entry["local"] = [self.source.name]
+        self.write_manifest({self.key: self.entry, "Other": self.entry})
+        args = ["--manifest", str(self.manifest), "corpora", "fetch", "--all",
+                "--corpora-root", str(self.base)]
+        for version, expected in ((b"2.31.9", 3), (b"2.32.0 (Apple Git-1)", 0)):
+            with self.subTest(version=version):
+                calls = []
+
+                def versioned_git(checkout, *args, env=None):
+                    calls.append(args)
+                    if args == ("--version",):
+                        return b"git version " + version + b"\n"
+                    return git(checkout, *args, env=env)
+
+                output, errors = StringIO(), StringIO()
+                with patch("measure.corpora_fetch.git", side_effect=versioned_git), \
+                        redirect_stdout(output), redirect_stderr(errors):
+                    self.assertEqual(main(args), expected)
+                self.assertEqual(calls.count(("--version",)), 1)
+                if expected == 3:
+                    self.assertEqual(calls, [("--version",)])
+                    self.assertIn("Git 2.32 or later", errors.getvalue())
+                else:
+                    self.assertEqual(output.getvalue().splitlines(), [
+                        "Other\tok\texisting git-clean", "Z\tok\texisting git-clean",
+                    ])
+
+    def test_malformed_https_port_is_ineligible(self):
+        for port in ("invalid", "65536"):
+            with self.subTest(port=port):
+                self.entry["url"] = f"https://example.invalid:{port}/project"
+                self.assertFalse(public_https(self.entry["url"]))
+                self.assertEqual(fetchable_keys({self.key: self.entry}), [])
+                with self.assertRaisesRegex(PinError, "requires an HTTPS address"):
+                    self.fetch()
 
     def test_fetch_refuses_staged_gitlink_without_entering_nested_repo(self):
         self.entry["local"] = [self.source.name]
@@ -186,6 +224,24 @@ class FetchTests(Workbench):
             publish(self.source, self.destination)
         self.assertTrue((self.source / ".git").exists())
         self.assertEqual(list(self.destination.iterdir()), [])
+
+    def test_fetch_verifies_a_concurrently_published_copy(self):
+        self.bare_with_new_tip()
+        self.git("checkout", "--quiet", "--detach", self.commit)
+
+        def publish_after_winner(checkout, destination):
+            self.source.rename(destination)
+            publish(checkout, destination)
+
+        with patch("measure.corpora_fetch.publish", side_effect=publish_after_winner):
+            self.assertEqual(self.fetch(), "existing git-clean")
+            self.assertEqual(list(self.base.iterdir()), [self.destination])
+            self.destination.rename(self.source)
+            (self.source / "a.ts").write_text("dirty winner\n")
+            with self.assertRaisesRegex(PinError, "differs"):
+                self.fetch()
+            self.assertEqual((self.destination / "a.ts").read_text(), "dirty winner\n")
+            self.assertEqual(list(self.base.iterdir()), [self.destination])
 
     def test_cli_requires_explicit_selection_and_refuses_ineligible_entries(self):
         self.entry["url"] = self.bare.as_uri()

@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import os
 from pathlib import Path, PurePosixPath
+import re
 import sys
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
@@ -75,6 +76,7 @@ def public_https(address):
         return False
     try:
         url = urlsplit(address)
+        url.port  # Validate explicit ports before accepting the URL.
         return url.scheme == "https" and bool(url.hostname) and url.username is None
     except ValueError:
         return False
@@ -83,7 +85,7 @@ def public_https(address):
 def fetchable_keys(entries):
     return sorted(key for key, entry in entries.items()
                   if entry["kind"] == "git" and not key.startswith("SB.")
-                  and public_https(entry["url"]) and PurePosixPath(entry["local"][0]).parts)
+                  and public_https(entry["url"]) and len(PurePosixPath(entry["local"][0]).parts) == 1)
 
 
 def fetch_one(key, entry, base):
@@ -96,8 +98,8 @@ def fetch_one(key, entry, base):
         raise PinError("fetch requires an HTTPS address without credentials")
 
     path = PurePosixPath(entry["local"][0])
-    if not path.parts:
-        raise PinError("first local path must name a checkout folder")
+    if len(path.parts) != 1:
+        raise PinError("first local path must name a single checkout folder")
     selected = lookup(entry, [base])
     if selected is not None:
         return f"existing {verify_local(key, entry, *selected).pin_check}"
@@ -113,11 +115,27 @@ def fetch_one(key, entry, base):
         checkout.mkdir(mode=0o755)
         fetch_checkout(checkout, address, entry["commit"])
         corpus = verify_local(key, entry, checkout, query_root(checkout, entry["root"]))
-        publish(checkout, destination)
+        try:
+            publish(checkout, destination)
+        except FileExistsError:
+            winner = destination.resolve()
+            corpus = verify_local(key, entry, winner, query_root(winner, entry["root"]))
+            return f"existing {corpus.pin_check}"
     return f"fetched {corpus.pin_check}"
 
 
 def fetch_corpora(entries, keys, base):
+    try:
+        version = re.match(rb"git version (\d+)\.(\d+)(?:[.\s]|$)", git(".", "--version"))
+        if version is None or tuple(map(int, version.groups())) < (2, 32):
+            raise PinError("fetch requires Git 2.32 or later")
+    except KeyboardInterrupt:
+        print("measure corpora fetch: interrupted", file=sys.stderr)
+        return 130
+    except (OSError, PinError) as error:
+        print(f"measure corpora fetch: {error}", file=sys.stderr)
+        return 3
+
     exit_code = 0
     for key in keys:
         try:

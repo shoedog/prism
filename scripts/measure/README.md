@@ -2,7 +2,7 @@
 
 Run from `scripts/` with Python 3.9 or later. The kit uses the Python
 standard library, Git for Git-backed pins, and the repository memory guard.
-Fetching requires Git 2.31 or later.
+Fetching requires Git 2.32 or later.
 
 ```sh
 python3 -m measure corpora list
@@ -33,12 +33,14 @@ Prism checkout when given their common parent as a corpus root. Use
 `--manifest measure/corpora-studies.json` before `corpora` or `run` for the
 provenance, routes and JSX study copies. Those registrations also record the
 relative locations of the original study checkouts, including nested copies.
+Move flat study copies under old names to their registered paths or fetch them again.
 
 `corpora fetch KEY... --corpora-root DIR` uses the same lookup as `verify`
 and follows a linked checkout to its target. When lookup finds no query root,
 fetch publishes a verified depth-one, detached checkout at `DIR/<first local path>`
-and refuses an occupied destination. Replace `KEY...` with `--all` to select
-Git entries with fetchable HTTPS addresses.
+and accepts a concurrently published copy if it verifies against the pin. The
+first local path must be a single folder name. Replace `KEY...` with `--all` to
+select eligible Git entries with fetchable HTTPS addresses.
 Fetch exits 0 on success, 2 for usage or manifest errors, 3 if any entry is
 refused, and 130 on keyboard interrupt. A hard kill or termination can leave a
 `.measure-fetch-*` staging directory, which may be deleted after fetch has stopped.
