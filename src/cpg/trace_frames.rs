@@ -507,6 +507,8 @@ impl WalkState for FramedState {
             // Nothing of this walk is published: the caller walks the root node-keyed, keeping
             // the return vetoes every arrival of this walk agreed on.
             run.vetoes.go_variant = vetoes.go_variant.take();
+            run.vetoes.track_go_entries = vetoes.track_go_entries;
+            run.vetoes.go_entries = std::mem::take(&mut vetoes.go_entries);
             *vetoes = std::mem::take(&mut run.vetoes);
             vetoes.fell_back(run.visits.iter().map(|visit| visit.node).collect());
             vetoes.framed = cpg.value_feeds.then(|| Box::new(run));

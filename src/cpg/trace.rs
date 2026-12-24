@@ -41,14 +41,18 @@ macro_rules! walk_and_add_go_returns {
     ($cpg:expr, $framed:expr, $add:expr, $trace:expr, $root:expr, $file:expr, $line:expr,
      $scope:expr, $cfg:expr, $order:expr, ($view:expr, $proof:expr), $descent:expr,
      $excluded:expr, $mode:expr, $policy:expr, $ledger:expr $(,)?) => {
+        let mut vetoes = ReturnVetoes::default();
+        vetoes.track_go_entries = $add && $framed && $view.is_some()
+            && !$cpg.go_return_sites.is_empty();
         walk_root!(
-            $cpg, $framed, &mut ReturnVetoes::default();
+            $cpg, $framed, &mut vetoes;
             $trace, $root, $file, $line, $scope, $cfg, $order,
             ($view, $proof), $descent, $excluded, $mode, $policy, $ledger,
         );
-        if $add && $framed && !$cpg.go_return_sites.is_empty() {
+        if vetoes.track_go_entries {
             $cpg.add_go_returns(
                 $trace, $root, $file, $line, $scope, $cfg, $order, $view, $excluded, $mode, $policy,
+                &vetoes,
             );
         }
     };
@@ -581,19 +585,24 @@ impl CodePropertyGraph {
     }
 
     pub(crate) fn node_file_fn(&self, idx: NodeIndex) -> Option<(String, String, usize)> {
+        let (file, function, line) = self.node_owner(idx)?;
+        Some((file.to_owned(), function.to_owned(), line))
+    }
+
+    pub(super) fn node_owner(&self, idx: NodeIndex) -> Option<(&str, &str, usize)> {
         match &self.graph[idx] {
             CpgNode::Variable {
                 file,
                 function,
                 function_start_line,
                 ..
-            } => Some((file.clone(), function.clone(), *function_start_line)),
+            } => Some((file, function, *function_start_line)),
             CpgNode::ReturnValue {
                 file,
                 function,
                 function_start_line,
                 ..
-            } => Some((file.clone(), function.clone(), *function_start_line)),
+            } => Some((file, function, *function_start_line)),
             _ => None,
         }
     }

@@ -310,8 +310,8 @@ impl CodePropertyGraph {
                     && self.go_return_sites.extra_inputs.contains(&next.index());
                 if let Some(variant) = vetoes.go_variant.as_deref() {
                     if self
-                        .node_file_fn(next)
-                        .is_some_and(|owner| variant.removes_owner(&owner))
+                        .node_owner(next)
+                        .is_some_and(|owner| variant.removes_owner(owner))
                     {
                         continue;
                     }
@@ -528,6 +528,9 @@ impl CodePropertyGraph {
                     ret,
                     zero_gate: &zero_gate,
                 };
+                if vetoes.track_go_entries && depth == 0 && relation == Relation::CallDescent {
+                    vetoes.go_entries.insert((node, next));
+                }
                 let next_state = state.advance(&mut run, &hop);
                 let first = match seen.get(&next_state.key()) {
                     None => true,

@@ -397,6 +397,7 @@ pub struct CodePropertyGraph {
     /// Additive call-stats custody for return-flow construction decisions.
     pub return_flow_stats: ReturnFlowStats,
     pub(crate) go_return_sites: super::go_returns::GoReturnSites,
+    pub(super) go_return_index: std::sync::OnceLock<super::go_returns::ReturnIndex>,
 
     /// Additive telemetry derived from every assembled DataFlow edge label.
     pub dfg_label_stats: DfgLabelStats,
@@ -554,6 +555,7 @@ impl CodePropertyGraph {
             type_db: None,
             return_flow_stats: ReturnFlowStats::default(),
             go_return_sites: Default::default(),
+            go_return_index: Default::default(),
             dfg_label_stats: DfgLabelStats::default(),
         }
     }
@@ -574,6 +576,7 @@ impl CodePropertyGraph {
             type_db: None,
             return_flow_stats: ReturnFlowStats::default(),
             go_return_sites: Default::default(),
+            go_return_index: Default::default(),
             dfg_label_stats: DfgLabelStats::default(),
             value_feeds: false,
         }
@@ -1404,7 +1407,7 @@ impl CodePropertyGraph {
         // finished graph never uses.
         graph.shrink_to_fit();
 
-        CodePropertyGraph {
+        let cpg = CodePropertyGraph {
             graph,
             func_index,
             name_index,
@@ -1416,9 +1419,12 @@ impl CodePropertyGraph {
             type_db,
             return_flow_stats,
             go_return_sites,
+            go_return_index: Default::default(),
             dfg_label_stats,
             value_feeds,
-        }
+        };
+        cpg.prepare_go_return_index();
+        cpg
     }
 
     // -----------------------------------------------------------------------

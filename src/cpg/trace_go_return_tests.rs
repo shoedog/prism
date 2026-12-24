@@ -81,6 +81,93 @@ func run(i I) string {
 "#;
 
 #[test]
+fn go_multi_return_walk_budget_ignores_a_pool_entered_at_another_call() {
+    let source = include_str!("../../tests/fixtures/go_interface_returns/entered_call.go");
+    let case = go(source);
+    let root = case.def(source, "src :=", 0);
+    let used = case.use_(source, "return x", 7);
+    let result = case.def(source, "result :=", 0);
+    let projections = crate::cpg::go_returns::go_return_projections;
+    projections();
+    let trace = case.walk(true, true, &[root]);
+    assert!(trace.in_frontier(used), "the walk must touch A.M");
+    assert!(!trace.in_frontier(result));
+    assert_eq!(projections(), 0);
+}
+
+#[test]
+fn go_multi_return_walk_budget_tracks_one_call_independently_of_its_siblings() {
+    let projections = crate::cpg::go_returns::go_return_projections;
+    for extra_calls in [0, 24] {
+        let siblings: String = (0..extra_calls)
+            .map(|n| format!("    unused{n} := i.M(\"clean\")\n    _ = unused{n}\n"))
+            .collect();
+        let source = PAIRED.replace(
+            "    return first + clean",
+            &(siblings + "    return first + clean"),
+        );
+        let case = go(&source);
+        let root = case.def(&source, "user :=", 0);
+        let actual = case.use_(&source, "M(user)", 2);
+        let result = case.def(&source, "first :=", 0);
+        let view = AstOrderView::new(&case.cpg, &case.files);
+        projections();
+        assert!(case.walk(true, true, &[root]).in_frontier(result));
+        assert_eq!(projections(), 0, "base already covers the result's suffix");
+        let trace = with_walk_proofs(Some(framed_proofs()), || {
+            case.cpg.taint_trace_nodes_excluding_with_mode(
+                &[root],
+                Some(&view),
+                &BTreeSet::from([(actual, result)]),
+                ReturnFlowMode::On,
+            )
+        });
+        assert!(trace
+            .witness_hops(root, result)
+            .iter()
+            .any(|hop| hop.2 == RF));
+        let count = projections();
+        assert!(
+            (1..=2).contains(&count),
+            "{extra_calls} siblings, {count} projections"
+        );
+    }
+}
+
+#[test]
+fn go_multi_return_walk_budget_stops_when_the_argument_cannot_feed_the_operand() {
+    let source = PAIRED
+        .replace(
+            "return v }",
+            "\n    println(v)\n    constant := \"a\"\n    return constant\n}",
+        )
+        .replace(
+            "return v + \" suffix\"",
+            "\n    println(v)\n    constant := \"b\"\n    return constant\n",
+        );
+    let case = go(&source);
+    let root = case.def(&source, "user :=", 0);
+    let actual = case.use_(&source, "M(user)", 2);
+    let formal = case.def(&source, "v string", 0);
+    let result = case.def(&source, "first :=", 0);
+    let view = AstOrderView::new(&case.cpg, &case.files);
+    let projections = crate::cpg::go_returns::go_return_projections;
+    projections();
+    let trace = with_walk_proofs(Some(framed_proofs()), || {
+        case.cpg.taint_trace_nodes_excluding_with_mode(
+            &[root],
+            Some(&view),
+            &BTreeSet::from([(actual, result)]),
+            ReturnFlowMode::On,
+        )
+    });
+    assert!(case.cpg.go_return_sites.is_result(result));
+    assert!(trace.in_frontier(formal));
+    assert!(!trace.in_frontier(result));
+    assert_eq!(projections(), 0);
+}
+
+#[test]
 fn go_multi_return_parallel_calls_keep_their_own_result() {
     let source = PAIRED
         .replace("M(string) string }", "M(string) string; N(string) string }")

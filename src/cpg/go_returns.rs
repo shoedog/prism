@@ -1,5 +1,8 @@
 //! Admission and cached bindings for the additive Go interface return walk.
 mod walk;
+#[cfg(test)]
+pub(super) use walk::go_return_projections;
+pub(super) use walk::ReturnIndex;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -234,10 +237,10 @@ impl GoVariant {
         self.removed.contains(target)
     }
 
-    pub(super) fn removes_owner(&self, owner: &Owner) -> bool {
+    pub(super) fn removes_owner(&self, owner: (&str, &str, usize)) -> bool {
         self.removed
             .iter()
-            .any(|target| matches_owner(target, owner))
+            .any(|target| borrow_owner(target) == owner)
     }
 
     fn only_target(&self, targets: &[FunctionId]) -> bool {
@@ -255,10 +258,7 @@ impl GoVariant {
         to: NodeIndex,
     ) -> bool {
         sites.result_binding(to).is_some_and(|(_, targets)| {
-            self.only_target(targets)
-                && cpg
-                    .node_file_fn(from)
-                    .is_some_and(|owner| matches_owner(&self.kept, &owner))
+            self.only_target(targets) && cpg.node_owner(from) == Some(borrow_owner(&self.kept))
         })
     }
 
@@ -284,4 +284,8 @@ impl GoVariant {
                 && sites.certified(call, &self.kept)
         })
     }
+}
+
+fn borrow_owner(target: &FunctionId) -> (&str, &str, usize) {
+    (&target.file, &target.name, target.start_line)
 }

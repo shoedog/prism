@@ -225,6 +225,7 @@ impl CodePropertyGraph {
         let mut stage = Trace::default();
         let mut stage_vetoes = ReturnVetoes::default();
         stage_vetoes.go_variant = vetoes.go_variant.clone();
+        stage_vetoes.track_go_entries = vetoes.track_go_entries;
         let starts = |node: &NodeIndex| published.contains(node) && self.feeds_across_lines(*node);
         macro_rules! walk_on {
             ($walk:expr) => {
@@ -329,6 +330,7 @@ impl CodePropertyGraph {
             .added
             .ordering_warnings
             .extend(stage.ordering_warnings);
+        vetoes.go_entries.append(&mut stage_vetoes.go_entries);
     }
 
     /// The one line of the targets `root` feeds, if a CFG statement stands there.

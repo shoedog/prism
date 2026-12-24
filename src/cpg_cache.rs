@@ -888,6 +888,7 @@ fn reconstruct_cpg(ser: SerializedCpg) -> CodePropertyGraph {
     );
     cpg.return_flow_stats = ser.return_flow_stats;
     cpg.go_return_sites = ser.go_return_sites;
+    cpg.prepare_go_return_index();
     cpg.dfg_label_stats = ser.dfg_label_stats;
     cpg
 }

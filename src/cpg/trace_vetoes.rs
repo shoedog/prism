@@ -54,6 +54,8 @@ struct Asked {
 #[derive(Debug, Default)]
 pub(super) struct ReturnVetoes {
     pub(super) go_variant: Option<std::rc::Rc<super::go_returns::GoVariant>>,
+    pub(super) track_go_entries: bool,
+    pub(super) go_entries: BTreeSet<(NodeIndex, NodeIndex)>,
     asked: BTreeMap<(NodeIndex, NodeIndex), Asked>,
     /// The nodes the framed pass visited; `Some` only once that pass fell back.
     fallback: Option<BTreeSet<NodeIndex>>,
@@ -65,6 +67,10 @@ pub(super) struct ReturnVetoes {
 }
 
 impl ReturnVetoes {
+    pub(super) fn fell_back_to_replay(&self) -> bool {
+        self.fallback.is_some()
+    }
+
     /// One arrival's answer for the return hop `hop`.
     pub(super) fn record(&mut self, hop: (NodeIndex, NodeIndex), step: ReturnStep) {
         let asked = self.asked.entry(hop).or_default();
