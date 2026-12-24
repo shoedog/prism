@@ -26,16 +26,21 @@ struct Candidate {
 }
 
 impl Candidate {
-    /// This view, made with the default limit, as a call with `max_view_bytes` renders it.
-    fn at(&self, max_view_bytes: usize) -> Self {
-        let default = format!("max_view_bytes={}", crate::input::MAX_VIEW_BYTES_DEFAULT);
-        let named = format!("max_view_bytes={max_view_bytes}");
-        let text = self.text.replace(&default, &named);
-        Self {
-            wire: self.wire + text.len() - self.text.len(),
+    /// This view with the line that names the limits, when it is a cut Markdown view.
+    fn with_limits_named(&self, max_view_bytes: usize) -> Option<Self> {
+        let head = "truncated: true\n";
+        let line = format!("clipped: by max_view_bytes={max_view_bytes} or the MCP result cap\n");
+        let text = self.text.replacen(head, &format!("{head}{line}"), 1);
+        (text != self.text).then(|| Self {
+            // The newline is two bytes in JSON.
+            wire: self.wire + line.len() + 1,
             text,
             ..*self
-        }
+        })
+    }
+
+    fn fits(&self, max_view_bytes: usize, budget: usize) -> bool {
+        self.text.len() <= max_view_bytes && self.wire <= budget
     }
 }
 
@@ -118,16 +123,19 @@ impl Case {
             assert!(one > budget, "{label}: an error although one item fits");
             return;
         }
-        let best = candidates
-            .iter()
-            .map(|c| c.at(max_view_bytes))
-            .find(|c| c.text.len() <= max_view_bytes && c.wire <= budget);
+        let best = candidates.iter().find(|c| c.fits(max_view_bytes, budget));
         let Some(best) = best else {
             assert_eq!(got.meta["prism/view_notice_only"], json!(true), "{label}");
             return;
         };
         assert!(!got.meta.contains_key("prism/view_notice_only"), "{label}");
-        assert_eq!(got.content_text, best.text, "{label}: best {}", best.shown);
+        // The line that names the limits is there when it costs nothing.
+        let named = (best.shown < view_count(&self.evidence))
+            .then(|| best.with_limits_named(max_view_bytes))
+            .flatten()
+            .filter(|named| named.fits(max_view_bytes, budget));
+        let text = &named.as_ref().unwrap_or(best).text;
+        assert_eq!(&got.content_text, text, "{label}: best {}", best.shown);
         assert_eq!(structured_count(&got), best.carried, "{label}");
         assert!(got.wire_len(StructuredContentMode::Always) <= budget);
     }
@@ -293,4 +301,56 @@ fn a_cut_markdown_view_names_the_limit_to_raise() {
     let fewer = callers_case("fewer", case.view, Some(4)).shape(12_000, WIDE_CAP);
     assert!(fewer.content_text.contains("truncated: true\n"));
     assert!(!fewer.content_text.contains("clipped"));
+}
+
+/// Review round 1 of #1166: a view of one node fits in 550 bytes, but not with the line that names
+/// the limits.
+#[test]
+fn naming_the_limits_costs_no_item() {
+    let dir = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/sanitizer-suite-python/sanitized"
+    );
+    let files: Vec<(String, String)> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .map(|path| {
+            let name = path.file_name().unwrap().to_str().unwrap().to_string();
+            (name, std::fs::read_to_string(&path).unwrap())
+        })
+        .collect();
+    let refs: Vec<_> = files
+        .iter()
+        .map(|(p, s)| (p.as_str(), s.as_str()))
+        .collect();
+    let mut case = repo_map_case(
+        "sanitized",
+        &refs,
+        ViewOptions::default_markdown(EvidenceProfile::Orientation),
+    );
+    let graph = case.evidence.graph.as_mut().unwrap();
+    graph.nodes.truncate(2);
+    graph.edges.retain(|edge| edge.from < 2 && edge.to < 2);
+    let tight = case.shape(550, WIDE_CAP).content_text;
+    assert!(tight.contains("nodes: 1 of 11"), "{tight}");
+    assert!(!tight.contains("clipped"), "{tight}");
+    let roomy = case.shape(620, WIDE_CAP).content_text;
+    assert!(roomy.contains("nodes: 1 of 11"), "{roomy}");
+    assert!(roomy.contains("clipped: by max_view_bytes=620"), "{roomy}");
+}
+
+#[test]
+fn the_notice_names_both_limits() {
+    let case = repo_map_case(
+        "notice",
+        &[("a.py", PLAIN), ("z.py", PLAIN)],
+        ViewOptions::default_markdown(EvidenceProfile::Orientation),
+    );
+    let result = case.shape(200, WIDE_CAP);
+    assert_eq!(result.meta["prism/view_notice_only"], json!(true));
+    assert_eq!(
+        result.content_text,
+        "Evidence view clipped by max_view_bytes=200 or the MCP result cap; \
+         inspect structuredContent for canonical Evidence."
+    );
 }

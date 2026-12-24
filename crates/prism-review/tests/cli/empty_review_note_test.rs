@@ -8,6 +8,10 @@ const NOTHING_ADDED: &str = "Note: the diff adds no lines in supported files.";
 const ONLY_DELETED: &str =
     "Note: the diff adds no lines in supported files; deleted lines alone are not reviewed.";
 const FILTERED: &str = "Note: --files selects no supported file that the diff adds lines to.";
+/// A JSON diff spec selects lines; whether they were added is not known.
+const NOTHING_SELECTED: &str = "Note: the diff spec selects no lines in supported files.";
+const SPEC_FILTERED: &str =
+    "Note: --files selects no supported file that the diff spec selects lines in.";
 
 /// The `Note:` lines on stderr, after checking that the run succeeds and prints nothing else.
 fn notes(diff: &str, extra: &[&str]) -> Vec<String> {
@@ -48,7 +52,12 @@ fn the_note_says_why_nothing_is_reviewed() {
         ("mode only", mode, &[], NOTHING_ADDED),
         ("rename only", renamed, &[], NOTHING_ADDED),
         ("unsupported only", unsupported, &[], NOTHING_ADDED),
-        ("json without files", r#"{"files":[]}"#, &[], NOTHING_ADDED),
+        (
+            "json without files",
+            r#"{"files":[]}"#,
+            &[],
+            NOTHING_SELECTED,
+        ),
         ("lines deleted", &deleted, &[], ONLY_DELETED),
         ("file deleted", removed, &[], ONLY_DELETED),
         (
@@ -58,7 +67,7 @@ fn the_note_says_why_nothing_is_reviewed() {
             ONLY_DELETED,
         ),
         ("filtered out", &added, other, FILTERED),
-        ("json filtered out", json, other, FILTERED),
+        ("json filtered out", json, other, SPEC_FILTERED),
         // Without the filter there would be nothing to review either: the filter is not the reason.
         ("lines deleted, filtered", &deleted, other, ONLY_DELETED),
         ("unsupported, filtered", unsupported, other, NOTHING_ADDED),
@@ -66,7 +75,7 @@ fn the_note_says_why_nothing_is_reviewed() {
             "json without lines, filtered",
             json_lineless,
             other,
-            NOTHING_ADDED,
+            NOTHING_SELECTED,
         ),
     ];
     for (row, diff, extra, note) in rows {
