@@ -21,7 +21,7 @@ class ManifestSite:
     receiver_class: str
     method: str
     fanout: int
-    # Slice E: the minted implementer owner-type set (RTA-pruned live set);
+    # Slice E: the minted implementer owner-type set (every in-repo satisfier);
     # `len(implementers) == fanout`. A tuple so the frozen record stays hashable.
     # Defaults to () so a legacy manifest (pre-Slice-E, no field) still loads.
     implementers: tuple[str, ...] = ()

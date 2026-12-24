@@ -6,7 +6,7 @@ WHY THIS EXISTS
 prism resolves Go interface-dispatch call sites (e.g. caddy's
 ``x.(caddy.Module).CaddyModule()``) by *minting an implementer set* — for a recovered
 interface receiver it fans the call out to every in-repo type prism believes satisfies
-that interface (RTA-pruned to live / constructed types). `prism nav interface-manifest`
+that interface, whether or not code in the repo makes a value of it. `prism nav interface-manifest`
 emits, per dispatch site, that set as ``implementers`` (and ``fanout`` = its size), plus
 the additive ``implementer_identities`` records. Those records carry the implementer's
 name, file, target span, package directory, and package clause.
@@ -29,10 +29,9 @@ name-only comparison and are explicitly marked ``identity_mode: name_only``.
                      ``prism_only_types`` lists the offenders. These are the sites the
                      controller's dual-adjudicator κ pass examines. Highest precedence.
 - ``sound``        — ``P ⊆ G`` with ``P`` non-empty (and the trivial ``P = G = ∅``). Every
-                     minted edge is a real satisfier. prism may be a STRICT subset of G
-                     (RTA prunes to live/constructed types) — that is correct precision,
-                     NOT a miss, and is STILL ``sound``. (This is the caddy ``CaddyModule``
-                     verdict: prism's 121 ⊆ gopls's satisfier set => sound, the §4 answer.)
+                     minted edge is a real satisfier. The label says nothing about the
+                     satisfiers prism left out: a STRICT subset of G is ``sound`` and
+                     incomplete. ``dispatch_coverage`` and ``incomplete_sites`` count that.
 - ``recall_gap``   — ``P`` is EMPTY while ``G`` is non-empty: prism minted nothing for a
                      site that has real satisfiers — a genuine recall hole. Informational,
                      not a precision bug. Zero-fanout sites remain in the manifest so this
@@ -49,6 +48,12 @@ name-only comparison and are explicitly marked ``identity_mode: name_only``.
 
 Precedence: ``over_approx`` (any false edge) > ``recall_gap`` (prism empty, gopls non-empty)
 > ``sound``. A false edge is the precision-relevant verdict even when prism also under-covers.
+
+THE COMPLETENESS SIDE
+---------------------
+``dispatch_coverage = |P ∩ G| / |G|``, summed over the scored sites like the precision, and
+``incomplete_sites``: the scored sites where ``G \\ P`` is not empty (``gopls_only_types``
+lists them). Reported, never gating.
 
 THE GATE METRIC
 ---------------
@@ -163,7 +168,7 @@ def classify(prism_set: set[str], gopls_set: set[str]) -> str:
     Precedence (see the module docstring): a false edge (prism\\gopls non-empty) is
     ``over_approx`` regardless of coverage; an EMPTY prism set against a non-empty gopls set
     is ``recall_gap`` (prism resolved nothing — a genuine recall hole); otherwise prism is a
-    sound subset (strict-subset included — RTA pruning is correct precision) => ``sound``.
+    sound subset => ``sound``; a strict one misses satisfiers, which ``summarize`` counts.
     """
     if prism_set - gopls_set:
         return "over_approx"
@@ -563,8 +568,10 @@ def summarize(sites: list[dict]) -> dict:
         "unknown_definition_sites": 0,
         "external_definition_sites": 0,
         "scored_sites": 0,
+        "incomplete_sites": 0,
     }
     overall_acc = _precision_acc()
+    satisfiers = 0
     over_approx_sites: list[dict] = []
     timeout_groups: dict[tuple, tuple[str, str]] = {}
     unresolved_sites: list[dict] = []
@@ -661,6 +668,8 @@ def summarize(sites: list[dict]) -> dict:
         g["_acc"]["prism"] += len(prism)
         overall_acc["inter"] += inter
         overall_acc["prism"] += len(prism)
+        satisfiers += len(gopls)
+        overall["incomplete_sites"] += bool(gopls - prism)
         if cls == "over_approx":
             over_approx_sites.append({
                 "file": s["file"],
@@ -690,6 +699,7 @@ def summarize(sites: list[dict]) -> dict:
     overall["dispatch_precision"] = (
         overall_acc["inter"] / overall_acc["prism"] if overall_acc["prism"] else None
     )
+    overall["dispatch_coverage"] = overall_acc["inter"] / satisfiers if satisfiers else None
     overall["sound_site_rate"] = (
         overall["sound"] / overall["scored_sites"] if overall["scored_sites"] else None
     )
@@ -2528,6 +2538,8 @@ def _print_summary(summary: dict, log=sys.stdout) -> None:
           f"({o['sound']}/{o['scored_sites']} scored sites)  "
           f"(sites={o['sites']} sound={o['sound']} over_approx={o['over_approx']} "
           f"recall_gap={o['recall_gap']} oracle_timeout={o['oracle_timeout']})", file=log)
+    print(f"dispatch_coverage (satisfiers found) = {_format_precision(o['dispatch_coverage'])}  "
+          f"(incomplete_sites={o['incomplete_sites']}/{o['scored_sites']})", file=log)
     coverage = summary["fanout_positive_coverage"]
     print("fanout-positive coverage = "
           f"site:{_format_precision(coverage['site_coverage'])} "
